@@ -17,6 +17,7 @@ mod import;
 #[cfg(unix)]
 mod installs;
 mod internet;
+mod letters;
 #[cfg(unix)]
 mod policy;
 mod providers;
@@ -27,6 +28,7 @@ mod restarts;
 mod search;
 mod settings;
 mod stage;
+mod team;
 mod terminals;
 mod threads;
 mod titles;

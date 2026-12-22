@@ -4,7 +4,7 @@ use super::{Pulls, pulls, put};
 use crate::{
     error::Result,
     store::{Db, Tx},
-    threads,
+    team, threads,
     timers::{self, Timer},
     turns,
 };
@@ -75,6 +75,7 @@ pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
         || thread.wake.is_some()
         || thread.background_work.is_some()
         || thread.open_questions > 0
+        || team::others_work(tx, id, &[])?
         || threads::is_busy(tx, id)?;
     let last = tx.rows::<Turn>("WHERE thread = ?1 ORDER BY queued DESC, rowid DESC LIMIT 1", [id])?.pop();
     let ended = last.filter(|turn| turn.status == TurnStatus::Done).and_then(|turn| turn.finished_at);

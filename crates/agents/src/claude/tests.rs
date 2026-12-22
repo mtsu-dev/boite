@@ -255,3 +255,29 @@ fn an_answer_goes_back_as_it_was_asked() {
     let withdrawn = talk.reads([json!({ "type": "control_cancel_request", "request_id": "r1" })]);
     assert_eq!(withdrawn, [Event::Withdraw("r1".into())]);
 }
+
+#[test]
+fn a_context_leaves_out_what_it_does_not_keep() {
+    let started = |context: Option<ContextMode>| {
+        let Launch { args, env, .. } = launch(&Session { context, ..Session::default() });
+        let set = |name: &str| env.iter().find(|it| it.0 == name).and_then(|it| it.1.clone()).unwrap_or_default();
+        let marks = ["BOITE_CONTEXT", "BOITE_GUIDES", "CLAUDE_CODE_DISABLE_CLAUDE_MDS"].map(set);
+        (args.join(" "), marks.join(","))
+    };
+    let light = ContextMode {
+        label: "light".into(),
+        instructions: false,
+        guides: false,
+        mcp: false,
+        hooks: false,
+        tools: Some(vec!["Bash".into(), "Read".into()]),
+        rules: None,
+    };
+    let (args, marks) = started(Some(light.clone()));
+    assert!(args.contains("--tools Bash,Read --strict-mcp-config --settings"), "{args}");
+    assert!(args.contains(r#""disableAllHooks":true"#), "{args}");
+    assert_eq!(marks, "light,0,1");
+    let kept = ContextMode { instructions: true, guides: true, mcp: true, hooks: true, tools: None, ..light };
+    assert_eq!(started(Some(kept)), (started(None).0, "light,,".into()));
+    assert_eq!(started(None).1, ",,");
+}

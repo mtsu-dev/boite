@@ -27,36 +27,42 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// Off the list, and out of the way of the machine: whatever works in it stops, and in those it started.
 pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     let ArchiveParams { thread_id, only_if_idle, .. } = asked;
-    let archived = asked.archived.unwrap_or(true);
+    let (now, archived) = (tx.now, asked.archived.unwrap_or(true));
+    let all = if archived { family(tx, thread_id)? } else { vec![thread_id] };
+    if only_if_idle {
+        all.iter().try_for_each(|id| refuse_busy(tx, &tx.get(*id)?))?;
+    }
     let before = tx.get::<Thread>(thread_id)?;
     if archived && before.incognito {
         delete(tx, thread_id)?;
-        return row(tx, &Thread { archived, archived_at: Some(tx.now), ..before });
+        return row(tx, &Thread { archived, archived_at: Some(now), ..before });
+    }
+    // All of them before any stops, or one that is left would go on with what became of another.
+    for id in &all {
+        let thread = tx.edit(*id, |thread: &mut Thread| {
+            // One that was away already keeps its dates: nothing new was put away.
+            thread.archived_at = archived.then(|| thread.archived_at.unwrap_or(now));
+            thread.done_at = (archived && only_if_idle).then(|| thread.done_at.unwrap_or(now));
+            thread.archived = archived;
+            thread.snoozed_until = None;
+        })?;
+        if archived && thread.branch.is_some() {
+            timers::set(tx, &Timer::Worktree(*id), now + worktrees::REGRET)?;
+        }
+        counted(tx, &thread);
     }
     if archived {
-        for id in family(tx, thread_id)? {
-            if only_if_idle {
-                refuse_busy(tx, &tx.get(id)?)?;
-            }
+        for id in all {
             goals::pause(tx, id)?;
             turns::stop_all(tx, id)?;
             turns::review(tx, id);
             terminals::close_all(tx, id);
         }
+    } else {
+        turns::read_letters(tx, thread_id)?;
     }
-    let now = tx.now;
-    let thread = tx.edit(thread_id, |thread: &mut Thread| {
-        // One that was away already keeps its dates: nothing new was put away.
-        thread.archived_at = archived.then(|| thread.archived_at.unwrap_or(now));
-        thread.done_at = (archived && only_if_idle).then(|| thread.done_at.unwrap_or(now));
-        thread.archived = archived;
-        thread.snoozed_until = None;
-    })?;
-    if archived && thread.branch.is_some() {
-        timers::set(tx, &Timer::Worktree(thread_id), now + worktrees::REGRET)?;
-    }
-    counted(tx, &thread);
     tidy(tx)?;
+    let thread = tx.get(thread_id)?;
     row(tx, &thread)
 }
 
@@ -80,13 +86,17 @@ pub fn remove(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<D
 fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
     let now = tx.now;
     let Thread { incognito, cwd, .. } = tx.get(root)?;
-    for id in family(tx, root)? {
+    let all = family(tx, root)?.into_iter().map(|id| tx.get::<Thread>(id)).collect::<Result<Vec<_>>>()?;
+    for thread in &all {
+        tx.edit(thread.id, |thread: &mut Thread| thread.archived = true)?;
+    }
+    for Thread { id, archived, .. } in all {
         goals::pause(tx, id)?;
         turns::cut(tx, id)?;
         asks::close_all(tx, id)?;
         terminals::close_all(tx, id);
         // Or it would leave again the moment it comes back.
-        let thread = Thread { done_at: None, snoozed_until: None, ..tx.get(id)? };
+        let thread = Thread { archived, done_at: None, snoozed_until: None, ..tx.get(id)? };
         if incognito {
             erase(tx, id)?;
         } else {
@@ -168,7 +178,8 @@ fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     super::branch::forget(tx, thread)?;
     checkpoints::forget(tx, thread)?;
     messages::remove_all(tx, thread)?;
-    tx.execute("DELETE FROM documents WHERE id LIKE '%/' || ?1", [thread]).map(drop)
+    tx.execute("DELETE FROM documents WHERE id LIKE '%/' || ?1", [thread])?;
+    tx.execute("DELETE FROM letters WHERE sender = ?1 OR reader = ?1", [thread]).map(drop)
 }
 
 /// For good: what was said in it goes too.

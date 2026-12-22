@@ -60,7 +60,11 @@ fn entry(db: &Tx, message: i64) -> Result<String> {
         said.extend(line(&part, &at.unwrap_or_default()));
     }
     let said = said.join("\n");
-    let who = if super::head(db, message)?.role == Role::User { "User" } else { "Assistant" };
+    let who = match super::head(db, message)?.role {
+        Role::User => "User",
+        Role::Assistant => "Assistant",
+        Role::System => "Boite",
+    };
     Ok(if said.is_empty() { said } else { format!("{who}: {}", cut(&said, MESSAGE)) })
 }
 

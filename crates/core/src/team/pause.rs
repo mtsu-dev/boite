@@ -1,0 +1,167 @@
+//! Stopping a team and letting it go on. A pause says who made it, and so who may lift it.
+
+use super::{changed, child, children, config, is_at_work, put_config};
+use crate::{
+    Caller,
+    error::{Result, refuse},
+    letters,
+    store::{Db, Tx},
+    turns,
+};
+use api::{
+    ThreadId, Time,
+    team::{Config, MemberParams, PauseOrigin, Resumed, StoppedTeam},
+    threads::{BackgroundWait, Thread},
+    turns::{Turn, TurnStatus},
+};
+
+/// Of two pauses, the one that is harder to lift stays.
+fn rank(by: PauseOrigin) -> u8 {
+    match by {
+        PauseOrigin::Restart | PauseOrigin::Agent => 0,
+        PauseOrigin::Stop => 1,
+        PauseOrigin::Owner => 2,
+    }
+}
+
+fn pause(tx: &mut Tx, root: ThreadId, by: PauseOrigin) -> Result<()> {
+    let before = config(tx, root)?;
+    if before.paused && rank(before.paused_by.unwrap_or(PauseOrigin::Owner)) >= rank(by) {
+        return Ok(());
+    }
+    put_config(tx, root, &Config { paused: true, paused_by: Some(by), paused_at: Some(tx.now), ..before })
+}
+
+/// Why the caller may not lift a pause, in words it can act on.
+pub fn hold(db: &Db, caller: Caller, root: ThreadId, config: &Config) -> Result<Option<&'static str>> {
+    if !config.paused || !matches!(caller, Caller::Agent(_)) {
+        return Ok(None);
+    }
+    Ok(match config.paused_by.unwrap_or(PauseOrigin::Owner) {
+        PauseOrigin::Agent | PauseOrigin::Restart => None,
+        PauseOrigin::Owner => Some("the owner paused subagents in Subagents > Settings; only they resume them"),
+        PauseOrigin::Stop => {
+            let wrote = "SELECT 1 FROM messages WHERE thread = ?1 AND data ->> 'role' = 'user'
+                          AND data ->> 'createdAt' > ?2 LIMIT 1";
+            let since = config.paused_at.unwrap_or(Time(0));
+            db.one::<i64>(wrote, (root, since))?
+                .is_none()
+                .then_some("the owner stopped this conversation; once they write to it again, you may resume")
+        }
+    })
+}
+
+/// Stops every child that has something to do. Says how many had.
+pub fn stop_children(tx: &mut Tx, root: ThreadId) -> Result<u32> {
+    let mut stopped = 0;
+    for child in children(tx, root)?.iter().filter(|child| is_at_work(child)) {
+        turns::stop_all(tx, child.id)?;
+        stopped += 1;
+    }
+    Ok(stopped)
+}
+
+/// The letters that waited for the end of a pause are read.
+pub fn let_read(tx: &mut Tx, root: ThreadId) -> Result<()> {
+    turns::read_letters(tx, root)?;
+    children(tx, root)?.iter().try_for_each(|child| turns::read_letters(tx, child.id))
+}
+
+/// A conversation is stopped, and by whom: a person who stops a parent wants its team to stop too. Says whether it
+/// had something to do.
+pub fn stopped(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
+    let children = children(tx, thread)?;
+    let has_news = !children.is_empty() && letters::waits(tx, thread)?;
+    if matches!(tx.caller, Caller::Agent(_)) || !has_news && !children.iter().any(is_at_work) {
+        return Ok(false);
+    }
+    pause(tx, thread, PauseOrigin::Stop)?;
+    stop_children(tx, thread)?;
+    Ok(true)
+}
+
+pub fn stop(tx: &mut Tx, MemberParams { thread_id, agent_id }: MemberParams) -> Result<StoppedTeam> {
+    let thread = tx.get::<Thread>(thread_id)?;
+    let one = match (agent_id, thread.parent_thread_id) {
+        (Some(id), None) if id != thread_id => Some(child(tx, thread_id, id)?),
+        (None, Some(_)) => Some(thread),
+        (Some(id), Some(_)) if id != thread_id => refuse!("an agent may stop only itself or its direct children"),
+        (Some(_), _) => Some(thread),
+        (None, None) => None,
+    };
+    let stopped = match one {
+        Some(one) => {
+            let works = is_at_work(&one) || !turns::active(tx, one.id)?.is_empty();
+            turns::stop_all(tx, one.id)?;
+            u32::from(works)
+        }
+        None => {
+            // First, or the end of the first child would wake the parent.
+            let agent = matches!(tx.caller, Caller::Agent(_));
+            pause(tx, thread_id, if agent { PauseOrigin::Agent } else { PauseOrigin::Owner })?;
+            stop_children(tx, thread_id)?
+        }
+    };
+    changed(tx, thread_id);
+    Ok(StoppedTeam { stopped })
+}
+
+pub fn resume(tx: &mut Tx, MemberParams { thread_id: root, agent_id }: MemberParams) -> Result<Resumed> {
+    let parent = tx.get::<Thread>(root)?;
+    if parent.parent_thread_id.is_some() {
+        refuse!("a subagent cannot resume its team; tell its parent what blocks you with boite send <parent> <text>");
+    }
+    if parent.archived {
+        refuse!("subagents of an archived thread stay stopped");
+    }
+    let before = config(tx, root)?;
+    if !before.enabled {
+        refuse!("{}", super::spawn::OFF);
+    }
+    if let Some(hold) = hold(tx, tx.caller, root, &before)? {
+        refuse!("subagents stay paused: {hold}");
+    }
+    let members = match agent_id {
+        Some(id) => vec![child(tx, root, id)?],
+        None => children(tx, root)?,
+    };
+    let (unpaused, since) = (before.paused, before.paused_at);
+    if unpaused {
+        put_config(tx, root, &Config { paused: false, paused_by: None, paused_at: None, ..before })?;
+    }
+    let mut agents = vec![];
+    for member in members {
+        // All of them are those that the pause stopped. One by its name is whatever became of it.
+        let Some(turn) = turns::last(tx, member.id)?.filter(|turn| {
+            agent_id.is_some()
+                || turn.status == TurnStatus::Stopped && since.is_some_and(|at| turn.finished_at >= Some(at))
+                || matches!(member.background_wait, Some(BackgroundWait::Interrupted { .. }))
+        }) else {
+            continue;
+        };
+        if let Some(why) = cut_short(&member, &turn) {
+            let lead = format!(
+                "Continue your task from where your last turn stopped ({why}). Check what is already done before redoing \
+                 anything, then finish and end with your result."
+            );
+            turns::take_up(tx, &member, &turn, &lead, "Continues its task")?;
+            agents.push(member.id);
+        }
+    }
+    let_read(tx, root)?;
+    changed(tx, root);
+    Ok(Resumed { unpaused, agents, runs: vec![] })
+}
+
+/// What kept a child at rest from its result, if something did.
+fn cut_short(child: &Thread, turn: &Turn) -> Option<String> {
+    if matches!(child.background_wait, Some(BackgroundWait::Interrupted { .. })) {
+        return Some("its background work ended without waking it".into());
+    }
+    let error = turn.error.as_ref().map(|error| format!(": {error}")).unwrap_or_default();
+    match turn.status {
+        TurnStatus::Stopped => Some("it ended stopped".into()),
+        TurnStatus::Error => Some(format!("it ended error{error}")),
+        TurnStatus::Queued | TurnStatus::Running | TurnStatus::Done => None,
+    }
+}

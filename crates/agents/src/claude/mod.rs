@@ -11,6 +11,7 @@ mod stream;
 
 use crate::{Background, Codec, Command, Event, Launch, Out, Outcome, Prompt, Session};
 use api::{
+    context::ContextMode,
     messages::Tool,
     threads::{PermissionMode, Phase},
     turns::Usage,
@@ -38,7 +39,19 @@ pub fn launch(session: &Session) -> Launch {
     }
     // Without this flag, no later request can lift the permissions.
     say(&["--allow-dangerously-skip-permissions", "--permission-mode", mode(session.permission_mode)]);
-    say(&["--settings", &json!({ "autoMemoryEnabled": false, "fastMode": fast(session) }).to_string()]);
+    let mut settings = json!({ "autoMemoryEnabled": false, "fastMode": fast(session) });
+    if let Some(context) = &session.context {
+        if let Some(tools) = &context.tools {
+            say(&["--tools", &tools.join(",")]);
+        }
+        if !context.mcp {
+            say(&["--strict-mcp-config"]);
+        }
+        if !context.hooks {
+            settings["disableAllHooks"] = true.into();
+        }
+    }
+    say(&["--settings", &settings.to_string()]);
     if let Some(model) = &session.model {
         say(&["--model", name(model)]);
     }
@@ -58,6 +71,13 @@ pub fn launch(session: &Session) -> Launch {
     let mut env = marks.map(|name| (name, None)).collect::<Vec<_>>();
     env.push(("CLAUDE_CODE_ENTRYPOINT".into(), Some("sdk-ts".into())));
     env.extend(session.home.clone().map(|home| ("CLAUDE_CONFIG_DIR".into(), Some(home))));
+    if let Some(ContextMode { label, instructions, guides, .. }) = &session.context {
+        let off = |kept: &bool, value: &str| (!kept).then(|| value.to_string());
+        // The first two tell the hooks of a person that they may stay quiet.
+        env.push(("BOITE_CONTEXT".into(), Some(label.clone())));
+        env.push(("BOITE_GUIDES".into(), off(guides, "0")));
+        env.push(("CLAUDE_CODE_DISABLE_CLAUDE_MDS".into(), off(instructions, "1")));
+    }
     Launch { program: session.program.clone(), args, env }
 }
 

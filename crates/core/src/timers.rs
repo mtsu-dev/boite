@@ -10,9 +10,9 @@ use crate::{
     providers::updates,
     pulls, snooze,
     store::Tx,
-    threads, turns, worktrees,
+    team, threads, turns, worktrees,
 };
-use api::{ThreadId, Time};
+use api::{RequestId, ThreadId, Time, TurnId};
 use serde::{Deserialize, Serialize};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -41,6 +41,14 @@ pub enum Timer {
     Activity(ThreadId),
     /// The worktree of an archived conversation has waited long enough.
     Worktree(ThreadId),
+    /// Letters have waited long enough for others to be read with them.
+    Letters(ThreadId),
+    /// A turn of a subagent is over, and its parent does not know how it went yet.
+    Result(TurnId),
+    /// What a subagent left running ended, and may not have woken it.
+    Woken(ThreadId),
+    /// A subagent still waits for the permission it asked for.
+    Permission(RequestId),
     /// Some files were sent long ago, and maybe for nothing.
     Files,
     /// A pull request that somebody watches is read again.
@@ -61,6 +69,10 @@ impl Timer {
             Self::Snooze(thread) => snooze::due(tx, thread),
             Self::Wake(thread) => turns::wake(tx, thread),
             Self::Activity(thread) => goals::due(tx, thread),
+            Self::Letters(thread) => turns::read_letters(tx, thread),
+            Self::Result(turn) => team::settle(tx, turn),
+            Self::Woken(thread) => team::ask_final(tx, thread),
+            Self::Permission(id) => team::permission_waits(tx, id),
             Self::Worktree(thread) => {
                 worktrees::tidy(tx, thread);
                 Ok(())
@@ -79,6 +91,11 @@ pub fn set(tx: &mut Tx, timer: &Timer, at: Time) -> Result<()> {
     tx.execute(sql, (serde_json::to_string(timer)?, at))?;
     tx.then(|app| app.timers.notify_one());
     Ok(())
+}
+
+/// What a timer was for is done.
+pub fn unset(tx: &mut Tx, timer: &Timer) -> Result<()> {
+    tx.execute("DELETE FROM timers WHERE what = ?1", [serde_json::to_string(timer)?]).map(drop)
 }
 
 pub fn start(app: &'static App) -> Result<()> {

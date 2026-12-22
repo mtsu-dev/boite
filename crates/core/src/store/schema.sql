@@ -157,6 +157,20 @@ CREATE TABLE news (
   at     INTEGER AS (data ->> 'at')
 );
 
+-- What agents write to each other, in the order it was written: `letters.rs`. One that the core writes is named after
+-- what it tells of, so it is written once.
+CREATE TABLE letters (
+  seq    INTEGER PRIMARY KEY,
+  data   TEXT NOT NULL,
+  id     TEXT AS (data ->> 'id'),
+  sender TEXT AS (data -> 'from' ->> 'threadId'),
+  reader TEXT AS (data -> 'to' ->> 'threadId'),
+  status TEXT AS (data ->> 'status')
+);
+CREATE UNIQUE INDEX letters_id ON letters (id);
+CREATE INDEX letters_sender ON letters (sender);
+CREATE INDEX letters_reader ON letters (reader);
+
 -- What the core has to tell an agent. A row leaves with the change that hands it over.
 CREATE TABLE commands (
   seq    INTEGER PRIMARY KEY,

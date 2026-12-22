@@ -11,10 +11,10 @@ mod resume;
 mod run;
 mod session;
 
-pub use alone::{go_on, go_on_alone, stop_own, wake};
+pub use alone::{go_on, go_on_alone, read_letters, stop_own, wake};
 pub use compact::due as compact_if_full;
 pub use restart::{abandon, recover};
-pub use resume::{due, forget_limits};
+pub use resume::{due, forget_limits, last, take_up};
 pub use run::Run;
 pub use session::{Sessions, cut, review};
 
@@ -29,7 +29,7 @@ use crate::{
     router::Routes,
     snooze,
     store::{Db, Row, Tx},
-    tasks,
+    tasks, team,
     threads::{self, UNTITLED},
     timers::{self, Timer},
     titles, worktrees,
@@ -46,6 +46,7 @@ use api::{
     },
 };
 use ends::{Again, End, end};
+use rusqlite::types::{FromSql, ToSql};
 use std::time::Duration;
 
 /// How long a client may repeat a request whose answer it lost.
@@ -121,7 +122,7 @@ pub fn begin_waiting(tx: &mut Tx) -> Result<()> {
 }
 
 /// The turns of a conversation that are not over: the one that runs, then those that wait for it.
-fn active(db: &Db, thread: ThreadId) -> Result<Vec<Turn>> {
+pub fn active(db: &Db, thread: ThreadId) -> Result<Vec<Turn>> {
     db.rows(
         "WHERE thread = ?1 AND (status = 'queued' OR status = 'running') ORDER BY status = 'queued', queued, rowid",
         [thread],
@@ -239,17 +240,17 @@ pub fn add_done(tx: &mut Tx, thread: &Thread, question: String, answer: String) 
 }
 
 /// The turn a request already made, when a client that lost the answer repeats it.
-pub fn made(db: &Db, request: Option<&str>) -> Result<Option<TurnId>> {
+pub fn made<T: FromSql>(db: &Db, request: Option<&str>) -> Result<Option<T>> {
     db.one("SELECT made FROM requests WHERE id = ?1", [request])
 }
 
-fn remember(tx: &mut Tx, request: Option<&str>, turn: TurnId) -> Result<()> {
+pub fn remember(tx: &mut Tx, request: Option<&str>, made: impl ToSql) -> Result<()> {
     let Some(request) = request else { return Ok(()) };
     let now = tx.now;
     if tx.one::<i64>("SELECT 1 FROM requests LIMIT 1", [])?.is_none() {
         timers::set(tx, &Timer::Requests, now + REPEATED)?;
     }
-    tx.execute("INSERT INTO requests (id, made, at) VALUES (?1, ?2, ?3)", (request, turn, now)).map(drop)
+    tx.execute("INSERT INTO requests (id, made, at) VALUES (?1, ?2, ?3)", (request, made, now)).map(drop)
 }
 
 /// Forgets the requests nobody will repeat any more.
@@ -263,7 +264,7 @@ pub fn forget_requests(tx: &mut Tx) -> Result<()> {
 }
 
 fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
-    if made(tx, Some(&asked.client_request_id))?.is_some() {
+    if made::<TurnId>(tx, Some(&asked.client_request_id))?.is_some() {
         return Ok(Steered { accepted: true });
     }
     let turn = tx.get::<Turn>(asked.turn_id)?;
@@ -287,12 +288,14 @@ fn add(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
 fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopParams) -> Result<Stopped> {
     let turns = active(tx, thread_id)?;
     if let Some(turn) = turns.iter().find(|turn| expected_turn_id.is_none_or(|expected| expected == turn.id)) {
+        team::stopped(tx, thread_id)?;
         pulls::stop(tx, thread_id)?;
         stop(tx, turn)?;
         return Ok(Stopped { stopped: true });
     }
-    let stopped = turns.is_empty() && expected_turn_id.is_none() && stop_rest(tx, thread_id)?;
-    Ok(Stopped { stopped })
+    let team = turns.is_empty() && team::stopped(tx, thread_id)?;
+    let rest = turns.is_empty() && expected_turn_id.is_none() && stop_rest(tx, thread_id)?;
+    Ok(Stopped { stopped: team || rest })
 }
 
 /// Ends a turn, or has the agent that works on it do so.
@@ -392,6 +395,10 @@ fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
     tx.edit(turn.thread_id, |thread: &mut Thread| {
         thread.status = ThreadStatus::Running;
         thread.running_since = Some(now);
+        // Making room says nothing of the task.
+        if turn.execution.operation != Some(Operation::Compact) {
+            thread.background_wait = None;
+        }
     })?;
     resume::begun(tx, &turn)?;
     tasks::suggest(tx, turn.thread_id, None)?;

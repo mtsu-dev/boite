@@ -40,6 +40,7 @@ pub fn create(tx: &mut Tx, asked: FromPromptParams) -> Result<FromPrompt> {
         permission_mode: base.map(|base| base.permission_mode),
         worktree: None,
         incognito: false,
+        context: None,
         subscribe: false,
     };
     let thread = add(tx, new, projects::folder_of(&project)?, None)?;

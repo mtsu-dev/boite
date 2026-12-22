@@ -40,7 +40,8 @@ fn search(view: &View, SearchParams { query, limit, include_archived }: SearchPa
                JOIN parts ON parts.seq = words.rowid
                JOIN messages ON messages.seq = parts.message
                JOIN threads ON threads.id = messages.thread
-               WHERE words MATCH ?1 AND (?2 OR NOT threads.archived) AND threads.data ->> 'incognito' IS NULL
+               WHERE words MATCH ?1 AND (?2 OR NOT threads.archived)
+               AND NOT coalesce(threads.data ->> 'incognito' OR threads.data ->> 'incognitoParent', 0)
                ORDER BY words.rowid DESC LIMIT ?3";
     let params = (asked.collect::<Vec<_>>().join(" "), include_archived.unwrap_or(true), GRADED as i64);
     let said = view.all(sql, params, |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;

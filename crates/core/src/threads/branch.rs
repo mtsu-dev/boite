@@ -302,6 +302,8 @@ fn copy_to(
         background_work: None,
         pull_request_watches: vec![],
         activity_controls: None,
+        background_wait: None,
+        subagent_questions: vec![],
         created_at: tx.now,
         updated_at: tx.now,
         ..source

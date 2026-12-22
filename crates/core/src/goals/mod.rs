@@ -15,7 +15,7 @@ use crate::{
     router::Routes,
     store::{Db, Tx},
     tasks::{activity, are_done, save},
-    threads,
+    team, threads,
     timers::{self, Timer},
     turns,
 };
@@ -200,7 +200,8 @@ pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
     let now = activity(tx, id)?;
     let free = !thread.archived && thread.retry.is_none() && !threads::is_busy(tx, id)?;
     let others = [BackgroundKind::Agent, BackgroundKind::Workflow];
-    let waits = background::running(tx, id)?.iter().any(|record| others.contains(&record.task.kind));
+    let waits = team::others_work(tx, id, &[])?
+        || background::running(tx, id)?.iter().any(|record| others.contains(&record.task.kind));
     match next(&now, tx.now, free, waits) {
         Next::Turn(kind) => start(tx, &thread, now, kind),
         Next::At(at) => timers::set(tx, &Timer::Activity(id), at),

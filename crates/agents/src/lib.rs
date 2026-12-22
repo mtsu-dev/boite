@@ -15,6 +15,7 @@ pub mod rpc;
 
 use api::{
     accounts::Limits,
+    context::ContextMode,
     messages::{Part, Tool},
     providers::Model,
     questions::{QuestionAnswer, QuestionOption},
@@ -310,6 +311,8 @@ pub struct Session {
     /// One question and its answer: no tool, nothing of what the person set up, and nothing kept. Only for a protocol
     /// that [can](Protocol::answers_bare).
     pub bare: bool,
+    /// What of its own it starts with, when that is not everything.
+    pub context: Option<ContextMode>,
 }
 
 /// The process to start.

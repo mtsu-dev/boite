@@ -7,6 +7,7 @@ use crate::{
     activity::{Activity, Controls, Suggestion},
     branches::ForkOrigin,
     call::{events, methods},
+    context::{Asked, ContextMode},
     json::split,
     messages::Message,
     none,
@@ -44,6 +45,9 @@ pub struct Thread {
     #[serde(default)]
     pub speed: Option<String>,
     pub permission_mode: PermissionMode,
+    /// What it starts with, when that is not everything.
+    #[serde(default)]
+    pub context_mode: Option<ContextMode>,
     pub cwd: String,
     pub branch: Option<String>,
     /// The core made its name up, until there is something to name it after.
@@ -103,8 +107,17 @@ pub struct Thread {
     /// It leaves nothing behind once it is over, and no list shows it.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub incognito: bool,
+    /// The conversation it works for is: it leaves with that one, and no notification or search tells of it.
+    #[serde(default)]
+    pub incognito_parent: bool,
     #[serde(default)]
     pub activity_controls: Option<Controls>,
+    /// A subagent has answered, and what it left running is to wake it. Or was.
+    #[serde(default)]
+    pub background_wait: Option<BackgroundWait>,
+    /// Its subagents that asked something nobody answered yet.
+    #[serde(default)]
+    pub subagent_questions: Vec<Asking>,
     #[serde(default)]
     pub last_user_message_at: Option<Time>,
     pub created_at: Time,
@@ -115,6 +128,13 @@ pub struct Thread {
     pub load: Option<Load>,
     #[serde(default, skip_serializing_if = "none")]
     pub progress: Option<Progress>,
+}
+
+impl Thread {
+    /// Whether what is said in it stays in it: no notification and no search tells of it.
+    pub fn is_private(&self) -> bool {
+        self.incognito || self.incognito_parent
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -223,6 +243,30 @@ pub enum BackgroundKind {
 pub struct BackgroundWork {
     pub kinds: Vec<BackgroundKind>,
     pub since: Time,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum BackgroundWait {
+    Waiting { r#for: String, since: Time, until: Option<Time> },
+    Interrupted { r#for: String, reason: Interruption, at: Time },
+}
+
+/// How work ended without waking the agent that had left it running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Interruption {
+    Cancelled,
+    NoLongerReported,
+    SessionEnded,
+    CoreRestarted,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Asking {
+    pub thread_id: ThreadId,
+    pub title: String,
 }
 
 /// One of them as it was last seen, running or not.
@@ -457,6 +501,8 @@ pub struct CreateParams {
     /// Only in the drafts, in a folder the core makes for it.
     #[serde(default)]
     pub incognito: bool,
+    #[serde(default, skip_serializing_if = "none")]
+    pub context: Option<Asked>,
     /// The caller hears its events at once, without opening it.
     #[serde(default)]
     pub subscribe: bool,

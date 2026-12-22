@@ -12,19 +12,19 @@ pub use away::{archive, erase_incognito, tidy};
 pub use branch::{forget as forget_rewound, fork_aside};
 
 use crate::{
-    App, asks, background,
+    App, asks, background, context,
     error::{Error, Result, refuse},
     hub::{ClientId, Live, Running},
     incognito, messages, projects,
     router::{Ctx, Routes},
     snooze,
     store::{Db, Row, Tx, View},
-    stub, tasks, titles, turns,
+    stub, tasks, team, titles, turns,
     worktrees::{self, Made, New},
 };
 use api::{
     Audience::Watchers,
-    DONE, Json, ThreadId,
+    DONE, Json, ThreadId, Time,
     accounts::Account,
     branches::{Fork, Rewind, Unrewind},
     capabilities::Get as Capabilities,
@@ -33,9 +33,9 @@ use api::{
     projects::Project,
     threads::{
         Archive, Changes, ChangesKind, ChangesParams, Create, CreateFromPrompt, CreateParams, Created, Cursor, Get,
-        GetParams, List, ListChanges, ListParams, MarkRead, MarkReadParams, Opened, Pin, PinParams, Remove, Retitle,
-        Shown, Snapshot, Snooze, Stats, StatsAnswer, Subscribe, Thread, ThreadParams, ThreadStatus, TitleSource,
-        Unsubscribe, Update, UpdateParams, Updated,
+        GetParams, List, ListChanges, ListParams, MarkRead, MarkReadParams, Opened, PermissionMode, Pin, PinParams,
+        Remove, Retitle, Shown, Snapshot, Snooze, Stats, StatsAnswer, Subscribe, Thread, ThreadParams, ThreadStatus,
+        TitleSource, Unsubscribe, Update, UpdateParams, Updated,
     },
     trash::{Deleted, Restore},
     turns::Turn,
@@ -228,24 +228,48 @@ fn add(tx: &mut Tx, asked: CreateParams, cwd: String, own: Option<&Made>) -> Res
     let title = asked.title.filter(|title| !title.trim().is_empty());
     let made_up = asked.worktree.is_some_and(|worktree| worktree.branch.is_none());
     let thread = Thread {
-        id: ThreadId::new(),
         project_id: Some(asked.project_id),
-        parent_thread_id: None,
-        fork_origin: None,
-        // Whoever creates one names it after its first prompt, as this core does.
-        title_source: TitleSource::Prompt,
-        title_state: None,
+        incognito: asked.incognito,
+        // Whoever creates one names it after its first prompt, as this core does: that is nobody's choice of a title.
         title: title.unwrap_or_else(|| UNTITLED.into()),
-        provider_id: asked.provider_id,
-        account_id: account.id,
         model: asked.model,
         effort: asked.effort,
         speed: asked.speed,
         permission_mode: asked.permission_mode.unwrap_or_default(),
-        cwd,
+        context_mode: context::resolve(&*tx.app.providers.get(&account.provider_id)?, asked.context)?,
         branch: own.map(|made| made.branch.clone()),
         branch_naming_pending: made_up,
         worktree_start: own.map(|made| made.start.clone()),
+        ..blank(tx.now, &account, cwd)
+    };
+    let row = open_new(tx, &thread)?;
+    if let Some(client) = tx.client.filter(|_| asked.subscribe) {
+        tx.then(move |app| app.hub.lock().watch(client, Watchers(thread.id)));
+    }
+    Ok(row)
+}
+
+/// A conversation as it begins, before anybody chose more than where it is and who answers.
+pub fn blank(now: Time, account: &Account, cwd: String) -> Thread {
+    Thread {
+        id: ThreadId::new(),
+        project_id: None,
+        parent_thread_id: None,
+        fork_origin: None,
+        title_source: TitleSource::Prompt,
+        title_state: None,
+        title: UNTITLED.into(),
+        provider_id: account.provider_id.clone(),
+        account_id: account.id,
+        model: None,
+        effort: None,
+        speed: None,
+        permission_mode: PermissionMode::default(),
+        context_mode: None,
+        cwd,
+        branch: None,
+        branch_naming_pending: false,
+        worktree_start: None,
         worktree_removed: None,
         folder_gone: None,
         selection_version: 0,
@@ -267,21 +291,32 @@ fn add(tx: &mut Tx, asked: CreateParams, cwd: String, own: Option<&Made>) -> Res
         recovery: None,
         background_work: None,
         pull_request_watches: vec![],
-        incognito: asked.incognito,
+        incognito: false,
+        incognito_parent: false,
         activity_controls: None,
+        background_wait: None,
+        subagent_questions: vec![],
         last_user_message_at: None,
-        created_at: tx.now,
-        updated_at: tx.now,
+        created_at: now,
+        updated_at: now,
         load: None,
         progress: None,
-    };
-    tx.put(&thread)?;
-    let row = row(tx, &thread)?;
-    tx.emit(&Created(row.clone()));
-    if let Some(client) = tx.client.filter(|_| asked.subscribe) {
-        tx.then(move |app| app.hub.lock().watch(client, Watchers(thread.id)));
     }
+}
+
+/// Writes a new conversation, and has every sidebar show it.
+pub fn open_new(tx: &mut Tx, thread: &Thread) -> Result<Json<Thread>> {
+    tx.put(thread)?;
+    let row = row(tx, thread)?;
+    tx.emit(&Created(row.clone()));
     Ok(row)
+}
+
+/// A row as the clients receive it.
+pub fn one(view: &View, id: ThreadId) -> Result<Json<Thread>> {
+    let row = view.one::<String>("SELECT data FROM threads WHERE id = ?1", [id])?;
+    let row = row.ok_or_else(|| Error::missing(Thread::NAME, id))?;
+    Ok(Json::trusted(shown(&row, view.live.get(id))))
 }
 
 fn row(tx: &Tx, thread: &Thread) -> Result<Json<Thread>> {
@@ -300,8 +335,11 @@ fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
     }
     let moves = asked.account_id.filter(|account| *account != thread.account_id);
     let moves = moves.map(|account| tx.get::<Account>(account)).transpose()?;
-    if moves.is_some() {
+    if let Some(account) = &moves {
         refuse_busy(tx, &thread)?;
+        if let Some(context) = &thread.context_mode {
+            context::check(&*tx.app.providers.get(&account.provider_id)?, context)?;
+        }
         turns::review(tx, thread.id);
     }
     edit(tx, asked.thread_id, |thread| {
@@ -382,7 +420,7 @@ pub fn count_asks(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     // Those an agent does not wait for.
     let aside = tx.one::<u32>("SELECT count(*) FROM questions WHERE thread = ?1 AND data ->> 'async'", [thread])?;
     let waits = questions + permissions > aside.unwrap_or(0);
-    tx.edit(thread, |thread: &mut Thread| {
+    let thread = tx.edit(thread, |thread: &mut Thread| {
         thread.open_questions = questions;
         if waits {
             thread.status = ThreadStatus::Waiting;
@@ -390,5 +428,5 @@ pub fn count_asks(tx: &mut Tx, thread: ThreadId) -> Result<()> {
             thread.status = ThreadStatus::Running;
         }
     })?;
-    Ok(())
+    thread.parent_thread_id.map_or(Ok(()), |parent| team::count(tx, parent))
 }

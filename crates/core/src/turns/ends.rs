@@ -6,13 +6,15 @@
 //!
 //! What can go on later is told to [`resume`].
 
-use super::{active, add, compact, new_turn, pump, resume};
-use crate::{accounts::set_status, asks, checkpoints, error::Result, goals, messages, pulls, push, store::Tx, titles};
+use super::{active, add, alone::read_letters, compact, new_turn, pump, resume};
+use crate::{
+    accounts::set_status, asks, checkpoints, error::Result, goals, messages, pulls, push, store::Tx, team, titles,
+};
 use agents::{Failure, Outcome};
 use api::{
     Audience, ThreadId, TurnId,
     accounts::AccountStatus,
-    messages::MessageState,
+    messages::{MessageState, Role},
     threads::{Thread, ThreadStatus},
     turns::{Finished, Operation, Turn, TurnStatus, Usage},
 };
@@ -127,10 +129,13 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
     titles::consider(tx, thread)?;
     goals::ended(tx, &turn)?;
     pump(tx, thread)?;
+    // The one place where whoever waits for the end of a turn hears of it.
+    team::ended(tx, &turn)?;
+    read_letters(tx, thread)?;
     pulls::rested(tx, thread)
 }
 
-/// What a person added and no agent heard is said in turns of its own.
+/// What was added to a turn and no agent heard, by a person or in letters, is said in turns of its own.
 fn carry_over(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let untold =
         "SELECT data ->> '$.Steer.added' FROM commands WHERE thread = ?1 AND data LIKE '{\"Steer\"%' ORDER BY 1";
@@ -138,7 +143,8 @@ fn carry_over(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     tx.execute("DELETE FROM commands WHERE thread = ?1 AND data LIKE '{\"Steer\"%'", [thread])?;
     let thread = tx.get::<Thread>(thread)?;
     for message in untold {
-        let mut next = new_turn(&thread, tx.now, None);
+        let is_letters = messages::head(tx, message)?.role == Role::System;
+        let mut next = new_turn(&thread, tx.now, is_letters.then_some(Operation::Delegation));
         next.queued_at = messages::move_to(tx, message, next.id)?;
         tx.put(&next)?;
     }

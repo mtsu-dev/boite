@@ -14,6 +14,7 @@ use crate::{
     error::{Error, Result},
     goals,
     hub::Live,
+    letters,
     router::Routes,
     store::{Db, Tx, View},
 };
@@ -127,11 +128,21 @@ pub fn answered(db: &Db, turn: TurnId) -> Result<bool> {
     Ok(db.one::<i64>(sql, [turn])?.is_some())
 }
 
-/// What a person added to a turn since it began, which was maybe not a person's doing.
+/// What an agent answered in a turn: the last message that says something.
+pub fn answer(db: &Db, turn: TurnId) -> Result<Option<String>> {
+    let sql = "SELECT group_concat(head ->> 'text', char(10) ORDER BY idx) AS said
+        FROM messages JOIN parts ON message = messages.seq
+        WHERE turn = ?1 AND messages.data ->> 'role' = 'assistant' AND head ->> 'type' = 'text'
+        GROUP BY message HAVING trim(said, char(9, 10, 13, 32)) <> '' ORDER BY message DESC LIMIT 1";
+    Ok(db.one::<String>(sql, [turn])?.map(|said| said.trim().into()))
+}
+
+/// What was added to a turn since it began: by a person, or in letters.
 pub fn added(db: &Db, turn: TurnId) -> Result<Vec<i64>> {
-    let sql = "SELECT seq FROM messages WHERE turn = ?1 AND data ->> 'role' = 'user'
-                AND seq > (SELECT min(seq) FROM messages WHERE turn = ?1) ORDER BY seq";
-    db.all(sql, [turn], |row| row.get(0))
+    let sql = "SELECT messages.seq FROM messages JOIN parts ON message = messages.seq AND idx = 0
+                WHERE turn = ?1 AND (messages.data ->> 'role' = 'user' OR head ->> 'displayText' = ?2)
+                AND messages.seq > (SELECT min(seq) FROM messages WHERE turn = ?1) ORDER BY messages.seq";
+    db.all(sql, (turn, letters::LABEL), |row| row.get(0))
 }
 
 /// Makes a message the prompt of another turn, and tells when it was said.
@@ -337,18 +348,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn what_a_person_adds_comes_after_what_began_the_turn() {
+    fn what_is_added_to_a_turn_comes_after_what_began_it() {
         let db = Db::empty();
-        let say = |turn: TurnId, role: &str| {
+        let say = |turn: TurnId, role: &str, label: Option<&str>| {
             let row = "INSERT INTO messages (data)
                        VALUES (json_object('id', ?1, 'turnId', ?2, 'role', ?3)) RETURNING seq";
-            db.one::<i64>(row, (MessageId::new(), turn, role)).unwrap().unwrap()
+            let message = db.one::<i64>(row, (MessageId::new(), turn, role)).unwrap().unwrap();
+            let part = "INSERT INTO parts (message, idx, head)
+                        VALUES (?1, 0, json_object('type', 'text', 'text', '', 'displayText', ?2)) RETURNING seq";
+            db.one::<i64>(part, (message, label)).unwrap();
+            message
         };
         let (asked, resumed) = (TurnId::new(), TurnId::new());
-        say(asked, "user");
-        say(resumed, "system");
-        say(asked, "assistant");
-        let more = [asked, resumed].map(|turn| say(turn, "user"));
-        assert_eq!([asked, resumed].map(|turn| added(&db, turn).unwrap()), more.map(|seq| vec![seq]));
+        say(asked, "user", None);
+        say(resumed, "system", Some("Resumed after a crash"));
+        say(asked, "assistant", None);
+        let more =
+            [asked, resumed].map(|turn| vec![say(turn, "user", None), say(turn, "system", Some(letters::LABEL))]);
+        say(asked, "system", None);
+        assert_eq!([asked, resumed].map(|turn| added(&db, turn).unwrap()), more);
     }
 }

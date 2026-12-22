@@ -81,14 +81,19 @@ async fn make(app: &'static App, project: &Project, New { branch, title, start }
         Some(start) => start,
         None => newest(&git).await?,
     };
-    let mut path = storage(app, project).await?.join(slug(&branch));
-    if fs::try_exists(&path).await? {
-        path.set_file_name(format!("{}-{}", slug(&branch), random()));
-    }
-    let path = path.to_string_lossy().into_owned();
+    let path = place(app, project, &branch).await?.to_string_lossy().into_owned();
     let _alone = app.repositories.lock(PathBuf::from(&project.path)).await;
     git.within(CHECKOUT).run(["worktree", "add", "--no-track", "-b", &branch, &path, &start.commit]).await?;
     Ok(Made { path, branch, start })
+}
+
+/// Where the worktree of a branch goes.
+pub async fn place(app: &'static App, project: &Project, branch: &str) -> Result<PathBuf> {
+    let mut path = storage(app, project).await?.join(slug(branch));
+    if fs::try_exists(&path).await? {
+        path.set_file_name(format!("{}-{}", slug(branch), random()));
+    }
+    Ok(path)
 }
 
 /// A branch name a person chose, if git agrees and none has it.
@@ -229,7 +234,8 @@ pub async fn ready(app: &'static App, thread: ThreadId, turn: Option<TurnId>) ->
         return Ok(thread);
     }
     let project = app.read(|view| thread.project_id.map(|project| view.get::<Project>(project)).transpose())?;
-    if !there && !back(app, project.as_ref(), &thread).await? {
+    let back = if there { Some(None) } else { back(app, project.as_ref(), &thread).await? };
+    let Some(start) = back else {
         let worktree = match &project {
             Some(project) => {
                 Git::at(&project.path).ask(["rev-parse", "--git-dir"]).await.is_ok_and(|dir| dir.is_some())
@@ -242,33 +248,43 @@ pub async fn ready(app: &'static App, thread: ThreadId, turn: Option<TurnId>) ->
             threads::edit(tx, thread.id, |thread| thread.folder_gone = Some(gone))
         })?;
         refuse!("{}", files::gone(Path::new(&thread.cwd)));
-    }
+    };
     app.write(|tx| {
         tx.edit(thread.id, |thread: &mut Thread| {
+            if let Some(commit) = start {
+                thread.worktree_start = Some(Start { commit, fallback: None });
+            }
             thread.folder_gone = None;
             thread.worktree_removed = None;
         })
     })
 }
 
-/// Checks the branch of a conversation out again, where its worktree was.
-async fn back(app: &'static App, project: Option<&Project>, thread: &Thread) -> Result<bool> {
-    let (Some(project), Some(branch)) = (project, &thread.branch) else { return Ok(false) };
+/// Checks the branch of a conversation out where its worktree was, or is to be. Gives the commit it starts from when the
+/// branch is new, and `None` when it cannot.
+async fn back(app: &'static App, project: Option<&Project>, thread: &Thread) -> Result<Option<Option<String>>> {
+    let (Some(project), Some(branch)) = (project, &thread.branch) else { return Ok(None) };
     let git = Git::at(&project.path).within(CHECKOUT);
     let exists = matches!(commit(&git, &format!("refs/heads/{branch}")).await, Ok(Some(_)));
     let mut args = vec!["worktree", "add", "--force"];
-    let start;
+    let mut start = None;
     if exists {
         args.extend([&*thread.cwd, branch]);
+    } else if let Some(parent) = thread.parent_thread_id {
+        // What its parent has now, for a subagent: its first turn, or one after it left nothing.
+        let parent = app.read(|view| view.get::<Thread>(parent))?;
+        let head = start.insert(Git::at(&parent.cwd).line(["rev-parse", "HEAD"]).await?);
+        args.extend(["--no-track", "-b", branch, &thread.cwd, head]);
     } else if thread.worktree_removed.as_ref().is_some_and(|removed| removed.branch_deleted) {
         // All it had is in the default branch by now.
-        start = newest(&git).await?.commit;
-        args.extend(["--no-track", "-b", branch, &thread.cwd, &start]);
+        let head = start.insert(newest(&git).await?.commit);
+        args.extend(["--no-track", "-b", branch, &thread.cwd, head]);
     } else {
-        return Ok(false);
+        return Ok(None);
     }
     let _alone = app.repositories.lock(PathBuf::from(&project.path)).await;
-    Ok(git.ask(args).await?.is_some())
+    let made = git.ask(args).await?.is_some();
+    Ok(made.then_some(start))
 }
 
 /// A person says where a conversation whose folder is gone works from now on.

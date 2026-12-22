@@ -4,7 +4,7 @@
 
 mod make;
 
-pub use make::{Made, New, add, name_branch, ready};
+pub use make::{Made, New, add, name_branch, place, ready};
 
 use crate::{
     App,
@@ -13,7 +13,8 @@ use crate::{
     router::{Ctx, Routes},
     snapshot::Repository,
     store::Tx,
-    threads,
+    team::Left,
+    threads, turns,
 };
 use api::{
     Empty, ThreadId, Time,
@@ -242,8 +243,39 @@ async fn retire(app: &'static App, project: &Project, worktree: &Worktree, actio
             reason: RemovedBecause::Clean,
             removed_at: tx.now,
         };
+        // An agent that is kept ready there has lost its folder.
+        turns::review(tx, thread);
         threads::edit(tx, thread, |thread| thread.worktree_removed = Some(removed)).map(drop)
     })
+}
+
+/// What a subagent that has ended leaves in its worktree. When that is nothing, the worktree goes.
+pub async fn leave(app: &'static App, thread: &Thread) -> Result<Left> {
+    let (Some(start), Some(project)) = (&thread.worktree_start, thread.project_id) else {
+        return Ok(Left::default());
+    };
+    let git = Git::at(&thread.cwd);
+    let dirty = !git.run(["status", "--porcelain", "-z"]).await?.is_empty();
+    let commits = git.line(["rev-list", "--count", &format!("{}..HEAD", start.commit)]).await?;
+    let commits = commits.parse().unwrap_or_default();
+    let project = app.read(|view| view.get::<Project>(project))?;
+    let again = app.read(|view| Ok(!turns::active(view, thread.id)?.is_empty()))?;
+    if commits > 0 || dirty || again || project.auto_remove_worktrees == Some(false) {
+        return Ok(Left { commits, dirty, error: None });
+    }
+    let worktree = Worktree {
+        path: thread.cwd.clone(),
+        branch: thread.branch.clone(),
+        dirty,
+        unmerged: false,
+        applied: false,
+        missing: false,
+        thread_id: Some(thread.id),
+        thread_title: None,
+        thread_archived: false,
+    };
+    retire(app, &project, &worktree, Action::Remove).await?;
+    Ok(Left::default())
 }
 
 /// An archived conversation has had its time: its worktree goes, if nothing would be lost.

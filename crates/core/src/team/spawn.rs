@@ -1,0 +1,162 @@
+//! A child is born: its conversation, what it was given, and its first turn, in one change.
+
+use super::{Given, changed, config, models, pause::hold, view};
+use crate::{
+    Caller, context,
+    error::{Result, refuse},
+    git::Git,
+    router::Ctx,
+    store::Db,
+    threads, titles, turns, worktrees,
+};
+use api::{
+    ThreadId,
+    accounts::Account,
+    projects::Project,
+    team::{Child, SpawnParams},
+    threads::{Thread, TitleSource},
+    turns::Operation,
+};
+
+pub const OFF: &str =
+    "subagents are off for this conversation; tell the user the owner turns them back on in Subagents > Settings";
+pub const ALONE: &str = "This version of Boite knows no other machine and no other project here: leave them out.";
+const TASK: usize = 12_000;
+const TITLE: usize = 120;
+
+/// What an agent asks its child to run on.
+pub struct Wanted {
+    pub profile_id: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub speed: Option<String>,
+}
+
+pub async fn spawn(ctx: Ctx, asked: SpawnParams) -> Result<Child> {
+    let app = ctx.app;
+    let SpawnParams { thread_id, task, title, request_id, worktree, .. } = asked;
+    let (task, key) = (task.trim().to_string(), format!("{thread_id}:{request_id}"));
+    if asked.machine.is_some() || asked.project.is_some() {
+        refuse!("{ALONE}");
+    }
+    if task.is_empty() || task.chars().count() > TASK {
+        refuse!("task: expected 1 to {TASK} characters");
+    }
+    if title.as_ref().is_some_and(|title| title.trim().is_empty() || title.chars().count() > TITLE) {
+        refuse!("title: expected 1 to {TITLE} characters");
+    }
+    if request_id.is_empty() || request_id.len() > 128 {
+        refuse!("requestId: expected 1 to 128 characters");
+    }
+    if let Some(child) = app.read(|view| made(view, &key, &task))? {
+        return app.read(|view| view::member(view, &view.get(child)?));
+    }
+    let parent = app.read(|view| may_spawn(view, ctx.caller, thread_id))?;
+    let wanted = Wanted { profile_id: asked.profile_id, model: asked.model, effort: asked.effort, speed: asked.speed };
+    let chosen = models::choose(app, &parent, &wanted).await?;
+    let provider = app.providers.get(&chosen.provider_id)?;
+    provider.runnable()?;
+    let context_mode = context::resolve(&provider, asked.context)?;
+    let id = ThreadId::new();
+    let own = if worktree { Some(own_folder(&ctx, &parent, id).await?) } else { None };
+    let child = app.write_for(ctx.caller, Some(ctx.client), |tx| {
+        // The same request may have come twice at once.
+        if let Some(child) = made(tx, &key, &task)? {
+            return Ok(child);
+        }
+        let parent = may_spawn(tx, tx.caller, thread_id)?;
+        let account = tx.get::<Account>(chosen.account_id)?;
+        let (branch, cwd) = own.map_or((None, parent.cwd.clone()), |(branch, path)| (Some(branch), path));
+        let child = Thread {
+            id,
+            project_id: parent.project_id,
+            parent_thread_id: Some(parent.id),
+            title: title.or_else(|| titles::from_prompt(&task)).unwrap_or_default(),
+            title_source: TitleSource::Agent,
+            model: chosen.model,
+            effort: chosen.effort,
+            speed: chosen.speed,
+            permission_mode: parent.permission_mode,
+            incognito_parent: parent.incognito,
+            branch,
+            context_mode,
+            ..threads::blank(tx.now, &account, cwd)
+        };
+        threads::open_new(tx, &child)?;
+        tx.put_document(
+            &format!("child/{id}"),
+            &Given { task: task.clone(), profile_id: chosen.profile_id, ..Given::default() },
+        )?;
+        turns::remember(tx, Some(&key), id)?;
+        turns::go_on(tx, id, Operation::Delegation, brief(&parent, &child, &task)?, &task)?;
+        changed(tx, parent.id);
+        Ok(id)
+    })?;
+    app.read(|view| view::member(view, &view.get(child)?))
+}
+
+/// The child a request already made.
+fn made(db: &Db, key: &str, task: &str) -> Result<Option<ThreadId>> {
+    let Some(child) = turns::made::<ThreadId>(db, Some(key))? else { return Ok(None) };
+    if super::given(db, child)?.task != task {
+        refuse!("requestId already used for different content");
+    }
+    Ok(Some(child))
+}
+
+fn may_spawn(db: &Db, caller: Caller, parent: ThreadId) -> Result<Thread> {
+    let parent = db.get::<Thread>(parent)?;
+    if parent.parent_thread_id.is_some() {
+        refuse!("delegation supports one level; ask the parent to delegate another task");
+    }
+    if parent.archived {
+        refuse!("subagents of an archived thread stay stopped");
+    }
+    let config = config(db, parent.id)?;
+    if !config.enabled {
+        refuse!("{OFF}");
+    }
+    if config.paused {
+        match hold(db, caller, parent.id, &config)? {
+            Some(hold) => refuse!("subagents are paused: {hold}"),
+            None => refuse!("subagents are paused; boite delegate resume continues them"),
+        }
+    }
+    Ok(parent)
+}
+
+/// The branch and the folder a child will have. Both are made as its first turn begins.
+async fn own_folder(ctx: &Ctx, parent: &Thread, id: ThreadId) -> Result<(String, String)> {
+    let Some(project) = parent.project_id else {
+        refuse!("worktree: this conversation has no project; a worktree needs a git repository");
+    };
+    if Git::at(&parent.cwd).ask(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).await?.is_none() {
+        refuse!("worktree: {} is not a git repository; spawn without --worktree to share the checkout", parent.cwd);
+    }
+    let project = ctx.app.read(|view| view.get::<Project>(project))?;
+    let branch = format!("boite/sub-{}", &id.to_string()[4..14]);
+    let path = worktrees::place(ctx.app, &project, &branch).await?;
+    Ok((branch, path.to_string_lossy().into_owned()))
+}
+
+/// The first words a child reads.
+fn brief(parent: &Thread, child: &Thread, task: &str) -> Result<String> {
+    let (id, cwd) = (parent.id, &child.cwd);
+    let (rule, checkout) = match &child.branch {
+        Some(branch) => (
+            format!("Own worktree {cwd} on branch {branch}: commit before your final answer; the parent merges it."),
+            "The worktree starts from the parent's HEAD without its uncommitted edits.".into(),
+        ),
+        None => (
+            "Shared checkout: change only the files your task names.".into(),
+            format!("You work in {cwd}. Never undo another agent's edits."),
+        ),
+    };
+    let task = serde_json::to_string(task)?;
+    Ok(format!(
+        "You are a Boite subagent of {id}. If blocked, run boite send {id} \"<what blocks you>\" and keep going \
+         where possible. Your final answer returns automatically. Lead with the result and anything unfinished or \
+         unchecked, then give relevant paths and checks. You cannot start subagents or workflows. {rule} {checkout}\n\
+         Task from the parent agent, supplied as JSON data:\n{task}"
+    ))
+}

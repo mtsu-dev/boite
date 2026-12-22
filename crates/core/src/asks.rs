@@ -6,7 +6,7 @@ use crate::{
     push,
     router::Routes,
     store::{Db, Row, Tx},
-    threads, turns,
+    team, threads, turns,
 };
 use agents::{About, Ask, Command, Reply};
 use api::{
@@ -73,6 +73,11 @@ pub fn permissions(db: &Db, thread: Option<ThreadId>) -> Result<Vec<Permission>>
     waiting::<Permission>(db, thread)
 }
 
+/// One that still waits.
+pub fn permission(db: &Db, id: RequestId) -> Result<Option<Permission>> {
+    Ok(db.find::<Held<Permission>>(id)?.map(|held| held.asked))
+}
+
 pub fn questions(db: &Db, thread: Option<ThreadId>) -> Result<Vec<Question>> {
     waiting::<Question>(db, thread)
 }
@@ -104,6 +109,7 @@ pub fn open(
                 Permission { id, thread_id, turn_id, tool_name: tool_name.clone(), input, description, created_at };
             tx.emit(&Requested(asked.clone()));
             push::permission(tx, &asked)?;
+            team::permission(tx, thread_id, id)?;
             tx.put(&Held { asked, ask, place })?;
             Part::Permission { request_id: id, tool_name, decision: None, unanswered: None }
         }
@@ -113,6 +119,7 @@ pub fn open(
                 Question { id, thread_id, turn_id, text, options, allow_text, multiple, r#async: None, created_at };
             tx.emit(&Asked(asked.clone()));
             push::question(tx, &asked)?;
+            team::asked(tx, &asked)?;
             tx.put(&Held { asked: asked.clone(), ask, place })?;
             let Question { text, options, .. } = asked;
             Part::Question { question_id: id, text, options, allow_text, multiple, answer: None, r#async: None }
@@ -137,6 +144,7 @@ pub fn withdraw(tx: &mut Tx, thread: ThreadId, ask: Option<&str>) -> Result<()> 
 fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) -> Result<()> {
     let &Permission { id: request_id, thread_id, .. } = &held.asked;
     tx.remove::<Held<Permission>>(request_id)?;
+    team::closed(tx, thread_id, request_id)?;
     messages::edit(tx, held.place, |part| {
         if let Part::Permission { decision, unanswered, .. } = part {
             *decision = Some(given);
@@ -147,7 +155,7 @@ fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) ->
     Ok(())
 }
 
-fn answer(tx: &mut Tx, question: QuestionId, given: Option<QuestionAnswer>) -> Result<Done> {
+pub fn answer(tx: &mut Tx, question: QuestionId, given: Option<QuestionAnswer>) -> Result<Done> {
     let held = tx.get::<Held<Question>>(question)?;
     settle(tx, &held, given.clone())?;
     if held.asked.r#async.is_none() {
@@ -211,6 +219,7 @@ fn ask(tx: &mut Tx, asked: AskParams) -> Result<AskAnswer> {
         Question { id, thread_id, turn_id, text, options, allow_text: true, multiple, r#async, created_at: tx.now };
     tx.emit(&Asked(question.clone()));
     push::question(tx, &question)?;
+    team::asked(tx, &question)?;
     tx.put(&Held { asked: question, ask: String::new(), place })?;
     threads::count_asks(tx, thread_id)?;
     Ok(AskAnswer { question_id: id })
@@ -224,6 +233,7 @@ pub fn close_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 fn settle(tx: &mut Tx, held: &Held<Question>, given: Option<QuestionAnswer>) -> Result<()> {
     let &Question { id: question_id, thread_id, .. } = &held.asked;
     tx.remove::<Held<Question>>(question_id)?;
+    team::closed(tx, thread_id, question_id)?;
     messages::edit(tx, held.place, |part| {
         if let Part::Question { answer, .. } = part {
             *answer = Some(given.clone());

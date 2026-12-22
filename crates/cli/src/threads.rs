@@ -3,6 +3,7 @@
 use crate::{
     ask,
     commands::{Boite, Said},
+    delegate,
 };
 use anyhow::{Context, Result, bail};
 use api::{
@@ -136,7 +137,8 @@ pub async fn new(boite: Boite) -> Result<Said> {
     let account = account.with_context(|| format!("no account for {}", provider.unwrap_or("any agent".into())))?;
     let params = json!({
         "projectId": project, "providerId": account.provider_id, "accountId": account.id, "model": model,
-        "effort": boite.args.text("--effort"), "title": boite.args.text("--title"),
+        "effort": boite.args.text("--effort"), "speed": boite.args.text("--speed"), "context": delegate::context(&boite.args)?,
+        "title": boite.args.text("--title"),
         "permissionMode": last.map(|thread| thread.permission_mode).unwrap_or_default(),
     });
     let thread = boite.call::<Create>(serde_json::from_value(params)?).await?.read()?;

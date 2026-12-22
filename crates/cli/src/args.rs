@@ -16,6 +16,20 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--title", true),
     ("--model", true),
     ("--effort", true),
+    ("--speed", true),
+    ("--profile", true),
+    ("--worktree", false),
+    ("--context", true),
+    ("--keep", true),
+    ("--drop", true),
+    ("--tools", true),
+    ("--rules", true),
+    ("--rules-file", true),
+    ("--request-id", true),
+    ("--refresh", false),
+    ("--details", false),
+    ("--timeout", true),
+    ("--limit", true),
 ];
 /// Those that say how to answer and for whom: every command takes them.
 const COMMON: &[&str] = &["--json", "--thread", "--data-dir"];

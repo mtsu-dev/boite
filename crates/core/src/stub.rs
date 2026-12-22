@@ -30,12 +30,6 @@ const ANSWERS: &[(&str, &str)] = &[
                 "choosesChannel":false,"movedToRelease":null,"pendingMove":null,"blocked":null}"#
         ),
     ),
-    (
-        "delegation.get",
-        r#"{"rootThreadId":"","settlement":"settled","config":{"enabled":false,"paused":false,"profiles":[],"anyModel":true},
-            "defaultRoute":null,"defaultApplies":false,"agents":[],"nativeAgents":[],"messages":[],"turnsUsed":0,
-            "usage":{"inputTokens":0,"outputTokens":0,"cacheReadTokens":0,"cacheWriteTokens":0,"costUsdEquivalent":null}}"#,
-    ),
     ("drafts.media", "{}"),
     ("devices.sessions", r#"{"sessions":[],"control":{}}"#),
     ("group.get", "null"),
@@ -51,17 +45,14 @@ const ANSWERS: &[(&str, &str)] = &[
 
 /// What a client expects of a conversation's row and this core does not keep yet.
 pub const THREAD: &str = concat!(
-    r#"{"incognitoParent":false"#,
-    r#","promptCache":null"#,
+    r#"{"promptCache":null"#,
     r#","requestSince":null"#,
     r#","waited":null"#,
-    r#","backgroundWait":null"#,
     r#","agentDoneAt":null"#,
     r#","pendingMove":null"#,
     r#","machineMove":null"#,
     r#","moveNote":null"#,
     r#","pendingAnswers":[]"#,
-    r#","subagentQuestions":[]"#,
     "}"
 );
 

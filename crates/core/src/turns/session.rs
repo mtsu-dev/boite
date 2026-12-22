@@ -6,12 +6,13 @@
 
 use super::{
     Turn, active,
+    alone::slip_letters,
     ends::{Again, End, end},
     run::Run,
     stop_all,
 };
 use crate::{
-    App, accounts, agent, attachments, background,
+    App, accounts, agent, attachments, background, context,
     error::{Error, Result, log},
     guide,
     providers::updates,
@@ -168,6 +169,7 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
     let account = db.get::<Account>(execution.account_id)?;
     let (protocol, program) = provider.runnable()?;
     accounts::prepare(&provider, &account);
+    let guide = guide::instructions(db, &thread)?;
     let session = Session {
         program: program.into(),
         args: provider.args.clone(),
@@ -179,7 +181,8 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
         resume: thread.session_id,
         resume_at: thread.session_resume_at,
         home: account.isolation_dir.clone(),
-        instructions: guide::INSTRUCTIONS.into(),
+        instructions: context::instructions(thread.context_mode.as_ref(), guide),
+        context: thread.context_mode,
         bare: false,
     };
     Ok((protocol, session, provider.env(account.isolation_dir.as_deref())))
@@ -325,8 +328,9 @@ impl Agent {
         self.commit(|run, codec, tx| {
             let mut out = Out::default();
             let thread = tx.get::<Thread>(run.thread)?;
-            // Put away, or gone back to before what this one knows.
-            full = full || thread.archived || thread.session_generation != run.generation;
+            // Put away, without its folder, or gone back to before what this one knows.
+            let moved = thread.session_generation != run.generation;
+            full = full || thread.archived || thread.worktree_removed.is_some() || moved;
             let rests = run.turn.is_none() && run.background.is_empty();
             full = full || rests && updates::is_held(tx.app, &thread.provider_id);
             // What a person adds comes after what it is added to.
@@ -360,6 +364,11 @@ impl Agent {
                 }
                 codec.command(command, &mut out);
                 tx.execute("DELETE FROM commands WHERE seq = ?1", [seq])?;
+            }
+            if let Some(turn) = run.turn.filter(|_| codec.steers() && !full && !run.interrupted)
+                && let Some(letters) = slip_letters(tx, &thread, turn)?
+            {
+                codec.command(letters, &mut out);
             }
             Ok(out)
         })?;

@@ -1,14 +1,15 @@
 //! Turns that no person asked for: the agent goes on because something it left running ended, or because it had asked
 //! to be [woken](wake), or because a goal or a loop [is not over](go_on_alone).
 
-use super::{active, asked, check, check_images, new_turn, pump, run::Run, say, started, stop};
+use super::{active, asked, check, check_images, new_turn, pump, review, run::Run, say, started, stop};
 use crate::{
     error::Result,
-    goals, messages,
+    goals, letters, messages,
     store::Tx,
     threads,
     timers::{self, Timer},
 };
+use agents::{Command, Prompt};
 use api::{
     ThreadId, Time, TurnId,
     activity::ActivityTurn,
@@ -27,8 +28,7 @@ const GRACE: Duration = Duration::from_secs(30);
 /// Writes a turn whose first words are not a person's.
 pub fn add(tx: &mut Tx, thread: ThreadId, operation: Operation, text: String, label: &str) -> Result<Turn> {
     let turn = new_turn(&tx.get(thread)?, tx.now, Some(operation));
-    let more = [("displayText".to_string(), json!(label))].into_iter().collect();
-    say(tx, &turn, Role::System, &[Part::Text(Text { text, more, ..Text::default() })])?;
+    say(tx, &turn, Role::System, &[labelled(text, label)])?;
     tx.put(&turn)?;
     Ok(turn)
 }
@@ -72,6 +72,40 @@ pub fn stop_own(tx: &mut Tx, thread: ThreadId, own: ActivityTurn) -> Result<()> 
         }
     }
     Ok(())
+}
+
+/// Has the agent of a conversation read the letters that wait for it: now if it takes additions to its turn, else in a
+/// turn of its own once it is free.
+pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    if !letters::waits(tx, thread)? {
+        return Ok(());
+    }
+    if !active(tx, thread)?.is_empty() {
+        review(tx, thread);
+        return Ok(());
+    }
+    let reader = tx.get::<Thread>(thread)?;
+    // One that waits to try again will read them after that.
+    if reader.retry.is_none()
+        && let Some(prompt) = letters::take(tx, &reader, true)?
+    {
+        go_on(tx, thread, Operation::Delegation, prompt, letters::LABEL)?;
+    }
+    Ok(())
+}
+
+/// The letters that wait for an agent in the middle of a turn, as an addition to it.
+pub fn slip_letters(tx: &mut Tx, thread: &Thread, turn: TurnId) -> Result<Option<Command>> {
+    let Some(text) = letters::take(tx, thread, false)? else { return Ok(None) };
+    let turn = tx.get::<Turn>(turn)?;
+    let added = Some(say(tx, &turn, Role::System, &[labelled(text.clone(), letters::LABEL)])?);
+    Ok(Some(Command::Steer(Prompt { text, added, ..Prompt::default() })))
+}
+
+/// Words of the core, of which a person sees only what they are about.
+fn labelled(text: String, label: &str) -> Part {
+    let more = [("displayText".to_string(), json!(label))].into_iter().collect();
+    Part::Text(Text { text, more, ..Text::default() })
 }
 
 /// The agent has started a turn by itself. One that it was about to be given waits behind it.

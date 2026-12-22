@@ -6,6 +6,7 @@ use crate::{
     error::Result,
     goals, messages,
     store::{Db, Tx},
+    team,
 };
 use agents::Background;
 use api::{
@@ -104,6 +105,7 @@ fn finish(
         return Ok(());
     }
     let now = tx.now;
+    team::work_ended(tx, thread, &gone, reason)?;
     let mut all = ended(tx, thread)?;
     all.extend(gone.into_iter().map(|record| BackgroundRecord {
         state,

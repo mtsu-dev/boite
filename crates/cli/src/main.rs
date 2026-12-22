@@ -3,6 +3,7 @@
 mod args;
 mod ask;
 mod commands;
+mod delegate;
 mod place;
 mod pulls;
 mod threads;

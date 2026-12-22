@@ -44,6 +44,19 @@ pub fn blind(db: &Db, provider: &Provider, account: AccountId, model: Option<&st
     Ok(provider.models.iter().chain(&listed).find(blind).map(|model| model.name.clone()))
 }
 
+/// Whether the file of a provider names its models. One that only has a `default` leaves the list to the agent.
+pub fn are_named(provider: &Provider) -> bool {
+    provider.models.iter().any(|model| model.id != "default")
+}
+
+/// The models of an account, or `None` for as long as its agent has not listed them.
+pub fn offered(db: &Db, provider: &Provider, account: AccountId) -> Result<Option<Vec<Model>>> {
+    if are_named(provider) {
+        return Ok(Some(provider.models.clone()));
+    }
+    Ok(kept(db, account)?.map(|kept| kept.models.read()).transpose()?)
+}
+
 pub async fn probe(ctx: Ctx, asked: ProbeParams) -> Result<Catalog> {
     let app = ctx.app;
     let provider = app.providers.get(&asked.provider_id)?;
@@ -53,8 +66,7 @@ pub async fn probe(ctx: Ctx, asked: ProbeParams) -> Result<Catalog> {
         refuse!("The account {} is not one of {}.", account.label, provider.name);
     }
     provider.runnable()?;
-    // A file that only has a `default` leaves the list to the agent.
-    if provider.models.iter().any(|model| model.id != "default") {
+    if are_named(&provider) {
         return Ok(Catalog { models: Json::new(&provider.models), probed_at: Time::now() });
     }
     match kept {

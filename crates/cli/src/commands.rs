@@ -1,7 +1,7 @@
 //! The commands an agent and its owner type. A new one is a function in the file of its family, and its line in
 //! [`COMMANDS`], which also is the help.
 
-use crate::{args::Args, ask, place, pulls, threads, todos};
+use crate::{args::Args, ask, delegate, place, pulls, threads, todos};
 use anyhow::{Context, Result, anyhow, bail};
 use api::{Method, ThreadId, agent::env as names};
 use client::Client;
@@ -37,10 +37,24 @@ const COMMANDS: &[Command] = commands! {
     "projects add" "<folder> [--name <n>]" ["--name"] place::add, "make a folder a project (owner only)";
     "threads" "[list] [--project <p>] [--archived]" ["--project" "--archived"] threads::list, "every thread, the last to move first (owner only)";
     "threads read" "<id> [--last <n>]" ["--last"] threads::read, "what was said in a thread (owner only)";
-    "thread new" "<project> <prompt> [--title <t>] [--model <provider/model>] [--effort <e>]" ["--title" "--model" "--effort"] threads::new, "start a thread (owner only)";
+    "thread new" "<project> <prompt> [--title <t>] [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>]"
+        ["--title" "--model" "--effort" "--speed" "--context" "--keep" "--drop" "--tools" "--rules" "--rules-file"]
+        threads::new, "start a thread (owner only)";
     "thread show" "<id>" [] threads::show, "state, questions, permissions and last answer (owner only)";
     "thread rename|title" "<id> <title>" [] threads::rename, "give a thread another title (owner only)";
     "thread done" "<id>" [] threads::done, "put a thread that is not at work away (owner only)";
+    "delegate models" "[--refresh]" ["--refresh"] delegate::models, "the models, reasoning levels and speeds a subagent can use";
+    "delegate spawn" "<brief> [--model <provider/model>] [--effort <level>] [--speed <tier>] [--profile <id>] [--title <t>] [--worktree] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>] [--request-id <id>]"
+        ["--model" "--effort" "--speed" "--profile" "--title" "--worktree" "--context" "--keep" "--drop" "--tools" "--rules" "--rules-file" "--request-id"]
+        delegate::spawn, "give a subagent a bounded job and get its result as a message";
+    "delegate list|status" "[--details]" ["--details"] delegate::list, "every subagent: state, model, time";
+    "delegate send" "<thread-id> <text> [--request-id <id>]" ["--request-id"] delegate::send, "write to a subagent or to your parent";
+    "delegate stop" "[thread-id]" [] delegate::stop, "stop one subagent, or all of them and pause the team";
+    "delegate resume" "[thread-id]" [] delegate::resume, "continue stopped subagents, or one";
+    "delegate wait" "[thread-id] [--timeout <seconds>]" ["--timeout"] delegate::wait, "block until subagents finish or one asks something";
+    "delegate result" "<thread-id> <turn> [offset] [--limit <characters>]" ["--limit"] delegate::result, "a page of what a subagent answered";
+    "delegate profiles" "" [] delegate::profiles, "the owner's named routes";
+    "send" "<to> <text> [--request-id <id>]" ["--request-id"] delegate::send, "write to a subagent, to your parent, or to whoever wrote a message";
     "ask" "<question> [option ...] [--multiple]" ["--multiple"] ask::ask, "ask while you work: the answer arrives as a message";
     "ask list" "" [] ask::list, "the questions of this thread that wait";
     "pr" "[list|refresh]" [] pulls::list, "the linked pull requests of this thread, read again with refresh";

@@ -452,6 +452,8 @@ impl Run {
         if let Some((entry, session_id)) = self.resume_at.take().zip(tx.get::<Thread>(self.thread)?.session_id) {
             tx.edit(turn, |turn: &mut Turn| turn.checkpoint = Some(Checkpoint { session_id, entry }))?;
         }
+        // Whoever hears of this end asks what is left running.
+        tx.put(&*self)?;
         if tx.get::<Thread>(self.thread)?.archived {
             background::cancel(tx, self.thread, &mut self.background)?;
         }

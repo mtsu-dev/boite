@@ -5,6 +5,7 @@
 
 use super::{
     add,
+    alone::read_letters,
     ends::{self, Again, End, can_resume},
     made, new_turn, opening, pump, remember, run, say,
 };
@@ -13,11 +14,12 @@ use crate::{
     goals, messages,
     settings::settings,
     store::{Db, Tx},
+    team,
     timers::{self, Timer},
 };
 use agents::{Command, Failure, Outcome, Prompt};
 use api::{
-    ThreadId, Time,
+    ThreadId, Time, TurnId,
     messages::{Part, Role, Text},
     threads::{Phase, Thread, ThreadParams, ThreadStatus},
     turns::{
@@ -112,7 +114,7 @@ pub fn tell_again(tx: &mut Tx, turn: &Turn) -> Result<bool> {
     if was_told || !can_resume(turn) {
         return Ok(false);
     }
-    // What a person added since was maybe told to the one that is gone.
+    // What was added since was maybe told to the one that is gone.
     tx.execute("DELETE FROM commands WHERE thread = ?1", [thread])?;
     super::tell(tx, thread, &opening(tx, turn)?)?;
     messages::added(tx, turn.id)?.into_iter().try_for_each(|message| add(tx, thread, message))?;
@@ -182,13 +184,13 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
             "Resumed after a crash",
         ),
     };
-    go_on(tx, &thread, &turn, lead, label).map(drop)
+    take_up(tx, &thread, &turn, lead, label).map(drop)
 }
 
 /// Another turn takes up the work of one that was cut.
-fn go_on(tx: &mut Tx, thread: &Thread, cut: &Turn, lead: &str, label: &str) -> Result<Turn> {
+pub fn take_up(tx: &mut Tx, thread: &Thread, cut: &Turn, lead: &str, label: &str) -> Result<Turn> {
     let key = format!("resume/{}", cut.id);
-    if let Some(turn) = made(tx, Some(&key))? {
+    if let Some(turn) = made::<TurnId>(tx, Some(&key))? {
         return tx.get(turn);
     }
     let turn = new_turn(thread, tx.now, Some(Operation::Resume));
@@ -219,7 +221,7 @@ fn go_on(tx: &mut Tx, thread: &Thread, cut: &Turn, lead: &str, label: &str) -> R
 
 /// A person goes on with the last turn, whatever was planned for it.
 pub fn resume(tx: &mut Tx, asked: ResumeParams) -> Result<Turn> {
-    if let Some(turn) = made(tx, Some(&format!("resume/{}", asked.turn_id)))? {
+    if let Some(turn) = made::<TurnId>(tx, Some(&format!("resume/{}", asked.turn_id)))? {
         return tx.get(turn);
     }
     let thread = tx.get::<Thread>(asked.thread_id)?;
@@ -243,10 +245,10 @@ pub fn resume(tx: &mut Tx, asked: ResumeParams) -> Result<Turn> {
     };
     let lead =
         if limited { format!("A usage limit interrupted the previous turn. {CARRY_ON}") } else { CARRY_ON.into() };
-    go_on(tx, &thread, &cut, &lead, "Resumed interrupted work")
+    take_up(tx, &thread, &cut, &lead, "Resumed interrupted work")
 }
 
-fn last(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
+pub fn last(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
     Ok(db.rows("WHERE thread = ?1 ORDER BY queued DESC, rowid DESC LIMIT 1", [thread])?.pop())
 }
 
@@ -270,7 +272,11 @@ pub fn recover(tx: &mut Tx, asked: RecoverParams) -> Result<Turn> {
 pub fn cancel(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Cancelled> {
     let Some(retry) = tx.get::<Thread>(thread_id)?.retry else { return Ok(Cancelled { cancelled: false }) };
     tx.edit(thread_id, |thread: &mut Thread| thread.retry = None)?;
-    if retry.kind == RetryKind::Capacity {
+    if retry.kind != RetryKind::Capacity {
+        let turn = tx.get(retry.turn_id)?;
+        team::ended(tx, &turn)?;
+        read_letters(tx, thread_id)?;
+    } else {
         let message = tx.document::<Trouble>(&document(thread_id))?.refusal;
         ends::end(tx, retry.turn_id, End::Said(Outcome::Failed { why: Failure::Other, message }), None)?;
     }

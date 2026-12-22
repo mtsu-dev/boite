@@ -1,6 +1,6 @@
 //! Folders: what is in them, what changed, and the ones conversations get for themselves.
 
-use crate::core::{Core, Folder};
+use crate::core::{Core, Folder, record};
 use api::{
     Method, Problem, ThreadId, TurnId, accounts,
     branches::{self, FilesStatus},
@@ -23,7 +23,7 @@ use std::{
 };
 
 /// Git as a person who set nothing up has it.
-fn git(folder: &Path, args: &[&str]) -> String {
+pub fn git(folder: &Path, args: &[&str]) -> String {
     let identity = ["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "-c", "init.defaultBranch=main"];
     let output = Command::new("git").current_dir(folder).args(identity).args(args).output().unwrap();
     assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
@@ -36,7 +36,7 @@ fn write(folder: &Path, name: &str, text: impl AsRef<[u8]>) {
 }
 
 /// The project of a test, with a first commit.
-fn repository(folder: &Folder) -> PathBuf {
+pub fn repository(folder: &Folder) -> PathBuf {
     let project = folder.path().canonicalize().unwrap().join("project");
     write(&project, "src/main.rs", "one\ntwo\n");
     write(&project, "old name.txt", "a file that will have another name\n".repeat(5));
@@ -46,16 +46,18 @@ fn repository(folder: &Folder) -> PathBuf {
     project
 }
 
-async fn attempt<M: Method>(core: &Core, params: Value) -> Result<M::Answer, Problem> {
-    core.client.call::<M>(&serde_json::from_value(params).unwrap()).await
+pub async fn attempt<M: Method>(core: &Core, params: Value) -> Result<M::Answer, Problem> {
+    let answer = core.client.call::<M>(&serde_json::from_value(params).unwrap()).await?;
+    record("result", M::NAME, &serde_json::to_string(&answer).unwrap());
+    Ok(answer)
 }
 
-async fn ask<M: Method>(core: &Core, params: Value) -> M::Answer {
+pub async fn ask<M: Method>(core: &Core, params: Value) -> M::Answer {
     attempt::<M>(core, params).await.unwrap_or_else(|problem| panic!("{}: {problem:?}", M::NAME))
 }
 
 /// Why it was refused.
-async fn refused<M: Method>(core: &Core, params: Value) -> Problem {
+pub async fn refused<M: Method>(core: &Core, params: Value) -> Problem {
     attempt::<M>(core, params).await.err().unwrap_or_else(|| panic!("{} was not refused", M::NAME))
 }
 

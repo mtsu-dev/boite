@@ -14,6 +14,7 @@ mod asks;
 mod attachments;
 mod background;
 mod checkpoints;
+mod context;
 mod devices;
 mod disk;
 mod edits;
@@ -29,6 +30,7 @@ mod icons;
 mod import;
 mod incognito;
 mod keys;
+mod letters;
 mod limits;
 mod messages;
 mod policy;
@@ -47,6 +49,7 @@ mod snooze;
 mod store;
 mod stub;
 mod tasks;
+mod team;
 mod terminals;
 mod threads;
 mod tickets;
@@ -115,6 +118,8 @@ pub struct App {
     timers: Notify,
     /// Rung when there is something to [notify](push) of, or fewer eyes on a conversation.
     news: Notify,
+    /// Rung when a [team](team) did something.
+    stirred: Notify,
     terminals: terminals::Terminals,
     /// Files that are still coming, by the id of their upload.
     incoming: Mutex<HashMap<String, attachments::Incoming>>,
@@ -150,6 +155,7 @@ impl App {
             naming: Mutex::default(),
             timers: Notify::new(),
             news: Notify::new(),
+            stirred: Notify::new(),
             terminals: terminals::Terminals::default(),
             incoming: Mutex::default(),
         }));
@@ -166,6 +172,7 @@ impl App {
         titles::recover(app).map_err(error::Error::into_anyhow)?;
         resources::start(app);
         push::start(app);
+        team::recover(app).map_err(error::Error::into_anyhow)?;
         timers::start(app).map_err(error::Error::into_anyhow)?;
         old.map_or(Ok(()), import::Old::start).map_err(error::Error::into_anyhow)?;
         Ok(app)
@@ -195,6 +202,7 @@ fn routes() -> Routes {
     search::routes(&mut routes);
     settings::routes(&mut routes);
     tasks::routes(&mut routes);
+    team::routes(&mut routes);
     terminals::routes(&mut routes);
     threads::routes(&mut routes);
     todos::routes(&mut routes);

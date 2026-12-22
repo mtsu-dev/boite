@@ -287,6 +287,7 @@ impl App {
             speed: None,
             permission_mode: last.map(|thread| thread.permission_mode),
             incognito: false,
+            context: None,
             subscribe: false,
         };
         self.link.ask::<threads::Create>(params, move |answer| {

@@ -5,7 +5,8 @@
 //! `/slow <ms>` pauses between words, `/think <text>` thinks aloud, `/tasks <one>; <two>` lists what is to be done, the
 //! first of it done, `/suggest <text>` says what could be asked next, `/context <tokens>` how full its window is,
 //! `/used <percent>` how much of its plan is used, `/wake <seconds> <prompt>` asks to be woken, and `/run <command>`
-//! says what that command prints.
+//! says what that command prints. `/hear` waits for something to be added to its turn, and repeats it. With `/deaf` it
+//! takes something too, and gives it back.
 //!
 //! It fails with `/fail <message>`, `/busy <message>`, `/limit <ms until the reset>` or `/signout`, and with `/lose` for
 //! want of the conversation, unless it is told what was said in it before. After its answer,
@@ -96,6 +97,9 @@ pub struct Echo {
     /// Its name for the conversation, and how many turns that has.
     session: String,
     turns: u64,
+    /// Whether its prompt has it take an addition, and whether it then gives that back.
+    hears: bool,
+    deaf: bool,
 }
 
 impl Echo {
@@ -161,7 +165,7 @@ impl Codec for Echo {
             Output::SignedOut => failed(Failure::SignedOut, "401"),
             Output::Stopped => Event::Done(Outcome::Stopped),
             Output::Done { words } => {
-                self.turns += 1;
+                (self.turns, self.hears) = (self.turns + 1, false);
                 out.event(Event::Session { id: self.session.clone(), resume_at: Some(format!("turn-{}", self.turns)) });
                 out.event(Event::Usage(Usage { input_tokens: self.prompt, output_tokens: words, ..Usage::default() }));
                 Event::Done(Outcome::Done)
@@ -172,8 +176,17 @@ impl Codec for Echo {
 
     fn command(&mut self, command: Command, out: &mut Out) {
         out.send(&match command {
-            Command::Prompt(prompt) | Command::Steer(prompt) => {
+            Command::Steer(prompt) => {
+                self.hears = false;
+                if self.deaf {
+                    return out.untold(&prompt);
+                }
+                Input::Prompt(prompt.split().0)
+            }
+            Command::Prompt(prompt) => {
                 let (text, _) = prompt.split();
+                self.deaf = lines(&text).any(|line| line == "/deaf");
+                self.hears = self.deaf || lines(&text).any(|line| line == "/hear");
                 self.prompt = text.split_whitespace().count() as u64;
                 Input::Prompt(text)
             }
@@ -193,9 +206,9 @@ impl Codec for Echo {
         Session { permission_mode: to.permission_mode, ..from.clone() } == *to
     }
 
-    /// It reads the next thing once it is done with this one.
+    /// It reads the next thing once it is done with this one, unless it was told to wait for one more.
     fn steers(&self) -> bool {
-        false
+        self.hears
     }
 
     fn save(&self) -> Value {
@@ -250,15 +263,14 @@ pub fn run() {
 
 fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>, after: &mut After) -> Output {
     let (mut pause, mut words) = (Duration::from_millis(15), 0);
-    // The next answer, or nothing when the turn was interrupted instead.
-    let mut wait = |ask: Output| {
-        say(&ask);
-        match inputs.next() {
-            Some(Input::Answer(answer)) => Some(answer.as_str().unwrap_or_default().to_string()),
-            _ => None,
-        }
+    // What comes next, or nothing when the turn was interrupted instead.
+    let mut wait = || match inputs.next() {
+        Some(Input::Answer(answer)) => Some(answer.as_str().unwrap_or_default().to_string()),
+        Some(Input::Prompt(more)) => Some(more),
+        _ => None,
     };
-    for (number, line) in prompt.lines().enumerate() {
+    for (number, line) in lines(prompt).enumerate() {
+        let line = &*line;
         let id = format!("echo-{number}");
         let (directive, rest) = line.split_once(' ').unwrap_or((line, ""));
         match directive {
@@ -269,7 +281,7 @@ fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>, after: &mut Af
                 say(&Output::Left(Some(text.into())));
                 after.leave = Some((Duration::from_millis(time.parse().unwrap_or(100)), text.into()));
             }
-            "/aside" => {}
+            "/aside" | "/deaf" => {}
             "/fail" => return Output::Failed(rest.into()),
             "/busy" => return Output::Busy(rest.into()),
             "/limit" => return Output::Limit(Time::now().0 + rest.parse::<i64>().unwrap_or(0)),
@@ -320,8 +332,13 @@ fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>, after: &mut Af
                 } else {
                     Output::Allow { id, command: rest.into() }
                 };
-                let Some(answer) = wait(asked) else { return Output::Stopped };
+                say(&asked);
+                let Some(answer) = wait() else { return Output::Stopped };
                 say(&Output::Text(format!("{answer}\n")));
+            }
+            "/hear" => {
+                let Some(more) = wait() else { return Output::Stopped };
+                say(&Output::Text(format!("{more}\n")));
             }
             _ => {
                 for word in line.split_inclusive(' ') {
@@ -334,6 +351,14 @@ fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>, after: &mut Af
         }
     }
     Output::Done { words }
+}
+
+/// What it is told, line by line. A subagent has its task as one JSON string, which stands for the lines in it.
+fn lines(prompt: &str) -> impl Iterator<Item = String> {
+    prompt.lines().flat_map(|line| {
+        let text = serde_json::from_str::<String>(line).unwrap_or_else(|_| line.into());
+        text.split('\n').map(str::to_string).collect::<Vec<_>>()
+    })
 }
 
 fn tasks(list: &str) -> Vec<Task> {
