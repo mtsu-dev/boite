@@ -19,6 +19,7 @@ use api::{
 use egui::{Align2, Color32, Galley, Pos2, Rect, TextFormat, pos2, vec2};
 use std::{
     collections::{HashMap, HashSet},
+    slice,
     sync::Arc,
 };
 
@@ -173,14 +174,17 @@ impl Step<'_> {
         }
     }
 
-    fn line(&self, scene: &Scene, tally: bool, width: f32) -> Sheet {
+    fn line(&self, scene: &Scene, (tally, alone): (bool, bool), width: f32) -> Sheet {
         let Scene { set, folds, .. } = *scene;
         let theme = set.theme;
-        let mono = self.call().is_some_and(|call| tool::deed(call) == Deed::Command);
+        let command = self.call().filter(|call| tool::deed(call) == Deed::Command);
+        // It is read in its card: alone it is only counted, except while it runs or when the person ran it.
+        let counted = alone && !self.live && command.is_some_and(|call| call.user_run.is_none());
+        let mono = command.is_some() && !counted;
         let ink = if self.live { theme.accent } else { theme.muted };
         let face =
             if mono { Theme::text(Face::Mono, diff::CODE, ink) } else { Theme::text(Face::Text, TEXT_META, ink) };
-        let says = self.says(set.words);
+        let says = if counted { label(set.words, slice::from_ref(self)) } else { self.says(set.words) };
         let mut line = Line::new(set);
         match (self.about.changed, self.call()) {
             ((0, 0), Some(call)) if tool::deed(call) != Deed::Command => {
@@ -315,7 +319,7 @@ pub fn run(scene: &Scene, message: &Message, run: &[usize], width: f32) -> Sheet
     let room = if edits.is_empty() { width } else { width - 160.0 };
     let mut sheet = match &*steps {
         [] => return Sheet::default(),
-        [step] => step.line(scene, edits.is_empty(), room),
+        [step] => step.line(scene, (edits.is_empty(), true), room),
         steps => head(scene, steps, room),
     };
     if !edits.is_empty() {
@@ -331,7 +335,7 @@ pub fn run(scene: &Scene, message: &Message, run: &[usize], width: f32) -> Sheet
         steps if scene.folds.contains(&Fold::Run(steps[0].from)) => {
             let top = sheet.size.y + GAP;
             for step in steps {
-                under(&mut sheet, &step.line(scene, true, width - IN), IN);
+                under(&mut sheet, &step.line(scene, (true, false), width - IN), IN);
                 if let Some(card) = step.card(scene, width - IN) {
                     under(&mut sheet, &card, IN + CARD);
                     sheet.size.y += 8.0;
