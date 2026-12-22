@@ -17,6 +17,7 @@ pub use send::post;
 pub use wait::{Waiting, is_awaited};
 
 use crate::{
+    App, Caller,
     agent::started_by,
     error::{Result, refuse},
     letters, mochis,
@@ -42,7 +43,7 @@ const HOUR: i64 = 3_600_000;
 const SHOWN: u32 = 100;
 
 pub fn routes(routes: &mut Routes) {
-    routes.read::<Get>(|view, Of { thread_id }| talk(view, thread_id));
+    routes.read::<Get>(|view, Of { thread_id }| Ok(told(view.app, view.caller, talk(view, thread_id)?)));
     routes.write::<Configure>(configure);
     routes.call::<ListContacts, _>(abroad::directory);
     routes.read::<ListArchived>(directory::archived);
@@ -102,7 +103,7 @@ fn configure(tx: &mut Tx, ConfigureParams { thread_id, config }: ConfigureParams
         }
     }
     crate::turns::read_letters(tx, thread_id)?;
-    talk(tx, thread_id)
+    Ok(told(tx.app, tx.caller, talk(tx, thread_id)?))
 }
 
 /// A person stopped its agent: letters do not wake it before that person writes again.
@@ -230,6 +231,19 @@ fn talk(db: &Db, id: ThreadId) -> Result<Talk> {
         wakes: count("reader")?,
         wake_limit: None,
     })
+}
+
+fn told(app: &App, caller: Caller, mut talk: Talk) -> Talk {
+    let ends = talk.messages.iter_mut().flat_map(|seen| [&mut seen.letter.from.core_id, &mut seen.letter.to.core_id]);
+    name_us(app, caller, ends.chain([&mut talk.own.core_id]));
+    talk
+}
+
+/// An app has several machines and knows each by its id. An agent has one, which it reads as [`HERE`].
+fn name_us<'a>(app: &App, caller: Caller, ids: impl Iterator<Item = &'a mut String>) {
+    if !matches!(caller, Caller::Agent(_)) {
+        ids.filter(|id| *id == HERE).for_each(|id| id.clone_from(&app.keys.id));
+    }
 }
 
 /// Its project, if a letter or a visit finds it put away, comes back.

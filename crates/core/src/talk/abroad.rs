@@ -4,7 +4,7 @@
 //! on a [visit](group::visit), keeps it as one of its own, and says how it stands whenever it gets it again. That is
 //! asked less and less often, until somebody read it or it went stale.
 
-use super::{changed, config, directory, letter::agent, post, reach, read, send::FRESH};
+use super::{changed, config, directory, letter::agent, name_us, post, reach, read, send::FRESH};
 use crate::{
     App,
     error::{Result, refuse},
@@ -144,11 +144,12 @@ fn ours(app: &App, contact: Contact) -> Contact {
     Contact { core_id: app.keys.id.clone(), machine: group::own_name(), title, ..contact }
 }
 
-pub async fn directory(Ctx { app, .. }: Ctx, Of { thread_id }: Of) -> Result<Directory> {
+pub async fn directory(Ctx { app, caller, .. }: Ctx, Of { thread_id }: Of) -> Result<Directory> {
     let (mut agents, machines) =
         app.read(|view| Ok((directory::reachable(view, thread_id)?, reached(view, thread_id)?)))?;
     let (found, unavailable) = everywhere::<ask::Directory>(app, machines, Empty {}).await;
     agents.extend(found.into_iter().flat_map(|(from, all)| all.into_iter().map(move |one| theirs(&from, one))));
+    name_us(app, caller, agents.iter_mut().map(|agent| &mut agent.core_id));
     Ok(Directory { agents, unavailable })
 }
 

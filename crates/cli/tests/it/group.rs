@@ -70,6 +70,7 @@ impl End {
 async fn settled(core: &mut Core, from: &End, letter: &str) -> Value {
     loop {
         let talk = core.call::<AsItIs<talk::Get>>(talk::Of { thread_id: from.thread }).await;
+        assert_eq!(talk["self"]["coreId"], from.core, "an app knows each machine by its id");
         let found = talk["messages"].as_array().unwrap().iter().find(|it| it["id"] == letter).unwrap().clone();
         if !["queued", "received", "uncertain"].contains(&found["status"].as_str().unwrap()) {
             return found;
@@ -113,6 +114,7 @@ async fn write((near, from): (&mut Core, &End), (far, to): (&mut Core, &End), te
     assert_eq!(again["id"], sent["id"], "the same request is the same letter");
     let sent = settled(near, from, sent["id"].as_str().unwrap()).await;
     assert_eq!((&sent["status"], &sent["relation"]), (&json!("delivered"), &json!("machine")));
+    assert_eq!((&sent["from"]["coreId"], &sent["to"]["coreId"]), (&json!(from.core), &json!(to.core)));
 }
 
 /// What a machine answers to a client that says hello to it through another one.
