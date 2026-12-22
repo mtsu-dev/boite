@@ -10,7 +10,7 @@ use crate::{
     server::{Body, reply, whole},
 };
 use agents::rpc::Fault;
-use api::{ThreadId, mcp::Server, threads::Thread};
+use api::{ThreadId, code, mcp::Server, threads::Thread};
 use futures_util::{FutureExt, future::BoxFuture, stream::unfold};
 use http_body_util::{BodyExt, Limited, StreamBody};
 use hyper::{
@@ -74,20 +74,20 @@ pub async fn answer(app: &'static App, thread: ThreadId, request: Request<Incomi
 }
 
 /// The message of a request, or the status, the code and the words of what is wrong with it.
-pub async fn message(request: Request<Incoming>, largest: usize) -> Result<Value, (StatusCode, i64, &'static str)> {
+pub async fn message(request: Request<Incoming>, largest: usize) -> Result<Value, (StatusCode, i32, &'static str)> {
     let Ok(body) = Limited::new(request.into_body(), largest).collect().await else {
-        return Err((StatusCode::PAYLOAD_TOO_LARGE, -32600, "This is too large."));
+        return Err((StatusCode::PAYLOAD_TOO_LARGE, code::INVALID_REQUEST, "This is too large."));
     };
     match serde_json::from_slice::<Value>(&body.to_bytes()) {
         Ok(message) if message.is_object() => Ok(message),
-        Ok(_) => Err((StatusCode::BAD_REQUEST, -32600, "One message at a time.")),
-        Err(_) => Err((StatusCode::BAD_REQUEST, -32700, "This is no JSON.")),
+        Ok(_) => Err((StatusCode::BAD_REQUEST, code::INVALID_REQUEST, "One message at a time.")),
+        Err(_) => Err((StatusCode::BAD_REQUEST, code::PARSE, "This is no JSON.")),
     }
 }
 
 /// The answer to a request that asks nothing this door can name.
-pub fn refused(status: StatusCode, code: i64, why: &str) -> Response<Body> {
-    reply(status, &failure(&Value::Null, code, why))
+pub fn refused(status: StatusCode, code: i32, why: &str) -> Response<Body> {
+    reply(status, &failure(&Value::Null, code.into(), why))
 }
 
 /// An answer on its way.
@@ -175,8 +175,8 @@ async fn ask(
 }
 
 /// What the door itself refuses.
-pub fn fault(code: i64, message: &str) -> Trouble {
-    Trouble::Said(Fault { code, message: message.into(), data: Value::Null })
+pub fn fault(code: i32, message: &str) -> Trouble {
+    Trouble::Said(Fault { code: code.into(), message: message.into(), data: Value::Null })
 }
 
 /// Has a server answer, unless what is known of it is enough.
@@ -199,7 +199,7 @@ async fn pass(app: &'static App, server: &Server, folder: &str, method: &str, pa
         "tools/call" | "prompts/get" | "resources/read" | "completion/complete" => {
             links::ask(app, server, folder, method, params, heard).await
         }
-        _ => Err(fault(-32601, &format!("There is no {method}."))),
+        _ => Err(fault(code::UNKNOWN_METHOD, &format!("There is no {method}."))),
     }
 }
 

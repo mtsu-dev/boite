@@ -8,60 +8,52 @@
 //! The conversation hears of a run [once it is at rest](news), and the row says what it was told.
 
 mod advance;
+mod asked;
 mod control;
+mod graph;
 mod launch;
 mod notices;
+mod open;
 mod plan;
+mod reading;
 mod templates;
 mod values;
 
 pub use notices::GUIDE;
 
 use crate::{
-    App,
-    error::{Error, Result, refuse},
+    error::{Error, Result},
     messages,
-    router::{Ctx, Routes},
-    store::{Db, Row, Tx, View},
+    router::Routes,
+    store::{Db, Row, Tx},
     team, turns,
 };
 use advance::{Act, End, executions};
 use api::{
     RunId, ThreadId, Time,
     team::OwnFolder,
-    threads::{BackgroundWait, Thread},
-    turns::{Operation, Turn, TurnStatus, Usage},
+    threads::Thread,
+    turns::{Operation, Turn, TurnStatus},
     workflows::{
-        Accepted, Changed, Check, CheckParams, Checked, Control, Edit, EditParams, Extend, ExtendParams, Get,
-        GetParams, LaunchedBy, List, ListParams, ListTemplates, Output, OutputParams, Plan, RemoveTemplate, Run,
-        RunStatus, SaveTemplate, Start, StartParams, Step, StepStatus,
+        Changed, Check, Control, Edit, Extend, Get, List, ListTemplates, Output, RemoveTemplate, Run, RunStatus,
+        SaveTemplate, Start, StepStatus,
     },
 };
+use asked::begun;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use sha2::{Digest, Sha256};
-use std::{collections::HashMap, pin::pin, time::Duration};
-use tokio::time::{Instant, timeout_at};
-
-/// How many runs of a conversation can be on their way.
-const RUNS: i64 = 3;
-/// How many a client sees.
-const SHOWN: u32 = 20;
-/// How long whoever asked for steps waits for the first ones to be at work, before it hears of them as they are.
-const STARTING: Duration = Duration::from_secs(60);
 
 pub fn routes(routes: &mut Routes) {
-    routes.read::<List>(list);
-    routes.read::<Get>(get);
-    routes.call::<Check, _>(check);
-    routes.call::<Start, _>(start);
-    routes.call::<Extend, _>(extend);
-    routes.call::<Edit, _>(edit);
+    routes.read::<List>(asked::list);
+    routes.read::<Get>(asked::get);
+    routes.call::<Check, _>(asked::check);
+    routes.call::<Start, _>(asked::start);
+    routes.call::<Extend, _>(asked::extend);
+    routes.call::<Edit, _>(asked::edit);
     routes.call::<Control, _>(|ctx, asked| async move {
         ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| control::control(tx, &asked))?;
         begun(ctx.app, asked.thread_id, &asked.run_id).await
     });
-    routes.write::<Output>(output);
+    routes.write::<Output>(asked::output);
     routes.read::<ListTemplates>(templates::list);
     routes.write::<SaveTemplate>(templates::save);
     routes.write::<RemoveTemplate>(templates::remove);
@@ -229,7 +221,7 @@ pub fn ended(tx: &mut Tx, step: &StepOf, turn: &Turn, child: &Thread, own: Optio
     let Some(place) = at_work(&run, &step.key, child.id) else {
         return Ok(!is_later(&run, step, turn));
     };
-    if matches!(child.background_wait, Some(BackgroundWait::Waiting { .. })) {
+    if team::awaits_its_work(child) {
         return Ok(true);
     }
     let end = match turn.status {
@@ -278,265 +270,4 @@ pub fn taken_up(tx: &mut Tx, turn: &Turn) -> Result<()> {
 /// The run that these letters name.
 fn find(db: &Db, id: &str) -> Result<Option<Run>> {
     id.parse::<RunId>().map_or(Ok(None), |id| db.find(id))
-}
-
-fn root_of(db: &Db, thread: ThreadId) -> Result<ThreadId> {
-    Ok(db.get::<Thread>(thread)?.parent_thread_id.unwrap_or(thread))
-}
-
-fn list(view: &View, ListParams { thread_id }: ListParams) -> Result<Vec<Run>> {
-    let filter = "WHERE thread = ?1 ORDER BY data ->> 'createdAt' DESC, rowid DESC LIMIT ?2";
-    let runs = view.rows::<Run>(filter, (root_of(view, thread_id)?, SHOWN))?;
-    runs.into_iter().map(|run| with_usage(view, run)).collect()
-}
-
-fn get(view: &View, GetParams { thread_id, run_id }: GetParams) -> Result<Run> {
-    let root = root_of(view, thread_id)?;
-    match find(view, &run_id)?.filter(|run| run.root_thread_id == root) {
-        Some(run) => with_usage(view, run),
-        None => Err(Error::Invalid(format!("runId: no workflow run {run_id} on this thread"))),
-    }
-}
-
-/// What the turns of its steps used, those of the conversations that a retry replaced included.
-fn with_usage(db: &Db, mut run: Run) -> Result<Run> {
-    let by = "documents.data -> 'step' ->> 'key'";
-    let turns = "JOIN documents ON documents.id = 'child/' || threads.id
-                 WHERE parent = ?1 AND documents.data -> 'step' ->> 'run' = ?2
-                   AND turns.data ->> 'startedAt' AND turns.data ->> 'finishedAt'
-                   AND coalesce(turns.data -> 'execution' ->> 'operation', '') != 'compact'
-                 GROUP BY 1";
-    let used = team::used(db, by, turns, (run.root_thread_id, run.id))?;
-    let used = used.into_iter().map(|used| (used.by.clone(), used)).collect::<HashMap<_, _>>();
-    let known = |used: &&team::Used| used.known > 0;
-    let total = |all: Vec<&team::Used>| all.into_iter().map(|used| used.usage).reduce(|sum, more| sum + more);
-    run.usage = total(used.values().filter(known).collect()).unwrap_or_default();
-    for node in &mut run.nodes {
-        for one in &mut node.instances {
-            one.usage = used.get(&one.key).filter(known).map(|used| used.usage);
-        }
-        if node.round.is_some() {
-            let own = |used: &&team::Used| used.by.split('#').next() == Some(&node.id);
-            node.usage = total(used.values().filter(own).filter(known).collect());
-            node.usage_partial = Some(used.values().filter(own).any(|used| used.known < used.turns));
-        }
-    }
-    Ok(run)
-}
-
-/// The conversation that runs a plan, once it may, and the names its steps can use.
-fn may_plan(db: &Db, thread: ThreadId) -> Result<(Thread, Vec<String>)> {
-    if team::paused(db, thread)?.is_some() {
-        refuse!("subagents are paused for this thread; the owner resumes them in Subagents > Settings");
-    }
-    Ok((db.get(thread)?, team::profiles(db, thread)?))
-}
-
-fn may_start(db: &Db, thread: ThreadId) -> Result<(Thread, Vec<String>)> {
-    let root = db.get::<Thread>(thread)?;
-    if team::is_child(db, &root)? {
-        refuse!("a workflow step or delegated agent cannot start a workflow; ask its parent");
-    }
-    if root.archived {
-        refuse!("cannot start a workflow on an archived thread");
-    }
-    let open = "SELECT count(*) FROM workflows WHERE thread = ?1 AND state IN ('running', 'paused')";
-    let open = db.one::<i64>(open, [thread])?.unwrap_or_default();
-    if open >= RUNS {
-        refuse!("this thread already has {open} unfinished workflows; stop or finish one first");
-    }
-    may_plan(db, thread)
-}
-
-async fn check(ctx: Ctx, asked: CheckParams) -> Result<Checked> {
-    let (root, profiles) = ctx.app.read(|view| may_plan(view, root_of(view, asked.thread_id)?))?;
-    let (plan, after, _) = plan::check(&asked.plan, &profiles).map_err(Error::Invalid)?;
-    can_run(ctx.app, &root, &plan.steps, "steps").await?;
-    let graph = plan.steps.iter().zip(&after).map(|(step, after)| plan::link(step, after)).collect::<Vec<_>>();
-    Ok(Checked { levels: plan::levels(&graph) })
-}
-
-/// Refuses a step that names something this machine cannot run it on, before anything starts.
-async fn can_run(app: &'static App, root: &Thread, steps: &[Step], field: &str) -> Result<()> {
-    for (i, step) in steps.iter().enumerate() {
-        let is_plain = step.model.is_none() && step.effort.is_none() && step.context.is_none();
-        if !is_plain && let Err(error) = team::prepare(app, root, launch::wanted(step, false)).await {
-            let at = if field == "step" { field.into() } else { format!("{field}[{i}]") };
-            return Err(Error::Invalid(format!("{at} ({}): {}", step.id, error.problem().message)));
-        }
-    }
-    Ok(())
-}
-
-/// What a request of this name was for, when it comes again.
-pub struct Request {
-    name: String,
-    /// What it made or changed, and what it said.
-    made: String,
-}
-
-impl Request {
-    pub fn new(of: impl std::fmt::Display, id: &str, said: &Value) -> Result<Self> {
-        if id.is_empty() || id.len() > 128 {
-            return Err(Error::Invalid("requestId: expected 1 to 128 characters".into()));
-        }
-        Ok(Self { name: format!("{of}:{id}"), made: format!("{:x}", Sha256::digest(said.to_string())) })
-    }
-
-    /// What the same request already made or changed.
-    pub fn before(&self, db: &Db) -> Result<Option<String>> {
-        let Some(made) = turns::made::<String>(db, Some(&self.name))? else { return Ok(None) };
-        match made.split_once(' ') {
-            Some((id, said)) if said == self.made => Ok(Some(id.into())),
-            _ => refuse!("requestId already used for different content"),
-        }
-    }
-
-    pub fn remember(&self, tx: &mut Tx, id: impl std::fmt::Display) -> Result<()> {
-        turns::remember(tx, Some(&self.name), format!("{id} {}", self.made))
-    }
-}
-
-async fn start(ctx: Ctx, asked: StartParams) -> Result<Run> {
-    let StartParams { thread_id, plan, request_id } = asked;
-    let request = Request::new(thread_id, &request_id, &plan)?;
-    if let Some(run) = ctx.app.read(|view| request.before(view))? {
-        return begun(ctx.app, thread_id, &run).await;
-    }
-    let (root, profiles) = ctx.app.read(|view| may_start(view, thread_id))?;
-    let (plan, after, limits) = plan::check(&plan, &profiles).map_err(Error::Invalid)?;
-    can_run(ctx.app, &root, &plan.steps, "steps").await?;
-    let by = if matches!(ctx.caller, crate::Caller::Agent(_)) { LaunchedBy::Agent } else { LaunchedBy::User };
-    let id = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
-        // The same request may have come twice at once.
-        if let Some(run) = request.before(tx)? {
-            return Ok(run);
-        }
-        may_start(tx, thread_id)?;
-        let run = new_run(thread_id, plan, after, limits, by, tx.now);
-        let id = run.id;
-        request.remember(tx, id)?;
-        change(tx, run)?;
-        Ok(id.to_string())
-    })?;
-    begun(ctx.app, thread_id, &id).await
-}
-
-fn new_run(
-    root_thread_id: ThreadId,
-    plan: Plan,
-    after: Vec<Vec<String>>,
-    limits: api::workflows::Limits,
-    launched_by: LaunchedBy,
-    now: Time,
-) -> Run {
-    Run {
-        id: RunId::new(),
-        root_thread_id,
-        name: plan.name.clone(),
-        status: RunStatus::Running,
-        nodes: plan.steps.iter().zip(after).map(|(step, after)| control::node(step, after)).collect(),
-        plan,
-        limits,
-        error: None,
-        paused_by: None,
-        paused_at: None,
-        launched_by,
-        template_id: None,
-        delivered: false,
-        failures_noticed: vec![],
-        checkpoints_noticed: vec![],
-        usage: Usage::default(),
-        created_at: now,
-        updated_at: now,
-        finished_at: None,
-    }
-}
-
-/// A run as whoever changed it hears of it: once the steps that can begin have.
-async fn begun(app: &'static App, thread_id: ThreadId, run: &str) -> Result<Run> {
-    let end = Instant::now() + STARTING;
-    loop {
-        // Before looking, or what happens in between would be missed.
-        let mut stirred = pin!(app.stirred.notified());
-        stirred.as_mut().enable();
-        let run = app.read(|view| get(view, GetParams { thread_id, run_id: run.into() }))?;
-        if !advance::is_starting(&run) || timeout_at(end, stirred).await.is_err() {
-            return Ok(run);
-        }
-    }
-}
-
-async fn extend(ctx: Ctx, asked: ExtendParams) -> Result<Run> {
-    let ExtendParams { thread_id, run_id, steps, request_id } = asked;
-    let (app, request) = (ctx.app, Request::new(&run_id, &request_id, &steps)?);
-    let read = |db: &Db| {
-        let run = control::own(db, ctx.caller, &run_id, thread_id)?;
-        if request.before(db)?.is_some() {
-            return Ok(None);
-        }
-        if !advance::is_open(&run) {
-            refuse!("the run is {}; only a running or paused run takes new steps", run.status.word());
-        }
-        let (root, profiles) = may_plan(db, thread_id)?;
-        let steps = plan::check_steps(Some(&steps), &profiles, &plan::links(&run), "steps").map_err(Error::Invalid)?;
-        Ok(Some((run, root, steps)))
-    };
-    if let Some((_, root, steps)) = app.read(|view| read(view))? {
-        let steps = steps.into_iter().map(|(step, _)| step).collect::<Vec<_>>();
-        can_run(app, &root, &steps, "steps").await?;
-        app.write_for(ctx.caller, Some(ctx.client), |tx| {
-            let Some((mut run, _, steps)) = read(tx)? else { return Ok(()) };
-            for (step, after) in steps {
-                run.nodes.push(control::node(&step, after));
-                run.plan.steps.push(step);
-            }
-            request.remember(tx, run.id)?;
-            change(tx, run)
-        })?;
-    }
-    begun(app, thread_id, &run_id).await
-}
-
-async fn edit(ctx: Ctx, asked: EditParams) -> Result<Run> {
-    let EditParams { thread_id, run_id, step, request_id } = asked;
-    let (app, request) = (ctx.app, Request::new(&run_id, &request_id, &step)?);
-    let read = |db: &Db| {
-        let run = control::own(db, ctx.caller, &run_id, thread_id)?;
-        if request.before(db)?.is_some() {
-            return Ok(None);
-        }
-        let (root, profiles) = may_plan(db, thread_id)?;
-        let edited = control::edited(&run, &step, &profiles)?;
-        Ok(Some((run, root, edited)))
-    };
-    if let Some((_, root, (_, step, _))) = app.read(|view| read(view))? {
-        can_run(app, &root, &[step], "step").await?;
-        app.write_for(ctx.caller, Some(ctx.client), |tx| {
-            let Some((mut run, _, (n, step, after))) = read(tx)? else { return Ok(()) };
-            run.nodes[n] = control::node(&step, after);
-            run.plan.steps[n] = step;
-            request.remember(tx, run.id)?;
-            change(tx, run)
-        })?;
-    }
-    begun(app, thread_id, &run_id).await
-}
-
-/// What a step gives back, said by its agent before its turn ends.
-fn output(tx: &mut Tx, OutputParams { thread_id, value }: OutputParams) -> Result<Accepted> {
-    let Some(StepOf { run, key }) = team::step(tx, thread_id)? else {
-        refuse!("boite workflow output works only inside a workflow step");
-    };
-    let mut run = tx.get::<Run>(run)?;
-    let Some((n, i)) = at_work(&run, &key, thread_id) else { refuse!("step {key} is not running") };
-    let shape = run.plan.steps[n].output.as_ref();
-    if let Some(wrong) = values::unfit(&value, shape) {
-        let expected = shape.map(|shape| format!("; expected shape {}", serde_json::json!(shape))).unwrap_or_default();
-        return Err(Error::Invalid(wrong + &expected));
-    }
-    run.nodes[n].instances[i].output = Some(value);
-    run.updated_at = tx.now;
-    tx.put(&run)?;
-    Ok(Accepted { run_id: run.id, step: key })
 }

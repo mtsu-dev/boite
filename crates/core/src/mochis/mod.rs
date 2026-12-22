@@ -20,7 +20,7 @@ mod facts;
 mod folder;
 mod followed;
 mod memory;
-mod moved;
+pub mod moved;
 mod notebooks;
 mod notes;
 mod open;

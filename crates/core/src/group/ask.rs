@@ -1,38 +1,23 @@
-//! What one machine asks of another, and how: [`ask`] on one side, [`hear`] on the other, and one table of all there is
-//! to ask.
+//! How one machine asks another for something: [`ask`] on one side, [`hear`] on the other. What there is to ask for is one
+//! [table](super::operations).
 //!
 //! A question is signed by the machine that asks and sealed for the one it goes to, so neither the way nor the address
 //! has to be trusted. It is done once at most: whoever hears it twice, by two addresses or from somebody who listened,
 //! answers the first. One that is asked again because its answer got lost is another question, so each of them has to
 //! bear that.
 
-use super::{
-    absorb, heard, keep, notify,
-    notify::{Delivered, Forwarded},
-    roster,
-    roster::{Member, Roster},
-    seal,
-};
+pub use super::operations::*;
+
+use super::{keep, roster, roster::Member, seal, visits};
 use crate::{
     App,
     error::{Error, Result, log},
-    moves::{self, parcel},
     policy,
     server::{Body, reply, whole},
-    settings::there,
-    talk::{abroad, read::Query},
-    team::far::{here, news, threads, wire},
     token, web,
 };
 use anyhow::{Context, anyhow};
-use api::{
-    Empty, Time,
-    agent::Spawned,
-    letters::Letter,
-    policy::Rule,
-    talk::{Contact, Match, Transcript},
-    team::{Models, ResultPage},
-};
+use api::{Time, policy::Rule};
 use bytes::Bytes;
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use http_body_util::{BodyExt, Limited};
@@ -42,7 +27,7 @@ use hyper::{
     header::{CACHE_CONTROL, CONTENT_TYPE, HeaderMap, ORIGIN},
 };
 use seal::{Answer, Way};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use serde_json::{
     json,
     value::{RawValue, to_raw_value},
@@ -66,101 +51,6 @@ const APART: Duration = Duration::from_secs(60);
 const CLOCK: &str = "clock";
 const GONE: &str = "this machine was removed from the group";
 
-/// Something a machine asks of another.
-pub trait Operation {
-    const NAME: &'static str;
-    type Body: Serialize + DeserializeOwned;
-    type Answer: Serialize + DeserializeOwned;
-}
-
-macro_rules! operations {
-    ($($(#[$doc:meta])* $name:ident = $wire:literal, $body:ty => $answer:ty, $run:path;)+) => {
-        $(
-            $(#[$doc])*
-            pub struct $name;
-
-            impl Operation for $name {
-                const NAME: &'static str = $wire;
-                type Body = $body;
-                type Answer = $answer;
-            }
-        )+
-
-        async fn run(app: &'static App, from: Member, operation: &str, body: &str) -> Result<Box<RawValue>> {
-            match operation {
-                $($wire => {
-                    let body = serde_json::from_str::<$body>(body);
-                    let body = body.map_err(|error| Error::Invalid(format!("{operation}: {error}")))?;
-                    Ok(to_raw_value(&$run(app, from, body).await?)?)
-                })+
-                _ => Err(Error::Refused(format!("This machine does not know {operation}. Update it."))),
-            }
-        }
-    };
-}
-
-operations! {
-    /// The list of the group: each side adds what the other knows.
-    Sync = "group.sync", Roster => Told, sync;
-    /// News for a device that is subscribed there.
-    Push = "group.push", Forwarded => Delivered, notify::hear;
-    /// The conversations there that agents may write to.
-    Directory = "directory", Empty => Vec<Contact>, abroad::listed;
-    /// Those of them that have some words.
-    Search = "search", abroad::Words => Vec<Match>, abroad::searched;
-    /// What was said in one.
-    Read = "read", Query => Transcript, abroad::shown;
-    /// A letter for one. Again, for how it stands.
-    Deliver = "deliver", Letter => abroad::Receipt, abroad::receive;
-    /// The same for a machine that sends each only once.
-    #[expect(dead_code, reason = "this one sends it again")]
-    Stands = "receipt", abroad::Sent => abroad::Receipt, abroad::stands;
-
-    /// A child of a conversation here is to work there. Or whether it does.
-    Start = "delegation.start", wire::Asked => Option<wire::Started>, here::start;
-    /// How the children stand that work here for conversations there, and what they wrote.
-    Report = "delegation.report", wire::Reports => news::Heard, news::heard;
-    /// What a parent here says to its child there.
-    Steer = "delegation.letter", wire::Words => wire::Receipt, here::letter;
-    /// A page of what that child answered.
-    Output = "delegation.read", wire::Page => ResultPage, here::read;
-    /// Children there are to stop.
-    Stop = "delegation.stop", wire::Stops => wire::Stopped, here::stop;
-    /// Whether a child here that waited for its plan still is to go on.
-    #[expect(dead_code, reason = "a core before this one asks it")]
-    Resume = "delegation.resume", wire::GoesOn => wire::Allowed, here::goes_on;
-    /// The models that a child could run on there.
-    Catalog = "delegation.catalog", wire::Of => Models, here::catalog;
-    /// An ordinary conversation is to start there.
-    StartThread = "thread.start", wire::Brief => Spawned, threads::start;
-    /// One step of a conversation on its way there.
-    MoveThread = "thread.move", moves::Asked => moves::Answer, moves::hear;
-    /// A mochi, all of it but its files.
-    MoveMochi = "bot.move", parcel::Parcel => parcel::Answer, moves::hear_mochi;
-    /// Those, ahead of it.
-    MochiFiles = "bot.move.files", parcel::Files => parcel::Held, moves::files;
-
-    /// How a setting stands there that an agent asks about.
-    SettingRead = "setting.read", there::Which => there::Stand, there::read;
-    /// It changed there.
-    SettingChanged = "setting.changed", there::Stand => serde_json::Value, there::heard;
-}
-
-/// The list as it is after that, or that whoever answers just learnt it is out.
-#[derive(Serialize, Deserialize, Default)]
-pub struct Told {
-    #[serde(default, skip_serializing_if = "api::none")]
-    pub roster: Option<Roster>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub left: bool,
-}
-
-async fn sync(app: &'static App, from: Member, theirs: Roster) -> Result<Told> {
-    theirs.check()?;
-    let roster = app.write(|tx| absorb(tx, &from.card.core_id, &theirs))?;
-    Ok(Told { left: roster.is_none(), roster })
-}
-
 #[derive(Serialize, Deserialize)]
 struct Asked {
     from: String,
@@ -180,7 +70,7 @@ struct Reply {
     #[serde(default, skip_serializing_if = "api::none")]
     error: Option<String>,
     /// Whoever asked is out of the group.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "api::is_false")]
     gone: bool,
     /// The time there, for one whose clock is off.
     #[serde(default, skip_serializing_if = "api::none")]
@@ -212,7 +102,7 @@ pub async fn ask_within<O: Operation>(
         if reply.gone {
             return Err(gone(app, member)?);
         }
-        heard(app, id)?;
+        visits::heard(app, id)?;
         return match reply.error {
             None => Ok(serde_json::from_str(reply.result.as_deref().map_or("null", RawValue::get))?),
             Some(error) if status == StatusCode::BAD_REQUEST => Err(Error::Refused(error)),
@@ -356,7 +246,7 @@ pub async fn hear(app: &'static App, request: Request<Incoming>) -> Result<Heard
 impl Heard {
     pub async fn answer(self, app: &'static App) -> Response<Body> {
         let body = self.asked.payload.as_deref().map_or("null", RawValue::get);
-        let done = match heard(app, &self.from.card.core_id) {
+        let done = match visits::heard(app, &self.from.card.core_id) {
             Ok(()) => run(app, self.from.clone(), &self.asked.operation, body).await,
             Err(error) => Err(error),
         };

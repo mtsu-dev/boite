@@ -1,162 +1,41 @@
 //! Workflows: a plan of steps that wait for each other, each done by a subagent of the conversation that runs it.
 
+mod plan;
+
+pub use plan::*;
+
 use crate::{
     AGENT, AccountId,
     Audience::{Everyone, Watchers},
     DEVICE, OWNER, ProjectId, RunId, ThreadId, Time,
     call::{events, methods},
-    context::{Asked, ContextMode},
+    context::ContextMode,
     none,
     team::{OwnFolder, PauseOrigin},
+    text::words,
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
 
-/// What a step promises to answer with.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum Shape {
-    One(Kind),
-    List(Box<[Shape; 1]>),
-    /// An object with at least these keys.
-    Object(BTreeMap<String, Shape>),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Kind {
-    String,
-    Number,
-    Boolean,
-    Any,
-}
-
-/// Something that holds or not of what steps answered.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Condition {
-    /// `step.field`, where a step that ran once per item is a list.
-    pub path: String,
-    #[serde(flatten)]
-    pub test: Test,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Test {
-    Equals(Value),
-    NotEquals(Value),
-    In(Vec<Value>),
-    NotEmpty(bool),
-    Empty(bool),
-}
-
-/// The steps from this one to the step that says so run again until the condition holds.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Repeat {
-    pub from: String,
-    pub until: Condition,
-    /// The first round included.
-    pub max: u32,
-}
-
-/// A step, as it was planned.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Step {
-    pub id: String,
-    #[serde(default, skip_serializing_if = "none")]
-    pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub profile: Option<String>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub model: Option<String>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub effort: Option<String>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub context: Option<Asked>,
-    /// What its agent is asked, with a hole for each `{{path}}`.
-    pub task: String,
-    /// The steps it waits for, beside those that it reads.
-    #[serde(default, skip_serializing_if = "none")]
-    pub after: Option<Vec<String>>,
-    /// The path of a list: the step runs once per item.
-    #[serde(default, skip_serializing_if = "none")]
-    pub for_each: Option<String>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub when: Option<Condition>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub output: Option<Shape>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub repeat: Option<Repeat>,
-    /// What comes after it waits for the conversation.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub checkpoint: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub worktree: bool,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Plan {
-    pub name: String,
-    pub steps: Vec<Step>,
-    /// Those that it names.
-    #[serde(default, skip_serializing_if = "none")]
-    pub limits: Option<Value>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Limits {
-    pub max_concurrent: usize,
-    pub max_steps: usize,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RunStatus {
-    Running,
-    Paused,
-    Done,
-    Failed,
-    Stopped,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum StepStatus {
-    #[default]
-    Waiting,
-    Running,
-    Done,
-    Failed,
-    Skipped,
-    Stopped,
-}
-
-impl RunStatus {
-    pub fn word(self) -> &'static str {
-        match self {
-            Self::Running => "running",
-            Self::Paused => "paused",
-            Self::Done => "done",
-            Self::Failed => "failed",
-            Self::Stopped => "stopped",
-        }
+words! {
+    RunStatus {
+        Running = "running",
+        Paused = "paused",
+        Done = "done",
+        Failed = "failed",
+        Stopped = "stopped",
     }
-}
 
-impl StepStatus {
-    pub fn word(self) -> &'static str {
-        match self {
-            Self::Waiting => "waiting",
-            Self::Running => "running",
-            Self::Done => "done",
-            Self::Failed => "failed",
-            Self::Skipped => "skipped",
-            Self::Stopped => "stopped",
-        }
+    #[derive(Default)]
+    StepStatus {
+        #[default]
+        Waiting = "waiting",
+        Running = "running",
+        Done = "done",
+        Failed = "failed",
+        Skipped = "skipped",
+        Stopped = "stopped",
     }
 }
 

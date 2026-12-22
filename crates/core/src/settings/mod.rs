@@ -13,8 +13,10 @@ use crate::{
     store::{Db, Tx},
     threads, transcripts, turns,
 };
-use api::rules::SyncKey;
-use api::settings::{Follow, FollowParams, Get, Instruct, InstructParams, ProxyMode, Set, Settings, Updated};
+use api::{
+    rules::SyncKey,
+    settings::{Follow, FollowParams, Get, Instruct, InstructParams, ProxyMode, Set, Settings, Updated},
+};
 use serde_json::{Map, Value, json};
 use std::{path::Path, time::Duration};
 

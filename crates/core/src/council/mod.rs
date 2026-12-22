@@ -9,6 +9,7 @@
 //! conversation that started the council, and is on no list of its own.
 
 mod advance;
+mod seats;
 mod start;
 mod words;
 
@@ -18,12 +19,12 @@ use crate::{
     Caller,
     error::{Error, Result, refuse},
     letters, messages,
+    requests::Request,
     router::Routes,
     store::{Db, Row, Tx, View},
     team,
     timers::{self, Timer},
     turns,
-    workflows::Request,
 };
 use advance::Act;
 use api::{
@@ -33,7 +34,7 @@ use api::{
         Member, OWNER, OwnParams, Post, SYSTEM, Scores, Start, Status, Stop, Table, Whole, Write, WriteParams,
     },
     letters::{Letter, Origin},
-    threads::{BackgroundWait, Thread},
+    threads::Thread,
     turns::{Operation, Turn, TurnStatus},
 };
 use serde_json::{Value, json};
@@ -67,7 +68,7 @@ pub fn routes(routes: &mut Routes) {
     });
     routes.write::<Stop>(|tx, OwnParams { council_id, .. }| {
         let council = own(tx, tx.caller, &council_id)?;
-        let by = if matches!(tx.caller, Caller::Agent(_)) { "the agent that started it" } else { "the user" };
+        let by = if tx.caller.is_agent() { "the agent that started it" } else { "the user" };
         stop(tx, council, &format!("Stopped by {by}."))
     });
 }
@@ -165,7 +166,7 @@ pub fn has_answered(db: &Db, turn: &Turn) -> Result<bool> {
 
 /// A turn of a member is over. What it does outside of a round is for nobody.
 pub fn ended(tx: &mut Tx, id: CouncilId, turn: &Turn, member: &Thread) -> Result<()> {
-    if matches!(member.background_wait, Some(BackgroundWait::Waiting { .. })) {
+    if team::awaits_its_work(member) {
         return Ok(());
     }
     let why = match turn.status {

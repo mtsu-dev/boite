@@ -1,6 +1,6 @@
 //! One conversation on the screen of a client: what it is given of it, and that it hears what happens there.
 
-use super::{commands, shown};
+use super::{commands, mark_read, shown};
 use crate::{
     App, asks, background,
     error::{Error, Result},

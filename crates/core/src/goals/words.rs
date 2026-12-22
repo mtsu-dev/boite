@@ -1,5 +1,6 @@
 //! What a goal or a loop says to its agent and to the person, and what it reads in an answer.
 
+use crate::words::start;
 use api::activity::{ActivityKind, ActivityTurn, Loop};
 
 pub const REACHED: &str = "[BOITE_GOAL_COMPLETE]";
@@ -17,7 +18,7 @@ pub fn is_command(said: &str) -> bool {
 pub fn summary(texts: &[String]) -> String {
     let texts = texts.join("\n");
     let lines = texts.lines().filter(|line| ![REACHED, BLOCKED].contains(&line.trim()));
-    lines.collect::<Vec<_>>().join("\n").trim().chars().take(SUMMARY).collect()
+    start(lines.collect::<Vec<_>>().join("\n").trim(), SUMMARY)
 }
 
 /// The line a text ends with, unless it is code.

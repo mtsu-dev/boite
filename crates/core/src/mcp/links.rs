@@ -6,6 +6,7 @@ use crate::{
     App,
     error::{Error, Result as Told, log},
     shared::Shared,
+    store::Document,
 };
 use api::mcp::{Failure, Server, Way};
 use parking_lot::Mutex;
@@ -41,6 +42,11 @@ pub struct Kept {
     pub lists: BTreeMap<String, Vec<Value>>,
 }
 
+impl Document for Kept {
+    const NAME: &str = "mcp";
+    type Id = String;
+}
+
 /// What a list is called in the answer to its method.
 pub fn field(method: &str) -> Option<&'static str> {
     Some(match method {
@@ -52,23 +58,19 @@ pub fn field(method: &str) -> Option<&'static str> {
     })
 }
 
-pub fn document(id: &str) -> String {
-    format!("mcp/{id}")
-}
-
 pub fn kept(app: &'static App, id: &str) -> Told<Kept> {
-    app.read(|view| view.document(&document(id)))
+    app.read(|view| Kept::of(view, id.into()))
 }
 
 /// Writes down what a server said, unless it was edited since.
 pub fn keep(app: &'static App, id: &str, edition: u64, change: impl FnOnce(&mut Kept)) -> Told<()> {
     app.write(|tx| {
-        let mut kept = tx.document::<Kept>(&document(id))?;
+        let mut kept = Kept::of(tx, id.into())?;
         if kept.edition != edition {
             return Ok(());
         }
         change(&mut kept);
-        tx.put_document(&document(id), &kept)
+        kept.put(tx, id.into())
     })
 }
 
