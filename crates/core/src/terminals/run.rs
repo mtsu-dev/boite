@@ -64,7 +64,7 @@ fn run(tx: &mut Tx, RunParams { thread_id, command }: RunParams) -> Result<RunAn
         return Err(Error::Invalid(format!("a command has 1 to {LONGEST} bytes, and no NUL")));
     }
     let cwd = place(tx, thread_id)?;
-    let last = "SELECT id FROM turns WHERE thread = ?1 ORDER BY rowid DESC LIMIT 1";
+    let last = "SELECT id FROM turns WHERE thread = ?1 ORDER BY queued DESC, rowid DESC LIMIT 1";
     let Some(turn) = tx.one::<TurnId>(last, [thread_id])? else {
         refuse!("Send a first message before you run a command here.");
     };

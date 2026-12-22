@@ -6,6 +6,7 @@
 mod alone;
 mod compact;
 mod ends;
+mod now;
 mod pause;
 mod restart;
 mod resume;
@@ -13,8 +14,9 @@ mod run;
 mod session;
 mod switched;
 
-pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, shown_last, stop_own, wake};
+pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
 pub use compact::due as compact_if_full;
+pub use now::{active, has_running, is_free, is_quiet, last_begun, programs, running, schedule, shown_last, working};
 pub use pause::{Update, paused, unpause};
 pub use restart::{abandon, recover};
 pub use resume::{due, forget_limits, freed, last, lose_session, moved, take_up};
@@ -43,7 +45,7 @@ use api::{
     MessageId, ThreadId, Time, TurnId,
     composer::Choice,
     messages::{Attachment, Head, Kind, MessageState, Part, Role, SentFrom},
-    scheduler::{self, Queued, Running, Schedule},
+    scheduler,
     threads::{Compact, Phase, Thread, ThreadParams, ThreadStatus, TitleSource, TitleState},
     turns::{
         CancelRetry, Execution, Operation, Recover, Resume, Start, StartParams, Started, Steer, SteerParams, Steered,
@@ -82,43 +84,6 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<CancelRetry>(resume::cancel);
 }
 
-/// What runs and what waits, across every conversation.
-pub fn schedule(db: &Db) -> Result<Schedule> {
-    let mut schedule = Schedule::default();
-    for turn in db.rows::<Turn>("WHERE status = 'queued' OR status = 'running' ORDER BY queued", [])? {
-        let Turn { id: turn_id, thread_id, queued_at, started_at, queue_hold, .. } = turn;
-        match started_at {
-            Some(started_at) => schedule.running.push(Running { turn_id, thread_id, started_at }),
-            None => {
-                let position = schedule.queued.len();
-                schedule.queued.push(Queued { turn_id, thread_id, position, queued_at, queue_hold });
-            }
-        }
-    }
-    Ok(schedule)
-}
-
-/// What every agent at work was started from.
-pub fn programs(db: &Db) -> Result<Vec<String>> {
-    db.all("SELECT data ->> '$.session.program' FROM runs", [], |row| row.get(0))
-}
-
-/// The conversations an agent works in: a turn runs that does not [stand still](pause), or something it left running.
-pub fn working(db: &Db, provider: &str) -> Result<Vec<ThreadId>> {
-    let sql = "SELECT thread FROM turns WHERE status = 'running' AND data ->> '$.execution.providerId' = ?1
-        AND id NOT IN (SELECT value FROM documents, json_each(documents.data) WHERE documents.id = 'paused')
-        UNION SELECT runs.id FROM runs JOIN threads ON threads.id = runs.id
-        WHERE threads.data ->> 'providerId' = ?1 AND json_array_length(runs.data, '$.background') > 0";
-    db.all(sql, [provider], |row| row.get(0))
-}
-
-/// Whether no agent works, for whoever has to end them all.
-pub fn is_quiet(db: &Db) -> Result<bool> {
-    let sql = "SELECT 1 FROM turns WHERE status = 'running'
-        UNION SELECT 1 FROM runs WHERE json_array_length(data, '$.background') > 0";
-    Ok(db.one::<i64>(sql, [])?.is_none())
-}
-
 /// Ends the processes of an agent that [is held](updates::is_held) and has nothing to do. Says how many there still are.
 pub fn let_go(tx: &mut Tx, provider: &str) -> Result<usize> {
     let sql = "SELECT runs.id FROM runs JOIN threads ON threads.id = runs.id WHERE threads.data ->> 'providerId' = ?1";
@@ -132,14 +97,6 @@ pub fn begin_waiting(tx: &mut Tx) -> Result<()> {
     let waiting: Vec<ThreadId> =
         tx.all("SELECT DISTINCT thread FROM turns WHERE status = 'queued'", [], |row| row.get(0))?;
     waiting.into_iter().try_for_each(|thread| pump(tx, thread))
-}
-
-/// The turns of a conversation that are not over: the one that runs, then those that wait for it.
-pub fn active(db: &Db, thread: ThreadId) -> Result<Vec<Turn>> {
-    db.rows(
-        "WHERE thread = ?1 AND (status = 'queued' OR status = 'running') ORDER BY status = 'queued', queued, rowid",
-        [thread],
-    )
 }
 
 pub fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
@@ -450,15 +407,6 @@ pub fn tell(tx: &mut Tx, thread: ThreadId, command: &Command) -> Result<()> {
     tx.execute("INSERT INTO commands (thread, data) VALUES (?1, ?2)", (thread, serde_json::to_string(command)?))?;
     tx.then(move |app| session::wake(app, thread));
     Ok(())
-}
-
-pub fn has_running(db: &Db, thread: ThreadId) -> Result<bool> {
-    Ok(active(db, thread)?.iter().any(|turn| turn.status == TurnStatus::Running))
-}
-
-/// Whether nothing runs in a conversation, nor waits to.
-pub fn is_free(db: &Db, thread: ThreadId) -> Result<bool> {
-    Ok(active(db, thread)?.is_empty())
 }
 
 /// Begins the next turn of a conversation, unless one still runs, or its agent or Boite is being updated. When there is

@@ -459,9 +459,7 @@ fn stats(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<StatsA
 }
 
 pub fn is_busy(db: &Db, thread: ThreadId) -> Result<bool> {
-    let turns =
-        db.one::<bool>("SELECT count(*) FROM turns WHERE thread = ?1 AND status IN ('queued', 'running')", [thread])?;
-    Ok(turns == Some(true))
+    Ok(!turns::is_free(db, thread)?)
 }
 
 /// A conversation waits on a person for as long as its agent does.

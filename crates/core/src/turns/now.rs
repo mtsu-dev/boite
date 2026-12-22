@@ -1,0 +1,80 @@
+//! What runs, what waits, and which turn came last.
+
+use super::pause::PAUSED;
+use crate::{error::Result, store::Db};
+use api::{
+    ThreadId,
+    scheduler::{Queued, Running, Schedule},
+    turns::{Turn, TurnStatus},
+};
+
+/// What runs and what waits, across every conversation.
+pub fn schedule(db: &Db) -> Result<Schedule> {
+    let mut schedule = Schedule::default();
+    for turn in db.rows::<Turn>("WHERE status = 'queued' OR status = 'running' ORDER BY queued", [])? {
+        let Turn { id: turn_id, thread_id, queued_at, started_at, queue_hold, .. } = turn;
+        match started_at {
+            Some(started_at) => schedule.running.push(Running { turn_id, thread_id, started_at }),
+            None => {
+                let position = schedule.queued.len();
+                schedule.queued.push(Queued { turn_id, thread_id, position, queued_at, queue_hold });
+            }
+        }
+    }
+    Ok(schedule)
+}
+
+/// What every agent at work was started from.
+pub fn programs(db: &Db) -> Result<Vec<String>> {
+    db.all("SELECT data ->> '$.session.program' FROM runs", [], |row| row.get(0))
+}
+
+/// The conversations an agent works in: a turn runs that does not [stand still](super::pause), or something it left running.
+pub fn working(db: &Db, provider: &str) -> Result<Vec<ThreadId>> {
+    let sql = "SELECT thread FROM turns WHERE status = 'running' AND data ->> '$.execution.providerId' = ?1
+        AND id NOT IN (SELECT value FROM documents, json_each(documents.data) WHERE documents.id = ?2)
+        UNION SELECT runs.id FROM runs JOIN threads ON threads.id = runs.id
+        WHERE threads.data ->> 'providerId' = ?1 AND json_array_length(runs.data, '$.background') > 0";
+    db.all(sql, (provider, PAUSED), |row| row.get(0))
+}
+
+/// Whether no agent works, for whoever has to end them all.
+pub fn is_quiet(db: &Db) -> Result<bool> {
+    let sql = "SELECT 1 FROM turns WHERE status = 'running'
+        UNION SELECT 1 FROM runs WHERE json_array_length(data, '$.background') > 0";
+    Ok(db.one::<i64>(sql, [])?.is_none())
+}
+
+/// The turns of a conversation that are not over: the one that runs, then those that wait for it.
+pub fn active(db: &Db, thread: ThreadId) -> Result<Vec<Turn>> {
+    // The `+` has SQLite look among the few turns that are not over, rather than at every turn of the conversation.
+    let sql =
+        "WHERE +thread = ?1 AND (status = 'queued' OR status = 'running') ORDER BY status = 'queued', queued, rowid";
+    db.rows(sql, [thread])
+}
+
+pub fn running(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
+    Ok(active(db, thread)?.into_iter().next().filter(|turn| turn.status == TurnStatus::Running))
+}
+
+pub fn has_running(db: &Db, thread: ThreadId) -> Result<bool> {
+    Ok(running(db, thread)?.is_some())
+}
+
+/// Whether nothing runs in a conversation, nor waits to.
+pub fn is_free(db: &Db, thread: ThreadId) -> Result<bool> {
+    Ok(active(db, thread)?.is_empty())
+}
+
+/// The turn under which a conversation shows what is new: the one that runs, or the last one.
+pub fn shown_last(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
+    if let Some(turn) = running(db, thread)? {
+        return Ok(Some(turn));
+    }
+    Ok(db.rows("WHERE thread = ?1 ORDER BY queued DESC, rowid DESC LIMIT 1", [thread])?.pop())
+}
+
+pub fn last_begun(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
+    let last = "WHERE thread = ?1 AND status <> 'queued' ORDER BY queued DESC, rowid DESC LIMIT 1";
+    Ok(db.rows(last, [thread])?.pop())
+}

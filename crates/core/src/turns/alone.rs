@@ -1,11 +1,14 @@
 //! Turns that no person asked for: the agent goes on because something it left running ended, or because it had asked
 //! to be [woken](wake), or because a goal or a loop [is not over](go_on_alone).
 
-use super::{active, asked, check, check_images, new_turn, pump, review, run::Run, say, started, stop};
+use super::{
+    active, asked, check, check_images, has_running, new_turn, pump, review, run::Run, running, say, shown_last,
+    started, stop,
+};
 use crate::{
     error::Result,
     goals, letters, messages, moves,
-    store::{Db, Tx},
+    store::Tx,
     threads,
     timers::{self, Timer},
     wakes, workflows,
@@ -53,12 +56,6 @@ pub fn note(tx: &mut Tx, thread: ThreadId, line: Part) -> Result<()> {
     say(tx, &turn, Role::System, &[line]).map(drop)
 }
 
-/// The turn under which a conversation shows what is new: the one that runs, or the last one.
-pub fn shown_last(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
-    let last = "WHERE thread = ?1 ORDER BY status = 'running' DESC, queued DESC, rowid DESC LIMIT 1";
-    Ok(db.rows(last, [thread])?.pop())
-}
-
 /// Has an agent go on when nothing else runs.
 pub fn go_on(tx: &mut Tx, thread: ThreadId, operation: Operation, text: String, label: &str) -> Result<()> {
     add(tx, thread, operation, text, label)?;
@@ -104,7 +101,7 @@ pub fn stop_own(tx: &mut Tx, thread: ThreadId, own: ActivityTurn) -> Result<()> 
 /// turn of its own once it is free. What a workflow has to say comes first, in a turn that names it, then the
 /// [jobs](wakes) that ended.
 pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    if moves::is_held(tx, thread)? && !super::has_running(tx, thread)? {
+    if moves::is_held(tx, thread)? && !has_running(tx, thread)? {
         return Ok(());
     }
     if active(tx, thread)?.is_empty()
@@ -147,7 +144,7 @@ pub fn labelled(text: String, label: &str) -> Text {
 
 /// The agent has started a turn by itself. One that it was about to be given waits behind it.
 pub fn begun(tx: &mut Tx, thread: ThreadId, text: String, label: Option<String>) -> Result<TurnId> {
-    for turn in active(tx, thread)?.iter().filter(|turn| turn.status == TurnStatus::Running) {
+    if let Some(turn) = running(tx, thread)? {
         tx.edit(turn.id, |turn: &mut Turn| (turn.status, turn.started_at) = (TurnStatus::Queued, None))?;
         tx.execute("DELETE FROM commands WHERE thread = ?1 AND data NOT LIKE '{\"Steer\"%'", [thread])?;
     }

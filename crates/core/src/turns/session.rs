@@ -11,7 +11,7 @@ use super::{
     pause,
     resume::lose_session,
     run::Run,
-    stop_all,
+    running, stop_all,
 };
 use crate::{
     App, accounts, agent, attachments, background, drafts,
@@ -134,7 +134,7 @@ pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) 
 /// The agent of a conversation is gone, and did not say why: its turn ends with the reason.
 pub fn lost(tx: &mut Tx, thread: ThreadId, why: &str, again: Again) -> Result<()> {
     let cut = || End::Cut { why: why.into(), again };
-    let running = active(tx, thread)?.into_iter().find(|turn| turn.status == TurnStatus::Running);
+    let running = running(tx, thread)?;
     let retries = tx.find::<Thread>(thread)?.is_some_and(|thread| thread.retry.is_some());
     let waits = retries || running.as_ref().map_or(Ok(false), |turn| pause::holds(tx, turn.id))?;
     match tx.find::<Run>(thread) {

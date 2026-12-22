@@ -6,6 +6,7 @@
 use super::{
     alone,
     ends::{End, end, give_back},
+    last_begun,
 };
 use crate::{
     asks, background, designs,
@@ -214,9 +215,8 @@ impl Run {
                 return if is_over { Ok(()) } else { give_back(tx, self.thread, message) };
             }
             Event::Suggestion(text) => {
-                let last = "SELECT id FROM turns WHERE thread = ?1 AND status <> 'queued' ORDER BY rowid DESC LIMIT 1";
-                let last = tx.one::<TurnId>(last, [self.thread])?;
-                return last.map_or(Ok(()), |turn| tasks::suggest(tx, self.thread, Some((turn, text))));
+                let last = last_begun(tx, self.thread)?;
+                return last.map_or(Ok(()), |turn| tasks::suggest(tx, self.thread, Some((turn.id, text))));
             }
             // Nobody does anything with these yet.
             _ => {}
