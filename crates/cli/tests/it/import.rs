@@ -6,7 +6,7 @@ use api::{
     attachments::Read,
     incidents,
     messages::{Message, Part, PartParams, Tool, ToolParams, ToolPart},
-    projects,
+    mochis, projects,
     pulls::{Linked, LookParams},
     search::{Search, SearchParams},
     settings,
@@ -29,6 +29,7 @@ const TABLES: &str = "
       provider_id, account_id, model, effort, speed, permission_mode, cwd, branch, worktree_start, selection_version,
       session_id, session_generation, session_resume_at, status, context, unread, archived, pinned, done_at,
       archived_at, created_at, updated_at, team_id, debate_id, agent_session_id, incognito);
+    CREATE TABLE agent_entities (kind, id, revision, created_at, updated_at, data);
     CREATE TABLE thread_deletions (thread_id TEXT PRIMARY KEY);
     CREATE TABLE turns (id TEXT PRIMARY KEY, thread_id, status, queued_at, started_at, finished_at, usage, error,
       execution, checkpoint);
@@ -229,5 +230,54 @@ async fn what_went_on_there_comes_in_the_next_time() {
     assert_eq!(core.last_words(there).await, "said there");
     assert_eq!(core.messages(there).await.len(), 2, "once each");
     assert!(core.threads().await.iter().all(|thread| thread.id != gone), "nobody wants it back");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_mochi_comes_in_with_its_conversation_and_its_routines_wait() {
+    let folder = Folder::new();
+    let before = Before::new(&folder);
+    let (own, other) = (before.thread(1, 500), before.thread(2, 900));
+    let [id, session, routine] =
+        ["profile", "session", "routine"].map(|kind| format!("agt_{kind}_00000000000000000001"));
+    before.set(own, &format!("agent_session_id = '{session}'"));
+    before.say(own, 1, "assistant", &text("the printer is out of ink"));
+    let route = json!({ "providerId": "echo", "accountId": "acc_00000000000000000001", "model": null, "effort": null,
+        "permissionMode": "default" });
+    let entity = |kind: &str, id: &str, value: Value| {
+        let mut data = json!({ "id": id, "revision": 3, "createdAt": 1, "updatedAt": 2 });
+        data.as_object_mut().unwrap().extend(value.as_object().unwrap().clone());
+        let sql = "INSERT INTO agent_entities VALUES (?1, ?2, 3, 1, 2, ?3)";
+        before.db.execute(sql, params![kind, id, data.to_string()]).unwrap();
+    };
+    let profile = json!({ "name": "Pixel", "domain": "the printer", "instructions": "Watch it.", "avatar": "",
+        "status": "active", "selection": route, "projectIds": ["prj_00000000000000000001"] });
+    entity("profile", &id, profile);
+    entity("session", &session, json!({ "agentId": id, "threadId": own }));
+    let ink = json!({ "agentId": id, "name": "Ink", "prompt": "Look at the ink.", "enabled": true, "nextAt": 5,
+        "schedule": { "kind": "interval", "everyMinutes": 60 }, "lastTurnId": null, "lastScheduledAt": null,
+        "check": null });
+    entity("routine", &routine, ink);
+    let runtime = json!({ "defaultRoute": route, "allowedRoutes": [], "dailyBudgetUsd": 2.5,
+        "subagents": { "enabled": false, "paused": false, "profiles": [] } });
+    before.keep(&format!("agents:runtime:{id}"), &runtime);
+
+    let mut core = before.taken_over(&folder, other).await;
+    let shown = core.call::<mochis::Get>(mochis::GetParams::default()).await;
+    let pixel = shown.profiles.iter().find(|profile| profile.id.to_string() == id).expect("it came in");
+    let project = core.call::<projects::List>(Empty {}).await.pop().unwrap();
+    assert_eq!((pixel.own.name.as_str(), pixel.own.project_ids.as_deref()), ("Pixel", Some(&[project.id][..])));
+    assert_eq!(shown.sessions[0].thread_id, own);
+    let ink = shown.routines.iter().find(|routine| routine.name == "Ink").expect("its routine");
+    assert_eq!((ink.enabled, ink.next_at), (false, None), "the old Boite may still run it");
+    let config = core.call::<mochis::GetConfig>(mochis::MochiParams { agent_id: pixel.id }).await;
+    assert_eq!(config.daily_budget_usd, Some(2.5));
+    let brain = core.call::<mochis::GetBrain>(mochis::Who { thread_id: None, agent_id: Some(pixel.id) }).await;
+    assert!(brain.path.starts_with(&*before.folder.to_string_lossy()), "its folder stays where it was: {}", brain.path);
+
+    let turn = core.prompt(own, "and now").await;
+    core.finished(turn.id).await;
+    let told = core.last_words(own).await;
+    assert!(told.contains("Watch it.") && told.contains("and now"), "it goes on as the same mochi: {told}");
     core.stop().await;
 }

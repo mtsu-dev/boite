@@ -243,6 +243,51 @@ CREATE TABLE secret_requests (
   thread TEXT AS (data ->> 'threadId')
 );
 
+-- Mochis, each with its profile, its session and its settings.
+CREATE TABLE mochis (
+  id     TEXT PRIMARY KEY,
+  data   TEXT NOT NULL,
+  thread TEXT AS (data ->> '$.session.threadId')
+);
+CREATE UNIQUE INDEX mochis_thread ON mochis (thread);
+CREATE TABLE routines (
+  id    TEXT PRIMARY KEY,
+  data  TEXT NOT NULL,
+  mochi TEXT AS (data ->> 'agentId')
+);
+CREATE INDEX routines_mochi ON routines (mochi);
+
+-- What a mochi has to be told. A fact that `wakes` begins a turn at that moment, and another waits for one. Those of a
+-- `turn` are being told in it: they are gone once it has answered.
+CREATE TABLE facts (
+  mochi  TEXT NOT NULL,
+  key    TEXT NOT NULL,
+  text   TEXT NOT NULL,
+  thread TEXT,
+  wakes  INTEGER NOT NULL,
+  -- A person has to do something about it: it is never nothing.
+  needs  INTEGER NOT NULL,
+  at     INTEGER NOT NULL,
+  tries  INTEGER NOT NULL DEFAULT 0,
+  turn   TEXT,
+  PRIMARY KEY (mochi, key)
+);
+CREATE INDEX facts_turn ON facts (turn) WHERE turn IS NOT NULL;
+
+-- The conversations a mochi follows. One that a person gave it has an `objective`.
+CREATE TABLE desk (
+  mochi     TEXT NOT NULL,
+  thread    TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+  origin    TEXT NOT NULL,
+  since     INTEGER NOT NULL,
+  objective TEXT,
+  -- What it was last told of the pull request, and how often in a row it had nothing to say of the conversation.
+  pull      TEXT,
+  quiet     INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (mochi, thread)
+);
+CREATE INDEX desk_thread ON desk (thread);
+
 -- Documents there is only one of: settings, the slash commands of a conversation.
 CREATE TABLE documents (
   id   TEXT PRIMARY KEY,

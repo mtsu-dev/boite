@@ -8,6 +8,7 @@ use super::{check, experiments, settings};
 use crate::{
     asks::{self, Draw},
     error::{Error, Result, refuse},
+    mochis,
     router::Routes,
     store::{Db, Tx},
 };
@@ -133,6 +134,7 @@ fn request(tx: &mut Tx, asked: RequestParams) -> Result<Requested> {
     let options = match setting {
         SettingAsk::Change { .. } => &[("refuse", "Refuse")][..],
         SettingAsk::Open { .. } => &[("open", "Open Settings"), ("refuse", "Dismiss")],
+        SettingAsk::Bot { .. } => unreachable!("only the mochis draw that card"),
     };
     let option = |&(id, label): &(&str, &str)| QuestionOption { id: id.into(), label: label.into(), description: None };
     let card = Draw {
@@ -219,5 +221,6 @@ pub fn words(setting: &SettingAsk, answer: &QuestionAnswer) -> String {
                 format!("dismissed: the user did not open Settings at {place}")
             }
         }
+        SettingAsk::Bot { bot, .. } => mochis::declined(&bot.name),
     }
 }

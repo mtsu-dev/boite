@@ -6,6 +6,7 @@ mod commands;
 mod delegate;
 mod design;
 mod logs;
+mod mochi;
 mod place;
 mod pulls;
 mod report;

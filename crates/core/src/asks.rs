@@ -4,7 +4,7 @@ use crate::{
     agent,
     error::{Result, refuse},
     messages::{self, Place},
-    push,
+    mochis, push,
     router::Routes,
     settings::asked,
     store::{Db, Row, Tx},
@@ -120,6 +120,7 @@ pub fn open(
             tx.emit(&Requested(asked.clone()));
             push::permission(tx, &asked)?;
             team::permission(tx, thread_id, id)?;
+            mochis::wants_permission(tx, &asked)?;
             tx.put(&Held { asked, ask, place })?;
             let started_at = Some(created_at);
             Part::Permission {
@@ -149,6 +150,7 @@ pub fn open(
             tx.emit(&Asked(asked.clone()));
             push::question(tx, &asked)?;
             team::asked(tx, &asked)?;
+            mochis::asked(tx, &asked)?;
             tx.put(&Held { asked: asked.clone(), ask, place })?;
             let Question { text, options, .. } = asked;
             Part::Question {
@@ -185,6 +187,7 @@ fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) ->
     let &Permission { id: request_id, thread_id, .. } = &held.asked;
     tx.remove::<Held<Permission>>(request_id)?;
     team::closed(tx, thread_id, request_id)?;
+    mochis::answered(tx, &request_id.to_string())?;
     let now = tx.now;
     messages::edit(tx, held.place, |part| {
         if let Part::Permission { decision, unanswered, finished_at, .. } = part {
@@ -277,29 +280,7 @@ pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> 
         "SELECT id FROM turns WHERE thread = ?1 ORDER BY status = 'running' DESC, queued DESC, rowid DESC LIMIT 1";
     let Some(turn_id) = tx.one::<TurnId>(last, [thread_id])? else { refuse!("Nothing was said here yet.") };
     let Draw { text, options, allow_text, multiple, setting, model_switch } = card;
-    let (id, r#async) = (QuestionId::new(), Some(true));
-    let part = Part::Question {
-        question_id: id,
-        text: text.clone(),
-        options: options.clone(),
-        allow_text,
-        multiple,
-        answer: None,
-        r#async,
-        started_at: None,
-        finished_at: None,
-        setting: setting.as_ref().map(serde_json::to_value).transpose()?,
-    };
-    let head = Head {
-        id: MessageId::new(),
-        thread_id,
-        turn_id,
-        role: Role::Assistant,
-        state: MessageState::Complete,
-        created_at: tx.now,
-    };
-    let place = Place { message: messages::add(tx, head, &[part])?, index: 0 };
-    let created_at = tx.now;
+    let (id, r#async, created_at) = (QuestionId::new(), Some(true), tx.now);
     let question = Question {
         id,
         thread_id,
@@ -313,12 +294,34 @@ pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> 
         model_switch,
         created_at,
     };
+    let part = Part::Question {
+        question_id: id,
+        text: question.text.clone(),
+        options: question.options.clone(),
+        allow_text,
+        multiple,
+        answer: None,
+        r#async,
+        started_at: None,
+        finished_at: None,
+        setting: question.setting.as_ref().map(serde_json::to_value).transpose()?,
+    };
+    let head = Head {
+        id: MessageId::new(),
+        thread_id,
+        turn_id,
+        role: Role::Assistant,
+        state: MessageState::Complete,
+        created_at,
+    };
+    let place = Place { message: messages::add(tx, head, &[part])?, index: 0 };
     tx.emit(&Asked(question.clone()));
     push::question(tx, &question)?;
     // Its parent cannot answer those.
     if question.setting.is_none() && model_switch.is_none() {
         team::asked(tx, &question)?;
     }
+    mochis::asked(tx, &question)?;
     tx.put(&Held { asked: question, ask: String::new(), place })?;
     threads::count_asks(tx, thread_id)?;
     Ok(id)
@@ -331,6 +334,17 @@ pub fn take_back(tx: &mut Tx, question: QuestionId) -> Result<()> {
     threads::count_asks(tx, held.asked.thread_id)
 }
 
+/// The person agreed with what a card of this conversation proposes: doing it, and telling the agent, is for the caller.
+pub fn agreed(tx: &mut Tx, thread: ThreadId, question: QuestionId) -> Result<Option<SettingAsk>> {
+    let held = tx.get::<Held<Question>>(question)?;
+    if held.asked.thread_id != thread {
+        refuse!("This card is not one of that conversation.");
+    }
+    settle(tx, &held, Some(QuestionAnswer { option_ids: vec!["applied".into()], ..QuestionAnswer::default() }))?;
+    threads::count_asks(tx, thread)?;
+    Ok(held.asked.setting)
+}
+
 /// Nobody answers in a conversation that goes away.
 pub fn close_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     tx.rows::<Held<Question>>("WHERE thread = ?1", [thread])?.iter().try_for_each(|held| settle(tx, held, None))
@@ -340,6 +354,7 @@ fn settle(tx: &mut Tx, held: &Held<Question>, given: Option<QuestionAnswer>) -> 
     let &Question { id: question_id, thread_id, .. } = &held.asked;
     tx.remove::<Held<Question>>(question_id)?;
     team::closed(tx, thread_id, question_id)?;
+    mochis::answered(tx, &question_id.to_string())?;
     let now = tx.now;
     messages::edit(tx, held.place, |part| {
         if let Part::Question { answer, started_at, finished_at, .. } = part {

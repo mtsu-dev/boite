@@ -43,6 +43,7 @@ mod logs;
 mod markup;
 mod memory;
 mod messages;
+mod mochis;
 mod panel;
 mod policy;
 mod prices;
@@ -250,6 +251,7 @@ fn routes() -> Routes {
     incidents::routes(&mut routes);
     limits::routes(&mut routes);
     messages::routes(&mut routes);
+    mochis::routes(&mut routes);
     panel::routes(&mut routes);
     processes::routes(&mut routes);
     projects::routes(&mut routes);

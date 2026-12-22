@@ -17,6 +17,7 @@ use crate::{
     App,
     error::{Result, refuse},
     git::Git,
+    mochis,
     router::{Ctx, Routes},
     shared::Shared,
     store::{Db, Tx},
@@ -93,6 +94,13 @@ fn put(tx: &mut Tx, thread: ThreadId, pulls: &Pulls) -> Result<()> {
 /// Takes over the links of a conversation that was held elsewhere.
 pub fn take_over(tx: &mut Tx, thread: ThreadId, links: Vec<LinkedPullRequest>) -> Result<()> {
     put(tx, thread, &Pulls { links, ..Pulls::default() })
+}
+
+/// The one a conversation is known by: the last that is open, or the last.
+pub fn shown(db: &Db, thread: ThreadId) -> Result<Option<LinkedPullRequest>> {
+    let mut links = pulls(db, thread)?.links;
+    let open = links.iter().rposition(|link| link.state == PullState::Open);
+    Ok(open.map(|at| links.swap_remove(at)).or_else(|| links.pop()))
 }
 
 fn address(url: &str) -> Result<Address> {
@@ -190,6 +198,7 @@ fn learn(tx: &mut Tx, thread: ThreadId, url: &str, at: Time, found: Answer<Linke
     if changed {
         tx.emit(&LinksChanged { thread_id: thread, pull_requests: ordered(pulls.links) });
         settled::consider(tx, thread)?;
+        mochis::pull_moved(tx, thread)?;
     }
     Ok(())
 }

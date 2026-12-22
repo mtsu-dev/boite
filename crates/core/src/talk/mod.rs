@@ -17,7 +17,7 @@ pub use wait::{Waiting, is_awaited};
 use crate::{
     agent::started_by,
     error::{Result, refuse},
-    letters,
+    letters, mochis,
     router::Routes,
     settings::settings,
     store::{Db, Tx},
@@ -117,6 +117,9 @@ pub fn resumed(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 /// Why nothing goes from the agent of one conversation to that of another, when that is so.
 pub fn refusal(db: &Db, from: ThreadId, to: &Thread) -> Result<Option<String>> {
     let sender = db.find::<Thread>(from)?.filter(|sender| !sender.archived && !to.archived);
+    if sender.is_some() && mochis::leads(db, from, to)? {
+        return Ok(None);
+    }
     let (own, theirs) = (config(db, from)?, config(db, to.id)?);
     match sender.filter(|_| own.mode != Mode::Off && theirs.mode != Mode::Off) {
         Some(sender) => Ok(may_reach(&sender, &own, to, &theirs, reach(db)?).map(Into::into)),
@@ -151,7 +154,8 @@ pub fn is_open(db: &Db, letter: &Letter) -> Result<bool> {
     let config = config(db, to)?;
     // The start of a conversation was allowed, and its answer is no new contact.
     let answers = letter.id == crate::agent::note_letter(from);
-    Ok(!config.paused && config.mode != Mode::Off && (answers || refusal(db, from, &db.get(to)?)?.is_none()))
+    let is_on = config.mode != Mode::Off || mochis::leads(db, from, &db.get(to)?)?;
+    Ok(!config.paused && is_on && (answers || refusal(db, from, &db.get(to)?)?.is_none()))
 }
 
 /// What the other end of a letter is to a conversation.

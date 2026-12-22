@@ -132,7 +132,8 @@ pub fn tell_again(tx: &mut Tx, turn: &Turn) -> Result<bool> {
     }
     // What was added since was maybe told to the one that is gone.
     tx.execute("DELETE FROM commands WHERE thread = ?1", [thread])?;
-    super::tell(tx, thread, &opening(tx, turn)?)?;
+    let command = opening(tx, turn)?;
+    super::tell(tx, thread, &command)?;
     messages::added(tx, turn.id)?.into_iter().try_for_each(|message| add(tx, thread, message))?;
     Ok(true)
 }

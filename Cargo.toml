@@ -30,6 +30,8 @@ hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 if-watch = { version = "3", features = ["tokio"] }
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+# A small server or a container has no time zones of its own.
+jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 parking_lot = "0.12"
 percent-encoding = "2"
 pulldown-cmark = { version = "0.13.6", default-features = false }

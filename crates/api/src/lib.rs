@@ -43,6 +43,8 @@ pub mod installs;
 pub mod letters;
 pub mod logs;
 pub mod messages;
+pub mod mochis;
+pub mod notebooks;
 pub mod panel;
 pub mod permissions;
 pub mod policy;
@@ -52,6 +54,7 @@ pub mod pulls;
 pub mod push;
 pub mod questions;
 pub mod resources;
+pub mod routines;
 pub mod rules;
 pub mod scheduler;
 pub mod search;
@@ -71,7 +74,10 @@ pub mod workflows;
 pub mod worktrees;
 
 pub use call::{AGENT, Audience, Callers, DEVICE, Event, Method, OWNER};
-pub use id::{AccountId, MessageId, ProjectId, QuestionId, RequestId, RunId, SessionId, ThreadId, TurnId, random};
+pub use id::{
+    AccountId, MessageId, MochiId, MochiSessionId, ProjectId, QuestionId, RequestId, RoutineId, RunId, SessionId,
+    ThreadId, TurnId, random,
+};
 pub use json::{Json, merge, none};
 pub use time::Time;
 pub use wire::{Incoming, Problem, Request, close, code};

@@ -2,8 +2,8 @@
 //! [`COMMANDS`], which also is the help.
 
 use crate::{
-    args::Args, ask, delegate, design, logs, place, pulls, report, secrets, settings, show, talk, threads, todos, view,
-    workflow,
+    args::Args, ask, delegate, design, logs, mochi, place, pulls, report, secrets, settings, show, talk, threads,
+    todos, view, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{Method, ThreadId, agent::env as names};
@@ -140,6 +140,24 @@ const COMMANDS: &[Command] = commands! {
     "incidents resolve" "<n> --why <text>" ["--why" "--project"] report::resolve, "it is over: what was done or found";
     "incidents reopen" "<n> --why <text>" ["--why" "--project"] report::reopen, "it is not over: why";
     "incidents note" "<n> --why <text>" ["--why" "--project"] report::note, "add a note";
+    "mochi memory" "[--domain <notebook>]" ["--domain"] mochi::memory, "your memory and the names of your notebooks, or one of them";
+    "mochi remember" "<fact> [--domain <notebook>] [--about <subject>] [--section <title>] [--replace <start of a line>]"
+        ["--domain" "--about" "--section" "--replace"] mochi::remember, "note a fact in your memory, or in a notebook";
+    "mochi recall" "<words> [--limit <n>]" ["--limit"] mochi::recall, "find words in your notebooks, older notes, earlier conversations and desk";
+    "mochi open" "[--waiting]" ["--waiting"] mochi::open, "what is in progress or waits, or only what waits for the user";
+    "mochi open add" "<text> [--waits user|other] [--due <day>] [--blocked <by what>] [--see <pointer>]"
+        ["--waits" "--due" "--blocked" "--see"] mochi::add_item, "put an item on your open list";
+    "mochi open update" "<id> [text] [--waits user|other|none] [--due <day>|none] [--blocked <by what>|none] [--see <pointer>|none]"
+        ["--waits" "--due" "--blocked" "--see"] mochi::update_item, "change an item";
+    "mochi open close" "<id> [how]" [] mochi::close_item, "an item is done: it moves to memories-archive.md";
+    "mochi routines" "" [] mochi::routines, "your routines";
+    "mochi schedule" "<json>" [] mochi::schedule, "make a routine, or change the fields given of the one whose id is given";
+    "mochi unschedule" "<routine-id>" [] mochi::unschedule, "remove a routine";
+    "mochi watch" "<thread-id>" [] mochi::watch, "put a thread on your desk";
+    "mochi unwatch" "<thread-id>" [] mochi::unwatch, "take a thread off your desk";
+    "mochi new-session" "[--note <what to carry over>]" ["--note"] mochi::new_session, "start a fresh conversation once this turn ends";
+    "settings mochi create" "<name> [--domain <what for>] [--instructions <text>] [--model <provider/model>] [--effort <level>] [--projects <p,p>]"
+        ["--domain" "--instructions" "--model" "--effort" "--projects"] mochi::create, "ask the user to create a mochi";
     "state" "[version|inbox]" [] place::state, "what the user sees in Boite, read-only";
 };
 
@@ -292,14 +310,19 @@ async fn connect(args: &Args) -> Result<(Client, Option<ThreadId>)> {
 #[cfg(test)]
 mod tests {
     use super::find;
-    use boite_core::guide::{INCIDENTS, INSTRUCTIONS, OWN, TALK};
+    use boite_core::guide::{INCIDENTS, INSTRUCTIONS, OF_MOCHI, OWN, TALK};
 
     #[test]
     fn an_agent_is_told_only_of_commands_that_exist() {
-        let all = [INSTRUCTIONS, INCIDENTS, OWN, TALK].concat();
-        for told in all.split('`').filter_map(|told| told.strip_prefix("boite ")) {
-            let words: Vec<_> = told.split(' ').map(Into::into).collect();
-            assert!(told == "help" || find(&words).is_ok(), "boite {told}");
+        // Those of others are named before they are there.
+        let own = |told: &&str| told.starts_with("mochi ") || told.starts_with("settings mochi ");
+        let named = |guide: &'static str| guide.split('`').filter_map(|told| told.strip_prefix("boite "));
+        let all = [INSTRUCTIONS, INCIDENTS, OWN, TALK].into_iter().flat_map(named);
+        for told in all.chain(named(OF_MOCHI).filter(own)) {
+            // A line may tell of two commands: `mochi watch|unwatch <thread-id>`.
+            let nth = |nth| told.split(' ').map(|word| word.split('|').nth(nth).unwrap_or(word).into()).collect();
+            let two: [Vec<String>; 2] = [nth(0), nth(1)];
+            assert!(told == "help" || two.iter().all(|words| find(words).is_ok()), "boite {told}");
         }
     }
 }

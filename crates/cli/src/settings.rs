@@ -64,6 +64,7 @@ async fn ask(boite: &Boite, about: impl FnOnce(RequestParams) -> RequestParams) 
             let section = section.as_ref().map(|section| format!("#{section}")).unwrap_or_default();
             format!("card: opens Settings at {page}{section}")
         }
+        SettingAsk::Bot { bot, .. } => format!("card: creates the mochi {}", bot.name),
     };
     let next = "Keep working. The outcome arrives as a message quoting your reason; without one, nothing changed.";
     Said::new([format!("requested: {}", answer.question_id), card, next.into()], &answer)

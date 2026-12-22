@@ -3,25 +3,28 @@
 //! Accounts and projects are there before the core serves, the conversations follow behind everything else. The old
 //! folder is only read, and that Boite may still be at work in it: what is said there later comes in the next time.
 //! The conversations that moved last come first, and each is there once all that was said in it is, for its own row is
-//! written last.
+//! written last. A mochi comes in with its conversation, before those of others.
 
 use crate::{
     App, attachments,
     error::{Error, Result, log, refuse},
     incidents,
     messages::{self, Place},
+    mochis::{self, Former},
     projects, pulls,
     store::Db,
     todos, turns,
 };
 use api::{
-    AccountId, MessageId, ProjectId, ThreadId, Time,
+    AccountId, MessageId, MochiSessionId, ProjectId, ThreadId, Time,
     accounts::Account,
     artifacts::HEAVIEST,
     incidents::Incident,
     merge,
     messages::{Artifact, Attachment, File, Head, Image, Kind, Part, Role},
+    mochis::{Config, Grant, Profile, Session},
     projects::{Category, Project},
+    routines::Routine,
     threads::Thread,
     turns::{Execution, Turn},
 };
@@ -68,12 +71,17 @@ const PROJECT_ROWS: &str = "
 const THREAD_IDS: &str = "
     SELECT threads.id FROM threads LEFT JOIN projects ON projects.id = project_id
     WHERE removed_at IS NULL AND threads.id NOT IN (SELECT thread_id FROM thread_deletions)
-      AND team_id IS NULL AND debate_id IS NULL AND agent_session_id IS NULL AND NOT coalesce(incognito, 0)
-    ORDER BY updated_at DESC";
+      AND team_id IS NULL AND debate_id IS NULL AND NOT coalesce(incognito, 0)
+      AND (agent_session_id IS NULL OR agent_session_id IN (
+        SELECT sessions.id FROM agent_entities AS sessions JOIN agent_entities AS profiles
+          ON profiles.kind = 'profile' AND profiles.id = sessions.data ->> 'agentId'
+        WHERE sessions.kind = 'session' AND profiles.data ->> 'builtin' IS NULL))
+    ORDER BY agent_session_id IS NULL, updated_at DESC";
 
 const THREAD_ROW: &str = "
     SELECT json_object('id', id, 'projectId', project_id, 'parentThreadId', parent_thread_id,
-      'forkOrigin', json(fork_origin), 'title', title, 'titleSource', title_source, 'providerId', provider_id,
+      'forkOrigin', json(fork_origin), 'title', title, 'titleSource', title_source,
+      'agentSessionId', agent_session_id, 'providerId', provider_id,
       'accountId', account_id, 'model', model, 'effort', effort, 'speed', speed, 'permissionMode', permission_mode,
       'cwd', cwd, 'branch', branch, 'worktreeStart', json(worktree_start),
       'worktreeRemoved', json((SELECT value FROM settings WHERE key = 'worktree-removed:' || id)),
@@ -289,13 +297,49 @@ impl Old {
             *execution = Execution { account_id: self.account(execution.account_id), ..execution.clone() };
         }
         let links = self.kept("linked-pull-requests", id)?;
+        let mochi = thread.agent_session_id.map(|session| self.mochi(session)).transpose()?.flatten();
         self.app.write(|tx| {
             turns.iter().try_for_each(|turn| tx.put(turn))?;
             tx.put(&thread)?;
+            if let Some(mochi) = mochi {
+                mochis::take_over(tx, mochi)?;
+            }
             pulls::take_over(tx, id, links)?;
             tx.put_document(&mark(id), &thread.updated_at)
         })?;
         Ok(true)
+    }
+
+    /// A mochi, which comes in with its conversation. Its folder stays where it is.
+    fn mochi(&self, session: MochiSessionId) -> Result<Option<Former>> {
+        let of_kind = "SELECT data FROM agent_entities WHERE kind = ?1 AND id = ?2";
+        let Some(session) = self.rows::<Session>(of_kind, ("session", session))?.pop() else { return Ok(None) };
+        let Some(mut profile) = self.rows::<Profile>(of_kind, ("profile", session.agent_id))?.pop() else {
+            return Ok(None);
+        };
+        profile.own.selection.account_id = self.account(profile.own.selection.account_id);
+        for project in profile.own.project_ids.iter_mut().flatten() {
+            *project = self.projects.get(project).copied().unwrap_or(*project);
+        }
+        let mut config = self.kept::<Option<Config>>("agents:runtime", profile.id)?;
+        if let Some(config) = &mut config {
+            for route in config.allowed_routes.iter_mut().chain(&mut config.subagents.profiles) {
+                route.account_id = self.account(route.account_id);
+            }
+        }
+        let setting = "SELECT value FROM settings WHERE key = ?1";
+        let mut grants = self.rows::<Vec<Grant>>(setting, ["agents:account-grants"])?.pop().unwrap_or_default();
+        for grant in &mut grants {
+            grant.account_id = self.account(grant.account_id);
+        }
+        let routines =
+            "SELECT data FROM agent_entities WHERE kind = 'routine' AND data ->> 'agentId' = ?1 ORDER BY rowid";
+        let routines = self.rows::<Routine>(routines, [profile.id])?;
+        let brain = match self.rows::<PathBuf>(setting, ["agents:brain-root"])?.pop() {
+            None => self.folder.join("agent-workspaces").join(profile.id.to_string()).join("brain"),
+            Some(root) => root.join(self.kept::<PathBuf>("agents:brain-dir", profile.id)?),
+        };
+        Ok(Some(Former { profile, session, config, routines, brain, grants }))
     }
 
     fn account(&self, id: AccountId) -> AccountId {

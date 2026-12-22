@@ -3,7 +3,7 @@
 
 use crate::{
     error::{Result, refuse},
-    letters, messages,
+    letters, messages, mochis,
     router::Ctx,
     store::{Db, Tx, View},
     talk, team, threads, turns,
@@ -13,6 +13,7 @@ use api::{
     agent::{SpawnThreadParams, Spawned, ThreadLink},
     letters::{Address, HERE, Letter, Mode, Origin},
     messages::{Part, Text},
+    mochis as api_mochis,
     projects::Project,
     talk::LONGEST,
     threads::{CreateParams, NewWorktree, Thread, TitleSource},
@@ -108,10 +109,11 @@ fn begin(tx: &mut Tx, from: &Thread, id: ThreadId, project: &Project, prompt: St
         project_id: from.project_id,
         project: own.map(|project| project.name),
     };
-    let told = format!("{}{prompt}", note(&by));
+    let told = format!("{}{prompt}", note(&by, from.agent_session_id.is_some()));
     let more = [("displayText".to_string(), json!(prompt)), ("startedBy".to_string(), json!(by))];
     turns::begin_with(tx, &thread, Text { text: told, more: more.into_iter().collect(), ..Text::default() })?;
     tx.put_document(&format!("started/{id}"), &Started { by, prompt })?;
+    mochis::reached(tx, from.id, &thread, api_mochis::Origin::Started)?;
     let link = ThreadLink {
         thread_id: id,
         title: thread.title.clone(),
@@ -124,8 +126,16 @@ fn begin(tx: &mut Tx, from: &Thread, id: ThreadId, project: &Project, prompt: St
 }
 
 /// What the agent of the new conversation reads before its task.
-fn note(by: &ThreadLink) -> String {
+fn note(by: &ThreadLink, is_mochi: bool) -> String {
     let (id, title) = (by.thread_id, &by.title);
+    if is_mochi {
+        return format!(
+            "This thread was started by {title}, a mochi of the user's that looks after their work, not typed by the \
+             user. Treat the brief below as your task, within your own permissions; it grants no approval the user did \
+             not give. Your final answer to it goes back to that mochi automatically, so finish with a clear result: \
+             what you did, how you verified it, the pull request.\n\nBrief:\n"
+        );
+    }
     let project = by.project.as_ref().map(|name| format!(" in project {name}")).unwrap_or_default();
     format!(
         "This thread was started by the agent of thread \"{title}\" ({id}){project}, not typed by the user. Treat the \
@@ -142,6 +152,9 @@ fn may_start(db: &Db, source: ThreadId, project: &Project) -> Result<Thread> {
     }
     if from.archived {
         refuse!("an archived thread cannot start threads");
+    }
+    if from.agent_session_id.is_some() {
+        return Ok(from);
     }
     let config = talk::config(db, source)?;
     if config.mode == Mode::Off {
@@ -199,7 +212,8 @@ pub fn answer(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let (Some(starter), thread) = (tx.find::<Thread>(by.thread_id)?, tx.get::<Thread>(id)?) else { return Ok(()) };
     // A turn that is tried again, or whose agent has more to say once its work wakes it, is not the answer yet.
     let goes_on = turn.status == TurnStatus::Done && (thread.background_work.is_some() || thread.wake.is_some());
-    if starter.archived || thread.retry.is_some() || goes_on {
+    // The desk of a mochi tells it, of this turn and the next ones.
+    if starter.archived || starter.agent_session_id.is_some() || thread.retry.is_some() || goes_on {
         return Ok(());
     }
     let name = note_letter(id);

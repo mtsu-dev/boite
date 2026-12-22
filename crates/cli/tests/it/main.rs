@@ -26,6 +26,7 @@ mod letters;
 mod limits;
 mod logs;
 #[cfg(unix)]
+mod mochis;
 mod policy;
 mod providers;
 #[cfg(unix)]

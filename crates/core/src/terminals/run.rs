@@ -101,7 +101,7 @@ fn run(tx: &mut Tx, RunParams { thread_id, command }: RunParams) -> Result<RunAn
     Ok(RunAnswer { run_id, message_id })
 }
 
-fn spec(command: &str) -> Spec {
+pub fn spec(command: &str) -> Spec {
     let (program, mut args, _, kind) = shell::found();
     let before: &[&str] = match kind {
         ShellKind::Posix => &["-c"],

@@ -20,6 +20,7 @@ hyper.workspace = true
 hyper-util.workspace = true
 if-watch.workspace = true
 image.workspace = true
+jiff.workspace = true
 parking_lot.workspace = true
 percent-encoding.workspace = true
 pulldown-cmark.workspace = true

@@ -11,7 +11,7 @@ mod resume;
 mod run;
 mod session;
 
-pub use alone::{begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
+pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
 pub use compact::due as compact_if_full;
 pub use restart::{abandon, recover};
 pub use resume::{due, forget_limits, freed, last, moved, take_up};
@@ -23,7 +23,7 @@ use crate::{
     attachments::{for_agent, settle},
     background, checkpoints, drafts,
     error::{Result, log, refuse},
-    goals, messages,
+    goals, messages, mochis,
     providers::{models, updates},
     pulls,
     router::Routes,
@@ -224,6 +224,7 @@ fn new_turn(thread: &Thread, now: Time, operation: Option<Operation>) -> Turn {
         usage: None,
         error: None,
         checkpoint: None,
+        quiet: None,
         queue_hold: None,
         execution: Execution { operation, ..execution(thread) },
     }
@@ -389,7 +390,7 @@ pub fn is_free(db: &Db, thread: ThreadId) -> Result<bool> {
 
 /// Begins the next turn of a conversation, unless one still runs or its agent is being updated. When there is none, what
 /// a person queued makes one.
-fn pump(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+pub fn pump(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let turns = active(tx, thread)?;
     match turns.iter().find(|turn| turn.queue_hold.is_none()) {
         Some(turn) if turn.status == TurnStatus::Queued && !updates::is_held(tx.app, &turn.execution.provider_id) => {
@@ -464,10 +465,11 @@ fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
 }
 
 /// What the agent of a turn is told first.
-fn opening(tx: &Tx, turn: &Turn) -> Result<Command> {
+fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     if turn.execution.operation == Some(Operation::Compact) {
         return Ok(Command::Compact);
     }
-    let (text, attachments) = messages::prompt(tx, turn.id)?;
+    let (said, attachments) = messages::prompt(tx, turn.id)?;
+    let text = mochis::before_prompt(tx, turn)? + &said;
     Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx.app, tx, attachments)?, added: None }))
 }

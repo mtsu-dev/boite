@@ -16,7 +16,7 @@ use crate::{
     App, agent, asks, background, context,
     error::{Error, Result, refuse},
     hub::{ClientId, Live, Running},
-    incognito, messages, projects,
+    incognito, messages, mochis, projects,
     router::{Ctx, Routes},
     snooze,
     store::{Db, Row, Tx, View},
@@ -61,6 +61,7 @@ impl Row for Thread {
 
     fn written(&self, json: String, tx: &mut Tx) {
         tx.thread_changed(self.id, json);
+        mochis::thread_changed(self, tx);
     }
 }
 
@@ -71,7 +72,10 @@ pub fn routes(routes: &mut Routes) {
     routes.open::<Subscribe>(watch, |_, _| Ok(DONE));
     routes.open::<Unsubscribe>(unwatch, |_, _| Ok(DONE));
     routes.call::<Create, _>(|ctx, asked| create(ctx, asked, |_, _| Ok(())));
-    routes.write::<Update>(update);
+    routes.write::<Update>(|tx, asked| {
+        mochis::check_pick(tx, &asked)?;
+        update(tx, asked)
+    });
     routes.read::<PreviewAccountSwitch>(|view, asked| preview(view, asked));
     routes.write::<Archive>(archive);
     routes.write::<Snooze>(|tx, asked| {
@@ -268,6 +272,7 @@ pub fn blank(now: Time, account: &Account, cwd: String) -> Thread {
         id: ThreadId::new(),
         project_id: None,
         parent_thread_id: None,
+        agent_session_id: None,
         fork_origin: None,
         title_source: TitleSource::Prompt,
         title_state: None,
@@ -342,7 +347,7 @@ pub fn edit(tx: &mut Tx, id: ThreadId, change: impl FnOnce(&mut Thread)) -> Resu
     row(tx, &thread)
 }
 
-fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
+pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
     let thread = tx.get::<Thread>(asked.thread_id)?;
     if asked.expected_selection_version.is_some_and(|seen| seen != thread.selection_version) {
         refuse!("The account or the model of this conversation has just changed. Check them, then choose again.");

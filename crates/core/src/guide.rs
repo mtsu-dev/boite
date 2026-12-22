@@ -38,10 +38,17 @@ thread id or a message id. Task/shared resources only. 1-3 lines, no greeting, r
 text. Help without asking. Disrupt only with that agent's explicit go.
 ";
 
+/// What a mochi reads instead of all that.
+pub const OF_MOCHI: &str = include_str!("mochis/guide.md");
+
 /// All of it, for the agent of a conversation.
 pub fn instructions(db: &Db, thread: &Thread) -> Result<String> {
+    let team = team::guide(db, thread)?.unwrap_or_default();
+    if thread.agent_session_id.is_some() {
+        return Ok(OF_MOCHI.to_string() + &team);
+    }
     let incidents = if settings(db)?.incidents { INCIDENTS } else { "" };
     let own = if thread.parent_thread_id.is_none() { OWN } else { "" };
     let talk = if talk::config(db, thread.id)?.mode == Mode::Off { "" } else { TALK };
-    Ok([INSTRUCTIONS, own, talk, incidents, &team::guide(db, thread)?.unwrap_or_default()].concat())
+    Ok([INSTRUCTIONS, own, talk, incidents, &team].concat())
 }

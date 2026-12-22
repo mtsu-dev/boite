@@ -1,10 +1,10 @@
-//! Typed ids: a prefix that says what is named, then random letters, 24 in all: `thr_a2k7w9173bcabxjhwmvz`.
+//! Typed ids: a prefix that says what is named, then 20 random letters: `thr_a2k7w9173bcabxjhwmvz`.
 //! They are `Copy` and never allocate, so they are passed around like numbers.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 use std::{fmt, str::FromStr};
 
-const LEN: usize = 24;
+const LETTERS: usize = 20;
 const ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
 
 /// `N` random letters after `prefix`, for ids and tokens alike.
@@ -21,7 +21,7 @@ macro_rules! ids {
     ($($(#[$doc:meta])* $name:ident = $prefix:literal;)+) => {$(
         $(#[$doc])*
         #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub struct $name([u8; LEN]);
+        pub struct $name([u8; $prefix.len() + LETTERS]);
 
         impl $name {
             #[allow(clippy::new_without_default)]
@@ -103,6 +103,12 @@ ids! {
     SessionId = "ses_";
     /// A workflow that was started.
     RunId = "wfr_";
+    /// A persistent agent.
+    MochiId = "agt_profile_";
+    /// What ties it to its conversation.
+    MochiSessionId = "agt_session_";
+    /// Something it does regularly.
+    RoutineId = "agt_routine_";
 }
 
 #[cfg(test)]

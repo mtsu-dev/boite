@@ -9,7 +9,7 @@
 use super::{active, add, alone::read_letters, compact, new_turn, pump, resume};
 use crate::{
     accounts::set_status, agent, artifacts::answers, asks, background, checkpoints, error::Result, gateway, goals,
-    logs, messages, pulls, push, secrets, store::Tx, team, titles,
+    logs, messages, mochis, pulls, push, secrets, store::Tx, team, titles,
 };
 use agents::{Failure, Outcome};
 use api::{
@@ -109,13 +109,16 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
             tx.then(move |app| answers::ended(app, id));
         }
     }
-    let turn = tx.edit(turn.id, |turn: &mut Turn| {
+    let mut turn = tx.edit(turn.id, |turn: &mut Turn| {
         turn.status = status;
         turn.finished_at = Some(now);
         turn.error = error;
         turn.queue_hold = None;
     })?;
-    push::finished(tx, &turn)?;
+    let is_news = mochis::ended(tx, &mut turn)?;
+    if is_news {
+        push::finished(tx, &turn)?;
+    }
     let ended = turn.clone();
     tx.then(move |app| {
         logs::turn(&ended);
@@ -137,7 +140,9 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         };
         thread.running_since = None;
         thread.open_questions = 0;
-        thread.unread = !seen;
+        if is_news {
+            thread.unread = !seen;
+        }
     })?;
     titles::consider(tx, thread)?;
     // Before the next one starts, on what was chosen for it. A turn that only changed its model is not over for anybody.
@@ -151,7 +156,8 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
     agent::answer(tx, &turn)?;
     read_letters(tx, thread)?;
     pulls::rested(tx, thread)?;
-    agent::ended(tx, thread)
+    agent::ended(tx, thread)?;
+    mochis::rested(tx, &turn)
 }
 
 /// What was added to a turn and no agent heard, by a person or in letters, is said in turns of its own. What the core

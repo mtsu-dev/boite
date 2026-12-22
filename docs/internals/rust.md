@@ -202,6 +202,24 @@ after 15 minutes (`Timer::Stale`); those between a parent and its child never
 are. What an agent asks for its own conversation (`agent/`) waits for the end of
 its turn in a document: `done/<id>`, `model/<id>`, `started/<id>`.
 
+## A mochi
+
+A mochi is a row of `mochis` that owns one ordinary conversation, whose row says
+`agentSessionId`. Everything it does is a turn there.
+
+- What wakes it is a fact, a row of `facts`. One of the same key takes its
+  place. `wakes::consider` alone decides whether those that wait begin a turn
+  now or at `Timer::Facts`: whoever adds a fact calls it, and so does all that
+  sets a mochi free. The facts of a turn stay until it answered, and wait again
+  if it could not.
+- A routine that is due is a fact whose text is its prompt. Its next moment is
+  `schedule::next`, and is set before anything else happens.
+- `desk.rs` turns what happens in the conversations it follows into facts.
+- Its memory, notebooks and open list are files in its folder (`folder.rs`). The
+  disk is the truth: they are read when needed and never copied in the journal.
+- `told.rs` puts who it is in front of a prompt: whole in a new session and
+  after a compaction, then only what changed.
+
 ## What is not sent yet
 
 What a person writes is a row of `drafts`: the box of a conversation, or a

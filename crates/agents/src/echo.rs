@@ -5,8 +5,9 @@
 //! `/slow <ms>` pauses between words, `/think <text>` thinks aloud, `/tasks <one>; <two>` lists what is to be done, the
 //! first of it done, `/suggest <text>` says what could be asked next, `/context <tokens>` how full its window is,
 //! `/used <percent>` how much of its plan is used, `/wake <seconds> <prompt>` asks to be woken, and `/run <command>`
-//! says what that command prints. `/hear` waits for something to be added to its turn, and repeats it. With `/deaf` it
-//! takes something too, and gives it back.
+//! says what that command prints. With `/say <text>` the rest is not repeated: the last such text is the answer.
+//! `/hear` waits for something to be added to its turn, and repeats it. With `/deaf` it takes something too, and gives
+//! it back.
 //!
 //! It fails with `/fail <message>`, `/busy <message>`, `/limit <ms until the reset>` or `/signout`, and with `/lose` for
 //! want of the conversation, unless it is told what was said in it before. After its answer,
@@ -278,6 +279,7 @@ fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>, after: &mut Af
         Some(Input::Prompt(more)) => Some(more),
         _ => None,
     };
+    let only = lines(prompt).filter_map(|line| line.strip_prefix("/say ").map(str::to_string)).last();
     for (number, line) in lines(prompt).enumerate() {
         let line = &*line;
         let id = format!("echo-{number}");
@@ -290,7 +292,7 @@ fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>, after: &mut Af
                 say(&Output::Left(Some(text.into())));
                 after.leave = Some((Duration::from_millis(time.parse().unwrap_or(100)), text.into()));
             }
-            "/aside" | "/deaf" => {}
+            "/aside" | "/deaf" | "/say" => {}
             "/fail" => return Output::Failed(rest.into()),
             "/busy" => return Output::Busy(rest.into()),
             "/limit" => return Output::Limit(Time::now().0 + rest.parse::<i64>().unwrap_or(0)),
@@ -349,6 +351,7 @@ fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>, after: &mut Af
                 let Some(more) = wait() else { return Output::Stopped };
                 say(&Output::Text(format!("{more}\n")));
             }
+            _ if only.is_some() => {}
             _ => {
                 for word in line.split_inclusive(' ') {
                     words += 1;
@@ -358,6 +361,9 @@ fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>, after: &mut Af
                 say(&Output::Text("\n".into()));
             }
         }
+    }
+    if let Some(text) = only {
+        say(&Output::Text(text));
     }
     Output::Done { words }
 }

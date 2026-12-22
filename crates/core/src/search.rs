@@ -4,12 +4,13 @@
 use crate::{
     error::{Result, refuse},
     router::Routes,
-    store::View,
+    store::{Db, View},
 };
 use api::{
     messages::{Head, Part, Text},
     search::{Found, Match, Search, SearchParams},
 };
+use rusqlite::ToSql;
 use std::{cmp::Reverse, collections::HashMap, iter};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
@@ -33,21 +34,31 @@ fn search(view: &View, SearchParams { query, limit, include_archived }: SearchPa
     if terms.is_empty() {
         return Ok(Found { query, matches: vec![] });
     }
+    let filter = "(?2 OR NOT threads.archived)";
+    let mut matches = matches(view, &terms, filter, include_archived.unwrap_or(true))?;
+    matches.truncate(limit);
+    Ok(Found { query, matches })
+}
+
+/// The messages that say these terms, the best first, in the conversations that a filter on `?2` lets through.
+pub fn matches(db: &Db, terms: &[Term], filter: &str, given: impl ToSql) -> Result<Vec<Match>> {
     // The words are letters and digits, so they need no other care than their quotes.
     let asked = terms.iter().flat_map(|term| term.words.iter().map(|word| (word, !term.exact && is_open(word))));
     let asked = asked.map(|(word, open)| format!("\"{word}\"{}", if open { "*" } else { "" }));
-    let sql = "SELECT messages.data, parts.head FROM words
+    let sql = format!(
+        "SELECT messages.data, parts.head FROM words
                JOIN parts ON parts.seq = words.rowid
                JOIN messages ON messages.seq = parts.message
                JOIN threads ON threads.id = messages.thread
-               WHERE words MATCH ?1 AND (?2 OR NOT threads.archived)
+               WHERE words MATCH ?1 AND {filter}
                AND NOT coalesce(threads.data ->> 'incognito' OR threads.data ->> 'incognitoParent', 0)
-               ORDER BY words.rowid DESC LIMIT ?3";
-    let params = (asked.collect::<Vec<_>>().join(" "), include_archived.unwrap_or(true), GRADED as i64);
+               ORDER BY words.rowid DESC LIMIT ?3"
+    );
+    let params = (asked.collect::<Vec<_>>().join(" "), given, GRADED as i64);
     // Graded as they come: all of them at once can be a lot of text.
-    let graded = view.all(sql, params, |row| {
+    let graded = db.all(&sql, params, |row| {
         let (head, part) = (row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?);
-        Ok(find(head, part, &terms))
+        Ok(find(head, part, terms))
     })?;
     let mut best = HashMap::<_, Match>::new();
     for found in graded {
@@ -62,8 +73,7 @@ fn search(view: &View, SearchParams { query, limit, include_archived }: SearchPa
             (Reverse(a.message_created_at), a.message_id).cmp(&(Reverse(b.message_created_at), b.message_id))
         })
     });
-    matches.truncate(limit);
-    Ok(Found { query, matches })
+    Ok(matches)
 }
 
 /// What a part of a message has of the terms.
@@ -77,7 +87,7 @@ fn find(head: &str, part: &str, terms: &[Term]) -> Result<Option<Match>> {
 
 /// Something to find: a word, or the start of one, or the words of a phrase between quotes.
 #[derive(Debug, PartialEq)]
-struct Term {
+pub struct Term {
     words: Vec<String>,
     exact: bool,
 }
@@ -88,7 +98,7 @@ fn is_open(word: &str) -> bool {
 }
 
 /// A phrase is between quotes of any kind, whatever the keyboard types.
-fn terms(query: &str) -> Vec<Term> {
+pub fn terms(query: &str) -> Vec<Term> {
     let pieces = query.split(['"', '\u{201c}', '\u{201d}', '\u{ab}', '\u{bb}']).collect::<Vec<_>>();
     let mut terms = vec![];
     for (number, piece) in pieces.iter().enumerate() {
@@ -163,7 +173,7 @@ struct Hit {
 }
 
 /// How well a text answers, and the part of it that does: the closest words that hold every term, by their best hits.
-fn grade(text: &str, terms: &[Term]) -> Option<(f64, String)> {
+pub fn grade(text: &str, terms: &[Term]) -> Option<(f64, String)> {
     let body = flat(text);
     let phrases =
         terms.iter().map(|term| term.words.iter().map(|word| &**word).collect::<Vec<_>>()).collect::<Vec<_>>();

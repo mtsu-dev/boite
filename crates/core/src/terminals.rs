@@ -4,6 +4,8 @@
 mod run;
 mod shell;
 
+pub use run::spec as command;
+
 use crate::{
     App,
     error::{Error, Result, refuse},

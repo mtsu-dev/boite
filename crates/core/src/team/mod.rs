@@ -159,7 +159,7 @@ fn post(tx: &mut Tx, letter: &Letter) -> Result<()> {
     crate::turns::read_letters(tx, letter.to.thread_id)
 }
 
-fn configure(tx: &mut Tx, root: ThreadId, mut asked: Config) -> Result<()> {
+pub fn configure(tx: &mut Tx, root: ThreadId, mut asked: Config) -> Result<()> {
     let thread = tx.get::<Thread>(root)?;
     if thread.archived || thread.parent_thread_id.is_some() {
         refuse!("delegation.configure requires an unarchived parent thread");

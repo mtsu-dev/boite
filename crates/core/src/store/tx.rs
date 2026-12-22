@@ -5,7 +5,7 @@ use crate::{
     App, Caller,
     error::Result,
     hub::{ClientId, Frame, Live, To},
-    projects, threads, turns,
+    mochis, projects, threads, turns,
 };
 use api::{Event, ProjectId, ThreadId, Time};
 use rusqlite::Params;
@@ -41,6 +41,8 @@ pub struct Tx<'a> {
     /// The projects whose row or count of conversations changed.
     projects: BTreeSet<ProjectId>,
     schedule: bool,
+    /// Whether what is shown of the mochis changed.
+    mochis: bool,
     /// What the caller is told once all of it is true.
     pub(crate) answer: Option<Frame>,
 }
@@ -80,6 +82,7 @@ impl App {
             threads: BTreeMap::new(),
             projects: BTreeSet::new(),
             schedule: false,
+            mochis: false,
             answer: None,
         };
         let made = change(&mut tx)?;
@@ -165,6 +168,10 @@ impl Tx<'_> {
         self.schedule = true;
     }
 
+    pub(crate) fn mochis_changed(&mut self) {
+        self.mochis = true;
+    }
+
     fn commit(&mut self) -> Result<Vec<Effect>> {
         let schedule = if self.schedule { Some(turns::schedule(self)?) } else { None };
         for id in take(&mut self.projects) {
@@ -189,6 +196,9 @@ impl Tx<'_> {
         }
         if let Some(schedule) = schedule {
             hub.emit(&schedule);
+        }
+        if take(&mut self.mochis) {
+            hub.emit(&mochis::changed(self.now));
         }
         if let (Some(client), Some(answer)) = (self.client, self.answer.take()) {
             hub.send(To::Client(client), answer);

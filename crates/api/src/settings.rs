@@ -6,6 +6,7 @@ use crate::{
     DEVICE, Empty, OWNER, QuestionId, ThreadId,
     agent::OwnParams,
     call::{events, methods},
+    mochis::Bearings,
     none,
     rules::{
         Dashboard, Folder, FolderName, Items, Name, Network, Origin, ProfileId, ProfileName, Program, PublicOrigin,
@@ -436,6 +437,13 @@ pub enum SettingAsk {
     Open {
         page: String,
         section: Option<String>,
+    },
+    /// A mochi that does not exist yet.
+    Bot {
+        bot: Box<Bearings>,
+        /// The names of its projects.
+        projects: Vec<String>,
+        model: String,
     },
 }
 

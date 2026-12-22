@@ -7,11 +7,6 @@ use crate::error::{Error, Result, log};
 use serde_json::value::RawValue;
 
 const ANSWERS: &[(&str, &str)] = &[
-    (
-        "agents.snapshot",
-        r#"{"revision":0,"profiles":[],"sessions":[],"routines":[],"triggers":[],"mailboxes":[],"remoteAccesses":[],"status":[],
-            "watches":[],"accountGrants":[],"limits":{"paused":false},"entrusted":[],"brainRoot":{"path":"","custom":false}}"#,
-    ),
     ("announcements.list", r#"{"items":[],"fetchedAt":null,"error":null,"blocked":null}"#),
     ("browser.remoteStatus", r#"{"live":false,"tabs":[],"available":false}"#),
     ("core.desktopUpdateStatus", "null"),

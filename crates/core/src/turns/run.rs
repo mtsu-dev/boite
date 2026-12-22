@@ -12,7 +12,7 @@ use crate::{
     error::Result,
     limits,
     messages::{self, Place},
-    processes,
+    mochis, processes,
     providers::models,
     secrets::mask::{Known, Mask},
     snooze, steps,
@@ -226,6 +226,9 @@ impl Run {
             Event::Part(part) => {
                 let place = self.next(tx)?;
                 self.put(tx, place, &part.0)?;
+                if let Part::Compaction { .. } = part.0 {
+                    mochis::compacted(tx, self.thread)?;
+                }
             }
             Event::Ask(ask) => {
                 let place = self.next(tx)?;

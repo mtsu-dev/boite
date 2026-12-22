@@ -6,13 +6,13 @@
 use crate::{
     App, attachments,
     error::{Error, Result, log},
-    goals, letters, limits,
+    goals, letters, limits, mochis,
     providers::updates,
     pulls, secrets, snooze,
     store::Tx,
     team, threads, turns, worktrees,
 };
-use api::{RequestId, ThreadId, Time, TurnId};
+use api::{MochiId, RequestId, RoutineId, ThreadId, Time, TurnId};
 use serde::{Deserialize, Serialize};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -63,6 +63,10 @@ pub enum Timer {
     Limits,
     /// A card for a key waited too long, or a key was lent for long enough.
     Secrets,
+    /// A mochi may be told what waits for it.
+    Facts(MochiId),
+    /// A routine of a mochi is due.
+    Routine(RoutineId),
 }
 
 impl Timer {
@@ -90,6 +94,8 @@ impl Timer {
             Self::Updates => updates::due(tx),
             Self::Limits => limits::due(tx),
             Self::Secrets => secrets::review(tx),
+            Self::Facts(mochi) => mochis::consider(tx, mochi),
+            Self::Routine(routine) => mochis::due(tx, routine),
         }
     }
 }

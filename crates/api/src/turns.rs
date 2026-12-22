@@ -30,6 +30,9 @@ pub struct Turn {
     pub execution: Execution,
     #[serde(default, skip_serializing_if = "none")]
     pub checkpoint: Option<Checkpoint>,
+    /// A [mochi](crate::mochis) woke and had nothing for its person to read.
+    #[serde(default, skip_serializing_if = "none")]
+    pub quiet: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

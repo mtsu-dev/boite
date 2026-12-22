@@ -3,7 +3,7 @@
 use super::{changed, config, refusal};
 use crate::{
     error::{Result, refuse},
-    letters,
+    letters, mochis,
     store::Tx,
     team,
     timers::{self, Timer},
@@ -11,6 +11,7 @@ use crate::{
 };
 use api::{
     letters::{Address, HERE, Letter, Mode, Origin},
+    mochis as api_mochis,
     talk::{LONGEST, MergeBackParams, SendParams},
     threads::Thread,
 };
@@ -78,6 +79,7 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
     };
     let id = letter.id.clone();
     turns::remember(tx, Some(&key), &id)?;
+    mochis::reached(tx, from.id, &to, api_mochis::Origin::Touched)?;
     post(tx, letter.clone())?;
     Ok(letters::find(tx, &id)?.unwrap_or(letter))
 }
