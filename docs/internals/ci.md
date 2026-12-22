@@ -669,6 +669,12 @@ their profiles when setup fails, and register cleanup before returning a host.
 They refuse downloads: with one still running, Chrome on macOS answers
 `Browser.close`, then waits in a native dialog and ignores SIGTERM. A Chromium
 still up after 10 s gets SIGKILL.
+The one a test stops with SIGSTOP leads a session of its own: on a Mac runner
+the tests share a process group with GitHub's agent, and Git's background
+maintenance, started by a fixture's commit, leaves that group with `setsid`. The
+first time, macOS sees the group orphaned and, if a member is stopped, sends
+SIGHUP to all of it. The runner is gone, and its job stays open with no log
+until 5 minutes past its limit (six Intel jobs of `main`, 2026-12-22).
 The command/dialog scenario prints a bounded, content-free CDP timing trace only
 on failure, retaining the original error and restoring its observers afterward.
 Fold-reveal coverage includes lazy rows arriving after the opening animation;
