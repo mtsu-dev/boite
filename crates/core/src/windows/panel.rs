@@ -73,12 +73,13 @@ impl Panels {
         self.0.lock().get(&thread).cloned()
     }
 
-    pub fn shown(&self, thread: ThreadId) -> Option<Watched> {
+    /// What a client may know of a panel. What the project allows now decides about the title.
+    pub fn shown(&self, thread: ThreadId, rights: &Rights) -> Option<Watched> {
         let panel = self.get(thread)?;
         Some(Watched {
             window_id: WindowId(panel.window.id),
             process: process(&panel.window),
-            title: panel.is_allowed.then(|| panel.window.title.clone()),
+            title: rights.allows(&panel.window).then(|| panel.window.title.clone()),
             opened_at: panel.opened_at,
         })
     }
@@ -91,24 +92,21 @@ pub async fn watch(ctx: Ctx, asked: WatchParams) -> Result<Watching> {
     active(app, thread.id)?;
     let panel = Panel { window, is_allowed, opened_at: Time::now(), look: Mutex::default() };
     app.windows.panels.0.lock().insert(thread.id, Arc::new(panel));
-    app.write(|tx| {
-        tell(tx, thread.id);
-        Ok(())
-    })?;
-    let Some(watch) = app.windows.panels.shown(thread.id) else { refuse!("The panel was closed meanwhile.") };
+    let Some(watch) = app.write(|tx| tell(tx, &thread))? else { refuse!("The panel was closed meanwhile.") };
     Ok(Watching { watch })
 }
 
-fn tell(tx: &mut Tx, thread_id: ThreadId) {
-    let watch = tx.app.windows.panels.shown(thread_id);
-    tx.emit(&Changed { thread_id, watch });
+fn tell(tx: &mut Tx, thread: &Thread) -> Result<Option<Watched>> {
+    let watch = tx.app.windows.panels.shown(thread.id, &Rights::of(tx, thread)?);
+    tx.emit(&Changed { thread_id: thread.id, watch: watch.clone() });
+    Ok(watch)
 }
 
 /// Empties the panel. Gives whether it showed anything.
 pub fn close(tx: &mut Tx, thread: ThreadId) -> bool {
     let had = tx.app.windows.panels.0.lock().remove(&thread).is_some();
     if had {
-        tell(tx, thread);
+        tx.emit(&Changed { thread_id: thread, watch: None });
     }
     had
 }

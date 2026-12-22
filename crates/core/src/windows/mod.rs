@@ -74,14 +74,13 @@ pub fn close_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 
 async fn list(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<Listed> {
     let thread = active(app, thread_id)?;
-    let (found, watch) = (in_background(|| Ok(host::windows::list())).await?, app.windows.panels.shown(thread_id));
-    let (windows, reason) = match found {
+    let (windows, reason) = match in_background(|| Ok(host::windows::list())).await? {
         Ok(windows) => (windows, None),
         Err(trouble) => (vec![], Some(told(trouble).problem().message)),
     };
     let rights = app.read(|view| Rights::of(view, &thread))?;
     let windows = windows.iter().map(|window| rights.shown(window)).collect();
-    Ok(Listed { windows, support: reason.into(), watch })
+    Ok(Listed { windows, support: reason.into(), watch: app.windows.panels.shown(thread_id, &rights) })
 }
 
 /// A conversation that somebody may still look at something for.
