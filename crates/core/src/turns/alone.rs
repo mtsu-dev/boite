@@ -1,15 +1,18 @@
 //! Turns that no person asked for: the agent goes on because something it left running ended, or because it had asked
-//! to be [woken](wake).
+//! to be [woken](wake), or because a goal or a loop [is not over](go_on_alone).
 
-use super::{active, new_turn, pump, run::Run, say, started};
+use super::{active, asked, check, check_images, new_turn, pump, run::Run, say, started, stop};
 use crate::{
     error::Result,
+    goals, messages,
     store::Tx,
+    threads,
     timers::{self, Timer},
 };
 use api::{
     ThreadId, Time, TurnId,
-    messages::{Part, Role, Text},
+    activity::ActivityTurn,
+    messages::{Attachment, Part, Role, Text},
     threads::{Thread, Wake},
     turns::{Operation, Turn, TurnStatus},
 };
@@ -34,6 +37,41 @@ pub fn add(tx: &mut Tx, thread: ThreadId, operation: Operation, text: String, la
 pub fn go_on(tx: &mut Tx, thread: ThreadId, operation: Operation, text: String, label: &str) -> Result<()> {
     add(tx, thread, operation, text, label)?;
     pump(tx, thread)
+}
+
+/// A turn of a goal or a loop. It says what a person would type, and its agent is [told](goals::told) more.
+pub fn go_on_alone(
+    tx: &mut Tx,
+    thread: &Thread,
+    own: ActivityTurn,
+    said: String,
+    files: Vec<Attachment>,
+) -> Result<Turn> {
+    check(tx, thread, None)?;
+    check_images(tx, thread, &files)?;
+    threads::forget_rewound(tx, thread.id)?;
+    if own.iteration == 1 {
+        asked(tx, thread.id, goals::task(own.kind, &said))?;
+    }
+    let turn = new_turn(thread, tx.now, None);
+    let mut parts = messages::sent(said, files);
+    if let Some(Part::Text(text)) = parts.first_mut() {
+        text.activity = Some(own);
+    }
+    say(tx, &turn, Role::User, &parts)?;
+    tx.put(&turn)?;
+    pump(tx, thread.id)?;
+    Ok(turn)
+}
+
+/// Stops that one of them, if it is not over.
+pub fn stop_own(tx: &mut Tx, thread: ThreadId, own: ActivityTurn) -> Result<()> {
+    for turn in active(tx, thread)? {
+        if messages::activity_of(tx, turn.id)? == Some(own) {
+            stop(tx, &turn)?;
+        }
+    }
+    Ok(())
 }
 
 /// The agent has started a turn by itself. One that it was about to be given waits behind it.

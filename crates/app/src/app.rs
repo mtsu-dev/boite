@@ -286,6 +286,7 @@ impl App {
             effort: last.and_then(|thread| thread.effort.clone()),
             speed: None,
             permission_mode: last.map(|thread| thread.permission_mode),
+            incognito: false,
             subscribe: false,
         };
         self.link.ask::<threads::Create>(params, move |answer| {

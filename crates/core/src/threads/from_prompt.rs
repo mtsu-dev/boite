@@ -1,10 +1,11 @@
 //! `boite new`: a conversation out of a prompt and the name of a project.
 
-use super::{add, title};
+use super::add;
 use crate::{
     error::{Result, refuse},
     projects,
     store::{Db, Tx},
+    titles::from_prompt,
     turns,
 };
 use api::{
@@ -31,13 +32,14 @@ pub fn create(tx: &mut Tx, asked: FromPromptParams) -> Result<FromPrompt> {
         project_id: project.id,
         provider_id: account.provider_id,
         account_id: account.id,
-        title: asked.title.or_else(|| title(&asked.prompt)),
+        title: asked.title.or_else(|| from_prompt(&asked.prompt)),
         cwd: None,
         model: asked.model.or_else(|| base.as_ref()?.model.clone()),
         effort: asked.effort.or_else(|| base.as_ref().filter(|_| own)?.effort.clone()),
         speed: asked.speed,
         permission_mode: base.map(|base| base.permission_mode),
         worktree: None,
+        incognito: false,
         subscribe: false,
     };
     let thread = add(tx, new, projects::folder_of(&project)?, None)?;

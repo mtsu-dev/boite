@@ -57,7 +57,6 @@ const ANSWERS: &[(&str, &str)] = &[
 /// What a client expects of a conversation's row and this core does not keep yet.
 pub const THREAD: &str = concat!(
     r#"{"incognitoParent":false"#,
-    r#","branchNamingPending":false"#,
     r#","promptCache":null"#,
     r#","requestSince":null"#,
     r#","waited":null"#,
@@ -68,7 +67,6 @@ pub const THREAD: &str = concat!(
     r#","moveNote":null"#,
     r#","pendingAnswers":[]"#,
     r#","subagentQuestions":[]"#,
-    r#","activityControls":null"#,
     "}"
 );
 

@@ -3,6 +3,7 @@
 use crate::{
     Audience::Watchers,
     DEVICE, Json, MessageId, QuestionId, RequestId, ThreadId, Time, TurnId,
+    activity::ActivityTurn,
     call::{events, methods},
     json::split,
     none,
@@ -113,6 +114,9 @@ pub struct Text {
     /// How many letters a page left out.
     #[serde(default, skip_serializing_if = "none")]
     pub omitted: Option<u64>,
+    /// What starts a turn of a goal or a loop, as a person would type it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub activity: Option<ActivityTurn>,
     /// What a client attached to the text and reads back itself: a quoted element of a page, a move notice.
     #[serde(flatten)]
     pub more: Map<String, Value>,

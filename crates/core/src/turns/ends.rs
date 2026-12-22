@@ -7,7 +7,7 @@
 //! What can go on later is told to [`resume`].
 
 use super::{active, add, compact, new_turn, pump, resume};
-use crate::{accounts::set_status, asks, checkpoints, error::Result, messages, pulls, push, store::Tx};
+use crate::{accounts::set_status, asks, checkpoints, error::Result, goals, messages, pulls, push, store::Tx, titles};
 use agents::{Failure, Outcome};
 use api::{
     Audience, ThreadId, TurnId,
@@ -105,7 +105,7 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         turn.queue_hold = None;
     })?;
     push::finished(tx, &turn)?;
-    tx.emit(&Finished(turn));
+    tx.emit(&Finished(turn.clone()));
 
     let rest = active(tx, thread)?;
     let seen = tx.app.hub.lock().is_watched(Audience::Watchers(thread));
@@ -123,6 +123,8 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         thread.open_questions = 0;
         thread.unread = !seen;
     })?;
+    titles::consider(tx, thread)?;
+    goals::ended(tx, &turn)?;
     pump(tx, thread)?;
     pulls::rested(tx, thread)
 }

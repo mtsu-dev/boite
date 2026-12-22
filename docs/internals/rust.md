@@ -160,6 +160,19 @@ write: the host keeps it until the journal has it.
   word (`BOITE_HOST_ALONE`, in seconds).
 - A fault in one conversation ends that conversation's turn, never the core.
 
+What the core asks a model for itself, a title or a side question, is no turn:
+`ask.rs` runs the agent's own program in an empty folder, with no tool and
+nothing kept (`Session::bare`), and ends it with the answer. The row says what is
+still to be named, so a restart goes on with it.
+
+A goal or a loop starts ordinary turns. `goals::next` alone decides what comes
+next, and is asked again after a turn, a change, the end of background work and
+at `Timer::Activity`. The first message of such a turn says which iteration it
+is: that is how its end is matched to the goal it was for.
+
+An incognito conversation is erased, with its folder in `<data>/incognito`, when
+it is archived or deleted and when a core starts or ends (`incognito.rs`).
+
 ## Folders
 
 - Git is run by `git.rs` alone: away from the hooks of the person, in English,

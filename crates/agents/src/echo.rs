@@ -11,6 +11,8 @@
 //! want of the conversation, unless it is told what was said in it before. After its answer,
 //! `/leave <ms> <text>` keeps something running for that long, then says the text in a turn of its own, and
 //! `/linger <ms>` takes that long to leave once its input is closed. It offers the models of `BOITE_ECHO_MODELS`.
+//!
+//! What follows `/aside` is for the [bare](Session::bare) session that is shown the prompt, which hears nothing else.
 
 use crate::{About, Ask, Background, Codec, Command, Event, Failure, Launch, Out, Outcome, PartEvent, Reply, Session};
 use api::{
@@ -30,6 +32,9 @@ use std::{
     thread::sleep,
     time::Duration,
 };
+
+/// Set for a session that only answers.
+const BARE: &str = "BOITE_ECHO_BARE";
 
 /// What the core writes to it.
 #[derive(Debug, Serialize, Deserialize)]
@@ -80,7 +85,8 @@ enum Output {
 }
 
 pub fn launch(session: &Session) -> Launch {
-    Launch { program: session.program.clone(), args: vec!["echo".into()], env: vec![] }
+    let bare = session.bare.then(|| (BARE.into(), Some("1".into())));
+    Launch { program: session.program.clone(), args: vec!["echo".into()], env: bare.into_iter().collect() }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -216,9 +222,14 @@ pub fn run() {
         let model = |id: &str| Model { id: id.into(), name: id.to_uppercase(), ..Model::default() };
         say(&Output::Models(models.split(' ').map(model).collect()));
     }
+    let bare = env::var_os(BARE).is_some();
     let mut after = After::default();
     while let Some(input) = inputs.next() {
         match input {
+            Input::Prompt(prompt) if bare => {
+                let aside: Vec<_> = prompt.lines().filter_map(|line| line.strip_prefix("/aside ")).collect();
+                say(&answer(&aside.join("\n"), &mut inputs, &mut after));
+            }
             Input::Prompt(prompt) => say(&answer(&prompt, &mut inputs, &mut after)),
             Input::Compact => {
                 say(&Output::Compacted);
@@ -258,6 +269,7 @@ fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>, after: &mut Af
                 say(&Output::Left(Some(text.into())));
                 after.leave = Some((Duration::from_millis(time.parse().unwrap_or(100)), text.into()));
             }
+            "/aside" => {}
             "/fail" => return Output::Failed(rest.into()),
             "/busy" => return Output::Busy(rest.into()),
             "/limit" => return Output::Limit(Time::now().0 + rest.parse::<i64>().unwrap_or(0)),

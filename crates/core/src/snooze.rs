@@ -16,8 +16,12 @@ const LONGEST: Duration = Duration::from_secs(366 * 24 * 60 * 60);
 
 pub fn snooze(tx: &mut Tx, SnoozeParams { thread_id, until }: SnoozeParams) -> Result<()> {
     if let Some(until) = until {
-        if tx.get::<Thread>(thread_id)?.archived {
+        let thread = tx.get::<Thread>(thread_id)?;
+        if thread.archived {
             refuse!("This conversation is archived already.");
+        }
+        if thread.incognito {
+            refuse!("This conversation is incognito: no list would bring it back.");
         }
         if until <= tx.now || until > tx.now + LONGEST {
             refuse!("Choose a moment within a year from now.");

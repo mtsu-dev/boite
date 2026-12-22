@@ -8,18 +8,18 @@ mod branch;
 mod capabilities;
 mod from_prompt;
 
-pub use away::{archive, tidy};
-pub use branch::forget as forget_rewound;
+pub use away::{archive, erase_incognito, tidy};
+pub use branch::{forget as forget_rewound, fork_aside};
 
 use crate::{
     App, asks, background,
     error::{Error, Result, refuse},
     hub::{ClientId, Live, Running},
-    messages, projects,
+    incognito, messages, projects,
     router::{Ctx, Routes},
     snooze,
     store::{Db, Row, Tx, View},
-    stub, tasks, turns,
+    stub, tasks, titles, turns,
     worktrees::{self, Made, New},
 };
 use api::{
@@ -44,7 +44,7 @@ use rusqlite::Params;
 use serde_json::json;
 
 /// Until somebody or something names it.
-const UNTITLED: &str = "New thread";
+pub const UNTITLED: &str = "New thread";
 /// What the sidebar shows, the last to move first.
 const LISTED: &str = "WHERE NOT archived ORDER BY updated DESC";
 
@@ -82,7 +82,7 @@ pub fn routes(routes: &mut Routes) {
         Some(_) => Ok(DONE),
         None => mark_read(tx, thread_id).map(|()| DONE),
     });
-    routes.write::<Retitle>(retitle);
+    routes.call::<Retitle, _>(titles::retitle);
     routes.read::<Stats>(stats);
     routes.write::<CreateFromPrompt>(from_prompt::create);
     routes.write::<Remove>(away::remove);
@@ -205,6 +205,10 @@ pub fn commands(thread: ThreadId) -> String {
 
 async fn create(ctx: Ctx, asked: CreateParams) -> Result<Json<Thread>> {
     let project = ctx.app.read(|view| view.get::<Project>(asked.project_id))?;
+    if asked.incognito {
+        let cwd = incognito::folder(ctx.app, &project, &asked)?;
+        return ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| add(tx, asked, cwd, None));
+    }
     let Some(worktree) = &asked.worktree else {
         let cwd = asked.cwd.clone().map_or_else(|| projects::folder_of(&project), Ok)?;
         return ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| add(tx, asked, cwd, None));
@@ -222,12 +226,15 @@ fn add(tx: &mut Tx, asked: CreateParams, cwd: String, own: Option<&Made>) -> Res
         refuse!("The account {} is not one of {}.", account.label, tx.app.providers.get(&asked.provider_id)?.name);
     }
     let title = asked.title.filter(|title| !title.trim().is_empty());
+    let made_up = asked.worktree.is_some_and(|worktree| worktree.branch.is_none());
     let thread = Thread {
         id: ThreadId::new(),
         project_id: Some(asked.project_id),
         parent_thread_id: None,
         fork_origin: None,
-        title_source: if title.is_some() { TitleSource::User } else { TitleSource::Prompt },
+        // Whoever creates one names it after its first prompt, as this core does.
+        title_source: TitleSource::Prompt,
+        title_state: None,
         title: title.unwrap_or_else(|| UNTITLED.into()),
         provider_id: asked.provider_id,
         account_id: account.id,
@@ -237,6 +244,7 @@ fn add(tx: &mut Tx, asked: CreateParams, cwd: String, own: Option<&Made>) -> Res
         permission_mode: asked.permission_mode.unwrap_or_default(),
         cwd,
         branch: own.map(|made| made.branch.clone()),
+        branch_naming_pending: made_up,
         worktree_start: own.map(|made| made.start.clone()),
         worktree_removed: None,
         folder_gone: None,
@@ -259,6 +267,8 @@ fn add(tx: &mut Tx, asked: CreateParams, cwd: String, own: Option<&Made>) -> Res
         recovery: None,
         background_work: None,
         pull_request_watches: vec![],
+        incognito: asked.incognito,
+        activity_controls: None,
         last_user_message_at: None,
         created_at: tx.now,
         updated_at: tx.now,
@@ -348,20 +358,6 @@ fn refuse_busy(db: &Db, thread: &Thread) -> Result<()> {
     Ok(())
 }
 
-/// Until a model can write it, the title is that of the first prompt.
-fn retitle(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Json<Thread>> {
-    tx.get::<Thread>(thread_id)?;
-    let first = "SELECT min(seq) FROM messages WHERE thread = ?1 AND data ->> 'role' = 'user'";
-    let Some(first) = tx.one::<Option<i64>>(first, [thread_id])?.flatten() else {
-        refuse!("There is nothing to name this conversation after yet. Send a prompt first.");
-    };
-    let title = title(&messages::said(tx, first)?.0);
-    edit(tx, thread_id, |thread| {
-        thread.title = title.unwrap_or_else(|| UNTITLED.into());
-        thread.title_source = TitleSource::Prompt;
-    })
-}
-
 fn stats(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<StatsAnswer> {
     let count = |sql| view.one::<u32>(sql, [thread_id]).map(Option::unwrap_or_default);
     Ok(StatsAnswer {
@@ -395,28 +391,4 @@ pub fn count_asks(tx: &mut Tx, thread: ThreadId) -> Result<()> {
         }
     })?;
     Ok(())
-}
-
-/// A conversation nobody named takes the first words that were said in it.
-pub fn title(prompt: &str) -> Option<String> {
-    const LONGEST: usize = 80;
-    let line = prompt.lines().map(str::trim).find(|line| !line.is_empty())?;
-    if line.chars().count() <= LONGEST {
-        return Some(line.into());
-    }
-    let cut: String = line.chars().take(LONGEST).collect();
-    Some(cut.rsplit_once(' ').map_or(cut.as_str(), |(words, _)| words).trim_end().into())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::title;
-
-    #[test]
-    fn a_title_is_a_line_cut_between_words() {
-        assert_eq!(title("\n  Fix the login \nmore").as_deref(), Some("Fix the login"));
-        assert_eq!(title(&"word ".repeat(40)).unwrap().len(), 79);
-        assert_eq!(title("é".repeat(200).as_str()).unwrap().chars().count(), 80);
-        assert_eq!(title(" \n"), None);
-    }
 }

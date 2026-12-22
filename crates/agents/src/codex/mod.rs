@@ -25,9 +25,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Subagents are conversations of Boite, so Codex's own stay off.
 const ALONE: [&str; 4] = ["--config", "features.multi_agent=false", "--config", "features.multi_agent_v2=false"];
+/// The tools of its own that an answer does without.
+const TOOLS: [&str; 1] = ["features.shell_tool=false"];
 
 pub fn launch(session: &Session) -> Launch {
-    let args = [session.args.clone(), ALONE.map(String::from).to_vec()].concat();
+    let mut args = [session.args.clone(), ALONE.map(String::from).to_vec()].concat();
+    if session.bare {
+        args.extend(TOOLS.iter().flat_map(|tool| ["--config".into(), tool.to_string()]));
+    }
     Launch { program: session.program.clone(), args, env: vec![] }
 }
 
@@ -47,6 +52,8 @@ pub struct Codex {
     skills: Option<BTreeSet<String>>,
     /// Where a command may write, as the person's own configuration has it.
     workspace: Value,
+    /// The person's MCP servers, each turned off, for a bare session.
+    servers_off: Value,
     /// The person chose how long Codex waits for the MCP servers.
     has_grace: bool,
     /// The permission mode is no longer the one the conversation was opened with.
@@ -131,6 +138,8 @@ impl Codex {
                 let config = &result.unwrap_or_default()["config"];
                 self.workspace = config["sandbox_workspace_write"].clone();
                 self.has_grace = !config["mcp_optional_startup_grace_ms"].is_null();
+                let servers = config["mcp_servers"].as_object().into_iter().flat_map(|servers| servers.keys());
+                self.servers_off = servers.map(|name| (name.clone(), json!({ "enabled": false }))).collect();
                 self.open_thread(out);
             }
             (Asked::Skills, listed) => self.skills_listed(&listed.unwrap_or_default(), out),
@@ -169,6 +178,12 @@ impl Codex {
         let instructions = Some(instructions).filter(|text| !text.is_empty());
         let mut thread = json!({ "cwd": cwd, "model": model(&self.session), "approvalPolicy": approval,
             "sandbox": sandbox, "config": config, "developerInstructions": instructions });
+        if self.session.bare {
+            thread["ephemeral"] = json!(true);
+            (thread["approvalPolicy"], thread["sandbox"]) = (json!("never"), json!("read-only"));
+            thread["config"] =
+                json!({ "mcp_servers": self.servers_off, "project_doc_max_bytes": 0, "web_search": "disabled" });
+        }
         let method = match &self.thread {
             Some(id) => {
                 thread["threadId"] = json!(id);

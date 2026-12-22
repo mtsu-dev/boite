@@ -5,20 +5,19 @@
 
 use super::Provider;
 use crate::{
-    App, accounts,
-    errand::{Errand, Said},
+    App,
+    ask::Apart,
     error::{Result, log, refuse},
     router::Ctx,
     store::{Db, Tx},
 };
-use agents::{Event, Launch, Out, Session};
+use agents::{Event, Protocol, Session};
 use api::{
     AccountId, Json, Time,
     accounts::Account,
     providers::{Catalog, Model, ProbeParams, Probed},
 };
-use host::Spec;
-use std::{fs, time::Duration};
+use std::time::Duration;
 use tokio::time::timeout;
 
 /// A list older than this is asked for again, behind the answer.
@@ -30,7 +29,7 @@ pub fn document(account: AccountId) -> String {
     format!("models:{account}")
 }
 
-fn kept(db: &Db, account: AccountId) -> Result<Option<Catalog>> {
+pub fn kept(db: &Db, account: AccountId) -> Result<Option<Catalog>> {
     db.document(&document(account))
 }
 
@@ -89,37 +88,35 @@ pub async fn read(app: &'static App, account: Account, sign_in: bool) -> Result<
 }
 
 async fn ask(app: &App, provider: &Provider, account: &Account) -> Result<Vec<Model>> {
-    let (protocol, program) = provider.runnable()?;
-    accounts::prepare(provider, account);
-    // An agent looks at the project it starts in: this one has nothing to look at.
-    let folder = app.dir.join("empty");
-    fs::create_dir_all(&folder)?;
-    let session = Session {
-        program: program.into(),
-        args: provider.args.clone(),
-        cwd: folder.to_string_lossy().into_owned(),
-        home: account.isolation_dir.clone(),
-        ..Session::default()
-    };
-    let mut out = Out::default();
-    let mut codec = protocol.open(&session, &mut out);
-    let Launch { program, args, env } = protocol.launch(&session);
-    let env = [provider.env(account.isolation_dir.as_deref()), env].concat();
-    let mut agent = Errand::start(app, Spec { program, args, env, cwd: session.cwd, ..Spec::default() })?;
-    let mut complaint = String::new();
+    let mut agent = Apart::start(app, provider, account, Session::default())?;
     loop {
-        agent.write(std::mem::take(&mut out.stdin));
-        for event in out.events.drain(..) {
-            if let Event::Models(models) = event {
-                return Ok(models);
-            }
-        }
-        match agent.next().await {
-            Said::Line(line) => codec.line(&line, &mut out),
-            Said::Complaint(line) => complaint = line,
-            Said::Ended { .. } => refuse!("{} ended before it listed its models. {complaint}", provider.name),
+        if let Event::Models(models) = agent.next().await? {
+            return Ok(models);
         }
     }
+}
+
+/// The model that does small things for the core: the newest of the smallest family an account has. `None` leaves it to
+/// the agent.
+pub fn small(db: &Db, provider: &Provider, protocol: Protocol, account: AccountId) -> Result<Option<String>> {
+    let (families, otherwise): (&[&str], _) = match protocol {
+        Protocol::Claude => (&["haiku"], "haiku"),
+        Protocol::Codex => (&["luna", "mini"], "gpt-6-luna"),
+        Protocol::Acp | Protocol::Echo => return Ok(None),
+    };
+    let listed = kept(db, account)?.map(|kept| kept.models.read()).transpose()?;
+    let listed = listed.unwrap_or_else(|| provider.models.clone());
+    let newest = |family: &&str| {
+        let is_one = |id: &&str| !id.contains('[') && id.split('-').any(|word| word == *family);
+        listed.iter().map(|model| &*model.id).filter(is_one).max_by_key(|id| version(id))
+    };
+    Ok(Some(families.iter().find_map(newest).unwrap_or(otherwise).into()))
+}
+
+/// The numbers in the name of a model, but for the date of its release.
+fn version(id: &str) -> Vec<u32> {
+    let numbers = id.split(|letter: char| !letter.is_ascii_digit()).filter(|number| number.len() != 8);
+    numbers.filter_map(|number| number.parse().ok()).collect()
 }
 
 /// An agent listed its models, whether it was asked or not.
@@ -137,4 +134,15 @@ pub fn keep(tx: &mut Tx, account: &Account, models: &[Model], sign_in: bool) -> 
         });
     }
     Ok(catalog)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::version;
+
+    #[test]
+    fn a_later_model_has_a_larger_number() {
+        assert!(version("claude-haiku-5-5") > version("claude-haiku-4-5-20251001"));
+        assert!(version("gpt-6-luna") > version("gpt-5.6-luna"));
+    }
 }

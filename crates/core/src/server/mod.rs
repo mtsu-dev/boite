@@ -10,6 +10,7 @@ use crate::{
     App, Caller,
     devices::{self, Known},
     error::{Error, Result as Answer},
+    incognito,
     settings::settings,
     tickets, token,
 };
@@ -156,6 +157,7 @@ pub async fn run(dir: &Path, program: &Path, port: Option<u16>, import: Option<&
     app.hub.lock().close();
     if ending == Ending::All {
         crate::turns::abandon(app);
+        incognito::sweep(app);
         app.host.stop().await;
     }
     // Every connection holds on to this until it said goodbye.

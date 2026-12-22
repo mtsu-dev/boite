@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     error::{Result, log, refuse},
-    messages,
+    goals, messages,
     settings::settings,
     store::{Db, Tx},
     timers::{self, Timer},
@@ -193,7 +193,8 @@ fn go_on(tx: &mut Tx, thread: &Thread, cut: &Turn, lead: &str, label: &str) -> R
     }
     let turn = new_turn(thread, tx.now, Some(Operation::Resume));
     let more = [("displayText".to_string(), json!(label))].into_iter().collect();
-    let mut parts = vec![Part::Text(Text { text: lead.into(), more, ..Text::default() })];
+    let activity = messages::activity_of(tx, cut.id)?;
+    let mut parts = vec![Part::Text(Text { text: lead.into(), activity, more, ..Text::default() })];
     // The agent of a turn that never answered may not have heard what it was for.
     if !messages::answered(tx, cut.id)? {
         let (text, attachments) = messages::prompt(tx, cut.id)?;
@@ -273,6 +274,7 @@ pub fn cancel(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<C
         let message = tx.document::<Trouble>(&document(thread_id))?.refusal;
         ends::end(tx, retry.turn_id, End::Said(Outcome::Failed { why: Failure::Other, message }), None)?;
     }
+    goals::stopped(tx, thread_id)?;
     Ok(Cancelled { cancelled: true })
 }
 
@@ -280,6 +282,7 @@ pub fn cancel(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<C
 pub fn forget_limits(tx: &mut Tx) -> Result<()> {
     for thread in tx.rows::<Thread>("WHERE data ->> '$.retry.kind' = 'usage-limit'", [])? {
         tx.edit(thread.id, |thread: &mut Thread| thread.retry = None)?;
+        goals::stopped(tx, thread.id)?;
     }
     Ok(())
 }

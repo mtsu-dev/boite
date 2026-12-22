@@ -30,7 +30,12 @@ pub fn launch(session: &Session) -> Launch {
     let mut say = |flags: &[&str]| args.extend(flags.iter().map(ToString::to_string));
     say(&["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]);
     say(&["--include-partial-messages", "--thinking-display", "summarized", "--permission-prompt-tool", "stdio"]);
-    say(&["--setting-sources", "user,project,local", "--disallowedTools", FORBIDDEN]);
+    if session.bare {
+        say(&["--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", ""]);
+        say(&["--no-session-persistence", "--max-turns", "1"]);
+    } else {
+        say(&["--setting-sources", "user,project,local", "--disallowedTools", FORBIDDEN]);
+    }
     // Without this flag, no later request can lift the permissions.
     say(&["--allow-dangerously-skip-permissions", "--permission-mode", mode(session.permission_mode)]);
     say(&["--settings", &json!({ "autoMemoryEnabled": false, "fastMode": fast(session) }).to_string()]);

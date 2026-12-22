@@ -2,6 +2,7 @@
 
 use crate::{
     error::{Result, refuse},
+    goals,
     router::Routes,
     store::{Db, Tx},
 };
@@ -10,7 +11,7 @@ use api::{
     activity::{
         Activity, ActivityChanged, Change, ChangeParams, Suggestion, SuggestionChanged, TasksChange, TasksGet, TasksSet,
     },
-    threads::{Task, TaskStatus},
+    threads::{Task, TaskStatus, Thread},
 };
 
 /// Nobody reads a longer list.
@@ -33,23 +34,21 @@ pub fn set(tx: &mut Tx, thread: ThreadId, mut tasks: Vec<Task>) -> Result<Activi
     save(tx, thread, Activity { tasks, tasks_dismissed: dismissed, ..before })
 }
 
-fn save(tx: &mut Tx, thread_id: ThreadId, activity: Activity) -> Result<Activity> {
-    tx.put_document(&format!("activity/{thread_id}"), &activity)?;
-    tx.emit(&ActivityChanged { thread_id, activity: activity.clone() });
-    Ok(activity)
-}
-
-fn are_done(tasks: &[Task]) -> bool {
-    tasks.iter().all(|task| task.status == TaskStatus::Completed)
-}
-
-/// The person goes on to something else: a list that is done has been seen.
-pub fn dismiss(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    let before = activity(tx, thread)?;
-    if !before.tasks.is_empty() && !before.tasks_dismissed && are_done(&before.tasks) {
-        save(tx, thread, Activity { tasks_dismissed: true, ..before })?;
+pub fn save(tx: &mut Tx, thread_id: ThreadId, now: Activity) -> Result<Activity> {
+    if now == activity(tx, thread_id)? {
+        return Ok(now);
     }
-    Ok(())
+    tx.put_document(&format!("activity/{thread_id}"), &now)?;
+    let controls = goals::controls(&now);
+    if tx.get::<Thread>(thread_id)?.activity_controls != controls {
+        tx.edit(thread_id, |thread: &mut Thread| thread.activity_controls = controls)?;
+    }
+    tx.emit(&ActivityChanged { thread_id, activity: now.clone() });
+    Ok(now)
+}
+
+pub fn are_done(tasks: &[Task]) -> bool {
+    tasks.iter().all(|task| task.status == TaskStatus::Completed)
 }
 
 fn change(tx: &mut Tx, ChangeParams { thread_id, change }: ChangeParams) -> Result<Activity> {

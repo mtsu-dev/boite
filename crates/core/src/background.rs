@@ -4,7 +4,7 @@
 
 use crate::{
     error::Result,
-    messages,
+    goals, messages,
     store::{Db, Tx},
 };
 use agents::Background;
@@ -113,7 +113,8 @@ fn finish(
         ..record
     }));
     all.drain(..all.len().saturating_sub(KEPT));
-    tx.put_document(&format!("background/{thread}"), &all)
+    tx.put_document(&format!("background/{thread}"), &all)?;
+    goals::look(tx, thread)
 }
 
 fn tell(tx: &mut Tx, thread_id: ThreadId, running: &[BackgroundRecord]) -> Result<()> {

@@ -12,6 +12,7 @@ mod commands;
 mod conversations;
 mod core;
 mod devices;
+mod goals;
 mod import;
 mod providers;
 #[cfg(unix)]
@@ -23,6 +24,7 @@ mod settings;
 mod stage;
 mod terminals;
 mod threads;
+mod titles;
 mod todos;
 mod turns;
 mod workspace;

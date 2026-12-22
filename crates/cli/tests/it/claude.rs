@@ -6,6 +6,7 @@
 use crate::{
     core::{Core, Folder, words},
     stage::{Line, Say, Stage},
+    titles,
 };
 use api::{
     branches::Memory,
@@ -47,13 +48,17 @@ async fn scene(script: impl IntoIterator<Item = Line>) -> Option<Scene> {
 }
 
 async fn start(folder: &Folder, stage: &Stage) -> Core {
+    start_with(folder, stage, "").await
+}
+
+async fn start_with(folder: &Folder, stage: &Stage, key: &str) -> Core {
     let home = folder.path().join("home");
     let config = home.join(".claude").to_string_lossy().into_owned();
     let home = home.to_string_lossy().into_owned();
     let mine = [("HOME", home.clone()), ("USERPROFILE", home), ("CLAUDE_CONFIG_DIR", config)];
     // Whoever runs the tests may have an account of their own in there.
-    let none =
-        ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS"].map(|name| (name, String::new()));
+    let none = [("ANTHROPIC_API_KEY", key), ("ANTHROPIC_AUTH_TOKEN", ""), ("ANTHROPIC_CUSTOM_HEADERS", "")];
+    let none = none.map(|(name, value)| (name, value.to_string()));
     let model = [("ANTHROPIC_BASE_URL", stage.url.clone()), ("DISABLE_AUTOUPDATER", "1".into())];
     Core::start_with(folder, mine.into_iter().chain(none).chain(model)).await
 }
@@ -387,5 +392,21 @@ async fn an_image_is_seen_and_a_conversation_compacted() {
     assert_eq!(turn.usage.unwrap().output_tokens, 50, "a summary costs what it costs");
     let parts = scene.parts().await;
     assert!(matches!(&parts[..], [Part::Compaction { pre_tokens: Some(_), .. }]), "{parts:?}");
+    scene.core.stop().await;
+}
+
+#[tokio::test]
+async fn a_title_is_asked_for_without_tools_and_leaves_nothing() {
+    let Some(mut scene) = scene([vec![Say::Text("Done.")]]).await else { return };
+    scene.core.stop().await;
+    // Such a question does not read the settings, where the login of these tests is.
+    scene.core = start_with(&scene.folder, &scene.stage, "sk-ant-made-up").await;
+    scene.core.call::<threads::Subscribe>(threads::ThreadParams { thread_id: scene.thread.id }).await;
+    scene.said("Fix the login").await;
+    // What the stage says to a request that brings no tool.
+    assert_eq!(titles::named(&mut scene.core, 2).await.title, "aside");
+    assert_eq!(scene.stage.asked().len(), 1);
+    let sessions = titles::files(&scene.folder.path().join("home/.claude/projects"), "jsonl");
+    assert_eq!(sessions.len(), 1, "{sessions:?}");
     scene.core.stop().await;
 }

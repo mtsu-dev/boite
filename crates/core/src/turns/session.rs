@@ -179,6 +179,7 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
         resume_at: thread.session_resume_at,
         home: account.isolation_dir.clone(),
         instructions: guide::INSTRUCTIONS.into(),
+        bare: false,
     };
     Ok((protocol, session, provider.env(account.isolation_dir.as_deref())))
 }

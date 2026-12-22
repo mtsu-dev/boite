@@ -7,7 +7,7 @@ use super::{family, refuse_busy, row, shown};
 use crate::{
     asks, checkpoints,
     error::{Error, Result, refuse},
-    messages,
+    goals, incognito, messages,
     settings::settings,
     store::{Tx, View},
     terminals,
@@ -28,11 +28,17 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     let ArchiveParams { thread_id, only_if_idle, .. } = asked;
     let archived = asked.archived.unwrap_or(true);
+    let before = tx.get::<Thread>(thread_id)?;
+    if archived && before.incognito {
+        delete(tx, thread_id)?;
+        return row(tx, &Thread { archived, archived_at: Some(tx.now), ..before });
+    }
     if archived {
         for id in family(tx, thread_id)? {
             if only_if_idle {
                 refuse_busy(tx, &tx.get(id)?)?;
             }
+            goals::pause(tx, id)?;
             turns::stop_all(tx, id)?;
             turns::review(tx, id);
             terminals::close_all(tx, id);
@@ -73,20 +79,37 @@ pub fn remove(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<D
 
 fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
     let now = tx.now;
+    let Thread { incognito, cwd, .. } = tx.get(root)?;
     for id in family(tx, root)? {
+        goals::pause(tx, id)?;
         turns::cut(tx, id)?;
         asks::close_all(tx, id)?;
         terminals::close_all(tx, id);
         // Or it would leave again the moment it comes back.
         let thread = Thread { done_at: None, snoozed_until: None, ..tx.get(id)? };
-        let sql = "INSERT INTO trash (id, data, root, at) VALUES (?1, ?2, ?3, ?4)";
-        tx.execute(sql, (id, serde_json::to_string(&thread)?, root, now))?;
+        if incognito {
+            erase(tx, id)?;
+        } else {
+            let sql = "INSERT INTO trash (id, data, root, at) VALUES (?1, ?2, ?3, ?4)";
+            tx.execute(sql, (id, serde_json::to_string(&thread)?, root, now))?;
+        }
         tx.remove::<Thread>(id)?;
+        tx.then(move |app| drop(app.asides.lock().remove(&id)));
         counted(tx, &thread);
-        tx.emit(&Removed { thread_id: id, undoable: Some(true) });
+        tx.emit(&Removed { thread_id: id, undoable: Some(!incognito) });
     }
-    tx.emit(&DeletionsUpdated {});
+    if incognito {
+        tx.then(move |app| incognito::erase(app, cwd));
+    } else {
+        tx.emit(&DeletionsUpdated {});
+    }
     Ok(())
+}
+
+/// Every incognito conversation leaves with its core.
+pub fn erase_incognito(tx: &mut Tx) -> Result<()> {
+    let all = "SELECT id FROM threads WHERE data ->> 'incognito' AND parent IS NULL";
+    tx.all(all, [], |row| row.get(0))?.into_iter().try_for_each(|id| delete(tx, id))
 }
 
 pub fn deleted(view: &View, _: Empty) -> Result<Json<Vec<DeletedThread>>> {
@@ -140,12 +163,17 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
     next.map_or(Ok(()), |at| timers::set(tx, &Timer::Tidy, at))
 }
 
-/// For good: what was said in it goes too.
-fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+/// What was said in a conversation, and all else that is known of it.
+fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     super::branch::forget(tx, thread)?;
     checkpoints::forget(tx, thread)?;
     messages::remove_all(tx, thread)?;
-    tx.execute("DELETE FROM documents WHERE id LIKE '%/' || ?1", [thread])?;
+    tx.execute("DELETE FROM documents WHERE id LIKE '%/' || ?1", [thread]).map(drop)
+}
+
+/// For good: what was said in it goes too.
+fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    erase(tx, thread)?;
     tx.execute("DELETE FROM trash WHERE id = ?1", [thread])?;
     tx.emit(&Removed { thread_id: thread, undoable: None });
     tx.emit(&DeletionsUpdated {});

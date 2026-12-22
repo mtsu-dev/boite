@@ -4,7 +4,7 @@
 
 mod make;
 
-pub use make::{Made, New, add, ready};
+pub use make::{Made, New, add, name_branch, ready};
 
 use crate::{
     App,

@@ -102,6 +102,42 @@ async fn chosen(git: &Git, branch: &str) -> Result<String> {
     Ok(branch.into())
 }
 
+/// Names the branch the core made up for a conversation, unless somebody else has a use for the name it has.
+pub async fn name_branch(app: &'static App, thread: &Thread, old: &str, slug: &str) -> Result<()> {
+    let Some(project) = thread.project_id else { return Ok(()) };
+    let git = Git::at(&thread.cwd);
+    let _alone = app.repositories.lock(app.read(|view| view.get::<Project>(project))?.path.into()).await;
+    let here = git.ask(["symbolic-ref", "--quiet", "--short", "HEAD"]).await?;
+    // Its name is known elsewhere once it was pushed.
+    let (local, remote) = (format!("refs/heads/{old}"), format!("refs/remotes/*/{old}"));
+    let shared = git
+        .line([
+            "for-each-ref",
+            "--format=%(if:equals=refs/heads)%(refname:rstrip=-2)%(then)%(upstream)%(else)%(refname)%(end)",
+            &local,
+            &remote,
+        ])
+        .await?;
+    if here.as_deref() != Some(old) || !shared.is_empty() {
+        return Ok(());
+    }
+    let mut new = format!("boite/{slug}");
+    if commit(&git, &format!("refs/heads/{new}")).await?.is_some() {
+        new = format!("{new}-{}", random());
+    }
+    git.run(["branch", "-m", old, &new]).await?;
+    app.write(|tx| {
+        // Others can stand in the same folder.
+        let holders = "WHERE data ->> 'cwd' = ?1 AND data ->> 'branch' = ?2";
+        for holder in tx.rows::<Thread>(holders, (&thread.cwd, old))? {
+            tx.edit(holder.id, |thread: &mut Thread| {
+                (thread.branch, thread.branch_naming_pending) = (Some(new.clone()), false);
+            })?;
+        }
+        Ok(())
+    })
+}
+
 pub fn random() -> String {
     String::from_utf8_lossy(&api::random::<4>("")).into()
 }

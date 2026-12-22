@@ -6,7 +6,7 @@
 use crate::{
     App, attachments,
     error::{Error, Result, log},
-    pulls, snooze,
+    goals, pulls, snooze,
     store::Tx,
     threads, turns, worktrees,
 };
@@ -35,6 +35,8 @@ pub enum Timer {
     Snooze(ThreadId),
     /// An agent asked to go on.
     Wake(ThreadId),
+    /// A goal or a loop may go on.
+    Activity(ThreadId),
     /// The worktree of an archived conversation has waited long enough.
     Worktree(ThreadId),
     /// Some files were sent long ago, and maybe for nothing.
@@ -54,6 +56,7 @@ impl Timer {
             Self::Compact(thread) => turns::compact_if_full(tx, thread),
             Self::Snooze(thread) => snooze::due(tx, thread),
             Self::Wake(thread) => turns::wake(tx, thread),
+            Self::Activity(thread) => goals::due(tx, thread),
             Self::Worktree(thread) => {
                 worktrees::tidy(tx, thread);
                 Ok(())

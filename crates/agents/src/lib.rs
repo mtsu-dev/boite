@@ -307,6 +307,9 @@ pub struct Session {
     pub home: Option<String>,
     /// What Boite adds to the agent's instructions.
     pub instructions: String,
+    /// One question and its answer: no tool, nothing of what the person set up, and nothing kept. Only for a protocol
+    /// that [can](Protocol::answers_bare).
+    pub bare: bool,
 }
 
 /// The process to start.
@@ -338,6 +341,15 @@ impl Protocol {
     pub fn goes_back(self) -> bool {
         match self {
             Self::Claude | Self::Codex | Self::Echo => true,
+            Self::Acp => false,
+        }
+    }
+
+    /// Whether it can be asked something [without its tools](Session::bare).
+    pub fn answers_bare(self) -> bool {
+        match self {
+            Self::Claude | Self::Codex | Self::Echo => true,
+            // Nothing in it takes the tools from an agent.
             Self::Acp => false,
         }
     }

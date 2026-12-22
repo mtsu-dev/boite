@@ -192,8 +192,14 @@ fn is_heard(db: &Db) -> Result<bool> {
     Ok(db.one::<i64>("SELECT 1 FROM sessions WHERE data ->> 'push' IS NOT NULL LIMIT 1", [])?.is_some())
 }
 
-fn tell(tx: &mut Tx, news: News) -> Result<()> {
+fn tell(tx: &mut Tx, mut news: News) -> Result<()> {
     if is_heard(tx)? {
+        if tx.get::<Thread>(news.thread_id)?.incognito {
+            // A device keeps what it showed for longer than such a conversation lasts.
+            let label = if news.note.kind == Some(Kind::Finished) { Label::Done } else { Label::NeedsYou };
+            news.note.body = "Incognito conversation".into();
+            news.note.label.get_or_insert(label);
+        }
         tx.insert("INSERT INTO news (data) VALUES (?1)", [serde_json::to_string(&news)?])?;
         tx.then(|app| app.news.notify_one());
     }
@@ -234,7 +240,7 @@ fn hand_over(app: &'static App) -> Result<Option<Time>> {
             }
             tx.execute("DELETE FROM news WHERE seq = ?1", [seq])?;
             let Some(thread) = tx.find::<Thread>(news.thread_id)? else { continue };
-            let title = thread.title.chars().take(200).collect();
+            let title = if thread.incognito { news.note.title } else { thread.title.chars().take(200).collect() };
             let note = Notification { title, badge: Some(badge(tx, news.thread_id)?), ..news.note };
             for paired in tx.rows::<Paired>("WHERE data ->> 'push' IS NOT NULL", [])? {
                 let looks = looks.iter().any(|(who, _)| devices::is(*who, paired.id()));

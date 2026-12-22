@@ -20,7 +20,15 @@ const AFTER: &str = "\n</conversation-history>\n\nCurrent user request:\n";
 
 /// A prompt, after what its conversation said before the message at `seq`: how it opened, then as much of its end as
 /// fits.
-pub fn tell(db: &Tx, thread: ThreadId, seq: i64, prompt: String) -> Result<String> {
+pub fn tell(tx: &Tx, thread: ThreadId, seq: i64, prompt: String) -> Result<String> {
+    Ok(match so_far(tx, thread, seq)? {
+        Some(said) => [BEFORE, &said, AFTER, &prompt].concat(),
+        None => prompt,
+    })
+}
+
+/// What was said before the message at `seq`, for an agent to read.
+pub fn so_far(db: &Tx, thread: ThreadId, seq: i64) -> Result<Option<String>> {
     let mut entries = vec![];
     let (mut room, mut at) = (WHOLE, seq);
     while room > 0 {
@@ -37,11 +45,8 @@ pub fn tell(db: &Tx, thread: ThreadId, seq: i64, prompt: String) -> Result<Strin
         entries.push(entry(db, first)?);
     }
     entries.retain(|entry| !entry.is_empty());
-    if entries.is_empty() {
-        return Ok(prompt);
-    }
     entries.reverse();
-    Ok([BEFORE, &entries.join("\n\n"), AFTER, &prompt].concat())
+    Ok(Some(entries.join("\n\n")).filter(|said| !said.is_empty()))
 }
 
 fn entry(db: &Tx, message: i64) -> Result<String> {

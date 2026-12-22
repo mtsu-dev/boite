@@ -1,0 +1,109 @@
+//! One question to a model, apart from any conversation: a title, an answer beside the work.
+//!
+//! The agent's own program answers, in an empty folder, with no tool, nothing of what the person set up, and nothing
+//! kept. It ends with the answer, or as soon as nobody waits for one.
+
+use crate::{
+    App, accounts, attachments,
+    errand::{Errand, Said},
+    error::{Result, refuse},
+    providers::Provider,
+};
+use agents::{Codec, Command, Event, Launch, Out, Outcome, Prompt, Session};
+use api::{AccountId, accounts::Account};
+use host::Spec;
+use std::{collections::VecDeque, fs, mem::take, time::Duration};
+use tokio::time::timeout;
+
+pub struct Question {
+    pub account: AccountId,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub prompt: Prompt,
+    pub limit: Duration,
+}
+
+/// The text of the answer, or in a sentence why there is none.
+pub async fn ask(app: &'static App, asked: Question) -> Result<String> {
+    let Question { account, model, effort, mut prompt, limit } = asked;
+    let account = app.read(|view| view.get::<Account>(account))?;
+    let provider = app.providers.get(&account.provider_id)?;
+    if !provider.runnable()?.0.answers_bare() {
+        refuse!("{} cannot answer a question apart from a conversation.", provider.name);
+    }
+    attachments::load(&mut prompt.attachments)?;
+    let mut agent =
+        Apart::start(app, &provider, &account, Session { model, effort, bare: true, ..Session::default() })?;
+    agent.tell(Command::Prompt(prompt));
+    match timeout(limit, agent.answer()).await {
+        Ok(answer) => answer,
+        Err(_) => refuse!("{} did not answer within {} s.", provider.name, limit.as_secs()),
+    }
+}
+
+/// An agent the core speaks to for itself. It ends when this is dropped.
+pub struct Apart {
+    agent: Errand,
+    codec: Box<dyn Codec>,
+    out: Out,
+    said: VecDeque<Event>,
+    /// Its name, and the last thing it said on its error stream.
+    name: String,
+    complaint: String,
+}
+
+impl Apart {
+    pub fn start(app: &App, provider: &Provider, account: &Account, wanted: Session) -> Result<Self> {
+        let (protocol, program) = provider.runnable()?;
+        accounts::prepare(provider, account);
+        // An agent looks at the project it starts in: this one has nothing to look at.
+        let folder = app.dir.join("empty");
+        fs::create_dir_all(&folder)?;
+        let session = Session {
+            program: program.into(),
+            args: provider.args.clone(),
+            cwd: folder.to_string_lossy().into_owned(),
+            home: account.isolation_dir.clone(),
+            ..wanted
+        };
+        let mut out = Out::default();
+        let codec = protocol.open(&session, &mut out);
+        let Launch { program, args, env } = protocol.launch(&session);
+        let env = [provider.env(account.isolation_dir.as_deref()), env].concat();
+        let agent = Errand::start(app, Spec { program, args, env, cwd: session.cwd, ..Spec::default() })?;
+        Ok(Self { agent, codec, out, said: VecDeque::new(), name: provider.name.clone(), complaint: String::new() })
+    }
+
+    fn tell(&mut self, command: Command) {
+        self.codec.command(command, &mut self.out);
+    }
+
+    pub async fn next(&mut self) -> Result<Event> {
+        loop {
+            self.agent.write(take(&mut self.out.stdin));
+            self.said.extend(self.out.events.drain(..));
+            if let Some(event) = self.said.pop_front() {
+                return Ok(event);
+            }
+            match self.agent.next().await {
+                Said::Line(line) => self.codec.line(&line, &mut self.out),
+                Said::Complaint(line) => self.complaint = line,
+                Said::Ended { .. } => refuse!("{} ended before it answered. {}", self.name, self.complaint),
+            }
+        }
+    }
+
+    async fn answer(&mut self) -> Result<String> {
+        let mut answer = String::new();
+        loop {
+            match self.next().await? {
+                Event::Text(text) => answer += &text,
+                Event::Ask(_) => refuse!("{} wanted to act rather than answer.", self.name),
+                Event::Done(Outcome::Done) => return Ok(answer),
+                Event::Done(Outcome::Stopped) => refuse!("{} stopped before it answered.", self.name),
+                Event::Done(Outcome::Failed { message, .. }) => refuse!("{message}"),
+                _ => {}
+            }
+        }
+    }
+}

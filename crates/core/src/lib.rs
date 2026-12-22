@@ -8,6 +8,8 @@
 
 mod accounts;
 mod agent;
+mod aside;
+mod ask;
 mod asks;
 mod attachments;
 mod background;
@@ -20,10 +22,12 @@ mod error;
 mod files;
 mod find;
 mod git;
+mod goals;
 pub mod guide;
 mod hub;
 mod icons;
 mod import;
+mod incognito;
 mod keys;
 mod limits;
 mod messages;
@@ -46,6 +50,7 @@ mod terminals;
 mod threads;
 mod tickets;
 mod timers;
+mod titles;
 mod todos;
 mod token;
 mod turns;
@@ -66,7 +71,7 @@ use server::Reach;
 use settings::experiments::Desktop;
 use shared::{Shared, Turnstile};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -102,6 +107,9 @@ pub struct App {
     pulls: pulls::Kept,
     /// Whoever writes to a repository takes its turn.
     repositories: Turnstile,
+    asides: Mutex<aside::Asides>,
+    /// The conversations whose [name](titles) is being written.
+    naming: Mutex<HashSet<ThreadId>>,
     /// Rung when a [timer](timers) is set.
     timers: Notify,
     /// Rung when there is something to [notify](push) of, or fewer eyes on a conversation.
@@ -137,6 +145,8 @@ impl App {
             names: Shared::default(),
             pulls: pulls::Kept::default(),
             repositories: Turnstile::default(),
+            asides: Mutex::default(),
+            naming: Mutex::default(),
             timers: Notify::new(),
             news: Notify::new(),
             terminals: terminals::Terminals::default(),
@@ -148,6 +158,8 @@ impl App {
         providers::reload(app).map_err(error::Error::into_anyhow)?;
         let survivors = terminals::recover(app, survivors).map_err(error::Error::into_anyhow)?;
         turns::recover(app, survivors).map_err(error::Error::into_anyhow)?;
+        incognito::sweep(app);
+        titles::recover(app).map_err(error::Error::into_anyhow)?;
         resources::start(app);
         push::start(app);
         timers::start(app).map_err(error::Error::into_anyhow)?;
@@ -161,12 +173,14 @@ fn routes() -> Routes {
     let mut routes = Routes::default();
     accounts::routes(&mut routes);
     agent::routes(&mut routes);
+    aside::routes(&mut routes);
     asks::routes(&mut routes);
     attachments::routes(&mut routes);
     devices::routes(&mut routes);
     devices::tailscale::routes(&mut routes);
     files::routes(&mut routes);
     git::routes(&mut routes);
+    goals::routes(&mut routes);
     limits::routes(&mut routes);
     messages::routes(&mut routes);
     projects::routes(&mut routes);

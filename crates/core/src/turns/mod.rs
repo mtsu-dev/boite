@@ -11,7 +11,7 @@ mod resume;
 mod run;
 mod session;
 
-pub use alone::{go_on, wake};
+pub use alone::{go_on, go_on_alone, stop_own, wake};
 pub use compact::due as compact_if_full;
 pub use restart::{abandon, recover};
 pub use resume::{due, forget_limits};
@@ -23,22 +23,23 @@ use crate::{
     attachments::{for_agent, settle},
     background, checkpoints,
     error::{Result, log, refuse},
-    messages,
+    goals, messages,
     providers::models,
     pulls,
     router::Routes,
     snooze,
     store::{Db, Row, Tx},
-    tasks, threads,
+    tasks,
+    threads::{self, UNTITLED},
     timers::{self, Timer},
-    worktrees,
+    titles, worktrees,
 };
 use agents::{Command, Outcome, Prompt};
 use api::{
     MessageId, ThreadId, Time, TurnId,
     messages::{Attachment, Head, Kind, MessageState, Part, Role},
     scheduler::{self, Queued, Running, Schedule},
-    threads::{Compact, Phase, Thread, ThreadParams, ThreadStatus, TitleSource},
+    threads::{Compact, Phase, Thread, ThreadParams, ThreadStatus, TitleSource, TitleState},
     turns::{
         CancelRetry, Execution, Operation, Recover, Resume, Start, StartParams, Started, Steer, SteerParams, Steered,
         Stop, StopParams, Stopped, Turn, TurnStatus,
@@ -107,28 +108,34 @@ pub fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
     check(tx, &thread, asked.expected_selection_version)?;
     check_images(tx, &thread, &asked.attachments)?;
     let turn = new_turn(&thread, tx.now, None);
-    let title = if thread.title_source == TitleSource::Prompt && thread.last_user_message_at.is_none() {
-        threads::title(&asked.prompt)
-    } else {
-        None
-    };
     threads::forget_rewound(tx, thread.id)?;
+    self::asked(tx, thread.id, &asked.prompt)?;
+    goals::prompted(tx, thread.id, &asked.prompt)?;
     say(tx, &turn, Role::User, &messages::sent(asked.prompt, asked.attachments))?;
     tx.put(&turn)?;
+    remember(tx, asked.client_request_id.as_deref(), turn.id)?;
+    snooze::end(tx, thread.id)?;
+    pump(tx, thread.id)?;
+    tx.get(turn.id)
+}
+
+/// A person asks for something. A conversation is called by the first of it until it has a name.
+fn asked(tx: &mut Tx, thread: ThreadId, said: &str) -> Result<()> {
     let now = tx.now;
-    tx.edit(thread.id, |thread: &mut Thread| {
-        thread.title = title.unwrap_or(std::mem::take(&mut thread.title));
+    let change = |thread: &mut Thread| {
+        if thread.title_source == TitleSource::Prompt && thread.last_user_message_at.is_none() {
+            if let Some(title) = titles::from_prompt(said).filter(|_| thread.title == UNTITLED) {
+                thread.title = title;
+            }
+            thread.title_state.get_or_insert(TitleState { version: 1, needs_refinement: true });
+        }
         thread.last_user_message_at = Some(now);
         thread.updated_at = now;
         if thread.status == ThreadStatus::Idle || thread.status == ThreadStatus::Error {
             thread.status = ThreadStatus::Queued;
         }
-    })?;
-    remember(tx, asked.client_request_id.as_deref(), turn.id)?;
-    snooze::end(tx, thread.id)?;
-    tasks::dismiss(tx, thread.id)?;
-    pump(tx, thread.id)?;
-    tx.get(turn.id)
+    };
+    tx.edit(thread, change).map(drop)
 }
 
 /// Refuses a turn that could not run.
@@ -193,6 +200,16 @@ fn say(tx: &mut Tx, turn: &Turn, role: Role, parts: &[Part]) -> Result<i64> {
     messages::add(tx, head, parts)
 }
 
+/// A turn that is over before it began: what was asked and answered elsewhere.
+pub fn add_done(tx: &mut Tx, thread: &Thread, question: String, answer: String) -> Result<()> {
+    let now = tx.now;
+    let new = new_turn(thread, now, None);
+    let turn = Turn { status: TurnStatus::Done, started_at: Some(now), finished_at: Some(now), ..new };
+    say(tx, &turn, Role::User, &[question.into()])?;
+    say(tx, &turn, Role::Assistant, &[answer.into()])?;
+    tx.put(&turn)
+}
+
 /// The turn a request already made, when a client that lost the answer repeats it.
 pub fn made(db: &Db, request: Option<&str>) -> Result<Option<TurnId>> {
     db.one("SELECT made FROM requests WHERE id = ?1", [request])
@@ -235,7 +252,7 @@ fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
 /// Has the agent hear in its turn what a person says in this message.
 fn add(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
     let (text, attachments) = messages::said(tx, message)?;
-    let attachments = for_agent(tx, attachments)?;
+    let attachments = for_agent(tx.app, tx, attachments)?;
     tell(tx, thread, &Command::Steer(Prompt { text, attachments, added: Some(message) }))
 }
 
@@ -270,6 +287,7 @@ fn stop_rest(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
     if wake.is_some() {
         tx.edit(thread, |thread: &mut Thread| thread.wake = None)?;
     }
+    goals::stopped(tx, thread)?;
     let cancelled = resume::cancel(tx, ThreadParams { thread_id: thread })?.cancelled;
     Ok(cancelled || watched || background_work.is_some() || wake.is_some())
 }
@@ -357,5 +375,5 @@ fn opening(tx: &Tx, turn: &Turn) -> Result<Command> {
         return Ok(Command::Compact);
     }
     let (text, attachments) = messages::prompt(tx, turn.id)?;
-    Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx, attachments)?, added: None }))
+    Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx.app, tx, attachments)?, added: None }))
 }

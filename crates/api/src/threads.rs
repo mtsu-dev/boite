@@ -4,7 +4,7 @@ use crate::{
     AccountId,
     Audience::{Everyone, Watchers},
     DEVICE, Done, Json, MessageId, OWNER, ProjectId, ThreadId, Time, TurnId,
-    activity::{Activity, Suggestion},
+    activity::{Activity, Controls, Suggestion},
     branches::ForkOrigin,
     call::{events, methods},
     json::split,
@@ -17,6 +17,7 @@ use crate::{
     worktrees::{FolderGone, Start, WorktreeRemoved},
 };
 use serde::{Deserialize, Deserializer, Serialize};
+use std::ops::Not;
 
 /// A row of the sidebar. The journal keeps it as the JSON clients receive, so a list is read without being decoded.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -31,6 +32,9 @@ pub struct Thread {
     pub fork_origin: Option<ForkOrigin>,
     pub title: String,
     pub title_source: TitleSource,
+    /// Absent until something was said.
+    #[serde(default, skip_serializing_if = "none")]
+    pub title_state: Option<TitleState>,
 
     // What it runs on.
     pub provider_id: String,
@@ -42,6 +46,9 @@ pub struct Thread {
     pub permission_mode: PermissionMode,
     pub cwd: String,
     pub branch: Option<String>,
+    /// The core made its name up, until there is something to name it after.
+    #[serde(default)]
+    pub branch_naming_pending: bool,
     #[serde(default)]
     pub worktree_start: Option<Start>,
     #[serde(default)]
@@ -93,6 +100,11 @@ pub struct Thread {
     /// The pull requests that will wake its agent.
     #[serde(default)]
     pub pull_request_watches: Vec<PullRequestWatch>,
+    /// It leaves nothing behind once it is over, and no list shows it.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub incognito: bool,
+    #[serde(default)]
+    pub activity_controls: Option<Controls>,
     #[serde(default)]
     pub last_user_message_at: Option<Time>,
     pub created_at: Time,
@@ -122,6 +134,14 @@ pub enum TitleSource {
     Prompt,
     Agent,
     User,
+}
+
+/// How often a conversation was named, and whether its name is a guess or yet to be written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TitleState {
+    pub version: u32,
+    pub needs_refinement: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -434,6 +454,9 @@ pub struct CreateParams {
     pub speed: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub permission_mode: Option<PermissionMode>,
+    /// Only in the drafts, in a folder the core makes for it.
+    #[serde(default)]
+    pub incognito: bool,
     /// The caller hears its events at once, without opening it.
     #[serde(default)]
     pub subscribe: bool,

@@ -6,10 +6,11 @@
 
 use super::{refuse_busy, row, whole};
 use crate::{
+    aside::Seen,
     attachments, checkpoints,
     error::{Error, Result, log, refuse},
     git::Git,
-    messages,
+    goals, messages,
     router::Ctx,
     snapshot::Undo,
     store::{Db, Tx},
@@ -19,6 +20,7 @@ use crate::{
 use agents::Protocol;
 use api::{
     Json, MessageId, ThreadId, TurnId,
+    activity::Activity,
     branches::{
         Checkpoint, Files, ForkOrigin, ForkParams, Memory, PointParams, Restored, RewindParams, Rewound, Truncated,
         Unrewound,
@@ -45,6 +47,8 @@ struct Held {
     context: Option<Context>,
     /// Of the conversation once cut. It has changed since if this has.
     generation: u64,
+    /// Its goal and its loop, before and after.
+    activity: [Activity; 2],
     /// What gives the files back.
     files: Option<Undo>,
 }
@@ -103,10 +107,20 @@ fn cut(tx: &mut Tx, asked: RewindParams, files: Option<Files>, undo: Option<&Und
     forget(tx, thread_id)?;
     let under = ThreadId::new();
     messages::move_from(tx, thread_id, seq, under)?;
+    let activity = goals::cut(tx, thread_id, under)?;
     let generation = go_on(tx, thread_id, checkpoint.unzip(), None)?;
     let Thread { session_id, session_resume_at, context, .. } = thread;
     let files_back = undo.cloned();
-    let out = Held { under, first: message_id, session_id, session_resume_at, context, generation, files: files_back };
+    let out = Held {
+        under,
+        first: message_id,
+        session_id,
+        session_resume_at,
+        context,
+        generation,
+        activity,
+        files: files_back,
+    };
     tx.put_document(&held(thread_id), &Rewind(Some(out)))?;
     if !keep {
         forget(tx, thread_id)?;
@@ -145,6 +159,7 @@ fn taken_out(db: &Db, PointParams { thread_id, message_id }: PointParams) -> Res
 fn put_back(tx: &mut Tx, point: PointParams, files: Files) -> Result<Unrewound> {
     let (thread_id, kept) = (point.thread_id, taken_out(tx, point)?);
     messages::move_from(tx, kept.under, 0, thread_id)?;
+    goals::give_back(tx, thread_id, kept.activity)?;
     go_on(tx, thread_id, (kept.session_id, kept.session_resume_at), kept.context)?;
     tx.execute("DELETE FROM documents WHERE id = ?1", [held(thread_id)])?;
     tx.emit(&Restored(point));
@@ -209,16 +224,53 @@ fn copied(db: &Db, point: PointParams) -> Result<(i64, Head)> {
 }
 
 fn copy(tx: &mut Tx, point: PointParams, own: Option<&Made>) -> Result<Json<Thread>> {
-    let source = tx.get::<Thread>(point.thread_id)?;
     let (seq, head) = copied(tx, point)?;
     // An agent finds its conversation by the folder it was in.
+    let source = tx.get(point.thread_id)?;
     let checkpoint = if own.is_none() { checkpoint(tx, &source, seq + 1)? } else { None };
+    let thread = copy_to(tx, source, (seq, head), checkpoint, own)?;
+    created(tx, &thread)
+}
+
+/// A conversation as it was when a question was asked beside it, which ends with that question and its answer.
+pub fn fork_aside(tx: &mut Tx, id: ThreadId, seen: Seen, question: String, answer: String) -> Result<Json<Thread>> {
+    let source = tx.get::<Thread>(id)?;
+    if source.archived {
+        refuse!("This conversation is archived. Bring it back to go on from it.");
+    }
+    let place = find(tx, PointParams { thread_id: id, message_id: seen.last })?;
+    // Its agent never heard the question: it is told everything.
+    let thread = copy_to(tx, source, place, None, None)?;
+    let later = "DELETE FROM parts WHERE message = (SELECT max(seq) FROM messages WHERE thread = ?1) AND idx >= ?2";
+    tx.execute(later, (thread.id, seen.parts))?;
+    turns::add_done(tx, &thread, question, answer)?;
+    created(tx, &thread)
+}
+
+fn created(tx: &mut Tx, thread: &Thread) -> Result<Json<Thread>> {
+    let row = row(tx, thread)?;
+    tx.emit(&Created(row.clone()));
+    Ok(row)
+}
+
+fn copy_to(
+    tx: &mut Tx,
+    source: Thread,
+    (seq, head): (i64, Head),
+    checkpoint: Option<(String, String)>,
+    own: Option<&Made>,
+) -> Result<Thread> {
+    if source.incognito {
+        refuse!("An incognito conversation cannot be forked: the copy would outlive it.");
+    }
+    let from = source.id;
     let mode = if checkpoint.is_some() { Memory::Native } else { Memory::Seeded };
     let (session_id, session_resume_at) = checkpoint.unzip();
     let thread = Thread {
         cwd: own.map_or(source.cwd, |made| made.path.clone()),
         branch: own.map_or(source.branch, |made| Some(made.branch.clone())),
         worktree_start: own.map_or(source.worktree_start, |made| Some(made.start.clone())),
+        branch_naming_pending: false,
         worktree_removed: None,
         folder_gone: None,
         id: ThreadId::new(),
@@ -249,15 +301,14 @@ fn copy(tx: &mut Tx, point: PointParams, own: Option<&Made>) -> Result<Json<Thre
         recovery: None,
         background_work: None,
         pull_request_watches: vec![],
+        activity_controls: None,
         created_at: tx.now,
         updated_at: tx.now,
         ..source
     };
     tx.put(&thread)?;
-    messages::copy_through(tx, point.thread_id, seq, thread.id)?;
-    let row = row(tx, &thread)?;
-    tx.emit(&Created(row.clone()));
-    Ok(row)
+    messages::copy_through(tx, from, seq, thread.id)?;
+    Ok(thread)
 }
 
 /// The place of a message in the journal, and what it is.

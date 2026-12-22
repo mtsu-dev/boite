@@ -3,6 +3,7 @@
 use crate::{
     core::{Core, Folder, words},
     stage::{Line, Say, Stage},
+    titles,
 };
 use api::{
     ThreadId, TurnId,
@@ -358,5 +359,21 @@ async fn a_prompt_said_anew_goes_to_the_session_as_it_was() {
     let heard = set.heard();
     assert!(heard.contains("Apricot noted") && heard.contains("Buy a cherry"), "{heard}");
     assert!(!heard.contains("lueberry"), "{heard}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_title_is_asked_for_without_tools_and_leaves_nothing() {
+    let Some(set) = Set::open([vec![Say::Text("Done.")]]).await else { return };
+    let mut core = set.core().await;
+    let thread = core.thread_with(&set.folder, "codex").await;
+    let turn = core.prompt(thread.id, "Fix the login").await;
+    core.finished(turn.id).await;
+    // What the stage says to a request that brings no tool.
+    let named = titles::named(&mut core, 2).await;
+    let asked: Vec<_> = set.stage.asked().iter().map(|asked| asked["tools"].clone()).skip(1).collect();
+    assert_eq!((&*named.title, asked), ("aside", vec![]));
+    let sessions = titles::files(&set.folder.path().join("codex/sessions"), "jsonl");
+    assert_eq!(sessions.len(), 1, "{sessions:?}");
     core.stop().await;
 }

@@ -362,10 +362,10 @@ pub fn give_back(tx: &Tx, files: Vec<Attachment>) -> Result<Vec<Attachment>> {
 }
 
 /// The files of a prompt as its agent gets them.
-pub fn for_agent(tx: &Tx, files: Vec<Attachment>) -> Result<Vec<agents::Attachment>> {
+pub fn for_agent(app: &App, db: &Db, files: Vec<Attachment>) -> Result<Vec<agents::Attachment>> {
     let given = |Attachment { kind, mime_type, data, name }| {
-        let file = Stored::named(tx, &data)?;
-        let path = file.path(tx.app).to_string_lossy().into_owned();
+        let file = Stored::named(db, &data)?;
+        let path = file.path(app).to_string_lossy().into_owned();
         Ok(match kind {
             Kind::Image => agents::Attachment::Image { mime_type, path, data: String::new() },
             Kind::File => agents::Attachment::File { mime_type, path, name, bytes: file.bytes() },

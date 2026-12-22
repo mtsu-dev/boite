@@ -15,7 +15,7 @@ use crate::{
     providers::models,
     snooze,
     store::{Db, Row, Tx},
-    tasks, threads,
+    tasks, threads, titles,
 };
 use agents::{Codec, Env, Event, Out, Outcome, Protocol, Session};
 use api::{
@@ -289,6 +289,7 @@ impl Run {
             let message = messages::add(tx, head, &[])?;
             self.writing =
                 Some(Writing { id, message, parts: 0, open: None, calls: HashMap::new(), unseen: BTreeSet::new() });
+            titles::consider(tx, self.thread)?;
         }
         Ok(self.writing.as_mut().expect("just written"))
     }

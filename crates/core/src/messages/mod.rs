@@ -6,17 +6,21 @@ mod history;
 mod light;
 mod moves;
 
+pub use history::so_far;
 pub use moves::{copy_through, move_from, remove_all};
 
 use crate::{
     attachments,
     error::{Error, Result},
+    goals,
     hub::Live,
     router::Routes,
     store::{Db, Tx, View},
 };
 use api::{
-    Json, MessageId, ThreadId, Time, TurnId, merge,
+    Json, MessageId, ThreadId, Time, TurnId,
+    activity::ActivityTurn,
+    merge,
     messages::{
         Attachment, Completed, File, Head, Image, Kind, List, ListParams, Message, MessageState, Outline, Page, Part,
         PartChanged, PartParams, Role, Started, Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput,
@@ -269,11 +273,43 @@ pub fn sent(text: String, attachments: Vec<Attachment>) -> Vec<Part> {
 
 /// What an agent is told for a turn: the prompt, after what was said before when it knows nothing of it.
 pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
-    let message = tx.one::<i64>("SELECT min(seq) FROM messages WHERE turn = ?1", [turn])?.unwrap_or_default();
-    let (text, attachments) = said(tx, message)?;
-    let thread = tx.get::<Thread>(head(tx, message)?.thread_id)?;
-    let known = thread.session_id.is_some();
-    Ok((if known { text } else { history::tell(tx, thread.id, message, text)? }, attachments))
+    let message = opening(tx, turn)?;
+    let ((mut text, attachments), head) = (said(tx, message)?, head(tx, message)?);
+    if let Some(own) = activity_of(tx, turn)?.filter(|_| head.role == Role::User) {
+        text = goals::told(own, &text);
+    }
+    if tx.get::<Thread>(head.thread_id)?.session_id.is_none() {
+        text = history::tell(tx, head.thread_id, message, text)?;
+    }
+    Ok((text, attachments))
+}
+
+fn opening(db: &Db, turn: TurnId) -> Result<i64> {
+    Ok(db.one("SELECT min(seq) FROM messages WHERE turn = ?1", [turn])?.unwrap_or_default())
+}
+
+/// What a person sent to start a turn.
+pub fn prompt_of(db: &Db, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
+    said(db, opening(db, turn)?)
+}
+
+/// The goal or the loop a turn works for, itself or in the place of one that was cut.
+pub fn activity_of(db: &Db, turn: TurnId) -> Result<Option<ActivityTurn>> {
+    let own = "SELECT head -> 'activity' FROM parts WHERE message = ?1 AND idx = 0";
+    let own = db.one::<Option<String>>(own, [opening(db, turn)?])?.flatten();
+    Ok(own.map(|own| serde_json::from_str(&own)).transpose()?)
+}
+
+/// The words of the agent in a turn, without its calls.
+pub fn texts(db: &Db, turn: TurnId) -> Result<Vec<String>> {
+    let sql = "SELECT message, idx FROM parts JOIN messages ON message = messages.seq WHERE turn = ?1
+               AND messages.data ->> 'role' = 'assistant' AND head ->> 'type' = 'text' ORDER BY message, idx";
+    let places = db.all(sql, [turn], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?;
+    let texts = places.into_iter().map(|place| match read(db, "message = ?1 AND idx = ?2", place)? {
+        Part::Text(Text { text, .. }) => Ok(text),
+        _ => Ok(String::new()),
+    });
+    texts.filter(|text| !text.as_ref().is_ok_and(|text| text.trim().is_empty())).collect()
 }
 
 /// What a person sent, read back from the message at a place.
