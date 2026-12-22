@@ -8,6 +8,7 @@
 
 mod accounts;
 mod agent;
+mod artifacts;
 mod aside;
 mod ask;
 mod asks;
@@ -34,6 +35,7 @@ mod keys;
 mod letters;
 mod limits;
 mod messages;
+mod panel;
 mod policy;
 mod projects;
 mod providers;
@@ -186,6 +188,7 @@ fn routes() -> Routes {
     let mut routes = Routes::default();
     accounts::routes(&mut routes);
     agent::routes(&mut routes);
+    artifacts::routes(&mut routes);
     aside::routes(&mut routes);
     asks::routes(&mut routes);
     attachments::routes(&mut routes);
@@ -197,6 +200,7 @@ fn routes() -> Routes {
     goals::routes(&mut routes);
     limits::routes(&mut routes);
     messages::routes(&mut routes);
+    panel::routes(&mut routes);
     projects::routes(&mut routes);
     providers::routes(&mut routes);
     pulls::routes(&mut routes);

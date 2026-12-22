@@ -35,25 +35,53 @@ pub type Tickets = HashMap<String, Ticket>;
 
 #[derive(Clone)]
 pub struct Ticket {
-    path: PathBuf,
-    mime: &'static str,
+    file: Given,
     until: Instant,
 }
 
-/// The address of a file.
-pub fn open(app: &'static App, path: PathBuf, mime: &'static str) -> String {
-    let id = String::from_utf8_lossy(&api::random::<32>("")).into_owned();
+/// What a ticket gives.
+#[derive(Clone, PartialEq)]
+pub struct Given {
+    pub path: PathBuf,
+    pub mime: String,
+    /// What it is called once it is saved.
+    pub name: String,
+}
+
+/// The address of a file. It is new each time: a browser would show what the file was at the last one.
+pub fn open(app: &'static App, path: PathBuf, mime: &str) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let file = Given { path, mime: mime.into(), name };
+    issue(&mut app.tickets.lock(), file)
+}
+
+/// The address of a file that never changes: the one it has, for as long as somebody asks. A browser keeps what it
+/// fetched there, and a player goes on.
+pub fn lasting(app: &'static App, file: Given) -> String {
     let mut tickets = app.tickets.lock();
     let now = Instant::now();
+    match tickets.iter_mut().find(|(_, ticket)| ticket.until > now && ticket.file == file) {
+        Some((id, ticket)) => {
+            ticket.until = now + VALID;
+            format!("{ROUTE}{id}")
+        }
+        None => issue(&mut tickets, file),
+    }
+}
+
+fn issue(tickets: &mut Tickets, file: Given) -> String {
+    let id = String::from_utf8_lossy(&api::random::<32>("")).into_owned();
+    let now = Instant::now();
     tickets.retain(|_, ticket| ticket.until > now);
-    tickets.insert(id.clone(), Ticket { path, mime, until: now + VALID });
+    tickets.insert(id.clone(), Ticket { file, until: now + VALID });
     format!("{ROUTE}{id}")
 }
 
 /// The file of a ticket, or the bytes of it a player asks for.
 pub async fn answer(app: &'static App, id: &str, headers: &HeaderMap) -> Option<Response<Body>> {
-    let ticket = app.tickets.lock().get(id).filter(|ticket| ticket.until > Instant::now()).cloned()?;
-    let mut file = File::open(&ticket.path).await.ok()?;
+    let Ticket { file: Given { path, mime, name }, .. } =
+        app.tickets.lock().get(id).filter(|ticket| ticket.until > Instant::now()).cloned()?;
+    let mut file = File::open(path).await.ok()?;
     let size = file.metadata().await.ok().filter(|metadata| metadata.is_file())?.len();
     let mut response = Response::new(Body::default());
     let asked = headers.get(RANGE).and_then(|range| range.to_str().ok()).and_then(|range| read_range(range, size));
@@ -62,9 +90,11 @@ pub async fn answer(app: &'static App, id: &str, headers: &HeaderMap) -> Option<
         *response.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
         return Some(response);
     }
-    let name = ticket.path.file_name().unwrap_or_default().to_string_lossy();
-    let mut set = |name, value: &str| response.headers_mut().insert(name, HeaderValue::from_str(value).expect("ASCII"));
-    set(CONTENT_TYPE, ticket.mime);
+    let headers = response.headers_mut();
+    // One of an old journal may be anything.
+    let mime = HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream"));
+    headers.insert(CONTENT_TYPE, mime);
+    let mut set = |name, value: &str| headers.insert(name, HeaderValue::from_str(value).expect("ASCII"));
     set(CONTENT_LENGTH, &(range.end - range.start).to_string());
     set(CONTENT_DISPOSITION, &format!("attachment; filename*=UTF-8''{}", escaped(&name)));
     set(ACCEPT_RANGES, "bytes");

@@ -171,6 +171,11 @@ impl State {
         self.clients.values().filter(person).any(|client| client.watched.contains(&what))
     }
 
+    /// How many connections the owner has, whatever they are made from.
+    pub fn owners(&self) -> usize {
+        self.clients.values().filter(|client| client.caller.may(api::OWNER)).count()
+    }
+
     pub fn look(&mut self, client: ClientId, look: Option<(ThreadId, Time)>) {
         if let Some(client) = self.clients.get_mut(&client) {
             client.look = look;

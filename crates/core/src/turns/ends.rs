@@ -8,7 +8,8 @@
 
 use super::{active, add, alone::read_letters, compact, new_turn, pump, resume};
 use crate::{
-    accounts::set_status, asks, checkpoints, error::Result, goals, messages, pulls, push, store::Tx, team, titles,
+    accounts::set_status, artifacts::answers, asks, checkpoints, error::Result, goals, messages, pulls, push,
+    store::Tx, team, titles,
 };
 use agents::{Failure, Outcome};
 use api::{
@@ -99,6 +100,9 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         tx.live(move |live| live.clear(thread));
         let id = turn.id;
         tx.then(move |app| drop(tokio::spawn(checkpoints::after(app, id))));
+        if status == TurnStatus::Done {
+            tx.then(move |app| answers::ended(app, id));
+        }
     }
     let turn = tx.edit(turn.id, |turn: &mut Turn| {
         turn.status = status;

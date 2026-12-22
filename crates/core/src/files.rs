@@ -122,7 +122,10 @@ pub struct Found {
 pub fn inside(cwd: &Path, path: &str) -> Result<Found> {
     let mut parts: Vec<PathBuf> = vec![];
     let asked = Path::new(path);
-    for part in asked.strip_prefix(cwd).unwrap_or(asked).components() {
+    // A program that runs in the folder may know it by where its links lead.
+    let real = cwd.canonicalize().unwrap_or_default();
+    let rest = asked.strip_prefix(cwd).or_else(|_| asked.strip_prefix(real)).unwrap_or(asked);
+    for part in rest.components() {
         match part {
             Component::CurDir => {}
             Component::Normal(name) if !path.contains('\0') => parts.push(name.into()),
@@ -140,7 +143,7 @@ pub fn inside(cwd: &Path, path: &str) -> Result<Found> {
 }
 
 /// The same for something that has to be there: a link is followed, and may not lead out.
-fn existing(cwd: &Path, path: &str) -> Result<(Found, Metadata)> {
+pub fn existing(cwd: &Path, path: &str) -> Result<(Found, Metadata)> {
     let found = inside(cwd, path)?;
     let real = match found.absolute.canonicalize() {
         Ok(real) => real,

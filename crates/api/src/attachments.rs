@@ -2,6 +2,7 @@
 
 use crate::{
     AccountId, DEVICE, Done, ProjectId,
+    artifacts::CopyParams,
     call::methods,
     messages::{Attachment, PartParams},
     none,
@@ -27,8 +28,8 @@ methods! {
     Upload = "attachments.upload" (UploadParams) -> Sent, DEVICE;
     /// The prompt will not name these after all.
     Release = "attachments.release" (ReleaseParams) -> Done, DEVICE;
-    /// The bytes of a file of a message.
-    Read = "messages.attachment" (PartParams) -> Bytes, DEVICE;
+    /// A file of a message, or a copy of a picture.
+    Read = "messages.attachment" (ReadParams) -> Bytes, DEVICE;
     /// Whether the first prompt of a conversation may carry images.
     Images = "drafts.images" (ImagesParams) -> Supported, DEVICE;
 }
@@ -76,10 +77,40 @@ pub struct ReleaseParams {
     pub ids: Vec<String>,
 }
 
-/// In base64.
+/// Which file of a message, and which copy of it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadParams {
+    #[serde(flatten)]
+    pub part: PartParams,
+    #[serde(flatten)]
+    pub copy: CopyParams,
+    /// A client that knows no sizes asks for a screen of it, or for a thumbnail.
+    #[serde(default, skip_serializing_if = "none")]
+    pub display: Option<bool>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub thumb: Option<bool>,
+}
+
+/// The file as it is.
+impl From<PartParams> for ReadParams {
+    fn from(part: PartParams) -> Self {
+        Self { part, copy: CopyParams::default(), display: None, thumb: None }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Bytes {
+    /// In base64. Empty when there is a `url`.
     pub data: String,
+    /// Of a copy, which may be of another type than its picture.
+    #[serde(default, skip_serializing_if = "none")]
+    pub mime_type: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

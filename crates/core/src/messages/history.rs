@@ -74,6 +74,7 @@ fn line(part: &Part, at: &str) -> Option<String> {
         Part::Text(Text { text, .. }) => Some(text.trim().to_string()).filter(|text| !text.is_empty()),
         Part::Image(image) => Some(format!("[Image: {}{at}]", name(&image.alt))),
         Part::File(file) => Some(format!("[File: {}{at}]", name(&file.name))),
+        Part::Artifact(artifact) => Some(format!("[File: {}{at}]", artifact.name)),
         Part::Error { message } => Some(format!("[Error: {message}]")),
         Part::Tool(Tool { name, input, output, .. }) => {
             let output = output.as_deref().unwrap_or("no output");

@@ -1,7 +1,7 @@
 //! The commands an agent and its owner type. A new one is a function in the file of its family, and its line in
 //! [`COMMANDS`], which also is the help.
 
-use crate::{args::Args, ask, delegate, place, pulls, threads, todos};
+use crate::{args::Args, ask, delegate, place, pulls, show, threads, todos};
 use anyhow::{Context, Result, anyhow, bail};
 use api::{Method, ThreadId, agent::env as names};
 use client::Client;
@@ -57,6 +57,12 @@ const COMMANDS: &[Command] = commands! {
     "send" "<to> <text> [--request-id <id>]" ["--request-id"] delegate::send, "write to a subagent, to your parent, or to whoever wrote a message";
     "ask" "<question> [option ...] [--multiple]" ["--multiple"] ask::ask, "ask while you work: the answer arrives as a message";
     "ask list" "" [] ask::list, "the questions of this thread that wait";
+    "show" "<file>[:line]" [] show::file, "open a file in the panel, at a line";
+    "diff" "[file]" [] show::diff, "open the changes, or one file's diff";
+    "browse" "<url>" [] show::browse, "open a url in a new tab of this conversation's browser";
+    "open" "trace|tasks|files|workflow|design [folder|run-id|slug]" [] show::open, "open another page of the panel";
+    "attach" "<file>" [] show::attach, "publish a file in chat, up to 512 MB";
+    "proof" "<output-line> <unchecked> [capture]" [] show::proof, "publish the newest command output holding that line";
     "pr" "[list|refresh]" [] pulls::list, "the linked pull requests of this thread, read again with refresh";
     "pr link" "<url>" [] pulls::link, "attach a pull request; does not change GitHub";
     "pr unlink" "<url>" [] pulls::unlink, "detach one; does not change GitHub";

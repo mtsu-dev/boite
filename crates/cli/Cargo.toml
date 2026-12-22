@@ -29,6 +29,7 @@ flate2.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
+image.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
 zstd.workspace = true

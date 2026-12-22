@@ -5,6 +5,7 @@ mod accounts;
 #[cfg(unix)]
 mod acp;
 mod activity;
+mod artifacts;
 mod attachments;
 mod claude;
 mod codex;

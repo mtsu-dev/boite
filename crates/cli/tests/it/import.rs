@@ -168,7 +168,7 @@ async fn all_that_was_said_before_is_here() {
     let Part::Image(image) = said[0].parts[1].read().unwrap() else { panic!("an image") };
     assert_eq!((image.data.as_str(), image.outline.width), ("", Some(1)), "a page has its size, not its bytes");
     let place = PartParams { thread_id: recent, message_id: said[0].head.id, part_index: 1 };
-    assert_eq!(core.call::<Read>(place).await.data, PNG);
+    assert_eq!(core.call::<Read>(place.into()).await.data, PNG);
     assert_eq!(serde_json::from_str::<Value>(said[1].parts[1].text()).unwrap(), hook, "as it was, known or not");
     let asked = ToolParams { thread_id: recent, message_id: answer, tool_id: "call".into() };
     let Part::Tool(Tool { output: whole, .. }) = core.call::<ToolPart>(asked).await.part.read().unwrap() else {

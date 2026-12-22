@@ -30,7 +30,7 @@ use api::{
     threads::Thread,
     turns::Turn,
 };
-use rusqlite::Params;
+use rusqlite::{Params, ToSql};
 use serde::de::DeserializeOwned;
 
 /// How many messages a page has when nobody says.
@@ -63,6 +63,19 @@ pub fn add(tx: &mut Tx, head: Head, parts: &[Part]) -> Result<i64> {
         parts.iter().enumerate().map(|(index, part)| put(tx, Place { message, index }, part)).collect::<Result<_>>()?;
     tx.emit(&Started(Message { head, parts }));
     Ok(message)
+}
+
+/// Adds a message that says all it has to at once, and gives it as a page shows it.
+pub fn publish(tx: &mut Tx, head: Head, parts: &[Part]) -> Result<Message> {
+    let message = add(tx, head, parts)?;
+    tx.emit(&Completed { thread_id: head.thread_id, message_id: head.id, state: head.state });
+    Ok(Message { head, parts: heads(tx, message)? })
+}
+
+/// The parts of a message as a page shows them.
+pub fn heads(db: &Db, message: i64) -> Result<Vec<Json<Part>>> {
+    let heads = db.all("SELECT head FROM parts WHERE message = ?1 ORDER BY idx", [message], |row| row.get(0))?;
+    Ok(heads.into_iter().map(Json::trusted).collect())
 }
 
 /// Writes a part, new or not. Gives the copy that a page shows.
@@ -149,9 +162,7 @@ pub fn added(db: &Db, turn: TurnId) -> Result<Vec<i64>> {
 pub fn move_to(tx: &mut Tx, message: i64, turn_id: TurnId) -> Result<Time> {
     let head = Head { turn_id, ..head(tx, message)? };
     tx.execute("UPDATE messages SET data = ?2 WHERE seq = ?1", (message, serde_json::to_string(&head)?))?;
-    let read = |row: &rusqlite::Row<'_>| row.get::<_, String>(0);
-    let parts = tx.all("SELECT head FROM parts WHERE message = ?1 ORDER BY idx", [message], read)?;
-    let parts = parts.into_iter().map(Json::trusted).collect();
+    let parts = heads(tx, message)?;
     let said = head.created_at;
     tx.emit(&Started(Message { head, parts }));
     Ok(said)
@@ -219,9 +230,14 @@ fn shown(db: &Db, live: &Live, thread: ThreadId, seq: i64, id: MessageId, data: 
 
 /// Where a part is that a client names, and the whole of it.
 pub fn find(db: &Db, PartParams { thread_id, message_id, part_index }: PartParams) -> Result<(Place, Part)> {
-    let sql = "SELECT seq FROM messages WHERE id = ?1 AND thread = ?2";
-    let message = db.one(sql, (message_id, thread_id))?.ok_or_else(|| Error::missing("message", message_id))?;
+    let message = seq(db, thread_id, message_id)?;
     Ok((Place { message, index: part_index }, whole(db, message_id, part_index)?))
+}
+
+/// The place of a message of a conversation in the journal.
+pub fn seq(db: &Db, thread: ThreadId, id: MessageId) -> Result<i64> {
+    let sql = "SELECT seq FROM messages WHERE id = ?1 AND thread = ?2";
+    db.one(sql, (id, thread))?.ok_or_else(|| Error::missing("message", id))
 }
 
 /// The whole of a part, whatever its page copy leaves out.
@@ -266,9 +282,20 @@ pub fn calls(db: &Db, message: i64) -> Result<Vec<(usize, Tool)>> {
 
 /// Every call of a conversation that did what it was for, whole.
 pub fn done(db: &Db, thread: ThreadId) -> Result<Vec<Tool>> {
-    let sql = "SELECT head, body FROM messages JOIN parts ON message = seq
-                WHERE thread = ?1 AND head ->> 'type' = 'tool' AND head ->> 'status' = 'done' ORDER BY seq, idx";
-    let found = db.all(sql, [thread], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?;
+    whole_calls(db, "thread = ?1 AND head ->> 'status' = 'done'", thread)
+}
+
+/// The calls of a message that ran to their end, well or not.
+pub fn ended(db: &Db, message: i64) -> Result<Vec<Tool>> {
+    whole_calls(db, "messages.seq = ?1 AND head ->> 'status' IN ('done', 'error')", message)
+}
+
+fn whole_calls(db: &Db, which: &str, id: impl ToSql) -> Result<Vec<Tool>> {
+    let sql = format!(
+        "SELECT head, body FROM messages JOIN parts ON message = messages.seq
+         WHERE {which} AND head ->> 'type' = 'tool' ORDER BY messages.seq, idx"
+    );
+    let found = db.all(&sql, [id], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?;
     found.into_iter().map(|(head, body)| unpack(&head, body)).collect()
 }
 

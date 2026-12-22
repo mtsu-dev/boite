@@ -134,7 +134,7 @@ async fn changes_and_files_are_shown_as_they_are() {
 }
 
 /// The status and the body of an address of the core.
-fn fetch(core: &str, path: &str, headers: &str) -> (String, String) {
+pub fn fetch(core: &str, path: &str, headers: &str) -> (String, String) {
     let host = core.trim_start_matches("http://");
     let mut stream = TcpStream::connect(host).unwrap();
     write!(stream, "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{headers}\r\n").unwrap();

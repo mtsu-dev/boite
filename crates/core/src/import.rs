@@ -16,7 +16,8 @@ use crate::{
 use api::{
     AccountId, MessageId, ProjectId, ThreadId, Time,
     accounts::Account,
-    messages::{Attachment, File, Head, Image, Kind, Part, Role},
+    artifacts::HEAVIEST,
+    messages::{Artifact, Attachment, File, Head, Image, Kind, Part, Role},
     projects::{Category, Project},
     threads::Thread,
     turns::{Execution, Turn},
@@ -28,7 +29,7 @@ use std::{
     cell::Cell,
     collections::HashMap,
     fmt::Display,
-    path::Path,
+    path::{Path, PathBuf},
     slice,
     thread::Builder,
     time::{Duration, Instant},
@@ -98,6 +99,7 @@ const MESSAGE_ROWS: &str = "
 /// The old journal, and what ours calls the accounts and projects that both know.
 pub struct Old {
     app: &'static App,
+    folder: PathBuf,
     db: Connection,
     accounts: HashMap<AccountId, AccountId>,
     projects: HashMap<ProjectId, ProjectId>,
@@ -133,7 +135,8 @@ impl Old {
         }
         db.busy_timeout(Duration::from_secs(5))?;
         let (logged, said) = Default::default();
-        let mut old = Self { app, db, accounts: HashMap::new(), projects: HashMap::new(), logged, said };
+        let folder = folder.into();
+        let mut old = Self { app, folder, db, accounts: HashMap::new(), projects: HashMap::new(), logged, said };
         (old.accounts, old.projects) = (old.accounts()?, old.projects()?);
         Ok(old)
     }
@@ -324,6 +327,11 @@ impl Old {
         let (kind, mime_type, data, name) = match part {
             Part::Image(Image { mime_type, data, alt, .. }) => (Kind::Image, mime_type, data, alt),
             Part::File(File { mime_type, data, name, .. }) => (Kind::File, mime_type, data, name),
+            Part::Artifact(Artifact { id, mime_type, name, .. }) => {
+                let file = self.folder.join("artifacts").join(&id);
+                let kept = attachments::copy(self.app, &file, name, mime_type, HEAVIEST);
+                return kept.map(|file| *id = file.id).is_ok();
+            }
             _ => return false,
         };
         let mut file = Attachment { kind, mime_type: mime_type.clone(), data: data.clone(), name: name.clone() };

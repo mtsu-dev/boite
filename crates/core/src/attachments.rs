@@ -4,28 +4,28 @@
 //! until it is complete. The journal says which part of a message [holds](hold) it: one that nobody holds any more
 //! [leaves](let_go).
 
+mod copies;
 mod incoming;
 mod limits;
 
+pub use copies::given;
 pub use incoming::{Incoming, forget};
 
 use crate::{
     App,
     error::{Error, Result, log, refuse},
-    messages::{self, Place},
+    messages::Place,
     providers::models,
-    router::{Ctx, Routes},
+    router::Routes,
     store::{Db, Tx},
     timers::{self, Timer},
 };
 use api::{
     DONE, ThreadId, Time,
     accounts::Account,
-    attachments::{
-        Append, Begin, Bytes, Cancel, Images, ImagesParams, LARGEST, Read, Release, Sent, Supported, Upload,
-    },
+    attachments::{Append, Begin, Cancel, Images, ImagesParams, LARGEST, Read, Release, Sent, Supported, Upload},
     composer::Named,
-    messages::{Attachment, File, Image, Kind, Outline, Part, PartParams},
+    messages::{Artifact, Attachment, File, Image, Kind, Outline, Part},
     projects::Project,
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
@@ -34,7 +34,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     fs,
-    io::Cursor,
+    io::{self, Cursor, Read as _},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -57,7 +57,7 @@ pub fn routes(routes: &mut Routes) {
     });
     // Another prompt may be about to name the same file: it leaves with those that nobody named.
     routes.read::<Release>(|_, _| Ok(DONE));
-    routes.call::<Read, _>(read);
+    routes.call::<Read, _>(copies::read);
     routes.read::<Images>(|view, ImagesParams { project_id, provider_id, account_id, model }| {
         view.get::<Project>(project_id)?;
         let provider = view.app.providers.get(&provider_id)?;
@@ -74,14 +74,15 @@ pub async fn in_background<T: Send + 'static>(work: impl FnOnce() -> Result<T> +
 }
 
 /// A file the journal knows.
-struct Stored {
-    id: String,
+pub struct Stored {
+    pub id: String,
+    /// On the disk.
     name: String,
-    outline: Outline,
+    pub outline: Outline,
 }
 
 impl Stored {
-    fn find(db: &Db, id: &str) -> Result<Option<Self>> {
+    pub fn find(db: &Db, id: &str) -> Result<Option<Self>> {
         let read = |row: &rusqlite::Row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?));
         let Some((name, outline)) = db.all("SELECT name, outline FROM files WHERE id = ?1", [id], read)?.pop() else {
             return Ok(None);
@@ -97,15 +98,16 @@ impl Stored {
         }
     }
 
-    fn name(&self) -> String {
+    /// How a prompt names it.
+    pub fn name(&self) -> String {
         format!("upload:{}:{}", self.id, self.bytes())
     }
 
-    fn bytes(&self) -> u64 {
+    pub fn bytes(&self) -> u64 {
         self.outline.bytes.unwrap_or_default()
     }
 
-    fn path(&self, app: &App) -> PathBuf {
+    pub fn path(&self, app: &App) -> PathBuf {
         folder(app, &self.id).join(&self.name)
     }
 
@@ -183,6 +185,26 @@ fn store(app: &'static App, file: &Attachment) -> Result<Stored> {
     kept
 }
 
+/// Keeps a file of this machine as it is now, if it weighs `most` bytes at the most.
+pub fn copy(app: &'static App, from: &Path, name: &str, mime_type: &str, most: u64) -> Result<Stored> {
+    let draft = incoming::draft(app)?;
+    let copied = (|| {
+        // The system shares the blocks of the two files where it can.
+        let mut copy = fs::File::create_new(&draft)?;
+        if io::copy(&mut fs::File::open(from)?.take(most + 1), &mut copy)? > most {
+            refuse!("{name} is over the {} MB a file may weigh.", most >> 20);
+        }
+        let (mut copy, mut hash) = (fs::File::open(&draft)?, Sha256::new());
+        let mut piece = vec![0; 1 << 20];
+        while let read @ 1.. = copy.read(&mut piece)? {
+            hash.update(&piece[..read]);
+        }
+        keep(app, &draft, hash.finalize().into(), name, mime_type)
+    })();
+    let _ = fs::remove_file(&draft);
+    copied
+}
+
 /// Gives a complete file its place, unless the same bytes have one.
 fn keep(app: &'static App, draft: &Path, hash: [u8; 32], name: &str, mime_type: &str) -> Result<Stored> {
     let id = id(hash);
@@ -248,14 +270,20 @@ fn outline(path: &Path, mime_type: &str) -> Result<Outline> {
     Ok(outline)
 }
 
-/// The size an image is drawn at, and a blur of it.
-fn picture(path: &Path) -> Option<(u32, u32, Option<String>)> {
+/// An image that can be drawn, and which of its sides is up.
+fn opened(path: &Path) -> Option<(impl ImageDecoder, Orientation)> {
     let mut reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
     let mut limits = Limits::default();
     limits.max_alloc = Some(128 << 20);
     reader.limits(limits);
     let mut decoder = reader.into_decoder().ok()?;
     let turn = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    Some((decoder, turn))
+}
+
+/// The size an image is drawn at, and a blur of it.
+fn picture(path: &Path) -> Option<(u32, u32, Option<String>)> {
+    let (decoder, turn) = opened(path)?;
     let (width, height) = decoder.dimensions();
     let blur = DynamicImage::from_decoder(decoder).ok().and_then(|image| {
         let (mut blur, mut png) = (image.thumbnail(BLUR, BLUR), Cursor::new(vec![]));
@@ -270,11 +298,15 @@ fn picture(path: &Path) -> Option<(u32, u32, Option<String>)> {
 
 /// The part that a message keeps of a file a prompt names. The message holds the file from here on.
 pub fn hold(tx: &mut Tx, Place { message, index }: Place, part: &Part) -> Result<Option<Part>> {
-    let (Part::Image(Image { data, .. }) | Part::File(File { data, .. })) = part else { return Ok(None) };
-    if !is_named(data) {
-        return Ok(None);
-    }
-    let file = Stored::named(tx, data)?;
+    let file = match part {
+        Part::Image(Image { data, .. }) | Part::File(File { data, .. }) if is_named(data) => Stored::named(tx, data)?,
+        // One of an old journal may be gone.
+        Part::Artifact(Artifact { id, .. }) => match Stored::find(tx, id)? {
+            Some(file) => file,
+            None => return Ok(None),
+        },
+        _ => return Ok(None),
+    };
     let sql = "INSERT OR REPLACE INTO holds (file, message, idx) VALUES (?1, ?2, ?3)";
     tx.execute(sql, (&file.id, message, index as i64))?;
     tx.execute("UPDATE files SET until = NULL WHERE id = ?1", [&file.id])?;
@@ -384,25 +416,6 @@ pub fn start(app: &'static App) {
             }
         }
     });
-}
-
-async fn read(ctx: Ctx, asked: PartParams) -> Result<Bytes> {
-    in_background(move || {
-        let (file, part) = ctx.app.read(|view| {
-            let (place, part) = messages::find(view, asked)?;
-            Ok((held(view, place)?, part))
-        })?;
-        match (file, part) {
-            (Some(file), _) if file.bytes() <= LARGEST => Ok(Bytes { data: encoded(&file.path(ctx.app))? }),
-            (Some(file), _) => Err(Error::NotFound(format!(
-                "This file is too large to open here. It is on the machine of the conversation: {}",
-                file.path(ctx.app).display()
-            ))),
-            (None, Part::Image(Image { data, .. }) | Part::File(File { data, .. })) => Ok(Bytes { data }),
-            _ => Err(Error::NotFound("There is no file there.".into())),
-        }
-    })
-    .await
 }
 
 /// The files of a prompt as a client has them when it writes one. It has only the name of one that is too large, or gone.

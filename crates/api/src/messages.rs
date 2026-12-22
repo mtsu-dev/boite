@@ -67,6 +67,7 @@ pub enum Part {
     Tool(Tool),
     Image(Image),
     File(File),
+    Artifact(Artifact),
     Permission {
         request_id: RequestId,
         tool_name: String,
@@ -227,6 +228,26 @@ pub struct File {
     /// The path it was published from, in the folder of the conversation.
     #[serde(default, skip_serializing_if = "none")]
     pub source: Option<String>,
+    #[serde(flatten)]
+    pub outline: Outline,
+}
+
+/// A file an agent published that never travels with its message: `artifacts.read` says where to fetch it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Artifact {
+    /// Its id among the files of the core.
+    pub id: String,
+    pub mime_type: String,
+    pub name: String,
+    /// The path it was published from, in the folder of the conversation.
+    #[serde(default, skip_serializing_if = "none")]
+    pub source: Option<String>,
+    /// How an answer names it, for one that was published because it did.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answer_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub window_capture: Option<bool>,
     #[serde(flatten)]
     pub outline: Outline,
 }

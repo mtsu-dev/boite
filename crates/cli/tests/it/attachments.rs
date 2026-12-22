@@ -130,7 +130,7 @@ async fn a_large_file_goes_to_the_disk_and_not_to_memory() {
     assert!(written.len() == PIECES * MB && written.chunks(MB).enumerate().all(|(index, read)| read == piece(index)));
     let head = core.messages(thread).await[0].head.id;
     let part = PartParams { thread_id: thread, message_id: head, part_index: 1 };
-    assert!(core.refusal::<Read>(part).await.ends_with(&*path.to_string_lossy()), "it says where it is");
+    assert!(core.refusal::<Read>(part.into()).await.ends_with(&*path.to_string_lossy()), "it says where it is");
 
     // A client that leaves takes what it was sending with it.
     let (other, events) = core.another().await;
@@ -163,7 +163,7 @@ async fn an_image_is_kept_once_and_shown_before_it_is_there() {
         assert_eq!((outline.width, outline.height), (Some(1), Some(1)));
         assert!(outline.preview.unwrap().starts_with("data:image/png;base64,"));
         let part = PartParams { thread_id: thread, message_id: message.head.id, part_index: 1 };
-        assert_eq!(core.call::<Read>(part).await.data, DOT);
+        assert_eq!(core.call::<Read>(part.into()).await.data, DOT);
     }
     let journal = folder.journal();
     let copies = "SELECT count(*) FROM parts WHERE instr(head, ?1) + instr(body, ?1)";
