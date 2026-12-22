@@ -390,10 +390,11 @@ fn a_person_finds_a_conversation_by_what_was_said() {
     window.harness.step();
     window.harness.step();
     window.harness.get_by_role(Role::TextInput).type_text("pamplemousse");
-    // The search is as long as the list before it finds something, then has a line for the prompt and one for the answer.
+    // The other one is in the list and in the title only. This one has a line for its prompt, and one for its answer once it
+    // is written.
     window.until("only that conversation", |window| {
         let shown = |name| window.query_all_by_role_and_label(Role::Button, name).count();
-        (shown("Rewrite the parser"), shown("Another one")) == (3, 2)
+        shown("Rewrite the parser") > 1 && shown("Another one") == 2
     });
     window.harness.key_press(Key::Enter);
     window.harness.step();

@@ -87,9 +87,13 @@ fn a_person_sends_files_and_a_command() {
     window.harness.step();
     let written = window.harness.get_by_role(Role::MultilineTextInput).value();
     assert_eq!(written.as_deref(), Some("/shout "));
+    // Once it left, the button is the one that stops the answer.
     window.until("the file with the core", |window| {
-        window.get_by_role_and_label(Role::Button, "Send").click();
-        window.query_by_label("Remove large.bin").is_none()
+        let left = window.query_by_label("Remove large.bin").is_none();
+        if !left {
+            window.get_by_role_and_label(Role::Button, "Send").click();
+        }
+        left
     });
     window.see("large.bin");
 }
