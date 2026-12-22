@@ -255,8 +255,9 @@ jobs:
       - name: Install Linux shell dependencies
         if: runner.os == 'Linux'
         env:
-          # Enough for the image's mirror and all three fallback mirrors to stall in turn,
-          # then 90 seconds to install. The script's default fits the shorter job of ci.yml.
+          # Enough for the image's mirror and Ubuntu's archive to stall in turn, then for a slow
+          # mirror to take 30 seconds for its indexes and 150 for the packages, with 100 left
+          # to install. The script's default fits the shorter job of ci.yml.
           BOITE_APT_SECONDS: 540
         run: |
           fuse=libfuse2

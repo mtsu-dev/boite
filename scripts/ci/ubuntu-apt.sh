@@ -15,6 +15,7 @@ network_limit=$((total_limit - 45)) # the installation gets what the network lea
 index_limit=30
 package_limit=60
 retry_limit=20 # the second attempt at the image's sources, which keeps what the first got
+slow_limit=150 # any attempt at a mirror after Ubuntu's own archive
 kill_grace=5
 SECONDS=0
 
@@ -81,17 +82,18 @@ download() {
 code=0
 download || code=$?
 if [ "$code" -eq 1 ] || [ "$code" -eq 2 ]; then
-  # The image's mirror list starts with Azure's mirror. On 2026-11-11 no ubuntu.com name
-  # resolved on the runners for hours, archive.ubuntu.com included. Only a resolution
-  # failure or a stall leaves the image's sources, for Ubuntu mirrors on other domains; a
-  # missing index or a bad signature there fails. One of these mirrors that fails gives way
-  # to the next. apt checks every index against Ubuntu's archive key, whatever the mirror.
+  # The image's mirror list starts with Azure's mirror. Only a resolution failure or a stall
+  # leaves the image's sources; a missing index or a bad signature there fails. Ubuntu's own
+  # archive comes first, then mirrors on other domains, for days like 2026-11-11: no
+  # ubuntu.com name resolved on the runners for hours, and apt spent 20 seconds on each
+  # request before it said so. One of these mirrors that fails gives way to the next. apt
+  # checks every index against Ubuntu's archive key, whatever the mirror.
   # shellcheck source=/dev/null
   . /etc/os-release
   if [ "$(dpkg --print-architecture)" = amd64 ]; then
-    mirrors=(https://mirrors.edge.kernel.org/ubuntu https://mirrors.mit.edu/ubuntu http://archive.ubuntu.com/ubuntu)
+    mirrors=(http://archive.ubuntu.com/ubuntu https://mirrors.edge.kernel.org/ubuntu https://mirrors.mit.edu/ubuntu)
   else
-    mirrors=(https://mirrors.mit.edu/ubuntu-ports https://mirrors.dotsrc.org/ubuntu-ports http://ports.ubuntu.com/ubuntu-ports)
+    mirrors=(http://ports.ubuntu.com/ubuntu-ports https://mirrors.mit.edu/ubuntu-ports https://mirrors.dotsrc.org/ubuntu-ports)
   fi
   components='main restricted universe multiverse'
   fallback=1
@@ -104,6 +106,10 @@ if [ "$code" -eq 1 ] || [ "$code" -eq 2 ]; then
     code=0
     download || code=$?
     if [ "$code" -eq 0 ] || [ "$code" -eq 3 ]; then break; fi
+    # Measured from the runners on 2026-12-22: the desktop packages take 4 to 24 seconds from
+    # Ubuntu's archive and 8 to 125 from the other mirrors, whose indexes take up to 30.
+    index_limit=$slow_limit
+    package_limit=$slow_limit
   done
 fi
 if [ "$code" -ne 0 ]; then

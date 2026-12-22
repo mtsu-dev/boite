@@ -43,6 +43,8 @@ type Options = {
   /** An HTTP server for the image's mirror, or for every mirror, in place of the local directory. */
   server?: string;
   everyMirror?: boolean;
+  /** Keep the script's own fallback mirrors for this machine, and let no name resolve. */
+  architecture?: 'amd64' | 'arm64';
   /** What is wrong with the first fallback mirror, instead of its name not resolving. */
   firstFallback?: 'no index' | 'bad signature' | 'no package';
   /** Shorter time limits for one attempt, by variable name in the script. */
@@ -112,10 +114,12 @@ function fixture(format: 'list' | 'sources', failure?: 'unavailable' | 'signatur
     // its privilege boundary. Only installation and the unresolvable mirrors' DNS answer
     // are simulated; index and package acquisition and signatures use real APT. During the
     // outage the first fallback mirror does not resolve either, as archive.ubuntu.com did
-    // not on 2026-11-11. The commands are files: the script's `timeout` runs no function.
+    // not on 2026-11-11, or none does when a test names the machine's architecture. The
+    // commands are files: the script's `timeout` runs no function.
     let mirror = 0;
     mkdirSync(`${root}/bin`);
     writeFileSync(`${root}/bin/sudo`, '#!/bin/bash\nexec "$@"\n', { mode: 0o755 });
+    if (options.architecture) writeFileSync(`${root}/bin/dpkg`, `#!/bin/bash\necho ${options.architecture}\n`, { mode: 0o755 });
     writeFileSync(`${root}/bin/apt-get`, `#!/bin/bash
 list= install= download=
 for arg in "$@"; do
@@ -126,7 +130,7 @@ for arg in "$@"; do
   esac
 done
 if [ -n "$install" ] && [ -z "$download" ]; then exec ${Bun.which('apt-get')} --simulate "$@"; fi
-if [ -n "$list" ] && grep -q boite-fixture.invalid "$list"; then
+if [ -n "$list" ] && grep -Eq 'boite-fixture.invalid${options.architecture ? '|https?://' : ''}' "$list"; then
   echo "Err:1 http://boite-fixture.invalid/ubuntu stable InRelease"
   echo "  Temporary failure resolving 'boite-fixture.invalid'"
   exit 100
@@ -136,7 +140,7 @@ exec ${Bun.which('apt-get')} "$@"
     const limited = Object.entries(options.limits ?? {}).reduce((text, [name, seconds]) => text.replace(new RegExp(`^${name}=\\d+`, 'm'), `${name}=${seconds}`), script);
     const run = `set -- ${packages.join(' ')}
 ${limited.replaceAll('/etc/apt', sources).replaceAll('/etc/os-release', `${root}/os-release`)
-    .replace(/https?:\/\/[a-z.]+\/ubuntu(?:-ports)?/g, () => failure === 'unresolvable' && mirror++ % 3 === 0 ? options.firstFallback ? `file:${other}` : 'http://boite-fixture.invalid/ubuntu' : options.everyMirror ? options.server + repo : `file:${repo}`)
+    .replace(/https?:\/\/[a-z.]+\/ubuntu(?:-ports)?/g, url => options.architecture ? url : failure === 'unresolvable' && mirror++ % 3 === 0 ? options.firstFallback ? `file:${other}` : 'http://boite-fixture.invalid/ubuntu' : options.everyMirror ? options.server + repo : `file:${repo}`)
     .replace("components='main restricted universe multiverse'", "components='main'")}`;
     // A script without limits of its own must fail the test, not hold the whole run.
     const result = Bun.spawnSync(['timeout', '-s', 'KILL', '60', 'bash', '-c', run], {
@@ -171,7 +175,7 @@ test.skipIf(!available)('Linux shell dependency setup still fails on unavailable
   }
 });
 
-test.skipIf(!available)('Linux shell dependencies fall back to Ubuntu\'s archive when the image mirror does not resolve', () => {
+test.skipIf(!available)('Linux shell dependencies fall back to another mirror when neither the image mirror nor Ubuntu\'s archive resolves', () => {
   const result = fixture('sources', 'unresolvable');
   // The image's mirror, then the first fallback, then the second one serves.
   expect(result.output.split("Temporary failure resolving 'boite-fixture.invalid'").length - 1).toBe(2);
@@ -181,8 +185,8 @@ test.skipIf(!available)('Linux shell dependencies fall back to Ubuntu\'s archive
 });
 
 /** Serves the fixture's files by absolute path. The first `times` requests for a path ending
- * in `suffix` get one byte every 200 ms: apt's own timeout never ends such a download. */
-async function slowMirror(suffix: string, times: number) {
+ * in `suffix` get `chunk` bytes every 200 ms: apt's own timeout never ends such a download. */
+async function slowMirror(suffix: string, times: number, chunk = 1) {
   const child = Bun.spawn([process.execPath, '-e', `
 let left = ${times};
 const server = Bun.serve({ hostname: '127.0.0.1', port: 0, idleTimeout: 0, async fetch(request) {
@@ -193,7 +197,8 @@ const server = Bun.serve({ hostname: '127.0.0.1', port: 0, idleTimeout: 0, async
   if (!path.endsWith('${suffix}') || left-- <= 0) return new Response(bytes);
   let sent = 0;
   return new Response(new ReadableStream({ async pull(out) {
-    out.enqueue(bytes.slice(sent, ++sent));
+    if (sent >= bytes.length) return out.close();
+    out.enqueue(bytes.slice(sent, sent += ${chunk}));
     await Bun.sleep(200);
   } }));
 } });
@@ -255,6 +260,29 @@ test.skipIf(!available)('Linux shell dependencies move past a fallback mirror th
     for (const name of result.packages) expect(result.output).toContain(`Inst ${name} `);
   }
 }, 60_000);
+
+for (const [architecture, mirrors] of [
+  ['amd64', ['http://archive.ubuntu.com/ubuntu', 'https://mirrors.edge.kernel.org/ubuntu', 'https://mirrors.mit.edu/ubuntu']],
+  ['arm64', ['http://ports.ubuntu.com/ubuntu-ports', 'https://mirrors.mit.edu/ubuntu-ports', 'https://mirrors.dotsrc.org/ubuntu-ports']],
+] as const) {
+  test.skipIf(!available)(`Linux shell dependencies try Ubuntu's archive before the slower mirrors on ${architecture}`, () => {
+    const result = fixture('sources', 'unresolvable', { architecture, seconds: 540 });
+    expect(result.code).toBe(1);
+    expect(attempts(result.output)).toEqual(["index from the image's sources", ...mirrors.map(mirror => `index from ${mirror}`)]);
+    // Seconds each attempt may take: the mirrors after Ubuntu's archive get more.
+    expect([...result.output.matchAll(/^ubuntu-apt: .*, at most (\d+)s$/gm)].map(match => Number(match[1]))).toEqual([30, 30, 150, 150]);
+    expect(result.output).toContain('gave up after');
+  });
+}
+
+test.skipIf(!available)('Linux shell dependencies give a slow mirror after Ubuntu\'s archive the time to finish', async () => {
+  // One package takes more than 3 seconds, longer than Ubuntu's archive would get here.
+  using server = await slowMirror('.deb', 1, 256);
+  const result = fixture('sources', 'unresolvable', { server: server.url, everyMirror: true, limits: { package_limit: 2 } });
+  expect(result.code, result.output).toBe(0);
+  expect(attempts(result.output).map(line => line.replace(/(http:\/\/127|file:).*/, '$1'))).toEqual(["index from the image's sources", 'index from http://boite-fixture.invalid/ubuntu', 'index from http://127', 'packages from http://127', 'installing']);
+  for (const name of result.packages) expect(result.output).toContain(`Inst ${name} `);
+}, 90_000);
 
 test.skipIf(!available)('each caller sets how long the Linux package script may take', () => {
   const env = (file: string, job: string, name: string) => workflow(file).jobs[job]!.steps.find(s => s.name === name)!.env;
