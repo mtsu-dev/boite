@@ -354,7 +354,14 @@ export function createBrowserFixture() {
         if (browser) {
           if (browser.exitCode === null) {
             // Browser.close lets Chromium's helpers release the profile before removal.
-            stuck = setTimeout(() => attempt(() => browser!.kill()), 10_000);
+            stuck = setTimeout(() => {
+              attempt(() => browser!.kill());
+              // One that ignores both fails here by name, instead of holding the test to its limit.
+              stuck = setTimeout(() => attempt(() => {
+                browser!.kill('SIGKILL');
+                throw new Error('Chromium was still running 10 s after Browser.close and 5 s after SIGTERM');
+              }), 5_000);
+            }, 10_000);
             attempt(() => {
               if (socket?.open) socket.send(JSON.stringify({ id: 2 ** 31 - 1, method: 'Browser.close', params: {} }));
               else browser!.kill();
@@ -386,6 +393,9 @@ export function createBrowserFixture() {
       // Bun's own WebSocket client closes sound devtools streams with 1002 (src/ws-client.ts).
       const connectedSocket = socket = await TextSocket.connect(endpoint, 10_000)
         .catch((error: unknown) => { throw new Error(`could not open the desktop browser DevTools socket: ${error instanceof Error ? error.message : String(error)}`, { cause: error }); });
+      // With a download still running, Chrome on macOS answers Browser.close, then waits in a native dialog for someone to
+      // confirm, and ignores SIGTERM. Refused, no download runs, nor lands in the Downloads folder of whoever runs the tests.
+      connectedSocket.send(JSON.stringify({ id: 2 ** 31 - 2, method: 'Browser.setDownloadBehavior', params: { behavior: 'deny' } }));
       const connectedApp = app = await connect(harness.url, harness.token, { client: { name, version: 'test' } });
       const relayed: string[] = [];
       connectedApp.on('browser.hostMessage', ({ profile, message }) => {
