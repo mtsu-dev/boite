@@ -2,6 +2,7 @@
 
 use super::{Body, Known, Server, reply};
 use crate::{
+    attachments,
     error::{Error, Result, log},
     hub::{Frame, Outgoing, To},
 };
@@ -93,6 +94,7 @@ async fn converse(server: &'static Server, mut to: Sender, mut from: Receiver, n
         }
     }
     server.app.hub.lock().leave(client);
+    attachments::forget(server.app, client);
 }
 
 /// Who a client is, from the first thing it says. Also gives the id its answer carries, and the name of its program.

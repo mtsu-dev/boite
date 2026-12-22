@@ -9,7 +9,7 @@ use crate::{
 };
 use api::{
     branches::Memory,
-    messages::{Attachment, Decision, Delta, Document, Part, PartChanged, Role, Tool, ToolStatus},
+    messages::{Attachment, Decision, Delta, Document, Kind, Part, PartChanged, Role, Tool, ToolStatus},
     permissions, questions, settings,
     threads::{self, Thread, ThreadStatus},
     turns::{self, Turn, TurnStatus},
@@ -359,7 +359,7 @@ async fn an_image_is_seen_and_a_conversation_compacted() {
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     let script = [vec![Say::Text("A dot.")], vec![Say::Text("<summary>They saw a dot.</summary>")]];
     let Some(mut scene) = scene(script).await else { return };
-    let image = Attachment::Image { mime_type: "image/png".into(), data: DOT.into(), name: None };
+    let image = Attachment { kind: Kind::Image, mime_type: "image/png".into(), data: DOT.into(), name: None };
     let params = json!({ "threadId": scene.thread.id, "prompt": "What is this?", "attachments": [image] });
     let turn = scene.core.call::<turns::Start>(serde_json::from_value(params).unwrap()).await;
     scene.core.finished(turn.id).await;

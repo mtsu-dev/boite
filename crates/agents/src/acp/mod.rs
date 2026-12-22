@@ -15,7 +15,6 @@ use crate::{
 };
 use agent::Agent;
 use api::{
-    messages::Attachment,
     threads::{self, Task},
     turns::Usage,
 };
@@ -135,17 +134,18 @@ impl Acp {
         if let Some(model) = self.options.model().filter(|model| self.session.model.as_deref() != Some(model)) {
             out.event(Event::Model(model.into()));
         }
-        let images = self.about["agentCapabilities"]["promptCapabilities"]["image"] == true;
         let mut blocks = vec![];
-        for Prompt { text, attachments } in take(&mut self.waiting) {
-            blocks.push(json!({ "type": "text", "text": text }));
-            for attachment in attachments {
-                if let (Attachment::Image { mime_type, data, .. }, true) = (attachment, images) {
-                    blocks.push(json!({ "type": "image", "mimeType": mime_type, "data": data }));
-                } else {
-                    return self.fail("The agent cannot read this attachment.", out);
-                }
+        for prompt in take(&mut self.waiting) {
+            let (text, images) = prompt.split();
+            if !images.is_empty() && self.about["agentCapabilities"]["promptCapabilities"]["image"] != true {
+                return self.fail("The agent takes no images. Send the prompt without them.", out);
             }
+            blocks.push(json!({ "type": "text", "text": text }));
+            blocks.extend(
+                images
+                    .into_iter()
+                    .map(|(mime_type, data)| json!({ "type": "image", "mimeType": mime_type, "data": data })),
+            );
         }
         self.state = State::Answering;
         self.ask("session/prompt", json!({ "prompt": blocks }), Asked::Prompt, out);

@@ -40,6 +40,7 @@ the function its domain registered, in one of three kinds:
 | --- | --- | --- |
 | `routes.read` | the journal at one moment (`View`) | in its place among the events: the client hears all that came after, and nothing the answer already tells |
 | `routes.write` | one change of the journal (`Tx`) | when the change is true, after its events |
+| `routes.write_after` | the same, after work too long for a transaction (`attachments::settle`) | the same |
 | `routes.call` | a process, the network, a large file | when it is ready |
 
 Reads and writes run where they are called and borrow what they need. They hold

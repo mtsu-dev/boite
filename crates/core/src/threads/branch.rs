@@ -6,7 +6,7 @@
 
 use super::{refuse_busy, row, whole};
 use crate::{
-    checkpoints,
+    attachments, checkpoints,
     error::{Error, Result, log, refuse},
     git::Git,
     messages,
@@ -16,7 +16,7 @@ use crate::{
     turns,
     worktrees::{self, Made, New},
 };
-use agents::{Prompt, Protocol};
+use agents::Protocol;
 use api::{
     Json, MessageId, ThreadId, TurnId,
     branches::{
@@ -95,7 +95,8 @@ fn cut(tx: &mut Tx, asked: RewindParams, files: Option<Files>, undo: Option<&Und
     let RewindParams { point, keep } = asked;
     let PointParams { thread_id, message_id } = point;
     let (thread, seq) = editable(tx, point)?;
-    let Prompt { text: prompt, attachments } = messages::said(tx, seq)?;
+    let (prompt, attachments) = messages::said(tx, seq)?;
+    let attachments = attachments::give_back(tx, attachments)?;
     let checkpoint = checkpoint(tx, &thread, seq)?;
     let session = if checkpoint.is_some() { Memory::Native } else { Memory::Seeded };
 

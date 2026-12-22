@@ -74,7 +74,17 @@ impl Routes {
     }
 
     pub fn write<M: Method>(&mut self, run: fn(&mut Tx, M::Params) -> Result<M::Answer>) {
-        self.add::<M>(move |call, params| {
+        self.write_after::<M>(|_, _| Ok(()), run);
+    }
+
+    /// A write with something to do first that takes too long for a transaction, which everybody waits for.
+    pub fn write_after<M: Method>(
+        &mut self,
+        before: fn(&'static App, &mut M::Params) -> Result<()>,
+        run: fn(&mut Tx, M::Params) -> Result<M::Answer>,
+    ) {
+        self.add::<M>(move |call, mut params| {
+            before(call.app, &mut params)?;
             call.app.write_for(call.caller, Some(call.client), |tx| {
                 let answer = run(tx, params)?;
                 tx.answer = Some(call.frame(&Ok(answer)));

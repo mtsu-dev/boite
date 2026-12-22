@@ -1,6 +1,7 @@
 //! What was said before, told to an agent that was not there: its session is lost, was cut, or is another agent's.
 
-use crate::{error::Result, store::Db};
+use super::Place;
+use crate::{attachments, error::Result, store::Tx};
 use api::{
     ThreadId,
     messages::{Part, Role, Text, Tool},
@@ -19,7 +20,7 @@ const AFTER: &str = "\n</conversation-history>\n\nCurrent user request:\n";
 
 /// A prompt, after what its conversation said before the message at `seq`: how it opened, then as much of its end as
 /// fits.
-pub fn tell(db: &Db, thread: ThreadId, seq: i64, prompt: String) -> Result<String> {
+pub fn tell(db: &Tx, thread: ThreadId, seq: i64, prompt: String) -> Result<String> {
     let mut entries = vec![];
     let (mut room, mut at) = (WHOLE, seq);
     while room > 0 {
@@ -43,21 +44,27 @@ pub fn tell(db: &Db, thread: ThreadId, seq: i64, prompt: String) -> Result<Strin
     Ok([BEFORE, &entries.join("\n\n"), AFTER, &prompt].concat())
 }
 
-fn entry(db: &Db, message: i64) -> Result<String> {
+fn entry(db: &Tx, message: i64) -> Result<String> {
     let heads =
         db.all("SELECT head FROM parts WHERE message = ?1 ORDER BY idx", [message], |row| row.get::<_, String>(0))?;
-    let parts = heads.iter().map(|head| serde_json::from_str(head)).collect::<serde_json::Result<Vec<Part>>>()?;
-    let said = parts.iter().filter_map(line).collect::<Vec<_>>().join("\n");
+    let mut said = vec![];
+    for (index, head) in heads.iter().enumerate() {
+        let part = serde_json::from_str(head)?;
+        // It was not given these, and can still open them.
+        let at = attachments::path(db, Place { message, index })?.map(|path| format!(", at {path}"));
+        said.extend(line(&part, &at.unwrap_or_default()));
+    }
+    let said = said.join("\n");
     let who = if super::head(db, message)?.role == Role::User { "User" } else { "Assistant" };
     Ok(if said.is_empty() { said } else { format!("{who}: {}", cut(&said, MESSAGE)) })
 }
 
-fn line(part: &Part) -> Option<String> {
+fn line(part: &Part, at: &str) -> Option<String> {
     let name = |name: &Option<String>| name.clone().unwrap_or_else(|| "unnamed".into());
     match part {
         Part::Text(Text { text, .. }) => Some(text.trim().to_string()).filter(|text| !text.is_empty()),
-        Part::Image(image) => Some(format!("[Image: {}]", name(&image.alt))),
-        Part::File(file) => Some(format!("[File: {}]", name(&file.name))),
+        Part::Image(image) => Some(format!("[Image: {}{at}]", name(&image.alt))),
+        Part::File(file) => Some(format!("[File: {}{at}]", name(&file.name))),
         Part::Error { message } => Some(format!("[Error: {message}]")),
         Part::Tool(Tool { name, input, output, .. }) => {
             let output = output.as_deref().unwrap_or("no output");

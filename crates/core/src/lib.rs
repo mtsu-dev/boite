@@ -9,6 +9,7 @@
 mod accounts;
 mod agent;
 mod asks;
+mod attachments;
 mod background;
 mod checkpoints;
 mod disk;
@@ -55,6 +56,7 @@ use router::Routes;
 use settings::experiments::Desktop;
 use shared::{Shared, Turnstile};
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -88,6 +90,8 @@ pub struct App {
     /// Rung when a [timer](timers) is set.
     timers: Notify,
     terminals: terminals::Terminals,
+    /// Files that are still coming, by the id of their upload.
+    incoming: Mutex<HashMap<String, attachments::Incoming>>,
 }
 
 impl App {
@@ -113,7 +117,9 @@ impl App {
             repositories: Turnstile::default(),
             timers: Notify::new(),
             terminals: terminals::Terminals::default(),
+            incoming: Mutex::default(),
         }));
+        attachments::start(app);
         providers::reload(app).map_err(error::Error::into_anyhow)?;
         let survivors = terminals::recover(app, survivors).map_err(error::Error::into_anyhow)?;
         turns::recover(app, survivors).map_err(error::Error::into_anyhow)?;
@@ -129,6 +135,7 @@ fn routes() -> Routes {
     accounts::routes(&mut routes);
     agent::routes(&mut routes);
     asks::routes(&mut routes);
+    attachments::routes(&mut routes);
     files::routes(&mut routes);
     git::routes(&mut routes);
     limits::routes(&mut routes);

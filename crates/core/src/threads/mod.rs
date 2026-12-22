@@ -353,7 +353,7 @@ fn retitle(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Json
     let Some(first) = tx.one::<Option<i64>>(first, [thread_id])?.flatten() else {
         refuse!("There is nothing to name this conversation after yet. Send a prompt first.");
     };
-    let title = title(&messages::said(tx, first)?.text);
+    let title = title(&messages::said(tx, first)?.0);
     edit(tx, thread_id, |thread| {
         thread.title = title.unwrap_or_else(|| UNTITLED.into());
         thread.title_source = TitleSource::Prompt;

@@ -9,18 +9,18 @@ mod moves;
 pub use moves::{copy_through, move_from, remove_all};
 
 use crate::{
+    attachments,
     error::{Error, Result},
     hub::Live,
     router::Routes,
     store::{Db, Tx, View},
 };
-use agents::Prompt;
 use api::{
     Json, MessageId, ThreadId, Time, TurnId, merge,
     messages::{
-        Attachment, Completed, File, Head, Image, List, ListParams, Message, MessageState, Outline, Page, Part,
-        PartChanged, Role, Started, Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput, ToolOutputAnswer,
-        ToolParams, ToolPart,
+        Attachment, Completed, File, Head, Image, Kind, List, ListParams, Message, MessageState, Outline, Page, Part,
+        PartChanged, PartParams, Role, Started, Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput,
+        ToolOutputAnswer, ToolParams, ToolPart,
     },
     threads::Thread,
     turns::Turn,
@@ -61,7 +61,9 @@ pub fn add(tx: &mut Tx, head: Head, parts: &[Part]) -> Result<i64> {
 }
 
 /// Writes a part, new or not. Gives the copy that a page shows.
-pub fn put(tx: &mut Tx, Place { message, index }: Place, part: &Part) -> Result<Json<Part>> {
+pub fn put(tx: &mut Tx, place: Place, part: &Part) -> Result<Json<Part>> {
+    let held = attachments::hold(tx, place, part)?;
+    let (part, Place { message, index }) = (held.as_ref().unwrap_or(part), place);
     let light = light::copy(part);
     let whole = light.as_ref().map(|_| zstd::encode_all(&*serde_json::to_vec(part)?, 3)).transpose()?;
     let shown = Json::new(light.as_ref().unwrap_or(part));
@@ -195,6 +197,13 @@ fn shown(db: &Db, live: &Live, thread: ThreadId, seq: i64, id: MessageId, data: 
     Ok(Json::trusted(merge(&data, &format!(r#"{{"parts":[{}]}}"#, parts.join(",")))))
 }
 
+/// Where a part is that a client names, and the whole of it.
+pub fn find(db: &Db, PartParams { thread_id, message_id, part_index }: PartParams) -> Result<(Place, Part)> {
+    let sql = "SELECT seq FROM messages WHERE id = ?1 AND thread = ?2";
+    let message = db.one(sql, (message_id, thread_id))?.ok_or_else(|| Error::missing("message", message_id))?;
+    Ok((Place { message, index: part_index }, whole(db, message_id, part_index)?))
+}
+
 /// The whole of a part, whatever its page copy leaves out.
 fn whole(db: &Db, message: MessageId, index: usize) -> Result<Part> {
     read(db, "message = (SELECT seq FROM messages WHERE id = ?1) AND idx = ?2", (message, index as i64))
@@ -246,43 +255,38 @@ pub fn done(db: &Db, thread: ThreadId) -> Result<Vec<Tool>> {
 /// What a person sent, as parts.
 pub fn sent(text: String, attachments: Vec<Attachment>) -> Vec<Part> {
     let outline = Outline::default;
-    let attached = attachments.into_iter().map(|attachment| match attachment {
-        Attachment::Image { mime_type, data, name } => {
-            Part::Image(Image { mime_type, data, alt: name, outline: outline() })
-        }
-        Attachment::File { mime_type, data, name } => {
-            Part::File(File { mime_type, data, name, source: None, outline: outline() })
-        }
+    let attached = attachments.into_iter().map(|Attachment { kind, mime_type, data, name }| match kind {
+        Kind::Image => Part::Image(Image { mime_type, data, alt: name, outline: outline() }),
+        Kind::File => Part::File(File { mime_type, data, name, source: None, outline: outline() }),
     });
     std::iter::once(Part::from(text)).chain(attached).collect()
 }
 
 /// What an agent is told for a turn: the prompt, after what was said before when it knows nothing of it.
-pub fn prompt(db: &Db, turn: TurnId) -> Result<Prompt> {
-    let message = db.one::<i64>("SELECT min(seq) FROM messages WHERE turn = ?1", [turn])?.unwrap_or_default();
-    let mut prompt = said(db, message)?;
-    let thread = db.get::<Thread>(head(db, message)?.thread_id)?;
-    if thread.session_id.is_none() {
-        prompt.text = history::tell(db, thread.id, message, prompt.text)?;
-    }
-    Ok(prompt)
+pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
+    let message = tx.one::<i64>("SELECT min(seq) FROM messages WHERE turn = ?1", [turn])?.unwrap_or_default();
+    let (text, attachments) = said(tx, message)?;
+    let thread = tx.get::<Thread>(head(tx, message)?.thread_id)?;
+    let known = thread.session_id.is_some();
+    Ok((if known { text } else { history::tell(tx, thread.id, message, text)? }, attachments))
 }
 
 /// What a person sent, read back from the message at a place.
-pub fn said(db: &Db, message: i64) -> Result<Prompt> {
+pub fn said(db: &Db, message: i64) -> Result<(String, Vec<Attachment>)> {
     let count = db.one::<i64>("SELECT count(*) FROM parts WHERE message = ?1", [message])?.unwrap_or_default();
-    let mut prompt = Prompt::default();
+    let (mut said, mut attachments) = (String::new(), vec![]);
     for index in 0..count {
-        match read(db, "message = ?1 AND idx = ?2", (message, index))? {
-            Part::Text(Text { text, .. }) => prompt.text += &text,
-            Part::Image(Image { mime_type, data, alt: name, .. }) => {
-                prompt.attachments.push(Attachment::Image { mime_type, data, name })
+        let (kind, mime_type, data, name) = match read(db, "message = ?1 AND idx = ?2", (message, index))? {
+            Part::Image(Image { mime_type, data, alt, .. }) => (Kind::Image, mime_type, data, alt),
+            Part::File(File { mime_type, data, name, .. }) => (Kind::File, mime_type, data, name),
+            Part::Text(Text { text, .. }) => {
+                said += &text;
+                continue;
             }
-            Part::File(File { mime_type, data, name, .. }) => {
-                prompt.attachments.push(Attachment::File { mime_type, data, name })
-            }
-            _ => {}
-        }
+            _ => continue,
+        };
+        let data = attachments::name(db, Place { message, index: index as usize })?.unwrap_or(data);
+        attachments.push(Attachment { kind, mime_type, data, name });
     }
-    Ok(prompt)
+    Ok((said, attachments))
 }

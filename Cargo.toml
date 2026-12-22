@@ -18,12 +18,14 @@ client = { path = "crates/client", package = "boite-client" }
 host = { path = "crates/host", package = "boite-host" }
 
 anyhow = "1"
+base64 = "0.22"
 bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 getrandom = "0.4"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 parking_lot = "0.12"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

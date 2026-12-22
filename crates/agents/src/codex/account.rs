@@ -123,6 +123,7 @@ fn model(model: &Value) -> Model {
         legacy: false,
         effort: (!levels.is_empty()).then_some(Efforts { levels, default }),
         speeds: choices("serviceTiers", "id", |tier, _| text(&tier["name"])),
+        images: model["inputModalities"].as_array().map(|takes| takes.iter().any(|kind| kind == "image")),
     }
 }
 

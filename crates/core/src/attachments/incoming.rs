@@ -1,0 +1,123 @@
+//! Files that come in pieces. One is written as it comes, out of sight, and leaves with the client that was sending it.
+
+use super::{in_background, keep, limits};
+use crate::{
+    App,
+    error::{Error, Result, refuse},
+    hub::ClientId,
+    router::Ctx,
+};
+use api::{
+    DONE, Done,
+    attachments::{AppendParams, Appended, BeginParams, CancelParams, MOST, PIECE, Sent},
+    messages::{Attachment, Kind},
+};
+use base64::prelude::{BASE64_STANDARD, Engine};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File},
+    io::{self, Write},
+    path::PathBuf,
+};
+
+/// A file of which a part is there.
+pub struct Incoming {
+    client: ClientId,
+    /// What it will be. It has no bytes here.
+    file: Attachment,
+    bytes: u64,
+    received: u64,
+    draft: PathBuf,
+    hash: Sha256,
+}
+
+impl Drop for Incoming {
+    fn drop(&mut self) {
+        // It has moved if it is complete.
+        let _ = fs::remove_file(&self.draft);
+    }
+}
+
+pub fn folder(app: &App) -> PathBuf {
+    app.dir.join("incoming")
+}
+
+/// Where a file is written until it is complete.
+pub fn draft(app: &App) -> Result<PathBuf> {
+    fs::create_dir_all(folder(app))?;
+    Ok(folder(app).join(String::from_utf8_lossy(&api::random::<24>("")).as_ref()))
+}
+
+pub async fn begin(ctx: Ctx, asked: BeginParams) -> Result<Sent> {
+    let BeginParams { name, mime_type, bytes } = asked;
+    if name.is_empty() || bytes == 0 {
+        return Err(Error::Invalid("attachments.begin: expected a file name and a size above 0".into()));
+    }
+    let file = Attachment { kind: Kind::File, mime_type, data: String::new(), name: Some(name) };
+    limits::check(std::slice::from_ref(&file))?;
+    let draft = draft(ctx.app)?;
+    let id = draft.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    File::create_new(&draft)?;
+    let item = Incoming { client: ctx.client, file, bytes, received: 0, draft, hash: Sha256::new() };
+    let mut incoming = ctx.app.incoming.lock();
+    if incoming.values().filter(|other| other.client == ctx.client).count() >= MOST {
+        refuse!("Cannot start another upload now.");
+    }
+    incoming.insert(id.clone(), item);
+    Ok(Sent { id })
+}
+
+pub async fn append(ctx: Ctx, asked: AppendParams) -> Result<Appended> {
+    in_background(move || {
+        let AppendParams { id, offset, data } = asked;
+        let piece = BASE64_STANDARD.decode(data).ok().filter(|piece| (1..=PIECE).contains(&piece.len()));
+        let mut item = {
+            let mut incoming = ctx.app.incoming.lock();
+            let due = incoming.get(&id).filter(|item| item.client == ctx.client).map(|item| item.received);
+            match due {
+                None => refuse!("id: expected an active upload on this connection"),
+                Some(due) if due != offset => refuse!("offset: expected {due} and no pending write"),
+                // Whatever fails from here on, the file is gone.
+                Some(_) => incoming.remove(&id).expect("it was there"),
+            }
+        };
+        let Some(piece) = piece.filter(|piece| piece.len() as u64 <= item.bytes - offset) else {
+            refuse!("data: expected a nonempty base64 chunk within the remaining size and 1 MiB");
+        };
+        match File::options().append(true).open(&item.draft).and_then(|mut draft| draft.write_all(&piece)) {
+            Err(error) if error.kind() == io::ErrorKind::StorageFull => {
+                refuse!("{}: not enough free space on this machine", limits::label(&item.file, 0))
+            }
+            written => written?,
+        }
+        item.hash.update(&piece);
+        item.received += piece.len() as u64;
+        let offset = item.received;
+        if offset < item.bytes {
+            // Under the lock that `forget` takes once the client is gone.
+            let mut incoming = ctx.app.incoming.lock();
+            if ctx.app.hub.lock().knows(ctx.client) {
+                incoming.insert(id, item);
+            }
+            return Ok(Appended { offset, file: None });
+        }
+        let name = item.file.name.as_deref().unwrap_or_default();
+        let data = keep(ctx.app, &item.draft, item.hash.clone().finalize().into(), name, &item.file.mime_type)?.name();
+        Ok(Appended { offset, file: Some(Attachment { data, ..item.file.clone() }) })
+    })
+    .await
+}
+
+/// One that is complete stays a while, as any that no prompt names.
+pub async fn cancel(ctx: Ctx, CancelParams { id }: CancelParams) -> Result<Done> {
+    let mut incoming = ctx.app.incoming.lock();
+    if incoming.get(&id).is_some_and(|item| item.client == ctx.client) {
+        incoming.remove(&id);
+    }
+    Ok(DONE)
+}
+
+/// A client left, and what it was sending with it.
+pub fn forget(app: &App, client: ClientId) {
+    app.incoming.lock().retain(|_, item| item.client != client);
+}

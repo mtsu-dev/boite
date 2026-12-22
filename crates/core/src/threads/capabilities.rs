@@ -1,6 +1,6 @@
 //! What can be done to a conversation right now, read from what the core already knows.
 
-use crate::{error::Result, store::View};
+use crate::{error::Result, providers::models, store::View};
 use agents::Protocol;
 use api::{
     accounts::Account,
@@ -38,6 +38,10 @@ pub fn of(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Capab
     };
 
     let known = protocol.is_some();
+    let sees = match &provider {
+        Some(provider) => models::blind(view, provider, thread.account_id, thread.model.as_deref())?.is_none(),
+        None => false,
+    };
     let goes_back = protocol.is_some_and(Protocol::goes_back);
     // One that is put away can still be copied, not cut.
     let (fork, rewind) = (away.or(silent), archived.or(busy).or(silent));
@@ -48,7 +52,7 @@ pub fn of(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Capab
         selection_version: thread.selection_version,
         steering: capability(known, ready.or((!running).then_some(Reason::NotRunning))),
         compaction: capability(known, idle.or(thread.session_id.is_none().then_some(Reason::NoSession))),
-        images: capability(can("images"), if running { ready } else { idle }),
+        images: capability(sees, if running { ready } else { idle }),
         plan: capability(can("planMode"), idle),
         approvals: capability(can("approvals"), request("permissions")?),
         questions: capability(known, request("questions")?),

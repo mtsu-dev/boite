@@ -101,6 +101,17 @@ impl Core {
         Self { process, url, token, client, events }
     }
 
+    /// Another client of it.
+    pub async fn another(&self) -> (Client, Events) {
+        let (client, _, events) = Client::connect(&self.url, &self.token, "another").await.unwrap();
+        (client, events)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn pid(&self) -> u32 {
+        self.process.id().expect("it runs")
+    }
+
     pub async fn call<M: Method>(&self, params: M::Params) -> M::Answer {
         let answer = self.client.call::<M>(&params).await;
         let answer = answer.unwrap_or_else(|problem| panic!("{}: {problem:?}", M::NAME));
@@ -160,6 +171,7 @@ impl Core {
             thread_id,
             prompt: prompt.into(),
             attachments: vec![],
+            attachment_ids: vec![],
             expected_selection_version: None,
             client_request_id: None,
         };

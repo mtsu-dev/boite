@@ -158,6 +158,8 @@ fn features() -> Map<String, serde_json::Value> {
         "loadEvents",
         "listChanges",
         "threadListPages",
+        "attachmentUploads",
+        "chunkedUploads",
     ]
     .into_iter()
     .map(|name| (name.to_string(), true.into()))

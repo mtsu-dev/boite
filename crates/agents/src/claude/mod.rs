@@ -11,7 +11,7 @@ mod stream;
 
 use crate::{Background, Codec, Command, Event, Launch, Out, Outcome, Prompt, Session};
 use api::{
-    messages::{Attachment, Tool},
+    messages::Tool,
     threads::{PermissionMode, Phase},
     turns::Usage,
 };
@@ -142,12 +142,14 @@ impl Claude {
 
     fn prompt(&mut self, prompt: Prompt, out: &mut Out) {
         self.settle_mode(out);
-        let mut text = prompt.text;
+        let (mut text, images) = prompt.split();
         if self.ultrathink {
             text = format!("{text} {ULTRATHINK}");
         }
         let mut content = vec![json!({ "type": "text", "text": text })];
-        content.extend(prompt.attachments.into_iter().map(block));
+        content.extend(images.into_iter().map(|(mime_type, data)| {
+            json!({ "type": "image", "source": { "type": "base64", "media_type": mime_type, "data": data } })
+        }));
         let id = uuid();
         out.send(&json!({ "type": "user", "uuid": id, "session_id": "", "parent_tool_use_id": null,
             "message": { "role": "user", "content": content } }));
@@ -244,14 +246,6 @@ fn uuid() -> String {
     let id = api::random::<32>("").map(|letter| char::from(b"0123456789abcdef"[usize::from(letter % 16)]));
     let part = |range: std::ops::Range<usize>| id[range].iter().collect::<String>();
     format!("{}-{}-4{}-a{}-{}", part(0..8), part(8..12), part(13..16), part(17..20), part(20..32))
-}
-
-fn block(attachment: Attachment) -> Value {
-    let (kind, mime_type, data) = match attachment {
-        Attachment::Image { mime_type, data, .. } => ("image", mime_type, data),
-        Attachment::File { mime_type, data, .. } => ("document", mime_type, data),
-    };
-    json!({ "type": kind, "source": { "type": "base64", "media_type": mime_type, "data": data } })
 }
 
 #[cfg(test)]

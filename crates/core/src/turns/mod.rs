@@ -19,9 +19,12 @@ pub use run::Run;
 pub use session::{Sessions, cut, review};
 
 use crate::{
-    App, background, checkpoints,
+    App,
+    attachments::{for_agent, settle},
+    background, checkpoints,
     error::{Result, log, refuse},
     messages,
+    providers::models,
     router::Routes,
     snooze,
     store::{Db, Row, Tx},
@@ -32,7 +35,7 @@ use crate::{
 use agents::{Command, Outcome, Prompt};
 use api::{
     MessageId, ThreadId, Time, TurnId,
-    messages::{Head, MessageState, Part, Role},
+    messages::{Attachment, Head, Kind, MessageState, Part, Role},
     scheduler::{self, Queued, Running, Schedule},
     threads::{Compact, Phase, Thread, ThreadParams, ThreadStatus, TitleSource},
     turns::{
@@ -62,8 +65,8 @@ impl Row for Turn {
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<scheduler::Get>(|view, _| schedule(view));
-    routes.write::<Start>(start);
-    routes.write::<Steer>(steer);
+    routes.write_after::<Start>(|app, asked| settle(app, &mut asked.attachments, &asked.attachment_ids), start);
+    routes.write_after::<Steer>(|app, asked| settle(app, &mut asked.attachments, &[]), steer);
     routes.write::<Stop>(stop_one);
     routes.write::<Compact>(compact::compact);
     routes.write::<Recover>(resume::recover);
@@ -101,6 +104,7 @@ pub fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
     }
     let thread = tx.get::<Thread>(asked.thread_id)?;
     check(tx, &thread, asked.expected_selection_version)?;
+    check_images(tx, &thread, &asked.attachments)?;
     let turn = new_turn(&thread, tx.now, None);
     let title = if thread.title_source == TitleSource::Prompt && thread.last_user_message_at.is_none() {
         threads::title(&asked.prompt)
@@ -135,6 +139,16 @@ fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
         refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
     }
     db.app.providers.get(&thread.provider_id)?.runnable().map(drop)
+}
+
+fn check_images(db: &Tx, thread: &Thread, sent: &[Attachment]) -> Result<()> {
+    if sent.iter().any(|attachment| attachment.kind == Kind::Image)
+        && let provider = db.app.providers.get(&thread.provider_id)?
+        && let Some(blind) = models::blind(db, &provider, thread.account_id, thread.model.as_deref())?
+    {
+        refuse!("{blind} takes no images: send the prompt without them");
+    }
+    Ok(())
 }
 
 fn new_turn(thread: &Thread, now: Time, operation: Option<Operation>) -> Turn {
@@ -205,7 +219,8 @@ fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
     if turn.status != TurnStatus::Running {
         return Ok(Steered { accepted: false });
     }
-    let prompt = Prompt { text: asked.prompt.clone(), attachments: asked.attachments.clone() };
+    check_images(tx, &tx.get(turn.thread_id)?, &asked.attachments)?;
+    let prompt = Prompt { text: asked.prompt.clone(), attachments: for_agent(tx, asked.attachments.clone())? };
     say(tx, &turn, Role::User, &messages::sent(asked.prompt, asked.attachments))?;
     remember(tx, Some(&asked.client_request_id), turn.id)?;
     tell(tx, turn.thread_id, &Command::Steer(prompt))?;
@@ -322,9 +337,12 @@ fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
 }
 
 /// What the agent of a turn is told first.
-fn opening(db: &Db, turn: &Turn) -> Result<Command> {
+fn opening(tx: &Tx, turn: &Turn) -> Result<Command> {
     match turn.execution.operation {
         Some(Operation::Compact) => Ok(Command::Compact),
-        Some(Operation::Background | Operation::Resume) | None => Ok(Command::Prompt(messages::prompt(db, turn.id)?)),
+        Some(Operation::Background | Operation::Resume) | None => {
+            let (text, attachments) = messages::prompt(tx, turn.id)?;
+            Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx, attachments)? }))
+        }
     }
 }

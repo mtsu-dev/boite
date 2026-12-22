@@ -1,6 +1,6 @@
 //! Messages that change conversation: cut by a rewind, copied by a fork, gone with the conversation they were in.
 
-use crate::{error::Result, store::Tx};
+use crate::{attachments, error::Result, store::Tx};
 use api::{
     MessageId, ThreadId, TurnId,
     messages::{Head, MessageState},
@@ -18,10 +18,11 @@ pub fn move_from(tx: &mut Tx, from: ThreadId, seq: i64, to: ThreadId) -> Result<
 }
 
 pub fn remove_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let files = attachments::all_held(tx, "message IN (SELECT seq FROM messages WHERE thread = ?1)", thread)?;
     for table in ["messages", "turns"] {
         tx.execute(&format!("DELETE FROM {table} WHERE thread = ?1"), [thread])?;
     }
-    Ok(())
+    attachments::let_go(tx, files)
 }
 
 /// Says again in another conversation all that was said in one up to `seq`, that message included.
@@ -40,6 +41,7 @@ pub fn copy_through(tx: &mut Tx, from: ThreadId, seq: i64, to: ThreadId) -> Resu
         let parts =
             "INSERT INTO parts (message, idx, head, body) SELECT ?2, idx, head, body FROM parts WHERE message = ?1";
         tx.execute(parts, (seq, copy))?;
+        attachments::hold_too(tx, seq, copy)?;
     }
     for (old, new) in turns {
         let turn = tx.get::<Turn>(old)?;

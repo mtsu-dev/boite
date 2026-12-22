@@ -4,7 +4,7 @@
 //! starts, before anybody connects.
 
 use crate::{
-    App,
+    App, attachments,
     error::{Error, Result, log},
     snooze,
     store::Tx,
@@ -37,6 +37,8 @@ pub enum Timer {
     Wake(ThreadId),
     /// The worktree of an archived conversation has waited long enough.
     Worktree(ThreadId),
+    /// Some files were sent long ago, and maybe for nothing.
+    Files,
 }
 
 impl Timer {
@@ -52,6 +54,7 @@ impl Timer {
                 worktrees::tidy(tx, thread);
                 Ok(())
             }
+            Self::Files => attachments::review(tx),
         }
     }
 }

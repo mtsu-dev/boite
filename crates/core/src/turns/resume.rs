@@ -172,7 +172,7 @@ fn go_on(tx: &mut Tx, thread: &Thread, cut: &Turn, lead: &str, label: &str) -> R
     let mut parts = vec![Part::Text(Text { text: lead.into(), more, ..Text::default() })];
     // The agent of a turn that never answered may not have heard what it was for.
     if !messages::answered(tx, cut.id)? {
-        let Prompt { text, attachments } = messages::prompt(tx, cut.id)?;
+        let (text, attachments) = messages::prompt(tx, cut.id)?;
         let mut said = messages::sent(text, attachments).into_iter();
         if let (Some(Part::Text(lead)), Some(Part::Text(prompt))) = (parts.first_mut(), said.next()) {
             lead.text += &format!("\n\n{}", prompt.text);

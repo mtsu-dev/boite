@@ -135,6 +135,9 @@ pub struct Model {
     pub effort: Option<Efforts>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub speeds: Vec<Choice>,
+    /// `false` for one that sees none, whatever its agent does.
+    #[serde(default, skip_serializing_if = "none")]
+    pub images: Option<bool>,
 }
 
 /// How hard a model can be asked to think.

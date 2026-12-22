@@ -11,9 +11,7 @@
 //! `/leave <ms> <text>` keeps something running for that long, then says the text in a turn of its own, and
 //! `/linger <ms>` takes that long to leave once its input is closed. It offers the models of `BOITE_ECHO_MODELS`.
 
-use crate::{
-    About, Ask, Background, Codec, Command, Event, Failure, Launch, Out, Outcome, PartEvent, Prompt, Reply, Session,
-};
+use crate::{About, Ask, Background, Codec, Command, Event, Failure, Launch, Out, Outcome, PartEvent, Reply, Session};
 use api::{
     Time,
     accounts::{Limits, Window},
@@ -165,7 +163,8 @@ impl Codec for Echo {
 
     fn command(&mut self, command: Command, out: &mut Out) {
         out.send(&match command {
-            Command::Prompt(Prompt { text, .. }) | Command::Steer(Prompt { text, .. }) => {
+            Command::Prompt(prompt) | Command::Steer(prompt) => {
+                let (text, _) = prompt.split();
                 self.prompt = text.split_whitespace().count() as u64;
                 Input::Prompt(text)
             }
@@ -342,6 +341,7 @@ fn say(output: &Output) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Prompt;
 
     #[test]
     fn a_prompt_goes_in_and_events_come_out() {

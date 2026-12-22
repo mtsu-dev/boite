@@ -34,6 +34,16 @@ fn kept(db: &Db, account: AccountId) -> Result<Option<Catalog>> {
     db.document(&document(account))
 }
 
+/// What sees no images, when an agent does not or this model of it.
+pub fn blind(db: &Db, provider: &Provider, account: AccountId, model: Option<&str>) -> Result<Option<String>> {
+    if !provider.can("images") {
+        return Ok(Some(provider.name.clone()));
+    }
+    let listed = kept(db, account)?.map_or(Ok(vec![]), |kept| kept.models.read())?;
+    let blind = |found: &&Model| Some(&*found.id) == model && found.images == Some(false);
+    Ok(provider.models.iter().chain(&listed).find(blind).map(|model| model.name.clone()))
+}
+
 pub async fn probe(ctx: Ctx, asked: ProbeParams) -> Result<Catalog> {
     let app = ctx.app;
     let provider = app.providers.get(&asked.provider_id)?;

@@ -180,6 +180,9 @@ pub struct StartParams {
     pub prompt: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
+    /// Which of them were sent ahead of the prompt, and are empty here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachment_ids: Vec<Option<String>>,
     /// The choices the person had on screen. The prompt is refused when they are no longer the current ones.
     #[serde(default, skip_serializing_if = "none")]
     pub expected_selection_version: Option<u64>,

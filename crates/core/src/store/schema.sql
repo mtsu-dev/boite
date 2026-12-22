@@ -88,6 +88,25 @@ CREATE TABLE parts (
   UNIQUE (message, idx)
 );
 
+-- What was attached, once however often: the file is `files/<id>/<name>`, and its id comes from its bytes. One that
+-- nobody holds is kept `until` then, for the prompt it was sent for.
+CREATE TABLE files (
+  id      TEXT PRIMARY KEY,
+  name    TEXT NOT NULL,
+  outline TEXT NOT NULL,
+  until   INTEGER
+);
+CREATE INDEX files_new ON files (until) WHERE until IS NOT NULL;
+
+-- Which part of a message holds which file.
+CREATE TABLE holds (
+  file    TEXT NOT NULL REFERENCES files (id),
+  message INTEGER NOT NULL REFERENCES messages (seq) ON DELETE CASCADE,
+  idx     INTEGER NOT NULL,
+  UNIQUE (message, idx)
+);
+CREATE INDEX holds_file ON holds (file);
+
 -- The parts each word was said in, for `search.rs`: by people and agents, never by a tool. It has their `seq` rather
 -- than their text, and those follow one another, which is what makes it small.
 CREATE VIRTUAL TABLE words USING fts5 (

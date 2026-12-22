@@ -16,7 +16,7 @@ use crate::{
 use account::Counts;
 use api::{
     accounts::Window,
-    messages::{Attachment, Part},
+    messages::Part,
     threads::{PermissionMode, Phase},
 };
 use asks::Wait;
@@ -205,14 +205,14 @@ impl Codex {
             let command = self.waiting.remove(0);
             let thread = &self.thread;
             match (command, &self.state) {
-                (Command::Prompt(prompt), _) => self.start(&prompt, out),
+                (Command::Prompt(prompt), _) => self.start(prompt, out),
                 (Command::Compact, _) => {
                     self.rpc.ask(out, "thread/compact/start", json!({ "threadId": thread }), Asked::Turn);
                     self.state = State::Starting;
                     self.turn.is_compaction = true;
                 }
                 (Command::Steer(prompt), State::Running(turn)) => {
-                    let more = json!({ "threadId": thread, "expectedTurnId": turn, "input": self.input(&prompt) });
+                    let more = json!({ "threadId": thread, "expectedTurnId": turn, "input": self.input(prompt) });
                     self.rpc.ask(out, "turn/steer", more, Asked::Nothing);
                 }
                 (Command::Interrupt, State::Running(turn)) => {
@@ -225,7 +225,7 @@ impl Codex {
         }
     }
 
-    fn start(&mut self, prompt: &Prompt, out: &mut Out) {
+    fn start(&mut self, prompt: Prompt, out: &mut Out) {
         let Session { effort, speed, permission_mode, .. } = &self.session;
         let mut turn = json!({ "threadId": self.thread, "input": self.input(prompt), "model": model(&self.session),
             "effort": effort, "serviceTier": speed.as_deref().unwrap_or("default") });
@@ -254,7 +254,8 @@ impl Codex {
         }
     }
 
-    fn input(&self, Prompt { text, attachments }: &Prompt) -> Vec<Value> {
+    fn input(&self, prompt: Prompt) -> Vec<Value> {
+        let (text, images) = prompt.split();
         let say = |text: String| json!({ "type": "text", "text": text, "text_elements": [] });
         // The menu writes `/name`, and Codex reads `$name`.
         let skill = text.strip_prefix('/').filter(|rest| {
@@ -262,14 +263,11 @@ impl Codex {
             self.skills.as_ref().is_some_and(|skills| skills.contains(name))
         });
         let mut input = vec![say(skill.map_or_else(|| text.clone(), |rest| format!("${rest}")))];
-        input.extend(attachments.iter().map(|attachment| match attachment {
-            Attachment::Image { mime_type, data, .. } => {
-                json!({ "type": "image", "url": format!("data:{mime_type};base64,{data}") })
-            }
-            Attachment::File { name, mime_type, .. } => {
-                say(format!("[Codex cannot be given this file: {}]", name.as_deref().unwrap_or(mime_type)))
-            }
-        }));
+        input.extend(
+            images
+                .into_iter()
+                .map(|(mime_type, data)| json!({ "type": "image", "url": format!("data:{mime_type};base64,{data}") })),
+        );
         input
     }
 

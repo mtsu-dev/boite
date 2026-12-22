@@ -47,6 +47,7 @@ pub fn create(tx: &mut Tx, asked: FromPromptParams) -> Result<FromPrompt> {
             thread_id: thread.read()?.id,
             prompt: asked.prompt,
             attachments: vec![],
+            attachment_ids: vec![],
             expected_selection_version: None,
             client_request_id: Some(asked.client_request_id),
         },

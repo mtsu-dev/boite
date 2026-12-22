@@ -11,7 +11,7 @@ use super::{
     stop_all,
 };
 use crate::{
-    App, accounts, agent, background,
+    App, accounts, agent, attachments, background,
     error::{Error, Result, log},
     guide,
     settings::settings,
@@ -329,7 +329,7 @@ impl Agent {
             let sql = format!("SELECT seq, data FROM ready WHERE thread = ?1 ORDER BY {STEER}, seq");
             let waiting = tx.all(&sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
             for (seq, data) in waiting {
-                let command = serde_json::from_str(&data)?;
+                let mut command = serde_json::from_str(&data)?;
                 match &command {
                     Command::Prompt(_) | Command::Compact => {
                         full = full || !run.takes(codec, wanted(app, tx, run.thread)?, &mut out);
@@ -350,6 +350,9 @@ impl Agent {
                     // It stays, for the turn or for the next.
                     Command::Steer(_) if run.turn.is_none() || !codec.steers() => continue,
                     Command::Steer(_) | Command::Answer { .. } => {}
+                }
+                if let Command::Prompt(prompt) | Command::Steer(prompt) = &mut command {
+                    attachments::load(&mut prompt.attachments)?;
                 }
                 codec.command(command, &mut out);
                 tx.execute("DELETE FROM commands WHERE seq = ?1", [seq])?;

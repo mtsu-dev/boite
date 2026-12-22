@@ -36,6 +36,7 @@ const ANSWERS: &[(&str, &str)] = &[
             "defaultRoute":null,"defaultApplies":false,"agents":[],"nativeAgents":[],"messages":[],"turnsUsed":0,
             "usage":{"inputTokens":0,"outputTokens":0,"cacheReadTokens":0,"cacheWriteTokens":0,"costUsdEquivalent":null}}"#,
     ),
+    ("drafts.media", "{}"),
     ("devices.sessions", r#"{"sessions":[],"control":{}}"#),
     ("group.get", "null"),
     ("keybindings.get", r#"{"path":"","bindings":{},"errors":[]}"#),

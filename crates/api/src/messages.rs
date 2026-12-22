@@ -191,7 +191,7 @@ pub enum Document {
     Image { mime_type: String, data: String, alt: Option<String> },
 }
 
-/// An image of a prompt or of an answer, its bytes in base64.
+/// An image of a prompt or of an answer. Its bytes are in base64 when they are there.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Image {
@@ -202,7 +202,7 @@ pub struct Image {
     pub outline: Outline,
 }
 
-/// Any other file, its bytes in base64.
+/// Any other file. The bytes of a very large one never travel: `data` is what an [`Attachment`] names it by.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct File {
@@ -234,10 +234,20 @@ pub struct Outline {
 
 /// What a client sends beside a prompt.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum Attachment {
-    Image { mime_type: String, data: String, name: Option<String> },
-    File { mime_type: String, data: String, name: Option<String> },
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    pub kind: Kind,
+    pub mime_type: String,
+    /// Its bytes in base64, or `upload:<id>:<bytes>` for a file the core has already.
+    pub data: String,
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    Image,
+    File,
 }
 
 /// Which client a prompt was typed in.
