@@ -446,6 +446,8 @@ merges.
   finds no turn to begin, the first ones become one, in the change that takes
   them out of the record. Their ids go to `requests`, so a client that sends one
   again makes no second turn.
+- A draft whose first prompt was sent becomes a conversation (`drafts/launch.rs`),
+  and its prompts leave from there.
 - A turn that runs takes them too, as soon as a call of it ends (`drafts::join`),
   when its agent can hear them and they were written for what it runs on.
 - A conversation that is free never has a queue that could go. Whoever takes
