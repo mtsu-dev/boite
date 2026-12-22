@@ -15,7 +15,10 @@ network_limit=$((total_limit - 45)) # the installation gets what the network lea
 index_limit=30
 package_limit=60
 retry_limit=20 # the second attempt at the image's sources, which keeps what the first got
-slow_limit=150 # any attempt at a mirror after Ubuntu's own archive
+# The same for a mirror outside ubuntu.com. Measured from the runners on 2026-12-22: the desktop
+# packages take 4 to 24 seconds from Ubuntu's servers and 8 to 125 from the other mirrors,
+# whose indexes take up to 30.
+slow_limit=150
 kill_grace=5
 SECONDS=0
 
@@ -75,8 +78,10 @@ attempt() {
 # Nothing here changes an installed package, so it is safe to cut and repeat. -q=1 names each
 # file in the log, even when the caller passes -qq.
 download() {
-  attempt index "$index_limit" -o APT::Update::Error-Mode=any update || return
-  attempt packages "$package_limit" install -y --download-only "${request[@]}" -q=1
+  local index=$index_limit packages=$package_limit
+  if [ -n "$fallback" ] && [[ $mirror != *.ubuntu.com/* ]]; then index=$slow_limit packages=$slow_limit; fi
+  attempt index "$index" -o APT::Update::Error-Mode=any update || return
+  attempt packages "$packages" install -y --download-only "${request[@]}" -q=1
 }
 
 code=0
@@ -86,14 +91,15 @@ if [ "$code" -eq 1 ] || [ "$code" -eq 2 ]; then
   # leaves the image's sources; a missing index or a bad signature there fails. Ubuntu's own
   # archive comes first, then mirrors on other domains, for days like 2026-11-11: no
   # ubuntu.com name resolved on the runners for hours, and apt spent 20 seconds on each
-  # request before it said so. One of these mirrors that fails gives way to the next. apt
+  # request before it said so. On arm64 Ubuntu's server comes last: it is the one the image
+  # reads, so it has just failed. One of these mirrors that fails gives way to the next. apt
   # checks every index against Ubuntu's archive key, whatever the mirror.
   # shellcheck source=/dev/null
   . /etc/os-release
   if [ "$(dpkg --print-architecture)" = amd64 ]; then
     mirrors=(http://archive.ubuntu.com/ubuntu https://mirrors.edge.kernel.org/ubuntu https://mirrors.mit.edu/ubuntu)
   else
-    mirrors=(http://ports.ubuntu.com/ubuntu-ports https://mirrors.mit.edu/ubuntu-ports https://mirrors.dotsrc.org/ubuntu-ports)
+    mirrors=(https://mirrors.mit.edu/ubuntu-ports https://mirrors.dotsrc.org/ubuntu-ports http://ports.ubuntu.com/ubuntu-ports)
   fi
   components='main restricted universe multiverse'
   fallback=1
@@ -106,10 +112,6 @@ if [ "$code" -eq 1 ] || [ "$code" -eq 2 ]; then
     code=0
     download || code=$?
     if [ "$code" -eq 0 ] || [ "$code" -eq 3 ]; then break; fi
-    # Measured from the runners on 2026-12-22: the desktop packages take 4 to 24 seconds from
-    # Ubuntu's archive and 8 to 125 from the other mirrors, whose indexes take up to 30.
-    index_limit=$slow_limit
-    package_limit=$slow_limit
   done
 fi
 if [ "$code" -ne 0 ]; then

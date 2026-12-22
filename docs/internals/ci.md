@@ -308,9 +308,10 @@ stalled download gets a second attempt at the same mirror. If that stalls too, o
 when a mirror's name does not resolve, as no `ubuntu.com` name did for hours on
 2026-11-11, the script tries Ubuntu's own archive, then slower mirrors on other
 domains (kernel.org, MIT, dotsrc) with more time for each download, and moves past
-one that fails. apt checks each index against Ubuntu's key at every mirror. A missing
-index or a bad signature in the image's own sources fails the step, as do an unknown
-package and an installation that exceeds its limit, which is never repeated.
+one that fails. On arm64 Ubuntu's server comes last, since the image already reads it.
+apt checks each index against Ubuntu's key at every mirror. A missing index or a bad
+signature in the image's own sources fails the step, as do an unknown package and an
+installation that exceeds its limit, which is never repeated.
 Portable jobs run Rust tests and installed smoke checks against Debian, extracted AppImage and macOS application bundles.
 These verify startup, UI serving, authenticated RPC and a fixture echo turn
 outside the checkout. Native WebView2 E2E remains Windows-only.
