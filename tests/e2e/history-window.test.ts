@@ -6,7 +6,7 @@ import { storeParts } from '../../packages/core/src/journal/part-blobs.ts';
 import type { MessagePart } from '../../packages/contracts/src/index.ts';
 import { BrowserPage } from './lib/cdp.ts';
 import { pairingUrlOf, startCore } from './lib/core.ts';
-import { startCoreWithLongThread } from './lib/long-thread.ts';
+import { fixtureMessage, fixtureTurn, startCoreWithLongThread } from './lib/long-thread.ts';
 import { ensureProductionUi } from './lib/prod-ui.ts';
 
 const timeline = '[data-testid=timeline]';
@@ -14,7 +14,7 @@ const timeline = '[data-testid=timeline]';
 /**
  * 100 turns whose answers a long session leaves, a paragraph after every
  * dozen calls, 195 parts cut in four rows each (`lib/timeline-rows.ts`), then
- * 20 short turns, the first page. Message ids are `msg_cut<turn><u|a>`.
+ * 20 short turns, the first page. Its messages are `fixtureMessage(turn, role, 'cut')`.
  */
 function seedCutAnswers(dataDir: string, threadId: string): { messages: number; bytes: number } {
   const db = new Database(join(dataDir, 'journal.db'));
@@ -24,8 +24,8 @@ function seedCutAnswers(dataDir: string, threadId: string): { messages: number; 
   let bytes = 0;
   db.transaction(() => {
     for (let index = 0; index < 120; index += 1) {
-      const id = String(index).padStart(3, '0'), at = start + index * 60_000;
-      turn.run(`turn_cut${id}`, threadId, 'done', at, at, at + 50_000);
+      const turnId = fixtureTurn(index, 'cut'), at = start + index * 60_000;
+      turn.run(turnId, threadId, 'done', at, at, at + 50_000);
       const answer = index < 100
         ? Array.from({ length: 15 }, (_, run) => [
           ...Array.from({ length: 12 }, (_, call) => ({ type: 'tool', toolId: `tool_${index}_${run}_${call}`, name: 'Bash', input: { command: `rg step${call} packages` }, output: `packages/step${call}.ts:1: found`, status: 'done', startedAt: at + call, finishedAt: at + call + 1 })),
@@ -35,7 +35,7 @@ function seedCutAnswers(dataDir: string, threadId: string): { messages: number; 
       for (const [role, parts, offset] of [['user', [{ type: 'text', text: `Turn ${index}.` }], 0], ['assistant', answer, 1]] as const) {
         const json = JSON.stringify(parts);
         bytes += json.length;
-        message.run(`msg_cut${id}${role[0]}`, threadId, `turn_cut${id}`, role, json, 'complete', at + offset);
+        message.run(fixtureMessage(index, role, 'cut'), threadId, turnId, role, json, 'complete', at + offset);
       }
     }
   })();
@@ -46,8 +46,8 @@ function seedCutAnswers(dataDir: string, threadId: string): { messages: number; 
 /**
  * Five turns of a few paragraphs, the last one publishing a 3.9 MB song before
  * its answer. An agent's audio reaches the client whole, 5.2 million base64
- * characters: more than a kept timeline may weigh on its own. Message ids are
- * `msg_song<turn><u|a>`, the song `msg_songfile`.
+ * characters: more than a kept timeline may weigh on its own. Its messages are
+ * `fixtureMessage(turn, role, 'song')`, the song's role `file`.
  */
 function seedSong(dataDir: string, threadId: string): { messages: number; bytes: number } {
   const db = new Database(join(dataDir, 'journal.db'));
@@ -60,14 +60,14 @@ function seedSong(dataDir: string, threadId: string): { messages: number; bytes:
   db.transaction(() => {
     for (let index = 0; index < 5; index += 1) {
       const at = start + index * 60_000;
-      turn.run(`turn_song${index}`, threadId, 'done', at, at, at + 50_000);
-      const rows: [string, string, MessagePart[], number][] = [[`msg_song${index}u`, 'user', [{ type: 'text', text: `Turn ${index}.` }], 0]];
-      if (index === 4) rows.push(['msg_songfile', 'assistant', [{ type: 'file', name: 'menu-theme.mp3', mimeType: 'audio/mpeg', data: song }], 1]);
-      rows.push([`msg_song${index}a`, 'assistant', [{ type: 'text', text: paragraphs(index) }], 2]);
+      turn.run(fixtureTurn(index, 'song'), threadId, 'done', at, at, at + 50_000);
+      const rows: [string, string, MessagePart[], number][] = [[fixtureMessage(index, 'user', 'song'), 'user', [{ type: 'text', text: `Turn ${index}.` }], 0]];
+      if (index === 4) rows.push([fixtureMessage(index, 'file', 'song'), 'assistant', [{ type: 'file', name: 'menu-theme.mp3', mimeType: 'audio/mpeg', data: song }], 1]);
+      rows.push([fixtureMessage(index, 'assistant', 'song'), 'assistant', [{ type: 'text', text: paragraphs(index) }], 2]);
       for (const [id, role, parts, offset] of rows) {
         bytes += JSON.stringify(parts).length;
         // The song goes to `part_blobs` as the core writes it.
-        message.run(id, threadId, `turn_song${index}`, role, `[${storeParts(db, { id, threadId, parts }).join(',')}]`, 'complete', at + offset);
+        message.run(id, threadId, fixtureTurn(index, 'song'), role, `[${storeParts(db, { id, threadId, parts }).join(',')}]`, 'complete', at + offset);
       }
     }
   })();
@@ -206,7 +206,7 @@ test('pages of long answers landing above a reader leave the reader on the stret
     const tops = await page.evaluate<string[]>('(() => { cancelAnimationFrame(window.__frame); return [...new Set(window.__tops)]; })()');
     // A page's answers weigh four cut rows each where the gap counted 80 px: the reader's row left
     // the rows drawn, its place went uncorrected, and the view showed answers far above or the skeleton.
-    expect(tops.filter((id) => !/^msg_cut1[01]\d[ua]$/.test(id))).toEqual([]);
+    expect(tops.filter((id) => !/^msg_cut0*1[01]\d[ua]$/.test(id))).toEqual([]);
     expect(page.errors()).toEqual([]);
   } finally { await page?.close(); await core.stop(); }
 }, 120_000);

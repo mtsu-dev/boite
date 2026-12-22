@@ -76,9 +76,9 @@ function alone(folder: string, file: string): Record<string, string | undefined>
 }
 
 async function run(file: string, folder: string): Promise<Outcome> {
-  // The core says on its error output what it was asked and does not have.
+  // The core says on its error output what it was asked and does not have. The tests read there too.
   const [core, log, pids] = ['sh', 'log', 'pids'].map((kind) => join(folder, `${file}.${kind}`)) as [string, string, string];
-  writeFileSync(core, `#!/bin/sh\necho $$ >>"${pids}"\nexec "${resolve(ROOT, values.core)}" "$@" 2>>"${log}"\n`, { mode: 0o755 });
+  writeFileSync(core, `#!/bin/bash\necho $$ >>"${pids}"\nexec "${resolve(ROOT, values.core)}" "$@" 2> >(tee -a "${log}" >&2)\n`, { mode: 0o755 });
   const env = { ...alone(folder, file), BOITE_E2E_CORE: core };
   const command = ['bun', 'test', `tests/e2e/${file}`];
   const test = Bun.spawn(command, { cwd: ROOT, env, stdout: 'ignore', stderr: 'pipe', timeout: patience(file) });

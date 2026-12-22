@@ -134,6 +134,19 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
   };
 }
 
+/** The core whose journal a test writes in itself: always the TypeScript one, which the Rust one takes over from. */
+export function startJournalCore(options: StartCoreOptions = {}): Promise<RunningCore> {
+  return startCore({ command: CORE_SOURCE_COMMAND, ...options });
+}
+
+/** The suite's core on what a stopped `startJournalCore` left in `dataDir`, once all of it is there. */
+export async function reopenJournal(dataDir: string, options: StartCoreOptions = {}): Promise<RunningCore> {
+  if (RUST_CORE === undefined || options.command !== undefined) return startCore({ ...options, dataDir });
+  const core = await startCore({ ...options, dataDir, args: [...(options.args ?? []), '--import', dataDir] });
+  while (!/import: \d+ conversations with/.test(core.output())) await Bun.sleep(50);
+  return core;
+}
+
 /**
  * The owner's own link: the core token in the query, the way a UI is opened by
  * hand on a token. It is reusable, unlike a pairing grant, so a test that

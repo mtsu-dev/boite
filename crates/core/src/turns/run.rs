@@ -331,10 +331,11 @@ impl Run {
         Ok(Place { message: writing.message, index: writing.parts - 1 })
     }
 
-    /// Goes on in a new message if something was added after this one.
+    /// Goes on in a new message if something was added after this one. A page has its place in the answer, or after it.
     fn turn_the_page(&mut self, tx: &mut Tx) -> Result<()> {
         let Some((writing, turn)) = self.writing.as_ref().zip(self.turn) else { return Ok(()) };
-        let later = "SELECT 1 FROM messages WHERE turn = ?1 AND seq > ?2 LIMIT 1";
+        let later = "SELECT 1 FROM messages WHERE turn = ?1 AND seq > ?2 AND NOT EXISTS
+                       (SELECT 1 FROM parts WHERE message = messages.seq AND head ->> 'view' IS NOT NULL) LIMIT 1";
         if tx.one::<i64>(later, (turn, writing.message))?.is_none() {
             return Ok(());
         }
