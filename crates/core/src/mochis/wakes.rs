@@ -245,8 +245,7 @@ pub fn news(db: &Db, mochi: &Mochi, since: Time) -> Result<Option<String>> {
 
 /// Whether its last answer says in one line that nothing needs anybody.
 fn is_quiet(db: &Db, turn: &Turn) -> Result<bool> {
-    let said: Vec<String> = messages::texts(db, turn.id)?.into_iter().filter(|text| !text.trim().is_empty()).collect();
-    Ok(matches!(&said[..], [only] if is_quiet_line(only)))
+    Ok(matches!(&messages::texts(db, turn.id)?[..], [only] if is_quiet_line(only)))
 }
 
 pub fn is_quiet_line(said: &str) -> bool {
