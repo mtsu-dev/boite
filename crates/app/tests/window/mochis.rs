@@ -19,7 +19,7 @@ impl Core {
             let picture = PutPictureParams { data_url: picture.into(), thread_id: None };
             let avatar = self.client.call::<PutPicture>(&picture).await.unwrap().avatar;
             let runs = json!({
-                "providerId": "echo", "accountId": account, "model": null, "effort": null, "permissionMode": "default",
+                "providerId": "echo", "accountId": account, "model": null, "effort": null, "permissionMode": "acceptEdits",
             });
             let value = json!({ "name": name, "selection": runs, "status": "active", "avatar": avatar });
             self.client.call::<Save>(&serde_json::from_value(json!({ "value": value })).unwrap()).await.unwrap();
@@ -30,6 +30,7 @@ impl Core {
 #[test]
 fn a_person_talks_to_a_mochi() {
     let Some(core) = Core::start("mochi") else { return };
+    core.conversation("A garden", "Hello");
     let mut window = core.window();
     // The window hears of the one that comes while it is open.
     core.mochi("Olive", RED);
@@ -42,4 +43,7 @@ fn a_person_talks_to_a_mochi() {
     window.see("Copy");
     window.write("/ask Thursday or Friday?");
     window.see("Olive, Needs you, Answer: Thursday or Friday?");
+    // What a mochi may do is no choice for the next conversation.
+    window.click("New conversation");
+    window.see("Permission: Ask first");
 }
