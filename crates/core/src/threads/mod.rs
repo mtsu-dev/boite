@@ -32,10 +32,10 @@ use api::{
     messages::ListParams as PageParams,
     projects::Project,
     threads::{
-        Archive, Changes, ChangesParams, Create, CreateFromPrompt, CreateParams, Created, Cursor, Get, GetParams, List,
-        ListChanges, ListParams, MarkRead, MarkReadParams, Opened, Pin, PinParams, Remove, Retitle, Shown, Snapshot,
-        Snooze, Stats, StatsAnswer, Subscribe, Thread, ThreadParams, ThreadStatus, TitleSource, Unsubscribe, Update,
-        UpdateParams, Updated,
+        Archive, Changes, ChangesKind, ChangesParams, Create, CreateFromPrompt, CreateParams, Created, Cursor, Get,
+        GetParams, List, ListChanges, ListParams, MarkRead, MarkReadParams, Opened, Pin, PinParams, Remove, Retitle,
+        Shown, Snapshot, Snooze, Stats, StatsAnswer, Subscribe, Thread, ThreadParams, ThreadStatus, TitleSource,
+        Unsubscribe, Update, UpdateParams, Updated,
     },
     trash::{Deleted, Restore},
     turns::Turn,
@@ -120,7 +120,7 @@ fn changes(view: &View, asked: ChangesParams) -> Result<Changes> {
     let last = view.one::<i64>("SELECT coalesce(max(seq), 0) FROM changes", [])?.unwrap_or_default();
     let cursor = Cursor { run: view.document("journal")?, seq: last as u64 };
     let Some(since) = asked.since.filter(|since| since.run == cursor.run && since.seq <= cursor.seq) else {
-        return Ok(Changes::Full { cursor, threads: rows(view, LISTED, [])? });
+        return Ok(Changes { kind: ChangesKind::Full, cursor, threads: rows(view, LISTED, [])?, removed: None });
     };
     let sql =
         "SELECT changes.thread FROM changes LEFT JOIN threads ON id = thread WHERE seq > ?1 AND coalesce(archived, 1)";
@@ -128,7 +128,8 @@ fn changes(view: &View, asked: ChangesParams) -> Result<Changes> {
     // One at work moves without its row changing.
     let at_work = json!(view.live.threads().collect::<Vec<_>>()).to_string();
     let filter = "WHERE NOT archived AND (id IN (SELECT thread FROM changes WHERE seq > ?1) OR id IN (SELECT value FROM json_each(?2)))";
-    Ok(Changes::Changes { cursor, threads: rows(view, filter, (since.seq as i64, at_work))?, removed })
+    let threads = rows(view, filter, (since.seq as i64, at_work))?;
+    Ok(Changes { kind: ChangesKind::Changes, cursor, threads, removed: Some(removed) })
 }
 
 fn watch(app: &'static App, client: ClientId, asked: &ThreadParams) -> Result<()> {

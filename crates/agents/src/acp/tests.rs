@@ -159,17 +159,21 @@ fn hermes_answers_nothing_for_a_conversation_it_lost() {
     let (mut talk, _) = Talk::open(&hermes);
     talk.command(prompt("hello"));
     let about = json!({ "agentInfo": { "name": "hermes-agent" }, "agentCapabilities": { "loadSession": true } });
-    assert_eq!(only(&talk.answers(about).1).0, "session/load");
-    let (events, sent) = talk.answers(json!({}));
-    assert_eq!((&events[..], only(&sent).0), (&[][..], "session/new"), "the next prompt finds a conversation");
+    assert_eq!(only(&talk.answers(about.clone()).1).0, "session/load");
+    assert_eq!(failed(&talk.answers(json!({})).0).0, Failure::Lost);
 
+    let hermes = session("hermes", &["acp"]);
+    let (mut talk, _) = Talk::open(&hermes);
+    talk.command(prompt("hello"));
+    assert_eq!(only(&talk.answers(about).1).0, "session/new");
     let mode = |id: &str| json!({ "id": id, "name": id });
     let modes = json!({ "currentModeId": "default",
         "availableModes": [mode("default"), mode("accept_edits"), mode("dont_ask")] });
     let models = json!({ "currentModelId": "a", "availableModels": [] });
-    let (events, _) = talk.answers(json!({ "sessionId": "s", "modes": modes, "models": models }));
-    assert_eq!(events[0], Event::Session { id: "s".into(), resume_at: None });
-    assert!(failed(&events).1.contains("no longer has this conversation"));
+    let (events, sent) = talk.answers(json!({ "sessionId": "s", "modes": modes, "models": models }));
+    let opened = vec![Event::Session { id: "s".into(), resume_at: None }, Event::Model("a".into())];
+    assert_eq!((events, only(&sent).0), (opened, "session/prompt"));
+    talk.answers(json!({ "stopReason": "end_turn" }));
 
     assert!(talk.adapt(&hermes, &Session { permission_mode: PermissionMode::AcceptEdits, ..hermes.clone() }));
     let (_, sent) = talk.command(prompt("again"));
@@ -309,26 +313,31 @@ fn a_conversation_that_does_not_open_is_kept_unless_it_is_gone() {
     let (mut talk, _) = Talk::open(&Session { resume: Some("s".into()), ..session("opencode", &["acp"]) });
     let about = json!({ "agentCapabilities": { "sessionCapabilities": { "resume": {} } } });
     assert_eq!(only(&talk.answers(about).1).0, "session/resume");
-    for (error, why, then) in [
-        (json!({ "code": -32603, "message": "Internal error: disk full" }), Some(Failure::Other), "session/resume"),
-        (json!({ "code": -32000, "message": "Authentication required" }), Some(Failure::SignedOut), "session/resume"),
+    for (error, why) in [
+        (json!({ "code": -32603, "message": "Internal error: disk full" }), Failure::Other),
+        (json!({ "code": -32000, "message": "Authentication required" }), Failure::SignedOut),
         // OpenCode 2, then 1.
-        (json!({ "code": -32602, "message": "Invalid params: session not found: s" }), None, "session/new"),
+        (json!({ "code": -32602, "message": "Invalid params: session not found: s" }), Failure::Lost),
         (
             json!({ "code": -32603, "message": "Internal error: OpenCode service failure", "data": { "service": "session" } }),
-            None,
-            "session/new",
+            Failure::Lost,
         ),
     ] {
         let mut talk = Talk { codec: Protocol::Acp.resume(talk.codec.save()).unwrap(), last: talk.last };
         talk.command(prompt("hello"));
-        let (events, mut sent) = talk.line(&json!({ "id": talk.last, "error": error }).to_string());
-        assert_eq!(why, (!events.is_empty()).then(|| failed(&events).0));
-        if why.is_some() {
-            sent = talk.command(prompt("hello")).1;
-        }
-        assert_eq!(only(&sent).0, then);
+        let (events, _) = talk.line(&json!({ "id": talk.last, "error": error }).to_string());
+        assert_eq!(failed(&events).0, why);
+        assert_eq!(only(&talk.command(prompt("hello")).1).0, "session/resume", "the core decides what to forget");
     }
+}
+
+#[test]
+fn what_was_added_to_a_turn_that_fails_is_given_back() {
+    let (mut talk, _) = Talk::answering(&session("opencode", &["acp"]), json!({}), json!({ "sessionId": "s" }));
+    let more = Prompt { text: "more".into(), added: Some(7), ..Prompt::default() };
+    assert_eq!(talk.command(Command::Steer(more)), (vec![], vec![]), "it follows the answer to the prompt");
+    let (events, _) = talk.refuses(-32603, "it broke");
+    assert_eq!((&events[0], failed(&events).0), (&Event::Untold(7), Failure::Other));
 }
 
 #[test]

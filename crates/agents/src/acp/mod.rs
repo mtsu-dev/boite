@@ -58,8 +58,6 @@ pub struct Acp {
     /// What is wanted. `resume` is the conversation that is open.
     session: Session,
     state: State,
-    /// The agent does not have the conversation of the thread: the turn fails once there is a new one.
-    lost: bool,
     options: Options,
     /// The controls to look at before the prompt goes.
     todo: Vec<Control>,
@@ -113,11 +111,7 @@ impl Acp {
         let id = self.session.resume.get_or_insert_with(|| text(&told["sessionId"])).clone();
         out.event(Event::Session { id, resume_at: None });
         self.options.read(told);
-        if take(&mut self.lost) {
-            self.fail("The agent no longer has this conversation. Send the message again to start a new one.", out);
-        } else {
-            self.advance(out);
-        }
+        self.advance(out);
     }
 
     /// Does the next thing that stands between the prompt and the agent, then sends it.
@@ -168,9 +162,9 @@ impl Acp {
                 self.finish(failure(&fault), out);
             }
             (Asked::Introduction | Asked::Conversation, _) => {
-                self.lost = true;
-                self.session.resume = None;
-                self.enter(out);
+                self.state = State::Closed;
+                let message = "The agent no longer has this conversation.".into();
+                self.finish(Outcome::Failed { why: Failure::Lost, message }, out);
             }
             // The answer would come from another model than the one that was chosen.
             (Asked::Set(Control::Model, value), Err(fault)) => {
@@ -207,7 +201,7 @@ impl Acp {
 
     fn finish(&mut self, outcome: Outcome, out: &mut Out) {
         self.release(out);
-        self.waiting.clear();
+        take(&mut self.waiting).iter().for_each(|prompt| out.untold(prompt));
         self.asks.clear();
         out.event(Event::Done(outcome));
     }

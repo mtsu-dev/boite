@@ -324,11 +324,22 @@ pub struct Cursor {
     pub seq: u64,
 }
 
+/// Every row of the list, or what moved in it since a cursor.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum Changes {
-    Full { cursor: Cursor, threads: Json<Vec<Thread>> },
-    Changes { cursor: Cursor, threads: Json<Vec<Thread>>, removed: Vec<ThreadId> },
+pub struct Changes {
+    pub kind: ChangesKind,
+    pub cursor: Cursor,
+    pub threads: Json<Vec<Thread>>,
+    /// Those that left the list, unless this is all of it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub removed: Option<Vec<ThreadId>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChangesKind {
+    Full,
+    Changes,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -193,7 +193,7 @@ impl Codec for Claude {
     fn command(&mut self, command: Command, out: &mut Out) {
         match command {
             Command::Prompt(prompt) | Command::Steer(prompt) => self.prompt(prompt, out),
-            Command::Compact => self.prompt(Prompt { text: "/compact".into(), attachments: vec![] }, out),
+            Command::Compact => self.prompt(Prompt { text: "/compact".into(), ..Prompt::default() }, out),
             Command::Interrupt => {
                 if let Some(turn) = &mut self.turn {
                     turn.interrupted = true;

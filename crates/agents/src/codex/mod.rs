@@ -10,13 +10,12 @@ mod items;
 mod tests;
 
 use crate::{
-    Codec, Command, Event, Launch, Out, Outcome, PartEvent, Prompt, Session,
+    Codec, Command, Event, Launch, Out, Outcome, Prompt, Session,
     rpc::{self, Fault, Message, Rpc},
 };
 use account::Counts;
 use api::{
     accounts::Window,
-    messages::Part,
     threads::{PermissionMode, Phase},
 };
 use asks::Wait;
@@ -68,6 +67,8 @@ enum Asked {
     Open,
     Unarchive,
     Turn,
+    /// Whether the turn takes what is added to it.
+    Steer(Prompt),
     /// Whatever it changes comes as a notice.
     Nothing,
 }
@@ -97,6 +98,8 @@ struct Turn {
     commands: BTreeMap<String, String>,
     /// The person asked for this turn to summarise the conversation.
     is_compaction: bool,
+    /// It takes nothing more.
+    is_deaf: bool,
     /// What the window held before the summary that is being made.
     compacting: Option<u64>,
     /// What Codex waits for, by the id of its card, with the id of its request.
@@ -140,22 +143,18 @@ impl Codex {
             (Asked::Open, Err(fault)) if fault.message.contains("codex unarchive") => {
                 self.rpc.ask(out, "thread/unarchive", json!({ "threadId": self.thread }), Asked::Unarchive);
             }
-            (Asked::Open, Err(fault))
-                if ["no rollout found", "thread not found"].iter().any(|sign| fault.message.contains(sign)) =>
-            {
-                self.thread = None;
-                let message = "Codex no longer has this conversation. It goes on without what was said before.".into();
-                out.event(Event::Part(Box::new(PartEvent(Part::Error { message }))));
-                self.open_thread(out);
-            }
             (Asked::Unarchive, Ok(_)) => self.open_thread(out),
             (Asked::Turn, Ok(started)) => self.started(&started["turn"]),
+            // The turn ended meanwhile, or is one that takes nothing: a compaction.
+            (Asked::Steer(prompt), Err(_)) => {
+                self.turn.is_deaf = matches!(self.state, State::Running(_));
+                out.untold(&prompt);
+            }
             (to @ (Asked::Hello | Asked::Open | Asked::Unarchive | Asked::Turn), Err(fault)) => {
-                self.waiting.clear();
                 self.over(account::failed(&json!({ "message": fault.message }), &self.limits), out);
                 self.state = if matches!(to, Asked::Turn) { State::Ready } else { State::Shut };
             }
-            (Asked::Models, Err(_)) | (Asked::Nothing, _) => {}
+            (Asked::Models, Err(_)) | (Asked::Steer(_), Ok(_)) | (Asked::Nothing, _) => {}
         }
     }
 
@@ -212,15 +211,17 @@ impl Codex {
                     self.turn.is_compaction = true;
                 }
                 (Command::Steer(prompt), State::Running(turn)) => {
-                    let more = json!({ "threadId": thread, "expectedTurnId": turn, "input": self.input(prompt) });
-                    self.rpc.ask(out, "turn/steer", more, Asked::Nothing);
+                    let input = self.input(prompt.clone());
+                    let more = json!({ "threadId": thread, "expectedTurnId": turn, "input": input });
+                    self.rpc.ask(out, "turn/steer", more, Asked::Steer(prompt));
                 }
                 (Command::Interrupt, State::Running(turn)) => {
                     let turn = json!({ "threadId": thread, "turnId": turn });
                     self.rpc.ask(out, "turn/interrupt", turn, Asked::Nothing);
                 }
                 // The turn they were for is over.
-                (Command::Steer(_) | Command::Interrupt | Command::Answer { .. }, _) => {}
+                (Command::Steer(prompt), _) => out.untold(&prompt),
+                (Command::Interrupt | Command::Answer { .. }, _) => {}
             }
         }
     }
@@ -323,6 +324,11 @@ impl Codex {
             self.left.append(&mut turn.commands);
             self.background(out);
         }
+        for command in std::mem::take(&mut self.waiting) {
+            if let Command::Steer(prompt) = command {
+                out.untold(&prompt);
+            }
+        }
         out.event(Event::Done(outcome));
     }
 }
@@ -345,7 +351,6 @@ impl Codec for Codex {
             Command::Interrupt
                 if self.waiting.iter().any(|waits| matches!(waits, Command::Prompt(_) | Command::Compact)) =>
             {
-                self.waiting.clear();
                 self.over(Outcome::Stopped, out);
             }
             command => self.waiting.push(command),
@@ -361,6 +366,10 @@ impl Codec for Codex {
         self.moved |= from.permission_mode != to.permission_mode;
         self.session = to.clone();
         is_near && !is_kept
+    }
+
+    fn steers(&self) -> bool {
+        !self.turn.is_deaf
     }
 
     fn save(&self) -> Value {

@@ -102,6 +102,12 @@ impl Db {
         Ok(Self(db))
     }
 
+    /// A journal with nothing in it, for the tests of a query.
+    #[cfg(test)]
+    pub fn empty() -> Self {
+        Self::open(Path::new(":memory:"), SCHEMA).unwrap()
+    }
+
     fn checkpoint(&self) -> Result<()> {
         Ok(self.0.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))?)
     }

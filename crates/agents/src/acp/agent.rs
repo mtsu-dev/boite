@@ -76,7 +76,7 @@ impl Agent {
         self == Self::Hermes && told["modes"].is_null()
     }
 
-    pub fn steer(self, Prompt { text, attachments }: &Prompt) -> Option<(&'static str, Value)> {
+    pub fn steer(self, Prompt { text, attachments, .. }: &Prompt) -> Option<(&'static str, Value)> {
         match self {
             _ if !attachments.is_empty() => None,
             Self::Grok => Some(("_x.ai/interject", json!({ "text": text }))),

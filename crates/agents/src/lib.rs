@@ -72,6 +72,11 @@ impl Out {
         }
     }
 
+    /// The agent did not take this. What was added to a turn is told in another one.
+    pub fn untold(&mut self, prompt: &Prompt) {
+        self.events.extend(prompt.added.map(Event::Untold));
+    }
+
     /// One line of JSON for the agent.
     pub fn send(&mut self, message: &impl Serialize) {
         self.stdin += &serde_json::to_string(message).expect("a message serialises");
@@ -135,6 +140,8 @@ pub enum Event {
     Background(Vec<Background>),
     /// What the person might ask next.
     Suggestion(String),
+    /// What this message [added](Prompt::added) to a turn never reached the agent, which takes nothing more in that turn.
+    Untold(i64),
     /// The agent starts a turn by itself, because something it left running ended.
     Begin {
         text: String,
@@ -198,6 +205,8 @@ pub enum Failure {
     Limit { resets_at: Option<i64> },
     /// Trying again in a moment.
     Busy,
+    /// Telling it again what was said: it no longer has the conversation it was to resume.
+    Lost,
     /// Reading the message.
     Other,
 }
@@ -223,6 +232,9 @@ pub enum Command {
 pub struct Prompt {
     pub text: String,
     pub attachments: Vec<Attachment>,
+    /// The message that adds it to a turn, when it did not start one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<i64>,
 }
 
 /// A file of a prompt, which this machine has at `path`.

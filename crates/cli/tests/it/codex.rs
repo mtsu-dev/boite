@@ -241,6 +241,27 @@ async fn codex_can_be_stopped_and_steered() {
     core.stop().await;
 }
 
+/// Codex takes nothing while it makes room.
+#[tokio::test]
+async fn what_codex_did_not_take_is_the_next_turn() {
+    let script = [vec![Say::Text("Fine.")], vec![Say::Text("Hurried.")]];
+    let Some(set) = Set::open(script).await else { return };
+    let mut core = set.core().await;
+    let thread = free_thread(&core, &set.folder).await;
+    let turn = core.prompt(thread.id, "go").await;
+    done(&mut core, turn.id).await;
+    let compact = threads::CompactParams { thread_id: thread.id, expected_selection_version: None };
+    let turn = core.call::<threads::Compact>(compact).await;
+    let steer = json!({ "threadId": thread.id, "turnId": turn.id, "prompt": "hurry", "clientRequestId": "1" });
+    assert!(core.call::<turns::Steer>(serde_json::from_value(steer).unwrap()).await.accepted);
+    done(&mut core, turn.id).await;
+    let next = core.hear::<turns::Started>(|turns::Started(next)| next.id != turn.id).await.0;
+    done(&mut core, next.id).await;
+    assert_eq!(core.last_words(thread.id).await, "Hurried.");
+    assert!(set.heard().contains("hurry"), "{}", set.heard());
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_turn_goes_on_when_the_core_does_not() {
     const TEXT: &str = "One two three four five six seven eight nine ten.";
@@ -296,6 +317,27 @@ async fn a_failure_says_what_codex_says() {
     let turn = core.prompt(thread.id, "try").await;
     done(&mut core, turn.id).await;
     assert_eq!(core.last_words(thread.id).await, "Back.");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_conversation_it_lost_is_told_to_it_again() {
+    let script = ["Nice to meet you.", "You are Ada."].map(|text| vec![Say::Text(text)]);
+    let Some(set) = Set::open(script).await else { return };
+    let mut core = set.core().await;
+    let thread = core.thread_with(&set.folder, "codex").await;
+    let turn = core.prompt(thread.id, "My name is Ada").await;
+    core.finished(turn.id).await;
+    core.stop().await;
+    set.folder.lose("00000000-0000-7000-8000-000000000000");
+
+    let mut core = set.core().await;
+    core.call::<threads::Subscribe>(threads::ThreadParams { thread_id: thread.id }).await;
+    let turn = core.prompt(thread.id, "Who am I?").await;
+    let turn = core.finished(turn.id).await;
+    assert_eq!((turn.status, turn.error), (TurnStatus::Done, None));
+    let heard = set.heard();
+    assert!(heard.contains("My name is Ada") && heard.contains("Nice to meet you."), "{heard}");
     core.stop().await;
 }
 

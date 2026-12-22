@@ -145,6 +145,8 @@ pub(super) fn failed(error: &Value, limits: &[Window]) -> Outcome {
         || says("Selected model is at capacity")
     {
         Failure::Busy
+    } else if says("no rollout found") || says("thread not found") {
+        Failure::Lost
     } else {
         Failure::Other
     };

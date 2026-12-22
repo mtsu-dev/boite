@@ -14,6 +14,9 @@ pub fn outcome(error: Option<&str>, result: &Value, resets_at: Option<i64>) -> O
                        the token limit in Settings, Advanced, Automatic compaction, then write to the thread.";
         return Outcome::Failed { why: Failure::Other, message: message.into() };
     }
+    if result["startup_failure_reason"] == "resume_target_not_found" {
+        return Outcome::Failed { why: Failure::Lost, message: said };
+    }
     // It says `server_error` for this one, which calls for no more than patience.
     let error = if result["api_error_status"] == 529 { "overloaded" } else { error.unwrap_or("unknown") };
     if error == "authentication_failed" && result["api_error_status"] == 403 {

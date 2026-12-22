@@ -7,7 +7,8 @@
 //! `/used <percent>` how much of its plan is used, `/wake <seconds> <prompt>` asks to be woken, and `/run <command>`
 //! says what that command prints.
 //!
-//! It fails with `/fail <message>`, `/busy <message>`, `/limit <ms until the reset>` or `/signout`. After its answer,
+//! It fails with `/fail <message>`, `/busy <message>`, `/limit <ms until the reset>` or `/signout`, and with `/lose` for
+//! want of the conversation, unless it is told what was said in it before. After its answer,
 //! `/leave <ms> <text>` keeps something running for that long, then says the text in a turn of its own, and
 //! `/linger <ms>` takes that long to leave once its input is closed. It offers the models of `BOITE_ECHO_MODELS`.
 
@@ -70,6 +71,7 @@ enum Output {
     Failed(String),
     Busy(String),
     Limit(i64),
+    Lost,
     SignedOut,
     Stopped,
     Done {
@@ -149,6 +151,7 @@ impl Codec for Echo {
             Output::Limit(resets_at) => {
                 failed(Failure::Limit { resets_at: Some(resets_at) }, "You have reached your limit.")
             }
+            Output::Lost => failed(Failure::Lost, "The agent no longer has this conversation."),
             Output::SignedOut => failed(Failure::SignedOut, "401"),
             Output::Stopped => Event::Done(Outcome::Stopped),
             Output::Done { words } => {
@@ -258,6 +261,7 @@ fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>, after: &mut Af
             "/fail" => return Output::Failed(rest.into()),
             "/busy" => return Output::Busy(rest.into()),
             "/limit" => return Output::Limit(Time::now().0 + rest.parse::<i64>().unwrap_or(0)),
+            "/lose" if number == 0 => return Output::Lost,
             "/signout" => return Output::SignedOut,
             "/suggest" => say(&Output::Suggest(rest.into())),
             "/context" => say(&Output::Context(rest.parse().unwrap_or(0))),

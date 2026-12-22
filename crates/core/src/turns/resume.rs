@@ -4,11 +4,12 @@
 //! a [`Trouble`], which only the core needs. A turn that begins leaves both behind.
 
 use super::{
+    add,
     ends::{self, Again, End, can_resume},
     made, new_turn, opening, pump, remember, run, say,
 };
 use crate::{
-    error::{Result, refuse},
+    error::{Result, log, refuse},
     messages,
     settings::settings,
     store::{Db, Tx},
@@ -48,6 +49,8 @@ struct Trouble {
     refusal: String,
     /// How often its agent went away.
     cut: usize,
+    /// Its agent had lost the conversation, and another was told it.
+    told_again: bool,
     /// The last reset it went on after. A plan that is still used up then is not waited for again.
     reset: Option<Time>,
 }
@@ -92,6 +95,27 @@ pub fn wait_for_room(tx: &mut Tx, turn: &Turn, refusal: &str) -> Result<bool> {
     let (kind, attempt) = (RetryKind::Capacity, trouble.refused);
     plan(tx, turn, Retry { kind, turn_id: turn.id, at, attempt, attempts, resets_at: None })?;
     run::progress(tx, turn.thread_id, turn.id, Phase::Retrying, Some(refusal.into()), tx.now);
+    Ok(true)
+}
+
+/// The agent no longer has the conversation: another is told what was said in it, and goes on with the turn. It is done
+/// once, for an agent that loses that one too would do so for ever.
+pub fn tell_again(tx: &mut Tx, turn: &Turn) -> Result<bool> {
+    let thread = turn.thread_id;
+    log!("{thread}: its agent no longer has the conversation");
+    let was_told = tx.document::<Trouble>(&document(thread))?.told_again;
+    note(tx, thread, |trouble| trouble.told_again = true)?;
+    tx.edit(thread, |thread: &mut Thread| {
+        (thread.session_id, thread.session_resume_at, thread.context) = (None, None, None);
+        thread.session_generation += 1;
+    })?;
+    if was_told || !can_resume(turn) {
+        return Ok(false);
+    }
+    // What a person added since was maybe told to the one that is gone.
+    tx.execute("DELETE FROM commands WHERE thread = ?1", [thread])?;
+    super::tell(tx, thread, &opening(tx, turn)?)?;
+    messages::added(tx, turn.id)?.into_iter().try_for_each(|message| add(tx, thread, message))?;
     Ok(true)
 }
 
@@ -140,7 +164,7 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
             run::progress(tx, thread.id, turn.id, Phase::Starting, None, tx.now);
             let command = if messages::answered(tx, turn.id)? {
                 let text = "Model capacity interrupted the last attempt. Continue from where you stopped.".into();
-                Command::Prompt(Prompt { text, attachments: vec![] })
+                Command::Prompt(Prompt { text, ..Prompt::default() })
             } else {
                 opening(tx, &turn)?
             };

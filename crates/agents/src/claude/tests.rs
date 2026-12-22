@@ -33,7 +33,7 @@ impl Talk {
 
     /// Sends a prompt, and gives the name it goes by.
     fn prompt(&mut self, text: &str) -> String {
-        let sent = self.command(Command::Prompt(Prompt { text: text.into(), attachments: vec![] }));
+        let sent = self.command(Command::Prompt(Prompt { text: text.into(), ..Prompt::default() }));
         sent.last().unwrap()["uuid"].as_str().unwrap().into()
     }
 
@@ -209,6 +209,17 @@ fn a_failure_says_what_to_do() {
         assert!(*found == why && message.starts_with(starts), "{found:?} {message}");
         assert!(!events.iter().any(|event| matches!(event, Event::Text(_))), "the core writes the error");
     }
+}
+
+#[test]
+fn a_conversation_it_does_not_have_is_not_waited_for() {
+    let mut talk = Talk::new(&Session { resume: Some("s".into()), ..Session::default() });
+    talk.prompt("one");
+    let missing = "No conversation found with session ID: s";
+    let events = talk.reads([json!({ "type": "result", "subtype": "error_during_execution", "is_error": true,
+        "errors": [missing], "startup_failure_reason": "resume_target_not_found" })]);
+    let lost = Outcome::Failed { why: Failure::Lost, message: missing.into() };
+    assert_eq!(events.last(), Some(&Event::Done(lost)));
 }
 
 #[test]

@@ -1,7 +1,7 @@
 use super::*;
-use crate::{About, Ask, Background, Failure, Reply};
+use crate::{About, Ask, Background, Failure, PartEvent, Reply};
 use api::{
-    messages::{Tool, ToolStatus},
+    messages::{Part, Tool, ToolStatus},
     threads::BackgroundKind,
     turns::Usage,
 };
@@ -64,7 +64,7 @@ fn over(status: &str, error: Value) -> Value {
 }
 
 fn prompt(text: &str) -> Command {
-    Command::Prompt(Prompt { text: text.into(), attachments: vec![] })
+    Command::Prompt(Prompt { text: text.into(), ..Prompt::default() })
 }
 
 fn failure(event: &Event) -> Failure {
@@ -102,6 +102,27 @@ fn what_comes_too_early_waits() {
 }
 
 #[test]
+fn what_codex_does_not_take_is_given_back() {
+    let more = || Command::Steer(Prompt { text: "more".into(), added: Some(7), ..Prompt::default() });
+    let refused = "cannot steer a compact turn";
+    let mut talk = Talk::running(Session::default());
+    let (_, asked) = talk.tell(more());
+    assert_eq!((&asked[0]["method"], talk.0.steers()), (&json!("turn/steer"), true));
+    let events = talk.hear([refusal(&asked[0]["id"], refused)]).0;
+    assert_eq!((events, talk.0.steers()), (vec![Event::Untold(7)], false), "it has a turn that hears nothing");
+    let (_, asked) = talk.tell(more());
+    assert_eq!(talk.hear([over("completed", Value::Null)]).0.last(), Some(&Event::Done(Outcome::Done)));
+    assert_eq!(talk.hear([refusal(&asked[0]["id"], refused)]).0, [Event::Untold(7)], "the refusal can be late");
+    assert!(talk.0.steers(), "the next turn hears again");
+
+    let mut talk = Talk::open(Session::default());
+    talk.tell(prompt("go"));
+    assert_eq!(talk.tell(more()), (vec![], vec![]), "the turn has no name yet");
+    let events = talk.hear([refusal(&json!(6), "no")]).0;
+    assert_eq!((&events[0], failure(&events[1])), (&Event::Untold(7), Failure::Other));
+}
+
+#[test]
 fn a_conversation_codex_put_away_is_found_again() {
     let open = |fault: &str| {
         let session = Session { resume: Some("t".into()), ..Session::default() };
@@ -119,8 +140,7 @@ fn a_conversation_codex_put_away_is_found_again() {
     assert_eq!(asked[0]["method"], "thread/resume");
 
     let (_, events, asked) = open("no rollout found for thread id t");
-    assert!(matches!(events[..], [Event::Part(_)]), "the person is told: {events:?}");
-    assert_eq!(asked[0]["method"], "thread/start");
+    assert_eq!((failure(&events[0]), asked.len()), (Failure::Lost, 0));
 
     let (mut talk, events, asked) = open("config is broken");
     assert_eq!((failure(&events[0]), asked.len()), (Failure::Other, 0));

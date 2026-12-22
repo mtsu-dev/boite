@@ -7,7 +7,10 @@ use api::{
     capabilities,
     messages::Role,
     questions,
-    threads::{self, ArchiveParams, FromPromptParams, Thread, ThreadParams},
+    threads::{
+        self, ArchiveParams, Changes, ChangesKind, ChangesParams, Cursor, FromPromptParams, PinParams, Thread,
+        ThreadParams,
+    },
     trash,
     turns::TurnStatus,
 };
@@ -229,5 +232,32 @@ async fn a_long_conversation_opens_like_a_short_one() {
     };
     let (short, long) = (time(short).await, time(long).await);
     assert!(long < short * 2 + Duration::from_millis(5), "{long:?} for 6,000 messages, {short:?} for 50");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_client_that_was_away_hears_only_what_moved() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let [still, pinned, archived] =
+        [core.thread(&folder).await, core.thread(&folder).await, core.thread(&folder).await];
+    let since = |since: Option<&Cursor>| core.call::<threads::ListChanges>(ChangesParams { since: since.cloned() });
+    let listed = |changes: &Changes| changes.threads.read().unwrap().iter().map(|thread| thread.id).collect::<Vec<_>>();
+    let all = since(None).await;
+    assert_eq!((all.kind, &all.removed), (ChangesKind::Full, &None));
+    assert!([still.id, pinned.id, archived.id].iter().all(|id| listed(&all).contains(id)));
+
+    core.call::<threads::Pin>(PinParams { thread_id: pinned.id, pinned: Some(true) }).await;
+    core.call::<threads::Archive>(ArchiveParams { thread_id: archived.id, archived: None, only_if_idle: false }).await;
+    let moved = since(Some(&all.cursor)).await;
+    assert_eq!(
+        (moved.kind, listed(&moved), &moved.removed),
+        (ChangesKind::Changes, vec![pinned.id], &Some(vec![archived.id]))
+    );
+    let nothing = since(Some(&moved.cursor)).await;
+    assert_eq!((listed(&nothing), &nothing.removed), (vec![], &Some(vec![])));
+    // A place in another journal says nothing of this one.
+    let elsewhere = Cursor { run: "another".into(), ..moved.cursor };
+    assert_eq!(since(Some(&elsewhere)).await.kind, ChangesKind::Full);
     core.stop().await;
 }

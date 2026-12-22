@@ -148,6 +148,12 @@ write: the host keeps it until the journal has it.
   is no limit across conversations.
 - An agent stays warm after its turn. A setting that changed goes to it through
   `Codec::adapt`, or a new process resumes its session.
+- A turn that ends badly says what that calls for (`Failure`, `turns/ends.rs`).
+  The core waits for an agent that has no room, tells a conversation again to
+  one that lost it, and leaves the rest to `turns/resume.rs` or to a person.
+- What a person adds to a turn goes to its agent (`Command::Steer`) when the
+  agent takes it (`Codec::steers`). If not, or if it gives it back
+  (`Event::Untold`), it becomes the next turn: nothing a person said is lost.
 - A host that dies takes its agents with it: their turns end with the reason,
   and the next agent brings another host.
 - A fault in one conversation ends that conversation's turn, never the core.

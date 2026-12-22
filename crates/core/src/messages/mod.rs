@@ -123,12 +123,11 @@ pub fn answered(db: &Db, turn: TurnId) -> Result<bool> {
     Ok(db.one::<i64>(sql, [turn])?.is_some())
 }
 
-/// The last things a person said in a turn, oldest first.
-pub fn last_said(db: &Db, turn: TurnId, count: i64) -> Result<Vec<i64>> {
-    let sql = "SELECT seq FROM messages WHERE turn = ?1 AND data ->> 'role' = 'user' ORDER BY seq DESC LIMIT ?2";
-    let mut said = db.all(sql, (turn, count), |row| row.get(0))?;
-    said.reverse();
-    Ok(said)
+/// What a person added to a turn since it began, which was maybe not a person's doing.
+pub fn added(db: &Db, turn: TurnId) -> Result<Vec<i64>> {
+    let sql = "SELECT seq FROM messages WHERE turn = ?1 AND data ->> 'role' = 'user'
+                AND seq > (SELECT min(seq) FROM messages WHERE turn = ?1) ORDER BY seq";
+    db.all(sql, [turn], |row| row.get(0))
 }
 
 /// Makes a message the prompt of another turn, and tells when it was said.
@@ -295,4 +294,25 @@ pub fn said(db: &Db, message: i64) -> Result<(String, Vec<Attachment>)> {
         attachments.push(Attachment { kind, mime_type, data, name });
     }
     Ok((said, attachments))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_person_adds_comes_after_what_began_the_turn() {
+        let db = Db::empty();
+        let say = |turn: TurnId, role: &str| {
+            let row = "INSERT INTO messages (data)
+                       VALUES (json_object('id', ?1, 'turnId', ?2, 'role', ?3)) RETURNING seq";
+            db.one::<i64>(row, (MessageId::new(), turn, role)).unwrap().unwrap()
+        };
+        let (asked, resumed) = (TurnId::new(), TurnId::new());
+        say(asked, "user");
+        say(resumed, "system");
+        say(asked, "assistant");
+        let more = [asked, resumed].map(|turn| say(turn, "user"));
+        assert_eq!([asked, resumed].map(|turn| added(&db, turn).unwrap()), more.map(|seq| vec![seq]));
+    }
 }

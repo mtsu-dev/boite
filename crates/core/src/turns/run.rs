@@ -5,7 +5,7 @@
 
 use super::{
     alone,
-    ends::{End, end},
+    ends::{End, end, give_back},
 };
 use crate::{
     asks, background,
@@ -185,6 +185,12 @@ impl Run {
                 return Ok(());
             }
             Event::Tasks(tasks) => return tasks::set(tx, self.thread, tasks).map(drop),
+            Event::Untold(message) => {
+                let thread = tx.get::<Thread>(self.thread)?;
+                // Nobody is left to say it to, or another agent was told already.
+                let is_over = thread.archived || thread.session_generation != self.generation;
+                return if is_over { Ok(()) } else { give_back(tx, self.thread, message) };
+            }
             Event::Suggestion(text) => {
                 let last = "SELECT id FROM turns WHERE thread = ?1 AND status <> 'queued' ORDER BY rowid DESC LIMIT 1";
                 let last = tx.one::<TurnId>(last, [self.thread])?;
@@ -246,6 +252,7 @@ impl Run {
             | Event::Background(_)
             | Event::Begin { .. }
             | Event::Tasks(_)
+            | Event::Untold(_)
             | Event::Suggestion(_) => {}
         }
         Ok(())
@@ -447,9 +454,11 @@ impl Run {
         if tx.get::<Thread>(self.thread)?.archived {
             background::cancel(tx, self.thread, &mut self.background)?;
         }
-        // However an agent takes it, one that was told to stop has stopped.
+        // However an agent takes it, one that was told to stop has stopped. It may not have heard of it yet.
+        let untold = "SELECT 1 FROM commands WHERE thread = ?1 AND data = '\"Interrupt\"'";
+        let stops = self.interrupted || tx.one::<i64>(untold, [self.thread])?.is_some();
         let how = match how {
-            End::Said(Outcome::Failed { .. }) | End::Cut { .. } if self.interrupted => End::Said(Outcome::Stopped),
+            End::Said(Outcome::Failed { .. }) | End::Cut { .. } if stops => End::Said(Outcome::Stopped),
             how => how,
         };
         (self.turn, self.phase, self.interrupted) = (None, None, false);

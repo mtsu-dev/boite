@@ -107,6 +107,41 @@ async fn a_person_gives_up_a_wait() {
 }
 
 #[tokio::test]
+async fn an_agent_that_lost_the_conversation_is_told_it_again() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let turn = core.prompt(thread.id, "before").await;
+    core.finished(turn.id).await;
+    let turn = core.prompt(thread.id, "/lose\nafter").await;
+    let more = SteerParams {
+        thread_id: thread.id,
+        turn_id: turn.id,
+        prompt: "and more".into(),
+        attachments: vec![],
+        client_request_id: "more".into(),
+    };
+    assert!(core.call::<Steer>(more).await.accepted);
+    let turn = core.finished(turn.id).await;
+    assert_eq!((turn.status, turn.error), (TurnStatus::Done, None));
+    let next = core.hear::<Started>(|Started(started)| started.id != turn.id).await.0;
+    core.finished(next.id).await;
+    let said = said(&core, thread.id).await;
+    let answers = said.iter().filter(|(role, _)| *role == Role::Assistant).map(|(_, text)| text.as_str());
+    let [_, answer, last] = answers.collect::<Vec<_>>()[..] else { panic!("{said:?}") };
+    assert!(answer.contains("User: before") && answer.ends_with("after\n"), "{answer}");
+    assert_eq!(last, "and more\n", "it takes nothing while it speaks, so this is the next turn");
+
+    // There is nothing to tell here, so the next one has lost it too.
+    let thread = core.thread(&folder).await;
+    let turn = core.prompt(thread.id, "/lose").await;
+    let turn = core.finished(turn.id).await;
+    let why = "The agent no longer has this conversation.";
+    assert_eq!((turn.status, turn.error.as_deref()), (TurnStatus::Error, Some(why)));
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_used_up_plan_is_waited_for() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;

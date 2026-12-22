@@ -313,6 +313,22 @@ async fn another_process_knows_the_conversation() {
 }
 
 #[tokio::test]
+async fn a_conversation_it_lost_is_told_to_it_again() {
+    let script = ["Nice to meet you.", "You are Ada."].map(|text| vec![Say::Text(text)]);
+    let Some(mut scene) = scene(script).await else { return };
+    scene.said("My name is Ada").await;
+    scene.core.stop().await;
+    scene.folder.lose("00000000-0000-4000-8000-000000000000");
+    scene.core = start(&scene.folder, &scene.stage).await;
+    scene.core.call::<threads::Subscribe>(threads::ThreadParams { thread_id: scene.thread.id }).await;
+    let turn = scene.said("Who am I?").await;
+    assert_eq!((turn.status, turn.error), (TurnStatus::Done, None));
+    let told = told(&scene.stage.asked()[1]);
+    assert!(told.contains("My name is Ada") && told.contains("Nice to meet you."), "{told}");
+    scene.core.stop().await;
+}
+
+#[tokio::test]
 async fn a_prompt_said_anew_goes_to_the_session_as_it_was() {
     let script = ["Apricot noted.", "Blueberry noted.", "Cherry noted."].map(|text| vec![Say::Text(text)]);
     let Some(mut scene) = scene(script).await else { return };

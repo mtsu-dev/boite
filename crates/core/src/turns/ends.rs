@@ -1,15 +1,16 @@
 //! Every way a turn can end, and what comes of it.
 //!
 //! Its agent [says](End::Said) how it went, or [goes away](End::Cut) without a word. The turn closes, and the
-//! conversation is free for the next one. Only an agent with no room is waited for: its turn is still running.
+//! conversation is free for the next one. Two failures leave it running: an agent with no room is waited for, and one
+//! that lost the conversation is told it again.
 //!
 //! What can go on later is told to [`resume`].
 
-use super::{active, compact, new_turn, pump, resume};
+use super::{active, add, compact, new_turn, pump, resume};
 use crate::{accounts::set_status, asks, checkpoints, error::Result, messages, push, store::Tx};
 use agents::{Failure, Outcome};
 use api::{
-    Audience, TurnId,
+    Audience, ThreadId, TurnId,
     accounts::AccountStatus,
     messages::MessageState,
     threads::{Thread, ThreadStatus},
@@ -50,10 +51,8 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
         }
         End::Said(Outcome::Stopped) => close(tx, turn, TurnStatus::Stopped, None),
         End::Said(Outcome::Failed { why, message }) => match why {
-            Failure::Busy if resume::wait_for_room(tx, &turn, &message)? => {
-                asks::withdraw(tx, turn.thread_id, None)?;
-                messages::close(tx, turn.id, MessageState::Complete)
-            }
+            Failure::Busy if resume::wait_for_room(tx, &turn, &message)? => leave_open(tx, &turn),
+            Failure::Lost if resume::tell_again(tx, &turn)? => leave_open(tx, &turn),
             Failure::Limit { resets_at } => {
                 resume::after_limit(tx, &turn, resets_at.map(api::Time))?;
                 close(tx, turn, TurnStatus::Error, Some(message))
@@ -64,7 +63,7 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
                 let what = format!("{provider} is signed out. Sign in again, then resume this conversation.");
                 close(tx, turn, TurnStatus::Error, Some(what))
             }
-            Failure::Busy | Failure::Other => {
+            Failure::Busy | Failure::Lost | Failure::Other => {
                 resume::after_cut(tx, &turn, Again::IfAsked)?;
                 close(tx, turn, TurnStatus::Error, Some(message))
             }
@@ -74,6 +73,12 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
             close(tx, turn, TurnStatus::Error, Some(why))
         }
     }
+}
+
+/// The agent is done with what it was told, and the turn is not over.
+fn leave_open(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    asks::withdraw(tx, turn.thread_id, None)?;
+    messages::close(tx, turn.id, MessageState::Complete)
 }
 
 /// A turn is over, and its conversation is free for the next one.
@@ -86,7 +91,7 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         }
         let state = if error.is_some() { MessageState::Error } else { MessageState::Complete };
         messages::close(tx, turn.id, state)?;
-        carry_over(tx, &turn)?;
+        carry_over(tx, thread)?;
         // The rest of what it had yet to be told was about this turn.
         tx.execute("DELETE FROM commands WHERE thread = ?1", [thread])?;
         tx.live(move |live| live.clear(thread));
@@ -121,17 +126,29 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
     pump(tx, thread)
 }
 
-/// What a person added too late for this turn to hear is said in the next ones.
-fn carry_over(tx: &mut Tx, turn: &Turn) -> Result<()> {
-    let untold = "SELECT count(*) FROM commands WHERE thread = ?1 AND data LIKE '{\"Steer\"%'";
-    let untold = tx.one::<i64>(untold, [turn.thread_id])?.unwrap_or_default();
-    let thread = tx.get::<Thread>(turn.thread_id)?;
-    for message in messages::last_said(tx, turn.id, untold)? {
+/// What a person added and no agent heard is said in turns of its own.
+fn carry_over(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let untold =
+        "SELECT data ->> '$.Steer.added' FROM commands WHERE thread = ?1 AND data LIKE '{\"Steer\"%' ORDER BY 1";
+    let untold = tx.all(untold, [thread], |row| row.get::<_, i64>(0))?;
+    tx.execute("DELETE FROM commands WHERE thread = ?1 AND data LIKE '{\"Steer\"%'", [thread])?;
+    let thread = tx.get::<Thread>(thread)?;
+    for message in untold {
         let mut next = new_turn(&thread, tx.now, None);
         next.queued_at = messages::move_to(tx, message, next.id)?;
         tx.put(&next)?;
     }
     Ok(())
+}
+
+/// The agent gives back what a person added: its turn may be over, and the next one has it then.
+pub fn give_back(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
+    add(tx, thread, message)?;
+    if active(tx, thread)?.iter().any(|turn| turn.status == TurnStatus::Running) {
+        return Ok(());
+    }
+    carry_over(tx, thread)?;
+    pump(tx, thread)
 }
 
 /// Whether a person can go on with a turn that failed. Making room is not work to go on with.

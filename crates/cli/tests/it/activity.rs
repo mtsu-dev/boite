@@ -30,7 +30,6 @@ async fn an_agent_goes_on_when_what_it_left_running_ends() {
     let told = core.hear::<BackgroundChanged>(|_| true).await;
     assert_eq!(told.tasks[0].description, "the build");
     assert_eq!(told.history[0].parent_turn_id, Some(turn.id));
-    core.hear::<Updated>(|updated| read(updated).background_work.is_some()).await;
     core.finished(turn.id).await;
 
     let next = core.hear::<Started>(|Started(next)| next.id != turn.id).await.0;
@@ -69,6 +68,7 @@ async fn work_lost_with_its_agent_is_said_once() {
     // What a person stops is no loss.
     let turn = core.prompt(thread.id, "/leave 60000 the build\nstarted").await;
     core.finished(turn.id).await;
+    assert_eq!(core.open(thread.id).await["backgroundWork"]["kinds"], json!(["shell"]));
     core.heard();
     assert!(core.call::<Stop>(StopParams { thread_id: thread.id, expected_turn_id: None }).await.stopped);
     core.hear::<Updated>(|updated| read(updated).background_work.is_none()).await;

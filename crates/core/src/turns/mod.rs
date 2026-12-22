@@ -186,10 +186,10 @@ pub fn execution(thread: &Thread) -> Execution {
 }
 
 /// Adds to the conversation what a turn is about: the words of a person, or of the core.
-fn say(tx: &mut Tx, turn: &Turn, role: Role, parts: &[Part]) -> Result<()> {
+fn say(tx: &mut Tx, turn: &Turn, role: Role, parts: &[Part]) -> Result<i64> {
     let (thread_id, state) = (turn.thread_id, MessageState::Complete);
     let head = Head { id: MessageId::new(), thread_id, turn_id: turn.id, role, state, created_at: tx.now };
-    messages::add(tx, head, parts).map(drop)
+    messages::add(tx, head, parts)
 }
 
 /// The turn a request already made, when a client that lost the answer repeats it.
@@ -225,11 +225,17 @@ fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
         return Ok(Steered { accepted: false });
     }
     check_images(tx, &tx.get(turn.thread_id)?, &asked.attachments)?;
-    let prompt = Prompt { text: asked.prompt.clone(), attachments: for_agent(tx, asked.attachments.clone())? };
-    say(tx, &turn, Role::User, &messages::sent(asked.prompt, asked.attachments))?;
+    let message = say(tx, &turn, Role::User, &messages::sent(asked.prompt, asked.attachments))?;
     remember(tx, Some(&asked.client_request_id), turn.id)?;
-    tell(tx, turn.thread_id, &Command::Steer(prompt))?;
+    add(tx, turn.thread_id, message)?;
     Ok(Steered { accepted: true })
+}
+
+/// Has the agent hear in its turn what a person says in this message.
+fn add(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
+    let (text, attachments) = messages::said(tx, message)?;
+    let attachments = for_agent(tx, attachments)?;
+    tell(tx, thread, &Command::Steer(Prompt { text, attachments, added: Some(message) }))
 }
 
 fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopParams) -> Result<Stopped> {
@@ -347,7 +353,7 @@ fn opening(tx: &Tx, turn: &Turn) -> Result<Command> {
         Some(Operation::Compact) => Ok(Command::Compact),
         Some(Operation::Background | Operation::Resume) | None => {
             let (text, attachments) = messages::prompt(tx, turn.id)?;
-            Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx, attachments)? }))
+            Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx, attachments)?, added: None }))
         }
     }
 }

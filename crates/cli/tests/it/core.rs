@@ -55,6 +55,11 @@ impl Folder {
         journal.busy_timeout(PATIENCE).unwrap();
         journal
     }
+
+    /// Has every conversation be one its agent never heard of, by the name of `session`.
+    pub fn lose(&self, session: &str) {
+        self.journal().execute("UPDATE threads SET data = json_set(data, '$.sessionId', ?1)", [session]).unwrap();
+    }
 }
 
 impl Drop for Folder {

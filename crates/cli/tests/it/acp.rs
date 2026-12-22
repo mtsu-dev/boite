@@ -297,6 +297,35 @@ async fn opencode_2_goes_on_in_another_process() {
     goes_on("opencode2").await;
 }
 
+async fn is_told_again(program: &str) {
+    let Some(scene) = Scene::open(program, [vec![Say::Text("first")], vec![Say::Text("second")]]).await else { return };
+    let mut core = scene.core().await;
+    let thread = scene.thread(&core).await;
+    let turn = core.prompt(thread, "hello").await;
+    core.finished(turn.id).await;
+    core.stop().await;
+    scene.folder.lose("ses_0000000000000000000000000000");
+
+    let mut core = scene.core().await;
+    core.call::<threads::Subscribe>(threads::ThreadParams { thread_id: thread }).await;
+    let turn = core.prompt(thread, "more").await;
+    let turn = core.finished(turn.id).await;
+    assert_eq!((turn.status, &turn.error), (TurnStatus::Done, &None));
+    let heard = scene.stage.asked().pop().unwrap()["messages"].to_string();
+    assert!(heard.contains("hello") && heard.contains("first") && heard.contains("more"), "{heard}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_conversation_it_lost_is_told_to_it_again() {
+    is_told_again("opencode").await;
+}
+
+#[tokio::test]
+async fn opencode_2_is_told_again_what_it_lost() {
+    is_told_again("opencode2").await;
+}
+
 #[tokio::test]
 async fn a_model_changes_between_two_prompts() {
     let script = [vec![Say::Text("first")], vec![Say::Text("second")]];
