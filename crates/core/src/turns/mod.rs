@@ -66,7 +66,10 @@ pub fn schedule(db: &Db) -> Result<Schedule> {
         let Turn { id: turn_id, thread_id, queued_at, started_at, .. } = turn;
         match started_at {
             Some(started_at) => schedule.running.push(Running { turn_id, thread_id, started_at }),
-            None => schedule.queued.push(Queued { turn_id, thread_id, queued_at }),
+            None => {
+                let position = schedule.queued.len();
+                schedule.queued.push(Queued { turn_id, thread_id, position, queued_at });
+            }
         }
     }
     Ok(schedule)

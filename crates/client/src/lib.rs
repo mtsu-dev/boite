@@ -152,6 +152,11 @@ impl Told {
     }
 
     pub fn read<E: Event + DeserializeOwned>(&self) -> serde_json::Result<E> {
-        serde_json::from_str(self.payload.get())
+        serde_json::from_str(self.text())
+    }
+
+    /// The payload as it came.
+    pub fn text(&self) -> &str {
+        self.payload.get()
     }
 }

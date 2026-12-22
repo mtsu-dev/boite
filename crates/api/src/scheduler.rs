@@ -34,5 +34,7 @@ pub struct Running {
 pub struct Queued {
     pub turn_id: TurnId,
     pub thread_id: ThreadId,
+    /// How many wait before it, all conversations together.
+    pub position: usize,
     pub queued_at: Time,
 }

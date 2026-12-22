@@ -3,7 +3,7 @@
 //! A line leaves when its domain arrives. A method that is not here either is unknown, which a client takes as it
 //! takes an older core.
 
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, log};
 use serde_json::value::RawValue;
 
 const ANSWERS: &[(&str, &str)] = &[
@@ -104,7 +104,9 @@ pub const SNAPSHOT: &str = concat!(
 );
 
 pub fn answer(method: &str) -> Result<&'static RawValue> {
-    let known = ANSWERS.iter().find(|(name, _)| *name == method);
-    let (_, answer) = known.ok_or_else(|| Error::Unknown(format!("This version of Boite has no {method}.")))?;
+    let Some((_, answer)) = ANSWERS.iter().find(|(name, _)| *name == method) else {
+        log!("missing: {method}");
+        return Err(Error::Unknown(format!("This version of Boite has no {method}.")));
+    };
     Ok(serde_json::from_str(answer)?)
 }

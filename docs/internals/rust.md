@@ -12,6 +12,8 @@ its own data folder and never opens the one of the current Boite.
 cargo run -p boite-cli -- core     # BOITE_UI_DIR=packages/ui/dist serves the interface, BOITE_ECHO=1 adds the test agent
 cargo test --workspace             # the whole program at work, in seconds
 cargo clippy --workspace --all-targets
+bun scripts/port/wire.ts           # all that those tests heard, against the TypeScript contract
+bun scripts/port/suite.ts          # the end-to-end suite on this core: what passes, and the methods it lacks
 bun bench/cores.ts <core> <core>   # two cores at the same work, side by side
 ```
 

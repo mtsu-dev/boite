@@ -102,7 +102,10 @@ impl Core {
     }
 
     pub async fn call<M: Method>(&self, params: M::Params) -> M::Answer {
-        self.client.call::<M>(&params).await.unwrap_or_else(|problem| panic!("{}: {problem:?}", M::NAME))
+        let answer = self.client.call::<M>(&params).await;
+        let answer = answer.unwrap_or_else(|problem| panic!("{}: {problem:?}", M::NAME));
+        record("result", M::NAME, &serde_json::to_string(&answer).unwrap());
+        answer
     }
 
     /// The next event of a kind that satisfies `wanted`. Those before it are gone.
@@ -110,6 +113,7 @@ impl Core {
         let heard = async {
             loop {
                 let told = self.events.next().await.expect("the core still runs");
+                record("event", &told.name, told.text());
                 if told.is::<E>() {
                     let event = told.read::<E>().unwrap();
                     if wanted(&event) {
@@ -123,7 +127,9 @@ impl Core {
 
     /// Everything that was said until now.
     pub fn heard(&mut self) -> Vec<Told> {
-        std::iter::from_fn(|| self.events.try_next()).collect()
+        let heard: Vec<Told> = std::iter::from_fn(|| self.events.try_next()).collect();
+        heard.iter().for_each(|told| record("event", &told.name, told.text()));
+        heard
     }
 
     /// A conversation with the test agent, whose events this client hears.
@@ -194,6 +200,7 @@ impl Core {
 
 impl Drop for Core {
     fn drop(&mut self) {
+        self.heard();
         // A test that failed leaves no agent behind.
         if self.process.try_wait().is_ok_and(|ended| ended.is_none()) {
             shut_down(&self.url, &self.token);
@@ -208,6 +215,14 @@ fn shut_down(url: &str, token: &str) -> bool {
         format!("POST /shutdown HTTP/1.1\r\nHost: boite\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n");
     let mut answer = [0; 12];
     stream.write_all(request.as_bytes()).is_ok() && stream.read_exact(&mut answer).is_ok() && answer.ends_with(b"202")
+}
+
+/// Keeps what the core said for `scripts/port/wire.ts`, which holds it against the contract.
+fn record(kind: &str, name: &str, said: &str) {
+    if let Some(file) = std::env::var_os("BOITE_WIRE") {
+        let mut file = fs::OpenOptions::new().create(true).append(true).open(file).unwrap();
+        file.write_all(format!("{kind}\t{name}\t{said}\n").as_bytes()).unwrap();
+    }
 }
 
 /// Everything the text parts of a message say.

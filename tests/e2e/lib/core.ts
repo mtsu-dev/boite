@@ -11,6 +11,9 @@ export { killProcessTree, removeDirectory } from './cleanup.ts';
 const MAIN = join(import.meta.dir, '..', '..', '..', 'packages', 'core', 'src', 'main.ts');
 /** The default: the end to end suite proves the sources, a bench may point elsewhere. */
 export const CORE_SOURCE_COMMAND: readonly string[] = ['bun', 'run', MAIN];
+/** The Rust core, when the suite is to prove that one: `BOITE_E2E_CORE=target/debug/boite` (`scripts/port/suite.ts`). */
+const RUST_CORE = process.env.BOITE_E2E_CORE;
+const SUITE_COMMAND = RUST_CORE === undefined ? CORE_SOURCE_COMMAND : [RUST_CORE, 'core'];
 const READY = /boite-core ready (\S+)/;
 const READY_TIMEOUT_MS = 30_000;
 
@@ -48,7 +51,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
   const proc = Bun.spawn({
     windowsHide: true,
     cmd: [
-      ...(options.command ?? CORE_SOURCE_COMMAND),
+      ...(options.command ?? SUITE_COMMAND),
       '--port',
       String(port),
       ...(options.args ?? []),
@@ -118,6 +121,11 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     exited: proc.exited,
     output: () => text,
     async stop(stopOptions: { keepDataDir?: boolean } = {}): Promise<void> {
+      // Its agents live in a process of their own, which a kill of the core would leave behind.
+      if (RUST_CORE !== undefined && options.command === undefined && proc.exitCode === null) {
+        const asked = fetch(`${url}/shutdown`, { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+        await asked.then(() => Promise.race([proc.exited, Bun.sleep(5000)]), () => undefined);
+      }
       // Asynchronous: a synchronous taskkill held every server of the test process.
       await killProcessTreeAsync(proc.pid);
       await proc.exited;
