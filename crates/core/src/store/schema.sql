@@ -78,12 +78,30 @@ CREATE INDEX messages_turn ON messages (turn);
 
 -- `head` is the part as a page shows it. When that leaves something out, `body` is the whole part, compressed.
 CREATE TABLE parts (
+  seq     INTEGER PRIMARY KEY,
   message INTEGER NOT NULL REFERENCES messages (seq) ON DELETE CASCADE,
   idx     INTEGER NOT NULL,
   head    TEXT NOT NULL,
   body    BLOB,
-  PRIMARY KEY (message, idx)
-) WITHOUT ROWID;
+  UNIQUE (message, idx)
+);
+
+-- The parts each word was said in, for `search.rs`: by people and agents, never by a tool. It has their `seq` rather
+-- than their text, and those follow one another, which is what makes it small.
+CREATE VIRTUAL TABLE words USING fts5 (
+  text, content = '', contentless_delete = 1, detail = none, tokenize = 'unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER parts_said AFTER INSERT ON parts WHEN new.head LIKE '{"type":"text"%' BEGIN
+  INSERT INTO words (rowid, text)
+  VALUES (new.seq, coalesce(new.head ->> 'displayText', new.head ->> 'text'));
+END;
+CREATE TRIGGER parts_said_anew AFTER UPDATE OF head ON parts WHEN new.head LIKE '{"type":"text"%' BEGIN
+  INSERT OR REPLACE INTO words (rowid, text)
+  VALUES (new.seq, coalesce(new.head ->> 'displayText', new.head ->> 'text'));
+END;
+CREATE TRIGGER parts_unsaid AFTER DELETE ON parts WHEN old.head LIKE '{"type":"text"%' BEGIN
+  DELETE FROM words WHERE rowid = old.seq;
+END;
 
 -- An agent process that is running, by conversation, and all the next core needs to go on with it.
 CREATE TABLE runs (

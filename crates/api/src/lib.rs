@@ -32,6 +32,7 @@ pub mod projects;
 pub mod providers;
 pub mod questions;
 pub mod scheduler;
+pub mod search;
 pub mod settings;
 pub mod threads;
 pub mod trash;

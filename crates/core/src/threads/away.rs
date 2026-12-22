@@ -100,7 +100,8 @@ pub fn restore(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<
 /// settings count these in days, and 0 is never.
 pub fn tidy(tx: &mut Tx) -> Result<()> {
     let settings = settings(tx)?;
-    let kinds: [(u32, &str, fn(&mut Tx, ThreadId) -> Result<()>); 2] = [
+    type Leave = fn(&mut Tx, ThreadId) -> Result<()>;
+    let kinds: [(u32, &str, Leave); 2] = [
         (
             settings.thread_done_retention_days,
             "SELECT id, done AS at FROM threads WHERE done > 0 AND parent IS NULL",
@@ -109,10 +110,10 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
         (settings.thread_deletion_retention_days, "SELECT id, at FROM trash", forget),
     ];
     let mut next: Option<Time> = None;
-    for (days, kind, act) in kinds.into_iter().filter(|(days, ..)| *days > 0) {
+    for (days, kind, leave) in kinds.into_iter().filter(|(days, ..)| *days > 0) {
         let before = Time(tx.now.0 - (DAY * days).as_millis() as i64);
         for id in tx.all(&format!("SELECT id FROM ({kind}) WHERE at <= ?1"), [before], |row| row.get(0))? {
-            act(tx, id)?;
+            leave(tx, id)?;
         }
         let oldest = tx.one::<Option<Time>>(&format!("SELECT min(at) FROM ({kind})"), [])?.flatten();
         next = next.into_iter().chain(oldest.map(|at| at + DAY * days)).min();

@@ -332,7 +332,7 @@ fn stats(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<StatsA
     Ok(StatsAnswer {
         thread_id,
         compactions: count(
-            "SELECT count(*) FROM messages JOIN parts ON message = seq WHERE thread = ?1 AND head LIKE '{\"type\":\"compaction\"%'",
+            "SELECT count(*) FROM messages JOIN parts ON message = messages.seq WHERE thread = ?1 AND head LIKE '{\"type\":\"compaction\"%'",
         )?,
         prompts: count("SELECT count(*) FROM messages WHERE thread = ?1 AND data ->> 'role' = 'user'")?,
     })

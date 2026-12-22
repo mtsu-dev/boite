@@ -14,6 +14,7 @@ mod messages;
 mod projects;
 mod providers;
 mod router;
+mod search;
 pub mod server;
 mod settings;
 mod store;
@@ -80,6 +81,7 @@ fn routes() -> Routes {
     messages::routes(&mut routes);
     projects::routes(&mut routes);
     providers::routes(&mut routes);
+    search::routes(&mut routes);
     settings::routes(&mut routes);
     threads::routes(&mut routes);
     turns::routes(&mut routes);
