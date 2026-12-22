@@ -454,6 +454,15 @@ async fn a_phone_is_notified_of_what_nobody_looks_at() {
     assert_eq!((done.tag, done.kind), (format!("turn-{}", turn.id), Some(Kind::Finished)));
     assert_eq!(done.body, core.last_words(thread_id).await.trim());
 
+    // What is incognito says no more than that it is there.
+    let browser = Browser::new();
+    phone.call::<push::Subscribe>(&browser.subscription()).await.unwrap();
+    let hidden = core.incognito("echo").await.id;
+    let turn = core.prompt(hidden, "Say nothing of this").await;
+    core.finished(turn.id).await;
+    let done = browser.open(&delivery(&service, 201).await.1);
+    assert_eq!((done.title.as_str(), done.body.as_str()), ("Boite", "Incognito conversation"));
+
     let (sent, _) = tokio::join!(phone.call::<push::Test>(&Empty {}), delivery(&service, 410));
     assert!(!sent.unwrap_err().message.contains("this-device"));
     assert!(!phone.call::<push::Status>(&Empty {}).await.unwrap().subscribed, "that browser is gone");

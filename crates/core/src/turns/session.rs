@@ -8,6 +8,7 @@ use super::{
     Turn, active,
     alone::slip_letters,
     ends::{Again, End, end},
+    resume::lose_session,
     run::Run,
     stop_all,
 };
@@ -44,6 +45,8 @@ const FRAME: Duration = Duration::from_millis(16);
 const GLANCE: Duration = Duration::from_millis(100);
 /// How long an agent has to do as it is told, before it is ended instead.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// How long an agent that alone knows its conversation is kept for the next prompt, in minutes.
+const ONLY_COPY: u32 = 60;
 /// Lines read in one change, so that the others do not wait behind a long replay.
 const MOUTHFUL: usize = 1 << 20;
 
@@ -166,7 +169,7 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
     let turn = active(db, thread.id)?.into_iter().next();
     let Some(Turn { execution, .. }) = turn else { return Err(Error::missing("turn in conversation", thread.id)) };
     let account = db.get::<Account>(execution.account_id)?;
-    let guide = guide::instructions(db, &thread)?;
+    let (private, guide) = (thread.is_private(), guide::instructions(db, &thread)?);
     let session = Session {
         cwd: thread.cwd,
         model: execution.model,
@@ -176,10 +179,22 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
         resume: thread.session_id,
         resume_at: thread.session_resume_at,
         instructions: context::instructions(thread.context_mode.as_ref(), guide),
+        private,
         context: thread.context_mode,
         ..Session::default()
     };
     accounts::outfit(app, db, &account, session)
+}
+
+/// What the last agent of an incognito conversation knew left with it. The prompt that waits for the next one, its
+/// `opening`, says it all again.
+fn retell(tx: &mut Tx, thread: ThreadId, opening: i64) -> Result<()> {
+    lose_session(tx, thread)?;
+    if let Some(turn) = active(tx, thread)?.into_iter().next() {
+        let told = serde_json::to_string(&super::opening(tx, &turn)?)?;
+        tx.execute("UPDATE commands SET data = ?2 WHERE seq = ?1", (opening, told))?;
+    }
+    Ok(())
 }
 
 async fn serve(app: &'static App, thread: ThreadId, bell: &Notify, left: Option<(Run, Status)>) -> Result<()> {
@@ -255,8 +270,10 @@ impl Agent {
                   WHERE seq IN (SELECT seq FROM ready WHERE thread = ?1 AND seq < ?2 AND NOT {STEER})"
             );
             tx.execute(&gone, (thread, first.unwrap_or(i64::MAX)))?;
-            if first.is_none() {
-                return Ok(None);
+            let Some(first) = first else { return Ok(None) };
+            let about = tx.get::<Thread>(thread)?;
+            if about.is_private() && about.session_id.is_some() {
+                retell(tx, thread, first)?;
             }
             let (protocol, session, env) = wanted(app, tx, thread)?;
             let codec = protocol.open(&session, &mut out);
@@ -476,7 +493,11 @@ impl Agent {
             if !self.run.background.is_empty() {
                 self.close_at = None;
             } else if self.close_at.is_none() {
-                let minutes = self.app.read(|view| settings(view))?.warm_process_minutes.0;
+                let minutes = self.app.read(|view| {
+                    let private = view.get::<Thread>(self.run.thread)?.is_private();
+                    let warm = settings(view)?.warm_process_minutes.0;
+                    Ok(if private { warm.max(ONLY_COPY) } else { warm })
+                })?;
                 self.close_at = Some(now + Duration::from_secs(60 * u64::from(minutes)));
             }
         }

@@ -14,7 +14,7 @@ use api::{
     turns::{self, Turn, TurnStatus},
 };
 use serde_json::{Value, json};
-use std::{fs, time::Duration};
+use std::{fs, path::PathBuf, time::Duration};
 
 /// Codex in folders of its own, and the model it asks.
 struct Set {
@@ -340,6 +340,22 @@ async fn a_conversation_it_lost_is_told_to_it_again() {
     let heard = set.heard();
     assert!(heard.contains("My name is Ada") && heard.contains("Nice to meet you."), "{heard}");
     core.stop().await;
+}
+
+#[tokio::test]
+async fn an_incognito_conversation_is_written_nowhere() {
+    let script = ["Nice to meet you.", "You are Ada."].map(|text| vec![Say::Text(text)]);
+    let Some(set) = Set::open(script).await else { return };
+    let mut core = set.core().await;
+    let thread = core.incognito("codex").await;
+    for prompt in ["My name is Ada", "Who am I?"] {
+        let turn = core.prompt(thread.id, prompt).await;
+        assert_eq!(core.finished(turn.id).await.error, None);
+    }
+    assert_eq!(set.heard().matches("My name is Ada").count(), 1);
+    core.call::<threads::Remove>(threads::ThreadParams { thread_id: thread.id }).await;
+    core.stop().await;
+    assert_eq!(set.folder.holding("My name is Ada"), [""; 0].map(PathBuf::from));
 }
 
 #[tokio::test]

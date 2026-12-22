@@ -179,8 +179,10 @@ impl Codex {
         let instructions = Some(instructions).filter(|text| !text.is_empty());
         let mut thread = json!({ "cwd": cwd, "model": model(&self.session), "approvalPolicy": approval,
             "sandbox": sandbox, "config": config, "developerInstructions": instructions });
-        if self.session.bare {
+        if self.session.bare || self.session.private {
             thread["ephemeral"] = json!(true);
+        }
+        if self.session.bare {
             (thread["approvalPolicy"], thread["sandbox"]) = (json!("never"), json!("read-only"));
             thread["config"] =
                 json!({ "mcp_servers": self.servers_off, "project_doc_max_bytes": 0, "web_search": "disabled" });

@@ -311,6 +311,8 @@ pub struct Session {
     /// One question and its answer: no tool, nothing of what the person set up, and nothing kept. Only for a protocol
     /// that [can](Protocol::answers_bare).
     pub bare: bool,
+    /// It is not to write down what is said, so no other process can go on with it. Not every agent can be asked that.
+    pub private: bool,
     /// What of its own it starts with, when that is not everything.
     pub context: Option<ContextMode>,
 }

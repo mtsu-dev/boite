@@ -34,9 +34,12 @@ pub fn launch(session: &Session) -> Launch {
     say(&["--include-partial-messages", "--thinking-display", "summarized", "--permission-prompt-tool", "stdio"]);
     if session.bare {
         say(&["--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", ""]);
-        say(&["--no-session-persistence", "--max-turns", "1"]);
+        say(&["--max-turns", "1"]);
     } else {
         say(&["--setting-sources", "user,project,local", "--disallowedTools", FORBIDDEN]);
+    }
+    if session.bare || session.private {
+        say(&["--no-session-persistence"]);
     }
     // Without this flag, no later request can lift the permissions.
     say(&["--allow-dangerously-skip-permissions", "--permission-mode", mode(session.permission_mode)]);

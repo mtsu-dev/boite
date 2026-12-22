@@ -1,7 +1,7 @@
 //! A core for one test, and what tests do with it.
 
 use api::{
-    Event, Json, Method, ThreadId, TurnId, accounts, code,
+    Event, Json, Method, ProjectId, ThreadId, TurnId, accounts, code,
     messages::{self, Message, Part},
     projects,
     threads::{self, Thread},
@@ -54,6 +54,23 @@ impl Folder {
         let journal = rusqlite::Connection::open(self.data().join("boite.db")).unwrap();
         journal.busy_timeout(PATIENCE).unwrap();
         journal
+    }
+
+    /// The files outside the core's own folder that hold some words.
+    pub fn holding(&self, words: &str) -> Vec<PathBuf> {
+        fn look(folder: &Path, words: &str) -> Vec<PathBuf> {
+            let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+            let held = entries.flat_map(|entry| match entry.file_type() {
+                Ok(kind) if kind.is_dir() => look(&entry.path(), words),
+                Ok(kind) if kind.is_file() && has(&entry.path(), words) => vec![entry.path()],
+                _ => vec![],
+            });
+            held.collect()
+        }
+        fn has(file: &Path, words: &str) -> bool {
+            fs::read(file).is_ok_and(|bytes| bytes.windows(words.len()).any(|part| part == words.as_bytes()))
+        }
+        look(self.path(), words).into_iter().filter(|file| !file.starts_with(self.data())).collect()
     }
 
     /// Has every conversation be one its agent never heard of, by the name of `session`.
@@ -172,6 +189,16 @@ impl Core {
     pub async fn thread_with(&self, folder: &Folder, provider: &str) -> Thread {
         let path = folder.path().join("project").to_string_lossy().into_owned();
         let project = self.call::<projects::Add>(projects::AddParams { path, name: None }).await;
+        self.create(project.id, provider, false).await
+    }
+
+    /// An incognito conversation, in the drafts.
+    pub async fn incognito(&self, provider: &str) -> Thread {
+        let drafts = self.call::<projects::Drafts>(api::Empty {}).await;
+        self.create(drafts.id, provider, true).await
+    }
+
+    async fn create(&self, project: ProjectId, provider: &str, incognito: bool) -> Thread {
         let accounts = self.call::<accounts::List>(api::Empty {}).await;
         let account = match accounts.into_iter().find(|account| account.provider_id == provider) {
             Some(account) => account,
@@ -181,8 +208,8 @@ impl Core {
                 self.call::<accounts::Add>(accounts::AddParams { provider_id, label, use_default_location: true }).await
             }
         };
-        let params =
-            json!({ "projectId": project.id, "providerId": provider, "accountId": account.id, "subscribe": true });
+        let params = json!({ "projectId": project, "providerId": provider, "accountId": account.id,
+            "incognito": incognito, "subscribe": true });
         self.call::<threads::Create>(serde_json::from_value(params).unwrap()).await.read().unwrap()
     }
 

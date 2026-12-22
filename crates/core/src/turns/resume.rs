@@ -126,10 +126,7 @@ pub fn tell_again(tx: &mut Tx, turn: &Turn) -> Result<bool> {
     log!("{thread}: its agent no longer has the conversation");
     let was_told = tx.document::<Trouble>(&document(thread))?.told_again;
     note(tx, thread, |trouble| trouble.told_again = true)?;
-    tx.edit(thread, |thread: &mut Thread| {
-        (thread.session_id, thread.session_resume_at, thread.context) = (None, None, None);
-        thread.session_generation += 1;
-    })?;
+    lose_session(tx, thread)?;
     if was_told || !can_resume(turn) {
         return Ok(false);
     }
@@ -138,6 +135,15 @@ pub fn tell_again(tx: &mut Tx, turn: &Turn) -> Result<bool> {
     super::tell(tx, thread, &opening(tx, turn)?)?;
     messages::added(tx, turn.id)?.into_iter().try_for_each(|message| add(tx, thread, message))?;
     Ok(true)
+}
+
+/// No agent has the conversation any more: the next one is told what was said.
+pub fn lose_session(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    tx.edit(thread, |thread: &mut Thread| {
+        (thread.session_id, thread.session_resume_at, thread.context) = (None, None, None);
+        thread.session_generation += 1;
+    })
+    .map(drop)
 }
 
 /// The plan is used up until `resets_at`: the conversation can go on then, by itself if the settings say so.

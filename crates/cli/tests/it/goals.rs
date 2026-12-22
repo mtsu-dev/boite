@@ -7,10 +7,9 @@ use api::{
     asides::{AsideAnswered, AsideParams, AskAside, AskAsideParams, CancelAside, ForkAside},
     branches,
     messages::Role,
-    projects,
     questions::{self, Answer, AnswerParams, QuestionAnswer},
     search::Search,
-    threads::{Archive, Create, Removed, Subscribe, Thread, ThreadParams},
+    threads::{Archive, Create, Removed, Subscribe, ThreadParams, Update},
     turns::{Stop, StopParams, TurnStatus},
 };
 use host::Host;
@@ -219,14 +218,10 @@ async fn an_incognito_conversation_leaves_nothing() {
     let drafts = folder.path().join("drafts").to_string_lossy().into_owned();
     let mut core = Core::start_with(&folder, [("BOITE_DRAFTS_DIR", drafts.clone())]).await;
     let (root, plain) = (folder.data().join("incognito"), core.thread(&folder).await);
-    let home = core.call::<projects::Drafts>(api::Empty {}).await;
-    let new = |project: api::ProjectId| {
-        let asked = json!({ "projectId": project, "providerId": "echo", "accountId": plain.account_id, "incognito": true, "subscribe": true });
-        serde_json::from_value(asked).unwrap()
-    };
-    let refused = core.client.call::<Create>(&new(plain.project_id.unwrap())).await.unwrap_err().message;
+    let elsewhere = json!({ "projectId": plain.project_id, "providerId": "echo", "accountId": plain.account_id, "incognito": true });
+    let refused = core.client.call::<Create>(&serde_json::from_value(elsewhere).unwrap()).await.unwrap_err().message;
     assert!(refused.contains("drafts only"), "{refused}");
-    let hidden: Thread = core.call::<Create>(new(home.id)).await.read().unwrap();
+    let hidden = core.incognito("echo").await;
     assert!(hidden.incognito && Path::new(&hidden.cwd).starts_with(&root) && Path::new(&hidden.cwd).is_dir());
 
     let mut found = vec![];
@@ -236,6 +231,13 @@ async fn an_incognito_conversation_leaves_nothing() {
         found.push(core.call::<Search>(serde_json::from_value(json!({ "query": "xylophone" })).unwrap()).await);
     }
     assert!(found[0].matches.is_empty() && found[1].matches.iter().all(|found| found.thread_id == plain.id));
+    // Another process finds nothing to go on with, so it is told what was said.
+    let effort = json!({ "threadId": hidden.id, "effort": "high" });
+    core.call::<Update>(serde_json::from_value(effort).unwrap()).await;
+    let turn = core.prompt(hidden.id, "and a cymbal").await;
+    core.finished(turn.id).await;
+    let told = core.last_words(hidden.id).await;
+    assert!(told.contains("xylophone") && told.trim_end().ends_with("and a cymbal"), "{told}");
     let last = core.messages(hidden.id).await.last().unwrap().head.id;
     let fork = json!({ "threadId": hidden.id, "messageId": last });
     assert!(core.client.call::<branches::Fork>(&serde_json::from_value(fork).unwrap()).await.is_err());
@@ -252,7 +254,7 @@ async fn an_incognito_conversation_leaves_nothing() {
     assert_eq!(left(hidden.id), 0);
 
     // One that a core which ended badly had at work.
-    let hidden: Thread = core.call::<Create>(new(home.id)).await.read().unwrap();
+    let hidden = core.incognito("echo").await;
     core.prompt(hidden.id, "/ask forever?").await;
     core.hear::<questions::Asked>(|_| true).await;
     core.crash().await;

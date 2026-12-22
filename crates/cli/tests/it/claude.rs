@@ -16,7 +16,7 @@ use api::{
     turns::{self, Turn, TurnStatus},
 };
 use serde_json::{Value, json};
-use std::{env, fs, time::Duration};
+use std::{env, fs, path::PathBuf, time::Duration};
 
 /// A conversation with Claude Code.
 struct Scene {
@@ -315,6 +315,22 @@ async fn another_process_knows_the_conversation() {
     assert!(told.contains("My name is Ada") && told.contains("Nice to meet you."), "{told}");
     assert_eq!(turn.usage.unwrap().cost_usd_equivalent, first.cost_usd_equivalent, "each turn has its own cost");
     scene.core.stop().await;
+}
+
+#[tokio::test]
+async fn an_incognito_conversation_is_written_nowhere() {
+    let script = ["Nice to meet you.", "You are Ada."].map(|text| vec![Say::Text(text)]);
+    let Some(mut scene) = scene(script).await else { return };
+    scene.thread = scene.core.incognito("claude").await;
+    for prompt in ["My name is Ada", "Who am I?"] {
+        assert_eq!(scene.said(prompt).await.error, None);
+    }
+    // One process for both, although none stays after a turn by default: only this one knows the conversation.
+    assert_eq!(told(&scene.stage.asked()[1]).matches("My name is Ada").count(), 1);
+    let gone = threads::ThreadParams { thread_id: scene.thread.id };
+    scene.core.call::<threads::Remove>(gone).await;
+    scene.core.stop().await;
+    assert_eq!(scene.folder.holding("My name is Ada"), [""; 0].map(PathBuf::from));
 }
 
 #[tokio::test]
