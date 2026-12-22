@@ -3,10 +3,12 @@
 //! Each turn says what it used once it is over, and that is all there is to know: every total here is made from the
 //! turns when somebody asks. The index `turns_spent` holds all that these need, so that none of the turns is opened.
 
+mod past;
+mod sums;
+
 use crate::{
     error::{Error, Result},
     prices::{self, Table},
-    projects,
     router::{Ctx, Routes},
     store::{Db, Tx},
 };
@@ -14,20 +16,11 @@ use api::{
     ProjectId, ThreadId, Time,
     threads::Thread,
     turns::{Turn, Usage},
-    usage::{
-        Detail, Get, GetParams, History, HistoryParams, MOST_EDGES, MOST_TURNS, OfThread, Past, Price, Project, Row,
-        Spender, Spent, ThreadParams, Totals,
-    },
+    usage::{Detail, Get, GetParams, History, MOST_EDGES, MOST_TURNS, OfThread, Spender, Spent, ThreadParams, Totals},
 };
-use rusqlite::Params;
-use std::{
-    collections::{BTreeSet, HashMap},
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
+use sums::{Models, Sorted, Sums, Total, add, over};
 use tokio::task::spawn_blocking;
-
-/// How many conversations each ranking has.
-const RANKED: usize = 10;
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<Get, _>(|ctx, asked| read(ctx, move |spending| spending.totals(asked)));
@@ -65,129 +58,6 @@ struct Spending<'a> {
     prices: Arc<Table>,
     /// A device sees no conversation and no project that was removed. The totals have them.
     is_guest: bool,
-}
-
-/// What some turns of one model used.
-#[derive(Clone, Default)]
-struct Sums {
-    usage: Usage,
-    turns: u64,
-    /// How many of them said what they used, and how many of these what it cost.
-    reported: u64,
-    priced: u64,
-    /// What those cost that counted no token.
-    tokenless: f64,
-}
-
-impl Sums {
-    fn add(&mut self, used: Option<Usage>) {
-        self.turns += 1;
-        let Some(used) = used else { return };
-        self.reported += 1;
-        self.usage = self.usage + used;
-        if let Some(cost) = used.cost_usd_equivalent {
-            self.priced += 1;
-            self.tokenless += if used.tokens() == 0 { cost } else { 0.0 };
-        }
-    }
-
-    /// The public price when there is one, so that all agents are counted alike. Else what the agent said.
-    fn priced(&self, prices: &Table, model: Option<&str>) -> (Total, Option<Price>) {
-        let Self { mut usage, turns, reported, mut priced, tokenless } = self.clone();
-        let quote = model.filter(|_| reported > 0).and_then(|model| prices.cost(model, &usage));
-        if let Some((cost, _)) = &quote {
-            usage.cost_usd_equivalent = Some(cost + tokenless);
-            priced = reported;
-        }
-        (Total { usage, turns, reported, priced }, quote.map(|(_, price)| price))
-    }
-}
-
-/// What turns of any model used and cost.
-#[derive(Clone, Copy, Default)]
-struct Total {
-    usage: Usage,
-    turns: u64,
-    reported: u64,
-    priced: u64,
-}
-
-impl Total {
-    fn join(&mut self, other: Self) {
-        self.usage = self.usage + other.usage;
-        self.turns += other.turns;
-        self.reported += other.reported;
-        self.priced += other.priced;
-    }
-
-    fn cost(&self) -> f64 {
-        self.usage.cost_usd_equivalent.unwrap_or(0.0)
-    }
-}
-
-/// What ran the turns. There are few of them, so each has a number, and sums are a list with one place for each.
-#[derive(Default)]
-struct Models(Vec<(String, Option<String>)>);
-
-type Sorted = Vec<Sums>;
-
-impl Models {
-    fn number(&mut self, turn: &Over) -> usize {
-        let is_it =
-            |(provider, model): &(String, Option<String>)| provider == turn.provider && model.as_deref() == turn.model;
-        self.0.iter().position(is_it).unwrap_or_else(|| {
-            self.0.push((turn.provider.into(), turn.model.map(Into::into)));
-            self.0.len() - 1
-        })
-    }
-}
-
-fn add(sums: &mut Sorted, model: usize, used: Option<Usage>) {
-    if sums.len() <= model {
-        sums.resize(model + 1, Sums::default());
-    }
-    sums[model].add(used);
-}
-
-/// A turn that is over, as the index has it.
-struct Over<'a> {
-    at: Time,
-    /// Empty once its conversation is gone.
-    thread: &'a str,
-    provider: &'a str,
-    model: Option<&'a str>,
-    used: Option<Usage>,
-}
-
-/// Each turn that is over, of those a condition selects.
-fn over(db: &Db, which: &str, params: impl Params, mut tell: impl FnMut(&Over)) -> Result<()> {
-    let sql = format!(
-        "SELECT finished, thread, provider, model, input, output, cached, wrote, kept, cost FROM turns
-          WHERE finished IS NOT NULL AND {which}"
-    );
-    let read = |row: &rusqlite::Row| {
-        let count = |place| row.get(place).map(i64::cast_unsigned);
-        let used = row.get::<_, Option<i64>>(4)?.map(|input| -> rusqlite::Result<_> {
-            Ok(Usage {
-                input_tokens: input.cast_unsigned(),
-                output_tokens: count(5)?,
-                cache_read_tokens: count(6)?,
-                cache_write_tokens: count(7)?,
-                cache_write_hour_tokens: row.get::<_, Option<i64>>(8)?.map(i64::cast_unsigned),
-                cost_usd_equivalent: row.get(9)?,
-                buckets: None,
-            })
-        });
-        tell(&Over {
-            at: row.get(0)?,
-            thread: row.get_ref(1)?.as_str_or_null()?.unwrap_or_default(),
-            provider: row.get_ref(2)?.as_str()?,
-            model: row.get_ref(3)?.as_str_or_null()?,
-            used: used.transpose()?,
-        });
-        Ok(())
-    };
-    db.all(&sql, params, read).map(drop)
 }
 
 /// The first and the last edge.
@@ -232,95 +102,6 @@ impl Spending<'_> {
         let shown = places.into_values().filter(|place| !place.sums.is_empty() && !(self.is_guest && place.is_deleted));
         totals.by_thread = shown.filter_map(|place| Some((place.id?, place.sums[0].usage))).collect();
         Ok(totals)
-    }
-
-    fn past(&self, asked: HistoryParams) -> Result<Past> {
-        let HistoryParams { edges, provider_id, project_id } = asked;
-        let (from, until) = span(&edges)?;
-        let names: HashMap<_, _> =
-            projects::names(self.db)?.into_iter().map(|(id, name, removed)| (id, (name, removed))).collect();
-        let is_removed = |id| names.get(&id).is_none_or(|(_, removed)| *removed);
-        let may_ask = !matches!(project_id, Some(Some(id)) if self.is_guest && is_removed(id));
-        let is_asked = |place: &Place| may_ask && project_id.is_none_or(|project| project == place.project);
-
-        let mut models = Models::default();
-        let mut days = vec![Sorted::new(); edges.len() - 1];
-        let mut places = self.places()?;
-        // Those that are gone, and those a rewind holds apart, which can still come back.
-        let mut nowhere = Place { is_deleted: true, ..Place::default() };
-        let mut day = 0;
-        over(self.db, "finished >= ?1 AND finished < ?2 ORDER BY finished", (from, until), |turn| {
-            while turn.at >= edges[day + 1] {
-                day += 1;
-            }
-            let model = models.number(turn);
-            let place = places.get_mut(turn.thread).unwrap_or(&mut nowhere);
-            add(&mut place.sums, model, turn.used);
-            if is_asked(place) {
-                add(&mut days[day], model, turn.used);
-            }
-        })?;
-
-        let wanted = provider_id.as_deref();
-        let mut rows = vec![];
-        for (bucket, sums) in days.iter().enumerate() {
-            for (sums, (provider, model)) in sums.iter().zip(&models.0) {
-                if sums.turns > 0 && wanted.is_none_or(|wanted| wanted == provider) {
-                    let (Total { usage, turns, reported, priced }, price) = sums.priced(&self.prices, model.as_deref());
-                    let (provider_id, model) = (provider.clone(), model.clone());
-                    rows.push(Row { bucket, provider_id, model, turns, reported, priced, usage, price });
-                }
-            }
-        }
-
-        let mut by_project = HashMap::<_, Total>::new();
-        let mut incognito = Total::default();
-        let mut spenders = vec![];
-        for place in places.values().chain([&nowhere]).filter(|place| !place.sums.is_empty()) {
-            by_project.entry(place.project).or_default().join(self.total(&models, &place.sums, None));
-            if is_asked(place) {
-                let total = self.total(&models, &place.sums, wanted);
-                incognito.join(if place.is_incognito { total } else { Total::default() });
-                spenders.extend(place.id.filter(|_| !(self.is_guest && place.is_deleted)).map(|id| (id, total)));
-            }
-        }
-        let projects = by_project.into_iter().filter_map(|(project_id, Total { turns, usage, .. })| {
-            let removed = project_id.is_some_and(is_removed);
-            let name = project_id.and_then(|id| Some(names.get(&id)?.0.clone()));
-            (!(removed && self.is_guest)).then_some(Project { project_id, name, removed, turns, usage })
-        });
-        Ok(Past {
-            rows,
-            threads: self.ranked(spenders, wanted)?,
-            projects: projects.collect(),
-            pricing: self.prices.pricing(),
-            incognito: incognito.usage,
-            edges,
-        })
-    }
-
-    /// All together, or what one provider ran of it.
-    fn total(&self, models: &Models, sums: &Sorted, wanted: Option<&str>) -> Total {
-        let mut total = Total::default();
-        for (sums, (provider, model)) in sums.iter().zip(&models.0) {
-            if sums.turns > 0 && wanted.is_none_or(|wanted| wanted == provider) {
-                total.join(sums.priced(&self.prices, model.as_deref()).0);
-            }
-        }
-        total
-    }
-
-    /// Those that are first by any of the measures a person can choose.
-    fn ranked(&self, all: Vec<(ThreadId, Total)>, wanted: Option<&str>) -> Result<Vec<Spender>> {
-        let measures: [fn(&Total) -> f64; 3] =
-            [|total| total.usage.tokens() as f64, Total::cost, |total| total.turns as f64];
-        let mut first = BTreeSet::new();
-        for measure in measures {
-            let mut order: Vec<_> = (0..all.len()).filter(|place| measure(&all[*place].1) > 0.0).collect();
-            order.sort_by(|one, other| measure(&all[*other].1).total_cmp(&measure(&all[*one].1)));
-            first.extend(order.into_iter().take(RANKED));
-        }
-        first.into_iter().map(|place| Ok(spender(self.thread(all[place].0)?, all[place].1, wanted))).collect()
     }
 
     fn detail(&self, asked: &ThreadParams) -> Result<Detail> {
@@ -420,7 +201,7 @@ fn spender(thread: Thread, Total { turns, usage, .. }: Total, wanted: Option<&st
 #[cfg(test)]
 mod tests {
     use super::*;
-    use api::{AccountId, TurnId};
+    use api::{AccountId, TurnId, usage::Past};
     use serde_json::{Value, json};
     use std::time::Instant;
 
