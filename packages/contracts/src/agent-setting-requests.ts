@@ -7,8 +7,8 @@ import { AGENT_RIGHT_MAX, AGENT_RIGHTS_LINES_MAX, rightLine, sameRight } from '.
  * A thread, or a persistent agent about itself or another bot, asking the user
  * to change one of a bot's settings: rename it, rewrite its instructions,
  * pause it, run it on another model or provider, give it a daily budget. The same flow as a settings card (setting-requests.ts): a card asked
- * without stopping, whose Apply is the owner's (`agents.settings.apply`). The
- * core settles the card once the value moves, from the card or from the
+ * without stopping, whose Apply is the owner's or a paired device's
+ * (`agents.settings.apply`). The core settles the card once the value moves, from the card or from the
  * agent's own settings, and the outcome reaches the thread that asked as a
  * message, the way a `boite ask` answer does.
  */
@@ -127,7 +127,7 @@ export interface AgentSettingsReadParams { threadId: ThreadId; agent?: string }
 /** A change of one key of `AGENT_SETTING_KEYS`. */
 export interface AgentSettingRequestParams { threadId: ThreadId; agent?: string; key: string; value: unknown; reason: string }
 
-/** Apply a card, with `value` when the user changed the proposal on it. Owner only. */
+/** Apply a card, with `value` when the owner changed the proposal on it; a paired device sends none. */
 export interface AgentSettingApplyParams { threadId: ThreadId; questionId: RequestId; value?: unknown }
 
 type Checked<T> = { ok: true; value: T } | { ok: false; message: string };

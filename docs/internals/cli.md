@@ -1196,9 +1196,10 @@ list ([mochis](mochis.md#rights)).
 
 The card names the mochi and the change; for projects, each project added or
 removed has a tick the owner can clear before Apply. Apply calls
-`agents.settings.apply`, owner only, which writes through the mochi's own
-settings checks. Any change to the mochi, from the card or from its settings
-page, settles every card it answers; a card about a mochi that is archived or
+`agents.settings.apply`, which writes through the mochi's own settings checks.
+The owner and any paired device may call it, a device only with the card as
+proposed; an agent or a plugin never. Any change to the mochi, from the card
+or from its settings page, settles every card it answers; a card about a mochi that is archived or
 removed closes unanswered. The asking thread reads `applied: <mochi>'s <key>
 is now <value>`, `changed: the user set <mochi>'s <key> to <value>, not
 <proposed>` or `refused: <mochi>'s <key> stays <value>`, projects by name
