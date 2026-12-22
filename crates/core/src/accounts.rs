@@ -24,6 +24,14 @@ impl Row for Account {
     }
 }
 
+/// What an agent just found out about the sign-in of its account.
+pub fn set_status(tx: &mut Tx, id: AccountId, status: AccountStatus) -> Result<()> {
+    if tx.find::<Account>(id)?.is_some_and(|account| account.status != status) {
+        tx.edit(id, |account: &mut Account| account.status = status)?;
+    }
+    Ok(())
+}
+
 pub fn routes(routes: &mut Routes) {
     routes.read::<List>(|view, _| view.rows("ORDER BY rowid", []));
 }

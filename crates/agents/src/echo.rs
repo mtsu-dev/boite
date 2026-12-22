@@ -2,12 +2,21 @@
 //!
 //! It runs as `boite echo`, one JSON object a line. A prompt can carry directives, each on its own line:
 //! `/tool <output>` makes a call, `/ask <question>` waits for an answer, `/allow <command>` for a permission,
-//! `/slow <ms>` pauses between words, `/fail <message>` ends in an error, `/think <text>` thinks aloud and
+//! `/slow <ms>` pauses between words, `/think <text>` thinks aloud, `/tasks <one>; <two>` lists what is to be done, the
+//! first of it done, `/suggest <text>` says what could be asked next, `/context <tokens>` how full its window is, and
+//! `/wake <seconds> <prompt>` asks to be woken.
+//!
+//! It fails with `/fail <message>`, `/busy <message>`, `/limit <ms until the reset>` or `/signout`. After its answer,
+//! `/leave <ms> <text>` keeps something running for that long, then says the text in a turn of its own, and
 //! `/linger <ms>` takes that long to leave once its input is closed.
 
-use crate::{About, Ask, Codec, Command, Event, Failure, Launch, Out, Outcome, Prompt, Reply, Session};
+use crate::{
+    About, Ask, Background, Codec, Command, Event, Failure, Launch, Out, Outcome, PartEvent, Prompt, Reply, Session,
+};
 use api::{
-    messages::{Tool, ToolStatus},
+    Time,
+    messages::{Part, Tool, ToolStatus, Trigger},
+    threads::{BackgroundKind, Task, TaskStatus},
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
@@ -25,6 +34,7 @@ enum Input {
     Prompt(String),
     Answer(Value),
     Interrupt,
+    Compact,
 }
 
 /// What it writes back.
@@ -35,11 +45,30 @@ enum Output {
     Text(String),
     Thinking(String),
     Tool(Box<Tool>),
-    Ask { id: String, text: String },
-    Allow { id: String, command: String },
+    Ask {
+        id: String,
+        text: String,
+    },
+    Allow {
+        id: String,
+        command: String,
+    },
+    Tasks(Vec<Task>),
+    Suggest(String),
+    Context(u64),
+    Compacted,
+    /// What runs beside its turns.
+    Left(Option<String>),
+    /// It starts a turn by itself.
+    Begin(String),
     Failed(String),
+    Busy(String),
+    Limit(i64),
+    SignedOut,
     Stopped,
-    Done { words: u64 },
+    Done {
+        words: u64,
+    },
 }
 
 pub fn launch(session: &Session) -> Launch {
@@ -84,7 +113,32 @@ impl Codec for Echo {
                     description: None,
                 },
             })),
-            Output::Failed(message) => Event::Done(Outcome::Failed { why: Failure::Other, message }),
+            Output::Tasks(tasks) => Event::Tasks(tasks),
+            Output::Suggest(text) => Event::Suggestion(text),
+            Output::Context(tokens) => Event::Context { tokens, window: Some(1000) },
+            Output::Compacted => {
+                out.event(Event::Context { tokens: 10, window: Some(1000) });
+                let trigger = Trigger::Manual;
+                let part = Part::Compaction { trigger, pre_tokens: None, post_tokens: Some(10), summary: None };
+                Event::Part(Box::new(PartEvent(part)))
+            }
+            Output::Left(work) => Event::Background(
+                work.into_iter()
+                    .map(|description| Background {
+                        id: "echo-left".into(),
+                        kind: BackgroundKind::Shell,
+                        description,
+                        tool_id: None,
+                    })
+                    .collect(),
+            ),
+            Output::Begin(text) => Event::Begin { text, label: None },
+            Output::Failed(message) => failed(Failure::Other, &message),
+            Output::Busy(message) => failed(Failure::Busy, &message),
+            Output::Limit(resets_at) => {
+                failed(Failure::Limit { resets_at: Some(resets_at) }, "You have reached your limit.")
+            }
+            Output::SignedOut => failed(Failure::SignedOut, "401"),
             Output::Stopped => Event::Done(Outcome::Stopped),
             Output::Done { words } => {
                 self.turns += 1;
@@ -103,7 +157,7 @@ impl Codec for Echo {
                 Input::Prompt(text)
             }
             Command::Interrupt => Input::Interrupt,
-            Command::Compact => Input::Prompt(String::new()),
+            Command::Compact => Input::Compact,
             Command::Answer { reply, .. } => Input::Answer(match reply {
                 Reply::Allow { .. } => json!("allowed"),
                 Reply::Deny => json!("denied"),
@@ -118,25 +172,53 @@ impl Codec for Echo {
         Session { permission_mode: to.permission_mode, ..from.clone() } == *to
     }
 
+    /// It reads the next thing once it is done with this one.
+    fn steers(&self) -> bool {
+        false
+    }
+
     fn save(&self) -> Value {
         json!(self)
     }
+}
+
+fn failed(why: Failure, message: &str) -> Event {
+    Event::Done(Outcome::Failed { why, message: message.into() })
+}
+
+/// What it does once it has answered.
+#[derive(Default)]
+struct After {
+    leave: Option<(Duration, String)>,
+    linger: Duration,
 }
 
 /// The agent itself: `boite echo`.
 pub fn run() {
     let mut inputs = stdin().lock().lines().map_while(Result::ok).filter_map(|line| serde_json::from_str(&line).ok());
     say(&Output::Session(format!("echo-{}", std::process::id())));
-    let mut linger = Duration::ZERO;
+    let mut after = After::default();
     while let Some(input) = inputs.next() {
-        if let Input::Prompt(prompt) = input {
-            say(&answer(&prompt, &mut inputs, &mut linger));
+        match input {
+            Input::Prompt(prompt) => say(&answer(&prompt, &mut inputs, &mut after)),
+            Input::Compact => {
+                say(&Output::Compacted);
+                say(&Output::Done { words: 0 });
+            }
+            Input::Answer(_) | Input::Interrupt => {}
+        }
+        if let Some((time, text)) = after.leave.take() {
+            sleep(time);
+            say(&Output::Left(None));
+            say(&Output::Begin("It is over.".into()));
+            say(&Output::Text(text));
+            say(&Output::Done { words: 1 });
         }
     }
-    sleep(linger);
+    sleep(after.linger);
 }
 
-fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>, linger: &mut Duration) -> Output {
+fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>, after: &mut After) -> Output {
     let (mut pause, mut words) = (Duration::from_millis(15), 0);
     // The next answer, or nothing when the turn was interrupted instead.
     let mut wait = |ask: Output| {
@@ -151,8 +233,29 @@ fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>, linger: &mut D
         let (directive, rest) = line.split_once(' ').unwrap_or((line, ""));
         match directive {
             "/slow" => pause = Duration::from_millis(rest.parse().unwrap_or(100)),
-            "/linger" => *linger = Duration::from_millis(rest.parse().unwrap_or(100)),
+            "/linger" => after.linger = Duration::from_millis(rest.parse().unwrap_or(100)),
+            "/leave" => {
+                let (time, text) = rest.split_once(' ').unwrap_or((rest, ""));
+                say(&Output::Left(Some(text.into())));
+                after.leave = Some((Duration::from_millis(time.parse().unwrap_or(100)), text.into()));
+            }
             "/fail" => return Output::Failed(rest.into()),
+            "/busy" => return Output::Busy(rest.into()),
+            "/limit" => return Output::Limit(Time::now().0 + rest.parse::<i64>().unwrap_or(0)),
+            "/signout" => return Output::SignedOut,
+            "/suggest" => say(&Output::Suggest(rest.into())),
+            "/context" => say(&Output::Context(rest.parse().unwrap_or(0))),
+            "/tasks" => say(&Output::Tasks(tasks(rest))),
+            "/wake" => {
+                let (seconds, prompt) = rest.split_once(' ').unwrap_or((rest, ""));
+                say(&Output::Tool(Box::new(Tool {
+                    tool_id: id,
+                    name: "ScheduleWakeup".into(),
+                    input: json!({ "delaySeconds": seconds.parse::<u64>().unwrap_or(60), "prompt": prompt }),
+                    status: ToolStatus::Done,
+                    ..Tool::default()
+                })));
+            }
             "/think" => say(&Output::Thinking(rest.into())),
             "/tool" => {
                 let call = Tool {
@@ -190,6 +293,16 @@ fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>, linger: &mut D
         }
     }
     Output::Done { words }
+}
+
+fn tasks(list: &str) -> Vec<Task> {
+    let status = |index| if index == 0 { TaskStatus::Completed } else { TaskStatus::Pending };
+    let task = |(index, text): (usize, &str)| Task {
+        id: format!("t{}", index + 1),
+        text: text.trim().into(),
+        status: status(index),
+    };
+    list.split(';').enumerate().map(task).collect()
 }
 
 fn say(output: &Output) {

@@ -1,33 +1,44 @@
 //! Turns: a prompt, and the work it starts.
 //!
-//! A turn is queued, then [begins](begin) when its conversation is free, then [ends](finish). What an agent has to be
+//! A turn is queued, then [begins](begin) when its conversation is free, then [ends](ends::end). What an agent has to be
 //! told waits in the journal ([`tell`]) until the [`session`] of its conversation hands it over.
 
+mod alone;
+mod compact;
+mod ends;
+mod restart;
+mod resume;
 mod run;
 mod session;
 
-pub use session::{Sessions, abandon, cut, recover, review};
+pub use alone::wake;
+pub use compact::due as compact_if_full;
+pub use restart::{abandon, recover};
+pub use resume::{due, forget_limits};
+pub use session::{Sessions, cut, review};
 
 use crate::{
-    asks,
+    background,
     error::{Result, refuse},
     messages,
     router::Routes,
+    snooze,
     store::{Db, Row, Tx},
-    threads,
+    tasks, threads,
     timers::{self, Timer},
 };
-use agents::{Command, Prompt};
+use agents::{Command, Outcome, Prompt};
 use api::{
-    Audience, MessageId, ThreadId, Time, TurnId,
-    messages::{Attachment, Head, MessageState, Role},
+    MessageId, ThreadId, Time, TurnId,
+    messages::{Head, MessageState, Part, Role},
     scheduler::{self, Queued, Running, Schedule},
-    threads::{Phase, Thread, ThreadStatus, TitleSource},
+    threads::{Compact, Phase, Thread, ThreadParams, ThreadStatus, TitleSource},
     turns::{
-        Execution, Finished, Start, StartParams, Started, Steer, SteerParams, Steered, Stop, StopParams, Stopped, Turn,
-        TurnStatus, Usage,
+        CancelRetry, Execution, Operation, Recover, Resume, Start, StartParams, Started, Steer, SteerParams, Steered,
+        Stop, StopParams, Stopped, Turn, TurnStatus,
     },
 };
+use ends::{End, end};
 use std::time::Duration;
 
 /// How long a client may repeat a request whose answer it lost.
@@ -51,24 +62,23 @@ pub fn routes(routes: &mut Routes) {
     routes.read::<scheduler::Get>(|view, _| schedule(view));
     routes.write::<Start>(start);
     routes.write::<Steer>(steer);
-    routes.write::<Stop>(|tx, StopParams { thread_id, expected_turn_id }| {
-        let turn =
-            active(tx, thread_id)?.into_iter().find(|turn| expected_turn_id.is_none_or(|expected| expected == turn.id));
-        turn.as_ref().map(|turn| stop(tx, turn)).transpose()?;
-        Ok(Stopped { stopped: turn.is_some() })
-    });
+    routes.write::<Stop>(stop_one);
+    routes.write::<Compact>(compact::compact);
+    routes.write::<Recover>(resume::recover);
+    routes.write::<Resume>(resume::resume);
+    routes.write::<CancelRetry>(resume::cancel);
 }
 
 /// What runs and what waits, across every conversation.
 pub fn schedule(db: &Db) -> Result<Schedule> {
     let mut schedule = Schedule::default();
     for turn in db.rows::<Turn>("WHERE status = 'queued' OR status = 'running' ORDER BY queued", [])? {
-        let Turn { id: turn_id, thread_id, queued_at, started_at, .. } = turn;
+        let Turn { id: turn_id, thread_id, queued_at, started_at, queue_hold, .. } = turn;
         match started_at {
             Some(started_at) => schedule.running.push(Running { turn_id, thread_id, started_at }),
             None => {
                 let position = schedule.queued.len();
-                schedule.queued.push(Queued { turn_id, thread_id, position, queued_at });
+                schedule.queued.push(Queued { turn_id, thread_id, position, queued_at, queue_hold });
             }
         }
     }
@@ -88,44 +98,15 @@ pub fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
         return tx.get(turn);
     }
     let thread = tx.get::<Thread>(asked.thread_id)?;
-    if thread.archived {
-        refuse!("This conversation is archived. Bring it back to write in it.");
-    }
-    if asked.expected_selection_version.is_some_and(|seen| seen != thread.selection_version) {
-        refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
-    }
-    tx.app.providers.get(&thread.provider_id)?.runnable()?;
-
-    let turn = Turn {
-        id: TurnId::new(),
-        thread_id: thread.id,
-        status: TurnStatus::Queued,
-        queued_at: tx.now,
-        started_at: None,
-        finished_at: None,
-        usage: None,
-        error: None,
-        checkpoint: None,
-        execution: Execution {
-            provider_id: thread.provider_id.clone(),
-            account_id: thread.account_id,
-            model: thread.model.clone(),
-            effort: thread.effort.clone(),
-            speed: thread.speed.clone(),
-            permission_mode: thread.permission_mode,
-            session_id: thread.session_id.clone(),
-            session_generation: thread.session_generation,
-            selection_version: thread.selection_version,
-            effective_model: None,
-        },
-    };
+    check(tx, &thread, asked.expected_selection_version)?;
+    let turn = new_turn(&thread, tx.now, None);
     let title = if thread.title_source == TitleSource::Prompt && thread.last_user_message_at.is_none() {
         threads::title(&asked.prompt)
     } else {
         None
     };
     threads::forget_rewound(tx, thread.id)?;
-    say(tx, &turn, asked.prompt, asked.attachments)?;
+    say(tx, &turn, Role::User, &messages::sent(asked.prompt, asked.attachments))?;
     tx.put(&turn)?;
     let now = tx.now;
     tx.edit(thread.id, |thread: &mut Thread| {
@@ -137,22 +118,57 @@ pub fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
         }
     })?;
     remember(tx, asked.client_request_id.as_deref(), turn.id)?;
+    snooze::end(tx, thread.id)?;
+    tasks::dismiss(tx, thread.id)?;
     pump(tx, thread.id)?;
     tx.get(turn.id)
 }
 
-/// Adds a person's message to the conversation.
-fn say(tx: &mut Tx, turn: &Turn, text: String, attachments: Vec<Attachment>) -> Result<()> {
-    let state = MessageState::Complete;
-    let head = Head {
-        id: MessageId::new(),
-        thread_id: turn.thread_id,
-        turn_id: turn.id,
-        role: Role::User,
-        state,
-        created_at: tx.now,
-    };
-    messages::add(tx, head, &messages::sent(text, attachments)).map(drop)
+/// Refuses a turn that could not run.
+fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
+    if thread.archived {
+        refuse!("This conversation is archived. Bring it back to write in it.");
+    }
+    if seen.is_some_and(|seen| seen != thread.selection_version) {
+        refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
+    }
+    db.app.providers.get(&thread.provider_id)?.runnable().map(drop)
+}
+
+fn new_turn(thread: &Thread, now: Time, operation: Option<Operation>) -> Turn {
+    Turn {
+        id: TurnId::new(),
+        thread_id: thread.id,
+        status: TurnStatus::Queued,
+        queued_at: now,
+        started_at: None,
+        finished_at: None,
+        usage: None,
+        error: None,
+        checkpoint: None,
+        queue_hold: None,
+        execution: Execution {
+            provider_id: thread.provider_id.clone(),
+            account_id: thread.account_id,
+            model: thread.model.clone(),
+            effort: thread.effort.clone(),
+            speed: thread.speed.clone(),
+            permission_mode: thread.permission_mode,
+            session_id: thread.session_id.clone(),
+            session_generation: thread.session_generation,
+            selection_version: thread.selection_version,
+            effective_model: None,
+            operation,
+            automatic: None,
+        },
+    }
+}
+
+/// Adds to the conversation what a turn is about: the words of a person, or of the core.
+fn say(tx: &mut Tx, turn: &Turn, role: Role, parts: &[Part]) -> Result<()> {
+    let (thread_id, state) = (turn.thread_id, MessageState::Complete);
+    let head = Head { id: MessageId::new(), thread_id, turn_id: turn.id, role, state, created_at: tx.now };
+    messages::add(tx, head, parts).map(drop)
 }
 
 /// The turn a request already made, when a client that lost the answer repeats it.
@@ -188,25 +204,51 @@ fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
         return Ok(Steered { accepted: false });
     }
     let prompt = Prompt { text: asked.prompt.clone(), attachments: asked.attachments.clone() };
-    say(tx, &turn, asked.prompt, asked.attachments)?;
+    say(tx, &turn, Role::User, &messages::sent(asked.prompt, asked.attachments))?;
     remember(tx, Some(&asked.client_request_id), turn.id)?;
     tell(tx, turn.thread_id, &Command::Steer(prompt))?;
     Ok(Steered { accepted: true })
 }
 
-/// Ends a turn that waits, or asks the agent of one that runs to end it.
-fn stop(tx: &mut Tx, turn: &Turn) -> Result<()> {
-    // Until somebody has its prompt, there is no agent to ask.
-    let untold = "SELECT 1 FROM commands WHERE thread = ?1 AND data LIKE '{\"Prompt\"%'";
-    if turn.status == TurnStatus::Queued || tx.one::<i64>(untold, [turn.thread_id])?.is_some() {
-        return finish(tx, turn.id, TurnStatus::Stopped, None, None);
+fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopParams) -> Result<Stopped> {
+    let turns = active(tx, thread_id)?;
+    if let Some(turn) = turns.iter().find(|turn| expected_turn_id.is_none_or(|expected| expected == turn.id)) {
+        stop(tx, turn)?;
+        return Ok(Stopped { stopped: true });
     }
-    tell(tx, turn.thread_id, &Command::Interrupt)
+    let stopped = turns.is_empty() && expected_turn_id.is_none() && stop_rest(tx, thread_id)?;
+    Ok(Stopped { stopped })
+}
+
+/// Ends a turn, or has the agent that works on it do so.
+fn stop(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    let at_work = "SELECT 1 FROM runs WHERE id = ?1 AND data ->> 'turn' = ?2";
+    if tx.one::<i64>(at_work, (turn.thread_id, turn.id))?.is_some() {
+        return tell(tx, turn.thread_id, &Command::Interrupt);
+    }
+    tx.edit(turn.thread_id, |thread: &mut Thread| thread.retry = None)?;
+    end(tx, turn.id, End::Said(Outcome::Stopped), None)
+}
+
+/// Ends what goes on in a conversation without a turn.
+fn stop_rest(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
+    let Thread { background_work, wake, .. } = tx.get(thread)?;
+    if background_work.is_some() {
+        tell(tx, thread, &Command::Interrupt)?;
+    }
+    if wake.is_some() {
+        tx.edit(thread, |thread: &mut Thread| thread.wake = None)?;
+    }
+    let cancelled = resume::cancel(tx, ThreadParams { thread_id: thread })?.cancelled;
+    Ok(cancelled || background_work.is_some() || wake.is_some())
 }
 
 pub fn stop_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    // Nobody is left to say these to, and no turn is to be made of them.
+    tx.execute("DELETE FROM commands WHERE thread = ?1 AND data LIKE '{\"Steer\"%'", [thread])?;
     // The ones that wait first, or the end of the one that runs would start them.
-    active(tx, thread)?.iter().rev().try_for_each(|turn| stop(tx, turn))
+    active(tx, thread)?.iter().rev().try_for_each(|turn| stop(tx, turn))?;
+    stop_rest(tx, thread).map(drop)
 }
 
 /// Leaves something for the agent of a conversation. It is told as soon as this is true, however often the core stops.
@@ -218,13 +260,25 @@ pub fn tell(tx: &mut Tx, thread: ThreadId, command: &Command) -> Result<()> {
 
 /// Begins the next turn of a conversation, unless one still runs.
 fn pump(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    match active(tx, thread)?.first() {
+    match active(tx, thread)?.iter().find(|turn| turn.queue_hold.is_none()) {
         Some(turn) if turn.status == TurnStatus::Queued => begin(tx, turn.id),
         _ => Ok(()),
     }
 }
 
 fn begin(tx: &mut Tx, turn: TurnId) -> Result<()> {
+    let turn = started(tx, turn)?;
+    run::progress(tx, turn.thread_id, turn.id, Phase::Starting, None, tx.now);
+    let mut command = opening(tx, &turn)?;
+    if let Command::Prompt(prompt) = &mut command
+        && let Some(lost) = background::take_loss(tx, turn.thread_id)?
+    {
+        prompt.text = format!("{lost}\n\n{}", prompt.text);
+    }
+    tell(tx, turn.thread_id, &command)
+}
+
+fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
     let now = tx.now;
     let turn = tx.edit(turn, |turn: &mut Turn| {
         turn.status = TurnStatus::Running;
@@ -234,50 +288,16 @@ fn begin(tx: &mut Tx, turn: TurnId) -> Result<()> {
         thread.status = ThreadStatus::Running;
         thread.running_since = Some(now);
     })?;
+    resume::begun(tx, &turn)?;
+    tasks::suggest(tx, turn.thread_id, None)?;
     tx.emit(&Started(turn.clone()));
-    run::progress(tx, turn.thread_id, turn.id, Phase::Starting, None, now);
-    let prompt = messages::prompt(tx, turn.id)?;
-    tell(tx, turn.thread_id, &Command::Prompt(prompt))
+    Ok(turn)
 }
 
-/// A turn is over, and its conversation is free for the next one.
-fn finish(tx: &mut Tx, turn: TurnId, status: TurnStatus, error: Option<String>, usage: Option<Usage>) -> Result<()> {
-    let now = tx.now;
-    let turn = tx.edit(turn, |turn: &mut Turn| {
-        turn.status = status;
-        turn.finished_at = Some(now);
-        turn.error = error;
-        turn.usage = usage;
-    })?;
-    let thread = turn.thread_id;
-    if turn.started_at.is_some() {
-        asks::withdraw(tx, thread, None)?;
-        messages::close(
-            tx,
-            turn.id,
-            if status == TurnStatus::Error { MessageState::Error } else { MessageState::Complete },
-        )?;
-        // What it had yet to be told was about this turn.
-        tx.execute("DELETE FROM commands WHERE thread = ?1", [thread])?;
-        tx.live(move |live| live.clear(thread));
+/// What the agent of a turn is told first.
+fn opening(db: &Db, turn: &Turn) -> Result<Command> {
+    match turn.execution.operation {
+        Some(Operation::Compact) => Ok(Command::Compact),
+        Some(Operation::Background | Operation::Resume) | None => Ok(Command::Prompt(messages::prompt(db, turn.id)?)),
     }
-    tx.emit(&Finished(turn));
-
-    let rest = active(tx, thread)?;
-    let seen = tx.app.hub.lock().is_watched(Audience::Watchers(thread));
-    tx.edit(thread, |thread: &mut Thread| {
-        thread.updated_at = now;
-        if rest.first().is_some_and(|turn| turn.status == TurnStatus::Running) {
-            return;
-        }
-        thread.status = match status {
-            _ if !rest.is_empty() => ThreadStatus::Queued,
-            TurnStatus::Error => ThreadStatus::Error,
-            _ => ThreadStatus::Idle,
-        };
-        thread.running_since = None;
-        thread.open_questions = 0;
-        thread.unread = !seen;
-    })?;
-    pump(tx, thread)
 }

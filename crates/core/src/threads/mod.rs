@@ -12,13 +12,14 @@ pub use away::tidy;
 pub use branch::forget as forget_rewound;
 
 use crate::{
-    App, asks,
+    App, asks, background,
     error::{Error, Result, refuse},
     hub::{ClientId, Live, Running},
     messages,
     router::Routes,
+    snooze,
     store::{Db, Row, Tx, View},
-    stub, turns,
+    stub, tasks, turns,
 };
 use api::{
     Audience::Watchers,
@@ -32,7 +33,7 @@ use api::{
     threads::{
         Archive, Changes, ChangesParams, Create, CreateFromPrompt, CreateParams, Created, Cursor, Get, GetParams, List,
         ListChanges, ListParams, MarkRead, MarkReadParams, Opened, Pin, PinParams, Remove, Retitle, Shown, Snapshot,
-        Stats, StatsAnswer, Subscribe, Thread, ThreadParams, ThreadStatus, TitleSource, Unsubscribe, Update,
+        Snooze, Stats, StatsAnswer, Subscribe, Thread, ThreadParams, ThreadStatus, TitleSource, Unsubscribe, Update,
         UpdateParams, Updated,
     },
     trash::{Deleted, Restore},
@@ -69,6 +70,10 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Create>(create);
     routes.write::<Update>(update);
     routes.write::<Archive>(away::archive);
+    routes.write::<Snooze>(|tx, asked| {
+        snooze::snooze(tx, asked)?;
+        edit(tx, asked.thread_id, |_| {})
+    });
     routes.write::<Pin>(|tx, PinParams { thread_id, pinned }| {
         edit(tx, thread_id, |thread| thread.pinned = pinned.unwrap_or(true))
     });
@@ -170,11 +175,16 @@ fn snapshot(db: &Db, live: &Live, asked: GetParams) -> Result<Json<Snapshot>> {
     let turns =
         "WHERE thread = ?1 AND (status IN ('queued', 'running') OR id IN (SELECT turn FROM messages WHERE thread = ?1
                  AND seq >= coalesce((SELECT seq FROM messages WHERE id = ?2), 0))) ORDER BY queued";
+    let running = background::running(db, thread)?;
     let opened = Shown {
         messages: page.messages,
         messages_before: page.before,
         turns: db.rows::<Turn>(turns, (thread, page.before))?,
         commands: db.document(&commands(thread))?,
+        background: running.iter().map(|record| record.task.clone()).collect(),
+        background_history: [background::ended(db, thread)?, running].concat(),
+        activity: tasks::activity(db, thread)?,
+        suggestion: tasks::suggestion(db, thread)?,
         opened: asked.open.map(|_| waiting(db, thread)).transpose()?,
     };
     let row = shown(&row, live.get(thread));
@@ -226,6 +236,11 @@ fn create(tx: &mut Tx, asked: CreateParams) -> Result<Json<Thread>> {
         pinned: false,
         done_at: None,
         archived_at: None,
+        snoozed_until: None,
+        wake: None,
+        retry: None,
+        recovery: None,
+        background_work: None,
         last_user_message_at: None,
         created_at: tx.now,
         updated_at: tx.now,

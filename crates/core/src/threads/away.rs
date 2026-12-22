@@ -41,6 +41,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
         thread.archived_at = archived.then(|| thread.archived_at.unwrap_or(now));
         thread.done_at = (archived && only_if_idle).then(|| thread.done_at.unwrap_or(now));
         thread.archived = archived;
+        thread.snoozed_until = None;
     })?;
     tidy(tx)?;
     Ok(row)
@@ -61,7 +62,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
     for id in family(tx, root)? {
         turns::cut(tx, id)?;
         // Or it would leave again the moment it comes back.
-        let thread = Thread { done_at: None, ..tx.get(id)? };
+        let thread = Thread { done_at: None, snoozed_until: None, ..tx.get(id)? };
         let sql = "INSERT INTO trash (id, data, root, at) VALUES (?1, ?2, ?3, ?4)";
         tx.execute(sql, (id, serde_json::to_string(&thread)?, root, now))?;
         tx.remove::<Thread>(id)?;
@@ -125,7 +126,7 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
 fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     super::branch::forget(tx, thread)?;
     messages::remove_all(tx, thread)?;
-    tx.execute("DELETE FROM documents WHERE id = ?1", [super::commands(thread)])?;
+    tx.execute("DELETE FROM documents WHERE id LIKE '%/' || ?1", [thread])?;
     tx.execute("DELETE FROM trash WHERE id = ?1", [thread])?;
     tx.emit(&Removed { thread_id: thread, undoable: None });
     tx.emit(&DeletionsUpdated {});

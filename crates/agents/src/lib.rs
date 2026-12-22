@@ -35,6 +35,11 @@ pub trait Codec: Send {
         false
     }
 
+    /// Whether the agent hears a [`Command::Steer`] before its turn ends. If not, it is kept for the next one.
+    fn steers(&self) -> bool {
+        true
+    }
+
     /// Everything it takes to go on from here in another process: [`Protocol::resume`] reads it back.
     fn save(&self) -> Value;
 }

@@ -4,13 +4,14 @@ use crate::{
     AccountId,
     Audience::{Everyone, Watchers},
     DEVICE, Done, Json, MessageId, OWNER, ProjectId, ThreadId, Time, TurnId,
+    activity::{Activity, Suggestion},
     branches::ForkOrigin,
     call::{events, methods},
     messages::Message,
     none,
     permissions::Permission,
     questions::Question,
-    turns::Turn,
+    turns::{Recovery, Retry, Turn},
 };
 use serde::{Deserialize, Serialize};
 
@@ -65,6 +66,21 @@ pub struct Thread {
     pub done_at: Option<Time>,
     #[serde(default, skip_serializing_if = "none")]
     pub archived_at: Option<Time>,
+    /// Off the lists until then.
+    #[serde(default)]
+    pub snoozed_until: Option<Time>,
+    /// When its agent asked to be woken.
+    #[serde(default)]
+    pub wake: Option<Wake>,
+    /// What the core will try again by itself.
+    #[serde(default)]
+    pub retry: Option<Retry>,
+    /// The last turn, when it was cut and can go on.
+    #[serde(default)]
+    pub recovery: Option<Recovery>,
+    /// What its agent left running.
+    #[serde(default)]
+    pub background_work: Option<BackgroundWork>,
     #[serde(default)]
     pub last_user_message_at: Option<Time>,
     pub created_at: Time,
@@ -170,6 +186,58 @@ pub enum BackgroundKind {
     Other,
 }
 
+/// What a row says of all that runs in the background.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BackgroundWork {
+    pub kinds: Vec<BackgroundKind>,
+    pub since: Time,
+}
+
+/// One of them as it was last seen, running or not.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundRecord {
+    #[serde(flatten)]
+    pub task: BackgroundTask,
+    pub thread_id: ThreadId,
+    pub provider_id: String,
+    pub session_generation: u64,
+    /// The turn that started it.
+    pub parent_turn_id: Option<TurnId>,
+    pub state: BackgroundState,
+    pub observed_at: Time,
+    pub finished_at: Option<Time>,
+    pub reason: Option<BackgroundEnd>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BackgroundState {
+    Running,
+    /// Its agent no longer tells of it, and did not say how it went.
+    Ended,
+    Cancelled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BackgroundEnd {
+    NoLongerReported,
+    SessionEnded,
+    CoreRestarted,
+}
+
+/// A turn the agent asked for, at a moment it chose.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Wake {
+    pub at: Time,
+    pub prompt: String,
+    pub reason: Option<String>,
+    /// The turn that asked.
+    pub turn_id: TurnId,
+}
+
 /// A line of the agent's own to-do list.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Task {
@@ -207,6 +275,10 @@ methods! {
     Pin = "threads.pin" (PinParams) -> Json<Thread>, DEVICE;
     Remove = "threads.remove" (ThreadParams) -> Done, DEVICE;
     MarkRead = "threads.markRead" (MarkReadParams) -> Done, DEVICE;
+    /// Off the lists until a moment, or back at once with `null`.
+    Snooze = "threads.snooze" (SnoozeParams) -> Json<Thread>, DEVICE;
+    /// Has the agent summarise the conversation to free its window: a turn like another.
+    Compact = "threads.compact" (CompactParams) -> Turn, DEVICE;
     /// Names it again after its first prompt.
     Retitle = "threads.retitle" (ThreadParams) -> Json<Thread>, DEVICE;
     Stats = "threads.stats" (ThreadParams) -> StatsAnswer, DEVICE;
@@ -292,6 +364,14 @@ pub struct Shown {
     pub messages_before: Option<MessageId>,
     pub turns: Vec<Turn>,
     pub commands: Vec<Command>,
+    #[serde(default)]
+    pub background: Vec<BackgroundTask>,
+    #[serde(default)]
+    pub background_history: Vec<BackgroundRecord>,
+    #[serde(default)]
+    pub activity: Activity,
+    #[serde(default)]
+    pub suggestion: Option<Suggestion>,
     /// Only for a client that [opens](GetParams::open) it, which takes this for its subscription.
     #[serde(default, skip_serializing_if = "none")]
     pub opened: Option<Opened>,
@@ -350,7 +430,7 @@ pub struct UpdateParams {
 }
 
 /// Tells a field that is `null` from one that is absent.
-mod given {
+pub(crate) mod given {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     pub fn serialize<S: Serializer, T: Serialize>(value: &Option<Option<T>>, to: S) -> Result<S::Ok, S::Error> {
@@ -428,6 +508,21 @@ pub struct PinParams {
     pub pinned: Option<bool>,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnoozeParams {
+    pub thread_id: ThreadId,
+    pub until: Option<Time>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactParams {
+    pub thread_id: ThreadId,
+    #[serde(default, skip_serializing_if = "none")]
+    pub expected_selection_version: Option<u64>,
+}
+
 events! {
     Updated = "thread.updated", |_| Everyone, DEVICE;
     Created = "thread.created", |_| Everyone, DEVICE;
@@ -435,6 +530,7 @@ events! {
     LoadChanged = "thread.load", |_| Everyone, DEVICE;
     ProgressChanged = "thread.progress", |_| Everyone, DEVICE;
     CommandsChanged = "thread.commands", |event| Watchers(event.thread_id), DEVICE;
+    BackgroundChanged = "thread.background", |event| Watchers(event.thread_id), DEVICE;
 }
 
 /// A row changed. It carries the row as written, so that it is serialised once for the journal and the clients.
@@ -472,4 +568,12 @@ pub struct ProgressChanged {
 pub struct CommandsChanged {
     pub thread_id: ThreadId,
     pub commands: Vec<Command>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundChanged {
+    pub thread_id: ThreadId,
+    pub tasks: Vec<BackgroundTask>,
+    pub history: Vec<BackgroundRecord>,
 }

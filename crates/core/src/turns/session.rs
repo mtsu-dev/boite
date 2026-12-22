@@ -2,18 +2,28 @@
 //!
 //! It takes what the core [left](super::tell) for the agent, has the codec put it in the agent's words, and does the
 //! same the other way with what the agent writes. The journal hears of everything first: whatever moment the core
-//! stops at, [`recover`] goes on from there.
+//! stops at, the [next one](super::restart) goes on from there.
 
-use super::{Turn, active, finish, run::Run, stop_all};
+use super::{
+    Turn, active,
+    ends::{Again, End, end},
+    run::Run,
+    stop_all,
+};
 use crate::{
-    App,
+    App, background,
     error::{Error, Result, log},
     settings::settings,
     store::{Db, Tx},
 };
-use agents::{Codec, Command, Env, Failure, Out, Outcome, Protocol, Session};
+use agents::{Codec, Command, Env, Out, Protocol, Session};
 use anyhow::anyhow;
-use api::{ThreadId, accounts::Account, threads::Thread, turns::TurnStatus};
+use api::{
+    ThreadId,
+    accounts::Account,
+    threads::{BackgroundEnd, Thread},
+    turns::TurnStatus,
+};
 use bytes::{Buf, Bytes, BytesMut};
 use futures_util::FutureExt;
 use host::{Child, Exit, Host, Output, Spec, Status};
@@ -33,6 +43,10 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// Lines read in one change, so that the others do not wait behind a long replay.
 const MOUTHFUL: usize = 1 << 20;
 
+/// What is told to an agent at rest: it opens a turn, and starts a process if there is none.
+const OPENING: &str = "(data LIKE '{\"Prompt\"%' OR data = '\"Compact\"')";
+const STEER: &str = "data LIKE '{\"Steer\"%'";
+
 /// The conversations whose agent runs.
 pub type Sessions = HashMap<ThreadId, Followed>;
 
@@ -40,6 +54,13 @@ pub type Sessions = HashMap<ThreadId, Followed>;
 pub struct Followed {
     bell: Arc<Notify>,
     task: AbortHandle,
+}
+
+impl Followed {
+    /// Nobody listens to the agent any more. The next core will.
+    pub fn leave(self) {
+        self.task.abort();
+    }
 }
 
 /// Something waits for the agent of a conversation: it is told now, and started if it has to be.
@@ -59,58 +80,24 @@ pub fn review(tx: &mut Tx, thread: ThreadId) {
 /// Ends at once whatever works in a conversation that goes away.
 pub fn cut(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     stop_all(tx, thread)?;
-    if tx.find::<Run>(thread).is_ok_and(|run| run.is_some()) {
-        tx.edit(thread, |run: &mut Run| run.interrupted = true)?;
+    if let Ok(Some(mut run)) = tx.find::<Run>(thread) {
+        run.interrupted = true;
+        background::cancel(tx, thread, &mut run.background)?;
+        tx.put(&run)?;
     }
     // Its task first, or it would take the end of its process for an accident.
     tx.then(move |app| {
         if let Some(followed) = app.sessions.lock().remove(&thread) {
-            followed.task.abort();
+            followed.leave();
         }
     });
-    lost(tx, thread, "This conversation was deleted.")?;
+    lost(tx, thread, "This conversation was deleted.", Again::IfAsked)?;
     tx.execute("DELETE FROM commands WHERE thread = ?1", [thread]).map(drop)
-}
-
-/// The core ends and its agents with it. The next one finds each conversation as it is now.
-pub fn abandon(app: &App) {
-    app.sessions.lock().drain().for_each(|(_, followed)| followed.task.abort());
-}
-
-/// Goes on with every agent the last core left, and with everything it had to tell them.
-pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
-    let mut survivors: HashMap<_, _> = survivors.into_iter().map(|status| (status.child, status)).collect();
-    let rows = app.read(|view| {
-        view.all("SELECT id, data FROM runs", [], |row| Ok((row.get::<_, ThreadId>(0)?, row.get::<_, String>(1)?)))
-    })?;
-    for (thread, data) in rows {
-        let run = serde_json::from_str::<Run>(&data).ok();
-        let idle = run.as_ref().is_some_and(|run| run.turn.is_none());
-        match run.and_then(|run| Some((survivors.remove(&run.child)?, run))) {
-            Some((status, run)) => {
-                app.sessions.lock().insert(thread, follow(app, thread, Some((run, status))));
-            }
-            // It had nothing to do. What waits for it starts another.
-            None if idle => app.write(|tx| tx.remove::<Run>(thread).map(drop))?,
-            None => {
-                let why = "Boite was restarted, and the agent did not survive it.";
-                if let Err(error) = app.write(|tx| lost(tx, thread, why)) {
-                    log!("{thread}: could not be closed: {error:?}");
-                }
-            }
-        }
-    }
-    // Nobody knows them any more.
-    survivors.into_keys().for_each(|child| app.host.discard(child));
-    for thread in app.read(|view| view.all("SELECT DISTINCT thread FROM commands", [], |row| row.get(0)))? {
-        wake(app, thread);
-    }
-    Ok(())
 }
 
 /// Starts the task of a conversation, which stays to see it end. Whoever calls this holds the lock of the list of
 /// sessions, so there never are two of them.
-fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) -> Followed {
+pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) -> Followed {
     let bell = Arc::new(Notify::new());
     let hears = bell.clone();
     let task = tokio::spawn(async move {
@@ -122,7 +109,7 @@ fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) -> F
             if let Error::Internal(error) = error {
                 log!("{thread}: {error:?}");
             }
-            app.write(|tx| lost(tx, thread, &why))
+            app.write(|tx| lost(tx, thread, &why, Again::IfAsked))
         });
         // What came as it left rang a bell nobody hears any more. From here on, it starts another agent by itself.
         app.sessions.lock().remove(&thread);
@@ -136,15 +123,18 @@ fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) -> F
 }
 
 /// The agent of a conversation is gone, and did not say why: its turn ends with the reason.
-fn lost(tx: &mut Tx, thread: ThreadId, why: &str) -> Result<()> {
+pub fn lost(tx: &mut Tx, thread: ThreadId, why: &str, again: Again) -> Result<()> {
+    let cut = || End::Cut { why: why.into(), again };
     let running = active(tx, thread)?.into_iter().find(|turn| turn.status == TurnStatus::Running);
+    let waits = tx.find::<Thread>(thread)?.is_some_and(|thread| thread.retry.is_some());
     match tx.find::<Run>(thread) {
         Ok(Some(mut run)) => {
             let child = run.child;
             tx.then(move |app| app.host.discard(child));
+            background::lose(tx, thread, &mut run.background, BackgroundEnd::CoreRestarted)?;
             if let Some(turn) = run.turn {
                 run.recall(tx)?;
-                run.end(tx, turn, failed(why))?;
+                run.end(tx, turn, cut())?;
             }
         }
         Ok(None) => {}
@@ -152,20 +142,18 @@ fn lost(tx: &mut Tx, thread: ThreadId, why: &str) -> Result<()> {
     }
     tx.remove::<Run>(thread)?;
     // Its agent had not even been told.
-    if let Some(turn) = running
+    if let Some(turn) = running.filter(|_| !waits)
         && tx.get::<Turn>(turn.id)?.status == TurnStatus::Running
     {
-        finish(tx, turn.id, TurnStatus::Error, Some(why.into()), None)?;
+        end(tx, turn.id, cut(), None)?;
     }
     Ok(())
 }
 
-fn failed(why: &str) -> Outcome {
-    Outcome::Failed { why: Failure::Other, message: why.into() }
-}
-
+/// Whether something waits that needs an agent. The rest is only for one that already runs.
 fn is_waiting(db: &Db, thread: ThreadId) -> Result<bool> {
-    Ok(db.one::<i64>("SELECT 1 FROM commands WHERE thread = ?1 LIMIT 1", [thread])?.is_some())
+    let sql = format!("SELECT 1 FROM commands WHERE thread = ?1 AND {OPENING} LIMIT 1");
+    Ok(db.one::<i64>(&sql, [thread])?.is_some())
 }
 
 /// What the running turn of a conversation wants its agent started with.
@@ -258,9 +246,10 @@ impl Agent {
         let mut out = Out::default();
         let started = app.write(|tx| {
             // Whatever comes before a prompt was for an agent that is already gone.
-            let prompt = "SELECT seq FROM commands WHERE thread = ?1 AND data LIKE '{\"Prompt\"%' ORDER BY seq LIMIT 1";
-            let first = tx.one::<i64>(prompt, [thread])?;
-            tx.execute("DELETE FROM commands WHERE thread = ?1 AND seq < ?2", (thread, first.unwrap_or(i64::MAX)))?;
+            let opening = format!("SELECT min(seq) FROM commands WHERE thread = ?1 AND {OPENING}");
+            let first = tx.one::<Option<i64>>(&opening, [thread])?.flatten();
+            let gone = format!("DELETE FROM commands WHERE thread = ?1 AND seq < ?2 AND NOT {STEER}");
+            tx.execute(&gone, (thread, first.unwrap_or(i64::MAX)))?;
             if first.is_none() {
                 return Ok(None);
             }
@@ -327,12 +316,13 @@ impl Agent {
             let thread = tx.get::<Thread>(run.thread)?;
             // Put away, or gone back to before what this one knows.
             full = full || thread.archived || thread.session_generation != run.generation;
-            let sql = "SELECT seq, data FROM commands WHERE thread = ?1 ORDER BY seq";
-            let waiting = tx.all(sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
+            // What a person adds comes after what it is added to.
+            let sql = format!("SELECT seq, data FROM commands WHERE thread = ?1 ORDER BY {STEER}, seq");
+            let waiting = tx.all(&sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
             for (seq, data) in waiting {
                 let command = serde_json::from_str(&data)?;
                 match &command {
-                    Command::Prompt(_) => {
+                    Command::Prompt(_) | Command::Compact => {
                         full = full || !run.takes(codec, wanted(app, tx, run.thread)?, &mut out);
                         if full {
                             // Another process will have it.
@@ -340,8 +330,17 @@ impl Agent {
                         }
                         run.turn = active(tx, run.thread)?.first().map(|turn| turn.id);
                     }
+                    Command::Interrupt if run.turn.is_none() => {
+                        // All it still has is what it left running, which goes with it.
+                        full = true;
+                        tx.execute("DELETE FROM commands WHERE seq = ?1", [seq])?;
+                        background::cancel(tx, run.thread, &mut run.background)?;
+                        continue;
+                    }
                     Command::Interrupt => run.interrupted = true,
-                    Command::Steer(_) | Command::Answer { .. } | Command::Compact => {}
+                    // It stays, for the turn or for the next.
+                    Command::Steer(_) if run.turn.is_none() || !codec.steers() => continue,
+                    Command::Steer(_) | Command::Answer { .. } => {}
                 }
                 codec.command(command, &mut out);
                 tx.execute("DELETE FROM commands WHERE seq = ?1", [seq])?;
@@ -424,6 +423,7 @@ impl Agent {
             let save = tx.wrote || far || !stdin.is_empty();
             if save {
                 run.codec = codec.save();
+                run.seen = tx.now;
                 tx.put(run)?;
             }
             Ok((save, stdin))
@@ -510,7 +510,11 @@ impl Agent {
         }
         let exit = self.exit.unwrap_or_default();
         let complaint = self.complaint.trim();
+        // Not one that failed: one that nobody can say anything of, because its host went away.
+        let vanished = self.run.read > 0 && exit.code.is_none() && exit.signal.is_none();
+        let again = if vanished { Again::Alone } else { Again::IfAsked };
         self.app.write(|tx| {
+            background::lose(tx, self.run.thread, &mut self.run.background, BackgroundEnd::SessionEnded)?;
             if let Some(turn) = self.run.turn {
                 let how = exit.code.map(|code| format!("code {code}"));
                 let why = match how.or_else(|| exit.signal.map(|signal| format!("signal {signal}"))) {
@@ -520,7 +524,7 @@ impl Agent {
                     Some(how) => format!("The agent ended with {how}: {complaint}"),
                     None => format!("The agent could not run: {complaint}"),
                 };
-                self.run.end(tx, turn, failed(&why))?;
+                self.run.end(tx, turn, End::Cut { why, again })?;
             }
             tx.remove::<Run>(self.run.thread).map(drop)
         })?;

@@ -8,6 +8,7 @@
 
 mod accounts;
 mod asks;
+mod background;
 mod error;
 mod hub;
 mod messages;
@@ -17,8 +18,10 @@ mod router;
 mod search;
 pub mod server;
 mod settings;
+mod snooze;
 mod store;
 mod stub;
+mod tasks;
 mod threads;
 mod timers;
 mod turns;
@@ -83,6 +86,7 @@ fn routes() -> Routes {
     providers::routes(&mut routes);
     search::routes(&mut routes);
     settings::routes(&mut routes);
+    tasks::routes(&mut routes);
     threads::routes(&mut routes);
     turns::routes(&mut routes);
     routes

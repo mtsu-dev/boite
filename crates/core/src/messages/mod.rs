@@ -16,12 +16,14 @@ use crate::{
 };
 use agents::Prompt;
 use api::{
-    Json, MessageId, ThreadId, TurnId, merge,
+    Json, MessageId, ThreadId, Time, TurnId, merge,
     messages::{
-        Attachment, Completed, File, Head, List, ListParams, Message, MessageState, Page, Part, PartChanged, Started,
-        Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput, ToolOutputAnswer, ToolParams, ToolPart,
+        Attachment, Completed, File, Head, List, ListParams, Message, MessageState, Page, Part, PartChanged, Role,
+        Started, Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput, ToolOutputAnswer, ToolParams,
+        ToolPart,
     },
     threads::Thread,
+    turns::Turn,
 };
 use rusqlite::Params;
 
@@ -87,6 +89,49 @@ pub fn close(tx: &mut Tx, turn: TurnId, state: MessageState) -> Result<()> {
         tx.emit(&Completed { thread_id: head.thread_id, message_id: head.id, state });
     }
     Ok(())
+}
+
+/// Says in a turn why it failed: at the end of its answer, or instead of one.
+pub fn fail(tx: &mut Tx, turn: &Turn, why: &str) -> Result<()> {
+    let part = Part::Error { message: why.into() };
+    let open = "SELECT max(seq) FROM messages WHERE turn = ?1 AND data ->> 'state' = 'streaming'";
+    let Some(message) = tx.one::<Option<i64>>(open, [turn.id])?.flatten() else {
+        let (thread_id, role, state) = (turn.thread_id, Role::Assistant, MessageState::Streaming);
+        let head = Head { id: MessageId::new(), thread_id, turn_id: turn.id, role, state, created_at: tx.now };
+        return add(tx, head, &[part]).map(drop);
+    };
+    let index = tx.one::<u32>("SELECT count(*) FROM parts WHERE message = ?1", [message])?.unwrap_or_default() as usize;
+    let Head { thread_id, id: message_id, .. } = head(tx, message)?;
+    let part = put(tx, Place { message, index }, &part)?;
+    tx.emit(&PartChanged { thread_id, message_id, part_index: index, part });
+    Ok(())
+}
+
+/// Whether the agent said anything in a turn.
+pub fn answered(db: &Db, turn: TurnId) -> Result<bool> {
+    let sql = "SELECT 1 FROM messages JOIN parts ON message = messages.seq WHERE turn = ?1
+        AND messages.data ->> 'role' = 'assistant' AND head ->> 'type' <> 'error' LIMIT 1";
+    Ok(db.one::<i64>(sql, [turn])?.is_some())
+}
+
+/// The last things a person said in a turn, oldest first.
+pub fn last_said(db: &Db, turn: TurnId, count: i64) -> Result<Vec<i64>> {
+    let sql = "SELECT seq FROM messages WHERE turn = ?1 AND data ->> 'role' = 'user' ORDER BY seq DESC LIMIT ?2";
+    let mut said = db.all(sql, (turn, count), |row| row.get(0))?;
+    said.reverse();
+    Ok(said)
+}
+
+/// Makes a message the prompt of another turn, and tells when it was said.
+pub fn move_to(tx: &mut Tx, message: i64, turn_id: TurnId) -> Result<Time> {
+    let head = Head { turn_id, ..head(tx, message)? };
+    tx.execute("UPDATE messages SET data = ?2 WHERE seq = ?1", (message, serde_json::to_string(&head)?))?;
+    let read = |row: &rusqlite::Row<'_>| row.get::<_, String>(0);
+    let parts = tx.all("SELECT head FROM parts WHERE message = ?1 ORDER BY idx", [message], read)?;
+    let parts = parts.into_iter().map(Json::trusted).collect();
+    let said = head.created_at;
+    tx.emit(&Started(Message { head, parts }));
+    Ok(said)
 }
 
 pub fn head(db: &Db, message: i64) -> Result<Head> {

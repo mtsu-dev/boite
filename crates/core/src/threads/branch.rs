@@ -102,6 +102,7 @@ fn go_on(
         thread.session_generation += 1;
         thread.context = context;
         thread.status = ThreadStatus::Idle;
+        (thread.retry, thread.recovery, thread.wake) = (None, None, None);
         thread.updated_at = now;
     })?;
     turns::review(tx, id);
@@ -152,6 +153,11 @@ pub fn fork(tx: &mut Tx, ForkParams { point, worktree }: ForkParams) -> Result<J
         archived_at: None,
         done_at: None,
         pinned: false,
+        snoozed_until: None,
+        wake: None,
+        retry: None,
+        recovery: None,
+        background_work: None,
         created_at: tx.now,
         updated_at: tx.now,
         ..source

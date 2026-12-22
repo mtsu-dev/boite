@@ -3,21 +3,25 @@
 //! A [`Run`] is an agent process at work in a conversation, and how far the journal has followed it. Its row is saved
 //! in the same change as what it wrote, so the next core goes on from the very byte where this one stopped.
 
-use super::finish;
+use super::{
+    alone,
+    ends::{End, end},
+};
 use crate::{
-    asks,
+    asks, background,
     error::Result,
     messages::{self, Place},
+    snooze,
     store::{Db, Row, Tx},
-    threads,
+    tasks, threads,
 };
 use agents::{Codec, Env, Event, Out, Outcome, Protocol, Session};
 use api::{
     Json, MessageId, ThreadId, Time, TurnId,
     branches::Checkpoint,
     messages::{Delta, Head, MessageState, Part, PartChanged, Role, Text, Thinking, Tool, ToolStatus},
-    threads::{BackgroundTask, CommandsChanged, Context, Phase, Progress, ProgressChanged, Thread},
-    turns::{Turn, TurnStatus, Usage},
+    threads::{BackgroundRecord, CommandsChanged, Context, Phase, Progress, ProgressChanged, Thread},
+    turns::{Turn, Usage},
 };
 use host::ChildId;
 use serde::{Deserialize, Serialize};
@@ -46,12 +50,14 @@ pub struct Run {
     /// How much was ever written to it, and the end of that, which the host may not have.
     pub written: u64,
     pub unsure: String,
+    /// When it last did something.
+    pub seen: Time,
     /// The turn it works on.
     pub turn: Option<TurnId>,
     pub interrupted: bool,
     /// What it left running, which keeps it open.
     #[serde(default)]
-    pub background: Vec<BackgroundTask>,
+    pub background: Vec<BackgroundRecord>,
     writing: Option<Writing>,
     usage: Option<Usage>,
     context: Option<Context>,
@@ -117,6 +123,7 @@ impl Run {
             read: 0,
             written: 0,
             unsure: String::new(),
+            seen: Time::now(),
             turn: None,
             interrupted: false,
             background: vec![],
@@ -154,24 +161,22 @@ impl Run {
                 return Ok(());
             }
             Event::Background(tasks) => {
-                let known = take(&mut self.background);
-                let since = |id: &str| known.iter().find(|task| task.id == id).map_or(tx.now, |task| task.started_at);
-                self.background = tasks
-                    .into_iter()
-                    .map(|agents::Background { id, kind, description, tool_id }| BackgroundTask {
-                        started_at: since(&id),
-                        id,
-                        kind,
-                        description,
-                        tool_id,
-                    })
-                    .collect();
+                return background::follow(tx, self.thread, self.turn, &mut self.background, tasks);
+            }
+            Event::Begin { text, label } => {
+                if self.turn.is_none() {
+                    self.turn = Some(alone::begun(tx, self.thread, text, label)?);
+                }
                 return Ok(());
+            }
+            Event::Tasks(tasks) => return tasks::set(tx, self.thread, tasks).map(drop),
+            Event::Suggestion(text) => {
+                let last = "SELECT id FROM turns WHERE thread = ?1 AND status <> 'queued' ORDER BY rowid DESC LIMIT 1";
+                let last = tx.one::<TurnId>(last, [self.thread])?;
+                return last.map_or(Ok(()), |turn| tasks::suggest(tx, self.thread, Some((turn, text))));
             }
             // Nobody does anything with these yet.
-            Event::Begin { .. } | Event::Tasks(_) | Event::Models(_) | Event::Limits(_) | Event::Suggestion(_) => {
-                return Ok(());
-            }
+            Event::Models(_) | Event::Limits(_) => return Ok(()),
             _ => {}
         }
         // Between two turns there is no message to say the rest in.
@@ -191,6 +196,7 @@ impl Run {
                 let part = asks::open(tx, self.thread, turn, place, *ask)?;
                 self.put(tx, place, &part)?;
                 threads::count_asks(tx, self.thread)?;
+                snooze::end(tx, self.thread)?;
             }
             Event::Withdraw(ask) => {
                 asks::withdraw(tx, self.thread, Some(&ask))?;
@@ -212,7 +218,7 @@ impl Run {
             Event::Model(model) => {
                 tx.edit(turn, |turn: &mut Turn| turn.execution.effective_model = Some(model))?;
             }
-            Event::Done(outcome) => self.end(tx, turn, outcome)?,
+            Event::Done(outcome) => self.end(tx, turn, End::Said(outcome))?,
             Event::Session { .. }
             | Event::Commands(_)
             | Event::Background(_)
@@ -331,6 +337,12 @@ impl Run {
             tool.finished_at = tool.finished_at.or(Some(now));
         }
         self.put(tx, place, &Part::Tool(tool.clone()))?;
+        if tool.status == ToolStatus::Done
+            && tool.name == alone::WAKE
+            && let Some(turn) = self.turn
+        {
+            alone::ask(tx, self.thread, turn, &tool.input)?;
+        }
         let writing = self.writing(tx)?;
         writing.unseen.remove(&id);
         writing.calls.insert(id, Call { index: place.index, since, running: runs.then_some(tool) });
@@ -393,14 +405,8 @@ impl Run {
         Ok(())
     }
 
-    /// The process has nothing more to say, whether it said so or not.
-    pub fn end(&mut self, tx: &mut Tx, turn: TurnId, outcome: Outcome) -> Result<()> {
-        let (status, error) = match outcome {
-            Outcome::Done => (TurnStatus::Done, None),
-            Outcome::Stopped => (TurnStatus::Stopped, None),
-            Outcome::Failed { .. } if self.interrupted => (TurnStatus::Stopped, None),
-            Outcome::Failed { message, .. } => (TurnStatus::Error, Some(message)),
-        };
+    /// The process has nothing more to say in this turn, whether it said so or not.
+    pub fn end(&mut self, tx: &mut Tx, turn: TurnId, how: End) -> Result<()> {
         // A call it never came back from.
         let calls = self
             .writing
@@ -410,18 +416,22 @@ impl Run {
         for tool in calls.collect::<Vec<_>>() {
             self.call(tx, Tool { status: ToolStatus::Error, input_text: None, ..tool })?;
         }
-        if let Some(message) = &error {
-            let place = self.next(tx)?;
-            self.put(tx, place, &Part::Error { message: message.clone() })?;
-        }
         self.settle(tx)?;
         self.writing = None;
         self.show_context(tx)?;
         if let Some((entry, session_id)) = self.resume_at.take().zip(tx.get::<Thread>(self.thread)?.session_id) {
             tx.edit(turn, |turn: &mut Turn| turn.checkpoint = Some(Checkpoint { session_id, entry }))?;
         }
+        if tx.get::<Thread>(self.thread)?.archived {
+            background::cancel(tx, self.thread, &mut self.background)?;
+        }
+        // However an agent takes it, one that was told to stop has stopped.
+        let how = match how {
+            End::Said(Outcome::Failed { .. }) | End::Cut { .. } if self.interrupted => End::Said(Outcome::Stopped),
+            how => how,
+        };
         (self.turn, self.phase, self.interrupted) = (None, None, false);
-        finish(tx, turn, status, error, self.usage.take())
+        end(tx, turn, how, self.usage.take())
     }
 
     /// Finds again what the row leaves out, and shows the clients what only the last core knew.

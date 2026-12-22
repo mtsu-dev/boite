@@ -1,0 +1,85 @@
+//! From one core to the next: how one leaves, and what the other makes of what it finds.
+//!
+//! An agent that survived is followed from the byte where the last core stopped. The turn of one that did not is
+//! [cut](super::ends::End::Cut), and goes on by itself only if that was an accident, and a recent one.
+
+use super::{
+    ends::Again,
+    run::Run,
+    session::{follow, lost, wake},
+};
+use crate::{
+    App,
+    error::{Result, log},
+    store::Tx,
+};
+use api::{
+    ThreadId, Time,
+    turns::{HoldReason, QueueHold, Turn},
+};
+use host::Status;
+use std::{collections::HashMap, time::Duration};
+
+/// A turn waits for a person after an absence this long: what it was about may be long settled.
+const ABSENCE: Duration = Duration::from_secs(60 * 60);
+/// The document a core leaves when somebody closed it.
+const CLOSED: &str = "closed";
+/// The core ends and its agents with it. The next one finds each conversation as it is now.
+pub fn abandon(app: &'static App) {
+    app.sessions.lock().drain().for_each(|(_, followed)| followed.leave());
+    if let Err(error) = app.write(|tx| tx.put_document(CLOSED, &true)) {
+        log!("the next start will take this for an accident: {error:?}");
+    }
+}
+
+/// Goes on with every agent the last core left, and with everything it had to tell them.
+pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
+    let closed = app.write(|tx| {
+        hold_old_prompts(tx)?;
+        let closed = tx.document::<bool>(CLOSED)?;
+        tx.execute("DELETE FROM documents WHERE id = ?1", [CLOSED])?;
+        Ok(closed)
+    })?;
+    let mut survivors: HashMap<_, _> = survivors.into_iter().map(|status| (status.child, status)).collect();
+    let rows = app.read(|view| {
+        view.all("SELECT id, data FROM runs", [], |row| Ok((row.get::<_, ThreadId>(0)?, row.get::<_, String>(1)?)))
+    })?;
+    for (thread, data) in rows {
+        let run = serde_json::from_str::<Run>(&data).ok();
+        let idle = run.as_ref().is_some_and(|run| run.turn.is_none() && run.background.is_empty());
+        let recent = run.as_ref().is_some_and(|run| run.seen + ABSENCE > Time::now());
+        let again = if recent && !closed { Again::Alone } else { Again::IfAsked };
+        match run.and_then(|run| Some((survivors.remove(&run.child)?, run))) {
+            Some((status, run)) => {
+                app.sessions.lock().insert(thread, follow(app, thread, Some((run, status))));
+            }
+            // It had nothing to do. What waits for it starts another.
+            None if idle => app.write(|tx| tx.remove::<Run>(thread).map(drop))?,
+            None => {
+                let why = "Boite was restarted, and the agent did not survive it.";
+                if let Err(error) = app.write(|tx| lost(tx, thread, why, again)) {
+                    log!("{thread}: could not be closed: {error:?}");
+                }
+            }
+        }
+    }
+    // Nobody knows them any more.
+    survivors.into_keys().for_each(|child| app.host.discard(child));
+    for thread in app.read(|view| view.all("SELECT DISTINCT thread FROM commands", [], |row| row.get(0)))? {
+        wake(app, thread);
+    }
+    Ok(())
+}
+
+/// Has a person say whether what waited through a long absence still goes.
+fn hold_old_prompts(tx: &mut Tx) -> Result<()> {
+    let now = tx.now;
+    let old = Time(now.0 - ABSENCE.as_millis() as i64);
+    let waiting = "WHERE status = 'queued' AND data ->> 'queueHold' IS NULL AND thread NOT IN
+        (SELECT id FROM runs WHERE data ->> 'seen' > ?1 UNION SELECT thread FROM turns WHERE queued > ?1)";
+    for turn in tx.rows::<Turn>(waiting, [old])? {
+        let hold = QueueHold { reason: HoldReason::CoreRestarted, since: now };
+        tx.edit(turn.id, |turn: &mut Turn| turn.queue_hold = Some(hold))?;
+    }
+    Ok(())
+}

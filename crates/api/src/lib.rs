@@ -23,6 +23,7 @@ mod time;
 mod wire;
 
 pub mod accounts;
+pub mod activity;
 pub mod branches;
 pub mod capabilities;
 pub mod core;

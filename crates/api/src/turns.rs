@@ -8,9 +8,10 @@ use crate::{
     call::{events, methods},
     messages::Attachment,
     none,
-    threads::PermissionMode,
+    threads::{PermissionMode, ThreadParams, given},
 };
 use serde::{Deserialize, Serialize};
+use std::ops::Add;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,9 +24,24 @@ pub struct Turn {
     pub finished_at: Option<Time>,
     pub usage: Option<Usage>,
     pub error: Option<String>,
+    /// The core was away for so long that a person has to say whether it still goes.
+    #[serde(default, skip_serializing_if = "none")]
+    pub queue_hold: Option<QueueHold>,
     pub execution: Execution,
     #[serde(default, skip_serializing_if = "none")]
     pub checkpoint: Option<Checkpoint>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct QueueHold {
+    pub reason: HoldReason,
+    pub since: Time,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HoldReason {
+    CoreRestarted,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +71,65 @@ pub struct Execution {
     /// The model that answered, when it is not the one asked for.
     #[serde(default, skip_serializing_if = "none")]
     pub effective_model: Option<String>,
+    /// What the turn is for, when it is not a person's prompt.
+    #[serde(default, skip_serializing_if = "none")]
+    pub operation: Option<Operation>,
+    /// `true` for a compaction nobody asked for.
+    #[serde(default, skip_serializing_if = "none")]
+    pub automatic: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Operation {
+    Compact,
+    /// The agent went on by itself, because of something it left running or a moment it had set.
+    Background,
+    /// It goes on with a turn that was cut.
+    Resume,
+}
+
+/// What the core will try again by itself, and when.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Retry {
+    pub kind: RetryKind,
+    pub turn_id: TurnId,
+    pub at: Time,
+    /// From 1.
+    pub attempt: usize,
+    pub attempts: usize,
+    pub resets_at: Option<Time>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RetryKind {
+    /// The provider had no room. The same turn waits, still running.
+    Capacity,
+    /// The plan was used up. Another turn goes on once it is back.
+    UsageLimit,
+    /// The agent went away under the turn. Another turn goes on.
+    AutoContinue,
+}
+
+/// The last turn of a conversation, which a person can go on with.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Recovery {
+    pub turn_id: TurnId,
+    pub kind: RecoveryKind,
+    #[serde(default, skip_serializing_if = "none")]
+    pub resets_at: Option<Time>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub detail: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RecoveryKind {
+    UsageLimit,
+    Interrupted,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -67,12 +142,35 @@ pub struct Usage {
     pub cost_usd_equivalent: Option<f64>,
 }
 
+impl Add for Usage {
+    type Output = Self;
+
+    fn add(self, more: Self) -> Self {
+        Self {
+            input_tokens: self.input_tokens + more.input_tokens,
+            output_tokens: self.output_tokens + more.output_tokens,
+            cache_read_tokens: self.cache_read_tokens + more.cache_read_tokens,
+            cache_write_tokens: self.cache_write_tokens + more.cache_write_tokens,
+            cost_usd_equivalent: match (self.cost_usd_equivalent, more.cost_usd_equivalent) {
+                (Some(cost), Some(more)) => Some(cost + more),
+                (cost, more) => cost.or(more),
+            },
+        }
+    }
+}
+
 methods! {
     /// Queues a prompt. It starts at once when nothing else runs in the conversation.
     Start = "turns.start" (StartParams) -> Turn, DEVICE;
     /// Adds to the prompt of a turn that is running.
     Steer = "turns.steer" (SteerParams) -> Steered, DEVICE;
     Stop = "turns.stop" (StopParams) -> Stopped, DEVICE;
+    /// Sends a prompt that was [held](QueueHold), or gives it up.
+    Recover = "turns.recover" (RecoverParams) -> Turn, DEVICE;
+    /// Goes on with the last turn, which failed or was cut.
+    Resume = "turns.resume" (ResumeParams) -> Turn, DEVICE;
+    /// Gives up what the core would have [tried again](Retry).
+    CancelRetry = "turns.cancelRetry" (ThreadParams) -> Cancelled, DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -118,6 +216,40 @@ pub struct StopParams {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Stopped {
     pub stopped: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoverParams {
+    pub thread_id: ThreadId,
+    pub turn_id: TurnId,
+    pub action: Held,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Held {
+    Resume,
+    Discard,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumeParams {
+    pub thread_id: ThreadId,
+    pub turn_id: TurnId,
+    /// Another model or effort of the same account, after its plan was used up.
+    #[serde(default, skip_serializing_if = "none", with = "given")]
+    pub model: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "none", with = "given")]
+    pub effort: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub expected_selection_version: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Cancelled {
+    pub cancelled: bool,
 }
 
 events! {

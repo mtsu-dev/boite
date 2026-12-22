@@ -6,10 +6,11 @@
 use crate::{
     App,
     error::{Error, Result, log},
+    snooze,
     store::Tx,
     threads, turns,
 };
-use api::Time;
+use api::{ThreadId, Time};
 use serde::{Deserialize, Serialize};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -26,6 +27,14 @@ pub enum Timer {
     Requests,
     /// A conversation has been done, or deleted, for long enough.
     Tidy,
+    /// A conversation goes on after a failure.
+    Retry(ThreadId),
+    /// A conversation is compacted, if it is still full and at rest.
+    Compact(ThreadId),
+    /// A conversation is no longer put aside.
+    Snooze(ThreadId),
+    /// An agent asked to go on.
+    Wake(ThreadId),
 }
 
 impl Timer {
@@ -33,6 +42,10 @@ impl Timer {
         match self {
             Self::Requests => turns::forget_requests(tx),
             Self::Tidy => threads::tidy(tx),
+            Self::Retry(thread) => turns::due(tx, thread),
+            Self::Compact(thread) => turns::compact_if_full(tx, thread),
+            Self::Snooze(thread) => snooze::due(tx, thread),
+            Self::Wake(thread) => turns::wake(tx, thread),
         }
     }
 }

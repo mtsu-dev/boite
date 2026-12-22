@@ -4,7 +4,7 @@ use crate::{
     error::{Error, Result},
     router::Routes,
     store::{Db, Tx},
-    threads,
+    threads, turns,
 };
 use api::settings::{Get, Set, Settings, Updated};
 use serde_json::{Map, Value};
@@ -28,6 +28,7 @@ const DEFAULTS: &str = r#"{
     "reapOrphans": true,
     "autoUpdateHarnesses": false,
     "autoCompact": { "tokens": null, "moments": ["cache-expiry"] },
+    "autoResumeLimitedThreads": true,
     "agentBotCreation": "ask",
     "coordinationReach": "project",
     "contacts": false
@@ -53,6 +54,9 @@ fn set(tx: &mut Tx, change: Map<String, Value>) -> Result<Settings> {
     chosen.extend(change);
     let settings = resolve(chosen.clone())?;
     tx.put_document(DOCUMENT, &chosen)?;
+    if !settings.auto_resume_limited_threads {
+        turns::forget_limits(tx)?;
+    }
     tx.emit(&Updated(settings.clone()));
     threads::tidy(tx)?;
     Ok(settings)

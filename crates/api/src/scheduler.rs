@@ -4,6 +4,8 @@ use crate::{
     Audience::Everyone,
     DEVICE, Empty, ThreadId, Time, TurnId,
     call::{events, methods},
+    none,
+    turns::QueueHold,
 };
 use serde::{Deserialize, Serialize};
 
@@ -37,4 +39,6 @@ pub struct Queued {
     /// How many wait before it, all conversations together.
     pub position: usize,
     pub queued_at: Time,
+    #[serde(default, skip_serializing_if = "none")]
+    pub queue_hold: Option<QueueHold>,
 }

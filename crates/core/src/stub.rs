@@ -73,7 +73,6 @@ pub const THREAD: &str = concat!(
     r#","folderGone":null"#,
     r#","requestSince":null"#,
     r#","waited":null"#,
-    r#","backgroundWork":null"#,
     r#","backgroundWait":null"#,
     r#","agentDoneAt":null"#,
     r#","pendingMove":null"#,
@@ -81,22 +80,14 @@ pub const THREAD: &str = concat!(
     r#","moveNote":null"#,
     r#","pendingAnswers":[]"#,
     r#","subagentQuestions":[]"#,
-    r#","retry":null"#,
-    r#","recovery":null"#,
     r#","activityControls":null"#,
     r#","pullRequestWatches":[]"#,
-    r#","wake":null"#,
-    r#","snoozedUntil":null"#,
     "}"
 );
 
 /// The same, of one that it opens.
 pub const SNAPSHOT: &str = concat!(
     r#"{"memoryEvents":[]"#,
-    r#","background":[]"#,
-    r#","suggestion":null"#,
-    r#","backgroundHistory":[]"#,
-    r#","activity":{"goal":null,"loop":null,"tasks":[]}"#,
     r#","messageOffset":0"#,
     r#","contactHold":null"#,
     r#","contactToolsHeld":false"#,
