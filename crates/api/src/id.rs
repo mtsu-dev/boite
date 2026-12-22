@@ -1,7 +1,7 @@
 //! Typed ids: a prefix that says what is named, then 20 random letters: `thr_a2k7w9173bcabxjhwmvz`.
 //! They are `Copy` and never allocate, so they are passed around like numbers.
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
+use crate::text::texts;
 use std::{fmt, str::FromStr};
 
 const LETTERS: usize = 20;
@@ -57,18 +57,6 @@ macro_rules! ids {
             }
         }
 
-        impl Serialize for $name {
-            fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
-                to.serialize_str(self.as_str())
-            }
-        }
-
-        impl<'de> Deserialize<'de> for $name {
-            fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-                std::borrow::Cow::<str>::deserialize(from)?.parse().map_err(D::Error::custom)
-            }
-        }
-
         #[cfg(feature = "sql")]
         impl rusqlite::ToSql for $name {
             fn to_sql(&self, to: rusqlite::types::Assign) -> rusqlite::Result<()> {
@@ -82,6 +70,8 @@ macro_rules! ids {
                 value.as_str()?.parse().map_err(|_| rusqlite::types::FromSqlError::InvalidType)
             }
         }
+
+        texts!($name);
     )+};
 }
 

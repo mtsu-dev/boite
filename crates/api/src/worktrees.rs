@@ -50,7 +50,7 @@ pub struct WorktreeRemoved {
     pub branch: Option<String>,
     pub branch_deleted: bool,
     pub reason: RemovedBecause,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "none")]
     pub pull_request: Option<MergedIn>,
     pub removed_at: Time,
 }

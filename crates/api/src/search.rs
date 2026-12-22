@@ -1,6 +1,6 @@
 //! Finding what was said, in any conversation.
 
-use crate::{DEVICE, MessageId, ThreadId, Time, call::methods, messages::Role};
+use crate::{DEVICE, MessageId, ThreadId, Time, call::methods, messages::Role, none};
 use serde::{Deserialize, Serialize};
 
 methods! {
@@ -12,10 +12,10 @@ methods! {
 pub struct SearchParams {
     /// Words, in any order. Those between quotes are one phrase.
     pub query: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "none")]
     pub limit: Option<usize>,
     /// They are searched unless this is false.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "none")]
     pub include_archived: Option<bool>,
 }
 
