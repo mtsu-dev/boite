@@ -177,7 +177,7 @@ test('a move carries the mochi, its memory, routines, projects and the end of it
   const ours = desk.core.workforce.brainOf({ agentId: agent.id });
 
   const moved = await owner.call('agents.move', { agentId: agent.id, machine: pcId, requestId: 'move-1' });
-  expect(moved).toMatchObject({ agentId: agent.id, machine: pcId, projectIds: [`${deskId}/${deskProject.id}`, pcProject.id], groupProjects: [`${deskId}/${deskProject.id}`] });
+  expect(moved).toMatchObject({ agentId: agent.id, machine: pcId, projectIds: [], groupProjects: [] });
 
   // There: the same bot, on that machine's echo account.
   const there = pc.core.workforce.records.get('profile', agent.id);
@@ -492,8 +492,19 @@ async function working(h: TestCore, client: CoreClient, threadId: string) {
   return driver;
 }
 
+test('a move revokes the old machine lease even without project assignments', async () => {
+  const { desk, pc, owner, deskId, pcId } = await group();
+  await pc.core.settings.set({ groupBots: true });
+  const { agent, threadId } = await makeAgent(desk, owner, { projectIds: [] });
+  await desk.core.workforce.group.sync(pcId);
+  const old = () => pc.core.workforce.groupHost.leases(deskId)[agent.id];
+  expect(old()?.threadId).toBe(threadId);
+  await owner.call('agents.move', { agentId: agent.id, machine: pcId, requestId: 'old-lease' });
+  await waitFor(() => old() === undefined, 3000);
+}, 30_000);
+
 test('a move asked while the mochi works leaves once its turn ends; a fact filed meanwhile goes with it rather than waking it here', async () => {
-  const { desk, pc, owner, deskId, pcId, deskProject } = await group();
+  const { desk, pc, owner, pcId, deskProject } = await group();
   const { agent, threadId } = await makeAgent(desk, owner, { projectIds: [deskProject.id] });
   // There the bot sleeps, so the fact stays one the test reads.
   pc.core.workforce.setLimits({ paused: true });
@@ -510,7 +521,7 @@ test('a move asked while the mochi works leaves once its turn ends; a fact filed
   await waitFor(() => desk.core.workforce.records.find('profile', agent.id) === null, 10_000);
   // The urgent fact woke nothing here between the turn's end and the move.
   expect(turn.prompts.get(threadId)).toHaveLength(1);
-  expect(pc.core.workforce.records.get('profile', agent.id).projectIds).toEqual([`${deskId}/${deskProject.id}`]);
+  expect(pc.core.workforce.records.get('profile', agent.id).projectIds).toEqual([]);
   expect(pc.core.agentRuntime.facts(agent.id).map(f => f.text)).toEqual(['A letter came.']);
   expect(desk.core.journal.getSetting(`agents:move-queued:${agent.id}`)).toBeUndefined();
   // It ran with its requestId: a retry by hand answers that move again.

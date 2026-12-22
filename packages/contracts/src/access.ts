@@ -34,11 +34,13 @@ export const DEVICE_SECRET_FILE =
  * What a paired device reaches. Read this as the phone's screen: the sidebar,
  * a thread, the composer, the cards an agent raises, and the settings it only
  * displays. Model discovery may start the configured agent without a prompt.
- * Nothing here changes what the core trusts, with one routing exception: it
- * may turn the owner's saved subscription gateway on or off, never its kind,
- * URLs or key. The paths a device names are read-only, inside a thread's
- * working tree, except in the Add a project form: the folders it browses to
- * and the one it adds, a project the owner sees appear and can remove.
+ * Nothing here changes what the core trusts, with two exceptions: it may turn
+ * the owner's saved subscription gateway on or off, never its kind, URLs or
+ * key, and apply a mochi's setting card as it was proposed, whatever that card
+ * changes (instructions, model, rights). The paths a device names are
+ * read-only, inside a thread's working tree, except in the Add a project
+ * form: the folders it browses to and the one it adds, a project the owner
+ * sees appear and can remove.
  * Reserved shared-project methods stay owner-only until their handlers and
  * association scope checks are installed; see docs/internals/contacts.md for permissions.
  */
@@ -60,6 +62,9 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   'agents.open.list', 'agents.tidy.notes', // Its open list and the notes of its nightly tidies, files and notes of the same memory, read only.
   // A bot's imported picture, drawn on its rows: bounded image bytes the owner stored, named by their hash; no path.
   'agents.picture.get',
+  // The card a mochi's setting waits on, answered from the phone as its decision cards are: applied as proposed, never
+  // with a value of the device's own (deviceParamsRefusal). The settings page behind it stays the owner's.
+  'agents.settings.apply',
   'agents.event', // A paired script wakes a bot with an outside event, quoted as data; pair one device per service to revoke it alone.
   // Follow and steer an owner-enabled team from the phone, without changing routes or limits.
   // Bounded child results and event-driven waits expose the same family read scope as delegation.get.
@@ -475,28 +480,24 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['contacts.bot.refuse', 'refusing a contact\'s request with a reason its asking agent reads'],
   ['contacts.bot.cut', 'ending relations or closing projects a contact reaches here; the contact and its link stay the owner\'s'],
   ['contacts.bot.flag', 'refusing a flagged letter or delivering one that does not require the owner'],
-  // Resident methods name the persistent agent's own thread like
-  // every agent method; agents/projects.ts holds each call to the projects the
-  // owner entrusted to that agent's profile. Any other thread is refused.
-  ['resident.view', 'the projects the owner entrusted to it, so it knows what it may touch'],
+  // Only personal mochis reach active projects outside drafts. Access does not subscribe them to events.
+  ['resident.view', 'the active projects its machine and participating group machines make available, or the threads a built-in mochi started'],
   ['resident.threads', 'the state of the threads in those projects, nothing outside them'],
   ['resident.thread', 'one of those threads with its pending questions, permissions and last answer'],
   ['resident.act', 'marking done, archiving, moving between its projects, stopping or renaming one of those threads, with a line in its timeline saying so; deleting stays the owner\'s'],
   ['resident.answer', 'answering a question one of those threads asked, marked as the agent\'s in that timeline; tool permissions stay the owner\'s'],
-  // With `machine`, the four above and resident.send reach a project of another machine of the group the
-  // owner entrusted to the bot, over the group's sealed link (agents/group-bots.ts). That machine holds each
-  // request to the lease and to its own groupBots setting (agents/group-host.ts); nothing else crosses.
-  ['resident.send', 'a message to a thread of a project of another machine of the group entrusted to it, marked there as the mochi\'s, never the user\'s, while that machine has groupBots on'],
+  // The other machine checks group membership, its groupBots setting and a current lease.
+  ['resident.send', 'a message to a project thread on another participating group machine, marked as the mochi\'s'],
   // The command runs the plugin the owner installed, as the owner saw it listed with its permissions; the plugin's token, not the agent's, reaches the core.
   ['plugins.command', 'run a `boite <name>` command an installed plugin provides, in its own working directory'],
   ['agent.where', 'the thread, its project, its working directory and its branch: what the CLI prints first'],
   ['agent.projects', 'the names and folders of the projects the owner added, so it can name one to delegation.spawn or agent.move; reading them opens nothing'],
-  ['agent.projectCategories', 'grouping the owner\'s projects into named categories of the sidebar, as the owner does; it moves no folder and touches no thread, and a mochi puts only the projects entrusted to it'],
-  ['agent.addProject', 'registering an existing folder as a project, which the owner sees appear and can remove; it opens no file access the agent\'s process lacks, and it stays within the communication settings and one agent generation, like agent.spawn; on another machine of the group, only while its owner keeps groupThreads on there, like a thread started there; a mochi only while the owner keeps its addProjects setting on, which no agent method writes, for a folder of its own machine, and what it adds is entrusted to it, never a project that already existed'],
+  ['agent.projectCategories', 'grouping the owner\'s projects into named categories of the sidebar, as the owner does; it moves no folder and touches no thread, and a personal mochi can place active projects outside drafts'],
+  ['agent.addProject', 'registering an existing folder as a project, which the owner sees appear and can remove; it opens no file access the agent\'s process lacks, and it stays within the communication settings and one agent generation, like agent.spawn; on another machine of the group, only while its owner keeps groupThreads on there, like a thread started there; a mochi only while the owner keeps its addProjects setting on, which no agent method writes, for a folder of its own machine'],
   ['agent.spawn', 'a new top-level thread in a project the owner added, on its own model, account and permission mode, within its communication settings and an hourly budget; a thread an agent started cannot start another until the user writes in it'],
   ['agent.move', 'its own thread into a project the owner already registered, applied when its turn ends; never another thread, never a folder the owner did not add'],
   ['agent.proposeMachineMove', 'a card in its own thread; only the owner can pick a destination and move the conversation'],
-  ['agent.model', 'a next-turn model request on its own thread or a local target, subject to owner approval and coordination reach'],
+  ['agent.model', 'a next-turn model request on its own thread or a local target, within coordination reach and allowed accounts, always requiring owner approval to switch providers'],
   ['agent.done', 'its own thread into Done once its turn ends, as the user\'s Mark done would; never another thread, and the user can restore it'],
   ['design.list', 'designs stored under .boite/designs/ in its working directory'],
   ['design.get', 'artboards, tokens and user pins of one design in its working directory'],
@@ -550,7 +551,7 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['agent.settings', 'the settings it may ask the user about, with their values and pages; credentials, accounts and browser profiles are not among them'],
   ['settings.request', 'a settings card on its own thread proposing a change or pointing at a page; only the owner applies it, through settings.set'],
   ['agents.settings.read', 'the settings of one of the owner\'s agents a card may propose to change (name, domain, instructions, avatar, status, projects, model, effort, memory pass, event wakes, adding projects, subagents, daily budget), so it reads before it proposes; never their brains or conversations'],
-  ['agents.settings.request', 'a card on its own thread proposing a change to one agent setting; only the owner applies it, through agents.settings.apply'],
+  ['agents.settings.request', 'a card on its own thread proposing a change to one agent setting; only the owner, or a device they paired, applies it, through agents.settings.apply'],
   ['agents.create', 'asking for the mochi the user asked its thread for: with the machine setting agentBotCreation on ask (a new install) it only draws a card the owner approves through the owner-only agents.create.approve; on free (the owner\'s choice, kept on installs older than the setting) it creates the mochi at once, as the Mochis page would'],
   ['agents.picture.put', 'storing an image file for a mochi to wear, bounded to 512 KB of PNG, JPEG, WebP or GIF whose bytes match their type; it changes no mochi, and unworn pictures are swept (agents/pictures.ts)'],
   ['agents.avatar.set', 'changing the face of a mochi of this machine, its own or another\'s, without a card: the owner asked that agents may dress mochis themselves (2026-11-01); only the avatar changes, to a picture this machine holds or a robot, never a name, instructions or access'],
@@ -688,7 +689,8 @@ export interface AccessRefusal {
  * Why `caller` may not call `method`, or null when it may. The params are read
  * for little: an agent speaks for its own thread, so a call naming another one
  * is refused, and a device reads only the last quota reading and the working
- * tree's diff. A method in neither list is the owner's.
+ * tree's diff, and applies a mochi's card only as proposed. A method in
+ * neither list is the owner's.
  */
 export function accessRefusal(method: RpcMethodName, caller: Caller, params?: unknown): AccessRefusal | null {
   if (caller.principal === 'owner') return null;
@@ -728,11 +730,12 @@ export function accessRefusal(method: RpcMethodName, caller: Caller, params?: un
 
 /** What a paired device, and a plugin after it, may not ask of a method it reaches. */
 function deviceParamsRefusal(method: RpcMethodName, params: unknown, who: string): string | null {
-  const read = params as { ref?: unknown; refresh?: unknown } | null | undefined;
+  const read = params as { ref?: unknown; refresh?: unknown; value?: unknown } | null | undefined;
   if (method === 'git.diff' && !deviceDiffRef(read?.ref)) return `git.diff: ${who} compare the working tree with HEAD only`;
   if ((method === 'quotas.list' || method === 'subscriptionProxy.quotas') && read?.refresh === true) {
     return `${method}: ${who} read the last reading; refresh must be false or absent`;
   }
+  if (method === 'agents.settings.apply' && read?.value !== undefined) return `agents.settings.apply: ${who} apply a card as it was proposed; value must be absent`;
   return null;
 }
 

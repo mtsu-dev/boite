@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { AgentLetter, ContactRequest } from '@boite/contracts';
 import { agentsCommand } from '../src/agents-cli.ts';
 import type { AgentFact } from '../src/agents/runtime.ts';
+import { runCli } from '../src/cli.ts';
 import { connect, type CoreClient } from '../src/client.ts';
 import { contactsCommand } from '../src/contacts/cli.ts';
 import { ContactsBotMethods } from '../src/contacts/bot.ts';
@@ -212,6 +213,73 @@ test('chat work needs a current grant and an owner decision unless the receiving
   const row = inbox.mention(guestId, pending.mention);
   inbox.adopt('member', guestId, move, [{ ...row, unread: 0, work: 'declined' }]);
   expect(await thrown(launch)).toThrow('declined');
+}, 60000);
+
+test('the Contacts mochi hears and steers the threads it started, and no other thread of that project', async () => {
+  const { host, hostClient, guestClient, guestId, hostId, hostBot, hostThread } = await linked();
+  // Its facts wait to be read instead of waking it.
+  host.core.workforce.setLimits({ paused: true });
+  const facts = () => host.core.agentRuntime.facts(hostBot.agentId);
+  const project = host.core.threads.require(hostThread).projectId!;
+  host.core.contacts.grant({ coreId: guestId, projectId: project });
+  await hostClient.call('contacts.update', { coreId: guestId, trusted: true });
+  await guestClient.call('contacts.message', { coreId: hostId, requestId: 'check', text: 'Can you check this?', chat: 'mention' });
+  await waitFor(() => host.core.contacts.messages.shared(guestId).messages.length === 1);
+  const mention = host.core.contacts.messages.shared(guestId).messages.at(-1)!.seq;
+  const started = await hostClient.call('contacts.bot.work', { threadId: hostBot.threadId, coreId: guestId, project, brief: 'Check the docs', mention });
+  if (!('threadId' in started)) throw Error('expected a thread');
+  const worker = started.threadId;
+  const { projects } = host.core.workforce;
+
+  await waitFor(() => facts().some(f => f.key.startsWith('turn:') && f.threadIds?.includes(worker)));
+  expect(projects.watchesOf(hostBot.agentId).map(watch => [watch.threadId, watch.origin])).toEqual([[worker, 'started']]);
+  expect(projects.urgent(hostBot.agentId, worker)).toBe(true);
+  const { questionId } = await hostClient.call('questions.ask', { threadId: worker, text: 'Fix the title too?', options: ['Yes', 'No'] });
+  expect(facts().map(f => f.key)).toContain(`ask:${questionId}`);
+  // The notice sends it to `boite thread show`, which lists the ask there; a thread it did not start shows as a contact.
+  const cli = async (...words: string[]) => {
+    let out = '';
+    const env = { BOITE_THREAD_ID: hostBot.threadId, BOITE_CORE_URL: host.url, BOITE_AGENT_TOKEN: host.core.agents.tokenFor(hostBot.threadId) };
+    const code = await runCli([...words, '--json'], { out: s => { out += s; }, err: s => { out += s; }, env, cwd: host.dataDir });
+    return { code, out };
+  };
+  const show = async (id: string) => {
+    const { code, out } = await cli('thread', 'show', id);
+    expect(code).toBe(0);
+    return JSON.parse(out);
+  };
+  expect((await show(worker)).questions).toMatchObject([{ id: questionId, threadId: worker }]);
+  // Without an id it reads them on every thread it started, and only there.
+  expect(projects.view(hostBot.threadId)).toEqual({ agentId: null, name: null, projects: [], started: [worker] });
+  const pending = await cli('questions');
+  expect(pending.code).toBe(0);
+  expect(JSON.parse(pending.out)).toMatchObject({ questions: [{ id: questionId }], unavailable: [] });
+  expect(await cli('permissions')).toMatchObject({ code: 0 });
+  const other = await show(hostThread);
+  expect([other.contact?.title, other.questions]).toEqual(['Docs upkeep', undefined]);
+
+  const own = await connect(host.url, host.core.agents.tokenFor(hostBot.threadId));
+  try {
+    expect((await own.call('resident.thread', { threadId: hostBot.threadId, target: worker })).thread.id).toBe(worker);
+    const option = host.core.threads.listQuestions(worker).find(question => question.id === questionId)!.options[0]!.id;
+    expect(await own.call('resident.answer', { threadId: hostBot.threadId, target: worker, questionId, optionIds: [option] })).toEqual({ ok: true });
+    expect((await own.call('resident.act', { threadId: hostBot.threadId, target: worker, action: 'rename', title: 'Docs check' })).thread.title).toBe('Docs check');
+    expect(projects.over(hostBot.threadId, worker)?.id).toBe(hostBot.agentId);
+
+    expect(projects.over(hostBot.threadId, hostThread)).toBeNull();
+    expect(await thrown(own.call('resident.thread', { threadId: hostBot.threadId, target: hostThread }))).toThrow('is not an accessible project conversation');
+    expect(await thrown(own.call('resident.threads', { threadId: hostBot.threadId }))).toThrow('expected a personal mochi conversation');
+  } finally { own.close(); }
+
+  // What it puts away it can reopen, and only that.
+  await waitFor(() => !['running', 'queued'].includes(host.core.threads.require(worker).status));
+  expect((await cli('thread', 'done', worker)).code).toBe(0);
+  expect(host.core.threads.require(worker).archived).toBe(true);
+  expect(await cli('thread', 'unarchive', worker)).toMatchObject({ code: 0 });
+  expect(host.core.threads.require(worker).archived).toBe(false);
+  host.core.threads.archive(hostThread, true);
+  expect((await cli('thread', 'unarchive', hostThread)).code).toBe(1);
+  expect(host.core.threads.require(hostThread).archived).toBe(true);
 }, 60000);
 
 test('an ask wakes the mochi, which forwards it; an untrusted contact waits for the owner\'s Yes; connect puts both threads in touch, in a project opened to the contact, and the relation outlives the grant; cut ends both sides', async () => {

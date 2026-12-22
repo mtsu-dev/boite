@@ -26,7 +26,10 @@ asks for one. A child on another agent uses your account there: the default
 signed-in one.
 
 Every child is an ordinary Boite conversation, with its own permissions and
-usage. It starts in the parent's project, folder and permission mode.
+usage. It inherits the parent's permission mode. A personal mochi's children
+start in its own folder unless it names an active project. On another machine,
+the mochi must name the project and that machine must allow both mochis and
+new conversations from the group.
 
 ## Follow the children
 
@@ -87,7 +90,6 @@ in view:
 | Let this conversation start subagents | Turn it off to stop delegation in this conversation |
 | Let the agent choose the model | On by default. Off, children use this conversation's model or the suggested models |
 | Suggested models | Press Add a model to give a model and reasoning level a name, such as `reviewer`. The agent sees them by that name |
-| Default subagent model | For every conversation and mochi: the model a subagent or a workflow step runs on when the agent names neither a model nor a profile. A mochi's subagents use it only if its subagent settings allow that model. Choose a model sets it, Clear goes back to each conversation's own model |
 | Pause subagents | Stops the children at work and holds the team. Resume subagents lifts the pause and continues the children that stopped or failed |
 
 Stop subagents, in the tab's header as on the line over the message box, pauses
@@ -159,7 +161,9 @@ worktree.
 - A mochi has its own Allow subagents switch, in its settings. Its children
   use only the accounts its [Account access](mochis.md) allows.
 - A child can run on another machine of your group only while that machine's
-  Conversations from other machines switch is on.
+  Conversations from other machines switch is on. A mochi's child also needs
+  Mochis from other machines on there. With a switch off, its parent can stop
+  the child but no longer send it instructions.
 
 ## Going further
 

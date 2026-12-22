@@ -23,8 +23,7 @@ export function parentListens(core: Core, thread: ThreadSummary): boolean {
 /** A paid retry of an existing assignment still needs permission to run for its parent. */
 export function childMayRetry(core: Core, thread: ThreadSummary): boolean {
   if (core.delegation.childStopped(thread.id) || !parentListens(core, thread)) return false;
-  const remote = core.delegation.remote.parentOf(thread.id);
-  return !remote || (core.settings.get().groupThreads === true && core.group.peers().some(peer => peer.coreId === remote.coreId));
+  try { core.delegation.remote.requireAdmitted(thread.id); return true; } catch { return false; }
 }
 
 /**

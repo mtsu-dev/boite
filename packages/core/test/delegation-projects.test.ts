@@ -52,18 +52,18 @@ test('a mochi with one entrusted project delegates there only when named and kee
   expect(s.h.core.workforce.resident.allowed(s.agent.id, child.thread, true)).toBe(false);
 });
 
-test('a mochi with several projects selects an entrusted project by id, name or path', async () => {
+test('a mochi selects any live project by id, name or path without assignment', async () => {
   const s = await setup(2);
   const target = s.projects[1]!;
   for (const [index, project] of [target.id, target.name, target.path].entries()) {
     const child = await s.spawn(`explicit-${index}`, project);
     expect(child.thread).toMatchObject({ projectId: target.id, cwd: target.path, branch: null, parentThreadId: s.threadId });
   }
-  expect(await thrown(s.spawn('outside', s.projects[2]!.id))).toThrow('entrusted');
+  expect((await s.spawn('outside', s.projects[2]!.id)).thread.projectId).toBe(s.projects[2]!.id);
   expect(await thrown(s.spawn('unknown', 'missing-project'))).toThrow('project');
   expect(await thrown(s.spawn('invalid', 4 as unknown as string))).toThrow('project');
   await s.client.call('projects.archive', { projectId: target.id, archived: true });
-  expect(await thrown(s.spawn('archived', target.id))).toThrow('entrusted');
+  expect(await thrown(s.spawn('archived', target.id))).toThrow('project');
   const child = await s.spawn('remaining');
   expect(child.thread).toMatchObject({ projectId: null, cwd: s.parent.cwd });
 });
@@ -98,6 +98,18 @@ test('ordinary delegation preserves the parent checkout and refuses an explicit 
     expect(child.thread).toMatchObject({ projectId: parent.projectId, cwd, branch: 'existing-parent-branch', parentThreadId: threadId });
   }
   expect(await thrown(s.client.call('delegation.spawn', { threadId, project: s.projects[0]!.id, task: 'Inspect checkout', requestId: 'cross-project' }))).toThrow('project');
+});
+
+test('local workflow steps use their named project without changing the mochi workspace', async () => {
+  const s = await setup(0);
+  const target = s.projects[2]!;
+  const plan = { name: 'Local', steps: [{ id: 'read', project: target.name, task: 'Read files' }] };
+  const started = await s.client.call('workflows.start', { threadId: s.threadId, requestId: 'local', plan });
+  const child = s.h.core.workflows.get(s.threadId, started.id).nodes[0]!.instances[0]!.threadId!;
+  expect(s.h.core.threads.require(child)).toMatchObject({ projectId: target.id, cwd: target.path });
+  expect(s.h.core.threads.require(s.threadId).cwd).toBe(s.parent.cwd);
+  const { threadId } = await echoThread(s.h, s.client);
+  expect(await thrown(s.client.call('workflows.check', { threadId, plan }))).toThrow('own project');
 });
 
 test('workflow children of a mochi with one project stay in its workspace unless named, like fixed memory children', async () => {

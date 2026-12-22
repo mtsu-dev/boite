@@ -15,6 +15,7 @@ import { isAgentHeld } from './agents/runtime.ts';
 import { checkContext } from './context-mode.ts';
 import { newId } from './ids.ts';
 import { assertDriverRunnable } from './drivers/index.ts';
+import { childProject } from './delegation/projects.ts';
 import type { ChildRoute } from './delegation/routes.ts';
 import type { ProviderProbe } from './providers/probe.ts';
 import { WorkflowLog } from './workflow-log.ts';
@@ -213,7 +214,11 @@ export class Workflows {
   #checkRoutes(rootId: string, steps: WorkflowStepPlan[], field = 'steps'): void {
     steps.forEach((step, i) => {
       const at = field === 'step' ? field : `${field}[${i}]`;
-      if (this.#compute.check(rootId, step) || this.#machines.check(step, at)) return;
+      if (this.#compute.check(rootId, step) || this.#machines.check(rootId, step, at)) return;
+      if (step.project !== undefined) {
+        try { childProject(this.#core, this.#core.threads.require(rootId), step.project); }
+        catch (error) { throw invalidParams(`${at}.project (${step.id}): ${messageOf(error)}`); }
+      }
       if (step.model === undefined && step.effort === undefined && step.context === undefined) return;
       try {
         const route = this.#core.delegation.resolve(rootId, { profileId: step.profile ?? null, ...(step.model === undefined ? {} : { model: step.model }), ...(step.effort === undefined ? {} : { effort: step.effort }) });
@@ -436,7 +441,7 @@ export class Workflows {
           const base = (prior ? this.#core.delegation.worktrees.get(prior)?.base : null) ?? inst.worktree?.base;
           const planned = base ? this.#core.delegation.worktrees.get(id) : undefined;
           if (planned && base) this.#core.delegation.worktrees.record(id, { ...planned, base });
-        }, step?.context, step?.worktree === true);
+        }, step?.context, step?.worktree === true, undefined, step?.project);
         this.#stepOf.set(threadId, { runId: run.id, key });
         const worktree = this.#core.delegation.worktrees.get(threadId);
         Object.assign(inst, { threadId, providerId: profile.providerId, model: profile.model, effort: profile.effort, ...(worktree ? { worktree } : {}) });

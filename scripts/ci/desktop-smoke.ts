@@ -147,6 +147,9 @@ try {
   if (resident) {
     const shellPath = await readlink(`/proc/${child.pid}/exe`);
     if (!shellPath.includes('/.mount_')) throw new Error(`The AppImage shell did not start from a mount: ${shellPath}`);
+    // The core hands its environment to every agent: a system program must not load the bundle's libraries.
+    const fromMount = (await readFile(`/proc/${corePid}/environ`, 'utf8')).split('\0').filter(entry => entry.includes('/.mount_') || entry.startsWith('PYTHONHOME='));
+    if (fromMount.length > 0) throw new Error(`The core inherited the AppImage's environment: ${fromMount.join(' ')}`);
     const reader = await client.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, title: 'Resident smoke reader' });
     child.kill();
     await child.exited;

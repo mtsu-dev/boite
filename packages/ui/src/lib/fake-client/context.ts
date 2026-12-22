@@ -32,7 +32,6 @@ import {
   type CoreInfo,
   type CoreLogRecord,
   type DelegationConfig,
-  type DelegationDefaultRoute,
   type DelegationWorktree,
   type HarnessUpdate,
   type HooksStatus,
@@ -83,7 +82,7 @@ import { RpcFailure } from '../client';
 import { FakeAgents } from '../fake-agents';
 import { BUILTIN_NEVER_ARCHIVED } from './builtin-bots';
 import { assertFakeContacts } from './contacts';
-import { checkEffort, checkModel, defaultModel } from './checks';
+import { checkEffort, checkModel, defaultModel, mochiWorksIn } from './checks';
 import { fakeFirewall, fakeFirewallKind, fakeLan, type FakeFirewall } from './lan';
 import { modelsOf } from './provider-catalog';
 import { settleAgentSettings } from './agent-settings';
@@ -93,7 +92,8 @@ import { activityMethods, finishActivityTurn } from './activity';
 import { FakeBus } from './bus';
 import { FAKE_TREE } from './files';
 import { seedHooks } from './hooks';
-import { delegationConfig, unnamedRoute, watchSubagentParents, workflowAnswer, workflowAgain, workflowChild } from './delegation';
+import { delegationProject } from './delegation-project';
+import { delegationConfig, watchSubagentParents, workflowAnswer, workflowAgain, workflowChild } from './delegation';
 import { FakePlugins } from './plugins';
 import { initialHarnessUpdates } from './provider-installs';
 import { DATA_DIR, T0, toSummary } from './shared';
@@ -182,7 +182,7 @@ export interface FakeClientOptions {
   checkpointDemo?: boolean;
   /** Two parents at work, one whose sub-agents ask a question and a permission, on `?fake=1&subagents=1`. */
   subagentsDemo?: boolean;
-  /** An agent with an entrusted project, a picture, a memory pass and a notice, on `?fake=1&agents=1`. */
+  /** Agents with a desk, a picture, a memory pass and a notice, on `?fake=1&agents=1`. */
   agentsDemo?: boolean;
   /** The echo agent suggests the next message as Claude and Codex do, the trace thread holding one already, on `?fake=1&suggest=1`. */
   suggestDemo?: boolean;
@@ -308,6 +308,8 @@ export class FakeContext {
   /** The sessions Claude Code kept, each tagged with the project whose folder it sits under. */
   importable: (ImportableSession & { projectId: string })[] = [];
   providers: ProviderSummary[] = [];
+  /** The fake has summaries only. Tests can mark providers with API-key descriptors. */
+  readonly apiKeyProviders = new Set<string>();
   readonly modelCatalogs = new Map<string, ModelInfo[]>();
   /** Where each managed install stood before the running one started, for a cancel. */
   readonly installBefore = new Map<string, ProviderInstallState>();
@@ -326,8 +328,6 @@ export class FakeContext {
   readonly delegationAgents = new Map<ThreadId, DelegationRow[]>();
   readonly delegationLetters = new Map<ThreadId, AgentLetter[]>();
   readonly delegationTurns = new Map<ThreadId, number>();
-  /** The owner's `delegation.defaultRoute.set`, for every conversation. */
-  delegationDefaultRoute: DelegationDefaultRoute | null = null;
   /** `coreId` names the member a child on another machine runs on. */
   readonly delegationRequests = new Map<string, { fingerprint: string; threadId: ThreadId; coreId?: string }>();
   /** A child's own worktree, as `delegation.spawn` with `worktree` records it. */
@@ -525,7 +525,7 @@ export class FakeContext {
       // A wake runs on the thread like a turn the user started; one already running refuses it, as the composer's queue would wait.
       wake: (threadId, prompt, operation, label) => this.startTurn(threadId, prompt, [], operation, undefined, undefined, [], false, label),
       thread: threadId => this.threads.get(threadId),
-      project: projectId => this.projects.some(project => project.id === projectId && !project.archived),
+      project: projectId => mochiWorksIn(this, projectId),
       remoteAccess: () => this.settingsInForce().remoteAccess === true,
 
       waiting: threadId => [...this.pendingQuestions.values()].some(q => q.request.threadId === threadId) || [...this.pendingPermissions.values()].some(p => p.request.threadId === threadId),
@@ -616,12 +616,12 @@ export class FakeContext {
     this.workflows = new FakeWorkflows({
       thread: threadId => this.thread(threadId),
       config: rootId => delegationConfig(this, rootId),
-      unnamedRoute: root => unnamedRoute(this, root),
       resumeTeam: rootId => {
         this.delegationConfigs.set(rootId, { ...delegationConfig(this, rootId), paused: false });
         this.emit('delegation.changed', { threadId: rootId });
       },
-      child: (root, profile, title, task, context) => workflowChild(this, root, profile, title, task, context),
+      project: (root, project) => void delegationProject(this, root, project),
+      child: (root, profile, title, task, context, project) => workflowChild(this, root, profile, title, task, context, project),
       answer: (threadId, text, ok) => workflowAnswer(this, threadId, text, ok),
       again: (threadId, task) => workflowAgain(this, threadId, task),
       member: (query, field) => void fakeMember(this, query, field),
@@ -690,7 +690,7 @@ export class FakeContext {
       version: options.version ?? '2.0.0-beta.1',
       coreId,
       protocolVersion: PROTOCOL_VERSION,
-      features: { draftPreparation: true, catalogDrops: true, attachmentUploads: true, chunkedUploads: true, threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deferredThinking: true, deviceKeys: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, deviceProjects: true, boiteInstructions: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, botMoveBrain: true, botMerge: true, botDomains: true, threadMachineMove: true, sharedProjects: 1, listChanges: true, threadListPages: true, messageSearch: true, diffOnlyToolParts: true },
+      features: { draftPreparation: true, catalogDrops: true, attachmentUploads: true, chunkedUploads: true, threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deferredThinking: true, deviceKeys: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, deviceProjects: true, deviceAgentSettings: true, boiteInstructions: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, botMoveBrain: true, botMerge: true, botDomains: true, threadMachineMove: true, sharedProjects: 1, listChanges: true, threadListPages: true, messageSearch: true, diffOnlyToolParts: true },
       os,
       channel: 'stable',
       pid: 4242,

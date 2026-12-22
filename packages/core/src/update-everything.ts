@@ -17,13 +17,14 @@ function agentsOf(value: unknown): ProviderId[] {
  * once, then Boite's own download beside their updaters. The agents go first
  * because an update can wait on a version check before it counts as under
  * way, and a quick download must not reach the idle gate in that gap. The
- * installation then waits for them there (`Core.requestIdleShutdown` counts
- * an agent update as work), so the restart never replaces the core under a
- * half-written agent install.
+ * installation then waits there for every updater that runs, so the restart
+ * never cuts a half-written agent install. An agent whose update still waits
+ * for a turn does not hold it: the next core runs that update first
+ * (`HarnessUpdates.handOver`).
  *
  * `app` is the desktop app's release on this machine. Only its own window can
  * install it, and the install restarts this core, so it is handed to that
- * window once every agent started here has finished (`DesktopUpdates`).
+ * window once no updater started here runs (`DesktopUpdates`).
  */
 export async function updateEverything(core: Core, params: { agents?: unknown; server?: unknown; app?: unknown } | null): Promise<UpdateEverythingResult> {
   const agents = agentsOf(params?.agents);
@@ -53,7 +54,7 @@ export async function updateEverything(core: Core, params: { agents?: unknown; s
     try { core.serverUpdates.install(server); }
     catch (error) { serverError = messageOf(error); }
   }
-  // Checked now so the click hears at once that no window is open; handed over once the agents are done.
+  // Checked now so the click hears at once that no window is open; handed over once no updater runs.
   const appError = app === null ? null : core.desktopUpdates.refusal(app);
   if (app !== null && appError === null) void core.desktopUpdates.requestAfter([...started], app);
   // The order the client listed, not the order the updaters answered in.

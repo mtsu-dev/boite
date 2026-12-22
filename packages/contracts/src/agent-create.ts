@@ -1,11 +1,12 @@
 import type { AgentProfile, AgentSelection } from './agents.ts';
 import type { RequestId, ThreadId } from './index.ts';
 import type { BotAsk } from './setting-requests.ts';
-import { AGENT_DOMAIN_MAX, AGENT_INSTRUCTIONS_MAX, AGENT_NAME_MAX, agentProjectIds, type AgentSettingChoice } from './agent-setting-requests.ts';
+import { AGENT_DOMAIN_MAX, AGENT_INSTRUCTIONS_MAX, AGENT_NAME_MAX } from './agent-setting-requests.ts';
 
 /*
  * A thread creating a bot the user asked for (`agents.create`): it checks the
- * name, the route and the projects. With the machine setting
+ * name and the route. A bot is entrusted no project: a personal one reaches
+ * every active project, drafts aside. With the machine setting
  * `agentBotCreation` on `ask` it then draws a card the owner approves
  * (`agents.create.approve`); on `free` it makes the bot at once, as the Bots
  * page does. Changing a bot afterwards stays the owner's
@@ -19,14 +20,17 @@ export interface AgentCreation {
   instructions: string;
   /** The route it runs on: the calling thread's own unless the call named a model. */
   selection: AgentSelection;
-  /** The projects it is entrusted, ids sorted. */
-  projectIds: string[];
+  /**
+   * Only on a bot card drawn before bots held no projects: the ids it would
+   * have been entrusted. Approving such a card creates the bot without them.
+   */
+  projectIds?: string[];
 }
 
 /**
  * `model` as `boite delegate` reads it (`claude/claude-opus-5-5`, `opus`);
  * omitted, the calling thread's own route. `effort` omitted is the model's
- * default. `projects` are project names or ids.
+ * default.
  */
 export interface AgentCreateParams {
   threadId: ThreadId;
@@ -35,6 +39,10 @@ export interface AgentCreateParams {
   instructions?: string;
   model?: string;
   effort?: string;
+  /**
+   * Retired: a bot is entrusted no project. An empty list, as older clients
+   * send, is accepted; any project is refused with the reason.
+   */
   projects?: string[];
 }
 
@@ -68,8 +76,6 @@ type Checked<T> = { ok: true; value: T } | { ok: false; message: string };
 export interface AgentCreateContext {
   /** The bots not archived: a name is taken while one of them holds it. */
   bots: readonly Pick<AgentProfile, 'id' | 'name'>[];
-  /** The projects a bot may be entrusted: not drafts. */
-  projects: readonly AgentSettingChoice[];
   /** The route a model and a level name, as `boite delegate` resolves them. */
   route: (model: string | undefined, effort: string | undefined) => Checked<AgentSelection>;
 }
@@ -77,6 +83,9 @@ export interface AgentCreateContext {
 export type AgentCreateCheck =
   | { ok: true; value: AgentCreation }
   | { ok: false; message: string; data: Record<string, unknown> };
+
+/** Why `agents.create` refuses projects: a bot holds none, and none is ever granted from a list. */
+export const AGENT_CREATE_PROJECTS_REFUSAL = 'projects: mochis are no longer entrusted projects; a personal mochi reaches every active project, drafts aside, so create it without projects';
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -96,8 +105,7 @@ export function checkAgentCreate(params: Omit<AgentCreateParams, 'threadId'>, ct
   if (!domain.ok) return { ok: false, message: domain.message, data: { field: 'domain' } };
   const instructions = text(params.instructions, 'instructions', AGENT_INSTRUCTIONS_MAX);
   if (!instructions.ok) return { ok: false, message: instructions.message, data: { field: 'instructions' } };
-  const projectIds = agentProjectIds(params.projects ?? [], [], ctx.projects);
-  if (!projectIds.ok) return { ok: false, message: projectIds.message, data: { field: 'projects' } };
+  if (params.projects !== undefined && !(Array.isArray(params.projects) && params.projects.length === 0)) return { ok: false, message: AGENT_CREATE_PROJECTS_REFUSAL, data: { field: 'projects' } };
   // Omitted or blank picks the default; anything but text is refused, not read as omitted.
   for (const field of ['model', 'effort'] as const) {
     if (params[field] !== undefined && typeof params[field] !== 'string') return { ok: false, message: `${field}: expected a ${field} name`, data: { field } };
@@ -105,5 +113,5 @@ export function checkAgentCreate(params: Omit<AgentCreateParams, 'threadId'>, ct
   const optional = (value: string | undefined) => value?.trim() || undefined;
   const route = ctx.route(optional(params.model), optional(params.effort));
   if (!route.ok) return { ok: false, message: route.message, data: { field: 'model' } };
-  return { ok: true, value: { name, domain: domain.value, instructions: instructions.value, selection: route.value, projectIds: projectIds.value } };
+  return { ok: true, value: { name, domain: domain.value, instructions: instructions.value, selection: route.value } };
 }

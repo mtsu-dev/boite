@@ -1,6 +1,6 @@
 import {
   AGENT_BRAIN_RULES, AGENT_DAILY_BUDGET, AGENT_NOTEBOOKS_MAX, AGENT_RIGHTS_LINES_MAX, AGENT_RIGHTS_LISTS, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINES_MAX, AGENT_TRIGGERS_MAX, AGENT_MAILBOXES_MAX, AGENT_REMOTE_ACCESSES_MAX, distinctRemoteName,
-  agentFaceAvatar, domainRulesLines, mergedAgentRights, mergedInstructions, mergedRole, mergedRulesFile, nextAgentOccurrence, notebookName, RpcErrorCode, rulesTogether, spentAgentRoutine, strictestPermissionMode,
+  agentFaceAvatar, domainRulesLines, firmerWatch, mergedAgentRights, mergedInstructions, mergedRole, mergedRulesFile, nextAgentOccurrence, notebookName, RpcErrorCode, rulesTogether, spentAgentRoutine, strictestPermissionMode,
   type AgentAccountGrant, type AgentBrain, type AgentEntrustment, type AgentMergeBlock, type AgentMergeCandidate, type AgentMergeInfo, type AgentMergeParams,
   type AgentMergePlan, type AgentMergeProblem, type AgentMergeResult, type AgentMergeUndoBlock, type AgentProfile, type AgentRecord, type AgentRoutine,
   type AgentRuntimeConfig, type AgentWatch, type RpcParams, type RpcResult, type WorkFolderCount,
@@ -64,6 +64,8 @@ export interface FakeMergeHost {
   readonly configs: Map<string, AgentRuntimeConfig>;
   watches: AgentWatch[];
   entrusted: AgentEntrustment[];
+  /** An entrustment ended: the watch it made goes with it. */
+  release(agentId: string, threadId: string): void;
   grants: AgentAccountGrant[];
   liveProfiles(): AgentProfile[];
   profile(id: string): AgentProfile;
@@ -153,14 +155,13 @@ export class FakeAgentMerges {
       return { from: routine, morning, name: morning || named.length > AGENT_ROUTINE_NAME_MAX ? routine.name : named, enabled: routine.enabled && !off };
     }));
     const triggers = h.triggers.list().filter(trigger => order.includes(trigger.agentId)).sort(byCreation);
-    const projects = [...new Set(olds.flatMap(agent => agent.projectIds ?? []))];
     const threads = new Set([...h.watches.filter(watch => order.includes(watch.agentId)).map(watch => watch.threadId), ...h.entrusted.filter(entry => order.includes(entry.agentId)).map(entry => entry.threadId)]);
     const caps = order.map(id => h.runtime(id).dailyBudgetUsd ?? null);
     const budget = caps.includes(null) ? null : Math.min(AGENT_DAILY_BUDGET.max, Math.round(caps.reduce((sum: number, cap) => sum + cap!, 0) * 100) / 100);
     const rights = mergedAgentRights(olds.map(agent => agent.rights));
     const problems: AgentMergeProblem[] = [];
     for (const list of AGENT_RIGHTS_LISTS) if ((rights?.[list].length ?? 0) > AGENT_RIGHTS_LINES_MAX) problems.push({ kind: 'rights', list, lines: rights![list].length, max: AGENT_RIGHTS_LINES_MAX });
-    const counts = { notebooks: [books.length, AGENT_NOTEBOOKS_MAX], routines: [routines.filter(routine => !spentAgentRoutine(routine.from)).length, AGENT_ROUTINES_MAX], triggers: [triggers.length, AGENT_TRIGGERS_MAX], mailboxes: [h.mail.list().filter(box => order.includes(box.agentId)).length, AGENT_MAILBOXES_MAX], remote: [h.remote.list().filter(access => order.includes(access.agentId)).length, AGENT_REMOTE_ACCESSES_MAX], projects: [projects.length, 50] } as const;
+    const counts = { notebooks: [books.length, AGENT_NOTEBOOKS_MAX], routines: [routines.filter(routine => !spentAgentRoutine(routine.from)).length, AGENT_ROUTINES_MAX], triggers: [triggers.length, AGENT_TRIGGERS_MAX], mailboxes: [h.mail.list().filter(box => order.includes(box.agentId)).length, AGENT_MAILBOXES_MAX], remote: [h.remote.list().filter(access => order.includes(access.agentId)).length, AGENT_REMOTE_ACCESSES_MAX] } as const;
     for (const [kind, [count, max]] of Object.entries(counts) as [keyof typeof counts, readonly [number, number]][]) if (count > max) problems.push({ kind, count, max });
     // Even with each one's own in its notebook, what they share may not fit.
     if (rules.length > RULES_MAX) problems.push({ kind: 'rules', characters: rules.length, max: RULES_MAX });
@@ -171,7 +172,7 @@ export class FakeAgentMerges {
     const checks = routines.filter(routine => !spentAgentRoutine(routine.from) && routine.from.check?.trim()).length;
     const plan: AgentMergePlan = {
       agentIds: [...order], into: order[0]!, notebooks: books.map(book => ({ name: book.name, from: book.from, characters: book.text.length })),
-      projects: projects.length, routines: counts.routines[0], triggers: triggers.length, threads: threads.size,
+      projects: 0, routines: counts.routines[0], triggers: triggers.length, threads: threads.size,
       connectors: h.connectors(order), budgetUsd: budget,
       rules: { characters: ruled.together.length, max: RULES_MAX, shared: ruled.shared.length, split: ruled.split }, problems,
       ...(held.length === 0 ? {} : { workFolders: { files: held.reduce((sum, work) => sum + work.files, 0), bytes: held.reduce((sum, work) => sum + work.bytes, 0), more: held.some(work => work.more), mochis: held.length } }),
@@ -190,7 +191,7 @@ export class FakeAgentMerges {
       }),
       '',
     ].join('\n');
-    return { plan, olds, slugs, books, routines, triggers, projects, rights, map, rules, day };
+    return { plan, olds, slugs, books, routines, triggers, rights, map, rules, day };
   }
 
   merge(p: AgentMergeParams): AgentMergeResult {
@@ -219,7 +220,7 @@ export class FakeAgentMerges {
     const agent = h.stamp({
       name, domain: mergedRole(layout.olds.map(old => old.name)), avatar: agentFaceAvatar(into.id, into.avatar), selection: { ...into.selection, permissionMode },
       instructions: mergedInstructions(name, layout.day, layout.olds.map((old, index) => ({ from: old.name, notebook: layout.slugs[index]! }))),
-      status: layout.olds.every(old => old.status === 'paused') ? 'paused' as const : 'active' as const, projectIds: layout.projects,
+      status: layout.olds.every(old => old.status === 'paused') ? 'paused' as const : 'active' as const, projectIds: [],
       ...(into.pinned === true ? { pinned: true } : {}), ...(into.notify !== undefined ? { notify: into.notify } : {}), ...(into.watchMinutes != null ? { watchMinutes: into.watchMinutes } : {}),
       ...(layout.rights !== null ? { rights: layout.rights } : {}),
     }, undefined, 'agent') as AgentProfile;
@@ -262,7 +263,10 @@ export class FakeAgentMerges {
       h.remote.handOver(access.id, agent.id, name);
     }
     const desk = new Map<string, AgentWatch>();
-    for (const watch of h.watches) if (order.includes(watch.agentId) && !desk.has(watch.threadId)) desk.set(watch.threadId, { ...structuredClone(watch), agentId: agent.id });
+    for (const watch of h.watches) {
+      const held = desk.get(watch.threadId);
+      if (order.includes(watch.agentId) && (!held || firmerWatch(watch.origin, held.origin))) desk.set(watch.threadId, { ...structuredClone(watch), agentId: agent.id });
+    }
     h.watches.push(...desk.values());
     const entrusted = h.entrusted.filter(entry => order.includes(entry.agentId)).map(entry => ({ threadId: entry.threadId, agentId: entry.agentId }));
     h.entrusted = h.entrusted.map(entry => order.includes(entry.agentId) ? { ...entry, agentId: agent.id } : entry);
@@ -329,9 +333,22 @@ export class FakeAgentMerges {
       h.triggers.handOver(trigger.id, owner, before?.enabled ?? trigger.enabled);
     }
     h.entrusted = h.entrusted.map(entry => entry.agentId === agentId ? { ...entry, agentId: record.entrusted.find(before => before.threadId === entry.threadId)?.agentId ?? record.into } : entry);
-    const gained = h.watches.filter(watch => watch.agentId === agentId && !record.follows.includes(watch.threadId));
-    h.watches = h.watches.filter(watch => watch.agentId !== agentId);
-    for (const watch of gained) if (!h.watches.some(kept => kept.agentId === record.into && kept.threadId === watch.threadId)) h.watches.push({ ...watch, agentId: record.into });
+    // One that ended since, or went to another mochi, leaves the desk of the mochi that had it, as it left the merged one's.
+    const ended = record.entrusted.filter(before => !h.entrusted.some(entry => entry.threadId === before.threadId && entry.agentId === before.agentId));
+    for (const before of ended) h.release(before.agentId, before.threadId);
+    const olds = record.from.map(old => old.agentId);
+    const desk = h.watches.filter(watch => watch.agentId === agentId);
+    const gained = desk.filter(watch => {
+      const held = h.watches.filter(kept => olds.includes(kept.agentId) && kept.threadId === watch.threadId);
+      return held.length ? held.every(kept => firmerWatch(watch.origin, kept.origin)) : !record.follows.includes(watch.threadId) || ended.some(before => before.threadId === watch.threadId);
+    });
+    h.watches = h.watches.filter(watch => watch.agentId !== agentId && !gained.some(own => watch.agentId === record.into && watch.threadId === own.threadId));
+    for (const watch of gained) h.watches.push({ ...watch, agentId: record.into });
+    // A thread entrusted since brings `into` its follow, even one that another of them already held as firmly.
+    for (const { threadId } of h.entrusted.filter(entry => entry.agentId === record.into && !record.entrusted.some(before => before.threadId === entry.threadId))) {
+      const own = desk.find(watch => watch.coreId === undefined && watch.threadId === threadId);
+      if (own && !h.watches.some(watch => watch.agentId === record.into && watch.coreId === undefined && watch.threadId === threadId)) h.watches.push({ ...own, agentId: record.into, origin: 'entrusted' });
+    }
     const merged = h.profile(agentId);
     h.profiles.set(merged.id, h.stamp({ ...merged, status: 'archived' as const }, merged, 'agent') as AgentProfile);
     const own = h.threadOf(merged.id);

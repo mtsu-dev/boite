@@ -47,12 +47,11 @@ export class RemoteSecrets {
 
   get(id: string): RemoteSecret | undefined { return this.#read().get(id); }
 
-  set(id: string, secret: RemoteSecret | undefined): void {
+  set(id: string, secret: RemoteSecret): void {
     const entries = new Map(this.#read());
     const before = entries.get(id);
-    if (before?.token === secret?.token && before?.notifyHeader === secret?.notifyHeader) return;
-    if (secret === undefined) entries.delete(id);
-    else entries.set(id, secret.notifyHeader === undefined ? { token: secret.token } : { token: secret.token, notifyHeader: secret.notifyHeader });
+    if (before?.token === secret.token && before.notifyHeader === secret.notifyHeader) return;
+    entries.set(id, secret.notifyHeader === undefined ? { token: secret.token } : { token: secret.token, notifyHeader: secret.notifyHeader });
     this.#write(entries);
   }
 

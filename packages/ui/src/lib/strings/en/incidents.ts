@@ -2,6 +2,10 @@ export const strings = {
 
   /** The incidents page: a project's register of problems, which the owner and its agents report, take and resolve. */
   incidents: {
+    allProjects: 'All projects',
+    chooseProject: 'Choose a project',
+    unavailable: 'No connected machine can show these incidents.',
+    incomplete: 'Some projects could not be loaded',
     projectPage: 'Project incidents',
     thisAgent: 'This agent',
     noneHere: 'This agent has not created or resolved any incidents yet.',

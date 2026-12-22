@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { AgentProfile, Message, MessagePart, ThreadSummary, Turn } from '@boite/contracts';
+import type { AgentProfile, Message, MessagePart, Project, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf, refused, RpcFailure } from '../errors.ts';
 import { newId } from '../ids.ts';
@@ -58,9 +58,9 @@ export interface AgentFact {
   key: string;
   text: string;
   /**
-   * It wakes the agent whatever `eventWakes` says: a thread it started, was
-   * entrusted or watches, or an outside event. The others wake it only with
-   * `eventWakes` on, and wait for its next routine otherwise.
+   * It wakes the agent: a thread it started, was entrusted or watches, or an
+   * outside event. The others, a thread it only touched among them, wake
+   * nothing and wait for its next routine.
    */
   urgent: boolean;
   /** One already waiting under the key gives way to it, keeping its place and its time, instead of this one being refused. */
@@ -79,7 +79,7 @@ export interface AgentFact {
    */
   paced?: string;
   /**
-   * It never wakes the agent, whatever `eventWakes` and `urgent` say: the next
+   * It never wakes the agent, whatever `urgent` says: the next
    * wake that starts on its thread, a routine, an event or a trigger, carries
    * it. What a Mail trigger's sort set aside (mail/mailboxes.ts).
    */
@@ -219,6 +219,9 @@ export class AgentRuntime {
           }
           this.#resumed(turn);
           this.#store.changed();
+        } else if (name === 'project.updated' && this.pending.size > 0) {
+          // A project archived or made the drafts is out of a personal mochi's reach: what waits about its threads goes with it.
+          if (!core.projects.isMochiProject(payload as Project)) this.#dropUnheard();
         } else if ((name === 'providers.updated' || name === 'thread.updated') && (this.pending.size > 0 || this.#waiting.size > 0)) {
           this.nudge();
         }
@@ -259,10 +262,9 @@ export class AgentRuntime {
     take(this.#store.moves.nextTickAt(now));
     if (this.#waiting.size > 0) take(now + AgentRuntime.#TICK_MS);
     if (this.pending.size > 0 && !this.#store.limits().paused) {
-      for (const [agentId, pending] of this.pending) {
+      for (const pending of this.pending.values()) {
         if (pending.events.length > 0) { take(now + AgentRuntime.#TICK_MS); break; }
-        const eventWakes = this.#store.resident.config(agentId).eventWakes === true;
-        if (pending.facts.some(fact => eventWakes || fact.urgent)) { take(now + AgentRuntime.#TICK_MS); break; }
+        if (pending.facts.some(fact => fact.urgent && !fact.quiet)) { take(now + AgentRuntime.#TICK_MS); break; }
       }
     }
     return earliest === Infinity ? null : earliest;
@@ -428,7 +430,7 @@ export class AgentRuntime {
   }
 
   /**
-   * The facts waiting for the agent's next routine (event wakes off) that it
+   * The facts waiting for the agent's next routine (they wake nothing) that it
    * may still hear, taken out of its queue for a routine's pass run apart. The
    * pass gives them back with `restore` unless it ends well.
    */
@@ -481,7 +483,7 @@ export class AgentRuntime {
     // A thread's finished turn takes the place of the one before it that still waits.
     const previous = pending.facts.find(f => f.key === fact.key) ?? (fact.paced ? pending.facts.find(f => f.paced === fact.paced) : undefined);
     if (previous?.key === fact.key && !fact.replace) return false;
-    const wakes = !fact.quiet && (fact.urgent || this.#store.resident.config(agentId).eventWakes === true);
+    const wakes = !fact.quiet && fact.urgent;
     const sent = this.#sent.get(agentId) ?? { at: [], told: [] };
     sent.at = sent.at.filter(at => at > now - HOUR);
     sent.told = sent.told.filter(at => at > now - HOUR);
@@ -505,7 +507,7 @@ export class AgentRuntime {
       ...(fact.paced ? { paced: fact.paced } : {}), ...(fact.needs ? { needs: true as const } : {}), ...(fact.quiet ? { quiet: true as const } : {}),
     };
     let facts = previous ? pending.facts.map(f => f.key === previous.key ? held : f) : [...pending.facts, held];
-    // Deferred facts remain protected through re-enable and restart; only automatic arrivals compete for their cap.
+    // Deferred facts remain protected through restart; only waking arrivals compete for their cap.
     const automatic = facts.filter(f => !f.deferred);
     if (fact.retryIfFull && this.#eventPrompt(automatic).length > EVENT_PROMPT_MAX) return false;
     if (counted) sent.at.push(now);
@@ -531,21 +533,47 @@ export class AgentRuntime {
   }
 
   /** The facts still waiting for an agent, oldest first. */
-  facts(agentId: string): readonly { key: string; text: string; at: number; written?: number; threadIds?: string[] }[] { return this.pending.get(agentId)?.facts ?? []; }
+  facts(agentId: string): readonly HeldFact[] { return this.pending.get(agentId)?.facts ?? []; }
+
+  /** What waits for `from` waits for `agentId` too (`agents/merge.ts`); theirs stays as it is until they are archived. */
+  gather(agentId: string, from: readonly string[]): void {
+    const held = from.map(id => this.#held(id));
+    this.#join(agentId, held.flatMap(pending => pending.facts), held.flatMap(pending => pending.events));
+  }
 
   /**
-   * What waits for `from` waits for `agentId` too (`agents/merge.ts`): one of
-   * each key, the latest written. Saved with the write around it, held in
-   * memory once that commits; theirs stay as they are until they are archived.
+   * A merge undone: each fact waiting for `from` goes to the agents `to`
+   * names. It wakes only those whose follow of its threads does. The turns
+   * held for `from` were about itself and go with it.
    */
-  gather(agentId: string, from: readonly string[]): void {
+  handBack(from: string, to: (fact: HeldFact) => readonly string[]): void {
+    const shares = new Map<string, HeldFact[]>();
+    for (const fact of this.#held(from).facts) {
+      const threads = this.factThreads(fact);
+      for (const id of to(fact)) {
+        const wakes = threads.length === 0 || threads.some(thread => this.#store.projects.urgent(id, thread));
+        const { urgent: _urgent, ...rest } = fact;
+        shares.set(id, [...(shares.get(id) ?? []), wakes ? fact : { ...rest, deferred: true }]);
+      }
+    }
+    for (const [id, facts] of shares) this.#join(id, facts, []);
+  }
+
+  /**
+   * Adds to what waits for an agent, one of each key: the one that wakes it
+   * before the one left for a routine, then the latest written. Saved with
+   * the write around it, held in memory once that commits.
+   */
+  #join(agentId: string, more: readonly HeldFact[], turns: readonly HeldEvent[]): void {
+    const own = this.#held(agentId);
     const facts = new Map<string, HeldFact>();
     const events = new Map<string, HeldEvent>();
-    for (const id of [agentId, ...from]) {
-      const held = this.pending.get(id);
-      for (const fact of held?.facts ?? []) if ((facts.get(fact.key)?.written ?? -1) <= (fact.written ?? fact.at)) facts.set(fact.key, fact);
-      for (const event of held?.events ?? []) if ((events.get(event.key)?.at ?? -1) <= event.at) events.set(event.key, event);
+    const wins = (fact: HeldFact, before: HeldFact) => !fact.deferred === !before.deferred ? (fact.written ?? fact.at) >= (before.written ?? before.at) : !fact.deferred;
+    for (const fact of [...own.facts, ...more]) {
+      const before = facts.get(fact.key);
+      if (!before || wins(fact, before)) facts.set(fact.key, fact);
     }
+    for (const event of [...own.events, ...turns]) if ((events.get(event.key)?.at ?? -1) <= event.at) events.set(event.key, event);
     if (!facts.size && !events.size) return;
     const pending: Pending = { facts: [...facts.values()].sort((a, b) => a.at - b.at), events: [...events.values()].sort((a, b) => a.at - b.at) };
     this.#core.journal.setSetting(`${PENDING}${agentId}`, pending);
@@ -564,6 +592,14 @@ export class AgentRuntime {
     const facts = pending.facts.filter(keep);
     if (facts.length === pending.facts.length) return;
     this.#save(agentId, { ...pending, facts });
+  }
+
+  /** Drops, for every agent, the facts about threads it may no longer hear. */
+  #dropUnheard(): void {
+    for (const agentId of [...this.pending.keys()]) {
+      const agent = this.#store.records.find('profile', agentId);
+      if (agent) this.filterFacts(agentId, fact => this.factThreads(fact).every(id => this.#store.projects.mayHear(agent, id)));
+    }
   }
 
   /** Drops what waits for an agent that is gone or archived, and its pace. */
@@ -602,8 +638,8 @@ export class AgentRuntime {
     const prior = wake.kind === 'routine' && wake.requestId ? this.#core.journal.turnRequest(thread.id, wake.requestId) : null;
     if (prior) return this.#core.journal.getTurn(prior.turn_id)!;
     const agent = this.#store.agentOfThread(thread.id);
-    // A routine with event wakes off carries every fact waiting; any wake carries the quiet ones (`AgentFact.quiet`).
-    const all = agent !== null && wake.kind === 'routine' && this.#store.resident.config(agent.id).eventWakes !== true;
+    // A routine carries every fact waiting; any wake carries the quiet ones (`AgentFact.quiet`).
+    const all = agent !== null && wake.kind === 'routine';
     const carried = agent ? this.#held(agent.id).facts.filter(f => all || f.quiet) : [];
     const origin = { kind: wake.kind, requestId: wake.requestId, checkFailed: wake.checkFailed };
     if (!carried.length) return this.#core.threads.startTurn(thread.id, { prompt: wake.prompt, display: wake.label }, origin, wake.admitted ? { persistAdmission: wake.admitted } : undefined);
@@ -714,13 +750,12 @@ export class AgentRuntime {
         this.#save(agentId, { ...this.#held(agentId), events: this.#held(agentId).events.filter(e => e !== event && e.key !== event.key) });
         continue;
       }
-      // With event wakes off only urgent facts wake the agent; the others wait for its next routine.
+      // Only urgent facts wake the agent; the others wait for its next routine.
       // A thread's finished turn waits while that thread is at work again: the turn it stops on replaces it.
-      const eventWakes = this.#store.resident.config(agentId).eventWakes === true;
       // Facts a failed wake gave back wait while the core plans to resume that wake: the resume carries them.
       // A quiet one never wakes it: the wake that starts carries it (`#begin`).
-      const wakes = (f: HeldFact) => !f.quiet && (eventWakes || f.urgent) && !(f.paced && this.#core.threads.isBusy(f.paced)) && !this.#awaitsResume(f);
-      const waking = pending.facts.filter(f => !f.quiet && (eventWakes || f.urgent) && f.notBefore <= now);
+      const wakes = (f: HeldFact) => !f.quiet && f.urgent === true && !(f.paced && this.#core.threads.isBusy(f.paced)) && !this.#awaitsResume(f);
+      const waking = pending.facts.filter(f => !f.quiet && f.urgent && f.notBefore <= now);
       if (waking.length === 0 || !waking.some(wakes)) continue;
       // What the agent may hear is read again now: a project taken back since a fact arrived takes the fact with it.
       const heard = pending.facts.filter(fact => this.factThreads(fact).every(id => this.#store.projects.mayHear(agent, id)));
@@ -730,7 +765,7 @@ export class AgentRuntime {
       }
       const facts = heard.filter(wakes);
       if (facts.length === 0) continue;
-      // Re-enabled event wakes can inherit a backlog larger than one prompt.
+      // A backlog an older core, a move or a failed wake left can be larger than one prompt.
       const batch: HeldFact[] = [];
       let prompt = EVENT_HEADER;
       for (const fact of facts) {

@@ -24,8 +24,14 @@ import { thrown } from './settle.ts';
 let h: TestCore;
 let client: CoreClient;
 let restore: (() => void) | undefined;
-beforeEach(async () => { h = await startTestCore(); client = await h.connect(); });
-afterEach(async () => { restore?.(); restore = undefined; await h.stop(); });
+let echo: () => void;
+beforeEach(async () => {
+  // echo types the whole prompt back 16 characters at a time: a mochi's first context takes it over 10 s on a slow runner.
+  echo = scripted(() => ({ text: 'Done.' })).restore;
+  h = await startTestCore();
+  client = await h.connect();
+});
+afterEach(async () => { restore?.(); restore = undefined; echo(); await h.stop(); });
 
 const BLOCK = 'Boite: who you are, as a mochi.';
 
@@ -61,7 +67,9 @@ test('a mochi\'s Boite guide is its own prompt, without the thread guide\'s proj
   expect(bot).toContain('## Boite tools');
   expect(BOT_GUIDE).not.toContain('## Boite tools');
   // A bot proposes a setting that stopped fitting on its own, not only when asked: none of five real bots drew a card in about 970 turns.
-  for (const when of ['When one no longer fits, propose the change yourself', 'eventWakes false', 'Never work around a setting']) expect(OWN_SETTINGS).toContain(when);
+  for (const when of ['When one no longer fits, propose the change yourself', 'Never work around a setting']) expect(OWN_SETTINGS).toContain(when);
+  // Wakes follow the desk, not a setting: no card asks for them.
+  expect(OWN_SETTINGS).not.toContain('eventWakes');
   expect(DELEGATION_WORDS.test(OWN_SETTINGS)).toBe(false);
 
   // The test core starts with the Boite guide off; a bot first meets it on.
@@ -672,8 +680,6 @@ test('a paired device lands an outside event on a mochi: it wakes it with defaul
 test('scheduled-only mochis retain facts across runtime restart and failed admission, then deliver once with a routine', async () => {
   const driver = scripted(() => ({ text: 'Caught up.' })); restore = driver.restore;
   const { agent, threadId } = await makeAgent(h, client);
-  const config = await client.call('agents.runtime.get', { agentId: agent.id });
-  await client.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: agent.revision, config: { ...config, eventWakes: false } });
   const runtime = () => h.core.agentRuntime as unknown as Omit<AgentRuntime, 'tick'> & { tick(): void };
   const events = () => turnsOf(h, threadId).filter(t => t.execution?.operation === 'event');
   const before = events().length;
@@ -718,49 +724,73 @@ test('scheduled-only mochis retain facts across runtime restart and failed admis
   expect(events()).toHaveLength(before);
 }, 15_000);
 
-test('deferred arrivals leave the automatic event allowance available after re-enabling wakes', async () => {
+test('a legacy eventWakes left on a runtime config wakes nothing: a fact about a thread the mochi does not follow waits for its routine', async () => {
+  const driver = scripted(() => ({ text: 'Caught up.' })); restore = driver.restore;
   const { agent, threadId } = await makeAgent(h, client);
-  const config = await client.call('agents.runtime.get', { agentId: agent.id });
-  const save = (eventWakes: boolean) => client.call('agents.runtime.configure', {
-    agentId: agent.id, expectedRevision: h.core.workforce.records.get('profile', agent.id).revision, config: { ...config, eventWakes },
-  });
-  await save(false);
+  // An older core's saved value, read back as is: the runtime no longer asks for it.
+  const resident = h.core.workforce.resident;
+  const config = resident.config.bind(resident);
+  resident.config = id => ({ ...config(id), eventWakes: true });
+  const tick = () => (h.core.agentRuntime as unknown as { tick(): void }).tick();
+  const events = () => turnsOf(h, threadId).filter(t => t.execution?.operation === 'event');
+  const before = events().length;
+  expect(h.core.agentRuntime.fact(agent.id, { urgent: false, key: 'touched', text: 'TOUCHED_FACT', threadIds: [], delay: 0 })).toBe(true);
+  expect(h.core.agentRuntime.facts(agent.id)).toMatchObject([{ key: 'touched', deferred: true }]);
+  tick();
+  await Bun.sleep(200);
+  expect(events()).toHaveLength(before);
+  // The routine carries it, and spends it.
+  const saved = await routine(agent.id);
+  due(saved.id);
+  tick();
+  await waitFor(() => read(saved.id).lastOutcome === 'done');
+  const message = h.core.journal.listMessages(threadId).find(m => m.turnId === read(saved.id).lastTurnId && m.role === 'system')!;
+  expect(message.parts[0]?.type === 'text' ? message.parts[0].text : '').toContain('TOUCHED_FACT');
+  expect(h.core.agentRuntime.facts(agent.id)).toHaveLength(0);
+  expect(events()).toHaveLength(before);
+});
+
+test('deferred arrivals leave the hourly allowance of waking facts whole', async () => {
+  const driver = scripted(() => ({ text: 'Seen.' }));
+  restore = driver.restore;
+  const { agent, threadId } = await makeAgent(h, client);
   for (let i = 0; i < NOTICES_PER_HOUR; i++) h.core.agentRuntime.fact(agent.id, { urgent: false, key: `deferred:${i}`, text: `Deferred ${i}.`, threadIds: [] });
   expect(h.core.agentRuntime.start(agent, { kind: 'routine', label: 'Morning', prompt: 'Catch up.' })).toBeDefined();
   await waitFor(() => settled(h, threadId));
+  const prompt = driver.prompts.get(threadId)?.at(-1);
+  expect(prompt).toContain('Deferred 0.');
+  expect(prompt).toContain(`Deferred ${NOTICES_PER_HOUR - 1}.`);
   expect(h.core.agentRuntime.facts(agent.id)).toHaveLength(0);
-  await save(true);
   for (let i = 0; i < NOTICES_PER_HOUR; i++) {
-    expect(h.core.agentRuntime.fact(agent.id, { urgent: false, key: `automatic:${i}`, text: `Automatic ${i}.`, threadIds: [] })).toBe(true);
+    expect(h.core.agentRuntime.fact(agent.id, { urgent: true, key: `automatic:${i}`, text: `Automatic ${i}.`, threadIds: [] })).toBe(true);
   }
-  expect(h.core.agentRuntime.fact(agent.id, { urgent: false, key: 'over-cap', text: 'Over cap.', threadIds: [] })).toBe(false);
-  expect(h.core.agentRuntime.facts(agent.id)).toHaveLength(NOTICES_PER_HOUR);
+  expect(h.core.agentRuntime.fact(agent.id, { urgent: true, key: 'over-cap', text: 'Over cap.', threadIds: [] })).toBe(false);
+  // A deferred one still lands past the cap: it wakes nothing.
+  expect(h.core.agentRuntime.fact(agent.id, { urgent: false, key: 'deferred:late', text: 'Deferred late.', threadIds: [] })).toBe(true);
+  expect(h.core.agentRuntime.facts(agent.id)).toHaveLength(NOTICES_PER_HOUR + 1);
 });
 
-test('re-enabling event wakes drains a deferred backlog in bounded batches without replay after restart', async () => {
+test('a backlog of waking facts larger than one prompt drains in bounded batches without replay after restart; facts that wake nothing stay out of it', async () => {
   const driver = scripted(ctx => ({ text: 'Seen.', hold: ctx.prompt.includes('BACKLOG_0') })); restore = driver.restore;
   const { agent, threadId } = await makeAgent(h, client);
-  const config = await client.call('agents.runtime.get', { agentId: agent.id });
-  const save = (eventWakes: boolean) => client.call('agents.runtime.configure', {
-    agentId: agent.id, expectedRevision: h.core.workforce.records.get('profile', agent.id).revision, config: { ...config, eventWakes },
-  });
   const tick = () => (h.core.agentRuntime as unknown as { tick(): void }).tick();
   const events = () => turnsOf(h, threadId).filter(t => t.execution?.operation === 'event');
-  await save(false);
-  const now = Date.now;
-  const arrived = now();
-  // Facts in one burst share a timestamp; each batch must still have its own receipt.
-  Date.now = () => arrived;
-  try {
-    for (let i = 0; i < 5; i++) h.core.agentRuntime.fact(agent.id, { urgent: false, key: `backlog:${i}`, text: `BACKLOG_${i} ${'x'.repeat(6000)}`, threadIds: [], delay: 0 });
-  } finally { Date.now = now; }
   const before = events().length;
-  await save(true);
+  // Filing trims waking facts to one prompt; a larger backlog comes from the durable queue,
+  // one an older core or a move left. Facts in one burst share a timestamp; each batch must still have its own receipt.
+  const arrived = Date.now();
+  await h.core.agentRuntime.close();
+  h.core.journal.setSetting(`agents:pending:${agent.id}`, { events: [], facts: Array.from({ length: 5 }, (_, i) => ({
+    key: `backlog:${i}`, text: `BACKLOG_${i} ${'x'.repeat(6000)}`, at: arrived, notBefore: arrived, written: arrived + i, threadIds: [], urgent: true,
+  })) });
+  (h.core as { agentRuntime: AgentRuntime }).agentRuntime = new AgentRuntime(h.core);
+  expect(h.core.agentRuntime.facts(agent.id)).toHaveLength(5);
   const delivered: string[] = [];
-  for (const remaining of [4, 3, 0]) {
+  for (const remaining of [4, 3, 2]) {
     tick();
     if (remaining === 4) {
       await waitFor(() => driver.held.length === 1);
+      // A thread the mochi only touched: it waits for the routine, and neither trims the backlog nor joins its batches.
       expect(h.core.agentRuntime.fact(agent.id, { urgent: false, key: 'new-live', text: 'NEW_LIVE', threadIds: [], delay: 0 })).toBe(true);
       const keys = ['backlog:2', 'backlog:3', 'backlog:4', 'new-live'];
       expect(h.core.agentRuntime.facts(agent.id).map(f => f.key)).toEqual(keys);
@@ -789,10 +819,11 @@ test('re-enabling event wakes drains a deferred backlog in bounded batches witho
       expect(persisted.facts.map(f => f.key)).toEqual(keys);
     }
   }
-  expect(delivered).toEqual(['BACKLOG_0', 'BACKLOG_1', 'BACKLOG_2', 'BACKLOG_3', 'BACKLOG_4', 'NEW_LIVE', 'RESTART_LIVE']);
+  expect(delivered).toEqual(['BACKLOG_0', 'BACKLOG_1', 'BACKLOG_2', 'BACKLOG_3', 'BACKLOG_4']);
   expect(events()).toHaveLength(before + 3);
   tick();
   expect(events()).toHaveLength(before + 3);
+  expect(h.core.agentRuntime.facts(agent.id).map(f => [f.key, f.deferred])).toEqual([['new-live', true], ['restart-live', true]]);
 });
 
 test('routine fact consumption rolls back before any driver starts and commits before delivery, without request replay', async () => {
@@ -802,8 +833,6 @@ test('routine fact consumption rolls back before any driver starts and commits b
     return { text: 'Seen.' };
   }); restore = driver.restore;
   const { agent, threadId } = await makeAgent(h, client);
-  const config = await client.call('agents.runtime.get', { agentId: agent.id });
-  await client.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: agent.revision, config: { ...config, eventWakes: false } });
   h.core.agentRuntime.fact(agent.id, { urgent: false, key: 'durable', text: 'DURABLE_FACT', threadIds: [], delay: 0 });
   const before = turnsOf(h, threadId).length;
   const calls = delivered.length;
@@ -1152,11 +1181,17 @@ test('a routine that failed on a spent usage window resumes once the window rese
   await h.stop();
   const margins = { ...LIMIT_RESUME };
   Object.assign(LIMIT_RESUME, { marginMs: 0, startDelayMs: 0 });
-  restore = () => Object.assign(LIMIT_RESUME, margins);
+  let spent = false;
+  const driver = scripted(ctx => {
+    if (spent || !ctx.prompt.includes('Spend it')) return { text: 'Done.' };
+    spent = true;
+    return { status: 'error', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 400 } };
+  });
+  restore = () => { driver.restore(); Object.assign(LIMIT_RESUME, margins); };
   h = await startTestCore({ settings: { autoResumeLimitedThreads: true } });
   client = await h.connect();
   const { agent, threadId } = await makeAgent(h, client);
-  const saved = await routine(agent.id, { prompt: '[usage-limit:400]' });
+  const saved = await routine(agent.id, { prompt: 'Spend it' });
   due(saved.id);
   await waitFor(() => read(saved.id).lastOutcome === 'error');
   await waitFor(() => turnsOf(h, threadId).at(-1)!.execution?.operation === 'resume' && settled(h, threadId), 10_000);

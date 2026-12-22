@@ -34,9 +34,9 @@ export class ResidentAgents {
     const agent = this.#records.get('profile',agentId);
     // Configurations saved by older cores also hold `compactAfterTurns` and `maxRunMinutes`: nothing reads them.
     const saved = this.#core.journal.getSetting(`agents:runtime:${agentId}`) as (AgentRuntimeConfig & Record<string, unknown>) | undefined;
-    if (saved) return { defaultRoute: agent.selection, allowedRoutes: saved.allowedRoutes, subagents: saved.subagents, autoMemory: saved.autoMemory !== false, nightlyTidy: saved.nightlyTidy !== false, eventWakes: saved.eventWakes === true, addProjects: saved.addProjects === true, dailyBudgetUsd: saved.dailyBudgetUsd ?? null };
+    if (saved) return { defaultRoute: agent.selection, allowedRoutes: saved.allowedRoutes, subagents: saved.subagents, autoMemory: saved.autoMemory !== false, nightlyTidy: saved.nightlyTidy !== false, eventWakes: false, addProjects: !agent.builtin && saved.addProjects === true, dailyBudgetUsd: saved.dailyBudgetUsd ?? null };
     const model = agent.selection.model ?? agentProvider(this.#core, agent).models.find(m => m.default)?.id ?? agentProvider(this.#core, agent).models[0]?.id;
-    if (!model) throw refused('default model: choose a model for this mochi');
+    if (!model) throw refused('model: choose a model for this mochi');
     // Subagents are on by default: an agent splits its work the way a thread does, on any granted model.
     return { defaultRoute:{...agent.selection,model}, allowedRoutes:[{...agent.selection,model,id:'default',name:'Default'}], subagents:{enabled:true,paused:false,profiles:[],anyModel:true}, autoMemory:true, nightlyTidy:true, eventWakes:false, addProjects:false, dailyBudgetUsd:null };
   }
@@ -69,7 +69,7 @@ export class ResidentAgents {
     const selection=this.route(agent.id,v.defaultRoute,agent.selection);
     if(!Array.isArray(v.allowedRoutes)||v.allowedRoutes.length>32)throw refused('allowedRoutes: expected at most 32 routes');
     const routes=v.allowedRoutes.map(p=>({...this.route(agent.id,{...p,permissionMode:selection.permissionMode},previous.allowedRoutes.find(r=>r.id===p.id)),id:text(p.id,'route.id',64),name:text(p.name,'route.name',100),model:p.model}));
-    if(!routes.some(r=>sameRoute(r,selection)))throw refused('defaultRoute: default model must be in allowedRoutes');
+    if(!routes.some(r=>sameRoute(r,selection)))throw refused('defaultRoute: current model must be in allowedRoutes');
     if(new Set(routes.map(r=>r.id)).size!==routes.length)throw refused('allowedRoutes: route ids must be unique');
     const subagents=this.#core.delegation.validateConfig(v.subagents,previous.subagents);
     for(const p of subagents.profiles)this.route(agent.id,{...p,permissionMode:selection.permissionMode},previous.subagents.profiles.find(r=>r.id===p.id));
@@ -79,7 +79,7 @@ export class ResidentAgents {
     if(v.addProjects!==undefined&&typeof v.addProjects!=='boolean')throw refused('addProjects: expected true or false');
     const budget=v.dailyBudgetUsd??null;
     if(budget!==null&&(typeof budget!=='number'||!Number.isFinite(budget)||budget<AGENT_DAILY_BUDGET.min||budget>AGENT_DAILY_BUDGET.max))throw refused(`dailyBudgetUsd: expected dollars a day from ${AGENT_DAILY_BUDGET.min} to ${AGENT_DAILY_BUDGET.max}, or null for no cap`,{field:'dailyBudgetUsd'});
-    const config:AgentRuntimeConfig={defaultRoute:selection,allowedRoutes:routes,subagents,autoMemory:v.autoMemory!==false,nightlyTidy:v.nightlyTidy??previous.nightlyTidy??true,eventWakes:v.eventWakes??previous.eventWakes??false,addProjects:v.addProjects??previous.addProjects??false,dailyBudgetUsd:budget===null?null:Math.round(budget*100)/100};
+    const config:AgentRuntimeConfig={defaultRoute:selection,allowedRoutes:routes,subagents,autoMemory:v.autoMemory!==false,nightlyTidy:v.nightlyTidy??previous.nightlyTidy??true,eventWakes:false,addProjects:!agent.builtin&&(v.addProjects??previous.addProjects??false),dailyBudgetUsd:budget===null?null:Math.round(budget*100)/100};
     // Effects of the thread's new route, such as a usage limit resume, wait for this outer commit.
     const saved=this.#core.bus.afterCommit(()=>this.#records.transaction(()=>{
       // saveProfile validates the permission mode. Persist policy first in the same transaction.

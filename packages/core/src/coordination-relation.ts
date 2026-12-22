@@ -1,8 +1,7 @@
 /**
  * How two threads relate, and what a recipient reads about a letter's sender
  * beside the letter: that relation, the sender's task and the recipient's own
- * message it answers. Read from the journal each time: a delegation or an
- * entrusted project can begin after a letter was written.
+ * message it answers. Read from the journal each time: a delegation can begin after a letter was written.
  */
 import type { AgentAddress, AgentLetter, AgentRelation } from '@boite/contracts';
 import { excerpt, type LetterContext } from './coordination-letter.ts';
@@ -21,7 +20,7 @@ export function withProjects(core: Core, local: string, letter: AgentLetter): Ag
   };
 }
 
-/** How `other` relates to `threadId`: who started whom, delegation, the agent the project is entrusted to, else where it is. */
+/** How `other` relates to `threadId`: who started whom, delegation, a personal mochi, else where it is. */
 export function relationOf(core: Core, localCore: string, threadId: string, other: AgentAddress): AgentRelation {
   if (other.coreId !== 'local' && other.coreId !== localCore) {
     // `boite thread new --machine`: the two ends still know who started whom.
@@ -77,7 +76,7 @@ export function senderContext(core: Core, localCore: string, threadId: string): 
     // A row older than its field, or a peer that left it out, must not stop delivery.
     const resources = typeof letter.from.resources === 'string' ? letter.from.resources.trim() : '';
     // An ordinary letter reached this thread because its sender is a contact it may already read with
-    // `boite threads read`; the conversation of the agent a project is entrusted to spans the user's other work, so it says nothing more.
+    // `boite threads read`; a personal mochi conversation spans the user's other work, so it says nothing more.
     const about = resources ? excerpt(resources) : local && letter.origin !== 'resident' ? openingRequest(core, letter.from.threadId) : undefined;
     const answered = letter.replyTo
       ? core.journal.db.query("SELECT data FROM coordination_letters WHERE id = ? AND thread_id = ? AND direction = 'out'").get(letter.replyTo, threadId) as { data: string } | null

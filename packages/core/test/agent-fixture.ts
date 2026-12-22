@@ -1,7 +1,7 @@
 import type { AgentDraft, AgentProfile, Turn, Usage } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import { setDriver } from '../src/drivers/index.ts';
-import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
+import type { TurnContext, TurnRefusal, TurnResult } from '../src/drivers/types.ts';
 import { quietAgent, waitFor, type TestCore } from './harness.ts';
 
 /** An echo agent's profile, as a test saves it. */
@@ -44,7 +44,7 @@ export async function makeAgent(h: TestCore, client: CoreClient, over: Partial<A
 }
 
 /** `compacted`: the agent compacted its session during the turn, as Claude reports an automatic compaction. */
-export interface Answer { text?: string; status?: 'done' | 'error'; usage?: Usage | null; hold?: boolean; compacted?: boolean }
+export interface Answer { text?: string; status?: 'done' | 'error'; usage?: Usage | null; hold?: boolean; compacted?: boolean; refusal?: TurnRefusal }
 
 /**
  * Replaces the echo driver: `answer` writes each turn's reply. A turn with
@@ -61,7 +61,7 @@ export function scripted(answer: (ctx: TurnContext) => Answer) {
     if (reply.text !== undefined) ctx.emit.part(id, reply.compacted ? 1 : 0, { type: 'text', text: reply.text });
     ctx.emit.complete(id, 'complete');
     const result: TurnResult = reply.status === 'error'
-      ? { status: 'error', error: 'Asked to fail', sessionId: ctx.sessionId ?? `session:${ctx.thread.id}`, usage: reply.usage ?? null }
+      ? { status: 'error', error: 'Asked to fail', sessionId: ctx.sessionId ?? `session:${ctx.thread.id}`, usage: reply.usage ?? null, ...(reply.refusal ? { refusal: reply.refusal } : {}) }
       : { status: 'done', sessionId: ctx.sessionId ?? `session:${ctx.thread.id}`, usage: reply.usage ?? null };
     let stop = (): void => undefined;
     const done = reply.hold ? new Promise<TurnResult>(resolve => { held.push(() => resolve(result)); stop = () => resolve({ ...result, status: 'stopped' }); }) : Promise.resolve(result);

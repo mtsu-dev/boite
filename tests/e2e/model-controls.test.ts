@@ -72,7 +72,7 @@ test.each([1440, 390])('search finds legacy and OpenCode models without changing
   await page.send('Emulation.setTouchEmulationEnabled', { enabled: width < 720 });
   await page.navigate(url);
   if (width < 720) await newMobileThread(page); else await page.click('[data-testid=new-thread]');
-  const defaults = await page.evaluate(`JSON.stringify(globalThis.__boiteTest.workspace.active.modelDefaults)`);
+  const defaults = await page.evaluate(`localStorage.getItem('boite.model-defaults:v1')`);
   await page.click('[data-testid=composer-picker]');
   await page.click('[data-provider=claude]');
   await page.waitFor(`document.querySelector('[data-testid=picker-search]') && document.querySelector('[data-testid=picker-legacy]')`);
@@ -91,7 +91,7 @@ test.each([1440, 390])('search finds legacy and OpenCode models without changing
   await page.click('[data-model="openrouter/anthropic/claude-sonnet-4-5"]');
   await page.waitFor(`!document.querySelector('[data-testid=composer-picker-menu]')`);
   expect(await page.evaluate(`globalThis.__boiteTest.workspace.active.defaultChoice().model`)).toBe('openrouter/anthropic/claude-sonnet-4-5');
-  expect(await page.evaluate(`JSON.stringify(globalThis.__boiteTest.workspace.active.modelDefaults)`)).toBe(defaults);
+  expect(await page.evaluate(`localStorage.getItem('boite.model-defaults:v1')`)).toBe(defaults);
   await resetPicker();
 }, 30_000);
 

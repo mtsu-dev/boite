@@ -66,6 +66,18 @@ function key(name: string): void {
   flushSync();
 }
 
+test('the Incidents command opens all projects only when enabled', async () => {
+  store.paletteOpen = true;
+  flushSync();
+  await type('Incidents');
+  expect(rows()).not.toContain('incidents');
+  await client.call('settings.set', { incidents: true });
+  await vi.waitFor(() => expect(rows()).toContain('incidents'));
+  key('Enter');
+  expect(store.page).toBe('incidents');
+  expect(store.incidentPage?.projectId).toBeNull();
+});
+
 test.each([['2.0.0', false], ['2.0.0-test.0', true]])('session import in the palette on %s', async (version, visible) => {
   store.detach();
   client.close();

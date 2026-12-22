@@ -201,3 +201,40 @@ test('projects add --machine adds on that machine once it allows it, checked the
   await expect(add('site')).rejects.toThrow('pc: project.add.path must be an absolute path to an existing directory on this machine');
   await expect(desk.call('agent.addProject', { threadId: 't-trace', path: '/srv/site', machine: 'desk' })).rejects.toThrow('desk is this machine; leave --machine out');
 });
+test('a personal mochi delegates on a member only with --project, where that member lets mochis and threads in', async () => {
+  const desk = await machine('desk'), pc = await machine('pc');
+  await desk.call('group.create', { name: 'Home' });
+  await pc.call('group.join', { invite: (await desk.call('group.invite', {})).invite });
+  await pc.call('settings.set', { groupThreads: true });
+  const bot = await desk.call('agents.profile.save', { value: { name: 'Scout', domain: '', instructions: '', avatar: '', status: 'active', selection: { providerId: 'echo', accountId: 'a-echo', model: 'echo-1', effort: null, permissionMode: 'default' } } });
+  const { threadId } = await desk.call('agents.open', { agentId: bot.id });
+  await desk.settled();
+  const spawn = (requestId: string, project?: string) => desk.call('delegation.spawn', { threadId, task: 'Read the parser', requestId, machine: 'pc', ...(project ? { project } : {}) });
+
+  await expect(spawn('bare')).rejects.toMatchObject({ data: { field: 'project' } });
+  await expect(spawn('closed', 'notes')).rejects.toMatchObject({ data: { setting: 'groupBots' } });
+  await pc.call('settings.set', { groupBots: true });
+  const check = (project?: string) => desk.call('workflows.check', { threadId, plan: { name: 'Group', steps: [{ id: 'far', machine: 'pc', project, task: 'Read.' }] } });
+  await expect(check()).rejects.toThrow('project');
+  await expect(check('notes')).resolves.toMatchObject({ levels: [['far']] });
+  await pc.call('agents.accounts.set', { grants: [{ accountId: 'a-echo', agentIds: [] }] });
+  await expect(spawn('restricted', 'notes')).rejects.toThrow('account');
+  await pc.call('agents.accounts.set', { grants: [] });
+  const started = await spawn('open', 'notes');
+  expect(started.machine?.coreId).toBe('pc');
+  expect(started.thread.projectId).toBe('p-notes');
+  // Every instruction to that subagent passes the same checks.
+  const letter = (requestId: string) => desk.call('delegation.send', { threadId, toThreadId: started.thread.id, requestId, text: 'Read the rest' });
+  await pc.settled();
+  await expect(letter('letter')).resolves.toMatchObject({ status: 'delivered' });
+  await pc.settled();
+  await pc.call('settings.set', { groupBots: false });
+  await expect(letter('letter-off')).rejects.toMatchObject({ data: { setting: 'groupBots' } });
+  await pc.call('settings.set', { groupBots: true });
+  await pc.call('agents.accounts.set', { grants: [{ accountId: 'a-echo', agentIds: [] }] });
+  await expect(letter('letter-restricted')).rejects.toThrow('account');
+  await pc.call('agents.accounts.set', { grants: [] });
+  await pc.call('projects.archive', { projectId: 'p-notes' });
+  await expect(letter('letter-archived')).rejects.toMatchObject({ data: { field: 'project' } });
+  await expect(spawn('archived', 'notes')).rejects.toMatchObject({ data: { field: 'project' } });
+});

@@ -50,6 +50,8 @@ export const REMOTE_ACCESS_SCENARIOS: Record<string, Scenario> = {
       check(typeof created.token === 'string' && created.token.length > 0, 'a creation answers its token');
       const { access } = created;
       check(access.agentId === agent.id && access.name === 'Helper bot', 'the access belongs to the mochi under its name');
+      const preview = await env.call('agents.move.preview', { agentId: agent.id });
+      check(preview.left.remote === 1, 'a move leaves one remote access behind');
       check(access.endpointPath === AGENT_REMOTE_ROUTE + access.id, `endpoint path ${access.endpointPath}`);
       check(access.hasToken && access.notify.url === null, 'a token and no notify URL');
       await refused(env.call('agents.remote.save', { value: { ...value, enabled: false } }), RpcErrorCode.Refused);

@@ -14,7 +14,7 @@ import { checkMoveHistory, type MoveHistory } from '../threads/move-history.ts';
 import { MEMORY_ARCHIVE } from './context.ts';
 import { BRAIN_FILES_MAX, BRAIN_TOTAL_MAX, isSha, sizeText, type brainCounts } from './move-brain.ts';
 import { checkSchedule } from './routines.ts';
-import { boolean, ids, integer, object, oneOf, text } from './validation.ts';
+import { boolean, integer, object, oneOf, text } from './validation.ts';
 
 /** The brain files a target older than `features.botMoveBrain` takes, in this order, at most `MOVE_BRAIN_MAX` bytes together (contracts). */
 export const MOVED_BRAIN_FILES = ['AGENTS.md', 'MEMORY.md', MEMORY_ARCHIVE] as const;
@@ -111,7 +111,7 @@ export function readPayload(raw: unknown): BotMovePayload {
     ...(p.notify === undefined ? {} : { notify: oneOf(p.notify, 'bot.move.profile.notify', AGENT_NOTIFY) }),
     ...(p.watchMinutes === undefined ? {} : { watchMinutes: integer(p.watchMinutes, 'bot.move.profile.watchMinutes', AGENT_WATCH_MINUTES.min, AGENT_WATCH_MINUTES.max) }),
     ...movedRights(p.rights),
-    projectIds: ids(p.projectIds, 'bot.move.profile.projectIds', 50),
+    projectIds: [],
     ...(p.picture === undefined ? {} : { picture: text(p.picture, 'bot.move.profile.picture', PICTURE_URL_MAX) }),
     selection: {
       providerId: text(s.providerId, 'bot.move.profile.selection.providerId', 100),

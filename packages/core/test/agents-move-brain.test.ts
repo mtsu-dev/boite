@@ -208,7 +208,7 @@ function intercept(h: TestCore, through: (request: Request, peer: CoordinationPe
 }
 
 test('four mochis of real size move with their whole brain, byte for byte, then merge there: rules split by domain, nothing cut, and the undo', async () => {
-  const { desk, pc, owner, pcOwner, deskId, pcId, deskProject } = await group();
+  const { desk, pc, owner, pcOwner, pcId, deskProject } = await group();
   const made = [];
   for (const spec of SPECS) made.push(await realSize(desk, owner, spec, deskProject.id));
   expect(made.map(entry => entry.rules.length)).toEqual([20_927, 14_799, 12_486, 11_091]);
@@ -222,13 +222,14 @@ test('four mochis of real size move with their whole brain, byte for byte, then 
 
   for (const [index, entry] of made.entries()) {
     const moved = await owner.call('agents.move', { agentId: entry.agent.id, machine: pcId, requestId: `real-size-${index}` });
-    expect(moved.projectIds).toEqual([`${deskId}/${deskProject.id}`]);
+    expect(moved.projectIds).toEqual([]);
     // There: every file, by its print, and nothing more; the temporary file stayed.
     const there = brainOf(pc, entry.agent.id);
     expect(prints(there)).toEqual(entry.prints);
     expect(readdirSync(there).some(name => TEMPORARY_FILE.test(name))).toBe(false);
     expect(parseOpenItems(readFileSync(join(there, AGENT_OPEN_FILE), 'utf8'))).toHaveLength(SPECS[index]!.open.items);
     const profile = pc.core.workforce.records.get('profile', entry.agent.id);
+    expect(profile.projectIds ?? []).toEqual([]);
     expect(profile.rights).toEqual({ alone: [], ask: ['push to main'], never: ['delete a branch'] });
     expect(pc.core.workforce.records.list('routine').filter(routine => routine.agentId === entry.agent.id).map(routine => routine.name)).toEqual([`${SPECS[index]!.name} round`]);
     // Here: its folder under another name, whole, the temporary file with it.
@@ -243,7 +244,7 @@ test('four mochis of real size move with their whole brain, byte for byte, then 
   const ids = made.map(entry => entry.agent.id);
   const plan = (await pcOwner.call('agents.merge.preview', { agentIds: ids, into: ids[0]! })).plan!;
   expect(plan.problems).toEqual([]);
-  expect(plan.projects).toBe(1);
+  expect(plan.projects).toBe(0);
   expect(plan.routines).toBe(4);
   expect(plan.rules).toEqual({ characters: expect.any(Number), max: 32_000, shared: 2, split: true });
   expect(plan.rules!.characters).toBeGreaterThan(32_000);

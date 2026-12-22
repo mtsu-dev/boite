@@ -6,7 +6,7 @@
  */
 import { WORKFLOW_LIMITS, extractJson, shapeMismatch, type DelegationWorktree, type Turn, type WorkflowInstance, type WorkflowNode, type WorkflowRun, type WorkflowStepPlan } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { messageOf } from '../errors.ts';
+import { invalidParams, messageOf } from '../errors.ts';
 import { fingerprint } from '../contacts/project-journal.ts';
 import { memberNamed } from '../threads/group-spawn.ts';
 import { INTERRUPTION_TEXT } from '../delegation/interruption.ts';
@@ -79,9 +79,12 @@ export class MachineWorkflowSteps {
   }
 
   /** A step with `machine` names a member of the group, refused with `delegate spawn --machine`'s words. */
-  check(step: WorkflowStepPlan, field: string): boolean {
+  check(rootId: string, step: WorkflowStepPlan, field: string): boolean {
     if (step.machine === undefined) return false;
     memberNamed(this.#core, step.machine, field);
+    if (this.#core.threads.require(rootId).agentSessionId && !step.project?.trim()) {
+      throw invalidParams(`${field}.project: a mochi must name the project on ${step.machine}`);
+    }
     return true;
   }
 

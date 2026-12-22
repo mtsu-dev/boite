@@ -210,7 +210,7 @@
     const part = row.part;
     switch (part.state) {
       case 'downloading': return strings.updateAll.downloading(part.percent);
-      // Downloaded: the restart waits for this computer's agents, then for the user.
+      // Downloaded: the restart waits for this computer's running updaters, then for the user.
       case 'ready': return localBusy ? strings.updateAll.restartsNext : strings.updateAll.ready;
       case 'waiting': return strings.updateAll.waiting;
       case 'installing': return strings.updateAll.installing;
@@ -305,7 +305,7 @@
       {#if !allDone}
         <footer>
           {#if appReady}
-            <!-- Downloaded and verified: the user restarts, once this computer's agents are done. -->
+            <!-- Downloaded and verified: the user restarts, once no updater runs on this computer. -->
             <button type="button" class={others ? 'small' : 'primary small'} disabled={localBusy} aria-busy={localBusy}
               onclick={restart} data-testid="updates-restart">
               <span class="ui-label">{strings.updateAll.restart}</span>

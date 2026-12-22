@@ -92,7 +92,7 @@ export const PROJECT_CATEGORY_SCENARIOS: Record<string, Scenario> = {
     } finally { offCategories(); offProjects(); }
   },
 
-  'project categories: a mochi places and frees only the projects entrusted to it': async (env: ContractEnv) => {
+  'project categories: a personal mochi places and frees active projects without assignments': async (env: ContractEnv) => {
     const tag = Math.random().toString(36).slice(2, 7);
     const mine = await env.call('projects.add', { path: await env.newFolder(), name: `Kiln ${tag}` });
     const other = await env.call('projects.add', { path: await env.newFolder(), name: `Loom ${tag}` });
@@ -115,16 +115,11 @@ export const PROJECT_CATEGORY_SCENARIOS: Record<string, Scenario> = {
       // Its own project goes where it says.
       const placed = await act({ kind: 'set', project: mine.id, category: `Solo ${tag}` });
       check(placed.find(each => each.id === solo.id)?.projects.join() === `Kiln ${tag}`, `the mochi's own project: ${JSON.stringify(placed)}`);
-      // Another project stays where the owner put it, moved directly or freed by deleting its category.
-      const moved = await refusal(act({ kind: 'set', project: other.id, category: `Solo ${tag}` }));
-      check(moved.code === RpcErrorCode.Refused && moved.data['field'] === 'project', `a project not entrusted, moved: ${JSON.stringify(moved)}`);
-      const freed = await refusal(act({ kind: 'remove', category: `Shared ${tag}` }));
-      check(freed.code === RpcErrorCode.Refused && freed.data['field'] === 'project', `a category holding a project not entrusted, deleted: ${JSON.stringify(freed)}`);
-      const after = await env.call('projects.categories', {});
-      check(after.some(each => each.id === shared.id), 'the refused deletion went through');
-      check((await env.call('projects.list', {})).find(each => each.id === other.id)?.category === shared.id, 'the project not entrusted moved');
-      // A category holding only its own projects goes.
+      // An active project missing from the old profile moves just like the first.
+      await act({ kind: 'set', project: other.id, category: `Solo ${tag}` });
+      check((await env.call('projects.list', {})).find(each => each.id === other.id)?.category === solo.id, 'the second project did not move');
       const left = await act({ kind: 'remove', category: `Solo ${tag}` });
+      check(!(await env.call('projects.list', {})).find(each => each.id === other.id)?.category, 'a stale project category survived');
       check(!left.some(each => each.id === solo.id), `after the mochi deleted its own category: ${JSON.stringify(left)}`);
     } finally {
       await env.call('projects.removeCategory', { categoryId: shared.id }).catch(() => undefined);

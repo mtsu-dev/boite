@@ -119,43 +119,15 @@ test('the draft composer follows worktree, permissions, model and effort on desk
   await size(false);
 }, 30_000);
 
-test('default models can be changed on each provider row in Providers', async () => {
+test('provider settings no longer override the model chosen in chat', async () => {
   await page.click(id('nav-settings'));
   await page.click(id('settings-tab-accounts'));
-  // Each connected provider keeps its default model behind its row's chevron.
   for (const provider of ['claude', 'codex', 'grok']) {
     const toggle = `${id('provider-settings')}[data-provider-id="${provider}"] ${id('provider-details-toggle')}`;
     await page.click(toggle);
     await page.click(`[data-provider-id="${provider}"] [data-testid=provider-advanced]`);
-    await page.waitFor(`document.querySelector('[data-default-provider="${provider}"]')`);
   }
-  expect(await page.evaluate(`document.querySelector('${id('model-defaults-settings')}') === null`)).toBe(true);
-  expect(await page.evaluate(`document.querySelector('[data-default-provider="codex"]').textContent`)).toContain('GPT 6.3 Astra');
-  expect(await page.evaluate(`document.querySelector('[data-default-provider="codex"]').textContent`)).toContain('medium');
-  expect(await page.evaluate(`document.querySelector('[data-default-provider="grok"]').textContent`)).toContain('Grok 4.7');
-  expect(await page.evaluate(`document.querySelector('[data-default-provider="grok"]').textContent`)).toContain('high');
-  const row = '[data-default-provider="claude"]';
-  await page.click(`${row} ${id('composer-picker')}`);
-  // A provider's default is one of its own models: the picker opens on them, with no other provider to switch to.
-  await page.waitFor(`document.querySelector('${id('composer-picker-menu')} [data-model]')`);
-  expect(await page.evaluate(`document.querySelector('${id('composer-picker-menu')} .rail') === null`)).toBe(true);
-  expect(await page.evaluate(`[...document.querySelectorAll('${id('composer-picker-menu')} [data-model]')].every(entry => entry.dataset.model.startsWith('claude-'))`)).toBe(true);
-  // With no composer around it, the menu opens under its own button, or over it when the window has no room below (lib/floating.ts).
-  expect(await page.evaluate(`(() => {
-    const node = document.querySelector('${id('composer-picker-menu')}');
-    const menu = node.getBoundingClientRect();
-    const chip = document.querySelector('${row} ${id('composer-picker')}').getBoundingClientRect();
-    // Its 12 px window margin and its gap under the button.
-    return menu.top >= chip.bottom || (innerHeight - chip.bottom - 24 < node.scrollHeight && menu.bottom <= chip.top);
-  })()`)).toBe(true);
-  await capture('model-default-single');
-  await page.click(`${id('composer-picker-menu')} [data-model="claude-sonnet-5-5"]`);
-  await page.waitFor(`document.querySelector('${row} ${id('composer-picker')}').textContent.includes('Sonnet 5.5')`);
-  expect(await page.evaluate(`JSON.parse(localStorage.getItem('boite.model-defaults:v1')).claude.model`)).toBe('claude-sonnet-5-5');
-  await page.waitFor(`!document.querySelector('${id('composer-picker-menu')}')`);
-  await page.click(`${row} ${id('composer-picker')}`);
-  await page.click(`${id('composer-picker-menu')} [data-model="claude-opus-5-5"]`);
-  await capture('model-defaults-desktop');
+  expect(await page.evaluate(`document.querySelector('[data-default-provider], [data-testid=model-default]') === null`)).toBe(true);
   // Put the rows back the way the page opens, for the tests that follow.
   for (const provider of ['claude', 'codex', 'grok']) await page.click(`${id('provider-settings')}[data-provider-id="${provider}"] ${id('provider-details-toggle')}`);
   await page.click(id('settings-back'));

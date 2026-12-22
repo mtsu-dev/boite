@@ -133,23 +133,16 @@ fieldset.card { border: 0; padding: var(--settings-padding); }
 .agent-reset > button { align-self: flex-start; }
 .agent-field textarea { resize: vertical; min-height: 64px; font-family: inherit; line-height: 1.6; }
 .agent-field .hint { font-weight: 400; }
-.agent-field .agent-projects-hint { margin: 8px 0 0; font-size: var(--text-xs); }
 /* What Boite wrote at a merge, folded under the common rules it starts. */
 .agent-merge-text { margin-top: -8px; min-width: 0; }
 .agent-merge-text summary { width: fit-content; cursor: pointer; font-size: var(--text-xs); }
 .agent-merge-text pre { margin: 8px 0 0; padding: 8px 10px; border-radius: var(--radius-md); background: var(--color-surface-2); color: var(--color-muted-foreground); font-size: var(--text-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.agent-project-machine + .agent-project-machine { margin-top: 8px; }
-.agent-project-machine > .hint { margin: 0 0 8px; }
-.agent-project-machine .agent-chip-check { max-width: 100%; }
-.agent-chip-check:has(input:disabled) { cursor: default; color: var(--color-muted-foreground); }
 .agent-field > .menu { align-self: flex-start; }
 .agent-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
 .agent-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .agent-field .agent-inline input:not([type=checkbox]) { width: auto; flex: 0 1 220px; }
 .agent-number, .agent-field .agent-inline input.agent-number { width: 96px; flex: none; }
 .agent-checks { display: flex; flex-wrap: wrap; gap: 8px; }
-.agent-chip-check { display: inline-flex; align-items: center; gap: 8px; height: var(--control); padding: 0 12px 0 10px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-2); font-size: var(--text-sm); font-weight: 400; cursor: pointer; }
-.agent-chip-check:has(input:checked) { border-color: var(--color-edge); background: var(--color-active); }
 .agent-form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .agents-form > .agent-form-actions { max-width: var(--settings-width); }
 .agent-more { padding: 0 !important; }

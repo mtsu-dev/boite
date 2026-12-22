@@ -22,7 +22,7 @@ export type View =
   | { store: Store; page: 'draft'; projectId: ProjectId | null }
   | { store: Store; page: 'settings'; tab: SettingsTab }
   | { store: Store; page: 'agents' }
-  | { store: Store; page: 'incidents'; projectId: ProjectId; incidentId?: number }
+  | ({ store: Store; page: 'incidents' } & NonNullable<Store['incidentPage']>)
   | { store: Store; page: 'home'; contact: string | null };
 
 /** How far back the buttons reach. */
@@ -36,7 +36,7 @@ function where(view: View): string {
   if (view.page === 'thread') return `thread:${view.threadId}`;
   if (view.page === 'draft') return `draft:${view.projectId ?? ''}`;
   if (view.page === 'settings') return `settings:${view.tab}`;
-  if (view.page === 'incidents') return `incidents:${view.projectId}:${view.incidentId ?? ''}`;
+  if (view.page === 'incidents') return JSON.stringify(['incidents', view.projectId, view.filter, view.source, view.incidentId]);
   if (view.page === 'home') return `home:${view.contact ?? ''}`;
   return view.page;
 }
@@ -113,7 +113,7 @@ export function exists(view: View): boolean {
   if (view.page === 'thread') return store.threads.some((thread) => thread.id === view.threadId);
   if (view.page === 'draft') return view.projectId === null || store.projects.some((project) => project.id === view.projectId);
   // A client that is no longer the owner has no Contacts page to show.
-  if (view.page === 'incidents') return experimentOn('incidents') && store.projects.some(project => project.id === view.projectId);
+  if (view.page === 'incidents') return experimentOn('incidents') && (view.projectId === null || store.projects.some(project => project.id === view.projectId));
   if (view.page === 'home') return contactsShown(store);
   return true;
 }
@@ -125,7 +125,7 @@ async function show(view: View): Promise<void> {
   if (workspace.active !== store) await workspace.select(store);
   if (view.page === 'draft') store.startDraft(null);
   else if (view.page === 'settings') store.showSettings(view.tab);
-  else if (view.page === 'incidents') store.showIncidents(view.projectId, view.incidentId);
+  else if (view.page === 'incidents') store.showIncidents(view.projectId, view.incidentId, view);
   else if (view.page === 'home') store.showHome(view.contact);
   else store.showAgents();
 }

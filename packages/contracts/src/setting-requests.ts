@@ -280,7 +280,7 @@ export interface BotAsk {
   kind: 'bot';
   /** The bot as the call was checked: Approve saves it, checked again. */
   bot: AgentCreation;
-  /** Its projects by name, in the order of `bot.projectIds`. */
+  /** Legacy project names on old creation cards. New cards send an empty list. */
   projects: string[];
   /** Its model as the model picker names it. */
   model: string;

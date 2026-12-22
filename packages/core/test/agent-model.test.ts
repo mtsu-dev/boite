@@ -98,12 +98,13 @@ test('CLI and MCP keep the source identity, require explicit approval for each u
   expect(await thrown(agent.call('agent.model', { threadId, effort: 'high' }))).toThrow('effort');
   expect(await thrown(dispatchMcpTool(agent, threadId, 'boite_thread_model', { threadId: target }))).toThrow();
   let output = '';
-  const code = await runCli(['thread', 'model', 'echo/vendor/next', '--thread', target, '--effort', 'high'], {
+  const code = await runCli(['thread', 'model', 'echo/vendor/next', '--thread', target, '--account', read(target).accountId, '--effort', 'high'], {
     env: { [AGENT_ENV.threadId]: threadId, [AGENT_ENV.coreUrl]: h.url, [AGENT_ENV.token]: h.core.agents.tokenFor(threadId) },
     cwd: read().cwd, out: text => { output += text; }, err: text => { output += text; },
   });
   expect({ code, output }).toMatchObject({ code: 0, output: expect.stringContaining(target) });
-  const result = await dispatchMcpTool(agent, threadId, 'boite_thread_model', { target, model: 'echo/vendor/next', effort: 'high' });
+  expect(output).toContain(`account=${read(target).accountId}`);
+  const result = await dispatchMcpTool(agent, threadId, 'boite_thread_model', { target, account: read(target).accountId, model: 'echo/vendor/next', effort: 'high' });
   expect(result.structuredContent).toMatchObject({ result: { threadId: target, when: 'turn-end' } });
   await finish();
   expect(card()?.options.map(o => o.id)).toEqual(['refuse', 'once']);

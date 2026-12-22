@@ -12,9 +12,7 @@ export const fr: Translation = {
       retry: 'Réessayer'
     },
     heading: 'Réglages',
-    modelDefaults: 'Modèles par défaut',
-    modelDefaultsHint: 'Pour les nouvelles conversations. Enregistré sur cet appareil.',
-    modelDefaultUnavailable: "{provider} ne propose pas le modèle par défaut {model} sur ce compte. Choisissez un modèle disponible dans le sélecteur, ou changez le défaut dans les réglages.",
+    modelDefaultUnavailable: '{provider} ne propose pas {model} sur ce compte. Choisissez un modèle disponible.',
     tabs: {
       home: 'Accueil',
       general: 'Général',

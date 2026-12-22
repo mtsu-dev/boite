@@ -186,8 +186,8 @@ test('a conversation without a team is offered workflows when the request names 
   await owner.call('turns.start', { threadId, prompt: 'Run a dynamic workflow' });
   await waitFor(() => runs.has(threadId));
   const prompt = runs.get(threadId)!.ctx.prompt;
-  for (const part of ['boite workflow help', 'boite workflow run', "the owner's default model, else yours"]) expect(prompt).toContain(part);
-  for (const part of ['disabled', 'owner must', 'Do not substitute', 'Team settings']) expect(prompt).not.toContain(part);
+  for (const part of ['boite workflow help', 'boite workflow run', 'Steps run on your model']) expect(prompt).toContain(part);
+  for (const part of ['disabled', 'owner must', 'Do not substitute', 'Team settings', "owner's default model"]) expect(prompt).not.toContain(part);
   expect(h.core.delegation.instructions(threadId, 'Fix the parser', false)).toBe('');
   runs.get(threadId)!.finish();
 });
@@ -674,7 +674,7 @@ test('archiving the parent stops its children and restart preserves the team whi
 });
 
 test('CLI exposes approved profiles, launches one agent and sends/stops under the parent token', async () => {
-  scripted(); const { h, owner, threadId } = await setup();
+  scripted(); const { h, threadId } = await setup();
   const call = async (args: string[]) => {
     let out = '', err = '';
     const code = await runCli(args, { out: s => { out += s; }, err: s => { err += s; }, env: { BOITE_THREAD_ID: threadId, BOITE_CORE_URL: h.url, BOITE_AGENT_TOKEN: h.core.agents.tokenFor(threadId) }, cwd: h.dataDir });
@@ -692,22 +692,13 @@ test('CLI exposes approved profiles, launches one agent and sends/stops under th
   expect(list.split('\n')[0]).toBe('subagents: on; 2 running, 0 waiting, 0 done, 0 failed, 0 stopped');
   expect(list).toMatch(/thr_\S+ running \d+s echo\/echo effort=low "Parser read"/);
   expect(list).toContain('Results arrive as messages');
-  // A spawn naming neither a model nor a profile runs on the owner's default subagent model, never silently on the parent's.
-  await twinProvider(h, owner, [{ id: 'light', name: 'Light', effort: { levels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], default: 'high' } }]);
-  const twinAccount = h.core.accounts.list().find(account => account.providerId === 'twin')!.id;
-  const agent = await connect(h.url, h.core.agents.tokenFor(threadId));
-  try {
-    expect(await thrown(agent.call('delegation.defaultRoute.set', { route: { providerId: 'twin', accountId: twinAccount, model: 'light', effort: 'low' } }))).toThrow();
-  } finally { agent.close(); }
-  expect(await owner.call('delegation.defaultRoute.set', { route: { providerId: 'twin', accountId: twinAccount, model: 'light', effort: 'low' } })).toEqual({ route: { providerId: 'twin', accountId: twinAccount, model: 'light', effort: 'low' } });
-  expect(await call(['delegate', 'profiles'])).toContain('without --model or --profile: twin/light effort=low (owner default)');
-  expect(await call(['delegate', 'spawn', 'Read the lexer'])).toMatch(/\nmodel: twin\/light effort=low \(owner default\)\n/);
+  // Old saved overrides must not change a child or a workflow step.
+  h.core.journal.setSetting('delegation-default-route', { providerId: 'twin', accountId: 'other', model: 'light', effort: 'low' });
+  expect(await call(['delegate', 'profiles'])).toContain("without --model or --profile: this conversation's model");
+  expect(await call(['delegate', 'spawn', 'Read the lexer'])).toMatch(/\nmodel: echo\/echo( effort=\S+)? \(this conversation\)\n/);
   expect(await call(['delegate', 'spawn', 'Read the docs', '--profile', 'conversation'])).toMatch(/\nmodel: echo\/echo( effort=\S+)? \(this conversation\)\n/);
   expect(await call(['delegate', 'spawn', 'Read the tests', '--profile', 'worker'])).toMatch(/\nmodel: echo\/echo( effort=\S+)? \(profile worker\)\n/);
-  // A workflow step without a model resolves the same way.
-  expect(h.core.delegation.resolve(threadId, { profileId: null })).toMatchObject({ id: 'owner-default', providerId: 'twin', model: 'light', effort: 'low' });
-  // Cleared, an unnamed child runs on the conversation's model again.
-  expect(await owner.call('delegation.defaultRoute.set', { route: null })).toEqual({ route: null });
+  expect(h.core.delegation.resolve(threadId, { profileId: null })).toMatchObject({ id: 'conversation', providerId: 'echo', model: 'echo' });
   expect(await call(['delegate', 'spawn', 'Read the parser again'])).toMatch(/\nmodel: echo\/echo( effort=\S+)? \(this conversation\)\n/);
   expect(await call(['delegate', 'stop'])).toContain('stopped: 6');
 });

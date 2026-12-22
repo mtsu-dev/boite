@@ -11,14 +11,11 @@
   import Menu from './Menu.svelte';
   import LocalAcpCard from './LocalAcpCard.svelte';
   import SecretsCard from './SecretsCard.svelte';
-  import CardScope from './CardScope.svelte';
   import { onMount, tick } from 'svelte';
   import { slide } from 'svelte/transition';
   import { Building2, Check, ChevronRight, Ellipsis, Plus, RefreshCw, SlidersHorizontal, Terminal, UserRound, Pencil, Trash2 } from '@lucide/svelte';
   import { providerEnabled, type Account, type ProviderSummary } from '@boite/contracts';
   import ProviderIcon from './ProviderLogo.svelte';
-  import ModelPicker from './ModelPicker.svelte';
-  import EffortSlider from './EffortSlider.svelte';
   import { confirm } from '../lib/confirm.svelte';
   import { bytes, percent } from '../lib/format';
   import { providerGroups, type ProviderRow } from '../lib/provider-family';
@@ -151,15 +148,6 @@
   function shownLogin(provider: ProviderSummary): Account | null {
     const accounts = store.accountsOf(provider.id);
     return accounts.find((account) => loggingIn(account.id)) ?? accounts.find((account) => store.logins[account.id]) ?? null;
-  }
-
-  /** The account a provider's default model is kept under: the first signed in. */
-  function modelAccount(provider: ProviderSummary): Account | null {
-    if (provider.id === 'echo') return null;
-    const accounts = store.accountsOf(provider.id);
-    if (!connected(provider, accounts)) return null;
-    // An agent on its free models keeps its default model under the account it runs on.
-    return accounts.find((account) => account.status === 'ok') ?? (freeOnly(provider, accounts) ? store.usableAccountOf(provider.id) : null);
   }
 
   async function signIn(provider: ProviderSummary, another = false) {
@@ -451,14 +439,11 @@
   {/if}
 {/snippet}
 
-<!-- Everything behind the chevron for one descriptor: its accounts, the model
-     new threads start on, and where the agent runs from. Limits live on the
-     Limits page, not here. -->
+<!-- The chevron reveals this provider's accounts and where the agent runs. -->
 {#snippet memberBody(provider: ProviderSummary)}
   {@const accounts = store.accountsOf(provider.id)}
   {@const gateway = store.gatewayOf(provider.id)}
   {@const install = store.installOf(provider.id)}
-  {@const account = modelAccount(provider)}
   {@const on = providerEnabled(provider)}
   {@const step = stepOf(provider)}
   {@const copy = strings.providerSettings}
@@ -589,37 +574,6 @@
     {#if on}
       <div class="section-head"><span>{fill(copy.enable, { provider: provider.name })}</span>{@render enabledSwitch(provider)}</div>
     {/if}
-    {#if account}
-      {@const model = store.defaultModelOf(provider, account.id)}
-      {@const info = store.modelsOf(provider.id, account.id).find((entry) => entry.id === model)}
-      {@const effort = store.defaultEffortOf(provider.id, account.id, model)}
-      <div class="section-head">
-        <span class="section-label"><span class="ui-label">{strings.providerSettings.defaultModel}</span><InfoTip topic={strings.providerSettings.defaultModel} text={strings.settings.modelDefaultsHint} /></span>
-        <!-- A default is the account's: the row says whose, where it is changed. -->
-        <CardScope account={accountName(account)} />
-      </div>
-      <div class="default-model" data-testid="model-default" data-default-provider={provider.id}>
-        <ModelPicker
-          {store}
-          choice={{ providerId: provider.id, accountId: account.id, model, effort, permissionMode: 'default' }}
-          locked
-          single
-          onpick={(patch) => {
-            // A model belongs to its provider: a default is only ever one of this row's own.
-            // A level chip sends only its effort, for the model already chosen.
-            const next = patch.model ?? model;
-            if (!next || (patch.providerId !== undefined && patch.providerId !== provider.id)) return;
-            store.setModelDefault(provider.id, account.id, next, patch.effort ?? store.defaultEffortOf(provider.id, account.id, next));
-          }}
-        />
-        {#if info?.effort?.levels.length}
-          <EffortSlider levels={info.effort.levels} active={effort} onpick={(level) => model && store.setModelDefault(provider.id, account.id, model, level)} />
-        {:else if effort}
-          <span class="pending-effort ui-label-box"><span class="ui-label">{effort}</span></span>
-        {/if}
-      </div>
-    {/if}
-
     {#if install?.state === 'installed' || provider.executable || (provider.source === 'user' && store.owner)}
       <div class="section-head"><span class="section-label"><span class="ui-label">{strings.providerSettings.installation}</span></span></div>
       <dl class="facts">
@@ -863,8 +817,6 @@
   .member-name { font-size: var(--text-sm); font-weight: 600; color: var(--color-foreground); }
 
   /* The composer's own picker and effort chip, locked to the provider of this row. */
-  .default-model { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .pending-effort { color: var(--color-muted-foreground); font-size: var(--text-sm); text-transform: capitalize; padding: 2px 8px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
 
 
   @container (max-width: 540px) {

@@ -260,3 +260,12 @@ test('confirmed, the mochi goes with its notebooks and open list, as its machine
   expect((await second.client.call('agents.notebooks.list', { agentId: mochi.id })).notebooks.map(book => book.name)).toEqual(['sources']);
   expect((await second.client.call('agents.open.list', { agentId: mochi.id })).items.map(item => item.text)).toEqual(['Check the second edition.']);
 });
+
+test('a historical profile\'s projectIds add no project lines: a mochi holds no projects to carry', async () => {
+  const { first, mochi, view } = await setup();
+  counting(first.client, () => new RpcFailure({ code: RpcErrorCode.MethodNotFound, message: 'unknown method agents.move.preview' }));
+  const historical: AgentProfile = { ...mochi, projectIds: ['p-boite', 'core-second/p-notes'] };
+  const run = moveBot(view, historical, 'second');
+  expect(await paragraphs()).toEqual([fill(strings.agents.move.body, names)]);
+  expect(await run).toBe(false);
+});

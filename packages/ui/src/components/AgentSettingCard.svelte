@@ -1,11 +1,10 @@
 <script lang="ts">
   import { ArrowRight, Bot } from '@lucide/svelte';
-  import { SvelteSet } from 'svelte/reactivity';
-  import type { AgentSettingAsk, QuestionAnswer } from '@boite/contracts';
+  import { AGENT_SETTING_KEYS, type AgentSettingAsk, type QuestionAnswer } from '@boite/contracts';
   import { errorText } from '../lib/errors';
   import { experimentOn } from '../lib/experiments.svelte';
   import { keepFocus } from '../lib/focus';
-  import { agentSettingLabel, agentSettingValueText, editedProjects, projectName, projectsDelta } from '../lib/agent-setting-requests';
+  import { agentSettingLabel, agentSettingValueText } from '../lib/agent-setting-requests';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import AgentAvatar from './agents/AgentAvatar.svelte';
@@ -14,9 +13,12 @@
 
   /**
    * A card asking the user to change one setting of a persistent agent
-   * (`agents.settings.request`). Apply goes through `agents.settings.apply`,
-   * with the user's edit when they unticked a project; the core settles the
-   * card once the agent's setting moved, from here or from its settings page.
+   * (`agents.settings.request`). Apply goes through `agents.settings.apply`;
+   * the core settles the card once the agent's setting moved, from here or
+   * from its settings page. A paired device applies the card as it stands,
+   * once that machine's core says so (`deviceAgentSettings`); an older core
+   * leaves it Refuse alone. A card drawn before its key was retired
+   * (`projects`, `eventWakes`) grants nothing: it offers Refuse alone.
    */
   let {
     store,
@@ -46,19 +48,17 @@
   } = $props();
 
   let busy = $state(false);
-  /** Project rows the user unticked: an addition left out, a removal kept. */
-  const unticked = new SvelteSet<string>();
 
   const words = $derived(strings.agentSettingRequest);
-  // A project of another machine of the group is named as the core read it, `<machine>/<name>`.
+  // A retired `projects` card names another machine's project as the core read it, `<machine>/<name>`.
   // A probe names the models a provider's descriptor lists none of (Claude's).
   const probed = (providerId: string) => Object.entries(store.probedModels).flatMap(([key, models]) => (key.startsWith(`${providerId}::`) ? models : []));
   const names = $derived({ projects: [...store.projects, ...Object.entries(setting.labels ?? {}).map(([id, name]) => ({ id, name }))], providers: store.providers.map((provider) => ({ ...provider, models: [...probed(provider.id), ...provider.models] })) });
   const heading = $derived(fill(words.heading, { name: setting.agentName }));
-  const delta = $derived(setting.key === 'projects' ? projectsDelta(setting) : null);
-  const edited = $derived(delta !== null && unticked.size > 0 ? editedProjects(setting, unticked) : null);
-  /** Unticking every row leaves nothing to apply. */
-  const unchanged = $derived(edited !== null && JSON.stringify(edited) === JSON.stringify(Array.isArray(setting.previous) ? [...setting.previous].map(String).sort() : []));
+  /** A key that is no setting any more: Apply would be refused, so the card offers none. */
+  const retired = $derived(!(AGENT_SETTING_KEYS as readonly string[]).includes(setting.key));
+  /** The machine that holds the thread takes this client's Apply: always the owner's, a paired device's once its core allows one. */
+  const applies = $derived(store.owner || store.core?.features?.deviceAgentSettings === true);
   const canShow = $derived(store.owner && experimentOn('resident-agents'));
 
   /** An answer's value always names the provider; a card's own values only once it says so (`modelRefs`). */
@@ -66,17 +66,12 @@
     return agentSettingValueText(setting.key, raw, names, !answered && setting.modelRefs !== true);
   }
 
-  function toggle(id: string): void {
-    if (unticked.has(id)) unticked.delete(id);
-    else unticked.add(id);
-  }
-
   async function apply(): Promise<void> {
     const client = store.client;
-    if (busy || !client || unchanged) return;
+    if (busy || !client || retired || !applies) return;
     busy = true;
     try {
-      await client.call('agents.settings.apply', { threadId, questionId, ...(edited !== null ? { value: edited } : {}) });
+      await client.call('agents.settings.apply', { threadId, questionId });
       // The core settles the card once the change lands; it stays busy until then.
     } catch (error) {
       store.error = errorText(error);
@@ -129,20 +124,8 @@
     {/if}
     <p class="reason" data-testid="agent-setting-reason">{text}</p>
 
-    {#if delta}
-      <div class="delta projects" data-testid="agent-setting-delta">
-        <span class="name">{agentSettingLabel(setting.key)}</span>
-        <div class="rows" data-testid="agent-setting-rows">
-          {#each [...delta.added.map((id) => ({ id, add: true })), ...delta.removed.map((id) => ({ id, add: false }))] as row (row.id)}
-            <label class="row" class:removal={!row.add}>
-              <input type="checkbox" checked={!unticked.has(row.id)} disabled={busy || !store.owner} onchange={() => toggle(row.id)} data-testid="agent-setting-project" data-project={row.id} />
-              <span class="action ui-label">{row.add ? words.entrust : words.takeBack}</span>
-              <span class="project ui-label">{projectName(row.id, names)}</span>
-            </label>
-          {/each}
-        </div>
-      </div>
-      {#if store.owner && delta.added.length + delta.removed.length > 1}<p class="place ui-label">{words.projectsHint}</p>{/if}
+    {#if retired}
+      <p class="hint" data-testid="agent-setting-retired">{words.retired}</p>
     {:else}
       <div class="delta" data-testid="agent-setting-delta">
         <span class="name">{agentSettingLabel(setting.key)}</span>
@@ -167,7 +150,7 @@
         </div>
       {/if}
     {/if}
-    {#if !store.owner}
+    {#if !applies}
       <p class="hint" data-testid="agent-setting-guest-hint">{words.guestHint}</p>
     {/if}
 
@@ -177,8 +160,8 @@
       {#if canShow}
         <button type="button" class="secondary" data-testid="agent-setting-show" onmousedown={keepFocus} onclick={show}><span class="ui-label">{words.show}</span></button>
       {/if}
-      {#if store.owner}
-        <button type="button" class="primary" data-testid="agent-setting-apply" disabled={busy || unchanged} onmousedown={keepFocus} onclick={apply}><span class="ui-label">{words.apply}</span></button>
+      {#if applies && !retired}
+        <button type="button" class="primary" data-testid="agent-setting-apply" disabled={busy} onmousedown={keepFocus} onclick={apply}><span class="ui-label">{words.apply}</span></button>
       {/if}
     </DecisionActions>
   </div>
@@ -201,17 +184,14 @@
     box-shadow: none;
     padding: 4px 10px 8px;
   }
-  /* Docked, the card stands under the composer's cap (ThreadDecision): the
-     project list, then a long reason, give way and scroll down to one line
-     each, so the pair under them stays whole even on a small phone. */
+  /* Docked, the card stands under the composer's cap (ThreadDecision): a long
+     reason gives way and scrolls down to one line, so the pair under it stays
+     whole even on a small phone. */
   .agent-setting-card.docked { min-height: 0; }
   .agent-setting-card.docked > :global(*) { flex: none; }
   .agent-setting-card.docked > .reason { flex: 0 1 auto; min-height: 1lh; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-  /* Its label, one row and its padding: the content would otherwise floor it at the whole list. */
-  .agent-setting-card.docked > .delta.projects { flex: 0 1000 auto; min-height: calc(1lh + 6px + var(--control-sm) + 16px); }
   /* Shorter still (a phone with its keyboard up), the card scrolls whole (ThreadDecision) and its pair sticks to the foot. */
   .agent-setting-card.docked > :global(.decision-actions) { position: sticky; bottom: 0; z-index: 1; background: var(--decision-fill, var(--color-composer-surface)); }
-  .docked .delta.projects > .rows { flex: 0 1000 auto; min-height: var(--control-sm); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 
   .head { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .head .muted { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -230,7 +210,6 @@
     background: var(--color-surface-2);
     font-size: var(--text-sm);
   }
-  .delta.projects { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
   .name { min-width: 0; overflow-wrap: anywhere; }
   .values { display: inline-flex; align-items: center; gap: 8px; color: var(--color-subtle); min-width: 0; }
   .old { color: var(--color-muted-foreground); text-decoration: line-through; overflow-wrap: anywhere; }
@@ -251,21 +230,6 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
-
-  .rows { display: flex; flex-direction: column; gap: 2px; }
-  .row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-height: var(--control-sm);
-    min-width: 0;
-    cursor: pointer;
-  }
-  .row input { flex: none; margin: 0; }
-  .action { flex: none; color: var(--color-subtle); }
-  .project { min-width: 0; color: var(--color-foreground); font-weight: 600; overflow-wrap: anywhere; }
-  .row.removal .project { color: var(--color-danger); }
-  .row:has(input:not(:checked)) .project { color: var(--color-muted-foreground); font-weight: 400; text-decoration: line-through; }
 
   .place { margin: 0; font-size: var(--text-xs); color: var(--color-subtle); }
   .hint { margin: 0; font-size: var(--text-sm); color: var(--color-muted-foreground); }

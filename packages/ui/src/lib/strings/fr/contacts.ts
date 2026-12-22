@@ -46,7 +46,8 @@ export const fr: Translation = {
         ask: 'Demander à la Standardiste de {name}',
         calling: 'La Standardiste de {name} répondra à ce message',
         reply: 'Répondre',
-        replyTip: 'Répondre à la Standardiste de {name}'
+        replyTip: 'Répondre à la Standardiste de {name}',
+        waiting: 'Remis, en attente de la Standardiste'
       },
       close: 'Fermer les détails',
       review: 'Voir',

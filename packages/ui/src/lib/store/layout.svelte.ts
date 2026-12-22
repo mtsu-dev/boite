@@ -217,13 +217,15 @@ export class Layout {
     return true;
   }
 
-  incidentPage = $state<{ projectId: string; incidentId?: number } | null>(null);
+  /** A null project opens all projects. The source disambiguates a selection there. */
+  incidentPage = $state<{ projectId: string | null; incidentId?: number; source?: string; filter?: string } | null>(null);
 
-  showIncidents(projectId: string, incidentId?: number): void {
-    if (!experimentOn('incidents') || !projectId) return;
+  showIncidents(projectId: string | null = null, incidentId?: number, scope?: { source?: string; filter?: string }): void {
+    if (!experimentOn('incidents') || projectId === '') return;
+    if (projectId === null && incidentId !== undefined && !scope?.source) return;
     if (incidentId !== undefined && (!Number.isSafeInteger(incidentId) || incidentId < 1)) return;
     this.ctx.threads.invalidateNavigation();
-    this.incidentPage = { projectId, incidentId };
+    this.incidentPage = { projectId, incidentId, source: scope?.source, filter: scope?.filter };
     this.page = 'incidents';
     this.sidebarOpen = false;
   }

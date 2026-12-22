@@ -112,7 +112,7 @@ export const strings = {
     terminalHint: "Terminal in this conversation's folder",
     cwd: 'Working directory',
     model: 'Model',
-    defaultModel: 'Default model',
+    defaultModel: 'Provider choice',
     renamePlaceholder: 'Conversation title',
     /** The draft's own heading, the project's name in the dropdown after it. */
     start: 'Start a conversation',
