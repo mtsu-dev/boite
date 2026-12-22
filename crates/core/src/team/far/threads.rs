@@ -3,7 +3,7 @@
 
 use super::{
     Wish, admit, ask, called, here, named, there, unread,
-    wire::{Brief, Parent, Runs},
+    wire::{Brief, Parent, Route, Runs},
 };
 use crate::{
     App, Caller, agent,
@@ -39,6 +39,10 @@ pub async fn spawn(ctx: Ctx, from: Thread, asked: SpawnThreadParams, title: Stri
         return Ok(spawned);
     }
     let (route, _) = there::route(app, &from, &to, &Wanted { model, effort, speed, ..Wanted::default() }).await?;
+    // Unlike a child, it goes as fast as the one that starts it, on the same model.
+    let is_same = (&route.provider_id, &route.model) == (&from.provider_id, &from.model);
+    let speed = route.speed.or_else(|| from.speed.clone().filter(|_| is_same));
+    let route = Route { speed, ..route };
     let brief = Brief {
         from: Parent {
             thread_id: source,
@@ -152,9 +156,9 @@ pub async fn start(app: &'static App, from: Member, brief: Brief) -> Result<Spaw
         title: Some(title.trim().into()),
         cwd: None,
         worktree: worktree.then(NewWorktree::default),
+        speed: runs.route.speed.filter(|_| chosen.model.is_some()),
         model: chosen.model,
         effort: chosen.effort,
-        speed: chosen.speed,
         permission_mode: Some(runs.permission_mode),
         incognito: false,
         context,
