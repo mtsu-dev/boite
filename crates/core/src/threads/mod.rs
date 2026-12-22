@@ -9,7 +9,7 @@ mod capabilities;
 mod from_prompt;
 mod listed;
 
-pub use away::{archive, erase_incognito, tidy};
+pub use away::{archive, erase_incognito, forget, tidy};
 pub use branch::{forget as forget_rewound, fork_aside};
 pub use from_prompt::project;
 

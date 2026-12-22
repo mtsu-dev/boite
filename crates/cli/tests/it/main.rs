@@ -42,6 +42,7 @@ mod mochis_cards;
 mod mochis_passes;
 #[cfg(unix)]
 mod muse;
+mod outside;
 mod policy;
 mod projects;
 mod providers;
@@ -61,6 +62,7 @@ mod terminals;
 mod threads;
 mod titles;
 mod todos;
+mod transcripts;
 mod turns;
 #[cfg(unix)]
 mod update;

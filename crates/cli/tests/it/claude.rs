@@ -47,7 +47,7 @@ pub async fn scene(script: impl IntoIterator<Item = Line>) -> Option<Scene> {
     Some(Scene { folder, stage, core, thread })
 }
 
-async fn start(folder: &Folder, stage: &Stage) -> Core {
+pub async fn start(folder: &Folder, stage: &Stage) -> Core {
     start_with(folder, stage, "").await
 }
 
@@ -118,7 +118,7 @@ fn pause() -> Say {
 }
 
 /// What the model was told in one request.
-fn told(request: &Value) -> String {
+pub fn told(request: &Value) -> String {
     request["messages"].to_string()
 }
 

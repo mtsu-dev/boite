@@ -10,8 +10,8 @@ use api::{
     Empty, Method, ThreadId, Time, code,
     core::{Hello, Principal},
     group::{
-        AddDevice, Create, Get, GetTicket, Group, Invite, Join, JoinParams, Leave, MachineParams, NameParams, Remove,
-        Rename, RevokeDevice, TicketParams, Updated,
+        AddDevice, Create, Get, GetTicket, Group, HomeParams, Invite, Join, JoinParams, Leave, MachineParams,
+        NameParams, Remove, Rename, RevokeDevice, SetBotsHome, SetSettingsHome, TicketParams, Updated,
     },
 };
 use api::{
@@ -228,8 +228,19 @@ async fn live(mut host: Core, mut guest: Core, folders: &[Folder; 2]) {
     let gone = refusal(&guest, &phones[1].proof(&guest_id, Time::now())).await;
     assert_eq!(gone.data.unwrap()["reason"], "device-revoked");
 
+    // Either says whose settings count and who has the mochis, and the machine that goes has no role any more.
+    let home = |id: &String| HomeParams { core_id: Some(id.clone()) };
+    assert_eq!(host.call::<SetSettingsHome>(home(&guest_id)).await.settings_home.as_ref(), Some(&guest_id));
+    until(&mut guest, |group| group.as_ref().unwrap().settings_home.as_ref() == Some(&guest_id)).await;
+    guest.call::<SetBotsHome>(home(&host_id)).await;
+    until(&mut host, |group| group.as_ref().unwrap().bots_home.as_ref() == Some(&host_id)).await;
+    assert!(host.client.call::<SetBotsHome>(&home(&"nobody".into())).await.is_err());
+    guest.call::<SetBotsHome>(HomeParams { core_id: None }).await;
+    until(&mut host, |group| group.as_ref().unwrap().bots_home.is_none()).await;
+
     // The phone that the guest let in is not lost with it, but one is a guest no more.
-    host.call::<Remove>(MachineParams { core_id: guest_id.clone() }).await;
+    let left = host.call::<Remove>(MachineParams { core_id: guest_id.clone() }).await;
+    assert_eq!(left.settings_home, None);
     until(&mut guest, Option::is_none).await;
     let gone = refusal(&guest, &phones[0].proof(&guest_id, Time::now())).await;
     assert_eq!(gone.data.unwrap()["reason"], "ungrouped");

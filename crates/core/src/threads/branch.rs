@@ -13,7 +13,8 @@ use crate::{
     router::Ctx,
     snapshot::Undo,
     store::{Db, Tx},
-    turns, usage,
+    turns::{self, Elsewhere},
+    usage,
     worktrees::{self, Made, New},
 };
 use agents::Protocol;
@@ -246,7 +247,8 @@ pub fn fork_aside(tx: &mut Tx, id: ThreadId, seen: Seen, question: String, answe
     let thread = copy_to(tx, source, place, None, None)?;
     let later = "DELETE FROM parts WHERE message = (SELECT max(seq) FROM messages WHERE thread = ?1) AND idx >= ?2";
     tx.execute(later, (thread.id, seen.parts))?;
-    turns::add_done(tx, &thread, question, answer)?;
+    let (asked, answered) = ((tx.now, vec![question.into()]), (tx.now, vec![answer.into()]));
+    turns::add_done(tx, &thread, &Elsewhere { asked, answered, ended: tx.now })?;
     created(tx, &thread)
 }
 

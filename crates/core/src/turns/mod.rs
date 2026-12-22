@@ -17,7 +17,7 @@ pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_let
 pub use compact::due as compact_if_full;
 pub use pause::{Update, paused, unpause};
 pub use restart::{abandon, recover};
-pub use resume::{due, forget_limits, freed, last, moved, take_up};
+pub use resume::{due, forget_limits, freed, last, lose_session, moved, take_up};
 pub use run::Run;
 pub use session::{Sessions, cut, review};
 
@@ -274,18 +274,30 @@ pub fn execution(thread: &Thread) -> Execution {
 
 /// Adds to the conversation what a turn is about: the words of a person, or of the core.
 fn say(tx: &mut Tx, turn: &Turn, role: Role, parts: &[Part]) -> Result<i64> {
+    say_at(tx, turn, role, parts, tx.now)
+}
+
+fn say_at(tx: &mut Tx, turn: &Turn, role: Role, parts: &[Part], created_at: Time) -> Result<i64> {
     let (thread_id, state) = (turn.thread_id, MessageState::Complete);
-    let head = Head { id: MessageId::new(), thread_id, turn_id: turn.id, role, state, created_at: tx.now };
+    let head = Head { id: MessageId::new(), thread_id, turn_id: turn.id, role, state, created_at };
     messages::add(tx, head, parts)
 }
 
-/// A turn that is over before it began: what was asked and answered elsewhere.
-pub fn add_done(tx: &mut Tx, thread: &Thread, question: String, answer: String) -> Result<()> {
-    let now = tx.now;
-    let new = new_turn(thread, now, None);
-    let turn = Turn { status: TurnStatus::Done, started_at: Some(now), finished_at: Some(now), ..new };
-    say(tx, &turn, Role::User, &[question.into()])?;
-    say(tx, &turn, Role::Assistant, &[answer.into()])?;
+/// What was asked and answered elsewhere, and when.
+pub struct Elsewhere {
+    pub asked: (Time, Vec<Part>),
+    pub answered: (Time, Vec<Part>),
+    pub ended: Time,
+}
+
+/// A turn that is over before it began.
+pub fn add_done(tx: &mut Tx, thread: &Thread, Elsewhere { asked, answered, ended }: &Elsewhere) -> Result<()> {
+    let new = new_turn(thread, asked.0, None);
+    let turn = Turn { status: TurnStatus::Done, started_at: Some(asked.0), finished_at: Some(*ended), ..new };
+    say_at(tx, &turn, Role::User, &asked.1, asked.0)?;
+    if !answered.1.is_empty() {
+        say_at(tx, &turn, Role::Assistant, &answered.1, answered.0)?;
+    }
     tx.put(&turn)
 }
 

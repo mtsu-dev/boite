@@ -30,7 +30,8 @@ use crate::{
 use api::{
     DONE, Done, Time,
     group::{
-        Create, Get, Group, Invite, Join, Leave, Machine, MachineParams, NameParams, Presence, Remove, Rename, Updated,
+        Create, Get, Group, HomeParams, Invite, Join, Leave, Machine, MachineParams, NameParams, Presence, Remove,
+        Rename, SetBotsHome, SetSettingsHome, Updated,
     },
     rules::{Items, MachineId, Origin},
 };
@@ -114,6 +115,12 @@ pub fn routes(routes: &mut Routes) {
         for_owner(tx, &roster)
     });
     routes.write::<Remove>(remove);
+    routes.write::<SetSettingsHome>(|tx, HomeParams { core_id }| {
+        entrust(tx, core_id, |roster| (&mut roster.settings_home, &mut roster.settings_home_rev))
+    });
+    routes.write::<SetBotsHome>(|tx, HomeParams { core_id }| {
+        entrust(tx, core_id, |roster| (&mut roster.bots_home, &mut roster.bots_home_rev))
+    });
     routes.call::<Leave, _>(leave);
     routes.write::<Invite>(|tx, _| join::invite(tx));
     routes.call::<Join, _>(join::enter);
@@ -500,6 +507,24 @@ fn remove(tx: &mut Tx, MachineParams { core_id }: MachineParams) -> Result<Group
     // It hears that from a machine it still listens to. If it is off now, whichever it asks later says so.
     let last = roster.clone();
     tx.then(move |app| drop(tokio::spawn(async move { ask::ask::<ask::Sync>(app, &gone, &last).await })));
+    for_owner(tx, &roster)
+}
+
+/// The machine that has a role, and how many times that changed.
+type Role = fn(&mut Roster) -> (&mut Option<MachineId>, &mut Option<u64>);
+
+fn entrust(tx: &mut Tx, to: Option<String>, role: Role) -> Result<Group> {
+    if let Some(id) = &to {
+        member(tx, id)?;
+    }
+    let to = to.map(MachineId);
+    let roster = change(tx, |_, roster, _| {
+        let (home, rev) = role(roster);
+        if *home != to {
+            (*home, *rev) = (to, Some(rev.unwrap_or_default() + 1));
+        }
+        Ok(())
+    })?;
     for_owner(tx, &roster)
 }
 

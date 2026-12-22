@@ -53,6 +53,7 @@ mod memory;
 mod messages;
 mod mochis;
 mod origin;
+mod outside;
 mod panel;
 mod policy;
 mod prices;
@@ -83,6 +84,7 @@ mod timers;
 mod titles;
 mod todos;
 mod token;
+mod transcripts;
 mod turns;
 pub mod update;
 mod usage;
@@ -184,6 +186,8 @@ pub struct App {
     browsers: browser::Browsers,
     windows: windows::Windows,
     desktops: desktop::Desktops,
+    /// What becomes of the [old conversations](transcripts).
+    packing: Mutex<api::transcripts::Progress>,
     /// Set once the core has to end.
     ending: watch::Sender<Option<server::Ending>>,
     update: update::Updates,
@@ -257,6 +261,7 @@ impl App {
             ending: watch::Sender::new(None),
             update: update::Updates::new(program),
             incoming: Mutex::default(),
+            packing: Mutex::default(),
         }));
         logs::start(app)?;
         attachments::start(app);
@@ -320,6 +325,7 @@ fn routes() -> Routes {
     mcp::routes(&mut routes);
     messages::routes(&mut routes);
     mochis::routes(&mut routes);
+    outside::routes(&mut routes);
     panel::routes(&mut routes);
     policy::routes(&mut routes);
     processes::routes(&mut routes);
@@ -337,6 +343,7 @@ fn routes() -> Routes {
     talk::routes(&mut routes);
     team::routes(&mut routes);
     terminals::routes(&mut routes);
+    transcripts::routes(&mut routes);
     threads::routes(&mut routes);
     todos::routes(&mut routes);
     turns::routes(&mut routes);

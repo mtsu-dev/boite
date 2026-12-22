@@ -14,7 +14,7 @@ use crate::{
     team::far,
     terminals,
     timers::{self, Timer},
-    turns, usage, windows, workflows, worktrees,
+    transcripts, turns, usage, windows, workflows, worktrees,
 };
 use api::{
     DONE, Done, Empty, Json, ThreadId, Time, merge,
@@ -168,9 +168,12 @@ pub fn restore(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<
 }
 
 /// Deletes what has been done for long, forgets what has been deleted for long, and says when to look again. The
-/// settings count these in days, and 0 is never.
+/// settings count these in days, and 0 is never. Once the person chose how old conversations are [kept](transcripts), a
+/// deleted one leaves that way.
 pub fn tidy(tx: &mut Tx) -> Result<()> {
     let settings = settings(tx)?;
+    let is_packed = settings.transcript_storage.is_some();
+    let forgets = if is_packed { 0 } else { settings.thread_deletion_retention_days.0 };
     type Leave = fn(&mut Tx, ThreadId) -> Result<()>;
     let kinds: [(u32, &str, Leave); 2] = [
         (
@@ -178,7 +181,7 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
             "SELECT id, done AS at FROM threads WHERE done > 0 AND parent IS NULL",
             delete,
         ),
-        (settings.thread_deletion_retention_days.0, "SELECT id, at FROM trash", forget),
+        (forgets, "SELECT id, at FROM trash", forget),
     ];
     let mut next: Option<Time> = None;
     for (days, kind, leave) in kinds.into_iter().filter(|(days, ..)| *days > 0) {
@@ -188,6 +191,9 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
         }
         let oldest = tx.one::<Option<Time>>(&format!("SELECT min(at) FROM ({kind})"), [])?.flatten();
         next = next.into_iter().chain(oldest.map(|at| at + DAY * days)).min();
+    }
+    if is_packed {
+        transcripts::consider(tx, false)?;
     }
     next.map_or(Ok(()), |at| timers::set(tx, &Timer::Tidy, at))
 }
@@ -208,7 +214,7 @@ fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 }
 
 /// For good: what was said in it goes too, and only what it used is remembered.
-fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     usage::keep(tx, thread)?;
     erase(tx, thread)?;
     tx.execute("DELETE FROM trash WHERE id = ?1", [thread])?;

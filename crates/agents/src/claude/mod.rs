@@ -8,6 +8,7 @@
 mod asks;
 mod failure;
 mod models;
+mod past;
 mod stream;
 
 use crate::{Background, Codec, Command, Event, Launch, Out, Outcome, Prompt, Session, uuid};
@@ -17,6 +18,7 @@ use api::{
     threads::{PermissionMode, Phase},
     turns::Usage,
 };
+pub use past::File;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, env};
