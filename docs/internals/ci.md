@@ -299,11 +299,16 @@ before it has no `DISPLAY` and skips that file. The same step installs
 desktop` starts a real virtual desktop of its own, runs programs on it and
 stops it. Linux desktop packages build on Ubuntu 22.04,
 setting a glibc 2.35 floor. Both Linux apt steps, these packages and the X11
-capture tools, run `scripts/ci/ubuntu-apt.sh`: it reads only Ubuntu's sources
-and, when a mirror's name does not resolve, as no `ubuntu.com` name did for hours
-on 2026-11-11, tries Ubuntu mirrors on other domains (kernel.org, MIT, dotsrc)
-before Ubuntu's own archive. apt still checks each index against Ubuntu's key,
-and a missing index or a bad signature fails the step.
+capture tools, run `scripts/ci/ubuntu-apt.sh`: it reads only Ubuntu's sources,
+downloads the packages, then installs them. Each apt call has a time limit, and
+the whole script takes at most 195 seconds. On 2026-12-22 the image's mirror sent
+files at a trickle, which apt's own timeout never ends, and the X11 step outlasted
+its job. A stalled download gets a second attempt at the same mirror. If that
+stalls too, or when a mirror's name does not resolve, as no `ubuntu.com` name did
+for hours on 2026-11-11, the script tries Ubuntu mirrors on other domains
+(kernel.org, MIT, dotsrc) before Ubuntu's own archive. apt still checks each index
+against Ubuntu's key, and a missing index or a bad signature fails the step. So
+does an installation that exceeds its limit: it is never repeated.
 Portable jobs run Rust tests and installed smoke checks against Debian, extracted AppImage and macOS application bundles.
 These verify startup, UI serving, authenticated RPC and a fixture echo turn
 outside the checkout. Native WebView2 E2E remains Windows-only.
