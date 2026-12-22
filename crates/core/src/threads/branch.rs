@@ -7,7 +7,7 @@
 use super::{refuse_busy, row, whole};
 use crate::{
     aside::Seen,
-    attachments, checkpoints,
+    attachments, checkpoints, drafts,
     error::{Error, Result, log, refuse},
     git::Git,
     goals, messages,
@@ -100,7 +100,7 @@ fn cut(tx: &mut Tx, asked: RewindParams, files: Option<Files>, undo: Option<&Und
     let PointParams { thread_id, message_id } = point;
     let (thread, seq) = editable(tx, point)?;
     let (prompt, attachments) = messages::said(tx, seq)?;
-    let attachments = attachments::give_back(tx, attachments)?;
+    let attachments = attachments::give_back(tx.app, tx, attachments)?;
     let checkpoint = checkpoint(tx, &thread, seq)?;
     let session = if checkpoint.is_some() { Memory::Native } else { Memory::Seeded };
 
@@ -173,6 +173,7 @@ fn go_on(
     session: (Option<String>, Option<String>),
     context: Option<Context>,
 ) -> Result<u64> {
+    drafts::pause(tx, id)?;
     let now = tx.now;
     let thread = tx.edit(id, |thread: &mut Thread| {
         (thread.session_id, thread.session_resume_at) = session;

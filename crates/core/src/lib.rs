@@ -17,6 +17,7 @@ mod checkpoints;
 mod context;
 mod devices;
 mod disk;
+mod drafts;
 mod edits;
 mod errand;
 mod error;
@@ -166,6 +167,7 @@ impl App {
         let survivors = terminals::recover(app, survivors).map_err(error::Error::into_anyhow)?;
         let survivors = providers::updates::recover(app, survivors).map_err(error::Error::into_anyhow)?;
         turns::recover(app, survivors).map_err(error::Error::into_anyhow)?;
+        drafts::start(app).map_err(error::Error::into_anyhow)?;
         providers::tidy(app);
         providers::updates::start(app).map_err(error::Error::into_anyhow)?;
         incognito::sweep(app);
@@ -189,6 +191,7 @@ fn routes() -> Routes {
     attachments::routes(&mut routes);
     devices::routes(&mut routes);
     devices::tailscale::routes(&mut routes);
+    drafts::routes(&mut routes);
     files::routes(&mut routes);
     git::routes(&mut routes);
     goals::routes(&mut routes);

@@ -50,6 +50,8 @@ pub struct WorktreeRemoved {
     pub branch: Option<String>,
     pub branch_deleted: bool,
     pub reason: RemovedBecause,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_request: Option<MergedIn>,
     pub removed_at: Time,
 }
 
@@ -58,6 +60,14 @@ pub struct WorktreeRemoved {
 pub enum RemovedBecause {
     /// Nothing in it was missing elsewhere.
     Clean,
+    /// A pull request was merged with exactly what it held. An older Boite says it apart from `Clean`.
+    PrMerged,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MergedIn {
+    pub number: u64,
+    pub url: String,
 }
 
 /// The folder of a conversation is gone, and a person has to choose another.

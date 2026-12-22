@@ -21,7 +21,7 @@ pub use session::{Sessions, cut, review};
 use crate::{
     App,
     attachments::{for_agent, settle},
-    background, checkpoints,
+    background, checkpoints, drafts,
     error::{Result, log, refuse},
     goals, messages,
     providers::{models, updates},
@@ -37,6 +37,7 @@ use crate::{
 use agents::{Command, Outcome, Prompt};
 use api::{
     MessageId, ThreadId, Time, TurnId,
+    composer::Choice,
     messages::{Attachment, Head, Kind, MessageState, Part, Role},
     scheduler::{self, Queued, Running, Schedule},
     threads::{Compact, Phase, Thread, ThreadParams, ThreadStatus, TitleSource, TitleState},
@@ -49,8 +50,8 @@ use ends::{Again, End, end};
 use rusqlite::types::{FromSql, ToSql};
 use std::time::Duration;
 
-/// How long a client may repeat a request whose answer it lost.
-const REPEATED: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long a client may repeat a request whose answer it lost: a phone may be put away for days.
+pub const REPEATED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 impl Row for Turn {
     const TABLE: &'static str = "turns";
@@ -130,10 +131,20 @@ pub fn active(db: &Db, thread: ThreadId) -> Result<Vec<Turn>> {
 }
 
 pub fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
+    // Somebody is there.
+    snooze::end(tx, asked.thread_id)?;
+    say_on(tx, asked, None)
+}
+
+/// A prompt becomes a turn, which runs on what the prompt was written for while the conversation keeps its account.
+pub fn say_on(tx: &mut Tx, asked: StartParams, choice: Option<&Choice>) -> Result<Turn> {
     if let Some(turn) = made(tx, asked.client_request_id.as_deref())? {
         return tx.get(turn);
     }
-    let thread = tx.get::<Thread>(asked.thread_id)?;
+    let mut thread = tx.get::<Thread>(asked.thread_id)?;
+    if let Some(choice) = choice.filter(|choice| choice.account_id == thread.account_id).cloned() {
+        (thread.model, thread.effort, thread.speed) = (choice.model, choice.effort, choice.speed.flatten());
+    }
     check(tx, &thread, asked.expected_selection_version)?;
     check_images(tx, &thread, &asked.attachments)?;
     let turn = new_turn(&thread, tx.now, None);
@@ -143,7 +154,6 @@ pub fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
     say(tx, &turn, Role::User, &messages::sent(asked.prompt, asked.attachments))?;
     tx.put(&turn)?;
     remember(tx, asked.client_request_id.as_deref(), turn.id)?;
-    snooze::end(tx, thread.id)?;
     pump(tx, thread.id)?;
     tx.get(turn.id)
 }
@@ -323,7 +333,21 @@ fn stop_rest(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
     Ok(cancelled || watched || background_work.is_some() || wake.is_some())
 }
 
+/// Stops the turn that runs, for a prompt that does not wait for it, and gives up what was planned instead of one. What
+/// the agent left running goes on.
+pub fn make_way(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let Some(Thread { status, retry, .. }) = tx.find(thread)? else { return Ok(()) };
+    match active(tx, thread)?.first() {
+        // A person has something to answer first.
+        _ if status == ThreadStatus::Waiting => Ok(()),
+        Some(turn) if turn.status == TurnStatus::Running => stop(tx, turn),
+        None if retry.is_some() => tx.edit(thread, |thread: &mut Thread| thread.retry = None).map(drop),
+        _ => Ok(()),
+    }
+}
+
 pub fn stop_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    drafts::pause(tx, thread)?;
     pulls::stop(tx, thread)?;
     // Nobody is left to say these to, and no turn is to be made of them.
     tx.execute("DELETE FROM commands WHERE thread = ?1 AND data LIKE '{\"Steer\"%'", [thread])?;
@@ -339,12 +363,20 @@ pub fn tell(tx: &mut Tx, thread: ThreadId, command: &Command) -> Result<()> {
     Ok(())
 }
 
-/// Begins the next turn of a conversation, unless one still runs or its agent is being updated.
+/// Whether nothing runs in a conversation, nor waits to.
+pub fn is_free(db: &Db, thread: ThreadId) -> Result<bool> {
+    Ok(active(db, thread)?.is_empty())
+}
+
+/// Begins the next turn of a conversation, unless one still runs or its agent is being updated. When there is none, what
+/// a person queued makes one.
 fn pump(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    match active(tx, thread)?.iter().find(|turn| turn.queue_hold.is_none()) {
+    let turns = active(tx, thread)?;
+    match turns.iter().find(|turn| turn.queue_hold.is_none()) {
         Some(turn) if turn.status == TurnStatus::Queued && !updates::is_held(tx.app, &turn.execution.provider_id) => {
             begin(tx, turn.id)
         }
+        None if turns.is_empty() => drafts::next(tx, thread),
         _ => Ok(()),
     }
 }

@@ -19,11 +19,12 @@ use crate::{
     timers::{self, Timer},
 };
 use api::{
-    DONE, Time,
+    DONE, ThreadId, Time,
     accounts::Account,
     attachments::{
         Append, Begin, Bytes, Cancel, Images, ImagesParams, LARGEST, Read, Release, Sent, Supported, Upload,
     },
+    composer::Named,
     messages::{Attachment, File, Image, Kind, Outline, Part, PartParams},
     projects::Project,
 };
@@ -31,6 +32,7 @@ use base64::prelude::{BASE64_STANDARD, Engine};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashSet,
     fs,
     io::Cursor,
     path::{Path, PathBuf},
@@ -67,7 +69,7 @@ pub fn routes(routes: &mut Routes) {
 }
 
 /// The disk has its own threads.
-async fn in_background<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+pub async fn in_background<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     spawn_blocking(work).await?
 }
 
@@ -89,8 +91,7 @@ impl Stored {
 
     /// The one a prompt names, as `upload:<id>:<bytes>`.
     fn named(db: &Db, data: &str) -> Result<Self> {
-        let id = data.strip_prefix("upload:").and_then(|named| named.split(':').next()).unwrap_or_default();
-        match Self::find(db, id)? {
+        match Self::find(db, id_in(data))? {
             Some(file) if file.name() == data => Ok(file),
             _ => refuse!("This file is no longer on this machine. Attach it again."),
         }
@@ -118,6 +119,11 @@ fn folder(app: &App, id: &str) -> PathBuf {
     app.dir.join("files").join(id)
 }
 
+/// The id in `upload:<id>:<bytes>`.
+pub fn id_in(data: &str) -> &str {
+    data.strip_prefix("upload:").and_then(|named| named.split(':').next()).unwrap_or_default()
+}
+
 fn is_named(data: &str) -> bool {
     data.starts_with("upload:")
 }
@@ -143,6 +149,27 @@ pub fn settle(app: &'static App, files: &mut [Attachment], sent: &[Option<String
     Ok(())
 }
 
+/// Has the core keep one file, unless an upload just did, and gives the id for something to name it by.
+pub fn receive(app: &'static App, file: &Attachment) -> Result<String> {
+    limits::check(std::slice::from_ref(file))?;
+    let kept = if is_named(&file.data) { app.read(|view| Stored::named(view, &file.data)) } else { store(app, file) };
+    Ok(kept?.id)
+}
+
+/// The files that something names by their ids, as a prompt has them.
+pub fn by_id(app: &App, db: &Db, files: &[Named]) -> Result<Vec<Attachment>> {
+    let whole = |Named { kind, mime_type, name, asset_id }: &Named| {
+        let Some(file) = Stored::find(db, asset_id)?.filter(|file| file.is_whole(app)) else {
+            let missing = "composer.assetId: a file is no longer on this machine. Attach it again.";
+            return Err(Error::NotFound(missing.into()));
+        };
+        Ok(Attachment { kind: *kind, mime_type: mime_type.clone(), data: file.name(), name: name.clone() })
+    };
+    let files = files.iter().map(whole).collect::<Result<Vec<_>>>()?;
+    limits::check(&files)?;
+    Ok(files)
+}
+
 /// Keeps a file that came whole.
 fn store(app: &'static App, file: &Attachment) -> Result<Stored> {
     let Ok(bytes) = BASE64_STANDARD.decode(&file.data) else {
@@ -165,7 +192,6 @@ fn keep(app: &'static App, draft: &Path, hash: [u8; 32], name: &str, mime_type: 
         None => Stored { id, name: on_disk(name), outline: outline(draft, mime_type)? },
     };
     app.write(|tx| {
-        let until = tx.now + KEPT;
         if !file.is_whole(app) {
             let (path, folder) = (file.path(app), folder(app, &file.id));
             let _ = fs::remove_dir_all(&folder);
@@ -176,15 +202,21 @@ fn keep(app: &'static App, draft: &Path, hash: [u8; 32], name: &str, mime_type: 
             access.set_readonly(true);
             fs::set_permissions(&path, access)?;
         }
-        let sql = "INSERT INTO files (id, name, outline, until) VALUES (?1, ?2, ?3, ?4)
-                   ON CONFLICT DO UPDATE SET until = excluded.until";
-        tx.execute(sql, (&file.id, &file.name, serde_json::to_string(&file.outline)?, until))?;
-        if tx.one::<i64>("SELECT 1 FROM timers WHERE what = ?1", [serde_json::to_string(&Timer::Files)?])?.is_none() {
-            timers::set(tx, &Timer::Files, until)?;
-        }
-        Ok(())
+        let sql = "INSERT INTO files (id, name, outline) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING";
+        tx.execute(sql, (&file.id, &file.name, serde_json::to_string(&file.outline)?))?;
+        await_prompt(tx, &file.id)
     })?;
     Ok(file)
+}
+
+/// Gives a file that nobody holds a day more, for the prompt that is about to name it.
+fn await_prompt(tx: &mut Tx, id: &str) -> Result<()> {
+    let until = tx.now + KEPT;
+    tx.execute("UPDATE files SET until = ?2 WHERE id = ?1", (id, until))?;
+    if tx.one::<i64>("SELECT 1 FROM timers WHERE what = ?1", [serde_json::to_string(&Timer::Files)?])?.is_none() {
+        timers::set(tx, &Timer::Files, until)?;
+    }
+    Ok(())
 }
 
 /// The start of a hash in the shape of a random UUID, which is what the clients take for the name of a file.
@@ -254,6 +286,28 @@ pub fn hold(tx: &mut Tx, Place { message, index }: Place, part: &Part) -> Result
         (*data, *outline) = (String::new(), file.outline);
     }
     Ok(Some(part))
+}
+
+/// What has this name holds these files from here on, by their ids, and no other. It lets one go when its prompt is sent,
+/// which may name the file a moment later.
+pub fn hold_all(tx: &mut Tx, name: &str, files: &HashSet<&str>) -> Result<()> {
+    let before = all_held(tx, "name = ?1", name)?;
+    for id in files.iter().filter(|id| !before.iter().any(|held| held == *id)) {
+        tx.execute("INSERT INTO holds (file, name) VALUES (?1, ?2)", (id, name))?;
+        tx.execute("UPDATE files SET until = NULL WHERE id = ?1", [id])?;
+    }
+    for id in before.iter().filter(|id| !files.contains(&***id)) {
+        tx.execute("DELETE FROM holds WHERE name = ?1 AND file = ?2", (name, id))?;
+        await_prompt(tx, id)?;
+    }
+    Ok(())
+}
+
+/// A conversation is gone for good, and what was named after it.
+pub fn forget_thread(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let files = all_held(tx, "name LIKE '%/' || ?1", thread)?;
+    tx.execute("DELETE FROM holds WHERE name LIKE '%/' || ?1", [thread])?;
+    let_go(tx, files)
 }
 
 /// The file a part of a message holds, if it does.
@@ -352,10 +406,10 @@ async fn read(ctx: Ctx, asked: PartParams) -> Result<Bytes> {
 }
 
 /// The files of a prompt as a client has them when it writes one. It has only the name of one that is too large, or gone.
-pub fn give_back(tx: &Tx, files: Vec<Attachment>) -> Result<Vec<Attachment>> {
+pub fn give_back(app: &App, db: &Db, files: Vec<Attachment>) -> Result<Vec<Attachment>> {
     let whole = |file: Attachment| {
-        let stored = Stored::named(tx, &file.data)?;
-        let data = if stored.bytes() > LARGEST { None } else { encoded(&stored.path(tx.app)).ok() };
+        let stored = Stored::named(db, &file.data)?;
+        let data = if stored.bytes() > LARGEST { None } else { encoded(&stored.path(app)).ok() };
         Ok(Attachment { data: data.unwrap_or(file.data), ..file })
     };
     files.into_iter().map(whole).collect()

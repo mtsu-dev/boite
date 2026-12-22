@@ -100,12 +100,20 @@ CREATE TABLE files (
 );
 CREATE INDEX files_new ON files (until) WHERE until IS NOT NULL;
 
--- Which part of a message holds which file.
+-- What a person wrote and has not sent, by `inputs/<conversation>` or `drafts/<id>`: `drafts.rs`.
+CREATE TABLE drafts (
+  id   TEXT PRIMARY KEY,
+  data TEXT NOT NULL
+);
+
+-- Which part of a message holds which file, or what else does: the draft of this name, or the document.
 CREATE TABLE holds (
   file    TEXT NOT NULL REFERENCES files (id),
-  message INTEGER NOT NULL REFERENCES messages (seq) ON DELETE CASCADE,
-  idx     INTEGER NOT NULL,
-  UNIQUE (message, idx)
+  message INTEGER REFERENCES messages (seq) ON DELETE CASCADE,
+  idx     INTEGER,
+  name    TEXT,
+  UNIQUE (message, idx),
+  UNIQUE (name, file)
 );
 CREATE INDEX holds_file ON holds (file);
 

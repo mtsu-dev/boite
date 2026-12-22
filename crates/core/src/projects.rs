@@ -282,7 +282,7 @@ fn register(ctx: Ctx, folder: &Path, name: Option<String>, kind: Option<ProjectK
 }
 
 /// The project of the conversations that are about none, made when first asked for.
-fn drafts(ctx: Ctx) -> Result<Project> {
+pub fn drafts(ctx: Ctx) -> Result<Project> {
     let Some(folder) = drafts_folder() else { refuse!("This machine has no home folder: set BOITE_DRAFTS_DIR.") };
     if let Err(error) = fs::create_dir_all(&folder) {
         refuse!("The folder of the drafts, {}, could not be made: {error}.", folder.display());

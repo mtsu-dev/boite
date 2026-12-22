@@ -241,6 +241,7 @@ async fn retire(app: &'static App, project: &Project, worktree: &Worktree, actio
             branch: worktree.branch.clone(),
             branch_deleted,
             reason: RemovedBecause::Clean,
+            pull_request: None,
             removed_at: tx.now,
         };
         // An agent that is kept ready there has lost its folder.

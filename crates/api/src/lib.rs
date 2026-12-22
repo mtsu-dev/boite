@@ -29,6 +29,7 @@ pub mod asides;
 pub mod attachments;
 pub mod branches;
 pub mod capabilities;
+pub mod composer;
 pub mod context;
 pub mod core;
 pub mod devices;

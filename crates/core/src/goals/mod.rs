@@ -56,12 +56,22 @@ fn files(kind: ActivityKind, thread: ThreadId) -> String {
     }
 }
 
+/// Keeps the files that go with the first turn of a goal or a loop until it begins.
+fn keep(tx: &mut Tx, kind: ActivityKind, thread: ThreadId, with: &[Attachment]) -> Result<()> {
+    let name = files(kind, thread);
+    attachments::hold_all(tx, &name, &with.iter().map(|file| attachments::id_in(&file.data)).collect())?;
+    if with.is_empty() {
+        return tx.execute("DELETE FROM documents WHERE id = ?1", [name]).map(drop);
+    }
+    tx.put_document(&name, &with)
+}
+
 /// How far its goal was when it was last set going.
 fn since(thread: ThreadId) -> String {
     format!("goal-since/{thread}")
 }
 
-fn set(tx: &mut Tx, asked: SetActivityParams) -> Result<Activity> {
+pub fn set(tx: &mut Tx, asked: SetActivityParams) -> Result<Activity> {
     let SetActivityParams { thread_id: id, goal, r#loop: repeated, attachments } = asked;
     if tx.get::<Thread>(id)?.archived {
         refuse!("This conversation is archived. Bring it back to give it a goal or a loop.");
@@ -79,7 +89,7 @@ fn set(tx: &mut Tx, asked: SetActivityParams) -> Result<Activity> {
         now.r#loop = repeated.map(|it| new_loop(it, tx.now)).transpose()?;
     }
     for (kind, _) in KINDS.into_iter().zip(new).filter(|(_, new)| *new) {
-        tx.put_document(&files(kind, id), &attachments)?;
+        keep(tx, kind, id, &attachments)?;
     }
     save(tx, id, now)?;
     due(tx, id)?;
@@ -155,6 +165,7 @@ fn control(tx: &mut Tx, ControlParams { thread_id: id, kind, action }: ControlPa
     }
     save(tx, id, now)?;
     if action == Control::Remove {
+        keep(tx, kind, id, &[])?;
         turns::stop_own(tx, id, ActivityTurn { kind, iteration })?;
     }
     due(tx, id)?;
@@ -225,8 +236,7 @@ fn start(tx: &mut Tx, thread: &Thread, mut now: Activity, kind: ActivityKind) ->
         _ => return Ok(()),
     };
     let iteration = now.course(kind).map_or(1, |course| course.iterations + 1);
-    let first = files(kind, thread.id);
-    let attachments = tx.document::<Vec<Attachment>>(&first)?;
+    let attachments = tx.document::<Vec<Attachment>>(&files(kind, thread.id))?;
     let turn = match turns::go_on_alone(tx, thread, ActivityTurn { kind, iteration }, said, attachments) {
         Ok(turn) => turn,
         // Its agent is not there any more, or cannot run.
@@ -235,7 +245,7 @@ fn start(tx: &mut Tx, thread: &Thread, mut now: Activity, kind: ActivityKind) ->
             return save(tx, thread.id, now).map(drop);
         }
     };
-    tx.execute("DELETE FROM documents WHERE id = ?1", [first])?;
+    keep(tx, kind, thread.id, &[])?;
     if let Some(course) = now.course(kind) {
         course.iterations = iteration;
     }

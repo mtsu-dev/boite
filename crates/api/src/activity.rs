@@ -154,7 +154,7 @@ pub struct SetActivityParams {
     pub attachments: Vec<Attachment>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewGoal {
     pub objective: String,
@@ -162,7 +162,7 @@ pub struct NewGoal {
     pub only_if_missing: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewLoop {
     pub prompt: String,
@@ -231,4 +231,92 @@ pub struct ActivityChanged {
 pub struct SuggestionChanged {
     pub thread_id: ThreadId,
     pub suggestion: Option<Suggestion>,
+}
+
+/// What a prompt asks for when it is `/goal <objective>` or `/loop <pace> <prompt>`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Typed {
+    Goal(NewGoal),
+    Loop(NewLoop),
+}
+
+impl Typed {
+    /// Nothing for any other prompt, and why for one of these that lacks something.
+    pub fn read(said: &str) -> Option<Result<Self, &'static str>> {
+        let said = said.trim().strip_prefix('/')?;
+        let (name, body) = said.split_once(char::is_whitespace).unwrap_or((said, ""));
+        let body = body.trim();
+        Some(match name {
+            "goal" if body.is_empty() => Err("Say what is to be reached: /goal every test passes"),
+            "goal" => Ok(Self::Goal(NewGoal { objective: body.into(), only_if_missing: false })),
+            "goal2" | "goal-reviewed" => Err("Reviewed goals were removed. Use /goal followed by an objective."),
+            "loop" => paced(body).map(Self::Loop).ok_or("Say how often, then what: /loop 5m look at the checks"),
+            _ => return None,
+        })
+    }
+}
+
+/// `5m look`, `3x look`, `3 times look` and `look 3 times`.
+fn paced(said: &str) -> Option<NewLoop> {
+    let (first, rest) = said.split_once(char::is_whitespace)?;
+    let new = |prompt: &str, interval_ms, max_iterations| {
+        Some(NewLoop { prompt: prompt.trim().into(), interval_ms, max_iterations })
+    };
+    let number = |text: &str| text.parse::<f64>().ok().filter(|_| text.starts_with(|it: char| it.is_ascii_digit()));
+    let every = [('s', 1000.0), ('m', 60_000.0), ('h', 3_600_000.0)];
+    let every = every.into_iter().find_map(|(unit, ms)| Some(number(first.strip_suffix(unit)?)? * ms));
+    if let Some(every) = every {
+        return new(rest, every.round() as u64, None);
+    }
+
+    let count = |text: &str| text.parse::<u32>().ok();
+    let is_times = |word: &str| {
+        let words = ["iteration", "iterations", "it\u{e9}ration", "it\u{e9}rations", "fois", "times"];
+        words.contains(&&*word.to_lowercase())
+    };
+    if let Some(times) = first.strip_suffix(['x', 'X']).and_then(count) {
+        return new(rest, 0, Some(times));
+    }
+    if let Some(times) = count(first) {
+        let named = rest.trim_start().split_once(char::is_whitespace).filter(|(word, _)| is_times(word));
+        return new(named.map_or(rest, |(_, rest)| rest), 0, Some(times));
+    }
+    let words = said.split_whitespace().map(|word| word.trim_matches(|it: char| !it.is_alphanumeric()));
+    let words = words.collect::<Vec<_>>();
+    let times = words.windows(2).find_map(|pair| count(pair[0]).filter(|_| is_times(pair[1])))?;
+    new(said, 0, Some(times))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_goal_and_a_loop_are_read_as_they_are_typed() {
+        let pace = |said: &str| match Typed::read(said) {
+            Some(Ok(Typed::Loop(NewLoop { prompt, interval_ms, max_iterations }))) => {
+                Some((prompt, interval_ms, max_iterations))
+            }
+            _ => None,
+        };
+        for (said, prompt, interval_ms, times) in [
+            ("/loop 5m look", "look", 300_000, None),
+            (" /loop  1.5s\nlook twice ", "look twice", 1_500, None),
+            ("/loop 3x look", "look", 0, Some(3)),
+            ("/loop 3 look", "look", 0, Some(3)),
+            ("/loop 3 times  look", "look", 0, Some(3)),
+            ("/loop 4 It\u{e9}rations look", "look", 0, Some(4)),
+            ("/loop look (12 fois)", "look (12 fois)", 0, Some(12)),
+        ] {
+            assert_eq!(pace(said), Some((prompt.into(), interval_ms, times)), "{said}");
+        }
+        for lacking in ["/loop", "/loop 5m", "/loop look", "/loop infs look", "/goal", "/goal2 win"] {
+            assert!(matches!(Typed::read(lacking), Some(Err(_))), "{lacking}");
+        }
+        for other in ["/goals win", "see /goal", "goal", "/", ""] {
+            assert_eq!(Typed::read(other), None, "{other}");
+        }
+        let goal = NewGoal { objective: "win\nthe race".into(), only_if_missing: false };
+        assert_eq!(Typed::read("/goal\twin\nthe race\n"), Some(Ok(Typed::Goal(goal))));
+    }
 }

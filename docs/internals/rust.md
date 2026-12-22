@@ -172,6 +172,20 @@ is: that is how its end is matched to the goal it was for.
 
 An incognito conversation is erased, with its folder in `<data>/incognito`, when
 it is archived or deleted and when a core starts or ends (`incognito.rs`).
+## What is not sent yet
+
+What a person writes is a row of `drafts`: the box of a conversation, or a
+conversation that does not exist yet. A client writes it whole and names the
+revision it saw. If that is not the last one it gets the last one back, and
+merges.
+
+- The prompts of a record leave by themselves (`drafts/queue.rs`): when `pump`
+  finds no turn to begin, the first ones become one, in the change that takes
+  them out of the record. Their ids go to `requests`, so a client that sends one
+  again makes no second turn.
+- A conversation that is free never has a queue that could go. Whoever takes
+  away what a queue waits for calls `pump`, or holds the queue (`drafts::pause`).
+- A prompt that is refused stays first, says why, and holds the others.
 
 ## Folders
 

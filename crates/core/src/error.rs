@@ -13,6 +13,8 @@ pub enum Error {
     /// The same, for a client that acts on it: the JSON says which refusal it is.
     Because(String, Value),
     NotFound(String),
+    /// The same, for a client that acts on it.
+    Gone(String, Value),
     /// This build knows no such method.
     Unknown(String),
     /// Someone else may do it, this caller may not.
@@ -50,7 +52,7 @@ impl Error {
     pub fn problem(&self) -> Problem {
         let (code, message) = match self {
             Self::Refused(message) | Self::Because(message, _) => (code::REFUSED, message.as_str()),
-            Self::NotFound(message) => (code::NOT_FOUND, message.as_str()),
+            Self::NotFound(message) | Self::Gone(message, _) => (code::NOT_FOUND, message.as_str()),
             Self::Unknown(message) => (code::UNKNOWN_METHOD, message.as_str()),
             Self::Unauthorized(message) => (code::UNAUTHORIZED, message.as_str()),
             Self::Removed(proof) => {
@@ -61,7 +63,7 @@ impl Error {
             Self::Unavailable(message) => (code::UNAVAILABLE, message.as_str()),
             Self::Internal(_) => (code::INTERNAL, "Something went wrong. Try again."),
         };
-        let data = if let Self::Because(_, data) = self { Some(data.clone()) } else { None };
+        let data = if let Self::Because(_, data) | Self::Gone(_, data) = self { Some(data.clone()) } else { None };
         Problem { code, message: message.into(), data }
     }
 }

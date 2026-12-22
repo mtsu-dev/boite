@@ -276,6 +276,7 @@ pub fn cancel(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<C
         let turn = tx.get(retry.turn_id)?;
         team::ended(tx, &turn)?;
         read_letters(tx, thread_id)?;
+        pump(tx, thread_id)?;
     } else {
         let message = tx.document::<Trouble>(&document(thread_id))?.refusal;
         ends::end(tx, retry.turn_id, End::Said(Outcome::Failed { why: Failure::Other, message }), None)?;
@@ -288,6 +289,7 @@ pub fn cancel(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<C
 pub fn forget_limits(tx: &mut Tx) -> Result<()> {
     for thread in tx.rows::<Thread>("WHERE data ->> '$.retry.kind' = 'usage-limit'", [])? {
         tx.edit(thread.id, |thread: &mut Thread| thread.retry = None)?;
+        pump(tx, thread.id)?;
         goals::stopped(tx, thread.id)?;
     }
     Ok(())

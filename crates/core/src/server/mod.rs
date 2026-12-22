@@ -185,6 +185,8 @@ fn features() -> Map<String, serde_json::Value> {
         "attachmentUploads",
         "catalogDrops",
         "chunkedUploads",
+        "composerPersistence",
+        "composerPages",
         "deviceKeys",
     ]
     .into_iter()

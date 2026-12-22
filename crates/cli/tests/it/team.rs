@@ -6,7 +6,7 @@ use crate::{
 };
 use api::{
     Empty, ThreadId,
-    permissions::{self, Requested},
+    permissions::Requested,
     providers::{self, SetEnabledParams},
     questions::{self, Asked, Question},
     team::{self, Child, FolderState, Settlement},
@@ -164,9 +164,10 @@ async fn whoever_stops_a_parent_pauses_its_team() {
 
     let resumed = ask::<team::ResumeTeam>(&core, json!({ "threadId": parent })).await;
     assert_eq!((resumed.unpaused, resumed.agents), (true, vec![child]));
-    let asked = core.hear::<Requested>(|_| true).await.0;
-    ask::<permissions::Answer>(&core, json!({ "requestId": asked.id, "decision": "allow" })).await;
+    // It heard its task before, so it is only told to go on.
     core.hear::<Finished>(|event| event.0.thread_id == child).await;
+    let said = core.last_words(child).await;
+    assert!(said.starts_with("Continue your task") && !said.contains("all is done"), "{said}");
     core.hear::<Finished>(|event| event.0.thread_id == parent).await;
 
     // Those put away with their parent say nothing more to it.

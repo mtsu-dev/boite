@@ -5,7 +5,7 @@
 
 use super::{family, refuse_busy, row, shown};
 use crate::{
-    asks, checkpoints,
+    asks, attachments, checkpoints,
     error::{Error, Result, refuse},
     goals, incognito, messages,
     settings::settings,
@@ -178,6 +178,8 @@ fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     super::branch::forget(tx, thread)?;
     checkpoints::forget(tx, thread)?;
     messages::remove_all(tx, thread)?;
+    attachments::forget_thread(tx, thread)?;
+    tx.execute("DELETE FROM drafts WHERE id LIKE '%/' || ?1", [thread])?;
     tx.execute("DELETE FROM documents WHERE id LIKE '%/' || ?1", [thread])?;
     tx.execute("DELETE FROM letters WHERE sender = ?1 OR reader = ?1", [thread]).map(drop)
 }

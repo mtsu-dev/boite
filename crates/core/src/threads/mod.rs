@@ -68,7 +68,7 @@ pub fn routes(routes: &mut Routes) {
     routes.open::<Get>(open, get);
     routes.open::<Subscribe>(watch, |_, _| Ok(DONE));
     routes.open::<Unsubscribe>(unwatch, |_, _| Ok(DONE));
-    routes.call::<Create, _>(create);
+    routes.call::<Create, _>(|ctx, asked| create(ctx, asked, |_, _| Ok(())));
     routes.write::<Update>(update);
     routes.write::<Archive>(archive);
     routes.write::<Snooze>(|tx, asked| {
@@ -203,7 +203,17 @@ pub fn commands(thread: ThreadId) -> String {
     format!("commands/{thread}")
 }
 
-async fn create(ctx: Ctx, asked: CreateParams) -> Result<Json<Thread>> {
+/// Makes a conversation, and does `then` with it in the same change.
+pub async fn create(
+    ctx: Ctx,
+    asked: CreateParams,
+    then: impl FnOnce(&mut Tx, ThreadId) -> Result<()>,
+) -> Result<Json<Thread>> {
+    let add = |tx: &mut Tx, asked, cwd, own: Option<&Made>| {
+        let thread = add(tx, asked, cwd, own)?;
+        then(tx, thread.read()?.id)?;
+        Ok(thread)
+    };
     let project = ctx.app.read(|view| view.get::<Project>(asked.project_id))?;
     if asked.incognito {
         let cwd = incognito::folder(ctx.app, &project, &asked)?;

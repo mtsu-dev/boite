@@ -12,6 +12,7 @@ mod commands;
 mod conversations;
 mod core;
 mod devices;
+mod drafts;
 mod goals;
 mod import;
 #[cfg(unix)]
