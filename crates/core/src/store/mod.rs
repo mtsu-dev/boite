@@ -4,10 +4,12 @@
 //! change implies happens when it commits and not before: events reach the clients, live state moves, and what
 //! [`Tx::then`] was given acts on the world.
 
+mod document;
 mod row;
 mod tx;
 mod view;
 
+pub use document::Document;
 pub use row::Row;
 pub use tx::Tx;
 pub use view::View;
@@ -204,7 +206,8 @@ impl Db {
         Ok(self.0.prepare_cached(sql)?.query_map(params, read)?.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// A document there is only one of, or its default while nobody has written it.
+    /// The document of this name, or its default while nobody has written it. One that there are many of, each for a
+    /// conversation or another thing, is a [`Document`].
     pub fn document<D: DeserializeOwned + Default>(&self, id: &str) -> Result<D> {
         let text = self.one::<String>("SELECT data FROM documents WHERE id = ?1", [id])?;
         Ok(text.map(|text| serde_json::from_str(&text)).transpose()?.unwrap_or_default())

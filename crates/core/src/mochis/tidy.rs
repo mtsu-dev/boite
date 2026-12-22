@@ -6,7 +6,6 @@
 use super::{
     Mochi, all, called, copies,
     folder::{self, ARCHIVE},
-    kept::Kept,
     memory,
     pass::{self, End, Pass, Purpose},
     quotes::{self, Said},
@@ -16,7 +15,7 @@ use super::{
 };
 use crate::{
     error::{Result, log, refuse},
-    store::{Db, Tx, View},
+    store::{Db, Document, Tx, View},
     threads,
     timers::{self, Timer},
 };
@@ -55,8 +54,9 @@ struct Nights {
     kept: Vec<Night>,
 }
 
-impl Kept for Nights {
+impl Document for Nights {
     const NAME: &'static str = "nights";
+    type Id = MochiId;
 }
 
 #[derive(Clone, Serialize, Deserialize)]
