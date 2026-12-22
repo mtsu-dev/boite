@@ -7,15 +7,13 @@
 use super::{
     Household, Mochi, desk,
     facts::{self, Waiting},
-    household,
-    kept::Kept,
-    remote, routines, schedule, session, told,
+    household, remote, routines, schedule, session, told,
     words::{fitting, list, start},
 };
 use crate::{
     error::Result,
     messages, moves,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     threads,
     timers::{self, Timer},
     turns,
@@ -107,8 +105,9 @@ pub fn is_spent(db: &Db, mochi: &Mochi, now: Time) -> Result<bool> {
 #[derive(Default, PartialEq, Serialize, Deserialize)]
 struct Spent(String);
 
-impl Kept for Spent {
+impl Document for Spent {
     const NAME: &'static str = "spent";
+    type Id = ThreadId;
 }
 
 fn say_spent(tx: &mut Tx, mochi: &Mochi) -> Result<()> {
@@ -134,8 +133,9 @@ struct Woken {
     times: u32,
 }
 
-impl Kept for Woken {
+impl Document for Woken {
     const NAME: &'static str = "woken";
+    type Id = ThreadId;
 }
 
 pub fn woken_today(db: &Db, thread: ThreadId, now: Time) -> Result<u32> {

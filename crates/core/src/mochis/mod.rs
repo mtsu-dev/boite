@@ -19,7 +19,6 @@ mod desk;
 mod facts;
 mod folder;
 mod followed;
-mod kept;
 mod memory;
 mod moved;
 mod notebooks;

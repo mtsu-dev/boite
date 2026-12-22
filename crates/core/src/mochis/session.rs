@@ -2,11 +2,11 @@
 //!
 //! The conversation goes on for its person. Only the agent begins again, with who it is and one note from before.
 
-use super::{Mochi, called, kept::Kept, told, wakes, words::text};
+use super::{Mochi, called, told, wakes, words::text};
 use crate::{
     Caller,
     error::{Result, refuse},
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     threads, turns,
 };
 use api::{
@@ -52,8 +52,9 @@ struct Asked {
     note: Option<String>,
 }
 
-impl Kept for Sessions {
+impl Document for Sessions {
     const NAME: &'static str = "session";
+    type Id = ThreadId;
 }
 
 pub fn ask(tx: &mut Tx, asked: NewSessionParams) -> Result<NewSessionAnswer> {

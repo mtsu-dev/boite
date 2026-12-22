@@ -6,15 +6,17 @@
 use super::{
     Mochi, checks, copies,
     facts::{self, Fact, Waiting},
-    folder,
-    kept::Kept,
-    open,
+    folder, open,
     pass::{self, End, Pass, Purpose},
     report::{Answer, SHAPE, alike},
     routines, runs, wakes,
     words::{capped, fitting, line, start},
 };
-use crate::{error::Result, store::Tx, team::Ready};
+use crate::{
+    error::Result,
+    store::{Document, Tx},
+    team::Ready,
+};
 use api::{
     RoutineId, Time, TurnId,
     routines::{Builtin, Outcome, Routine},
@@ -46,8 +48,9 @@ struct Past {
     until: Time,
 }
 
-impl Kept for Past {
+impl Document for Past {
     const NAME: &'static str = "apart";
+    type Id = RoutineId;
 }
 
 pub fn forget(tx: &mut Tx, routine: RoutineId) -> Result<()> {

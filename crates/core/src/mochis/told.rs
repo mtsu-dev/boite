@@ -4,14 +4,12 @@
 use super::{
     Mochi, desk,
     folder::{self, ARCHIVE},
-    household,
-    kept::Kept,
-    notes, remote, routines, schedule, session,
+    household, notes, remote, routines, schedule, session,
     words::{capped, joined, list},
 };
 use crate::{
     error::Result,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     token::hash,
 };
 use api::{
@@ -59,8 +57,9 @@ struct Section {
     mark: Option<String>,
 }
 
-impl Kept for Told {
+impl Document for Told {
     const NAME: &'static str = "told";
+    type Id = ThreadId;
 }
 
 /// What comes before the prompt of a turn, if its conversation is the one of a mochi.
