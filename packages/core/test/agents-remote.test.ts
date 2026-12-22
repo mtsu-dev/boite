@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentRemoteAccess, AgentRemoteAccessConfig } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
@@ -294,6 +294,20 @@ test('rotating the token kills the old one; the secrets file is owner-only and k
   await waitFor(() => !readFileSync(file, 'utf8').includes(rotated.token));
   expect((await mcp(access, rotated.token, 'ping')).status).toBe(404);
   if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
+});
+
+test('a removed access whose token could not be erased loses it once the file can be written again', async () => {
+  const { access, token } = await setup();
+  const file = join(h.dataDir, 'mochi-remote-secrets.json');
+  // A folder in the file's place refuses the rename on every system, as Windows does while a reader holds the file.
+  renameSync(file, `${file}.held`);
+  mkdirSync(file);
+  await owner.call('agents.remote.remove', { accessId: access.id });
+  expect((await mcp(access, token, 'ping')).status).toBe(404);
+  rmdirSync(file);
+  renameSync(`${file}.held`, file);
+  expect(readFileSync(file, 'utf8')).toContain(token);
+  await waitFor(() => !readFileSync(file, 'utf8').includes(token));
 });
 
 test('a mochi reads its accesses with the notify URL cut to its origin; at most four per mochi with distinct names', async () => {

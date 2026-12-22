@@ -19,11 +19,10 @@ export class TriggerSecrets {
 
   get(id: string): string | undefined { return this.#read().get(id); }
 
-  set(id: string, secret: string | undefined): void {
+  set(id: string, secret: string): void {
     const entries = new Map(this.#read());
     if (entries.get(id) === secret) return;
-    if (secret === undefined) entries.delete(id);
-    else entries.set(id, secret);
+    entries.set(id, secret);
     this.#write(entries);
   }
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { createHmac } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import * as fs from 'node:fs';
 import * as files from 'node:fs/promises';
 import { request, type ClientRequest } from 'node:http';
@@ -195,6 +195,20 @@ test('a webhook authenticates three ways, streams up to 1 MiB, blocks replays, r
   await owner.call('agents.trigger.remove', { triggerId: trigger.id });
   expect((await post(trigger)).status).toBe(404);
   expect(new TriggerSecrets(h.dataDir).get(trigger.id)).toBeUndefined();
+});
+
+test('a removed webhook whose secret could not be erased loses it once the file can be written again', async () => {
+  const { agent } = await makeAgent(h, owner);
+  const { trigger, secret } = await save(agent.id, { kind: 'webhook' });
+  const file = join(h.dataDir, 'mochi-trigger-secrets.json');
+  // A folder in the file's place refuses the rename on every system, as Windows does while a reader holds the file.
+  renameSync(file, `${file}.held`);
+  mkdirSync(file);
+  await owner.call('agents.trigger.remove', { triggerId: trigger.id });
+  rmdirSync(file);
+  renameSync(`${file}.held`, file);
+  expect(new TriggerSecrets(h.dataDir).get(trigger.id)).toBe(secret!);
+  await waitFor(() => new TriggerSecrets(h.dataDir).get(trigger.id) === undefined);
 });
 
 test('malformed signatures leave the body alone and one slow source cannot starve another source on the same trigger', async () => {

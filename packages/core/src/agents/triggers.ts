@@ -10,6 +10,7 @@ import { incidentsEnabled } from '../incidents.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
 import { newId, newToken } from '../ids.ts';
 import { PATHS_PER_EVENT, TriggerRootProbes, WatchLimitError, watchTriggerFiles } from './trigger-files.ts';
+import { SecretPruner } from './secret-prune.ts';
 import { TriggerSecrets, WEBHOOK_TRIGGER_ID } from './trigger-secrets.ts';
 import { triggerConfig } from './trigger-validation.ts';
 import { WebhookReaders, webhookBody, webhookDigestMatches, webhookSignature, webhookTokenMatches } from './trigger-webhook.ts';
@@ -101,11 +102,16 @@ export class AgentTriggers {
   readonly #shutdown = new AbortController();
   readonly #off: () => void;
   readonly #secrets: TriggerSecrets;
+  readonly #pruner: SecretPruner;
   readonly #readers = new WebhookReaders();
 
   constructor(core: Core) {
     this.#core = core;
     this.#secrets = new TriggerSecrets(core.dataDir);
+    this.#pruner = new SecretPruner(
+      () => this.#secrets.prune(new Set(this.#records.list('trigger').filter(trigger => trigger.hasSecret).map(trigger => trigger.id))),
+      message => core.log('warn', message), this.#shutdown.signal,
+    );
     this.#off = core.bus.onCommitted((name, payload) => {
       if (name === 'project.removed' || name === 'project.added' || name === 'project.updated') {
         const projectId = 'projectId' in payload ? payload.projectId : 'id' in payload ? payload.id : null;
@@ -241,7 +247,7 @@ export class AgentTriggers {
       this.#stopWatch(id);
       this.#syncWatch(trigger, agent);
       this.#core.workforce.changed();
-      if (hadSecret && !webhook) this.#secrets.set(id, undefined);
+      if (hadSecret && !webhook) this.#pruner.run();
     });
     return secret === undefined ? { trigger } : { trigger, secret };
   }
@@ -263,7 +269,7 @@ export class AgentTriggers {
       this.#watchAnchors.delete(trigger.id);
       this.#stopWatch(trigger.id);
       this.#core.workforce.changed();
-      if (trigger.hasSecret) this.#secrets.set(trigger.id, undefined);
+      if (trigger.hasSecret) this.#pruner.run();
     });
     return { removed: true };
   }
@@ -427,8 +433,7 @@ export class AgentTriggers {
   start(): void {
     const triggers = this.#records.list('trigger');
     for (const trigger of triggers) if (trigger.lastOutcome === 'queued') this.#outcome(trigger.id, null, 'skipped');
-    try { this.#secrets.prune(new Set(triggers.filter(trigger => trigger.hasSecret).map(trigger => trigger.id))); }
-    catch (error) { this.#core.log('warn', messageOf(error)); }
+    this.#pruner.run();
     this.syncWatches();
   }
 
