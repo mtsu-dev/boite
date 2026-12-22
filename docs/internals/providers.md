@@ -1673,6 +1673,10 @@ A probe that finds no executable, whose agent dies or that runs past
 twenty seconds, thirty for pi, throws with the reason and caches nothing. `threads.create` and
 `threads.update` accept what the last probe listed on top of the descriptor's; a
 model nobody probed is refused, saying to open the picker.
+A model the agent stopped listing stays valid for a conversation already on it
+(Claude Code 2.1.355 no longer lists Opus 5.5): its queued prompts, the subagents
+and the threads its agent starts without naming a model keep it, with its effort
+(`checkSelection` in `threads/selection.ts`). Choosing it anew is refused.
 
 A probed scale lives in memory. After a core restart a thread may carry an
 effort whose scale is not read yet: `turns.start` lets it through, because it
@@ -1703,6 +1707,14 @@ sets `suppressAlwaysAllowRule`; a hook's ask does not. `drivers/claude/permissio
 denies the first kind without a card, with the CLI's `decisionReason`, which
 names the safe form, so the agent retries it. A hook's ask and an ask rule of
 the user's settings (`matchedAskRule`) keep their card.
+
+A user who turns on Claude Code's own sandbox in their settings gets two kinds
+of requests (CLI 2.1.355 on Linux, 2026-12-22). A site outside the allowed ones
+reaches the permission callback as `SandboxNetworkAccess` while the command
+waits, so it is a card like any other; in Auto the CLI opens it without asking.
+A path under `sandbox.filesystem.ask` never reaches the callback, nor a dialog
+kind the SDK documents: it stays closed, and the tool result tells the agent
+that no one allowed it. The user opens the path from Claude Code's settings.
 
 Protected shared work adds an immutable file/tool capability to the host-selected
 mode and account. Claude removes native tools and user MCP/plugins/hooks and
