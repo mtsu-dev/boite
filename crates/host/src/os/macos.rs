@@ -5,6 +5,9 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use std::{future::pending, io};
 use tokio::process::{Child, Command};
 
+/// The system does that well by itself.
+pub fn share_memory() {}
+
 pub struct Table;
 
 impl Table {

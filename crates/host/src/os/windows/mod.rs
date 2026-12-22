@@ -33,6 +33,9 @@ pub type Stream = NamedPipeClient;
 /// Quoted for Python, which is what reads it: a link holds `&`, and `cmd` would take what follows for a command.
 pub const NO_BROWSER: &str = r#"'C:\Windows\System32\cmd.exe' /d /c exit 0 '"%s"'"#;
 
+/// The system does that well by itself.
+pub fn share_memory() {}
+
 /// A folder nobody but this user can look into, as every folder of a profile is.
 pub fn private_folder(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)

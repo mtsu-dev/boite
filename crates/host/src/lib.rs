@@ -23,5 +23,5 @@ pub use command::{Captured, Finished, capture, command, locate, run};
 pub use frame::{ChildId, Exit, Load, Measure, Size, Spec, Status};
 /// What `BROWSER` is set to for an agent whose links Boite shows itself: it takes one, and opens nothing.
 pub use os::NO_BROWSER;
-pub use os::{conpty, link_folder, make_program, path_of, private_file, private_folder, room, shell};
+pub use os::{conpty, link_folder, make_program, path_of, private_file, private_folder, room, share_memory, shell};
 pub use server::AHEAD;

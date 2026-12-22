@@ -64,6 +64,7 @@ fn core(options: &[&str]) -> Result<()> {
             unknown => bail!("unknown option {unknown}\n\n{USAGE}"),
         }
     }
+    host::share_memory();
     let threads = available_parallelism().map_or(2, usize::from).min(4);
     let runtime = Builder::new_multi_thread().worker_threads(threads).enable_all().build()?;
     runtime.block_on(boite_core::server::run(&data_dir()?, &env::current_exe()?, port, import))

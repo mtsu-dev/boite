@@ -17,6 +17,20 @@ use tokio::{
 /// A variable a child hands on to all it starts. It tells whose a process is that left the group and lost its parent.
 const MARK: &str = "BOITE_GROUP";
 
+/// Has the threads of this process share two pools of memory. The C library gives each thread one of its own, and
+/// every pool keeps the most it ever held: a core that has answered for a while would hold twice what it needs.
+pub fn share_memory() {
+    #[cfg(target_env = "gnu")]
+    {
+        const M_ARENA_MAX: std::ffi::c_int = -8;
+        unsafe extern "C" {
+            fn mallopt(setting: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        // SAFETY: it takes two numbers and changes how later requests are served, never memory already given.
+        unsafe { mallopt(M_ARENA_MAX, 2) };
+    }
+}
+
 /// Every process there is, at one moment.
 pub struct Table(Vec<Process>);
 

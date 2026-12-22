@@ -31,7 +31,7 @@ use std::{
     time::Duration,
 };
 use system::Family;
-pub use system::{Orphans, Table, machine};
+pub use system::{Orphans, Table, machine, share_memory};
 use tokio::{
     net::{UnixListener, UnixStream, unix::pipe},
     process::{Child, Command},
