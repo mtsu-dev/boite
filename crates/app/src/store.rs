@@ -316,9 +316,11 @@ impl Store {
         self.provider(provider).map_or(provider, |provider| &provider.short_name)
     }
 
-    /// The conversation the person spoke in last, which a new one takes its choices from.
+    /// The conversation the person spoke in last, which a new one takes its choices from. Those of mochis and
+    /// subagents run on what somebody else chose.
     pub fn last(&self) -> Option<&Thread> {
-        self.threads.iter().max_by_key(|thread| spoken(thread))
+        let own = |thread: &&Thread| thread.parent_thread_id.is_none() && thread.agent_session_id.is_none();
+        self.threads.iter().filter(own).max_by_key(|thread| spoken(thread))
     }
 }
 

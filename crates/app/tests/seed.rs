@@ -209,6 +209,7 @@ async fn a_house_to_look_at() {
                 }
             }
             speak(&client, thread, prompt).await;
+            client.call::<threads::Update>(&read(json!({ "threadId": thread, "title": title }))).await.unwrap();
             if !["/slow", "/ask", "/allow"].iter().any(|word| prompt.contains(word)) {
                 rest(&client, thread).await;
             }
