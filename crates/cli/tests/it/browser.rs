@@ -62,6 +62,7 @@ const AROUND: &str = r#"<!doctype html><title>Around</title>
 <button onclick="document.title = 'Said ' + prompt('Who is it?')">Ask</button>
 <button onclick="document.cookie = 'who=Ada'">Sign in</button>
 <a href="/notes">Notes</a>
+<a href="/client">Client</a>
 <iframe id="inner" title="Inside"></iframe>
 <script>inner.src = `http://localhost:${location.port}/inside`</script>"#;
 const INSIDE: &str =
@@ -109,6 +110,10 @@ fn answer(mut stream: TcpStream) -> Option<()> {
         "/inside" => ("200 OK", "text/html", INSIDE.into()),
         "/naps" => ("200 OK", "text/html", NAPS.into()),
         "/notes" => ("200 OK", "text/plain\r\nContent-Disposition: attachment; filename=\"notes.txt\"", NOTES.into()),
+        "/client" => {
+            let kind = "application/json\r\nContent-Disposition: attachment; filename=\"client.json\"";
+            ("200 OK", kind, br#"{"client_secret":"GOCSPX-abcdefgh1234"}"#.to_vec())
+        }
         "/save" => ("200 OK", "application/json", body),
         _ => ("404 Not Found", "text/html", b"<title>Nothing</title>".to_vec()),
     };
@@ -200,6 +205,11 @@ async fn an_agent_fills_a_form_and_reads_what_came_of_it() {
     core.stop().await;
 }
 
+/// The id of the download that an action began.
+fn download(said: &str) -> String {
+    format!("dl-{}", &said.split("dl-").nth(1).unwrap_or_else(|| panic!("{said}"))[..12])
+}
+
 #[tokio::test]
 async fn an_agent_uses_what_a_page_opens_asks_and_downloads() {
     let folder = Folder::new();
@@ -225,7 +235,7 @@ async fn an_agent_uses_what_a_page_opens_asks_and_downloads() {
     typed.say(&["close"]).await;
 
     let began = typed.say(&["click", "-q", "text=Notes"]).await;
-    let id = format!("dl-{}", &began.split("dl-").nth(1).unwrap_or_else(|| panic!("{began}"))[..12]);
+    let id = download(&began);
     let done = typed.say(&["download", "wait", &id]).await;
     assert!(done.contains("done  21 B  notes.txt  script") && done.contains("its bytes are a script"), "{done}");
     let refused = typed.run(&["download", "save", &id, "../notes.txt"], "").await.unwrap_err();
@@ -233,6 +243,11 @@ async fn an_agent_uses_what_a_page_opens_asks_and_downloads() {
     typed.say(&["download", "save", &id]).await;
     assert_eq!(std::fs::read_to_string(folder.path().join("notes.txt")).unwrap(), NOTES);
     assert_eq!(typed.say(&["downloads"]).await, "no download in this conversation");
+
+    let id = download(&typed.say(&["click", "-q", "text=Client"]).await);
+    let sealed = typed.say(&["download", "wait", &id]).await;
+    assert!(sealed.contains("no agent reads") && !sealed.contains("GOCSPX"), "{sealed}");
+    typed.run(&["download", "save", &id], "").await.unwrap_err();
     core.stop().await;
 
     // A cookie that ends with the browser is most often a sign-in, and a person signs in once.

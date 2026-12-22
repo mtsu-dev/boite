@@ -33,6 +33,7 @@ const OF_ONE: usize = 20;
 const KEPT: Duration = Duration::from_secs(60 * 60);
 const CHUNK: u64 = 4 << 20;
 const WAITS: u64 = 10_000;
+const START: usize = 1 << 20;
 
 #[derive(Default)]
 pub struct Downloads(watch::Sender<Vec<Kept>>);
@@ -106,8 +107,12 @@ impl App {
             tokio::task::spawn_blocking(move || {
                 let read = read_whole(&self.dir.join("browser").join("downloads").join(&guid));
                 self.download_ended(&guid, |shown| match read {
-                    Ok((bytes, sha256, head)) => {
-                        let (kind, warning) = classify(&shown.name, &head);
+                    Ok((_, _, start)) if holds_a_secret(&start) => {
+                        let why = "it holds the secret of a Google client, which no agent reads; the person downloads it in a browser of their own";
+                        (shown.state, shown.reason) = (DownloadState::Failed, Some(why.into()));
+                    }
+                    Ok((bytes, sha256, start)) => {
+                        let (kind, warning) = classify(&shown.name, &start[..start.len().min(512)]);
                         (shown.state, shown.bytes, shown.sha256) = (DownloadState::Done, bytes, Some(sha256));
                         (shown.kind, shown.warning) = (Some(kind), warning);
                     }
@@ -232,23 +237,29 @@ pub async fn run(app: &'static App, thread: ThreadId, action: Action) -> Result<
     })
 }
 
-/// How large a file is, its sum, and how it begins.
+/// How large a file is, its sum, and how it begins: a file of settings is there whole.
 fn read_whole(path: &Path) -> anyhow::Result<(u64, String, Vec<u8>)> {
     let (mut file, mut sum, mut bytes) = (File::open(path)?, Context::new(&SHA256), 0);
-    let (mut buffer, mut head) = (vec![0; 256 << 10], vec![]);
+    let (mut buffer, mut start) = (vec![0; 256 << 10], vec![]);
     loop {
         let read = file.read(&mut buffer)?;
         if read == 0 {
             break;
         }
-        if bytes == 0 {
-            head = buffer[..read.min(512)].to_vec();
-        }
+        start.extend(&buffer[..read.min(START - start.len())]);
         sum.update(&buffer[..read]);
         bytes += read as u64;
     }
     let sum = sum.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
-    Ok((bytes, sum, head))
+    Ok((bytes, sum, start))
+}
+
+/// Google gives the secret of a client once, in a file. An agent that reads it has it for good.
+fn holds_a_secret(start: &[u8]) -> bool {
+    const MARK: &[u8] = b"GOCSPX-";
+    let is_of_it = |byte: &&u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-');
+    let mut places = start.windows(MARK.len()).enumerate().filter(|(_, window)| *window == MARK);
+    places.any(|(at, _)| start[at + MARK.len()..].iter().take(8).filter(is_of_it).count() == 8)
 }
 
 fn read_part(path: &Path, offset: u64, most: u64) -> anyhow::Result<Vec<u8>> {
@@ -297,6 +308,14 @@ mod tests {
         ] {
             assert_eq!(named(said), name, "{said}");
         }
+    }
+
+    #[test]
+    fn the_secret_of_a_google_client_is_seen_and_a_mention_of_one_is_not() {
+        assert!(holds_a_secret(br#"{"installed":{"client_secret":"GOCSPX-abcDEF12_3-x"}}"#));
+        assert!(holds_a_secret(b"GOCSPX-... then GOCSPX-abcdefgh"));
+        assert!(!holds_a_secret(b"a secret begins with GOCSPX-"));
+        assert!(!holds_a_secret(b"GOCSPX-abc"));
     }
 
     #[test]
