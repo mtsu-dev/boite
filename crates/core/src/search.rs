@@ -10,7 +10,7 @@ use api::{
     messages::{Head, Part, Text},
     search::{Found, Match, Search, SearchParams},
 };
-use std::{cmp::Reverse, collections::HashMap};
+use std::{cmp::Reverse, collections::HashMap, iter};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 /// How many places are graded, the last ones said. A word that is said everywhere is not what one looks for.
@@ -44,17 +44,16 @@ fn search(view: &View, SearchParams { query, limit, include_archived }: SearchPa
                AND NOT coalesce(threads.data ->> 'incognito' OR threads.data ->> 'incognitoParent', 0)
                ORDER BY words.rowid DESC LIMIT ?3";
     let params = (asked.collect::<Vec<_>>().join(" "), include_archived.unwrap_or(true), GRADED as i64);
-    let said = view.all(sql, params, |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
-
+    // Graded as they come: all of them at once can be a lot of text.
+    let graded = view.all(sql, params, |row| {
+        let (head, part) = (row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?);
+        Ok(find(head, part, &terms))
+    })?;
     let mut best = HashMap::<_, Match>::new();
-    for (head, part) in said {
-        let Part::Text(Text { text, more, .. }) = serde_json::from_str(&part)? else { continue };
-        let text = more.get("displayText").and_then(|shown| shown.as_str()).unwrap_or(&text);
-        let Some((score, snippet)) = grade(text, &terms) else { continue };
-        let Head { id, thread_id, role, created_at, .. } = serde_json::from_str(&head)?;
-        let found = Match { thread_id, message_id: id, role, snippet, message_created_at: created_at, score };
-        if best.get(&id).is_none_or(|before| before.score < score) {
-            best.insert(id, found);
+    for found in graded {
+        let Some(found) = found? else { continue };
+        if best.get(&found.message_id).is_none_or(|before| before.score < found.score) {
+            best.insert(found.message_id, found);
         }
     }
     let mut matches = best.into_values().collect::<Vec<_>>();
@@ -65,6 +64,15 @@ fn search(view: &View, SearchParams { query, limit, include_archived }: SearchPa
     });
     matches.truncate(limit);
     Ok(Found { query, matches })
+}
+
+/// What a part of a message has of the terms.
+fn find(head: &str, part: &str, terms: &[Term]) -> Result<Option<Match>> {
+    let Part::Text(Text { text, more, .. }) = serde_json::from_str(part)? else { return Ok(None) };
+    let text = more.get("displayText").and_then(|shown| shown.as_str()).unwrap_or(&text);
+    let Some((score, snippet)) = grade(text, terms) else { return Ok(None) };
+    let Head { id, thread_id, role, created_at, .. } = serde_json::from_str(head)?;
+    Ok(Some(Match { thread_id, message_id: id, role, snippet, message_created_at: created_at, score }))
 }
 
 /// Something to find: a word, or the start of one, or the words of a phrase between quotes.
@@ -84,7 +92,7 @@ fn terms(query: &str) -> Vec<Term> {
     let pieces = query.split(['"', '\u{201c}', '\u{201d}', '\u{ab}', '\u{bb}']).collect::<Vec<_>>();
     let mut terms = vec![];
     for (number, piece) in pieces.iter().enumerate() {
-        let words = words(&piece.chars().collect::<Vec<_>>()).into_iter().map(|word| word.value);
+        let words = words(piece).map(|word| plain(word.text).collect());
         // A quote that is never closed is not one.
         if number % 2 == 1 && number + 1 < pieces.len() {
             terms.extend(Some(Term { words: words.collect(), exact: true }).filter(|term| !term.words.is_empty()));
@@ -95,28 +103,55 @@ fn terms(query: &str) -> Vec<Term> {
     terms
 }
 
-/// A word of a text, its place in it, and what it is compared by: without its accents and capitals, as the index does.
-struct Word {
-    start: usize,
-    end: usize,
-    value: String,
+/// A text without its accents and capitals, as the index has it.
+fn plain(text: &str) -> impl Iterator<Item = char> {
+    text.nfd().filter(|char| !is_combining_mark(*char)).flat_map(char::to_lowercase)
 }
 
-fn words(text: &[char]) -> Vec<Word> {
-    let mut words: Vec<Word> = vec![];
-    for (at, char) in text.iter().enumerate() {
-        let goes_on = words.last().is_some_and(|word| word.end == at);
-        if !char.is_alphanumeric() && !(goes_on && is_combining_mark(*char)) {
-            continue;
+/// A word of a text, what follows it, and its place in letters.
+struct Word<'a> {
+    text: &'a str,
+    after: &'a str,
+    start: usize,
+    end: usize,
+}
+
+impl Word<'_> {
+    /// Whether it is the [plain] word that is wanted, or only begins as it does.
+    fn is(&self, wanted: &str) -> Option<bool> {
+        if self.text.is_ascii() {
+            let start = self.text.as_bytes().get(..wanted.len())?;
+            return start.eq_ignore_ascii_case(wanted.as_bytes()).then_some(self.text.len() == wanted.len());
         }
-        if !goes_on {
-            words.push(Word { start: at, end: at, value: String::new() });
-        }
-        let word = words.last_mut().expect("there is one");
-        word.end = at + 1;
-        word.value.extend(char.nfd().filter(|char| !is_combining_mark(*char)).flat_map(char::to_lowercase));
+        let mut said = plain(self.text);
+        wanted.chars().all(|char| said.next() == Some(char)).then(|| said.next().is_none())
     }
-    words
+}
+
+fn words(text: &str) -> impl Iterator<Item = Word<'_>> + Clone {
+    let (mut rest, mut at) = (text, 0);
+    iter::from_fn(move || {
+        let (before, from) = rest.split_at(rest.find(char::is_alphanumeric)?);
+        let goes_on = |char: char| char.is_alphanumeric() || is_combining_mark(char);
+        let (text, after) = from.split_at(from.find(|char| !goes_on(char)).unwrap_or(from.len()));
+        let start = at + before.chars().count();
+        (rest, at) = (after, start + text.chars().count());
+        Some(Word { text, after, start, end: at })
+    })
+}
+
+/// Where the words of a phrase end, if they are the ones that follow the first. Typed as one, they have one space between
+/// them.
+fn follow<'a>(first: &Word<'a>, next: impl Iterator<Item = Word<'a>>, phrase: &[&str], as_one: bool) -> Option<usize> {
+    let (mut next, mut after, mut end) = (next, first.after, first.end);
+    for wanted in phrase {
+        let word = next.next().filter(|word| word.is(wanted) == Some(true))?;
+        if as_one && !(after.starts_with(' ') && word.start == end + 1) {
+            return None;
+        }
+        (after, end) = (word.after, word.end);
+    }
+    Some(end)
 }
 
 /// A place where a term is, as good as the word typed whole (3) or only its start (2).
@@ -129,43 +164,50 @@ struct Hit {
 
 /// How well a text answers, and the part of it that does: the closest words that hold every term, by their best hits.
 fn grade(text: &str, terms: &[Term]) -> Option<(f64, String)> {
-    let body = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().collect::<Vec<_>>();
-    let words = words(&body);
-    let mut hits = hits(&words, terms);
+    let body = flat(text);
+    let phrases =
+        terms.iter().map(|term| term.words.iter().map(|word| &**word).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let typed = phrases.concat();
+    let (mut hits, mut whole) = (vec![], None);
+    let mut words = words(&body);
+    while let Some(word) = words.next() {
+        for (term, phrase) in phrases.iter().enumerate() {
+            let hit = |end, quality| Hit { term, start: word.start, end, quality };
+            hits.extend(match word.is(phrase[0]) {
+                Some(true) => follow(&word, words.clone(), &phrase[1..], false).map(|end| hit(end, 3)),
+                Some(false) if !terms[term].exact && is_open(phrase[0]) => Some(hit(word.end, 2)),
+                _ => None,
+            });
+        }
+        if whole.is_none() && terms.len() > 1 && word.is(typed[0]) == Some(true) {
+            whole = follow(&word, words.clone(), &typed[1..], true).map(|end| (word.start, end));
+        }
+    }
     let mut finest = vec![0; terms.len()];
     hits.iter().for_each(|hit| finest[hit.term] = hit.quality.max(finest[hit.term]));
     hits.retain(|hit| hit.quality == finest[hit.term]);
     let (start, end) = closest(&hits, terms.len())?;
 
-    let phrase = terms.iter().flat_map(|term| &term.words).collect::<Vec<_>>();
-    let is_phrase = |said: &&[Word]| {
-        said.iter().map(|word| &word.value).eq(phrase.iter().copied())
-            && said.windows(2).all(|pair| body[pair[0].end..pair[1].start] == [' '])
-    };
-    let whole = words.windows(phrase.len()).find(is_phrase).filter(|_| terms.len() > 1);
     let together = match whole {
         Some(_) => 200,
         None if terms.len() > 1 && end - start <= CLOSE => 100,
         None => 0,
     };
-    let (start, end) = whole.map_or((start, end), |said| (said[0].start, said[said.len() - 1].end));
+    let (start, end) = whole.unwrap_or((start, end));
     let score = f64::from(together) + f64::from(finest.iter().sum::<u32>()) / terms.len() as f64;
     Some((score, snippet(&body, usize::midpoint(start, end))))
 }
 
-fn hits(words: &[Word], terms: &[Term]) -> Vec<Hit> {
-    let mut hits = vec![];
-    for (at, word) in words.iter().enumerate() {
-        for (term, Term { words: wanted, exact }) in terms.iter().enumerate() {
-            let said = words.get(at..at + wanted.len()).unwrap_or_default();
-            if !said.is_empty() && said.iter().map(|word| &word.value).eq(wanted) {
-                hits.push(Hit { term, start: word.start, end: said[said.len() - 1].end, quality: 3 });
-            } else if !exact && is_open(&wanted[0]) && word.value.starts_with(&wanted[0]) {
-                hits.push(Hit { term, start: word.start, end: word.end, quality: 2 });
-            }
+/// A text on one line.
+fn flat(text: &str) -> String {
+    let mut line = String::with_capacity(text.len());
+    for word in text.split_whitespace() {
+        if !line.is_empty() {
+            line.push(' ');
         }
+        line += word;
     }
-    hits
+    line
 }
 
 /// The shortest stretch with a hit of each term. The hits come in the order of the text.
@@ -189,11 +231,11 @@ fn closest(hits: &[Hit], terms: usize) -> Option<(usize, usize)> {
     best
 }
 
-fn snippet(body: &[char], center: usize) -> String {
-    let start = center.saturating_sub(SNIPPET / 2).min(body.len().saturating_sub(SNIPPET));
-    let end = body.len().min(start + SNIPPET);
-    let shown = body[start..end].iter().collect::<String>();
-    let (before, after) = (if start > 0 { "... " } else { "" }, if end < body.len() { " ..." } else { "" });
+fn snippet(body: &str, center: usize) -> String {
+    let letters = body.chars().count();
+    let start = center.saturating_sub(SNIPPET / 2).min(letters.saturating_sub(SNIPPET));
+    let shown = body.chars().skip(start).take(SNIPPET).collect::<String>();
+    let (before, after) = (if start > 0 { "... " } else { "" }, if start + SNIPPET < letters { " ..." } else { "" });
     format!("{before}{}{after}", shown.trim())
 }
 
@@ -212,6 +254,11 @@ mod tests {
             ("one two", "on", None),
             ("two one", "\"one two\"", None),
             ("so one two it is", "\u{ab}one two\u{bb}", Some((3.0, "so one two it is"))),
+            ("so one, two it is", "\"one two\"", Some((3.0, "so one, two it is"))),
+            ("one, two", "one two", Some((103.0, "one, two"))),
+            ("one\n  two", "one two", Some((203.0, "one two"))),
+            ("cafe\u{301} pre\u{302}t", "caf\u{e9} pret", Some((203.0, "cafe\u{301} pre\u{302}t"))),
+            ("CAF\u{c9}S", "caf\u{e9}", Some((2.0, "CAF\u{c9}S"))),
         ];
         for (text, query, graded) in cases {
             let graded = graded.map(|(score, snippet)| (score, snippet.to_string()));
