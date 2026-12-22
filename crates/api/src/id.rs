@@ -1,4 +1,4 @@
-//! Typed ids: a prefix that says what is named, then 20 random letters: `thr_a2k7w9173bcabxjhwmvz`.
+//! Typed ids: a prefix that says what is named, then 20 random letters: `thr_k3v9x2m7q4w8b1n6c5z0`.
 //! They are `Copy` and never allocate, so they are passed around like numbers.
 
 use crate::text::texts;

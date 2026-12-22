@@ -293,7 +293,7 @@ mod tests {
     fn no_secret_is_kept() {
         for (said, kept) in [
             ("the port 80 is taken: Address in use (os error 98)", None),
-            ("thr_a2k7w9173bcabxjhwmvz: turn/session.rs:112", None),
+            ("thr_k3v9x2m7q4w8b1n6c5z0: turn/session.rs:112", None),
             ("Authorization: Bearer abc.def-ghi, then", Some("Authorization: Bearer [redacted], then")),
             ("authorization: Basic dXNlcjpwYXNz", Some("authorization: Basic [redacted]")),
             (r#"{"token": "abc", "port": 1}"#, Some(r#"{"token": "[redacted]", "port": 1}"#)),
