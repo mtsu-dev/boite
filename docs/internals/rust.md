@@ -121,6 +121,7 @@ counted. What is sent, and how a person turns it off, is in
 | `agent-desktop`, once (`desktop/tool.rs`) | when an agent first drives its desktop | `agentDesktop` |
 | MCP servers at an address, and their sign-in (`mcp/`) | when an agent calls one, or at a click | `mcp` |
 | Notice of a mochi to an agent outside (`mochis/remote.rs`) | when an answer is ready | `mochiRemoteAccess` |
+| Dictation by a service (`speech/cloud.rs`) | when a person dictates and chose it, or as the way out of the local one | `dictation` |
 
 Programs go out by themselves: the agents to their models, `gh` for pull requests
 (`pullRequests`) and for a report (`issueReports`), `git` to the remotes of a
@@ -252,6 +253,10 @@ the document (`schema.sql`).
   needs no migration.
 - `Row::written` tells the clients about a changed row. A handler never emits a
   row's event itself.
+- What is remembered beside the rows is a document. Of most there is one for each
+  conversation, project or other, `<name>/<id>`: a type with its `Document`
+  (`store/document.rs`), which reads and writes it. Those of a conversation go
+  with it.
 - A message is a row, its parts are others. A part is stored twice when it is
   large: `head` as a page shows it, `body` whole and compressed, read only when
   someone opens it.
@@ -423,9 +428,6 @@ A mochi is a row of `mochis` that owns one ordinary conversation, whose row says
   dropped, and an answer that forgets most of the memory is refused whole.
   Before a night (`Timer::Night`) writes, `copies.rs` keeps the files under
   their hash. An undo puts them back, unless somebody wrote there since.
-- What is remembered beside the rows is a document for each conversation, routine
-  or mochi: `kept.rs` names, reads and writes them all. What is done to a text
-  (one line, a cut, a list that fits) is in `words.rs`, once.
 - `settings.rs` holds the cards on which an agent asks to change a setting of a
   mochi. A value is tried on the mochi before its card is drawn, and all that
   changes a mochi calls `settings::changed`, which closes the cards it settles.
@@ -445,6 +447,8 @@ merges.
   finds no turn to begin, the first ones become one, in the change that takes
   them out of the record. Their ids go to `requests`, so a client that sends one
   again makes no second turn.
+- A draft whose first prompt was sent becomes a conversation (`drafts/launch.rs`),
+  and its prompts leave from there.
 - A turn that runs takes them too, as soon as a call of it ends (`drafts::join`),
   when its agent can hear them and they were written for what it runs on.
 - A conversation that is free never has a queue that could go. Whoever takes
@@ -673,6 +677,7 @@ one file at a time. It should look like one person wrote it on a good day.
 - A file starts with what it is for. A comment gives a reason or a trap, never
   what the next line does.
 - One way to do each thing. Before adding a second, change the first.
+  What is done to a text (one line, a cut, a list that fits) is in `words.rs`.
 
 **Keep it small**
 

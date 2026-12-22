@@ -528,6 +528,7 @@ dependencies = [
  "serde_json",
  "sys-locale",
  "tokio",
+ "unicode-normalization",
  "vello_cpu",
 ]
 

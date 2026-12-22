@@ -59,7 +59,10 @@ fn a_person_runs_commands_under_a_conversation() {
     core.conversation("Build it", "Hello");
     let mut window = core.window();
     window.click("Build it");
+    let gear = |window: &Window| window.harness.get_by_role_and_label(Role::Button, "Settings").rect();
+    let before = gear(&window);
     window.drawer();
+    assert_eq!(gear(&window), before, "the drawer is under the conversation, not under the list");
     window.types("echo six $((3 + 4)) bikes");
     window.reads("six 7 bikes");
     // The tab says where the shell is, as soon as this one says it.

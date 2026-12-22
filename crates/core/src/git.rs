@@ -105,6 +105,15 @@ impl Git {
         Ok(output.status.success().then(|| line(&output.stdout)))
     }
 
+    pub async fn is_repository(&self) -> Result<bool> {
+        Ok(self.ask(["rev-parse", "--git-dir"]).await?.is_some())
+    }
+
+    /// Whether something in it is committed nowhere.
+    pub async fn is_dirty(&self) -> Result<bool> {
+        Ok(!self.run(["status", "--porcelain", "-z"]).await?.is_empty())
+    }
+
     fn complaint(&self, output: &Output) -> Error {
         let said = String::from_utf8_lossy(&output.stderr);
         if said.contains("not a git repository") {

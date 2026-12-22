@@ -8,7 +8,6 @@ use super::{
     Mochi,
     copies::{self, Files},
     folder::{self, LONGEST_MEMORY, MEMORY},
-    kept::Kept,
     pass::{self, End, Pass, Purpose},
     quotes::{self, Said},
     rewrite::{self, Answer, TARGET},
@@ -19,11 +18,11 @@ use super::{
 use crate::{
     error::{Result, log},
     messages,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     turns,
 };
 use api::{
-    MochiId, Time, TurnId,
+    MochiId, ThreadId, Time, TurnId,
     mochis::{Pass as Shown, PassStatus},
     turns::{Operation, Turn, TurnStatus},
 };
@@ -37,16 +36,18 @@ const READ: (usize, usize) = (6_000, 8_000);
 #[derive(Default, Serialize, Deserialize)]
 struct Unread(Vec<Said>);
 
-impl Kept for Unread {
+impl Document for Unread {
     const NAME: &'static str = "unread";
+    type Id = ThreadId;
 }
 
 /// The last pass of a mochi after an answer, that runs or is over.
 #[derive(Default, Serialize, Deserialize)]
 struct Last(Option<Shown>);
 
-impl Kept for Last {
+impl Document for Last {
     const NAME: &'static str = "remembered";
+    type Id = MochiId;
 }
 
 /// An answer was seen: it is read now, or after the pass that runs.

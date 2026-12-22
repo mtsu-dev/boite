@@ -5,45 +5,41 @@
 //! [leaves](let_go).
 
 mod copies;
+mod holds;
 mod incoming;
+mod keep;
 mod limits;
+mod picture;
 
 pub use copies::given;
+pub use holds::{all_held, forget_thread, hold, hold_all, hold_too, let_go, name, path, review};
 pub use incoming::{Incoming, forget};
+pub use keep::{copy, write};
+
+use holds::{erase, held};
+use keep::store;
 
 use crate::{
     App,
-    error::{Error, Result, log, refuse},
-    messages::Place,
+    error::{Error, Result, refuse},
     providers::models,
     router::Routes,
-    store::{Db, Tx},
-    timers::{self, Timer},
+    store::Db,
 };
 use api::{
-    DONE, ThreadId, Time,
+    DONE,
     accounts::Account,
     attachments::{Append, Begin, Cancel, Images, ImagesParams, LARGEST, Read, Release, Sent, Supported, Upload},
     composer::Named,
-    messages::{Artifact, Attachment, File, Image, Kind, Outline, Part},
+    messages::{Attachment, Kind, Outline},
     projects::Project,
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
-use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
     fs,
-    io::{self, Cursor, Read as _},
     path::{Path, PathBuf},
-    time::Duration,
 };
 use tokio::task::spawn_blocking;
-
-/// How long a file waits for the prompt it was sent for.
-const KEPT: Duration = Duration::from_secs(24 * 60 * 60);
-/// The longer side of the copy of an image that stands in its place until it is there.
-const BLUR: u32 = 16;
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<Begin, _>(incoming::begin);
@@ -172,242 +168,6 @@ pub fn by_id(app: &App, db: &Db, files: &[Named]) -> Result<Vec<Attachment>> {
     Ok(files)
 }
 
-/// Keeps a file that came whole.
-fn store(app: &'static App, file: &Attachment) -> Result<Stored> {
-    let Ok(bytes) = BASE64_STANDARD.decode(&file.data) else {
-        refuse!("{}: expected the bytes of the file in base64", limits::label(file, 0));
-    };
-    write(app, &bytes, file.name.as_deref().unwrap_or_default(), &file.mime_type)
-}
-
-pub fn write(app: &'static App, bytes: &[u8], name: &str, mime_type: &str) -> Result<Stored> {
-    let draft = incoming::draft(app)?;
-    fs::write(&draft, bytes)?;
-    let kept = keep(app, &draft, Sha256::digest(bytes).into(), name, mime_type);
-    let _ = fs::remove_file(&draft);
-    kept
-}
-
-/// Keeps a file of this machine as it is now, if it weighs `most` bytes at the most.
-pub fn copy(app: &'static App, from: &Path, name: &str, mime_type: &str, most: u64) -> Result<Stored> {
-    let draft = incoming::draft(app)?;
-    let copied = (|| {
-        // The system shares the blocks of the two files where it can.
-        let mut copy = fs::File::create_new(&draft)?;
-        if io::copy(&mut fs::File::open(from)?.take(most + 1), &mut copy)? > most {
-            refuse!("{name} is over the {} MB a file may weigh.", most >> 20);
-        }
-        let (mut copy, mut hash) = (fs::File::open(&draft)?, Sha256::new());
-        let mut piece = vec![0; 1 << 20];
-        while let read @ 1.. = copy.read(&mut piece)? {
-            hash.update(&piece[..read]);
-        }
-        keep(app, &draft, hash.finalize().into(), name, mime_type)
-    })();
-    let _ = fs::remove_file(&draft);
-    copied
-}
-
-/// Gives a complete file its place, unless the same bytes have one.
-fn keep(app: &'static App, draft: &Path, hash: [u8; 32], name: &str, mime_type: &str) -> Result<Stored> {
-    let id = id(hash);
-    let known = app.read(|view| Stored::find(view, &id))?;
-    let file = match known {
-        Some(file) => file,
-        None => Stored { id, name: on_disk(name), outline: outline(draft, mime_type)? },
-    };
-    app.write(|tx| {
-        if !file.is_whole(app) {
-            let (path, folder) = (file.path(app), folder(app, &file.id));
-            let _ = fs::remove_dir_all(&folder);
-            fs::create_dir_all(&folder)?;
-            fs::rename(draft, &path)?;
-            // An agent that changes it would change what was said.
-            let mut access = fs::metadata(&path)?.permissions();
-            access.set_readonly(true);
-            fs::set_permissions(&path, access)?;
-        }
-        let sql = "INSERT INTO files (id, name, outline) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING";
-        tx.execute(sql, (&file.id, &file.name, serde_json::to_string(&file.outline)?))?;
-        await_prompt(tx, &file.id)
-    })?;
-    Ok(file)
-}
-
-/// Gives a file that nobody holds a day more, for the prompt that is about to name it.
-fn await_prompt(tx: &mut Tx, id: &str) -> Result<()> {
-    let until = tx.now + KEPT;
-    tx.execute("UPDATE files SET until = ?2 WHERE id = ?1", (id, until))?;
-    if tx.one::<i64>("SELECT 1 FROM timers WHERE what = ?1", [serde_json::to_string(&Timer::Files)?])?.is_none() {
-        timers::set(tx, &Timer::Files, until)?;
-    }
-    Ok(())
-}
-
-/// The start of a hash in the shape of a random UUID, which is what the clients take for the name of a file.
-fn id(hash: [u8; 32]) -> String {
-    let mut hex = hash[..16].iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    hex.replace_range(12..13, "4");
-    hex.replace_range(16..17, ["8", "9", "a", "b"][usize::from(hash[8] % 4)]);
-    [&hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]].join("-")
-}
-
-/// A name that every system takes, with the end of the one that was given: its extension says how to open it.
-fn on_disk(name: &str) -> String {
-    let safe = |letter: char| letter.is_alphanumeric() || "._ -".contains(letter);
-    let letters = name.chars().map(|letter| if safe(letter) { letter } else { '_' }).collect::<Vec<_>>();
-    let end = letters[letters.len().saturating_sub(72)..].iter().collect::<String>();
-    // Some names are devices on Windows, and one that starts with a dash is an option.
-    format!("file-{}", end.trim_end_matches(['.', ' ']))
-}
-
-/// What a page shows of a file.
-fn outline(path: &Path, mime_type: &str) -> Result<Outline> {
-    let bytes = Some(fs::metadata(path)?.len());
-    let mut outline = Outline { data_deferred: Some(true), bytes, ..Outline::default() };
-    if mime_type.starts_with("image/")
-        && let Some((width, height, preview)) = picture(path)
-    {
-        (outline.width, outline.height, outline.preview) = (Some(width), Some(height), preview);
-    }
-    Ok(outline)
-}
-
-/// An image that can be drawn, and which of its sides is up.
-fn opened(path: &Path) -> Option<(impl ImageDecoder, Orientation)> {
-    let mut reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
-    let mut limits = Limits::default();
-    limits.max_alloc = Some(128 << 20);
-    reader.limits(limits);
-    let mut decoder = reader.into_decoder().ok()?;
-    let turn = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    Some((decoder, turn))
-}
-
-/// The size an image is drawn at, and a blur of it.
-fn picture(path: &Path) -> Option<(u32, u32, Option<String>)> {
-    let (decoder, turn) = opened(path)?;
-    let (width, height) = decoder.dimensions();
-    let blur = DynamicImage::from_decoder(decoder).ok().and_then(|image| {
-        let (mut blur, mut png) = (image.thumbnail(BLUR, BLUR), Cursor::new(vec![]));
-        blur.apply_orientation(turn);
-        blur.to_rgba8().write_to(&mut png, ImageFormat::Png).ok()?;
-        Some(format!("data:image/png;base64,{}", BASE64_STANDARD.encode(png.into_inner())))
-    });
-    use Orientation::{Rotate90, Rotate90FlipH, Rotate270, Rotate270FlipH};
-    let lies = matches!(turn, Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH);
-    Some(if lies { (height, width, blur) } else { (width, height, blur) })
-}
-
-/// The part that a message keeps of a file a prompt names. The message holds the file from here on.
-pub fn hold(tx: &mut Tx, Place { message, index }: Place, part: &Part) -> Result<Option<Part>> {
-    let file = match part {
-        Part::Image(Image { data, .. }) | Part::File(File { data, .. }) if is_named(data) => Stored::named(tx, data)?,
-        // One of an old journal may be gone.
-        Part::Artifact(Artifact { id, .. }) => match Stored::find(tx, id)? {
-            Some(file) => file,
-            None => return Ok(None),
-        },
-        _ => return Ok(None),
-    };
-    let sql = "INSERT OR REPLACE INTO holds (file, message, idx) VALUES (?1, ?2, ?3)";
-    tx.execute(sql, (&file.id, message, index as i64))?;
-    tx.execute("UPDATE files SET until = NULL WHERE id = ?1", [&file.id])?;
-    let mut part = part.clone();
-    // One that is too large to travel stays named.
-    if file.bytes() <= LARGEST
-        && let Part::Image(Image { data, outline, .. }) | Part::File(File { data, outline, .. }) = &mut part
-    {
-        (*data, *outline) = (String::new(), file.outline);
-    }
-    Ok(Some(part))
-}
-
-/// What has this name holds these files from here on, by their ids, and no other. It lets one go when its prompt is sent,
-/// which may name the file a moment later.
-pub fn hold_all(tx: &mut Tx, name: &str, files: &HashSet<&str>) -> Result<()> {
-    let before = all_held(tx, "name = ?1", name)?;
-    for id in files.iter().filter(|id| !before.iter().any(|held| held == *id)) {
-        tx.execute("INSERT INTO holds (file, name) VALUES (?1, ?2)", (id, name))?;
-        tx.execute("UPDATE files SET until = NULL WHERE id = ?1", [id])?;
-    }
-    for id in before.iter().filter(|id| !files.contains(&***id)) {
-        tx.execute("DELETE FROM holds WHERE name = ?1 AND file = ?2", (name, id))?;
-        await_prompt(tx, id)?;
-    }
-    Ok(())
-}
-
-/// A conversation is gone for good, and what was named after it.
-pub fn forget_thread(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    let files = all_held(tx, "name LIKE '%/' || ?1", thread)?;
-    tx.execute("DELETE FROM holds WHERE name LIKE '%/' || ?1", [thread])?;
-    let_go(tx, files)
-}
-
-/// The file a part of a message holds, if it does.
-fn held(db: &Db, Place { message, index }: Place) -> Result<Option<Stored>> {
-    let id = db.one::<String>("SELECT file FROM holds WHERE message = ?1 AND idx = ?2", (message, index as i64))?;
-    id.map_or(Ok(None), |id| Stored::find(db, &id))
-}
-
-/// The same, as a prompt names it.
-pub fn name(db: &Db, place: Place) -> Result<Option<String>> {
-    Ok(held(db, place)?.map(|file| file.name()))
-}
-
-/// The same, as an agent opens it.
-pub fn path(tx: &Tx, place: Place) -> Result<Option<String>> {
-    Ok(held(tx, place)?.map(|file| file.path(tx.app).to_string_lossy().into()))
-}
-
-/// A copy of a message holds what the message does.
-pub fn hold_too(tx: &mut Tx, message: i64, copy: i64) -> Result<()> {
-    let sql = "INSERT INTO holds (file, message, idx) SELECT file, ?2, idx FROM holds WHERE message = ?1";
-    tx.execute(sql, (message, copy)).map(drop)
-}
-
-/// The files that `what` holds, a condition on the rows of `holds`.
-pub fn all_held(db: &Db, what: &str, id: impl rusqlite::ToSql) -> Result<Vec<String>> {
-    db.all(&format!("SELECT DISTINCT file FROM holds WHERE {what}"), [id], |row| row.get(0))
-}
-
-/// Something no longer holds these files. Those that nothing else does leave.
-pub fn let_go(tx: &mut Tx, files: Vec<String>) -> Result<()> {
-    for id in files {
-        let unused = "DELETE FROM files WHERE id = ?1 AND until IS NULL
-                      AND NOT EXISTS (SELECT 1 FROM holds WHERE file = files.id)";
-        if tx.execute(unused, [&id])? > 0 {
-            tx.then(move |app| erase(app, &id));
-        }
-    }
-    Ok(())
-}
-
-/// Looks again at the files that were sent long ago.
-pub fn review(tx: &mut Tx) -> Result<()> {
-    let old = tx.all("SELECT id FROM files WHERE until <= ?1", [tx.now], |row| row.get(0))?;
-    tx.execute("UPDATE files SET until = NULL WHERE until <= ?1", [tx.now])?;
-    let_go(tx, old)?;
-    match tx.one::<Time>("SELECT until FROM files WHERE until IS NOT NULL ORDER BY until LIMIT 1", [])? {
-        Some(next) => timers::set(tx, &Timer::Files, next),
-        None => Ok(()),
-    }
-}
-
-/// Removes a file from the disk, unless it came back in the meantime.
-fn erase(app: &'static App, id: &str) {
-    let erased = app.write(|tx| {
-        if Stored::find(tx, id)?.is_none() {
-            fs::remove_dir_all(folder(app, id))?;
-        }
-        Ok(())
-    });
-    if let Err(error) = erased {
-        log!("files: {id} could not be removed: {error:?}");
-    }
-}
-
 /// Clears what a crash left: files that were still coming, and those the journal does not know.
 pub fn start(app: &'static App) {
     let _ = fs::remove_dir_all(incoming::folder(app));
@@ -458,31 +218,5 @@ fn encoded(path: &Path) -> Result<String> {
     match fs::read(path) {
         Ok(bytes) => Ok(BASE64_STANDARD.encode(bytes)),
         Err(error) => Err(Error::NotFound(format!("{} cannot be read: {error}", path.display()))),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_photo_is_measured_the_way_it_is_drawn() {
-        let mut jpeg = Cursor::new(vec![]);
-        DynamicImage::new_rgb8(40, 20).write_to(&mut jpeg, ImageFormat::Jpeg).unwrap();
-        // The one field cameras write: which side is up.
-        let exif = |side: u8| {
-            let mut exif = b"\xff\xe1\0\x22Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0".to_vec();
-            exif.extend([side, 0, 0, 0, 0, 0, 0]);
-            exif
-        };
-        for (side, wanted) in [(1, (40, 20)), (3, (40, 20)), (6, (20, 40)), (8, (20, 40))] {
-            let photo = [&jpeg.get_ref()[..2], &exif(side), &jpeg.get_ref()[2..]].concat();
-            let path = std::env::temp_dir().join(format!("boite-photo-{}-{side}", std::process::id()));
-            fs::write(&path, photo).unwrap();
-            let (width, height, blur) = picture(&path).unwrap();
-            fs::remove_file(&path).unwrap();
-            assert_eq!((width, height), wanted, "side {side}");
-            assert!(blur.unwrap().len() < 300);
-        }
     }
 }

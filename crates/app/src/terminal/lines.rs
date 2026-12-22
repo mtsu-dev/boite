@@ -18,6 +18,7 @@ use alacritty_terminal::{
 };
 use egui::Color32;
 use std::ops::RangeInclusive;
+use unicode_normalization::char::compose;
 
 /// What the lines on screen are drawn from: as long as it is the same, so are they.
 #[derive(PartialEq)]
@@ -67,8 +68,13 @@ pub fn lines(live: &Live, theme: &Theme, drawn: &Drawn) -> Vec<Vec<Cell>> {
         let one = Cell { column: cell.point.column.0, sign: letter, ink, ground, flags, rule };
         let line = &mut lines[(cell.point.line.0 + offset) as usize];
         line.push(one);
-        let accents = cell.zerowidth().unwrap_or_default().iter().filter(|_| !hidden && sign(cell.cell).is_none());
-        line.extend(accents.map(|accent| Cell { sign: *accent, ground: Color32::TRANSPARENT, ..one }));
+        for accent in cell.zerowidth().unwrap_or_default().iter().filter(|_| !hidden && sign(cell.cell).is_none()) {
+            // The fonts have the letter with its accent, better placed than the two drawn over each other.
+            match line.last_mut().map(|last| (compose(last.sign, *accent), last)) {
+                Some((Some(whole), last)) => last.sign = whole,
+                _ => line.push(Cell { sign: *accent, ground: Color32::TRANSPARENT, ..one }),
+            }
+        }
     }
     lines
 }
@@ -97,4 +103,25 @@ fn inks(theme: &Theme, colors: &Colors, cell: &Indexed<&Letter>, drawn: &Drawn, 
         under = solid(under).blend(theme.selection);
     }
     if drawn.block == Some(cell.point) { (ground, theme.foreground) } else { (ink, under) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::Context;
+
+    #[test]
+    fn an_accent_is_drawn_with_its_letter() {
+        let theme = Theme::of(&Context::default());
+        let nothing = Drawn { version: 0, block: None, link: None, found: Vec::new(), near: None };
+        // An arrow over a letter is in no font as one: the two are drawn over each other.
+        for (printed, drawn) in
+            [("e\u{301}te\u{301}", "\u{e9}t\u{e9}"), ("u\u{308}\u{304}", "\u{1d6}"), ("x\u{20d7}", "x\u{20d7}")]
+        {
+            let mut live = Live::new(20, 1);
+            live.parser.advance(&mut live.screen, printed.as_bytes());
+            let signs = lines(&live, theme, &nothing)[0].iter().map(|cell| cell.sign).collect::<String>();
+            assert_eq!(signs, drawn);
+        }
+    }
 }

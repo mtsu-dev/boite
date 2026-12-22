@@ -7,9 +7,9 @@ use super::{
 use crate::{
     App,
     error::{Result, log, refuse},
-    mochis::{Mochi, kept::Kept},
+    mochis::Mochi,
     router::Ctx,
-    store::Tx,
+    store::{Document, Tx},
     timers::{self, Timer},
     web,
 };

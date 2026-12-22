@@ -1,0 +1,79 @@
+//! Stopping what goes on in a conversation: its turn, those that wait, and what was left running.
+
+use super::{
+    active,
+    ends::{End, end},
+    pause, resume, tell,
+};
+use crate::{drafts, error::Result, goals, mochis, pulls, store::Tx, talk, team, wakes};
+use agents::{Command, Outcome};
+use api::{
+    ThreadId,
+    threads::{Thread, ThreadParams, ThreadStatus},
+    turns::{StopParams, Stopped, Turn, TurnStatus},
+};
+
+pub fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopParams) -> Result<Stopped> {
+    mochis::stopped(tx, thread_id)?;
+    let turns = active(tx, thread_id)?;
+    if let Some(turn) = turns.iter().find(|turn| expected_turn_id.is_none_or(|expected| expected == turn.id)) {
+        wakes::forget(tx, thread_id)?;
+        team::stopped(tx, thread_id)?;
+        talk::stopped(tx, thread_id)?;
+        pulls::stop(tx, thread_id)?;
+        stop(tx, turn)?;
+        return Ok(Stopped { stopped: true });
+    }
+    let team = turns.is_empty() && team::stopped(tx, thread_id)?;
+    let rest = turns.is_empty() && expected_turn_id.is_none() && stop_rest(tx, thread_id)?;
+    Ok(Stopped { stopped: team || rest })
+}
+
+/// Ends a turn, or has the agent that works on it do so.
+pub fn stop(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    pause::forget(tx, turn.id)?;
+    let at_work = "SELECT 1 FROM runs WHERE id = ?1 AND data ->> 'turn' = ?2";
+    if tx.one::<i64>(at_work, (turn.thread_id, turn.id))?.is_some() {
+        return tell(tx, turn.thread_id, &Command::Interrupt);
+    }
+    resume::give_up(tx, turn.thread_id)?;
+    end(tx, turn.id, End::Said(Outcome::Stopped), None)
+}
+
+/// Ends what goes on in a conversation without a turn.
+fn stop_rest(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
+    let Thread { background_work, wake, .. } = tx.get(thread)?;
+    let (watched, woken) = (pulls::stop(tx, thread)?, wakes::forget(tx, thread)?);
+    if background_work.is_some() {
+        tell(tx, thread, &Command::Interrupt)?;
+    }
+    if wake.is_some() {
+        tx.edit(thread, |thread: &mut Thread| thread.wake = None)?;
+    }
+    goals::stopped(tx, thread)?;
+    let cancelled = resume::cancel(tx, ThreadParams { thread_id: thread })?.cancelled;
+    Ok(cancelled || watched || woken || background_work.is_some() || wake.is_some())
+}
+
+/// Stops the turn that runs, for a prompt that does not wait for it, and gives up what was planned instead of one. What
+/// the agent left running goes on.
+pub fn make_way(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let Some(Thread { status, retry, .. }) = tx.find(thread)? else { return Ok(()) };
+    match active(tx, thread)?.first() {
+        // A person has something to answer first.
+        _ if status == ThreadStatus::Waiting => Ok(()),
+        Some(turn) if turn.status == TurnStatus::Running => stop(tx, turn),
+        None if retry.is_some() => resume::give_up(tx, thread),
+        _ => Ok(()),
+    }
+}
+
+pub fn stop_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    drafts::pause(tx, thread)?;
+    pulls::stop(tx, thread)?;
+    // Nobody is left to say these to, and no turn is to be made of them.
+    tx.execute("DELETE FROM commands WHERE thread = ?1 AND data LIKE '{\"Steer\"%'", [thread])?;
+    // The ones that wait first, or the end of the one that runs would start them.
+    active(tx, thread)?.iter().rev().try_for_each(|turn| stop(tx, turn))?;
+    stop_rest(tx, thread).map(drop)
+}

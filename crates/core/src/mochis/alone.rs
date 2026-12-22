@@ -4,14 +4,12 @@
 //! now on: a line for its rights, on a [card](super::settings). One they refuse is never proposed again.
 
 use super::{
-    Mochi,
-    kept::Kept,
-    of_thread,
+    Mochi, of_thread,
     words::{line, text},
 };
 use crate::{
     error::{Result, refuse},
-    store::Tx,
+    store::{Document, Tx},
 };
 use api::{ThreadId, mochis::Draft};
 use serde::{Deserialize, Serialize};
@@ -25,8 +23,9 @@ struct Proposals {
     refused: Vec<String>,
 }
 
-impl Kept for Proposals {
+impl Document for Proposals {
     const NAME: &'static str = "alone";
+    type Id = ThreadId;
 }
 
 /// A line as it is compared: whatever its capitals and its spaces.

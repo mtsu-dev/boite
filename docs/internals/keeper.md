@@ -44,10 +44,13 @@ flowchart LR
 - Under a systemd user service, whether its main process is the core or the
   desktop shell that started it (`userServiceOf` in `keeper/launch.ts`), the
   keeper starts in a transient unit, `boite-keeper-<hash>-v<protocol>`, with
-  the unit's `MemoryHigh`, `MemoryMax` and `CPUWeight`. A process that only
-  left the core's session would still be in the unit's cgroup, which its
-  `KillMode` signals when the unit stops or restarts. Anywhere else it starts
-  in a session of its own and writes to `<dataDir>/logs/keeper.log`.
+  the unit's `MemoryHigh`, `MemoryMax` and `CPUWeight`, and always
+  `OOMPolicy=continue`: when the kernel kills one process for memory, the
+  others keep running, where systemd's default, `stop`, would end them all.
+  A process that only left the core's session would still be in the unit's
+  cgroup, which its `KillMode` signals when the unit stops or restarts.
+  Anywhere else it starts in a session of its own and writes to
+  `<dataDir>/logs/keeper.log`.
 - One keeper per data directory and protocol. Its socket is
   `$XDG_RUNTIME_DIR/boite/keeper-<sha256(dataDir)[0:12]>-v2.sock` (0600, the
   directory 0700), since a data directory deep in a home can pass the 104 or
