@@ -28,6 +28,9 @@ use std::{
 
 #[path = "window/composer.rs"]
 mod composer;
+#[cfg(unix)]
+#[path = "window/links.rs"]
+mod links;
 #[path = "window/mochis.rs"]
 mod mochis;
 #[path = "window/panel.rs"]

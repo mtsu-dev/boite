@@ -2,7 +2,7 @@
 //! closes, but for what the foot of the list shows.
 
 use crate::{app::Order, link::Link, store::News};
-use api::{Method, MochiId, Problem, accounts, installs, mochis, update};
+use api::{Method, MochiId, Problem, accounts, installs, mcp::SignIn, mochis, update};
 use std::{
     any::{Any, TypeId},
     collections::HashMap,
@@ -22,6 +22,11 @@ pub struct Fact {
 }
 
 impl Fact {
+    /// What it says, when it is the answer of this method.
+    pub fn read<M: Method>(&self) -> Option<&M::Answer> {
+        self.answer.downcast_ref::<Result<M::Answer, String>>().filter(|_| self.of == TypeId::of::<M>())?.as_ref().ok()
+    }
+
     pub fn of<M: Method>(answer: Result<M::Answer, Problem>) -> Self {
         Self { of: TypeId::of::<M>(), about: None, answer: Box::new(answer.map_err(|problem| problem.message)) }
     }
@@ -119,6 +124,14 @@ impl Order {
         M::Params: Clone + Sync,
     {
         Self::Errand(Errand::of::<M>(params, |answer| News::or_refused(answer, |_| News::Stale)))
+    }
+
+    /// A step of the sign-in of an MCP server.
+    pub fn sign<M: Method<Answer = SignIn>>(params: M::Params) -> Self
+    where
+        M::Params: Clone + Sync,
+    {
+        Self::Errand(Errand::of::<M>(params, |answer| News::or_refused(answer, |sign| News::Sign(sign, true))))
     }
 
     pub fn learn<M: Method>(params: M::Params) -> Self
