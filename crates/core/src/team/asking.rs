@@ -1,19 +1,20 @@
 //! What a child asks, brought to its parent, and what the two write to each other.
 
-use super::{Parent, changed, config, ends::LONGEST, far, post, view::cut};
+use super::{Parent, changed, ends::LONGEST, far, post};
 use crate::{
-    Caller, asks,
+    asks,
     error::{Result, refuse},
     letters,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     timers::{self, Timer},
     turns,
+    words::{self, start},
 };
 use api::{
     RequestId, ThreadId, Time,
     letters::{Letter, LetterStatus, Origin},
     questions::{Question, QuestionAnswer},
-    team::{Need, SendParams, answer_form},
+    team::{Config, Need, SendParams, answer_form},
     threads::{Asking, Thread},
 };
 use rusqlite::Row;
@@ -54,8 +55,8 @@ pub fn asked(tx: &mut Tx, question: &Question) -> Result<()> {
          open: the user can open this subagent from its parent's chatbar alert and answer there. Do not ask the user \
          again in the parent conversation.",
         child.title,
-        cut(&question.text, 2500),
-        cut(&options, 800),
+        start(&question.text, 2500),
+        start(&options, 800),
     );
     let letter = parent.letter(tx, letter_id(question.id), Origin::Question, &child, text);
     post(tx, &letter)?;
@@ -66,7 +67,7 @@ pub fn asked(tx: &mut Tx, question: &Question) -> Result<()> {
 pub fn permission_waits(tx: &mut Tx, id: RequestId) -> Result<()> {
     let Some(asked) = asks::permission(tx, id)? else { return Ok(()) };
     let Some((child, parent)) = pair(tx, asked.thread_id)? else { return Ok(()) };
-    let about = asked.description.map(|about| format!(": {}", cut(&about, 1500))).unwrap_or_default();
+    let about = asked.description.map(|about| format!(": {}", start(&about, 1500))).unwrap_or_default();
     let text = format!(
         "{} ({}) waits for the user's approval to use {}{about}.\nOnly the user can approve it, in that subagent's \
          conversation; tell them if your work depends on it. Your messages reach it once it runs again.",
@@ -134,9 +135,7 @@ fn form(question: &Question) -> String {
 
 /// The letter that a request already wrote.
 pub fn made(db: &Db, key: &str, text: &str, to: ThreadId) -> Result<Option<Letter>> {
-    if text.is_empty() || text.chars().count() > LONGEST {
-        refuse!("text: expected 1 to {LONGEST} characters");
-    }
+    words::text("text", text, LONGEST, true)?;
     let Some(made) = turns::made::<String>(db, Some(key))? else { return Ok(None) };
     match letters::find(db, &made)? {
         Some(letter) if letter.text == text && letter.to.thread_id == to => Ok(Some(letter)),
@@ -146,7 +145,7 @@ pub fn made(db: &Db, key: &str, text: &str, to: ThreadId) -> Result<Option<Lette
 
 /// Refuses what the agents of a team may not write now.
 pub fn may_write(tx: &Tx, root: ThreadId) -> Result<()> {
-    if !config(tx, root)?.enabled {
+    if !Config::of(tx, root)?.enabled {
         refuse!("{}", super::spawn::OFF);
     }
     let hour = Time(tx.now.0 - 3_600_000);
@@ -166,7 +165,7 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
         return Ok(letter);
     }
     let from = tx.get::<Thread>(thread_id)?;
-    let origin = if matches!(tx.caller, Caller::Agent(_)) { Origin::Agent } else { Origin::User };
+    let origin = if tx.caller.is_agent() { Origin::Agent } else { Origin::User };
     if let Some(parent @ Parent::Elsewhere(_)) = Parent::of(tx, &from)?.filter(|parent| parent.id() == to_thread_id) {
         if from.archived {
             refuse!("delegation messages require unarchived threads");

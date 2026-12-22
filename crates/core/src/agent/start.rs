@@ -3,12 +3,15 @@
 
 use crate::{
     error::{Result, refuse},
-    letters, messages, mochis,
+    letters, messages, mochis, projects,
     router::Ctx,
-    store::{Db, Tx, View},
+    store::{Db, Document, Tx, View},
     talk,
-    team::{self, far},
-    threads, turns,
+    team::{
+        self,
+        far::{self, dashed},
+    },
+    threads, turns, words,
 };
 use api::{
     ProjectId, ThreadId, Time,
@@ -40,30 +43,26 @@ struct Started {
     machine: Option<String>,
 }
 
-fn started(db: &Db, thread: ThreadId) -> Result<Option<Started>> {
-    db.document(&format!("started/{thread}"))
+impl Document for Option<Started> {
+    const NAME: &str = "started";
+    type Id = ThreadId;
 }
 
 /// The conversation whose agent started this one.
 pub fn started_by(db: &Db, thread: ThreadId) -> Result<Option<ThreadId>> {
-    Ok(started(db, thread)?.map(|started| started.by.thread_id))
+    Ok(Option::<Started>::of(db, thread)?.map(|started| started.by.thread_id))
 }
 
 pub async fn start(ctx: Ctx, asked: SpawnThreadParams) -> Result<Spawned> {
     let app = ctx.app;
     let SpawnThreadParams { thread_id: source, request_id, title, .. } = &asked;
-    let (source, prompt, key) = (*source, asked.prompt.trim().to_string(), format!("{source}:{request_id}"));
-    if prompt.is_empty() || prompt.chars().count() > PROMPT {
-        refuse!("prompt: expected 1 to {PROMPT} characters");
-    }
-    if title.as_ref().is_some_and(|title| title.trim().is_empty() || title.chars().count() > TITLE) {
-        refuse!("title: expected 1 to {TITLE} characters");
-    }
-    if request_id.is_empty() || request_id.len() > 128 {
-        refuse!("requestId: expected 1 to 128 characters");
-    }
-    let first = prompt.lines().next().unwrap_or_default().chars().take(80).collect::<String>();
-    let title = title.as_ref().unwrap_or(&first).trim().to_string();
+    let (source, key) = (*source, format!("{source}:{request_id}"));
+    let prompt = words::text("prompt", &asked.prompt, PROMPT, true)?;
+    words::text("requestId", request_id, 128, true)?;
+    let title = match title {
+        Some(title) => words::text("title", title, TITLE, true)?,
+        None => words::start(prompt.lines().next().unwrap_or_default(), 80).trim_end().into(),
+    };
     if let Some(machine) = asked.machine.clone() {
         let from = app.read(|view| may_start(view, source, None))?;
         return far::threads::spawn(ctx, from, asked, title, &machine).await;
@@ -110,7 +109,7 @@ pub async fn start(ctx: Ctx, asked: SpawnThreadParams) -> Result<Spawned> {
 /// The first turn of the new conversation, and a line about it where it was started.
 fn open(tx: &mut Tx, from: &Thread, id: ThreadId, project: &Project, prompt: String) -> Result<()> {
     // A mochi has no project of its own: its link names the one it works on.
-    let own = from.project_id.map(|own| tx.get::<Project>(own)).transpose()?.unwrap_or_else(|| project.clone());
+    let own = projects::of(tx, from)?.unwrap_or_else(|| project.clone());
     let by = ThreadLink {
         thread_id: from.id,
         title: from.title.clone(),
@@ -139,7 +138,7 @@ pub fn begin(tx: &mut Tx, id: ThreadId, by: ThreadLink, machine: Option<String>,
     let told = format!("{}{prompt}", lead(&by, is_mochi));
     let more = [("displayText".to_string(), json!(prompt)), ("startedBy".to_string(), json!(by))];
     turns::begin_with(tx, &thread, Text { text: told, more: more.into_iter().collect(), ..Text::default() })?;
-    tx.put_document(&format!("started/{id}"), &Started { by, prompt, machine })
+    Some(Started { by, prompt, machine }).put(tx, id)
 }
 
 /// A line about a conversation where it was started.
@@ -161,10 +160,7 @@ fn lead(by: &ThreadLink, is_mochi: bool) -> String {
     }
     let project = by.project.as_ref().map(|name| format!(" in project {name}")).unwrap_or_default();
     let (there, at) = match &by.machine {
-        Some(name) => {
-            let dashed = name.split_whitespace().collect::<Vec<_>>().join("-");
-            (format!(" on {name}, another machine of the user's"), format!("{dashed}/{id}"))
-        }
+        Some(name) => (format!(" on {name}, another machine of the user's"), format!("{}/{id}", dashed(name))),
         None => (String::new(), id.to_string()),
     };
     format!(
@@ -207,7 +203,7 @@ pub fn may_reach(db: &Db, from: &Thread, to: Option<ProjectId>, what: &str, meth
         );
     }
     // Or one could start another without end, and nobody would have asked for any.
-    if let Some(Started { by, .. }) = started(db, from.id)?
+    if let Some(Started { by, .. }) = Option::<Started>::of(db, from.id)?
         && messages::prompts(db, from.id)? <= 1
     {
         refuse!(
@@ -221,7 +217,7 @@ pub fn may_reach(db: &Db, from: &Thread, to: Option<ProjectId>, what: &str, meth
 /// The conversation a request already made.
 fn made(db: &Db, key: &str, prompt: &str) -> Result<Option<ThreadId>> {
     let Some(id) = turns::made::<ThreadId>(db, Some(key))? else { return Ok(None) };
-    if started(db, id)?.is_none_or(|started| started.prompt != prompt) {
+    if Option::<Started>::of(db, id)?.is_none_or(|started| started.prompt != prompt) {
         refuse!("agent.spawn.requestId was already used for different content");
     }
     Ok(Some(id))
@@ -229,7 +225,7 @@ fn made(db: &Db, key: &str, prompt: &str) -> Result<Option<ThreadId>> {
 
 pub fn spawned(view: &View, id: ThreadId) -> Result<Spawned> {
     let thread = view.get::<Thread>(id)?;
-    let project = thread.project_id.map(|project| view.get::<Project>(project)).transpose()?;
+    let project = projects::of(view, &thread)?;
     let first = view.rows::<Turn>("WHERE thread = ?1 ORDER BY queued, rowid LIMIT 1", [id])?.pop();
     let Some(Turn { id: turn_id, .. }) = first else { refuse!("Nothing was said here yet.") };
     Ok(Spawned {
@@ -245,7 +241,7 @@ pub fn spawned(view: &View, id: ThreadId) -> Result<Spawned> {
 /// of the conversation.
 pub fn answer(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let id = turn.thread_id;
-    let Some(Started { by, machine, .. }) = started(tx, id)? else { return Ok(()) };
+    let Some(Started { by, machine, .. }) = Option::<Started>::of(tx, id)? else { return Ok(()) };
     let (starter, thread) = (tx.find::<Thread>(by.thread_id)?, tx.get::<Thread>(id)?);
     // The desk of a mochi tells it, of this turn and the next ones.
     let hears = |starter: &Thread| !starter.archived && starter.agent_session_id.is_none();
@@ -263,9 +259,8 @@ pub fn answer(tx: &mut Tx, turn: &Turn) -> Result<()> {
     }
     let status = serde_json::to_value(turn.status)?;
     let head = format!("{}: {}\n", thread.title, status.as_str().unwrap_or_default());
-    let answer = messages::answer(tx, turn.id)?.or_else(|| turn.error.clone());
-    let answer = answer.unwrap_or_else(|| "No text result was returned.".into());
-    let text = format!("{head}{answer}").chars().take(LONGEST).collect();
+    let answer = team::answer(tx, turn)?;
+    let text = words::start(&format!("{head}{answer}"), LONGEST);
     let expires: Time = tx.now + KEPT;
     let letter = letters::new(tx, name, Origin::Agent, &thread, starter.as_ref().unwrap_or(&thread), text);
     let letter = match machine {

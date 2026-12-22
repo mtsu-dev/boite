@@ -15,19 +15,19 @@ pub mod there;
 pub mod threads;
 pub mod wire;
 
-pub use machines::{Wish, ask, called, named, unread};
+pub use machines::{Wish, ask, called, dashed, named, unread};
 
 use crate::{
     error::{Error, Result, refuse},
     goals,
     group::{self, Member},
+    projects,
     settings::settings,
     store::{Db, Row, Tx, View},
     threads as conversations,
 };
 use api::{
     Json, ThreadId, Time,
-    projects::Project,
     team::{Child, Machine, Need, ResultRef, Settlement},
     threads::{Asking, Thread, ThreadStatus, Working},
     turns::TurnStatus,
@@ -157,11 +157,7 @@ impl Away {
             profile_id: self.profile.clone(),
             task: self.task.clone(),
             result: state.result.filter(|_| over.is_some()),
-            settlement: match (&state.last_turn, over) {
-                (None, _) => Some(Settlement::Settled),
-                (_, Some(_)) => Some(Settlement::ResultAvailable),
-                _ => None,
-            },
+            settlement: super::settlement(state.last_turn.is_some(), over.is_some()),
             result_ref,
             needs_input: state.needs_input,
             worktree: state.worktree,
@@ -348,7 +344,6 @@ fn admit(db: &Db, from: &Member) -> Result<()> {
 fn state(view: &View, thread: ThreadId) -> Result<State> {
     let thread = view.get::<Thread>(thread)?;
     let Child { thread: row, last_turn, result, needs_input, worktree, .. } = super::view::member(view, &thread)?;
-    let project = thread.project_id.map(|id| view.get::<Project>(id)).transpose()?;
-    let project = project.map(|project| project.name);
+    let project = projects::of(view, &thread)?.map(|project| project.name);
     Ok(State { thread: row, last_turn, result, needs_input, worktree, project, reports_watch_changes: true })
 }

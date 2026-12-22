@@ -1,9 +1,10 @@
 //! What a run says: to the agents of its steps, and to the one of its conversation.
 
 use super::{
-    advance::{self, clip, executions, holds_back, is_untouched, loop_of},
-    values::in_words,
+    advance::{self, executions, holds_back, is_untouched, loop_of},
+    values::{clip, in_words},
 };
+use crate::words::start;
 use api::{
     Time,
     workflows::{Instance, LaunchedBy, Node, Run, RunStatus, Shape, StepStatus},
@@ -317,10 +318,8 @@ fn failures(run: &Run, broken: &[(usize, Option<usize>)]) -> (String, String) {
 }
 
 fn cut(reason: &str) -> String {
-    if reason.chars().count() <= REASON {
-        return reason.into();
-    }
-    reason.chars().take(REASON).collect::<String>() + " [cut]"
+    let start = start(reason, REASON);
+    if start.len() < reason.len() { start + " [cut]" } else { start }
 }
 
 fn checkpoints(run: &Run, held: &[usize]) -> (String, String) {
@@ -378,5 +377,5 @@ pub fn title(run: &Run, n: usize, i: usize) -> String {
     let (node, dot) = (&run.nodes[n], " \u{b7} ");
     let label = Some(&node.instances[i].label).filter(|label| !label.is_empty());
     let parts = [Some(&run.name), Some(&node.title), label].into_iter().flatten().map(String::as_str);
-    parts.collect::<Vec<_>>().join(dot).chars().take(120).collect()
+    start(&parts.collect::<Vec<_>>().join(dot), 120)
 }

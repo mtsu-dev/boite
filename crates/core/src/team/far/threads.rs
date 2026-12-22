@@ -13,12 +13,11 @@ use crate::{
     router::Ctx,
     store::Db,
     team::spawn::Wanted,
-    threads, turns,
+    threads, turns, words,
 };
 use api::{
     ThreadId,
     agent::{SpawnThreadParams, Spawned, ThreadLink},
-    projects::Project,
     threads::{CreateParams, NewWorktree, Thread},
 };
 
@@ -29,10 +28,7 @@ const NOBODY: u64 = 0;
 pub async fn spawn(ctx: Ctx, from: Thread, asked: SpawnThreadParams, title: String, machine: &str) -> Result<Spawned> {
     let (app, source) = (ctx.app, from.id);
     let SpawnThreadParams { project, prompt, worktree, context, request_id, model, effort, speed, .. } = asked;
-    let (to, own) = app.read(|view| {
-        let own = from.project_id.map(|own| view.get::<Project>(own)).transpose()?;
-        Ok((named(view, machine, "agent.spawn")?, own))
-    })?;
+    let (to, own) = app.read(|view| Ok((named(view, machine, "agent.spawn")?, projects::of(view, &from)?)))?;
     let Some(own) = own.filter(|_| from.agent_session_id.is_none()) else {
         refuse!("agent.spawn.machine: only the thread of a project starts another one on {}", to.card.name);
     };
@@ -46,7 +42,7 @@ pub async fn spawn(ctx: Ctx, from: Thread, asked: SpawnThreadParams, title: Stri
     let brief = Brief {
         from: Parent {
             thread_id: source,
-            title: from.title.chars().take(200).collect(),
+            title: words::start(&from.title, 200),
             project_id: own.id.to_string(),
             project: own.name,
             incognito: None,

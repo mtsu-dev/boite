@@ -64,6 +64,7 @@ mod projects;
 mod providers;
 mod pulls;
 mod push;
+mod requests;
 mod resources;
 mod router;
 mod search;
@@ -75,6 +76,7 @@ mod snapshot;
 mod snooze;
 mod speech;
 mod steps;
+mod stirred;
 mod store;
 mod stub;
 mod talk;
@@ -121,6 +123,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use stirred::Stirred;
 use store::Store;
 use tickets::Tickets;
 use tokio::sync::{Notify, watch};
@@ -184,7 +187,7 @@ pub struct App {
     /// Rung when there is something to [notify](push) of, or fewer eyes on a conversation.
     news: Notify,
     /// Rung when a [team](team) did something.
-    stirred: Notify,
+    stirred: Stirred,
     terminals: terminals::Terminals,
     secrets: secrets::Secrets,
     speech: speech::Speech,
@@ -258,7 +261,7 @@ impl App {
             naming: Mutex::default(),
             timers: Notify::new(),
             news: Notify::new(),
-            stirred: Notify::new(),
+            stirred: Stirred::default(),
             terminals: terminals::Terminals::default(),
             secrets: secrets::Secrets::default(),
             speech: speech::Speech::default(),
@@ -392,6 +395,10 @@ impl Caller {
             Self::Paired(_, Role::Device) => callers & api::DEVICE != 0,
             Self::Agent(_) => callers & api::AGENT != 0,
         }
+    }
+
+    pub fn is_agent(self) -> bool {
+        matches!(self, Self::Agent(_))
     }
 
     /// Whether it is a device that may do less than the owner.

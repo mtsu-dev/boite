@@ -1,25 +1,25 @@
 //! A team as it is read: whole, one child, one result, or what there is to wait for.
 
-use super::{Left, asking::need, child, children, config, ends::LONGEST, far, given, is_at_work};
+use super::{Given, Left, asking::need, child, children, ends::LONGEST, far, is_at_work};
 use crate::{
     asks, council,
     error::{Result, refuse},
     letters, messages,
     router::Ctx,
-    store::{Db, View},
-    threads, turns,
+    store::{Db, Document, View},
+    threads, turns, words,
 };
 use api::{
     ThreadId, TurnId,
     team::{
-        Child, FolderState, Need, OwnFolder, ResultPage, ResultParams, ResultRef, Settlement, Team, WaitParams, Waited,
+        Child, Config, FolderState, Need, OwnFolder, ResultPage, ResultParams, ResultRef, Settlement, Team, WaitParams,
+        Waited,
     },
     threads::Thread,
     turns::{Turn, Usage},
 };
 use rusqlite::Params;
-use std::{pin::pin, time::Duration};
-use tokio::time::{Instant, timeout_at};
+use std::time::Duration;
 
 /// The longest page of a result, in characters.
 const PAGE: usize = 16_000;
@@ -32,7 +32,7 @@ pub fn team(view: &View, thread: ThreadId) -> Result<Team> {
     let mut children = vec![];
     for child in self::children(view, root)? {
         // The steps of a workflow are seen in its run.
-        if given(view, child.id)?.step.is_none() {
+        if Given::of(view, child.id)?.step.is_none() {
             children.push(child);
         }
     }
@@ -44,7 +44,7 @@ pub fn team(view: &View, thread: ThreadId) -> Result<Team> {
     Ok(Team {
         root_thread_id: root,
         settlement,
-        config: config(view, root)?,
+        config: Config::of(view, root)?,
         agents: children.iter().map(|child| member(view, child)).collect::<Result<_>>()?,
         native_agents: vec![],
         messages: letters::all(view, latest, (root, LETTERS))?,
@@ -95,7 +95,7 @@ pub fn member(view: &View, thread: &Thread) -> Result<Child> {
     {
         return away.shown();
     }
-    let given = given(view, thread.id)?;
+    let given = Given::of(view, thread.id)?;
     let last_turn = turns::last(view, thread.id)?;
     let over = last_turn.as_ref().filter(|_| !is_at_work(thread));
     let result = over.map(|turn| result_of(view, turn)).transpose()?.flatten();
@@ -113,16 +113,21 @@ pub fn member(view: &View, thread: &Thread) -> Result<Child> {
         task: given.task,
         result: result.zip(over).map(|(result, turn)| start(&result, turn, LONGEST)),
         result_ref: over.map(|turn| ResultRef { agent_id: thread.id, turn_id: turn.id }),
-        settlement: match (&last_turn, over) {
-            (None, _) => Some(Settlement::Settled),
-            (_, Some(_)) => Some(Settlement::ResultAvailable),
-            _ => None,
-        },
+        settlement: settlement(last_turn.is_some(), over.is_some()),
         needs_input: needs.into_iter().map(|(_, need)| need).collect(),
         worktree: folder(thread, given.left),
         last_turn,
         machine: None,
     })
+}
+
+/// Whether there is more to wait for from a child, by whether it had a turn and whether that is over.
+pub fn settlement(began: bool, over: bool) -> Option<Settlement> {
+    match (began, over) {
+        (false, _) => Some(Settlement::Settled),
+        (_, true) => Some(Settlement::ResultAvailable),
+        _ => None,
+    }
 }
 
 /// The worktree of a child, if it has its own: one that shares the folder of its parent has the name of no branch.
@@ -151,6 +156,11 @@ fn result_of(db: &Db, turn: &Turn) -> Result<Option<String>> {
     Ok(messages::answer(db, turn.id)?.or_else(|| turn.error.clone()))
 }
 
+/// The same for an agent, that has to read something.
+pub fn answer(db: &Db, turn: &Turn) -> Result<String> {
+    Ok(result_of(db, turn)?.unwrap_or_else(|| "No text result was returned.".into()))
+}
+
 /// As much of a result as fits, and how to read the rest.
 pub fn start(result: &str, turn: &Turn, most: usize) -> String {
     let total = result.chars().count();
@@ -162,12 +172,7 @@ pub fn start(result: &str, turn: &Turn, most: usize) -> String {
         format!("\n[Cut at character {at} of {total}. The rest: boite delegate result {thread} {turn} {at}]")
     };
     let at = most.saturating_sub(note(total).chars().count());
-    result.chars().take(at).collect::<String>() + &note(at)
-}
-
-/// The start of a text that a person or an agent only has to recognise.
-pub fn cut(text: &str, most: usize) -> String {
-    text.chars().take(most).collect()
+    words::start(result, at) + &note(at)
 }
 
 pub fn result(view: &View, asked: ResultParams) -> Result<ResultPage> {
@@ -186,7 +191,7 @@ pub fn page(
 ) -> Result<ResultPage> {
     let turn = view.find::<Turn>(turn_id)?.filter(|turn| turn.thread_id == agent_id && turn.finished_at.is_some());
     let Some(turn) = turn else { refuse!("turnId: expected a terminal turn of the named direct child") };
-    let result = result_of(view, &turn)?.unwrap_or_else(|| "No text result was returned.".into());
+    let result = answer(view, &turn)?;
     let (total, offset, limit) = (result.chars().count(), offset.unwrap_or(0), limit.unwrap_or(PAGE));
     if offset > total {
         refuse!("offset: expected an integer from 0 to {total}");
@@ -210,19 +215,13 @@ pub async fn wait(ctx: Ctx, asked: WaitParams) -> Result<Waited> {
     if patience > HOUR {
         refuse!("timeoutMs: expected an integer from 0 to {HOUR}");
     }
-    let end = Instant::now() + Duration::from_millis(patience);
-    loop {
-        // Before looking, or what happens in between would be missed.
-        let mut stirred = pin!(ctx.app.stirred.notified());
-        stirred.as_mut().enable();
+    let seen = ctx.app.stirred.watch(Duration::from_millis(patience), || {
         let (state, agents) = ctx.app.read(|view| look(view, &asked))?;
-        if state != Settlement::WaitingForChildren || !ctx.app.hub.lock().knows(ctx.client) {
-            return Ok(Waited { state, timed_out: false, agents });
-        }
-        if timeout_at(end, stirred).await.is_err() {
-            return Ok(Waited { state, timed_out: true, agents });
-        }
-    }
+        let is_over = state != Settlement::WaitingForChildren || !ctx.app.hub.lock().knows(ctx.client);
+        Ok(((state, agents), is_over))
+    });
+    let ((state, agents), is_over) = seen.await?;
+    Ok(Waited { state, timed_out: !is_over, agents })
 }
 
 fn look(view: &View, asked: &WaitParams) -> Result<(Settlement, Vec<Child>)> {

@@ -5,27 +5,26 @@
 
 use super::{
     Away, Wish, ask, hear, moved, named, next, unread,
-    wire::{Asked, Before, Of, Page, Parent, Route, Start, Words},
+    wire::{Asked, Before, Of, Page, Parent, Route, Start, Started, Words},
 };
 use crate::{
     App,
     error::{Error, Result, refuse},
     group::{self, Member, ask as operations},
-    letters,
+    letters, projects,
     router::Ctx,
-    store::{Row, View},
+    store::{Document, Row, Tx, View},
     team::{
         asking::{made, may_write},
-        config, models,
+        models,
         spawn::{Wanted, may_spawn},
     },
-    titles, turns,
+    titles, turns, words,
 };
 use api::{
-    ThreadId,
+    ThreadId, Time,
     letters::{Address, Letter, LetterStatus, Origin},
-    projects::Project,
-    team::{Child, Models, ResultPage, ResultParams, ResultRef, SendParams, SpawnParams},
+    team::{Child, Config, Models, ResultPage, ResultParams, ResultRef, SendParams, SpawnParams},
     threads::Thread,
 };
 use serde::Serialize;
@@ -52,43 +51,32 @@ pub async fn spawn(ctx: Ctx, asked: SpawnParams, machine: &str) -> Result<Child>
     let wanted = Wanted { profile_id, model, effort, speed, ..Wanted::default() };
     let (route, profile) = route(app, &parent, &to, &wanted).await?;
     let title = title.or_else(|| titles::from_prompt(&task)).unwrap_or_default();
-    let own = app.read(|view| parent.project_id.map(|own| view.get::<Project>(own)).transpose())?;
+    let own = app.read(|view| projects::of(view, &parent))?;
     let from = Parent {
         thread_id: root,
-        title: parent.title.chars().take(200).collect(),
+        title: words::start(&parent.title, 200),
         project_id: own.as_ref().map(|own| own.id.to_string()).unwrap_or_default(),
         project: own.map(|own| own.name).unwrap_or_default(),
         incognito: parent.is_private().then_some(true),
     };
-    app.write_for(ctx.caller, Some(ctx.client), |tx| {
-        may_spawn(tx, tx.caller, root)?;
-        if turns::made::<ThreadId>(tx, Some(&id))?.is_some() {
-            refuse!("requestId already used for different content");
-        }
-        // The same request may have come twice at once.
-        if tx.find::<Away>(id.clone())?.is_some_and(|known| known.print != print) {
-            refuse!("requestId already used for different content");
-        }
-        let is_new = tx.find::<Away>(id.clone())?.is_none();
-        let away = Away {
-            id: id.clone(),
-            parent: root,
-            request: request_id.clone(),
-            print: print.clone(),
-            machine: to.card.core_id.clone(),
-            name: to.card.name.clone(),
-            child: None,
-            task: task.clone(),
-            title: title.clone(),
-            profile,
-            state: None,
-            at: 0,
-            made: tx.now,
-            seq: 0,
-            stop: None,
-        };
-        if is_new { tx.put(&away) } else { Ok(()) }
-    })?;
+    let away = Away {
+        id: id.clone(),
+        parent: root,
+        request: request_id.clone(),
+        print: print.clone(),
+        machine: to.card.core_id.clone(),
+        name: to.card.name.clone(),
+        child: None,
+        task: task.clone(),
+        title: title.clone(),
+        profile,
+        state: None,
+        at: 0,
+        made: Time(0),
+        seq: 0,
+        stop: None,
+    };
+    app.write_for(ctx.caller, Some(ctx.client), |tx| write_down(tx, away))?;
     let start = Start {
         parent: from,
         request_id,
@@ -103,6 +91,29 @@ pub async fn spawn(ctx: Ctx, asked: SpawnParams, machine: &str) -> Result<Child>
         route,
         permission_mode: parent.permission_mode,
     };
+    let started = begin(app, &to, id.clone(), start).await?;
+    let away = app.write(|tx| {
+        let away = hear(tx, &to, tx.get(id)?, started.child_id, started.at, Some(started.state))?;
+        moved(tx, root)?;
+        Ok(away)
+    })?;
+    away.shown()
+}
+
+/// The row of a child whose machine was not asked for it yet. The same request may have come twice at once.
+fn write_down(tx: &mut Tx, away: Away) -> Result<()> {
+    may_spawn(tx, tx.caller, away.parent)?;
+    let known = tx.find::<Away>(away.id())?;
+    if turns::made::<ThreadId>(tx, Some(&away.id))?.is_some()
+        || known.as_ref().is_some_and(|known| known.print != away.print)
+    {
+        refuse!("requestId already used for different content");
+    }
+    if known.is_none() { tx.put(&Away { made: tx.now, ..away }) } else { Ok(()) }
+}
+
+/// Has the other machine start the child of this row. If it says no, the name of the request is free again.
+async fn begin(app: &'static App, to: &Member, id: String, start: Start) -> Result<Started> {
     let name = &to.card.name;
     let wish = Wish {
         what: "run subagents for another machine",
@@ -113,24 +124,16 @@ pub async fn spawn(ctx: Ctx, asked: SpawnParams, machine: &str) -> Result<Child>
              --request-id answers it"
         ),
     };
-    let answer = ask::<operations::Start>(app, &to, &Asked::Start(Box::new(start)), wish).await;
-    let started = match answer.and_then(|started| started.ok_or_else(|| unread(&to))) {
-        Ok(started) => started,
-        Err(error) => {
-            app.write(|tx| match (&error, tx.find::<Away>(id.clone())?) {
-                // Nothing started, and the name of the request is free again.
-                (Error::Refused(_), Some(away)) if away.child.is_none() => tx.remove::<Away>(id).map(drop),
-                _ => group::call(tx, &to.card.core_id),
-            })?;
-            return Err(error);
-        }
+    let answer = ask::<operations::Start>(app, to, &Asked::Start(Box::new(start)), wish).await;
+    let error = match answer.and_then(|started| started.ok_or_else(|| unread(to))) {
+        Ok(started) => return Ok(started),
+        Err(error) => error,
     };
-    let away = app.write(|tx| {
-        let away = hear(tx, &to, tx.get(id)?, started.child_id, started.at, Some(started.state))?;
-        moved(tx, root)?;
-        Ok(away)
+    app.write(|tx| match (&error, tx.find::<Away>(id.clone())?) {
+        (Error::Refused(_), Some(away)) if away.child.is_none() => tx.remove::<Away>(id).map(drop),
+        _ => group::call(tx, &to.card.core_id),
     })?;
-    away.shown()
+    Err(error)
 }
 
 /// What tells one thing that was asked from another.
@@ -147,7 +150,7 @@ fn print(asked: &SpawnParams, to: &Member) -> Result<String> {
 /// What a child runs on there, and what its parent calls that. That of its parent is a wish, which the other machine
 /// comes as close to as it can. What an agent names is chosen among the models that are there.
 pub async fn route(app: &'static App, parent: &Thread, to: &Member, wanted: &Wanted) -> Result<(Route, String)> {
-    let config = app.read(|view| config(view, parent.id))?;
+    let config = app.read(|view| Config::of(view, parent.id))?;
     let strict = wanted.model.is_some() || wanted.effort.is_some() || wanted.speed.is_some();
     let chosen = if strict {
         let known = catalog(app, parent, to).await?;
@@ -181,7 +184,7 @@ async fn catalog(app: &'static App, parent: &Thread, to: &Member) -> Result<Mode
 /// What a child of a conversation here could run on there.
 pub async fn models(app: &'static App, root: ThreadId, machine: &str) -> Result<Models> {
     let (parent, to) = app.read(|view| Ok((view.get::<Thread>(root)?, named(view, machine, "delegation.models")?)))?;
-    let any_model = app.read(|view| config(view, root))?.any_model != Some(false);
+    let any_model = app.read(|view| Config::of(view, root))?.any_model != Some(false);
     Ok(Models { any_model, ..catalog(app, &parent, &to).await? })
 }
 
@@ -190,7 +193,7 @@ pub async fn models(app: &'static App, root: ThreadId, machine: &str) -> Result<
 pub async fn say(ctx: Ctx, away: Away, asked: SendParams) -> Result<Letter> {
     let SendParams { thread_id: root, to_thread_id: child, text, request_id } = asked;
     let (app, text, key) = (ctx.app, text.trim().to_string(), format!("{root}:{request_id}"));
-    let origin = if matches!(ctx.caller, crate::Caller::Agent(_)) { Origin::Agent } else { Origin::User };
+    let origin = if ctx.caller.is_agent() { Origin::Agent } else { Origin::User };
     let sent = app.write_for(ctx.caller, Some(ctx.client), |tx| {
         if let Some(letter) = made(tx, &key, &text, child)? {
             return Ok(Err(letter));
