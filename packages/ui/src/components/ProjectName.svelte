@@ -47,7 +47,7 @@
   .missing { display: flex; flex: none; color: var(--color-danger); }
   .fold-caret { color: var(--color-muted-foreground); }
   .host { display: flex; flex: none; color: var(--color-muted-foreground); }
-  .host-name { color: var(--color-muted-foreground); font-size: var(--text-xs); }
+  .host-name { color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 400; }
   /* The rows under it carry no machine icon, so the header says the machine is unreachable. */
   .host.away { color: var(--color-danger); }
 </style>

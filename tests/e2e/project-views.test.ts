@@ -222,6 +222,26 @@ test('phone reorders a project from its group on a short screen and manages no p
   expect(await keys()).toEqual([before[1]!, before[0]!, ...before.slice(2)]);
 }, 20_000);
 
+test("a phone's project head keeps both names on one line, and the display sheet stays opaque over the tab bar while it scrolls", async () => {
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 700, deviceScaleFactor: 1, mobile: true });
+  await page.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  await mobileAction(page, 'mobile-conversations');
+  await showThreadView(page, 'projects', 'mobile-');
+  await page.waitFor(`document.querySelectorAll('${id('mobile-project-group')}').length === 4`);
+  // The custom order adds a move button to each head, whose room the machine's name then gives up.
+  await setProjectOrder(page, 'recent', 'mobile-');
+  const heads = await page.evaluate<{ name: string; line: boolean; weight: string }[]>(`[...document.querySelectorAll('${id('mobile-project-group')} .names')].map(names => {
+    const [project, machine] = [...names.children].map(e => e.getBoundingClientRect());
+    return { name: names.children[1].textContent, line: machine.left >= project.right, weight: getComputedStyle(names.children[1]).fontWeight }; })`);
+  expect(heads.map(head => head.name).sort()).toEqual(['Builder', 'Builder', 'studio', 'studio']);
+  expect(heads.filter(head => !head.line || head.weight !== '400')).toEqual([]);
+  await openDisplayOptions(page, 'mobile-');
+  await page.waitFor(screensSettled);
+  expect(await page.evaluate(`(() => { const sheet = document.querySelector('${id('mobile-grouping-options-menu')}'); return [sheet.dataset.mobileSheet, sheet.hasAttribute('data-more-below'), getComputedStyle(sheet).maskImage]; })()`)).toEqual(['true', true, 'none']);
+  await closeDisplayOptions(page, 'mobile-');
+  await setProjectOrder(page, 'manual', 'mobile-');
+}, 20_000);
+
 test('phone folds a project from a tap on its header and finds it folded after a reload', async () => {
   await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await page.send('Emulation.setTouchEmulationEnabled', { enabled: true });

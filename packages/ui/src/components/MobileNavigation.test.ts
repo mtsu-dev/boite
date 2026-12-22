@@ -18,6 +18,7 @@ import { contextMenu } from '../lib/context-menu.svelte';
 import { announcements } from '../lib/announcements.svelte';
 import { machineFilter } from '../lib/machine-filter.svelte';
 import { answerBack } from '../lib/mobile-history';
+import { openContact } from '../lib/contacts.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
 let client: FakeClient;
@@ -117,6 +118,38 @@ for (const back of ['arrow', 'system'] as const) test(`Contacts goes back to the
     else button('contacts-leave').click();
     await settle();
     expect(current()).toBe(`mobile-${place}`);
+  }
+});
+
+for (const back of ['arrow', 'system'] as const) test(`a contact another machine holds goes back to Contacts, then to Mochis, by the ${back} back`, async () => {
+  await onPhone();
+  const remoteClient = new FakeClient({ delayMs: 0, coreId: 'fake-builder', coreName: 'Builder' });
+  const remote = new Store(); remote.machineId = 'http://builder.test'; remote.visible = false;
+  remote.attach(remoteClient); await remote.connect();
+  try {
+    workspace.machines = [{ id: 'local', label: 'Local', store }, { id: remote.machineId, label: 'Builder', store: remote }]; workspace.active = store;
+    // The page follows the machine on screen, as App.svelte gives it.
+    mounted = mount(MobileNavigation, { target: document.body, props: { get store() { return workspace.active; }, screen: 'threads' } });
+    await settle();
+    const button = (id: string) => document.querySelector<HTMLElement>(`[data-testid=mobile-${id}]`)!;
+    const goBack = async () => {
+      if (back === 'system') expect(answerBack()).toBe(true);
+      else button('contacts-leave').click();
+      await settle();
+    };
+    button('agents').click(); await settle();
+    button('contacts').click(); await settle();
+    // What a contact's row does: the switch shows the other machine's chat on its way to the contact.
+    const chat = vi.spyOn(remote, 'showChat');
+    await openContact(remote, 'core-chris'); await settle();
+    expect(chat).toHaveBeenCalled();
+    expect([workspace.active === remote, remote.page, remote.contact]).toEqual([true, 'home', 'core-chris']);
+    await goBack();
+    expect([remote.page, remote.contact]).toEqual(['home', null]);
+    await goBack();
+    expect(remote.page).toBe('agents');
+  } finally {
+    remote.detach(); remoteClient.close();
   }
 });
 

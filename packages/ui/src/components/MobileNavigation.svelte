@@ -283,15 +283,16 @@
   });
   /** Remember the tab under Contacts even when Settings covers Contacts in turn. */
   let contactsFromAgents = $state(false);
-  $effect.pre(() => {
-    const page = store.page;
-    if (page !== 'home' && page !== 'settings') contactsFromAgents = page === 'agents';
-  });
   /** A contact picked on the Contacts page goes back to it; one opened from elsewhere, to where it was opened. */
   let contactsListed = $state(false);
   $effect.pre(() => {
-    if (store.page === 'home') contactsListed ||= store.contact === null;
-    else if (store.page !== 'settings') contactsListed = false;
+    const page = store.page;
+    if (page === 'home') contactsListed ||= store.contact === null;
+    // A contact another machine holds passes through that machine's chat: Contacts is left once the switch lands elsewhere.
+    else if (page !== 'settings' && workspace.selecting === 0) {
+      contactsFromAgents = page === 'agents';
+      contactsListed = false;
+    }
   });
   const contactPicked = $derived(narrow.current && store.page === 'home' && !recover && contactsListed && store.contact !== null);
   $effect(() => { if (contactPicked) return mobileOverlay(leaveContacts); });
@@ -790,8 +791,9 @@
     .offline { padding: 0 12px 8px 40px; }
     .offline :global(.machine-offline) { font-size: var(--text-sm); }
     .project-heading .project-actions { flex: none; margin: -8px -8px -8px 0; color: var(--color-muted-foreground); }
-    /* The counters give way first, their words leaving whole (ProjectThreadCounters.svelte), as on the desktop's head. */
-    .project-heading :global(.counters) { flex: 0 1000 auto; min-width: min-content; margin: -8px 0; }
+    /* The desktop head's rule (Sidebar.svelte): the numbers keep their room, their words take what is left over the
+       names. Shrinking both from max-content lost the names a fraction of a pixel, and put the machine on a second line. */
+    .project-heading :global(.counters) { flex: 1000 0 min-content; max-width: max-content; margin: -8px 0; }
     /* The list's content box, the empty view a little above its centre, where the eye lands. */
     .activity-empty { display: grid; place-items: center; min-height: 100%; padding-bottom: 10%; }
     /* Under the Boite team's news, the line follows them as on the desktop page: the screen does not grow a scroll. */

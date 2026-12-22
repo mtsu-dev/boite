@@ -1,8 +1,6 @@
 export const strings = {
   mobile: {
     clearSearch: 'Clear search',
-    /** A narrow phone row's branch mark, which unfolds the branch's name under the row. */
-    /** Recent's filter: the conversations whose agent or sub-agents are still at work. */
     draftTitle: 'What would you like to do?', draftHint: 'Start a task, ask a question, or pick up your work.',
     pairTitle: 'Your Boite, on your phone',
     pairBody: 'On any of your machines, open Settings, Machines and updates, Add a device, then scan its QR code here.',
