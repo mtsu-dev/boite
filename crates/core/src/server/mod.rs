@@ -252,6 +252,14 @@ fn features() -> Map<String, serde_json::Value> {
         "deviceKeys",
         "settingsHome",
         "botsHome",
+        "botMove",
+        "botMoveQueue",
+        "botMoveBrain",
+        "threadMachineMove",
+        "messageSearch",
+        "deviceProjects",
+        "deviceAgentSettings",
+        "boiteInstructions",
     ]
     .into_iter()
     .map(|name| (name.to_string(), true.into()))
