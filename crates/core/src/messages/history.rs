@@ -1,6 +1,6 @@
 //! What was said before, told to an agent that was not there: its session is lost, was cut, or is another agent's.
 
-use super::{Place, texts};
+use super::{Place, stored};
 use crate::{
     attachments,
     error::Result,
@@ -76,7 +76,7 @@ fn entry(db: &Tx, message: i64, handover: &mut Handover) -> Result<String> {
 /// What a message says, as text that is not too long. Whoever reads it `here` can open its files.
 pub fn excerpt(db: &Db, message: i64, here: Option<&Tx>, is_cut: &mut bool) -> Result<String> {
     let mut said = vec![];
-    for (index, head) in texts(db, message)?.iter().enumerate() {
+    for (index, head) in stored(db, message)?.iter().enumerate() {
         let part = serde_json::from_str(head)?;
         // It was not given these, and can still open them.
         let at = here.map(|tx| attachments::path(tx, Place { message, index })).transpose()?.flatten();

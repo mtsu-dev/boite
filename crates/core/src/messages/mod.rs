@@ -70,11 +70,11 @@ pub fn publish(tx: &mut Tx, head: Head, parts: &[Part]) -> Result<Message> {
 
 /// The parts of a message as a page shows them.
 pub fn heads(db: &Db, message: i64) -> Result<Vec<Json<Part>>> {
-    Ok(texts(db, message)?.into_iter().map(Json::trusted).collect())
+    Ok(stored(db, message)?.into_iter().map(Json::trusted).collect())
 }
 
 /// The same, each as the text it is stored as.
-fn texts(db: &Db, message: i64) -> Result<Vec<String>> {
+fn stored(db: &Db, message: i64) -> Result<Vec<String>> {
     db.all("SELECT head FROM parts WHERE message = ?1 ORDER BY idx", [message], |row| row.get(0))
 }
 
