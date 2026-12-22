@@ -1,9 +1,9 @@
 //! The question an agent is asked once all that its conversation linked is merged or closed: is it done?
 
-use super::{Pulls, pulls, put};
+use super::Pulls;
 use crate::{
     error::Result,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     team, threads,
     timers::{self, Timer},
     turns,
@@ -50,7 +50,7 @@ fn is_wanted(db: &Db, thread: &Thread) -> Result<bool> {
 
 /// Asks in a moment, if there is something to ask.
 pub fn consider(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    if summary(&pulls(tx, thread)?).is_some() {
+    if summary(&Pulls::of(tx, thread)?).is_some() {
         timers::set(tx, &Timer::Settled(thread), tx.now + WAIT)?;
     }
     Ok(())
@@ -61,13 +61,13 @@ pub fn hint(tx: &mut Tx, thread: &Thread, pulls: &mut Pulls) -> Result<Option<St
     if summary(pulls).is_none() || !is_wanted(tx, thread)? {
         return Ok(None);
     }
-    pulls.asked = pulls.links.iter().map(|link| link.url.clone()).collect();
+    pulls.asked = pulls.urls();
     Ok(Some(format!("Every pull request of this thread is now merged or closed. {RULE}")))
 }
 
 pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
     let Some(thread) = tx.find::<Thread>(id)? else { return Ok(()) };
-    let mut pulls = pulls(tx, id)?;
+    let mut pulls = Pulls::of(tx, id)?;
     let Some(summary) = summary(&pulls) else { return Ok(()) };
     // It is considered again at the end of whatever goes on.
     let goes_on = thread.snoozed_until.is_some()
@@ -82,8 +82,8 @@ pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
     if goes_on || ended.is_none_or(|at| at + RECENT < tx.now) || !is_wanted(tx, &thread)? {
         return Ok(());
     }
-    pulls.asked = pulls.links.iter().map(|link| link.url.clone()).collect();
-    put(tx, id, &pulls)?;
+    pulls.asked = pulls.urls();
+    pulls.put(tx, id)?;
     let text = format!(
         "Boite: every pull request of this thread is now merged or closed ({summary}).\n{RULE}\nAnswer in one short \
          line: what remains when you keep it open, a few words otherwise."

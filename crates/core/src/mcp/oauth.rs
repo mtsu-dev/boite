@@ -5,6 +5,7 @@ use super::discover::{Desk, Found, sealed};
 use crate::{
     error::{Result, refuse},
     token, web,
+    words::escaped,
 };
 use base64::{
     Engine,
@@ -14,7 +15,7 @@ use hyper::{
     HeaderMap, Request,
     header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue},
 };
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
+use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -22,8 +23,6 @@ use std::collections::BTreeMap;
 
 /// It gives a token that can be renewed only to who asks for it in its own words.
 const GOOGLE: &str = "https://accounts.google.com";
-/// What a value in an address or a form keeps as it is.
-const PLAIN: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
 /// Boite, as one [desk](Desk) knows it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -125,7 +124,7 @@ pub fn pkce() -> (String, String) {
 }
 
 fn form(fields: &[(&str, &str)]) -> String {
-    let field = |(name, value): &(&str, &str)| format!("{name}={}", utf8_percent_encode(value, PLAIN));
+    let field = |(name, value): &(&str, &str)| format!("{name}={}", escaped(value));
     fields.iter().map(field).collect::<Vec<_>>().join("&")
 }
 
@@ -183,8 +182,7 @@ fn request(address: &str, client: &Client, fields: &[(&str, &str)]) -> Result<Re
     let secret = client.client_secret.as_deref();
     match (client.auth_method, secret) {
         (Method::ClientSecretBasic, Some(secret)) => {
-            let plain = |text| utf8_percent_encode(text, PLAIN).to_string();
-            let both = BASE64.encode(format!("{}:{}", plain(&client.client_id), plain(secret)));
+            let both = BASE64.encode(format!("{}:{}", escaped(&client.client_id), escaped(secret)));
             headers
                 .insert(AUTHORIZATION, HeaderValue::from_str(&format!("Basic {both}")).map_err(anyhow::Error::from)?);
         }

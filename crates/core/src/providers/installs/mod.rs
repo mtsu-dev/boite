@@ -19,7 +19,7 @@ use crate::{
     error::{Error, Result, log, refuse},
     router::Ctx,
     store::Db,
-    turns, web,
+    token, turns, web,
 };
 use api::installs::{CancelParams, InstallState, Named, Progress};
 use futures_util::FutureExt;
@@ -41,17 +41,23 @@ pub struct Attempt {
     work: Option<JoinHandle<()>>,
 }
 
+impl Attempt {
+    fn is_at_work(&self) -> bool {
+        operation(&self.state).is_some()
+    }
+}
+
 /// The installation at work, or the one that failed.
 pub fn attempt(app: &App, id: &str) -> Option<InstallState> {
     app.providers.attempts.lock().get(id).map(|attempt| attempt.state.clone())
 }
 
 pub fn is_at_work(app: &App, id: &str) -> bool {
-    attempt(app, id).is_some_and(|state| operation(&state).is_some())
+    app.providers.attempts.lock().get(id).is_some_and(Attempt::is_at_work)
 }
 
 pub fn are_at_work(app: &App) -> bool {
-    app.providers.attempts.lock().values().any(|attempt| operation(&attempt.state).is_some())
+    app.providers.attempts.lock().values().any(Attempt::is_at_work)
 }
 
 /// `None` for an agent Boite has no release of.
@@ -89,10 +95,10 @@ pub fn begin(app: &'static App, id: &str) -> Result<InstallState> {
         )
     };
     let mut attempts = app.providers.attempts.lock();
-    if attempts.get(id).is_some_and(|attempt| operation(&attempt.state).is_some()) {
+    if attempts.get(id).is_some_and(Attempt::is_at_work) {
         refuse!("{} is being installed already.", provider.name);
     }
-    let operation = String::from_utf8_lossy(&api::random::<20>("ins_")).into_owned();
+    let operation = token::id::<20>("ins_");
     let attempt = Installing { app, provider, operation, stop: Arc::default() };
     let state = attempt.downloading(&install, 0);
     let (stop, work) = (attempt.stop.clone(), tokio::spawn(attempt.run(install)));
@@ -130,7 +136,7 @@ pub async fn uninstall(ctx: Ctx, Named { provider_id: id }: Named) -> Result<Ins
     let provider = app.providers.get(&id)?;
     spawn_blocking(move || {
         let mut attempts = app.providers.attempts.lock();
-        if attempts.get(&id).is_some_and(|attempt| operation(&attempt.state).is_some()) {
+        if attempts.get(&id).is_some_and(Attempt::is_at_work) {
             refuse!("{} is being installed. Cancel that first.", provider.name);
         }
         attempts.remove(&id);

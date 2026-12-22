@@ -11,6 +11,7 @@ use crate::{
     policy,
     providers::{Provider, find::Program, learn, newest, reload},
     turns::{self, Update},
+    words,
 };
 use api::{installs::Phase, policy::Rule};
 use host::{Child, ChildId, Host, Output, Spec, Status};
@@ -113,7 +114,7 @@ fn finish(app: &'static App, id: &str, done: Result<()>) {
         other => other.problem().message,
     });
     app.providers.doing.lock().remove(id);
-    let now = app.providers.get(id).ok().and_then(|provider| provider.found.version.as_ref()?.text.clone());
+    let now = app.providers.get(id).ok().and_then(|provider| provider.found.says().map(String::from));
     let told = app.write(|tx| {
         let before = known(tx, id)?.job.and_then(|job| job.before);
         let update = match failed {
@@ -181,7 +182,7 @@ async fn start(app: &'static App, id: &str) -> Result<(Job, Child)> {
             Spec { program: program.path.clone(), args, ..Spec::default() }
         }
     };
-    let before = provider.found.version.as_ref().and_then(|version| version.text.clone());
+    let before = provider.found.says().map(String::from);
     let job = Job { child: Host::new_child()?, before, latest, package };
     app.write(|tx| {
         note(tx, id, |known| {
@@ -262,7 +263,7 @@ fn reason(words: &str) -> String {
     let sounds = ["fail", "error", "skipped", "unknown"];
     let line = lines.iter().find(|line| has(line, &named));
     let line = line.or_else(|| lines.iter().rfind(|line| has(line, &sounds))).or(lines.last());
-    line.map_or("nothing".into(), |line| line.chars().take(300).collect())
+    line.map_or("nothing".into(), |line| words::start(line, 300))
 }
 
 /// The version the agent says it is now, `None` when it does not start.
@@ -271,7 +272,7 @@ async fn version(app: &'static App, id: &str) -> Result<Option<String>> {
     for _ in 0..2 {
         spawn_blocking(move || reload(app)).await??;
         learn(app, app.providers.get(id)?.asks().into_iter().collect()).await?;
-        if let Some(version) = app.providers.get(id)?.found.version.as_ref().and_then(|version| version.text.clone()) {
+        if let Some(version) = app.providers.get(id)?.found.says().map(String::from) {
             return Ok(Some(version));
         }
     }

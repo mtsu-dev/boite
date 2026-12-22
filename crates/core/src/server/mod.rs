@@ -268,7 +268,7 @@ impl Server {
                 reply(StatusCode::FORBIDDEN, &json!({ "error": "forbidden" }))
             }
             (_, path) if path.starts_with(relay::ROUTE) => relay::answer(self, request, from, door).await,
-            (_, path) if path.starts_with(browser::ROUTE) => {
+            (_, path) if path.starts_with(api::browser::STREAM) => {
                 let shown = self.trusts(request.headers()).then(|| browser::upgrade(self.app, &mut request, door));
                 shown
                     .flatten()

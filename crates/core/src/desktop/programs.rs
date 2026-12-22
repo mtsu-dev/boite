@@ -4,6 +4,7 @@ use super::{Desktop, alone, close, edit};
 use crate::{
     App,
     error::{Result, log, refuse},
+    words,
 };
 use anyhow::{bail, ensure};
 use api::{
@@ -104,7 +105,7 @@ pub async fn start(
     host::private_folder(&logs)?;
     let log = logs.join(format!("{}-{}.log", started_at.0, desktop.programs.len()));
     let file = host::private_file(&log)?;
-    let command = words.join(" ").chars().take(200).collect();
+    let command = words::start(&words.join(" "), 200);
     let mut words = words.into_iter();
     let name = words.next().unwrap_or_default();
     let (program, args) = match desktop.kind {

@@ -3,7 +3,7 @@
 
 use crate::{
     error::{Result, refuse},
-    search,
+    search, words,
 };
 use api::{
     Time,
@@ -23,7 +23,7 @@ pub fn new(title: String, kind: Origin, origin: Option<String>) -> Document {
     Document {
         version: 1,
         slug: String::new(),
-        title: title.chars().take(160).collect(),
+        title: words::start(&title, 160),
         description: None,
         tokens_file: "tokens.css".into(),
         frames: vec![],

@@ -1,11 +1,11 @@
 //! Whether a conversation can go on, as far as the plan that pays for it is known.
 
-use super::{Haste, Reading, document, read};
+use super::{Haste, Reading, read};
 use crate::{
     App,
     error::Result,
     gateway::{self, quotas},
-    store::Db,
+    store::{Db, Document},
 };
 use api::{
     Time,
@@ -50,7 +50,7 @@ pub fn known(db: &Db, app: &App, thread: &Thread) -> Result<Room> {
         let pools = quotas::kept(db)?.providers;
         return Ok(pool(&pools, &thread.provider_id, speaks, model, Time::now()));
     }
-    let reading: Reading = db.document(&document(thread.account_id))?;
+    let reading = Reading::of(db, thread.account_id)?;
     if reading.error.is_some() {
         return Ok(Room::Unknown);
     }

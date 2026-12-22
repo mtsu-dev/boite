@@ -11,6 +11,7 @@ use super::{
 use crate::{
     error::{Result, refuse},
     store::{Tx, View},
+    token,
 };
 use api::{
     Time,
@@ -210,7 +211,7 @@ impl List {
     fn new_id(&self) -> Result<String> {
         let known = format!("{}\n{}", folder::file(&self.path.with_file_name(ARCHIVE))?, self.lines.join("\n"));
         loop {
-            let id = String::from_utf8_lossy(&api::random::<4>("")).to_lowercase();
+            let id = token::id::<4>("").to_lowercase();
             if !known.contains(&format!("[{id}]")) {
                 return Ok(id);
             }

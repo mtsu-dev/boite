@@ -20,7 +20,7 @@ use crate::{
     mochis::{self, Mochi, away},
     router::{Ctx, Routes},
     store::{Db, Tx},
-    threads, turns,
+    threads, token, turns,
 };
 use api::{
     MochiId, ThreadId,
@@ -125,7 +125,7 @@ fn wish(tx: &mut Tx, asked: MochiMoveParams) -> Result<Move> {
         };
     }
     let to = Target { core_id, machine: member.card.name, project_id: String::new(), project: String::new() };
-    let request = asked.request_id.unwrap_or_else(|| String::from_utf8_lossy(&api::random::<24>("mov_")).into());
+    let request = asked.request_id.unwrap_or_else(|| token::id::<24>("mov_"));
     if request.trim().is_empty() || request.chars().count() > 160 {
         return Err(Error::Invalid("requestId: expected 1 to 160 characters".into()));
     }

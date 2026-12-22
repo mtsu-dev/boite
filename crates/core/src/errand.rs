@@ -4,6 +4,9 @@ use crate::{App, error::Result};
 use host::{Child, Host, Output, Spec};
 use std::{collections::VecDeque, time::Duration};
 
+/// The longest line, in bytes. What comes after it is another one: a program that never ends its line fills no memory.
+const LONGEST: usize = 16 << 20;
+
 /// Its process ends when this is dropped.
 pub struct Errand {
     /// Taken only by `drop`.
@@ -59,11 +62,7 @@ impl Errand {
     }
 
     fn read(&mut self, stream: usize, bytes: &[u8]) {
-        let open = &mut self.open[stream];
-        open.extend_from_slice(bytes);
-        let whole = open.iter().rposition(|byte| *byte == b'\n').map_or(0, |end| end + 1);
-        let lines: Vec<u8> = open.drain(..whole).collect();
-        self.said.extend(String::from_utf8_lossy(&lines).lines().map(|line| said(stream, line)));
+        self.said.extend(lines(&mut self.open[stream], bytes).lines().map(|line| said(stream, line)));
     }
 
     /// What it was still writing is a line as well.
@@ -76,6 +75,14 @@ impl Errand {
     }
 }
 
+/// The whole lines among what was `open` and the `bytes` that follow. The rest stays open.
+fn lines(open: &mut Vec<u8>, bytes: &[u8]) -> String {
+    let whole = bytes.iter().rposition(|byte| *byte == b'\n').map_or(0, |end| open.len() + end + 1);
+    open.extend_from_slice(bytes);
+    let whole = if open.len() - whole > LONGEST { open.len() } else { whole };
+    String::from_utf8_lossy(&open.drain(..whole).collect::<Vec<_>>()).into()
+}
+
 fn said(stream: usize, line: &str) -> Said {
     if stream == 0 { Said::Line(line.into()) } else { Said::Complaint(line.into()) }
 }
@@ -86,5 +93,20 @@ impl Drop for Errand {
             child.kill(Duration::ZERO);
             child.forget();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_that_never_ends_is_cut() {
+        let mut open = vec![];
+        assert_eq!(lines(&mut open, b"one\ntwo\nth"), "one\ntwo\n");
+        assert_eq!(lines(&mut open, b"ree\n"), "three\n");
+        assert_eq!(lines(&mut open, &vec![b'a'; LONGEST]), "");
+        assert_eq!(lines(&mut open, b"a").len(), LONGEST + 1);
+        assert!(open.is_empty());
     }
 }

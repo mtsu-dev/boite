@@ -4,6 +4,7 @@ use super::{edit, named};
 use crate::{
     error::{Error, Result, refuse},
     store::Tx,
+    token,
 };
 use api::{
     DONE, Done,
@@ -34,7 +35,7 @@ pub fn add_category(tx: &mut Tx, AddCategoryParams { name }: AddCategoryParams) 
     if let Some(known) = same(&all, &name) {
         return Ok(known.clone());
     }
-    let category = Category { id: String::from_utf8_lossy(&api::random::<24>("cat_")).into(), name };
+    let category = Category { id: token::id::<24>("cat_"), name };
     all.push(category.clone());
     categories(tx, all)?;
     Ok(category)

@@ -4,7 +4,7 @@
 //! who allowed a picture did not allow a live view. It closes with an answer, when its time is over, when its
 //! conversation is put away, and when nobody waits for it any more.
 
-use super::{allowlist, apps, key, process};
+use super::{apps, key, process};
 use crate::{
     App, artifacts,
     error::{Error, Result, refuse},
@@ -12,13 +12,13 @@ use crate::{
     push,
     router::Ctx,
     snooze,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     team,
     threads::count_asks,
 };
 use api::{
-    DONE, Done, MessageId, RequestId, ThreadId, Time,
-    messages::{Head, MessageState, Part, Role},
+    DONE, Done, RequestId, ThreadId, Time,
+    messages::Part,
     threads::Thread,
     windows::{AllowedApp, Answer, Ask, CaptureKind, ConsentParams, PATIENCE},
 };
@@ -35,8 +35,9 @@ struct Card {
 }
 
 /// Those of a conversation.
-fn document(thread: ThreadId) -> String {
-    format!("window-cards/{thread}")
+impl Document for Vec<Card> {
+    const NAME: &'static str = "window-cards";
+    type Id = ThreadId;
 }
 
 /// Asks a person, and waits for the answer. Gives whether the project allows the program from now on.
@@ -69,19 +70,19 @@ pub async fn ask(ctx: Ctx, thread: &Thread, window: &Window, kind: CaptureKind) 
 }
 
 fn find(db: &Db, thread: ThreadId, id: RequestId) -> Result<Option<Card>> {
-    let cards: Vec<Card> = db.document(&document(thread))?;
+    let cards = Vec::<Card>::of(db, thread)?;
     Ok(cards.into_iter().find(|card| card.ask.request_id == id))
 }
 
 /// How many cards wait for the person.
 pub fn waiting(db: &Db, thread: ThreadId) -> Result<usize> {
-    let cards: Vec<Card> = db.document(&document(thread))?;
+    let cards = Vec::<Card>::of(db, thread)?;
     Ok(cards.iter().filter(|card| card.ask.answer.is_none()).count())
 }
 
 /// Opens a card, or joins the one that asks the same already.
 fn open(tx: &mut Tx, thread: &Thread, window: &Window, kind: CaptureKind) -> Result<Ask> {
-    let mut cards: Vec<Card> = tx.document(&document(thread.id))?;
+    let mut cards = Vec::<Card>::of(tx, thread.id)?;
     let asks_it = |ask: &Ask| ask.answer.is_none() && ask.kind == kind && key(&ask.path) == key(&window.path);
     if let Some(card) = cards.iter().find(|card| asks_it(&card.ask)) {
         return Ok(card.ask.clone());
@@ -98,13 +99,11 @@ fn open(tx: &mut Tx, thread: &Thread, window: &Window, kind: CaptureKind) -> Res
         answer: None,
     };
     let turn_id = artifacts::last_turn(tx, thread.id)?;
-    let (role, state) = (Role::Assistant, MessageState::Complete);
-    let head = Head { id: MessageId::new(), thread_id: thread.id, turn_id, role, state, created_at: tx.now };
-    let place = Place { message: messages::add(tx, head, &[Part::WindowConsent(ask.clone())])?, index: 0 };
+    let place = messages::card(tx, thread.id, turn_id, Part::WindowConsent(ask.clone()))?;
     push::capture(tx, thread.id, &ask)?;
     snooze::end(tx, thread.id)?;
     cards.push(Card { ask: ask.clone(), place });
-    tx.put_document(&document(thread.id), &cards)?;
+    cards.put(tx, thread.id)?;
     count_asks(tx, thread.id)?;
     Ok(ask)
 }
@@ -121,7 +120,7 @@ pub fn answer(tx: &mut Tx, asked: ConsentParams) -> Result<Done> {
         let (Ask { path, process, .. }, mut apps) = (card.ask, apps(tx, project)?);
         if !apps.iter().any(|app| key(&app.path) == key(&path)) {
             apps.push(AllowedApp { path, process, added_at: tx.now });
-            tx.put_document(&allowlist(project), &apps)?;
+            apps.put(tx, project)?;
         }
     }
     close(tx, thread_id, answer, |ask| ask.request_id == request_id)?;
@@ -130,13 +129,13 @@ pub fn answer(tx: &mut Tx, asked: ConsentParams) -> Result<Done> {
 
 /// Writes on the cards that still wait how it went, and tells whoever waits for them.
 fn close(tx: &mut Tx, thread: ThreadId, now: Answer, which: impl Fn(&Ask) -> bool) -> Result<()> {
-    let mut cards: Vec<Card> = tx.document(&document(thread))?;
+    let mut cards = Vec::<Card>::of(tx, thread)?;
     for card in cards.iter_mut().filter(|card| card.ask.answer.is_none() && which(&card.ask)) {
         card.ask.answer = Some(now);
         messages::edit(tx, card.place, |part| *part = Part::WindowConsent(card.ask.clone()))?;
     }
     if !cards.is_empty() {
-        tx.put_document(&document(thread), &cards)?;
+        cards.put(tx, thread)?;
         count_asks(tx, thread)?;
         tx.then(|app| app.windows.cards.ring());
     }
@@ -146,12 +145,9 @@ fn close(tx: &mut Tx, thread: ThreadId, now: Answer, which: impl Fn(&Ask) -> boo
 /// Nobody waits for a card any more.
 fn forget(tx: &mut Tx, thread: ThreadId, id: RequestId) -> Result<()> {
     close(tx, thread, Answer::Expired, |ask| ask.request_id == id)?;
-    let mut cards: Vec<Card> = tx.document(&document(thread))?;
+    let mut cards = Vec::<Card>::of(tx, thread)?;
     cards.retain(|card| card.ask.request_id != id);
-    if cards.is_empty() {
-        return tx.execute("DELETE FROM documents WHERE id = ?1", [document(thread)]).map(drop);
-    }
-    tx.put_document(&document(thread), &cards)
+    if cards.is_empty() { Vec::<Card>::forget(tx, thread) } else { cards.put(tx, thread) }
 }
 
 pub fn close_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
@@ -161,10 +157,10 @@ pub fn close_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 /// The agents that waited are gone with the core they asked.
 pub fn recover(app: &'static App) -> Result<()> {
     app.write(|tx| {
-        let threads = "SELECT substr(id, 14) FROM documents WHERE id LIKE 'window-cards/%'";
-        for thread in tx.all(threads, [], |row| row.get(0))? {
+        for thread in Vec::<Card>::ids(tx)? {
             close_all(tx, thread)?;
+            Vec::<Card>::forget(tx, thread)?;
         }
-        tx.execute("DELETE FROM documents WHERE id LIKE 'window-cards/%'", []).map(drop)
+        Ok(())
     })
 }

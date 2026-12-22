@@ -207,7 +207,7 @@ fn tell(tx: &mut Tx, thread: ThreadId, request: &str, event: Event) -> Result<()
     let mut now = Move { state, ..before.clone() };
     // One request makes one mochi, however often it is sent.
     if step == Step::Send && now.mochi.is_none() {
-        now.request = String::from_utf8_lossy(&api::random::<23>("tm_")).into();
+        now.request = token::id::<23>("tm_");
     }
     if now.state != before.state {
         let was_locked = is_locked(&tx.get(thread)?);

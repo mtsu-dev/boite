@@ -6,6 +6,7 @@ use crate::{
     error::Result,
     limits::{self, Haste},
     store::{Db, Tx},
+    words,
 };
 use api::{
     Time,
@@ -133,7 +134,7 @@ type When<'a> = &'a dyn Fn(&Value) -> Option<Time>;
 
 fn word(value: &Value) -> Option<String> {
     let text = value.as_str()?.trim();
-    (!text.is_empty()).then(|| text.chars().take(300).collect())
+    (!text.is_empty()).then(|| words::start(text, 300))
 }
 
 fn pool(row: &Value, before: &[Pool], when: When) -> Option<Pool> {

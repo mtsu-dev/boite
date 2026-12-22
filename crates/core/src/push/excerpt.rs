@@ -1,5 +1,7 @@
 //! What an agent wrote, as one line of a notification: no markup, cut at a word.
 
+use crate::words;
+
 /// About two lines on a locked phone.
 const LONGEST: usize = 140;
 /// Nothing after this much is read.
@@ -7,7 +9,7 @@ const SOURCE: usize = 4000;
 const STOPS: [char; 6] = ['.', '!', '?', ':', ';', '\u{2026}'];
 
 pub fn excerpt(markdown: &str) -> String {
-    let source: String = markdown.chars().take(SOURCE).collect();
+    let source = words::start(markdown, SOURCE);
     let mut plain = String::new();
     let mut apart = false;
     for line in unfence(&source).lines() {

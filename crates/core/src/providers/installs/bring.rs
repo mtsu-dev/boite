@@ -4,7 +4,7 @@
 use super::{super::file::Install, Shelf, unpack};
 use crate::{
     error::{Error, Result, log, refuse},
-    web,
+    token, web,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -121,7 +121,7 @@ fn digest(file: &Path) -> io::Result<String> {
     let (mut file, mut hash, mut block) = (File::open(file)?, Sha256::new(), vec![0; 1 << 20]);
     loop {
         match file.read(&mut block)? {
-            0 => return Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()),
+            0 => return Ok(token::hex(hash.finalize())),
             read => hash.update(&block[..read]),
         }
     }

@@ -15,6 +15,7 @@ use crate::{
     error::{Error, Result, refuse},
     files, markup,
     router::{Ctx, Routes},
+    token,
 };
 use api::{
     ThreadId, Time,
@@ -288,7 +289,7 @@ impl Desk {
             }
             let Some(mut one) = asked.annotation else { return Ok(()) };
             if !document::is_id(&one.id) {
-                one.id = String::from_utf8_lossy(&api::random::<16>("pin_")).into();
+                one.id = token::id::<16>("pin_");
             }
             known.sign(folder, &mut one, author);
             let before = said.iter_mut().find(|before| before.id == one.id);

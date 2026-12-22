@@ -16,7 +16,7 @@ const LONGEST: usize = 64;
 /// What a client says of itself in its hello. Only an app of Boite's counts: a command or a test says nothing of where
 /// the person is.
 pub fn of(caller: Caller, client: &Named, near: bool) -> Option<SentFrom> {
-    let is_app = matches!(&*client.name, "shell" | "pwa") && !matches!(caller, Caller::Agent(_));
+    let is_app = matches!(&*client.name, "shell" | "pwa") && !caller.is_agent();
     let said = client.device.as_deref().map(|device| device.replace(char::is_control, "").trim().to_string());
     let named = said.filter(|device| (1..=LONGEST).contains(&device.chars().count()));
     let device = named.or_else(|| (client.name == "shell" && near).then(machine_name));

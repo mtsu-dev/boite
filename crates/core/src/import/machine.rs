@@ -4,7 +4,7 @@
 //! The old Boite may still run beside this one. So whatever opens this machine to others, shares something or acts on
 //! what both have stays off until a person turns it on here, and the log says what that is.
 
-use super::{Old, is_new, mark, used};
+use super::{Old, is_new, mark, rows};
 use crate::{
     brain,
     devices::{self, Paired},
@@ -45,7 +45,7 @@ const DEVICES: &str = "
 
 /// The turns that no conversation has any more, and those of the ones that stay there, as `usage::keep` leaves a turn.
 fn spent() -> String {
-    let usage = used("provider");
+    let usage = rows::used("provider");
     format!(
         "WITH left_there AS (SELECT threads.id, provider_id, model
              FROM threads LEFT JOIN projects ON projects.id = project_id

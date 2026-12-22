@@ -4,7 +4,7 @@
 use crate::{
     App,
     error::{Result, log, refuse},
-    threads,
+    threads, token,
 };
 use api::{
     projects::{Project, ProjectKind},
@@ -28,7 +28,7 @@ pub fn folder(app: &App, project: &Project, asked: &CreateParams) -> Result<Stri
     if asked.cwd.is_some() || asked.worktree.is_some() {
         refuse!("An incognito conversation works in a folder that Boite makes for it, and nowhere else.");
     }
-    let folder = root(app).join(String::from_utf8_lossy(&api::random::<8>("")).as_ref());
+    let folder = root(app).join(token::id::<8>(""));
     fs::create_dir_all(&folder)?;
     Ok(folder.to_string_lossy().into())
 }

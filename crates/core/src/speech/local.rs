@@ -5,7 +5,7 @@ use super::sound::{form, length};
 use crate::{
     App,
     error::{Error, Result, refuse},
-    web,
+    token, web, words,
 };
 use anyhow::anyhow;
 use api::speech::{Config, Heard, TranscribeParams};
@@ -150,8 +150,7 @@ impl Slot {
         unwanted.as_mut().enable();
         let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?.local_addr()?.port();
         // It answers every page of a browser, and one of its words changes the model: no page knows this name.
-        let letters: [u8; 24] = api::random("");
-        let path = format!("/{}", String::from_utf8_lossy(&letters));
+        let path = format!("/{}", token::id::<24>(""));
         let (listens, model) = (port.to_string(), program.model.to_string_lossy());
         let threads = threads();
         let args = ["-m", &model, "-t", &threads, "-ng", "-nt", "--host", "127.0.0.1", "--port", &listens];
@@ -206,7 +205,7 @@ async fn load(child: &mut Child, port: u16) -> Result<(), String> {
                     let text = String::from_utf8_lossy(&bytes).to_lowercase();
                     let is_one = |line: &&str| ["error", "failed", "couldn't"].iter().any(|word| line.contains(word));
                     if let Some(line) = text.lines().rfind(is_one) {
-                        complaint = line.trim().trim_end_matches('.').chars().take(300).collect();
+                        complaint = words::start(line.trim().trim_end_matches('.'), 300);
                     }
                 }
                 Output::Exited(_) if complaint.is_empty() => return Err("it ended at once".into()),

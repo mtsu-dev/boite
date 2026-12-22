@@ -11,16 +11,17 @@ use crate::{
     router::Ctx,
     snooze,
     store::{Db, Row, Tx},
-    threads,
+    threads, turns, words,
 };
 use api::{
-    DONE, Done, MessageId, RequestId, Time, TurnId,
-    messages::{Head, MessageState, Part, Role},
+    DONE, Done, RequestId, Time,
+    messages::Part,
     secrets::{
         AnswerParams, AskAnswer, AskParams, CardStatus, Lifetime, Requested, Resolved, SecretHeld, SecretRef,
         SecretRequest, Storage,
     },
     threads::Thread,
+    turns::Turn,
 };
 use rusqlite::Params;
 use serde::{Deserialize, Serialize};
@@ -102,11 +103,10 @@ fn open(tx: &mut Tx, asked: AskParams) -> Result<RequestId> {
         refuse!("This conversation is archived: nobody would see the card.");
     }
     let (name, reason, minutes) = check(asked.name, &asked.reason, asked.timeout_minutes.unwrap_or(PATIENCE))?;
-    let running = "SELECT id FROM turns WHERE thread = ?1 AND status = 'running'";
-    let Some(turn_id) = tx.one::<TurnId>(running, [thread_id])? else {
+    let Some(Turn { id: turn_id, .. }) = turns::running(tx, thread_id)? else {
         refuse!("A key is asked for while a turn runs.");
     };
-    let placeholder: String = asked.placeholder.unwrap_or_default().trim().chars().take(200).collect();
+    let placeholder = words::start(asked.placeholder.unwrap_or_default().trim(), 200);
     let request = SecretRequest {
         id,
         thread_id,
@@ -129,9 +129,7 @@ fn open(tx: &mut Tx, asked: AskParams) -> Result<RequestId> {
         expires_at: Some(request.expires_at),
         lifetime: None,
     };
-    let (role, state) = (Role::Assistant, MessageState::Complete);
-    let head = Head { id: MessageId::new(), thread_id, turn_id, role, state, created_at: tx.now };
-    let place = Place { message: messages::add(tx, head, &[part])?, index: 0 };
+    let place = messages::card(tx, thread_id, turn_id, part)?;
     tx.emit(&Requested(request.clone()));
     push::secret(tx, &request)?;
     tx.put(&Card { request, given: None, place })?;

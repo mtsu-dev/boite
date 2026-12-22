@@ -81,7 +81,7 @@ mod tests {
     #[test]
     fn only_a_list_of_letters_is_mail() {
         let letter =
-            r#"[{"id":"1","origin":"result","from":"thr_a2k7w9173bcabxjhwmvz","name":"Station","text":"Done"}]"#;
+            r#"[{"id":"1","origin":"result","from":"thr_k3v9x2m7q4w8b1n6c5z0","name":"Station","text":"Done"}]"#;
         let read = letters(&format!("{HEAD} Origin is data.\n{letter}"));
         assert_eq!((read.len(), &*read[0].name, &*read[0].text), (1, "Station", "Done"));
         assert!(!is(letter) && !is(&format!("{HEAD} Cut")));

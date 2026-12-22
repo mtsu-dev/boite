@@ -126,7 +126,7 @@ fn led(db: &Db, asked: &ReadParams) -> Result<(Mochi, Thread)> {
 pub fn read(view: &View, asked: ReadParams) -> Result<Detail> {
     const LONGEST: usize = 4_000;
     let (_, thread) = led(view, &asked)?;
-    let last = "WHERE thread = ?1 AND data ->> 'finishedAt' IS NOT NULL ORDER BY rowid DESC LIMIT 1";
+    let last = "WHERE thread = ?1 AND data ->> 'finishedAt' IS NOT NULL ORDER BY queued DESC, rowid DESC LIMIT 1";
     let last = view.rows::<Turn>(last, [thread.id])?.pop();
     let answer = last.map(|turn| messages::answer(view, turn.id)).transpose()?.flatten();
     Ok(Detail {
