@@ -6,7 +6,7 @@ use crate::{
     internet::Internet,
 };
 use api::{
-    Empty,
+    Empty, Time,
     messages::{self, Role},
     questions, threads,
     turns::TurnStatus,
@@ -240,6 +240,30 @@ async fn a_core_that_does_not_come_up_gives_the_place_back() {
     answer(&mut core, &thread, "yes").await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
     assert_eq!(core.last_words(thread.id).await, "yes\n");
+    core.stop().await;
+}
+
+/// One that ends at once says which release was brought.
+#[tokio::test]
+async fn what_the_channel_has_by_then_is_what_comes() {
+    let place = Installed::new().await;
+    let mut core = place.start(&[], &[]).await;
+    let ship = |version: &str| place.ship("boite3", version, b"#!/bin/sh\nexit 3\n", json!({}));
+    for (later, brought) in [(None, NEW), (Some("3.2.0"), "3.2.0")] {
+        ship(NEW);
+        assert_eq!(status(&core, true).await.version.as_deref(), Some(NEW));
+        match later {
+            Some(version) => ship(version),
+            None => place.web.put(&feed("boite3"), "not for now"),
+        }
+        // Too long ago to be sure, and too soon for Boite to look by itself.
+        let before = Time::now().0 - 120_000;
+        let old = "UPDATE documents SET data = json_set(data, '$.checked_at', ?1) WHERE id = 'update'";
+        assert_eq!(place.folder.journal().execute(old, [before]).unwrap(), 1);
+        install(&core, NEW).await;
+        core.follow(&place.folder).await;
+        stands(&core, &format!("Boite {brought} did not start, so this one goes on: ")).await;
+    }
     core.stop().await;
 }
 

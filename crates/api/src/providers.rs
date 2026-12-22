@@ -77,6 +77,9 @@ pub struct ProbeParams {
     /// Ask the agent, and answer with what is known meanwhile.
     #[serde(default)]
     pub revalidate: bool,
+    /// The model that a conversation is on, for what its agent only says of it when it starts on it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub model: Option<String>,
 }
 
 /// The models an agent offers an account, as of some moment.

@@ -166,6 +166,7 @@ async fn the_agent_is_asked_for_its_models_once() {
         account_id,
         refresh,
         revalidate: false,
+        model: None,
     };
     let names = |catalog: &providers::Catalog| -> Vec<String> {
         catalog.models.read().unwrap().into_iter().map(|model| model.name).collect()

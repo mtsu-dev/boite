@@ -305,12 +305,22 @@ pub struct ModelsParams {
     pub refresh: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Models {
     pub any_model: bool,
     pub choices: Vec<ModelChoice>,
+    /// Those that their agent no longer offers and still runs. The core alone knows them.
+    #[serde(skip)]
+    pub older: Vec<ModelChoice>,
     pub unavailable: Vec<Unavailable>,
+}
+
+impl Models {
+    /// Everything that a full name finds.
+    pub fn all(&self) -> impl Iterator<Item = &ModelChoice> {
+        self.choices.iter().chain(&self.older)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

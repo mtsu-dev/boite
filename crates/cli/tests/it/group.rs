@@ -2,7 +2,7 @@
 //! where it is installed: the machines of a group do not change on the same day.
 
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, words},
     devices::{Browser, Phone, delivery, knock, set},
     workspace::{ask, fetch, refused},
 };
@@ -108,7 +108,7 @@ async fn write((near, from): (&mut Core, &End), (far, to): (&mut Core, &End), te
     };
     let sent = near.call::<AsItIs<talk::Send>>(params.clone()).await;
     far.hear::<Finished>(|event| event.0.thread_id == to.thread).await;
-    let heard = far.last_words(to.thread).await;
+    let heard = words(&far.first_messages(to.thread).await.last().unwrap().parts);
     assert!(heard.contains(text) && heard.contains("\"relation\":\"another machine\""), "{heard}");
     let again = near.call::<AsItIs<talk::Send>>(params).await;
     assert_eq!(again["id"], sent["id"], "the same request is the same letter");
@@ -341,7 +341,7 @@ async fn a_letter_waits_for_a_machine_that_is_off() {
     std::fs::write(folders[1].path().join("project/film.mp4"), film).unwrap();
     let turn = guest.prompt(far.thread, "/run boite attach film.mp4").await.id;
     guest.finished(turn).await;
-    let messages = guest.messages(far.thread).await;
+    let messages = guest.first_messages(far.thread).await;
     let letters = messages.iter().filter(|message| message.head.role == api::messages::Role::System).count();
     assert_eq!(letters, 1, "it came once");
     let film = messages.iter().find_map(|message| match message.parts.last()?.read().ok()? {

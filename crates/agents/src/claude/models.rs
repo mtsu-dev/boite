@@ -6,6 +6,10 @@ use serde_json::Value;
 
 const FAMILIES: [&str; 4] = ["Fable", "Haiku", "Opus", "Sonnet"];
 
+/// The first version of each family that Claude Code starts at `medium`. Those before start at `high`.
+const MEDIUM_SINCE: [(&str, (u32, u32)); 4] =
+    [("fable", (5, 2)), ("haiku", (5, 5)), ("opus", (5, 5)), ("sonnet", (5, 5))];
+
 /// Each under its full name: the short ones mean another model with the next version.
 pub fn listed(rows: &[Value]) -> Vec<Model> {
     let mut models = Vec::<Model>::new();
@@ -27,7 +31,7 @@ fn model(id: &str, row: &Value) -> Model {
     if row["supportsAdaptiveThinking"] == true {
         levels.push(Choice::named(ULTRATHINK));
     }
-    let default = levels.iter().find(|level| level.id == "high").or(levels.first()).map(|level| level.id.clone());
+    let default = start(id, &levels);
     Model {
         id: id.into(),
         name: if id.contains("[1m]") { format!("{name} (1M)") } else { name },
@@ -35,6 +39,22 @@ fn model(id: &str, row: &Value) -> Model {
         speeds: (row["supportsFastMode"] == true).then(|| Choice::named("fast")).into_iter().collect(),
         ..Model::default()
     }
+}
+
+/// The level a model starts on, of those it has. Claude Code does not list it: this is what its version 2.1.355 sets
+/// when nothing is chosen.
+pub fn start(id: &str, levels: &[Choice]) -> Option<String> {
+    let id = id.to_lowercase();
+    let words: Vec<_> = id.split(['-', '.', '[', '/']).collect();
+    // A longer number is the date of a release.
+    let number = |at: usize| words.get(at).filter(|word| word.len() < 3)?.parse::<u32>().ok();
+    let is_before = |(family, since): &(&str, (u32, u32))| {
+        let at = words.iter().position(|word| word == family);
+        at.and_then(|at| Some((number(at + 1)?, number(at + 2).unwrap_or(0)))).is_some_and(|version| version < *since)
+    };
+    let wanted = if MEDIUM_SINCE.iter().any(is_before) { ["high", "medium"] } else { ["medium", "high"] };
+    let level = wanted.iter().find_map(|wanted| levels.iter().find(|level| level.id == *wanted));
+    level.or(levels.first()).map(|level| level.id.clone())
 }
 
 fn efforts(levels: &Value) -> Vec<Choice> {
@@ -73,5 +93,26 @@ mod tests {
         let levels: Vec<_> = effort.levels.iter().map(|level| &*level.id).collect();
         assert_eq!((levels, effort.default.as_deref()), (vec!["low", "high", "ultrathink"], Some("high")));
         assert_eq!((models[0].speeds.len(), models[1].effort.is_none()), (1, true));
+    }
+
+    #[test]
+    fn a_model_starts_where_claude_code_starts_it() {
+        let of = |id: &str, levels: &str| {
+            let levels: Vec<_> = levels.split_whitespace().map(Choice::named).collect();
+            start(id, &levels).unwrap_or_default()
+        };
+        let medium = "claude-opus-5-6 claude-sonnet-5-6 claude-fable-5-2 claude-haiku-5-5 claude-opus-5-5 \
+            claude-sonnet-5-5 claude/claude-opus-5-6 claude-opus-5-6[1m] claude-opus-5.6 claude-opus-6 \
+            claude-opus-6[1m] claude-next opus";
+        let high = "claude-opus-5-4 claude-opus-5 claude-opus-5[1m] claude-opus-4-20250514 claude-opus-4-1-20250805 \
+            claude-sonnet-5 claude-sonnet-4-6 claude-fable-5-1 claude-fable-5 claude-haiku-4-5-20251001";
+        for (ids, expected) in [(medium, "medium"), (high, "high")] {
+            for id in ids.split_whitespace() {
+                assert_eq!(of(id, "low medium high max"), expected, "{id}");
+            }
+        }
+        let some = ["low high", "medium low", "low max", ""].map(|levels| of("claude-opus-5-6", levels));
+        assert_eq!(some, ["high", "medium", "low", ""]);
+        assert_eq!(of("claude-opus-5", "low medium"), "medium");
     }
 }

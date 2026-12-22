@@ -171,7 +171,9 @@ pub(super) fn failed(error: &Value, limits: &[Window]) -> Outcome {
     let code = info.as_str().unwrap_or_default();
     let status = info.as_object().and_then(|info| info.values().next()?["httpStatusCode"].as_u64());
     let says = |sign: &str| message.contains(sign);
-    let why = if code == "usageLimitExceeded" || says("hit your usage limit") {
+    // Whoever runs the gateway writes the message of a spend limit, so it is not read for when that ends.
+    let is_limit = ["usageLimitExceeded", "gatewaySpendLimitExceeded"].contains(&code);
+    let why = if is_limit || says("hit your usage limit") {
         // Of two windows that are spent, the one that comes back last is the one that blocks.
         let spent = limits.iter().filter(|window| window.used_percent >= 100.0);
         Failure::Limit { resets_at: spent.filter_map(|window| window.resets_at).max().map(|time| time.0) }

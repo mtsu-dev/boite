@@ -6,6 +6,7 @@ use crate::{
 };
 use api::{
     Empty, ThreadId,
+    agent::SpawnThread,
     permissions::Requested,
     providers::{self, SetEnabledParams},
     questions::{self, Asked, Question},
@@ -123,6 +124,36 @@ async fn children_run_on_what_the_owner_allows() {
         why.starts_with("the owner limited subagents to this conversation's model and the profiles (big)"),
         "{why}"
     );
+}
+
+/// Its agent stopped listing it. To name it is to choose it again, which nobody can.
+#[tokio::test]
+async fn a_model_that_is_gone_goes_on_in_what_a_conversation_starts() {
+    let folder = Folder::new();
+    let core = alone(&folder).await;
+    let parent = core.thread(&folder).await;
+    let own = json!({ "threadId": parent.id, "model": "former", "effort": "high", "speed": "fast" });
+    ask::<threads::Update>(&core, own).await;
+    let child = json!({ "threadId": parent.id, "task": "x", "requestId": "child" });
+    let other = json!({ "threadId": parent.id, "project": parent.project_id, "prompt": "x", "requestId": "other" });
+    let made =
+        [ask::<team::Spawn>(&core, child.clone()).await.thread, ask::<SpawnThread>(&core, other.clone()).await.thread];
+    // A child has another speed only when it is asked for.
+    for (thread, speed) in made.iter().zip([None, Some("fast")]) {
+        let Thread { model, effort, speed: own, .. } = thread.read().unwrap();
+        assert_eq!((model.as_deref(), effort.as_deref(), own.as_deref()), (Some("former"), Some("high"), speed));
+    }
+    let named = |mut asked: Value| {
+        (asked["model"], asked["requestId"]) = ("echo/former".into(), "named".into());
+        asked
+    };
+    let refusals = [
+        refused::<team::Spawn>(&core, named(child)).await.message,
+        refused::<SpawnThread>(&core, named(other)).await.message,
+    ];
+    for why in refusals {
+        assert!(why.starts_with("model: no installed model matches \"echo/former\""), "{why}");
+    }
 }
 
 #[tokio::test]
