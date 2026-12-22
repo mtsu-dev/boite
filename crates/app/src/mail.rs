@@ -55,7 +55,9 @@ fn card(set: &Setter, store: &Store, to: ThreadId, letter: &Letter, width: f32) 
     let writer = store.thread(letter.from);
     let own = writer.is_some_and(|thread| thread.parent_thread_id == Some(to));
     let project = writer.and_then(|thread| store.project(thread.project_id?)).map_or("", |project| &project.name);
-    let tag = own.then(|| meta(set, set.words.say(SUBAGENT), theme.foreground));
+    let council = writer.is_some_and(|thread| thread.council_id.is_some());
+    let what = if council { set.words.council() } else { set.words.say(SUBAGENT) };
+    let tag = own.then(|| meta(set, what, theme.foreground));
     let lives = meta(set, project, theme.muted);
     let after = tag.as_ref().map_or(0.0, |tag| tag.size().x + 22.0) + lives.size().x + 8.0;
     let from = set.line(set.words.received, Theme::text(Face::Title, TEXT_META, theme.accent_text), width);
