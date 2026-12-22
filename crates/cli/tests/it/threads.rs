@@ -217,7 +217,7 @@ async fn a_long_conversation_opens_like_a_short_one() {
             'turnId', 'trn_00000000000000000000', 'role', 'assistant', 'state', 'complete', 'createdAt', i) FROM n";
     let mut journal = folder.journal();
     let tx = journal.transaction().unwrap();
-    tx.execute(fill, params![short.to_string(), 50]).unwrap();
+    tx.execute(fill, params![short.to_string(), 150]).unwrap();
     tx.execute(fill, params![long.to_string(), 6000]).unwrap();
     let text = json!({ "type": "text", "text": "word ".repeat(200) }).to_string();
     tx.execute("INSERT INTO parts (message, idx, head) SELECT seq, 0, ?1 FROM messages", [text]).unwrap();
@@ -227,14 +227,14 @@ async fn a_long_conversation_opens_like_a_short_one() {
         let mut times = vec![];
         for _ in 0..15 {
             let start = Instant::now();
-            assert_eq!(core.open(id).await["messages"].as_array().unwrap().len(), 40);
+            assert_eq!(core.open(id).await["messages"].as_array().unwrap().len(), 120);
             times.push(start.elapsed());
         }
         times.sort();
         times[7]
     };
     let (short, long) = (time(short).await, time(long).await);
-    assert!(long < short * 2 + Duration::from_millis(5), "{long:?} for 6,000 messages, {short:?} for 50");
+    assert!(long < short * 2 + Duration::from_millis(5), "{long:?} for 6,000 messages, {short:?} for 150");
     core.stop().await;
 }
 
