@@ -7,7 +7,7 @@
 pub mod tailscale;
 
 use crate::{
-    App, Caller,
+    App, Caller, designs,
     error::{Error, Result, refuse},
     keys::{Keys, signed},
     router::Routes,
@@ -158,6 +158,7 @@ fn focus(tx: &mut Tx, FocusParams { thread_id, attentive, idle_ms }: FocusParams
     let client = tx.client;
     tx.then(move |app| {
         client.inspect(|client| app.hub.lock().look(*client, look));
+        look.inspect(|(thread, _)| designs::look(app, *thread));
         app.news.notify_one();
     });
     Ok(DONE)

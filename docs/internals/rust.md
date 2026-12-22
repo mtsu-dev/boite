@@ -234,6 +234,19 @@ merges.
 - A worktree goes only when nothing in it is missing elsewhere. What a person
   removes by force is first kept as a commit under `refs/boite/kept/`.
 
+## What an agent draws
+
+- A view is a stranger's code beside the conversations of the owner. It has no
+  origin, and its policy (`artifacts/views/page.rs`) loads nothing: what it names
+  is put into it. No policy keeps a page from leading its own frame elsewhere, so
+  never give one something that only the owner may know.
+- A preview is a page of the project at an address of its own, a port and a token.
+  `beside` alone decides which files it is given.
+- A design is its folder, `.boite/designs/<slug>/`, and `Folder` is the one way
+  in. Agents write there with their own tools, so `designs::look` compares dates
+  when a tool ends, when a file is saved in Boite and when a person comes back.
+  Nothing watches the disk.
+
 ## The programs of the agents
 
 - A release that Boite installs is a folder, `<data>/agents/<agent>/<version>`,

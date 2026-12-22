@@ -2,7 +2,8 @@
 //! [`COMMANDS`], which also is the help.
 
 use crate::{
-    args::Args, ask, delegate, logs, place, pulls, report, secrets, settings, show, talk, threads, todos, workflow,
+    args::Args, ask, delegate, design, logs, place, pulls, report, secrets, settings, show, talk, threads, todos, view,
+    workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{Method, ThreadId, agent::env as names};
@@ -84,6 +85,24 @@ const COMMANDS: &[Command] = commands! {
     "open" "trace|tasks|files|workflow|design [folder|run-id|slug]" [] show::open, "open another page of the panel";
     "attach" "<file>" [] show::attach, "publish a file in chat, up to 512 MB";
     "proof" "<output-line> <unchecked> [capture]" [] show::proof, "publish the newest command output holding that line";
+    "view" "<file.html> [--title <t>]" ["--title"] view::view, "draw a page in your answer; `boite view help` first";
+    "view check" "<file.html> [--script <file.js>] [--scheme dark|light]" ["--script" "--scheme"] view::check, "load a page unseen: its errors, and pictures of it";
+    "view help" "" [] view::help, "how to write a page";
+    "view example" "" [] view::example, "a page to start from";
+    "preview" "<file.html>" [] view::preview, "open a page of the project, with the files beside it, in the panel";
+    "preview-close" "<file.html>" [] view::close, "close that page";
+    "design" "[help]" [] design::help, "these lines, and where the files are";
+    "design list" "" [] design::list, "the designs of this project";
+    "design create" "<title> [--slug <s>] [--from-project]" ["--slug" "--from-project"] design::create, "start one, with the colors and sizes of the project if you say so";
+    "design open" "[slug] [--frame <id>]" ["--frame"] design::open, "open the canvas in the panel";
+    "design inspect" "<slug>" [] design::inspect, "its frames, its controls and the pins that wait";
+    "design frame add" "<slug> <id> [title] [--file <page.html>] [--width <n>] [--height <n>] [--device desktop|tablet|mobile|none]" ["--title" "--file" "--width" "--height" "--device"] design::add_frame, "add a page to the canvas, or change one";
+    "design frame link" "<slug> <from> <to> [--label <text>]" ["--label"] design::link, "draw an arrow between two pages";
+    "design frame remove" "<slug> <id>" [] design::remove_frame, "take a page away";
+    "design import" "<file> [--slug <s>] [--title <t>]" ["--slug" "--title"] design::import, "make one of an HTML page, an SVG or a picture";
+    "design extract" "[slug] [--slug <s>]" ["--slug"] design::extract, "read the CSS variables of the project, into a design if you name it";
+    "design resolve" "<slug> <pin> [--reopen]" ["--reopen"] design::resolve, "settle what was said of a page";
+    "design delete" "<slug>" [] design::delete, "remove one with its files (owner only)";
     "pr" "[list|refresh]" [] pulls::list, "the linked pull requests of this thread, read again with refresh";
     "pr link" "<url>" [] pulls::link, "attach a pull request; does not change GitHub";
     "pr unlink" "<url>" [] pulls::unlink, "detach one; does not change GitHub";
@@ -137,6 +156,11 @@ impl Said {
     pub fn new(lines: impl IntoIterator<Item = String>, value: &impl Serialize) -> Result<Self> {
         let output = lines.into_iter().map(|line| line + "\n").collect();
         Ok(Self { output, errors: String::new(), code: 0, value: serde_json::to_value(value)? })
+    }
+
+    /// The answer is that something is wrong: it is printed whole, and the command ends as one that failed.
+    pub fn failed(self) -> Self {
+        Self { code: 1, ..self }
     }
 }
 
@@ -229,7 +253,7 @@ fn find(typed: &[String]) -> Result<(&'static Command, usize)> {
 }
 
 /// All commands, or those that begin with a word.
-fn help(family: Option<&str>) -> Result<String> {
+pub fn help(family: Option<&str>) -> Result<String> {
     let shown =
         COMMANDS.iter().filter(|command| family.is_none_or(|word| command.words.split(' ').next() == Some(word)));
     let lines: Vec<_> = shown

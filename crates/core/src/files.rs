@@ -1,7 +1,7 @@
 //! The files of the folder a conversation works in: listed, read and saved, and never one outside of it.
 
 use crate::{
-    App, edits,
+    App, designs, edits,
     error::{Error, Result, refuse},
     find,
     router::{Ctx, Routes},
@@ -74,7 +74,11 @@ pub fn routes(routes: &mut Routes) {
         looking(ctx, thread_id, move |cwd| read(ctx, cwd, &path))
     });
     routes.call::<Write, _>(|ctx, WriteParams { thread_id, path, text }| {
-        looking(ctx, thread_id, move |cwd| write(cwd, &path, &text))
+        looking(ctx, thread_id, move |cwd| {
+            let written = write(cwd, &path, &text)?;
+            designs::look(ctx.app, thread_id);
+            Ok(written)
+        })
     });
     routes.call::<Locate, _>(|ctx, FileParams { thread_id, path }| {
         looking(ctx, thread_id, move |cwd| Ok(find::locate(cwd, &path)))

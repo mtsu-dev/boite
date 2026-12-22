@@ -4,7 +4,9 @@
 //! like that of a prompt. A large one never travels with its message, and is fetched by a [ticket](tickets).
 
 pub mod answers;
+pub mod previews;
 mod proof;
+pub mod views;
 
 use crate::{
     App, attachments,
@@ -16,7 +18,10 @@ use crate::{
 };
 use api::{
     MessageId, ThreadId, TurnId,
-    artifacts::{Fetched, HEAVIEST, Prove, ProveParams, Publish, PublishParams, Read, ReadParams},
+    artifacts::{
+        Block, Check, ClosePreview, Fetched, HEAVIEST, Preview, Prove, ProveParams, Publish, PublishParams, Read,
+        ReadParams, View as Show,
+    },
     attachments::LARGEST,
     messages::{Artifact, File, Head, Message, MessageState, Outline, Part, Role},
     threads::Thread,
@@ -29,6 +34,11 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Publish, _>(publish);
     routes.call::<Prove, _>(prove);
     routes.call::<Read, _>(read);
+    routes.call::<Show, _>(views::view);
+    routes.call::<Check, _>(views::check);
+    routes.call::<Block, _>(|ctx, asked| async move { views::block(ctx, &asked.html) });
+    routes.call::<Preview, _>(previews::open);
+    routes.call::<ClosePreview, _>(previews::close);
 }
 
 async fn publish(ctx: Ctx, PublishParams { thread_id, path }: PublishParams) -> Result<Message> {
@@ -60,7 +70,7 @@ fn kept(app: &'static App, cwd: &Path, path: &str) -> Result<Part> {
         let (data, name) = (file.name(), Some(name));
         Part::File(File { mime_type, data, name, source: Some(source), outline: Outline::default() })
     } else {
-        artifact(file, name, source, mime_type)
+        artifact(file, name, Some(source), mime_type)
     })
 }
 
@@ -84,14 +94,15 @@ fn copied(app: &'static App, cwd: &Path, path: &str, most: u64) -> Result<(Strin
     Ok((name, found.relative, mime.into(), file))
 }
 
-fn artifact(file: Stored, name: String, source: String, mime_type: String) -> Part {
+fn artifact(file: Stored, name: String, source: Option<String>, mime_type: String) -> Part {
     Part::Artifact(Artifact {
         id: file.id,
         mime_type,
         name,
-        source: Some(source),
+        source,
         answer_paths: vec![],
         window_capture: None,
+        view: None,
         outline: Outline { data_deferred: None, ..file.outline },
     })
 }
@@ -117,7 +128,7 @@ fn say(tx: &mut Tx, thread: ThreadId, turn: TurnId, parts: &[Part]) -> Result<Me
 async fn read(ctx: Ctx, asked: ReadParams) -> Result<Fetched> {
     spawn_blocking(move || {
         let app = ctx.app;
-        let (file, Artifact { name, mime_type, .. }) = app.read(|view| find(view, &asked))?;
+        let (file, Artifact { name, mime_type, view, .. }) = app.read(|view| find(view, &asked))?;
         let bytes = file.bytes();
         let given = attachments::given(app, &file, mime_type, name.clone(), asked.copy)?;
         let mime_type = given.mime.clone();
@@ -125,7 +136,9 @@ async fn read(ctx: Ctx, asked: ReadParams) -> Result<Fetched> {
             let Given { path, mime, .. } = given;
             format!("data:{mime};base64,{}", files::base64(&fs::read(path)?))
         } else {
-            tickets::lasting(app, given)
+            let url = tickets::lasting(app, given);
+            // As a page and not as a file to keep.
+            if asked.view && view.is_some() { url.replace(tickets::ROUTE, views::ROUTE) } else { url }
         };
         Ok(Fetched { url, bytes, mime_type, name })
     })
@@ -145,4 +158,25 @@ fn find(view: &View, asked: &ReadParams) -> Result<(Stored, Artifact)> {
         refuse!("This file is no longer on this machine.");
     };
     Ok((file, artifact))
+}
+
+fn is_page(path: &str) -> bool {
+    web(path).is_some_and(|mime| mime.starts_with(views::MIME))
+}
+
+/// The type of a file a page may need, by its name. Nothing for the others: they are not given to a page.
+fn web(path: &str) -> Option<&'static str> {
+    let extension = path.rsplit_once('.')?.1.to_lowercase();
+    Some(match extension.as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "json" => "application/json",
+        "wasm" => "application/wasm",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        other => Some(files::mime(other)).filter(|mime| !mime.starts_with("application/"))?,
+    })
 }

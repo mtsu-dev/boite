@@ -104,7 +104,7 @@ fn terms(query: &str) -> Vec<Term> {
 }
 
 /// A text without its accents and capitals, as the index has it.
-fn plain(text: &str) -> impl Iterator<Item = char> {
+pub fn plain(text: &str) -> impl Iterator<Item = char> {
     text.nfd().filter(|char| !is_combining_mark(*char)).flat_map(char::to_lowercase)
 }
 

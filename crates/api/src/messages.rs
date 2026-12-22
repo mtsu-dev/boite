@@ -281,8 +281,25 @@ pub struct Artifact {
     pub answer_paths: Vec<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub window_capture: Option<bool>,
+    /// Set for a page that is drawn in the conversation.
+    #[serde(default, skip_serializing_if = "none")]
+    pub view: Option<InlineView>,
     #[serde(flatten)]
     pub outline: Outline,
+}
+
+/// How a page stands in the conversation before it says its own height.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InlineView {
+    pub title: String,
+    pub height: u32,
+    /// On a phone.
+    #[serde(default, skip_serializing_if = "none")]
+    pub narrow_height: Option<u32>,
+    /// The path of the page. A later one of the same turn takes its place.
+    #[serde(default, skip_serializing_if = "none")]
+    pub source: Option<String>,
 }
 
 /// What a page shows of a file before it has its bytes.

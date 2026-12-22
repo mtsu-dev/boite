@@ -177,10 +177,13 @@ fn store(app: &'static App, file: &Attachment) -> Result<Stored> {
     let Ok(bytes) = BASE64_STANDARD.decode(&file.data) else {
         refuse!("{}: expected the bytes of the file in base64", limits::label(file, 0));
     };
+    write(app, &bytes, file.name.as_deref().unwrap_or_default(), &file.mime_type)
+}
+
+pub fn write(app: &'static App, bytes: &[u8], name: &str, mime_type: &str) -> Result<Stored> {
     let draft = incoming::draft(app)?;
-    fs::write(&draft, &bytes)?;
-    let name = file.name.as_deref().unwrap_or_default();
-    let kept = keep(app, &draft, Sha256::digest(&bytes).into(), name, &file.mime_type);
+    fs::write(&draft, bytes)?;
+    let kept = keep(app, &draft, Sha256::digest(bytes).into(), name, mime_type);
     let _ = fs::remove_file(&draft);
     kept
 }

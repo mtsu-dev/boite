@@ -9,8 +9,8 @@ use hyper::{
     HeaderMap, Response, StatusCode,
     body::Frame,
     header::{
-        ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, HeaderValue,
-        RANGE, X_CONTENT_TYPE_OPTIONS,
+        ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, HeaderName,
+        HeaderValue, RANGE, X_CONTENT_TYPE_OPTIONS,
     },
 };
 use std::{
@@ -18,7 +18,7 @@ use std::{
     fmt::Write,
     io::SeekFrom,
     ops::Range,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -77,10 +77,20 @@ fn issue(tickets: &mut Tickets, file: Given) -> String {
     format!("{ROUTE}{id}")
 }
 
+/// What a ticket that is still good stands for.
+pub fn given(app: &App, id: &str) -> Option<Given> {
+    app.tickets.lock().get(id).filter(|ticket| ticket.until > Instant::now()).map(|ticket| ticket.file.clone())
+}
+
 /// The file of a ticket, or the bytes of it a player asks for.
 pub async fn answer(app: &'static App, id: &str, headers: &HeaderMap) -> Option<Response<Body>> {
-    let Ticket { file: Given { path, mime, name }, .. } =
-        app.tickets.lock().get(id).filter(|ticket| ticket.until > Instant::now()).cloned()?;
+    let Given { path, mime, name } = given(app, id)?;
+    let saved = format!("attachment; filename*=UTF-8''{}", escaped(&name));
+    send(&path, &mime, headers, &[(CONTENT_DISPOSITION, &saved), (CACHE_CONTROL, "private, max-age=600")]).await
+}
+
+/// A file as it is on the disk, or the bytes of it that these headers ask for, with some headers of its own.
+pub async fn send(path: &Path, mime: &str, headers: &HeaderMap, own: &[(HeaderName, &str)]) -> Option<Response<Body>> {
     let mut file = File::open(path).await.ok()?;
     let size = file.metadata().await.ok().filter(|metadata| metadata.is_file())?.len();
     let mut response = Response::new(Body::default());
@@ -92,14 +102,15 @@ pub async fn answer(app: &'static App, id: &str, headers: &HeaderMap) -> Option<
     }
     let headers = response.headers_mut();
     // One of an old journal may be anything.
-    let mime = HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream"));
+    let mime = HeaderValue::from_str(mime).unwrap_or(HeaderValue::from_static("application/octet-stream"));
     headers.insert(CONTENT_TYPE, mime);
     let mut set = |name, value: &str| headers.insert(name, HeaderValue::from_str(value).expect("ASCII"));
     set(CONTENT_LENGTH, &(range.end - range.start).to_string());
-    set(CONTENT_DISPOSITION, &format!("attachment; filename*=UTF-8''{}", escaped(&name)));
     set(ACCEPT_RANGES, "bytes");
-    set(CACHE_CONTROL, "private, max-age=600");
     set(X_CONTENT_TYPE_OPTIONS, "nosniff");
+    for (name, value) in own {
+        set(name.clone(), value);
+    }
     if asked.is_some() {
         set(CONTENT_RANGE, &format!("bytes {}-{}/{size}", range.start, range.end - 1));
         *response.status_mut() = StatusCode::PARTIAL_CONTENT;
@@ -127,7 +138,8 @@ fn read_range(range: &str, size: u64) -> Option<Range<u64>> {
     }
 }
 
-fn escaped(name: &str) -> String {
+/// A name as part of an address.
+pub fn escaped(name: &str) -> String {
     name.bytes().fold(String::new(), |mut text, byte| {
         if byte.is_ascii_alphanumeric() || b"-._".contains(&byte) {
             text.push(byte.into());

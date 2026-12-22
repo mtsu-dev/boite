@@ -138,13 +138,26 @@ async fn changes_and_files_are_shown_as_they_are() {
 
 /// The status and the body of an address of the core.
 pub fn fetch(core: &str, path: &str, headers: &str) -> (String, String) {
+    let (head, body) = answered(core, path, headers);
+    (head.split(' ').nth(1).unwrap().into(), body)
+}
+
+/// One header of an answer.
+pub fn head(core: &str, path: &str, name: &str) -> String {
+    let (head, _) = answered(core, path, "");
+    let found =
+        head.lines().filter_map(|line| line.split_once(": ")).find(|(header, _)| header.eq_ignore_ascii_case(name));
+    found.unwrap_or_else(|| panic!("no {name} in {head}")).1.into()
+}
+
+fn answered(core: &str, path: &str, headers: &str) -> (String, String) {
     let host = core.trim_start_matches("http://");
     let mut stream = TcpStream::connect(host).unwrap();
     write!(stream, "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{headers}\r\n").unwrap();
     let mut answer = String::new();
     stream.read_to_string(&mut answer).unwrap();
     let (head, body) = answer.split_once("\r\n\r\n").unwrap();
-    (head.split(' ').nth(1).unwrap().into(), body.into())
+    (head.into(), body.into())
 }
 
 #[tokio::test]

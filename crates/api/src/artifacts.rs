@@ -1,7 +1,8 @@
-//! What an agent publishes in its conversation: a file as it is now, the proof of what it says.
+//! What an agent publishes in its conversation: a file as it is now, the proof of what it says, a page it wrote.
 
-use crate::{AGENT, DEVICE, MessageId, ThreadId, call::methods, messages::Message, none};
+use crate::{AGENT, DEVICE, Done, MessageId, ThreadId, call::methods, messages::Message, none};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// The most a published file may weigh.
 pub const HEAVIEST: u64 = 512 << 20;
@@ -11,6 +12,15 @@ methods! {
     Publish = "artifacts.publish" (PublishParams) -> Message, AGENT;
     /// Quotes a line that a command of the conversation printed, with a capture beside it if there is one.
     Prove = "artifacts.prove" (ProveParams) -> Message, AGENT;
+    /// Draws a page of the folder in the conversation.
+    View = "artifacts.view" (ViewParams) -> Viewed, AGENT;
+    /// Tries such a page, and shows it to nobody but the agent.
+    Check = "artifacts.viewCheck" (CheckParams) -> Checked, AGENT;
+    /// Where to frame a page that an answer has in its own text.
+    Block = "artifacts.viewBlock" (BlockParams) -> Address, DEVICE;
+    /// Serves a page of the folder as it is on the disk, with the files beside it, and opens it in the panel.
+    Preview = "artifacts.preview" (PageParams) -> Previewing, AGENT;
+    ClosePreview = "artifacts.previewClose" (PageParams) -> Done, AGENT;
     /// Where to fetch a published file that does not travel with its message.
     Read = "artifacts.read" (ReadParams) -> Fetched, DEVICE | AGENT;
 }
@@ -42,6 +52,9 @@ pub struct ReadParams {
     pub thread_id: ThreadId,
     pub message_id: MessageId,
     pub artifact_id: String,
+    /// Whether the address is one to frame, for a page.
+    #[serde(default)]
+    pub view: bool,
     #[serde(flatten)]
     pub copy: CopyParams,
 }
@@ -69,4 +82,87 @@ pub struct Fetched {
     pub bytes: u64,
     pub mime_type: String,
     pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewParams {
+    pub thread_id: ThreadId,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub title: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Viewed {
+    pub message: Message,
+    /// Whether a browser of this machine opened the page, and found nothing wrong.
+    pub checked: bool,
+    pub advice: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scheme {
+    #[default]
+    Dark,
+    Light,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckParams {
+    pub thread_id: ThreadId,
+    pub path: String,
+    /// Runs in the page once it is there.
+    #[serde(default, skip_serializing_if = "none")]
+    pub script: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub scheme: Option<Scheme>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Checked {
+    pub checked: bool,
+    pub errors: Vec<String>,
+    pub advice: Vec<String>,
+    pub captures: Vec<Capture>,
+}
+
+/// The page as it is at one width.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Capture {
+    /// Of the page, without the few pixels around it.
+    pub width: u32,
+    pub height: u32,
+    /// In base64.
+    pub png: String,
+    /// What the script gave.
+    #[serde(default, skip_serializing_if = "none")]
+    pub value: Option<Value>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BlockParams {
+    pub html: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Address {
+    pub url: String,
+}
+
+/// A page, by its path in the folder of the conversation.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageParams {
+    pub thread_id: ThreadId,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Previewing {
+    pub url: String,
+    /// Whether anybody had the conversation open.
+    pub shown: bool,
 }

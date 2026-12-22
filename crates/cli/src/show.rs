@@ -10,11 +10,11 @@ use api::{
 use std::env;
 
 /// A path as the core reads it: the terminal may have moved since the conversation began.
-fn from_here(path: &str) -> Result<String> {
+pub fn from_here(path: &str) -> Result<String> {
     Ok(env::current_dir()?.join(path).to_string_lossy().into_owned())
 }
 
-async fn panel(boite: &Boite, surface: Surface) -> Result<Said> {
+pub async fn panel(boite: &Boite, surface: Surface) -> Result<Said> {
     let shown = boite.call::<Open>(OpenParams { thread_id: boite.thread()?, surface }).await?;
     let line = if shown.shown { "shown: yes" } else { "shown: no, nobody has this thread open" };
     Said::new([line.into()], &shown)
@@ -80,7 +80,7 @@ pub async fn attach(boite: Boite) -> Result<Said> {
 }
 
 /// The line of an answer that shows a file where it stands. The page reads `%20` back.
-fn place(title: &str, path: &str) -> String {
+pub fn place(title: &str, path: &str) -> String {
     let title = title.replace(['[', ']', '\r', '\n'], " ");
     let mut path = path.chars().fold(String::new(), |path, letter| match letter {
         '%' | '<' | '>' | ':' | '\r' | '\n' | '\t' => path + &format!("%{:02X}", letter as u32),

@@ -12,6 +12,7 @@ mod codex;
 mod commands;
 mod conversations;
 mod core;
+mod designs;
 mod devices;
 mod drafts;
 mod gateway;

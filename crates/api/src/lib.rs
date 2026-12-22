@@ -33,6 +33,7 @@ pub mod capabilities;
 pub mod composer;
 pub mod context;
 pub mod core;
+pub mod designs;
 pub mod devices;
 pub mod files;
 pub mod gateway;

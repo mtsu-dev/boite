@@ -61,7 +61,7 @@ fn publish(app: &'static App, turn: TurnId) -> Result<()> {
         }
         room -= file.bytes();
         shown.push(source.clone());
-        let mut part = artifact(file, name, source, mime);
+        let mut part = artifact(file, name, Some(source), mime);
         if let Part::Artifact(artifact) = &mut part {
             artifact.answer_paths = paths;
         }

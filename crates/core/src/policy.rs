@@ -1,8 +1,8 @@
 //! What the administrator of this machine decided for everyone on it, which no switch of a person overrides.
 //!
-//! Their file is read whenever a rule is asked for, so an edit counts at once. This core follows the rules about agents.
-//! It names every other one as a rule it does not follow, for the administrator to see. What makes no sense is as
-//! strict as it can be.
+//! Their file is read whenever a rule is asked for, so an edit counts at once. This core follows the rules about agents
+//! and previews. It names every other one as a rule it does not follow, for the administrator to see. What makes no
+//! sense is as strict as it can be.
 
 use crate::error::Error;
 use api::{
@@ -75,6 +75,7 @@ fn closed(file: String, why: &str) -> Policy {
     let mut policy = Policy { present: true, failed_closed: true, problems: vec![fault], ..empty(file) };
     policy.values.updates.agents = Some(UpdateRule::Off);
     policy.values.providers.allow = Some(vec![]);
+    policy.values.previews.remote_resources = Some(false);
     lock(policy)
 }
 
@@ -108,6 +109,7 @@ fn follow(rules: &mut Rules, field: &str, value: &Value) -> Result<(), &'static 
         "providers.allow" => ids(value).map(|allow| agents.allow = Some(agents.allow.take().unwrap_or(allow))),
         "providers.deny" => ids(value).map(|deny| agents.deny = Some(deny)),
         "updates.agents" => serde_json::from_value(value.clone()).ok().map(|rule| updates.agents = Some(rule)),
+        "previews.remoteResources" => value.as_bool().map(|rule| rules.previews.remote_resources = Some(rule)),
         _ => None,
     };
     match field {
@@ -120,7 +122,13 @@ fn follow(rules: &mut Rules, field: &str, value: &Value) -> Result<(), &'static 
             updates.agents = Some(UpdateRule::Off);
             Err(r#"agents, which is "off", "check" or "auto""#)
         }
-        _ => Err("one that this version of Boite follows: providers.allow, providers.deny or updates.agents"),
+        "previews" | "previews.remoteResources" => {
+            rules.previews.remote_resources = Some(false);
+            Err("remoteResources, which is true or false")
+        }
+        _ => Err(
+            "one that this version of Boite follows: providers.allow, providers.deny, updates.agents or previews.remoteResources",
+        ),
     }
 }
 
@@ -129,11 +137,12 @@ fn ids(value: &Value) -> Option<Vec<String>> {
 }
 
 fn lock(mut policy: Policy) -> Policy {
-    let Rules { updates, providers } = &policy.values;
+    let Rules { updates, providers, previews } = &policy.values;
     let rules = [
         ("updates.agents", updates.agents.is_some()),
         ("providers.allow", providers.allow.is_some()),
         ("providers.deny", providers.deny.is_some()),
+        ("previews.remoteResources", previews.remote_resources.is_some()),
     ];
     policy.locked = rules.into_iter().filter(|(_, holds)| *holds).map(|(name, _)| name.into()).collect();
     policy
@@ -160,6 +169,8 @@ mod tests {
             (r#"{"providers":{"deny":["one",2]}}"#, [false, false], None, 1),
             (r#"{"providers":["one"],"updates":"auto"}"#, [false, false], Some(UpdateRule::Off), 2),
             (r#"{"updates":{"agents":"never","app":"off"},"mcp":false}"#, [true, true], Some(UpdateRule::Off), 3),
+            (r#"{"previews":{"remoteResources":true}}"#, [true, true], None, 0),
+            (r#"{"previews":{"remoteResources":"no"}}"#, [true, true], None, 1),
             ("{\"providers\":", [false, false], Some(UpdateRule::Off), 1),
             ("[]", [false, false], Some(UpdateRule::Off), 1),
         ];

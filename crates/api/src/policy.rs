@@ -48,6 +48,8 @@ pub struct Rules {
     pub updates: UpdateRules,
     #[serde(default)]
     pub providers: AgentRules,
+    #[serde(default)]
+    pub previews: PreviewRules,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -76,6 +78,14 @@ pub struct AgentRules {
     /// Not these, even when they are allowed.
     #[serde(default, skip_serializing_if = "none")]
     pub deny: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewRules {
+    /// Whether a page of a project may load something from elsewhere.
+    #[serde(default, skip_serializing_if = "none")]
+    pub remote_resources: Option<bool>,
 }
 
 /// One thing wrong with the file.

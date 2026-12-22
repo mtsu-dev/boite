@@ -62,6 +62,17 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--entry", true),
     ("--offset", true),
     ("--tool", true),
+    ("--script", true),
+    ("--scheme", true),
+    ("--slug", true),
+    ("--frame", true),
+    ("--file", true),
+    ("--width", true),
+    ("--height", true),
+    ("--device", true),
+    ("--label", true),
+    ("--from-project", false),
+    ("--reopen", false),
 ];
 /// Those that say how to answer and for whom: every command takes them.
 const COMMON: &[&str] = &["--json", "--thread", "--data-dir"];

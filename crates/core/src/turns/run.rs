@@ -8,7 +8,7 @@ use super::{
     ends::{End, end, give_back},
 };
 use crate::{
-    asks, background,
+    asks, background, designs,
     error::Result,
     limits,
     messages::{self, Place},
@@ -396,6 +396,8 @@ impl Run {
         let (since, runs) = (tool.started_at, tool.status == ToolStatus::Running);
         if !runs {
             tool.finished_at = tool.finished_at.or(Some(now));
+            let thread = self.thread;
+            tx.then(move |app| designs::look(app, thread));
         }
         agents::describe(&mut tool);
         self.put(tx, place, &Part::Tool(tool.clone()))?;

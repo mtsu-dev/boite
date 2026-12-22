@@ -4,6 +4,7 @@ mod args;
 mod ask;
 mod commands;
 mod delegate;
+mod design;
 mod logs;
 mod place;
 mod pulls;
@@ -14,6 +15,7 @@ mod show;
 mod talk;
 mod threads;
 mod todos;
+mod view;
 mod workflow;
 
 use anyhow::{Context, Result, bail};

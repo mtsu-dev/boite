@@ -17,6 +17,7 @@ mod awake;
 mod background;
 mod checkpoints;
 mod context;
+mod designs;
 mod devices;
 mod diagnostics;
 mod disk;
@@ -39,6 +40,7 @@ mod keys;
 mod letters;
 mod limits;
 mod logs;
+mod markup;
 mod memory;
 mod messages;
 mod panel;
@@ -129,6 +131,9 @@ pub struct App {
     desktop: Mutex<Desktop>,
     sessions: Mutex<Sessions>,
     tickets: Mutex<Tickets>,
+    designs: designs::Designs,
+    blocks: Mutex<artifacts::views::Blocks>,
+    previews: Mutex<artifacts::previews::Previews>,
     /// The state of a repository and the files of a project, for as long as somebody asks.
     statuses: Shared<PathBuf, GitStatus>,
     names: Shared<PathBuf, Arc<Names>>,
@@ -181,6 +186,9 @@ impl App {
             tickets: Mutex::default(),
             limits: Shared::default(),
             pools: Shared::default(),
+            designs: Mutex::default(),
+            blocks: Mutex::default(),
+            previews: Mutex::default(),
             statuses: Shared::default(),
             names: Shared::default(),
             pulls: pulls::Kept::default(),
@@ -230,6 +238,7 @@ fn routes() -> Routes {
     asks::routes(&mut routes);
     attachments::routes(&mut routes);
     awake::routes(&mut routes);
+    designs::routes(&mut routes);
     devices::routes(&mut routes);
     devices::tailscale::routes(&mut routes);
     diagnostics::routes(&mut routes);

@@ -8,6 +8,7 @@ mod strangers;
 
 use crate::{
     App, Caller,
+    artifacts::views,
     devices::{self, Known},
     error::{Error, Result as Answer, log},
     incognito, logs,
@@ -273,7 +274,10 @@ impl Server {
             }
             (&Method::GET, path) if path.starts_with(tickets::ROUTE) => {
                 let answer = tickets::answer(self.app, &path[tickets::ROUTE.len()..], request.headers()).await;
-                answer.unwrap_or_else(|| reply(StatusCode::NOT_FOUND, &json!({ "error": "This link is too old." })))
+                answer.unwrap_or_else(too_old)
+            }
+            (&Method::GET, path) if path.starts_with(views::ROUTE) => {
+                views::answer(self.app, &path[views::ROUTE.len()..]).await.unwrap_or_else(too_old)
             }
             (&Method::GET | &Method::HEAD, _) => assets::answer(&self.ui, &request).await,
             _ => reply(StatusCode::METHOD_NOT_ALLOWED, &json!({ "error": "This path has no such method." })),
@@ -407,8 +411,12 @@ async fn told_to_end() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-fn whole(content: impl Into<Bytes>) -> Body {
+pub fn whole(content: impl Into<Bytes>) -> Body {
     Full::new(content.into()).map_err(|never| match never {}).boxed_unsync()
+}
+
+fn too_old() -> Response<Body> {
+    reply(StatusCode::NOT_FOUND, &json!({ "error": "This link is too old." }))
 }
 
 fn reply(status: StatusCode, content: &impl Serialize) -> Response<Body> {
