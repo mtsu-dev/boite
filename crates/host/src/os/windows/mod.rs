@@ -1,11 +1,15 @@
 //! Windows.
 
+mod awake;
 mod group;
 pub mod machine;
+mod processes;
 mod screen;
 
+pub use awake::Awake;
 pub use group::{Group, Orphans, Table};
 pub use machine::room;
+pub use processes::{FOLLOWS, end_process};
 pub use screen::{Screen, conpty, open};
 
 use super::short_name;

@@ -9,8 +9,8 @@ mod strangers;
 use crate::{
     App, Caller,
     devices::{self, Known},
-    error::{Error, Result as Answer},
-    incognito,
+    error::{Error, Result as Answer, log},
+    incognito, logs,
     settings::settings,
     tickets, token,
 };
@@ -146,7 +146,7 @@ pub async fn run(dir: &Path, program: &Path, port: Option<u16>, import: Option<&
             now: started_at,
             endpoint,
             data_dir: dir.to_string_lossy().into(),
-            trace: json!({ "os": env::consts::OS, "mode": "poll", "reason": "children", "note": "" }),
+            trace: json!({ "os": env::consts::OS, "mode": host::FOLLOWS.0, "reason": host::FOLLOWS.1, "note": "" }),
         },
         ui: env::var_os("BOITE_UI_DIR")
             .filter(|ui| !ui.is_empty())
@@ -154,6 +154,7 @@ pub async fn run(dir: &Path, program: &Path, port: Option<u16>, import: Option<&
         strangers: Strangers::new(),
         ending: watch::Sender::new(None),
     }));
+    log!(Info, "Boite {} started on {address}, process {}", server.info.version, server.info.pid);
     println!("boite-core ready http://{address}");
     let here = Listening::open(server, listener);
     tokio::spawn(reach::follow(server));
@@ -170,6 +171,8 @@ pub async fn run(dir: &Path, program: &Path, port: Option<u16>, import: Option<&
     // Every connection holds on to this until it said goodbye.
     let _ = timeout(Duration::from_secs(1), server.ending.closed()).await;
     drop(here);
+    log!(Info, "ended: {ending:?}");
+    logs::settle().await;
     Ok(())
 }
 

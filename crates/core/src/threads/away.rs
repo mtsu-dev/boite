@@ -12,7 +12,7 @@ use crate::{
     store::{Tx, View},
     terminals,
     timers::{self, Timer},
-    turns, worktrees,
+    turns, usage, worktrees,
 };
 use api::{
     DONE, Done, Empty, Json, ThreadId, Time, merge,
@@ -186,8 +186,9 @@ fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     tx.execute("DELETE FROM letters WHERE sender = ?1 OR reader = ?1", [thread]).map(drop)
 }
 
-/// For good: what was said in it goes too.
+/// For good: what was said in it goes too, and only what it used is remembered.
 fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    usage::keep(tx, thread)?;
     erase(tx, thread)?;
     tx.execute("DELETE FROM trash WHERE id = ?1", [thread])?;
     tx.emit(&Removed { thread_id: thread, undoable: None });

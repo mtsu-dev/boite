@@ -17,11 +17,13 @@ mod drafts;
 mod gateway;
 mod goals;
 mod import;
+mod incidents;
 #[cfg(unix)]
 mod installs;
 mod internet;
 mod letters;
 mod limits;
+mod logs;
 #[cfg(unix)]
 mod policy;
 mod providers;
@@ -42,4 +44,5 @@ mod todos;
 mod turns;
 #[cfg(unix)]
 mod updates;
+mod usage;
 mod workspace;

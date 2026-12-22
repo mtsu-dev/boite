@@ -148,7 +148,8 @@ async fn a_deleted_conversation_can_come_back_for_a_while() {
     folder.journal().execute_batch("UPDATE trash SET at = 0; UPDATE timers SET at = 0").unwrap();
     let core = Core::start(&folder).await;
     assert!(core.call::<trash::Deleted>(Empty {}).await.read().unwrap().is_empty());
-    let left = "SELECT (SELECT count(*) FROM messages) + (SELECT count(*) FROM parts) + (SELECT count(*) FROM turns)";
+    let left =
+        "SELECT (SELECT count(*) FROM messages) + (SELECT count(*) FROM parts) + (SELECT count(thread) FROM turns)";
     assert_eq!(folder.journal().query_row(left, [], |row| row.get::<_, i64>(0)).unwrap(), 0);
     core.stop().await;
 }

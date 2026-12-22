@@ -1,6 +1,7 @@
 //! A Job Object holds a child and everything it starts, whatever they do.
 
-use super::{super::Usage, checked};
+use super::{super::Usage, checked, processes::Told};
+use crate::frame::Process;
 use std::{
     future::pending,
     io,
@@ -27,7 +28,10 @@ use windows_sys::Win32::System::{
 const MOST: usize = 1024;
 
 /// A child and everything it started, as one thing.
-pub struct Group(OwnedHandle);
+pub struct Group {
+    job: OwnedHandle,
+    told: Told,
+}
 
 impl Group {
     pub fn spawn(command: &mut Command) -> io::Result<(Child, Self)> {
@@ -44,11 +48,8 @@ impl Group {
     }
 
     pub fn new() -> io::Result<Self> {
-        // SAFETY: no attributes and no name. A handle that is not null is new, and ours to close.
-        unsafe {
-            let job = CreateJobObjectW(null(), null());
-            if job.is_null() { Err(io::Error::last_os_error()) } else { Ok(Self(OwnedHandle::from_raw_handle(job))) }
-        }
+        let job = job()?;
+        Ok(Self { told: Told::by(&job)?, job })
     }
 
     /// Takes in a process that was started suspended, and lets it go.
@@ -59,7 +60,7 @@ impl Group {
         }
         // SAFETY: both handles are open for as long as whoever calls this holds them.
         unsafe {
-            checked(AssignProcessToJobObject(self.0.as_raw_handle(), process))?;
+            checked(AssignProcessToJobObject(self.job.as_raw_handle(), process))?;
             if NtResumeProcess(process) < 0 { Err(io::Error::other("it could not be resumed")) } else { Ok(()) }
         }
     }
@@ -67,34 +68,22 @@ impl Group {
     /// The most memory it may use. An allocation beyond it fails.
     pub fn limit(&self, memory: Option<u64>) {
         if let Some(memory) = memory {
-            let _ = self.rule(JOB_OBJECT_LIMIT_JOB_MEMORY, memory as usize);
+            let _ = rule(&self.job, JOB_OBJECT_LIMIT_JOB_MEMORY, memory as usize);
         }
-    }
-
-    fn rule(&self, rule: u32, memory: usize) -> io::Result<()> {
-        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION { JobMemoryLimit: memory, ..Default::default() };
-        limits.BasicLimitInformation.LimitFlags = rule;
-        let size = size_of_val(&limits) as u32;
-        // SAFETY: the structure is the one this class of information takes, with its size.
-        checked(unsafe {
-            let limits = from_ref(&limits).cast();
-            SetInformationJobObject(self.0.as_raw_handle(), JobObjectExtendedLimitInformation, limits, size)
-        })
     }
 
     /// Windows has no polite way to end a process without a window, so `grace` is only for its own cleaning up.
     pub fn kill(&self, grace: Duration) {
-        let Ok(job) = self.0.try_clone() else { return self.end() };
+        let Ok(job) = self.job.try_clone() else { return self.end() };
         tokio::spawn(async move {
             tokio::time::sleep(grace).await;
-            Self(job).end();
+            end(&job);
         });
     }
 
     /// Ends what is left of it, at once.
     pub fn end(&self) {
-        // SAFETY: the job is open.
-        unsafe { TerminateJobObject(self.0.as_raw_handle(), 1) };
+        end(&self.job);
     }
 
     /// What it uses, or `None` where the system does not say.
@@ -113,15 +102,43 @@ impl Group {
         })
     }
 
+    pub fn inside(&self, _table: &Table) -> Vec<Process> {
+        self.told.processes()
+    }
+
     fn ask<T>(&self, class: i32, answer: &mut T) -> Option<()> {
         // SAFETY: the system writes no more than the size it is given, in what this class of information is made of.
         let asked = unsafe {
             let size = size_of::<T>() as u32;
             let answer = from_mut(answer).cast();
-            QueryInformationJobObject(self.0.as_raw_handle(), class, answer, size, null::<u32>().cast_mut())
+            QueryInformationJobObject(self.job.as_raw_handle(), class, answer, size, null::<u32>().cast_mut())
         };
         checked(asked).ok()
     }
+}
+
+fn job() -> io::Result<OwnedHandle> {
+    // SAFETY: no attributes and no name. A handle that is not null is new, and ours to close.
+    unsafe {
+        let job = CreateJobObjectW(null(), null());
+        if job.is_null() { Err(io::Error::last_os_error()) } else { Ok(OwnedHandle::from_raw_handle(job)) }
+    }
+}
+
+fn rule(job: &OwnedHandle, rule: u32, memory: usize) -> io::Result<()> {
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION { JobMemoryLimit: memory, ..Default::default() };
+    limits.BasicLimitInformation.LimitFlags = rule;
+    let size = size_of_val(&limits) as u32;
+    // SAFETY: the structure is the one this class of information takes, with its size.
+    checked(unsafe {
+        let limits = from_ref(&limits).cast();
+        SetInformationJobObject(job.as_raw_handle(), JobObjectExtendedLimitInformation, limits, size)
+    })
+}
+
+fn end(job: &OwnedHandle) {
+    // SAFETY: the job is open.
+    unsafe { TerminateJobObject(job.as_raw_handle(), 1) };
 }
 
 /// What only this process keeps in memory.
@@ -152,14 +169,14 @@ impl Table {
 }
 
 /// The job of the host itself, which every other is in. It closes with the host, however that ends, and ends them all.
-pub struct Orphans(#[expect(dead_code, reason = "held, never read")] Group);
+pub struct Orphans(#[expect(dead_code, reason = "held, never read")] OwnedHandle);
 
 impl Orphans {
     pub fn adopt() -> io::Result<Self> {
-        let all = Group::new()?;
-        all.rule(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, 0)?;
+        let all = job()?;
+        rule(&all, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, 0)?;
         // SAFETY: the handle of the current process is a constant, always open.
-        checked(unsafe { AssignProcessToJobObject(all.0.as_raw_handle(), GetCurrentProcess()) })?;
+        checked(unsafe { AssignProcessToJobObject(all.as_raw_handle(), GetCurrentProcess()) })?;
         Ok(Self(all))
     }
 

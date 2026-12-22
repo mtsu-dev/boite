@@ -4,10 +4,12 @@ use crate::core::{Core, Folder, words};
 use api::{
     Empty, MessageId, ThreadId, accounts,
     attachments::Read,
+    incidents,
     messages::{Message, Part, PartParams, Tool, ToolParams, ToolPart},
     projects,
     pulls::{Linked, LookParams},
     search::{Search, SearchParams},
+    settings,
     threads::{self, Thread, ThreadParams},
     todos,
 };
@@ -132,6 +134,12 @@ async fn all_that_was_said_before_is_here() {
     let removed = json!({ "path": "/gone", "branch": "b", "branchDeleted": true, "reason": "clean", "removedAt": 1 });
     before.keep(&format!("worktree-removed:{old}"), &removed);
     before.keep("todos:prj_00000000000000000001", &card);
+    let owner = json!({ "kind": "owner", "label": "Owner" });
+    let incident = json!({ "id": 7, "projectId": "prj_00000000000000000001", "threadId": old, "title": "It broke", "body": "",
+        "status": "open", "priority": "P1", "tags": [], "machine": "here", "reporter": owner, "assignee": null,
+        "resolution": null, "reports": 1, "createdAt": 1, "updatedAt": 1, "resolvedAt": null,
+        "history": [{ "at": 1, "actor": owner, "action": "created", "to": "P1" }] });
+    before.keep("incidents:prj_00000000000000000001", &json!({ "next": 8, "incidents": [incident] }));
 
     before.say(old, 1, "user", &text("a common word"));
     let image = json!({ "type": "image", "mimeType": "image/png", "data": PNG, "alt": null });
@@ -180,6 +188,10 @@ async fn all_that_was_said_before_is_here() {
     assert_eq!(links.iter().map(|link| link.url.as_str()).collect::<Vec<_>>(), [url]);
     let cards = core.call::<todos::List>(ThreadParams { thread_id: recent }).await;
     assert_eq!(cards.iter().map(|card| card.text.as_str()).collect::<Vec<_>>(), ["a card"]);
+    core.call::<settings::Set>(json!({ "incidents": true }).as_object().unwrap().clone()).await;
+    let asked = json!({ "threadId": recent, "title": "It broke again" });
+    let next = core.call::<incidents::Create>(serde_json::from_value(asked).unwrap()).await;
+    assert_eq!(next.incident.id, 8, "the numbers go on");
 
     let query = SearchParams { query: "common".into(), limit: None, include_archived: None };
     let found = core.call::<Search>(query).await.matches;

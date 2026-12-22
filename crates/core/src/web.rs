@@ -27,7 +27,7 @@ use tokio_rustls::{
 
 /// How long a request may take, and how much its answer may weigh.
 const LIMIT: Duration = Duration::from_secs(10);
-const LARGEST: usize = 8 << 20;
+const LARGEST: usize = 32 << 20;
 
 /// What a server answers, whatever its status. An error names the server and nothing more of the address, for the rest
 /// can hold a secret.

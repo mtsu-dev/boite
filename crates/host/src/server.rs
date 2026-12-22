@@ -87,7 +87,6 @@ struct Child {
     group: Arc<Group>,
     screen: Option<Screen>,
     since: SystemTime,
-    memory: Option<u64>,
     load: Load,
     /// When it was measured, and how long it had kept a processor by then.
     measured: (Instant, Duration),
@@ -158,12 +157,13 @@ impl Host {
             }
             Order::Forget { child } => drop(self.children.remove(&child)),
             Order::Stop => self.stop(),
-            Order::Measure => self.measure(),
+            Order::Measure { inside } => self.measure(&inside),
             Order::Write { child, .. }
             | Order::CloseInput { child }
             | Order::Read { child, .. }
             | Order::Ack { child, .. }
             | Order::Resize { child, .. }
+            | Order::End { child, .. }
             | Order::Kill { child, .. } => {
                 let Some(running) = self.children.get_mut(&child) else {
                     if let Order::Read { .. } = order {
@@ -182,6 +182,7 @@ impl Host {
                         // One whose terminal is already gone has no size any more.
                         let _ = running.screen.as_ref().map(|screen| screen.resize(size));
                     }
+                    Order::End { pid, since, .. } => running.group.end_one(pid, since),
                     Order::Kill { grace, .. } => running.group.kill(Duration::from_millis(grace)),
                     _ => {
                         let Order::Read { from, .. } = order else { return };
@@ -253,7 +254,6 @@ impl Host {
                 group,
                 screen,
                 since: SystemTime::now(),
-                memory: spec.memory,
                 load: Load::default(),
                 measured: (Instant::now(), Duration::ZERO),
                 input: Some(input),
@@ -266,23 +266,15 @@ impl Host {
         Ok(pid)
     }
 
-    fn measure(&mut self) {
+    fn measure(&mut self, inside: &[ChildId]) {
         let table = Table::read();
-        let mut children = vec![];
-        let mut greedy = vec![];
-        for (id, child) in self.children.iter_mut().filter(|(_, child)| child.is_running()) {
-            let Some(load) = child.measure(&table) else { continue };
+        let measured = self.children.iter_mut().filter(|(_, child)| child.is_running()).filter_map(|(id, child)| {
+            let load = child.measure(&table)?;
             let since = child.since.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-            children.push(Measure { child: *id, pid: child.status.pid, since, load });
-            // Once is enough: it ends.
-            if let Some(most) = child.memory.take_if(|most| load.memory > *most) {
-                child.group.kill(Duration::ZERO);
-                greedy.push((*id, format!("It used more than the {} MB of memory one agent may have.", most >> 20)));
-            }
-        }
-        for (child, why) in greedy {
-            self.tell(News::Errors { child }, why.into());
-        }
+            let inside = if inside.contains(id) { child.group.inside(&table) } else { vec![] };
+            Some(Measure { child: *id, pid: child.status.pid, since, load, inside })
+        });
+        let children = measured.collect();
         self.tell(News::Measured { children }, Bytes::new());
     }
 

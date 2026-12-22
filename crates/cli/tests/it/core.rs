@@ -120,6 +120,8 @@ impl Core {
             .env("BOITE_WEB", "127.0.0.1:9")
             .env("HOME", &home)
             .env("USERPROFILE", &home)
+            // Nothing here is worth keeping the machine of a developer awake.
+            .env("BOITE_KEEP_AWAKE", "0")
             .envs(env)
             .stdout(Stdio::piped())
             .kill_on_drop(true)

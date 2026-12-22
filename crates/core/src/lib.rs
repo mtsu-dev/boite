@@ -13,10 +13,12 @@ mod aside;
 mod ask;
 mod asks;
 mod attachments;
+mod awake;
 mod background;
 mod checkpoints;
 mod context;
 mod devices;
+mod diagnostics;
 mod disk;
 mod drafts;
 mod edits;
@@ -31,13 +33,18 @@ pub mod guide;
 mod hub;
 mod icons;
 mod import;
+mod incidents;
 mod incognito;
 mod keys;
 mod letters;
 mod limits;
+mod logs;
+mod memory;
 mod messages;
 mod panel;
 mod policy;
+mod prices;
+mod processes;
 mod projects;
 mod providers;
 mod pulls;
@@ -64,17 +71,21 @@ mod titles;
 mod todos;
 mod token;
 mod turns;
+mod usage;
+mod veil;
 mod web;
 mod worktrees;
 
 use accounts::logins::Logins;
 use api::{Callers, SessionId, ThreadId, devices::Role, gateway::Pools, git::GitStatus};
+use awake::Wake;
 use devices::Door;
 use find::Names;
 use host::Host;
 use hub::Hub;
 use keys::Keys;
 use parking_lot::Mutex;
+use prices::Prices;
 use providers::Providers;
 use router::Routes;
 use server::Reach;
@@ -106,6 +117,9 @@ pub struct App {
     host: Host,
     routes: Routes,
     providers: Providers,
+    prices: Prices,
+    /// Whether agents work, and what then holds the machine back from its sleep.
+    wake: Wake,
     logins: Mutex<Logins>,
     /// Accounts, and gateways, that are being asked what is left of their plans.
     limits: limits::Asking,
@@ -155,6 +169,8 @@ impl App {
             host,
             routes: routes(),
             providers: Providers::default(),
+            prices: Prices::default(),
+            wake: Wake::default(),
             logins: Mutex::default(),
             desktop: Mutex::default(),
             sessions: Mutex::default(),
@@ -175,6 +191,7 @@ impl App {
             secrets: secrets::Secrets::default(),
             incoming: Mutex::default(),
         }));
+        logs::start(app)?;
         attachments::start(app);
         // Its accounts first: an agent that has one needs no other.
         let old = import.map(|folder| import::Old::open(app, folder)).transpose().map_err(error::Error::into_anyhow)?;
@@ -189,6 +206,7 @@ impl App {
         incognito::sweep(app);
         titles::recover(app).map_err(error::Error::into_anyhow)?;
         resources::start(app);
+        awake::start(app);
         push::start(app);
         team::recover(app).map_err(error::Error::into_anyhow)?;
         timers::start(app).map_err(error::Error::into_anyhow)?;
@@ -206,16 +224,20 @@ fn routes() -> Routes {
     aside::routes(&mut routes);
     asks::routes(&mut routes);
     attachments::routes(&mut routes);
+    awake::routes(&mut routes);
     devices::routes(&mut routes);
     devices::tailscale::routes(&mut routes);
+    diagnostics::routes(&mut routes);
     drafts::routes(&mut routes);
     files::routes(&mut routes);
     gateway::routes(&mut routes);
     git::routes(&mut routes);
     goals::routes(&mut routes);
+    incidents::routes(&mut routes);
     limits::routes(&mut routes);
     messages::routes(&mut routes);
     panel::routes(&mut routes);
+    processes::routes(&mut routes);
     projects::routes(&mut routes);
     providers::routes(&mut routes);
     pulls::routes(&mut routes);
@@ -231,6 +253,7 @@ fn routes() -> Routes {
     threads::routes(&mut routes);
     todos::routes(&mut routes);
     turns::routes(&mut routes);
+    usage::routes(&mut routes);
     worktrees::routes(&mut routes);
     routes
 }

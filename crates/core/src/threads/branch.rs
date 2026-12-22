@@ -14,7 +14,7 @@ use crate::{
     router::Ctx,
     snapshot::Undo,
     store::{Db, Tx},
-    turns,
+    turns, usage,
     worktrees::{self, Made, New},
 };
 use agents::Protocol;
@@ -191,6 +191,7 @@ fn go_on(
 pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     if let Some(Held { under, .. }) = tx.document::<Rewind>(&held(thread))?.0 {
         tx.execute("DELETE FROM checkpoints WHERE id IN (SELECT id FROM turns WHERE thread = ?1)", [under])?;
+        usage::keep(tx, under)?;
         messages::remove_all(tx, under)?;
         tx.execute("DELETE FROM documents WHERE id = ?1", [held(thread)])?;
     }

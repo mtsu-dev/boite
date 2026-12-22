@@ -1,7 +1,7 @@
 //! The commands an agent and its owner type. A new one is a function in the file of its family, and its line in
 //! [`COMMANDS`], which also is the help.
 
-use crate::{args::Args, ask, delegate, place, pulls, secrets, settings, show, threads, todos};
+use crate::{args::Args, ask, delegate, logs, place, pulls, report, secrets, settings, show, threads, todos};
 use anyhow::{Context, Result, anyhow, bail};
 use api::{Method, ThreadId, agent::env as names};
 use client::Client;
@@ -87,6 +87,19 @@ const COMMANDS: &[Command] = commands! {
     "settings" "[key|page]" [] settings::list, "the settings of Boite and their values: for an agent, those it may ask about";
     "settings request" "<key> <value> --why <reason>" ["--why"] settings::request, "ask the user to change one on a card: the outcome arrives as a message";
     "settings open" "<page>[#card] --why <reason>" ["--why"] settings::open, "point the user at a page of the settings";
+    "logs" "[list] [--min-level <l>] [--since <30m|2h|1d>] [--search <text>] [--origin core|shell|ui] [--limit <n>] [--mine] [--level <l>] [--turn <id>] [--anonymize]" ["--min-level" "--since" "--search" "--origin" "--limit" "--mine" "--level" "--turn" "--anonymize"] logs::list, "what Boite says of itself, the oldest first; --mine is for an agent, --level, --turn and --anonymize for the owner";
+    "logs problems" "[--since <1d>]" ["--since"] logs::problems, "warnings and errors, one line for each kind, and the threads they are about";
+    "logs export" "[--out <file>] [--since <1d>] [--focus <thread>]" ["--out" "--since" "--focus"] logs::export, "one file a developer can read, without what is personal";
+    "issue draft" "--title <t> --description <text>|--description-file <file> [--no-logs]" ["--title" "--description" "--description-file" "--no-logs"] logs::draft, "an issue about Boite, not sent";
+    "issue submit" "--title <t> --description <text>|--description-file <file> [--no-logs]" ["--title" "--description" "--description-file" "--no-logs"] logs::submit, "make it on GitHub (owner only)";
+    "report" "<title> [--body <text>] [--priority P0..P3] [--tag <a,b>] [--fingerprint <key>] [--project <id>]" ["--body" "--priority" "--tag" "--fingerprint" "--project"] report::report, "write down what broke in this project; the same title or fingerprint again adds to it";
+    "incidents" "[list] [--status open,in_progress,resolved] [--query <words>] [--tag <a,b>] [--project <id>]" ["--status" "--query" "--tag" "--project"] report::list, "what went wrong in this project";
+    "incidents show" "<n>" ["--project"] report::show, "one of them, and all that happened to it";
+    "incidents take" "<n>" ["--project"] report::take, "you work on it now";
+    "incidents release" "<n>" ["--project"] report::release, "you do not any more";
+    "incidents resolve" "<n> --why <text>" ["--why" "--project"] report::resolve, "it is over: what was done or found";
+    "incidents reopen" "<n> --why <text>" ["--why" "--project"] report::reopen, "it is not over: why";
+    "incidents note" "<n> --why <text>" ["--why" "--project"] report::note, "add a note";
     "state" "[version|inbox]" [] place::state, "what the user sees in Boite, read-only";
 };
 
@@ -234,11 +247,11 @@ async fn connect(args: &Args) -> Result<(Client, Option<ThreadId>)> {
 #[cfg(test)]
 mod tests {
     use super::find;
-    use boite_core::guide::INSTRUCTIONS;
+    use boite_core::guide::{INCIDENTS, INSTRUCTIONS};
 
     #[test]
     fn an_agent_is_told_only_of_commands_that_exist() {
-        for told in INSTRUCTIONS.split('`').filter_map(|told| told.strip_prefix("boite ")) {
+        for told in [INSTRUCTIONS, INCIDENTS].concat().split('`').filter_map(|told| told.strip_prefix("boite ")) {
             let words: Vec<_> = told.split(' ').map(Into::into).collect();
             assert!(told == "help" || find(&words).is_ok(), "boite {told}");
         }

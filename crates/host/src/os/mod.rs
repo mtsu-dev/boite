@@ -14,7 +14,7 @@ mod windows;
 #[cfg(windows)]
 pub use windows::*;
 
-use crate::frame::Exit;
+use crate::frame::{Exit, Process};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     io,
@@ -48,6 +48,23 @@ pub struct Usage {
     /// The time they have kept a processor for so far.
     pub busy: Duration,
     pub memory: u64,
+}
+
+impl Group {
+    /// Ends one of its processes and what that one started. Another that has its number by now stays.
+    pub fn end_one(&self, pid: u32, since: u64) {
+        let all = self.inside(&Table::read());
+        let is_it = |process: &Process| process.pid == pid && process.since == since && process.ended.is_none();
+        let mut doomed: Vec<_> = all.iter().filter(|process| is_it(process)).map(|process| process.pid).collect();
+        let mut seen = 0;
+        while let Some(parent) = doomed.get(seen).copied() {
+            let children =
+                all.iter().filter(|process| process.parent == Some(parent) && !doomed.contains(&process.pid));
+            doomed.extend(children.map(|process| process.pid).collect::<Vec<_>>());
+            seen += 1;
+        }
+        doomed.into_iter().for_each(end_process);
+    }
 }
 
 /// Starts a child that speaks through pipes. `memory` is the most its group may use.

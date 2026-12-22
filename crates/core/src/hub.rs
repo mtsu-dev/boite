@@ -277,7 +277,7 @@ impl Frame {
             Ok(answer) => Self::new(format_args!(r#"{{"jsonrpc":"2.0","id":{id},"result":"#), answer),
             Err(error) => {
                 if let Error::Internal(error) = error {
-                    crate::error::log!("{error:?}");
+                    crate::error::log!(Error, "{error:?}");
                 }
                 Self::new(format_args!(r#"{{"jsonrpc":"2.0","id":{id},"error":"#), &error.problem())
             }

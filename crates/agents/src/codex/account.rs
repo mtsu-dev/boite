@@ -34,7 +34,7 @@ impl Codex {
                 output_tokens,
                 cache_read_tokens: read,
                 cache_write_tokens: written,
-                cost_usd_equivalent: None,
+                ..Usage::default()
             }));
         }
         // The requests that write a summary do not show what the window will hold. The recount after them, which counts

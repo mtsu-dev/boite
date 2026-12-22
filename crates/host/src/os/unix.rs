@@ -5,12 +5,15 @@ use super::linux as system;
 #[cfg(not(target_os = "linux"))]
 use super::macos as system;
 
-use super::{Started, Usage, short_name};
-use crate::frame::{Exit, Size};
+use super::{Process, Started, Usage, short_name};
+use crate::{
+    command::locate,
+    frame::{Exit, Size},
+};
 use anyhow::{Context, Result};
 use rustix::{
     io::{FdFlags, fcntl_setfd, ioctl_fionbio},
-    process::{Signal, getuid, ioctl_tiocsctty, setsid},
+    process::{Pid, Signal, getuid, ioctl_tiocsctty, kill_process, setsid},
     pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
     termios::{Winsize, tcsetwinsize},
 };
@@ -31,8 +34,9 @@ use std::{
     time::Duration,
 };
 use system::Family;
-pub use system::{Orphans, Table, machine, share_memory};
+pub use system::{FOLLOWS, Orphans, Table, machine, share_memory};
 use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream, unix::pipe},
     process::{Child, Command},
 };
@@ -138,7 +142,7 @@ impl Group {
         Ok((child, Self { family, polite: Signal::TERM }))
     }
 
-    /// Only a job of Windows can hold a group to it. Here the host looks, each time it measures.
+    /// Only a job of Windows can hold a group to it. Here the core looks, and ends what takes too much.
     pub fn limit(&self, _memory: Option<u64>) {}
 
     /// Asks it to end, and ends it if it has not after `grace`.
@@ -159,6 +163,49 @@ impl Group {
     /// What it uses, or `None` where the system does not say.
     pub fn usage(&self, table: &Table) -> Option<Usage> {
         self.family.usage(table)
+    }
+
+    /// Its processes, as far as the system says.
+    pub fn inside(&self, table: &Table) -> Vec<Process> {
+        self.family.inside(table)
+    }
+}
+
+pub fn end_process(pid: u32) {
+    if let Some(pid) = Pid::from_raw(pid.cast_signed()) {
+        // One that ended meanwhile needs nothing more.
+        let _ = kill_process(pid, Signal::KILL);
+    }
+}
+
+/// The machine does not go to sleep by itself for as long as this is kept, nor once this process is gone: a program of
+/// the system holds it back, and ends with its input.
+pub struct Awake(Child);
+
+impl Awake {
+    /// Whether this machine has such a program.
+    pub fn is_possible() -> bool {
+        locate(system::AWAKE[0][0]).is_some()
+    }
+
+    pub async fn hold() -> Option<Self> {
+        for words in system::AWAKE {
+            let mut command = Command::new(locate(words[0])?);
+            command.args(&words[1..]).arg("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+            let Ok(mut child) = command.kill_on_drop(true).spawn() else { continue };
+            // It says so once it holds: `cat` gives back what it is given, and nothing comes from one that was refused.
+            let (input, output) = (child.stdin.as_mut().expect("piped"), child.stdout.as_mut().expect("piped"));
+            let held = async { input.write_all(b".").await.is_ok() && output.read_u8().await.is_ok() };
+            if tokio::time::timeout(Duration::from_secs(5), held).await == Ok(true) {
+                return Some(Self(child));
+            }
+        }
+        None
+    }
+
+    /// Ends when the machine is not held back any more, though this still is kept.
+    pub async fn lost(&mut self) {
+        let _ = self.0.wait().await;
     }
 }
 

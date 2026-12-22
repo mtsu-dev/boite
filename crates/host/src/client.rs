@@ -92,13 +92,14 @@ impl Host {
         getrandom::u64().map_err(|error| anyhow!("no randomness: {error}"))
     }
 
-    /// What each child that runs uses, with everything it started. Empty when the host is away.
-    pub async fn measure(&self) -> Vec<Measure> {
+    /// What each child that runs uses, with everything it started, and the processes of those `inside`. Empty when the
+    /// host is away.
+    pub async fn measure(&self, inside: Vec<ChildId>) -> Vec<Measure> {
         let (asks, measured) = oneshot::channel();
         {
             // Held while the order leaves, for the answers come in the order of the questions.
             let mut hearers = self.children.lock();
-            if self.orders.send((Order::Measure, Bytes::new())).is_ok() {
+            if self.orders.send((Order::Measure { inside }, Bytes::new())).is_ok() {
                 hearers.measures.push_back(asks);
             }
         }
@@ -108,6 +109,11 @@ impl Host {
     /// Ends a child and everything it started: politely, then by force after `grace`.
     pub fn kill(&self, child: ChildId, grace: Duration) {
         let _ = self.orders.send((Order::Kill { child, grace: grace.as_millis() as u64 }, Bytes::new()));
+    }
+
+    /// Ends one process of a child and what that one started, unless it is gone.
+    pub fn end(&self, child: ChildId, pid: u32, since: u64) {
+        let _ = self.orders.send((Order::End { child, pid, since }, Bytes::new()));
     }
 
     /// Ends a child nobody follows any more.
@@ -255,7 +261,7 @@ impl Link {
                     self.stopped = true;
                     bail!("the host has ended");
                 }
-                Some((Order::Measure, _)) => self.children.lock().measures.clear(),
+                Some((Order::Measure { .. }, _)) => self.children.lock().measures.clear(),
                 // For a child that went with its host.
                 Some(_) => {}
             }

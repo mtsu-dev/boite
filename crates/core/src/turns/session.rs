@@ -15,7 +15,7 @@ use super::{
 use crate::{
     App, accounts, agent, attachments, background, context,
     error::{Error, Result, log},
-    guide,
+    guide, memory,
     providers::updates,
     secrets::mask::Mask,
     settings::settings,
@@ -286,6 +286,7 @@ impl Agent {
                 args: launch.args,
                 env: agent::env(app, thread, &token, [launch.env, env.clone()].concat())?,
                 cwd: session.cwd.clone(),
+                memory: memory::quota(&settings(tx)?),
                 ..Spec::default()
             };
             let (child, codec_now) = (Host::new_child()?, codec.save());

@@ -8,6 +8,7 @@
 use crate::{
     App, attachments,
     error::{Error, Result, log, refuse},
+    incidents,
     messages::{self, Place},
     projects, pulls,
     store::Db,
@@ -17,6 +18,7 @@ use api::{
     AccountId, MessageId, ProjectId, ThreadId, Time,
     accounts::Account,
     artifacts::HEAVIEST,
+    incidents::Incident,
     merge,
     messages::{Artifact, Attachment, File, Head, Image, Kind, Part, Role},
     projects::{Category, Project},
@@ -84,11 +86,17 @@ const THREAD_ROW: &str = "
     FROM threads WHERE id = ?1";
 
 /// Nothing goes on here by itself: what was waiting or under way there was stopped. A turn of a time that did not say
-/// what it ran on has `?2`.
+/// what it ran on has `?2`. Before `buckets`, Codex counted what its cache gave back twice, and Claude Code did not say
+/// that it kept what it wrote for an hour.
 const TURN_ROWS: &str = "
     SELECT json_object('id', id, 'threadId', thread_id,
       'status', iif(status IN ('queued', 'running'), 'stopped', status), 'queuedAt', queued_at,
-      'startedAt', started_at, 'finishedAt', coalesce(finished_at, started_at, queued_at), 'usage', json(usage),
+      'startedAt', started_at, 'finishedAt', coalesce(finished_at, started_at, queued_at),
+      'usage', CASE coalesce(usage ->> 'buckets', execution ->> 'providerId')
+        WHEN 'codex' THEN json_set(usage, '$.inputTokens', max(0,
+          (usage ->> 'inputTokens') - (usage ->> 'cacheReadTokens') - (usage ->> 'cacheWriteTokens')))
+        WHEN 'claude' THEN json_set(usage, '$.cacheWriteHourTokens', usage ->> 'cacheWriteTokens')
+        ELSE json(usage) END,
       'error', error, 'execution', json(coalesce(execution, ?2)), 'checkpoint', json(checkpoint))
     FROM turns WHERE thread_id = ?1 ORDER BY rowid";
 
@@ -177,6 +185,14 @@ impl Old {
         let groups = "SELECT value -> '$.categories' FROM settings WHERE key = 'project-categories'";
         let groups = self.rows::<Vec<Category>>(groups, [])?.pop().unwrap_or_default();
         let todos = projects.iter().map(|project| self.kept("todos", project.id)).collect::<Result<Vec<_>>>()?;
+        let mut incidents = HashMap::new();
+        for Project { id, .. } in &projects {
+            let mut register: Value = self.kept("incidents", id)?;
+            match serde_json::from_value::<Option<Vec<Incident>>>(register["incidents"].take()) {
+                Ok(known) => drop(incidents.insert(*id, known.unwrap_or_default())),
+                Err(error) => log!("the incidents of {id} stay behind: {error}"),
+            }
+        }
         self.app.write(|tx| {
             if tx.document::<Vec<Category>>(projects::CATEGORIES)?.is_empty() {
                 tx.put_document(projects::CATEGORIES, &groups)?;
@@ -187,6 +203,7 @@ impl Old {
                 if known.is_none() {
                     tx.put(&Project { kind: projects::kind(&project.path), ..project.clone() })?;
                     todos::take_over(tx, project.id, todos)?;
+                    incidents::take_over(tx, project.id, incidents.remove(&project.id).unwrap_or_default())?;
                 }
                 names.insert(project.id, known.unwrap_or(project.id));
             }

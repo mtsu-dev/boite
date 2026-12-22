@@ -1,9 +1,15 @@
 //! What macOS has instead of `/proc`: only the group. A process that leaves it is lost, and nothing is measured.
 
-use super::Usage;
+use super::{Process, Usage};
 use rustix::process::{Pid, Signal, kill_process_group};
 use std::{future::pending, io};
 use tokio::process::{Child, Command};
+
+/// How the core hears of the processes of an agent, in the words of the contract: it does not.
+pub const FOLLOWS: (&str, &str) = ("none", "children");
+
+/// What holds the machine back from its sleep, the first that is allowed to.
+pub const AWAKE: &[&[&str]] = &[&["caffeinate", "-i"]];
 
 /// The system does that well by itself.
 pub fn share_memory() {}
@@ -36,6 +42,10 @@ impl Family {
 
     pub fn usage(&self, _table: &Table) -> Option<Usage> {
         None
+    }
+
+    pub fn inside(&self, _table: &Table) -> Vec<Process> {
+        vec![]
     }
 }
 

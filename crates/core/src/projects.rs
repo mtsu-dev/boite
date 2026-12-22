@@ -123,6 +123,14 @@ fn put_away(db: &Db, one: Option<ProjectId>) -> Result<HashMap<ProjectId, PutAwa
     Ok(db.all(sql, [one], read)?.into_iter().collect())
 }
 
+/// The name of every project there is or was, and whether it was taken off the list.
+pub fn names(db: &Db) -> Result<Vec<(ProjectId, String, bool)>> {
+    let all = "SELECT id, data ->> 'name', 0 FROM projects
+               UNION ALL SELECT data ->> '$.project.id', data ->> '$.project.name', 1 FROM documents
+                WHERE id LIKE 'removed/%'";
+    db.all(all, [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+}
+
 /// A project as the clients receive it.
 fn shown(project: Project, (archived, done, last): PutAway) -> Project {
     let some = |count| Some(count).filter(|count| *count > 0);

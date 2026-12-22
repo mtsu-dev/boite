@@ -279,15 +279,22 @@ fn add(usage: &mut Usage, line: &Value) {
             ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"],
         ),
     };
+    let mut written = 0;
     for used in used {
         let [input, output, read, write] = names.map(|name| used[name].as_u64().unwrap_or_default());
         usage.input_tokens += input;
         usage.output_tokens += output;
         usage.cache_read_tokens += read;
         usage.cache_write_tokens += write;
+        written += write;
         if let Some(cost) = used["costUSD"].as_f64() {
             *usage.cost_usd_equivalent.get_or_insert_default() += cost;
         }
+    }
+    // It keeps for an hour all that it does not say it keeps for less.
+    let short = line["usage"]["cache_creation"]["ephemeral_5m_input_tokens"].as_u64().unwrap_or_default();
+    if written > short {
+        *usage.cache_write_hour_tokens.get_or_insert_default() += written - short;
     }
 }
 

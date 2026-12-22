@@ -77,10 +77,14 @@ macro_rules! refuse {
 
 pub(crate) use refuse;
 
-/// One line in the log of the core.
+/// One line in the [log](crate::logs) of the core. It is a warning, for a core at work has nothing to say, unless
+/// another level comes first: `log!(Info, "{thread}: resumed")`. One about a conversation begins with its id.
 macro_rules! log {
+    ($level:ident, $($text:tt)+) => {
+        $crate::logs::write(::api::logs::Level::$level, module_path!(), line!(), format_args!($($text)+))
+    };
     ($($text:tt)+) => {
-        eprintln!("{}", format_args!($($text)+))
+        $crate::error::log!(Warn, $($text)+)
     };
 }
 

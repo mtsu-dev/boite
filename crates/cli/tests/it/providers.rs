@@ -4,7 +4,7 @@ use crate::core::{Core, Folder};
 use api::{
     AccountId, Empty,
     accounts::{self, Account},
-    code,
+    code, messages,
     providers::{self, Listing, Probed, Provider},
     turns::TurnStatus,
 };
@@ -118,6 +118,7 @@ async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
     let turn = core.prompt(thread.id, "/slow 200\none two three four").await;
+    core.hear::<messages::Delta>(|_| true).await;
 
     script(&folder.path().join("mine"), "");
     let mine = folder.path().join("mine").to_string_lossy().into_owned();

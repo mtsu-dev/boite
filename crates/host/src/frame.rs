@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Changes when an older host could not follow. The core then ends that host, its children with it, and starts its own.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// The core names each child itself, so that it can write the name down before the child exists.
 pub type ChildId = u64;
@@ -45,8 +45,16 @@ pub enum Order {
         child: ChildId,
         size: Size,
     },
-    /// Say what every child that runs uses.
-    Measure,
+    /// Say what every child that runs uses, and which processes those `inside` are.
+    Measure {
+        inside: Vec<ChildId>,
+    },
+    /// End one process of a child, and what that one started.
+    End {
+        child: ChildId,
+        pid: u32,
+        since: u64,
+    },
     /// End the child and everything it started: politely, then by force once `grace` milliseconds have passed.
     Kill {
         child: ChildId,
@@ -107,7 +115,8 @@ pub struct Spec {
     pub cwd: String,
     /// It has a terminal of this size rather than pipes. What it shows is its output, errors included.
     pub terminal: Option<Size>,
-    /// The most memory it may use, with all it starts. Beyond it, it is ended.
+    /// The most memory it may use, with all it starts. Windows holds it to that: an allocation beyond it fails. No
+    /// other system does so for whoever is not its administrator.
     pub memory: Option<u64>,
 }
 
@@ -138,13 +147,43 @@ pub struct Status {
 }
 
 /// A child that runs, and what it uses.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Measure {
     pub child: ChildId,
     pub pid: u32,
     /// When it started, in milliseconds since 1970.
     pub since: u64,
     pub load: Load,
+    /// Its processes, itself included, where somebody asked and the system says.
+    pub inside: Vec<Process>,
+}
+
+/// One process of a child.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Process {
+    pub pid: u32,
+    pub parent: Option<u32>,
+    /// The program it runs, and all it was started with.
+    pub program: String,
+    pub line: Option<String>,
+    /// When it started, in milliseconds since 1970.
+    pub since: u64,
+    /// For how many milliseconds it had a processor.
+    pub busy: u64,
+    pub memory: u64,
+    /// The most memory it had.
+    pub peak: Option<u64>,
+    /// How many bytes it read and wrote.
+    pub moved: Option<u64>,
+    pub ended: Option<Ended>,
+}
+
+/// When a process ended, in milliseconds since 1970, and with what code. Only Windows tells: elsewhere one that ended
+/// is not there any more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ended {
+    pub at: u64,
+    pub code: i32,
 }
 
 /// What a child and everything it started use.

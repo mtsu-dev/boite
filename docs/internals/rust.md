@@ -246,6 +246,32 @@ merges.
 - `policy::read` is asked at the door of every start, never kept: an
   administrator's edit counts at once.
 
+## What it cost and what went wrong
+
+- What an agent used is in its turn, and nowhere else. `usage.rs` reads a year of
+  turns from one index and sums them. A conversation that is removed leaves its
+  turns' numbers behind, without its name.
+- The prices are `prices.json`, then what `models.dev` says, once a day while
+  somebody looks. `scripts/model-rates.ts` writes the first.
+- There is one log. `log!` writes a warning, `log!(Info, ..)` another level, and a
+  line about a conversation begins with its id. Each goes to standard error, to
+  the clients, to `logs/core.ndjson` of the data folder and to the last thousand in
+  memory. No secret, no word of a person or of an agent goes in: `veil.rs` takes out
+  what looks like one, and `logs.rs` says which line may hold what.
+- What leaves the owner (an agent that reads the log, an export, an issue) also
+  goes through the `Veil`: names, paths and addresses become placeholders.
+
+## What runs
+
+- `resources::start` looks at the agents once a second while a turn runs and a
+  client is there, and every five seconds while none is. It rests otherwise.
+- What an agent starts is followed only for whoever has the conversation open
+  (`processes.rs`). On Windows the job of the agent tells each start and end. On
+  Linux it is what each look finds. macOS tells nothing without a debugger.
+- `memory.rs` ends the heaviest process an agent started once a limit is passed,
+  never the agent. Only Windows also holds a conversation to its limit.
+- `awake.rs` holds the machine back from its sleep while a turn works.
+
 ## Adding something
 
 - **A method**: declare it in `api/src/<domain>.rs`, write its function in

@@ -8,8 +8,8 @@
 
 use super::{active, add, alone::read_letters, compact, new_turn, pump, resume};
 use crate::{
-    accounts::set_status, artifacts::answers, asks, checkpoints, error::Result, gateway, goals, messages, pulls, push,
-    secrets, store::Tx, team, titles,
+    accounts::set_status, artifacts::answers, asks, background, checkpoints, error::Result, gateway, goals, logs,
+    messages, pulls, push, secrets, store::Tx, team, titles,
 };
 use agents::{Failure, Outcome};
 use api::{
@@ -116,8 +116,12 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         turn.queue_hold = None;
     })?;
     push::finished(tx, &turn)?;
+    let ended = turn.clone();
+    tx.then(move |app| {
+        logs::turn(&ended);
+        app.providers.ended.notify_waiters();
+    });
     tx.emit(&Finished(turn.clone()));
-    tx.then(|app| app.providers.ended.notify_waiters());
 
     let rest = active(tx, thread)?;
     let seen = tx.app.hub.lock().is_watched(Audience::Watchers(thread));
@@ -144,11 +148,19 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
     pulls::rested(tx, thread)
 }
 
-/// What was added to a turn and no agent heard, by a person or in letters, is said in turns of its own.
+/// What was added to a turn and no agent heard, by a person or in letters, is said in turns of its own. What the core
+/// itself had to say waits for one.
 fn carry_over(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let untold =
-        "SELECT data ->> '$.Steer.added' FROM commands WHERE thread = ?1 AND data LIKE '{\"Steer\"%' ORDER BY 1";
+        "SELECT data ->> '$.Steer.added' FROM commands WHERE thread = ?1 AND data ->> '$.Steer.added' IS NOT NULL
+          ORDER BY 1";
     let untold = tx.all(untold, [thread], |row| row.get::<_, i64>(0))?;
+    let own = "SELECT data ->> '$.Steer.text' FROM commands
+                WHERE thread = ?1 AND data ->> '$.Steer.text' IS NOT NULL AND data ->> '$.Steer.added' IS NULL
+                ORDER BY seq";
+    for text in tx.all(own, [thread], |row| row.get::<_, String>(0))? {
+        background::leave(tx, thread, &text)?;
+    }
     tx.execute("DELETE FROM commands WHERE thread = ?1 AND data LIKE '{\"Steer\"%'", [thread])?;
     let thread = tx.get::<Thread>(thread)?;
     for message in untold {

@@ -73,7 +73,7 @@ pub fn lose(tx: &mut Tx, thread: ThreadId, known: &mut Vec<BackgroundRecord>, wh
     }
     let names = known.iter().map(|record| format!("\"{}\"", record.task.description)).collect::<Vec<_>>().join(", ");
     let text = format!("Background work did not finish before the agent process exited: {names}.");
-    tx.put_document(&format!("lost/{thread}"), &text)?;
+    leave(tx, thread, &text)?;
     if let Some(turn) =
         tx.one::<TurnId>("SELECT turn FROM messages WHERE thread = ?1 ORDER BY seq DESC LIMIT 1", [thread])?
     {
@@ -84,6 +84,12 @@ pub fn lose(tx: &mut Tx, thread: ThreadId, known: &mut Vec<BackgroundRecord>, wh
     }
     finish(tx, thread, std::mem::take(known), BackgroundState::Ended, Some(why))?;
     tell(tx, thread, known)
+}
+
+/// The next prompt of a conversation begins with this.
+pub fn leave(tx: &mut Tx, thread: ThreadId, text: &str) -> Result<()> {
+    let before = take_loss(tx, thread)?.map(|before| before + "\n\n").unwrap_or_default();
+    tx.put_document(&format!("lost/{thread}"), &(before + text))
 }
 
 /// What the next prompt has to say of it, once.

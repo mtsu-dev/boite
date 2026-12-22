@@ -63,10 +63,23 @@ CREATE TABLE turns (
   data   TEXT NOT NULL,
   thread TEXT    AS (data ->> 'threadId'),
   status TEXT    AS (data ->> 'status'),
-  queued INTEGER AS (data ->> 'queuedAt')
+  queued INTEGER AS (data ->> 'queuedAt'),
+  finished INTEGER AS (data ->> 'finishedAt'),
+  provider TEXT  AS (data ->> '$.execution.providerId'),
+  -- The one it ran, which may not be the one it was asked for.
+  model  TEXT    AS (coalesce(data ->> '$.execution.effectiveModel', data ->> '$.execution.model')),
+  input  INTEGER AS (data ->> '$.usage.inputTokens'),
+  output INTEGER AS (data ->> '$.usage.outputTokens'),
+  cached INTEGER AS (data ->> '$.usage.cacheReadTokens'),
+  wrote  INTEGER AS (data ->> '$.usage.cacheWriteTokens'),
+  kept   INTEGER AS (data ->> '$.usage.cacheWriteHourTokens'),
+  cost   REAL    AS (data ->> '$.usage.costUsdEquivalent')
 );
 CREATE INDEX turns_thread ON turns (thread, queued);
 CREATE INDEX turns_active ON turns (queued) WHERE status = 'queued' OR status = 'running';
+-- All that `usage.rs` asks of a turn, so that a year of them is read without opening one.
+CREATE INDEX turns_spent ON turns (finished, thread, provider, model, input, output, cached, wrote, kept, cost)
+  WHERE finished IS NOT NULL;
 
 -- Messages are the bulk of a journal. `data` is all of a message but its parts, `seq` its place.
 CREATE TABLE messages (
@@ -242,3 +255,13 @@ CREATE TABLE timers (
   what TEXT PRIMARY KEY,
   at   INTEGER NOT NULL
 );
+
+-- What went wrong in each project. Its number is of its project, and the name of its row has both.
+CREATE TABLE incidents (
+  id      TEXT PRIMARY KEY,
+  data    TEXT NOT NULL,
+  project TEXT    AS (data ->> 'projectId'),
+  number  INTEGER AS (data ->> 'id'),
+  status  TEXT    AS (data ->> 'status')
+);
+CREATE INDEX incidents_numbers ON incidents (project, number);

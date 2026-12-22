@@ -34,7 +34,8 @@ pub fn team(view: &View, thread: ThreadId) -> Result<Team> {
     let latest = "WHERE seq IN (SELECT seq FROM letters WHERE sender = ?1 OR reader = ?1 ORDER BY seq DESC LIMIT ?2)
                   ORDER BY seq";
     let sum = |field: &str| format!("coalesce(sum(turns.data -> 'usage' ->> '{field}'), 0)");
-    let used = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"].map(sum).join(", ");
+    let used = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "cacheWriteHourTokens"];
+    let used = used.map(sum).join(", ");
     let used = format!(
         "SELECT count(*), {used}, sum(turns.data -> 'usage' ->> 'costUsdEquivalent')
            FROM turns JOIN threads ON turns.thread = threads.id WHERE parent = ?1"
@@ -46,7 +47,8 @@ pub fn team(view: &View, thread: ThreadId) -> Result<Team> {
             output_tokens: tokens(2)?,
             cache_read_tokens: tokens(3)?,
             cache_write_tokens: tokens(4)?,
-            cost_usd_equivalent: row.get(5)?,
+            cache_write_hour_tokens: Some(tokens(5)?).filter(|tokens| *tokens > 0),
+            cost_usd_equivalent: row.get(6)?,
         };
         Ok((row.get(0)?, usage))
     })?;

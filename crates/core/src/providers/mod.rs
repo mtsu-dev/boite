@@ -226,7 +226,7 @@ impl Providers {
         known.ok_or_else(|| Error::missing("agent", id))
     }
 
-    fn all(&self) -> Vec<Arc<Provider>> {
+    pub fn all(&self) -> Vec<Arc<Provider>> {
         self.now.lock().all.clone()
     }
 

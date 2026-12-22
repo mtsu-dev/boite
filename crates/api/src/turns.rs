@@ -152,22 +152,36 @@ pub struct Usage {
     pub output_tokens: u64,
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
+    /// How many of those written are kept for an hour, where the provider asks more for that.
+    #[serde(default, skip_serializing_if = "none")]
+    pub cache_write_hour_tokens: Option<u64>,
     pub cost_usd_equivalent: Option<f64>,
+}
+
+impl Usage {
+    /// All that the provider worked on, what it remembered included.
+    pub fn tokens(&self) -> u64 {
+        self.input_tokens + self.output_tokens + self.cache_read_tokens + self.cache_write_tokens
+    }
 }
 
 impl Add for Usage {
     type Output = Self;
 
     fn add(self, more: Self) -> Self {
+        fn both<T: Add<Output = T>>(one: Option<T>, other: Option<T>) -> Option<T> {
+            match (one, other) {
+                (Some(one), Some(other)) => Some(one + other),
+                (one, other) => one.or(other),
+            }
+        }
         Self {
             input_tokens: self.input_tokens + more.input_tokens,
             output_tokens: self.output_tokens + more.output_tokens,
             cache_read_tokens: self.cache_read_tokens + more.cache_read_tokens,
             cache_write_tokens: self.cache_write_tokens + more.cache_write_tokens,
-            cost_usd_equivalent: match (self.cost_usd_equivalent, more.cost_usd_equivalent) {
-                (Some(cost), Some(more)) => Some(cost + more),
-                (cost, more) => cost.or(more),
-            },
+            cache_write_hour_tokens: both(self.cache_write_hour_tokens, more.cache_write_hour_tokens),
+            cost_usd_equivalent: both(self.cost_usd_equivalent, more.cost_usd_equivalent),
         }
     }
 }

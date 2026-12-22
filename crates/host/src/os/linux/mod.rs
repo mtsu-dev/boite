@@ -2,11 +2,14 @@
 
 pub mod machine;
 
-use super::Usage;
+use super::{Process as Shown, Usage};
 use rustix::process::{Pid, Signal, WaitOptions, getpid, kill_process, set_child_subreaper, waitpid};
 use std::{
     fs, io, process,
-    sync::atomic::{AtomicU64, Ordering::Relaxed},
+    sync::{
+        OnceLock,
+        atomic::{AtomicU64, Ordering::Relaxed},
+    },
     time::Duration,
 };
 use tokio::{
@@ -16,6 +19,16 @@ use tokio::{
 
 /// A variable a child hands on to all it starts. It tells whose a process is that left the group and lost its parent.
 const MARK: &str = "BOITE_GROUP";
+
+/// How the core hears of the processes of an agent, in the words of the contract: all of them, when it looks.
+pub const FOLLOWS: (&str, &str) = ("poll", "port-failed");
+
+/// What holds the machine back from its sleep, the first that is allowed to. To hold back only what follows idleness
+/// is allowed to anybody, but it also keeps the screen from locking.
+pub const AWAKE: &[&[&str]] = &[
+    &["systemd-inhibit", "--what=sleep", "--who=Boite", "--why=Agents are working", "--mode=block"],
+    &["systemd-inhibit", "--what=idle", "--who=Boite", "--why=Agents are working", "--mode=block"],
+];
 
 /// Has the threads of this process share two pools of memory. The C library gives each thread one of its own, and
 /// every pool keeps the most it ever held: a core that has answered for a while would hold twice what it needs.
@@ -141,17 +154,51 @@ impl Family {
         let members = self.members(table);
         // The kernel counts for programs in hundredths of a second, whatever it uses itself.
         let busy = Duration::from_millis(10 * members.iter().map(|process| process.busy).sum::<u64>());
-        let memory = members.iter().filter_map(|process| memory(process.pid)).sum();
+        let status = |process: &Process| fs::read_to_string(format!("/proc/{}/status", process.pid)).ok();
+        let memory = members.iter().filter_map(|process| memory(&status(process)?)).sum();
         Some(Usage { processes: members.len() as u32, busy, memory })
     }
+
+    pub fn inside(&self, table: &Table) -> Vec<Shown> {
+        self.members(table).into_iter().filter_map(shown).collect()
+    }
+}
+
+/// A process as a person sees it, or `None` once it is gone.
+fn shown(process: Process) -> Option<Shown> {
+    static BOOT: OnceLock<u64> = OnceLock::new();
+    // Read once, or a clock that is set right would make every process another one.
+    let boot = BOOT.get_or_init(|| {
+        let text = fs::read_to_string("/proc/stat").unwrap_or_default();
+        line(&text, "btime").and_then(|seconds| seconds.parse().ok()).unwrap_or(0)
+    });
+    let file = |name| fs::read_to_string(format!("/proc/{}/{name}", process.pid)).unwrap_or_default();
+    let (words, status, moved) = (file("cmdline"), file("status"), file("io"));
+    let program = fs::read_link(format!("/proc/{}/exe", process.pid)).ok()?.to_string_lossy().into_owned();
+    let bytes = |name| line(&moved, name)?.parse::<u64>().ok();
+    Some(Shown {
+        pid: process.pid.as_raw_pid().cast_unsigned(),
+        parent: u32::try_from(process.parent).ok(),
+        program: program.trim_end_matches(" (deleted)").into(),
+        line: Some(words.trim_end_matches('\0').replace('\0', " ")).filter(|line| !line.is_empty()),
+        since: boot * 1000 + process.born * 10,
+        busy: process.busy * 10,
+        memory: memory(&status)?,
+        peak: kilobytes(&status, "VmHWM:"),
+        moved: bytes("rchar:").zip(bytes("wchar:")).map(|(read, wrote)| read + wrote),
+        ended: None,
+    })
 }
 
 /// What only this process keeps in memory, and what it shares on purpose. The files it has mapped are left out: they
 /// belong to everybody, and go when the memory is needed.
-fn memory(pid: Pid) -> Option<u64> {
-    let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-    let kilobytes = |name| line(&status, name)?.trim_end_matches("kB").trim().parse::<u64>().ok();
-    Some((kilobytes("RssAnon:")? + kilobytes("RssShmem:").unwrap_or(0)) << 10)
+fn memory(status: &str) -> Option<u64> {
+    Some(kilobytes(status, "RssAnon:")? + kilobytes(status, "RssShmem:").unwrap_or(0))
+}
+
+/// The bytes of a line that counts them by the thousand.
+fn kilobytes(status: &str, name: &str) -> Option<u64> {
+    Some(line(status, name)?.trim_end_matches("kB").trim().parse::<u64>().ok()? << 10)
 }
 
 /// The rest of the line that starts with `name`.

@@ -1,6 +1,6 @@
 //! What Boite adds to the instructions of every agent. It names only commands that `boite help` lists.
 
-use crate::{error::Result, store::Db, team};
+use crate::{error::Result, settings::settings, store::Db, team};
 use api::threads::Thread;
 
 pub const INSTRUCTIONS: &str = "\
@@ -14,7 +14,14 @@ Need a key: `boite secret ask` opens a card and waits; `boite secret run`, `boit
 List projects with `boite projects`.
 ";
 
+/// The rest of it, once the owner turned the incidents on.
+const INCIDENTS: &str = "\
+Incidents: this project keeps a private incident list. `boite report <title>` files one: a broken tool, a crash or a guard, even one you worked around. Keep working.
+`!123` in a message names incident 123 of this project; `boite incidents` lists them and closes them. Never put a secret in one.
+";
+
 /// All of it, for the agent of a conversation.
 pub fn instructions(db: &Db, thread: &Thread) -> Result<String> {
-    Ok(INSTRUCTIONS.to_string() + &team::guide(db, thread)?.unwrap_or_default())
+    let incidents = if settings(db)?.incidents { INCIDENTS } else { "" };
+    Ok([INSTRUCTIONS, incidents, &team::guide(db, thread)?.unwrap_or_default()].concat())
 }

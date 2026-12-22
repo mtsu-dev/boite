@@ -73,8 +73,8 @@ fn usage(results: u32) -> Event {
         input_tokens: 1000 * times,
         output_tokens: 50 * times,
         cache_read_tokens: 200 * times,
-        cache_write_tokens: 0,
         cost_usd_equivalent: Some(0.5 * f64::from(results)),
+        ..Usage::default()
     })
 }
 

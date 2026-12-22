@@ -405,7 +405,7 @@ fn mark_read(tx: &mut Tx, id: ThreadId) -> Result<()> {
 }
 
 /// A conversation, then those it started and those that they did.
-fn family(db: &Db, thread: ThreadId) -> Result<Vec<ThreadId>> {
+pub fn family(db: &Db, thread: ThreadId) -> Result<Vec<ThreadId>> {
     let sql = "WITH RECURSIVE family (id) AS (
                  SELECT id FROM threads WHERE id = ?1 UNION SELECT threads.id FROM threads JOIN family ON parent = family.id
                ) SELECT id FROM family";

@@ -1,7 +1,7 @@
 //! What agents cost, and that nothing of them stays.
 
 use crate::core::{Core, Folder, PATIENCE};
-use api::{resources, threads::LoadChanged, turns::TurnStatus};
+use api::{resources, threads::LoadChanged, trace, turns::TurnStatus};
 use host::{Child, Host, Output, Spec};
 use std::{path::Path, time::Duration};
 
@@ -91,5 +91,123 @@ async fn an_agent_at_work_shows_what_it_uses_and_can_be_ended() {
     assert!(killed >= 1);
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Error);
     assert!(core.call::<resources::List>(api::Empty {}).await.is_empty(), "nothing of it is left");
+    core.stop().await;
+}
+
+/// Runs a script in the agent of a conversation: the shell of its own that `/run` has none of.
+#[cfg(target_os = "linux")]
+fn runs(folder: &Folder, name: &str, script: &str) -> String {
+    let file = folder.path().join(name);
+    std::fs::write(&file, script).unwrap();
+    format!("/run sh {}", file.display())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn whoever_watches_an_agent_sees_what_it_starts() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let (_other, mut unseen) = core.another().await;
+    core.open(thread.id).await;
+    // The word after it is a secret by its name, and stays out of what is kept.
+    let line = runs(&folder, "work.sh", "sleep 2.5 && true");
+    let turn = core.prompt(thread.id, &format!("{line} --token=hunter2hunter2\n/ask more?")).await;
+
+    let shell =
+        core.hear::<trace::Started>(|it| it.0.command_line.as_ref().is_some_and(|it| it.contains("work.sh"))).await.0;
+    let kept = shell.command_line.clone().unwrap();
+    assert!(!kept.contains("hunter2") && shell.thread_id == thread.id && shell.exited_at.is_none(), "{shell:?}");
+    let sleeps = core.hear::<trace::Started>(|it| it.0.parent_pid == Some(shell.pid)).await.0;
+    let ended = core.hear::<trace::Exited>(|it| it.0.pid == sleeps.pid).await.0;
+    assert!(ended.exited_at >= Some(ended.started_at) && ended.started_at == sleeps.started_at, "{ended:?}");
+
+    let asked = trace::GetParams { thread_id: thread.id, limit: None };
+    let known = core.call::<trace::Get>(asked).await;
+    let place = |pid| known.iter().position(|it| it.pid == pid);
+    let agent = known.iter().find(|it| Some(it.pid) == shell.parent_pid).expect("the agent itself is there");
+    assert!(agent.exited_at.is_none() && agent.cpu_ms.is_some() && place(sleeps.pid) < place(shell.pid), "{known:?}");
+    assert_eq!(core.call::<trace::Get>(trace::GetParams { limit: Some(1), ..asked }).await.len(), 1);
+
+    core.call::<resources::KillTree>(resources::KillTreeParams { thread_id: thread.id }).await;
+    core.finished(turn.id).await;
+    core.hear::<trace::Exited>(|it| it.0.pid == agent.pid).await;
+    let known = core.call::<trace::Get>(asked).await;
+    assert!(known.iter().all(|it| it.exited_at.is_some()), "nothing runs any more: {known:?}");
+    let told = std::iter::from_fn(|| unseen.try_next()).any(|it| it.name.starts_with("process."));
+    assert!(!told, "one that watches nothing hears nothing of it");
+    core.stop().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let (_other, mut events) = core.another().await;
+    let cap = serde_json::json!({ "threadMemoryCapMb": 100 });
+    core.call::<api::settings::Set>(cap.as_object().unwrap().clone()).await;
+    // One line without an end, which `tail` has to keep whole. What an agent starts first counts as itself.
+    let line = runs(
+        &folder,
+        "hog.sh",
+        "sleep 4; { head -c 300000000 /dev/zero; while printf x; do sleep 1; done; } | tail -n 1",
+    );
+    let turn = core.prompt(thread.id, &line).await;
+
+    let stopped = core.hear::<trace::MemoryEvent>(|it| it.what != trace::MemoryNews::Pressure).await;
+    let limit = trace::MemoryNews::Killed { reason: trace::Limit::ThreadQuota, limit_bytes: 100 << 20 };
+    assert_eq!((stopped.what, stopped.thread_id), (limit, Some(thread.id)));
+    assert!(stopped.bytes > Some(50 << 20) && stopped.exe.is_some(), "{stopped:?}");
+    let status = core.call::<resources::Memory>(api::Empty {}).await;
+    assert_eq!(status.limits.thread_memory_cap_mb, 100);
+    core.finished(turn.id).await;
+    // The echo hears nothing while it works, so its next prompt begins with it.
+    let next = core.prompt(thread.id, "and now?").await;
+    core.finished(next.id).await;
+    let said = core.last_words(thread.id).await;
+    assert!(said.contains("[Boite memory guard] Boite stopped") && said.trim().ends_with("and now?"), "{said}");
+    let calm = async {
+        loop {
+            let told = events.next().await.expect("the core still runs");
+            let heard = told.is::<trace::MemoryEvent>().then(|| told.read::<trace::MemoryEvent>().unwrap());
+            if heard.is_some_and(|it| it.what == trace::MemoryNews::Pressure && it.state == resources::MemoryState::Ok)
+            {
+                return;
+            }
+        }
+    };
+    tokio::time::timeout(PATIENCE, calm).await.expect("it is over, and said to be");
+    core.stop().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_machine_stays_awake_while_an_agent_works_and_not_while_it_waits() {
+    let folder = Folder::new();
+    let inhibitor = folder.path().join("systemd-inhibit");
+    std::fs::write(&inhibitor, "#!/bin/sh\nexec cat\n").unwrap();
+    std::fs::set_permissions(&inhibitor, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", folder.path().display(), std::env::var("PATH").unwrap());
+    let mut core = Core::start_with(&folder, [("PATH", path), ("BOITE_KEEP_AWAKE", "1".into())]).await;
+    let vigil = async |core: &Core| core.call::<trace::KeepAwake>(api::Empty {}).await;
+    assert_eq!(vigil(&core).await, trace::Vigil { held: false, available: true });
+
+    let thread = core.thread(&folder).await;
+    let waiting = core.prompt(thread.id, "/ask forever?").await;
+    core.hear::<api::questions::Asked>(|_| true).await;
+    let lets_go = async || while vigil(&core).await.held {};
+    tokio::time::timeout(PATIENCE, lets_go()).await.expect("nobody answers: it may sleep");
+    let other = core.thread(&folder).await;
+    let working = core.prompt(other.id, "/run sleep 1000").await;
+    let holds = async { while !vigil(&core).await.held {} };
+    tokio::time::timeout(PATIENCE, holds).await.expect("it is held while one works");
+    for (thread, turn) in [(thread, waiting), (other, working)] {
+        core.call::<resources::KillTree>(resources::KillTreeParams { thread_id: thread.id }).await;
+        core.finished(turn.id).await;
+    }
+    let lets_go = async { while vigil(&core).await.held {} };
+    tokio::time::timeout(PATIENCE, lets_go).await.expect("it is given back once nothing works");
     core.stop().await;
 }
