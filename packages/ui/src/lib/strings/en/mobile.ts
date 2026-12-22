@@ -2,9 +2,7 @@ export const strings = {
   mobile: {
     clearSearch: 'Clear search',
     /** A narrow phone row's branch mark, which unfolds the branch's name under the row. */
-    showBranch: 'Show branch {branch}', hideBranch: 'Hide branch {branch}',
     /** Recent's filter: the conversations whose agent or sub-agents are still at work. */
-    atWork: '{count} at work', atWorkFilter: 'Show only the conversations at work',
     draftTitle: 'What would you like to do?', draftHint: 'Start a task, ask a question, or pick up your work.',
     pairTitle: 'Your Boite, on your phone',
     pairBody: 'On any of your machines, open Settings, Machines and updates, Add a device, then scan its QR code here.',
@@ -38,6 +36,5 @@ export const strings = {
     /** The bottom bar's quotas place, and what its dot says once an account runs low or out. */
     limits: 'Limits', limitsLow: 'An account runs low', limitsOut: 'An account is out',
     waitingElsewhere: '{count} waiting for you',
-    search: 'Find a conversation', noThreads: 'No matching conversations.'
   }
 } as const;

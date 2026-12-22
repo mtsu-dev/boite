@@ -226,7 +226,7 @@
     {/if}
 
     <div class="tools">
-    <div class="tabs" role="tablist">
+    <div class="segmented states" role="tablist">
       {#each [['active', strings.incidents.active, counts.active], ['resolved', strings.incidents.resolved, counts.resolved], ['all', strings.incidents.all, counts.active + counts.resolved]] as const as [state, name, count] (state)}
         <button type="button" role="tab" aria-selected={filter.state === state} class:on={filter.state === state} onclick={() => { show(undefined); filter = { ...filter, state }; cursor = 0; }} data-testid={`incidents-tab-${state}`}>
           <span>{name}</span><span class="count">{count}</span>
@@ -391,7 +391,7 @@
   .columns { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; flex: 1; }
   .columns.detail { grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); }
   .tools { display: flex; gap: var(--space-2); flex-wrap: wrap; }
-  .tabs, .search { flex: 1 1 220px; min-width: 0; }
+  .states, .search { flex: 1 1 220px; min-width: 0; }
   .fiche { overflow: auto; min-height: 0; padding: var(--space-3) var(--space-5) var(--space-6); border-inline-start: 1px solid var(--color-border); }
   .fiche .people, .history .what { overflow-wrap: anywhere; min-width: 0; }
   .row[aria-current] { background: var(--color-accent-soft); }
@@ -413,10 +413,7 @@
   .empty { margin: var(--space-6) 0; text-align: center; color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .notice { margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--color-accent-soft); color: var(--color-foreground); font-size: var(--text-sm); }
 
-  /* The tabs: one pill track, the chosen one filled. */
-  .tabs { display: flex; gap: 2px; padding: 2px; border-radius: var(--radius-md); background: var(--color-surface-2); }
-  .tabs button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); height: var(--control-sm); border-radius: var(--radius-sm); color: var(--color-muted-foreground); font-size: var(--text-sm); transition: background var(--dur-1), color var(--dur-1); }
-  .tabs button.on { background: var(--color-surface-3); color: var(--color-foreground); font-weight: 500; }
+  .states button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); }
   .count { font-variant-numeric: tabular-nums; color: var(--color-muted-foreground); font-size: var(--text-xs); }
 
   .search { display: flex; align-items: center; gap: var(--space-2); padding-inline: var(--space-2); border-radius: var(--radius-md); background: var(--color-control-surface); color: var(--color-muted-foreground); }
@@ -459,7 +456,7 @@
   .compose, .ask { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-lg); background: var(--color-surface-2); }
   .compose-row { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
   .tags-field { flex: 1; min-width: 120px; }
-  .segmented button { padding: 0 8px; font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+  .compose-row .segmented button { padding: 0 8px; font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
   .ask-row { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
   .ask-row .meta { margin-inline-end: auto; }
   .ask-row .meta.short { color: var(--color-caution); }
@@ -495,11 +492,11 @@
     .fiche { border: 0; padding: var(--space-3); }
     .page-head { padding: var(--space-3); gap: var(--space-2); }
     .new { min-height: var(--control-touch); }
-    .row, .tabs button, .back, .thread-link { min-height: var(--control-touch); }
+    .row, .states button, .back, .thread-link { min-height: var(--control-touch); }
     .chip { height: 28px; padding: 0 10px; }
     .keys { display: none; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .tabs button, .chip, .row { transition: none; }
+    .chip, .row { transition: none; }
   }
 </style>

@@ -562,7 +562,7 @@
                   {#if place.project && !place.parent}<span class="where" data-testid="palette-where"><span class="ui-label">{projectName(place.project)}</span>{#if hostName(place.machine, machines, home)}<MachinePlace host={hostName(place.machine, machines, home)!} />{/if}</span>{/if}
                   <span class="state"><ThreadState thread={place.thread} {now} subagents={rowAsks(place.machine.store, place.thread.id)} away={place.machine.store.connection !== 'ready'} mark /></span>
                 {:else if item.kind === 'project' && place}
-                  <span class="meta">{#if several}<MachinePlace host={hostMark(place.machine.label, place.machine.store.connection)} />{/if}<span class="ui-label">{strings.palette.destination.project}</span></span>
+                  <span class="meta">{#if several}<MachinePlace host={hostMark(place.machine)} />{/if}<span class="ui-label">{strings.palette.destination.project}</span></span>
                 {:else if item.kind === 'machine'}
                   <span class="meta"><span class="ui-label">{strings.settings.tabs.machines}</span></span>
                 {:else if item.kind === 'file'}

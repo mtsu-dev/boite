@@ -363,8 +363,11 @@ finished conversations only, on their respective machines. Mark news as read
 dismisses announcements independently. Each list's header shows the
 screen's name, its tab's word. The conversation list adds the display menu
 (`DisplayOptions.svelte`, the desktop's own, with Projects or Recent under
-View), the search and New, whose menu starts a conversation or, for owners,
-adds a project. A conversation, a mochi's
+View and the machine filter), the search, which opens the command palette, and
+New, whose menu starts a conversation or, for owners, adds a project. A
+project's head and the line under a title are the sidebar's own components
+(`ProjectName.svelte`, `ThreadRowMeta.svelte`), and a limit is drawn once for
+the bottom bar's page and Settings (`QuotaWindow.svelte`). A conversation, a mochi's
 page and an open keyboard hide the bar; the conversation's header shows its
 title over its project, and its machine once there are two.
 
@@ -374,7 +377,7 @@ provider's logo. A finger that slides a row left uncovers Pin and Archive
 open at a time. A phone has no right-click, so the actions a desktop finds
 there open from a tap: the conversation's title in its header lists Browser,
 files and tools (the right panel), pin, rename, find in this thread, Subagents
-when the thread has some, archive and delete, and the `...` button of a row in
+when the thread has some, its branch to copy, archive and delete, and the `...` button of a row in
 the list offers the same actions a thread keeps on a phone, with Mark done in
 the list. A new title by the agent, moving to a project, the path,
 coordination and the terminal stay on the desktop. A draft has no name yet:

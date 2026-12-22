@@ -316,7 +316,7 @@ test('a paired device adds a project through the same form, and its core checks 
   await waitFor(() => document.querySelector('[data-testid=add-project-form]') === null);
 });
 
-test('the phone list header holds the search and the new thread, its display options add a project, and nothing there manages one', async ({ viewport }) => {
+test('the phone list header holds the search and the New menu, which adds a project, and nothing there manages one', async ({ viewport }) => {
   viewport.resize(true);
   await mountOnFake();
   store.startDraft('p-boite');
@@ -324,12 +324,11 @@ test('the phone list header holds the search and the new thread, its display opt
   expect(document.querySelector('[data-testid=mobile-header] [data-testid=mobile-new]')).not.toBeNull();
   expect(document.querySelector('[data-testid=mobile-tabs] [data-testid=mobile-new]')).toBeNull();
   expect(document.querySelector('[data-testid=mobile-project-actions]')).toBeNull();
-  // Adding a project is the display options' last row, beside the search the magnifier opens.
-  query<HTMLButtonElement>('[data-testid=mobile-search-open]').click();
-  await waitFor(() => document.querySelector('[data-testid=mobile-grouping-options]') !== null);
-  query<HTMLButtonElement>('[data-testid=mobile-grouping-options]').click();
-  await waitFor(() => document.querySelector('[data-testid=add-project]') !== null);
-  query<HTMLButtonElement>('[data-testid=add-project]').click();
+  expect(document.querySelector('[data-testid=mobile-header] [data-testid=mobile-search-open]')).not.toBeNull();
+  // Adding a project is in the New menu alone: the display options do not repeat it.
+  query<HTMLButtonElement>('[data-testid=mobile-new]').click();
+  await waitFor(() => document.querySelector('[data-testid=mobile-new-project]') !== null);
+  query<HTMLButtonElement>('[data-testid=mobile-new-project]').click();
   await waitFor(() => store.projectPickerOpen);
 });
 

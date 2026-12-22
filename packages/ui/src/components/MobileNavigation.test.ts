@@ -10,14 +10,13 @@ import { workspace } from '../lib/workspace.svelte';
 import { recentPreferences } from '../lib/recent.svelte';
 import { projectThreadView } from '../lib/project-threads.svelte';
 import MobileNavigation from './MobileNavigation.svelte';
-import { NARROW } from './MobileThreadRow.svelte';
 import { activityReturn } from '../lib/activity-return.svelte';
 import { tabHeader } from '../lib/tab-header.svelte';
 import { resetFeatures, setFeature } from '../lib/features';
 import { whipEntry } from '../lib/whip-entry.svelte';
 import { contextMenu } from '../lib/context-menu.svelte';
 import { announcements } from '../lib/announcements.svelte';
-import { takePaletteKeys } from '../lib/palette-typeahead';
+import { machineFilter } from '../lib/machine-filter.svelte';
 import { answerBack } from '../lib/mobile-history';
 
 let mounted: ReturnType<typeof mount> | undefined;
@@ -31,14 +30,13 @@ afterEach(async () => {
   workspace.machines = []; workspace.active = previousActive;
   activityReturn.away = null; activityReturn.back = null;
   vi.restoreAllMocks(); document.body.innerHTML = ''; localStorage.clear();
-  resetFeatures();
+  resetFeatures(); machineFilter.set(null);
 });
 
 /** A phone: every media query answers yes. `vi.restoreAllMocks` in the afterEach puts the window back. */
 function everyQueryMatches(): void {
-  // A phone of common width: a 330 px one (MobileThreadRow's NARROW) moves the row's state under its title.
   vi.spyOn(window, 'matchMedia').mockImplementation(media => Object.assign(new EventTarget(), {
-    media, matches: media !== NARROW, onchange: null, addListener() {}, removeListener() {}
+    media, matches: true, onchange: null, addListener() {}, removeListener() {}
   }));
 }
 
@@ -62,7 +60,7 @@ test('a phone row shows its linked pull request under its title, a link outside 
   await settle();
   const row = document.querySelector<HTMLElement>(`[data-testid=mobile-row][data-thread-id="${thread.id}"]`)!;
   expect(row.querySelector('.title')?.textContent).toBe(thread.title);
-  const badge = row.querySelector<HTMLAnchorElement>('[data-testid=mobile-row-where] [data-testid=thread-pr]');
+  const badge = row.querySelector<HTMLAnchorElement>('[data-testid=thread-where] [data-testid=thread-pr]');
   expect(badge?.href).toBe(url);
   expect(badge?.textContent).toContain('#9951');
   expect(badge?.closest('button')).toBeNull();
@@ -217,7 +215,7 @@ test('selecting a conversation beyond the first mobile window finishes loading i
   expect(store.loadingThreadId).toBeNull();
 });
 
-test('the header holds the search, opened in place, the new thread and the Settings gear; the bar goes back to the threads', async () => {
+test('the header holds the search, the new thread and the Settings gear; the bar goes back to the threads', async () => {
   await onPhone();
   workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
   mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'activity' } });
@@ -243,7 +241,7 @@ test('the header holds the search, opened in place, the new thread and the Setti
   expect(id('mobile-new')?.getAttribute('aria-haspopup')).toBe('menu');
   expect(id('mobile-new')?.querySelector('.short')?.textContent).toBe('New');
   id('mobile-new')!.click(); await settle();
-  expect(contextMenu.current?.items.map(item => item.label)).toEqual(['New conversation', 'Add a project']);
+  expect(contextMenu.current?.items.map(item => [item.label, item.glyph !== undefined])).toEqual([['New conversation', true], ['Add a project', true]]);
   contextMenu.current!.onpick('project'); contextMenu.current = null; await settle();
   expect(store.projectPickerOpen).toBe(true);
   store.projectPickerOpen = false; await settle();
@@ -274,21 +272,10 @@ test('the header holds the search, opened in place, the new thread and the Setti
   expect(store.page).toBe('chat');
   expect(list()).toBe('Conversations');
 
-  // The magnifier swaps the title for the field; closing it clears the filter.
-  expect(id('mobile-search')).toBeNull();
-  const rows = () => document.querySelectorAll('.mobile-list [data-thread-id]').length;
-  const everything = rows();
+  // The magnifier is the desktop's: one tap opens the whole search over the list, which keeps its rows and its title.
   id('mobile-search-open')!.click(); await settle();
-  await new Promise(resolve => requestAnimationFrame(resolve));
-  const field = id('mobile-search') as HTMLInputElement;
-  expect(document.activeElement).toBe(field);
-  expect(id('mobile-title')).toBeNull();
-  expect(id('mobile-new')).toBeNull();
-  field.value = 'no thread is called this'; field.dispatchEvent(new Event('input')); await settle();
-  expect(rows()).toBe(0);
-  id('mobile-search-close')!.click(); await settle();
-  expect(id('mobile-search')).toBeNull();
-  expect(rows()).toBe(everything);
+  expect([store.paletteOpen, id('mobile-search'), id('mobile-title')?.textContent]).toEqual([true, null, 'Conversations']);
+  store.paletteOpen = false; await settle();
 
   // A row has no menu button to see: a long press, Android's contextmenu, opens its menu.
   const row = document.querySelector<HTMLElement>('.mobile-list [data-thread-id]')!;
@@ -315,7 +302,7 @@ test('the header holds the search, opened in place, the new thread and the Setti
   expect(id('mobile-new')).toBeNull();
 });
 
-test('a parent on another machine shows its working sub-agents, counted, and Recent filters what is at work', async () => {
+test('a parent on another machine shows its working sub-agents, counted, and the display menu lists one machine alone', async () => {
   await onPhone();
   // The phone's own core is not the one the parent runs on: a second machine, not the active one.
   const remoteClient = new FakeClient({ delayMs: 0, coreId: 'fake-builder', coreName: 'Builder' });
@@ -348,23 +335,17 @@ test('a parent on another machine shows its working sub-agents, counted, and Rec
     const rows = () => [...document.querySelectorAll<HTMLElement>('.mobile-list .row[data-thread-id]')].map(row => row.dataset['threadId']);
     const everything = rows().length;
     expect(everything).toBeGreaterThan(1);
-    // The filter lives in the display menu; once on, it is a chip in words under the head, the button keeps its glyph.
-    expect(document.querySelector('.mobile-list [data-testid=mobile-at-work]')).toBeNull();
+    // The desktop's own menu: its machines, After work, and no way to add a project, which New holds. A machine picked is a chip under the head.
     const count = () => document.querySelector('[data-testid=mobile-filter-chips]')?.textContent?.trim() ?? null;
     expect(count()).toBeNull();
     document.querySelector<HTMLButtonElement>('[data-testid=mobile-grouping-options]')!.click();
-    await vi.waitFor(() => expect(document.querySelector('[data-testid=mobile-at-work]')).not.toBeNull());
-    const chip = () => document.querySelector<HTMLButtonElement>('[data-testid=mobile-at-work]');
-    expect(chip()?.textContent?.trim()).toBe('1 at work');
-    expect(chip()?.getAttribute('aria-checked')).toBe('false');
-    const measure = vi.spyOn(ListFlip.prototype, 'measure');
-    chip()!.click(); await settle();
-    expect(chip()?.getAttribute('aria-checked')).toBe('true');
-    expect(count()).toBe('Working');
-    expect(document.querySelector('[data-testid=mobile-filter-name]')).toBeNull();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid=mobile-machine-filter]')).not.toBeNull());
+    expect(document.querySelector('[data-testid=mobile-grouping-options-menu] [data-testid=add-project]')).toBeNull();
+    document.querySelector<HTMLButtonElement>(`[data-testid=mobile-machine-filter] [data-value$="${remote.machineId}"]`)!.click(); await settle();
+    expect(count()).toBe('Builder');
     expect(document.querySelector('[data-testid=mobile-filter-count]')).not.toBeNull();
-    expect(rows()).toEqual([parent.id]);
-    expect(measure).toHaveBeenCalled();
+    const machinesShown = () => [...new Set([...document.querySelectorAll<HTMLElement>('.mobile-list .row[data-thread-id]')].map(row => row.closest<HTMLElement>('[data-machine-id]')?.dataset['machineId']))];
+    expect(machinesShown()).toEqual([remote.machineId]);
 
     // Opening the parent and coming Back finds the list still filtered.
     document.querySelector<HTMLButtonElement>(`[data-testid="mobile-thread-${parent.id}"]`)!.click(); await settle();
@@ -374,8 +355,8 @@ test('a parent on another machine shows its working sub-agents, counted, and Rec
     const kept = document.querySelector<HTMLElement>('[data-testid=mobile-list-kept]');
     expect([kept?.inert, kept?.getAttribute('aria-hidden'), kept?.querySelector(`[data-thread-id="${parent.id}"]`) !== null]).toEqual([true, 'true', true]);
     document.querySelector<HTMLButtonElement>('[data-testid=mobile-back]')!.click(); await settle();
-    expect(count()).toBe('Working');
-    expect(rows()).toEqual([parent.id]);
+    expect(count()).toBe('Builder');
+    expect(machinesShown()).toEqual([remote.machineId]);
 
     // The Projects list reads the same store: the same pulsing subagent chip and clock there. Back in Recent, the filter holds.
     workspace.view = 'projects'; await settle();
@@ -388,14 +369,15 @@ test('a parent on another machine shows its working sub-agents, counted, and Rec
     expect(chipEl?.classList.contains('pulse')).toBe(true);
     expect(state()?.getAttribute('title')).toContain('Waiting on 2 sub-agents');
     workspace.view = 'recent'; await settle();
-    expect(count()).toBe('Working');
-    expect(rows()).toEqual([parent.id]);
+    expect(count()).toBe('Builder');
 
-    // The last sub-agent ends: the radar, the chip and its filter go. The parent was read when opened, so nothing replaces the radar.
+    // The last sub-agent ends: the radar and the chip go. The parent was read when opened, so nothing replaces the radar.
     for (const row of remote.threads) if (row.parentThreadId === parent.id) { row.status = 'idle'; row.runningSince = null; }
     await settle();
     expect(document.querySelector(`[data-thread-id="${parent.id}"]`)).not.toBeNull();
     expect(state()).toBeNull();
+    // The chip takes the filter off.
+    document.querySelector<HTMLButtonElement>('[data-testid=mobile-filter-chip]')!.click(); await settle();
     expect(count()).toBeNull();
     expect(rows().length).toBe(everything);
   } finally {
@@ -492,32 +474,6 @@ test("the team's news closes Activity, under Needs you, and marks its tab with a
   }
 });
 
-test('Move to Done under a search clears the finished threads it lists and leaves the news the search hides', async () => {
-  history.replaceState(null, '', '/?announcements=seed&contactNotice=0');
-  try {
-    await onPhone();
-    const done = store.threads.find(thread => thread.id === 't-trace')!;
-    store.threads = store.threads.map(thread => thread === done ? { ...thread, status: 'idle', unread: true, agentDoneAt: 1, backgroundWork: null, backgroundWait: null } : thread);
-    workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
-    const calls = vi.spyOn(client, 'call');
-    mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'activity' } });
-    await vi.waitFor(async () => { await settle(); expect(document.querySelectorAll('[data-testid=announcement]')).toHaveLength(2); });
-    document.querySelector<HTMLElement>('[data-testid=mobile-search-open]')!.click(); await settle();
-    const field = document.querySelector<HTMLInputElement>('[data-testid=mobile-search]')!;
-    field.value = done.title; field.dispatchEvent(new Event('input')); await settle();
-    expect(document.querySelector('[data-testid=activity-news]')).toBeNull();
-    expect(document.querySelector('[data-testid=activity-mark-all-read]')).toBeNull();
-    document.querySelector<HTMLElement>('[data-testid=activity-mark-finished]')!.click();
-    await vi.waitFor(() => expect(calls).toHaveBeenCalledWith('threads.markRead', expect.objectContaining({ threadId: done.id })));
-    await settle();
-    expect(calls.mock.calls.some(([method]) => method === 'announcements.markRead')).toBe(false);
-    expect((await client.call('announcements.list', {})).items.filter(item => !item.read)).toHaveLength(2);
-  } finally {
-    announcements.follow(null, false);
-    history.replaceState(null, '', '/');
-  }
-});
-
 test('with nothing but the news in Activity, Mark news as read dismisses every card', async () => {
   history.replaceState(null, '', '/?announcements=seed&contactNotice=0');
   try {
@@ -550,19 +506,20 @@ test("a project header names another machine as a place once two are connected, 
     workspace.view = 'projects';
     mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'threads' } });
     await settle();
-    const host = () => document.querySelector<HTMLElement>(`[data-testid=mobile-project-group][data-machine-id="${remote.machineId}"] [data-testid=mobile-project-host]`);
-    expect(host()?.textContent).toBe('on Builder');
-    expect(document.querySelector('[data-testid=mobile-project-group][data-machine-id="local"] [data-testid=mobile-project-host]')?.textContent).toBe('on Local');
+    const host = () => document.querySelector<HTMLElement>(`[data-testid=mobile-project-group][data-machine-id="${remote.machineId}"] [data-testid=project-host-name]`);
+    expect(host()?.textContent).toBe('Builder');
+    expect(document.querySelector('[data-testid=mobile-project-group][data-machine-id="local"] [data-testid=project-host-name]')?.textContent).toBe('Local');
     expect(host()?.querySelector('[data-testid=machine-away]')).toBeNull();
     expect(host()?.classList.contains('offline')).toBe(false);
     const reconnect = () => document.querySelector<HTMLButtonElement>(`[data-testid=mobile-project-group][data-machine-id="${remote.machineId}"] [data-testid=project-reconnect]`);
     expect(reconnect()).toBeNull();
     const line = () => document.querySelector<HTMLElement>(`[data-testid=mobile-project-group][data-machine-id="${remote.machineId}"] [data-testid=project-offline]`);
     expect(line()).toBeNull();
-    expect(host()?.classList.contains('dim')).toBe(false);
-    // Retrying a dropped link: the name dims, no offline line yet.
+    const icon = () => document.querySelector(`[data-testid=mobile-project-group][data-machine-id="${remote.machineId}"] [data-testid=project-host]`);
+    expect(icon()?.classList.contains('away')).toBe(false);
+    // Retrying a dropped link: the machine's icon says so, no offline line yet.
     remote.connection = 'connecting'; await settle();
-    expect(host()?.classList.contains('dim')).toBe(true);
+    expect(icon()?.classList.contains('away')).toBe(true);
     expect(line()).toBeNull();
     remote.connection = 'closed'; await settle();
     // The state said once under the name, with its next step on that same line.
@@ -574,7 +531,7 @@ test("a project header names another machine as a place once two are connected, 
     expect(reconnect()).toBeNull();
     remote.connection = 'closed'; await settle();
     // Out of reach: the name keeps its place, with no Offline chip repeating the line under it.
-    expect(host()?.textContent).toBe('on Builder');
+    expect(host()?.textContent).toBe('Builder');
     expect(host()?.querySelector('[data-testid=machine-away]')).toBeNull();
   } finally {
     remote.detach(); remoteClient.close();
@@ -661,7 +618,6 @@ test("a tap on a project's header folds it as the sidebar does, and the fold out
     expect(group().querySelector('[data-testid=project-thread-count]')?.textContent).toBe(String(store.threadsOf('p-boite').length));
     const total = group().querySelector('[data-testid=project-thread-count]');
     expect(total?.parentElement).toBe(toggle());
-    expect(total?.previousElementSibling).toBe(toggle().querySelector('.name'));
     // Folded, the head still says what needs the user: its count of threads that need the user, with their state named.
     const waiting = group().querySelector<HTMLElement>('[data-testid=project-waiting-count]');
     expect(waiting?.dataset.state).toBeTruthy();
@@ -676,17 +632,6 @@ test("a tap on a project's header folds it as the sidebar does, and the fold out
     expect(contextMenu.current?.items.map(item => item.id)).toContain('new');
     contextMenu.current = null; await settle();
     expect(store.isCollapsed('p-boite')).toBe(true);
-
-    // A search lists the matches of a folded project, then the fold comes back with the search cleared.
-    document.querySelector<HTMLButtonElement>('[data-testid=mobile-search-open]')!.click(); await settle();
-    const search = document.querySelector<HTMLInputElement>('[data-testid=mobile-search]')!;
-    search.value = thread.title; search.dispatchEvent(new Event('input', { bubbles: true })); await settle();
-    expect(body().inert).toBe(false);
-    expect(body().querySelector(`[data-thread-id="${thread.id}"]`)).not.toBeNull();
-    expect(toggle().disabled).toBe(true);
-    expect(group().querySelector('[data-testid=project-thread-count]')).toBeNull();
-    search.value = ''; search.dispatchEvent(new Event('input', { bubbles: true })); await settle();
-    expect(toggle().getAttribute('aria-expanded')).toBe('false');
 
     // A new start of the app finds it folded: only this device's storage carried it.
     await unmount(mounted); mounted = undefined; store.detach(); client.close();
@@ -891,24 +836,6 @@ test('a conversation archived or marked done while read leaves the phone on its 
   expect(screen).toBe('threads');
 });
 
-test('Search all opens the whole search on the words typed in the list filter, from Threads and from Activity', async () => {
-  await onPhone();
-  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
-  for (const screen of ['threads', 'activity'] as const) {
-    mounted = mount(MobileNavigation, { target: document.body, props: { store, screen } });
-    await settle();
-    document.querySelector<HTMLButtonElement>('[data-testid=mobile-search-open]')!.click(); await settle();
-    const field = document.querySelector<HTMLInputElement>('[data-testid=mobile-search]')!;
-    field.value = 'orchard'; field.dispatchEvent(new Event('input', { bubbles: true })); await settle();
-    document.querySelector<HTMLButtonElement>('[data-testid=mobile-global-search]')!.click(); await settle();
-    expect(store.paletteOpen).toBe(true);
-    expect(takePaletteKeys().text).toBe('orchard');
-    expect(document.querySelector('[data-testid=mobile-search]')).toBeNull();
-    store.paletteOpen = false;
-    await unmount(mounted); mounted = undefined;
-  }
-});
-
 test('the phone Filter sheet sorts projects, says under each switch what it does, and closes once the focus leaves it', async () => {
   await onPhone();
   workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
@@ -945,7 +872,7 @@ test("a phone's Recent names each row's project in words, even when every row is
   await settle();
   const rows = [...document.querySelectorAll<HTMLElement>('.mobile-list [data-testid=mobile-row]')];
   expect(rows.length).toBeGreaterThan(0);
-  for (const row of rows) expect(row.querySelector('[data-testid=mobile-row-where]')?.textContent).toContain(projectName(project));
+  for (const row of rows) expect(row.querySelector('[data-testid=thread-where]')?.textContent).toContain(projectName(project));
 });
 
 test('Activity on a phone filters requests and offers to read just the finished threads', async () => {

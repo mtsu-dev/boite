@@ -147,7 +147,8 @@ It is off by default and set on each device; the desktop app does not offer
 it. See [Phone](phone.md) for when the screen may turn off again.
 
 Add a project with the folder button at the top of the sidebar, beside New
-conversation, or with Add a project at the end of the Filter menu. Before it adds
+conversation, or with Add a project at the end of the Filter menu, under New on a
+phone. Before it adds
 your whole home folder or a disk root, Boite asks you to confirm: an agent there
 could reach every file of the machine, so a folder inside it is usually enough.
 The sidebar lists conversations by project or by recent activity: switch between
@@ -259,8 +260,8 @@ that produced the result. Hide command folds it back up.
 ![General settings for grouping conversations, file previews and comments](images/settings-general.png)
 
 Press Ctrl+K (Cmd+K on Mac). On a phone, tap the magnifying glass in the
-conversation list or Activity and choose Search all: what you typed there is the
-first search, or tap the three dots in a conversation, then Search all.
+conversation list or Activity, or tap the three dots in a conversation, then
+Search all.
 Search by conversation title, project, model, branch or pull request number. For example,
 type `opus orchard` to find Orchard conversations that used Opus.
 You can type right after the shortcut: the keys go to the search, not to
