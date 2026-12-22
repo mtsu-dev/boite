@@ -122,7 +122,7 @@ impl Servers {
         }
     }
 
-    /// Test, edit and remove, under the server. Its id tells them from those of another: its name may change under a click.
+    /// Test, edit and remove, under the server: by its id, for its name may change under a click.
     fn acts(&mut self, form: &mut Form, server: &Server) {
         let (set, words) = (form.view.set, form.view.set.words);
         // One at a time: the answer of a test does not say which server it is about.
