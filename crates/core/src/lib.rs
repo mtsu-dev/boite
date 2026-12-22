@@ -50,6 +50,7 @@ mod settings;
 mod shared;
 mod snapshot;
 mod snooze;
+mod steps;
 mod store;
 mod stub;
 mod tasks;
@@ -218,6 +219,7 @@ fn routes() -> Routes {
     resources::routes(&mut routes);
     search::routes(&mut routes);
     settings::routes(&mut routes);
+    steps::routes(&mut routes);
     tasks::routes(&mut routes);
     team::routes(&mut routes);
     terminals::routes(&mut routes);

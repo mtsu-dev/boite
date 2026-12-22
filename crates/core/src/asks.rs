@@ -111,7 +111,15 @@ pub fn open(
             push::permission(tx, &asked)?;
             team::permission(tx, thread_id, id)?;
             tx.put(&Held { asked, ask, place })?;
-            Part::Permission { request_id: id, tool_name, decision: None, unanswered: None }
+            let started_at = Some(created_at);
+            Part::Permission {
+                request_id: id,
+                tool_name,
+                decision: None,
+                unanswered: None,
+                started_at,
+                finished_at: None,
+            }
         }
         About::Question { text, options, allow_text, multiple } => {
             let id = QuestionId::new();
@@ -122,7 +130,17 @@ pub fn open(
             team::asked(tx, &asked)?;
             tx.put(&Held { asked: asked.clone(), ask, place })?;
             let Question { text, options, .. } = asked;
-            Part::Question { question_id: id, text, options, allow_text, multiple, answer: None, r#async: None }
+            Part::Question {
+                question_id: id,
+                text,
+                options,
+                allow_text,
+                multiple,
+                answer: None,
+                r#async: None,
+                started_at: Some(created_at),
+                finished_at: None,
+            }
         }
     })
 }
@@ -145,9 +163,10 @@ fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) ->
     let &Permission { id: request_id, thread_id, .. } = &held.asked;
     tx.remove::<Held<Permission>>(request_id)?;
     team::closed(tx, thread_id, request_id)?;
+    let now = tx.now;
     messages::edit(tx, held.place, |part| {
-        if let Part::Permission { decision, unanswered, .. } = part {
-            *decision = Some(given);
+        if let Part::Permission { decision, unanswered, finished_at, .. } = part {
+            (*decision, *finished_at) = (Some(given), Some(now));
             *unanswered = alone.then_some(true);
         }
     })?;
@@ -205,6 +224,8 @@ fn ask(tx: &mut Tx, asked: AskParams) -> Result<AskAnswer> {
         multiple,
         answer: None,
         r#async,
+        started_at: None,
+        finished_at: None,
     };
     let head = Head {
         id: MessageId::new(),
@@ -234,9 +255,10 @@ fn settle(tx: &mut Tx, held: &Held<Question>, given: Option<QuestionAnswer>) -> 
     let &Question { id: question_id, thread_id, .. } = &held.asked;
     tx.remove::<Held<Question>>(question_id)?;
     team::closed(tx, thread_id, question_id)?;
+    let now = tx.now;
     messages::edit(tx, held.place, |part| {
-        if let Part::Question { answer, .. } = part {
-            *answer = Some(given.clone());
+        if let Part::Question { answer, started_at, finished_at, .. } = part {
+            (*answer, *finished_at) = (Some(given.clone()), started_at.map(|_| now));
         }
     })?;
     tx.emit(&Answered { question_id, thread_id, answer: given });

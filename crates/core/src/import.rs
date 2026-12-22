@@ -17,6 +17,7 @@ use api::{
     AccountId, MessageId, ProjectId, ThreadId, Time,
     accounts::Account,
     artifacts::HEAVIEST,
+    merge,
     messages::{Artifact, Attachment, File, Head, Image, Kind, Part, Role},
     projects::{Category, Project},
     threads::Thread,
@@ -24,7 +25,7 @@ use api::{
 };
 use rusqlite::{Connection, OpenFlags, Params};
 use serde::de::DeserializeOwned;
-use serde_json::{Map, Value, value::RawValue};
+use serde_json::{Map, Value, json, value::RawValue};
 use std::{
     cell::Cell,
     collections::HashMap,
@@ -294,6 +295,10 @@ impl Old {
         }
         if self.settled(&mut part) {
             return Ok(Kept::File(part.into()));
+        }
+        if let Part::Tool(call) = &mut part {
+            agents::describe(call);
+            whole = merge(&whole, &json!({ "deed": call.deed, "lines": call.lines.unwrap_or_default() }).to_string());
         }
         let (head, body) = messages::pack(&part, whole)?;
         Ok(Kept::Packed(head, body))

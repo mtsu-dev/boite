@@ -53,6 +53,7 @@ pub mod rules;
 pub mod scheduler;
 pub mod search;
 pub mod settings;
+pub mod steps;
 pub mod team;
 pub mod terminals;
 pub mod threads;

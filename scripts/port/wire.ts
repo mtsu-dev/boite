@@ -15,6 +15,8 @@ const ROOT = join(import.meta.dir, '..', '..');
 const LONG = 200;
 /** What the tests call a thing of a newer version, which passes through and which no contract knows yet. */
 const NEWER = 'ofTomorrow';
+/** What only the window in Rust asks for: `OURS` in `crates/api/tests/contract.rs`. */
+const OURS = ['turns.steps', 'turn.step'];
 
 interface Said {
   kind: 'result' | 'event';
@@ -36,7 +38,7 @@ function read(recordings: readonly string[]): Said[] {
   const said = new Map<string, Said>();
   for (const line of recordings.flatMap((file) => readFileSync(file, 'utf8').split('\n'))) {
     const [kind, name, ...rest] = line.split('\t');
-    if (name === undefined || (kind !== 'result' && kind !== 'event')) continue;
+    if (name === undefined || (kind !== 'result' && kind !== 'event') || OURS.includes(name)) continue;
     const known = (key: string, value: unknown): unknown => (typeof value === 'string' ? value.slice(0, LONG) : key === NEWER ? undefined : value);
     const json = JSON.stringify(JSON.parse(rest.join('\t'), known));
     said.set(`${kind} ${name} ${json}`, { kind, name, json });

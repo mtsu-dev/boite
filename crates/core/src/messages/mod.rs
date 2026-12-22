@@ -16,6 +16,7 @@ use crate::{
     hub::Live,
     letters,
     router::Routes,
+    steps,
     store::{Db, Tx, View},
 };
 use api::{
@@ -102,8 +103,10 @@ pub fn edit(tx: &mut Tx, place: Place, change: impl FnOnce(&mut Part)) -> Result
     let head = head(tx, place.message)?;
     let mut part = read(tx, "message = ?1 AND idx = ?2", (place.message, place.index as i64))?;
     change(&mut part);
-    let part = put(tx, place, &part)?;
-    tx.emit(&PartChanged { thread_id: head.thread_id, message_id: head.id, part_index: place.index, part });
+    let shown = put(tx, place, &part)?;
+    let Head { id: message_id, thread_id, turn_id, .. } = head;
+    tx.emit(&PartChanged { thread_id, message_id, part_index: place.index, part: shown });
+    steps::tell(tx, thread_id, turn_id, message_id, place.index, &part);
     Ok(())
 }
 

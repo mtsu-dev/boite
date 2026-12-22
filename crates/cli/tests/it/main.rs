@@ -32,6 +32,7 @@ mod restarts;
 mod search;
 mod settings;
 mod stage;
+mod steps;
 mod team;
 mod terminals;
 mod threads;

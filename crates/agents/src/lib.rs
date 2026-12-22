@@ -10,8 +10,11 @@
 pub mod acp;
 pub mod claude;
 pub mod codex;
+mod deeds;
 pub mod echo;
 pub mod rpc;
+
+pub use deeds::describe;
 
 use api::{
     accounts::Limits,

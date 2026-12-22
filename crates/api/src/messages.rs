@@ -8,6 +8,7 @@ use crate::{
     json::split,
     none,
     questions::{QuestionAnswer, QuestionOption},
+    steps::Deed,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
@@ -74,6 +75,10 @@ pub enum Part {
         decision: Option<Decision>,
         #[serde(default, skip_serializing_if = "none")]
         unanswered: Option<bool>,
+        #[serde(default, skip_serializing_if = "none")]
+        started_at: Option<Time>,
+        #[serde(default, skip_serializing_if = "none")]
+        finished_at: Option<Time>,
     },
     Question {
         question_id: QuestionId,
@@ -86,6 +91,11 @@ pub enum Part {
         answer: Option<Option<QuestionAnswer>>,
         #[serde(default, skip_serializing_if = "none")]
         r#async: Option<bool>,
+        /// From when to when the agent waited for it. Absent when it did not.
+        #[serde(default, skip_serializing_if = "none")]
+        started_at: Option<Time>,
+        #[serde(default, skip_serializing_if = "none")]
+        finished_at: Option<Time>,
     },
     Compaction {
         trigger: Trigger,
@@ -173,6 +183,12 @@ pub struct Tool {
     pub output_deferred: Option<bool>,
     #[serde(default, skip_serializing_if = "none")]
     pub documents_deferred: Option<bool>,
+    /// Absent until enough of the input is there to tell.
+    #[serde(default, skip_serializing_if = "none")]
+    pub deed: Option<Deed>,
+    /// How many it read or changed, for the copies that leave them out.
+    #[serde(default, skip_serializing_if = "none")]
+    pub lines: Option<u32>,
     /// Only on a command the person ran.
     #[serde(default, skip_serializing_if = "none")]
     pub user_run: Option<UserRun>,

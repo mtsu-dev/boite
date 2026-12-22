@@ -5,6 +5,7 @@ use crate::{About, Ask, Event, Out, Reply, rpc::answer};
 use api::{
     messages::{Document, Tool, ToolStatus},
     questions::QuestionOption,
+    steps::Deed,
     threads::PermissionMode,
 };
 use serde::{Deserialize, Serialize};
@@ -62,6 +63,14 @@ impl Card {
         if told["content"].is_array() {
             *documents = list(&told["content"]).filter_map(document).collect();
         }
+        // What a command is for is read in it.
+        tool.deed = match told["kind"].as_str() {
+            Some("read") => Some(Deed::Read),
+            Some("search") => Some(Deed::Search),
+            Some("fetch") => Some(Deed::Web),
+            Some("edit" | "delete" | "move") => Some(Deed::Edit),
+            _ => tool.deed,
+        };
         tool.status = match told["status"].as_str() {
             Some("completed") => ToolStatus::Done,
             Some("failed") => ToolStatus::Error,

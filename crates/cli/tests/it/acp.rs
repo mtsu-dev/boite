@@ -196,11 +196,15 @@ async fn an_edit_shows_its_diff_and_a_refused_call_does_not_run() {
     core.stop().await;
 }
 
-/// The processes of the agent this test started so far, those it starts for a moment included.
+/// The processes of the agent this test started so far, without the programs it runs for a moment.
 fn processes(scene: &Scene) -> Vec<PathBuf> {
     let folder = scene.folder.path().join("project");
-    let every = fs::read_dir("/proc").unwrap().flatten().map(|entry| entry.path());
-    every.filter(|process| fs::read_link(process.join("cwd")).is_ok_and(|cwd| cwd == folder)).collect()
+    let is_agent = |process: &PathBuf| {
+        fs::read_link(process.join("cwd")).is_ok_and(|cwd| cwd == folder)
+            && fs::read(process.join("cmdline"))
+                .is_ok_and(|line| line.split(|byte| *byte == 0).any(|word| word == b"acp"))
+    };
+    fs::read_dir("/proc").unwrap().flatten().map(|entry| entry.path()).filter(is_agent).collect()
 }
 
 async fn stops(program: &str) {

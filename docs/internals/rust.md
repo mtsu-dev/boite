@@ -160,6 +160,12 @@ write: the host keeps it until the journal has it.
   word (`BOITE_HOST_ALONE`, in seconds).
 - A fault in one conversation ends that conversation's turn, never the core.
 
+A client draws what an agent did without reading it: `turns.steps` gives the
+steps of a turn, and `turn.step` each one as it starts and ends. What a call is
+for is read once, when it is written (`agents/src/deeds.rs`): most agents do
+nearly everything in a shell, so the programs of a command decide, not the name
+of the tool.
+
 What the core asks a model for itself, a title or a side question, is no turn:
 `ask.rs` runs the agent's own program in an empty folder, with no tool and
 nothing kept (`Session::bare`), and ends it with the answer. The row says what is

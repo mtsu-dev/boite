@@ -3,6 +3,9 @@
 
 use std::{collections::HashSet, fs, path::Path};
 
+/// What only the window in Rust asks for.
+const OURS: [&str; 2] = ["turns.steps", "turn.step"];
+
 /// The strings of the declaration `name` in `text`: all of them, or the first of each line.
 fn listed<'a>(text: &'a str, name: &str, only_first: bool) -> HashSet<&'a str> {
     let start = text.find(&format!("export const {name}")).unwrap_or_else(|| panic!("no {name}"));
@@ -31,7 +34,7 @@ fn names_and_callers_are_those_of_the_typescript_contract() {
     let mut wrong = vec![];
     for line in ours.lines().filter(|line| !line.trim_start().starts_with("//") && !line.contains("\"hello\"")) {
         let Some((_, rest)) = line.split_once(" = \"") else { continue };
-        let Some((name, rest)) = rest.split_once('"') else { continue };
+        let Some((name, rest)) = rest.split_once('"').filter(|(name, _)| !OURS.contains(name)) else { continue };
         let (devices, agents) = match rest {
             _ if rest.starts_with(" (") => &methods,
             _ if rest.starts_with(", |") => &events,

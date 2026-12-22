@@ -13,7 +13,7 @@ use crate::{
     limits,
     messages::{self, Place},
     providers::models,
-    snooze,
+    snooze, steps,
     store::{Db, Row, Tx},
     tasks, threads, titles, token,
 };
@@ -314,10 +314,20 @@ impl Run {
 
     /// Writes a part and shows it.
     fn put(&mut self, tx: &mut Tx, place: Place, part: &Part) -> Result<()> {
-        let part = messages::put(tx, place, part)?;
+        let shown = messages::put(tx, place, part)?;
         let (thread_id, message_id) = (self.thread, self.writing(tx)?.id);
-        tx.emit(&PartChanged { thread_id, message_id, part_index: place.index, part });
+        tx.emit(&PartChanged { thread_id, message_id, part_index: place.index, part: shown });
+        self.step(tx, place.index, part)?;
         tx.live(move |live| drop(live.edit(thread_id).parts.remove(&(message_id, place.index))));
+        Ok(())
+    }
+
+    /// Tells those who only follow what is done.
+    fn step(&mut self, tx: &mut Tx, index: usize, part: &Part) -> Result<()> {
+        if let Some(turn) = self.turn {
+            let message = self.writing(tx)?.id;
+            steps::tell(tx, self.thread, turn, message, index, part);
+        }
         Ok(())
     }
 
@@ -344,6 +354,7 @@ impl Run {
         let open = Open { index, thinking, text, since: tx.now };
         let part = open.part(None);
         self.writing(tx)?.open = Some(open);
+        self.step(tx, index, &part)?;
         self.preview(tx, index, part)
     }
 
@@ -374,6 +385,7 @@ impl Run {
         if !runs {
             tool.finished_at = tool.finished_at.or(Some(now));
         }
+        agents::describe(&mut tool);
         self.put(tx, place, &Part::Tool(tool.clone()))?;
         if tool.status == ToolStatus::Done
             && tool.name == alone::WAKE
