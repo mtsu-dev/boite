@@ -9,7 +9,7 @@ pub use place::{allowed, existing, folder, gone, holds_logins, inside};
 pub use sides::{COMPARED, Side, compare, side};
 
 use crate::{
-    App, designs, edits,
+    designs, edits,
     error::{Result, refuse},
     find,
     router::{Ctx, Routes},
