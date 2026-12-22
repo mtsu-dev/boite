@@ -1,6 +1,6 @@
 //! The machine as a whole.
 
-use super::line;
+use super::{kilobytes, line};
 use crate::machine::{Disk, Memory, Times};
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
@@ -28,8 +28,7 @@ pub fn times() -> Option<Times> {
 
 pub fn memory() -> Option<Memory> {
     let text = fs::read_to_string("/proc/meminfo").ok()?;
-    let bytes = |name| Some(line(&text, name)?.trim_end_matches("kB").trim().parse::<u64>().ok()? << 10);
-    Some(Memory { total: bytes("MemTotal:")?, available: bytes("MemAvailable:") })
+    Some(Memory { total: kilobytes(&text, "MemTotal:")?, available: kilobytes(&text, "MemAvailable:") })
 }
 
 /// One a device, at the shortest of the places where it is mounted.
