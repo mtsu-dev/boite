@@ -11,14 +11,13 @@ use crate::{
     router::Ctx,
     server::{Body, whole},
     store::Tx,
-    tickets, token,
+    tickets, token, words,
 };
 use api::{
     DONE, Done, ThreadId,
     artifacts::{PageParams, Previewing},
     panel::{Previewed, Surface},
     policy::Rule,
-    threads::Thread,
 };
 use hyper::{
     HeaderMap, Method, Request, Response, StatusCode,
@@ -71,9 +70,7 @@ impl Drop for Preview {
 pub async fn open(ctx: Ctx, PageParams { thread_id, path }: PageParams) -> Result<Previewing> {
     let app = ctx.app;
     let cwd = files::folder(app, thread_id).await?;
-    if app.read(|view| view.get::<Thread>(thread_id))?.archived {
-        refuse!("This conversation is put away. Bring it back first.");
-    }
+    app.read(|view| super::in_use(view, thread_id))?;
     let (found, metadata) = files::existing(&cwd, &path)?;
     if !metadata.is_file() || !super::is_page(&found.relative) {
         refuse!("artifacts.preview path must be an HTML file");
@@ -98,7 +95,7 @@ pub async fn open(ctx: Ctx, PageParams { thread_id, path }: PageParams) -> Resul
             (token, port)
         }
     };
-    let name = tickets::escaped(path.rsplit('/').next().unwrap_or_default());
+    let name = words::escaped(path.rsplit('/').next().unwrap_or_default());
     let url = app.reach.url(&format!("http://127.0.0.1:{port}/{token}/{name}"));
     let surface = Surface::Browser { url: url.clone(), artifact: Some(Previewed { path, port }) };
     Ok(Previewing { url, shown: panel::show(app, thread_id, surface) })

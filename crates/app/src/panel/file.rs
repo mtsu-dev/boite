@@ -145,10 +145,10 @@ impl Pane for File {
         let painter = ui.painter().with_clip_rect(head.with_max_x(right - 16.0));
         let after = head.left() + 26.0 + name.size().x;
         painter.galley(pos2(head.left() + 16.0, middle - name.size().y / 2.0), name, theme.foreground);
-        painter.galley(pos2(after, middle - folder.size().y / 2.0), folder, theme.faint);
+        painter.galley(pos2(after, middle - folder.size().y / 2.0), folder, theme.muted);
         let content = self.content.take();
         ui.scope_builder(UiBuilder::new().max_rect(body).id_salt(&self.path), |ui| match &content {
-            None => crate::sheet::spinner(ui, body.center_top() + vec2(0.0, 40.0), 5.0, theme.accent),
+            None => crate::sheet::spinner(ui, body.center_top() + vec2(0.0, 40.0), 5.0, theme.accent_text),
             Some(Err(problem)) => say(ui, problem, theme.muted),
             Some(Ok(file)) => match &file.content {
                 Content::Text { text, truncated, .. } => {

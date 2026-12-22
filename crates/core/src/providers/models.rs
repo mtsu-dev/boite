@@ -10,7 +10,7 @@ use crate::{
     error::{Error, Result, log, refuse},
     gateway,
     router::Ctx,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
 };
 use agents::{Event, Protocol, Session};
 use api::{
@@ -59,12 +59,18 @@ impl Kept {
     }
 }
 
-pub fn document(account: AccountId) -> String {
-    format!("models:{account}")
+impl Document for Kept {
+    const NAME: &'static str = "models";
+    type Id = AccountId;
+}
+
+/// Forgets what an account may run, so that the next look asks its agent.
+pub fn forget(tx: &mut Tx, account: AccountId) -> Result<()> {
+    Kept::forget(tx, account)
 }
 
 pub fn kept(db: &Db, account: AccountId) -> Result<Option<Catalog>> {
-    Ok(db.document::<Kept>(&document(account))?.catalog)
+    Ok(Kept::of(db, account)?.catalog)
 }
 
 /// What sees no images, when an agent does not or this model of it.
@@ -127,8 +133,7 @@ pub async fn probe(ctx: Ctx, asked: ProbeParams) -> Result<Catalog> {
 /// meanwhile gets the same answer.
 pub async fn read(app: &'static App, account: Account, sign_in: bool) -> Result<Catalog> {
     let since = Time::now();
-    let turn = app.providers.asking.lock().entry(account.id).or_default().clone();
-    let _turn = turn.lock().await;
+    let _turn = app.providers.asking.lock(account.id).await;
     if let Some(kept) = app.read(|view| kept(view, account.id))?.filter(|kept| kept.probed_at >= since) {
         return Ok(kept);
     }
@@ -164,12 +169,11 @@ pub async fn hold(app: &'static App, account: &Account, model: &str) -> Result<O
     if provider.protocol != Some(Protocol::Claude) || are_named(&provider) || !is_its_own {
         return Ok(None);
     }
-    let turn = app.providers.asking.lock().entry(account.id).or_default().clone();
-    let _turn = turn.lock().await;
+    let _turn = app.providers.asking.lock(account.id).await;
     let (kept, is_used) = app.read(|view| {
         let sql = "SELECT 1 FROM threads WHERE data ->> 'accountId' = ?1 AND data ->> 'model' = ?2 LIMIT 1";
         let used = view.one::<i64>(sql, (account.id, model))?;
-        Ok((view.document::<Kept>(&document(account.id))?, used.is_some()))
+        Ok((Kept::of(view, account.id)?, used.is_some()))
     })?;
     if !is_used || kept.knows(model)? {
         return Ok(kept.catalog);
@@ -178,7 +182,7 @@ pub async fn hold(app: &'static App, account: &Account, model: &str) -> Result<O
     let listed = timeout(PATIENCE, ask(app, account, Some(model.into()))).await.map_err(|_| late())??;
     let Some(row) = listed.into_iter().find(|known| known.id == model) else { return Ok(kept.catalog) };
     app.write(|tx| {
-        let mut kept = tx.document::<Kept>(&document(account.id))?;
+        let mut kept = Kept::of(tx, account.id)?;
         kept.held.push(row);
         let Some(Catalog { models, probed_at }) = kept.catalog.clone() else { return Ok(None) };
         let models = kept.with_held(models.read()?);
@@ -237,14 +241,14 @@ fn keep(tx: &mut Tx, account: &Account, models: Vec<Model>, sign_in: bool) -> Re
         Some(gateway) => gateway.join(tx, models)?,
         None => models,
     };
-    let kept = tx.document::<Kept>(&document(account.id))?;
+    let kept = Kept::of(tx, account.id)?;
     let catalog = Catalog { models: Json::new(&kept.with_held(models)), probed_at: tx.now };
     save(tx, account, kept, catalog, sign_in)
 }
 
 fn save(tx: &mut Tx, account: &Account, kept: Kept, catalog: Catalog, sign_in: bool) -> Result<Catalog> {
     let known = kept.catalog.as_ref().is_some_and(|kept| kept.models.text() == catalog.models.text());
-    tx.put_document(&document(account.id), &Kept { catalog: Some(catalog.clone()), ..kept })?;
+    Kept { catalog: Some(catalog.clone()), ..kept }.put(tx, account.id)?;
     if !known || sign_in {
         tx.emit(&Probed {
             provider_id: account.provider_id.clone(),
@@ -266,7 +270,7 @@ pub fn drop_changed(tx: &mut Tx, before: &[Arc<Provider>], now: &[Arc<Provider>]
     let changed = now.iter().filter(|now| before.iter().any(|before| differs(before, now)));
     let provider_ids: Vec<String> = changed.map(|provider| provider.id.clone()).collect();
     for id in &provider_ids {
-        let sql = "DELETE FROM documents WHERE id IN (SELECT 'models:' || id FROM accounts WHERE provider = ?1)";
+        let sql = "DELETE FROM documents WHERE id IN (SELECT 'models/' || id FROM accounts WHERE provider = ?1)";
         tx.execute(sql, [id])?;
     }
     if !provider_ids.is_empty() {

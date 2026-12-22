@@ -188,6 +188,8 @@ async fn a_conversation_is_started_on_another_machine() {
     for core in [&it.near, &it.far] {
         ask::<settings::Set>(core, json!({ "coordinationReach": "group" })).await;
     }
+    let fast = json!({ "threadId": it.parent, "model": "echo", "speed": "fast" });
+    ask::<threads::Update>(&it.near, fast).await;
     let new = json!({ "threadId": it.parent, "project": "project", "prompt": "The shed is blue", "requestId": "1",
                       "machine": it.machine });
     let why = refused::<SpawnThread>(&it.near, new.clone()).await.message;
@@ -199,8 +201,9 @@ async fn a_conversation_is_started_on_another_machine() {
     let said: String = it.near.messages(it.parent).await.iter().map(|message| words(&message.parts)).collect();
     assert!(said.contains("\nchange: groupBots false -> true on "), "{said}");
     let started = ask::<SpawnThread>(&it.near, new.clone()).await;
-    let id = started.thread.read().unwrap().id;
+    let Thread { id, speed, .. } = started.thread.read().unwrap();
     assert_eq!((&started.address.core_id, started.address.thread_id), (&it.machine, id));
+    assert_eq!(speed.as_deref(), Some("fast"), "as fast as the one that started it");
     assert_eq!(ask::<SpawnThread>(&it.near, new).await.address, started.address, "the same request is one of them");
     it.woken("The shed is blue").await;
     let said = it.near.messages(it.parent).await;

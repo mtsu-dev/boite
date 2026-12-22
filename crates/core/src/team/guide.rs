@@ -1,8 +1,14 @@
 //! What an agent is told of the subagents it can have. Whether they are paused is not in it: that changes too often for
 //! words that an agent keeps from one turn to the next.
 
-use super::{config, far};
-use crate::{council, error::Result, group, mochis, store::Db, workflows};
+use super::{Given, far};
+use crate::{
+    council,
+    error::Result,
+    group, mochis,
+    store::{Db, Document},
+    workflows,
+};
 use api::{
     team::{Config, Profile},
     threads::Thread,
@@ -27,14 +33,14 @@ const REST: &str =
 /// a mochi.
 pub fn guide(db: &Db, thread: &Thread) -> Result<Option<String>> {
     if thread.parent_thread_id.is_some() {
-        let given = super::given(db, thread.id)?;
+        let given = Given::of(db, thread.id)?;
         let told = given.council.map(|_| council::MEMBER);
         return Ok(told.or(given.pass.then_some(mochis::PASS)).map(Into::into));
     }
     if far::guest(db, thread.id)?.is_some() {
         return Ok(None);
     }
-    let Config { enabled, any_model, profiles, .. } = config(db, thread.id)?;
+    let Config { enabled, any_model, profiles, .. } = Config::of(db, thread.id)?;
     if !enabled {
         return Ok(Some(format!("{HEAD} {OFF}\n{}", workflows::GUIDE)));
     }

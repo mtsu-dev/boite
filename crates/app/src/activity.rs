@@ -196,7 +196,7 @@ impl Entry<'_> {
         let asked = match self.asks {
             Some(Request::Question(asked)) => asked.text.clone(),
             Some(Request::Permission(asked)) => whole(asked),
-            Some(asked @ Request::Window(..)) => asks::about(set.words, asked),
+            Some(Request::Window(_, asked)) => format!("{} {}", set.words.say(LOOK), asked.process),
             None => String::new(),
         };
         form.ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_description(asked));

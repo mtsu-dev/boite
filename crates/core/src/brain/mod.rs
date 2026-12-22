@@ -135,7 +135,7 @@ fn commands(app: &'static App) -> Result<Vec<Command>> {
 pub fn expand(db: &Db, thread: ThreadId, prompt: String) -> Result<String> {
     let Some(called) = prompt.strip_prefix('/') else { return Ok(prompt) };
     let name = called.split(char::is_whitespace).next().unwrap_or_default();
-    let own: Vec<Command> = db.document(&threads::commands(thread))?;
+    let own = threads::commands(db, thread)?;
     let Some(path) = config(db)?.path.filter(|_| !own.iter().any(|command| command.name == name)) else {
         return Ok(prompt);
     };
@@ -179,11 +179,16 @@ async fn configure(ctx: Ctx, wanted: Config) -> Result<Status> {
     status(ctx.app).await
 }
 
+/// Whether the folder is for whatever runs on this machine, not only for the agents of Boite.
+fn is_global(config: &Config) -> bool {
+    config.enabled && config.global_instructions == Some(true)
+}
+
 /// Has the profiles lead to the folder, or not any more.
 async fn relink(app: &'static App) -> Result<()> {
     spawn_blocking(move || {
         let config = app.read(|view| config(view))?;
-        let is_global = config.enabled && config.global_instructions == Some(true);
+        let is_global = is_global(&config);
         let folder = config.path.filter(|_| is_global).map(|path| Folder::read(&path)).transpose()?;
         links::apply(app, folder.as_ref())
     })
@@ -213,8 +218,7 @@ fn look(app: &'static App) -> Result<Status> {
         status.problems.push(error.problem().message);
         None
     });
-    let is_global = config.enabled && config.global_instructions == Some(true);
-    status.links = links::all(folder.as_ref().filter(|_| is_global), &known);
+    status.links = links::all(folder.as_ref().filter(|_| is_global(&config)), &known);
     if let Some(folder) = folder {
         status.skills = Some(links::coverage(&folder, &known));
         // What would end every turn is said here first.

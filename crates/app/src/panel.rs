@@ -31,7 +31,7 @@ use std::any::Any;
 const WIDE: f32 = 420.0;
 /// The narrowest it is, and the narrowest a conversation is beside it: with less, it goes over the conversation.
 const LEAST: f32 = 300.0;
-const BESIDE: f32 = 440.0;
+const BESIDE: f32 = 452.0;
 /// Of how many conversations the tabs are remembered.
 const MOST: usize = 100;
 

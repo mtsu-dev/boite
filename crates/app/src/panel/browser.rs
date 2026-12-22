@@ -151,7 +151,7 @@ impl Browser {
             }
         }
         let (Some(shown), Some(frame)) = (&self.shown, &self.frame) else {
-            return crate::sheet::spinner(ui, room.center(), 5.0, view.set.theme.accent);
+            return crate::sheet::spinner(ui, room.center(), 5.0, view.set.theme.accent_text);
         };
         let size = vec2(frame.width as f32, frame.height as f32);
         let size = size * (room.size() / size).min_elem();

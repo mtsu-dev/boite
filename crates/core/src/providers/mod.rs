@@ -16,7 +16,7 @@ use crate::{
     error::{Error, Result, log, refuse},
     policy,
     router::{Ctx, Routes},
-    shared::Shared,
+    shared::{Shared, Turnstile},
     store::{Db, Tx},
 };
 use agents::{Env, Protocol};
@@ -25,7 +25,7 @@ use api::{
     installs::{Cancel, Install, Skip, Uninstall, Update, Updates},
     merge, providers,
 };
-pub use file::{AuthKind, Format, Install as Archive, InstallFile, Login};
+pub use file::{AuthKind, Format, HookSource, Install as Archive, InstallFile, Login};
 use file::{File, Kind, Profile};
 pub use find::behind;
 use find::{Found, Places, Program, Search, Unsure, Versions};
@@ -67,7 +67,7 @@ pub struct Providers {
     /// Held while the files are read: of two readings, the last to start is the last to count.
     reading: Mutex<()>,
     /// Held by whoever asks an account's agent for its models.
-    asking: Mutex<HashMap<AccountId, Arc<tokio::sync::Mutex<()>>>>,
+    asking: Turnstile<AccountId>,
     attempts: installs::Attempts,
     checks: Shared<(), ()>,
     /// What is being done about the updates of an agent, by its id.
@@ -328,7 +328,7 @@ impl Provider {
     /// The version of its program, once it is known.
     pub fn version(&self) -> Option<&str> {
         let release = self.release.as_ref().map(|release| &*release.version);
-        release.or_else(|| self.found.version.as_ref()?.text.as_deref())
+        release.or_else(|| self.found.says())
     }
 
     /// What has to be started to learn its version.

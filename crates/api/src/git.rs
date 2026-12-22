@@ -1,11 +1,6 @@
 //! What git says of the folder a conversation works in.
 
-use crate::{
-    AGENT, DEVICE, ThreadId,
-    call::methods,
-    none,
-    threads::{ThreadParams, given},
-};
+use crate::{AGENT, DEVICE, ThreadId, call::methods, none, rules::given, threads::ThreadParams};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -70,6 +65,6 @@ pub struct DiffParams {
     #[serde(default, skip_serializing_if = "none")]
     pub r#ref: Option<String>,
     /// The origin the status gave the path, `null` for none. Absent, the core asks git.
-    #[serde(default, skip_serializing_if = "none", with = "given")]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "given")]
     pub old_path: Option<Option<String>>,
 }

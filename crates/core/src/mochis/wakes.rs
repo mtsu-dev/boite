@@ -7,15 +7,13 @@
 use super::{
     Household, Mochi, desk,
     facts::{self, Waiting},
-    household,
-    kept::Kept,
-    remote, routines, schedule, session, told,
+    household, remote, routines, schedule, session, told,
     words::{fitting, list, start},
 };
 use crate::{
     error::Result,
     messages, moves,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     threads,
     timers::{self, Timer},
     turns,
@@ -107,8 +105,9 @@ pub fn is_spent(db: &Db, mochi: &Mochi, now: Time) -> Result<bool> {
 #[derive(Default, PartialEq, Serialize, Deserialize)]
 struct Spent(String);
 
-impl Kept for Spent {
+impl Document for Spent {
     const NAME: &'static str = "spent";
+    type Id = ThreadId;
 }
 
 fn say_spent(tx: &mut Tx, mochi: &Mochi) -> Result<()> {
@@ -134,8 +133,9 @@ struct Woken {
     times: u32,
 }
 
-impl Kept for Woken {
+impl Document for Woken {
     const NAME: &'static str = "woken";
+    type Id = ThreadId;
 }
 
 pub fn woken_today(db: &Db, thread: ThreadId, now: Time) -> Result<u32> {
@@ -145,7 +145,7 @@ pub fn woken_today(db: &Db, thread: ThreadId, now: Time) -> Result<u32> {
 
 /// A line of the core in a conversation, under its last turn.
 pub fn remark(tx: &mut Tx, thread_id: ThreadId, text: Text) -> Result<()> {
-    let last = "SELECT id FROM turns WHERE thread = ?1 ORDER BY rowid DESC LIMIT 1";
+    let last = "SELECT id FROM turns WHERE thread = ?1 ORDER BY queued DESC, rowid DESC LIMIT 1";
     let Some(turn_id) = tx.one::<TurnId>(last, [thread_id])? else { return Ok(()) };
     let state = MessageState::Complete;
     let head = Head { id: MessageId::new(), thread_id, turn_id, role: Role::System, state, created_at: tx.now };
@@ -229,7 +229,7 @@ pub fn news(db: &Db, mochi: &Mochi, since: Time) -> Result<Option<String>> {
         return Ok(None);
     }
     let sql = "WHERE thread = ?1 AND queued > ?2 AND status = 'done' AND data ->> '$.execution.operation' IN ('routine', 'event')
-        AND data ->> 'quiet' IS NULL ORDER BY rowid DESC LIMIT ?3";
+        AND data ->> 'quiet' IS NULL ORDER BY queued DESC, rowid DESC LIMIT ?3";
     let mut lines = vec![];
     for turn in db.rows::<Turn>(sql, (mochi.thread(), since, SHOWN as i64))?.iter().rev() {
         if let Some(answer) = messages::answer(db, turn.id)? {
@@ -245,8 +245,7 @@ pub fn news(db: &Db, mochi: &Mochi, since: Time) -> Result<Option<String>> {
 
 /// Whether its last answer says in one line that nothing needs anybody.
 fn is_quiet(db: &Db, turn: &Turn) -> Result<bool> {
-    let said: Vec<String> = messages::texts(db, turn.id)?.into_iter().filter(|text| !text.trim().is_empty()).collect();
-    Ok(matches!(&said[..], [only] if is_quiet_line(only)))
+    Ok(matches!(&messages::texts(db, turn.id)?[..], [only] if is_quiet_line(only)))
 }
 
 pub fn is_quiet_line(said: &str) -> bool {

@@ -10,6 +10,7 @@
 mod arrivals;
 mod brain;
 mod former;
+mod guests;
 mod mochis;
 mod nests;
 mod offer;
@@ -19,15 +20,16 @@ mod sent;
 mod state;
 mod work;
 
-pub use arrivals::{expire, hear};
+pub use arrivals::expire;
 pub use former::{Former, answered, take_over};
+pub use guests::hear;
 pub use mochis::leaving_of as leaving;
 pub use nests::{files, hear as hear_mochi};
-pub use offer::{Answer, Asked};
+pub use offer::{Agent, Answer, Asked};
 
 use crate::{
-    App, agent, drafts,
-    error::{Error, Result, log, refuse},
+    App,
+    error::{Error, Result, log},
     goals,
     group::{self, Member},
     messages::{self, Place},
@@ -36,16 +38,15 @@ use crate::{
     threads, token, turns,
 };
 use api::{
-    DONE, Done, Json, MochiId, ThreadId, Time,
+    MochiId, ThreadId, Time,
     messages::Part,
-    moves::{Cancel, Link, MachineMove, Machines, Notice, Propose, ProposeParams, Target, ToMachine, ToMachineParams},
-    projects::{Project, ProjectKind},
+    moves::{Cancel, Machines, Notice, Propose, ToMachine},
     threads::{Thread, ThreadParams},
     turns::Turn,
 };
-use sent::{ask, hand_over, history, machines};
+use sent::{discard, history, machines, propose, settled, to_machine};
 use serde::{Deserialize, Serialize};
-use state::{Event, State, Step, next};
+use state::{Event, State, Step, next, target};
 use std::{path::PathBuf, time::Duration};
 use tokio::fs;
 
@@ -53,11 +54,9 @@ use tokio::fs;
 const WORK: Duration = Duration::from_secs(110);
 const DOOR_CLOSED: &str = "groupThreads is off on this machine";
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Move {
     thread: ThreadId,
-    /// Nobody chose yet where one goes that is only proposed.
-    to: Option<Target>,
     /// What the other machine knows it by: another one each time it is sent.
     request: String,
     state: State,
@@ -106,33 +105,17 @@ pub fn start(app: &'static App) -> Result<()> {
     })
 }
 
-/// What a person sees of it.
-fn shown(Move { to, state, .. }: Move) -> Option<MachineMove> {
-    let is = match (state, to) {
-        (State::Proposed { reason }, _) => MachineMove::Proposed { reason },
-        (_, None) => return None,
-        (State::Waiting, Some(target)) => MachineMove::Waiting { target },
-        (State::Sending, Some(target)) => MachineMove::Moving { target },
-        (State::Confirming { reason }, Some(target)) => MachineMove::Confirming { target, reason },
-        (State::Failed { reason }, Some(target)) => MachineMove::Failed { target, reason },
-        (State::Moved { thread }, Some(target)) => MachineMove::Moved { target, thread },
-    };
-    Some(is)
-}
-
 fn put(tx: &mut Tx, now: &Move) -> Result<()> {
     tx.put(now)?;
-    let shown = shown(now.clone());
+    let shown = Some(now.state.clone());
     tx.edit(now.thread, |thread: &mut Thread| thread.machine_move = shown).map(drop)
 }
 
 /// Why nothing more can be said in a conversation: it left, or is leaving.
 fn locked(thread: &Thread) -> Option<String> {
     match thread.machine_move.as_ref()? {
-        MachineMove::Moved { target, .. } => {
-            Some(format!("This thread moved to {} and is read-only here", target.machine))
-        }
-        MachineMove::Moving { target } | MachineMove::Confirming { target, .. } => {
+        State::Moved { target, .. } => Some(format!("This thread moved to {} and is read-only here", target.machine)),
+        State::Moving { target } | State::Confirming { target, .. } => {
             Some(format!("This thread is moving to {}", target.machine))
         }
         _ => None,
@@ -155,7 +138,7 @@ pub fn refuse_locked(thread: &Thread) -> Result<()> {
 
 /// For whoever would put it away. One that has left is a conversation like others, but for its agent.
 pub fn refuse_leaving(thread: &Thread) -> Result<()> {
-    if matches!(thread.machine_move, Some(MachineMove::Moved { .. })) { Ok(()) } else { refuse_locked(thread) }
+    if matches!(thread.machine_move, Some(State::Moved { .. })) { Ok(()) } else { refuse_locked(thread) }
 }
 
 /// A person goes on with a conversation here, so it does not leave.
@@ -169,8 +152,7 @@ pub fn drop_wish(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 /// Somebody writes in it: it does not leave at the end of this turn.
 pub fn said(tx: &mut Tx, thread: &Thread) -> Result<()> {
     // A mochi was told to go, whatever is said to it before.
-    let is_waiting =
-        thread.agent_session_id.is_none() && matches!(thread.machine_move, Some(MachineMove::Waiting { .. }));
+    let is_waiting = thread.agent_session_id.is_none() && matches!(thread.machine_move, Some(State::Waiting { .. }));
     if is_waiting { drop_wish(tx, thread.id) } else { Ok(()) }
 }
 
@@ -202,15 +184,9 @@ pub fn rested(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     if let Some(above) = row.parent_thread_id {
         return rested(tx, above);
     }
-    match tx.find::<Move>(thread)? {
-        Some(Move { request, mochi: Some(_), .. }) if mochis::at_work(tx, thread)?.is_none() => {
-            tell(tx, thread, &request, Event::Rested)
-        }
-        Some(Move { request, mochi: None, .. }) if turns::is_free(tx, thread)? => {
-            tell(tx, thread, &request, Event::Rested)
-        }
-        _ => Ok(()),
-    }
+    let Some(Move { request, mochi, .. }) = tx.find::<Move>(thread)? else { return Ok(()) };
+    let rests = if mochi.is_some() { mochis::at_work(tx, thread)?.is_none() } else { turns::is_free(tx, thread)? };
+    if rests { tell(tx, thread, &request, Event::Rested) } else { Ok(()) }
 }
 
 /// Forgets a conversation that is gone for good.
@@ -231,7 +207,7 @@ fn tell(tx: &mut Tx, thread: ThreadId, request: &str, event: Event) -> Result<()
     let mut now = Move { state, ..before.clone() };
     // One request makes one mochi, however often it is sent.
     if step == Step::Send && now.mochi.is_none() {
-        now.request = String::from_utf8_lossy(&api::random::<23>("tm_")).into();
+        now.request = token::id::<23>("tm_");
     }
     if now.state != before.state {
         let was_locked = is_locked(&tx.get(thread)?);
@@ -245,9 +221,9 @@ fn tell(tx: &mut Tx, thread: ThreadId, request: &str, event: Event) -> Result<()
             before.mochi.map_or(Ok(()), |id| crate::mochis::consider(tx, id))?;
         }
     }
-    let Some(to) = before.to else { return Ok(()) };
+    let Some(to) = target(&before.state).cloned() else { return Ok(()) };
     match step {
-        Step::Send => tx.then(move |app| drop(tokio::spawn(send(app, now, to)))),
+        Step::Send => tx.then(move |app| drop(tokio::spawn(send(app, now)))),
         Step::Ask => group::call(tx, &to.core_id)?,
         // Its files alone make nothing there, and may be sent again.
         Step::Discard if before.mochi.is_some() => {}
@@ -263,101 +239,24 @@ fn tell(tx: &mut Tx, thread: ThreadId, request: &str, event: Event) -> Result<()
     Ok(())
 }
 
-/// A conversation that can go, and its project.
-fn source(db: &Db, thread: ThreadId) -> Result<(Thread, Project)> {
-    let thread = db.get::<Thread>(thread)?;
-    if thread.pending_move.is_some() {
-        refuse!("Cancel the move to another project before moving this thread to another machine");
-    }
-    let is_own = thread.agent_session_id.is_none() && thread.parent_thread_id.is_none() && thread.council_id.is_none();
-    let Some(project) = thread.project_id.filter(|_| is_own && !thread.archived && !thread.incognito) else {
-        refuse!("Only an active project conversation can move between machines");
-    };
-    let project = db.get::<Project>(project)?;
-    if project.kind == Some(ProjectKind::Drafts) {
-        refuse!("This conversation has no available project to move");
-    }
-    Ok((thread, project))
-}
-
-/// Refuses to go while something would be left behind.
-fn settled(db: &Tx, thread: ThreadId) -> Result<()> {
-    if drafts::waits(db, thread)? {
-        refuse!("Send or clear the queued messages before moving this thread");
-    }
-    for id in threads::family(db, thread)? {
-        if db.one::<i64>("SELECT 1 FROM terminals WHERE thread = ?1", [id])?.is_some() {
-            refuse!("Close the open terminals before moving this thread");
-        }
-        let runs = "SELECT 1 FROM workflows WHERE thread = ?1 AND state IN ('running', 'paused')";
-        if agent::goes_on(db, &db.get(id)?)?.is_some() || db.one::<i64>(runs, [id])?.is_some() {
-            refuse!("Stop the background work, subagents or other move before moving this thread");
-        }
-    }
-    Ok(())
-}
-
-fn to_machine(tx: &mut Tx, asked: ToMachineParams) -> Result<Json<Thread>> {
-    let ToMachineParams { thread_id: id, core_id, project_id } = asked;
-    let machine = group::member(tx, &core_id)?.card.name;
-    if core_id == tx.app.keys.id || project_id.is_empty() || project_id.len() > 160 {
-        refuse!("coreId: pick another machine of this group, and a project there");
-    }
-    let before = tx.find::<Move>(id)?;
-    let is_same = |to: &Target| (&to.core_id, &to.project_id) == (&core_id, &project_id);
-    if let Some(Move { state: State::Confirming { .. }, to: Some(to), .. }) = &before
-        && is_same(to)
-    {
-        group::call(tx, &core_id)?;
-        return threads::edit(tx, id, |_| {});
-    }
-    let (thread, _) = source(tx, id)?;
-    refuse_locked(&thread)?;
-    if drafts::waits(tx, id)? {
-        refuse!("Send or clear the queued messages before moving this thread");
-    }
-    let to = Some(Target { core_id, machine, project_id, project: String::new() });
-    put(tx, &Move { thread: id, to, request: String::new(), state: State::Waiting, mochi: None, at: tx.now })?;
-    rested(tx, id)?;
-    threads::edit(tx, id, |_| {})
-}
-
-fn propose(tx: &mut Tx, ProposeParams { thread_id: id, reason }: ProposeParams) -> Result<Done> {
-    let reason = reason.trim().to_string();
-    if reason.is_empty() || offer::length(&reason) > 500 {
-        return Err(Error::Invalid("reason: expected 1 to 500 characters".into()));
-    }
-    let (thread, _) = source(tx, id)?;
-    refuse_locked(&thread)?;
-    if matches!(thread.machine_move, Some(MachineMove::Waiting { .. })) {
-        refuse!("The owner already chose a destination");
-    }
-    let state = State::Proposed { reason };
-    put(tx, &Move { thread: id, to: None, request: String::new(), state, mochi: None, at: tx.now })?;
-    Ok(DONE)
-}
-
-/// Tells a machine to forget what it was sent. It does so by itself in the end.
-async fn discard(app: &'static App, core: String, request: String) {
-    let member = app.read(|view| group::member(view, &core));
-    if let Ok(member) = member {
-        let _ = ask(app, &member, &Asked::Discard { id: request }).await;
-    }
-}
-
 /// The folder where the files of one move are put together, or taken apart.
 fn scratch(app: &App, name: &str) -> PathBuf {
     app.dir.join("moves").join(token::hash(name))
 }
 
-async fn send(app: &'static App, now: Move, to: Target) {
+/// Sends all of it, which makes nothing that anybody sees over there.
+async fn send(app: &'static App, now: Move) {
     let folder = scratch(app, &now.request);
-    let sent = match now.mochi {
-        Some(_) => mochis::hand_over(app, &now, &to).await,
-        None => hand_over(app, now.thread, &now.request, to, &folder).await,
+    let sent = match (target(&now.state), now.mochi) {
+        (None, _) => return,
+        (Some(to), Some(id)) => match app.read(|view| group::member(view, &to.core_id)) {
+            Ok(member) => mochis::hand_over(app, &now, id, &member).await,
+            Err(error) => Err(error),
+        },
+        (Some(to), None) => sent::hand_over(app, now.thread, &now.request, to, &folder).await,
     };
-    let Move { thread, request, .. } = now;
     let _ = fs::remove_dir_all(&folder).await;
+    let Move { thread, request, .. } = now;
     let told = app.write(|tx| {
         // What began here since then is not over there.
         let event = match sent.and_then(|()| settled(tx, thread)) {
@@ -378,29 +277,26 @@ pub fn waits(db: &Db, core: &str) -> Result<bool> {
     Ok(!confirming(db, core)?.is_empty())
 }
 
-/// Asks a machine to publish what it was given, or whether it has already. Whatever it says is the end of it, and
-/// anything else says nothing: it may have done it.
+/// Asks a machine to publish what it was given, or whether it has already. What it refuses or publishes is the end of
+/// it, and anything else says nothing: it may have done it.
 pub async fn confirm(app: &'static App, member: &Member) -> Result<()> {
+    let core = &member.card.core_id;
     let mut silent = None;
-    for now in app.read(|view| confirming(view, &member.card.core_id))? {
-        if now.mochi.is_some() {
-            silent = mochis::ask(app, member, &now).await?.or(silent);
+    for now in app.read(|view| confirming(view, core))? {
+        // One question at a time: the next one may be needless.
+        let _alone = app.repositories.lock(scratch(app, &now.request)).await;
+        if !app.read(|view| confirming(view, core))?.iter().any(|it| it.request == now.request) {
             continue;
         }
-        let Move { thread, request, to, .. } = now;
-        let answer = ask(app, member, &Asked::Activate { id: request.clone() }).await;
-        let event = match answer {
-            Ok(Answer::Thread { thread }) if to.is_some_and(|to| to.project_id == thread.project_id) => {
-                Event::Published(Link { machine: Some(member.card.name.clone()), ..thread })
-            }
-            Ok(Answer::Refused { refused }) => Event::Refused(refused),
-            Ok(_) => Event::Silent("The destination has not confirmed the move yet".into()),
-            Err(error) => Event::Silent(error.problem().message),
+        let said = match now.mochi {
+            Some(id) => mochis::publish(app, &now, id, member).await,
+            None => sent::publish(app, &now, member).await,
         };
+        let event = said.unwrap_or_else(|error| Event::Silent(error.problem().message));
         if let Event::Silent(why) = &event {
             silent = Some(why.clone());
         }
-        app.write(|tx| tell(tx, thread, &request, event))?;
+        app.write(|tx| tell(tx, now.thread, &now.request, event))?;
     }
     silent.map_or(Ok(()), |why| Err(Error::Unavailable(why)))
 }

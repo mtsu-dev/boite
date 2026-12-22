@@ -6,6 +6,7 @@
 //! [asks](check) first.
 
 mod rules;
+mod says;
 
 use crate::{
     App,

@@ -1,23 +1,23 @@
 //! Whoever watches a tab, and acts in it: its pictures on a socket of their own, and what a person does in them.
 
-use super::{Held, failed};
+use super::{Held, failed, limits::within, living};
 use crate::{
     App,
     error::{Result, refuse},
     hub::ClientId,
     router::{Ctx, Routes},
     server::Body,
+    token, words,
 };
 use ::browser::Picture;
 use api::{
     DONE, Done, ThreadId, Time,
     browser::{
-        self, FrameAnswer, FrameParams, Gesture, InputAnswer, InputParams, SelectionAnswer, SelectionParams,
-        StreamAsked, StreamParams, StreamPath, StreamTold, WatchParams,
+        self, FrameAnswer, FrameParams, Gesture, InputAnswer, InputParams, STREAM, SelectionAnswer, SelectionParams,
+        StreamAsked, StreamParams, StreamPath, StreamTold, WatchParams, stream_close,
     },
-    threads::Thread,
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::prelude::{BASE64_STANDARD, Engine};
 use futures_util::{SinkExt, StreamExt};
 use hyper::{Request, Response, StatusCode, body::Incoming};
 use std::{
@@ -30,8 +30,6 @@ use tokio::{
 };
 use yawc::{Frame as WebFrame, HttpStream, OpCode, Options, WebSocket, close::CloseCode};
 
-/// Where the sockets of pictures are opened.
-pub const ROUTE: &str = "/browser-stream/";
 const TICKET: Duration = Duration::from_secs(30);
 const WIDTH: u32 = 1280;
 const QUALITY: u32 = 70;
@@ -47,7 +45,7 @@ const SILENCE: Duration = Duration::from_secs(70);
 const HOLD: Duration = Duration::from_secs(15);
 
 /// Why a socket of pictures closes, as its client understands it.
-const GONE: (u16, &str) = (4404, "tab closed");
+const GONE: (u16, &str) = (stream_close::TAB_GONE, "tab closed");
 const AGAIN: (u16, &str) = (1012, "reconnect");
 const LEFT: (u16, &str) = (1000, "viewer gone");
 
@@ -106,7 +104,7 @@ impl Aim {
         browser::Page {
             id: self.id(drawn),
             tab_id: self.tab.clone(),
-            title: page.title.chars().take(200).collect(),
+            title: words::start(&page.title, 200),
             width: self.width,
             height: self.height,
             at: Time::now(),
@@ -116,33 +114,17 @@ impl Aim {
     }
 }
 
-fn person(app: &'static App, thread: ThreadId) -> Result<()> {
-    if app.read(|view| view.get::<Thread>(thread))?.archived {
-        refuse!("This conversation is put away; its browser is closed.");
-    }
-    Ok(())
-}
-
-fn within(name: &str, given: Option<u32>, usual: u32, least: u32, most: u32) -> Result<u32> {
-    match given {
-        Some(given) if !(least..=most).contains(&given) => {
-            refuse!("{name} must be from {least} to {most}, not {given}.")
-        }
-        given => Ok(given.unwrap_or(usual)),
-    }
-}
-
 async fn offer(Ctx { app, client, .. }: Ctx, asked: StreamParams) -> Result<StreamPath> {
-    person(app, asked.thread_id)?;
-    let width = within("maxWidth", asked.max_width, WIDTH, 160, 3840)?;
-    let quality = within("quality", asked.quality, QUALITY, 20, 100)?;
+    living(app, asked.thread_id)?;
+    let width = within("maxWidth", asked.max_width, 160..=3840)?.unwrap_or(WIDTH);
+    let quality = within("quality", asked.quality, 20..=100)?.unwrap_or(QUALITY);
     let held = app.browsers.held(asked.thread_id, asked.tab_id.as_deref())?;
-    let id = String::from_utf8_lossy(&api::random::<32>("")).into_owned();
+    let id = token::id::<32>("");
     let mut tickets = app.browsers.tickets.lock();
     let now = Instant::now();
     tickets.retain(|ticket| ticket.until > now);
     tickets.push(Ticket { id: id.clone(), until: now + TICKET, client, held, width, quality });
-    Ok(StreamPath { path: format!("{ROUTE}{id}") })
+    Ok(StreamPath { path: format!("{STREAM}{id}") })
 }
 
 /// Opens the socket of a ticket, or gives `None` when there is no such ticket.
@@ -151,7 +133,7 @@ pub fn upgrade(
     request: &mut Request<Incoming>,
     door: watch::Receiver<()>,
 ) -> Option<Response<Body>> {
-    let id = request.uri().path().strip_prefix(ROUTE)?;
+    let id = request.uri().path().strip_prefix(STREAM)?;
     let ticket = {
         let mut tickets = app.browsers.tickets.lock();
         let at = tickets.iter().position(|ticket| ticket.id == id && ticket.until > Instant::now())?;
@@ -241,9 +223,9 @@ async fn push(
 
 /// One picture, or the word that nothing changed since the one the client has.
 async fn frame(Ctx { app, .. }: Ctx, asked: FrameParams) -> Result<FrameAnswer> {
-    person(app, asked.thread_id)?;
-    let width = within("maxWidth", asked.max_width, WIDTH, 160, 3840)?;
-    let quality = within("quality", asked.quality, QUALITY_ASKED, 20, 80)?;
+    living(app, asked.thread_id)?;
+    let width = within("maxWidth", asked.max_width, 160..=3840)?.unwrap_or(WIDTH);
+    let quality = within("quality", asked.quality, 20..=80)?.unwrap_or(QUALITY_ASKED);
     let held = app.browsers.held(asked.thread_id, asked.tab_id.as_deref())?;
     let start = Instant::now();
     let mut screen = held.tab.watch(width, quality).await.map_err(failed)?;
@@ -255,7 +237,11 @@ async fn frame(Ctx { app, .. }: Ctx, asked: FrameParams) -> Result<FrameAnswer> 
         let page = Aim::at(&held, &picture).page(&held, drawn.finish());
         if asked.after.as_ref() != Some(&page.id) {
             let waited_ms = start.elapsed().as_millis() as u64;
-            return Ok(FrameAnswer::New(browser::Picture { page, base64: STANDARD.encode(&picture.jpeg), waited_ms }));
+            return Ok(FrameAnswer::New(browser::Picture {
+                page,
+                base64: BASE64_STANDARD.encode(&picture.jpeg),
+                waited_ms,
+            }));
         }
         screen.taken(&picture);
     }
@@ -265,7 +251,7 @@ async fn frame(Ctx { app, .. }: Ctx, asked: FrameParams) -> Result<FrameAnswer> 
 }
 
 async fn input(Ctx { app, .. }: Ctx, InputParams { thread_id, frame_id, input }: InputParams) -> Result<InputAnswer> {
-    person(app, thread_id)?;
+    living(app, thread_id)?;
     super::limits::check_gesture(&input)?;
     let (aim, held) = aimed(app, thread_id, &frame_id)?;
     if is_own(&input) {
@@ -309,13 +295,13 @@ async fn selection(
     Ctx { app, .. }: Ctx,
     SelectionParams { thread_id, frame_id }: SelectionParams,
 ) -> Result<SelectionAnswer> {
-    person(app, thread_id)?;
+    living(app, thread_id)?;
     let (_, held) = aimed(app, thread_id, &frame_id)?;
     timeout(FIRST, held.tab.selection()).await.map_err(anyhow::Error::from)?.map_err(failed)
 }
 
 async fn stay(Ctx { app, .. }: Ctx, WatchParams { thread_id, tab_id }: WatchParams) -> Result<Done> {
-    person(app, thread_id)?;
+    living(app, thread_id)?;
     app.browsers.held(thread_id, Some(&tab_id))?;
     Ok(DONE)
 }

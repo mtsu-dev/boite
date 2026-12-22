@@ -21,7 +21,7 @@ use crate::{
     providers::Provider,
     router::{Ctx, Routes},
     shared::Shared,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
 };
 use api::{
     AccountId, Time,
@@ -91,8 +91,9 @@ struct Reading {
     error: Option<String>,
 }
 
-fn document(account: AccountId) -> String {
-    format!("limits:{account}")
+impl Document for Reading {
+    const NAME: &'static str = "limits";
+    type Id = AccountId;
 }
 
 pub fn routes(routes: &mut Routes) {
@@ -158,7 +159,7 @@ pub async fn read(app: &'static App, account: &Account, haste: Haste) -> Result<
     let Some(source) = source(&provider) else { return Ok(()) };
     let find = async {
         let due = app.read(|view| {
-            let kept: Reading = view.document(&document(account.id))?;
+            let kept = Reading::of(view, account.id)?;
             let is_ours = !is_off(view, account.id)? && !is_served(view, &provider)?;
             Ok(is_ours && haste.is_due(kept.asked, kept.error.is_some(), Time::now()))
         })?;
@@ -166,10 +167,14 @@ pub async fn read(app: &'static App, account: &Account, haste: Haste) -> Result<
             return Ok(());
         }
         let ask = async {
-            match source {
-                Source::Claude => claude::ask(app, account).await,
-                Source::Codex => codex::ask(app, account).await,
+            let limits = match source {
+                Source::Claude => claude::ask(app, account).await?,
+                Source::Codex => codex::ask(app, account).await?,
+            };
+            if limits.windows.is_empty() {
+                refuse!("No subscription usage limits were returned. Retrying in five minutes.");
             }
+            Ok(limits)
         };
         let late =
             || Error::Refused(format!("{} did not say its limits within {} s.", provider.name, PATIENCE.as_secs()));
@@ -185,7 +190,7 @@ fn keep(tx: &mut Tx, account: &Account, found: Result<Limits>) -> Result<()> {
     if now.is_none_or(|now| now.login_revision != account.login_revision) || is_off(tx, account.id)? {
         return Ok(());
     }
-    let before: Reading = tx.document(&document(account.id))?;
+    let before = Reading::of(tx, account.id)?;
     let asked = Some(tx.now);
     let reading = match found {
         Ok(limits) => Reading { limits, at: asked, asked, ..Reading::default() },
@@ -194,7 +199,7 @@ fn keep(tx: &mut Tx, account: &Account, found: Result<Limits>) -> Result<()> {
             Reading { asked, error: Some(error.problem().message), ..before }
         }
     };
-    tx.put_document(&document(account.id), &reading)?;
+    reading.put(tx, account.id)?;
     tell(tx)
 }
 
@@ -203,7 +208,7 @@ pub fn heard(tx: &mut Tx, account: AccountId, limits: Limits) -> Result<()> {
     if is_off(tx, account)? {
         return Ok(());
     }
-    let mut reading: Reading = tx.document(&document(account))?;
+    let mut reading = Reading::of(tx, account)?;
     let before = reading.limits.clone();
     for window in limits.windows {
         match reading.limits.windows.iter_mut().find(|known| known.id == window.id) {
@@ -214,7 +219,7 @@ pub fn heard(tx: &mut Tx, account: AccountId, limits: Limits) -> Result<()> {
     // It says so with every answer, and it is worth a line of the journal only when it moved.
     if reading.limits != before || reading.error.is_some() {
         (reading.at, reading.heard, reading.error) = (Some(tx.now), true, None);
-        tx.put_document(&document(account), &reading)?;
+        reading.put(tx, account)?;
         tell(tx)?;
     }
     Ok(())
@@ -222,7 +227,7 @@ pub fn heard(tx: &mut Tx, account: AccountId, limits: Limits) -> Result<()> {
 
 /// What is known of an account is no longer so: somebody else signed in, or, with `gone`, nobody will.
 pub fn forget(tx: &mut Tx, account: AccountId, gone: bool) -> Result<()> {
-    tx.execute("DELETE FROM documents WHERE id = ?1", [document(account)])?;
+    Reading::forget(tx, account)?;
     alerts::forget(tx, &account.to_string(), gone)
 }
 
@@ -284,7 +289,7 @@ fn quota(db: &Db, app: &App, account: Account) -> Result<Quota> {
     let kept = match &forbidden {
         _ if is_served => Reading::default(),
         Some(error) => Reading { error: Some(error.problem().message), ..Reading::default() },
-        None => db.document(&document(account.id))?,
+        None => Reading::of(db, account.id)?,
     };
     let status = match &kept {
         _ if is_served => QuotaStatus::Unsupported,

@@ -2,7 +2,7 @@
 
 use crate::error::{Result, refuse};
 use api::browser::{Action, Gesture, Point};
-use std::ops::RangeInclusive;
+use std::{fmt::Display, ops::RangeInclusive};
 
 const TARGET: usize = 4000;
 const TEXT: usize = 20_000;
@@ -18,7 +18,7 @@ pub fn check(action: &Action) -> Result<()> {
         Action::ProfileAdd { name } if name.trim().is_empty() => refuse!("name must say how the profile is called."),
         Action::ProfileAdd { name } => short("name", name, 40),
         Action::Click(click) => {
-            within("count", click.count.map(u64::from), 1..=3)?;
+            within("count", click.count, 1..=3)?;
             target(&click.selector)
         }
         Action::Hover { selector }
@@ -38,8 +38,8 @@ pub fn check(action: &Action) -> Result<()> {
         Action::Scroll { x, y, .. } if !x.is_finite() || !y.is_finite() => refuse!("x and y must be numbers."),
         Action::Scroll { selector, .. } | Action::Get { selector, .. } => selector.as_deref().map_or(Ok(()), target),
         Action::Snapshot(look) => {
-            within("depth", look.depth.map(u64::from), 1..=50)?;
-            within("maxChars", look.max_chars.map(|most| most as u64), 500..=40_000)?;
+            within("depth", look.depth, 1..=50)?;
+            within("maxChars", look.max_chars, 500..=40_000)?;
             look.selector.as_deref().map_or(Ok(()), target)
         }
         Action::Wait(wait) => {
@@ -54,7 +54,7 @@ pub fn check(action: &Action) -> Result<()> {
         Action::Evaluate { expression } => short("expression", expression, SCRIPT),
         Action::Dialog { text: Some(text), .. } | Action::Network { filter: Some(text) } => short("text", text, TEXT),
         Action::Resize { width, height } => size(*width, *height),
-        Action::DownloadWait { timeout_ms, .. } => within("timeoutMs", *timeout_ms, WAITS),
+        Action::DownloadWait { timeout_ms, .. } => within("timeoutMs", *timeout_ms, WAITS).map(drop),
         Action::Unknown => refuse!("This Boite does not know this browser command."),
         Action::Status
         | Action::Profiles
@@ -88,13 +88,13 @@ pub fn check_gesture(gesture: &Gesture) -> Result<()> {
     };
     match gesture {
         Gesture::Tap { at, count, .. } => {
-            within("count", count.map(u64::from), 1..=3)?;
+            within("count", *count, 1..=3)?;
             inside(at)
         }
         Gesture::Pointer { at, .. } | Gesture::Choose { at, .. } => inside(at),
         Gesture::Drag { from, to, .. } => inside(from).and_then(|()| inside(to)),
         Gesture::Text { text } => short("text", text, TEXT),
-        Gesture::Press { keys } => within("keys", Some(keys.len() as u64), 1..=64),
+        Gesture::Press { keys } => within("keys", Some(keys.len()), 1..=64).map(drop),
         Gesture::Viewport { width, height, .. } => size(*width, *height),
         Gesture::Scroll { x, y, at } => {
             if !(x.abs() <= 2000.0 && y.abs() <= 2000.0) {
@@ -120,7 +120,7 @@ fn page(url: &str) -> Result<()> {
 
 fn size(width: u32, height: u32) -> Result<()> {
     within("width", Some(width.into()), SIDES)?;
-    within("height", Some(height.into()), SIDES)
+    within("height", Some(height.into()), SIDES).map(drop)
 }
 
 fn target(selector: &str) -> Result<()> {
@@ -137,11 +137,12 @@ fn short(name: &str, text: &str, most: usize) -> Result<()> {
     Ok(())
 }
 
-fn within(name: &str, given: Option<u64>, range: RangeInclusive<u64>) -> Result<()> {
+/// What was given, if it was and is in there.
+pub fn within<T: Display + PartialOrd>(name: &str, given: Option<T>, range: RangeInclusive<T>) -> Result<Option<T>> {
     match given {
         Some(given) if !range.contains(&given) => {
             refuse!("{name} must be from {} to {}, not {given}.", range.start(), range.end())
         }
-        _ => Ok(()),
+        given => Ok(given),
     }
 }

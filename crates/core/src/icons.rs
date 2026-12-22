@@ -1,6 +1,6 @@
 //! What stands for a project in the sidebar: a logo found in its folder, or else what the project is made with.
 
-use crate::files::{base64, mime};
+use crate::{files::mime, words};
 use api::projects::ProjectIcon;
 use serde_json::Value;
 use std::{
@@ -52,7 +52,7 @@ pub fn find(root: &Path) -> Option<(ProjectIcon, Option<String>)> {
         let mut hasher = DefaultHasher::new();
         bytes.hash(&mut hasher);
         let icon = ProjectIcon::Image { version: format!("{:016x}", hasher.finish()) };
-        return Some((icon, Some(format!("data:{mime};base64,{}", base64(&bytes)))));
+        return Some((icon, Some(words::data_url(mime, &bytes))));
     }
     made_with(root).map(|id| (ProjectIcon::Tech { id: id.into() }, None))
 }

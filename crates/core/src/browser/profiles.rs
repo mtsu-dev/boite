@@ -5,6 +5,7 @@ use crate::{
     App,
     error::{Result, refuse},
     settings::{self, settings},
+    token,
 };
 use api::settings::{BrowserUserAgent, Settings, UserAgentMode};
 use serde_json::{Map, Value, json};
@@ -51,7 +52,7 @@ pub fn list(app: &'static App) -> Result<Value> {
 
 pub fn add(app: &'static App, name: String) -> Result<Value> {
     let name = name.trim();
-    let id = format!("p-{}", String::from_utf8_lossy(&api::random::<10>("")));
+    let id = format!("p-{}", token::id::<10>(""));
     app.write(|tx| {
         let settings = settings(tx)?;
         let known = all(&settings).into_iter().find(|(_, known)| known.eq_ignore_ascii_case(name));

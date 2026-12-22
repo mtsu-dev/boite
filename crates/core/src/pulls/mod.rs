@@ -3,6 +3,7 @@
 //! [`github`] reads them, and one reading serves whoever asks at about the same time. What a reading taught is in the
 //! document of the conversation, with what its [watches](watch) told its agent.
 
+mod address;
 mod github;
 mod news;
 mod patches;
@@ -20,8 +21,10 @@ use crate::{
     mochis,
     router::{Ctx, Routes},
     shared::Shared,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
+    words,
 };
+use address::{Address, Repository};
 use api::{
     ProjectId, ThreadId, Time,
     projects::Project,
@@ -32,7 +35,7 @@ use api::{
     threads::Thread,
 };
 use futures_util::future::join_all;
-use github::{Address, Answer, Page, Pull, Repository};
+use github::{Answer, Page, Pull};
 use news::Reading;
 use remarks::{Remark, RemarkKind};
 use serde::{Deserialize, Serialize};
@@ -69,12 +72,17 @@ struct Pulls {
     asked: Vec<String>,
 }
 
+impl Document for Pulls {
+    const NAME: &'static str = "pulls";
+    type Id = ThreadId;
+}
+
 pub fn routes(routes: &mut Routes) {
     routes.call::<Badged, _>(badge);
     routes.call::<Linked, _>(|ctx, LookParams { thread_id, refresh }| look(ctx.app, thread_id, refresh));
     routes.call::<Link, _>(|ctx, LinkParams { thread_id, url }| async move {
-        link(ctx, thread_id, &address(&url)?).await?;
-        ctx.app.read(|view| Ok(ordered(pulls(view, thread_id)?.links)))
+        link(ctx, thread_id, &Address::given(&url)?).await?;
+        ctx.app.read(|view| Ok(ordered(Pulls::of(view, thread_id)?.links)))
     });
     routes.write::<Unlink>(unlink);
     routes.call::<ReadReview, _>(review);
@@ -83,41 +91,27 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Unwatch>(watch::unwatch);
 }
 
-fn pulls(db: &Db, thread: ThreadId) -> Result<Pulls> {
-    db.document(&format!("pulls/{thread}"))
-}
-
-fn put(tx: &mut Tx, thread: ThreadId, pulls: &Pulls) -> Result<()> {
-    tx.put_document(&format!("pulls/{thread}"), pulls)
-}
-
 /// Takes over the links of a conversation that was held elsewhere. If they need its agent, it was asked there.
 pub fn take_over(tx: &mut Tx, thread: ThreadId, links: Vec<LinkedPullRequest>) -> Result<()> {
-    let asked = links.iter().map(|link| link.url.clone()).collect();
-    put(tx, thread, &Pulls { links, asked, ..Pulls::default() })
+    let mut pulls = Pulls { links, ..Pulls::default() };
+    pulls.asked = pulls.urls();
+    pulls.put(tx, thread)
 }
 
 /// The one a conversation is known by: the last that is open, or the last.
 pub fn shown(db: &Db, thread: ThreadId) -> Result<Option<LinkedPullRequest>> {
-    let mut links = pulls(db, thread)?.links;
+    let mut links = Pulls::of(db, thread)?.links;
     let open = links.iter().rposition(|link| link.state == PullState::Open);
     Ok(open.map(|at| links.swap_remove(at)).or_else(|| links.pop()))
-}
-
-fn address(url: &str) -> Result<Address> {
-    let Some(address) = Address::of(url) else {
-        refuse!("pull request url must be https://host/owner/repository/pull/number");
-    };
-    let host = github::host();
-    if address.repository.host != host {
-        refuse!("pull request host must be {host}");
-    }
-    Ok(address)
 }
 
 impl Pulls {
     fn find(&self, address: &Address) -> Option<&LinkedPullRequest> {
         self.links.iter().find(|link| link.url.eq_ignore_ascii_case(&address.url()))
+    }
+
+    fn urls(&self) -> Vec<String> {
+        self.links.iter().map(|link| link.url.clone()).collect()
     }
 }
 
@@ -141,7 +135,7 @@ async fn look(app: &'static App, thread: ThreadId, refresh: bool) -> Result<Vec<
     let now = Time::now();
     let links = app.read(|view| {
         view.get::<Thread>(thread)?;
-        Ok(pulls(view, thread)?.links)
+        Ok(Pulls::of(view, thread)?.links)
     })?;
     // One that is merged stays so.
     let moves = |link: &LinkedPullRequest| link.state != PullState::Merged || link.error.is_some();
@@ -154,7 +148,7 @@ async fn look(app: &'static App, thread: ThreadId, refresh: bool) -> Result<Vec<
         for (url, found) in found {
             learn(tx, thread, url, now, found)?;
         }
-        Ok(ordered(pulls(tx, thread)?.links))
+        Ok(ordered(Pulls::of(tx, thread)?.links))
     })
 }
 
@@ -176,7 +170,7 @@ async fn page(app: &'static App, repository: &Repository) -> Answer<Page> {
 
 /// Takes what a reading that began at `at` says of a link, unless a later one spoke first.
 fn learn(tx: &mut Tx, thread: ThreadId, url: &str, at: Time, found: Answer<LinkedPullRequest>) -> Result<()> {
-    let mut pulls = pulls(tx, thread)?;
+    let mut pulls = Pulls::of(tx, thread)?;
     // One that somebody else asked for a moment ago is older than this question.
     let at = found.as_ref().map_or(at, |found| found.checked_at);
     let Some(link) = pulls.links.iter_mut().find(|link| link.url == url && link.checked_at <= at) else {
@@ -195,7 +189,7 @@ fn learn(tx: &mut Tx, thread: ThreadId, url: &str, at: Time, found: Answer<Linke
         },
     };
     let changed = *link != before;
-    put(tx, thread, &pulls)?;
+    pulls.put(tx, thread)?;
     if changed {
         tx.emit(&LinksChanged { thread_id: thread, pull_requests: ordered(pulls.links) });
         settled::consider(tx, thread)?;
@@ -215,12 +209,19 @@ pub fn stop(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
     watch::leave(tx, thread, |_| true)
 }
 
+/// The conversation, if it can have a pull request.
+fn active(db: &Db, thread: ThreadId) -> Result<Thread> {
+    let thread = db.get::<Thread>(thread)?;
+    if thread.archived {
+        refuse!("a pull request needs an active conversation");
+    }
+    Ok(thread)
+}
+
 async fn link(ctx: Ctx, thread: ThreadId, address: &Address) -> Result<LinkedPullRequest> {
     let known = |db: &Db| {
-        if db.get::<Thread>(thread)?.archived {
-            refuse!("a pull request needs an active conversation");
-        }
-        let pulls = pulls(db, thread)?;
+        active(db, thread)?;
+        let pulls = Pulls::of(db, thread)?;
         if pulls.links.len() >= LINKS && pulls.find(address).is_none() {
             refuse!("a conversation can link at most {LINKS} pull requests");
         }
@@ -235,20 +236,20 @@ async fn link(ctx: Ctx, thread: ThreadId, address: &Address) -> Result<LinkedPul
             return learn(tx, thread, &url, at, Ok(found.clone())).map(|()| LinkedPullRequest { url, ..found });
         }
         pulls.links.push(found.clone());
-        put(tx, thread, &pulls)?;
+        pulls.put(tx, thread)?;
         tx.emit(&LinksChanged { thread_id: thread, pull_requests: ordered(pulls.links) });
         Ok(found)
     })
 }
 
 fn unlink(tx: &mut Tx, LinkParams { thread_id, url }: LinkParams) -> Result<Vec<LinkedPullRequest>> {
-    let address = address(&url)?;
-    let mut pulls = pulls(tx, thread_id)?;
+    let address = Address::given(&url)?;
+    let mut pulls = Pulls::of(tx, thread_id)?;
     if let Some(url) = pulls.find(&address).map(|link| link.url.clone()) {
         watch::leave(tx, thread_id, |watched| watched == url)?;
         pulls.told.remove(&url);
         pulls.links.retain(|link| link.url != url);
-        put(tx, thread_id, &pulls)?;
+        pulls.put(tx, thread_id)?;
         tx.emit(&LinksChanged { thread_id, pull_requests: ordered(pulls.links.clone()) });
     }
     Ok(ordered(pulls.links))
@@ -309,7 +310,7 @@ fn best(pulls: Vec<Pull>, branch: &str) -> Option<LinkedPullRequest> {
 async fn remote(app: &'static App, project: ProjectId) -> Result<Option<Repository>> {
     let Project { path, .. } = app.read(|view| view.get(project))?;
     let said = Git::at(path).run(["remote", "-v"]).await?;
-    let (said, host) = (String::from_utf8_lossy(&said), github::host());
+    let (said, host) = (String::from_utf8_lossy(&said), address::host());
     let found = said.lines().filter_map(|line| {
         let (name, url) = line.strip_suffix(" (fetch)")?.split_once('\t')?;
         Some((name != "origin", Repository::of_remote(url)?))
@@ -319,8 +320,8 @@ async fn remote(app: &'static App, project: ProjectId) -> Result<Option<Reposito
 
 /// Only what the agent linked is read for a client: an address alone opens nothing.
 fn linked(app: &'static App, thread: ThreadId, url: &str) -> Result<Address> {
-    let address = address(url)?;
-    if app.read(|view| pulls(view, thread))?.find(&address).is_none() {
+    let address = Address::given(url)?;
+    if app.read(|view| Pulls::of(view, thread))?.find(&address).is_none() {
         refuse!("link this pull request to the conversation before reading its review");
     }
     Ok(address)
@@ -336,9 +337,8 @@ async fn review(ctx: Ctx, LinkParams { thread_id, url }: LinkParams) -> Result<R
     let Reading { link, body, runs, remarks, more, .. } =
         ctx.app.pulls.reviews.keep(address.url(), REVIEWED, read).await??;
     let mut truncated = more || body.chars().count() > BODY;
-    let short = |text: &str, limit: usize| text.chars().take(limit).collect::<String>();
     let comment = |remark: Remark| Comment {
-        body: short(&remark.body, SAID),
+        body: words::start(&remark.body, SAID),
         author: remark.author,
         url: remark.url,
         at: remark.at,
@@ -358,7 +358,7 @@ async fn review(ctx: Ctx, LinkParams { thread_id, url }: LinkParams) -> Result<R
     Ok(Review {
         url: link.url,
         title: link.title,
-        body: short(&body, BODY),
+        body: words::start(&body, BODY),
         state: link.state,
         head: link.head,
         base: link.base,

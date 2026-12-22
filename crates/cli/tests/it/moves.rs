@@ -86,9 +86,15 @@ impl Machine {
 
     /// The core ends there, and the command with it. Then it starts again.
     pub async fn crash(self) -> Self {
+        self.crash_while(|| {}).await
+    }
+
+    /// The same, with something that happens before it starts again.
+    pub async fn crash_while(self, meanwhile: impl FnOnce()) -> Self {
         let Self { folder, core, is_shipped, id } = self;
         fs::write(folder.path().join("bin/hold.gone"), "").unwrap();
         core.crash().await;
+        meanwhile();
         let _ = fs::remove_file(folder.path().join("bin/hold"));
         let core = Self::run(&folder, is_shipped).await.unwrap();
         Self { folder, core, is_shipped, id }

@@ -12,7 +12,7 @@ pub use door::{Calls, ROUTE, answer};
 pub use notices::due;
 pub use talk::{began, ended, forget_closed, is_from_one, label};
 
-use super::{Mochi, kept::Kept, wakes, words::text};
+use super::{Mochi, wakes, words::text};
 use crate::{
     error::{Result, refuse},
     mcp::safe::{Key, Safe},
@@ -20,7 +20,7 @@ use crate::{
     router::Routes,
     secrets::check_link,
     settings::settings,
-    store::{Db, Row, Tx},
+    store::{Db, Document, Row, Tx},
     timers::{self, Timer},
     token,
 };

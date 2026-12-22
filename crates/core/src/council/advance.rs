@@ -29,7 +29,7 @@ pub fn begin(council: &mut Council, now: Time) -> Vec<Act> {
 
 /// When the round under way began. What a member did before is not for it.
 pub fn since(council: &Council) -> Option<Time> {
-    Some(Time(council.round_deadline?.0 - patience(council).as_millis() as i64))
+    Some(council.round_deadline? - patience(council))
 }
 
 fn patience(council: &Council) -> Duration {

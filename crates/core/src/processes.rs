@@ -9,7 +9,7 @@ use crate::{
     error::Result,
     router::{Ctx, Routes},
     secrets::mask::Known,
-    store::Tx,
+    store::{Document, Tx},
     turns::Run,
     veil::clean,
 };
@@ -39,7 +39,7 @@ pub fn routes(routes: &mut Routes) {
             Some(measure) => follow(app, thread, measure)?,
             None => None,
         };
-        let Trace(mut records) = known.map_or_else(|| app.read(|view| view.document(&document(thread))), Ok)?;
+        let Trace(mut records) = known.map_or_else(|| app.read(|view| Trace::of(view, thread)), Ok)?;
         records.truncate(asked.limit.unwrap_or(MOST));
         Ok(records)
     });
@@ -49,8 +49,9 @@ pub fn routes(routes: &mut Routes) {
 #[derive(Default, Serialize, Deserialize)]
 pub struct Trace(Vec<ProcessRecord>);
 
-fn document(thread: ThreadId) -> String {
-    format!("trace/{thread}")
+impl Document for Trace {
+    const NAME: &'static str = "trace";
+    type Id = ThreadId;
 }
 
 /// [Notes](note) what a look at an agent shows, unless it is gone since.
@@ -64,12 +65,12 @@ pub fn follow(app: &'static App, thread: ThreadId, agent: &Measure) -> Result<Op
 /// Writes down what a look at the agent of a conversation shows, and tells who watches it. None at all means that
 /// the agent is gone, and all it started with it.
 pub fn note(tx: &mut Tx, thread: ThreadId, seen: &[Process]) -> Result<Trace> {
-    let mut trace: Trace = tx.document(&document(thread))?;
+    let mut trace = Trace::of(tx, thread)?;
     let (started, exited) = trace.take(&tx.app.secrets.known, thread, seen, tx.now);
     if !(started.is_empty() && exited.is_empty()) {
         started.into_iter().for_each(|record| tx.emit(&Started(record)));
         exited.into_iter().for_each(|record| tx.emit(&Exited(record)));
-        tx.put_document(&document(thread), &trace)?;
+        trace.put(tx, thread)?;
     }
     Ok(trace)
 }

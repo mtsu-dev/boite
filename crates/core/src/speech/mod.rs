@@ -9,12 +9,13 @@ mod sound;
 
 use crate::{
     App,
+    disk::write_private,
     error::{Error, Result, log, refuse},
     hub::ClientId,
     policy,
     router::{Ctx, Routes},
-    server::write_private,
     store::View,
+    token,
 };
 use api::{
     DONE, Done, Empty,
@@ -92,7 +93,7 @@ pub fn routes(routes: &mut Routes) {
 
 /// Reads the choice. One that makes no sense stays there until somebody chooses again.
 pub fn open(app: &App) {
-    let mut kept = Kept { revision: revision(), ..Kept::default() };
+    let mut kept = Kept { revision: token::id::<20>(""), ..Kept::default() };
     match read(&app.dir) {
         Ok(Some(file)) => kept.file = file,
         Ok(None) => {}
@@ -125,11 +126,6 @@ pub fn take_over(app: &App, folder: &Path) -> Result<()> {
             Ok(())
         }
     }
-}
-
-fn revision() -> String {
-    let letters: [u8; 20] = api::random("");
-    String::from_utf8_lossy(&letters).into()
 }
 
 impl File {
@@ -185,7 +181,7 @@ impl Speech {
         *kept = Kept {
             groq: if same(Service::Groq) { kept.groq } else { KeyState::default() },
             openrouter: if same(Service::Openrouter) { kept.openrouter } else { KeyState::default() },
-            revision: revision(),
+            revision: token::id::<20>(""),
             is_broken: false,
             file,
         };

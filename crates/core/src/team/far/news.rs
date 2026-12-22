@@ -13,13 +13,14 @@ use crate::{
     error::{Error, Result, log, refuse},
     group::{Member, ask},
     letters,
-    store::{Db, Row, Tx},
-    team::{config, ends::LONGEST},
+    store::{Db, Document, Row, Tx},
+    team::ends::LONGEST,
     turns,
 };
 use api::{
     ThreadId, Time,
-    letters::{Correspondent, Letter, Mode, Origin},
+    letters::{Correspondent, Letter, Origin},
+    team::Config,
     threads::{Thread, ThreadStatus},
 };
 use serde::{Deserialize, Serialize};
@@ -228,22 +229,19 @@ fn post(tx: &mut Tx, away: &Away, child: ThreadId, said: Said) -> Result<()> {
         refuse!("a letter of {child} is none");
     }
     let Some(parent) = tx.find::<Thread>(away.parent)?.filter(|parent| !parent.archived) else { return Ok(()) };
-    if !config(tx, parent.id)?.enabled {
+    if !Config::of(tx, parent.id)?.enabled {
         return Ok(());
     }
     let thread = away.thread().transpose()?;
     let letter = letters::new(tx, name(child, &request_id), origin, &parent, &parent, text);
     let from = Correspondent {
         core_id: away.machine.clone(),
+        machine: away.name.clone(),
         thread_id: child,
         title: thread.as_ref().map_or_else(|| away.title.clone(), |thread| thread.title.clone()),
-        machine: away.name.clone(),
-        resources: String::new(),
         status: thread.map_or(ThreadStatus::Idle, |thread| thread.status),
-        mode: Mode::Team,
         project: away.state.as_ref().and_then(|state| state.project.clone()),
-        agent: None,
-        branch: None,
+        ..letter.from
     };
     letters::write(tx, &Letter { from, checkpoint, ..letter })?;
     turns::read_letters(tx, parent.id)

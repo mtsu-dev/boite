@@ -3,7 +3,7 @@
 use super::{Core, STUCK};
 use api::{threads::ThreadParams, windows::List};
 use egui::accesskit::Role;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::{By, NodeT, Queryable};
 use std::{
     io::{BufRead, BufReader},
     process::{Child, Command, Stdio},
@@ -73,12 +73,15 @@ fn a_person_lets_an_agent_look_at_a_window() {
     window.see("site: 1 waiting on you");
     window.click("Look at it");
     window.see("wants to capture xmessage");
-    window.click("Activity");
-    window.see("Wants to capture:");
+    window.click("Activity, Needs you: 1");
+    let asked =
+        || By::new().predicate(|node| node.description().is_some_and(|said| said == "Wants to capture: xmessage"));
+    window.until("what it asks", |window| window.query_all(asked()).next().is_some());
     window.click("Allow once");
     window.gone("Allow once");
     window.gone("site: 1 waiting on you");
-    window.click("Look at it");
+    // The page says that it ended, beside the list.
+    window.press("Look at it");
     window.see("Allowed once: xmessage");
     window.click("Open the capture of xmessage");
     window.until("the picture", |window| window.query_by_role_and_label(Role::Image, "xmessage").is_some());

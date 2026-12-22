@@ -14,7 +14,7 @@
 //!
 //! The owner reads them as they are. Nobody else does without the [`Veil`](crate::veil::Veil).
 
-use crate::{App, veil};
+use crate::{App, token, veil};
 use api::{
     Time, TurnId,
     logs::{Data, Level, Line, LogFile, Origin, Record},
@@ -74,7 +74,7 @@ pub fn start(app: &'static App) -> io::Result<()> {
     started();
     let folder = folder(app);
     fs::create_dir_all(&folder)?;
-    let run = String::from_utf8_lossy(&api::random::<12>("run_")).into_owned();
+    let run = token::id::<12>("run_");
     let mut log = Log { app, run, count: 0, last: VecDeque::new(), folder, file: None };
     let (writer, tasks) = sync_channel::<Task>(WAITING);
     let _ = WRITER.set((app, writer));

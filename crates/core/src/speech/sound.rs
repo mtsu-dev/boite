@@ -1,6 +1,9 @@
 //! A recording, as it comes from the interface and as it goes to who listens.
 
-use crate::error::{Error, Result};
+use crate::{
+    error::{Error, Result},
+    token,
+};
 use base64::prelude::{BASE64_STANDARD, Engine};
 
 /// What stands before the sound in a file.
@@ -44,8 +47,7 @@ fn is_wav(bytes: &[u8]) -> bool {
 
 /// A form with a recording in it, as whisper-server and the services read one. Also gives what kind of body it is.
 pub fn form(fields: &[(&str, &str)], sound: &[u8]) -> (String, Vec<u8>) {
-    let letters: [u8; 32] = api::random("");
-    let edge = String::from_utf8_lossy(&letters);
+    let edge = token::id::<32>("");
     let mut body = String::new();
     for (name, value) in fields {
         body += &format!("--{edge}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n");

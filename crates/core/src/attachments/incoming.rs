@@ -1,11 +1,12 @@
 //! Files that come in pieces. One is written as it comes, out of sight, and leaves with the client that was sending it.
 
-use super::{in_background, keep, limits};
+use super::{in_background, keep::keep, limits};
 use crate::{
     App,
     error::{Error, Result, refuse},
     hub::ClientId,
     router::Ctx,
+    token,
 };
 use api::{
     DONE, Done,
@@ -15,6 +16,7 @@ use api::{
 use base64::prelude::{BASE64_STANDARD, Engine};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     fs::{self, File},
     io::{self, Write},
     path::PathBuf,
@@ -45,7 +47,7 @@ pub fn folder(app: &App) -> PathBuf {
 /// Where a file is written until it is complete.
 pub fn draft(app: &App) -> Result<PathBuf> {
     fs::create_dir_all(folder(app))?;
-    Ok(folder(app).join(String::from_utf8_lossy(&api::random::<24>("")).as_ref()))
+    Ok(folder(app).join(token::id::<24>("")))
 }
 
 pub async fn begin(ctx: Ctx, asked: BeginParams) -> Result<Sent> {
@@ -63,8 +65,16 @@ pub async fn begin(ctx: Ctx, asked: BeginParams) -> Result<Sent> {
     if incoming.values().filter(|other| other.client == ctx.client).count() >= MOST {
         refuse!("Cannot start another upload now.");
     }
-    incoming.insert(id.clone(), item);
+    wait(ctx, &mut incoming, id.clone(), item);
     Ok(Sent { id })
+}
+
+/// Waits for more of a file, unless its client left meanwhile. The list is under the lock that [`forget`] takes once the
+/// client is gone, so none is left behind.
+fn wait(ctx: Ctx, incoming: &mut HashMap<String, Incoming>, id: String, item: Incoming) {
+    if ctx.app.hub.lock().knows(ctx.client) {
+        incoming.insert(id, item);
+    }
 }
 
 pub async fn append(ctx: Ctx, asked: AppendParams) -> Result<Appended> {
@@ -94,11 +104,7 @@ pub async fn append(ctx: Ctx, asked: AppendParams) -> Result<Appended> {
         item.received += piece.len() as u64;
         let offset = item.received;
         if offset < item.bytes {
-            // Under the lock that `forget` takes once the client is gone.
-            let mut incoming = ctx.app.incoming.lock();
-            if ctx.app.hub.lock().knows(ctx.client) {
-                incoming.insert(id, item);
-            }
+            wait(ctx, &mut ctx.app.incoming.lock(), id, item);
             return Ok(Appended { offset, file: None });
         }
         let name = item.file.name.as_deref().unwrap_or_default();

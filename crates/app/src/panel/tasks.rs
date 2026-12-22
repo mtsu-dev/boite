@@ -193,7 +193,7 @@ fn background(rows: &mut Rows, view: &View, thread_id: ThreadId, outputs: &HashM
     }
     if !doing.running.is_empty() {
         rows.row(Row {
-            mark: Some(Mark::Icon(icon::SQUARE, theme.danger)),
+            mark: Some(Mark::Icon(icon::SQUARE, theme.muted)),
             title: words.stop_processes().into(),
             order: Some(Order::call::<KillTree>(KillTreeParams { thread_id })),
             quiet: true,

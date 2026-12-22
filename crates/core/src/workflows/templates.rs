@@ -1,10 +1,10 @@
 //! Plans that were kept for a project, to be run again by their name.
 
-use super::{plan, root_of};
+use super::{asked::root_of, plan};
 use crate::{
-    Caller,
     error::{Error, Result, refuse},
     store::{Db, Tx, View},
+    token,
 };
 use api::{
     ProjectId, ThreadId,
@@ -47,7 +47,7 @@ pub fn save(tx: &mut Tx, asked: SaveTemplateParams) -> Result<Template> {
             return Err(Error::Invalid(format!("templateId: no template {id} in this project")));
         }
         // A person runs one by its name, and has seen the plan it had.
-        (Some(_), _) if matches!(tx.caller, Caller::Agent(_)) => {
+        (Some(_), _) if tx.caller.is_agent() => {
             refuse!("a template named {name:?} already exists in this project; save the plan under a new name")
         }
         _ => {}
@@ -68,7 +68,7 @@ pub fn save(tx: &mut Tx, asked: SaveTemplateParams) -> Result<Template> {
 }
 
 fn new_id() -> String {
-    String::from_utf8_lossy(&api::random::<24>("wft_")).into()
+    token::id::<24>("wft_")
 }
 
 pub fn remove(tx: &mut Tx, asked: RemoveTemplateParams) -> Result<RemovedTemplate> {

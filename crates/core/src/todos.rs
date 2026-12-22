@@ -2,13 +2,13 @@
 //! is done, and only a person confirms it.
 
 use crate::{
-    Caller,
     error::{Error, Result, refuse},
     router::Routes,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
+    token,
 };
 use api::{
-    DONE, Done, ProjectId, ThreadId, random,
+    DONE, Done, ProjectId, ThreadId,
     threads::Thread,
     todos::{Add, AddParams, List, Remove, RemoveParams, Todo, TodoStatus, Update, UpdateParams, Updated},
 };
@@ -16,6 +16,11 @@ use api::{
 /// Characters of a card, and cards an agent may leave waiting.
 const LONGEST: usize = 2000;
 const WAITING: usize = 200;
+
+impl Document for Vec<Todo> {
+    const NAME: &'static str = "todos";
+    type Id = ProjectId;
+}
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<List>(|view, asked| Ok(cards(view, asked.thread_id)?.1));
@@ -29,7 +34,7 @@ fn cards(db: &Db, thread: ThreadId) -> Result<(ProjectId, Vec<Todo>)> {
     let Some(project) = db.get::<Thread>(thread)?.project_id else {
         refuse!("todos belong to a project, and this conversation has none");
     };
-    Ok((project, db.document(&format!("todos/{project}"))?))
+    Ok((project, Vec::of(db, project)?))
 }
 
 /// Takes over the cards that a project had elsewhere.
@@ -41,7 +46,7 @@ pub fn take_over(tx: &mut Tx, project: ProjectId, todos: Vec<Todo>) -> Result<()
 /// The open ones first and the newest of each first, which is how everybody sees them.
 fn put(tx: &mut Tx, project_id: ProjectId, mut todos: Vec<Todo>) -> Result<()> {
     todos.sort_by_key(|todo| (todo.status, std::cmp::Reverse(todo.created_at)));
-    tx.put_document(&format!("todos/{project_id}"), &todos)?;
+    todos.put(tx, project_id)?;
     tx.emit(&Updated { project_id, todos });
     Ok(())
 }
@@ -56,7 +61,7 @@ fn add(tx: &mut Tx, AddParams { thread_id, text }: AddParams) -> Result<Todo> {
         );
     }
     let todo = Todo {
-        id: String::from_utf8_lossy(&random::<12>("todo_")).into(),
+        id: token::id::<12>("todo_"),
         project_id,
         text: written(&text)?,
         status: TodoStatus::Open,
@@ -108,7 +113,7 @@ fn remove(tx: &mut Tx, RemoveParams { thread_id, todo_id }: RemoveParams) -> Res
 }
 
 fn is_agent(tx: &Tx) -> bool {
-    matches!(tx.caller, Caller::Agent(_))
+    tx.caller.is_agent()
 }
 
 fn unknown(id: &str) -> Error {

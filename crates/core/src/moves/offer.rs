@@ -114,14 +114,14 @@ pub struct Offer {
     pub history: History,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Agent {
     pub provider_id: String,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub speed: Option<String>,
-    /// Always the default: what an agent may do is a matter of each machine.
+    /// Of a conversation always the default: what an agent may do is a matter of each machine.
     pub permission_mode: PermissionMode,
 }
 

@@ -2,12 +2,11 @@
 //! comes from, so that a short one is enough.
 
 use super::relation;
-use crate::{error::Result, letters, messages, store::Db};
+use crate::{error::Result, letters, messages, projects, store::Db, team::far::dashed, words::short};
 use api::{
     ThreadId,
     letters::{Correspondent, HERE, Letter},
     none,
-    projects::Project,
     talk::Relation,
     threads::{Thread, ThreadStatus},
 };
@@ -79,8 +78,7 @@ fn shown<'a>(db: &Db, reader: &Thread, letter: &'a Letter) -> Result<Shown<'a>> 
     let Correspondent { core_id, thread_id, title, machine, resources, status, project: theirs, .. } = &letter.from;
     let thread = db.find::<Thread>(*thread_id)?;
     let away = (core_id != HERE).then_some(&**machine);
-    let project = thread.as_ref().and_then(|thread| thread.project_id);
-    let project = project.map(|project| db.find::<Project>(project)).transpose()?.flatten();
+    let project = thread.as_ref().map(|thread| projects::of(db, thread)).transpose()?.flatten();
     let about = match resources.trim() {
         "" => messages::first_asked(db, *thread_id)?,
         resources => Some(resources.into()),
@@ -109,16 +107,10 @@ pub fn agent(thread: &Thread) -> String {
 
 /// How an agent names a conversation: `<machine>/<id>`, where it is at another machine.
 fn address(machine: Option<&str>, id: ThreadId) -> String {
-    let place = machine.map(|name| name.split_whitespace().collect::<Vec<_>>().join("-") + "/");
-    format!("{}{id}", place.unwrap_or_default())
+    machine.map_or(id.to_string(), |name| format!("{}/{id}", dashed(name)))
 }
 
 /// One line that places a text, and does not repeat it.
 pub fn excerpt(text: &str) -> String {
-    const LONGEST: usize = 200;
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.chars().count() <= LONGEST {
-        return line;
-    }
-    format!("{}...", line.chars().take(LONGEST - 3).collect::<String>())
+    short(text, 200)
 }

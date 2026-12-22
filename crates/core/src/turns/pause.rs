@@ -16,7 +16,7 @@ use api::{
 };
 
 /// The document that names the turns that stop for an update or stand still, until they [go on](unpause) or end.
-const PAUSED: &str = "paused";
+pub const PAUSED: &str = "paused";
 
 /// What became of the update that a turn stood still for.
 #[derive(Clone, Copy)]
