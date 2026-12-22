@@ -9,7 +9,6 @@ use crate::{
     aside::Seen,
     attachments, checkpoints, drafts,
     error::{Error, Result, log, refuse},
-    git::Git,
     goals, messages,
     router::Ctx,
     snapshot::Undo,
@@ -210,7 +209,9 @@ pub async fn fork(ctx: Ctx, ForkParams { point, worktree }: ForkParams) -> Resul
     }
     let Some(project) = project else { refuse!("Only a conversation of a project can be forked into a worktree.") };
     // From where the source is, or the agent would not find what it speaks of.
-    let commit = Git::at(&source.cwd).line(["rev-parse", "--verify", "HEAD"]).await?;
+    let Some(commit) = worktrees::head(ctx.app, &project, &source.cwd).await? else {
+        refuse!("{} has no commit to start from.", source.cwd);
+    };
     let start = Some(Start { commit, fallback: None });
     let new = New { title: Some(source.title), start, branch: None };
     worktrees::add(ctx, &project, new, |tx, made| copy(tx, point, Some(made))).await

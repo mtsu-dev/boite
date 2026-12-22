@@ -173,6 +173,12 @@ async fn storage(app: &'static App, project: &Project) -> Result<PathBuf> {
     Ok(folder)
 }
 
+/// The commit a folder of a project is at. Not asked while a branch takes another name: for a moment it has none.
+pub async fn head(app: &'static App, project: &Project, folder: &str) -> Result<Option<String>> {
+    let _alone = app.repositories.lock(PathBuf::from(&project.path)).await;
+    commit(&Git::at(folder), "HEAD").await
+}
+
 async fn commit(git: &Git, name: &str) -> Result<Option<String>> {
     git.ask(["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")]).await
 }
@@ -275,7 +281,8 @@ async fn back(app: &'static App, project: Option<&Project>, thread: &Thread) -> 
     } else if let Some(parent) = thread.parent_thread_id {
         // What its parent has now, for a subagent: its first turn, or one after it left nothing.
         let parent = app.read(|view| view.get::<Thread>(parent))?;
-        let head = start.insert(Git::at(&parent.cwd).line(["rev-parse", "HEAD"]).await?);
+        let Some(head) = head(app, project, &parent.cwd).await? else { return Ok(None) };
+        let head = start.insert(head);
         args.extend(["--no-track", "-b", branch, &thread.cwd, head]);
     } else if thread.worktree_removed.as_ref().is_some_and(|removed| removed.branch_deleted) {
         // All it had is in the default branch by now.

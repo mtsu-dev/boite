@@ -4,7 +4,6 @@ use super::{Given, changed, config, models, pause::hold, view};
 use crate::{
     App, Caller, context,
     error::{Result, refuse},
-    git::Git,
     router::Ctx,
     store::{Db, Tx},
     threads, titles, turns,
@@ -203,10 +202,10 @@ async fn own_folder(app: &'static App, parent: &Thread, id: ThreadId) -> Result<
     let Some(project) = parent.project_id else {
         refuse!("worktree: this conversation has no project; a worktree needs a git repository");
     };
-    if Git::at(&parent.cwd).ask(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).await?.is_none() {
+    let project = app.read(|view| view.get::<Project>(project))?;
+    if worktrees::head(app, &project, &parent.cwd).await?.is_none() {
         refuse!("worktree: {} is not a git repository; spawn without --worktree to share the checkout", parent.cwd);
     }
-    let project = app.read(|view| view.get::<Project>(project))?;
     let branch = format!("boite/sub-{}", &id.to_string()[4..14]);
     let path = worktrees::place(app, &project, &branch).await?;
     Ok((branch, path.to_string_lossy().into_owned()))

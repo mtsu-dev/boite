@@ -269,8 +269,10 @@ async fn a_tab_that_nobody_uses_sleeps() {
     let tab = chrome.open().await.unwrap();
     tab.go(&format!("{}/naps", serve())).await.unwrap();
     let mut page = tab.changes();
-    let dozing = tab.clone();
-    tokio::spawn(async move { dozing.doze(|| Duration::from_millis(50)).await });
+    let (dozing, seen) = (tab.clone(), tab.changes());
+    // Once it slept, it is not to sleep again before its title is read.
+    let patience = move || if seen.borrow().title == "Asleep" { PATIENCE } else { Duration::from_millis(50) };
+    tokio::spawn(async move { dozing.doze(patience).await });
     timeout(PATIENCE, page.wait_for(|page| page.title == "Asleep")).await.expect("it sleeps").unwrap();
     let title = serde_json::from_value(json!({ "kind": "get", "what": "title" })).unwrap();
     assert_eq!(::browser::act(&tab, &title).await.unwrap().value, Some("Awake".into()));
