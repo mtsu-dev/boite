@@ -22,7 +22,7 @@ use crate::{
     mochis, moves, projects,
     router::{Ctx, Routes},
     snooze,
-    store::{Db, Row, Tx, View},
+    store::{Db, Document, Row, Tx, View},
     stub, tasks, team, titles, turns, windows,
     worktrees::{self, Made, New},
 };
@@ -35,8 +35,8 @@ use api::{
     merge,
     projects::Project,
     threads::{
-        AfterSwitch, Archive, Changes, ChangesKind, ChangesParams, Create, CreateFromPrompt, CreateParams, Created,
-        Cursor, Get, GetParams, List, ListChanges, ListPage, ListParams, MarkRead, MarkReadParams, Opened,
+        AfterSwitch, Archive, Changes, ChangesKind, ChangesParams, Command, Create, CreateFromPrompt, CreateParams,
+        Created, Cursor, Get, GetParams, List, ListChanges, ListPage, ListParams, MarkRead, MarkReadParams, Opened,
         PermissionMode, Pin, PinParams, PreviewAccountSwitch, Remove, Retitle, Shown, Snapshot, Snooze, Stats,
         StatsAnswer, Subscribe, Switch, SwitchParams, Thread, ThreadParams, ThreadStatus, TitleSource, Unsubscribe,
         Update, UpdateParams, Updated,
@@ -44,6 +44,7 @@ use api::{
     trash::{Deleted, Restore},
 };
 use rusqlite::Params;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 /// Until somebody or something names it.
@@ -201,7 +202,7 @@ fn snapshot(db: &Db, live: &Live, asked: GetParams) -> Result<Json<Snapshot>> {
         messages_after: page.after,
         message_offset: page.offset,
         turns: page.turns,
-        commands: db.document(&commands(thread))?,
+        commands: commands(db, thread)?,
         background: running.iter().map(|record| record.task.clone()).collect(),
         background_history: [background::ended(db, thread)?, running].concat(),
         activity: tasks::activity(db, thread)?,
@@ -217,9 +218,17 @@ fn waiting(db: &Db, thread: ThreadId) -> Result<Opened> {
     Ok(Opened { permissions: asks::permissions(db, Some(thread))?, questions: asks::questions(db, Some(thread))? })
 }
 
-/// Where the slash commands of a conversation are kept.
-pub fn commands(thread: ThreadId) -> String {
-    format!("commands/{thread}")
+/// The slash commands an agent said it has.
+#[derive(Default, Serialize, Deserialize)]
+pub struct Slash(pub Vec<Command>);
+
+impl Document for Slash {
+    const NAME: &'static str = "commands";
+    type Id = ThreadId;
+}
+
+pub fn commands(db: &Db, thread: ThreadId) -> Result<Vec<Command>> {
+    Ok(Slash::of(db, thread)?.0)
 }
 
 /// Makes a conversation, and does `then` with it in the same change.

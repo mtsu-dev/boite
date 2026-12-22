@@ -16,7 +16,7 @@ use crate::{
     limits::room::{self, Room},
     messages,
     settings::settings,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     team,
     timers::{self, Timer},
 };
@@ -76,20 +76,21 @@ enum First {
     Room,
 }
 
-fn document(thread: ThreadId) -> String {
-    format!("trouble/{thread}")
+impl Document for Trouble {
+    const NAME: &'static str = "trouble";
+    type Id = ThreadId;
 }
 
 fn note(tx: &mut Tx, thread: ThreadId, change: impl FnOnce(&mut Trouble)) -> Result<Trouble> {
-    let mut trouble = tx.document::<Trouble>(&document(thread))?;
+    let mut trouble = Trouble::of(tx, thread)?;
     change(&mut trouble);
-    tx.put_document(&document(thread), &trouble)?;
+    trouble.put(tx, thread)?;
     Ok(trouble)
 }
 
 /// It went well: whatever goes wrong next is counted from the start.
 pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    tx.execute("DELETE FROM documents WHERE id = ?1", [document(thread)]).map(drop)
+    Trouble::forget(tx, thread)
 }
 
 /// A turn begins, so nothing is planned for the one before.
@@ -124,7 +125,7 @@ pub fn wait_for_room(tx: &mut Tx, turn: &Turn, refusal: &str) -> Result<bool> {
 pub fn tell_again(tx: &mut Tx, turn: &Turn) -> Result<bool> {
     let thread = turn.thread_id;
     log!("{thread}: its agent no longer has the conversation");
-    let was_told = tx.document::<Trouble>(&document(thread))?.told_again;
+    let was_told = Trouble::of(tx, thread)?.told_again;
     note(tx, thread, |trouble| trouble.told_again = true)?;
     lose_session(tx, thread)?;
     if was_told || !can_resume(turn) {
@@ -222,7 +223,7 @@ fn settle(tx: &mut Tx, asked: &Thread, room: Room) -> Result<()> {
     let retry = thread.retry.as_ref().filter(|retry| retry.kind == RetryKind::UsageLimit);
     // Somebody went on, gave up, or chose again meanwhile.
     let Some(retry) = retry.filter(|_| thread.selection_version == asked.selection_version) else { return Ok(()) };
-    let first = tx.document::<Trouble>(&document(thread.id))?.first;
+    let first = Trouble::of(tx, thread.id)?.first;
     let turn = tx.get::<Turn>(retry.turn_id)?;
     match (room, first) {
         (_, First::Nothing) => Ok(()),
@@ -264,7 +265,7 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let Some(retry) = thread.retry.clone() else { return Ok(()) };
     let turn = tx.get::<Turn>(retry.turn_id)?;
     if retry.kind == RetryKind::UsageLimit {
-        if tx.document::<Trouble>(&document(thread.id))?.first != First::Nothing {
+        if Trouble::of(tx, thread.id)?.first != First::Nothing {
             // The core can stop before the answer.
             timers::set(tx, &Timer::Retry(thread.id), tx.now + ASKED)?;
             tx.then(move |app| drop(tokio::spawn(look(app, thread))));
@@ -393,7 +394,7 @@ pub fn cancel(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<C
         read_letters(tx, thread_id)?;
         pump(tx, thread_id)?;
     } else {
-        let message = tx.document::<Trouble>(&document(thread_id))?.refusal;
+        let message = Trouble::of(tx, thread_id)?.refusal;
         ends::end(tx, retry.turn_id, End::Said(Outcome::Failed { why: Failure::Other, message }), None)?;
     }
     goals::stopped(tx, thread_id)?;

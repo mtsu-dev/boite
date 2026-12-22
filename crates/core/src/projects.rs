@@ -5,7 +5,7 @@ use crate::{
     error::{Error, Result, log, refuse},
     files, find, icons,
     router::{Ctx, Routes},
-    store::{Db, Row, Tx},
+    store::{Db, Document, Row, Tx},
     threads,
 };
 use api::{
@@ -97,7 +97,7 @@ pub fn routes(routes: &mut Routes) {
     routes.read::<Icon>(|view, ProjectParams { project_id }| {
         let project = view.get::<Project>(project_id)?;
         let Some(ProjectIcon::Image { version }) = project.icon else { refuse!("{} has no image.", project.name) };
-        Ok(IconImage { version, data_url: view.document(&icon(project_id))? })
+        Ok(IconImage { version, data_url: Image::of(view, project_id)?.0 })
     });
     routes.call::<RefreshIcon, _>(|ctx, ProjectParams { project_id }| async move {
         spawn_blocking(move || find_icon(ctx.app, project_id)).await?
@@ -218,16 +218,21 @@ pub fn folder(path: &str) -> Result<PathBuf> {
     }
 }
 
-/// What a project that was taken off the list comes back with.
+/// What the project of a folder comes back with, if it was taken off the list.
+#[derive(Default, Serialize, Deserialize)]
+struct Gone(Option<Away>);
+
+impl Document for Gone {
+    const NAME: &'static str = "removed";
+    /// The path of the folder.
+    type Id = String;
+}
+
 #[derive(Serialize, Deserialize)]
 struct Away {
     project: Project,
     /// The conversations that were open.
     open: Vec<ThreadId>,
-}
-
-fn away(path: &str) -> String {
-    format!("removed/{path}")
 }
 
 /// The project of a folder.
@@ -264,11 +269,11 @@ fn register(
         if let Some(known) = at(tx, &path)? {
             return Ok((edit(tx, known.id, |project| project.archived = None)?, false));
         }
-        if let Some(Away { project, open }) = tx.document::<Option<Away>>(&away(&path))? {
+        if let Some(Away { project, open }) = Gone::of(tx, path.clone())?.0 {
             let project = Project { archived: None, repository: looked.repository, missing: None, ..project };
             tx.put(&project)?;
             tx.emit(&Added(project.clone()));
-            tx.execute("DELETE FROM documents WHERE id = ?1", [away(&path)])?;
+            Gone::forget(tx, path)?;
             for thread_id in open {
                 if tx.find::<api::threads::Thread>(thread_id)?.is_some() {
                     threads::archive(tx, ArchiveThread { thread_id, archived: Some(false), only_if_idle: false })?;
@@ -370,7 +375,8 @@ fn remove(tx: &mut Tx, ProjectParams { project_id }: ProjectParams) -> Result<Do
     for &thread_id in &open {
         threads::archive(tx, ArchiveThread { thread_id, archived: Some(true), only_if_idle: false })?;
     }
-    tx.put_document(&away(&project.path), &Away { open, project })?;
+    let path = project.path.clone();
+    Gone(Some(Away { open, project })).put(tx, path)?;
     tx.remove::<Project>(project_id)?;
     tx.emit(&Removed { project_id });
     Ok(DONE)
@@ -392,9 +398,13 @@ fn browse(path: Option<String>) -> Result<Browsed> {
     Ok(Browsed { path: folder.to_string_lossy().into(), parent, directories })
 }
 
-/// Where the image of a project is kept.
-fn icon(project: ProjectId) -> String {
-    format!("icon/{project}")
+/// The image of a project, as an address a client shows.
+#[derive(Default, Serialize, Deserialize)]
+struct Image(String);
+
+impl Document for Image {
+    const NAME: &'static str = "icon";
+    type Id = ProjectId;
 }
 
 fn find_icon(app: &'static App, id: ProjectId) -> Result<Project> {
@@ -404,7 +414,7 @@ fn find_icon(app: &'static App, id: ProjectId) -> Result<Project> {
         let icon = match found {
             Some((found, image)) => {
                 if let Some(image) = image {
-                    tx.put_document(&icon(id), &image)?;
+                    Image(image).put(tx, id)?;
                 }
                 Some(found)
             }

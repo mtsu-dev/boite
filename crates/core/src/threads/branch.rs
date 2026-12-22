@@ -12,7 +12,7 @@ use crate::{
     goals, messages, moves,
     router::Ctx,
     snapshot::Undo,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     turns::{self, Elsewhere},
     usage,
     worktrees::{self, Made, New},
@@ -53,8 +53,9 @@ struct Held {
     files: Option<Undo>,
 }
 
-fn held(thread: ThreadId) -> String {
-    format!("rewound/{thread}")
+impl Document for Rewind {
+    const NAME: &'static str = "rewound";
+    type Id = ThreadId;
 }
 
 pub async fn rewind(ctx: Ctx, asked: RewindParams) -> Result<Rewound> {
@@ -122,7 +123,7 @@ fn cut(tx: &mut Tx, asked: RewindParams, files: Option<Files>, undo: Option<&Und
         activity,
         files: files_back,
     };
-    tx.put_document(&held(thread_id), &Rewind(Some(out)))?;
+    Rewind(Some(out)).put(tx, thread_id)?;
     if !keep {
         forget(tx, thread_id)?;
     }
@@ -150,7 +151,7 @@ fn taken_out(db: &Db, PointParams { thread_id, message_id }: PointParams) -> Res
     let thread = db.get::<Thread>(thread_id)?;
     moves::refuse_locked(&thread)?;
     refuse_busy(db, &thread)?;
-    let kept = db.document::<Rewind>(&held(thread_id))?.0;
+    let kept = Rewind::of(db, thread_id)?.0;
     let kept = kept.filter(|kept| kept.first == message_id && kept.generation == thread.session_generation);
     let Some(kept) = kept else {
         refuse!("These messages can no longer be put back: the conversation has changed since.");
@@ -163,7 +164,7 @@ fn put_back(tx: &mut Tx, point: PointParams, files: Files) -> Result<Unrewound> 
     messages::move_from(tx, kept.under, 0, thread_id)?;
     goals::give_back(tx, thread_id, kept.activity)?;
     go_on(tx, thread_id, (kept.session_id, kept.session_resume_at), kept.context)?;
-    tx.execute("DELETE FROM documents WHERE id = ?1", [held(thread_id)])?;
+    Rewind::forget(tx, thread_id)?;
     tx.emit(&Restored(point));
     Ok(Unrewound { thread: whole(tx, thread_id)?, files })
 }
@@ -191,11 +192,11 @@ fn go_on(
 
 /// What the last rewind took out will not come back: something else is said, or the conversation goes.
 pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    if let Some(Held { under, .. }) = tx.document::<Rewind>(&held(thread))?.0 {
+    if let Some(Held { under, .. }) = Rewind::of(tx, thread)?.0 {
         tx.execute("DELETE FROM checkpoints WHERE id IN (SELECT id FROM turns WHERE thread = ?1)", [under])?;
         usage::keep(tx, under)?;
         messages::remove_all(tx, under)?;
-        tx.execute("DELETE FROM documents WHERE id = ?1", [held(thread)])?;
+        Rewind::forget(tx, thread)?;
     }
     Ok(())
 }

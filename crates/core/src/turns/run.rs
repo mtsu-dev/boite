@@ -17,8 +17,10 @@ use crate::{
     providers::models,
     secrets::mask::{Known, Mask},
     snooze, steps,
-    store::{Db, Row, Tx},
-    tasks, threads, titles, token,
+    store::{Db, Document, Row, Tx},
+    tasks,
+    threads::{self, Slash},
+    titles, token,
 };
 use agents::{Codec, Env, Event, Out, Outcome, Protocol, Session};
 use api::{
@@ -194,8 +196,9 @@ impl Run {
         match event {
             Event::Session { id, resume_at } => return self.name(tx, id, resume_at),
             Event::Commands(commands) => {
-                tx.put_document(&threads::commands(self.thread), &commands)?;
-                tx.emit(&CommandsChanged { thread_id: self.thread, commands });
+                let slash = Slash(commands);
+                slash.put(tx, self.thread)?;
+                tx.emit(&CommandsChanged { thread_id: self.thread, commands: slash.0 });
                 return Ok(());
             }
             Event::Background(tasks) => {
