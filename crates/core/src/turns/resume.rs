@@ -138,11 +138,12 @@ pub fn tell_again(tx: &mut Tx, turn: &Turn) -> Result<bool> {
 
 /// No agent has the conversation any more: the next one is told what was said.
 pub fn lose_session(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    tx.edit(thread, |thread: &mut Thread| {
-        (thread.session_id, thread.session_resume_at, thread.context) = (None, None, None);
-        thread.session_generation += 1;
-    })
-    .map(drop)
+    tx.edit(thread, forget_session).map(drop)
+}
+
+pub fn forget_session(thread: &mut Thread) {
+    (thread.session_id, thread.session_resume_at, thread.context) = (None, None, None);
+    thread.session_generation += 1;
 }
 
 /// The turn was cut short: a person can go on with it, and it goes on alone after an accident.

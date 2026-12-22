@@ -3,7 +3,7 @@
 //! A deleted one leaves the `threads` table for `trash`, so nothing else has to know that it exists. What was said in it
 //! stays in place until [`tidy`] finds that its time has come.
 
-use super::{family, refuse_busy, row, shown};
+use super::{family, new::created, refuse_busy, row, shown};
 use crate::{
     artifacts::previews,
     asks, attachments, browser, checkpoints, council, desktop,
@@ -19,7 +19,7 @@ use crate::{
 use api::{
     DONE, Done, Empty, Json, ThreadId, Time, merge,
     projects::Project,
-    threads::{ArchiveParams, Created, Removed, Thread, ThreadParams},
+    threads::{ArchiveParams, Removed, Thread, ThreadParams},
     trash::{DeletedThread, DeletionsUpdated},
 };
 use std::time::Duration;
@@ -66,12 +66,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
             council::stop_round(tx, id, "The thread that started it was archived.")?;
             turns::stop_all(tx, id)?;
             turns::review(tx, id);
-            terminals::close_all(tx, id);
-            secrets::conversation_over(tx, id)?;
-            previews::close_all(tx, id);
-            browser::close_all(tx, id);
-            windows::close_all(tx, id)?;
-            desktop::close_all(tx, id)?;
+            close_all(tx, id)?;
         }
     } else {
         turns::read_letters(tx, thread_id)?;
@@ -79,6 +74,16 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     tidy(tx)?;
     let thread = tx.get(thread_id)?;
     row(tx, &thread)
+}
+
+/// Closes what a conversation has open beside its turns.
+fn close_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    secrets::conversation_over(tx, thread)?;
+    terminals::close_all(tx, thread);
+    previews::close_all(tx, thread);
+    browser::close_all(tx, thread);
+    windows::close_all(tx, thread)?;
+    desktop::close_all(tx, thread)
 }
 
 /// Its project says how many of its conversations are put away.
@@ -113,12 +118,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
         council::stop_round(tx, id, "The thread that started it was deleted.")?;
         turns::cut(tx, id)?;
         asks::close_all(tx, id)?;
-        secrets::conversation_over(tx, id)?;
-        terminals::close_all(tx, id);
-        previews::close_all(tx, id);
-        browser::close_all(tx, id);
-        windows::close_all(tx, id)?;
-        desktop::close_all(tx, id)?;
+        close_all(tx, id)?;
         // Or it would leave again the moment it comes back.
         let thread = Thread { archived, done_at: None, snoozed_until: None, ..tx.get(id)? };
         far::removed(tx, id)?;
@@ -167,8 +167,7 @@ pub fn restore(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<
     for thread in &threads {
         tx.put(thread)?;
         counted(tx, thread);
-        let row = row(tx, thread)?;
-        tx.emit(&Created(row));
+        created(tx, thread)?;
     }
     tx.emit(&DeletionsUpdated {});
     row(tx, root)

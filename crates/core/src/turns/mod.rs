@@ -28,7 +28,7 @@ pub use now::{
 pub use pause::{Update, paused, unpause};
 pub use requests::{REPEATED, forget_requests, made, remember, request_in};
 pub use restart::{abandon, recover};
-pub use resume::{due, lose_session, take_up};
+pub use resume::{due, forget_session, lose_session, take_up};
 pub use run::Run;
 pub use session::{Sessions, cut, review};
 pub use stop::{make_way, stop, stop_all, stop_one};

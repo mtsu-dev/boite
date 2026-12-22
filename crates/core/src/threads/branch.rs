@@ -4,11 +4,11 @@
 //! back to one, its own conversation resumes there. Otherwise it starts another, and the next prompt
 //! [tells it](messages::prompt) what was said. The files of the turns that go [go back](checkpoints::rewind) with them.
 
-use super::{refuse_busy, row, whole};
+use super::{new::created, opened::whole, refuse_busy};
 use crate::{
     aside::Seen,
     attachments, checkpoints, drafts,
-    error::{Error, Result, log, refuse},
+    error::{Result, log, refuse},
     goals, messages, moves,
     router::Ctx,
     snapshot::Undo,
@@ -27,7 +27,7 @@ use api::{
     },
     messages::{Head, MessageState, Role},
     projects::Project,
-    threads::{Context, Created, Thread, ThreadStatus},
+    threads::{Context, Thread, ThreadStatus},
     turns::Turn,
     worktrees::Start,
 };
@@ -257,12 +257,6 @@ pub fn fork_aside(tx: &mut Tx, id: ThreadId, seen: Seen, question: String, answe
     created(tx, &thread)
 }
 
-fn created(tx: &mut Tx, thread: &Thread) -> Result<Json<Thread>> {
-    let row = row(tx, thread)?;
-    tx.emit(&Created(row.clone()));
-    Ok(row)
-}
-
 fn copy_to(
     tx: &mut Tx,
     source: Thread,
@@ -329,8 +323,7 @@ fn copy_to(
 
 /// The place of a message in the journal, and what it is.
 fn find(db: &Db, PointParams { thread_id, message_id }: PointParams) -> Result<(i64, Head)> {
-    let sql = "SELECT seq FROM messages WHERE id = ?1 AND thread = ?2";
-    let seq = db.one::<i64>(sql, (message_id, thread_id))?.ok_or_else(|| Error::missing("message", message_id))?;
+    let seq = messages::seq(db, thread_id, message_id)?;
     Ok((seq, messages::head(db, seq)?))
 }
 
