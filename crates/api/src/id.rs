@@ -103,6 +103,8 @@ ids! {
     SessionId = "ses_";
     /// A workflow that was started.
     RunId = "wfr_";
+    /// Several models that answer one request.
+    CouncilId = "cnl_";
     /// A persistent agent.
     MochiId = "agt_profile_";
     /// What ties it to its conversation.

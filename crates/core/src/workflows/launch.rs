@@ -18,7 +18,7 @@ use api::{
 /// What a step names of what it is to run on.
 pub fn wanted(step: &Step, worktree: bool) -> Wanted {
     let Step { profile, model, effort, context, .. } = step.clone();
-    Wanted { profile_id: profile, model, effort, speed: None, context, worktree }
+    Wanted { profile_id: profile, model, effort, speed: None, context, mode: None, worktree }
 }
 
 /// Starts an execution that waited for its turn, or says in the run why it cannot. Asked twice, it starts once.
@@ -60,7 +60,7 @@ async fn begin(app: &'static App, id: RunId, key: &str) -> Result<()> {
         let Some((mut run, root, (n, i))) = read(tx)? else { return Ok(()) };
         let task = run.nodes[n].instances[i].task.clone().unwrap_or_default();
         let step = StepOf { run: id, key: key.into() };
-        let child = team::born(tx, &root, ready, notices::title(&run, n, i), task, Some(step))?;
+        let child = team::born(tx, &root, ready, notices::title(&run, n, i), task, team::For::Step(step))?;
         let one = &mut run.nodes[n].instances[i];
         one.worktree = team::folder(&child, None);
         let (text, label) = notices::prompt(&run, n, i);

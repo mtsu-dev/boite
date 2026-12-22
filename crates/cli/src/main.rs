@@ -4,6 +4,7 @@ mod args;
 mod ask;
 mod browser;
 mod commands;
+mod council;
 mod delegate;
 mod design;
 mod logs;

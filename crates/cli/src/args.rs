@@ -26,6 +26,10 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--rules", true),
     ("--rules-file", true),
     ("--request-id", true),
+    ("--request-file", true),
+    ("--models", true),
+    ("--role", true),
+    ("--send-changes", false),
     ("--refresh", false),
     ("--details", false),
     ("--timeout", true),
@@ -130,6 +134,11 @@ impl Args {
     pub fn text(&self, option: &str) -> Option<&str> {
         debug_assert!(OPTIONS.iter().any(|(known, _)| *known == option), "{option} is not in the table");
         self.options.iter().rev().find(|(name, _)| *name == option).map(|(_, value)| value.as_str())
+    }
+
+    /// Every value of an option that may come several times.
+    pub fn all(&self, option: &str) -> impl Iterator<Item = &str> {
+        self.options.iter().filter(move |(name, _)| *name == option).map(|(_, value)| value.as_str())
     }
 
     pub fn value<T: FromStr>(&self, option: &str) -> Result<Option<T>> {

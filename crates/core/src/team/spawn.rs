@@ -12,12 +12,12 @@ use crate::{
     worktrees,
 };
 use api::{
-    ThreadId,
+    CouncilId, ThreadId,
     accounts::Account,
     context::{Asked, ContextMode},
     projects::Project,
     team::{Child, SpawnParams},
-    threads::{Thread, TitleSource},
+    threads::{PermissionMode, Thread, TitleSource},
     turns::Operation,
 };
 
@@ -35,7 +35,16 @@ pub struct Wanted {
     pub effort: Option<String>,
     pub speed: Option<String>,
     pub context: Option<Asked>,
+    /// That of its parent if none is named.
+    pub mode: Option<PermissionMode>,
     pub worktree: bool,
+}
+
+/// Who waits for what a child answers.
+pub enum For {
+    Parent,
+    Step(StepOf),
+    Council(CouncilId),
 }
 
 /// What it will have, once somebody made sure that it can.
@@ -43,6 +52,7 @@ pub struct Ready {
     id: ThreadId,
     chosen: models::Chosen,
     context_mode: Option<ContextMode>,
+    mode: PermissionMode,
     /// Its branch and its folder.
     own: Option<(String, String)>,
 }
@@ -68,7 +78,9 @@ pub async fn spawn(ctx: Ctx, asked: SpawnParams) -> Result<Child> {
     }
     let parent = app.read(|view| may_spawn(view, ctx.caller, thread_id))?;
     let SpawnParams { profile_id, model, effort, speed, .. } = asked;
-    let ready = prepare(app, &parent, Wanted { profile_id, model, effort, speed, context, worktree }).await?;
+    let ready =
+        prepare(app, &parent, Wanted { profile_id, model, effort, speed, context, worktree, ..Wanted::default() })
+            .await?;
     let child = app.write_for(ctx.caller, Some(ctx.client), |tx| {
         // The same request may have come twice at once.
         if let Some(child) = made(tx, &key, &task)? {
@@ -76,7 +88,7 @@ pub async fn spawn(ctx: Ctx, asked: SpawnParams) -> Result<Child> {
         }
         let parent = may_spawn(tx, tx.caller, thread_id)?;
         let title = title.or_else(|| titles::from_prompt(&task)).unwrap_or_default();
-        let child = born(tx, &parent, ready, title, task.clone(), None)?;
+        let child = born(tx, &parent, ready, title, task.clone(), For::Parent)?;
         turns::remember(tx, Some(&key), child.id)?;
         turns::go_on(tx, child.id, Operation::Delegation, brief(&parent, &child, &task)?, &task)?;
         Ok(child.id)
@@ -92,17 +104,17 @@ pub async fn prepare(app: &'static App, parent: &Thread, wanted: Wanted) -> Resu
     let context_mode = context::resolve(&provider, wanted.context)?;
     let id = ThreadId::new();
     let own = if wanted.worktree { Some(own_folder(app, parent, id).await?) } else { None };
-    Ok(Ready { id, chosen, context_mode, own })
+    Ok(Ready { id, chosen, context_mode, mode: wanted.mode.unwrap_or(parent.permission_mode), own })
 }
 
 /// The conversation of a child, which has yet to be told anything.
 pub fn born(
     tx: &mut Tx,
     parent: &Thread,
-    Ready { id, chosen, context_mode, own }: Ready,
+    Ready { id, chosen, context_mode, mode, own }: Ready,
     title: String,
     task: String,
-    step: Option<StepOf>,
+    answers: For,
 ) -> Result<Thread> {
     let account = tx.get::<Account>(chosen.account_id)?;
     let (branch, cwd) = own.map_or((None, parent.cwd.clone()), |(branch, path)| (Some(branch), path));
@@ -115,14 +127,20 @@ pub fn born(
         model: chosen.model,
         effort: chosen.effort,
         speed: chosen.speed,
-        permission_mode: parent.permission_mode,
+        permission_mode: mode,
         incognito_parent: parent.incognito,
         branch,
         context_mode,
         ..threads::blank(tx.now, &account, cwd)
     };
     threads::open_new(tx, &child)?;
-    tx.put_document(&format!("child/{id}"), &Given { task, profile_id: chosen.profile_id, step, left: None })?;
+    let (step, council) = match answers {
+        For::Parent => (None, None),
+        For::Step(step) => (Some(step), None),
+        For::Council(council) => (None, Some(council)),
+    };
+    let given = Given { task, profile_id: chosen.profile_id, step, council, left: None };
+    tx.put_document(&format!("child/{id}"), &given)?;
     changed(tx, parent.id);
     Ok(child)
 }

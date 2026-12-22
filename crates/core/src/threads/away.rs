@@ -6,7 +6,7 @@
 use super::{family, refuse_busy, row, shown};
 use crate::{
     artifacts::previews,
-    asks, attachments, browser, checkpoints,
+    asks, attachments, browser, checkpoints, council,
     error::{Error, Result, refuse},
     goals, incognito, messages, secrets,
     settings::settings,
@@ -57,6 +57,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
         for id in all {
             goals::pause(tx, id)?;
             workflows::stop(tx, id, "The thread was archived.")?;
+            council::stop_round(tx, id, "The thread that started it was archived.")?;
             turns::stop_all(tx, id)?;
             turns::review(tx, id);
             terminals::close_all(tx, id);
@@ -99,6 +100,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
     for Thread { id, archived, .. } in all {
         goals::pause(tx, id)?;
         workflows::stop(tx, id, "Conversation deleted")?;
+        council::stop_round(tx, id, "The thread that started it was deleted.")?;
         turns::cut(tx, id)?;
         asks::close_all(tx, id)?;
         secrets::conversation_over(tx, id)?;
@@ -192,6 +194,8 @@ fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     tx.execute("DELETE FROM drafts WHERE id LIKE '%/' || ?1", [thread])?;
     tx.execute("DELETE FROM documents WHERE id LIKE '%/' || ?1", [thread])?;
     tx.execute("DELETE FROM workflows WHERE thread = ?1", [thread])?;
+    tx.execute("DELETE FROM posts WHERE council IN (SELECT id FROM councils WHERE thread = ?1)", [thread])?;
+    tx.execute("DELETE FROM councils WHERE thread = ?1", [thread])?;
     tx.execute("DELETE FROM letters WHERE sender = ?1 OR reader = ?1", [thread]).map(drop)
 }
 

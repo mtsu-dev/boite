@@ -85,6 +85,16 @@ fn providers(view: &View, parent: &Thread) -> Result<Vec<(Arc<Provider>, Option<
     view.app.providers.available().into_iter().map(|provider| Ok((provider.clone(), account(&provider)?))).collect()
 }
 
+/// Everything that a child of `parent` could run on. The agents that nobody asked yet are, unless it is `enough`.
+pub async fn known(app: &'static App, parent: &Thread, enough: impl Fn(&Models) -> bool) -> Result<Models> {
+    let known = app.read(|view| catalog(view, parent))?;
+    if enough(&known) || !known.unavailable.iter().any(|provider| provider.reason == UNREAD) {
+        return Ok(known);
+    }
+    read_unread(app, parent, false).await?;
+    app.read(|view| catalog(view, parent))
+}
+
 /// Asks the agents whose models nobody knows yet. One that does not answer stays unknown.
 async fn read_unread(app: &'static App, parent: &Thread, all: bool) -> Result<()> {
     let unread = app.read(|view| {
@@ -131,13 +141,10 @@ pub async fn choose_for(
 }
 
 async fn choose_within(app: &'static App, config: &Config, parent: &Thread, wanted: &Wanted) -> Result<Chosen> {
-    let mut known = app.read(|view| catalog(view, parent))?;
-    if wanted.model.as_deref().is_some_and(|model| pick(&known.choices, &parent.provider_id, model).is_err())
-        && known.unavailable.iter().any(|provider| provider.reason == UNREAD)
-    {
-        read_unread(app, parent, false).await?;
-        known = app.read(|view| catalog(view, parent))?;
-    }
+    let wants = |known: &Models| {
+        wanted.model.as_deref().is_none_or(|model| pick(&known.choices, &parent.provider_id, model).is_ok())
+    };
+    let known = known(app, parent, wants).await?;
     let default = app.read(|view| default_route(view))?;
     let mut chosen = route(config, default, parent, wanted, &known.choices)?;
     let model = chosen.model.clone();

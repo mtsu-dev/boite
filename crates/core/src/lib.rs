@@ -18,6 +18,7 @@ mod background;
 mod browser;
 mod checkpoints;
 mod context;
+mod council;
 mod designs;
 mod devices;
 mod diagnostics;
@@ -247,6 +248,7 @@ fn routes() -> Routes {
     attachments::routes(&mut routes);
     awake::routes(&mut routes);
     browser::routes(&mut routes);
+    council::routes(&mut routes);
     designs::routes(&mut routes);
     devices::routes(&mut routes);
     devices::tailscale::routes(&mut routes);

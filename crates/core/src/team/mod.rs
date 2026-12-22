@@ -17,9 +17,9 @@ mod view;
 pub use asking::{asked, closed, count, permission, permission_waits, send};
 pub use ends::{ask_final, ended, recover, settle, work_ended};
 pub use guide::guide;
-pub use models::choose_for;
+pub use models::{choose_for, known};
 pub use pause::{let_read, stopped, unpause, wrote_since};
-pub use spawn::{Wanted, born, prepare};
+pub use spawn::{For, OFF, Ready, Wanted, born, prepare};
 pub use view::{Used, folder, used};
 
 use crate::{
@@ -30,7 +30,7 @@ use crate::{
     workflows::StepOf,
 };
 use api::{
-    ThreadId, Time,
+    CouncilId, ThreadId, Time,
     accounts::Account,
     letters::Letter,
     team::{
@@ -70,6 +70,9 @@ pub struct Given {
     /// The step of a workflow that it is for.
     #[serde(default)]
     step: Option<StepOf>,
+    /// The council on which it sits.
+    #[serde(default)]
+    council: Option<CouncilId>,
     /// What its worktree had that was new, when it last ended.
     left: Option<Left>,
 }
@@ -91,8 +94,18 @@ pub fn step(db: &Db, child: ThreadId) -> Result<Option<StepOf>> {
     Ok(given(db, child)?.step)
 }
 
+/// The council on which a conversation sits.
+pub fn council(db: &Db, child: ThreadId) -> Result<Option<CouncilId>> {
+    Ok(given(db, child)?.council)
+}
+
 fn config(db: &Db, root: ThreadId) -> Result<Config> {
     db.document(&format!("team/{root}"))
+}
+
+/// Whether a conversation may have children at all.
+pub fn is_on(db: &Db, root: ThreadId) -> Result<bool> {
+    Ok(config(db, root)?.enabled)
 }
 
 /// Who paused a team, and when.
@@ -125,8 +138,13 @@ pub fn changed(tx: &mut Tx, root: ThreadId) {
     tx.then(|app| app.stirred.notify_waiters());
 }
 
+/// Those that work for `root`. Who sits on its councils is not among them.
 fn children(db: &Db, root: ThreadId) -> Result<Vec<Thread>> {
-    db.rows("WHERE parent = ?1 AND NOT archived ORDER BY data ->> 'createdAt', rowid", [root])
+    let filter = "WHERE parent = ?1 AND NOT archived AND data ->> 'councilId' IS NULL AND NOT EXISTS
+                    (SELECT 1 FROM documents WHERE id = 'child/' || threads.id
+                       AND documents.data ->> 'council' IS NOT NULL)
+                  ORDER BY data ->> 'createdAt', rowid";
+    db.rows(filter, [root])
 }
 
 /// A child of `root`, or the refusal an agent can act on.

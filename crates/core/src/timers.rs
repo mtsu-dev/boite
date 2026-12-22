@@ -4,7 +4,7 @@
 //! starts, before anybody connects.
 
 use crate::{
-    App, attachments,
+    App, attachments, council,
     error::{Error, Result, log},
     goals, letters, limits, mochis,
     providers::updates,
@@ -12,7 +12,7 @@ use crate::{
     store::Tx,
     team, threads, turns, worktrees,
 };
-use api::{MochiId, RequestId, RoutineId, ThreadId, Time, TurnId};
+use api::{CouncilId, MochiId, RequestId, RoutineId, ThreadId, Time, TurnId};
 use serde::{Deserialize, Serialize};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -51,6 +51,8 @@ pub enum Timer {
     Woken(ThreadId),
     /// A subagent still waits for the permission it asked for.
     Permission(RequestId),
+    /// The time of a round of a council is up.
+    Round(CouncilId),
     /// Some files were sent long ago, and maybe for nothing.
     Files,
     /// A pull request that somebody watches is read again.
@@ -84,6 +86,7 @@ impl Timer {
             Self::Result(turn) => team::settle(tx, turn),
             Self::Woken(thread) => team::ask_final(tx, thread),
             Self::Permission(id) => team::permission_waits(tx, id),
+            Self::Round(id) => council::due(tx, id),
             Self::Worktree(thread) => {
                 worktrees::tidy(tx, thread);
                 Ok(())

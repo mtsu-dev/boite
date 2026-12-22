@@ -3,7 +3,7 @@
 use crate::{
     AccountId,
     Audience::{Everyone, Watchers},
-    DEVICE, Done, Json, MessageId, MochiSessionId, OWNER, ProjectId, ThreadId, Time, TurnId,
+    CouncilId, DEVICE, Done, Json, MessageId, MochiSessionId, OWNER, ProjectId, ThreadId, Time, TurnId,
     activity::{Activity, Controls, Suggestion},
     branches::ForkOrigin,
     call::{events, methods},
@@ -32,6 +32,9 @@ pub struct Thread {
     /// It is the conversation of a [mochi](crate::mochis).
     #[serde(default, skip_serializing_if = "none")]
     pub agent_session_id: Option<MochiSessionId>,
+    /// The council whose salon this is: no agent works in it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub council_id: Option<CouncilId>,
     #[serde(default, skip_serializing_if = "none")]
     pub fork_origin: Option<ForkOrigin>,
     pub title: String,

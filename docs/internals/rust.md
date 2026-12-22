@@ -235,6 +235,13 @@ after 15 minutes (`Timer::Stale`); those between a parent and its child never
 are. What an agent asks for its own conversation (`agent/`) waits for the end of
 its turn in a document: `done/<id>`, `model/<id>`, `started/<id>`.
 
+A council is one row that `council::perform` alone writes, and `council/advance.rs`
+says what comes next without reading anything. Its members are children made like
+any other (`team::born`), read-only, and its salon is a conversation in which no
+agent works. `team/ends.rs` hands over the end of a member's turn. A round ends
+when every member is through, when the owner closes it or at `Timer::Round`, and
+goes back as one letter, `council:<id>:<round>`.
+
 ## A mochi
 
 A mochi is a row of `mochis` that owns one ordinary conversation, whose row says

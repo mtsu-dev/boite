@@ -11,7 +11,7 @@ mod resume;
 mod run;
 mod session;
 
-pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
+pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, shown_last, stop_own, wake};
 pub use compact::due as compact_if_full;
 pub use restart::{abandon, recover};
 pub use resume::{due, forget_limits, freed, last, moved, take_up};
@@ -196,6 +196,9 @@ fn asked(tx: &mut Tx, thread: ThreadId, said: &str) -> Result<()> {
 pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
     if thread.archived {
         refuse!("This conversation is archived. Bring it back to write in it.");
+    }
+    if thread.council_id.is_some() {
+        refuse!("a council's salon runs no agent; post to it through council.post");
     }
     if seen.is_some_and(|seen| seen != thread.selection_version) {
         refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");

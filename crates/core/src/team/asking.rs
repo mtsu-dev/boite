@@ -149,6 +149,11 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
     else {
         refuse!("toThreadId must be this agent's parent or a direct child");
     };
+    for one in [&from, &to] {
+        if one.council_id.is_some() || super::council(tx, one.id)?.is_some() {
+            refuse!("a member of a council reads only what its rounds say, and answers there");
+        }
+    }
     if from.archived || to.archived {
         refuse!("delegation messages require unarchived threads");
     }

@@ -12,7 +12,7 @@ use crate::{
 };
 use agents::{About, Ask, Command, Reply};
 use api::{
-    DONE, Done, MessageId, QuestionId, RequestId, ThreadId, TurnId,
+    DONE, Done, MessageId, QuestionId, RequestId, ThreadId, Time, TurnId,
     messages::{Decision, Head, MessageState, Part, Role},
     permissions::{self, Permission, Requested, Resolved},
     questions::{self, Answered, AskAnswer, AskParams, Asked, Question, QuestionAnswer, QuestionOption},
@@ -112,6 +112,12 @@ pub fn open(
     Ask { id: ask, about }: Ask,
 ) -> Result<Part> {
     let created_at = tx.now;
+    // Nobody reads the conversation of a member to answer it.
+    if team::council(tx, thread_id)?.is_some() {
+        let (reply, part) = refused(about, created_at);
+        turns::tell(tx, thread_id, &Command::Answer { ask, reply })?;
+        return Ok(part);
+    }
     Ok(match about {
         About::Permission { tool: tool_name, input, description } => {
             let id = RequestId::new();
@@ -167,6 +173,34 @@ pub fn open(
             }
         }
     })
+}
+
+/// What becomes of a request that nobody will see: it is refused at once.
+fn refused(about: About, now: Time) -> (Reply, Part) {
+    let (started_at, finished_at) = (Some(now), Some(now));
+    match about {
+        About::Permission { tool: tool_name, .. } => {
+            let (request_id, decision, unanswered) = (RequestId::new(), Some(Decision::Deny), Some(true));
+            let part = Part::Permission { request_id, tool_name, decision, unanswered, started_at, finished_at };
+            (Reply::Deny, part)
+        }
+        About::Question { text, options, allow_text, multiple } => {
+            let (question_id, answer, r#async, setting) = (QuestionId::new(), None, None, None);
+            let part = Part::Question {
+                question_id,
+                text,
+                options,
+                allow_text,
+                multiple,
+                answer,
+                r#async,
+                started_at,
+                finished_at,
+                setting,
+            };
+            (Reply::Skipped, part)
+        }
+    }
 }
 
 /// The agent no longer waits: for the request it calls `ask`, or for anything when its turn is over.
@@ -245,6 +279,9 @@ fn words(options: &[QuestionOption], answer: QuestionAnswer) -> String {
 fn ask(tx: &mut Tx, asked: AskParams) -> Result<AskAnswer> {
     const LONGEST: usize = 4000;
     let (text, thread_id) = (asked.text.trim().to_string(), asked.thread_id);
+    if team::council(tx, thread_id)?.is_some() {
+        refuse!("Nobody reads the conversation of a council member. Say in your answer what you could not settle.");
+    }
     if text.is_empty() || text.chars().count() > LONGEST {
         refuse!("A question has 1 to {LONGEST} characters.");
     }

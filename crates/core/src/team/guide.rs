@@ -2,7 +2,7 @@
 //! words that an agent keeps from one turn to the next.
 
 use super::config;
-use crate::{error::Result, store::Db, workflows};
+use crate::{council, error::Result, store::Db, workflows};
 use api::{
     team::{Config, Profile},
     threads::Thread,
@@ -21,10 +21,10 @@ const REST: &str =
 - Results return as messages: keep working or end your turn, never poll. Follow: boite delegate list; steer with boite \
     send <id> <text>; boite delegate stop|resume [id].";
 
-/// Nothing for a subagent, which has none and is told so with its task.
+/// Nothing for a subagent, which has none and is told so with its task, but for one that sits on a council.
 pub fn guide(db: &Db, thread: &Thread) -> Result<Option<String>> {
     if thread.parent_thread_id.is_some() {
-        return Ok(None);
+        return Ok(super::council(db, thread.id)?.map(|_| council::MEMBER.into()));
     }
     let Config { enabled, any_model, profiles, .. } = config(db, thread.id)?;
     if !enabled {
@@ -43,5 +43,5 @@ pub fn guide(db: &Db, thread: &Thread) -> Result<Option<String>> {
     };
     let named = profiles.iter().map(profile).collect::<Vec<_>>().join(", ");
     let named = if named.is_empty() { named } else { format!(" --profile: {named}.") };
-    Ok(Some(format!("{HEAD}\n{SPAWN}{models}{named}\n{REST}\n{}", workflows::GUIDE)))
+    Ok(Some(format!("{HEAD}\n{SPAWN}{models}{named}\n{REST}\n{}\n{}", council::GUIDE, workflows::GUIDE)))
 }

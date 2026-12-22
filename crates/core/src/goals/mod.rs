@@ -9,7 +9,7 @@ mod words;
 pub use words::{task, told};
 
 use crate::{
-    attachments, background,
+    attachments, background, council,
     error::{Result, refuse},
     messages,
     router::Routes,
@@ -212,6 +212,7 @@ pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
     let free = !thread.archived && thread.retry.is_none() && !threads::is_busy(tx, id)?;
     let others = [BackgroundKind::Agent, BackgroundKind::Workflow];
     let waits = team::others_work(tx, id, &[])?
+        || council::has_round(tx, id)?
         || background::running(tx, id)?.iter().any(|record| others.contains(&record.task.kind));
     match next(&now, tx.now, free, waits) {
         Next::Turn(kind) => start(tx, &thread, now, kind),

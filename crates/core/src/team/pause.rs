@@ -2,7 +2,7 @@
 
 use super::{changed, child, children, config, is_at_work, put_config};
 use crate::{
-    Caller,
+    Caller, council,
     error::{Result, refuse},
     letters,
     store::{Db, Tx},
@@ -66,14 +66,18 @@ pub fn unpause(tx: &mut Tx, root: ThreadId) -> Result<()> {
     put_config(tx, root, &Config { paused: false, paused_by: None, paused_at: None, ..before })
 }
 
-/// Stops every child that has something to do. Says how many had.
+/// Stops every child that has something to do, and the round of a council. Says how many had.
 pub fn stop_children(tx: &mut Tx, root: ThreadId) -> Result<u32> {
-    let mut stopped = 0;
+    let mut stopped = u32::from(stop_round(tx, root)?);
     for child in children(tx, root)?.iter().filter(|child| is_at_work(child)) {
         turns::stop_all(tx, child.id)?;
         stopped += 1;
     }
     Ok(stopped)
+}
+
+fn stop_round(tx: &mut Tx, root: ThreadId) -> Result<bool> {
+    council::stop_round(tx, root, "Stopped with the subagents of the thread that started it.")
 }
 
 /// The letters that waited for the end of a pause are read.
@@ -89,8 +93,9 @@ pub fn stopped(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
     let has_news = !children.is_empty() && (letters::waits(tx, thread)? || workflows::has_news(tx, thread)?);
     let works = children.iter().any(is_at_work);
     let had_runs = workflows::stop(tx, thread, "Stopped with its thread")?;
+    let had_round = stop_round(tx, thread)?;
     if matches!(tx.caller, Caller::Agent(_)) || !has_news && !works && !had_runs {
-        return Ok(had_runs);
+        return Ok(had_runs || had_round);
     }
     pause(tx, thread, PauseOrigin::Stop)?;
     stop_children(tx, thread)?;

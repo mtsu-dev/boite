@@ -365,31 +365,31 @@ async fn can_run(app: &'static App, root: &Thread, steps: &[Step], field: &str) 
 }
 
 /// What a request of this name was for, when it comes again.
-struct Request {
+pub struct Request {
     name: String,
-    /// The run it made or changed, and what it said.
+    /// What it made or changed, and what it said.
     made: String,
 }
 
 impl Request {
-    fn new(of: impl std::fmt::Display, id: &str, said: &Value) -> Result<Self> {
+    pub fn new(of: impl std::fmt::Display, id: &str, said: &Value) -> Result<Self> {
         if id.is_empty() || id.len() > 128 {
             return Err(Error::Invalid("requestId: expected 1 to 128 characters".into()));
         }
         Ok(Self { name: format!("{of}:{id}"), made: format!("{:x}", Sha256::digest(said.to_string())) })
     }
 
-    /// The run that the same request already made or changed.
-    fn before(&self, db: &Db) -> Result<Option<String>> {
+    /// What the same request already made or changed.
+    pub fn before(&self, db: &Db) -> Result<Option<String>> {
         let Some(made) = turns::made::<String>(db, Some(&self.name))? else { return Ok(None) };
         match made.split_once(' ') {
-            Some((run, said)) if said == self.made => Ok(Some(run.into())),
+            Some((id, said)) if said == self.made => Ok(Some(id.into())),
             _ => refuse!("requestId already used for different content"),
         }
     }
 
-    fn remember(&self, tx: &mut Tx, run: RunId) -> Result<()> {
-        turns::remember(tx, Some(&self.name), format!("{run} {}", self.made))
+    pub fn remember(&self, tx: &mut Tx, id: impl std::fmt::Display) -> Result<()> {
+        turns::remember(tx, Some(&self.name), format!("{id} {}", self.made))
     }
 }
 

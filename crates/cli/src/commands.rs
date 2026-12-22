@@ -2,8 +2,8 @@
 //! [`COMMANDS`], which also is the help.
 
 use crate::{
-    args::Args, ask, browser, delegate, design, logs, mochi, place, pulls, report, secrets, settings, show, talk,
-    threads, todos, view, workflow,
+    args::Args, ask, browser, council, delegate, design, logs, mochi, place, pulls, report, secrets, settings, show,
+    talk, threads, todos, view, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{Method, ThreadId, agent::env as names};
@@ -55,9 +55,15 @@ const COMMANDS: &[Command] = commands! {
     "delegate spawn" "<brief> [--model <provider/model>] [--effort <level>] [--speed <tier>] [--profile <id>] [--title <t>] [--worktree] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>] [--request-id <id>]"
         ["--model" "--effort" "--speed" "--profile" "--title" "--worktree" "--context" "--keep" "--drop" "--tools" "--rules" "--rules-file" "--request-id"]
         delegate::spawn, "give a subagent a bounded job and get its result as a message";
-    "delegate list|status" "[--details]" ["--details"] delegate::list, "every subagent and workflow: state, model, time";
+    "delegate council" "<request>|--request-file <path> [--models <provider/model>[:<effort>],...] [--effort <level>] [--role <member>=<text>]... [--timeout <minutes>] [--request-id <id>]"
+        ["--request-file" "--models" "--effort" "--role" "--timeout" "--request-id"]
+        council::start, "several models review one request alone and read-only, each with a score";
+    "delegate council again" "<council-id> [what changed] [--send-changes] [--request-file <path>] [--request-id <id>]"
+        ["--send-changes" "--request-file" "--request-id"] council::again, "one more round of the same members, from zero";
+    "delegate council table" "<council-id>" [] council::table, "the scores of its rounds, as Markdown";
+    "delegate list|status" "[--details]" ["--details"] delegate::list, "every subagent, workflow and council: state, model, time";
     "delegate send" "<thread-id> <text> [--request-id <id>]" ["--request-id"] delegate::send, "write to a subagent or to your parent";
-    "delegate stop" "[thread-id]" [] delegate::stop, "stop one subagent, or all of them and pause the team";
+    "delegate stop" "[thread-id|council-id]" [] delegate::stop, "stop one subagent or council, or all of them and pause the team";
     "delegate resume" "[thread-id]" [] delegate::resume, "continue stopped subagents, or one";
     "delegate wait" "[thread-id] [--timeout <seconds>]" ["--timeout"] delegate::wait, "block until subagents finish or one asks something";
     "delegate result" "<thread-id> <turn> [offset] [--limit <characters>]" ["--limit"] delegate::result, "a page of what a subagent answered";

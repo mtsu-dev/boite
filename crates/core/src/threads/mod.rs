@@ -273,6 +273,7 @@ pub fn blank(now: Time, account: &Account, cwd: String) -> Thread {
         project_id: None,
         parent_thread_id: None,
         agent_session_id: None,
+        council_id: None,
         fork_origin: None,
         title_source: TitleSource::Prompt,
         title_state: None,

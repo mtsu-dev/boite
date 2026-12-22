@@ -2,7 +2,7 @@
 
 use crate::{
     Audience::Watchers,
-    DEVICE, Json, MessageId, QuestionId, RequestId, ThreadId, Time, TurnId,
+    CouncilId, DEVICE, Json, MessageId, QuestionId, RequestId, ThreadId, Time, TurnId,
     activity::ActivityTurn,
     call::{events, methods},
     json::split,
@@ -127,6 +127,11 @@ pub enum Part {
     },
     Error {
         message: String,
+    },
+    /// A council that the agent started, about `topic`.
+    Council {
+        council_id: CouncilId,
+        topic: String,
     },
     /// A kind this build has no type for. The journal keeps its text, only [`Json::read`] ends up here.
     #[serde(other)]

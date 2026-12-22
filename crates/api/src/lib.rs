@@ -34,6 +34,7 @@ pub mod capabilities;
 pub mod composer;
 pub mod context;
 pub mod core;
+pub mod council;
 pub mod designs;
 pub mod devices;
 pub mod files;
@@ -76,8 +77,8 @@ pub mod worktrees;
 
 pub use call::{AGENT, Audience, Callers, DEVICE, Event, Method, OWNER};
 pub use id::{
-    AccountId, MessageId, MochiId, MochiSessionId, ProjectId, QuestionId, RequestId, RoutineId, RunId, SessionId,
-    ThreadId, TurnId, random,
+    AccountId, CouncilId, MessageId, MochiId, MochiSessionId, ProjectId, QuestionId, RequestId, RoutineId, RunId,
+    SessionId, ThreadId, TurnId, random,
 };
 pub use json::{Json, merge, none};
 pub use time::Time;

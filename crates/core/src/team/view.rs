@@ -2,7 +2,7 @@
 
 use super::{Left, asking::need, child, children, config, default_route, ends::LONGEST, given, is_at_work};
 use crate::{
-    asks,
+    asks, council,
     error::{Result, refuse},
     letters, messages,
     router::Ctx,
@@ -215,7 +215,7 @@ fn look(view: &View, asked: &WaitParams) -> Result<(Settlement, Vec<Child>)> {
     let agents = members.iter().map(|child| member(view, child)).collect::<Result<Vec<_>>>()?;
     let state = if agents.iter().any(|agent| !agent.needs_input.is_empty()) {
         Settlement::NeedsInput
-    } else if members.iter().any(is_at_work) {
+    } else if members.iter().any(is_at_work) || asked.agent_id.is_none() && council::has_round(view, asked.thread_id)? {
         Settlement::WaitingForChildren
     } else if asked.agent_id.is_some() && agents.iter().any(|agent| agent.result_ref.is_some()) {
         Settlement::ResultAvailable

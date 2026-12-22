@@ -5,7 +5,7 @@ use super::{active, asked, check, check_images, new_turn, pump, review, run::Run
 use crate::{
     error::Result,
     goals, letters, messages,
-    store::Tx,
+    store::{Db, Tx},
     threads,
     timers::{self, Timer},
     workflows,
@@ -28,8 +28,12 @@ const GRACE: Duration = Duration::from_secs(30);
 
 /// Writes a turn whose first words are not a person's.
 pub fn add(tx: &mut Tx, thread: ThreadId, operation: Operation, text: String, label: &str) -> Result<Turn> {
+    add_said(tx, thread, operation, labelled(text, label))
+}
+
+fn add_said(tx: &mut Tx, thread: ThreadId, operation: Operation, said: Text) -> Result<Turn> {
     let turn = new_turn(&tx.get(thread)?, tx.now, Some(operation));
-    say(tx, &turn, Role::System, &[labelled(text, label)])?;
+    say(tx, &turn, Role::System, &[Part::Text(said)])?;
     tx.put(&turn)?;
     Ok(turn)
 }
@@ -45,9 +49,14 @@ pub fn begin_with(tx: &mut Tx, thread: &Thread, brief: Text) -> Result<()> {
 
 /// A line of the core in a conversation, under what was last said in it.
 pub fn note(tx: &mut Tx, thread: ThreadId, line: Part) -> Result<()> {
-    let last = "WHERE thread = ?1 ORDER BY status = 'running' DESC, queued DESC, rowid DESC LIMIT 1";
-    let Some(turn) = tx.rows::<Turn>(last, [thread])?.pop() else { return Ok(()) };
+    let Some(turn) = shown_last(tx, thread)? else { return Ok(()) };
     say(tx, &turn, Role::System, &[line]).map(drop)
+}
+
+/// The turn under which a conversation shows what is new: the one that runs, or the last one.
+pub fn shown_last(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
+    let last = "WHERE thread = ?1 ORDER BY status = 'running' DESC, queued DESC, rowid DESC LIMIT 1";
+    Ok(db.rows(last, [thread])?.pop())
 }
 
 /// Has an agent go on when nothing else runs.
@@ -111,23 +120,24 @@ pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     if reader.retry.is_none()
         && let Some(prompt) = letters::take(tx, &reader, true)?
     {
-        go_on(tx, thread, Operation::Delegation, prompt, letters::LABEL)?;
+        add_said(tx, thread, Operation::Delegation, prompt)?;
+        pump(tx, thread)?;
     }
     Ok(())
 }
 
 /// The letters that wait for an agent in the middle of a turn, as an addition to it.
 pub fn slip_letters(tx: &mut Tx, thread: &Thread, turn: TurnId) -> Result<Option<Command>> {
-    let Some(text) = letters::take(tx, thread, false)? else { return Ok(None) };
-    let turn = tx.get::<Turn>(turn)?;
-    let added = Some(say(tx, &turn, Role::System, &[labelled(text.clone(), letters::LABEL)])?);
+    let Some(said) = letters::take(tx, thread, false)? else { return Ok(None) };
+    let (text, turn) = (said.text.clone(), tx.get::<Turn>(turn)?);
+    let added = Some(say(tx, &turn, Role::System, &[Part::Text(said)])?);
     Ok(Some(Command::Steer(Prompt { text, added, ..Prompt::default() })))
 }
 
 /// Words of the core, of which a person sees only what they are about.
-fn labelled(text: String, label: &str) -> Part {
+fn labelled(text: String, label: &str) -> Text {
     let more = [("displayText".to_string(), json!(label))].into_iter().collect();
-    Part::Text(Text { text, more, ..Text::default() })
+    Text { text, more, ..Text::default() }
 }
 
 /// The agent has started a turn by itself. One that it was about to be given waits behind it.

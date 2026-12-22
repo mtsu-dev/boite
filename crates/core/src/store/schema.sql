@@ -201,6 +201,23 @@ CREATE TABLE workflows (
 );
 CREATE INDEX workflows_thread ON workflows (thread);
 
+-- Councils, each as clients see it, and what was said in their salons, in that order: `council/mod.rs`.
+CREATE TABLE councils (
+  id     TEXT PRIMARY KEY,
+  data   TEXT NOT NULL,
+  thread TEXT AS (data ->> 'parentThreadId'),
+  state  TEXT AS (data ->> 'status')
+);
+CREATE INDEX councils_thread ON councils (thread);
+CREATE TABLE posts (
+  seq     INTEGER PRIMARY KEY,
+  data    TEXT NOT NULL,
+  id      TEXT AS (data ->> 'id'),
+  council TEXT AS (data ->> 'councilId')
+);
+CREATE UNIQUE INDEX posts_id ON posts (id);
+CREATE INDEX posts_council ON posts (council);
+
 -- What the core has to tell an agent. A row leaves with the change that hands it over.
 CREATE TABLE commands (
   seq    INTEGER PRIMARY KEY,

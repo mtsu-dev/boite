@@ -4,11 +4,12 @@
 use crate::{
     args::Args,
     commands::{Boite, Said},
-    talk, workflow,
+    council, talk, workflow,
 };
 use anyhow::{Context, Result, bail};
 use api::{
     ThreadId, Time,
+    council::{List as Councils, ListParams as CouncilsParams, Status},
     letters::Letter,
     providers::Choice,
     team::{
@@ -95,23 +96,33 @@ pub async fn list(boite: Boite) -> Result<Said> {
     let thread_id = boite.thread()?;
     let team = boite.call::<Get>(GetParams { thread_id }).await?;
     let runs = boite.call::<workflows::List>(ListParams { thread_id }).await?;
+    let councils = boite.call::<Councils>(CouncilsParams { thread_id: Some(thread_id) }).await?.councils;
     let children = rows(&team.agents)?;
     let mut lines = vec![summary(&team, &children, &runs, boite.agent.is_none())];
     lines.extend(children.iter().flat_map(|child| child.lines(detailed)));
     lines.extend(runs.iter().map(|run| workflow::row(run, Time::now())));
-    if children.is_empty() && runs.is_empty() {
+    lines.extend(councils.iter().map(|it| council::row(it, Time::now())));
+    if children.is_empty() && runs.is_empty() && councils.is_empty() {
         lines.push("No subagent yet: boite delegate spawn \"<brief>\" starts one.".into());
-    } else if children.iter().any(Row::is_busy) || runs.iter().any(|run| run.status == RunStatus::Running) {
+    } else if children.iter().any(Row::is_busy)
+        || runs.iter().any(|run| run.status == RunStatus::Running)
+        || councils.iter().any(|council| council.status == Status::Running)
+    {
         lines.push("Results arrive as messages: keep working or end your turn, do not poll.".into());
     }
     let mut value = json!(team);
     value["workflows"] = json!(runs);
+    value["councils"] = json!(councils);
     if !detailed {
         let runs = runs
             .iter()
             .map(|run| json!({ "id": run.id, "name": run.name, "status": run.status, "pausedBy": run.paused_by }));
         let runs = runs.collect::<Vec<_>>();
-        value = json!({ "config": value["config"], "agents": value["agents"], "workflows": runs });
+        let councils = councils.iter().map(|council| json!({ "id": council.id, "status": council.status }));
+        let councils = councils.collect::<Vec<_>>();
+        value = json!({
+            "config": value["config"], "agents": value["agents"], "workflows": runs, "councils": councils,
+        });
         for agent in value["agents"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
             agent.remove("task");
             agent.remove("result");
@@ -289,7 +300,7 @@ pub fn elapsed(from: Time, to: Time) -> String {
     }
 }
 
-fn one_line(text: &str, most: usize) -> String {
+pub fn one_line(text: &str, most: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() <= most { flat } else { flat.chars().take(most - 3).collect::<String>() + "..." }
 }
@@ -369,6 +380,9 @@ fn member(boite: &Boite) -> Result<Option<ThreadId>> {
 
 pub async fn stop(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
+    if let Some(id) = boite.args.words.first().filter(|id| id.starts_with("cnl_")) {
+        return council::stop(&boite, id.clone()).await;
+    }
     let (thread_id, agent_id) = (boite.thread()?, member(&boite)?);
     let answer = boite.call::<StopTeam>(MemberParams { thread_id, agent_id }).await?;
     let mut lines = vec![format!("stopped: {}", answer.stopped)];

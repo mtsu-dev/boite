@@ -2,7 +2,7 @@
 
 use super::{Given, Left, changed, count, given, is_held, post, view};
 use crate::{
-    App, asks, background,
+    App, asks, background, council,
     error::{Result, log},
     goals, letters, messages,
     store::Tx,
@@ -53,10 +53,12 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
     if let Some(wake) = &thread.wake {
         left.push(wake.reason.clone().unwrap_or_else(|| "a scheduled wake".into()));
     }
-    // A step that gave its answer needs nothing more, and its run waits for it.
+    // A step or a member that gave its answer needs nothing more, and its run or its council waits for it.
     if !left.is_empty()
-        && let Some(step) = given(tx, thread.id)?.step
-        && workflows::has_answered(tx, &step, turn)?
+        && match given(tx, thread.id)? {
+            Given { step: Some(step), .. } => workflows::has_answered(tx, &step, turn)?,
+            Given { council, .. } => council.is_some() && council::has_answered(tx, turn)?,
+        }
     {
         turns::stop_all(tx, thread.id)?;
         left.clear();
@@ -128,7 +130,10 @@ fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
     let Some(parent) = child.parent_thread_id.map(|parent| tx.find::<Thread>(parent)).transpose()?.flatten() else {
         return Ok(());
     };
-    let Given { step, left, .. } = given(tx, child.id)?;
+    let Given { step, council, left, .. } = given(tx, child.id)?;
+    if let Some(council) = council {
+        return council::ended(tx, council, turn, child);
+    }
     let folder = view::folder(child, left);
     if let Some(step) = step
         && workflows::ended(tx, &step, turn, child, folder.clone())?
@@ -197,7 +202,11 @@ pub fn work_ended(tx: &mut Tx, id: ThreadId, gone: &[BackgroundRecord], why: Opt
     let wait = BackgroundWait::Interrupted { r#for: names.clone(), reason, at: tx.now };
     let child = tx.edit(id, |thread: &mut Thread| thread.background_wait = Some(wait))?;
     let (Some(turn), Some(parent)) = (turns::last(tx, id)?, tx.find::<Thread>(parent)?) else { return Ok(()) };
-    if let Some(step) = given(tx, id)?.step {
+    let Given { step, council, .. } = given(tx, id)?;
+    if let Some(council) = council {
+        return council::through(tx, council, id, Some("its background work ended without waking it".into()));
+    }
+    if let Some(step) = step {
         let why = format!(
             "It was waiting on its background work ({names}), which ended without waking it: {words}. Its last answer \
              was a checkpoint, not its result."

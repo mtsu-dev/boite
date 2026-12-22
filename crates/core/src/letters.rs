@@ -4,6 +4,7 @@
 //! for, in the change that has the journal say so: no stop of the core loses one, or has it read twice.
 
 use crate::{
+    council,
     error::Result,
     store::{Db, Tx},
     talk, team,
@@ -12,11 +13,13 @@ use crate::{
 use api::{
     ThreadId,
     letters::{Address, Correspondent, HERE, Letter, LetterStatus, Mode, NEVER, Origin},
+    messages::Text,
     none,
     threads::Thread,
 };
 use rusqlite::Params;
 use serde::Serialize;
+use serde_json::json;
 use std::{collections::HashSet, time::Duration};
 
 /// What a conversation shows in place of the letters its agent reads.
@@ -157,6 +160,9 @@ pub fn deliver(tx: &mut Tx, reader: &Thread, letters: &[Letter]) -> Result<()> {
     for letter in letters {
         let sql = "UPDATE letters SET data = json_set(data, '$.status', 'delivered') WHERE id = ?1";
         tx.execute(sql, [&letter.id])?;
+        if let Some(council) = council::of_letter(tx, letter)? {
+            council::delivered(tx, council)?;
+        }
         if is_family(letter) {
             roots.insert(reader.parent_thread_id.unwrap_or(reader.id));
         } else {
@@ -170,7 +176,7 @@ pub fn deliver(tx: &mut Tx, reader: &Thread, letters: &[Letter]) -> Result<()> {
 
 /// All that waits for an agent, as one prompt. It is delivered from here on. Nothing yet, while its team is paused or
 /// while an agent at `rest` can have several results at once.
-pub fn take(tx: &mut Tx, reader: &Thread, rest: bool) -> Result<Option<String>> {
+pub fn take(tx: &mut Tx, reader: &Thread, rest: bool) -> Result<Option<Text>> {
     let mut letters = ready(tx, reader)?;
     letters.retain(|letter| is_family(letter) || !talk::is_awaited(tx.app, letter));
     let Some(first) = letters.first() else { return Ok(None) };
@@ -181,6 +187,12 @@ pub fn take(tx: &mut Tx, reader: &Thread, rest: bool) -> Result<Option<String>> 
         return Ok(None);
     }
     deliver(tx, reader, &letters)?;
+    let mut shown = json!({ "displayText": LABEL });
+    for letter in &letters {
+        if let Some(council) = council::of_letter(tx, letter)? {
+            shown["council"] = council::mark(&council);
+        }
+    }
     let (family, others): (Vec<_>, Vec<_>) = letters.into_iter().partition(is_family);
     let mut said = vec![];
     if !family.is_empty() {
@@ -190,7 +202,8 @@ pub fn take(tx: &mut Tx, reader: &Thread, rest: bool) -> Result<Option<String>> 
     if !others.is_empty() {
         said.push(talk::prompt(tx, reader, &others)?);
     }
-    Ok(Some(said.join("\n\n")))
+    let more = shown.as_object().cloned().unwrap_or_default();
+    Ok(Some(Text { text: said.join("\n\n"), more, ..Text::default() }))
 }
 
 /// A letter as an agent reads it.
@@ -210,8 +223,11 @@ struct Shown<'a> {
 impl<'a> Shown<'a> {
     fn new(letter: &'a Letter, reader: &Thread) -> Self {
         let Letter { id, origin, checkpoint, from, text, .. } = letter;
-        let parent = reader.parent_thread_id == Some(from.thread_id);
-        let relation = Some(if parent { "your parent" } else { "your subagent" });
+        let relation = Some(match reader.parent_thread_id {
+            Some(parent) if parent == from.thread_id => "your parent",
+            _ if id.starts_with(council::LETTER) => "your council",
+            _ => "your subagent",
+        });
         Self { id, origin: *origin, checkpoint: *checkpoint, from: from.thread_id, name: &from.title, relation, text }
     }
 }
