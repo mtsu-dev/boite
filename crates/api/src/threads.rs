@@ -7,6 +7,7 @@ use crate::{
     activity::{Activity, Suggestion},
     branches::ForkOrigin,
     call::{events, methods},
+    json::split,
     messages::Message,
     none,
     permissions::Permission,
@@ -14,7 +15,7 @@ use crate::{
     turns::{Recovery, Retry, Turn},
     worktrees::{FolderGone, Start, WorktreeRemoved},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// A row of the sidebar. The journal keeps it as the JSON clients receive, so a list is read without being decoded.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -355,12 +356,18 @@ pub struct Open {
 }
 
 /// A conversation as a client opens it: its row, and what it shows.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Snapshot {
     #[serde(flatten)]
     pub thread: Thread,
     #[serde(flatten)]
     pub shown: Shown,
+}
+
+impl<'de> Deserialize<'de> for Snapshot {
+    fn deserialize<D: Deserializer<'de>>(text: D) -> Result<Self, D::Error> {
+        split(text).map(|(thread, shown)| Self { thread, shown })
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

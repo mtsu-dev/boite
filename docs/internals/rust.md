@@ -10,7 +10,8 @@ its own data folder and never opens the one of the current Boite.
 
 ```sh
 cargo run -p boite-cli -- core     # BOITE_UI_DIR=packages/ui/dist serves the interface, BOITE_ECHO=1 adds the test agent
-cargo test --workspace             # the whole program at work, in seconds
+cargo test                         # the whole program at work, in seconds, without its window
+cargo test -p boite-app            # the window at work: it compiles a graphics library
 cargo clippy --workspace --all-targets
 bun scripts/port/wire.ts           # all that those tests heard, against the TypeScript contract
 bun scripts/port/suite.ts          # the end-to-end suite on this core: what passes, and the methods it lacks
@@ -26,6 +27,7 @@ bun bench/cores.ts <core> <core>   # two cores at the same work, side by side
 | `host` | The process that owns the agents, so that they outlive the core, and the client that talks to it |
 | `core` | What Boite knows, does and tells its clients, one module a domain |
 | `client` | A connection to a core, for the commands, the app and the tests |
+| `app` | The native window: a client drawn by egui, one file a surface |
 | `cli` | The program, `boite`, and the tests that run all of it |
 
 A crate depends on those above it, never on one below. Logic that needs no

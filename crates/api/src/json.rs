@@ -1,7 +1,10 @@
 //! JSON that is already written. A list of conversations or a page of messages leaves the journal as the
 //! text it was stored as: nothing is decoded only to be encoded again.
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{DeserializeOwned, Error},
+};
 use serde_json::value::RawValue;
 use std::marker::PhantomData;
 
@@ -64,6 +67,18 @@ pub fn merge(object: &str, more: &str) -> String {
     let end = more.trim_start().strip_prefix('{').expect("a JSON object").trim_start();
     let comma = if start.ends_with('{') || end.starts_with('}') { "" } else { "," };
     format!("{start}{comma}{end}")
+}
+
+/// Reads a record written as two on top of each other. `flatten` cannot, once one of them holds a [`Json`].
+pub(crate) fn split<'de, D, A, B>(text: D) -> Result<(A, B), D::Error>
+where
+    D: Deserializer<'de>,
+    A: DeserializeOwned,
+    B: DeserializeOwned,
+{
+    let text = Box::<RawValue>::deserialize(text)?;
+    let read = serde_json::from_str(text.get()).and_then(|one| Ok((one, serde_json::from_str(text.get())?)));
+    read.map_err(D::Error::custom)
 }
 
 /// `skip_serializing_if` for a field the contract declares `field?: T`.

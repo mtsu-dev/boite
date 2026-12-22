@@ -1,0 +1,166 @@
+//! The one thread that talks to the core. The window asks through it, and it hands over what the core says as [`News`]
+//! already decoded, in the order it was said.
+
+use crate::store::News;
+use anyhow::{Context, Result};
+use api::{Method, Problem, code};
+use client::{Client, Events, Told};
+use serde::Deserialize;
+use std::{
+    collections::HashMap,
+    env, fs,
+    path::PathBuf,
+    sync::mpsc::{Receiver, Sender, channel},
+    thread,
+    time::Duration,
+};
+use tokio::{
+    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    time::{Instant, sleep_until},
+};
+
+/// How long to wait before looking for the core again: at first, and at most.
+const SOON: Duration = Duration::from_millis(250);
+const LATE: Duration = Duration::from_secs(5);
+
+pub struct Link {
+    asks: UnboundedSender<Ask>,
+    pub news: Receiver<News>,
+}
+
+struct Ask {
+    post: Post,
+    then: Then,
+}
+
+type Post = Box<dyn FnOnce(&Client) -> Result<u64, Problem> + Send>;
+type Then = Box<dyn FnOnce(Result<Told, Problem>) -> News + Send>;
+
+/// Where a core says how to reach it.
+#[derive(Deserialize)]
+struct Record {
+    host: String,
+    port: u16,
+    token: String,
+}
+
+impl Link {
+    /// `wake` is called after each piece of news.
+    pub fn new(folder: PathBuf, wake: impl Fn() + Send + 'static) -> Result<Self> {
+        let (asks, asked) = unbounded_channel();
+        let (tell, news) = channel();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let told = Teller { tell, wake: Box::new(wake) };
+        thread::Builder::new().name("link".into()).spawn(move || runtime.block_on(run(folder, asked, told)))?;
+        Ok(Self { asks, news })
+    }
+
+    /// Asks the core for something. What `then` makes of the answer comes with the rest of the news.
+    pub fn ask<M: Method>(
+        &self,
+        params: M::Params,
+        then: impl FnOnce(Result<M::Answer, Problem>) -> News + Send + 'static,
+    ) where
+        M::Params: Send + 'static,
+    {
+        let _ = self.asks.send(Ask {
+            post: Box::new(move |client| client.post::<M>(&params)),
+            then: Box::new(move |told| then(told.and_then(Told::answer::<M>))),
+        });
+    }
+}
+
+struct Teller {
+    tell: Sender<News>,
+    wake: Box<dyn Fn() + Send>,
+}
+
+impl Teller {
+    fn tell(&self, news: News) {
+        let _ = self.tell.send(news);
+        (self.wake)();
+    }
+}
+
+/// Stays connected until the window goes.
+async fn run(folder: PathBuf, mut asks: UnboundedReceiver<Ask>, news: Teller) {
+    let mut wait = SOON;
+    loop {
+        if let Ok((client, events)) = connect(&folder).await {
+            news.tell(News::Connected);
+            if talk(&client, events, &mut asks, &news).await.is_none() {
+                return;
+            }
+            news.tell(News::Lost);
+            wait = SOON;
+        }
+        let again = Instant::now() + wait;
+        loop {
+            tokio::select! {
+                ask = asks.recv() => match ask {
+                    Some(ask) => news.tell((ask.then)(Err(away()))),
+                    None => return,
+                },
+                () = sleep_until(again) => break,
+            }
+        }
+        wait = (wait * 2).min(LATE);
+    }
+}
+
+async fn connect(folder: &std::path::Path) -> Result<(Client, Events)> {
+    let record: Record = serde_json::from_slice(&fs::read(folder.join("core.json"))?)?;
+    let url = format!("http://{}:{}", record.host, record.port);
+    let (client, _, events) = Client::connect(&url, &record.token, "app").await?;
+    Ok((client, events))
+}
+
+/// Until the connection ends, or `None` when the window does.
+async fn talk(client: &Client, mut events: Events, asks: &mut UnboundedReceiver<Ask>, news: &Teller) -> Option<()> {
+    let mut waiting: HashMap<u64, Then> = HashMap::new();
+    loop {
+        tokio::select! {
+            ask = asks.recv() => {
+                let ask = ask?;
+                match (ask.post)(client) {
+                    Ok(id) => drop(waiting.insert(id, ask.then)),
+                    Err(problem) => news.tell((ask.then)(Err(problem))),
+                }
+            }
+            told = events.next() => {
+                let Some(told) = told else { break };
+                match told.answers {
+                    Some(id) => if let Some(then) = waiting.remove(&id) {
+                        news.tell(then(Ok(told)));
+                    }
+                    None => if let Some(heard) = News::hear(&told) {
+                        news.tell(heard);
+                    }
+                }
+            }
+        }
+    }
+    for then in waiting.into_values() {
+        news.tell(then(Err(away())));
+    }
+    Some(())
+}
+
+fn away() -> Problem {
+    Problem { code: code::UNAVAILABLE, message: "The connection to Boite is closed.".into(), data: None }
+}
+
+/// The data folder of the core, as the command line finds it.
+pub fn folder() -> Result<PathBuf> {
+    if let Some(folder) = env::var_os("BOITE_DATA_DIR") {
+        return Ok(folder.into());
+    }
+    let home = env::home_dir().context("this user has no home folder: set BOITE_DATA_DIR")?;
+    Ok(match env::consts::OS {
+        "windows" => {
+            env::var_os("LOCALAPPDATA").map_or_else(|| home.join("AppData/Local"), PathBuf::from).join("Boite3")
+        }
+        "macos" => home.join("Library/Application Support/Boite3"),
+        _ => env::var_os("XDG_DATA_HOME").map_or_else(|| home.join(".local/share"), PathBuf::from).join("boite3"),
+    })
+}

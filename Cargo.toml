@@ -2,6 +2,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# The window compiles a graphics library: `cargo test` leaves it out, `cargo test -p boite-app` is for it.
+default-members = ["crates/agents", "crates/api", "crates/cli", "crates/client", "crates/core", "crates/host"]
 exclude = ["apps"]
 
 [workspace.package]

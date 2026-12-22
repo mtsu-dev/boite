@@ -1,0 +1,261 @@
+//! How Boite looks. The values are those of `packages/ui/src/styles/tokens.css`, under the same names.
+
+use egui::{
+    Color32, Context, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Stroke, TextFormat, epaint::Shadow,
+    epaint::text::VariationCoords,
+};
+use std::sync::Arc;
+
+pub struct Theme {
+    pub background: Color32,
+    pub frame: Color32,
+    pub frame_edge: Color32,
+    pub surface_2: Color32,
+    pub surface_3: Color32,
+    pub border: Color32,
+    pub edge: Color32,
+    pub hover: Color32,
+    pub active: Color32,
+    pub foreground: Color32,
+    pub muted: Color32,
+    pub subtle: Color32,
+    pub faint: Color32,
+    pub accent: Color32,
+    pub accent_soft: Color32,
+    pub accent_edge: Color32,
+    pub accent_ink: Color32,
+    pub live: Color32,
+    pub live_soft: Color32,
+    pub success: Color32,
+    pub danger: Color32,
+    pub danger_soft: Color32,
+    pub suggestion: Color32,
+    pub selection: Color32,
+    pub card: Color32,
+    pub composer_focus: Color32,
+    pub shadow: Color32,
+}
+
+/// A colour of `tokens.css` that lets the ground through.
+const fn veil(red: u8, green: u8, blue: u8, alpha: u8) -> Color32 {
+    const fn part(value: u8, alpha: u8) -> u8 {
+        ((value as u16 * alpha as u16 + 127) / 255) as u8
+    }
+    Color32::from_rgba_premultiplied(part(red, alpha), part(green, alpha), part(blue, alpha), alpha)
+}
+
+static DARK: Theme = Theme {
+    background: Color32::from_rgb(17, 17, 20),
+    frame: Color32::from_rgb(3, 3, 6),
+    frame_edge: veil(255, 255, 255, 23),
+    surface_2: Color32::from_rgb(33, 33, 36),
+    surface_3: Color32::from_rgb(37, 37, 40),
+    border: veil(255, 255, 255, 23),
+    edge: veil(255, 255, 255, 33),
+    hover: veil(255, 255, 255, 11),
+    active: veil(255, 255, 255, 19),
+    foreground: Color32::WHITE,
+    muted: Color32::from_rgb(246, 246, 247),
+    subtle: Color32::from_rgb(237, 237, 239),
+    faint: Color32::from_rgb(74, 74, 80),
+    accent: Color32::from_rgb(182, 156, 255),
+    accent_soft: veil(183, 155, 255, 46),
+    accent_edge: veil(183, 155, 255, 89),
+    accent_ink: Color32::from_rgb(21, 17, 31),
+    live: Color32::from_rgb(245, 184, 74),
+    live_soft: veil(247, 181, 74, 31),
+    success: Color32::from_rgb(76, 195, 138),
+    danger: Color32::from_rgb(242, 85, 90),
+    danger_soft: Color32::from_rgb(52, 40, 42),
+    suggestion: Color32::from_rgb(146, 146, 148),
+    selection: veil(227, 227, 233, 46),
+    card: Color32::from_rgb(25, 25, 28),
+    composer_focus: veil(255, 255, 255, 51),
+    shadow: Color32::from_black_alpha(100),
+};
+
+static LIGHT: Theme = Theme {
+    background: Color32::from_rgb(243, 243, 246),
+    frame: Color32::from_rgb(223, 223, 229),
+    frame_edge: veil(0, 0, 0, 36),
+    surface_2: Color32::WHITE,
+    surface_3: Color32::from_rgb(233, 233, 238),
+    border: veil(0, 0, 0, 24),
+    edge: veil(0, 0, 0, 48),
+    hover: veil(0, 0, 0, 10),
+    active: veil(0, 0, 0, 18),
+    foreground: Color32::from_rgb(11, 11, 14),
+    muted: Color32::from_rgb(20, 20, 23),
+    subtle: Color32::from_rgb(26, 26, 31),
+    faint: Color32::from_rgb(180, 180, 187),
+    accent: Color32::from_rgb(182, 156, 255),
+    accent_soft: veil(183, 155, 255, 46),
+    accent_edge: veil(183, 155, 255, 89),
+    accent_ink: Color32::from_rgb(21, 17, 31),
+    live: Color32::from_rgb(185, 120, 6),
+    live_soft: veil(181, 123, 8, 31),
+    success: Color32::from_rgb(22, 163, 74),
+    danger: Color32::from_rgb(220, 38, 38),
+    danger_soft: Color32::from_rgb(247, 226, 226),
+    suggestion: Color32::from_rgb(108, 108, 111),
+    selection: veil(28, 28, 35, 36),
+    card: Color32::from_rgb(250, 250, 251),
+    composer_focus: veil(0, 0, 0, 61),
+    shadow: Color32::from_black_alpha(26),
+};
+
+pub const TEXT_META: f32 = 13.5;
+pub const TEXT_BODY: f32 = 14.0;
+pub const TEXT_TITLE: f32 = 16.0;
+pub const TEXT_READING: f32 = 16.0;
+pub const LEADING_READING: f32 = 26.4;
+
+pub const RADIUS_SM: u8 = 6;
+pub const RADIUS_MD: u8 = 8;
+pub const RADIUS_LG: u8 = 12;
+pub const RADIUS_BUBBLE: u8 = 18;
+
+pub const TITLEBAR: f32 = 46.0;
+pub const SIDEBAR: f32 = 312.0;
+pub const FRAME_GAP: f32 = 8.0;
+pub const COLUMN: f32 = 820.0;
+/// A row of the list with the card's inset around it.
+pub const ROW: f32 = 38.0;
+pub const CONTROL: f32 = 30.0;
+pub const CONTROL_HEAD: f32 = 32.0;
+
+/// A weight of Inter, the fixed width face, or the icons.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Face {
+    Text,
+    Title,
+    Bold,
+    Mono,
+    Icon,
+}
+
+impl From<Face> for FontFamily {
+    fn from(face: Face) -> Self {
+        match face {
+            Face::Text => Self::Proportional,
+            Face::Title => Self::Name("title".into()),
+            Face::Bold => Self::Name("bold".into()),
+            Face::Mono => Self::Monospace,
+            Face::Icon => Self::Name("icon".into()),
+        }
+    }
+}
+
+/// Lucide's icons, as letters of the font that `fonts/make.py` draws in this order.
+pub mod icon {
+    pub const ARROW_LEFT: char = '\u{e000}';
+    pub const ARROW_RIGHT: char = '\u{e001}';
+    pub const PLUS: char = '\u{e002}';
+    pub const PANEL_CLOSE: char = '\u{e003}';
+    pub const PANEL_OPEN: char = '\u{e004}';
+    pub const CHEVRON_RIGHT: char = '\u{e005}';
+    pub const CHEVRON_DOWN: char = '\u{e006}';
+    pub const COPY: char = '\u{e008}';
+    pub const ARROW_UP: char = '\u{e00b}';
+    pub const ARROW_DOWN: char = '\u{e00c}';
+    pub const SQUARE: char = '\u{e00d}';
+    pub const TERMINAL: char = '\u{e00e}';
+    pub const BRAIN: char = '\u{e00f}';
+    pub const HAND: char = '\u{e010}';
+    pub const ZAP: char = '\u{e011}';
+    pub const ALERT: char = '\u{e012}';
+    pub const CLOSE: char = '\u{e013}';
+}
+
+impl Theme {
+    /// The one the system asks for.
+    pub fn of(ctx: &Context) -> &'static Self {
+        match ctx.theme() {
+            egui::Theme::Dark => &DARK,
+            egui::Theme::Light => &LIGHT,
+        }
+    }
+
+    /// Text as the interface sets it: its lines are 1.5 times its size.
+    pub fn text(face: Face, size: f32, color: Color32) -> TextFormat {
+        TextFormat {
+            font_id: FontId::new(size, face.into()),
+            color,
+            line_height: Some(size * 1.5),
+            extra_letter_spacing: size * -0.006,
+            coords: match face {
+                // The optical size, which a browser sets by itself.
+                Face::Text | Face::Title | Face::Bold => VariationCoords::new([(b"opsz", size.clamp(14.0, 32.0))]),
+                Face::Mono | Face::Icon => VariationCoords::default(),
+            },
+            ..TextFormat::default()
+        }
+    }
+
+    pub fn shadow(&self) -> Shadow {
+        Shadow { offset: [0, 6], blur: 14, spread: 0, color: self.shadow }
+    }
+
+    pub fn hairline(color: Color32) -> Stroke {
+        Stroke::new(1.0, color)
+    }
+
+    /// Installs the faces, and the few colours egui itself draws with.
+    pub fn install(ctx: &Context) {
+        ctx.set_fonts(fonts());
+        for (theme, look) in [(egui::Theme::Dark, &DARK), (egui::Theme::Light, &LIGHT)] {
+            ctx.style_mut_of(theme, |style| {
+                style.visuals.selection.bg_fill = look.selection;
+                style.visuals.selection.stroke = Self::hairline(look.foreground);
+                style.visuals.text_cursor.stroke = Self::hairline(look.foreground);
+                style.visuals.text_cursor.blink = false;
+                style.visuals.weak_text_color = Some(look.suggestion);
+                style.visuals.window_fill = look.surface_2;
+                style.visuals.window_stroke = Self::hairline(look.edge);
+                style.visuals.window_corner_radius = RADIUS_LG.into();
+                style.visuals.menu_corner_radius = RADIUS_LG.into();
+                style.visuals.popup_shadow = look.shadow();
+                style.interaction.multi_widget_text_select = true;
+                style.spacing.menu_margin = 6.into();
+                style.spacing.item_spacing = egui::Vec2::ZERO;
+            });
+        }
+    }
+}
+
+fn fonts() -> FontDefinitions {
+    const INTER: &[u8] = include_bytes!("../fonts/Inter-latin.ttf");
+    const INTER_REST: &[u8] = include_bytes!("../fonts/Inter-latin-ext.ttf");
+    let mut fonts = FontDefinitions::empty();
+    let mut add = |family: Face, faces: &[(&'static str, &'static [u8])], weight: Option<f32>| {
+        let names = faces.iter().map(|(name, bytes)| {
+            let name = weight.map_or_else(|| (*name).to_string(), |weight| format!("{name}-{weight}"));
+            let coords = VariationCoords::new(weight.map(|weight| (b"wght", weight)));
+            let face = FontData::from_static(bytes).tweak(FontTweak { coords, ..FontTweak::default() });
+            fonts.font_data.insert(name.clone(), Arc::new(face));
+            name
+        });
+        let names = names.collect();
+        fonts.families.insert(family.into(), names);
+    };
+    let inter = [("inter", INTER), ("inter-ext", INTER_REST)];
+    add(Face::Text, &inter, Some(400.0));
+    add(Face::Title, &inter, Some(600.0));
+    add(Face::Bold, &inter, Some(700.0));
+    add(
+        Face::Mono,
+        &[
+            ("geist", include_bytes!("../fonts/GeistMono-latin.ttf")),
+            ("geist-ext", include_bytes!("../fonts/GeistMono-latin-ext.ttf")),
+            ("geist-rest", include_bytes!("../fonts/GeistMono-rest.ttf")),
+        ],
+        Some(400.0),
+    );
+    add(Face::Icon, &[("icon", include_bytes!("../fonts/Icons.ttf"))], None);
+    let symbols = FontData::from_static(include_bytes!("../fonts/NotoSansSymbols2-pictographs.ttf"));
+    fonts.font_data.insert("symbols".into(), Arc::new(symbols));
+    for family in [Face::Text, Face::Title, Face::Bold, Face::Mono] {
+        fonts.families.entry(family.into()).or_default().push("symbols".into());
+    }
+    fonts
+}

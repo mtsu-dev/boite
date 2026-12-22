@@ -42,7 +42,14 @@ pub struct Client {
 struct Waiting {
     asked: AtomicU64,
     /// Who waits for which answer, `None` once the connection is over.
-    calls: Mutex<Option<HashMap<u64, oneshot::Sender<Incoming>>>>,
+    calls: Mutex<Option<HashMap<u64, Asker>>>,
+}
+
+/// Where an answer goes.
+enum Asker {
+    Call(oneshot::Sender<Incoming>),
+    /// Among the events.
+    Post,
 }
 
 /// What the core tells, in order. Ends with the connection.
@@ -51,7 +58,9 @@ pub struct Events(mpsc::UnboundedReceiver<Told>);
 #[derive(Debug)]
 pub struct Told {
     pub name: String,
-    payload: Box<RawValue>,
+    /// The [`Client::post`] this answers, for what is not an event.
+    pub answers: Option<u64>,
+    payload: Result<Box<RawValue>, Problem>,
 }
 
 impl Client {
@@ -108,35 +117,57 @@ impl Client {
 
     /// Asks the core for something. The connection may close first: that is a [`Problem`] of its own.
     pub async fn call<M: Method>(&self, params: &M::Params) -> Result<M::Answer, Problem> {
-        let gone =
-            || Problem { code: code::UNAVAILABLE, message: "The connection to Boite is closed.".into(), data: None };
-        let strange = |error| Problem { code: code::INTERNAL, message: format!("{}: {error}", M::NAME), data: None };
+        let (answer, answered) = oneshot::channel();
+        self.send::<M>(params, Asker::Call(answer))?;
+        let Incoming { result, error, .. } = answered.await.map_err(|_| gone())?;
+        read::<M>(error.map_or(Ok(result.unwrap_or_default()), Err))
+    }
 
+    /// Asks without waiting: the answer comes among the events, after what it already tells and before what it does
+    /// not. A client that keeps a copy of a conversation needs that order.
+    pub fn post<M: Method>(&self, params: &M::Params) -> Result<u64, Problem> {
+        self.send::<M>(params, Asker::Post)
+    }
+
+    fn send<M: Method>(&self, params: &M::Params, asker: Asker) -> Result<u64, Problem> {
+        let strange = |error| strange::<M>(&error);
         let id = self.waiting.asked.fetch_add(1, Relaxed);
         let params = to_raw_value(params).map_err(strange)?;
         let request =
             Request { id: Some(to_raw_value(&id).map_err(strange)?), method: M::NAME.into(), params: Some(&params) };
         let request = serde_json::to_string(&request).map_err(strange)?;
-        let (answer, answered) = oneshot::channel();
-        self.waiting.calls.lock().as_mut().ok_or_else(gone)?.insert(id, answer);
+        self.waiting.calls.lock().as_mut().ok_or_else(gone)?.insert(id, asker);
         self.frames.send(request).map_err(|_| gone())?;
-        match answered.await.map_err(|_| gone())? {
-            Incoming { error: Some(problem), .. } => Err(problem),
-            Incoming { result, .. } => {
-                serde_json::from_str(result.as_deref().map_or("null", RawValue::get)).map_err(strange)
-            }
-        }
+        Ok(id)
     }
+}
+
+fn gone() -> Problem {
+    Problem { code: code::UNAVAILABLE, message: "The connection to Boite is closed.".into(), data: None }
+}
+
+fn strange<M: Method>(error: &serde_json::Error) -> Problem {
+    Problem { code: code::INTERNAL, message: format!("{}: {error}", M::NAME), data: None }
+}
+
+fn read<M: Method>(answer: Result<Box<RawValue>, Problem>) -> Result<M::Answer, Problem> {
+    serde_json::from_str(answer?.get()).map_err(|error| strange::<M>(&error))
 }
 
 impl Waiting {
     fn receive(&self, frame: Incoming, tell: &mpsc::UnboundedSender<Told>) {
         if let Some(name) = frame.method {
-            let _ = tell.send(Told { name, payload: frame.params.unwrap_or_default() });
+            let _ = tell.send(Told { name, answers: None, payload: Ok(frame.params.unwrap_or_default()) });
         } else if let Some(id) = frame.id.as_ref().and_then(serde_json::Value::as_u64)
-            && let Some(answer) = self.calls.lock().as_mut().and_then(|calls| calls.remove(&id))
+            && let Some(asker) = self.calls.lock().as_mut().and_then(|calls| calls.remove(&id))
         {
-            let _ = answer.send(frame);
+            match asker {
+                Asker::Call(answer) => drop(answer.send(frame)),
+                Asker::Post => {
+                    let payload = frame.error.map_or(Ok(frame.result.unwrap_or_default()), Err);
+                    let _ = tell.send(Told { name: String::new(), answers: Some(id), payload });
+                }
+            }
         }
     }
 }
@@ -163,6 +194,11 @@ impl Told {
 
     /// The payload as it came.
     pub fn text(&self) -> &str {
-        self.payload.get()
+        self.payload.as_ref().map_or("null", |payload| payload.get())
+    }
+
+    /// What the core answered, for the [`Client::post`] of that method.
+    pub fn answer<M: Method>(self) -> Result<M::Answer, Problem> {
+        read::<M>(self.payload)
     }
 }

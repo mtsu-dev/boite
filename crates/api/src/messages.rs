@@ -4,17 +4,28 @@ use crate::{
     Audience::Watchers,
     DEVICE, Json, MessageId, QuestionId, RequestId, ThreadId, Time, TurnId,
     call::{events, methods},
+    json::split,
     none,
     questions::{QuestionAnswer, QuestionOption},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Message {
     #[serde(flatten)]
     pub head: Head,
     pub parts: Vec<Json<Part>>,
+}
+
+impl<'de> Deserialize<'de> for Message {
+    fn deserialize<D: Deserializer<'de>>(text: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Said {
+            parts: Vec<Json<Part>>,
+        }
+        split(text).map(|(head, Said { parts })| Self { head, parts })
+    }
 }
 
 /// A message without what it says. The journal keeps it apart from the parts.
