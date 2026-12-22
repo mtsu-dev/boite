@@ -22,6 +22,8 @@ const GUTTER: f32 = 32.0;
 const PAD: f32 = 20.0;
 const LINE: f32 = 64.0;
 const CONTROL: f32 = 36.0;
+/// What the name of a field needs beside it. With less, it goes over the field.
+const NAMED: f32 = 240.0;
 const SURE: Text = Text("Confirm: {}", "Confirmer\u{a0}: {}");
 /// The size of what names a line.
 pub const TEXT_HEAD: f32 = 15.0;
@@ -187,14 +189,22 @@ impl Form<'_> {
 
     /// A field of several lines under its name.
     pub fn prose(&mut self, name: &str, about: &str, value: &str, hint: &str) -> Option<String> {
+        self.under(name, about, value, Field { hint, tall: true, ..Field::default() })
+    }
+
+    /// A field as wide as the page, with its name over it.
+    fn under(&mut self, name: &str, about: &str, value: &str, look: Field) -> Option<String> {
         self.line(name, about, 0.0);
         self.first = true;
-        let place = self.room(112.0);
-        self.write(place.with_max_y(place.bottom() - 16.0), name, value, Field { hint, tall: true, ..Field::default() })
+        let place = self.room(16.0 + if look.tall { 96.0 } else { CONTROL });
+        self.write(place.with_max_y(place.bottom() - 16.0), name, value, look)
     }
 
     /// A field at the end of a line. Gives what was written once the person is done with it: by Enter, or by leaving.
     pub fn field(&mut self, name: &str, about: &str, value: &str, look: Field) -> Option<String> {
+        if self.ui.available_width() < look.wide + NAMED {
+            return self.under(name, about, value, look);
+        }
         let rect = self.line(name, about, look.wide + if look.unit.is_empty() { 0.0 } else { 70.0 });
         if !look.unit.is_empty() {
             let set = self.view.set;
@@ -222,12 +232,12 @@ impl Form<'_> {
             .text_color(theme.foreground)
             .hint_text(egui::RichText::new(look.hint).color(theme.suggestion))
             .password(look.secret)
-            .frame(Frame::NONE)
-            .margin(Margin::symmetric(12, 8));
+            .frame(Frame::NONE.inner_margin(Margin::symmetric(12, 8)));
         let inside = if look.tall { place.shrink2(vec2(0.0, 2.0)) } else { place };
         let said = {
             let align = if look.tall { egui::Align2::LEFT_TOP } else { egui::Align2::LEFT_CENTER };
-            self.ui.put(inside, edit.desired_width(place.width()).min_size(inside.size()).align(align))
+            // The page goes on under the line, not under the field.
+            self.ui.place(inside, edit.desired_width(place.width()).min_size(inside.size()).align(align))
         };
         said.widget_info(|| named(name, if look.secret { "" } else { &text }));
         if said.changed() {
