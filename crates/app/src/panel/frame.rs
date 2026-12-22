@@ -6,6 +6,7 @@ use crate::{
     link::Link,
     motion::glide,
     sheet::{Look, icon_button, press},
+    terminal,
     theme::{FRAME_GAP, Face, RADIUS_LG, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
 };
 use api::ThreadId;
@@ -241,18 +242,22 @@ fn launcher(ui: &mut Ui, view: &View, called: bool, orders: &mut Vec<Order>) {
         ui.painter().galley(from, title, theme.foreground);
         let across = ((ui.available_width() - 24.0) / (TILE.x + 8.0)).floor().max(1.0) as usize;
         let top = from.y + 38.0;
-        for (nth, surface) in Surface::OFFERED.iter().enumerate() {
+        let surfaces = Surface::OFFERED.iter().map(|one| (one.card(set.words), Order::Panel(Wish::Show(one.clone()))));
+        let shells = (icon::TERMINAL, "Terminal".to_string(), Some(Key::T));
+        let tiles = surfaces.chain([(shells, Order::Terminal(terminal::Wish::Toggle))]);
+        for (nth, (card, order)) in tiles.enumerate() {
             let at = vec2((nth % across) as f32 * (TILE.x + 8.0), (nth / across) as f32 * (TILE.y + 8.0));
-            tile(ui, view, Rect::from_min_size(pos2(from.x, top) + at, TILE), surface, orders);
+            if tile(ui, view, Rect::from_min_size(pos2(from.x, top) + at, TILE), card) {
+                orders.push(order);
+            }
         }
-        let tall = Surface::OFFERED.len().div_ceil(across) as f32 * (TILE.y + 8.0);
+        let tall = (Surface::OFFERED.len() + 1).div_ceil(across) as f32 * (TILE.y + 8.0);
         ui.set_height(top + tall - ui.max_rect().top());
     });
 }
 
-fn tile(ui: &Ui, view: &View, place: Rect, surface: &Surface, orders: &mut Vec<Order>) {
+fn tile(ui: &Ui, view: &View, place: Rect, (mark, name, key): (char, String, Option<Key>)) -> bool {
     let (set, theme) = (view.set, view.set.theme);
-    let (mark, name, key) = surface.card(set.words);
     let letter = key.map(Key::name);
     let pressed = press(ui, Id::unique("tile").with(&name), place, &name, Look::Outline, theme);
     let ink = if pressed.hovered() { theme.foreground } else { theme.muted };
@@ -267,7 +272,5 @@ fn tile(ui: &Ui, view: &View, place: Rect, surface: &Surface, orders: &mut Vec<O
     // A letter that is written somewhere is not for the tiles.
     let typed = !ui.ctx().text_edit_focused()
         && key.is_some_and(|key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key)));
-    if pressed.on_hover_text(set.words.open_card(&name, letter)).clicked() || typed {
-        orders.push(Order::Panel(Wish::Show(surface.clone())));
-    }
+    pressed.on_hover_text(set.words.open_card(&name, letter)).clicked() || typed
 }

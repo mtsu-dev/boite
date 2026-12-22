@@ -18,6 +18,7 @@ use crate::{
     search::{Search, Sought},
     store::News,
     strip::Open as Unfolded,
+    terminal,
     waiting::Wish,
 };
 use api::{
@@ -30,6 +31,7 @@ use api::{
     rules::{Items, Name},
     search::{Search as Messages, SearchParams},
     settings::{self, FavoriteModel, ModelFavorite, ModelFavorites},
+    terminals::MOST,
     threads::{self, ThreadParams, UpdateParams},
     turns,
 };
@@ -117,6 +119,7 @@ pub enum Order {
     /// Opens the score of the team, or closes it.
     Score,
     Panel(panel::Wish),
+    Terminal(terminal::Wish),
     /// Has the core do something that events tell the rest of.
     Call(Call),
     Fetch(Picture),
@@ -144,7 +147,11 @@ impl Order {
         M::Params: Clone + Sync,
     {
         let done = |answer| News::or_refused(answer, |_| News::Done);
-        Self::Call(Call(Arc::new(move |link| link.ask::<M>(params.clone(), done))))
+        Self::link(move |link| link.ask::<M>(params.clone(), done))
+    }
+
+    pub fn link(job: impl Fn(&Link) + Send + Sync + 'static) -> Self {
+        Self::Call(Call(Arc::new(job)))
     }
 }
 
@@ -261,6 +268,7 @@ impl App {
             Order::PutBack(message) => back::give(&self.link, self.thread()?, message),
             Order::Score => self.timeline.score.iter_mut().for_each(|score| score.open = !score.open),
             Order::Panel(wish) => self.grant(wish)?,
+            Order::Terminal(wish) => self.terminal(ctx, wish),
             Order::Call(Call(call)) => call(&self.link),
             Order::Fetch(picture) => picture.fetch(&self.link, self.store.open.as_ref()?),
             Order::Portrait(avatar) => portraits::fetch(&self.link, avatar),
@@ -301,6 +309,12 @@ impl App {
         self.panel.grant(wish, &mut self.sidebar.kept.panel, (&self.link, &self.store), thread);
         self.remember();
         Some(())
+    }
+
+    fn terminal(&mut self, ctx: &Context, wish: terminal::Wish) {
+        let problem = self.drawer.grant(ctx, wish, &mut self.sidebar.kept.shells, &self.store.shells);
+        self.store.problem = problem.map(|text| self.words.fill(text, MOST)).or(self.store.problem.take());
+        self.remember();
     }
 
     /// What the next prompt runs on: of the conversation in view, or of the one that begins here.

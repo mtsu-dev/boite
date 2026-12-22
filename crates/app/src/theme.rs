@@ -244,6 +244,7 @@ pub enum Face {
     Title,
     Bold,
     Mono,
+    MonoBold,
     Icon,
 }
 
@@ -255,6 +256,7 @@ impl From<Face> for FontFamily {
             Face::Title => Self::Name("title".into()),
             Face::Bold => Self::Name("bold".into()),
             Face::Mono => Self::Monospace,
+            Face::MonoBold => Self::Name("mono-bold".into()),
             Face::Icon => Self::Name("icon".into()),
         }
     }
@@ -388,7 +390,7 @@ impl Theme {
                 Face::Text | Face::Medium | Face::Title | Face::Bold => {
                     VariationCoords::new([(b"opsz", size.clamp(14.0, 32.0))])
                 }
-                Face::Mono | Face::Icon => VariationCoords::default(),
+                Face::Mono | Face::MonoBold | Face::Icon => VariationCoords::default(),
             },
             ..TextFormat::default()
         }
@@ -446,19 +448,17 @@ fn fonts() -> FontDefinitions {
     add(Face::Medium, &inter, Some(500.0));
     add(Face::Title, &inter, Some(600.0));
     add(Face::Bold, &inter, Some(700.0));
-    add(
-        Face::Mono,
-        &[
-            ("geist", include_bytes!("../fonts/GeistMono-latin.ttf")),
-            ("geist-ext", include_bytes!("../fonts/GeistMono-latin-ext.ttf")),
-            ("geist-rest", include_bytes!("../fonts/GeistMono-rest.ttf")),
-        ],
-        Some(400.0),
-    );
+    let geist: [(&str, &[u8]); 3] = [
+        ("geist", include_bytes!("../fonts/GeistMono-latin.ttf")),
+        ("geist-ext", include_bytes!("../fonts/GeistMono-latin-ext.ttf")),
+        ("geist-rest", include_bytes!("../fonts/GeistMono-rest.ttf")),
+    ];
+    add(Face::Mono, &geist, Some(400.0));
+    add(Face::MonoBold, &geist, Some(700.0));
     add(Face::Icon, &[("icon", include_bytes!("../fonts/Icons.ttf"))], None);
     let symbols = FontData::from_static(include_bytes!("../fonts/NotoSansSymbols2-pictographs.ttf"));
     fonts.font_data.insert("symbols".into(), Arc::new(symbols));
-    for family in [Face::Text, Face::Medium, Face::Title, Face::Bold, Face::Mono] {
+    for family in [Face::Text, Face::Medium, Face::Title, Face::Bold, Face::Mono, Face::MonoBold] {
         fonts.families.entry(family.into()).or_default().push("symbols".into());
     }
     fonts

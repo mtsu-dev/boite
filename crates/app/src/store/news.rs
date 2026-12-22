@@ -24,6 +24,7 @@ use api::{
     settings::{self, Settings},
     steps::{Stepped, Work},
     team,
+    terminals::Terminal,
     threads::{self, Thread},
     turns::{self, Turn},
     update,
@@ -66,6 +67,8 @@ pub enum News {
     /// The conversation of one, found or made again.
     Met(ThreadId),
     Threads(Vec<Thread>),
+    /// The shells of a conversation that run.
+    Shells(ThreadId, Vec<Terminal>),
     /// Those of a project, with what was put away.
     PutAway(Vec<Thread>),
     Thread(Box<Thread>),

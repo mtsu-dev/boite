@@ -6,7 +6,7 @@ mod open;
 pub use news::News;
 pub use open::{Conversation, Doing, Message};
 
-use crate::{choices, facts::Facts, mochis::Mochi, order::spoken};
+use crate::{choices, facts::Facts, mochis::Mochi, order::spoken, terminal::Shells};
 use api::{
     Json, ProjectId, QuestionId, RequestId, ThreadId, Time,
     accounts::{Account, AccountStatus, Login},
@@ -40,6 +40,8 @@ pub struct Store {
     pub providers: Vec<Provider>,
     /// The agents whose models were asked for: those of the list are only what they are known for.
     pub asked: HashSet<String>,
+    /// The terminals that this window shows.
+    pub shells: Shells,
     /// The settings by their names, and those of this window as `window`.
     pub settings: Map<String, Value>,
     /// What the page in view asked for.
@@ -232,6 +234,7 @@ impl Store {
             | News::Told(_)
             | News::Picture(..)
             | News::Portrait(..)
+            | News::Shells(..)
             | News::Done => return,
             News::Older(..)
             | News::Message(_)

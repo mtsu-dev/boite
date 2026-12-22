@@ -35,6 +35,9 @@ mod panel;
 #[cfg(unix)]
 #[path = "window/settings.rs"]
 mod settings;
+#[cfg(unix)]
+#[path = "window/terminal.rs"]
+mod terminal;
 #[path = "window/work.rs"]
 mod work;
 

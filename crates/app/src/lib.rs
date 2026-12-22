@@ -62,6 +62,7 @@ mod store;
 mod strip;
 mod suggest;
 mod team;
+mod terminal;
 mod texts;
 mod theme;
 mod tiles;
