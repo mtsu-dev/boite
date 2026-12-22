@@ -15,7 +15,7 @@ use crate::{
     error::{Error, Result as Answer, log},
     group,
     import::Import,
-    incognito, logs, mcp, mochis,
+    incognito, logs, mcp, mochis, policy,
     router::Routes,
     settings::settings,
     store::Tx,
@@ -27,6 +27,7 @@ use api::{
     DONE, Done, PROTOCOL, Time,
     core::{CoreInfo, DeviceHello, Endpoint, Hello, Principal, Restart, Shutdown, Welcome},
     devices::Role,
+    policy::Rule,
 };
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, combinators::UnsyncBoxBody};
@@ -95,6 +96,11 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Shutdown>(|tx, _| Ok(end(tx, Ending::All)));
     // Whoever started it does it again: the desktop app, or a service.
     routes.write::<Restart>(|tx, _| Ok(end(tx, Ending::Core)));
+}
+
+/// Whether a path is how machines of a group reach one another.
+fn is_of_group(path: &str) -> bool {
+    matches!(path, group::ASK | group::JOIN) || path.starts_with(relay::ROUTE)
 }
 
 fn end(tx: &mut Tx, what: Ending) -> Done {
@@ -314,6 +320,9 @@ impl Server {
     ) -> Response<Body> {
         match (request.method(), request.uri().path()) {
             (_, "/rpc") => socket::upgrade(self, request, from, door, None),
+            (_, path) if is_of_group(path) && policy::forbids(Rule::NetworkGroups) => {
+                reply(StatusCode::FORBIDDEN, &json!({ "error": "forbidden" }))
+            }
             (_, path) if path.starts_with(relay::ROUTE) => relay::answer(self, request, from, door).await,
             (_, path) if path.starts_with(browser::ROUTE) => {
                 let shown = self.trusts(request.headers()).then(|| browser::upgrade(self.app, &mut request, door));

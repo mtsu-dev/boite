@@ -30,7 +30,7 @@ use api::{
         Changed, Connect, ConnectParams, Connector, Connectors, ConnectorsAnswer, List, Listed, Probe, Remove, Removed,
         Save, SaveParams, Scope, Server, ServerParams, Test, Toggle, ToggleParams, Tool, Way,
     },
-    policy::Block,
+    policy::Rule,
     projects::Project,
     remote::Access,
     threads::Thread,
@@ -122,15 +122,6 @@ fn all(db: &Db) -> Result<Vec<Server>> {
     db.rows("ORDER BY rowid", [])
 }
 
-/// Whether the administrator of this machine lets MCP servers be.
-fn check_policy() -> Result<()> {
-    let policy = policy::read();
-    if policy.values.mcp == Some(false) {
-        return Err(policy::refusal("An MCP server", Block { policy: "mcp".into(), file: policy.file }));
-    }
-    Ok(())
-}
-
 /// Whether a conversation has a server. A mochi may have a word of its own about it, which goes for its subagents too.
 fn reaches(server: &Server, project: Option<ProjectId>, mochi: Option<MochiId>) -> bool {
     let own = mochi.and_then(|mochi| server.agents.get(&mochi)).copied();
@@ -143,7 +134,7 @@ fn reaches(server: &Server, project: Option<ProjectId>, mochi: Option<MochiId>) 
 
 /// The servers of a conversation at this moment. One where the person has to sign in first is nobody's yet.
 fn of(app: &App, db: &Db, thread: &Thread) -> Result<Vec<Server>> {
-    if check_policy().is_err() || thread.context_mode.as_ref().is_some_and(|context| !context.mcp) {
+    if policy::forbids(Rule::Mcp) || thread.context_mode.as_ref().is_some_and(|context| !context.mcp) {
         return Ok(vec![]);
     }
     let whose = |thread: ThreadId| Ok::<_, Error>(mochis::of_thread(db, thread)?.map(|mochi| mochi.profile.id));
@@ -181,7 +172,7 @@ pub fn entries(app: &App, db: &Db, thread: &Thread) -> Result<Vec<agents::Server
 /// The servers, as a mochi has them.
 fn connectors(db: &Db, mochi: MochiId) -> Result<Vec<Connector>> {
     db.get::<Mochi>(mochi)?;
-    let may = check_policy().is_ok();
+    let may = !policy::forbids(Rule::Mcp);
     let connector = |server: Server| {
         let kept = db.document::<Kept>(&links::document(&server.id))?;
         let tools = kept.lists.get("tools/list").map(|tools| tools.iter().map(brief).collect());
@@ -266,7 +257,7 @@ fn end(tx: &mut Tx, id: &str) {
 }
 
 async fn test(Ctx { app, .. }: Ctx, ServerParams { id }: ServerParams) -> Result<Probe> {
-    check_policy()?;
+    policy::check(Rule::Mcp)?;
     let (server, kept, folder) = app.read(|view| {
         let server = view.get::<Server>(id)?;
         let project = server.project_ids.first().map(|project| view.get::<Project>(*project)).transpose()?;

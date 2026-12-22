@@ -15,7 +15,7 @@ use anyhow::{Context, ensure};
 use api::{
     Time,
     announcements::{Announcement, Blocked, Channel, List, Listed, MarkRead, MarkReadParams, State},
-    policy::{Block, UpdateRule},
+    policy::Rule,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -61,13 +61,10 @@ fn state(db: &Db) -> Result<State> {
 
 /// It is where the updates are, so who may not look for these does not look for it either.
 fn blocked() -> Option<Blocked> {
-    let policy = policy::read();
-    let updates = &policy.values.updates;
-    let rules = [("updates.app", updates.app), ("updates.server", updates.server)];
-    let (rule, _) = rules.into_iter().find(|(_, rule)| *rule == Some(UpdateRule::Off))?;
-    let block = Block { policy: rule.into(), file: policy.file };
-    let message = policy::refusal("Looking for announcements", block.clone()).problem().message;
-    Some(Blocked { block, message })
+    let rules = policy::read();
+    let rule = [Rule::UpdatesApp, Rule::UpdatesServer].into_iter().find(|rule| rules.forbids(*rule))?;
+    let message = rules.refusal_of("Looking for announcements", rule).problem().message;
+    Some(Blocked { block: rules.block(rule), message })
 }
 
 fn is_for_us(db: &Db, item: &Announcement) -> bool {

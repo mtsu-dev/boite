@@ -2,7 +2,7 @@
 //! happens once however many ask at that moment.
 
 use super::{
-    check_policy, end,
+    end,
     link::Trouble,
     oauth::{self, Client, Found, Method, Source, Tokens},
     safe::{Grant, Safe},
@@ -10,6 +10,7 @@ use super::{
 use crate::{
     App,
     error::{Error, Result, log, refuse},
+    policy,
     router::{Ctx, Routes},
     secrets::check_link,
     server::{Body, whole},
@@ -22,6 +23,7 @@ use api::{
         Changed, Complete, CompleteParams, Disconnect, Failure, Server, ServerParams, SignIn, SignInState, Standing,
         Start, StartParams, Way,
     },
+    policy::Rule,
 };
 use hyper::{
     Response, StatusCode, Uri,
@@ -118,7 +120,7 @@ fn redirect(app: &App) -> String {
 
 /// Finds out where one signs in and has the page ready. Whoever asked opens it.
 async fn start(Ctx { app, client, .. }: Ctx, StartParams { id, client: given }: StartParams) -> Result<SignIn> {
-    check_policy()?;
+    policy::check(Rule::Mcp)?;
     if given.as_ref().is_some_and(|given| given.secret.is_some()) {
         check_link(app, Some(client))?;
     }
@@ -335,7 +337,7 @@ pub fn forget(grant: &mut Grant) {
     let Some(tokens) = grant.tokens.take() else { return };
     let client = grant.clients.get(&grant.issuer);
     let (Some(address), Some(client)) = (&grant.revocation_endpoint, client) else { return };
-    if check_policy().is_ok() {
+    if !policy::forbids(Rule::Mcp) {
         let token = tokens.refresh_token.unwrap_or(tokens.access_token);
         tokio::spawn(oauth::revoke(address.clone(), client.clone(), token));
     }

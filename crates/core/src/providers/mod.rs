@@ -23,9 +23,7 @@ use agents::{Env, Protocol};
 use api::{
     AccountId, Json,
     installs::{Cancel, Install, Skip, Uninstall, Update, Updates},
-    merge,
-    policy::{Changed, Get, Policy},
-    providers,
+    merge, providers,
 };
 pub use file::{AuthKind, Install as Archive, Login};
 use file::{File, Kind, Profile};
@@ -74,8 +72,6 @@ pub struct Providers {
     checks: Shared<(), ()>,
     /// What is being done about the updates of an agent, by its id.
     doing: Mutex<HashMap<String, updates::Doing>>,
-    /// What the clients were told of the administrator's decisions.
-    policy: Mutex<Option<Policy>>,
     /// Rung when a turn or an agent is over, for the updates that wait for it.
     pub ended: Notify,
 }
@@ -118,7 +114,6 @@ impl Deref for Provider {
 pub fn routes(routes: &mut Routes) {
     routes.read::<providers::List>(|view, _| listing(view, view.app));
     routes.call::<providers::Reload, _>(|ctx, _| reloaded(ctx, |_| Ok(())));
-    routes.call::<Get, _>(|ctx, _| ruled(ctx));
     routes.call::<providers::SetEnabled, _>(|ctx, asked| {
         reloaded(ctx, move |tx| {
             let provider = tx.app.providers.get(&asked.provider_id)?;
@@ -141,19 +136,6 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Skip>(updates::skip);
 }
 
-/// What the administrator decided. Whoever asks first after a change has everyone told.
-async fn ruled(ctx: Ctx) -> Result<Policy> {
-    let app = ctx.app;
-    spawn_blocking(move || {
-        let policy = policy::read();
-        if app.providers.policy.lock().as_ref().is_none_or(|told| !told.is_like(&policy)) {
-            reload(app)?;
-        }
-        Ok(policy)
-    })
-    .await?
-}
-
 /// Makes a change and reads the files again, which is too slow for a socket.
 async fn reloaded(ctx: Ctx, change: impl FnOnce(&mut Tx) -> Result<()> + Send + 'static) -> Result<Listing> {
     spawn_blocking(move || {
@@ -167,18 +149,12 @@ async fn reloaded(ctx: Ctx, change: impl FnOnce(&mut Tx) -> Result<()> + Send + 
 pub fn reload(app: &'static App) -> Result<Listing> {
     let reading = app.providers.reading.lock();
     let (switches, versions) = app.read(|view| Ok((view.document(SWITCHES)?, view.document(VERSIONS)?)))?;
-    let policy = policy::read();
     let now = Arc::new(Loaded::read(app, &switches, &versions));
     let before = mem::replace(&mut *app.providers.now.lock(), now.clone());
     drop(reading);
     let listing = app.write(|tx| {
         let listing = listing(tx, app)?;
         tx.emit(&providers::Updated(listing.clone()));
-        let told = tx.app.providers.policy.lock().replace(policy.clone());
-        if told.is_none_or(|told| !told.is_like(&policy)) {
-            policy.problems.iter().for_each(|problem| log!("{}", problem.message));
-            tx.emit(&Changed(policy));
-        }
         accounts::seed(tx)?;
         models::drop_changed(tx, &before.all, &now.all)?;
         Ok(listing)
@@ -270,9 +246,9 @@ impl Loaded {
 
 /// Every agent as the clients see it, and how far its release is.
 fn listing(db: &Db, app: &App) -> Result<Listing> {
-    let (now, policy) = (app.providers.now.lock().clone(), policy::read());
+    let (now, rules) = (app.providers.now.lock().clone(), policy::read());
     let shown = now.all.iter().map(|provider| {
-        let block = policy::block(&policy, &provider.id);
+        let block = rules.agent(&provider.id).map(|rule| rules.block(rule));
         let mut here = json!({
             "install": installs::state(db, app, provider)?,
             "enabled": provider.enabled && block.is_none(),
@@ -363,7 +339,8 @@ impl Provider {
 
     /// Refuses when the administrator of this machine does not want it here.
     fn allowed(&self) -> Result<()> {
-        policy::block(&policy::read(), &self.id).map_or(Ok(()), |block| Err(policy::refusal(&self.name, block)))
+        let rules = policy::read();
+        rules.agent(&self.id).map_or(Ok(()), |rule| Err(rules.refusal_of(&self.name, rule)))
     }
 
     fn is_on(&self) -> Result<()> {

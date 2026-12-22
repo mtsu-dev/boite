@@ -25,7 +25,7 @@ use crate::{
 use api::{
     MochiId, RemoteId, Time, TurnId,
     mochis::Standing,
-    policy::Block,
+    policy::Rule,
     random,
     remote::{
         Access, AccessParams, Leave, LeaveParams, Left, Note, Notify, Outcome, Remove, Removed, Rotate, Rotated, Save,
@@ -196,11 +196,7 @@ fn of(db: &Db, mochi: MochiId) -> Result<Vec<Access>> {
 
 /// Whether the person turned this on, and the administrator of the machine lets it be.
 fn check_open(db: &Db) -> Result<()> {
-    let policy = policy::read();
-    if policy.values.mochi_remote_access == Some(false) {
-        let block = Block { policy: "mochiRemoteAccess".into(), file: policy.file };
-        return Err(policy::refusal("Remote access to a mochi", block));
-    }
+    policy::check(Rule::MochiRemoteAccess)?;
     if !settings(db)?.remote_access {
         refuse!("Remote access is off. Turn it on in Settings, Experiments.");
     }

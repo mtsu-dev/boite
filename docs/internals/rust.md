@@ -100,8 +100,43 @@ closing one ends the connections that came through it.
 A data folder has one core. It holds `core.lock` for as long as it runs, and the
 next one names it and leaves.
 
-The other way, `web.rs` alone asks something of the internet. The tests stand
-in for all of it (`BOITE_WEB`).
+## What goes out
+
+`web.rs` alone opens a connection to somewhere else. The tests stand in for all
+of the internet there (`BOITE_WEB`). Nothing goes out for the use of Boite to be
+counted. What is sent, and how a person turns it off, is in
+[network flows](network.md).
+
+| What | When | Rule that closes it |
+|---|---|---|
+| The next version (`update/`) | every six hours, and at a click | `updates.server` |
+| Versions of the agents (`providers/updates`) | every six hours, and at a click | `updates.agents` |
+| An agent to install (`providers/installs`) | at a click | `providers.allow`, `providers.deny` |
+| Announcements | at most every six hours, for a client that asks | `updates.app`, `updates.server` |
+| Prices of the models (`prices.rs`) | once a day while somebody looks | `modelPrices` |
+| Limits of a plan (`limits/`) | while somebody looks, or work waits for them | `quotaReads` |
+| The gateway of the person (`gateway/`) | while it is on | `gateway`, `gateway.allowedBaseUrls` |
+| Notifications of a device (`push.rs`) | when a turn ends, for a device that asked | `network.push` |
+| Machines of the group (`group/`, `server/relay.rs`) | while there is a group | `network.groups` |
+| MCP servers at an address, and their sign-in (`mcp/`) | when an agent calls one, or at a click | `mcp` |
+| Notice of a mochi to an agent outside (`mochis/remote.rs`) | when an answer is ready | `mochiRemoteAccess` |
+
+Programs go out by themselves: the agents to their models, `gh` for pull requests
+(`pullRequests`) and for a report (`issueReports`), `git` to the remotes of a
+folder, `tailscale` (`network.tailscaleServe`), the browser (`agentBrowser`).
+
+The rules are the administrator's, for everyone on the machine
+([admin policy](enterprise.md)). `policy::read` reads the file each time a rule is
+asked for, so an edit counts at once. A rule works in one of three ways:
+
+- It closes a method. `policy::CLOSED` says which, and the router asks before
+  anything of the method runs, whoever calls.
+- It decides a setting. `settings()` gives what the rule says in place of what the
+  person chose, so nothing that reads a setting knows about rules. The choice is
+  kept, and comes back with the file gone.
+- What goes out by itself asks `policy::check` right before it does.
+
+Something new that goes out has a line in the table, and a rule.
 
 ## Several machines
 

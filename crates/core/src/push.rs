@@ -11,7 +11,7 @@ use crate::{
     App, asks,
     devices::{self, Paired},
     error::{Error, Result, log, refuse},
-    group, limits,
+    group, limits, policy,
     router::{Ctx, Routes},
     settings::settings,
     store::{Db, Row, Tx},
@@ -21,6 +21,7 @@ use api::{
     DONE, Done, SessionId, ThreadId, Time,
     accounts::{Period, QuotaAlert},
     permissions::Permission,
+    policy::Rule,
     push::{
         Kind, Kinds, Label, Notification, Status, Subscribe, Subscribed, Subscription, Test, Unsubscribe, Values,
         Wanted,
@@ -341,6 +342,7 @@ fn wants(wanted: &Wanted, kind: Option<Kind>, covered: &[Kind]) -> bool {
 
 async fn send(app: &'static App, paired: &Paired, note: &Notification) -> Result<()> {
     let Some(push) = &paired.push else { return Err(off()) };
+    policy::check(Rule::NetworkPush)?;
     let service: Uri = push.endpoint.parse()?;
     let service = service.host().unwrap_or_default();
     let owner = app.read(|view| settings(view))?.public_url;

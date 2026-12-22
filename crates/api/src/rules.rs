@@ -100,6 +100,10 @@ texts! {
         let (origin, path) = address(text, &["http", "https"])?;
         (!path.contains('?')).then(|| origin + rooted(path).as_str())
     };
+    Search, "an https address with {query} where the words go", |text| {
+        let (origin, path) = address(text, &["https"])?;
+        path.contains("{query}").then(|| origin + path)
+    };
     Socket, "a ws:// or wss:// address without a password or a fragment, such as ws://192.0.2.10:8765/ws", |text| {
         let (origin, path) = address(text, &["ws", "wss"])?;
         (!path.contains('#')).then(|| origin + rooted(path).as_str())
@@ -116,6 +120,13 @@ texts! {
         let is_name = name.starts_with(|first: char| first.is_ascii_alphabetic()) && name.len() <= 80;
         let plain = |letter: char| letter.is_ascii_alphanumeric() || matches!(letter, '_' | '.' | '-');
         (is_name && name.chars().all(plain)).then(|| text.into())
+    };
+    /// Whatever the case it is written in.
+    AgentId, "the id of an agent, such as claude", |text| {
+        let id = text.to_ascii_lowercase();
+        let plain = |letter: char| letter.is_ascii_lowercase() || letter.is_ascii_digit() || "._-".contains(letter);
+        let is_id = id.len() <= 64 && id.starts_with(|first: char| first.is_ascii_alphanumeric());
+        (is_id && id.chars().all(plain)).then_some(id)
     };
     ProfileId, "1 to 40 lowercase letters, digits and dashes, other than private", |text| {
         let plain = |letter: char| letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '-';

@@ -13,11 +13,11 @@ use crate::{
     App, Caller,
     error::{Error, Result, log},
     hub::{ClientId, Frame, To},
-    mochis,
+    mochis, policy,
     store::{Tx, View},
     stub,
 };
-use api::{Method, Request, ThreadId, secrets};
+use api::{Method, Request, ThreadId, policy::Rule, secrets};
 use futures_util::FutureExt;
 use serde::Serialize;
 use serde_json::value::{RawValue, to_raw_value};
@@ -34,6 +34,8 @@ type Run = Box<dyn Fn(&Call) -> Result<()> + Send + Sync>;
 
 struct Route {
     callers: api::Callers,
+    /// What an administrator can say to close it.
+    closed_by: Option<Rule>,
     run: Run,
 }
 
@@ -121,8 +123,15 @@ impl Routes {
             let params = serde_json::from_str(call.params.map_or("{}", RawValue::get));
             run(call, params.map_err(|error| Error::Invalid(format!("{}: {error}", M::NAME)))?)
         });
-        let known = self.0.insert(M::NAME, Route { callers: M::CALLERS, run });
+        let known = self.0.insert(M::NAME, Route { callers: M::CALLERS, closed_by: policy::closing(M::NAME), run });
         assert!(known.is_none(), "{} is registered twice", M::NAME);
+    }
+}
+
+#[cfg(test)]
+impl Routes {
+    pub fn closed_by(&self, method: &str) -> Option<Rule> {
+        self.0.get(method)?.closed_by
     }
 }
 
@@ -155,6 +164,7 @@ impl App {
             let whom = if caller.is_guest() { "for the owner only" } else { "not for you to call" };
             return Err(Error::Unauthorized(format!("{method} is {whom}.")));
         }
+        route.closed_by.map_or(Ok(()), policy::check)?;
         let Caller::Agent(own) = caller else { return Ok(()) };
         if named(params) != Some(own) {
             return Err(Error::Unauthorized("An agent speaks for its own conversation only.".into()));

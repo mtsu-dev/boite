@@ -24,7 +24,7 @@ use api::{
     installs::{
         AgentUpdate, InstallState, Named, Phase, Route, SkipParams, UpdateState, UpdatesChanged, UpdatesParams,
     },
-    policy::{Block, UpdateRule},
+    policy::Rule,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
@@ -126,13 +126,11 @@ pub fn due(tx: &mut Tx) -> Result<()> {
 
 /// Finds what is newest of every agent, once for all who ask meanwhile. Then brings it, if the person wants that.
 async fn check(app: &'static App) -> Result<()> {
-    let rule = policy::read().values.updates.agents;
-    if rule == Some(UpdateRule::Off) {
+    if policy::forbids(Rule::UpdatesAgents) {
         return Ok(());
     }
     app.providers.checks.get((), look(app)).await?;
-    let (rows, wanted) = app.read(|view| Ok((rows(view, app)?, settings(view)?.auto_update_harnesses)))?;
-    let automatic = rule.map_or(wanted, |rule| rule == UpdateRule::Auto);
+    let (rows, automatic) = app.read(|view| Ok((rows(view, app)?, settings(view)?.auto_update_harnesses)))?;
     for row in rows.iter().filter(|row| automatic && row.pending && row.failed_phase != Some(Phase::Install)) {
         let provider = app.providers.get(&row.provider_id)?;
         if row.route == Route::Own && !app.read(|view| turns::working(view, &provider.id))?.is_empty() {
@@ -205,7 +203,7 @@ async fn latest(app: &App, provider: &Provider) -> anyhow::Result<Option<String>
 }
 
 fn begin(app: &'static App, provider: &Arc<Provider>) -> Result<()> {
-    allowed()?;
+    policy::check(Rule::UpdatesAgents)?;
     match route(provider) {
         Some(Route::Managed) => installs::begin(app, &provider.id).map(drop),
         Some(Route::Own) => own::begin(app, provider),
@@ -214,14 +212,6 @@ fn begin(app: &'static App, provider: &Arc<Provider>) -> Result<()> {
             refuse!("Boite does not know how to update {}. Update it the way you installed it.", provider.name)
         }
     }
-}
-
-fn allowed() -> Result<()> {
-    let policy = policy::read();
-    if policy.values.updates.agents != Some(UpdateRule::Off) {
-        return Ok(());
-    }
-    Err(policy::refusal("Updating an agent", Block { policy: "updates.agents".into(), file: policy.file }))
 }
 
 /// `None` for an agent there is nothing to update of.

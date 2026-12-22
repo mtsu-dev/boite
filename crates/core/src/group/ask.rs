@@ -16,6 +16,7 @@ use super::{
 use crate::{
     App,
     error::{Error, Result, log},
+    policy,
     server::{Body, reply, whole},
     talk::{abroad, read::Query},
     token, web,
@@ -24,6 +25,7 @@ use anyhow::{Context, anyhow};
 use api::{
     Empty, Time,
     letters::Letter,
+    policy::Rule,
     talk::{Contact, Match, Transcript},
 };
 use bytes::Bytes;
@@ -151,6 +153,7 @@ struct Reply {
 
 /// Asks another machine of the group. A refusal is its last word. With [`Error::Unavailable`] it may answer later.
 pub async fn ask<O: Operation>(app: &'static App, member: &Member, body: &O::Body) -> Result<O::Answer> {
+    policy::check(Rule::NetworkGroups).map_err(|error| Error::Unavailable(error.problem().message))?;
     let (id, name) = (&member.card.core_id, &member.card.name);
     let away = |error| Error::Unavailable(format!("{name} does not answer: {error:#}"));
     let payload = to_raw_value(body)?;

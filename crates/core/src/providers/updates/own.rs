@@ -3,15 +3,16 @@
 //!
 //! The updater belongs to the host, so it goes on when the core restarts, and the next core sees its end.
 
-use super::{Doing, KNOWN, Known, allowed, known, latest, note, tell};
+use super::{Doing, KNOWN, Known, known, latest, note, tell};
 use crate::{
     App,
     accounts::logins::plain,
     error::{Error, Result, log, refuse},
+    policy,
     providers::{Provider, find::Program, learn, newest, reload},
     turns,
 };
-use api::installs::Phase;
+use api::{installs::Phase, policy::Rule};
 use host::{Child, ChildId, Host, Output, Spec, Status};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -136,7 +137,7 @@ async fn start(app: &'static App, id: &str) -> Result<(Job, Child)> {
         tell(app)?;
         ended.await;
     }
-    allowed()?;
+    policy::check(Rule::UpdatesAgents)?;
     app.providers.doing.lock().insert(id.into(), Doing::Updating);
     let provider = app.providers.get(id)?;
     let latest = match app.read(|view| known(view, id))?.latest {

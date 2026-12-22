@@ -137,6 +137,8 @@ pub struct App {
     host: Host,
     routes: Routes,
     providers: Providers,
+    /// What the clients were told of the administrator's rules.
+    policy: Mutex<policy::Rules>,
     prices: Prices,
     /// Whether agents work, and what then holds the machine back from its sleep.
     wake: Wake,
@@ -216,6 +218,7 @@ impl App {
             host,
             routes: routes(),
             providers: Providers::default(),
+            policy: Mutex::new(policy::read()),
             prices: Prices::default(),
             wake: Wake::default(),
             logins: Mutex::default(),
@@ -266,6 +269,7 @@ impl App {
         resources::start(app);
         awake::start(app);
         keybindings::start(app);
+        policy::start(app);
         brain::start(app).map_err(error::Error::into_anyhow)?;
         push::start(app);
         team::recover(app).map_err(error::Error::into_anyhow)?;
@@ -307,6 +311,7 @@ fn routes() -> Routes {
     messages::routes(&mut routes);
     mochis::routes(&mut routes);
     panel::routes(&mut routes);
+    policy::routes(&mut routes);
     processes::routes(&mut routes);
     projects::routes(&mut routes);
     providers::routes(&mut routes);

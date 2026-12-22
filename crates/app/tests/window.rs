@@ -268,7 +268,8 @@ fn a_person_answers_what_the_agent_asks() {
     core.conversation("Which database?", "/ask Which one should it use?");
     let mut window = core.window();
     window.click("Which database?");
-    window.see("Which one should it use?");
+    // Its words are those of the prompt too.
+    window.see("Skip question");
     window.write("SQLite");
     window.gone("Which one should it use?");
     window.see("SQLite");

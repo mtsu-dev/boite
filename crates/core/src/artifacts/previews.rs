@@ -17,6 +17,7 @@ use api::{
     DONE, Done, ThreadId,
     artifacts::{PageParams, Previewing},
     panel::{Previewed, Surface},
+    policy::Rule,
     threads::Thread,
 };
 use hyper::{
@@ -171,7 +172,7 @@ async fn answer(app: &'static App, port: u16, path: &str, headers: &HeaderMap) -
         previews.last()?.folder.clone()
     };
     let (file, mime) = beside(&folder, path)?;
-    let is_near = policy::read().values.previews.remote_resources == Some(false);
+    let is_near = policy::forbids(Rule::PreviewsRemoteResources);
     let policy = [POLICY, if is_near { NEAR } else { "" }].concat();
     let also = [
         (CACHE_CONTROL, "no-store"),

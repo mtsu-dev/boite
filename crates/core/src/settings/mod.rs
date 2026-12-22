@@ -7,6 +7,7 @@ pub mod experiments;
 use crate::{
     error::{Error, Result, refuse},
     gateway,
+    policy::{self, Rules},
     router::Routes,
     store::{Db, Tx},
     threads, turns,
@@ -57,10 +58,18 @@ pub fn routes(routes: &mut Routes) {
     experiments::routes(routes);
 }
 
-/// The settings in force. A value that this version refuses waits in the journal for one that takes it.
+/// The settings in force.
 pub fn settings(db: &Db) -> Result<Settings> {
+    under(db, &policy::read())
+}
+
+/// The settings in force with these rules. A value that this version refuses waits in the journal for one that takes it.
+fn under(db: &Db, rules: &Rules) -> Result<Settings> {
     let mut chosen: Map<String, Value> = db.document(DOCUMENT)?;
     chosen.retain(|name, _| experiments::runs(name));
+    for (name, _, value) in rules.decided(&chosen) {
+        chosen.insert(name.into(), value);
+    }
     loop {
         match check::read(&chosen) {
             Ok(settings) => return Ok(settings),
@@ -99,6 +108,14 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
     }
     let mut chosen: Map<String, Value> = tx.document(DOCUMENT)?;
     let Value::Object(mut wanted) = serde_json::to_value(wanted)? else { unreachable!("settings are an object") };
+    let rules = policy::read();
+    for (name, rule, value) in rules.decided(&wanted) {
+        let is_on = |value: &Value| *value == true || value["enabled"] == true;
+        // What a client gives back of it is not what the person chose.
+        if change.remove(name).is_some_and(|asked| is_on(&asked) != is_on(&value)) {
+            return Err(rules.refusal(rule));
+        }
+    }
     for name in change.into_iter().map(|(name, _)| name) {
         match wanted.remove(&name) {
             Some(value) => chosen.insert(name, value),
@@ -106,7 +123,19 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
         };
     }
     tx.put_document(DOCUMENT, &chosen)?;
-    let settings = settings(tx)?;
+    let settings = under(tx, &rules)?;
+    follow(tx, &before, &settings)?;
+    Ok(settings)
+}
+
+/// The administrator decided something else.
+pub fn ruled(tx: &mut Tx, before: &Rules, now: &Rules) -> Result<()> {
+    let (before, now) = (under(tx, before)?, under(tx, now)?);
+    if before == now { Ok(()) } else { follow(tx, &before, &now) }
+}
+
+/// Tells the clients, and does what follows from it.
+fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
     if !settings.auto_resume_limited_threads {
         turns::forget_limits(tx)?;
     }
@@ -116,6 +145,5 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
     tx.emit(&Updated(settings.clone()));
     tx.then(|app| app.reach.asked.notify_one());
     asked::changed(tx)?;
-    threads::tidy(tx)?;
-    Ok(settings)
+    threads::tidy(tx)
 }

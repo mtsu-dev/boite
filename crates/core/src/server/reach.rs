@@ -5,8 +5,8 @@
 //! the setting or the network changes, and whoever came through a door that closes is sent away.
 
 use super::Server;
-use crate::{error::log, group, settings::settings};
-use api::devices::NetworkChanged;
+use crate::{error::log, group, policy, settings::settings};
+use api::{devices::NetworkChanged, policy::Rule};
 use futures_util::{FutureExt, StreamExt};
 use if_watch::tokio::IfWatcher;
 use parking_lot::Mutex;
@@ -106,7 +106,9 @@ pub async fn follow(server: &'static Server) {
         let addresses: BTreeSet<IpAddr> =
             network.iter().map(|net| net.addr()).filter(|address| !address.is_loopback()).collect();
         let is_home = app.read(|view| settings(view)).is_ok_and(|settings| settings.listen_on_lan);
-        let is_group = group::is_in(app) && env::var_os("BOITE_TAILNET").is_none_or(|open| open != "0");
+        let is_group = group::is_in(app)
+            && !policy::forbids(Rule::NetworkGroups)
+            && env::var_os("BOITE_TAILNET").is_none_or(|open| open != "0");
         let wanted = addresses.iter().filter_map(|address| match address {
             IpAddr::V4(address) if is_home && !address.is_link_local() => Some(*address),
             IpAddr::V4(address) if is_group && is_tailnet(*address) => Some(*address),

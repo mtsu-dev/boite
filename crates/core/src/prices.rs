@@ -3,10 +3,11 @@
 //! Every build comes with a table (`scripts/model-rates.ts` makes it). A core that has to say what something cost looks
 //! for what changed since at models.dev, once a day at most, and keeps that in its folder. Nobody waits for it.
 
-use crate::{App, disk::write_whole, error::log, web};
+use crate::{App, disk::write_whole, error::log, policy, web};
 use anyhow::{Context, ensure};
 use api::{
     Time,
+    policy::Rule,
     turns::Usage,
     usage::{Origin, Price, Pricing, Rates},
 };
@@ -81,7 +82,7 @@ pub fn missed(app: &'static App, table: &Arc<Table>, model: &str) {
 
 fn look(app: &'static App, state: &mut State, known: Arc<Table>) {
     // A source that is away is not asked again and again.
-    if state.asked + HOUR > Time::now() {
+    if state.asked + HOUR > Time::now() || policy::forbids(Rule::ModelPrices) {
         return;
     }
     state.asked = Time::now();

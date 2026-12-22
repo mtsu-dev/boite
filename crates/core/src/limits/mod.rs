@@ -17,6 +17,7 @@ use crate::{
     error::{Error, Result, log, refuse},
     gateway::{self, quotas},
     hub::{ClientId, Frame, To},
+    policy,
     providers::Provider,
     router::{Ctx, Routes},
     shared::Shared,
@@ -28,6 +29,7 @@ use api::{
         Account, ConfigureQuota, ConfigureQuotaParams, Limits, Observation, Quota, QuotaProgress, QuotaStatus, Quotas,
         QuotasParams, QuotasUpdated, ResetQuota, SetAlert,
     },
+    policy::Rule,
 };
 use futures_util::future::try_join_all;
 use serde::{Deserialize, Serialize};
@@ -252,7 +254,12 @@ fn is_served(db: &Db, provider: &Provider) -> Result<bool> {
     Ok(gateway::of(db, provider)?.is_some_and(|gateway| gateway.pays()))
 }
 
+/// Whether nobody asks how far the plan of an account is.
 fn is_off(db: &Db, account: AccountId) -> Result<bool> {
+    Ok(policy::forbids(Rule::QuotaReads) || is_unwanted(db, account)?)
+}
+
+fn is_unwanted(db: &Db, account: AccountId) -> Result<bool> {
     Ok(db.document::<BTreeSet<AccountId>>(OFF)?.contains(&account))
 }
 
@@ -272,10 +279,16 @@ fn quota(db: &Db, app: &App, account: Account) -> Result<Quota> {
     let provider = app.providers.get(&account.provider_id).ok();
     let tells = provider.as_ref().is_some_and(|provider| TELL.contains(&&*provider.speaks));
     let is_served = provider.as_ref().map_or(Ok(false), |provider| is_served(db, provider))?;
-    let kept = if is_served { Reading::default() } else { db.document(&document(account.id))? };
+    let is_unwanted = is_unwanted(db, account.id)?;
+    let forbidden = policy::check(Rule::QuotaReads).err().filter(|_| tells && !is_unwanted);
+    let kept = match &forbidden {
+        _ if is_served => Reading::default(),
+        Some(error) => Reading { error: Some(error.problem().message), ..Reading::default() },
+        None => db.document(&document(account.id))?,
+    };
     let status = match &kept {
         _ if is_served => QuotaStatus::Unsupported,
-        _ if is_off(db, account.id)? => QuotaStatus::Disabled,
+        _ if is_unwanted || forbidden.is_some() => QuotaStatus::Disabled,
         Reading { error: Some(_), .. } => QuotaStatus::Unavailable,
         Reading { at: Some(_), .. } => QuotaStatus::Ready,
         _ if tells => QuotaStatus::Unavailable,
@@ -286,7 +299,7 @@ fn quota(db: &Db, app: &App, account: Account) -> Result<Quota> {
         provider_name: provider.map_or_else(|| account.provider_id.clone(), |provider| provider.name.clone()),
         provider_id: account.provider_id,
         label: account.label,
-        enabled: status != QuotaStatus::Disabled,
+        enabled: !is_unwanted,
         status,
         source: (status == QuotaStatus::Ready && kept.heard).then_some(Observation::Observation),
         checked_at: kept.at,

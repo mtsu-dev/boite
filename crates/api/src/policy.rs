@@ -4,9 +4,10 @@ use crate::{
     Audience::Everyone,
     DEVICE, Empty, Time,
     call::{events, methods},
-    none,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::fmt;
 
 methods! {
     Get = "policy.get" (Empty) -> Policy, DEVICE;
@@ -23,49 +24,85 @@ pub struct Changed(pub Policy);
 #[serde(rename_all = "camelCase")]
 pub struct Policy {
     /// The file, or where one would be.
-    pub file: Option<String>,
+    pub file: String,
     pub present: bool,
-    pub values: Rules,
-    /// The names of the rules in force.
-    pub locked: Vec<String>,
+    /// What the rules say, as the file has them: `updates.agents` is `agents` in `updates`. One that is not there
+    /// leaves the choice to the person.
+    pub values: Map<String, Value>,
+    /// The rules that take something from the person.
+    pub locked: Vec<Rule>,
     pub problems: Vec<Fault>,
     /// The file makes no sense, so every rule is as strict as it can be.
     pub failed_closed: bool,
     pub read_at: Time,
 }
 
-impl Policy {
-    /// Whether the two say the same, whenever they were read.
-    pub fn is_like(&self, other: &Self) -> bool {
-        *self == Self { read_at: self.read_at, ..other.clone() }
-    }
+/// One line for each rule, in the order in which the clients show them.
+macro_rules! rules {
+    ($($(#[$about:meta])* $rule:ident = $name:literal;)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+        pub enum Rule {
+            $($(#[$about])* #[serde(rename = $name)] $rule,)*
+        }
+
+        impl Rule {
+            pub const ALL: &[Self] = &[$(Self::$rule),*];
+
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Self::$rule => $name,)*
+                }
+            }
+        }
+    };
 }
 
-/// A rule that is not there leaves the choice to the person.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Rules {
-    #[serde(default)]
-    pub updates: UpdateRules,
-    #[serde(default)]
-    pub providers: AgentRules,
-    #[serde(default)]
-    pub previews: PreviewRules,
+rules! {
+    Analytics = "analytics";
+    /// How the app on this machine is updated, as an [`UpdateRule`].
+    UpdatesApp = "updates.app";
+    /// The same for the core.
+    UpdatesServer = "updates.server";
+    /// The same for the agents.
+    UpdatesAgents = "updates.agents";
+    /// The agents that may run. No others may.
+    ProvidersAllow = "providers.allow";
+    /// Those that may not, even when they are allowed.
+    ProvidersDeny = "providers.deny";
+    Gateway = "gateway";
+    /// Where a gateway may be: what its address begins with.
+    GatewayAllowedBaseUrls = "gateway.allowedBaseUrls";
+    /// Whether an account may ask how far its plan is.
+    QuotaReads = "quotaReads";
+    PluginsInstall = "plugins.install";
+    PluginsRecommended = "plugins.recommended";
     /// Whether agents may have the MCP servers of the person.
-    #[serde(default, skip_serializing_if = "none")]
-    pub mcp: Option<bool>,
+    Mcp = "mcp";
+    IssueReports = "issueReports";
+    /// `local` keeps the voice on the machine.
+    Dictation = "dictation";
+    /// Whether a page of a project may load something from elsewhere.
+    PreviewsRemoteResources = "previews.remoteResources";
+    AgentBrowser = "agentBrowser";
+    /// Where words in an address bar are searched for.
+    AgentBrowserSearchUrl = "agentBrowser.searchUrl";
+    AgentDesktop = "agentDesktop";
+    NetworkLan = "network.lan";
+    NetworkTailscaleServe = "network.tailscaleServe";
+    NetworkGroups = "network.groups";
+    NetworkContacts = "network.contacts";
+    NetworkPush = "network.push";
+    PullRequests = "pullRequests";
+    ModelPrices = "modelPrices";
+    MailTriggers = "mailTriggers";
     /// Whether an outside agent may reach a mochi.
-    #[serde(default, rename = "mochiRemoteAccess", skip_serializing_if = "none")]
-    pub mochi_remote_access: Option<bool>,
+    MochiRemoteAccess = "mochiRemoteAccess";
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct UpdateRules {
-    #[serde(default, skip_serializing_if = "none")]
-    pub app: Option<UpdateRule>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub server: Option<UpdateRule>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub agents: Option<UpdateRule>,
+impl fmt::Display for Rule {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(self.name())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,25 +116,6 @@ pub enum UpdateRule {
     Auto,
 }
 
-/// The agents that may run here.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct AgentRules {
-    /// No others.
-    #[serde(default, skip_serializing_if = "none")]
-    pub allow: Option<Vec<String>>,
-    /// Not these, even when they are allowed.
-    #[serde(default, skip_serializing_if = "none")]
-    pub deny: Option<Vec<String>>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PreviewRules {
-    /// Whether a page of a project may load something from elsewhere.
-    #[serde(default, skip_serializing_if = "none")]
-    pub remote_resources: Option<bool>,
-}
-
 /// One thing wrong with the file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Fault {
@@ -107,9 +125,9 @@ pub struct Fault {
     pub message: String,
 }
 
-/// The rule that keeps an agent from running.
+/// The rule that forbids something, and where it is written.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Block {
-    pub policy: String,
-    pub file: Option<String>,
+    pub policy: Rule,
+    pub file: String,
 }

@@ -181,7 +181,9 @@ async fn live(mut host: Core, mut guest: Core, folders: &[Folder; 2]) {
     // The app of one machine goes to the other with a ticket, good for that one and once.
     for (near, far, far_id) in [(&host, &guest, &guest_id), (&guest, &host, &host_id)] {
         let ticket = near.call::<GetTicket>(TicketParams { core_id: far_id.clone(), url: None }).await;
-        assert_eq!(ticket.url, far.url);
+        // By any address of its machine.
+        let port = |url: &str| url.rsplit(':').next().unwrap().to_string();
+        assert_eq!(port(&ticket.url), port(&far.url));
         let hello = Hello { ticket: Some(ticket.ticket), ..Phone::new().offer("") };
         let hello = Hello { grant: None, device: None, nonce: None, ..hello };
         let (_, welcome, _) = Client::open(&far.url, &hello).await.unwrap();

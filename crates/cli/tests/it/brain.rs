@@ -1,6 +1,9 @@
 //! The folder of rules and skills of a person. Its home, and every profile a link could go to, is the test's own.
 
-use crate::core::{Core, Folder};
+use crate::{
+    core::{Core, Folder},
+    devices::set,
+};
 use api::{
     Empty, ThreadId,
     brain::{
@@ -59,6 +62,8 @@ async fn a_folder_tells_every_agent_its_rules_and_its_skills() {
     let folder = Folder::new();
     let (root, mut core) = (make(&folder), Core::start(&folder).await);
     let thread = core.thread(&folder).await.id;
+    // What an agent was started with is known while it lives.
+    set(&core, json!({ "warmProcessMinutes": 5 })).await;
     let nowhere = config(&folder.path().join("nowhere"));
     assert_eq!(core.client.call::<Configure>(&nowhere).await.unwrap_err().code, code::INVALID_PARAMS);
 

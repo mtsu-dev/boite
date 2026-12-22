@@ -1,0 +1,110 @@
+//! What the administrator of this machine decided for everyone on it, which no switch of a person overrides.
+//!
+//! Their file is read whenever a [rule](rules) is asked for, so an edit counts at once, and the clients hear of it a
+//! moment later. A rule works in three places. It [closes](closing) methods, whoever calls them. The settings say what it
+//! [decides](Rules::decided), so nothing that reads one has to know. And whatever reaches outside by itself
+//! [asks](check) first.
+
+mod rules;
+
+use crate::{
+    App,
+    error::{Result, log},
+    providers,
+    router::{Ctx, Routes},
+    settings,
+};
+use api::policy::{Changed, Get, Policy, Rule};
+use std::{mem, time::Duration};
+use tokio::{
+    task::{block_in_place, spawn_blocking},
+    time::sleep,
+};
+
+pub use rules::{Rules, read};
+
+const CLOSED: [(&str, Rule); 18] = [
+    ("browser.command", Rule::AgentBrowser),
+    ("browser.remoteFrame", Rule::AgentBrowser),
+    ("browser.remoteInput", Rule::AgentBrowser),
+    ("browser.remoteSelection", Rule::AgentBrowser),
+    ("browser.remoteStream", Rule::AgentBrowser),
+    ("browser.remoteWatch", Rule::AgentBrowser),
+    ("diagnostics.issue", Rule::IssueReports),
+    ("group.create", Rule::NetworkGroups),
+    ("group.invite", Rule::NetworkGroups),
+    ("group.join", Rule::NetworkGroups),
+    ("group.ticket", Rule::NetworkGroups),
+    ("push.subscribe", Rule::NetworkPush),
+    ("push.test", Rule::NetworkPush),
+    ("quotas.reset", Rule::QuotaReads),
+    ("subscriptionProxy.quotas", Rule::Gateway),
+    ("tailscale.enable", Rule::NetworkTailscaleServe),
+    ("threads.linkPullRequest", Rule::PullRequests),
+    ("threads.watchPullRequest", Rule::PullRequests),
+];
+
+/// How long until the clients hear of an edit that nobody asked about.
+const EVERY: Duration = Duration::from_secs(3);
+
+pub fn routes(routes: &mut Routes) {
+    routes.call::<Get, _>(|Ctx { app, .. }, _| async move { spawn_blocking(move || look(app)).await? });
+}
+
+/// Follows the file for as long as the core runs.
+pub fn start(app: &'static App) {
+    app.policy.lock().complain();
+    tokio::spawn(async move {
+        loop {
+            sleep(EVERY).await;
+            if read() != *app.policy.lock()
+                && let Err(error) = block_in_place(|| look(app))
+            {
+                log!("the policy of this machine: {error:?}");
+            }
+        }
+    });
+}
+
+/// Reads the file. When it says something new, the clients are told, and all that follows from it is done.
+fn look(app: &'static App) -> Result<Policy> {
+    let now = read();
+    let before = mem::replace(&mut *app.policy.lock(), now.clone());
+    if now != before {
+        now.complain();
+        providers::reload(app)?;
+        app.write(|tx| {
+            tx.emit(&Changed(now.told()));
+            settings::ruled(tx, &before, &now)
+        })?;
+    }
+    Ok(now.told())
+}
+
+pub fn forbids(rule: Rule) -> bool {
+    read().forbids(rule)
+}
+
+/// Refuses what a rule forbids.
+pub fn check(rule: Rule) -> Result<()> {
+    let rules = read();
+    if rules.forbids(rule) { Err(rules.refusal(rule)) } else { Ok(()) }
+}
+
+/// The rule that closes a method, whoever calls it. A method whose rule depends on what is asked for asks by itself.
+pub fn closing(method: &str) -> Option<Rule> {
+    CLOSED.iter().find(|(name, _)| *name == method).map(|(_, rule)| *rule)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_closed_method_is_one_of_ours() {
+        let routes = crate::routes();
+        for (method, rule) in CLOSED {
+            assert_eq!(routes.closed_by(method), Some(rule), "{method}");
+        }
+    }
+}

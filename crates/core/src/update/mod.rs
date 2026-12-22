@@ -27,7 +27,7 @@ use crate::{
 use anyhow::ensure;
 use api::{
     Time,
-    policy::{Block, UpdateRule},
+    policy::Rule,
     update::{
         Cancel, Changed, Channel, Everything, EverythingParams, Follow, FollowParams, Get, Install, InstallParams,
         Mode, NotStarted, Started, Status, StatusParams,
@@ -124,7 +124,7 @@ pub fn settle(app: &'static App) -> Result<()> {
 
 async fn get(Ctx { app, .. }: Ctx, StatusParams { refresh }: StatusParams) -> Result<Status> {
     if refresh {
-        allowed("Looking for updates of Boite")?;
+        policy::check(Rule::UpdatesServer)?;
         app.write(look)?;
         looked(app).await;
     } else if app.read(|view| is_due(view))? {
@@ -141,7 +141,7 @@ async fn looked(app: &App) {
 fn is_due(db: &Db) -> Result<bool> {
     let Kept { checked_at, .. } = db.document(KEPT)?;
     let is_old = checked_at.is_none_or(|last| last + EVERY <= Time::now());
-    Ok(is_old && allowed("").is_ok())
+    Ok(is_old && !policy::forbids(Rule::UpdatesServer))
 }
 
 /// It is time to look. With nobody there, whoever comes next asks for it.
@@ -154,12 +154,12 @@ fn look(tx: &mut Tx) -> Result<()> {
 }
 
 fn install(tx: &mut Tx, version: String) -> Result<Status> {
-    allowed("Updating Boite")?;
+    policy::check(Rule::UpdatesServer)?;
     step(tx, Event::Install(version))
 }
 
 async fn follow(Ctx { app, .. }: Ctx, FollowParams { channel, consent }: FollowParams) -> Result<Status> {
-    allowed("Choosing a channel")?;
+    policy::check(Rule::UpdatesServer)?;
     if app.update.source.is_none() {
         refuse!("Boite does not update itself on this machine, so it has no channel to choose.");
     }
@@ -186,14 +186,6 @@ async fn everything(Ctx { app, .. }: Ctx, params: EverythingParams) -> Result<St
     let refused = params.server.and_then(|version| app.write(|tx| install(tx, version)).err());
     let server_error = refused.map(|error| error.problem().message);
     Ok(Started { agents, failed, server: app.read(|view| status(view, app))?, server_error })
-}
-
-fn allowed(what: &str) -> Result<()> {
-    let policy = policy::read();
-    if policy.values.updates.server == Some(UpdateRule::Off) {
-        return Err(policy::refusal(what, Block { policy: "updates.server".into(), file: policy.file }));
-    }
-    Ok(())
 }
 
 /// The channel of this very build.

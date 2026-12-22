@@ -15,6 +15,7 @@ use crate::{
     disk::write_whole,
     error::{Error, Result, refuse},
     limits::Haste,
+    policy,
     providers::Provider,
     router::{Ctx, Routes},
     settings::{set, settings},
@@ -24,6 +25,7 @@ use crate::{
 use agents::{Env, Session};
 use api::{
     gateway::{Configure, ConfigureParams, Quotas, SetEnabled, SetEnabledParams},
+    policy::Rule,
     settings::{ProxyKind, Settings, SubscriptionProxy},
 };
 use hyper::{Request, StatusCode, header::AUTHORIZATION};
@@ -105,6 +107,9 @@ fn configure(tx: &mut Tx, ConfigureParams { subscription_proxy, key }: Configure
         };
         if !text.as_ref().is_none_or(is_token) {
             return Err(Error::Invalid("The key must be a token without spaces.".into()));
+        }
+        if text.is_some() {
+            policy::check(Rule::Gateway)?;
         }
         is_new = tx.document::<Key>(KEY)?.text != text;
         if is_new {

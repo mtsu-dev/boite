@@ -5,9 +5,10 @@ use super::{
     news::{BaseRun, Reading, Run, RunState},
     remarks::{Remark, RemarkKind},
 };
-use crate::error::Error;
+use crate::{error::Error, policy};
 use api::{
     Time,
+    policy::Rule,
     pulls::{LinkedPullRequest, PauseReason, PullState, Queue},
 };
 use serde_json::Value;
@@ -225,6 +226,7 @@ async fn ask(repository: &Repository, query: &str, texts: &[(&str, &str)], other
 }
 
 async fn gh(host: &str, args: &[String]) -> Answer<Value> {
+    policy::check(Rule::PullRequests).map_err(|error| unreachable(error.problem().message))?;
     let Some(program) = host::locate("gh") else {
         return Err(unreachable("The GitHub CLI is not installed. Install `gh`, then run `gh auth login`."));
     };

@@ -7,9 +7,11 @@ use crate::{
 };
 use api::{
     Empty, Method,
+    gateway::SetEnabled,
+    group::Create,
     installs::{Install, Update, Updates, UpdatesParams},
-    policy::{self, Policy, UpdateRule},
-    providers, turns,
+    policy::{self, Policy, Rule},
+    providers, settings, turns,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -35,7 +37,7 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
     let env = [("HOME", at("home")), ("PATH", at("bin")), ("BOITE_POLICY_FILE", at("policy.json"))];
     let mut core = Core::start_with(&folder, env).await;
     let free = core.call::<policy::Get>(Empty {}).await;
-    assert_eq!((free.present, free.file, free.locked.len()), (false, Some(at("policy.json")), 0));
+    assert_eq!((free.present, free.file, free.locked.len()), (false, at("policy.json"), 0));
     let thread = core.thread_with(&folder, "one").await;
     let turn = core.prompt(thread.id, "hello").await;
     core.finished(turn.id).await;
@@ -47,10 +49,8 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
     assert!(message.starts_with("one is blocked by your organization's policy"), "{message}");
     assert_eq!(data, json!({ "disabled": true, "policy": "providers.allow", "file": at("policy.json") }));
     let Policy { locked, values, problems, .. } = core.call::<policy::Get>(Empty {}).await;
-    assert_eq!(
-        (locked, values.updates.agents),
-        (vec!["updates.agents".into(), "providers.allow".into()], Some(UpdateRule::Off))
-    );
+    assert_eq!(locked, [Rule::UpdatesAgents, Rule::ProvidersAllow]);
+    assert_eq!(json!(values), json!({ "providers": { "allow": ["two"] }, "updates": { "agents": "off" } }));
     assert_eq!(problems.iter().map(|problem| &*problem.field).collect::<Vec<_>>(), ["telemetry"]);
     let listing = core.hear::<providers::Updated>(|event| listed(&event.0, "one")["enabled"] == false).await.0;
     assert_eq!(listed(&listing, "one")["policy"]["policy"], "providers.allow");
@@ -72,5 +72,46 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
     fs::remove_file(&file).unwrap();
     let turn = core.prompt(thread.id, "again").await;
     core.finished(turn.id).await;
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_the_administrator_decides_is_no_setting_of_the_person() {
+    let folder = Folder::new();
+    let file = folder.path().join("policy.json");
+    let mut core = Core::start_with(&folder, [("BOITE_POLICY_FILE", file.to_string_lossy())]).await;
+    let set = |patch: Value| patch.as_object().unwrap().clone();
+    let at =
+        |address: &str| json!({ "enabled": true, "kind": "cliproxyapi", "baseUrl": address, "dashboardUrl": address });
+    core.call::<settings::Set>(set(
+        json!({ "autoInstallUpdates": true, "subscriptionProxy": at("http://127.0.0.1:9/") }),
+    ))
+    .await;
+
+    // Nobody has to ask for it to count.
+    let rules = json!({
+        "updates": { "app": "check" }, "gateway": { "allowedBaseUrls": ["https://gw.example"] },
+        "network": { "groups": false, "lan": false },
+    });
+    fs::write(&file, rules.to_string()).unwrap();
+    let is_on = |settings: &settings::Settings| {
+        (settings.auto_install_updates, settings.subscription_proxy.as_ref().unwrap().enabled)
+    };
+    core.hear::<settings::Updated>(|event| is_on(&event.0) == (false, false)).await;
+    let refusals = [
+        refused::<settings::Set>(&core, json!({ "listenOnLan": true })).await,
+        refused::<settings::Set>(&core, json!({ "autoInstallUpdates": true })).await,
+        refused::<settings::Set>(&core, json!({ "subscriptionProxy": at("https://gw.example.org") })).await,
+        refused::<SetEnabled>(&core, json!({ "enabled": true })).await,
+        refused::<Create>(&core, json!({ "name": "Home" })).await,
+    ];
+    let named = refusals.map(|(_, data)| data["policy"].as_str().unwrap().to_string());
+    let gateway = "gateway.allowedBaseUrls";
+    assert_eq!(named, ["network.lan", "updates.app", gateway, gateway, "network.groups"]);
+
+    // A client that gives back what it was told changes nothing of what the person chose.
+    core.call::<settings::Set>(set(json!({ "autoInstallUpdates": false, "focusGuard": false }))).await;
+    fs::remove_file(&file).unwrap();
+    core.hear::<settings::Updated>(|event| is_on(&event.0) == (true, true)).await;
     core.stop().await;
 }
