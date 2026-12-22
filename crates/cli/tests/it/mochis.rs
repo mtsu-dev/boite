@@ -21,7 +21,7 @@ use api::{
 use serde_json::{Value, json};
 
 /// A mochi that has introduced itself. What it is told goes by at once.
-async fn born(core: &mut Core, folder: &Folder, name: &str) -> (MochiId, ThreadId) {
+pub async fn born(core: &mut Core, folder: &Folder, name: &str) -> (MochiId, ThreadId) {
     let other = core.thread(folder).await;
     let selection = json!({ "providerId": "echo", "accountId": other.account_id, "model": null, "effort": null,
         "permissionMode": "default" });
@@ -34,12 +34,12 @@ async fn born(core: &mut Core, folder: &Folder, name: &str) -> (MochiId, ThreadI
     (id, thread)
 }
 
-async fn snapshot(core: &Core) -> Snapshot {
+pub async fn snapshot(core: &Core) -> Snapshot {
     core.call::<Get>(GetParams::default()).await
 }
 
 /// What is shown of the mochis, once it is so.
-async fn until(core: &mut Core, is_so: impl Fn(&Snapshot) -> bool) -> Snapshot {
+pub async fn until(core: &mut Core, is_so: impl Fn(&Snapshot) -> bool) -> Snapshot {
     loop {
         let shown = snapshot(core).await;
         if is_so(&shown) {
@@ -50,7 +50,7 @@ async fn until(core: &mut Core, is_so: impl Fn(&Snapshot) -> bool) -> Snapshot {
 }
 
 /// The next turn of a conversation that nobody asked for, once it is over, with what its agent was told.
-async fn woken(core: &mut Core, thread: ThreadId, operation: Operation) -> (Turn, String) {
+pub async fn woken(core: &mut Core, thread: ThreadId, operation: Operation) -> (Turn, String) {
     let is_it = |ended: &Finished| ended.0.thread_id == thread && ended.0.execution.operation == Some(operation);
     let turn = core.hear::<Finished>(is_it).await.0;
     let told = core.messages(thread).await.into_iter().find(|message| message.head.turn_id == turn.id).unwrap();
@@ -58,27 +58,27 @@ async fn woken(core: &mut Core, thread: ThreadId, operation: Operation) -> (Turn
 }
 
 /// The core goes away, what was to come later is due, and it comes back.
-async fn back_later(core: Core, folder: &Folder, change: &str) -> Core {
+pub async fn back_later(core: Core, folder: &Folder, change: &str) -> Core {
     core.crash().await;
     folder.journal().execute_batch(change).unwrap();
     Core::start(folder).await
 }
 
-async fn routine(core: &Core, id: MochiId, schedule: Value, prompt: &str) -> Routine {
+pub async fn routine(core: &Core, id: MochiId, schedule: Value, prompt: &str) -> Routine {
     let value = json!({ "agentId": id, "name": "Look", "prompt": prompt, "schedule": schedule, "enabled": true,
         "nextAt": null, "lastTurnId": null, "lastScheduledAt": null, "check": null });
     ask::<routines::Save>(core, json!({ "value": value })).await
 }
 
 /// The moment of a routine went by.
-fn missed(routine: &Routine) -> String {
+pub fn missed(routine: &Routine) -> String {
     format!(
         "UPDATE timers SET at = 0 WHERE what LIKE '%{0}%'; UPDATE routines SET data = json_set(data, '$.nextAt', 1) WHERE id = '{0}'",
         routine.id
     )
 }
 
-fn count(folder: &Folder, sql: &str) -> i64 {
+pub fn count(folder: &Folder, sql: &str) -> i64 {
     folder.journal().query_row(sql, [], |row| row.get(0)).unwrap()
 }
 
@@ -220,11 +220,6 @@ async fn a_conversation_on_its_desk_tells_it_how_it_ended() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;
     let (id, thread) = born(&mut core, &folder, "Pixel").await;
-    let mut config = json!(core.call::<GetConfig>(MochiParams { agent_id: id }).await);
-    config["eventWakes"] = json!(true);
-    let revision = snapshot(&core).await.profiles[0].revision;
-    ask::<Configure>(&core, json!({ "agentId": id, "expectedRevision": revision, "config": config })).await;
-
     let other = core.thread(&folder).await.id;
     let watch = json!({ "agentId": id, "watchThreadId": other, "watched": true });
     assert!(ask::<PutOnDesk>(&core, watch).await.is_some());
@@ -260,6 +255,12 @@ async fn it_leads_the_conversations_it_starts() {
     core.hear::<Finished>(|ended| ended.0.thread_id == watch.thread_id).await;
     let read = core.messages(watch.thread_id).await;
     assert!(read.iter().any(|message| crate::core::words(&message.parts).contains("Then print again.")));
+    let by = &json!(read)[0]["parts"][0]["startedBy"];
+    assert_eq!(
+        (&by["title"], &by["project"]),
+        (&json!("Pixel"), &json!("project")),
+        "it names the project it works on"
+    );
     core.stop().await;
 }
 
@@ -336,8 +337,10 @@ async fn an_agent_proposes_a_mochi_and_its_person_decides() {
     core.finished(turn.id).await;
 
     let params = json!({ "threadId": thread, "name": "Ink", "instructions": "/slow 0", "projects": ["project"] });
+    assert!(refused::<Create>(&core, params).await.message.contains("no longer entrusted projects"));
+    let params = json!({ "threadId": thread, "name": "Ink", "instructions": "/slow 0", "projects": [] });
     let card = ask::<Create>(&core, params.clone()).await;
-    assert!(matches!(&card.setting, SettingAsk::Bot { projects, .. } if *projects == ["project"]));
+    assert!(matches!(&card.setting, SettingAsk::Bot { projects, .. } if projects.is_empty()));
     assert!(refused::<Create>(&core, params.clone()).await.message.contains("already open"));
     let decline = json!({ "threadId": thread, "questionId": card.question_id, "optionIds": ["refuse"], "text": null });
     ask::<api::questions::Answer>(&core, decline).await;

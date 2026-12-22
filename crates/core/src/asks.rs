@@ -14,6 +14,7 @@ use agents::{About, Ask, Command, Reply};
 use api::{
     DONE, Done, MessageId, QuestionId, RequestId, ThreadId, Time, TurnId,
     messages::{Decision, Head, MessageState, Part, Role},
+    mochi_settings,
     permissions::{self, Permission, Requested, Resolved},
     questions::{self, Answered, AskAnswer, AskParams, Asked, Question, QuestionAnswer, QuestionOption},
     settings::SettingAsk,
@@ -69,9 +70,9 @@ pub fn routes(routes: &mut Routes) {
     });
     routes.write::<questions::Ask>(ask);
     routes.write::<questions::Answer>(|tx, given| {
-        let Question { options, setting, .. } = tx.get::<Held<Question>>(given.question_id)?.asked;
+        let Question { options, setting, agent_setting, .. } = tx.get::<Held<Question>>(given.question_id)?.asked;
         let chosen = &given.answer.option_ids;
-        if setting.is_some() && !options.iter().any(|option| *chosen == [&*option.id]) {
+        if (setting.is_some() || agent_setting.is_some()) && !options.iter().any(|option| *chosen == [&*option.id]) {
             refuse!("What becomes of a setting is not said here: change it, or refuse to.");
         }
         answer(tx, given.question_id, Some(given.answer))
@@ -112,8 +113,7 @@ pub fn open(
     Ask { id: ask, about }: Ask,
 ) -> Result<Part> {
     let created_at = tx.now;
-    // Nobody reads the conversation of a member to answer it.
-    if team::council(tx, thread_id)?.is_some() {
+    if team::is_unattended(tx, thread_id)? {
         let (reply, part) = refused(about, created_at);
         turns::tell(tx, thread_id, &Command::Answer { ask, reply })?;
         return Ok(part);
@@ -150,6 +150,7 @@ pub fn open(
                 multiple,
                 r#async: None,
                 setting: None,
+                agent_setting: None,
                 model_switch: None,
                 created_at,
             };
@@ -170,6 +171,7 @@ pub fn open(
                 started_at: Some(created_at),
                 finished_at: None,
                 setting: None,
+                agent_setting: None,
             }
         }
     })
@@ -197,6 +199,7 @@ fn refused(about: About, now: Time) -> (Reply, Part) {
                 started_at,
                 finished_at,
                 setting,
+                agent_setting: None,
             };
             (Reply::Skipped, part)
         }
@@ -243,12 +246,16 @@ pub fn answer(tx: &mut Tx, question: QuestionId, given: Option<QuestionAnswer>) 
         turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply })?;
     } else if let Some(answer) = given {
         let typed = answer.text.clone().unwrap_or_default();
-        let words = match &held.asked.setting {
-            Some(setting) => asked::words(setting, &answer),
-            None => words(&held.asked.options, answer),
-        };
-        let prompt = format!("> {}\n\n{words}", held.asked.text);
         let thread_id = held.asked.thread_id;
+        let words = match (&held.asked.setting, &held.asked.agent_setting) {
+            (Some(setting), _) => asked::words(setting, &answer),
+            (_, Some(setting)) => mochis::outcome(tx, thread_id, setting, &answer)?,
+            (None, None) => words(&held.asked.options, answer),
+        };
+        if words.eq_ignore_ascii_case("go") {
+            mochis::said_go(tx, thread_id)?;
+        }
+        let prompt = format!("> {}\n\n{words}", held.asked.text);
         let asked = serde_json::from_value(json!({ "threadId": thread_id, "prompt": prompt }))?;
         turns::start_with(tx, asked, &typed, None)?;
     }
@@ -279,8 +286,8 @@ fn words(options: &[QuestionOption], answer: QuestionAnswer) -> String {
 fn ask(tx: &mut Tx, asked: AskParams) -> Result<AskAnswer> {
     const LONGEST: usize = 4000;
     let (text, thread_id) = (asked.text.trim().to_string(), asked.thread_id);
-    if team::council(tx, thread_id)?.is_some() {
-        refuse!("Nobody reads the conversation of a council member. Say in your answer what you could not settle.");
+    if team::is_unattended(tx, thread_id)? {
+        refuse!("Nobody reads this conversation to answer it. Say in your answer what you could not settle.");
     }
     if text.is_empty() || text.chars().count() > LONGEST {
         refuse!("A question has 1 to {LONGEST} characters.");
@@ -304,6 +311,7 @@ pub struct Draw {
     pub allow_text: bool,
     pub multiple: bool,
     pub setting: Option<SettingAsk>,
+    pub agent_setting: Option<mochi_settings::Ask>,
     /// Its answer changes what a conversation runs on.
     pub model_switch: Option<bool>,
 }
@@ -316,7 +324,7 @@ pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> 
     let last =
         "SELECT id FROM turns WHERE thread = ?1 ORDER BY status = 'running' DESC, queued DESC, rowid DESC LIMIT 1";
     let Some(turn_id) = tx.one::<TurnId>(last, [thread_id])? else { refuse!("Nothing was said here yet.") };
-    let Draw { text, options, allow_text, multiple, setting, model_switch } = card;
+    let Draw { text, options, allow_text, multiple, setting, agent_setting, model_switch } = card;
     let (id, r#async, created_at) = (QuestionId::new(), Some(true), tx.now);
     let question = Question {
         id,
@@ -328,6 +336,7 @@ pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> 
         multiple,
         r#async,
         setting,
+        agent_setting,
         model_switch,
         created_at,
     };
@@ -342,6 +351,7 @@ pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> 
         started_at: None,
         finished_at: None,
         setting: question.setting.as_ref().map(serde_json::to_value).transpose()?,
+        agent_setting: question.agent_setting.as_ref().map(serde_json::to_value).transpose()?,
     };
     let head = Head {
         id: MessageId::new(),
@@ -355,7 +365,7 @@ pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> 
     tx.emit(&Asked(question.clone()));
     push::question(tx, &question)?;
     // Its parent cannot answer those.
-    if question.setting.is_none() && model_switch.is_none() {
+    if !question.is_for_owner() {
         team::asked(tx, &question)?;
     }
     mochis::asked(tx, &question)?;

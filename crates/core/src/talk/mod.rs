@@ -10,6 +10,7 @@ mod read;
 mod send;
 mod wait;
 
+pub use directory::last_completed;
 pub use letter::prompt;
 pub use send::post;
 pub use wait::{Waiting, is_awaited};

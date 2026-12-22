@@ -2,7 +2,7 @@
 //! words that an agent keeps from one turn to the next.
 
 use super::config;
-use crate::{council, error::Result, store::Db, workflows};
+use crate::{council, error::Result, mochis, store::Db, workflows};
 use api::{
     team::{Config, Profile},
     threads::Thread,
@@ -21,10 +21,13 @@ const REST: &str =
 - Results return as messages: keep working or end your turn, never poll. Follow: boite delegate list; steer with boite \
     send <id> <text>; boite delegate stop|resume [id].";
 
-/// Nothing for a subagent, which has none and is told so with its task, but for one that sits on a council.
+/// Nothing for a subagent, which has none and is told so with its task, but for one that sits on a council or looks for
+/// a mochi.
 pub fn guide(db: &Db, thread: &Thread) -> Result<Option<String>> {
     if thread.parent_thread_id.is_some() {
-        return Ok(super::council(db, thread.id)?.map(|_| council::MEMBER.into()));
+        let given = super::given(db, thread.id)?;
+        let told = given.council.map(|_| council::MEMBER);
+        return Ok(told.or(given.pass.then_some(mochis::PASS)).map(Into::into));
     }
     let Config { enabled, any_model, profiles, .. } = config(db, thread.id)?;
     if !enabled {

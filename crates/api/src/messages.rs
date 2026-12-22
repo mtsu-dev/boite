@@ -102,6 +102,9 @@ pub enum Part {
         /// The [`SettingAsk`](crate::settings::SettingAsk) it is about, or one of an older Boite that is not known here.
         #[serde(default, skip_serializing_if = "none")]
         setting: Option<Value>,
+        /// The same about a setting of a mochi, an [`Ask`](crate::mochi_settings::Ask).
+        #[serde(default, skip_serializing_if = "none")]
+        agent_setting: Option<Value>,
     },
     /// Its ids are plain text: those of an older Boite look otherwise.
     SecretRequest {

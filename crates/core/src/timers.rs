@@ -69,6 +69,12 @@ pub enum Timer {
     Facts(MochiId),
     /// A routine of a mochi is due.
     Routine(RoutineId),
+    /// The time of a pass of a mochi is up.
+    Pass(ThreadId),
+    /// The turn of a conversation on the desk of a mochi may produce nothing any more.
+    Silence(ThreadId),
+    /// The memories of the mochis are put in order.
+    Night,
     /// The team of Boite may have something new to say.
     Announcements,
     /// Boite may have a new release.
@@ -103,6 +109,9 @@ impl Timer {
             Self::Secrets => secrets::review(tx),
             Self::Facts(mochi) => mochis::consider(tx, mochi),
             Self::Routine(routine) => mochis::due(tx, routine),
+            Self::Pass(thread) => mochis::late(tx, thread),
+            Self::Silence(thread) => mochis::silence(tx, thread),
+            Self::Night => mochis::night(tx),
             Self::Announcements => announcements::due(tx),
             Self::Release => update::due(tx),
         }

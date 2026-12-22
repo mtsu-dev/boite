@@ -1,6 +1,6 @@
 //! What a person says of a mochi: who it is, what it runs on, what it may spend.
 
-use super::{Mochi, household, pictures, put_household, routines, wakes};
+use super::{Mochi, household, pass, pictures, put_household, routines, settings, tidy, wakes};
 use crate::{
     error::{Error, Result, refuse},
     providers::models,
@@ -11,10 +11,9 @@ use api::{
     MochiId, MochiSessionId, ThreadId,
     accounts::Account,
     mochis::{
-        Config, ConfigureParams, Draft, Grant, GrantsParams, Limits, Notify, Opened, Profile, ProjectOf, Rights,
-        SaveParams, Selection, Session, Standing,
+        Config, ConfigureParams, Draft, Grant, GrantsParams, Limits, Notify, Opened, Profile, Rights, SaveParams,
+        Selection, Session, Standing,
     },
-    projects::{Project, ProjectKind},
     providers::Model,
     threads::{ArchiveParams, Thread, TitleSource, UpdateParams},
     turns::Operation,
@@ -22,10 +21,9 @@ use api::{
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 
-const INTRODUCE: &str = "You were just created. Introduce yourself to the user in two sentences. Read your instructions and create the routines they call for (for example \"check every day\" means a daily routine, with `boite mochi schedule`; one that only watches for something gets a \"check\"). Then look at your projects over the last four weeks: their threads (`boite threads`), pull requests and CI; check that something is still open before you call it open. Propose one to three routines that would save the user time, one line each, and create none of them until the user says which. End with what you will do and when.";
+const INTRODUCE: &str = "You were just created. Introduce yourself to the user in two sentences. Read your instructions and create the routines they call for (for example \"check every day\" means a daily routine, with `boite mochi schedule`; one that only watches for something gets a \"check\"). For projects named in your instructions, brain or the user's request only, review the last four weeks of work: their threads (`boite threads`), pull requests and CI; check that something is still open before you call it open. Propose one to three routines that would save the user time, one line each, and create none of them until the user says which. End with what you will do and when.";
 const INSTRUCTIONS_CHANGED: &str = "The user changed your instructions. Check that your routines still match them (`boite mochi routines`, `boite mochi schedule`, `boite mochi unschedule`) and tell the user in one or two lines what changes for them.";
 
-const PROJECTS: usize = 50;
 const ROUTES: usize = 32;
 const GRANTS: usize = 200;
 
@@ -52,7 +50,8 @@ pub fn change(tx: &mut Tx, before: Mochi, seen: u64, given: Map<String, Value>) 
     {
         refuse!("selection.model: default model must be allowed by this agent policy");
     }
-    rewrite(tx, before, draft)
+    let config = before.config.clone();
+    rewrite(tx, before, draft, config)
 }
 
 fn refuse_older(mochi: &Mochi, seen: u64) -> Result<()> {
@@ -88,7 +87,7 @@ pub fn first_rights() -> Rights {
     }
 }
 
-fn checked(tx: &Tx, draft: Draft, before: Option<&Mochi>) -> Result<Draft> {
+pub fn checked(tx: &Tx, draft: Draft, before: Option<&Mochi>) -> Result<Draft> {
     let before = before.map(|mochi| &mochi.profile.own);
     let avatar = text("avatar", &draft.avatar, 40, false)?;
     if avatar.starts_with("img:")
@@ -96,22 +95,6 @@ fn checked(tx: &Tx, draft: Draft, before: Option<&Mochi>) -> Result<Draft> {
         && !pictures::has(tx.app, &avatar)
     {
         refuse!("avatar: {avatar} is no picture this machine holds; import it with agents.picture.put first");
-    }
-    let project_ids = draft.project_ids.unwrap_or_default();
-    if project_ids.len() > PROJECTS || project_ids.iter().collect::<HashSet<_>>().len() != project_ids.len() {
-        refuse!("projectIds: expected at most {PROJECTS} projects, each once");
-    }
-    let had = before.and_then(|before| before.project_ids.as_deref()).unwrap_or_default();
-    for project in &project_ids {
-        match project {
-            ProjectOf::Here(id) if tx.get::<Project>(*id)?.kind == Some(ProjectKind::Drafts) => {
-                refuse!("projectIds: drafts are the user's scratch space and cannot be entrusted to a mochi")
-            }
-            ProjectOf::There(id) if !had.contains(project) => {
-                refuse!("projectIds: {id} is no project of this machine, which is in no group")
-            }
-            ProjectOf::Here(_) | ProjectOf::There(_) => {}
-        }
     }
     if draft.watch_minutes.is_some_and(|minutes| !(5..=1440).contains(&minutes)) {
         refuse!("watchMinutes: expected 5 to 1440 minutes, or null");
@@ -122,7 +105,6 @@ fn checked(tx: &Tx, draft: Draft, before: Option<&Mochi>) -> Result<Draft> {
         instructions: text("instructions", &draft.instructions, 32_000, false)?,
         avatar,
         selection: runnable(tx, draft.selection, before.map(|before| &before.selection))?,
-        project_ids: Some(project_ids),
         pinned: draft.pinned.filter(|pinned| *pinned),
         notify: draft.notify.filter(|notify| *notify != Notify::WhenNeeded),
         rights: rights(draft.rights)?,
@@ -203,6 +185,7 @@ pub fn born(tx: &mut Tx, draft: Draft) -> Result<Mochi> {
     };
     begin(tx, &mut mochi)?;
     routines::morning(tx, id, None)?;
+    tidy::arm(tx)?;
     turns::go_on(tx, mochi.thread(), Operation::Event, INTRODUCE.into(), "Just created")?;
     Ok(mochi)
 }
@@ -240,13 +223,21 @@ pub fn open(tx: &mut Tx, id: MochiId) -> Result<Opened> {
 }
 
 /// Its conversation follows what is said of it.
-fn rewrite(tx: &mut Tx, mut mochi: Mochi, own: Draft) -> Result<Profile> {
+pub fn rewrite(tx: &mut Tx, mut mochi: Mochi, own: Draft, config: Option<Config>) -> Result<Profile> {
+    if let Some(config) = config.as_ref().filter(|config| mochi.config.as_ref() != Some(config)) {
+        team::configure(tx, mochi.thread(), config.subagents.clone())?;
+    }
+    mochi.config = config;
     let before = std::mem::replace(&mut mochi.profile.own, own);
     mochi.profile.revision += 1;
     mochi.profile.updated_at = tx.now;
     tx.put(&mochi)?;
+    settings::changed(tx, mochi.profile.id)?;
     let (own, thread_id) = (&mochi.profile.own, mochi.thread());
     let Some(thread) = tx.find::<Thread>(thread_id)? else { return Ok(mochi.profile) };
+    if own.status != Standing::Active {
+        pass::halt(tx, Some(mochi.profile.id))?;
+    }
     let archived = own.status == Standing::Archived;
     if archived != thread.archived {
         threads::archive(tx, ArchiveParams { thread_id, archived: Some(archived), only_if_idle: false })?;
@@ -283,7 +274,7 @@ pub fn allows(tx: &Tx, mochi: &Mochi, config: &Config, to: &Selection) -> Result
     Ok(is_granted(tx, mochi.profile.id, to)? && config.allowed_routes.iter().any(same))
 }
 
-fn is_granted(tx: &Tx, mochi: MochiId, to: &Selection) -> Result<bool> {
+pub fn is_granted(tx: &Tx, mochi: MochiId, to: &Selection) -> Result<bool> {
     let grants = household(tx)?.grants;
     let of_account = grants.into_iter().find(|grant| grant.account_id == to.account_id);
     Ok(of_account.and_then(|grant| grant.agent_ids).is_none_or(|ids| ids.contains(&mochi)))
@@ -311,12 +302,18 @@ pub fn check_pick(tx: &Tx, asked: &UpdateParams) -> Result<()> {
 }
 
 pub fn configure(tx: &mut Tx, asked: ConfigureParams) -> Result<Profile> {
+    let mochi = tx.get::<Mochi>(asked.agent_id)?;
+    refuse_older(&mochi, asked.expected_revision)?;
+    let config = checked_config(tx, &mochi, asked.config)?;
+    let own = Draft { selection: config.default_route.clone(), ..mochi.profile.own.clone() };
+    rewrite(tx, mochi, own, Some(config))
+}
+
+/// What a person said of what one runs on and may spend, if it can be.
+pub fn checked_config(tx: &Tx, mochi: &Mochi, mut config: Config) -> Result<Config> {
     const LEAST: f64 = 0.01;
     const MOST: f64 = 10_000.0;
-    let mut mochi = tx.get::<Mochi>(asked.agent_id)?;
-    refuse_older(&mochi, asked.expected_revision)?;
     let before = mochi.config();
-    let mut config = asked.config;
     config.default_route = runnable(tx, config.default_route, Some(&before.default_route))?;
     if config.allowed_routes.len() > ROUTES {
         refuse!("allowedRoutes: expected at most {ROUTES} routes");
@@ -340,7 +337,7 @@ pub fn configure(tx: &mut Tx, asked: ConfigureParams) -> Result<Profile> {
             runnable(tx, selection, None)?;
         }
     }
-    if !allows(tx, &mochi, &config, &config.default_route)? {
+    if !allows(tx, mochi, &config, &config.default_route)? {
         refuse!("defaultRoute: default model must be in allowedRoutes");
     }
     if config.daily_budget_usd.is_some_and(|budget| !(LEAST..=MOST).contains(&budget)) {
@@ -349,17 +346,16 @@ pub fn configure(tx: &mut Tx, asked: ConfigureParams) -> Result<Profile> {
     config.daily_budget_usd = config.daily_budget_usd.map(|budget| (budget * 100.0).round() / 100.0);
     config.auto_memory = Some(config.auto_memory != Some(false));
     config.nightly_tidy = config.nightly_tidy.or(before.nightly_tidy);
-    config.event_wakes = config.event_wakes.or(before.event_wakes);
     config.add_projects = config.add_projects.or(before.add_projects);
-    team::configure(tx, mochi.thread(), config.subagents.clone())?;
-    let own = Draft { selection: config.default_route.clone(), ..mochi.profile.own.clone() };
-    mochi.config = Some(config);
-    rewrite(tx, mochi, own)
+    Ok(config)
 }
 
 pub fn set_limits(tx: &mut Tx, limits: Limits) -> Result<Limits> {
     let household = household(tx)?;
     put_household(tx, &super::Household { limits, ..household })?;
+    if limits.paused {
+        pass::halt(tx, None)?;
+    }
     wakes::consider_all(tx)?;
     Ok(limits)
 }

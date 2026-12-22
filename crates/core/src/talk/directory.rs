@@ -50,7 +50,6 @@ fn reachable(db: &Db, id: ThreadId) -> Result<Vec<Contact>> {
 
 pub fn contact(db: &Db, thread: &Thread, config: Config) -> Result<Contact> {
     let project = thread.project_id.map(|project| db.find::<Project>(project)).transpose()?.flatten();
-    let last = "SELECT max(data ->> 'finishedAt') FROM turns WHERE thread = ?1 AND status = 'done'";
     Ok(Contact {
         core_id: HERE.into(),
         thread_id: thread.id,
@@ -64,9 +63,14 @@ pub fn contact(db: &Db, thread: &Thread, config: Config) -> Result<Contact> {
         agent: agent(thread),
         branch: thread.branch.clone(),
         active_at: thread.updated_at,
-        last_completed_at: db.one::<Option<Time>>(last, [thread.id])?.flatten(),
+        last_completed_at: last_completed(db, thread.id)?,
         paused: config.paused,
     })
+}
+
+pub fn last_completed(db: &Db, thread: ThreadId) -> Result<Option<Time>> {
+    let last = "SELECT max(data ->> 'finishedAt') FROM turns WHERE thread = ?1 AND status = 'done'";
+    Ok(db.one::<Option<Time>>(last, [thread])?.flatten())
 }
 
 /// What is put away of its own project, and of the others where it reaches those.

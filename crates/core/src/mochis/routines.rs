@@ -1,9 +1,9 @@
 //! What a mochi does regularly. A routine that is due is a [fact](super::wakes) like another, whose text is its prompt.
 
 use super::{
-    Mochi, called, checks,
+    Mochi, apart, called, checks, pass,
     profile::text,
-    schedule,
+    schedule, settings,
     wakes::{self, Fact},
 };
 use crate::{
@@ -28,7 +28,7 @@ const MOST: usize = 50;
 /// One that ran on its only date is shown for a while.
 const SPENT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const MORNING_TIME: &str = "09:00";
-const MORNING: &str = "Morning brief: at most three short lines, in the user's language. \"For you\": start with overdue items, deadlines today, decisions and blockers. \"Moved\": what changed since yesterday in your projects (pull requests, threads, CI), from `boite threads` and your desk. \"I suggest\": one action. Check what you name. If nothing waits and nothing moved, reply with only `[quiet] <what you checked>`.";
+const MORNING: &str = "Morning brief: at most three short lines, in the user's language. \"For you\": start with overdue items, deadlines today, decisions and blockers. \"Moved\": what changed since yesterday on your desk and in projects named in your instructions or by the user (pull requests, threads, CI), from `boite threads` and your desk. \"I suggest\": one action. Check what you name. If nothing waits and nothing moved, reply with only `[quiet] <what you checked>`.";
 
 impl Row for Routine {
     const TABLE: &'static str = "routines";
@@ -129,6 +129,9 @@ pub fn save(tx: &mut Tx, asked: SaveParams) -> Result<Routine> {
     routine.revision += 1;
     tx.put(&routine)?;
     arm(tx, &routine)?;
+    if routine.builtin.is_some() {
+        settings::changed(tx, routine.agent_id)?;
+    }
     Ok(routine)
 }
 
@@ -204,6 +207,31 @@ pub fn morning(tx: &mut Tx, mochi: MochiId, time: Option<&str>) -> Result<()> {
     save(tx, SaveParams { id: None, expected_revision: None, thread_id: None, value }).map(drop)
 }
 
+fn brief(db: &Db, mochi: MochiId) -> Result<Option<Routine>> {
+    Ok(of(db, mochi)?.into_iter().find(|routine| routine.builtin == Some(Builtin::Morning)))
+}
+
+/// When the morning brief of a mochi comes, if it does.
+pub fn brief_at(db: &Db, mochi: MochiId) -> Result<Option<String>> {
+    Ok(brief(db, mochi)?.filter(|routine| routine.enabled).and_then(|routine| match routine.schedule {
+        Schedule::Daily { time, .. } => Some(time),
+        Schedule::Once { .. } | Schedule::Interval { .. } | Schedule::Monthly { .. } | Schedule::Yearly { .. } => None,
+    }))
+}
+
+/// The brief comes at another time, or no more.
+pub fn move_brief(tx: &mut Tx, mochi: MochiId, time: Option<&str>) -> Result<()> {
+    let Some(routine) = brief(tx, mochi)? else {
+        return time.map_or(Ok(()), |time| morning(tx, mochi, Some(time)));
+    };
+    let mut value = json!({ "enabled": time.is_some() });
+    if let Some(time) = time {
+        value["schedule"] = json!({ "kind": "daily", "time": time, "timezone": schedule::zone() });
+    }
+    let Value::Object(value) = value else { return Ok(()) };
+    save(tx, SaveParams { id: Some(routine.id), expected_revision: None, thread_id: None, value }).map(drop)
+}
+
 pub fn has_brief(db: &Db, mochi: MochiId, besides: TurnId) -> Result<bool> {
     let is_one = |routine: &Routine| {
         routine.builtin == Some(Builtin::Morning) && routine.enabled && routine.last_turn_id != Some(besides)
@@ -227,10 +255,11 @@ pub fn remove(tx: &mut Tx, asked: RoutineParams) -> Result<Removed> {
 
 fn forget(tx: &mut Tx, routine: &Routine) -> Result<()> {
     timers::unset(tx, &Timer::Routine(routine.id))?;
+    apart::forget(tx, routine.id)?;
     tx.execute("DELETE FROM facts WHERE mochi = ?1 AND key = ?2", (routine.agent_id, key(routine.id)))?;
     tx.remove::<Routine>(routine.id)?;
     tx.mochis_changed();
-    Ok(())
+    if routine.builtin.is_some() { settings::changed(tx, routine.agent_id) } else { Ok(()) }
 }
 
 /// Now, because its person asks: neither a pause nor a budget holds it.
@@ -240,10 +269,18 @@ pub fn run(tx: &mut Tx, asked: RunParams) -> Result<Began> {
     }
     let routine = tx.get::<Routine>(asked.routine_id)?;
     let mochi = tx.get::<Mochi>(routine.agent_id)?;
-    if threads::is_busy(tx, mochi.thread())? {
-        refuse!("{} is at work; run the routine once it is free", mochi.name());
-    }
-    let turn_id = wakes::begin(tx, &mochi, Some(&routine))?;
+    let turn_id = if routine.apart == Some(true) {
+        if still_runs(tx, &routine)? {
+            refuse!("routine: a pass of {} still runs; run it again once it ends", routine.name);
+        }
+        let ready = pass::ready(tx, &mochi)?;
+        apart::begin(tx, &mochi, &routine, None, ready)?.id
+    } else {
+        if threads::is_busy(tx, mochi.thread())? {
+            refuse!("{} is at work; run the routine once it is free", mochi.name());
+        }
+        wakes::begin(tx, &mochi, Some(&routine))?
+    };
     turns::remember(tx, Some(&asked.request_id), turn_id)?;
     Ok(Began { turn_id })
 }
@@ -263,8 +300,7 @@ pub fn due(tx: &mut Tx, id: RoutineId) -> Result<()> {
         routine.next_at = schedule::next(&routine.schedule, now);
     })?;
     arm(tx, &routine)?;
-    let last = routine.last_turn_id.map(|turn| tx.find::<Turn>(turn)).transpose()?.flatten();
-    if last.is_some_and(|turn| matches!(turn.status, TurnStatus::Queued | TurnStatus::Running)) {
+    if still_runs(tx, &routine)? {
         return Ok(());
     }
     let mochi = tx.get::<Mochi>(routine.agent_id)?;
@@ -275,8 +311,16 @@ pub fn due(tx: &mut Tx, id: RoutineId) -> Result<()> {
         tx.then(move |app| drop(tokio::spawn(checks::look(app, id))));
         return Ok(());
     }
+    if routine.apart == Some(true) {
+        return apart::due(tx, &mochi, &routine, None);
+    }
     let hint = quiet_run_hint(&mochi, &routine);
     wake(tx, &routine, format!("{}{hint}", routine.prompt), false)
+}
+
+fn still_runs(db: &Db, routine: &Routine) -> Result<bool> {
+    let last = routine.last_turn_id.map(|turn| db.find::<Turn>(turn)).transpose()?.flatten();
+    Ok(last.is_some_and(|turn| matches!(turn.status, TurnStatus::Queued | TurnStatus::Running)))
 }
 
 fn wake(tx: &mut Tx, routine: &Routine, text: String, needs: bool) -> Result<()> {
@@ -284,7 +328,7 @@ fn wake(tx: &mut Tx, routine: &Routine, text: String, needs: bool) -> Result<()>
     wakes::tell(tx, routine.agent_id, fact)
 }
 
-fn came_to(tx: &mut Tx, id: RoutineId, outcome: Outcome) -> Result<()> {
+pub fn came_to(tx: &mut Tx, id: RoutineId, outcome: Outcome) -> Result<()> {
     tx.edit(id, |routine: &mut Routine| routine.last_outcome = Some(outcome)).map(drop)
 }
 
@@ -298,6 +342,10 @@ pub fn looked(tx: &mut Tx, id: RoutineId, found: &checks::Found) -> Result<()> {
         return came_to(tx, id, Outcome::Nothing);
     }
     tx.edit(id, |routine: &mut Routine| routine.check_seen = found.print.clone())?;
+    if routine.apart == Some(true) && !found.failed {
+        let mochi = tx.get::<Mochi>(routine.agent_id)?;
+        return apart::due(tx, &mochi, &routine, Some(found));
+    }
     let text = checks::prompt(&routine.prompt, command, found);
     wake(tx, &routine, text, found.failed)
 }

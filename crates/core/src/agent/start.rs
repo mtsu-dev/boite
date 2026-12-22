@@ -102,13 +102,10 @@ pub async fn start(ctx: Ctx, asked: SpawnThreadParams) -> Result<Spawned> {
 /// The first turn of the new conversation, and a line about it where it was started.
 fn begin(tx: &mut Tx, from: &Thread, id: ThreadId, project: &Project, prompt: String) -> Result<()> {
     let thread = tx.edit(id, |thread: &mut Thread| thread.title_source = TitleSource::User)?;
-    let own = from.project_id.map(|project| tx.get::<Project>(project)).transpose()?;
-    let by = ThreadLink {
-        thread_id: from.id,
-        title: from.title.clone(),
-        project_id: from.project_id,
-        project: own.map(|project| project.name),
-    };
+    // A mochi has no project of its own: its link names the one it works on.
+    let own = from.project_id.map(|own| tx.get::<Project>(own)).transpose()?.unwrap_or_else(|| project.clone());
+    let by =
+        ThreadLink { thread_id: from.id, title: from.title.clone(), project_id: Some(own.id), project: Some(own.name) };
     let told = format!("{}{prompt}", note(&by, from.agent_session_id.is_some()));
     let more = [("displayText".to_string(), json!(prompt)), ("startedBy".to_string(), json!(by))];
     turns::begin_with(tx, &thread, Text { text: told, more: more.into_iter().collect(), ..Text::default() })?;

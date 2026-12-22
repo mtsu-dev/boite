@@ -125,6 +125,14 @@ fn title(subject: &str) -> Option<String> {
     (!words.is_empty()).then(|| answer.to_string())
 }
 
+/// What a pass over the memory of a mochi is to answer, which a JSON string of its prompt says.
+pub fn passed(prompt: &str) -> Option<String> {
+    const PASS: &str = "\"/pass ";
+    let quoted = |(at, _)| serde_json::Deserializer::from_str(&prompt[at..]).into_iter::<String>().next()?.ok();
+    let text = prompt.match_indices(PASS).filter_map(quoted).last()?;
+    Some(text["/pass ".len()..].replace('~', ""))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

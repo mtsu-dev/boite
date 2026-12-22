@@ -31,15 +31,6 @@ pub struct Profile {
     pub own: Draft,
 }
 
-/// A project that a mochi looks after.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum ProjectOf {
-    Here(ProjectId),
-    /// `<machine>/<project>`, of another machine of the group.
-    There(String),
-}
-
 /// All of a profile that its person writes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,8 +45,6 @@ pub struct Draft {
     pub avatar: String,
     pub selection: Selection,
     pub status: Standing,
-    #[serde(default, skip_serializing_if = "none")]
-    pub project_ids: Option<Vec<ProjectOf>>,
     #[serde(default, skip_serializing_if = "none")]
     pub pinned: Option<bool>,
     #[serde(default, skip_serializing_if = "none")]
@@ -128,9 +117,6 @@ pub struct Config {
     pub auto_memory: Option<bool>,
     #[serde(default, skip_serializing_if = "none")]
     pub nightly_tidy: Option<bool>,
-    /// What happens in its projects wakes it, instead of waiting for its next routine.
-    #[serde(default, skip_serializing_if = "none")]
-    pub event_wakes: Option<bool>,
     #[serde(default, skip_serializing_if = "none")]
     pub add_projects: Option<bool>,
     #[serde(default)]
@@ -455,7 +441,6 @@ pub struct Bearings {
     pub domain: String,
     pub instructions: String,
     pub selection: Selection,
-    pub project_ids: Vec<ProjectId>,
 }
 
 /// A card the person agrees with, and the value they chose instead when it is another.
@@ -596,14 +581,6 @@ pub struct TellParams {
 pub struct Told {
     pub agent_id: MochiId,
     pub key: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Reading {
-    pub key: String,
-    pub value: Value,
-    #[serde(default, skip_serializing_if = "none")]
-    pub choices: Option<Vec<Choice>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -34,10 +34,10 @@ cat "$what.json"
 "#;
 
 /// GitHub, as `gh` shows it.
-struct GitHub(PathBuf);
+pub struct GitHub(PathBuf);
 
 impl GitHub {
-    fn new(folder: &Folder) -> Self {
+    pub fn new(folder: &Folder) -> Self {
         let bin = folder.path().join("bin");
         fs::create_dir(&bin).unwrap();
         fs::write(bin.join("gh"), GH).unwrap();
@@ -49,7 +49,7 @@ impl GitHub {
         github
     }
 
-    async fn core(&self, folder: &Folder) -> Core {
+    pub async fn core(&self, folder: &Folder) -> Core {
         let path = format!("{}:{}", self.0.display(), env::var("PATH").unwrap());
         Core::start_with(folder, [("PATH", path), ("GH_HOST", String::new())]).await
     }
@@ -68,7 +68,7 @@ impl GitHub {
         );
     }
 
-    fn show(&self, pull: &Value) {
+    pub fn show(&self, pull: &Value) {
         let found = json!({ "data": { "viewer": { "login": "ada" }, "repository": { "pullRequest": pull } } });
         self.answer(&format!("pull-{}.json", pull["number"]), &found.to_string());
     }
@@ -85,7 +85,7 @@ fn url(number: u32) -> String {
 }
 
 /// A pull request that is open, with whatever is particular about it.
-fn pull(number: u32, more: Value) -> Value {
+pub fn pull(number: u32, more: Value) -> Value {
     let mut pull = json!({
         "number": number, "url": url(number), "title": format!("Change {number}"), "state": "OPEN", "isDraft": false,
         "headRefName": format!("work-{number}"), "baseRefName": "main", "isCrossRepository": false,
@@ -109,7 +109,7 @@ async fn ask<M: Method>(core: &Core, params: Value) -> M::Answer {
     core.call::<M>(serde_json::from_value(params).unwrap()).await
 }
 
-async fn link(core: &Core, thread: ThreadId, number: u32) {
+pub async fn link(core: &Core, thread: ThreadId, number: u32) {
     ask::<pulls::Link>(core, json!({ "threadId": thread, "url": url(number) })).await;
 }
 

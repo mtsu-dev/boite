@@ -1,6 +1,11 @@
 //! What a [mochi](crate::mochis) does regularly, and when.
 
-use crate::{AGENT, MochiId, OWNER, RoutineId, ThreadId, Time, TurnId, call::methods, mochis::Began, none};
+use crate::{
+    AGENT, DEVICE, MochiId, OWNER, RoutineId, ThreadId, Time, TurnId,
+    call::methods,
+    mochis::{Began, Who},
+    none,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -94,6 +99,8 @@ methods! {
     Remove = "agents.routine.remove" (RoutineParams) -> Removed, AGENT;
     /// Now, whatever its schedule says.
     Run = "agents.routine.run" (RunParams) -> Began, OWNER;
+    /// What the runs of one routine found, or the last run of each.
+    Checkpoints = "agents.checkpoints" (CheckpointsParams) -> Vec<Checkpoint>, DEVICE | AGENT;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -127,4 +134,34 @@ pub struct Removed {
 pub struct RunParams {
     pub routine_id: RoutineId,
     pub request_id: String,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckpointsParams {
+    #[serde(flatten)]
+    pub who: Who,
+    #[serde(default, skip_serializing_if = "none")]
+    pub routine_id: Option<RoutineId>,
+}
+
+/// What a run of a routine apart left for the next.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Checkpoint {
+    pub routine_id: RoutineId,
+    /// None once the routine is gone.
+    pub routine_name: Option<String>,
+    pub path: String,
+    pub at: Time,
+    pub outcome: Noticed,
+    #[serde(default, skip_serializing_if = "none")]
+    pub text: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Noticed {
+    Quiet,
+    Finding,
 }

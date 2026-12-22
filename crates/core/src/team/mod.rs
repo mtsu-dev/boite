@@ -70,6 +70,9 @@ pub struct Given {
     /// The council on which it sits.
     #[serde(default)]
     council: Option<CouncilId>,
+    /// Whether it is a pass of a mochi, whose core waits for it.
+    #[serde(default)]
+    pass: bool,
     /// What its worktree had that was new, when it last ended.
     left: Option<Left>,
 }
@@ -94,6 +97,12 @@ pub fn step(db: &Db, child: ThreadId) -> Result<Option<StepOf>> {
 /// The council on which a conversation sits.
 pub fn council(db: &Db, child: ThreadId) -> Result<Option<CouncilId>> {
     Ok(given(db, child)?.council)
+}
+
+/// Whether nobody reads a conversation to answer it: that of a member of a council, or a pass of a mochi.
+pub fn is_unattended(db: &Db, child: ThreadId) -> Result<bool> {
+    let given = given(db, child)?;
+    Ok(given.pass || given.council.is_some())
 }
 
 fn config(db: &Db, root: ThreadId) -> Result<Config> {
@@ -135,11 +144,11 @@ pub fn changed(tx: &mut Tx, root: ThreadId) {
     tx.then(|app| app.stirred.notify_waiters());
 }
 
-/// Those that work for `root`. Who sits on its councils is not among them.
+/// Those that work for `root`. Who sits on its councils is not among them, nor is a pass of a mochi.
 fn children(db: &Db, root: ThreadId) -> Result<Vec<Thread>> {
     let filter = "WHERE parent = ?1 AND NOT archived AND data ->> 'councilId' IS NULL AND NOT EXISTS
                     (SELECT 1 FROM documents WHERE id = 'child/' || threads.id
-                       AND documents.data ->> 'council' IS NOT NULL)
+                       AND (documents.data ->> 'council' IS NOT NULL OR documents.data ->> 'pass'))
                   ORDER BY data ->> 'createdAt', rowid";
     db.rows(filter, [root])
 }

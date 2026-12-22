@@ -15,6 +15,9 @@
 //! to leave once its input is closed. It offers the models of `BOITE_ECHO_MODELS`, and pauses for `BOITE_ECHO_PACE`
 //! between words when nobody says `/slow`, 15 ms without it.
 //!
+//! A prompt that quotes `"/pass <text>"` as JSON, as those of a pass over the memory of a mochi quote what was said, is
+//! answered with that text. A `~` in it is left out of the answer, which may so quote words that nobody said.
+//!
 //! The end-to-end suite speaks to it as to the test agent of the TypeScript core, with words in brackets anywhere in
 //! a line. `BRACKETS` in `prompt.rs` says which directive each one is. A prompt that has any also takes what is added
 //! to its turn.

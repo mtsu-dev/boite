@@ -272,11 +272,27 @@ A mochi is a row of `mochis` that owns one ordinary conversation, whose row says
   if it could not.
 - A routine that is due is a fact whose text is its prompt. Its next moment is
   `schedule::next`, and is set before anything else happens.
-- `desk.rs` turns what happens in the conversations it follows into facts.
+- `desk.rs` turns what happens in the conversations it follows into facts. Those
+  are the only ones it hears of. It acts in all the others too, but for the
+  drafts (`desk::leads`): a mochi is given no projects.
 - Its memory, notebooks and open list are files in its folder (`folder.rs`). The
   disk is the truth: they are read when needed and never copied in the journal.
 - `told.rs` puts who it is in front of a prompt: whole in a new session and
   after a compaction, then only what changed.
+- What is done beside its conversation is a pass (`pass.rs`): a child with a
+  purpose, a bound of time and nobody to ask, started in the transaction that
+  needs it. A row of `passes` lives as long as it does. A routine apart may call
+  what `pass::READS` lists; the memory and the tidy have no tool at all and
+  answer with files, which the core reads, checks and writes. What a pass
+  changed in the folder by itself is put back from the hashes taken before.
+- `rewrite.rs` is the one way an answer becomes files: a quote nobody said is
+  dropped, and an answer that forgets most of the memory is refused whole.
+  Before a night (`Timer::Night`) writes, `copies.rs` keeps the files under
+  their hash. An undo puts them back, unless somebody wrote there since.
+- `settings.rs` holds the cards on which an agent asks to change a setting of a
+  mochi. A value is tried on the mochi before its card is drawn, and all that
+  changes a mochi calls `settings::changed`, which closes the cards it settles.
+- `resident.rs` is what a mochi does in the conversations it leads, and signs.
 
 ## What is not sent yet
 

@@ -2,7 +2,7 @@
 
 use super::{
     BARE, Input, Output,
-    prompt::{Step, aside, spoken, steps},
+    prompt::{Step, aside, passed, spoken, steps},
 };
 use api::{
     Time,
@@ -49,7 +49,13 @@ pub fn run() {
     }
     while let Ok(input) = agent.inputs.recv() {
         match input {
-            Input::Prompt(prompt) => agent.turn(&if bare { aside(&prompt) } else { steps(&prompt) }),
+            Input::Prompt(prompt) => match passed(&prompt) {
+                Some(text) => {
+                    say(&Output::Text(text));
+                    say(&Output::Done { words: 0 });
+                }
+                None => agent.turn(&if bare { aside(&prompt) } else { steps(&prompt) }),
+            },
             Input::Compact => {
                 say(&Output::Compacted { before: None, after: 10 });
                 say(&Output::Done { words: 0 });

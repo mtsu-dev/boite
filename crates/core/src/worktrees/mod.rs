@@ -4,7 +4,7 @@
 
 mod make;
 
-pub use make::{Made, New, add, name_branch, place, ready};
+pub use make::{Made, New, add, name_branch, place, ready, recover};
 
 use crate::{
     App,
@@ -46,7 +46,7 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Remove, _>(remove);
     routes.call::<Recoveries, _>(recoveries);
     routes.call::<Cleanup, _>(cleanup);
-    routes.call::<RecoverFolder, _>(make::recover);
+    routes.call::<RecoverFolder, _>(recover);
 }
 
 /// The worktrees of a project that are `wanted`, and never the one it is itself.

@@ -24,9 +24,9 @@ use api::{
 use std::{fs, path::Path, time::SystemTime};
 use unicode_normalization::UnicodeNormalization;
 
-const FOLDER: &str = "notebooks";
-const MOST: usize = 30;
-const LONGEST: usize = 32_000;
+pub const FOLDER: &str = "notebooks";
+pub const MOST: usize = 30;
+pub const LONGEST: usize = 32_000;
 const ABOUT: usize = 100;
 
 pub fn list(view: &View, who: Who) -> Result<Shelf> {
@@ -36,7 +36,7 @@ pub fn list(view: &View, who: Who) -> Result<Shelf> {
 }
 
 /// Those of a mochi, by name. A file whose name no notebook could have is not one.
-fn all(brain: &Path) -> Result<Vec<Notebook>> {
+pub fn all(brain: &Path) -> Result<Vec<Notebook>> {
     let Ok(files) = fs::read_dir(brain.join(FOLDER)) else { return Ok(vec![]) };
     let mut found = vec![];
     for file in files {
@@ -80,7 +80,7 @@ fn subject(name: &str, text: &str) -> String {
 }
 
 /// The name a notebook has for what an agent typed: a file on any machine.
-fn named(typed: &str) -> Result<String> {
+pub fn named(typed: &str) -> Result<String> {
     const LETTERS: usize = 40;
     let words: String = typed.trim().nfc().flat_map(char::to_lowercase).collect();
     let name = words.split_whitespace().collect::<Vec<_>>().join("-");

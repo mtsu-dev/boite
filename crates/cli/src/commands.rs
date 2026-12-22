@@ -2,8 +2,8 @@
 //! [`COMMANDS`], which also is the help.
 
 use crate::{
-    args::Args, ask, browser, council, delegate, design, logs, mochi, place, pulls, report, secrets, settings, show,
-    talk, threads, todos, view, workflow,
+    args::Args, ask, browser, council, delegate, design, logs, mochi, place, pulls, report, resident, secrets,
+    settings, show, talk, threads, todos, view, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{Method, ThreadId, agent::env as names};
@@ -46,10 +46,14 @@ const COMMANDS: &[Command] = commands! {
     "thread new" "<project> <prompt> [--title <t>] [--worktree] [--request-id <id>] [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>]"
         ["--title" "--worktree" "--request-id" "--model" "--effort" "--speed" "--context" "--keep" "--drop" "--tools" "--rules" "--rules-file"]
         threads::new, "start an independent thread; its first answer comes back to you as a message";
-    "thread show" "<id>" [] threads::show, "state, questions, permissions and last answer (owner only)";
-    "thread rename|title" "<id> <title>" [] threads::rename, "give a thread another title (owner only)";
+    "thread show" "<id>" [] threads::show, "state, questions, permissions and last answer; for an agent, of a thread its mochi leads";
+    "thread rename|title" "<id> <title>" [] threads::rename, "give a thread another title; for an agent, one its mochi leads";
     "thread done" "[<id>] [--now]" ["--now"] threads::done, "put a thread that is not at work in Done; yours when this turn ends and the user has read the answer";
     "thread unarchive" "<id>" [] talk::unarchive, "reopen a thread that was put away, without a message to it";
+    "thread archive" "<id>" [] resident::archive, "put a thread away, for a mochi that leads it";
+    "thread stop" "<id>" [] resident::stop, "stop what goes on in a thread, for a mochi that leads it";
+    "thread recover" "<id> check|worktree|folder <project>" [] resident::recover, "give a thread whose folder is gone another one, for a mochi that leads it";
+    "answer" "<thread-id> <question-id> <option or text ...> [--skip]" ["--skip"] resident::answer, "answer a question of a thread its mochi leads, or skip it";
     "thread model" "[<provider/model>] [--effort <level>] [--thread <id>] [--now]" ["--effort" "--now"] talk::model, "what a thread runs on, or a switch from its next turn; --now for a subagent";
     "delegate models" "[--refresh]" ["--refresh"] delegate::models, "the models, reasoning levels and speeds a subagent can use";
     "delegate spawn" "<brief> [--model <provider/model>] [--effort <level>] [--speed <tier>] [--profile <id>] [--title <t>] [--worktree] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>] [--request-id <id>]"
@@ -134,6 +138,9 @@ const COMMANDS: &[Command] = commands! {
     "settings" "[key|page]" [] settings::list, "the settings of Boite and their values: for an agent, those it may ask about";
     "settings request" "<key> <value> --why <reason>" ["--why"] settings::request, "ask the user to change one on a card: the outcome arrives as a message";
     "settings open" "<page>[#card] --why <reason>" ["--why"] settings::open, "point the user at a page of the settings";
+    "settings mochi" "[key] [--mochi <name>]" ["--mochi"] mochi::settings, "the settings of a mochi, yours without --mochi";
+    "settings mochi request" "<key> <value> --why <reason> [--mochi <name>]" ["--why" "--mochi"] mochi::request, "ask the user to change one on a card: the outcome arrives as a message";
+    "settings mochi picture" "<image> [--mochi <name>]" ["--mochi"] mochi::picture, "give a mochi a face, at once";
     "logs" "[list] [--min-level <l>] [--since <30m|2h|1d>] [--search <text>] [--origin core|shell|ui] [--limit <n>] [--mine] [--level <l>] [--turn <id>] [--anonymize]" ["--min-level" "--since" "--search" "--origin" "--limit" "--mine" "--level" "--turn" "--anonymize"] logs::list, "what Boite says of itself, the oldest first; --mine is for an agent, --level, --turn and --anonymize for the owner";
     "logs problems" "[--since <1d>]" ["--since"] logs::problems, "warnings and errors, one line for each kind, and the threads they are about";
     "logs export" "[--out <file>] [--since <1d>] [--focus <thread>]" ["--out" "--since" "--focus"] logs::export, "one file a developer can read, without what is personal";
@@ -160,11 +167,14 @@ const COMMANDS: &[Command] = commands! {
     "mochi routines" "" [] mochi::routines, "your routines";
     "mochi schedule" "<json>" [] mochi::schedule, "make a routine, or change the fields given of the one whose id is given";
     "mochi unschedule" "<routine-id>" [] mochi::unschedule, "remove a routine";
+    "mochi checkpoints" "[routine-id]" [] mochi::checkpoints, "what your routines run apart left at their last run, or one of them";
+    "mochi tidy" "" [] mochi::tidy, "what the last nights did to your memory";
+    "mochi tidy undo" "[time] [--force]" ["--force"] mochi::undo_tidy, "put the files of one night back as they were";
     "mochi watch" "<thread-id>" [] mochi::watch, "put a thread on your desk";
     "mochi unwatch" "<thread-id>" [] mochi::unwatch, "take a thread off your desk";
     "mochi new-session" "[--note <what to carry over>]" ["--note"] mochi::new_session, "start a fresh conversation once this turn ends";
-    "settings mochi create" "<name> [--domain <what for>] [--instructions <text>] [--model <provider/model>] [--effort <level>] [--projects <p,p>]"
-        ["--domain" "--instructions" "--model" "--effort" "--projects"] mochi::create, "ask the user to create a mochi";
+    "settings mochi create" "<name> [--domain <what for>] [--instructions <text>] [--model <provider/model>] [--effort <level>]"
+        ["--domain" "--instructions" "--model" "--effort"] mochi::create, "ask the user to create a mochi";
     "state" "[version|inbox]" [] place::state, "what the user sees in Boite, read-only";
 };
 

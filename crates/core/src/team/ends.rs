@@ -4,7 +4,7 @@ use super::{Given, Left, changed, count, given, is_held, post, view};
 use crate::{
     App, asks, background, council,
     error::{Result, log},
-    goals, letters, messages,
+    goals, letters, messages, mochis,
     store::Tx,
     timers::{self, Timer},
     turns, workflows, worktrees,
@@ -53,10 +53,11 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
     if let Some(wake) = &thread.wake {
         left.push(wake.reason.clone().unwrap_or_else(|| "a scheduled wake".into()));
     }
-    // A step or a member that gave its answer needs nothing more, and its run or its council waits for it.
+    // A pass, a step or a member that gave its answer needs nothing more, and its run or its council waits for it.
     if !left.is_empty()
         && match given(tx, thread.id)? {
             Given { step: Some(step), .. } => workflows::has_answered(tx, &step, turn)?,
+            Given { pass: true, .. } => true,
             Given { council, .. } => council.is_some() && council::has_answered(tx, turn)?,
         }
     {
@@ -130,7 +131,10 @@ fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
     let Some(parent) = child.parent_thread_id.map(|parent| tx.find::<Thread>(parent)).transpose()?.flatten() else {
         return Ok(());
     };
-    let Given { step, council, left, .. } = given(tx, child.id)?;
+    let Given { step, council, pass, left, .. } = given(tx, child.id)?;
+    if pass {
+        return mochis::pass_ended(tx, turn);
+    }
     if let Some(council) = council {
         return council::ended(tx, council, turn, child);
     }

@@ -13,6 +13,7 @@ use crate::{
     App, Caller,
     error::{Error, Result, log},
     hub::{ClientId, Frame, To},
+    mochis,
     store::{Tx, View},
     stub,
 };
@@ -148,6 +149,19 @@ fn named(params: Option<&RawValue>) -> Option<ThreadId> {
 }
 
 impl App {
+    /// Refuses what is not for its caller.
+    fn check(&'static self, caller: Caller, route: &Route, (method, params): (&str, Option<&RawValue>)) -> Result<()> {
+        if !caller.may(route.callers) {
+            let whom = if caller.is_guest() { "for the owner only" } else { "not for you to call" };
+            return Err(Error::Unauthorized(format!("{method} is {whom}.")));
+        }
+        let Caller::Agent(own) = caller else { return Ok(()) };
+        if named(params) != Some(own) {
+            return Err(Error::Unauthorized("An agent speaks for its own conversation only.".into()));
+        }
+        self.read(|view| mochis::refuse_call(view, own, method))
+    }
+
     /// Answers one request of a client.
     pub fn dispatch(&'static self, caller: Caller, client: ClientId, request: Request) {
         let id = request.id.unwrap_or_else(|| to_raw_value(&()).expect("null"));
@@ -161,15 +175,10 @@ impl App {
         let call = Call { app: self, caller, client, reply, params: masked.as_deref().or(request.params) };
         let started = Instant::now();
         let done = match self.routes.0.get(&*request.method) {
-            Some(route) if !caller.may(route.callers) => {
-                let whom = if caller.is_guest() { "for the owner only" } else { "not for you to call" };
-                Err(Error::Unauthorized(format!("{} is {whom}.", request.method)))
-            }
-            Some(_) if matches!(caller, Caller::Agent(own) if named(request.params) != Some(own)) => {
-                Err(Error::Unauthorized("An agent speaks for its own conversation only.".into()))
-            }
-            Some(route) => tokio::task::block_in_place(|| catch_unwind(AssertUnwindSafe(|| (route.run)(&call))))
-                .unwrap_or_else(|_| Err(panicked(&request.method))),
+            Some(route) => self.check(caller, route, (&request.method, request.params)).and_then(|()| {
+                tokio::task::block_in_place(|| catch_unwind(AssertUnwindSafe(|| (route.run)(&call))))
+                    .unwrap_or_else(|_| Err(panicked(&request.method)))
+            }),
             None => stub::answer(&request.method)
                 .map(|answer| self.hub.lock().send(To::Client(client), call.reply.frame(&Ok(answer)))),
         };

@@ -13,15 +13,16 @@ use crate::{
     error::{Result, refuse},
     messages, pulls,
     store::{Db, Tx},
+    timers::{self, Timer},
 };
 use api::{
-    MochiId, ProjectId, ThreadId, Time, TurnId,
+    MochiId, ThreadId, Time, TurnId,
     mochis::{
-        Checks, EntrustParams, Entrusted, Origin, ProjectOf, PullState, Standing, Watch, WatchParams, WatchState,
-        WatchedPull, WatchedQuestion,
+        Checks, EntrustParams, Entrusted, Origin, PullState, Standing, Watch, WatchParams, WatchState, WatchedPull,
+        WatchedQuestion,
     },
     permissions::Permission,
-    projects::{Project, ProjectKind},
+    projects::Project,
     pulls as api_pulls,
     questions::Question,
     threads::{Thread, ThreadStatus},
@@ -36,6 +37,8 @@ use std::time::Duration;
 
 /// The conversations that are not archived. The oldest leave the desk.
 const MOST: usize = 200;
+/// A turn that produces nothing for so long may be stuck.
+const SILENT: Duration = Duration::from_secs(20 * 60);
 /// An archived one stays a week, and is the last thing its mochi sees of it.
 const ARCHIVED: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// A person who is there answers a question before a mochi hears of it.
@@ -91,6 +94,7 @@ pub fn follow(tx: &mut Tx, mochi: MochiId, thread: ThreadId, origin: Origin) -> 
     let oldest = "DELETE FROM desk WHERE mochi = ?1 AND thread IN (SELECT thread FROM desk JOIN threads ON id = thread
         WHERE mochi = ?1 AND NOT archived ORDER BY since DESC LIMIT -1 OFFSET ?2)";
     tx.execute(oldest, (mochi, MOST as i64))?;
+    began(tx, thread)?;
     tx.mochis_changed();
     Ok(())
 }
@@ -124,10 +128,12 @@ pub fn watch(tx: &mut Tx, asked: WatchParams) -> Result<Option<Watch>> {
         return Ok(None);
     }
     let thread = refuse_unwatchable(tx, asked.watch_thread_id)?;
-    let is_its_own = thread.project_id.is_some_and(|id| mochi.projects(tx).iter().any(|project| project.id == id));
     let is_there = of(tx, &mochi, tx.now)?.iter().any(|followed| followed.thread.id == thread.id);
-    if matches!(tx.caller, Caller::Agent(_)) && !is_its_own && !is_there {
-        refuse!("watch: {} is in none of your projects; the user can put it on your desk", thread.id);
+    if matches!(tx.caller, Caller::Agent(_)) && !is_there && !leads(tx, &thread)? {
+        refuse!(
+            "watch: {} is outside the active projects available to you; the user can put it on your desk",
+            thread.id
+        );
     }
     follow(tx, mochi.profile.id, thread.id, Origin::Followed)?;
     let now = tx.now;
@@ -184,6 +190,7 @@ pub fn shown(db: &Db, agent_id: MochiId, followed: Followed) -> Result<Watch> {
         let options = options.into_iter().map(|option| option.label).collect();
         WatchedQuestion { id, text, options }
     });
+    let stalled_since = last_heard(db, &thread)?.filter(|last| *last + SILENT <= Time::now());
     Ok(Watch {
         agent_id,
         thread_id: thread.id,
@@ -194,7 +201,7 @@ pub fn shown(db: &Db, agent_id: MochiId, followed: Followed) -> Result<Watch> {
         origin,
         since,
         created_at: thread.created_at,
-        stalled_since: None,
+        stalled_since,
         last_activity_at: thread.updated_at,
         question,
     })
@@ -268,25 +275,16 @@ pub fn pull_moved(tx: &mut Tx, id: ThreadId) -> Result<()> {
     Ok(())
 }
 
-/// The mochis that hear of a conversation, and whether it wakes them.
-fn listeners(tx: &Tx, thread: &Thread) -> Result<Vec<(Mochi, Option<Origin>)>> {
-    if thread.archived || thread.agent_session_id.is_some() || thread.parent_thread_id.is_some() {
+/// The mochis that have a conversation on their desk, and whether what happens there wakes them.
+fn listeners(tx: &Tx, thread: &Thread) -> Result<Vec<(MochiId, bool)>> {
+    if thread.archived {
         return Ok(vec![]);
     }
-    let sql = "SELECT mochi, origin FROM desk WHERE thread = ?1";
-    let on = tx.all(sql, [thread.id], |row| Ok((row.get::<_, MochiId>(0)?, row.get::<_, Word>(1)?.0)))?;
-    let mut found = vec![];
-    for mochi in all(tx)?.into_iter().filter(|mochi| mochi.profile.own.status == Standing::Active) {
-        let origin = on.iter().find(|(id, _)| *id == mochi.profile.id).map(|(_, origin)| *origin);
-        if origin.is_some() || mochi.has(thread.project_id) {
-            found.push((mochi, origin));
-        }
-    }
-    Ok(found)
-}
-
-fn wakes_it(mochi: &Mochi, origin: Option<Origin>) -> bool {
-    origin.is_some_and(|origin| origin > Origin::Touched) || mochi.config().event_wakes == Some(true)
+    let on = "SELECT mochi, origin FROM desk WHERE thread = ?1";
+    let mut on = tx.all(on, [thread.id], |row| Ok((row.get(0)?, row.get::<_, Word>(1)?.0 > Origin::Touched)))?;
+    let active: Vec<_> = all(tx)?.into_iter().map(|mochi| mochi.profile).collect();
+    on.retain(|(id, _)| active.iter().any(|mochi| mochi.id == *id && mochi.own.status == Standing::Active));
+    Ok(on)
 }
 
 /// A turn of some conversation is over, and nothing goes on there by itself.
@@ -297,28 +295,24 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
     if goes_on || turn.execution.operation == Some(Operation::Compact) {
         return Ok(());
     }
-    for (mochi, origin) in listeners(tx, &thread)? {
-        let id = mochi.profile.id;
-        if origin.is_none() && !failed {
-            continue;
-        }
+    for (id, wakes) in listeners(tx, &thread)? {
         let status = json!(turn.status);
         let title = json!(thread.title);
         let head = format!("Turn {} in thread {}, titled {title}.", status.as_str().unwrap_or_default(), thread.id);
-        let answer = messages::answer(tx, turn.id)?.map(|answer| cut(&answer));
+        let answer = messages::answer(tx, turn.id)?.map(|answer| cut(&answer, TOLD));
         let answer = answer.map_or("No text answer.".into(), |answer| format!("Its final answer: {}", json!(answer)));
         let quiet = "SELECT quiet FROM desk WHERE mochi = ?1 AND thread = ?2";
         let quiet = tx.one::<i64>(quiet, (id, thread.id))?.unwrap_or_default() as usize;
         let at = tx.now + if failed { BATCH } else { PACE[quiet.min(PACE.len() - 1)] };
         let (key, text) = (format!("turn:{}", thread.id), format!("{head}\n{answer}"));
-        let fact = Fact { key, text, thread: Some(thread.id), wakes: wakes_it(&mochi, origin), needs: failed, at };
+        let fact = Fact { key, text, thread: Some(thread.id), wakes, needs: failed, at };
         wakes::tell(tx, id, fact)?;
     }
     Ok(())
 }
 
-fn cut(answer: &str) -> String {
-    let mut cut: String = answer.chars().take(TOLD).collect();
+pub fn cut(answer: &str, most: usize) -> String {
+    let mut cut: String = answer.chars().take(most).collect();
     if cut.len() < answer.len() {
         cut += "...";
     }
@@ -331,32 +325,72 @@ pub fn asked(tx: &mut Tx, asked: &Question) -> Result<()> {
     let options: serde_json::Map<_, _> =
         asked.options.iter().map(|option| (option.id.clone(), json!(option.label))).collect();
     let options = if options.is_empty() { String::new() } else { format!("\nOptions, by id: {}", json!(options)) };
-    for (mochi, origin) in listeners(tx, &thread)? {
-        let (id, title, question) = (thread.id, json!(thread.title), json!(cut(&asked.text)));
+    for (mochi, wakes) in listeners(tx, &thread)? {
+        let (id, title, question) = (thread.id, json!(thread.title), json!(cut(&asked.text, TOLD)));
         let text = format!(
             "Thread {id}, titled {title}, asks the user, ask {} (still pending when you read this only if boite thread show lists it).\nQuestion: {question}{options}",
             asked.id
         );
-        let at = tx.now + if origin.is_some() { BATCH } else { GRACE };
-        let key = format!("ask:{}", asked.id);
-        let fact = Fact { key, text, thread: Some(id), wakes: wakes_it(&mochi, origin), needs: true, at };
-        wakes::tell(tx, mochi.profile.id, fact)?;
+        let (key, at) = (format!("ask:{}", asked.id), tx.now + BATCH);
+        let fact = Fact { key, text, thread: Some(id), wakes, needs: true, at };
+        wakes::tell(tx, mochi, fact)?;
     }
     Ok(())
 }
 
 pub fn wants_permission(tx: &mut Tx, asked: &Permission) -> Result<()> {
     let thread = tx.get::<Thread>(asked.thread_id)?;
-    for (mochi, origin) in listeners(tx, &thread)?.into_iter().filter(|(_, origin)| origin.is_some()) {
+    for (mochi, wakes) in listeners(tx, &thread)? {
         let (id, title, tool) = (thread.id, json!(thread.title), json!(asked.tool_name));
         let text = format!(
             "Thread {id}, titled {title}, waits on the user's permission for the tool {tool}. Only the user can allow it."
         );
         let key = format!("permission:{}", asked.id);
-        let fact =
-            Fact { key, text, thread: Some(id), wakes: wakes_it(&mochi, origin), needs: true, at: tx.now + GRACE };
-        wakes::tell(tx, mochi.profile.id, fact)?;
+        let fact = Fact { key, text, thread: Some(id), wakes, needs: true, at: tx.now + GRACE };
+        wakes::tell(tx, mochi, fact)?;
     }
+    Ok(())
+}
+
+/// A turn began, or a conversation came on a desk: its mochi hears of a turn that says nothing more.
+pub fn began(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let at = tx.now + SILENT;
+    let on_desk = "SELECT 1 FROM desk JOIN threads ON id = thread WHERE thread = ?1 AND threads.data ->> 'status' = 'running' LIMIT 1";
+    let is_on = tx.one::<i64>(on_desk, [thread])?.is_some();
+    if is_on { timers::set(tx, &Timer::Silence(thread), at) } else { Ok(()) }
+}
+
+/// When the agent of a turn that runs and waits for nobody last did something.
+fn last_heard(db: &Db, thread: &Thread) -> Result<Option<Time>> {
+    if thread.status != ThreadStatus::Running || thread.open_questions > 0 {
+        return Ok(None);
+    }
+    db.one::<Time>("SELECT data ->> 'seen' FROM runs WHERE id = ?1 AND data ->> 'turn' IS NOT NULL", [thread.id])
+}
+
+/// Has the mochis of a conversation told, once for each turn, that it says nothing. One that waits for a person is
+/// looked at again.
+pub fn silence(tx: &mut Tx, id: ThreadId) -> Result<()> {
+    let Some(thread) = tx.find::<Thread>(id)? else { return Ok(()) };
+    let last = last_heard(tx, &thread)?.unwrap_or(tx.now);
+    if last + SILENT > tx.now {
+        let is_over = matches!(thread.status, ThreadStatus::Idle | ThreadStatus::Error);
+        return if is_over { Ok(()) } else { timers::set(tx, &Timer::Silence(id), last + SILENT) };
+    }
+    let turn = "SELECT id FROM turns WHERE thread = ?1 AND status = 'running'";
+    let Some(turn) = tx.one::<TurnId>(turn, [id])? else { return Ok(()) };
+    for (mochi, wakes) in listeners(tx, &thread)? {
+        let text = format!(
+            "Thread {id}, titled {}, has a running turn that produced nothing for {} minutes. Read it with boite thread show {id}; steer it with boite send, or stop it with boite thread stop {id}.",
+            json!(thread.title),
+            (tx.now.0 - last.0) / 60_000
+        );
+        let key = format!("stall:{turn}");
+        let at = tx.now + BATCH;
+        let fact = Fact { key, text, thread: Some(id), wakes, needs: true, at };
+        wakes::tell(tx, mochi, fact)?;
+    }
+    tx.mochis_changed();
     Ok(())
 }
 
@@ -375,27 +409,16 @@ pub fn heard(tx: &mut Tx, mochi: MochiId, turn: TurnId, quiet: bool) -> Result<(
     tx.execute(&sql, (mochi, turn)).map(drop)
 }
 
-/// Whether a mochi leads a conversation: one of its projects, or one that is on its desk for more than a letter.
-pub fn leads(db: &Db, mochi: &Mochi, thread: &Thread) -> Result<bool> {
-    let on_desk = "SELECT origin FROM desk WHERE mochi = ?1 AND thread = ?2";
-    let origin = db.all(on_desk, (mochi.profile.id, thread.id), |row| row.get::<_, Word>(0))?.pop();
-    Ok(mochi.has(thread.project_id) || origin.is_some_and(|Word(origin)| origin > Origin::Touched))
+/// The projects where the mochis work: those that are there, but for the drafts of their person.
+pub fn projects(db: &Db) -> Result<Vec<Project>> {
+    db.rows(
+        "WHERE NOT coalesce(data ->> 'archived', 0) AND coalesce(data ->> 'kind', '') <> 'drafts' ORDER BY rowid",
+        [],
+    )
 }
 
-impl Mochi {
-    fn has(&self, project: Option<ProjectId>) -> bool {
-        project.is_some_and(|id| self.profile.own.project_ids.iter().flatten().any(|own| *own == ProjectOf::Here(id)))
-    }
-
-    /// The projects of this machine that it looks after and that are still there.
-    pub fn projects(&self, db: &Db) -> Vec<Project> {
-        let ids = self.profile.own.project_ids.iter().flatten();
-        let of = |own: &ProjectOf| match own {
-            ProjectOf::Here(id) => db.find::<Project>(*id).ok().flatten(),
-            ProjectOf::There(_) => None,
-        };
-        ids.filter_map(of)
-            .filter(|project| project.archived != Some(true) && project.kind != Some(ProjectKind::Drafts))
-            .collect()
-    }
+/// Whether a mochi does in a conversation what its person would.
+pub fn leads(db: &Db, thread: &Thread) -> Result<bool> {
+    let is_other = thread.agent_session_id.is_some() || thread.parent_thread_id.is_some();
+    Ok(!is_other && projects(db)?.iter().any(|project| Some(project.id) == thread.project_id))
 }

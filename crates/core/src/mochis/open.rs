@@ -22,7 +22,7 @@ use api::{
 use jiff::civil::Date;
 use std::{cmp::Reverse, path::Path};
 
-const FILE: &str = "OPEN.md";
+pub const FILE: &str = "OPEN.md";
 const HEADER: &str =
     "# Open items\n\nWhat is in progress or waiting, one line each. Closed items move to memories-archive.md.\n\n";
 /// The most a list keeps.
@@ -60,8 +60,7 @@ pub fn add(tx: &mut Tx, asked: AddItemParams) -> Result<Added> {
         see: asked.see.map(|see| field("see", &see, FIELD)).transpose()?,
         stale: None,
     };
-    let last = list.lines.iter().rposition(|line| parsed(line).is_some());
-    list.lines.insert(last.map_or(list.lines.len(), |last| last + 1), written(&item));
+    list.put(&item);
     let (path, count) = list.save(tx, &mochi)?;
     Ok(Added { item, path, count })
 }
@@ -101,12 +100,7 @@ pub fn close(tx: &mut Tx, asked: CloseItemParams) -> Result<Closed> {
     let mut list = List::of(&mochi)?;
     let reason = asked.reason.map(|reason| text("reason", &reason, FIELD, false)).transpose()?.unwrap_or_default();
     let (at, item) = list.find(&asked.id)?;
-    list.lines.remove(at);
-    let kept = Item { changed: String::new(), stale: None, ..item.clone() };
-    let mut line = format!("- {} closed {}", schedule::today(), &written(&kept)[2..]);
-    if !reason.is_empty() {
-        line += &format!(" | closed: {}", plain(&reason));
-    }
+    let line = list.close(at, item.clone(), &reason);
     // Kept first: between the two writes it is twice there, and never lost.
     let archive = folder::put_away(tx, &mochi, &[line])?;
     let (_, count) = list.save(tx, &mochi)?;
@@ -122,23 +116,38 @@ pub fn section(folder: &Path) -> String {
     if items.is_empty() {
         return String::new();
     }
-    format!("## Open items\n{}", shown(items, &schedule::day_of(Time::now())))
+    format!("## Open items\n{}", shown(items, &schedule::day_of(Time::now()), SHOWN))
 }
 
-fn shown(mut items: Vec<Item>, today: &str) -> String {
+/// Where the list is, and what of it a brief begins with: what is due, waits or is blocked.
+pub fn first(folder: &Path) -> Result<Option<(String, String)>> {
+    const BRIEF: usize = 1_500;
+    let (path, today) = (folder.join(FILE), schedule::day_of(Time::now()));
+    let mut items = items(&folder::file(&path)?);
+    items.retain(|item| rank(item, &today).0 < 3);
+    let path = path.to_string_lossy().into_owned();
+    Ok((!items.is_empty()).then(|| (path, shown(items, &today, BRIEF))))
+}
+
+/// The smallest presses most.
+fn rank(item: &Item, today: &str) -> (u8, Option<String>) {
     let is_due = |item: &Item| item.due.as_deref().is_some_and(|due| due <= today);
-    items.sort_by_key(|item| match item.state {
+    match item.state {
         _ if is_due(item) => (0, item.due.clone()),
         ItemState::WaitsUser => (1, None),
         ItemState::WaitsOther => (2, None),
         ItemState::Doing if item.blocked_by.is_some() => (2, None),
         ItemState::Doing => (3, None),
-    });
+    }
+}
+
+fn shown(mut items: Vec<Item>, today: &str, most: usize) -> String {
+    items.sort_by_key(|item| rank(item, today));
     let (mut lines, mut size) = (vec![], 0);
     for item in &items {
         let line = in_context(item, today);
         size += line.chars().count() + 1;
-        if size > SHOWN {
+        if size > most {
             lines.push(format!("{} more: boite mochi open", items.len() - lines.len()));
             break;
         }
@@ -179,15 +188,15 @@ fn in_context(item: &Item, today: &str) -> String {
 }
 
 /// The file while it is changed.
-struct List {
-    lines: Vec<String>,
+pub struct List {
+    pub lines: Vec<String>,
     path: String,
     before: Vec<Item>,
     long: usize,
 }
 
 impl List {
-    fn of(mochi: &Mochi) -> Result<Self> {
+    pub fn of(mochi: &Mochi) -> Result<Self> {
         let path = mochi.brain.join(FILE);
         let file = folder::file(&path)?;
         let file = if file.is_empty() { HEADER.into() } else { file };
@@ -196,7 +205,21 @@ impl List {
         Ok(Self { lines, path: path.to_string_lossy().into_owned(), before: items(&file), long })
     }
 
-    fn find(&self, id: &str) -> Result<(usize, Item)> {
+    /// After the last one.
+    pub fn put(&mut self, item: &Item) {
+        let last = self.lines.iter().rposition(|line| parsed(line).is_some());
+        self.lines.insert(last.map_or(self.lines.len(), |last| last + 1), written(item));
+    }
+
+    /// Takes one out, and gives its line for the archive.
+    pub fn close(&mut self, at: usize, item: Item, how: &str) -> String {
+        self.lines.remove(at);
+        let kept = Item { changed: String::new(), stale: None, ..item };
+        let how = if how.is_empty() { String::new() } else { format!(" | closed: {}", plain(how)) };
+        format!("- {} closed {}{how}", schedule::today(), &written(&kept)[2..])
+    }
+
+    pub fn find(&self, id: &str) -> Result<(usize, Item)> {
         let found = self.lines.iter().enumerate().filter_map(|(at, line)| Some((at, parsed(line)?)));
         if let Some(found) = found.clone().find(|(_, item)| item.id == id.trim()) {
             return Ok(found);
@@ -207,23 +230,31 @@ impl List {
     }
 
     /// One that no item has, nor one that was closed.
-    fn new_id(&self) -> Result<String> {
+    pub fn new_id(&self) -> Result<String> {
         let archive = folder::file(&Path::new(&self.path).with_file_name(ARCHIVE))?;
         loop {
             let id = String::from_utf8_lossy(&api::random::<4>("")).to_lowercase();
-            if !archive.contains(&format!("[{id}]")) && self.before.iter().all(|item| item.id != id) {
+            if !archive.contains(&format!("[{id}]"))
+                && self.lines.iter().filter_map(|line| parsed(line)).all(|item| item.id != id)
+            {
                 return Ok(id);
             }
         }
     }
 
-    /// A list that is full may still get shorter. Answers where it is and how many items it holds.
-    fn save(&self, tx: &mut Tx, mochi: &Mochi) -> Result<(String, usize)> {
+    /// What the file is to hold, and how many items that is. A list that is full may still get shorter.
+    pub fn whole(&self) -> Result<(String, usize)> {
         let file = self.lines.join("\n") + "\n";
         let (count, long) = (items(&file).len(), file.chars().count());
         if long > self.long && (count > ITEMS || long > CHARACTERS) {
             refuse!("{}", self.full());
         }
+        Ok((file, count))
+    }
+
+    /// Answers where it is and how many items it holds.
+    fn save(&self, tx: &mut Tx, mochi: &Mochi) -> Result<(String, usize)> {
+        let (file, count) = self.whole()?;
         folder::write(tx, mochi, FILE, &file)?;
         Ok((self.path.clone(), count))
     }
@@ -279,6 +310,13 @@ fn field(name: &str, given: &str, longest: usize) -> Result<String> {
     text(name, given, longest, true).map(|text| plain(&text))
 }
 
+/// One that nobody typed, with the bounds of one that somebody did.
+pub fn checked(item: Item) -> Result<Item> {
+    let short = |name, text: Option<String>| text.map(|text| field(name, &text, FIELD)).transpose();
+    let (blocked_by, see) = (short("blockedBy", item.blocked_by)?, short("see", item.see)?);
+    Ok(Item { text: field("text", &item.text, TEXT)?, blocked_by, see, ..item })
+}
+
 fn is_day(day: &str) -> bool {
     day.len() == 10 && day.parse::<Date>().is_ok()
 }
@@ -291,12 +329,12 @@ fn day(day: &str) -> Result<String> {
     Ok(day.into())
 }
 
-fn items(file: &str) -> Vec<Item> {
+pub fn items(file: &str) -> Vec<Item> {
     file.lines().filter_map(parsed).collect()
 }
 
 /// A field that nobody knows joins the text, so that a line edited by hand loses nothing.
-fn parsed(line: &str) -> Option<Item> {
+pub fn parsed(line: &str) -> Option<Item> {
     let (id, rest) = line.trim_end().strip_prefix("- [")?.split_once("] ")?;
     let is_id =
         (3..=12).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit());
@@ -323,7 +361,7 @@ fn parsed(line: &str) -> Option<Item> {
     Some(item)
 }
 
-fn written(item: &Item) -> String {
+pub fn written(item: &Item) -> String {
     let mut line = format!("- [{}] {}: {}", item.id, words(item.state), item.text);
     for (name, day) in [("opened", &item.opened), ("changed", &item.changed)] {
         if !day.is_empty() {
@@ -365,6 +403,6 @@ mod tests {
     fn a_session_begins_with_what_presses_most() {
         let file = "- [aaa] doing: a\n- [bbb] waits other: b\n- [ccc] waits user: c | opened 2026-12-01\n- [ddd] doing: d | due 2026-12-24\n- [eee] doing: e | due 2026-12-23\n- [fff] doing: f | due 2027-01-01\n";
         let expected = "- [eee] e | due 2026-12-23, overdue\n- [ddd] d | due 2026-12-24, today\n- [ccc] 2026-12-01 waits user: c\n- [bbb] waits other: b\n- [aaa] a\n- [fff] f | due 2027-01-01";
-        assert_eq!(shown(items(file), "2026-12-24"), expected);
+        assert_eq!(shown(items(file), "2026-12-24", SHOWN), expected);
     }
 }

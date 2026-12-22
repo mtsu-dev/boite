@@ -5,7 +5,7 @@ use crate::{
     Audience::Everyone,
     DEVICE, Done, QuestionId, ThreadId, Time, TurnId,
     call::{events, methods},
-    none,
+    mochi_settings, none,
     permissions::ListParams,
     settings::SettingAsk,
 };
@@ -28,10 +28,20 @@ pub struct Question {
     /// It is a card about a setting, which closes by itself once the person changes it.
     #[serde(default, skip_serializing_if = "none")]
     pub setting: Option<SettingAsk>,
+    /// The same, about a setting of a mochi.
+    #[serde(default, skip_serializing_if = "none")]
+    pub agent_setting: Option<mochi_settings::Ask>,
     /// Its answer changes what a conversation runs on, and nobody but the owner gives it.
     #[serde(default, skip_serializing_if = "none")]
     pub model_switch: Option<bool>,
     pub created_at: Time,
+}
+
+impl Question {
+    /// Nobody else says what becomes of it: no parent, and no mochi.
+    pub fn is_for_owner(&self) -> bool {
+        self.setting.is_some() || self.agent_setting.is_some() || self.model_switch.is_some()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -8,26 +8,43 @@
 //! [routine](routines) is a timer that tells it one, and a conversation of its [desk](desk) that ends tells it
 //! another. Where a turn of its own is over, [`ended`](wakes::ended) says what comes of it.
 
+mod alone;
+mod apart;
 mod cards;
 mod checks;
+mod copies;
 mod desk;
 mod folder;
+mod followed;
+mod memory;
 mod notebooks;
 mod notes;
 mod open;
+mod pass;
 mod pictures;
 mod profile;
+mod quotes;
+mod resident;
+mod rewrite;
 mod routines;
+mod runs;
 mod schedule;
 mod session;
+mod settings;
+mod shelf;
+mod tidy;
 mod told;
 mod view;
 mod wakes;
 
+pub use alone::said_go;
 pub use cards::declined;
-pub use desk::{answered, asked, pull_moved, wants_permission};
+pub use desk::{answered, asked, began, pull_moved, silence, wants_permission};
+pub use pass::{GUIDE as PASS, ended as pass_ended, late, refuse_call};
 pub use profile::check_pick;
 pub use routines::due;
+pub use settings::outcome;
+pub use tidy::night;
 pub use told::{before_prompt, compacted};
 pub use wakes::consider;
 
@@ -37,13 +54,14 @@ use crate::{
     store::{Db, Row, Tx},
 };
 use api::{
-    MochiId, ThreadId, Time,
+    MochiId, ThreadId, Time, mochi_settings as setting,
     mochis::{
         Approve, Changed, Config, Configure, Create, Entrust, Get, GetBrain, GetConfig, GetPicture, Grant, Limits,
         NewSession, Open, Origin, Profile, PutOnDesk, PutPicture, Root, Save, SaveBrain, Selection, Session, SetAvatar,
         SetGrants, SetLimits, SetRoot, Standing, Tell, Who,
     },
     notebooks::{self as notebook, Note},
+    residents,
     routines::{self as routine, Routine},
     team,
     threads::Thread,
@@ -95,7 +113,6 @@ impl Mochi {
                 subagents: team::Config::default(),
                 auto_memory: Some(true),
                 nightly_tidy: Some(true),
-                event_wakes: Some(false),
                 add_projects: Some(false),
                 daily_budget_usd: None,
             },
@@ -138,6 +155,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<routine::Save>(routines::save);
     routes.write::<routine::Remove>(routines::remove);
     routes.write::<routine::Run>(routines::run);
+    routes.read::<routine::Checkpoints>(runs::list);
     routes.read::<notebook::List>(notebooks::list);
     routes.read::<notebook::Read>(notebooks::read);
     routes.write::<notebook::Write>(notebooks::write);
@@ -146,6 +164,17 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<notebook::AddItem>(open::add);
     routes.write::<notebook::UpdateItem>(open::update);
     routes.write::<notebook::CloseItem>(open::close);
+    routes.read::<notebook::ListTidies>(tidy::list);
+    routes.write::<notebook::Tidy>(tidy::run);
+    routes.write::<notebook::UndoTidy>(tidy::undo);
+    routes.call::<setting::Read, _>(settings::read);
+    routes.call::<setting::Request, _>(settings::request);
+    routes.call::<setting::Apply, _>(settings::apply);
+    routes.read::<residents::View>(resident::view);
+    routes.read::<residents::List>(resident::list);
+    routes.read::<residents::Read>(resident::read);
+    routes.call::<residents::Act, _>(resident::act);
+    routes.write::<residents::Answer>(resident::answer);
 }
 
 /// A turn is over. Whether its person is to hear of it, which is always so for one that no mochi made.
@@ -153,13 +182,24 @@ pub fn ended(tx: &mut Tx, turn: &mut Turn) -> Result<bool> {
     let Some(mochi) = of_thread(tx, turn.thread_id)? else { return Ok(true) };
     let is_news = wakes::ended(tx, &mochi, turn)?;
     *turn = tx.get(turn.id)?;
+    if is_news && memory::is_read(turn) {
+        memory::after(tx, &mochi, turn.id)?;
+    }
     Ok(is_news)
+}
+
+/// A person stops what goes on in a conversation, and with it the passes of the mochi that lives there.
+pub fn stopped(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    of_thread(tx, thread)?.map_or(Ok(()), |mochi| pass::halt(tx, Some(mochi.profile.id)))
 }
 
 /// The conversation of a turn that is over has begun its next one, if it had any.
 pub fn rested(tx: &mut Tx, turn: &Turn) -> Result<()> {
     match of_thread(tx, turn.thread_id)? {
-        Some(mochi) => wakes::rested(tx, &mochi),
+        Some(mochi) => {
+            tidy::rested(tx, &mochi)?;
+            wakes::rested(tx, &mochi)
+        }
         None => desk::ended(tx, turn),
     }
 }
@@ -182,9 +222,9 @@ pub fn reached(tx: &mut Tx, from: ThreadId, to: &Thread, how: Origin) -> Result<
     }
 }
 
-/// Whether the mochi of one conversation, if it has any, leads the other, whatever that one allows to agents.
+/// Whether one conversation is that of a mochi, which leads the other, whatever that one allows to agents.
 pub fn leads(db: &Db, from: ThreadId, to: &Thread) -> Result<bool> {
-    of_thread(db, from)?.map_or(Ok(false), |mochi| desk::leads(db, &mochi, to))
+    Ok(of_thread(db, from)?.is_some() && desk::leads(db, to)?)
 }
 
 /// The mochi that lives in a conversation.
@@ -204,7 +244,7 @@ fn called(db: &Db, who: Who) -> Result<Mochi> {
             None => Err(Error::Invalid("agentId or threadId: expected one of them".into())),
         };
     };
-    if let Some(mochi) = of_thread(db, thread)? {
+    if let Some(mochi) = of_thread(db, pass::reader(db, thread)?)? {
         return Ok(mochi);
     }
     if let Some(above) = db.get::<Thread>(thread)?.parent_thread_id
@@ -213,6 +253,14 @@ fn called(db: &Db, who: Who) -> Result<Mochi> {
         refuse!("This conversation works for a mochi and speaks only through its answer: put it in your report.");
     }
     refuse!("{thread} is no mochi's thread")
+}
+
+/// The one that an agent names, or its own.
+fn meant(db: &Db, thread: ThreadId, named: Option<&str>) -> Result<Mochi> {
+    match named.filter(|name| !name.trim().is_empty()) {
+        Some(name) => by_name(db, name),
+        None => called(db, Who { thread_id: Some(thread), agent_id: None }),
+    }
 }
 
 /// By its id, or by a name that only one has.
@@ -277,6 +325,7 @@ pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
         put_household(tx, &Household { grants, ..household })?;
     }
     tx.put(&Mochi { profile, session, config, brain })?;
+    tidy::arm(tx)?;
     routines.into_iter().try_for_each(|routine| tx.put(&Routine { enabled: false, next_at: None, ..routine }))
 }
 

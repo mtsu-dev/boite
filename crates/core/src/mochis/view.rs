@@ -1,6 +1,6 @@
 //! The mochis as their person sees them.
 
-use super::{Household, Mochi, desk, household, root, routines, wakes};
+use super::{Household, Mochi, desk, household, memory, pass, root, routines, wakes};
 use crate::{
     error::Result,
     messages,
@@ -17,7 +17,7 @@ use api::{
 pub fn snapshot(view: &View, asked: GetParams) -> Result<Snapshot> {
     let now = Time::now();
     let mochis = match asked.thread_id {
-        Some(thread) => super::of_thread(view, thread)?.into_iter().collect(),
+        Some(thread) => super::of_thread(view, pass::reader(view, thread)?)?.into_iter().collect(),
         None => super::all(view)?,
     };
     let Household { limits, grants, .. } = household(view)?;
@@ -64,8 +64,8 @@ fn status(view: &View, mochi: &Mochi, routines: &[Routine], all_paused: bool, no
         unread: thread.as_ref().is_some_and(|thread| thread.unread).into(),
         last: last(view, mochi)?,
         today: today(view, mochi, now)?,
-        memory: None,
-        passes: vec![],
+        memory: memory::last(view, mochi.profile.id)?,
+        passes: pass::shown(&pass::of(view, mochi.profile.id)?),
     })
 }
 

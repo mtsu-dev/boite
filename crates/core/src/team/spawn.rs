@@ -16,7 +16,7 @@ use api::{
     accounts::Account,
     context::{Asked, ContextMode},
     projects::Project,
-    team::{Child, SpawnParams},
+    team::{CONVERSATION, Child, SpawnParams},
     threads::{PermissionMode, Thread, TitleSource},
     turns::Operation,
 };
@@ -45,6 +45,8 @@ pub enum For {
     Parent,
     Step(StepOf),
     Council(CouncilId),
+    /// The core, for a mochi.
+    Pass,
 }
 
 /// What it will have, once somebody made sure that it can.
@@ -55,6 +57,26 @@ pub struct Ready {
     mode: PermissionMode,
     /// Its branch and its folder.
     own: Option<(String, String)>,
+}
+
+impl Ready {
+    /// A child on the account and in the folder of its parent, on this model and effort.
+    pub fn beside(
+        parent: &Thread,
+        (model, effort): (Option<String>, Option<String>),
+        context_mode: Option<ContextMode>,
+        mode: PermissionMode,
+    ) -> Self {
+        let chosen = models::Chosen {
+            profile_id: CONVERSATION.into(),
+            provider_id: parent.provider_id.clone(),
+            account_id: parent.account_id,
+            model,
+            effort,
+            speed: None,
+        };
+        Self { id: ThreadId::new(), chosen, context_mode, mode, own: None }
+    }
 }
 
 pub async fn spawn(ctx: Ctx, asked: SpawnParams) -> Result<Child> {
@@ -134,12 +156,13 @@ pub fn born(
         ..threads::blank(tx.now, &account, cwd)
     };
     threads::open_new(tx, &child)?;
-    let (step, council) = match answers {
-        For::Parent => (None, None),
-        For::Step(step) => (Some(step), None),
-        For::Council(council) => (None, Some(council)),
+    let (step, council, pass) = match answers {
+        For::Parent => (None, None, false),
+        For::Step(step) => (Some(step), None, false),
+        For::Council(council) => (None, Some(council), false),
+        For::Pass => (None, None, true),
     };
-    let given = Given { task, profile_id: chosen.profile_id, step, council, left: None };
+    let given = Given { task, profile_id: chosen.profile_id, step, council, pass, left: None };
     tx.put_document(&format!("child/{id}"), &given)?;
     changed(tx, parent.id);
     Ok(child)

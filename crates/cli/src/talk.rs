@@ -3,6 +3,7 @@
 use crate::{
     commands::{Boite, Said},
     delegate::{context, request},
+    resident,
 };
 use anyhow::{Result, bail};
 use api::{
@@ -143,6 +144,9 @@ pub async fn unarchive(boite: Boite) -> Result<Said> {
     if boite.agent.is_none() {
         let params = json!({ "threadId": target, "archived": false });
         return Said::new(line, &boite.call::<Archive>(serde_json::from_value(params)?).await?);
+    }
+    if let Some(said) = resident::unarchive(&boite).await? {
+        return Ok(said);
     }
     let params = UnarchiveParams { thread_id: boite.thread()?, target };
     Said::new(line, &boite.call::<Unarchive>(params).await?)

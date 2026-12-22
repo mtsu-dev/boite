@@ -35,6 +35,9 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--timeout", true),
     ("--limit", true),
     ("--why", true),
+    ("--force", false),
+    ("--mochi", true),
+    ("--skip", false),
     ("--placeholder", true),
     ("--env-file", true),
     ("--key", true),
@@ -88,7 +91,6 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--see", true),
     ("--note", true),
     ("--instructions", true),
-    ("--projects", true),
 ];
 /// Those that say how to answer and for whom: every command takes them.
 const COMMON: &[&str] = &["--json", "--thread", "--data-dir"];

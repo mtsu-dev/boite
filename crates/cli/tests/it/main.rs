@@ -30,6 +30,10 @@ mod limits;
 mod logs;
 #[cfg(unix)]
 mod mochis;
+#[cfg(unix)]
+mod mochis_cards;
+#[cfg(unix)]
+mod mochis_passes;
 mod policy;
 mod providers;
 #[cfg(unix)]

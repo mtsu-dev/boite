@@ -13,6 +13,7 @@ mod mochi;
 mod place;
 mod pulls;
 mod report;
+mod resident;
 mod secrets;
 mod settings;
 mod show;

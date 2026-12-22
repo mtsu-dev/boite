@@ -197,7 +197,7 @@ fn reply(questions: &[Question], text: &str) -> Result<Option<(api::QuestionId, 
         return Ok(Some((question.id, answer)));
     }
     // What becomes of a setting is for a person to say.
-    let open = questions.iter().filter(|question| question.setting.is_none());
+    let open = questions.iter().filter(|question| !question.is_for_owner());
     let named = open.filter_map(|question| Some((question.id, answer(question, text)?)));
     Ok(named.into_iter().find(|(_, answer)| !answer.option_ids.is_empty()))
 }

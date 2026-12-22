@@ -1,13 +1,13 @@
 //! The pictures that mochis wear, each a file named after its bytes. A robot needs none.
 
-use super::{all, by_name, called, folder::hex, profile};
+use super::{all, folder::hex, meant, profile};
 use crate::{
     App, disk,
     error::{Error, Result, refuse},
     router::Ctx,
     store::Tx,
 };
-use api::mochis::{Picture, PictureData, Profile, PutPictureParams, SetAvatarParams, Who};
+use api::mochis::{Picture, PictureData, Profile, PutPictureParams, SetAvatarParams};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::json;
 use std::{
@@ -61,10 +61,7 @@ pub fn has(app: &App, avatar: &str) -> bool {
 
 /// An agent dresses its mochi, or another one that its person asked for.
 pub fn wear(tx: &mut Tx, asked: SetAvatarParams) -> Result<Profile> {
-    let mochi = match &asked.agent {
-        Some(name) => by_name(tx, name)?,
-        None => called(tx, Who { thread_id: Some(asked.thread_id), agent_id: None })?,
-    };
+    let mochi = meant(tx, asked.thread_id, asked.agent.as_deref())?;
     let seen = mochi.profile.revision;
     profile::change(tx, mochi, seen, [("avatar".to_string(), json!(asked.avatar))].into_iter().collect())
 }

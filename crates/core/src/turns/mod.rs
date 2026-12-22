@@ -349,7 +349,8 @@ fn add(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
     tell(tx, thread, &Command::Steer(Prompt { text, attachments, added: Some(message) }))
 }
 
-fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopParams) -> Result<Stopped> {
+pub fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopParams) -> Result<Stopped> {
+    mochis::stopped(tx, thread_id)?;
     let turns = active(tx, thread_id)?;
     if let Some(turn) = turns.iter().find(|turn| expected_turn_id.is_none_or(|expected| expected == turn.id)) {
         team::stopped(tx, thread_id)?;
@@ -500,6 +501,7 @@ fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
     resume::begun(tx, &turn)?;
     agent::moved(tx, turn.thread_id)?;
     tasks::suggest(tx, turn.thread_id, None)?;
+    mochis::began(tx, turn.thread_id)?;
     tx.emit(&Started(turn.clone()));
     Ok(turn)
 }

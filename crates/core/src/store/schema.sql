@@ -291,6 +291,14 @@ CREATE TABLE facts (
 );
 CREATE INDEX facts_turn ON facts (turn) WHERE turn IS NOT NULL;
 
+-- The passes of mochis that run, each with its conversation.
+CREATE TABLE passes (
+  id    TEXT PRIMARY KEY REFERENCES threads (id) ON DELETE CASCADE,
+  data  TEXT NOT NULL,
+  mochi TEXT AS (data ->> 'mochi')
+);
+CREATE INDEX passes_mochi ON passes (mochi);
+
 -- The conversations a mochi follows. One that a person gave it has an `objective`.
 CREATE TABLE desk (
   mochi     TEXT NOT NULL,

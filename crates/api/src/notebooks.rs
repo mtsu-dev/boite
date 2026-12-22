@@ -1,11 +1,12 @@
 //! The files a [mochi](crate::mochis) keeps for itself: its memory, its notebooks and what is open.
 
 use crate::{
-    AGENT, DEVICE, Time,
+    AGENT, DEVICE, OWNER, Time,
     call::methods,
-    mochis::{Brain, Who},
+    mochis::{Brain, MochiParams, Opened, Who},
     none,
     rules::given,
+    turns::Usage,
 };
 use serde::{Deserialize, Serialize};
 
@@ -118,6 +119,12 @@ methods! {
     AddItem = "agents.open.add" (AddItemParams) -> Added, AGENT;
     UpdateItem = "agents.open.update" (UpdateItemParams) -> Updated, AGENT;
     CloseItem = "agents.open.close" (CloseItemParams) -> Closed, AGENT;
+    /// What the last nights did to a memory.
+    ListTidies = "agents.tidy.notes" (Who) -> Tidies, DEVICE | AGENT;
+    /// Puts a memory in order now.
+    Tidy = "agents.tidy.run" (MochiParams) -> Opened, OWNER;
+    /// Gives the files of one night what they held before it.
+    UndoTidy = "agents.tidy.undo" (UndoParams) -> Undone, AGENT;
 }
 
 /// Where a line goes: in place of the one that starts so, or under a heading, or at the end.
@@ -259,4 +266,56 @@ pub struct Closed {
     /// The file that has it now.
     pub archive: String,
     pub count: usize,
+}
+
+/// What a night did to a memory.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TidyNote {
+    pub at: Time,
+    pub status: TidyStatus,
+    pub note: String,
+    /// The files it wrote, by their path in the folder of the mochi.
+    pub files: Vec<String>,
+    /// Where they are kept as they were.
+    pub backup: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub undone_at: Option<Time>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub usage: Option<Usage>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TidyStatus {
+    Done,
+    Unchanged,
+    Error,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Tidies {
+    pub enabled: bool,
+    pub running: bool,
+    /// The last one first.
+    pub notes: Vec<TidyNote>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoParams {
+    #[serde(flatten)]
+    pub who: Who,
+    /// The night to undo, the last one if nobody says.
+    #[serde(default, skip_serializing_if = "none")]
+    pub at: Option<Time>,
+    /// Even if somebody wrote in its files since.
+    #[serde(default, skip_serializing_if = "none")]
+    pub force: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Undone {
+    pub at: Time,
+    pub restored: Vec<String>,
 }

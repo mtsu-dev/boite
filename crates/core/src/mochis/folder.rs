@@ -3,7 +3,7 @@
 //! The files are the truth. A person edits them as they are, and so does the mochi: whoever saves one says which it
 //! read.
 
-use super::{Household, Mochi, all, called, household, notes, profile::text, put_household, root};
+use super::{Household, Mochi, all, called, household, notes, pass, profile::text, put_household, root};
 use crate::{
     disk,
     error::{Result, refuse},
@@ -96,7 +96,7 @@ pub fn save(tx: &mut Tx, asked: SaveBrainParams) -> Result<Brain> {
 pub fn write(tx: &mut Tx, mochi: &Mochi, name: &str, text: &str) -> Result<()> {
     disk::write_whole(&mochi.brain.join(name), text)?;
     tx.mochis_changed();
-    Ok(())
+    pass::wrote(tx, mochi, name, text)
 }
 
 pub fn note(tx: &mut Tx, asked: NoteParams) -> Result<Brain> {
@@ -117,13 +117,17 @@ pub fn note(tx: &mut Tx, asked: NoteParams) -> Result<Brain> {
 
 /// Keeps lines that leave a file, at the end of the archive.
 pub fn put_away(tx: &mut Tx, mochi: &Mochi, lines: &[String]) -> Result<PathBuf> {
-    const HEADER: &str = "# Older notes\n\nWhat left this mochi's memory and open list, dated. Read it when it matters; nothing here is sent by itself.\n\n";
     let path = mochi.brain.join(ARCHIVE);
-    let before = file(&path)?;
-    let gap = if before.is_empty() || before.ends_with('\n') { "" } else { "\n" };
-    let before = if before.is_empty() { HEADER } else { &before };
-    write(tx, mochi, ARCHIVE, &format!("{before}{gap}{}\n", lines.join("\n")))?;
+    write(tx, mochi, ARCHIVE, &with_older(&file(&path)?, lines))?;
     Ok(path)
+}
+
+/// The archive with more lines at its end.
+pub fn with_older(before: &str, lines: &[String]) -> String {
+    const HEADER: &str = "# Older notes\n\nWhat left this mochi's memory and open list, dated. Read it when it matters; nothing here is sent by itself.\n\n";
+    let gap = if before.is_empty() || before.ends_with('\n') { "" } else { "\n" };
+    let before = if before.is_empty() { HEADER } else { before };
+    format!("{before}{gap}{}\n", lines.join("\n"))
 }
 
 /// A note on one line, with its day.

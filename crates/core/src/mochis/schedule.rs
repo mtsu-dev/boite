@@ -10,10 +10,14 @@ use jiff::{
 
 const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
+pub fn is_time(time: &str) -> bool {
+    time.len() == 5 && clock_of(time).is_some()
+}
+
 /// Refuses what no calendar has, and puts the days in order.
 pub fn checked(schedule: Schedule) -> Result<Schedule> {
     let clock = |time: &str, timezone: &str| -> Result<()> {
-        if time.len() != 5 || clock_of(time).is_none() {
+        if !is_time(time) {
             refuse!("schedule.time: expected HH:mm");
         }
         if TimeZone::get(timezone).is_err() {
@@ -115,6 +119,11 @@ fn here(at: Time) -> Zoned {
 /// The day on the clocks of this machine, as `2026-12-24`.
 pub fn day_of(at: Time) -> String {
     here(at).date().to_string()
+}
+
+/// The day and the time on the clocks of this machine.
+pub fn minute(at: Time) -> String {
+    here(at).strftime("%Y-%m-%d %H:%M").to_string()
 }
 
 /// When a day began here, if this is one.

@@ -3,7 +3,7 @@
 use crate::{
     ask,
     commands::{Boite, Said},
-    delegate, talk,
+    delegate, resident, talk,
 };
 use anyhow::{Context, Result, bail};
 use api::{
@@ -23,7 +23,10 @@ pub async fn list(boite: Boite) -> Result<Said> {
     }
     boite.no_more_than(1)?;
     if boite.agent.is_some() {
-        return talk::list(boite).await;
+        return match resident::list(&boite).await? {
+            Some(said) => Ok(said),
+            None => talk::list(boite).await,
+        };
     }
     let projects = boite.call::<projects::List>(Empty {}).await?;
     let project_id = boite.args.text("--project").map(|named| named_project(&projects, named)).transpose()?;
@@ -101,6 +104,9 @@ pub async fn read(boite: Boite) -> Result<Said> {
 
 pub async fn show(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
+    if boite.agent.is_some() {
+        return resident::show(&boite).await;
+    }
     let id = thread_id(&boite)?;
     let threads = all(&boite, None, true).await?;
     let thread = threads.iter().find(|thread| thread.id == id).with_context(|| format!("no thread {id}"))?;
@@ -164,6 +170,9 @@ pub async fn new(boite: Boite) -> Result<Said> {
 }
 
 pub async fn rename(boite: Boite) -> Result<Said> {
+    if boite.agent.is_some() {
+        return resident::rename(&boite).await;
+    }
     let params = json!({ "threadId": thread_id(&boite)?, "title": boite.rest(1, "a title after the thread id")? });
     let thread = boite.call::<Update>(serde_json::from_value(params)?).await?.read()?;
     Said::new([format!("renamed: {} {:?}", thread.id, thread.title)], &thread)
@@ -171,8 +180,9 @@ pub async fn rename(boite: Boite) -> Result<Said> {
 
 pub async fn done(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
-    if boite.agent.is_some() {
-        return talk::done(boite).await;
+    if let Some(own) = boite.agent {
+        let is_other = boite.args.words.first().is_some_and(|word| *word != own.to_string());
+        return if is_other { resident::done(&boite).await } else { talk::done(boite).await };
     }
     if boite.args.has("--now") {
         bail!("thread done --now is for an agent's own thread: boite thread done --now");

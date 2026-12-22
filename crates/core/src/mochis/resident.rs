@@ -1,0 +1,205 @@
+//! What a mochi sees and does of the conversations of the projects.
+//!
+//! It does there what a person would, but to delete one or to allow a tool. A line under the last turn says each time
+//! that it was the mochi.
+
+use super::{Mochi, called, desk, of_thread, pass, profile::text, wakes};
+use crate::{
+    asks,
+    error::{Result, refuse},
+    messages, pulls,
+    router::Ctx,
+    store::{Db, Tx, View},
+    talk, threads, turns, worktrees,
+};
+use api::{
+    Done,
+    agent::OwnParams,
+    messages::Text,
+    mochis::{Origin, Who},
+    projects::Project,
+    pulls::Badge,
+    questions::QuestionAnswer,
+    residents::{ActParams, Acted, Action, AnswerParams, Detail, ListParams, ReadParams, Row, Viewed, Ward},
+    threads::{ArchiveParams, Thread},
+    turns::{StopParams, Turn},
+    worktrees::{FolderAction, RecoverParams},
+};
+use serde_json::json;
+
+pub fn view(view: &View, asked: OwnParams) -> Result<Viewed> {
+    let Some(Mochi { profile, .. }) = of_thread(view, pass::reader(view, asked.thread_id)?)? else {
+        return Ok(Viewed { agent_id: None, name: None, projects: vec![] });
+    };
+    let ward = |project: Project| Ward { id: project.id, name: project.name, path: project.path };
+    let projects = desk::projects(view)?.into_iter().map(ward).collect();
+    Ok(Viewed { agent_id: Some(profile.id), name: Some(profile.own.name), projects })
+}
+
+pub fn list(view: &View, asked: ListParams) -> Result<Vec<Row>> {
+    const MOST: usize = 200;
+    refuse_elsewhere(asked.machine.as_ref())?;
+    called(view, Who { thread_id: Some(asked.thread_id), agent_id: None })?;
+    let projects = match &asked.project {
+        Some(name) => vec![project(view, name)?],
+        None => desk::projects(view)?,
+    };
+    let sql = "WHERE project = ?1 AND parent IS NULL AND archived = ?2 ORDER BY updated DESC";
+    let mut found: Vec<Thread> = vec![];
+    for project in projects {
+        found.extend(view.rows::<Thread>(sql, (project.id, asked.archived == Some(true)))?);
+    }
+    found.retain(|thread| thread.agent_session_id.is_none() && !thread.incognito);
+    found.sort_by_key(|thread| std::cmp::Reverse(thread.updated_at));
+    found.truncate(MOST);
+    found.iter().map(|thread| row(view, thread)).collect()
+}
+
+/// One of the projects, by its id or its name.
+fn project(db: &Db, asked: &str) -> Result<Project> {
+    let asked = asked.trim();
+    let is_it = |project: &Project| asked == project.id.as_str() || project.name.eq_ignore_ascii_case(asked);
+    match desk::projects(db)?.into_iter().find(is_it) {
+        Some(project) => Ok(project),
+        None => refuse!("{asked:?} is no active project; boite projects lists them"),
+    }
+}
+
+fn row(db: &Db, thread: &Thread) -> Result<Row> {
+    let project = thread.project_id.map(|id| db.find::<Project>(id)).transpose()?.flatten();
+    Ok(Row {
+        id: thread.id,
+        title: thread.title.clone(),
+        project_id: thread.project_id,
+        project: project.map(|project| project.name),
+        status: thread.status,
+        archived: thread.archived,
+        done: (thread.archived && thread.done_at.is_some()).then_some(true),
+        branch: thread.branch.clone(),
+        questions: asks::questions(db, Some(thread.id))?.len(),
+        permissions: asks::permissions(db, Some(thread.id))?.len(),
+        pull_request: pulls::shown(db, thread.id)?.map(|pull| Badge {
+            number: pull.number,
+            url: pull.url,
+            state: pull.state,
+        }),
+        updated_at: thread.updated_at,
+        last_completed_at: talk::last_completed(db, thread.id)?,
+        folder_gone: thread.folder_gone.as_ref().map(|gone| gone.path.clone()),
+    })
+}
+
+fn refuse_elsewhere(machine: Option<&String>) -> Result<()> {
+    if machine.is_some() {
+        refuse!("This version of Boite knows no other machine: leave it out.");
+    }
+    Ok(())
+}
+
+/// The mochi that calls, and a conversation that it leads.
+fn led(db: &Db, asked: &ReadParams) -> Result<(Mochi, Thread)> {
+    refuse_elsewhere(asked.machine.as_ref())?;
+    let mochi = called(db, Who { thread_id: Some(asked.thread_id), agent_id: None })?;
+    match db.find::<Thread>(asked.target)? {
+        Some(thread) if desk::leads(db, &thread)? => Ok((mochi, thread)),
+        _ => refuse!("{} is not an accessible project conversation", asked.target),
+    }
+}
+
+pub fn read(view: &View, asked: ReadParams) -> Result<Detail> {
+    const LONGEST: usize = 4_000;
+    let (_, thread) = led(view, &asked)?;
+    let last = "WHERE thread = ?1 AND data ->> 'finishedAt' IS NOT NULL ORDER BY rowid DESC LIMIT 1";
+    let last = view.rows::<Turn>(last, [thread.id])?.pop();
+    let answer = last.map(|turn| messages::answer(view, turn.id)).transpose()?.flatten();
+    Ok(Detail {
+        thread: row(view, &thread)?,
+        questions: asks::questions(view, Some(thread.id))?,
+        permissions: asks::permissions(view, Some(thread.id))?,
+        last_answer: answer.map(|answer| desk::cut(&answer, LONGEST)),
+        wake: thread.wake,
+    })
+}
+
+pub async fn act(ctx: Ctx, asked: ActParams) -> Result<Acted> {
+    let (app, caller, client) = (ctx.app, ctx.caller, ctx.client);
+    let recovered = match asked.action {
+        Action::Recover => recover(ctx, &asked).await?,
+        Action::Archive | Action::Done | Action::Unarchive | Action::Stop | Action::Rename | Action::Move => None,
+    };
+    app.write_for(caller, Some(client), |tx| {
+        let (mochi, thread) = led(tx, &asked.on)?;
+        if let Some(done) = recovered.map_or_else(|| change(tx, &thread, &asked), |done| Ok(Some(done)))? {
+            sign(tx, &mochi, &thread, &done, "")?;
+        }
+        Ok(Acted { thread: row(tx, &tx.get(thread.id)?)? })
+    })
+}
+
+/// What was done, if anything.
+fn change(tx: &mut Tx, thread: &Thread, asked: &ActParams) -> Result<Option<String>> {
+    let thread_id = thread.id;
+    let mut away = |archived, only_if_idle| {
+        threads::archive(tx, ArchiveParams { thread_id, archived: Some(archived), only_if_idle }).map(drop)
+    };
+    let done = match asked.action {
+        Action::Archive => away(true, false).map(|()| "Archived")?,
+        Action::Unarchive => away(false, false).map(|()| "Unarchived")?,
+        Action::Done => away(true, true).map(|()| "Marked done")?,
+        Action::Stop => {
+            let stopped = turns::stop_one(tx, StopParams { thread_id, expected_turn_id: None })?.stopped;
+            return Ok(stopped.then(|| "Stopped".into()));
+        }
+        Action::Rename => {
+            let title = text("title", asked.title.as_deref().unwrap_or_default(), 120, true)?;
+            threads::update(tx, serde_json::from_value(json!({ "threadId": thread_id, "title": title }))?)?;
+            return Ok(Some(format!("Renamed {title:?}")));
+        }
+        Action::Move => refuse!("resident.act: in this version of Boite a thread stays in its project"),
+        // Its folder is still not there: `recover` answered nothing.
+        Action::Recover => return Ok(None),
+    };
+    Ok(Some(done.into()))
+}
+
+/// Gives a conversation a folder to work in again.
+async fn recover(ctx: Ctx, asked: &ActParams) -> Result<Option<String>> {
+    let app = ctx.app;
+    let (thread_id, action, project_id) = app.read(|view| {
+        let (_, thread) = led(view, &asked.on)?;
+        let Some(action) = asked.recovery else { refuse!("resident.act.recovery: expected check, folder or worktree") };
+        let named = asked.project.as_ref().filter(|_| action == FolderAction::Folder);
+        let project = named.map(|named| project(view, named)).transpose()?;
+        Ok((thread.id, action, project.map(|project| project.id)))
+    })?;
+    worktrees::recover(ctx, RecoverParams { thread_id, action, project_id }).await?;
+    let thread = app.read(|view| view.get::<Thread>(thread_id))?;
+    Ok(match action {
+        _ if thread.folder_gone.is_some() => None,
+        FolderAction::Check => Some("Folder found again".into()),
+        FolderAction::Folder | FolderAction::Worktree => {
+            Some(format!("Moved to {}, as its folder was gone,", thread.cwd))
+        }
+    })
+}
+
+/// Says in a conversation that its mochi did something there, and not its person.
+fn sign(tx: &mut Tx, mochi: &Mochi, thread: &Thread, done: &str, rest: &str) -> Result<()> {
+    let text = format!("{done} by {}, a mochi{rest}.", mochi.name());
+    wakes::remark(tx, thread.id, Text { text, ..Text::default() })
+}
+
+pub fn answer(tx: &mut Tx, asked: AnswerParams) -> Result<Done> {
+    let (mochi, thread) = led(tx, &asked.on)?;
+    let question = asks::questions(tx, Some(thread.id))?.into_iter().find(|open| open.id == asked.question_id);
+    let Some(question) = question.filter(|question| !question.is_for_owner()) else {
+        refuse!("resident.answer.questionId: {} is not a pending question of {}", asked.question_id, thread.id);
+    };
+    let is_skipped = asked.skip == Some(true);
+    let given = QuestionAnswer { option_ids: asked.option_ids, text: asked.text, value: None };
+    let done = asks::answer(tx, question.id, (!is_skipped).then_some(given))?;
+    desk::follow(tx, mochi.profile.id, thread.id, Origin::Touched)?;
+    let what = if is_skipped { "Question skipped" } else { "Question answered" };
+    sign(tx, &mochi, &thread, what, ", not by the user")?;
+    Ok(done)
+}

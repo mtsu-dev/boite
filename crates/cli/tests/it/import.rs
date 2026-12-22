@@ -297,10 +297,8 @@ async fn a_mochi_comes_in_with_its_conversation_and_its_routines_wait() {
     let mut core = before.taken_over(&folder, other).await;
     let shown = core.call::<mochis::Get>(mochis::GetParams::default()).await;
     let pixel = shown.profiles.iter().find(|profile| profile.id.to_string() == id).expect("it came in");
-    let project = core.call::<projects::List>(Empty {}).await.pop().unwrap();
     assert_eq!(pixel.own.name, "Pixel");
-    let both = [mochis::ProjectOf::Here(project.id), mochis::ProjectOf::There(there)];
-    assert_eq!(pixel.own.project_ids.as_deref(), Some(&both[..]), "the one of another machine is not lost");
+    assert!(json!(pixel).get("projectIds").is_none(), "no mochi has projects of its own any more");
     assert_eq!((shown.sessions.len(), shown.sessions[0].thread_id), (1, own));
     let is_unread = |thread: &Thread| thread.id == unread;
     assert!(!core.threads().await.iter().any(is_unread), "a mochi that cannot be read stays there whole");
