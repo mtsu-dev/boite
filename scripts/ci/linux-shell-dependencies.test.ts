@@ -165,7 +165,7 @@ test.skipIf(!available)('Linux shell dependencies fall back to Ubuntu\'s archive
 // The runner's mirror kept the X11 step waiting 262 and 311 s for packages that take 2 s, until
 // the job's limit cut it (runs 51105239306 and 51127320446, 2026-12-22).
 for (const failure of ['stalled', 'stalled packages'] as const) {
-  test.skipIf(!available)(`Linux shell dependencies move to another mirror when the image's stalls on its ${failure === 'stalled' ? 'indexes' : 'packages'}`, () => {
+  test.skipIf(!available)(`Linux shell dependencies move to another mirror when the image's mirror stalls on its ${failure === 'stalled' ? 'indexes' : 'packages'}`, () => {
     const result = fixture('sources', failure);
     expect(result.code, result.output).toBe(0);
     expect(result.output).toContain(`stalled on ${failure === 'stalled' ? 'update' : 'install'}`);

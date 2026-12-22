@@ -47,6 +47,7 @@ if [ "$fetch_status" -ne 0 ]; then
     apt_sources=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o "Dir::Etc::sourceparts=-")
     if fetch "$@"; then fetched=$mirror; break; fi
     # Measured on 2026-12-22: Ubuntu's own archive sends the desktop packages in 4 to 24 s, the others in 8 to 125 s.
+    # Every mirror stalling at once would take 20 minutes: the core jobs' limit then cuts the step, as it did before.
     limit=240
   done
   test -n "$fetched"
