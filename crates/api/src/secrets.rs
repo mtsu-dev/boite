@@ -8,6 +8,7 @@ use crate::{
     DEVICE, Done, ProjectId, RequestId, ThreadId, Time, TurnId,
     call::{events, methods},
     none,
+    text::texts,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
 use std::{collections::BTreeMap, fmt, path::PathBuf, str::FromStr};
@@ -38,7 +39,7 @@ impl Serialize for Typed {
 }
 
 /// What an agent calls a value by.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SecretRef(String);
 
 impl SecretRef {
@@ -67,11 +68,7 @@ impl FromStr for SecretRef {
     }
 }
 
-impl<'de> Deserialize<'de> for SecretRef {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        String::deserialize(from)?.parse().map_err(de::Error::custom)
-    }
-}
+texts!(SecretRef);
 
 /// How long an agent may use a value.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

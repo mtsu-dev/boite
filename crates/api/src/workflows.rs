@@ -12,55 +12,30 @@ use crate::{
     context::ContextMode,
     none,
     team::{OwnFolder, PauseOrigin},
+    text::words,
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RunStatus {
-    Running,
-    Paused,
-    Done,
-    Failed,
-    Stopped,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum StepStatus {
-    #[default]
-    Waiting,
-    Running,
-    Done,
-    Failed,
-    Skipped,
-    Stopped,
-}
-
-impl RunStatus {
-    pub fn word(self) -> &'static str {
-        match self {
-            Self::Running => "running",
-            Self::Paused => "paused",
-            Self::Done => "done",
-            Self::Failed => "failed",
-            Self::Stopped => "stopped",
-        }
+words! {
+    RunStatus {
+        Running = "running",
+        Paused = "paused",
+        Done = "done",
+        Failed = "failed",
+        Stopped = "stopped",
     }
-}
 
-impl StepStatus {
-    pub fn word(self) -> &'static str {
-        match self {
-            Self::Waiting => "waiting",
-            Self::Running => "running",
-            Self::Done => "done",
-            Self::Failed => "failed",
-            Self::Skipped => "skipped",
-            Self::Stopped => "stopped",
-        }
+    #[derive(Default)]
+    StepStatus {
+        #[default]
+        Waiting = "waiting",
+        Running = "running",
+        Done = "done",
+        Failed = "failed",
+        Skipped = "skipped",
+        Stopped = "stopped",
     }
 }
 

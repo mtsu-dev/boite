@@ -8,9 +8,10 @@ use crate::{
     call::{events, methods},
     none,
     rules::{Name, Program},
+    text::texts,
     threads::ThreadParams,
 };
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use serde::{Deserialize, Serialize};
 use std::{fmt, path::PathBuf, str::FromStr, time::Duration};
 
 /// How long a capture waits for a person to answer its card.
@@ -73,17 +74,7 @@ impl FromStr for WindowId {
     }
 }
 
-impl Serialize for WindowId {
-    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
-        to.collect_str(self)
-    }
-}
-
-impl<'de> Deserialize<'de> for WindowId {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        String::deserialize(from)?.parse().map_err(de::Error::custom)
-    }
-}
+texts!(WindowId);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Window {

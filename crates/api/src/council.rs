@@ -6,6 +6,7 @@ use crate::{
     CouncilId, DEVICE, ThreadId, Time,
     call::{events, methods},
     is_false, none,
+    text::words,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -26,29 +27,17 @@ pub const AUTHOR: &str = "author";
 /// The salon itself.
 pub const SYSTEM: &str = "system";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Status {
-    /// A round is under way.
-    Running,
-    /// The round is over, and the members stay for the next one.
-    Waiting,
-    /// Closed between two rounds.
-    Done,
-    /// Cut during a round.
-    Stopped,
-    Failed,
-}
-
-impl Status {
-    pub fn word(self) -> &'static str {
-        match self {
-            Self::Running => "running",
-            Self::Waiting => "waiting",
-            Self::Done => "done",
-            Self::Stopped => "stopped",
-            Self::Failed => "failed",
-        }
+words! {
+    Status {
+        /// A round is under way.
+        Running = "running",
+        /// The round is over, and the members stay for the next one.
+        Waiting = "waiting",
+        /// Closed between two rounds.
+        Done = "done",
+        /// Cut during a round.
+        Stopped = "stopped",
+        Failed = "failed",
     }
 }
 

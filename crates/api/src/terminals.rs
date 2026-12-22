@@ -4,8 +4,9 @@ use crate::{
     AccountId, Audience, Done, MessageId, OWNER, ThreadId,
     call::{events, methods},
     none,
+    text::texts,
 };
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
+use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
 /// The most shells a conversation has at once.
@@ -70,17 +71,7 @@ impl FromStr for TerminalId {
     }
 }
 
-impl Serialize for TerminalId {
-    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
-        to.collect_str(self)
-    }
-}
-
-impl<'de> Deserialize<'de> for TerminalId {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        String::deserialize(from)?.parse().map_err(D::Error::custom)
-    }
-}
+texts!(TerminalId);
 
 /// A shell that runs.
 #[derive(Clone, Debug, Serialize, Deserialize)]

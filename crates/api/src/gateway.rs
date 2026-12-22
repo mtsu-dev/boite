@@ -6,9 +6,10 @@ use crate::{
     accounts::Window,
     call::{events, methods},
     none,
+    rules::given,
     settings::{Settings, SubscriptionProxy},
 };
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 methods! {
     Configure = "subscriptionProxy.configure" (ConfigureParams) -> Settings, OWNER;
@@ -27,12 +28,8 @@ events! {
 pub struct ConfigureParams {
     pub subscription_proxy: SubscriptionProxy,
     /// `null` forgets the key, and none at all keeps it.
-    #[serde(default, deserialize_with = "said", skip_serializing_if = "none")]
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "none")]
     pub key: Option<Option<String>>,
-}
-
-fn said<'de, D: Deserializer<'de>>(key: D) -> Result<Option<Option<String>>, D::Error> {
-    Deserialize::deserialize(key).map(Some)
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

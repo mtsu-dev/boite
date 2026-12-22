@@ -8,6 +8,7 @@ use crate::{
     call::{events, methods},
     none,
     rules::given,
+    text::words,
 };
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -35,22 +36,19 @@ pub const HISTORY: usize = 200;
 pub const LEFT_OPEN: usize = 500;
 pub const LISTED: usize = 500;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum IncidentStatus {
-    #[default]
-    Open,
-    InProgress,
-    Resolved,
+words! {
+    #[derive(Default)]
+    IncidentStatus {
+        #[default]
+        Open = "open",
+        InProgress = "in_progress",
+        Resolved = "resolved",
+    }
 }
 
 impl fmt::Display for IncidentStatus {
     fn fmt(&self, to: &mut fmt::Formatter) -> fmt::Result {
-        to.write_str(match self {
-            Self::Open => "open",
-            Self::InProgress => "in_progress",
-            Self::Resolved => "resolved",
-        })
+        to.write_str(self.word())
     }
 }
 
