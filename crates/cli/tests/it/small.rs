@@ -163,16 +163,33 @@ async fn a_long_conversation_is_read_page_by_page() {
         let turn = core.prompt(thread, prompt).await.id;
         turns.push(core.finished(turn).await.id);
     }
-    let opened: threads::GetParams = serde_json::from_value(json!({ "threadId": thread, "limit": 2 })).unwrap();
-    let opened: Value = serde_json::from_str(core.call::<threads::Get>(opened).await.text()).unwrap();
-    // A client that is told where a page sits asks for the others by their place, which this core does not know.
-    assert!(opened["messagesBefore"].is_string() && opened.get("messageOffset").is_none());
-    let ids = |list: &Value| list.as_array().unwrap().iter().map(|turn| turn["id"].clone()).collect::<Vec<_>>();
-    assert_eq!(ids(&opened["turns"]), [json!(turns[2])]);
+    let open = async |more: Value| {
+        let asked = api::merge(&json!({ "threadId": thread, "limit": 2 }).to_string(), &more.to_string());
+        let opened = core.call::<threads::Get>(serde_json::from_str(&asked).unwrap()).await;
+        serde_json::from_str::<Value>(opened.text()).unwrap()
+    };
+    let ids = |list: &Value| list.as_array().unwrap().iter().map(|one| one["id"].clone()).collect::<Vec<_>>();
+    let last = open(json!({})).await;
+    assert_eq!((ids(&last["turns"]), &last["messageOffset"]), (vec![json!(turns[2])], &json!(4)));
+    assert!(last.get("messagesAfter").is_none());
 
-    let before = json!({ "threadId": thread, "limit": 2, "before": opened["messagesBefore"] });
-    let older = json!(core.call::<messages::List>(serde_json::from_value(before).unwrap()).await);
-    assert_eq!((ids(&older["turns"]), ids(&older["messages"]).len()), (vec![json!(turns[1])], 2));
-    assert!(older["before"].is_string());
+    let read = async |of: &str, place: &Value| {
+        let asked = json!({ "threadId": thread, "limit": 2, of: place });
+        json!(core.call::<messages::List>(serde_json::from_value(asked).unwrap()).await)
+    };
+    let older = read("before", &last["messagesBefore"]).await;
+    let all =
+        [ids(&read("from", &json!(0)).await["messages"]), ids(&older["messages"]), ids(&last["messages"])].concat();
+    assert_eq!((all.len(), ids(&older["turns"]), &older["offset"]), (6, vec![json!(turns[1])], &json!(2)));
+    assert_eq!((&older["before"], &older["after"]), (&all[2], &all[3]));
+    assert_eq!(read("after", &all[3]).await["messages"], last["messages"]);
+    assert_eq!(read("from", &json!(6)).await["offset"], 6);
+
+    // A person comes back to what they were reading.
+    let around = open(json!({ "around": all[1] })).await;
+    assert_eq!((ids(&around["messages"]), &around["messageOffset"]), (all[..2].to_vec(), &json!(0)));
+    assert_eq!((&around["messagesBefore"], &around["messagesAfter"]), (&Value::Null, &all[1]));
+    let gone = open(json!({ "around": "msg_00000000000000000000" })).await;
+    assert_eq!(ids(&gone["messages"]), all[4..]);
     core.stop().await;
 }

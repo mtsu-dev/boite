@@ -5,6 +5,7 @@
 mod history;
 mod light;
 mod moves;
+pub mod pages;
 
 pub use history::so_far;
 pub use moves::{copy_through, move_from, remove_all};
@@ -12,9 +13,7 @@ pub use moves::{copy_through, move_from, remove_all};
 use crate::{
     attachments,
     error::{Error, Result},
-    goals,
-    hub::Live,
-    letters, origin,
+    goals, letters, origin,
     router::Routes,
     steps,
     store::{Db, Tx, View},
@@ -22,11 +21,10 @@ use crate::{
 use api::{
     Json, MessageId, ThreadId, Time, TurnId,
     activity::ActivityTurn,
-    merge,
     messages::{
-        Attachment, Completed, File, Head, Image, Kind, List, ListParams, Message, MessageState, Outline, Page, Part,
-        PartChanged, PartParams, Role, Started, Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput,
-        ToolOutputAnswer, ToolParams, ToolPart,
+        Attachment, Completed, File, Head, Image, Kind, List, Message, MessageState, Outline, Part, PartChanged,
+        PartParams, Role, Started, Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput, ToolOutputAnswer,
+        ToolParams, ToolPart,
     },
     threads::Thread,
     turns::{Handover, Turn},
@@ -34,11 +32,8 @@ use api::{
 use rusqlite::{Params, ToSql};
 use serde::de::DeserializeOwned;
 
-/// How many messages a page has when nobody says.
-const PAGE: usize = 40;
-
 pub fn routes(routes: &mut Routes) {
-    routes.read::<List>(|view, asked| page(view, &view.live, &asked));
+    routes.read::<List>(|view, asked| pages::asked(view, &view.live, &asked));
     routes.read::<ToolPart>(|view, asked| Ok(ToolAnswer { part: Json::new(&call(view, &asked)?) }));
     routes.read::<ToolOutput>(|view, asked| match call(view, &asked)? {
         Part::Tool(tool) => Ok(ToolOutputAnswer { output: tool.output }),
@@ -189,66 +184,6 @@ pub fn move_to(tx: &mut Tx, message: i64, turn_id: TurnId) -> Result<Time> {
 pub fn head(db: &Db, message: i64) -> Result<Head> {
     let data = db.one::<String>("SELECT data FROM messages WHERE seq = ?1", [message])?;
     Ok(serde_json::from_str(&data.ok_or_else(|| Error::missing("message", message))?)?)
-}
-
-/// The last messages of a conversation, or those on one side of a message, as many as fit.
-pub fn page(db: &Db, live: &Live, asked: &ListParams) -> Result<Page> {
-    let limit = asked.limit.unwrap_or(PAGE);
-    let place = |id: Option<MessageId>| match id {
-        Some(id) => db
-            .one::<i64>("SELECT seq FROM messages WHERE id = ?1", [id])?
-            .ok_or_else(|| Error::missing("message", id))
-            .map(Some),
-        None => Ok(None),
-    };
-    let (sql, from) = match (place(asked.after)?, place(asked.before)?) {
-        (Some(after), _) => {
-            ("SELECT seq, id, data FROM messages WHERE thread = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3", after)
-        }
-        (None, before) => (
-            "SELECT seq, id, data FROM messages WHERE thread = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3",
-            before.unwrap_or(i64::MAX),
-        ),
-    };
-    let found =
-        db.all(sql, (asked.thread_id, from, limit as i64 + 1), |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
-
-    let (mut messages, mut seqs, mut last, mut bytes, mut more) = (vec![], vec![], None, 0, false);
-    for (seq, id, data) in found {
-        let message = shown(db, live, asked.thread_id, seq, id, data)?;
-        bytes += message.text().len();
-        if messages.len() == limit || (!messages.is_empty() && bytes > asked.max_bytes.unwrap_or(usize::MAX)) {
-            more = true;
-            break;
-        }
-        messages.push(message);
-        seqs.push(seq);
-        last = Some(id);
-    }
-    let next = last.filter(|_| more);
-    let is_last = asked.after.is_none() && asked.before.is_none();
-    let turns = "WHERE thread = ?1 AND (?4 AND status IN ('queued', 'running') OR id IN (
-                 SELECT turn FROM messages WHERE thread = ?1 AND seq BETWEEN ?2 AND ?3)) ORDER BY queued";
-    let turns = db.rows::<Turn>(turns, (asked.thread_id, seqs.iter().min(), seqs.iter().max(), is_last))?;
-    if asked.after.is_some() {
-        return Ok(Page { messages, before: None, after: Some(next), turns });
-    }
-    messages.reverse();
-    Ok(Page { messages, before: next, after: None, turns })
-}
-
-/// A message as a page shows it: what the journal has, under what is still being written.
-fn shown(db: &Db, live: &Live, thread: ThreadId, seq: i64, id: MessageId, data: String) -> Result<Json<Message>> {
-    let mut parts =
-        db.all("SELECT head FROM parts WHERE message = ?1 ORDER BY idx", [seq], |row| row.get::<_, String>(0))?;
-    for (index, part) in live.get(thread).into_iter().flat_map(|running| running.parts_of(id)) {
-        let part = Json::new(part).text().to_string();
-        match parts.get_mut(index) {
-            Some(place) => *place = part,
-            None => parts.push(part),
-        }
-    }
-    Ok(Json::trusted(merge(&data, &format!(r#"{{"parts":[{}]}}"#, parts.join(",")))))
 }
 
 /// Where a part is that a client names, and the whole of it.

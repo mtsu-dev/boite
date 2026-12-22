@@ -387,23 +387,26 @@ pub struct ListParams {
     pub before: Option<MessageId>,
     #[serde(default)]
     pub after: Option<MessageId>,
+    /// From this message of the conversation on, counted from the first.
+    #[serde(default)]
+    pub from: Option<usize>,
     #[serde(default)]
     pub limit: Option<usize>,
     #[serde(default)]
     pub max_bytes: Option<usize>,
 }
 
-/// A run of messages, oldest first. `before` and `after` name where the next page starts, `null` at an end.
+/// A run of messages, oldest first. `before` and `after` name where the pages next to it start, `null` at an end.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
     pub messages: Vec<Json<Message>>,
     pub before: Option<MessageId>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub after: Option<Option<MessageId>>,
-    /// Those of the messages. The last page also has whatever still waits.
-    #[serde(default)]
+    pub after: Option<MessageId>,
+    /// Those of the messages, and whatever still waits.
     pub turns: Vec<Turn>,
+    /// How many messages come before the page.
+    pub offset: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

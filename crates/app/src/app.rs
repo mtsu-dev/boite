@@ -190,6 +190,7 @@ impl App {
     fn open(&self, thread_id: ThreadId, previous: Option<ThreadId>) {
         let params = threads::GetParams {
             thread_id,
+            around: None,
             limit: Some(PAGE),
             max_bytes: Some(PAGE_BYTES),
             open: Some(Open { previous, mark_read: true }),
@@ -350,8 +351,9 @@ impl App {
     }
 
     fn older(&self, thread_id: ThreadId, before: MessageId) {
-        let (after, limit, max_bytes) = (None, Some(PAGE), Some(PAGE_BYTES));
-        let params = messages::ListParams { thread_id, before: Some(before), after, limit, max_bytes };
+        let (limit, max_bytes) = (Some(PAGE), Some(PAGE_BYTES));
+        let params =
+            messages::ListParams { thread_id, before: Some(before), after: None, from: None, limit, max_bytes };
         self.link.ask::<messages::List>(params, move |answer| {
             News::or_refused(answer, |older| News::Older(thread_id, page(&older.messages), older.before))
         });

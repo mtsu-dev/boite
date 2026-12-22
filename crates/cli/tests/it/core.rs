@@ -252,7 +252,14 @@ impl Core {
     }
 
     pub async fn messages(&self, thread_id: ThreadId) -> Vec<Message> {
-        let params = messages::ListParams { thread_id, before: None, after: None, limit: Some(100), max_bytes: None };
+        let params = messages::ListParams {
+            thread_id,
+            before: None,
+            after: None,
+            from: None,
+            limit: Some(100),
+            max_bytes: None,
+        };
         self.call::<messages::List>(params).await.messages.iter().map(|message| message.read().unwrap()).collect()
     }
 

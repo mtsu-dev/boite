@@ -215,6 +215,7 @@ fn features() -> Map<String, serde_json::Value> {
     [
         "threadSnapshots",
         "readingPages",
+        "messagePositions",
         "deferredToolParts",
         "deferredThinking",
         "loadEvents",

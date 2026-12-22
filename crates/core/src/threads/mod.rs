@@ -16,7 +16,9 @@ use crate::{
     App, agent, asks, background, context,
     error::{Error, Result, refuse},
     hub::{ClientId, Live, Running},
-    incognito, messages, mochis, projects,
+    incognito,
+    messages::pages::{self, At, Size},
+    mochis, projects,
     router::{Ctx, Routes},
     snooze,
     store::{Db, Row, Tx, View},
@@ -30,7 +32,6 @@ use api::{
     branches::{Fork, Rewind, Unrewind},
     capabilities::Get as Capabilities,
     merge,
-    messages::ListParams as PageParams,
     projects::Project,
     threads::{
         AfterSwitch, Archive, Changes, ChangesKind, ChangesParams, Create, CreateFromPrompt, CreateParams, Created,
@@ -168,7 +169,7 @@ fn get(view: &View, asked: GetParams) -> Result<Json<Snapshot>> {
 
 /// A conversation nothing works in, as it is in the middle of a change.
 fn whole(tx: &Tx, thread_id: ThreadId) -> Result<Json<Snapshot>> {
-    let asked = GetParams { thread_id, limit: None, max_bytes: None, open: None };
+    let asked = GetParams { thread_id, around: None, limit: None, max_bytes: None, open: None };
     snapshot(tx, &Live::default(), asked)
 }
 
@@ -176,13 +177,16 @@ fn snapshot(db: &Db, live: &Live, asked: GetParams) -> Result<Json<Snapshot>> {
     let thread = asked.thread_id;
     let row = db.one::<String>("SELECT data FROM threads WHERE id = ?1", [thread])?;
     let row = row.ok_or_else(|| Error::missing(Thread::NAME, thread))?;
-    let page =
-        PageParams { thread_id: thread, before: None, after: None, limit: asked.limit, max_bytes: asked.max_bytes };
-    let page = messages::page(db, live, &page)?;
+    let is_there = "SELECT id FROM messages WHERE id = ?1 AND thread = ?2";
+    let around = asked.around.map_or(Ok(None), |id| db.one(is_there, (id, thread)))?;
+    let size = Size { messages: asked.limit, bytes: asked.max_bytes };
+    let page = pages::page(db, live, thread, around.map_or(At::End, At::Around), size)?;
     let running = background::running(db, thread)?;
     let opened = Shown {
         messages: page.messages,
         messages_before: page.before,
+        messages_after: page.after,
+        message_offset: page.offset,
         turns: page.turns,
         commands: db.document(&commands(thread))?,
         background: running.iter().map(|record| record.task.clone()).collect(),
