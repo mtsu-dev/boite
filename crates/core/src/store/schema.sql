@@ -190,7 +190,8 @@ CREATE TABLE letters (
 );
 CREATE UNIQUE INDEX letters_id ON letters (id);
 CREATE INDEX letters_sender ON letters (sender);
-CREATE INDEX letters_reader ON letters (reader);
+CREATE INDEX letters_reader ON letters (reader, status);
+CREATE INDEX letters_queued ON letters (status) WHERE status = 'queued';
 
 -- The children that work on another machine, where their parent is, and where they work: `team/far/mod.rs`.
 CREATE TABLE away (
