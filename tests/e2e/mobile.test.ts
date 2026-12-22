@@ -644,6 +644,74 @@ test('Back returns from a conversation to the list and closes the context popup,
   expect(page.errors()).toEqual([]);
 }, 30_000);
 
+test('Back closes the search opened from the list and leaves the list there', async () => {
+  const origin = await page.evaluate<string>('location.origin');
+  await page.navigate(`${origin}/?fake=1&open=recent`);
+  await page.waitFor(`document.querySelector('[data-testid=thread-title]')`);
+  await navigateMobile('mobile-conversations');
+  await page.waitFor(screensSettled);
+  const back = async (done: string) => {
+    await page.evaluate('history.back()');
+    await page.waitFor(done);
+    expect(await page.evaluate<string>('location.origin')).toBe(origin);
+    expect(await page.evaluate(`!!document.querySelector('[data-testid=mobile-list]')`)).toBe(true);
+  };
+  await page.click('[data-testid=mobile-search-open]');
+  await page.waitFor(`document.querySelector('[data-testid=palette-input]')`);
+  await back(`!document.querySelector('[data-testid=palette-input]')`);
+  // A project opened in the search is a step of its own, as its arrow and Escape have it.
+  await page.click('[data-testid=mobile-search-open]');
+  await page.type('[data-testid=palette-input]', 'boite');
+  await page.click('[data-testid=palette-row][data-palette-id^="project:"]');
+  await page.waitFor(`document.querySelector('[data-testid=palette] .scope')`);
+  await back(`document.querySelector('[data-testid=palette-input]') && !document.querySelector('[data-testid=palette] .scope')`);
+  await back(`!document.querySelector('[data-testid=palette-input]')`);
+  // A conversation picked there takes the search's place: Back from it is the list.
+  await page.click('[data-testid=mobile-search-open]');
+  await page.click('[data-testid=palette-row][data-palette-id^="thread:"]');
+  await page.waitFor(`!document.querySelector('[data-testid=mobile-list]') && document.querySelector('[data-testid=chat]')`);
+  await back(`document.querySelector('[data-testid=mobile-list]')`);
+  expect(page.errors()).toEqual([]);
+}, 30_000);
+
+test('a row\'s second line starts under its title and its pull request takes a finger', async () => {
+  const origin = await page.evaluate<string>('location.origin');
+  await page.navigate(`${origin}/?fake=1&open=recent`);
+  await page.waitFor(`document.querySelector('[data-testid=thread-title]')`);
+  await navigateMobile('mobile-conversations');
+  await page.waitFor(screensSettled);
+  const row = '[data-testid=mobile-row][data-thread-id=t-trace]';
+  const measured = () => page.evaluate<{ tile: boolean; offset: number; target: { width: number; height: number } }>(`(() => {
+    const row = document.querySelector('${row}'), link = row.querySelector('[data-testid=thread-pr]');
+    row.scrollIntoView({ block: 'center' });
+    const box = link.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
+    const reach = (dx, dy) => { let n = 0; while (n < 60 && link.contains(document.elementFromPoint(x + dx * (n + 1), y + dy * (n + 1)))) n++; return n; };
+    return { tile: !!row.querySelector('.headline > .tile'), offset: row.querySelector('.metadata').getBoundingClientRect().left - row.querySelector('.title').getBoundingClientRect().left,
+      target: { width: reach(-1, 0) + reach(1, 0) + 1, height: reach(0, -1) + reach(0, 1) + 1 } };
+  })()`);
+  const check = async (tile: boolean) => {
+    await page.waitFor(`document.querySelector('${row} [data-testid=thread-pr]')`);
+    const at = await measured();
+    expect(at.tile).toBe(tile);
+    expect(Math.abs(at.offset)).toBeLessThan(0.5);
+    // Whole pixels counted from the middle: 43 is a 44 px target whose edges fall between two.
+    expect(Math.min(at.target.width, at.target.height)).toBeGreaterThanOrEqual(43);
+  };
+  await check(false);
+  await showThreadView(page, 'recent', 'mobile-');
+  await check(false);
+  // Recent on one project draws the project's tile, wider than the provider's mark.
+  await openProjectFilter(page, 'mobile-');
+  await page.click('[data-testid=mobile-project-filter-menu] [data-value*="p-boite"]');
+  await closeDisplayOptions(page, 'mobile-');
+  await check(true);
+  await openProjectFilter(page, 'mobile-');
+  await page.click('[data-testid=mobile-project-filter-menu] [data-value=all]');
+  await closeDisplayOptions(page, 'mobile-');
+  await showThreadView(page, 'projects', 'mobile-');
+  expect(page.errors()).toEqual([]);
+}, 30_000);
+
 // A control takes a finger when a tap 19 px off its centre, on either axis, still lands on it.
 // A control inside a label is skipped: the whole label row is its target.
 // The settings scrollport clips controls at its edge, just as the viewport does.

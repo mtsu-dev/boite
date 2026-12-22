@@ -267,6 +267,13 @@
     const list = from;
     return mobileOverlay(() => { from = null; screen = list; });
   });
+  /** One opened over a list from outside this component (the search, a notification) has that list to go back to as well. */
+  let listed = false;
+  $effect.pre(() => {
+    const over = listed;
+    listed = screen !== 'chat';
+    if (over && !listed) untrack(() => { from ??= lastList; });
+  });
   function leaveIncidents() {
     const page = store.incidentPage;
     if (page?.incidentId) store.showIncidents(page.projectId, undefined, { filter: page.filter });

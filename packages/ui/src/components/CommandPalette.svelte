@@ -12,6 +12,7 @@
   import { archivedThreads } from '../lib/archive';
   import { pluginUi } from '../lib/plugin-ui.svelte';
   import { focusedElement, isTab, restoreFocus } from '../lib/focus';
+  import { mobileOverlay } from '../lib/mobile-history';
   import { dropPaletteKeys, takePaletteKeys } from '../lib/palette-typeahead';
   import { projectName, relativeTime } from '../lib/format';
   import { keyCap } from '../lib/keybindings';
@@ -314,6 +315,10 @@
     store.paletteOpen = false;
     restoreFocus(previous);
   }
+
+  // A phone's Back does what Escape does here: out of the project first, then out of the search.
+  $effect(() => { if (overlay.open) return mobileOverlay(close); });
+  $effect(() => { if (overlay.open && scope) return mobileOverlay(() => void back()); });
 
   function destination(item: PaletteItem) {
     return strings.palette.destination[item.swatch ? 'theme' : item.kind];

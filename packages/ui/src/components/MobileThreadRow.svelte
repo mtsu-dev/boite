@@ -72,6 +72,8 @@
   const kind = $derived(thread.archived ? null : threadState(thread, rowAsks(owner, thread.id)));
   const bot = $derived(agentDirectory(owner).rowAgentOf(thread));
   const place = $derived(placeName(where, bot, thread.projectId !== null));
+  /** The project's mark before the title, in a flat list whose rows do not name their project. */
+  const tile = $derived(compact && where === undefined ? project : undefined);
   /** The mochi under the title, unless the title already names it, as its own conversation's does. */
   const named = $derived(bot && bot.name !== thread.title ? bot : null);
   /** A dot when the user must act or a turn failed, the arc for work, each with its word; "Done" for news; the time alone otherwise (ThreadState draws it then). */
@@ -128,7 +130,7 @@
   </span>
 {/snippet}
 
-<div class="row" out:collapseRow|global={() => !owner.threads.some(entry => entry.id === thread.id)} class:reason={reason !== undefined} data-row-card={reason !== undefined ? '' : undefined} data-testid="mobile-row" data-thread-id={thread.id} data-machine-id={machine.id}>
+<div class="row" out:collapseRow|global={() => !owner.threads.some(entry => entry.id === thread.id)} class:reason={reason !== undefined} class:tiled={tile !== undefined} class:two-marks={tile !== undefined && bot !== null} data-row-card={reason !== undefined ? '' : undefined} data-testid="mobile-row" data-thread-id={thread.id} data-machine-id={machine.id}>
   <!-- Under the row, for a finger that slides it left; the long press offers the same to everyone else. -->
   {#if pin || archive}
     <div class="swipe-actions" data-swipe-actions aria-hidden="true">
@@ -147,7 +149,7 @@
       {#if reason !== undefined}
         <span class="title-line" data-row-title>{#if !feedKind && form !== null}<span class="lone-mark"><ThreadState {thread} {now} subagents={rowAsks(owner, thread.id)} {away} mark /></span>{/if}<ThreadHeadline {owner} {thread} offline={away} ask={why} /></span>
       {:else}
-        <ThreadHeadline {owner} {thread} {now} tile={compact && where === undefined ? project : undefined} showProvider={bot !== null} offline={away} />
+        <ThreadHeadline {owner} {thread} {now} {tile} showProvider={bot !== null} offline={away} />
       {/if}
       {#if listLine}<span class="meta meta-room" aria-hidden="true"><span class="ui-label">&nbsp;</span></span>{/if}
     </button>
@@ -229,9 +231,16 @@
   .meta .where > .ui-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   /* The room the list row's place line takes in its button, and the line laid over it inside the button's 1 px border and padding. */
   .meta-room { visibility: hidden; }
-  /* Under the title's own edge, past the provider's mark (14 px and its gap), as on the desktop; a mochi's pill under the mark. */
-  .list-meta { position: absolute; left: 37px; right: 13px; bottom: var(--list-inset, 10px); font-size: var(--text-sm); line-height: 1.4; pointer-events: none; }
+  /* Under the title's own edge, past what the headline draws before it, as on the desktop: the provider's mark (14 px),
+     the project's tile (16 px), or both, each with the headline's gap; a mochi's pill under the mark. */
+  .row { --mark-gap: 10px; --marks: calc(14px + var(--mark-gap)); }
+  .row.tiled { --marks: calc(16px + var(--mark-gap)); }
+  .row.two-marks { --marks: calc(16px + 14px + 2 * var(--mark-gap)); }
+  .list-meta { position: absolute; left: calc(13px + var(--marks)); right: 13px; bottom: var(--list-inset, 10px); font-size: var(--text-sm); line-height: 1.4; pointer-events: none; }
   .list-meta.led-by-bot { left: 13px; }
+  /* The pull request's number takes a finger, from the row's lower edge up: the row clips what passes it. */
+  .list-meta :global(.pr-link) { position: relative; }
+  .list-meta :global(.pr-link)::before { content: ''; position: absolute; bottom: calc(-1 * var(--list-inset)); left: 50%; width: max(100%, var(--touch-target)); height: var(--touch-target); translate: -50% 0; }
   /* "Offline" when nothing above says it: MachinePlace's state mark, alone. */
   .where > :global(.offline-chip) { font-size: var(--text-xs); line-height: 1.5; }
   /* Activity's since when, last on the place line: the title keeps its line whole. */
@@ -245,7 +254,7 @@
   .verbs { padding: 0 12px 10px; margin-top: -2px; }
   /* The ring every row draws, inside the box: the list's edge would clip one outside it. */
   .thread:focus-visible { outline-offset: -2px; }
-  .thread :global(.headline) { --headline-line: 22px; gap: 10px; align-items: flex-start; }
+  .thread :global(.headline) { --headline-line: 22px; gap: var(--mark-gap); align-items: flex-start; }
   /* A phone reads every title at full ink: the mark says which rows need the user. Two lines of it before the
      ellipsis in the lists; Activity's are whole, since the row is about them. */
   .thread :global(.headline .title) { color: var(--color-foreground); font-weight: 400; }

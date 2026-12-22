@@ -100,10 +100,11 @@ the chat. The gear opens [Settings](images/phone/menu.png).
   the send fails, you can retry with the same choices.
 - The gear at the end of each list's header opens Settings; Back, or the
   system's back gesture, returns to the list.
-- A row reads as on the desktop: its status and time beside the title, which
-  may take two lines, then its project, its machine and its pull request, with
-  the branch at the right. In Projects, a row with none of them leaves the
-  branch to the conversation's three dots, which copy its name.
+- A row reads as on the desktop: its status, or its time when it has none,
+  beside the title, which may take two lines, then its project, its machine
+  and its pull request, with the branch at the right. In Projects, a row with
+  none of them leaves the branch to the conversation's three dots, which copy
+  its name.
 - Slide a row left for Pin and Archive. In a conversation, tap the three dots
   to pin, rename, find, archive or delete; Search all there opens the search
   over every conversation and command. Tap Panels to open the side panel.
