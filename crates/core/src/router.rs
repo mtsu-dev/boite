@@ -18,7 +18,7 @@ use crate::{
     stub,
 };
 use api::{Method, Request, ThreadId, policy::Rule, secrets};
-use futures_util::FutureExt;
+use futures_util::{FutureExt, future::BoxFuture};
 use serde::Serialize;
 use serde_json::value::{RawValue, to_raw_value};
 use std::{
@@ -108,12 +108,9 @@ impl Routes {
         F: Future<Output = Result<M::Answer>> + Send + 'static,
     {
         self.add::<M>(move |call, params| {
-            let (app, client, reply) = (call.app, call.client, call.reply.clone());
-            let work = AssertUnwindSafe(run(Ctx { app, caller: call.caller, client }, params)).catch_unwind();
-            tokio::spawn(async move {
-                let answer = work.await.unwrap_or_else(|_| Err(panicked(M::NAME)));
-                app.hub.lock().send(To::Client(client), reply.frame(&answer));
-            });
+            let (work, reply) =
+                (run(Ctx { app: call.app, caller: call.caller, client: call.client }, params), call.reply.clone());
+            call.answer_later(M::NAME, Box::pin(async move { reply.frame(&work.await) }));
             Ok(())
         });
     }
@@ -132,6 +129,17 @@ impl Routes {
 impl Routes {
     pub fn closed_by(&self, method: &str) -> Option<Rule> {
         self.0.get(method)?.closed_by
+    }
+}
+
+impl Call<'_> {
+    fn answer_later(&self, method: &'static str, answer: BoxFuture<'static, Frame>) {
+        let (app, client, reply) = (self.app, self.client, self.reply.clone());
+        tokio::spawn(async move {
+            let answer = AssertUnwindSafe(answer).catch_unwind().await;
+            let answer = answer.unwrap_or_else(|_| reply.frame(&Err::<(), _>(panicked(method))));
+            app.hub.lock().send(To::Client(client), answer);
+        });
     }
 }
 

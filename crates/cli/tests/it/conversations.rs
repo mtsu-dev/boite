@@ -4,7 +4,7 @@ use crate::core::{Core, Folder, words};
 use api::{
     messages::{self, Part, Role, ToolStatus},
     permissions, questions,
-    threads::{self, ThreadStatus},
+    threads::{self, Phase, ProgressChanged, ThreadStatus},
     turns::{self, TurnStatus},
 };
 
@@ -143,5 +143,22 @@ async fn a_line_larger_than_any_buffer_comes_back_whole() {
     let turn = core.prompt(thread.id, &long).await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
     assert!(core.last_words(thread.id).await == format!("{long}\n"), "all of it");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_person_sees_what_an_agent_is_at() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    core.prompt(thread.id, "/think hard\n/tool out\nbye now").await;
+    let mut told = vec![];
+    core.hear::<ProgressChanged>(|news| {
+        told.push((news.progress.phase, news.progress.detail.is_some()));
+        told.contains(&(Phase::Tool, true)) && news.progress.phase == Phase::Working
+    })
+    .await;
+    assert_eq!(told[..3], [(Phase::Starting, false), (Phase::Thinking, false), (Phase::Tool, true)]);
+    assert_eq!(told.len(), 4, "once each");
     core.stop().await;
 }
