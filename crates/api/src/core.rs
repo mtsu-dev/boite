@@ -26,6 +26,9 @@ pub struct Hello {
     pub nonce: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub device: Option<DeviceHello>,
+    /// What another machine of the group [gave](crate::group::GetTicket) for this one.
+    #[serde(default, skip_serializing_if = "none")]
+    pub ticket: Option<String>,
     pub protocol_version: u32,
     pub client: Named,
 }

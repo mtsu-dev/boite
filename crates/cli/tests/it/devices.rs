@@ -135,7 +135,7 @@ impl Phone {
 
 fn nobody() -> Hello {
     let client = Named { name: "phone".into(), version: "1".into(), device: None };
-    Hello { token: None, grant: None, nonce: None, device: None, protocol_version: PROTOCOL, client }
+    Hello { token: None, grant: None, nonce: None, device: None, ticket: None, protocol_version: PROTOCOL, client }
 }
 
 pub fn hex(bytes: &[u8]) -> String {
@@ -353,7 +353,7 @@ esac
 }
 
 /// A browser that waits for one notification, as nobody else can read it.
-struct Browser {
+pub struct Browser {
     key: EphemeralPrivateKey,
     public: Vec<u8>,
 }
@@ -367,7 +367,7 @@ impl Browser {
         Self { key, public }
     }
 
-    fn subscription(&self) -> Subscription {
+    pub fn subscription(&self) -> Subscription {
         Subscription {
             endpoint: "https://fcm.googleapis.com/fcm/send/this-device".into(),
             keys: Keys { p256dh: BASE64_URL.encode(&self.public), auth: BASE64_URL.encode(AUTH) },
@@ -376,7 +376,7 @@ impl Browser {
     }
 
     /// The other half of RFC 8291.
-    fn open(self, sealed: &[u8]) -> Notification {
+    pub fn open(self, sealed: &[u8]) -> Notification {
         let (salt, theirs, text) = (&sealed[..16], &sealed[21..86], &mut sealed[86..].to_vec());
         let derive = |salt: &[u8], secret: &[u8], info: &[&[u8]], length: usize| {
             let secret = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, salt), secret);
@@ -396,7 +396,7 @@ impl Browser {
 }
 
 /// What the push service is given next, and answers with `status`: the head of the request and its body.
-async fn delivery(service: &TcpListener, status: u16) -> (String, Vec<u8>) {
+pub async fn delivery(service: &TcpListener, status: u16) -> (String, Vec<u8>) {
     let (mut stream, _) = timeout(Duration::from_secs(20), service.accept()).await.expect("it is sent").unwrap();
     let mut request = vec![];
     loop {

@@ -9,6 +9,7 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--thread", true),
     ("--data-dir", true),
     ("--project", true),
+    ("--machine", true),
     ("--archived", false),
     ("--multiple", false),
     ("--last", true),

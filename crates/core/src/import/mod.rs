@@ -118,6 +118,16 @@ const MESSAGE_ROWS: &str = "
       'state', iif(state = 'streaming', 'complete', state), 'createdAt', created_at)
     FROM messages WHERE thread_id = ?1 ORDER BY rowid";
 
+/// The Boite that this one takes over from.
+#[derive(Clone, Copy)]
+pub struct Import<'a> {
+    /// Its data folder.
+    pub folder: &'a Path,
+    /// Whether this core is that machine from now on, for its devices and its group. Two that are would be a fault, so
+    /// the other must not run any more.
+    pub identity: bool,
+}
+
 /// The old journal, and what ours calls the accounts and projects that both know.
 pub struct Old {
     app: &'static App,
@@ -134,7 +144,7 @@ pub struct Old {
 
 impl Old {
     /// Opens the journal in the data folder of the old Boite, and brings in all but its conversations.
-    pub fn open(app: &'static App, folder: &Path) -> Result<Self> {
+    pub fn open(app: &'static App, Import { folder, identity }: Import) -> Result<Self> {
         let path = folder.join("journal.db");
         let opened = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .and_then(|db| Ok((db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?, db)));
@@ -150,6 +160,9 @@ impl Old {
         let mut old = Self { app, folder: folder.into(), db, accounts, projects, logged, said, unread };
         (old.accounts, old.projects) = (old.accounts()?, old.projects()?);
         old.machine()?;
+        if identity {
+            old.group()?;
+        }
         Ok(old)
     }
 

@@ -28,6 +28,15 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// What a computer has a switch for, where it has none of its own.
+    pub fn wide(self) -> Self {
+        match self {
+            Self::Direct => Self::Finished,
+            Self::Optional => Self::Questions,
+            kind => kind,
+        }
+    }
+
     pub const ALL: [Self; 8] = [
         Self::Approvals,
         Self::Questions,
@@ -87,9 +96,9 @@ pub enum Label {
 }
 
 /// The numbers in one of these sentences.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Values {
-    pub percent: u32,
+    pub percent: String,
 }
 
 /// What a device receives.

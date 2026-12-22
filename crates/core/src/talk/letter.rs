@@ -5,7 +5,7 @@ use super::relation;
 use crate::{error::Result, letters, messages, store::Db};
 use api::{
     ThreadId,
-    letters::{Correspondent, Letter},
+    letters::{Correspondent, HERE, Letter},
     none,
     projects::Project,
     talk::Relation,
@@ -35,10 +35,12 @@ struct Shown<'a> {
 #[derive(Serialize)]
 struct Sender<'a> {
     thread: &'a str,
-    address: ThreadId,
+    address: String,
     relation: &'static str,
     #[serde(skip_serializing_if = "none")]
     project: Option<String>,
+    #[serde(skip_serializing_if = "none")]
+    machine: Option<&'a str>,
     #[serde(skip_serializing_if = "none")]
     agent: Option<String>,
     #[serde(skip_serializing_if = "none")]
@@ -64,6 +66,7 @@ fn words(relation: Relation) -> &'static str {
         Relation::Child => "your subagent",
         Relation::Project => "same project",
         Relation::OtherProject => "another project on this machine",
+        Relation::Machine => "another machine",
     }
 }
 
@@ -73,21 +76,23 @@ pub fn prompt(db: &Db, reader: &Thread, letters: &[Letter]) -> Result<String> {
 }
 
 fn shown<'a>(db: &Db, reader: &Thread, letter: &'a Letter) -> Result<Shown<'a>> {
-    let Correspondent { thread_id: address, title, resources, status, .. } = &letter.from;
-    let thread = db.find::<Thread>(*address)?;
+    let Correspondent { core_id, thread_id, title, machine, resources, status, project: theirs, .. } = &letter.from;
+    let thread = db.find::<Thread>(*thread_id)?;
+    let away = (core_id != HERE).then_some(&**machine);
     let project = thread.as_ref().and_then(|thread| thread.project_id);
     let project = project.map(|project| db.find::<Project>(project)).transpose()?.flatten();
     let about = match resources.trim() {
-        "" => messages::first_asked(db, *address)?,
+        "" => messages::first_asked(db, *thread_id)?,
         resources => Some(resources.into()),
     };
     let from = Sender {
         thread: title,
-        address: *address,
-        relation: words(relation(db, reader, *address)?),
-        project: project.map(|project| project.name),
-        agent: thread.as_ref().map(agent),
-        branch: thread.and_then(|thread| thread.branch),
+        address: address(away, *thread_id),
+        relation: words(relation(db, reader, core_id, *thread_id)?),
+        project: project.map_or_else(|| theirs.clone(), |project| Some(project.name)),
+        machine: away,
+        agent: thread.as_ref().map(agent).or_else(|| letter.from.agent.clone()),
+        branch: thread.map_or_else(|| letter.from.branch.clone(), |thread| thread.branch),
         status: *status,
         about: about.map(|about| excerpt(&about)).filter(|about| !about.is_empty()),
     };
@@ -100,6 +105,12 @@ fn shown<'a>(db: &Db, reader: &Thread, letter: &'a Letter) -> Result<Shown<'a>> 
 /// Who answers in a conversation, and on which model.
 pub fn agent(thread: &Thread) -> String {
     [Some(&*thread.provider_id), thread.model.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ")
+}
+
+/// How an agent names a conversation: `<machine>/<id>`, where it is at another machine.
+fn address(machine: Option<&str>, id: ThreadId) -> String {
+    let place = machine.map(|name| name.split_whitespace().collect::<Vec<_>>().join("-") + "/");
+    format!("{}{id}", place.unwrap_or_default())
 }
 
 /// One line that places a text, and does not repeat it.

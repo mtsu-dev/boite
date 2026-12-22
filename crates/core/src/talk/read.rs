@@ -8,10 +8,10 @@ use crate::{
 };
 use api::{
     ThreadId, Time,
-    letters::HERE,
     messages::{Head, Part, Tool},
-    talk::{ENTRIES, ENTRY, ENTRY_PAGE, Entry, ReadParams, Transcript},
+    talk::{Contact, ENTRIES, ENTRY, ENTRY_PAGE, Entry, Page, Transcript},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 /// How many names of tools an entry has.
@@ -19,27 +19,42 @@ const TOOLS: usize = 50;
 /// What a page may weigh, as an agent takes it in one answer of a tool.
 const PAGE: usize = 16_384;
 
-pub fn read(view: &View, asked: ReadParams) -> Result<Transcript> {
-    let ReadParams { thread_id, target, limit, before, entry, offset, tool } = asked;
-    let limit = limit.unwrap_or(ENTRIES);
-    if target.core_id != HERE {
-        refuse!("destination machine is not trusted for coordination");
-    }
-    if !(1..=100).contains(&limit) {
+/// What one machine reads of a conversation of another.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Query {
+    pub thread_id: ThreadId,
+    #[serde(flatten)]
+    pub page: Page,
+}
+
+/// Refuses what cannot be asked. Only a conversation itself sees what its tools gave.
+pub fn check(Page { limit, entry, offset, tool, .. }: &Page, is_own: bool) -> Result<()> {
+    if limit.is_some_and(|limit| !(1..=100).contains(&limit)) {
         refuse!("limit: expected 1 to 100");
     }
     if entry.is_none() && (offset.is_some() || tool.is_some()) {
         refuse!("offset: expected a nonnegative integer beside entry");
     }
-    if tool.is_some() && target.thread_id != thread_id {
+    if tool.is_some() && !is_own {
         refuse!("tool: another thread shows the names of its tools only");
     }
-    let contact = readable(view, thread_id, target.thread_id)?;
+    Ok(())
+}
+
+pub fn read(view: &View, own: ThreadId, target: ThreadId, asked: &Page) -> Result<Transcript> {
+    check(asked, own == target)?;
+    transcript(view, readable(view, own, target)?, asked)
+}
+
+pub fn transcript(db: &Db, contact: Contact, asked: &Page) -> Result<Transcript> {
+    let Page { limit, before, entry, offset, tool } = asked;
+    let target = contact.thread_id;
     if let Some(entry) = entry {
-        let found = one(view, target.thread_id, &entry, offset.unwrap_or(0), tool.as_deref())?;
+        let found = one(db, target, entry, offset.unwrap_or(0), tool.as_deref())?;
         return Ok(Transcript { contact, entries: vec![found], more: false });
     }
-    let (entries, more) = page(view, target.thread_id, limit as usize, before)?;
+    let (entries, more) = page(db, target, limit.unwrap_or(ENTRIES) as usize, *before)?;
     let mut page = Transcript { contact, entries, more };
     while page.entries.len() > 1 && serde_json::to_string(&page)?.encode_utf16().count() > PAGE {
         page.entries.remove(0);

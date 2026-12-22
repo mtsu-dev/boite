@@ -4,9 +4,10 @@
 //! of them, and [`refusal`] is the one place where both are read. A parent and its children need none of this: they are
 //! a [`team`](crate::team). What is said is a [letter](letters) like theirs, and [`post`] writes it.
 
+pub mod abroad;
 mod directory;
 mod letter;
-mod read;
+pub mod read;
 mod send;
 mod wait;
 
@@ -42,11 +43,11 @@ const SHOWN: u32 = 100;
 pub fn routes(routes: &mut Routes) {
     routes.read::<Get>(|view, Of { thread_id }| talk(view, thread_id));
     routes.write::<Configure>(configure);
-    routes.read::<ListContacts>(directory::directory);
+    routes.call::<ListContacts, _>(abroad::directory);
     routes.read::<ListArchived>(directory::archived);
     routes.write::<Unarchive>(directory::unarchive);
-    routes.read::<Search>(directory::search);
-    routes.read::<Read>(read::read);
+    routes.call::<Search, _>(abroad::search);
+    routes.call::<Read, _>(abroad::read);
     routes.write::<Send>(send::send);
     routes.call::<Wait, _>(wait::wait);
     routes.write::<MergeBack>(send::merge_back);
@@ -91,7 +92,7 @@ fn configure(tx: &mut Tx, ConfigureParams { thread_id, config }: ConfigureParams
     // What it no longer hears is not heard later either.
     for letter in letters::all(tx, "WHERE reader = ?1 AND status = 'queued'", [thread_id])? {
         if !letters::is_family(&letter)
-            && let Some(why) = refusal(tx, letter.from.thread_id, &tx.get(thread_id)?)?
+            && let Some(why) = kept_out(tx, &letter, &tx.get(thread_id)?)?
         {
             letters::reject(tx, &letter, &why)?;
         }
@@ -128,6 +129,15 @@ pub fn refusal(db: &Db, from: ThreadId, to: &Thread) -> Result<Option<String>> {
     }
 }
 
+/// The same for a letter that came, from here or from another machine.
+fn kept_out(db: &Db, letter: &Letter, to: &Thread) -> Result<Option<String>> {
+    let from = &letter.from;
+    if from.core_id == HERE {
+        return refusal(db, from.thread_id, to);
+    }
+    Ok(abroad::refusal(db, to, &from.core_id)?.map(Into::into))
+}
+
 /// Why a conversation does not reach another, of two that speak at all.
 fn may_reach(from: &Thread, own: &Config, to: &Thread, theirs: &Config, reach: Reach) -> Option<&'static str> {
     if from.project_id == to.project_id {
@@ -156,11 +166,14 @@ pub fn is_open(db: &Db, letter: &Letter) -> Result<bool> {
     // The start of a conversation was allowed, and its answer is no new contact.
     let answers = letter.id == crate::agent::note_letter(from);
     let is_on = config.mode != Mode::Off || mochis::leads(db, from, &db.get(to)?)?;
-    Ok(!config.paused && is_on && (answers || refusal(db, from, &db.get(to)?)?.is_none()))
+    Ok(!config.paused && is_on && (answers || kept_out(db, letter, &db.get(to)?)?.is_none()))
 }
 
 /// What the other end of a letter is to a conversation.
-pub fn relation(db: &Db, own: &Thread, other: ThreadId) -> Result<Relation> {
+fn relation(db: &Db, own: &Thread, core: &str, other: ThreadId) -> Result<Relation> {
+    if core != HERE {
+        return Ok(Relation::Machine);
+    }
     let peer = db.find::<Thread>(other)?;
     Ok(if started_by(db, own.id)? == Some(other) {
         Relation::Starter
@@ -178,8 +191,10 @@ pub fn relation(db: &Db, own: &Thread, other: ThreadId) -> Result<Relation> {
 }
 
 fn seen(db: &Db, own: &Thread, letter: Letter) -> Result<Seen> {
-    let other = if letter.from.thread_id == own.id { letter.to.thread_id } else { letter.from.thread_id };
-    Ok(Seen { relation: relation(db, own, other)?, letter })
+    let (from, to) = (&letter.from, &letter.to);
+    let (core, other) =
+        if from.thread_id == own.id { (&to.core_id, to.thread_id) } else { (&from.core_id, from.thread_id) };
+    Ok(Seen { relation: relation(db, own, core, other)?, letter })
 }
 
 fn talk(db: &Db, id: ThreadId) -> Result<Talk> {

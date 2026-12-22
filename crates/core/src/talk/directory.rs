@@ -13,23 +13,20 @@ use api::{
     letters::{HERE, Mode},
     messages::{Part, Text},
     projects::Project,
-    talk::{Archived, Config, Contact, Directory, Match, Matches, Named, Of, SearchParams, UnarchiveParams},
+    talk::{Archived, Config, Contact, Match, Named, Of, UnarchiveParams},
     threads::{ArchiveParams, Thread},
 };
 use std::collections::HashMap;
 
 /// How many conversations a list has, the last to move first.
-const LISTED: usize = 100;
+pub const LISTED: usize = 100;
 const FOUND: usize = 20;
 const EXCERPTS: u32 = 3;
 const EXCERPT: usize = 160;
 const WORDS: usize = 8;
 
-pub fn directory(view: &View, Of { thread_id }: Of) -> Result<Directory> {
-    Ok(Directory { agents: reachable(view, thread_id)?, unavailable: vec![] })
-}
-
-fn reachable(db: &Db, id: ThreadId) -> Result<Vec<Contact>> {
+/// Those of this machine that a conversation may write to.
+pub fn reachable(db: &Db, id: ThreadId) -> Result<Vec<Contact>> {
     let (own, config, reach) = (db.get::<Thread>(id)?, super::config(db, id)?, reach(db)?);
     if own.archived || config.mode == Mode::Off {
         return Ok(vec![]);
@@ -113,7 +110,8 @@ pub fn unarchive(tx: &mut Tx, UnarchiveParams { thread_id, target }: UnarchivePa
     }
 }
 
-pub fn search(view: &View, SearchParams { thread_id, query }: SearchParams) -> Result<Matches> {
+/// What a search looks for.
+pub fn words(query: &str) -> Result<Vec<String>> {
     if query.trim().is_empty() || query.chars().count() > 500 {
         refuse!("query: expected 1 to 500 characters");
     }
@@ -127,15 +125,20 @@ pub fn search(view: &View, SearchParams { thread_id, query }: SearchParams) -> R
         refuse!("query: expected at least one word of two characters or more");
     }
     words.truncate(WORDS);
+    Ok(words)
+}
+
+pub fn find(db: &Db, among: Vec<Contact>, words: &[String]) -> Result<Vec<Match>> {
     let mut said = HashMap::new();
-    let mut matches = vec![];
-    for contact in reachable(view, thread_id)? {
-        matches.extend(matched(view, contact, &words, &mut said)?);
-    }
+    let found = among.into_iter().map(|contact| matched(db, contact, words, &mut said));
+    found.filter_map(Result::transpose).collect()
+}
+
+pub fn best(mut matches: Vec<Match>) -> Vec<Match> {
     // What a conversation is called says more than what was said in it once.
     matches.sort_by_key(|found| std::cmp::Reverse(found.matched.iter().filter(|field| *field != "chat").count()));
     matches.truncate(FOUND);
-    Ok(Matches { matches, unavailable: vec![] })
+    matches
 }
 
 /// A conversation that has every word, in one of its fields or in what was said. `said` keeps where each word was said.

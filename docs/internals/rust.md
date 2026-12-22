@@ -103,6 +103,31 @@ next one names it and leaves.
 The other way, `web.rs` alone asks something of the internet. The tests stand
 in for all of it (`BOITE_WEB`).
 
+## Several machines
+
+Machines in one group are one Boite to a person (`group/`). None of them leads:
+each keeps the list of machines and devices, and `roster::merge` makes one list
+of two in any order. What goes between them is shared with the Boite that this
+one takes over from, so its words and its signed texts change in neither.
+
+- What one machine asks of another is a line of the table in `group/ask.rs`: a
+  name, what is asked, what is answered and who answers. `ask` signs and seals it
+  and tries every address with the same nonce, so it is done once at most. An
+  answer can get lost, so an operation has to bear being asked again.
+- What waits for a machine leaves by `Timer::Visit`, one row a machine, set by
+  `group::call` in the change that makes something wait. A visit tells the list,
+  then what waits (`tell`), and takes the row away when nothing is left. A machine
+  that does not answer is visited less and less, and at once when it says
+  something. A group that agrees has no row and does nothing.
+- A device with a key is in the list and signs in anywhere. One with a token gets
+  a ticket from its machine for another one, good once and for a minute.
+- `server/relay.rs` takes a client to a machine it does not reach: it reads the
+  `hello`, then only carries bytes, no faster than the slower side reads them.
+- A letter for another machine is a row of `letters` like any other
+  (`talk/abroad.rs`). To give it again is to ask how it stands, until it was read
+  or is too old. The agents of a machine read conversations here only once a
+  person allowed it (`group/readers.rs`).
+
 ## A key for an agent
 
 An agent asks for a key on a card and gets a reference (`secrets/`). The value
@@ -166,15 +191,18 @@ says what and how many.
 - What opens the machine to others, shares something or updates what both have
   stays off (`HELD`), and the log names it.
 - What does not come: deleted conversations, the letters of agents
-  outside a team, watches of pull requests, the group of machines, contacts,
+  outside a team, watches of pull requests, contacts,
   where a device gets its notifications, and incognito conversations.
 
-A core that no device knows yet takes the key of the old one, so a phone finds
-the same machine at the same address, with the token or the key it had. A core
-that has devices of its own keeps its key, and phones are let in again.
+With `--take-identity` this core also takes the key of the old one, with its
+group and the devices that have a key, so a phone and the other machines find
+the same machine. One group cannot have it twice: from then on the old Boite
+stays closed. A core that a device or a group already knows by a key of its own
+refuses. Without the option it is another machine, and only the devices that
+have a token come in.
 
 To change over: import while the old Boite runs, and look around. Then close
-it, start this core once more with `--import` and the port of the old one, and
+it, start this core once more with `--import`, `--take-identity` and the port of the old one, and
 turn on what the log named. Each phone has to allow notifications again.
 Nothing says whether a Boite is gone for good or closed for the night, so they
 do not come. Keep the old folder: accounts with a login of their own have it

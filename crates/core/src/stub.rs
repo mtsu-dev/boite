@@ -10,7 +10,6 @@ const ANSWERS: &[(&str, &str)] = &[
     ("core.desktopUpdateStatus", "null"),
     ("drafts.media", "{}"),
     ("devices.sessions", r#"{"sessions":[],"control":{}}"#),
-    ("group.get", "null"),
     ("plugins.list", "[]"),
     ("plugins.ui", "[]"),
     ("presence.set", r#"{"active":false,"targets":[]}"#),

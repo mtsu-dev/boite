@@ -87,6 +87,11 @@ texts! {
         address(text, &["https"]).filter(|(_, rest)| matches!(*rest, "" | "/")).map(|(origin, _)| origin)
     };
     Origin, "an http or https address", |text| Some(address(text, &["http", "https"])?.0);
+    /// What a core is called by others: the SHA-256 of its public key.
+    MachineId, "the 64 hexadecimal digits that name a machine", |text| {
+        let plain = |letter: u8| letter.is_ascii_digit() || (b'a'..=b'f').contains(&letter);
+        (text.len() == 64 && text.bytes().all(plain)).then(|| text.into())
+    };
     Service, "an http or https address without a password, a query or a fragment", |text| {
         let (origin, path) = address(text, &["http", "https"])?;
         (!path.contains(['?', '#'])).then(|| format!("{origin}{}", path.strip_suffix('/').unwrap_or(path)))

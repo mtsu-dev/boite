@@ -10,7 +10,7 @@ use api::{
     attachments::Read,
     composer::{self, Key, Section},
     core::Principal,
-    council, devices, incidents,
+    council, devices, group, incidents,
     letters::LetterStatus,
     messages::{Message, Part, PartParams, Tool, ToolParams, ToolPart},
     mochis, projects,
@@ -323,17 +323,7 @@ async fn a_phone_and_what_a_person_chose_come_too() {
     let folder = Folder::new();
     let before = Before::new(&folder);
     let last = before.thread(1, 500);
-    // The key as the old core writes it: 32 bytes, without the public half that goes with them.
-    let own = Phone::new();
-    std::fs::write(before.folder.join("coordination-key.pem"), own.pem()).unwrap();
-    let (phone, lost, other) = (Phone::new(), Phone::new(), "0".repeat(64));
-    let device = |phone: &Phone, removed: bool| {
-        json!({ "id": phone.id, "publicKey": phone.public, "name": "Phone", "role": "device", "at": 5, "rev": 1,
-            "admit": { "by": other, "sig": "" }, "removed": removed })
-    };
-    let group = json!({ "cores": [{ "coreId": other }], "deviceKeys": [device(&phone, false), device(&lost, true)] });
-    before.keep("group", &group);
-    before.keep("group:sessions", &json!({ "ses_00000000000000000002": format!("core:{other}") }));
+    before.keep("group:sessions", &json!({ "ses_00000000000000000002": format!("core:{}", "0".repeat(64)) }));
     for (id, token) in [("ses_00000000000000000001", "a token of a browser"), ("ses_00000000000000000002", "a machine")]
     {
         let sql = "INSERT INTO sessions VALUES (?1, ?2, 'Browser', '1', 1, 2, 'owner')";
@@ -347,17 +337,13 @@ async fn a_phone_and_what_a_person_chose_come_too() {
     std::fs::create_dir(before.folder.join("providers")).unwrap();
     std::fs::write(before.folder.join("providers/mine.json"), "{}").unwrap();
 
-    // Somebody had a look at this core first: it has an account and a key of its own.
+    // Somebody had a look at this core first: it has an account of its own.
     Core::start(&folder).await.stop().await;
     let core = before.taken_over(&folder, last).await;
-    let id = own.core_id();
-    let (_, welcome, _) = Client::open(&core.url, &phone.proof(&id, Time::now())).await.unwrap();
-    assert_eq!(welcome.principal, Principal::Session, "it is the machine that the phone knows");
-    assert!(Client::open(&core.url, &lost.proof(&id, Time::now())).await.is_err(), "it was sent away there");
     assert!(Client::connect(&core.url, "a token of a browser", "browser").await.is_ok());
     assert!(Client::connect(&core.url, "a machine", "boite").await.is_err());
     let known = core.call::<devices::List>(Empty {}).await;
-    assert_eq!(known.iter().map(|device| &*device.client.name).collect::<Vec<_>>(), ["Browser", "Phone"]);
+    assert_eq!(known.iter().map(|device| &*device.client.name).collect::<Vec<_>>(), ["Browser"]);
 
     let settings = core.call::<settings::Get>(Empty {}).await;
     assert!(!settings.short_answers && !settings.listen_on_lan, "one was chosen, the other waits for a person");
@@ -381,7 +367,41 @@ async fn a_phone_and_what_a_person_chose_come_too() {
 
     let next = before.thread(2, 1);
     let core = before.taken_over(&folder, next).await;
-    assert_eq!(core.call::<devices::List>(Empty {}).await.len(), 1, "one that was sent away here stays away");
+    assert_eq!(core.call::<devices::List>(Empty {}).await.len(), 0, "one that was sent away here stays away");
+    core.stop().await;
+}
+
+/// Two cores that are one machine would be a fault, so this one is that machine only for whoever asked for it.
+#[tokio::test]
+async fn the_machine_itself_comes_when_that_is_asked() {
+    let folders = [Folder::new(), Folder::new(), Folder::new()];
+    let before = Before::new(&folders[0]);
+    // The key as the old core writes it: 32 bytes, without the public half that goes with them.
+    let own = Phone::new();
+    std::fs::write(before.folder.join("coordination-key.pem"), own.pem()).unwrap();
+    let from = before.folder.to_string_lossy().into_owned();
+    let home = || group::NameParams { name: "Home".into() };
+    let core = Core::start_as(&folders[0], &["--import", &from], []).await;
+    assert_ne!(core.call::<group::Create>(home()).await.own, own.core_id());
+    core.stop().await;
+
+    // The list of a group is written the same in both.
+    let core = Core::start_as(&folders[1], &["--import", &from, "--take-identity"], []).await;
+    let first = core.call::<group::Create>(home()).await;
+    assert_eq!(first.own, own.core_id());
+    let link = core.call::<group::AddDevice>(Empty {}).await.url;
+    let phone = Phone::new();
+    let grant = link.split_once("?grant=").unwrap().1.split_once('#').unwrap().0;
+    Client::open(&core.url, &phone.offer(grant)).await.unwrap();
+    core.stop().await;
+    let list = "SELECT data FROM documents WHERE id = 'group'";
+    let list = folders[1].journal().query_row(list, [], |row| row.get::<_, String>(0)).unwrap();
+    before.keep("group", &serde_json::from_str(&list).unwrap());
+
+    let core = Core::start_as(&folders[2], &["--import", &from, "--take-identity"], []).await;
+    let (_, welcome, _) = Client::open(&core.url, &phone.proof(&own.core_id(), Time::now())).await.unwrap();
+    assert_eq!(welcome.principal, Principal::Session, "it is the machine that the phone knows");
+    assert_eq!(core.call::<group::Get>(Empty {}).await.unwrap().id, first.id);
     core.stop().await;
 }
 

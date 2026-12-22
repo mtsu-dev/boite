@@ -1,15 +1,16 @@
 //! Phones, browsers and other computers of the owner: how each is let in, and what it is known by after.
 //!
 //! The owner's token never leaves this machine. A link holds a grant, which lets one device in within ten minutes. The
-//! device leaves its own key with it and signs with that from then on, or is told a token if it has none. Either way
-//! it is a row of `sessions`, and whoever removes the row ends its connections.
+//! device leaves its own key with it, which lets it in at every machine of the [group](group), or is told a token if it
+//! has none. Either way it is a row of `sessions`, and whoever removes the row ends its connections.
 
 pub mod tailscale;
 
 use crate::{
     App, Caller, designs,
     error::{Error, Result, refuse},
-    keys::{Keys, signed},
+    group,
+    keys::signed,
     router::Routes,
     settings::settings,
     store::{Db, Row, Tx, View},
@@ -17,7 +18,7 @@ use crate::{
 };
 use api::{
     DONE, Done, SessionId, Time, close,
-    core::{Credential, DeviceHello, Hello},
+    core::{Credential, DeviceHello, Hello, Named},
     devices::{
         Focus, FocusParams, Link, List, Pair, PairParams, Program, Revoke, RevokeParams, Role, Session, SessionState,
         SessionsUpdated,
@@ -25,9 +26,7 @@ use api::{
     push::Subscription,
     threads::Thread,
 };
-use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use std::{collections::HashMap, time::Duration};
 
 const GRANT: Duration = Duration::from_secs(10 * 60);
@@ -35,16 +34,28 @@ const GRANT: Duration = Duration::from_secs(10 * 60);
 /// word to be worth nothing.
 const LOOK: Duration = Duration::from_secs(25);
 const IDLE: Duration = Duration::from_secs(45);
-/// How far the clock of a device may be from ours.
-const SKEW: Duration = Duration::from_secs(2 * 60);
 
 /// What is under way at the door. A core that starts again has given no link.
 #[derive(Default)]
 pub struct Door {
     /// By hash.
     grants: HashMap<String, Grant>,
-    /// The signatures that came in and could still be repeated, until when.
+    /// What was said once and could still be repeated, until when.
     used: HashMap<String, Time>,
+}
+
+impl Door {
+    /// Whether nobody said this before. It has to be remembered for as long as it would be believed.
+    pub fn is_new(&mut self, said: String, until: Time) -> bool {
+        let now = Time::now();
+        self.used.retain(|_, until| *until >= now);
+        self.used.insert(said, until).is_none()
+    }
+
+    /// A link that nobody used is worth nothing any more.
+    pub fn withdraw(&mut self, grant: &str) {
+        self.grants.retain(|hash, known| known.spent.is_some() || *hash != token::hash(grant));
+    }
 }
 
 struct Grant {
@@ -64,8 +75,9 @@ pub struct Paired {
     pub session: Session,
     /// What it is recognised by: the hash of its token, or the [name](of_key) of its own key.
     key: String,
+    /// Set for one that another machine of the group sent here.
     #[serde(default)]
-    public_key: Option<String>,
+    pub through: Option<Through>,
     /// Where its notifications go.
     #[serde(default)]
     pub push: Option<Subscription>,
@@ -81,9 +93,21 @@ impl Row for Paired {
     }
 }
 
+/// Who a client of another machine is in the group, and the address of this one that its token was given for.
+#[derive(Serialize, Deserialize)]
+pub struct Through {
+    pub member: String,
+    pub at: String,
+}
+
 impl Paired {
     pub fn has_key(&self) -> bool {
-        self.public_key.is_some()
+        self.device().is_some()
+    }
+
+    /// What it is called at every machine, if it has a key.
+    pub fn device(&self) -> Option<&str> {
+        self.key.strip_prefix(KEY)
     }
 }
 
@@ -110,7 +134,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Focus>(focus);
 }
 
-fn link(tx: &mut Tx, PairParams { role }: PairParams) -> Result<Link> {
+pub fn link(tx: &mut Tx, PairParams { role }: PairParams) -> Result<Link> {
     let (grant, expires_at) = (token::new(), tx.now + GRANT);
     let address = settings(tx)?.public_url.map_or_else(|| tx.app.reach.url(&tx.app.url), |own| own.0);
     let mut door = tx.app.door.lock();
@@ -133,12 +157,24 @@ fn list(view: &View) -> Result<Vec<Session>> {
 
 fn revoke(tx: &mut Tx, RevokeParams { session_id }: RevokeParams) -> Result<Done> {
     let paired = tx.get::<Paired>(session_id)?;
-    tx.remove::<Paired>(session_id)?;
-    tx.app.door.lock().grants.retain(|_, grant| !is(grant.by, session_id));
-    tx.emit(&SessionsUpdated { session_id, state: SessionState::Revoked });
-    let code = if paired.has_key() { close::DEVICE_REVOKED } else { close::UNAUTHORIZED };
-    tx.then(move |app| app.hub.lock().dismiss(&paired.key, code, "This device was removed."));
+    send_away(tx, &paired, if paired.has_key() { close::DEVICE_REVOKED } else { close::UNAUTHORIZED })?;
+    group::end(tx, &paired)?;
     Ok(DONE)
+}
+
+/// Nothing it has opens anything here any more.
+pub fn send_away(tx: &mut Tx, paired: &Paired, code: u16) -> Result<()> {
+    let session_id = paired.session.id;
+    if tx.remove::<Paired>(session_id)? {
+        tx.app.door.lock().grants.retain(|_, grant| !is(grant.by, session_id));
+        tx.emit(&SessionsUpdated { session_id, state: SessionState::Revoked });
+        let key = paired.key.clone();
+        tx.then(move |app| {
+            app.hub.lock().dismiss(&key, code, "This device was removed.");
+            group::stir(app);
+        });
+    }
+    Ok(())
 }
 
 /// What is on a screen needs no notification, and what a hand was on since it arrived was seen.
@@ -164,7 +200,7 @@ fn focus(tx: &mut Tx, FocusParams { thread_id, attentive, idle_ms }: FocusParams
     Ok(DONE)
 }
 
-/// Lets in a device that the core before this one knew, by the same token or key.
+/// Lets in a device that the core before this one knew, by the same token.
 pub fn take_over(tx: &mut Tx, device: &Paired) -> Result<()> {
     if known(tx, &device.key)?.is_some() { Ok(()) } else { tx.put(device) }
 }
@@ -175,7 +211,7 @@ pub fn own(db: &Db, caller: Caller) -> Result<Paired> {
     db.get(session)
 }
 
-fn known(db: &Db, key: &str) -> Result<Option<Paired>> {
+pub fn known(db: &Db, key: &str) -> Result<Option<Paired>> {
     Ok(db.rows::<Paired>("WHERE key = ?1", [key])?.pop())
 }
 
@@ -183,97 +219,89 @@ pub fn is(caller: Caller, device: SessionId) -> bool {
     matches!(caller, Caller::Paired(session, _) if session == device)
 }
 
+const KEY: &str = "device:";
+
 /// What a device with a key of its own is recognised by. No hash of a token looks like it.
-fn of_key(id: &str) -> String {
-    format!("device:{id}")
+pub fn of_key(id: &str) -> String {
+    format!("{KEY}{id}")
+}
+
+/// A row for a client that has none yet.
+pub fn open(
+    tx: &mut Tx,
+    key: String,
+    name: &str,
+    client: &Named,
+    role: Role,
+    through: Option<Through>,
+) -> Result<Paired> {
+    let version = client.version.chars().take(40).collect();
+    let client = Program { name: name.chars().take(100).collect(), version };
+    let id = SessionId::new();
+    let session = Session { id, client, role, created_at: tx.now, last_seen_at: tx.now, current: false };
+    let paired = Paired { session, key, through, push: None };
+    tx.put(&paired)?;
+    tx.emit(&SessionsUpdated { session_id: id, state: SessionState::Created });
+    Ok(paired)
 }
 
 /// A grant becomes a device, once.
-pub fn admit(app: &'static App, grant: &str, hello: &Hello) -> Result<Known> {
+pub fn admit(app: &'static App, given: &str, hello: &Hello) -> Result<Known> {
     if hello.nonce.as_ref().is_some_and(|nonce| !(16..=256).contains(&nonce.len())) {
         return Err(Error::Invalid("nonce must have 16 to 256 characters".into()));
     }
     let token = token::new();
-    let (key, name, public_key, device) = match &hello.device {
+    let (name, public_key) = match &hello.device {
         Some(DeviceHello::Offer { public_key, name, sig }) => {
-            if !signed(public_key, &format!("boite-device-admit\n{grant}\n{public_key}"), sig) {
+            if !signed(public_key, &format!("boite-device-admit\n{given}\n{public_key}"), sig) {
                 return Err(Error::Unauthorized("The device did not sign the link it comes with.".into()));
             }
-            let id = token::hash(BASE64.decode(public_key)?);
-            (of_key(&id), name.clone(), Some(public_key.clone()), Some(id))
+            (name, Some(public_key))
         }
         Some(DeviceHello::Proof { .. }) => {
             return Err(Error::Invalid("device must hold a publicKey with a grant".into()));
         }
-        None => (token::hash(&token), hello.client.name.clone(), None, None),
+        None => (&hello.client.name, None),
     };
-    let version = hello.client.version.chars().take(40).collect();
-    let client = Program { name: name.chars().take(100).collect(), version };
     // Without a key or a nonce there is no telling whether it is the same client.
-    let who = device.as_ref().map(|_| key.clone()).or(hello.nonce.as_ref().map(token::hash));
-    let session = app.write(|tx| {
+    let who = public_key.or(hello.nonce.as_ref()).map(token::hash);
+    let (paired, device) = app.write(|tx| {
+        public_key.map_or(Ok(()), |public| group::refuse_removed(tx, app, public, hello.nonce.as_deref()))?;
         let used = || Error::Unauthorized("The pairing link was already used, expired, or never issued.".into());
-        let mut door = tx.app.door.lock();
-        let grant = door.grants.get_mut(&token::hash(grant)).filter(|grant| grant.expires_at > tx.now);
+        let door = tx.app.door.lock();
+        let grant = door.grants.get(&token::hash(given)).filter(|grant| grant.expires_at > tx.now);
         let grant = grant.ok_or_else(used)?;
-        let before = match &grant.spent {
-            None => known(tx, &key)?,
+        let role = grant.role;
+        let mut before = match &grant.spent {
+            None => None,
             Some((by, session)) if Some(by) == who.as_ref() => Some(tx.find::<Paired>(*session)?.ok_or_else(used)?),
             Some(_) => return Err(used()),
         };
-        let (id, created_at) =
-            before.as_ref().map_or((SessionId::new(), tx.now), |before| (before.session.id, before.session.created_at));
-        let session = Session { id, client, role: grant.role, created_at, last_seen_at: tx.now, current: false };
-        grant.spent = who.or(Some(String::new())).map(|who| (who, id));
         drop(door);
-        let push = match before {
-            Some(Paired { key, push, .. }) => {
+        let device = public_key.map(|public| group::admit(tx, public, name, role, None)).transpose()?;
+        let key = device.as_deref().map_or_else(|| token::hash(&token), of_key);
+        if before.is_none() {
+            before = known(tx, &key)?;
+        }
+        let paired = match before {
+            Some(before) => {
                 let reason = "This device came back with a new link.";
-                tx.then(move |app| app.hub.lock().dismiss(&key, close::UNAUTHORIZED, reason));
-                push
+                let last = before.key.clone();
+                tx.then(move |app| app.hub.lock().dismiss(&last, close::UNAUTHORIZED, reason));
+                let session = Session { role, last_seen_at: tx.now, ..before.session };
+                let paired = Paired { session, key, ..before };
+                tx.put(&paired)?;
+                paired
             }
-            None => {
-                tx.emit(&SessionsUpdated { session_id: id, state: SessionState::Created });
-                None
-            }
+            None => open(tx, key, name, &hello.client, role, None)?,
         };
-        tx.put(&Paired { session: session.clone(), key: key.clone(), public_key, push })?;
-        Ok(session)
+        let spent = Some((who.unwrap_or_default(), paired.session.id));
+        tx.app.door.lock().grants.entry(token::hash(given)).and_modify(|grant| grant.spent = spent);
+        Ok((paired, device))
     })?;
-    let token = device.is_none().then_some(Credential { id: session.id, token });
-    Ok(Known { caller: Caller::Paired(session.id, session.role), key, token, device })
-}
-
-/// A device that has a key signs for this core, at this moment, and never the same thing twice.
-pub fn with_key(app: &'static App, id: &str, at: Time, nonce: &str, signature: &str) -> Result<Known> {
-    if !(16..=64).contains(&nonce.len()) {
-        return Err(Error::Invalid("device.nonce must have 16 to 64 characters".into()));
-    }
-    // It goes into something this core signs.
-    if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(Error::Invalid("device.id must be the SHA-256 of the key of the device".into()));
-    }
-    let Keys { id: core, public, .. } = &app.keys;
-    let Some(paired) = app.read(|view| known(view, &of_key(id)))? else {
-        // It forgets its key on our signature only: anybody could stand at this address and say so.
-        let sig = app.keys.sign(&format!("boite-group-device-revoked\n{core}\n{nonce}\n{id}"));
-        return Err(Error::Removed(json!({ "reason": "device-revoked", "publicKey": public, "sig": sig })));
-    };
-    let now = Time::now();
-    if now.0.abs_diff(at.0) > SKEW.as_millis() as u64 {
-        refuse!("The clocks of this device and of this machine are more than two minutes apart. Set the wrong one.");
-    }
-    let said = format!("boite-device-hello\n{core}\n{}\n{nonce}", at.0);
-    if !paired.public_key.as_ref().is_some_and(|public| signed(public, &said, signature)) {
-        return Err(Error::Unauthorized("This device did not sign for this machine.".into()));
-    }
-    let mut door = app.door.lock();
-    door.used.retain(|_, until| *until >= now);
-    if door.used.insert(said, at + SKEW).is_some() {
-        refuse!("This signature was already used.");
-    }
-    drop(door);
-    came(app, paired.session.id)
+    let Session { id, role, .. } = paired.session;
+    let token = device.is_none().then_some(Credential { id, token });
+    Ok(Known { caller: Caller::Paired(id, role), key: paired.key, token, device })
 }
 
 /// Whoever is recognised by `key`, if it is a device.

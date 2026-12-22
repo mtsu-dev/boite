@@ -38,9 +38,9 @@ const COMMANDS: &[Command] = commands! {
     "where" "" [] place::here, "this thread: project, folder, branch, agent";
     "projects" "" [] place::projects, "the projects of the user";
     "projects add" "<folder> [--name <n>]" ["--name"] place::add, "make a folder a project (owner only)";
-    "threads" "[list] [--project <p>] [--archived]" ["--project" "--archived"] threads::list, "the threads you can reach, the last to move first; --archived lists those put away";
+    "threads" "[list] [--project <p>] [--machine <m>] [--archived]" ["--project" "--machine" "--archived"] threads::list, "the threads you can reach, the last to move first; --archived lists those put away";
     "threads read" "<id> [--last <n>] [--before <ms>] [--entry <id> [--offset <n>] [--tool <id>]]" ["--last" "--before" "--entry" "--offset" "--tool"] threads::read, "what was said in a thread, or the rest of one entry";
-    "threads find|search" "<words>" [] talk::find, "the threads that have these words in their title, their project or what was said";
+    "threads find|search" "<words> [--machine <m>]" ["--machine"] talk::find, "the threads that have these words in their title, their project or what was said";
     "threads log" "<id>" [] talk::log, "what you and that thread wrote to each other";
     "threads wait" "[id] [--timeout <seconds>]" ["--timeout"] talk::wait, "the next message, from that thread or from any";
     "thread new" "<project> <prompt> [--title <t>] [--worktree] [--request-id <id>] [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>]"

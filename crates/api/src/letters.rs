@@ -12,6 +12,7 @@ pub const NEVER: Time = Time(9_007_199_254_740_991);
 #[serde(rename_all = "camelCase")]
 pub struct Letter {
     pub id: String,
+    #[serde(default)]
     pub origin: Origin,
     /// The turn it tells of ended on work that will wake its agent: the result is still to come.
     #[serde(default, skip_serializing_if = "none")]
@@ -32,10 +33,11 @@ pub struct Letter {
     pub answered: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Origin {
     User,
+    #[default]
     Agent,
     /// How a turn of a child ended.
     Result,
@@ -72,6 +74,13 @@ pub struct Correspondent {
     pub resources: String,
     pub status: ThreadStatus,
     pub mode: Mode,
+    /// Said of one of another machine only, which cannot be looked up here.
+    #[serde(default, skip_serializing_if = "none")]
+    pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub branch: Option<String>,
 }
 
 /// How much agents may say to each other.

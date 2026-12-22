@@ -42,6 +42,7 @@ pub mod devices;
 pub mod files;
 pub mod gateway;
 pub mod git;
+pub mod group;
 pub mod incidents;
 pub mod installs;
 pub mod keybindings;

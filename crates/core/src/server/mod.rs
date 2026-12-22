@@ -3,6 +3,7 @@
 
 mod assets;
 mod reach;
+mod relay;
 mod socket;
 mod strangers;
 
@@ -12,6 +13,8 @@ use crate::{
     browser,
     devices::{self, Known},
     error::{Error, Result as Answer, log},
+    group,
+    import::Import,
     incognito, logs,
     router::Routes,
     settings::settings,
@@ -122,7 +125,7 @@ struct Record {
 pub struct Start<'a> {
     pub port: Option<u16>,
     /// The data folder of the Boite it takes over from.
-    pub import: Option<&'a Path>,
+    pub import: Option<Import<'a>>,
     /// Which of the Boites of this machine it is, `stable` or `dev`: a client tells them apart by it.
     pub channel: String,
 }
@@ -310,7 +313,8 @@ impl Server {
         door: watch::Receiver<()>,
     ) -> Response<Body> {
         match (request.method(), request.uri().path()) {
-            (_, "/rpc") => socket::upgrade(self, request, from, door),
+            (_, "/rpc") => socket::upgrade(self, request, from, door, None),
+            (_, path) if path.starts_with(relay::ROUTE) => relay::answer(self, request, from, door).await,
             (_, path) if path.starts_with(browser::ROUTE) => {
                 let shown = self.trusts(request.headers()).then(|| browser::upgrade(self.app, &mut request, door));
                 shown
@@ -325,6 +329,7 @@ impl Server {
                 let near = self.origin(request.headers(), from).is_none();
                 self.end(path, request.headers(), near)
             }
+            (&Method::POST, group::ASK | group::JOIN) => self.machine(request, from).await,
             (&Method::GET, path) if path.starts_with(tickets::ROUTE) => {
                 let headers = request.headers();
                 let Some(mut answer) = tickets::answer(self.app, &path[tickets::ROUTE.len()..], headers).await else {
@@ -342,6 +347,30 @@ impl Server {
             (&Method::GET | &Method::HEAD, _) => assets::answer(&self.ui, &request).await,
             _ => reply(StatusCode::METHOD_NOT_ALLOWED, &json!({ "error": "This path has no such method." })),
         }
+    }
+
+    /// Another machine of the group speaks, or one that comes with an invitation.
+    async fn machine(&'static self, request: Request<Incoming>, from: IpAddr) -> Response<Body> {
+        let from = self.origin(request.headers(), from).unwrap_or(from);
+        let Some(knock) = self.strangers.knock(from) else { return too_many() };
+        let refusal = if request.uri().path() == group::JOIN {
+            match group::welcome(self.app, request).await {
+                Some(answer) => return answer,
+                None => group::unknown(),
+            }
+        } else {
+            match group::hear(self.app, request).await {
+                Ok(heard) => {
+                    drop(knock);
+                    return heard.answer(self.app).await;
+                }
+                Err(refusal) => refusal,
+            }
+        };
+        if refusal.status() == StatusCode::FORBIDDEN {
+            knock.refused().await;
+        }
+        refusal
     }
 
     fn end(&self, path: &str, headers: &HeaderMap, near: bool) -> Response<Body> {
@@ -412,14 +441,27 @@ impl Server {
                 settings.public_url.is_some_and(|own| own.0 == origin)
                     || settings.browser_origins.0.iter().any(|own| own.0 == origin)
             })
+            || self.app.read(|view| Ok(group::trusts(view, origin))).unwrap_or_default()
+    }
+
+    /// Where a page of this very machine was opened, if it is an address that others may reach.
+    fn page(headers: &HeaderMap) -> Option<String> {
+        let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
+        let page = text(ORIGIN)?;
+        let host = page.strip_prefix("https://").or_else(|| page.strip_prefix("http://"))?;
+        let name = host.rsplit_once(':').filter(|(_, port)| !port.contains(']')).map_or(host, |(name, _)| name);
+        (text(HOST) == Some(host) && !LOOPBACK.contains(&name)).then(|| page.into())
     }
 
     /// Who says hello, if they can prove it.
     fn whose(&self, hello: &Hello) -> Answer<Known> {
-        match (&hello.grant, &hello.device, &hello.token) {
+        match (&hello.grant, &hello.device, &hello.ticket, &hello.token) {
             (Some(grant), ..) => devices::admit(self.app, grant, hello),
-            (_, Some(DeviceHello::Proof { id, at, nonce, sig }), _) => devices::with_key(self.app, id, *at, nonce, sig),
-            (_, _, Some(token)) => {
+            (_, Some(DeviceHello::Proof { id, at, nonce, sig }), ..) => {
+                group::sign_in(self.app, id, *at, nonce, sig, &hello.client)
+            }
+            (_, _, Some(ticket), _) => group::enter(self.app, ticket, &hello.client),
+            (.., Some(token)) => {
                 let key = token::hash(token);
                 match self.holder(&key)? {
                     Some(Caller::Paired(id, _)) => devices::came(self.app, id),
@@ -427,7 +469,7 @@ impl Server {
                     None => Err(Error::Unauthorized("This token is not one of this core.".into())),
                 }
             }
-            _ => Err(Error::Invalid("hello takes a token, a grant or the signature of a device".into())),
+            _ => Err(Error::Invalid("hello takes a token, a grant, a ticket or the signature of a device".into())),
         }
     }
 
@@ -475,11 +517,15 @@ pub fn whole(content: impl Into<Bytes>) -> Body {
     Full::new(content.into()).map_err(|never| match never {}).boxed_unsync()
 }
 
+fn too_many() -> Response<Body> {
+    reply(StatusCode::TOO_MANY_REQUESTS, &json!({ "error": "Too many attempts. Try again in a minute." }))
+}
+
 fn too_old() -> Response<Body> {
     reply(StatusCode::NOT_FOUND, &json!({ "error": "This link is too old." }))
 }
 
-fn reply(status: StatusCode, content: &impl Serialize) -> Response<Body> {
+pub fn reply(status: StatusCode, content: &impl Serialize) -> Response<Body> {
     let mut response = Response::new(whole(serde_json::to_vec(content).expect("an answer serialises")));
     *response.status_mut() = status;
     response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));

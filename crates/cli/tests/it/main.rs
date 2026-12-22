@@ -20,6 +20,7 @@ mod drafts;
 mod echo;
 mod gateway;
 mod goals;
+mod group;
 mod import;
 mod incidents;
 #[cfg(unix)]

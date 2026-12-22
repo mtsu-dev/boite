@@ -25,6 +25,7 @@ mod workflow;
 
 use anyhow::{Context, Result, bail};
 use boite_core::{
+    import::Import,
     server::{self, Ending, Start},
     update,
 };
@@ -42,6 +43,7 @@ Usage: boite <command>, or boite help for those of agents and their owner
   core                runs the core of the data folder (BOITE_DATA_DIR)
     --port <n>          on this port
     --import <folder>   with what the Boite of that data folder knows, which it leaves as it is
+    --take-identity     and as the machine it was, for its phones and its group: that one must not run any more
     --channel <name>    as stable, or as dev beside the one of every day
   install             puts this release where Boite then updates itself
     --into <folder>     there
@@ -86,10 +88,16 @@ fn core(args: &[&str]) -> Result<()> {
                 let port = options.next().and_then(|port| port.parse().ok());
                 start.port = Some(port.context("--port needs a number")?);
             }
-            "--import" => start.import = Some(Path::new(options.next().context("--import needs a data folder")?)),
+            "--import" => {
+                let folder = Path::new(options.next().context("--import needs a data folder")?);
+                start.import = Some(Import { folder, identity: false });
+            }
             "--channel" => {
                 let known = options.next().filter(|channel| ["stable", "dev"].contains(channel));
                 start.channel = known.context("--channel is stable or dev")?.to_string();
+            }
+            "--take-identity" => {
+                start.import.as_mut().context("--take-identity goes after --import <folder>")?.identity = true;
             }
             unknown => bail!("unknown option {unknown}\n\n{USAGE}"),
         }

@@ -11,7 +11,7 @@ use crate::{
 };
 use api::{
     ThreadId,
-    letters::{HERE, Letter, LetterStatus, Mode},
+    letters::{Letter, LetterStatus, Mode},
     talk::{Arrived, WAIT, WaitParams},
     threads::Thread,
 };
@@ -53,9 +53,6 @@ pub async fn wait(ctx: Ctx, asked: WaitParams) -> Result<Arrived> {
     let WaitParams { thread_id, from, timeout_ms } = asked;
     if timeout_ms > WAIT {
         refuse!("timeoutMs: expected 0 to {WAIT}");
-    }
-    if from.as_ref().is_some_and(|from| from.core_id != HERE) {
-        refuse!("destination machine is not trusted for coordination");
     }
     let from = from.map(|from| from.thread_id);
     ctx.app.read(|view| may_wait(view, thread_id))?;

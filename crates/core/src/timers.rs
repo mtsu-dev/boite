@@ -6,7 +6,7 @@
 use crate::{
     App, announcements, attachments, council,
     error::{Error, Result, log},
-    goals, letters, limits, mochis,
+    goals, group, letters, limits, mochis,
     providers::updates,
     pulls, secrets, snooze,
     store::Tx,
@@ -79,6 +79,8 @@ pub enum Timer {
     Announcements,
     /// Boite may have a new release.
     Release,
+    /// Something waits for another machine.
+    Visit(String),
 }
 
 impl Timer {
@@ -114,6 +116,7 @@ impl Timer {
             Self::Night => mochis::night(tx),
             Self::Announcements => announcements::due(tx),
             Self::Release => update::due(tx),
+            Self::Visit(machine) => group::visit(tx, machine),
         }
     }
 }

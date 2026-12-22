@@ -5,7 +5,7 @@
 
 use crate::{Caller, error::Error};
 use api::{
-    Audience, Callers, Event, MessageId, PIECE, PIECE_MARK, ThreadId, Time, close,
+    Audience, Callers, Event, MessageId, PIECE, PIECE_MARK, SessionId, ThreadId, Time, close,
     messages::{Part, SentFrom, Text, Thinking, Tool},
     threads::{Load, Progress},
 };
@@ -197,6 +197,11 @@ impl State {
     pub fn is_watched(&self, what: Audience) -> bool {
         let person = |client: &&Client| !matches!(client.caller, Caller::Agent(_));
         self.clients.values().filter(person).any(|client| client.watched.contains(&what))
+    }
+
+    /// Whether a device is connected.
+    pub fn is_here(&self, device: SessionId) -> bool {
+        self.clients.values().any(|client| matches!(client.caller, Caller::Paired(session, _) if session == device))
     }
 
     /// How many connections the owner has, whatever they are made from.

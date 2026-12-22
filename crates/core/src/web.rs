@@ -1,4 +1,4 @@
-//! Requests to the internet. Nothing else in the core opens a connection to a machine that is not the owner's.
+//! Requests to the internet and to the other machines of the owner. Nothing else in the core opens a connection to one.
 
 use crate::error::{self, refuse};
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -33,13 +33,25 @@ const LARGEST: usize = 32 << 20;
 /// can hold a secret.
 pub async fn send(request: Request<Vec<u8>>) -> Result<Response<Bytes>> {
     let server = request.uri().host().unwrap_or_default().to_string();
-    let answer = timeout(LIMIT, async {
-        let (head, body) = open(request).await?.into_parts();
-        let body = Limited::new(body, LARGEST).collect().await.map_err(|error| anyhow!(error))?;
+    whole(open(request), LIMIT, LARGEST).await.with_context(|| format!("no answer from {server}"))
+}
+
+/// What another machine of the owner answers, whatever its status.
+pub async fn member(request: Request<Vec<u8>>, limit: Duration, largest: usize) -> Result<Response<Bytes>> {
+    whole(dial(request), limit, largest).await
+}
+
+async fn whole(
+    answer: impl Future<Output = Result<Response<Incoming>>>,
+    limit: Duration,
+    largest: usize,
+) -> Result<Response<Bytes>> {
+    let answer = timeout(limit, async {
+        let (head, body) = answer.await?.into_parts();
+        let body = Limited::new(body, largest).collect().await.map_err(|error| anyhow!(error))?;
         Ok(Response::from_parts(head, body.to_bytes()))
     });
-    let answer = answer.await.map_err(|_| anyhow!("it took too long")).flatten();
-    answer.with_context(|| format!("no answer from {server}"))
+    answer.await.map_err(|_| anyhow!("it took too long")).flatten()
 }
 
 /// The text at an address.
@@ -113,23 +125,46 @@ async fn rest(from: &str, at: u64, silence: Duration) -> Result<(String, Respons
     bail!("the address leads from one to another without end")
 }
 
-async fn open(mut request: Request<Vec<u8>>) -> Result<Response<Incoming>> {
+async fn open(request: Request<Vec<u8>>) -> Result<Response<Incoming>> {
+    // Tests stand in for the whole internet.
+    if let Ok(everything) = env::var("BOITE_WEB") {
+        return ask(TcpStream::connect(everything).await?, bare(request)?.0).await;
+    }
+    dial(request).await
+}
+
+/// The request as the server at its address reads it, and that address.
+fn bare(mut request: Request<Vec<u8>>) -> Result<(Request<Vec<u8>>, Uri)> {
     let to = request.uri().clone();
     let host = to.host().context("an address has a host")?;
     request
         .headers_mut()
         .insert(HOST, HeaderValue::from_str(to.authority().map_or(host, |authority| authority.as_str()))?);
     *request.uri_mut() = to.path_and_query().map_or_else(|| Ok(Uri::from_static("/")), |path| path.as_str().parse())?;
-    // Tests stand in for the whole internet.
-    if let Ok(everything) = env::var("BOITE_WEB") {
-        return ask(TcpStream::connect(everything).await?, request).await;
-    }
+    Ok((request, to))
+}
+
+/// The answer of another machine of the owner, as it comes.
+pub async fn dial(request: Request<Vec<u8>>) -> Result<Response<Incoming>> {
+    let (request, to) = bare(request)?;
+    ask(connect(&to).await?, request).await
+}
+
+/// Something that bytes come from and go to.
+pub trait Wire: AsyncRead + AsyncWrite + Send + Unpin {}
+
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Wire for T {}
+
+pub type Stream = Box<dyn Wire>;
+
+pub async fn connect(to: &Uri) -> Result<Stream> {
+    let host = to.host().context("an address has a host")?;
     if to.scheme_str() == Some("http") {
-        return ask(TcpStream::connect((host, to.port_u16().unwrap_or(80))).await?, request).await;
+        return Ok(Box::new(TcpStream::connect((host, to.port_u16().unwrap_or(80))).await?));
     }
     let stream = TcpStream::connect((host, to.port_u16().unwrap_or(443))).await?;
     let name = ServerName::try_from(host.to_string())?;
-    ask(TlsConnector::from(trust().await?).connect(name, stream).await?, request).await
+    Ok(Box::new(TlsConnector::from(trust().await?).connect(name, stream).await?))
 }
 
 async fn ask(

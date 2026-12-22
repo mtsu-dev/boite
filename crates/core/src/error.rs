@@ -21,6 +21,8 @@ pub enum Error {
     Unauthorized(String),
     /// A device that was let in once and is not any more, with our signature for it to believe that.
     Removed(Value),
+    /// This core is in no group, so it knows no device: said to one that has a key, with our signature.
+    Ungrouped(Value),
     /// The parameters make no sense. Names the field and what it should have been.
     Invalid(String),
     /// Not now: something this needs is away.
@@ -58,6 +60,10 @@ impl Error {
             Self::Removed(proof) => {
                 let message = "This device was removed. Pair it again.".into();
                 return Problem { code: code::UNAUTHORIZED, message, data: Some(proof.clone()) };
+            }
+            Self::Ungrouped(proof) => {
+                let message = "This machine belongs to no group.".into();
+                return Problem { code: code::UNAVAILABLE, message, data: Some(proof.clone()) };
             }
             Self::Invalid(message) => (code::INVALID_PARAMS, message.as_str()),
             Self::Unavailable(message) => (code::UNAVAILABLE, message.as_str()),

@@ -11,7 +11,7 @@ use crate::{
     App, asks,
     devices::{self, Paired},
     error::{Error, Result, log, refuse},
-    limits,
+    group, limits,
     router::{Ctx, Routes},
     settings::settings,
     store::{Db, Row, Tx},
@@ -108,7 +108,10 @@ fn subscribe(tx: &mut Tx, push: Subscription) -> Result<Done> {
     for before in tx.rows::<Paired>(same, [&push.endpoint])? {
         change(tx, before.id(), None)?;
     }
-    change(tx, own, Some(push))
+    change(tx, own, Some(push))?;
+    let paired = tx.get::<Paired>(own)?;
+    group::subscribed(tx, &paired)?;
+    Ok(DONE)
 }
 
 /// Something to tell, until it is handed over.
@@ -181,7 +184,7 @@ pub fn limit(tx: &mut Tx, alert: &QuotaAlert) -> Result<()> {
         (format!("limit-{}-{}", alert.account_id, alert.window.id), format!("{name} limit: {percent}% left"));
     let note = Notification {
         title: limits::title(alert),
-        values: Some(Values { percent }),
+        values: Some(Values { percent: percent.to_string() }),
         ..note(None, tag, body, Some(label), Some(Kind::Limits))
     };
     tell(tx, News { thread_id: None, at: tx.now, note, urgent: true, covered: vec![] })
@@ -217,8 +220,9 @@ pub fn finished(tx: &mut Tx, turn: &Turn) -> Result<()> {
     tell(tx, News { thread_id: Some(thread), at: tx.now, note, urgent: false, covered })
 }
 
-fn is_heard(db: &Db) -> Result<bool> {
-    Ok(db.one::<i64>("SELECT 1 FROM sessions WHERE data ->> 'push' IS NOT NULL LIMIT 1", [])?.is_some())
+fn is_heard(tx: &Tx) -> Result<bool> {
+    let here = tx.one::<i64>("SELECT 1 FROM sessions WHERE data ->> 'push' IS NOT NULL LIMIT 1", [])?;
+    Ok(here.is_some() || !group::away(tx, tx.app)?.is_empty())
 }
 
 fn tell(tx: &mut Tx, mut news: News) -> Result<()> {
@@ -257,9 +261,9 @@ fn hand_over(app: &'static App) -> Result<Option<Time>> {
     if app.read(|view| view.one::<i64>("SELECT 1 FROM news LIMIT 1", []))?.is_none() {
         return Ok(None);
     }
-    let (due, next) = app.write(|tx| {
+    let (due, through, next) = app.write(|tx| {
         let mut next: Option<Time> = None;
-        let mut due = vec![];
+        let (mut due, mut through) = (vec![], vec![]);
         let read = |row: &rusqlite::Row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?));
         for (seq, news) in tx.all("SELECT seq, data FROM news ORDER BY seq", [], read)? {
             let news: News = serde_json::from_str(&news)?;
@@ -276,7 +280,7 @@ fn hand_over(app: &'static App) -> Result<Option<Time>> {
                     let Some(thread) = tx.find::<Thread>(id)? else { continue };
                     let title =
                         if thread.is_private() { news.note.title } else { thread.title.chars().take(200).collect() };
-                    Notification { title, badge: Some(badge(tx, id)?), ..news.note }
+                    Notification { title, badge: Some(badge(tx, Some(id))?), ..news.note }
                 }
             };
             for paired in tx.rows::<Paired>("WHERE data ->> 'push' IS NOT NULL", [])? {
@@ -286,17 +290,38 @@ fn hand_over(app: &'static App) -> Result<Option<Time>> {
                     due.push((paired, note.clone()));
                 }
             }
+            for away in group::away(tx, tx.app)? {
+                if !looks.iter().any(|(who, _)| devices::is(*who, away.paired.id())) {
+                    through.push((away, note.clone(), news.covered.clone()));
+                }
+            }
         }
-        Ok((due, next))
+        Ok((due, through, next))
     })?;
+    for (away, note, covered) in through {
+        tokio::spawn(group::forward(app, away, note, covered));
+    }
     for (paired, note) in due {
         tokio::spawn(async move { send(app, &paired, &note).await });
     }
     Ok(next)
 }
 
-/// How many conversations wait for the person, this one with them.
-fn badge(db: &Db, thread: ThreadId) -> Result<u32> {
+/// News of another machine for a device of this one: whether it is subscribed. Its icon counts what waits at both.
+pub fn relayed(app: &'static App, from: &str, paired: Paired, note: Notification, covered: &[Kind]) -> Result<bool> {
+    let Some(push) = &paired.push else { return Ok(false) };
+    if wants(&push.wanted, note.kind, covered) {
+        let badge = note.badge.unwrap_or_default() + app.read(|view| badge(view, None))?;
+        // It never takes the place of news of this machine.
+        let tag = format!("{}:{}", &from[..16], note.tag);
+        let note = Notification { tag, badge: Some(badge), core: Some(from.into()), ..note };
+        tokio::spawn(async move { send(app, &paired, &note).await });
+    }
+    Ok(true)
+}
+
+/// How many conversations wait for the person, this one with them if there is one.
+fn badge(db: &Db, thread: Option<ThreadId>) -> Result<u32> {
     let sql = "SELECT count(*) FROM threads WHERE NOT archived AND (id = ?1 OR data ->> 'unread'
         OR data ->> 'status' = 'waiting' OR id IN (SELECT thread FROM questions))";
     Ok(db.one(sql, [thread])?.unwrap_or_default())
@@ -307,15 +332,9 @@ fn wants(wanted: &Wanted, kind: Option<Kind>, covered: &[Kind]) -> bool {
         return false;
     }
     let Some(kind) = kind else { return true };
-    // What a computer has no switch of its own for.
-    let wide = match kind {
-        Kind::Direct => Kind::Finished,
-        Kind::Optional => Kind::Questions,
-        kind => kind,
-    };
     match (&wanted.phone_kinds, &wanted.kinds) {
         (Some(kinds), _) => kinds.contains(&kind),
-        (None, Some(kinds)) => kinds.contains(&wide),
+        (None, Some(kinds)) => kinds.contains(&kind.wide()),
         (None, None) => true,
     }
 }
@@ -326,7 +345,7 @@ async fn send(app: &'static App, paired: &Paired, note: &Notification) -> Result
     let service = service.host().unwrap_or_default();
     let owner = app.read(|view| settings(view))?.public_url;
     let owner = owner.as_ref().map_or("https://github.com/mtsu-dev/boite", |own| &own.0);
-    let core = paired.has_key().then(|| app.keys.id.clone());
+    let core = note.core.clone().or_else(|| paired.has_key().then(|| app.keys.id.clone()));
     let sealed = seal::seal(&push.keys, &serde_json::to_vec(&Notification { core, ..note.clone() })?)?;
     let request = Request::post(&push.endpoint)
         .header(AUTHORIZATION, seal::sign(&app.keys.push, &format!("https://{service}"), owner)?)

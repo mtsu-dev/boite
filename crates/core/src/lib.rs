@@ -34,10 +34,11 @@ mod find;
 mod gateway;
 mod git;
 mod goals;
+mod group;
 pub mod guide;
 mod hub;
 mod icons;
-mod import;
+pub mod import;
 mod incidents;
 mod incognito;
 mod keybindings;
@@ -126,6 +127,7 @@ pub struct App {
     channel: String,
     store: Store,
     keys: Keys,
+    group: group::Live,
     keybindings: keybindings::Told,
     hub: Hub,
     door: Mutex<Door>,
@@ -184,13 +186,14 @@ impl App {
         program: &Path,
         url: String,
         channel: String,
-        import: Option<&Path>,
+        import: Option<import::Import<'_>>,
     ) -> anyhow::Result<&'static Self> {
         let store = Store::open(&dir.join("boite.db")).map_err(error::Error::into_anyhow)?;
-        // A phone knows a machine by its key. This core takes that of the one before, unless a device knows it by its own.
-        let known = "SELECT 1 FROM sessions LIMIT 1";
+        // Whoever knows this core by its key would not know it by another.
+        let known = "SELECT 1 FROM sessions UNION ALL SELECT 1 FROM documents WHERE id = 'group' AND data <> 'null'";
         let is_known = store.reader().and_then(|db| db.one::<i64>(known, [])).map_err(error::Error::into_anyhow)?;
-        let keys = Keys::load(dir, import.filter(|_| is_known.is_none()))?;
+        let before = import.filter(|import| import.identity).map(|import| import.folder);
+        let keys = Keys::load(dir, before, is_known.is_some())?;
         let (host, survivors) = Host::hold(dir, program).await?;
         let app: &'static Self = Box::leak(Box::new(Self {
             dir: dir.into(),
@@ -199,6 +202,7 @@ impl App {
             channel,
             store,
             keys,
+            group: group::Live::default(),
             keybindings: keybindings::Told::default(),
             hub: Hub::default(),
             door: Mutex::default(),
@@ -238,7 +242,7 @@ impl App {
         logs::start(app)?;
         attachments::start(app);
         // Its accounts first: an agent that has one needs no other.
-        let old = import.map(|folder| import::Old::open(app, folder)).transpose().map_err(error::Error::into_anyhow)?;
+        let old = import.map(|import| import::Old::open(app, import)).transpose().map_err(error::Error::into_anyhow)?;
         providers::reload(app).map_err(error::Error::into_anyhow)?;
         let survivors = terminals::recover(app, survivors).map_err(error::Error::into_anyhow)?;
         let survivors = providers::updates::recover(app, survivors).map_err(error::Error::into_anyhow)?;
@@ -254,6 +258,7 @@ impl App {
         keybindings::start(app);
         push::start(app);
         team::recover(app).map_err(error::Error::into_anyhow)?;
+        group::start(app).map_err(error::Error::into_anyhow)?;
         timers::start(app).map_err(error::Error::into_anyhow)?;
         old.map_or(Ok(()), import::Old::start).map_err(error::Error::into_anyhow)?;
         Ok(app)
@@ -283,6 +288,7 @@ fn routes() -> Routes {
     gateway::routes(&mut routes);
     git::routes(&mut routes);
     goals::routes(&mut routes);
+    group::routes(&mut routes);
     incidents::routes(&mut routes);
     keybindings::routes(&mut routes);
     limits::routes(&mut routes);

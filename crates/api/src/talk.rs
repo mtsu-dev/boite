@@ -3,7 +3,7 @@
 use crate::{
     AGENT,
     Audience::Watchers,
-    DEVICE, OWNER, ThreadId, Time,
+    DEVICE, Empty, OWNER, ThreadId, Time,
     call::{events, methods},
     letters::{Address, Letter, Mode},
     none,
@@ -51,6 +51,12 @@ methods! {
     Send = "collaboration.send" (SendParams) -> Letter, AGENT;
     /// Answers with the letters that wait, or with the next one. They count as read.
     Wait = "collaboration.wait" (WaitParams) -> Arrived, AGENT;
+    /// This machine, as another one is told of it.
+    Identity = "collaboration.identity" (Empty) -> Peer, OWNER;
+    /// The other machines of the group.
+    Peers = "collaboration.peers" (Empty) -> Vec<Peer>, OWNER;
+    /// Allows the agents of one to read the conversations of this one, or no longer.
+    Trust = "collaboration.trust" (TrustParams) -> Peer, OWNER;
     /// The agent of a fork tells that of the conversation it came from what it found.
     MergeBack = "threads.mergeBack" (MergeBackParams) -> Letter, DEVICE | AGENT;
 }
@@ -58,6 +64,24 @@ methods! {
 events! {
     /// The letters of a conversation, or what it allows, are not what they were.
     Changed = "collaboration.changed", |event| Watchers(event.thread_id), DEVICE | AGENT;
+}
+
+/// A machine whose agents write to those of this one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Peer {
+    pub core_id: String,
+    pub name: String,
+    pub url: String,
+    pub public_key: String,
+    /// Whether they read the conversations here.
+    #[serde(default, skip_serializing_if = "none")]
+    pub read_threads: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TrustParams {
+    pub peer: Peer,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -114,6 +138,8 @@ pub enum Relation {
     Child,
     Project,
     OtherProject,
+    /// It is at another machine of the group.
+    Machine,
 }
 
 /// A conversation as the agents of others see it.
@@ -135,14 +161,16 @@ pub struct Contact {
     pub active_at: Time,
     pub last_completed_at: Option<Time>,
     /// A letter brings the project back.
+    #[serde(default)]
     pub project_archived: bool,
+    #[serde(default)]
     pub paused: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Directory {
     pub agents: Vec<Contact>,
-    /// The machines that did not answer. No other is known yet.
+    /// The machines that did not answer.
     pub unavailable: Vec<String>,
 }
 
@@ -197,6 +225,13 @@ pub struct Match {
 pub struct ReadParams {
     pub thread_id: ThreadId,
     pub target: Address,
+    #[serde(flatten)]
+    pub page: Page,
+}
+
+/// Which part of a conversation is read.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Page {
     #[serde(default, skip_serializing_if = "none")]
     pub limit: Option<u32>,
     #[serde(default, skip_serializing_if = "none")]

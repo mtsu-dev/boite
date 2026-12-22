@@ -65,6 +65,9 @@ pub fn new(db: &Tx, id: String, origin: Origin, from: &Thread, to: &Thread, text
             resources: String::new(),
             status: from.status,
             mode: Mode::Team,
+            project: None,
+            agent: None,
+            branch: None,
         },
         to: Address { core_id, thread_id: to.id },
         to_title: to.title.clone(),
@@ -106,7 +109,13 @@ pub fn waits(db: &Db, reader: ThreadId) -> Result<bool> {
 pub fn expire(tx: &mut Tx, id: &str) -> Result<()> {
     match find(tx, id)? {
         Some(letter) if letter.status == LetterStatus::Queued => {
-            withdraw(tx, id, "Message expired before delivery")?;
+            let is_here = letter.to.core_id == HERE;
+            let why = if is_here {
+                "Message expired before delivery"
+            } else {
+                "Its machine did not say in time that it was read"
+            };
+            withdraw(tx, id, why)?;
             told(tx, &letter);
             Ok(())
         }

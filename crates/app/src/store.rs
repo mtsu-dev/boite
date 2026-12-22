@@ -46,7 +46,7 @@ pub enum News {
     Turned(ThreadId),
     MessageEnded(messages::Completed),
     Turn(Box<Turn>),
-    Asked(Question),
+    Asked(Box<Question>),
     Answered(QuestionId),
     Requested(Permission),
     Resolved(RequestId),
@@ -140,7 +140,7 @@ impl News {
             .or_else(|| read(told).map(Self::MessageEnded))
             .or_else(|| read(told).map(|turns::Started(turn)| Self::Turn(turn.into())))
             .or_else(|| read(told).map(|turns::Finished(turn)| Self::Turn(turn.into())))
-            .or_else(|| read(told).map(|questions::Asked(question)| Self::Asked(question)))
+            .or_else(|| read(told).map(|questions::Asked(question)| Self::Asked(question.into())))
             .or_else(|| read(told).map(|answered: questions::Answered| Self::Answered(answered.question_id)))
             .or_else(|| read(told).map(|permissions::Requested(asked)| Self::Requested(asked)))
             .or_else(|| read(told).map(|resolved: permissions::Resolved| Self::Resolved(resolved.request_id)))
@@ -362,7 +362,7 @@ impl Conversation {
                 put(&mut self.turns, *turn, |turn| turn.id);
             }
             News::Asked(question) if question.thread_id == self.thread => {
-                put(&mut self.questions, question, |question| question.id);
+                put(&mut self.questions, *question, |question| question.id);
             }
             News::Answered(id) => self.questions.retain(|question| question.id != id),
             News::Requested(asked) if asked.thread_id == self.thread => {

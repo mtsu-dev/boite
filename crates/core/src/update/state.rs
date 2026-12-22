@@ -26,7 +26,7 @@ pub enum State {
 #[derive(Clone, Debug)]
 pub enum Event {
     Look,
-    Found(Option<Release>),
+    Found(Option<Box<Release>>),
     /// Why nobody knows.
     Unknown(String),
     /// The owner wants this version.
@@ -50,9 +50,9 @@ pub fn next(state: State, event: Event) -> Result<State> {
         (Look, Idle | Current | Available(_) | Blocked(_) | Failed(None, _)) => Checking(None),
         (Found(None), Checking(_)) => Current,
         (Found(Some(release)), Checking(failed)) => match failed {
-            _ if release.blocked().is_some() => Blocked(release),
-            Some((before, why)) if before.install.version == release.install.version => Failed(Some(release), why),
-            _ => Available(release),
+            _ if release.blocked().is_some() => Blocked(*release),
+            Some((before, why)) if before.install.version == release.install.version => Failed(Some(*release), why),
+            _ => Available(*release),
         },
         (Unknown(why), Checking(_)) => Failed(None, why),
         (Install(version), Available(release) | Failed(Some(release), _)) if release.install.version == version => {
@@ -122,12 +122,13 @@ mod tests {
         let downloading = |bytes| State::Downloading(one.clone(), bytes);
         let (waiting, installing) = (State::Waiting(one.clone()), State::Installing(one.clone()));
         let want = |version: &str| Install(version.into());
+        let found = |release: &Release| Found(Some(release.clone().into()));
         let cases = [
             (State::Idle, Look, Some(State::Checking(None))),
             (State::Idle, Follow, Some(State::Checking(None))),
             (State::Checking(None), Found(None), Some(State::Current)),
-            (State::Checking(None), Found(Some(one.clone())), Some(available.clone())),
-            (State::Checking(None), Found(Some(offered("3.0.0", (2, 9)))), Some(blocked.clone())),
+            (State::Checking(None), found(&one), Some(available.clone())),
+            (State::Checking(None), found(&offered("3.0.0", (2, 9))), Some(blocked.clone())),
             (State::Checking(None), Unknown("no".into()), Some(nobody_knows.clone())),
             (nobody_knows, want("1.0.0"), None),
             (blocked, want("3.0.0"), None),
@@ -135,8 +136,8 @@ mod tests {
             (available.clone(), want("1.0.0"), Some(downloading(0))),
             // Why it failed stays until there is another one, or it is tried again.
             (failed(&one), Look, Some(looks_again.clone())),
-            (looks_again.clone(), Found(Some(one.clone())), Some(failed(&one))),
-            (looks_again, Found(Some(two.clone())), Some(State::Available(two))),
+            (looks_again.clone(), found(&one), Some(failed(&one))),
+            (looks_again, found(&two), Some(State::Available(two))),
             (failed(&one), want("1.0.0"), Some(downloading(0))),
             (downloading(0), Received(9), Some(downloading(9))),
             (downloading(9), Look, Some(downloading(9))),
@@ -152,7 +153,7 @@ mod tests {
             // Too late to mean anything.
             (available.clone(), Received(9), Some(available.clone())),
             (available.clone(), Quiet, Some(available.clone())),
-            (State::Current, Found(Some(one.clone())), Some(State::Current)),
+            (State::Current, found(&one), Some(State::Current)),
         ];
         for (state, event, expected) in cases {
             let told = format!("{state:?}, {event:?}");

@@ -9,10 +9,10 @@ use anyhow::{Result, bail};
 use api::{
     ThreadId, Time,
     agent::{Applies, Finish, FinishParams, Leaves, ModelSet, SetModel, SpawnThread},
-    letters::{Address, HERE, Letter, LetterStatus},
+    letters::{Address, Correspondent, HERE, Letter, LetterStatus},
     talk::{
-        Archived, Contact, Get, ListArchived, ListContacts, Of, Read, ReadParams, Search, SearchParams, Seen, Send,
-        SendParams, Unarchive, UnarchiveParams, Wait, WaitParams,
+        Archived, Contact, Get, ListArchived, ListContacts, Of, Page, Read, ReadParams, Search, SearchParams, Seen,
+        Send, SendParams, Unarchive, UnarchiveParams, Wait, WaitParams,
     },
     threads::{Archive, ThreadStatus},
 };
@@ -30,8 +30,34 @@ fn named(typed: &str) -> Result<ThreadId> {
     typed.trim_start_matches('@').parse().map_err(anyhow::Error::msg)
 }
 
-fn address(thread_id: ThreadId) -> Address {
-    Address { core_id: HERE.into(), thread_id }
+/// A conversation as it is typed: its id, with its machine and a `/` before it where that is another one.
+async fn address(boite: &Boite, typed: &str) -> Result<Address> {
+    let typed = typed.trim_start_matches('@');
+    let (machine, id) = typed.rsplit_once('/').map_or((None, typed), |(machine, id)| (Some(machine), id));
+    let thread_id = named(id)?;
+    let Some(machine) = machine else { return Ok(Address { core_id: HERE.into(), thread_id }) };
+    if machine.len() == 64 {
+        return Ok(Address { core_id: machine.into(), thread_id });
+    }
+    let found = boite.call::<ListContacts>(of(boite)?).await?.agents;
+    match found.into_iter().find(|one| one.thread_id == thread_id && is_at(one, machine)) {
+        Some(Contact { core_id, .. }) => Ok(Address { core_id, thread_id }),
+        None => bail!("{typed}: no thread within reach has this address; boite threads lists them"),
+    }
+}
+
+fn dashed(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join("-")
+}
+
+/// Whether a conversation is at the machine that has this name, or whose id starts like this.
+fn is_at(contact: &Contact, machine: &str) -> bool {
+    let is_named = contact.core_id != HERE && dashed(&contact.machine).eq_ignore_ascii_case(&dashed(machine));
+    is_named || (machine.len() >= 6 && contact.core_id.starts_with(machine))
+}
+
+fn shown(core: &str, machine: &str, id: ThreadId) -> String {
+    if core == HERE { id.to_string() } else { format!("{}/{id}", dashed(machine)) }
 }
 
 pub async fn done(boite: Boite) -> Result<Said> {
@@ -157,12 +183,18 @@ pub async fn list(boite: Boite) -> Result<Said> {
         let found = boite.call::<ListArchived>(of(&boite)?).await?;
         return Said::new(found.iter().map(archived), &found);
     }
-    let found = boite.call::<ListContacts>(of(&boite)?).await?;
+    let mut found = boite.call::<ListContacts>(of(&boite)?).await?;
+    found.agents.retain(|one| boite.args.text("--machine").is_none_or(|machine| is_at(one, machine)));
     let mut lines = found.agents.iter().map(contact).collect::<Vec<_>>();
     if lines.is_empty() {
         lines.push("no other thread is within reach".into());
     }
+    lines.extend(away(&found.unavailable));
     Said::new(lines, &found)
+}
+
+fn away(machines: &[String]) -> impl Iterator<Item = String> {
+    machines.iter().map(|name| format!("unavailable: {name}"))
 }
 
 fn archived(thread: &Archived) -> String {
@@ -179,6 +211,7 @@ fn contact(contact: &Contact) -> String {
     let works = matches!(contact.status, ThreadStatus::Queued | ThreadStatus::Running | ThreadStatus::Waiting);
     let mut facts = vec![
         contact.project.clone().unwrap_or_default(),
+        if contact.core_id == HERE { String::new() } else { format!("on {}", contact.machine) },
         format!("{} ({})", status(contact.status), if works { "working" } else { "not working" }),
         contact.agent.clone(),
         contact.branch.clone().unwrap_or_default(),
@@ -188,7 +221,8 @@ fn contact(contact: &Contact) -> String {
     facts.extend(contact.paused.then(|| "coordination paused".into()));
     facts.extend(contact.project_archived.then(|| "project archived; delivery will restore it".into()));
     facts.retain(|fact| !fact.is_empty());
-    let mut line = format!("{}  {:?}  ({})", contact.thread_id, contact.title, facts.join(", "));
+    let id = shown(&contact.core_id, &contact.machine, contact.thread_id);
+    let mut line = format!("{id}  {:?}  ({})", contact.title, facts.join(", "));
     if !contact.resources.is_empty() {
         line += &format!("\n    resources: {}", contact.resources);
     }
@@ -210,7 +244,8 @@ fn ago(at: Time) -> String {
 
 pub async fn find(boite: Boite) -> Result<Said> {
     let query = boite.rest(0, "words to look for")?;
-    let found = boite.call::<Search>(SearchParams { thread_id: boite.thread()?, query: query.clone() }).await?;
+    let mut found = boite.call::<Search>(SearchParams { thread_id: boite.thread()?, query: query.clone() }).await?;
+    found.matches.retain(|one| boite.args.text("--machine").is_none_or(|machine| is_at(&one.contact, machine)));
     let mut lines = vec![];
     for one in &found.matches {
         lines.push(format!("{}\n    matched: {}", contact(&one.contact), one.matched.join(", ")));
@@ -219,24 +254,27 @@ pub async fn find(boite: Boite) -> Result<Said> {
     if lines.is_empty() {
         lines.push(format!("no reachable thread matches {query:?}"));
     }
+    lines.extend(away(&found.unavailable));
     Said::new(lines, &found)
 }
 
 pub async fn read(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
-    let target = named(boite.word(0, "a thread from boite threads")?)?;
+    let target = boite.word(0, "a thread from boite threads")?;
     let args = &boite.args;
     if args.text("--entry").is_none() && (args.has("--offset") || args.has("--tool")) {
         bail!("threads read: --offset and --tool go with --entry <id>");
     }
     let params = ReadParams {
         thread_id: boite.thread()?,
-        target: address(target),
-        limit: args.value("--last")?,
-        before: args.value("--before")?.map(Time),
-        entry: args.text("--entry").map(Into::into),
-        offset: args.value("--offset")?,
-        tool: args.text("--tool").map(Into::into),
+        target: address(&boite, target).await?,
+        page: Page {
+            limit: args.value("--last")?,
+            before: args.value("--before")?.map(Time),
+            entry: args.text("--entry").map(Into::into),
+            offset: args.value("--offset")?,
+            tool: args.text("--tool").map(Into::into),
+        },
     };
     let page = boite.call::<Read>(params).await?;
     let mut lines = vec![contact(&page.contact)];
@@ -261,7 +299,7 @@ pub async fn read(boite: Boite) -> Result<Said> {
 
 pub async fn log(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
-    let (own, other) = (of(&boite)?, named(boite.word(0, "a thread from boite threads")?)?);
+    let (own, other) = (of(&boite)?, address(&boite, boite.word(0, "a thread from boite threads")?).await?.thread_id);
     let letters = boite.call::<Get>(own).await?.messages;
     let is_theirs = |seen: &&Seen| [seen.letter.from.thread_id, seen.letter.to.thread_id].contains(&other);
     let letters = letters.iter().filter(is_theirs).collect::<Vec<_>>();
@@ -278,7 +316,7 @@ fn letter(letter: &Letter) -> String {
     format!(
         "{} from {} {:?}{reply} ({}): {}",
         letter.id,
-        letter.from.thread_id,
+        shown(&letter.from.core_id, &letter.from.machine, letter.from.thread_id),
         letter.from.title,
         status.as_str().unwrap_or_default(),
         letter.text
@@ -287,14 +325,17 @@ fn letter(letter: &Letter) -> String {
 
 pub async fn wait(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
-    let from = boite.args.words.first().map(|typed| named(typed)).transpose()?;
+    let from = match boite.args.words.first() {
+        Some(typed) => Some(address(&boite, typed).await?),
+        None => None,
+    };
     let letters = answers(&boite, from).await?;
     Said::new(heard(&letters), &letters)
 }
 
-async fn answers(boite: &Boite, from: Option<ThreadId>) -> Result<Vec<Seen>> {
+async fn answers(boite: &Boite, from: Option<Address>) -> Result<Vec<Seen>> {
     let timeout_ms = boite.args.value("--timeout")?.unwrap_or(PATIENCE) * 1000;
-    let params = WaitParams { thread_id: boite.thread()?, from: from.map(address), timeout_ms };
+    let params = WaitParams { thread_id: boite.thread()?, from, timeout_ms };
     Ok(boite.call::<Wait>(params).await?.letters)
 }
 
@@ -308,16 +349,17 @@ fn heard(letters: &[Seen]) -> Vec<String> {
 /// To a conversation by its id, or to whoever wrote a message by the id of that.
 pub async fn send(boite: &Boite, to: &str, text: String) -> Result<Said> {
     let thread_id = boite.thread()?;
-    let (to, reply_to) = match named(to) {
-        Ok(thread) => (address(thread), None),
+    let (to, reply_to) = match named(to.rsplit('/').next().unwrap_or(to)) {
+        Ok(_) => (address(boite, to).await?, None),
         Err(_) => {
             let letters = boite.call::<Get>(Of { thread_id }).await?.messages;
             let found = letters.iter().find(|seen| seen.letter.id == to && seen.letter.to.thread_id == thread_id);
             let Some(found) = found else { bail!("{to} is no thread, and no message to this one") };
-            (address(found.letter.from.thread_id), Some(to.to_string()))
+            let Correspondent { core_id, thread_id, .. } = found.letter.from.clone();
+            (Address { core_id, thread_id }, Some(to.to_string()))
         }
     };
-    let from = to.thread_id;
+    let from = to.clone();
     let params = SendParams { thread_id, to, text, reply_to, request_id: request(boite) };
     let sent = boite.call::<Send>(params).await?;
     let mut lines =

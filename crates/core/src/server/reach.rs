@@ -1,16 +1,18 @@
-//! The other addresses of this machine: open while the owner wants its network to reach it, and told when they change.
+//! The other addresses of this machine: open while the owner wants its network to reach it, or a group its tailnet, and
+//! told when they change.
 //!
 //! Each address has a listener of its own beside the one of the loopback, on the same port. So nothing restarts when
 //! the setting or the network changes, and whoever came through a door that closes is sent away.
 
 use super::Server;
-use crate::{error::log, settings::settings};
+use crate::{error::log, group, settings::settings};
 use api::devices::NetworkChanged;
 use futures_util::{FutureExt, StreamExt};
 use if_watch::tokio::IfWatcher;
 use parking_lot::Mutex;
 use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
+    env,
     net::{IpAddr, Ipv4Addr},
     time::Duration,
 };
@@ -40,6 +42,11 @@ impl Reach {
     /// Where a phone finds the core that this machine finds at `here`.
     pub fn url(&self, here: &str) -> String {
         self.address().map_or_else(|| here.into(), |address| here.replace("127.0.0.1", &address.to_string()))
+    }
+
+    /// Everywhere another machine finds that core.
+    pub fn all(&self, here: &str) -> Vec<String> {
+        self.open.lock().iter().map(|address| here.replace("127.0.0.1", &address.to_string())).collect()
     }
 
     pub fn has(&self, name: &str) -> bool {
@@ -98,9 +105,11 @@ pub async fn follow(server: &'static Server) {
         while network.next().now_or_never().flatten().is_some_and(|change| change.is_ok()) {}
         let addresses: BTreeSet<IpAddr> =
             network.iter().map(|net| net.addr()).filter(|address| !address.is_loopback()).collect();
-        let wanted = app.read(|view| settings(view)).is_ok_and(|settings| settings.listen_on_lan);
+        let is_home = app.read(|view| settings(view)).is_ok_and(|settings| settings.listen_on_lan);
+        let is_group = group::is_in(app) && env::var_os("BOITE_TAILNET").is_none_or(|open| open != "0");
         let wanted = addresses.iter().filter_map(|address| match address {
-            IpAddr::V4(address) if wanted && !address.is_link_local() => Some(*address),
+            IpAddr::V4(address) if is_home && !address.is_link_local() => Some(*address),
+            IpAddr::V4(address) if is_group && is_tailnet(*address) => Some(*address),
             _ => None,
         });
         let wanted: BTreeSet<Ipv4Addr> = wanted.collect();
@@ -126,6 +135,7 @@ pub async fn follow(server: &'static Server) {
             app.hub.lock().emit(&NetworkChanged { addresses });
             told = now;
         }
+        group::moved(app);
         tokio::select! {
             Some(change) = network.next() => if let Err(error) = change {
                 log!("network: {error}");
@@ -134,6 +144,11 @@ pub async fn follow(server: &'static Server) {
             () = app.reach.asked.notified() => {}
         }
     }
+}
+
+/// Whether only the machines of the owner's tailnet reach it. Those of a group find each other there, wherever they are.
+fn is_tailnet(address: Ipv4Addr) -> bool {
+    matches!(address.octets(), [100, 64..=127, ..])
 }
 
 /// A box at home gives addresses in 192.168, and containers and virtual machines make theirs in 172.16.

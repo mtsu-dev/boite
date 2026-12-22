@@ -70,7 +70,15 @@ impl Client {
         let token = Some(token.into());
         Self::open(
             url,
-            &Hello { token, grant: None, nonce: None, device: None, protocol_version: PROTOCOL, client: named },
+            &Hello {
+                token,
+                grant: None,
+                nonce: None,
+                device: None,
+                ticket: None,
+                protocol_version: PROTOCOL,
+                client: named,
+            },
         )
         .await
     }

@@ -1,15 +1,16 @@
 //! A letter from one conversation to another.
 
-use super::{changed, config, refusal};
+use super::{abroad, changed, config, refusal};
 use crate::{
     error::{Result, refuse},
-    letters, mochis,
-    store::Tx,
+    group, letters, mochis,
+    store::{Db, Tx},
     team,
     timers::{self, Timer},
     turns,
 };
 use api::{
+    ThreadId,
     letters::{Address, HERE, Letter, Mode, Origin},
     mochis as api_mochis,
     talk::{LONGEST, MergeBackParams, SendParams},
@@ -18,24 +19,24 @@ use api::{
 use std::time::Duration;
 
 /// How long a letter waits for its reader.
-const FRESH: Duration = Duration::from_secs(15 * 60);
+pub const FRESH: Duration = Duration::from_secs(15 * 60);
 
-/// Writes a letter and has it read, as soon as its reader can.
+/// Writes a letter and has it read, as soon as its reader can or its machine answers.
 pub fn post(tx: &mut Tx, letter: Letter) -> Result<()> {
-    let (from, to, expires) = (letter.from.thread_id, letter.to.thread_id, letter.expires_at);
+    let (from, Address { core_id, thread_id: to }, expires) = (letter.from.thread_id, &letter.to, letter.expires_at);
     letters::write(tx, &letter)?;
     timers::set(tx, &Timer::Stale(letter.id), expires)?;
     changed(tx, from);
-    changed(tx, to);
-    turns::read_letters(tx, to)
+    if core_id != HERE {
+        return group::call(tx, core_id);
+    }
+    changed(tx, *to);
+    turns::read_letters(tx, *to)
 }
 
 pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
     let SendParams { thread_id, to, text, reply_to, request_id } = asked;
-    let (text, key) = (text.trim().to_string(), format!("{thread_id}:{request_id}"));
-    if to.core_id != HERE {
-        refuse!("destination machine is not trusted for coordination");
-    }
+    let (text, key, to) = (text.trim().to_string(), format!("{thread_id}:{request_id}"), abroad::address(tx.app, to));
     if text.is_empty() || text.chars().count() > LONGEST {
         refuse!("text: expected 1 to {LONGEST} characters");
     }
@@ -48,40 +49,46 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
             _ => refuse!("requestId already used for different content"),
         };
     }
-    let (from, to) = (tx.get::<Thread>(thread_id)?, tx.get::<Thread>(to.thread_id)?);
-    if from.id == to.id {
+    let from = tx.get::<Thread>(thread_id)?;
+    let peer = if to.core_id == HERE { Some(tx.get::<Thread>(to.thread_id)?) } else { None };
+    if from.id == to.thread_id {
         refuse!("an agent cannot message itself");
     }
     // Those have rules of their own, and one inbox.
-    if from.parent_thread_id == Some(to.id) || to.parent_thread_id == Some(from.id) {
-        return team::send(tx, api::team::SendParams { thread_id, to_thread_id: to.id, text, request_id });
+    if peer.as_ref().is_some_and(|to| from.parent_thread_id == Some(to.id) || to.parent_thread_id == Some(from.id)) {
+        return team::send(tx, api::team::SendParams { thread_id, to_thread_id: to.thread_id, text, request_id });
     }
     if config(tx, from.id)?.paused {
         refuse!("coordination paused by the owner");
     }
-    if let Some(why) = refusal(tx, from.id, &to)? {
-        refuse!("{why}");
-    }
     if let Some(name) = &reply_to {
-        let Some(before) =
-            letters::find(tx, name)?.filter(|it| [it.from.thread_id, it.to.thread_id].contains(&from.id))
-        else {
-            refuse!("replyTo must name a message in this thread");
-        };
-        if (before.from.thread_id, before.to.thread_id) != (to.id, from.id) {
-            refuse!("replyTo must name an incoming message from this recipient");
-        }
+        answers(tx, name, from.id, to.thread_id)?;
     }
-    let letter = Letter {
-        reply_to,
-        expires_at: tx.now + FRESH,
-        ..letters::new(tx, letters::name(), Origin::Agent, &from, &to, text)
+    let letter = match &peer {
+        Some(to) => {
+            if let Some(why) = refusal(tx, from.id, to)? {
+                refuse!("{why}");
+            }
+            mochis::reached(tx, from.id, to, api_mochis::Origin::Touched)?;
+            letters::new(tx, letters::name(), Origin::Agent, &from, to, text)
+        }
+        None => abroad::letter(tx, &from, to, text)?,
     };
+    let letter = Letter { reply_to, expires_at: tx.now + FRESH, ..letter };
     let id = letter.id.clone();
     turns::remember(tx, Some(&key), &id)?;
-    mochis::reached(tx, from.id, &to, api_mochis::Origin::Touched)?;
     post(tx, letter.clone())?;
     Ok(letters::find(tx, &id)?.unwrap_or(letter))
+}
+
+/// A letter answers one that came from the same conversation.
+fn answers(db: &Db, name: &str, from: ThreadId, to: ThreadId) -> Result<()> {
+    let before = letters::find(db, name)?.map(|it| (it.from.thread_id, it.to.thread_id));
+    match before.filter(|(writer, reader)| [writer, reader].contains(&&from)) {
+        None => refuse!("replyTo must name a message in this thread"),
+        Some(ends) if ends != (to, from) => refuse!("replyTo must name an incoming message from this recipient"),
+        Some(_) => Ok(()),
+    }
 }
 
 pub fn merge_back(tx: &mut Tx, asked: MergeBackParams) -> Result<Letter> {

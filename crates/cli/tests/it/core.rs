@@ -118,15 +118,30 @@ impl Core {
         args: &[&str],
         env: impl IntoIterator<Item = (&str, String)>,
     ) -> Self {
+        let mut command = Command::new(program);
+        command.args(["core", "--port", "0"]).args(args);
+        Self::run(command, folder, env).await
+    }
+
+    /// The Boite that this one takes over from, where it is installed: it has to get on with it.
+    pub async fn shipped(folder: &Folder) -> Option<Self> {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        let program = home.join(".local/lib/boite/boite-core");
+        let nowhere = "http://127.0.0.1:9";
+        let mut command = Command::new(&program);
+        command.args(["--port", "0"]).env("PATH", "/usr/bin:/bin").env("BOITE_KEEPER", "0");
+        let addresses = ["BOITE_ANNOUNCEMENTS_URL", "BOITE_MODEL_PRICES_URL", "BOITE_TELEMETRY_URL"];
+        let env = addresses.map(|name| (name, nowhere.to_string()));
+        if program.exists() { Some(Self::run(command, folder, env).await) } else { None }
+    }
+
+    async fn run(mut command: Command, folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {
         let home = folder.path().join("home");
         fs::create_dir_all(&home).unwrap();
-        let mut command = Command::new(program);
         for name in ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] {
             command.env_remove(name);
         }
         let mut process = command
-            .args(["core", "--port", "0"])
-            .args(args)
             .env("BOITE_DATA_DIR", folder.data())
             .env("BOITE_ECHO", "1")
             .env("BOITE_WEB", "127.0.0.1:9")
@@ -134,6 +149,8 @@ impl Core {
             .env("USERPROFILE", &home)
             // Nothing here is worth keeping the machine of a developer awake.
             .env("BOITE_KEEP_AWAKE", "0")
+            // Nor worth an address that others reach.
+            .env("BOITE_TAILNET", "0")
             .envs(env)
             .stdout(Stdio::piped())
             .kill_on_drop(true)

@@ -277,7 +277,7 @@ async fn check(app: &'static App, channel: Channel) {
     say(
         app,
         match newest(channel, key).await {
-            Ok(found) => Event::Found(found),
+            Ok(found) => Event::Found(found.map(Box::new)),
             Err(error) => Event::Unknown(format!("Boite could not learn which release is its last: {error:#}.")),
         },
     );

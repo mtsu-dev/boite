@@ -1,10 +1,11 @@
 //! One connection of a client: its requests come in, their answers and the events go out.
 
-use super::{Body, Server, reply, strangers::Knock};
+use super::{Body, Server, relay, reply, strangers::Knock, too_many};
 use crate::{
     attachments,
     devices::Known,
     error::{Error, Result},
+    group,
     hub::{Frame, Outgoing, To},
     origin,
 };
@@ -28,33 +29,37 @@ use yawc::{Frame as WebFrame, HttpStream, OpCode, Options, WebSocket, close::Clo
 /// The largest message a client may send: a prompt with its images.
 const LARGEST: usize = 16 << 20;
 /// The same for a hello.
-const LARGEST_HELLO: usize = 64 << 10;
+pub const LARGEST_HELLO: usize = 64 << 10;
 /// How long a client has to say who it is.
-const HELLO: Duration = Duration::from_secs(5);
+pub const HELLO: Duration = Duration::from_secs(5);
 /// How often a distant client is asked whether it still is there, and how long its silence may last.
-const PING: Duration = Duration::from_secs(30);
-const SILENCE: Duration = Duration::from_secs(75);
+pub const PING: Duration = Duration::from_secs(30);
+pub const SILENCE: Duration = Duration::from_secs(75);
 
-type Sender = SplitSink<WebSocket<HttpStream>, WebFrame>;
-type Receiver = SplitStream<WebSocket<HttpStream>>;
+pub type Sender = SplitSink<WebSocket<HttpStream>, WebFrame>;
+pub type Receiver = SplitStream<WebSocket<HttpStream>>;
 
+/// `way` is for a client that this machine takes to another one.
 pub fn upgrade(
     server: &'static Server,
     mut request: Request<Incoming>,
     from: IpAddr,
     door: watch::Receiver<()>,
+    way: Option<relay::Way>,
 ) -> Response<Body> {
     let distant = server.origin(request.headers(), from);
     let knock = distant.and_then(|from| server.strangers.knock(from));
     let near = distant.is_none();
-    let is_sealed = near || server.is_sealed(request.headers(), from);
+    let is_plain = request.headers().get(relay::LINK).is_some_and(|link| link == "plain");
+    let is_sealed = (near || server.is_sealed(request.headers(), from)) && !is_plain;
     if knock.is_none() && !near {
-        return reply(StatusCode::TOO_MANY_REQUESTS, &json!({ "error": "Too many attempts. Try again in a minute." }));
+        return too_many();
     }
     let options = Options::default().with_limits(LARGEST, LARGEST);
     // Compressing costs more than sending when the other side is on this machine.
     let options = if near { options.without_compression() } else { options.with_low_latency_compression() };
     let trusted = server.trusts(request.headers());
+    let page = Server::page(request.headers());
     match WebSocket::upgrade_with_options(&mut request, options) {
         Ok((response, socket)) => {
             tokio::spawn(async move {
@@ -62,8 +67,10 @@ pub fn upgrade(
                 let (mut to, from) = socket.split();
                 if !trusted {
                     end(&mut to, close::BAD_ORIGIN, "This page is not Boite's.").await;
+                } else if let Some(way) = way {
+                    relay::converse(server, way, to, from, knock, is_sealed, door).await;
                 } else {
-                    converse(server, to, from, knock, is_sealed, door).await;
+                    converse(server, to, from, knock, is_sealed, page, door).await;
                 }
             });
             response.map(|_| Body::default())
@@ -72,13 +79,14 @@ pub fn upgrade(
     }
 }
 
-/// `knock` is `None` for a client on this machine.
+/// `knock` is `None` for a client on this machine. `page` is where a page of this machine was opened.
 async fn converse(
     server: &'static Server,
     mut to: Sender,
     mut from: Receiver,
     knock: Option<Knock>,
     is_sealed: bool,
+    page: Option<String>,
     mut door: watch::Receiver<()>,
 ) {
     let near = knock.is_none();
@@ -90,8 +98,8 @@ async fn converse(
                 knock.refused().await;
             }
             let (code, answer) = refused.and_then(Result::err).unwrap_or((close::UNAUTHORIZED, None));
-            for bytes in answer.into_iter().flat_map(Frame::sent) {
-                let _ = to.send(WebFrame::text(bytes)).await;
+            if let Some(answer) = answer {
+                tell(&mut to, answer).await;
             }
             return end(&mut to, code, "The first message has to be a hello this core accepts.").await;
         }
@@ -114,6 +122,8 @@ async fn converse(
         return end(&mut to, close::UNAUTHORIZED, "This client was sent away.").await;
     }
     answer.fill(Frame::answer(&id, &Ok(Welcome { session: token, device, ..server.welcome(caller) })));
+    page.inspect(|page| group::served(server.app, page));
+    group::presence(server.app, caller);
     let ending = server.app.ending.subscribe();
     let mut sending = tokio::spawn(async move {
         send(to, outgoing, near).await;
@@ -143,6 +153,7 @@ async fn converse(
         }
     }
     server.app.hub.lock().leave(client);
+    group::presence(server.app, caller);
     attachments::forget(server.app, client);
     server.app.news.notify_one();
 }
@@ -209,7 +220,14 @@ async fn send(mut to: Sender, mut outgoing: Outgoing, near: bool) {
     }
 }
 
-async fn end(to: &mut Sender, code: u16, reason: &str) {
+/// Says one thing to a client that is about to be left.
+pub async fn tell(to: &mut Sender, frame: Frame) {
+    for bytes in frame.sent() {
+        let _ = to.send(WebFrame::text(bytes)).await;
+    }
+}
+
+pub async fn end(to: &mut Sender, code: u16, reason: &str) {
     let _ = to.send(WebFrame::close(CloseCode::from(code), reason)).await;
     let _ = to.close().await;
 }
