@@ -15,7 +15,8 @@ use crate::{
 use api::{
     MochiId,
     composer::Choice,
-    mochis::{Draft, Get, Profile, SaveParams, Standing},
+    mochis::{Draft, Get, Profile, SaveParams, Selection, Standing},
+    threads::PermissionMode,
 };
 use egui::vec2;
 use serde_json::json;
@@ -48,6 +49,7 @@ const NO_ACCOUNT: Text = Text(
     "Connect an agent in Settings, Providers before creating a mochi.",
     "Connectez un agent dans Réglages, Fournisseurs avant de créer un mochi.",
 );
+const MORE: Text = Text("More options", "Plus d’options");
 const CREATE: Text = Text("Create", "Créer");
 
 /// What a person wrote of the one they make, before it is.
@@ -76,21 +78,26 @@ pub fn face(form: &mut Form, id: MochiId, own: &Draft, about: &str) -> Option<St
     button(form.ui, set, places[1], ("face", shuffle), Look::Outline).then(Robot::any)
 }
 
-/// What is written of it that is another than before, by the field it is.
-pub fn fields(form: &mut Form, own: &Draft) -> Vec<(&'static str, String)> {
+/// What is written of it that is another than before, by the field it is. The role of a new one comes last.
+pub fn fields(form: &mut Form, own: &Draft, is_new: bool) -> Vec<(&'static str, String)> {
     let words = form.view.set.words;
     let look = Field { wide: 380.0, hint: "Mira, Scout, Pixel", ..Field::default() };
     let name = form.field(words.say(NAME), "", &own.name, look);
-    let role = form.field(words.say(ROLE), "", &own.domain, Field { hint: words.say(A_ROLE), ..look });
+    let role = if is_new { None } else { role(form, own) };
     let does = form.prose(words.say(DOES), words.say(DOES_HINT), &own.instructions, words.say(EXAMPLE));
     let all = [("name", name.filter(|name| !name.trim().is_empty())), ("domain", role), ("instructions", does)];
     all.into_iter().filter_map(|(field, value)| Some((field, value?))).collect()
 }
 
+fn role(form: &mut Form, own: &Draft) -> Option<String> {
+    let words = form.view.set.words;
+    let look = Field { wide: 380.0, hint: words.say(A_ROLE), ..Field::default() };
+    form.field(words.say(ROLE), "", &own.domain, look)
+}
+
 impl Made {
     pub fn show(&mut self, form: &mut Form, picker: &mut Picker) {
         let words = form.view.set.words;
-        form.title(words.say(NEW), "");
         let Some(first) = choices::first(form.view.store) else {
             return form.card("", |form| form.note(words.say(NO_ACCOUNT), form.view.set.theme.muted));
         };
@@ -99,12 +106,8 @@ impl Made {
             if let Some(avatar) = face(form, self.id, own, words.say(WELCOME)) {
                 own.avatar = avatar;
             }
-            for (field, value) in fields(form, own) {
-                match field {
-                    "name" => own.name = value,
-                    "domain" => own.domain = value,
-                    _ => own.instructions = value,
-                }
+            for (field, value) in fields(form, own, true) {
+                *(if field == "name" { &mut own.name } else { &mut own.instructions }) = value;
             }
         });
         let lists = own.rights.get_or_insert_with(|| rules::proposed(words));
@@ -113,6 +116,11 @@ impl Made {
             let choice = runs::choice(&own.selection);
             if let Some(chosen) = runs::pick(form, picker, words.say(RUNS_HINT), &choice) {
                 own.selection = runs::selection(&chosen);
+            }
+        });
+        form.card(words.say(MORE), |form| {
+            if let Some(role) = role(form, own) {
+                own.domain = role;
             }
         });
         // The last field may still be written when the button is pressed.
@@ -152,7 +160,8 @@ fn begun(first: &Choice) -> Draft {
         domain: String::new(),
         instructions: String::new(),
         avatar: Robot::any(),
-        selection: runs::selection(first),
+        // It works while nobody is there to answer: it is free to act, as long as its person leaves it so.
+        selection: Selection { permission_mode: PermissionMode::BypassPermissions, ..runs::selection(first) },
         status: Standing::Active,
         pinned: None,
         notify: None,

@@ -99,6 +99,17 @@ impl Words {
         }
     }
 
+    /// A time to come: today and tomorrow are said by their names.
+    pub fn due(&self, at: api::Time) -> String {
+        let then = local(at);
+        let day = match (then.date_naive() - Local::now().date_naive()).num_days() {
+            0 => ("today at", "aujourd’hui à"),
+            1 => ("tomorrow at", "demain à"),
+            _ => return self.moment(at),
+        };
+        self.either(format!("{} {}", day.0, then.format("%-I:%M %p")), format!("{} {}", day.1, then.format("%-H:%M")))
+    }
+
     /// How long ago, in the few letters a row has room for.
     pub fn ago(&self, at: api::Time) -> String {
         let minutes = (api::Time::now().0 - at.0) / 60_000;
