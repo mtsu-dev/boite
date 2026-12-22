@@ -56,7 +56,7 @@ pub async fn remove(ctx: Ctx, asked: RemoveLocalParams) -> Result<Listing> {
             refuse!("{} comes with Boite and cannot be removed. Turn it off instead.", provider.name);
         };
         let busy = "SELECT 1 FROM turns WHERE (status = 'queued' OR status = 'running')
-                    AND data ->> '$.execution.providerId' = ?1 LIMIT 1";
+                    AND provider = ?1 LIMIT 1";
         if ctx.app.read(|view| view.one::<i64>(busy, [&provider.id]))?.is_some() {
             refuse!("{} is still at work. Stop it first.", provider.name);
         }
