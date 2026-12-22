@@ -301,7 +301,8 @@ impl Picker {
         let same = agent.id == choice.provider_id;
         let now = self.account.or(same.then_some(choice.account_id)).unwrap_or(own[0].id);
         for account in own {
-            if menu::choice(ui, view.set, account.id == now, &account.label, None) && account.id != now {
+            let name = view.set.words.account(&account.label);
+            if menu::choice(ui, view.set, account.id == now, name, None) && account.id != now {
                 self.account = Some(account.id);
                 if same {
                     orders.push(Order::Choose(Choice { account_id: account.id, ..choice.clone() }));

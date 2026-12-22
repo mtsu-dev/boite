@@ -31,7 +31,7 @@ pub fn programs(db: &Db) -> Result<Vec<String>> {
 
 /// The conversations an agent works in: a turn runs that does not [stand still](super::pause), or something it left running.
 pub fn working(db: &Db, provider: &str) -> Result<Vec<ThreadId>> {
-    let sql = "SELECT thread FROM turns WHERE status = 'running' AND data ->> '$.execution.providerId' = ?1
+    let sql = "SELECT thread FROM turns WHERE status = 'running' AND provider = ?1
         AND id NOT IN (SELECT value FROM documents, json_each(documents.data) WHERE documents.id = ?2)
         UNION SELECT runs.id FROM runs JOIN threads ON threads.id = runs.id
         WHERE threads.data ->> 'providerId' = ?1 AND json_array_length(runs.data, '$.background') > 0";

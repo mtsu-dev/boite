@@ -20,6 +20,7 @@ use crate::{
 use api::{
     Time,
     branches::{ForkParams, PointParams},
+    hooks::Outcome,
     messages::{Part, Role},
     providers::Model,
     threads::Thread,
@@ -292,6 +293,10 @@ fn said(scene: &Scene, message: &Message, index: usize, bare: bool, laid: &mut L
             divider(set, &said, width)
         }
         Part::Notice { detail, .. } => event(set, detail, width),
+        Part::Hook { outcome, message: why, .. } => {
+            let said = set.words.fill(if *outcome == Outcome::Blocked { BLOCKED } else { STOPPED }, why);
+            event(set, said.trim_end_matches([' ', ':']), width)
+        }
         Part::Error { message: why } => wrong(scene, message, why),
         Part::WindowConsent(asked) => event(set, &asks::looked(set.words, asked)?, width),
         Part::WindowCapture(taken) => captured::card(set, taken, from, width),
@@ -420,6 +425,8 @@ fn foot(scene: &Scene, message: &Message, turn: Option<&Turn>, at: Pos2, ends: b
     sheet.aside(Rect::from_min_size(Pos2::ZERO, vec2(scene.width, at.y + 14.0)), more);
 }
 
+const BLOCKED: Text = Text("A hook blocked this message: {}", "Un hook a bloqué ce message : {}");
+const STOPPED: Text = Text("A hook stopped the turn: {}", "Un hook a arrêté le tour : {}");
 const FROM_TO: Text = Text(
     "Older messages summarized to make room, from {} to {to} tokens",
     "Anciens messages résumés pour faire de la place, de {} à {to} jetons",

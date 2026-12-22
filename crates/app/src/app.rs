@@ -34,6 +34,7 @@ use crate::{
 use api::{
     ProjectId, ThreadId,
     accounts::{Named, SignIn},
+    mcp::{self, SignInState},
     questions::Question,
 };
 use egui::{
@@ -243,6 +244,12 @@ impl App {
                 return;
             }
             News::Made(agent_id) => drop(self.obey(ctx, Order::Meet(*agent_id))),
+            News::Learned(fact) => fact.read::<mcp::List>().into_iter().for_each(|all| self.signs(all)),
+            // The page of a sign-in opens where the person began it.
+            News::Sign(sign, true) => {
+                let page = sign.url.iter().filter(|url| sign.state == SignInState::Pending && url.starts_with("http"));
+                page.for_each(|url| ctx.open_url(egui::OpenUrl::new_tab(url)));
+            }
             // Something the page shows changed, and no event says what.
             News::Stale => self.ask_page(),
             News::Joined(account) => self.tell::<SignIn>(Named { account_id: account.id }),

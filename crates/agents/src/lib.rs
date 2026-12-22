@@ -12,6 +12,7 @@ pub mod claude;
 pub mod codex;
 mod deeds;
 pub mod echo;
+mod hooks;
 pub mod muse;
 pub mod past;
 pub mod rpc;
@@ -21,6 +22,7 @@ pub use deeds::describe;
 use api::{
     accounts::Limits,
     context::ContextMode,
+    hooks::Ran,
     messages::{Part, Tool},
     providers::Model,
     questions::{QuestionAnswer, QuestionOption},
@@ -42,6 +44,11 @@ pub trait Codec: Send {
     fn adapt(&mut self, from: &Session, to: &Session, out: &mut Out) -> bool {
         let _ = (from, to, out);
         false
+    }
+
+    /// Whether the agent hears a [`Command::Interrupt`] now. One that does not is ended instead.
+    fn hears(&self) -> bool {
+        true
     }
 
     /// Whether the agent hears a [`Command::Steer`] before its turn ends. If not, it is kept for the next one.
@@ -146,6 +153,8 @@ pub enum Event {
     Background(Vec<Background>),
     /// What the person might ask next.
     Suggestion(String),
+    /// A hook of the person ran, or was passed over.
+    Hook(Ran),
     /// What this message [added](Prompt::added) to a turn never reached the agent, which takes nothing more in that turn.
     Untold(i64),
     /// The agent starts a turn by itself, because something it left running ended.

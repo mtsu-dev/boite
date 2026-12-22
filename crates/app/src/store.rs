@@ -19,6 +19,7 @@ use api::{
     accounts::{Account, AccountStatus, Login},
     composer::Choice,
     keybindings,
+    mcp::SignIn,
     messages::{self, Part},
     permissions::Permission,
     projects::Project,
@@ -61,6 +62,8 @@ pub struct Store {
     pub facts: Facts,
     /// The sign-ins that run, and how the last ones ended.
     pub logins: Vec<Login>,
+    /// Where the sign-in of each MCP server stands.
+    pub signs: Vec<SignIn>,
     /// The models marked with a star, in their order.
     pub favorites: Vec<ModelFavorite>,
     pub mochis: Vec<Mochi>,
@@ -176,6 +179,7 @@ impl Store {
             News::Joined(account) => put(&mut self.accounts, account, |account| account.id),
             News::AccountGone(id) => self.accounts.retain(|account| account.id != id),
             News::Login(login) => return put(&mut self.logins, login, |login| login.account_id),
+            News::Sign(sign, _) => return put(&mut self.signs, sign, |sign| sign.id.clone()),
             News::Installing(agent, state) => {
                 let known = self.providers.iter_mut().find(|known| known.id == agent);
                 known.into_iter().for_each(|known| known.install = Some(state.clone()));

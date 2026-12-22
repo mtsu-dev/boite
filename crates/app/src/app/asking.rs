@@ -5,11 +5,13 @@ use crate::{
     experiments::Experiment,
     facts::Errand,
     mochis::{Here, Sheet},
+    pages::mcp::signs,
     store::{Conversation, News, page, readable},
     work::Source,
 };
 use api::{
     Empty, MessageId, Method, ProjectId, ThreadId, accounts, installs, keybindings,
+    mcp::{Listed, ServerParams, Standing},
     messages::{self, Part},
     mochis, permissions, projects, providers, pulls, questions, settings,
     steps::{Steps, StepsParams},
@@ -55,6 +57,14 @@ impl App {
             page.asks().iter().for_each(|errand| errand.run(&self.link));
         }
         self.ask_sheet();
+    }
+
+    /// Where the sign-in of each server stands, which has a question of its own.
+    pub(super) fn signs(&self, all: &Listed) {
+        for server in all.servers.iter().filter(|server| signs::has(server)) {
+            let params = ServerParams { id: server.id.clone() };
+            self.link.ask::<Standing>(params, |answer| News::or_refused(answer, |sign| News::Sign(sign, false)));
+        }
     }
 
     /// What the page about a mochi shows.

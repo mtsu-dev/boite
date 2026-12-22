@@ -171,7 +171,7 @@ fn a_person_signs_in_to_an_agent() {
     window.click("Sign in");
     window.see("Open the sign-in page");
     let code = "Code or address the page ends on";
-    let field = window.harness.get_by_role_and_label(Role::TextInput, code);
+    let field = window.harness.get_by_role_and_label(Role::PasswordInput, code);
     field.focus();
     field.type_text("right");
     window.harness.step();

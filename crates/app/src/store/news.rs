@@ -15,6 +15,7 @@ use api::{
     composer::Queued,
     installs::{self, InstallState},
     keybindings::Keybindings,
+    mcp::SignIn,
     messages::{self, Attachment, Part},
     mochis::Snapshot,
     permissions::{self, Permission},
@@ -60,6 +61,8 @@ pub enum News {
     Joined(Account),
     AccountGone(AccountId),
     Login(Login),
+    /// Where the sign-in of an MCP server stands, and whether the person just did something about it here.
+    Sign(SignIn, bool),
     /// How far the release of an agent is.
     Installing(String, InstallState),
     Mochis(Box<Snapshot>),
@@ -193,6 +196,7 @@ impl News {
             api::mcp::Changed::NAME,
             api::brain::Config::NAME,
             api::group::Updated::NAME,
+            api::group::Presence::NAME,
         ];
         if stale.iter().any(|name| told.name == *name) {
             return Some(Self::Stale);

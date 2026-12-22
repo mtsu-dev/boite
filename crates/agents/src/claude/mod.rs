@@ -7,6 +7,7 @@
 
 mod asks;
 mod failure;
+mod hooks;
 mod models;
 mod past;
 mod stream;
@@ -35,6 +36,7 @@ pub fn launch(session: &Session) -> Launch {
     let mut say = |flags: &[&str]| args.extend(flags.iter().map(ToString::to_string));
     say(&["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]);
     say(&["--include-partial-messages", "--thinking-display", "summarized", "--permission-prompt-tool", "stdio"]);
+    say(&["--include-hook-events"]);
     if session.bare {
         say(&["--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", ""]);
         say(&["--max-turns", "1"]);
@@ -244,6 +246,11 @@ impl Codec for Claude {
             }
             Command::Answer { ask, reply } => self.answer(&ask, reply, out),
         }
+    }
+
+    /// Until the hooks of its start have run it holds back every request, and has no conversation to lose either.
+    fn hears(&self) -> bool {
+        self.session.is_some()
     }
 
     fn adapt(&mut self, from: &Session, to: &Session, out: &mut Out) -> bool {

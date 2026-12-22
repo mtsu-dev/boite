@@ -206,7 +206,7 @@ async fn a_default_member_that_is_no_longer_listed_leaves_its_seat() {
         };
         let models: Vec<_> = models.split(' ').map(row).collect();
         let list = json!({ "catalog": { "models": models, "probedAt": Time::now() } }).to_string();
-        let sql = "INSERT INTO documents (id, data) VALUES ('models:' || ?1, ?2)";
+        let sql = "INSERT INTO documents (id, data) VALUES ('models/' || ?1, ?2)";
         folder.journal().execute(sql, [account.id.to_string(), list]).unwrap();
     }
     let id = core.thread(&folder).await.id;

@@ -103,7 +103,7 @@ fn known(form: &mut Form, agent: &Provider) {
         (Some(version), _) => words.fill(LATEST, version),
         (None, _) if agent.sign_in_optional == Some(true) => words.say(FREE).into(),
         (None, []) => words.say(status(AccountStatus::Unauthenticated)).into(),
-        (None, [one]) => format!("{} · {}", one.label, words.say(status(one.status))),
+        (None, [one]) => format!("{} · {}", words.account(&one.label), words.say(status(one.status))),
         (None, all) => words.fill(COUNT, all.len()),
     };
     if !form.fold(&agent.id, &agent.name, &under) {
@@ -143,7 +143,7 @@ fn account(form: &mut Form, account: &Account) {
             return signing(form, account, login);
         }
         let field = Field { hint: words.say(NAME), ..Field::default() };
-        if let Some(label) = form.field(words.say(NAME), &said, &account.label, field) {
+        if let Some(label) = form.field(words.say(NAME), &said, words.account(&account.label), field) {
             form.orders.push(Order::tell::<accounts::Rename>(RenameParams { account_id, label }));
         }
         if let Some(failed) = login.filter(|login| login.state == LoginState::Failed) {
@@ -156,13 +156,13 @@ fn account(form: &mut Form, account: &Account) {
             AccountStatus::Unauthenticated | AccountStatus::Error => (SIGN_IN, Look::Primary),
             AccountStatus::Ok | AccountStatus::Unknown => (AGAIN, Look::Outline),
         };
-        if form.button(&account.label, "", words.say(name), look) {
+        if form.button(words.account(&account.label), "", words.say(name), look) {
             form.orders.push(Order::tell::<accounts::SignIn>(Named { account_id }));
         }
         if form.view.store.accounts.len() > 1 && form.button(words.say(EARLIER), "", words.say(FIRST), Look::Bare) {
             form.orders.push(Order::Set("quotaOrder", order(form.view.store, account)));
         }
-        if form.sure(&words.fill(Text("Account {}", "Compte {}"), &account.label), words.say(REMOVE)) {
+        if form.sure(&words.fill(Text("Account {}", "Compte {}"), words.account(&account.label)), words.say(REMOVE)) {
             form.orders.push(Order::tell::<accounts::Remove>(Named { account_id }));
         }
     });
@@ -194,7 +194,7 @@ fn signing(form: &mut Form, account: &Account, login: &Login) {
     if let Some(text) = form.field(words.say(CODE), "", "", field) {
         form.orders.push(Order::tell::<accounts::SignInInput>(InputParams { account_id, text }));
     }
-    if form.button(&account.label, "", words.say(CANCEL), Look::Outline) {
+    if form.button(words.account(&account.label), "", words.say(CANCEL), Look::Outline) {
         form.orders.push(Order::tell::<accounts::CancelSignIn>(Named { account_id }));
     }
 }

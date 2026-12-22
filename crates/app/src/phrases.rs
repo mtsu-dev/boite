@@ -3,6 +3,7 @@
 use crate::{
     order::{Awaited, State},
     team,
+    texts::Text,
     words::{Counted, Words},
 };
 use api::{messages::Role, providers::Choice, pulls::PullState, steps::Deed, threads::PermissionMode};
@@ -18,6 +19,11 @@ impl Words {
 
     pub fn actions_of(&self, project: &str) -> String {
         self.either(format!("Actions of {project}"), format!("Actions de {project}"))
+    }
+
+    /// An account by its name. The core calls the first one "Default", in English.
+    pub fn account<'a>(&self, label: &'a str) -> &'a str {
+        if label == "Default" { self.say(Text("Default", "Par défaut")) } else { label }
     }
 
     pub fn idle(&self, count: usize) -> String {

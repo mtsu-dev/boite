@@ -22,6 +22,7 @@ eframe = { version = "0.38", default-features = false, features = ["accesskit", 
 iana-time-zone = "0.1"
 image.workspace = true
 pulldown-cmark.workspace = true
+qrcode = { version = "0.15", default-features = false }
 rfd = "0.18"
 serde.workspace = true
 serde_json.workspace = true

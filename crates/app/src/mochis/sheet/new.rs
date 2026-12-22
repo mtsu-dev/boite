@@ -124,7 +124,7 @@ impl Made {
             }
         });
         // The last field may still be written when the button is pressed.
-        let name = form.written.get(words.say(NAME)).unwrap_or(&own.name).trim().to_string();
+        let name = form.held(words.say(NAME)).unwrap_or(&own.name).trim().to_string();
         let place = form.ui.allocate_exact_size(vec2(form.ui.available_width(), 36.0), egui::Sense::hover()).0;
         let place = beside(place, &[button_wide(form.view.set, words.say(CREATE))])[0];
         form.ui.add_enabled_ui(!name.is_empty(), |ui| {

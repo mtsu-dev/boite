@@ -63,7 +63,7 @@ pub fn forget(tx: &mut Tx, turn: TurnId) -> Result<()> {
 
 /// The turns that stand still for an agent. One that has yet to stop is not among them.
 pub fn paused(db: &Db, provider: &str) -> Result<Vec<Turn>> {
-    let filter = "WHERE status = 'running' AND data ->> '$.execution.providerId' = ?1
+    let filter = "WHERE status = 'running' AND provider = ?1
         AND id IN (SELECT value FROM documents, json_each(documents.data) WHERE documents.id = ?2)
         AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.data ->> 'turn' = turns.id)";
     db.rows(filter, (provider, PAUSED))

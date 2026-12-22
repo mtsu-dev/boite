@@ -196,7 +196,7 @@ fn accounts(form: &mut Form, here: &Here) {
             let granted = grants.iter().find(|grant| grant.account_id == account.id);
             let granted = granted.and_then(|grant| grant.agent_ids.as_ref());
             let has = granted.is_none_or(|ids| ids.contains(&here.profile.id));
-            let name = format!("{}, {}", store.agent(&account.provider_id), account.label);
+            let name = format!("{}, {}", store.agent(&account.provider_id), words.account(&account.label));
             if form.switch(&name, "", has) {
                 let all = || here.known.profiles.iter().map(|profile| profile.id).collect::<Vec<MochiId>>();
                 let mut ids = granted.cloned().unwrap_or_else(all);
