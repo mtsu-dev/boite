@@ -115,6 +115,7 @@ async fn write((near, from): (&mut Core, &End), (far, to): (&mut Core, &End), te
     let sent = settled(near, from, sent["id"].as_str().unwrap()).await;
     assert_eq!((&sent["status"], &sent["relation"]), (&json!("delivered"), &json!("machine")));
     assert_eq!((&sent["from"]["coreId"], &sent["to"]["coreId"]), (&json!(from.core), &json!(to.core)));
+    assert_eq!(sent["toProject"], "project");
 }
 
 /// What a machine answers to a client that says hello to it through another one.

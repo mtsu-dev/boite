@@ -71,6 +71,7 @@ pub fn new(db: &Tx, id: String, origin: Origin, from: &Thread, to: &Thread, text
         },
         to: Address { core_id, thread_id: to.id },
         to_title: to.title.clone(),
+        to_project: None,
         to_machine: machine,
         text,
         reply_to: None,
