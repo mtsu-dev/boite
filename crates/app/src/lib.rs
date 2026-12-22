@@ -5,6 +5,7 @@ mod agents;
 mod app;
 mod asks;
 mod back;
+mod captured;
 mod card;
 mod chip;
 mod choices;

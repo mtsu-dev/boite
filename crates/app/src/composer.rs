@@ -295,8 +295,8 @@ fn hint(view: &View, asked: Option<&Request>, chosen: Option<&Choice>) -> String
         Some(Request::Question(asked)) if asked.options.is_empty() => words.type_answer.into(),
         Some(Request::Question(_)) => words.or_type_answer.into(),
         Some(Request::Permission(_)) => words.decline(agent),
-        None if thread.is_some() && store.open.as_ref().and_then(Conversation::running).is_some() => words.reply(agent),
-        None => words.message(agent),
+        _ if thread.is_some() && store.open.as_ref().and_then(Conversation::running).is_some() => words.reply(agent),
+        _ => words.message(agent),
     }
 }
 

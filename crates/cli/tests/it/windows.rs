@@ -8,7 +8,7 @@ use crate::{
 use api::{
     ThreadId,
     messages::{Part, PartChanged, Started},
-    threads::{Archive, ArchiveParams, Thread, ThreadParams},
+    threads::{Archive, ArchiveParams, Thread, ThreadParams, ThreadStatus, Updated},
     turns::Stop,
     windows::{
         Allowlist, AllowlistParams, Answer, Ask, CaptureKind, Changed, Consent, ConsentParams, Frame, FrameParams,
@@ -164,7 +164,9 @@ async fn a_window_is_shown_to_an_agent_once_a_person_allows_its_program() {
     let card = asked(&mut core).await;
     assert_eq!((card.kind, card.process.as_str(), card.answer), (CaptureKind::Screenshot, "xmessage", None));
     assert!(!project.join("seen.png").exists(), "nobody has answered yet");
+    core.hear::<Updated>(|row| row.0.read().unwrap().status == ThreadStatus::Waiting).await;
     answer(&core, thread.id, &card, Answer::Once).await;
+    core.hear::<Updated>(|row| row.0.read().unwrap().status == ThreadStatus::Running).await;
     core.finished(turn.id).await;
     let said = core.last_words(thread.id).await;
     let file = project.join("seen.png");

@@ -7,6 +7,7 @@ use api::{
     artifacts::{self, CopyParams, SIZES},
     attachments,
     messages::{Document, Part, PartParams, ToolParams, ToolPart},
+    windows::Taken,
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use egui::{
@@ -18,6 +19,8 @@ use std::collections::HashMap;
 
 /// So many frames after it was last drawn, a picture goes.
 const KEPT: u64 = 120;
+/// The longest side of the small one that comes with what an agent looked at.
+const SMALL: u32 = 320;
 /// Around one that is shown large.
 const MARGIN: f32 = 48.0;
 
@@ -72,17 +75,26 @@ impl Picture {
     pub fn fetch(self, link: &Link, open: &Conversation) {
         let (thread_id, message_id, part_index) = (open.thread, self.message, self.part);
         let copy = CopyParams { preview_max: Some(self.side), ticket: Some(false) };
-        match open.part(message_id, part_index) {
+        let part = open.part(message_id, part_index);
+        let artifact = match part {
+            Some(Part::Artifact(artifact)) => Some(&artifact.id),
+            // What was looked at has a small one with it.
+            Some(Part::WindowCapture(taken)) if self.side > SMALL => taken.artifact_id.as_ref(),
+            _ => None,
+        };
+        if let Some(artifact_id) = artifact.cloned() {
+            let asked = artifacts::ReadParams { thread_id, message_id, artifact_id, view: false, renew: None, copy };
+            return link.ask::<artifacts::Read>(asked, move |answer| self.came(answer.map(|file| file.url)));
+        }
+        match part {
             Some(Part::Image(_)) => {
                 let part = PartParams { thread_id, message_id, part_index };
                 let asked = attachments::ReadParams { copy, ..part.into() };
                 link.ask::<attachments::Read>(asked, move |answer| self.came(answer.map(|bytes| bytes.data)));
             }
-            Some(Part::Artifact(artifact)) => {
-                let artifact_id = artifact.id.clone();
-                let asked =
-                    artifacts::ReadParams { thread_id, message_id, artifact_id, view: false, renew: None, copy };
-                link.ask::<artifacts::Read>(asked, move |answer| self.came(answer.map(|file| file.url)));
+            Some(Part::WindowCapture(Taken { thumbnail: Some(small), .. })) => {
+                let data = small.data.clone();
+                link.aside(move || self.came(Ok(data)));
             }
             Some(Part::Tool(call)) => {
                 let asked = ToolParams { thread_id, message_id, tool_id: call.tool_id.clone() };

@@ -14,6 +14,7 @@ use crate::{
     snooze,
     store::{Db, Tx},
     team,
+    threads::count_asks,
 };
 use api::{
     DONE, Done, MessageId, RequestId, ThreadId, Time,
@@ -72,6 +73,12 @@ fn find(db: &Db, thread: ThreadId, id: RequestId) -> Result<Option<Card>> {
     Ok(cards.into_iter().find(|card| card.ask.request_id == id))
 }
 
+/// How many cards wait for the person.
+pub fn waiting(db: &Db, thread: ThreadId) -> Result<usize> {
+    let cards: Vec<Card> = db.document(&document(thread))?;
+    Ok(cards.iter().filter(|card| card.ask.answer.is_none()).count())
+}
+
 /// Opens a card, or joins the one that asks the same already.
 fn open(tx: &mut Tx, thread: &Thread, window: &Window, kind: CaptureKind) -> Result<Ask> {
     let mut cards: Vec<Card> = tx.document(&document(thread.id))?;
@@ -98,6 +105,7 @@ fn open(tx: &mut Tx, thread: &Thread, window: &Window, kind: CaptureKind) -> Res
     snooze::end(tx, thread.id)?;
     cards.push(Card { ask: ask.clone(), place });
     tx.put_document(&document(thread.id), &cards)?;
+    count_asks(tx, thread.id)?;
     Ok(ask)
 }
 
@@ -129,6 +137,7 @@ fn close(tx: &mut Tx, thread: ThreadId, now: Answer, which: impl Fn(&Ask) -> boo
     }
     if !cards.is_empty() {
         tx.put_document(&document(thread), &cards)?;
+        count_asks(tx, thread)?;
         tx.then(|app| app.windows.cards.ring());
     }
     Ok(())

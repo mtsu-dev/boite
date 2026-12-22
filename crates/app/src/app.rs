@@ -17,7 +17,7 @@ use crate::{
     kept::{Kept, Language, Tone},
     link::Link,
     pages::{Page, Pages},
-    panel::Panel,
+    panel::{self, Panel},
     pictures::{self, Picture},
     portraits,
     search::Search,
@@ -154,7 +154,14 @@ impl App {
             News::Portrait(name, image) => portraits::keep(ctx, name, image),
             News::Shells(thread, list) => self.drawer.listed(&mut self.sidebar.kept.shells, thread, list),
             News::Panel(heard) => self.panel.hear((&self.link, &self.store), heard),
-            News::Told(told) => self.panel.told((&self.link, &self.store), &told),
+            News::Told(told) => {
+                let here = panel::brings(&told).filter(|(thread, _)| self.thread() == Some(*thread));
+                if let Some((thread, surface)) = here {
+                    let (layout, on) = (&mut self.sidebar.kept.panel, (&self.link, &self.store));
+                    self.panel.grant(panel::Wish::Show(surface), layout, on, thread);
+                }
+                self.panel.told((&self.link, &self.store), &told);
+            }
             News::Browsed(folder) => self.folders.iter_mut().for_each(|folders| folders.found(folder.clone())),
             News::Found(found) => self.search.iter_mut().for_each(|search| search.hear(found.clone())),
             news => return Some(news),

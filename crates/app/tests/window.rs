@@ -38,6 +38,9 @@ mod settings;
 #[cfg(unix)]
 #[path = "window/terminal.rs"]
 mod terminal;
+#[cfg(target_os = "linux")]
+#[path = "window/windows.rs"]
+mod windows;
 #[path = "window/work.rs"]
 mod work;
 
