@@ -6,11 +6,10 @@
 //! What can go on later is told to [`resume`].
 
 use super::{active, compact, new_turn, pump, resume};
-use crate::{accounts::set_status, asks, error::Result, messages, store::Tx};
+use crate::{accounts::set_status, asks, checkpoints, error::Result, messages, store::Tx};
 use agents::{Failure, Outcome};
-use api::TurnId;
 use api::{
-    Audience,
+    Audience, TurnId,
     accounts::AccountStatus,
     messages::MessageState,
     threads::{Thread, ThreadStatus},
@@ -91,6 +90,8 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         // The rest of what it had yet to be told was about this turn.
         tx.execute("DELETE FROM commands WHERE thread = ?1", [thread])?;
         tx.live(move |live| live.clear(thread));
+        let id = turn.id;
+        tx.then(move |app| drop(tokio::spawn(checkpoints::after(app, id))));
     }
     let turn = tx.edit(turn.id, |turn: &mut Turn| {
         turn.status = status;

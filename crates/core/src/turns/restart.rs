@@ -5,6 +5,7 @@
 
 use super::{
     ends::Again,
+    prepare,
     run::Run,
     session::{follow, lost, wake},
 };
@@ -24,6 +25,7 @@ use std::{collections::HashMap, time::Duration};
 const ABSENCE: Duration = Duration::from_secs(60 * 60);
 /// The document a core leaves when somebody closed it.
 const CLOSED: &str = "closed";
+
 /// The core ends and its agents with it. The next one finds each conversation as it is now.
 pub fn abandon(app: &'static App) {
     app.sessions.lock().drain().for_each(|(_, followed)| followed.leave());
@@ -65,9 +67,13 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
     }
     // Nobody knows them any more.
     survivors.into_keys().for_each(|child| app.host.discard(child));
-    for thread in app.read(|view| view.all("SELECT DISTINCT thread FROM commands", [], |row| row.get(0)))? {
-        wake(app, thread);
-    }
+    let (told, held) = app.read(|view| {
+        let told = view.all("SELECT DISTINCT thread FROM commands", [], |row| row.get(0))?;
+        let held = "SELECT thread, held FROM commands WHERE held IS NOT NULL";
+        Ok((told, view.all(held, [], |row| Ok((row.get(0)?, row.get(1)?)))?))
+    })?;
+    told.into_iter().for_each(|thread| wake(app, thread));
+    held.into_iter().for_each(|(thread, turn)| prepare(app, thread, turn));
     Ok(())
 }
 

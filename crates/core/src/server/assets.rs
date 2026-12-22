@@ -1,8 +1,7 @@
 //! The files of the app, for a browser. They were compressed when the app was built.
 
-use super::{Body, reply};
+use super::{Body, reply, whole};
 use bytes::Bytes;
-use http_body_util::Full;
 use hyper::{
     HeaderMap, Method, Request, Response, StatusCode,
     header::{
@@ -50,7 +49,7 @@ pub async fn answer<B>(folder: &Path, request: &Request<B>) -> Response<Body> {
     }
     set(CONTENT_LENGTH, &found.content.len().to_string());
     if request.method() == Method::GET {
-        *response.body_mut() = Full::from(found.content);
+        *response.body_mut() = whole(found.content);
     }
     response
 }

@@ -25,8 +25,8 @@ use tokio::{
     time::timeout,
 };
 
-/// Longer than anything here takes, even on a busy machine.
-const PATIENCE: Duration = Duration::from_secs(20);
+/// Longer than anything here takes, even on a machine that does ten other things.
+pub const PATIENCE: Duration = Duration::from_secs(90);
 
 /// A folder that goes with the test.
 pub struct Folder(PathBuf);

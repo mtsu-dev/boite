@@ -19,14 +19,15 @@ pub use run::Run;
 pub use session::{Sessions, cut, review};
 
 use crate::{
-    background,
-    error::{Result, refuse},
+    App, background, checkpoints,
+    error::{Result, log, refuse},
     messages,
     router::Routes,
     snooze,
     store::{Db, Row, Tx},
     tasks, threads,
     timers::{self, Timer},
+    worktrees,
 };
 use agents::{Command, Outcome, Prompt};
 use api::{
@@ -39,7 +40,7 @@ use api::{
         Stop, StopParams, Stopped, Turn, TurnStatus,
     },
 };
-use ends::{End, end};
+use ends::{Again, End, end};
 use std::time::Duration;
 
 /// How long a client may repeat a request whose answer it lost.
@@ -276,7 +277,32 @@ fn begin(tx: &mut Tx, turn: TurnId) -> Result<()> {
     {
         prompt.text = format!("{lost}\n\n{}", prompt.text);
     }
-    tell(tx, turn.thread_id, &command)
+    let held = "INSERT INTO commands (thread, data, held) VALUES (?1, ?2, ?3)";
+    tx.execute(held, (turn.thread_id, serde_json::to_string(&command)?, turn.id))?;
+    tx.then(move |app| prepare(app, turn.thread_id, turn.id));
+    Ok(())
+}
+
+/// Makes what a prompt is held for: a folder to work in, and a copy of its files as they are. Then it is told.
+fn prepare(app: &'static App, thread: ThreadId, turn: TurnId) {
+    tokio::spawn(async move {
+        let ready = worktrees::ready(app, thread, Some(turn)).await;
+        if let Ok(thread) = &ready {
+            checkpoints::before(app, thread, turn).await;
+        }
+        let told = app.write(|tx| match ready {
+            Ok(_) => tx.execute("UPDATE commands SET held = NULL WHERE held = ?1", [turn]).map(drop),
+            Err(error) if tx.find::<Turn>(turn)?.is_some_and(|turn| turn.status == TurnStatus::Running) => {
+                end(tx, turn, End::Cut { why: error.problem().message, again: Again::IfAsked }, None)
+            }
+            // Somebody stopped it meanwhile.
+            Err(_) => Ok(()),
+        });
+        if let Err(error) = told {
+            log!("turn {turn}: {error:?}");
+        }
+        session::wake(app, thread);
+    });
 }
 
 fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {

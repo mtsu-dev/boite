@@ -8,18 +8,19 @@ mod branch;
 mod capabilities;
 mod from_prompt;
 
-pub use away::tidy;
+pub use away::{archive, tidy};
 pub use branch::forget as forget_rewound;
 
 use crate::{
     App, asks, background,
     error::{Error, Result, refuse},
     hub::{ClientId, Live, Running},
-    messages,
-    router::Routes,
+    messages, projects,
+    router::{Ctx, Routes},
     snooze,
     store::{Db, Row, Tx, View},
     stub, tasks, turns,
+    worktrees::{self, Made, New},
 };
 use api::{
     Audience::Watchers,
@@ -67,9 +68,9 @@ pub fn routes(routes: &mut Routes) {
     routes.open::<Get>(open, get);
     routes.open::<Subscribe>(watch, |_, _| Ok(DONE));
     routes.open::<Unsubscribe>(unwatch, |_, _| Ok(DONE));
-    routes.write::<Create>(create);
+    routes.call::<Create, _>(create);
     routes.write::<Update>(update);
-    routes.write::<Archive>(away::archive);
+    routes.write::<Archive>(archive);
     routes.write::<Snooze>(|tx, asked| {
         snooze::snooze(tx, asked)?;
         edit(tx, asked.thread_id, |_| {})
@@ -87,9 +88,9 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Remove>(away::remove);
     routes.read::<Deleted>(away::deleted);
     routes.write::<Restore>(away::restore);
-    routes.write::<Rewind>(branch::rewind);
-    routes.write::<Unrewind>(branch::unrewind);
-    routes.write::<Fork>(branch::fork);
+    routes.call::<Rewind, _>(branch::rewind);
+    routes.call::<Unrewind, _>(branch::unrewind);
+    routes.call::<Fork, _>(branch::fork);
     routes.read::<Capabilities>(capabilities::of);
 }
 
@@ -201,8 +202,20 @@ pub fn commands(thread: ThreadId) -> String {
     format!("commands/{thread}")
 }
 
-fn create(tx: &mut Tx, asked: CreateParams) -> Result<Json<Thread>> {
-    let project = tx.get::<Project>(asked.project_id)?;
+async fn create(ctx: Ctx, asked: CreateParams) -> Result<Json<Thread>> {
+    let project = ctx.app.read(|view| view.get::<Project>(asked.project_id))?;
+    let Some(worktree) = &asked.worktree else {
+        let cwd = asked.cwd.clone().map_or_else(|| projects::folder_of(&project), Ok)?;
+        return ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| add(tx, asked, cwd, None));
+    };
+    if asked.cwd.is_some() {
+        refuse!("A conversation with a worktree works in that, and nowhere else.");
+    }
+    let new = New { branch: worktree.branch.clone(), title: asked.title.clone(), start: None };
+    worktrees::add(ctx, &project, new, |tx, made| add(tx, asked, made.path.clone(), Some(made))).await
+}
+
+fn add(tx: &mut Tx, asked: CreateParams, cwd: String, own: Option<&Made>) -> Result<Json<Thread>> {
     let account = tx.get::<Account>(asked.account_id)?;
     if account.provider_id != asked.provider_id {
         refuse!("The account {} is not one of {}.", account.label, tx.app.providers.get(&asked.provider_id)?.name);
@@ -210,7 +223,7 @@ fn create(tx: &mut Tx, asked: CreateParams) -> Result<Json<Thread>> {
     let title = asked.title.filter(|title| !title.trim().is_empty());
     let thread = Thread {
         id: ThreadId::new(),
-        project_id: Some(project.id),
+        project_id: Some(asked.project_id),
         parent_thread_id: None,
         fork_origin: None,
         title_source: if title.is_some() { TitleSource::User } else { TitleSource::Prompt },
@@ -221,8 +234,11 @@ fn create(tx: &mut Tx, asked: CreateParams) -> Result<Json<Thread>> {
         effort: asked.effort,
         speed: asked.speed,
         permission_mode: asked.permission_mode.unwrap_or_default(),
-        cwd: asked.cwd.unwrap_or(project.path),
-        branch: None,
+        cwd,
+        branch: own.map(|made| made.branch.clone()),
+        worktree_start: own.map(|made| made.start.clone()),
+        worktree_removed: None,
+        folder_gone: None,
         selection_version: 0,
         session_id: None,
         session_generation: 0,
@@ -260,7 +276,7 @@ fn row(tx: &Tx, thread: &Thread) -> Result<Json<Thread>> {
     Ok(Json::trusted(shown(&serde_json::to_string(thread)?, tx.app.hub.lock().live().get(thread.id))))
 }
 
-fn edit(tx: &mut Tx, id: ThreadId, change: impl FnOnce(&mut Thread)) -> Result<Json<Thread>> {
+pub fn edit(tx: &mut Tx, id: ThreadId, change: impl FnOnce(&mut Thread)) -> Result<Json<Thread>> {
     let thread = tx.edit(id, change)?;
     row(tx, &thread)
 }

@@ -1,7 +1,7 @@
 //! The agents of the Agent Client Protocol: the real OpenCode, with a model on the [`Stage`].
 
 use crate::{
-    core::{Core, Folder, words},
+    core::{Core, Folder, PATIENCE, words},
     stage::{Line, Say, Stage},
 };
 use api::{
@@ -105,7 +105,7 @@ async fn hear(core: &mut Core, words: &str) {
             }
         }
     };
-    timeout(Duration::from_secs(20), heard).await.unwrap_or_else(|_| panic!("it never said {words}"));
+    timeout(PATIENCE, heard).await.unwrap_or_else(|_| panic!("it never said {words}"));
 }
 
 async fn decide(core: &mut Core, decision: Decision) -> permissions::Permission {

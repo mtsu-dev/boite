@@ -37,6 +37,11 @@ pub fn private_folder(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)
 }
 
+/// A path as another program wrote it: programs that write bytes write UTF-8.
+pub fn path_of(bytes: &[u8]) -> PathBuf {
+    String::from_utf8_lossy(bytes).into_owned().into()
+}
+
 /// A folder that is another one, elsewhere: a junction, for a link takes rights that few people have.
 pub fn link_folder(from: &Path, to: &Path) -> io::Result<()> {
     let mut command = std::process::Command::new("cmd");

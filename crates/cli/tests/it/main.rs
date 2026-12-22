@@ -20,3 +20,4 @@ mod stage;
 mod terminals;
 mod threads;
 mod turns;
+mod workspace;

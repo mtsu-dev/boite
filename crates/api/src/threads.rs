@@ -12,6 +12,7 @@ use crate::{
     permissions::Permission,
     questions::Question,
     turns::{Recovery, Retry, Turn},
+    worktrees::{FolderGone, Start, WorktreeRemoved},
 };
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +40,12 @@ pub struct Thread {
     pub permission_mode: PermissionMode,
     pub cwd: String,
     pub branch: Option<String>,
+    #[serde(default)]
+    pub worktree_start: Option<Start>,
+    #[serde(default)]
+    pub worktree_removed: Option<WorktreeRemoved>,
+    #[serde(default)]
+    pub folder_gone: Option<FolderGone>,
     /// Counts changes of account, model, effort or speed, so a client can say which choice it saw.
     #[serde(default)]
     pub selection_version: u64,
@@ -394,6 +401,9 @@ pub struct CreateParams {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub cwd: Option<String>,
+    /// Works in a new worktree of the project, on a branch of its own.
+    #[serde(default, skip_serializing_if = "none")]
+    pub worktree: Option<NewWorktree>,
     #[serde(default, skip_serializing_if = "none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
@@ -405,6 +415,13 @@ pub struct CreateParams {
     /// The caller hears its events at once, without opening it.
     #[serde(default)]
     pub subscribe: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct NewWorktree {
+    /// Named by the core when absent.
+    #[serde(default, skip_serializing_if = "none")]
+    pub branch: Option<String>,
 }
 
 /// What to change. An absent field stays as it is, a `null` one goes back to the provider's default.

@@ -96,6 +96,12 @@ each command to the codec, commits what that changes, then writes to the agent.
 The other way, it reads what the agent wrote at most every 16 ms, has the codec
 turn the lines into events, and applies them in one change (`turns/run.rs`).
 
+The prompt of a turn is held in `commands` until its folder is ready
+(`turns::prepare`): a worktree that went is checked out again from its branch,
+and `checkpoints` notes the files as they are. Sessions read the `ready` view,
+where nothing passes a held command, so a warm agent never works before the
+copy is made.
+
 The row in `runs` says how much of the agent's output the journal has and what
 the codec needs to go on. A core that starts again asks the host which agents
 still run and continues from that byte. Text that only grows is not worth a
@@ -108,6 +114,21 @@ write: the host keeps it until the journal has it.
 - A host that dies takes its agents with it: their turns end with the reason,
   and the next agent brings another host.
 - A fault in one conversation ends that conversation's turn, never the core.
+
+## Folders
+
+- Git is run by `git.rs` alone: away from the hooks of the person, in English,
+  with `-z`, paths as bytes.
+- A checkpoint is two trees in the repository's own object store, made with an
+  index of ours in `<git dir>/boite`. The person's index, branches and stash are
+  never touched. `refs/boite/turns/<conversation>` keeps the trees from `gc`.
+- The first command of a turn is `held` in the mailbox until its folder is there
+  (`worktrees::ready`) and its checkpoint is made (`checkpoints::before`). A core
+  that ends meanwhile starts both again.
+- A rewind takes the files back with the messages, all or none: one that changed
+  since is a refusal, and a write that fails puts back what was written.
+- A worktree goes only when nothing in it is missing elsewhere. What a person
+  removes by force is first kept as a commit under `refs/boite/kept/`.
 
 ## Adding something
 

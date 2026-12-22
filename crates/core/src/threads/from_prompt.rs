@@ -1,8 +1,9 @@
 //! `boite new`: a conversation out of a prompt and the name of a project.
 
-use super::{create as create_thread, title};
+use super::{add, title};
 use crate::{
     error::{Result, refuse},
+    projects,
     store::{Db, Tx},
     turns,
 };
@@ -26,21 +27,20 @@ pub fn create(tx: &mut Tx, asked: FromPromptParams) -> Result<FromPrompt> {
         None => ready_account(tx)?,
     };
     let own = asked.model.is_none();
-    let thread = create_thread(
-        tx,
-        CreateParams {
-            project_id: project.id,
-            provider_id: account.provider_id,
-            account_id: account.id,
-            title: asked.title.or_else(|| title(&asked.prompt)),
-            cwd: None,
-            model: asked.model.or_else(|| base.as_ref()?.model.clone()),
-            effort: asked.effort.or_else(|| base.as_ref().filter(|_| own)?.effort.clone()),
-            speed: asked.speed,
-            permission_mode: base.map(|base| base.permission_mode),
-            subscribe: false,
-        },
-    )?;
+    let new = CreateParams {
+        project_id: project.id,
+        provider_id: account.provider_id,
+        account_id: account.id,
+        title: asked.title.or_else(|| title(&asked.prompt)),
+        cwd: None,
+        model: asked.model.or_else(|| base.as_ref()?.model.clone()),
+        effort: asked.effort.or_else(|| base.as_ref().filter(|_| own)?.effort.clone()),
+        speed: asked.speed,
+        permission_mode: base.map(|base| base.permission_mode),
+        worktree: None,
+        subscribe: false,
+    };
+    let thread = add(tx, new, projects::folder_of(&project)?, None)?;
     let turn = turns::start(
         tx,
         StartParams {

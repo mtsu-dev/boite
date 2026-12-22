@@ -3,16 +3,16 @@
 //! A deleted one leaves the `threads` table for `trash`, so nothing else has to know that it exists. What was said in it
 //! stays in place until [`tidy`] finds that its time has come.
 
-use super::{edit, family, refuse_busy, row, shown};
+use super::{family, refuse_busy, row, shown};
 use crate::{
-    asks,
+    asks, checkpoints,
     error::{Error, Result, refuse},
     messages,
     settings::settings,
     store::{Tx, View},
     terminals,
     timers::{self, Timer},
-    turns,
+    turns, worktrees,
 };
 use api::{
     DONE, Done, Empty, Json, ThreadId, Time, merge,
@@ -39,15 +39,26 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
         }
     }
     let now = tx.now;
-    let row = edit(tx, thread_id, |thread| {
+    let thread = tx.edit(thread_id, |thread: &mut Thread| {
         // One that was away already keeps its dates: nothing new was put away.
         thread.archived_at = archived.then(|| thread.archived_at.unwrap_or(now));
         thread.done_at = (archived && only_if_idle).then(|| thread.done_at.unwrap_or(now));
         thread.archived = archived;
         thread.snoozed_until = None;
     })?;
+    if archived && thread.branch.is_some() {
+        timers::set(tx, &Timer::Worktree(thread_id), now + worktrees::REGRET)?;
+    }
+    counted(tx, &thread);
     tidy(tx)?;
-    Ok(row)
+    row(tx, &thread)
+}
+
+/// Its project says how many of its conversations are put away.
+fn counted(tx: &mut Tx, thread: &Thread) {
+    if let Some(project) = thread.project_id {
+        tx.project_changed(project);
+    }
 }
 
 /// Hides a conversation and those it started, whose work ends here.
@@ -71,6 +82,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
         let sql = "INSERT INTO trash (id, data, root, at) VALUES (?1, ?2, ?3, ?4)";
         tx.execute(sql, (id, serde_json::to_string(&thread)?, root, now))?;
         tx.remove::<Thread>(id)?;
+        counted(tx, &thread);
         tx.emit(&Removed { thread_id: id, undoable: Some(true) });
     }
     tx.emit(&DeletionsUpdated {});
@@ -95,6 +107,7 @@ pub fn restore(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<
     tx.execute("DELETE FROM trash WHERE root = ?1", [thread_id])?;
     for thread in &threads {
         tx.put(thread)?;
+        counted(tx, thread);
         let row = row(tx, thread)?;
         tx.emit(&Created(row));
     }
@@ -130,6 +143,7 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
 /// For good: what was said in it goes too.
 fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     super::branch::forget(tx, thread)?;
+    checkpoints::forget(tx, thread)?;
     messages::remove_all(tx, thread)?;
     tx.execute("DELETE FROM documents WHERE id LIKE '%/' || ?1", [thread])?;
     tx.execute("DELETE FROM trash WHERE id = ?1", [thread])?;

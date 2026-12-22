@@ -24,6 +24,8 @@ CREATE TABLE threads (
 );
 CREATE INDEX threads_shown ON threads (updated) WHERE NOT archived;
 CREATE INDEX threads_done ON threads (done) WHERE done > 0;
+-- What the row of a project counts.
+CREATE INDEX threads_archived ON threads (project) WHERE archived;
 CREATE INDEX threads_parent ON threads (parent) WHERE parent IS NOT NULL;
 
 -- The last change of each conversation. A client that was away asks for what came after the one it saw, removed
@@ -122,9 +124,23 @@ CREATE INDEX terminals_thread ON terminals (thread);
 CREATE TABLE commands (
   seq    INTEGER PRIMARY KEY,
   thread TEXT NOT NULL,
-  data   TEXT NOT NULL
+  data   TEXT NOT NULL,
+  -- The turn whose folder has to be ready first.
+  held   TEXT
 );
 CREATE INDEX commands_thread ON commands (thread, seq);
+-- What an agent may be told now: nothing passes a command that is held.
+CREATE VIEW ready AS
+  SELECT seq, thread, data FROM commands AS told
+   WHERE NOT EXISTS (SELECT 1 FROM commands WHERE thread = told.thread AND seq <= told.seq AND held IS NOT NULL);
+
+-- The files of a repository before and after each turn.
+CREATE TABLE checkpoints (
+  id     TEXT PRIMARY KEY,
+  data   TEXT NOT NULL,
+  thread TEXT AS (data ->> 'thread')
+);
+CREATE INDEX checkpoints_thread ON checkpoints (thread);
 
 -- What waits for a person.
 CREATE TABLE permissions (

@@ -26,6 +26,7 @@ use api::{
     turns::Turn,
 };
 use rusqlite::Params;
+use serde::de::DeserializeOwned;
 
 /// How many messages a page has when nobody says.
 const PAGE: usize = 40;
@@ -217,9 +218,13 @@ fn read(db: &Db, which: &str, params: impl Params) -> Result<Part> {
     let sql = format!("SELECT head, body FROM parts WHERE {which}");
     let found = db.all(&sql, params, |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<Vec<u8>>>(1)?)))?.pop();
     let (head, body) = found.ok_or_else(|| Error::NotFound("This part of the message is gone.".into()))?;
+    unpack(&head, body)
+}
+
+fn unpack<T: DeserializeOwned>(head: &str, body: Option<Vec<u8>>) -> Result<T> {
     Ok(match body {
         Some(body) => serde_json::from_slice(&zstd::decode_all(&*body)?)?,
-        None => serde_json::from_str(&head)?,
+        None => serde_json::from_str(head)?,
     })
 }
 
@@ -228,6 +233,14 @@ pub fn calls(db: &Db, message: i64) -> Result<Vec<(usize, Tool)>> {
     let sql = "SELECT idx, head FROM parts WHERE message = ?1 AND head ->> 'type' = 'tool'";
     let found = db.all(sql, [message], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
     found.into_iter().map(|(index, head)| Ok((index as usize, serde_json::from_str(&head)?))).collect()
+}
+
+/// Every call of a conversation that did what it was for, whole.
+pub fn done(db: &Db, thread: ThreadId) -> Result<Vec<Tool>> {
+    let sql = "SELECT head, body FROM messages JOIN parts ON message = seq
+                WHERE thread = ?1 AND head ->> 'type' = 'tool' AND head ->> 'status' = 'done' ORDER BY seq, idx";
+    let found = db.all(sql, [thread], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?;
+    found.into_iter().map(|(head, body)| unpack(&head, body)).collect()
 }
 
 /// What a person sent, as parts.

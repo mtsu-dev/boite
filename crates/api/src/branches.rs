@@ -5,6 +5,7 @@ use crate::{
     DEVICE, Json, MessageId, ThreadId, TurnId,
     call::{events, methods},
     messages::Attachment,
+    none,
     threads::{Snapshot, Thread},
 };
 use serde::{Deserialize, Serialize};
@@ -52,6 +53,9 @@ pub struct Rewound {
     pub attachments: Vec<Attachment>,
     pub preview_references: Vec<Value>,
     pub session: Memory,
+    /// Absent where nothing keeps a copy of them.
+    #[serde(default, skip_serializing_if = "none")]
+    pub files: Option<Files>,
 }
 
 /// How an agent knows what was said before the point it goes on from.
@@ -70,11 +74,26 @@ pub struct Unrewound {
     pub files: Files,
 }
 
-/// The files that came back with the messages.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// What became of the files that the messages were about.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Files {
-    pub status: String,
-    pub count: u32,
+    pub status: FilesStatus,
+    pub count: usize,
+    /// Why they stay as they are.
+    #[serde(default, skip_serializing_if = "none")]
+    pub reason: Option<String>,
+    /// Because an agent works there.
+    #[serde(default, skip_serializing_if = "none")]
+    pub busy: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FilesStatus {
+    Restored,
+    #[default]
+    Unchanged,
+    Unavailable,
 }
 
 /// Where a conversation was forked from.

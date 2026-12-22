@@ -10,11 +10,17 @@ mod accounts;
 mod agent;
 mod asks;
 mod background;
+mod checkpoints;
 mod disk;
+mod edits;
 mod errand;
 mod error;
+mod files;
+mod find;
+mod git;
 pub mod guide;
 mod hub;
+mod icons;
 mod limits;
 mod messages;
 mod projects;
@@ -24,26 +30,36 @@ mod router;
 mod search;
 pub mod server;
 mod settings;
+mod shared;
+mod snapshot;
 mod snooze;
 mod store;
 mod stub;
 mod tasks;
 mod terminals;
 mod threads;
+mod tickets;
 mod timers;
 mod token;
 mod turns;
+mod worktrees;
 
 use accounts::logins::Logins;
-use api::{Callers, ThreadId};
+use api::{Callers, ThreadId, git::GitStatus};
+use find::Names;
 use host::Host;
 use hub::Hub;
 use parking_lot::Mutex;
 use providers::Providers;
 use router::Routes;
 use settings::experiments::Desktop;
-use std::path::{Path, PathBuf};
+use shared::{Shared, Turnstile};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use store::Store;
+use tickets::Tickets;
 use tokio::sync::Notify;
 use turns::Sessions;
 
@@ -63,6 +79,12 @@ pub struct App {
     logins: Mutex<Logins>,
     desktop: Mutex<Desktop>,
     sessions: Mutex<Sessions>,
+    tickets: Mutex<Tickets>,
+    /// The state of a repository and the files of a project, for as long as somebody asks.
+    statuses: Shared<PathBuf, GitStatus>,
+    names: Shared<PathBuf, Arc<Names>>,
+    /// Whoever writes to a repository takes its turn.
+    repositories: Turnstile,
     /// Rung when a [timer](timers) is set.
     timers: Notify,
     terminals: terminals::Terminals,
@@ -85,6 +107,10 @@ impl App {
             logins: Mutex::default(),
             desktop: Mutex::default(),
             sessions: Mutex::default(),
+            tickets: Mutex::default(),
+            statuses: Shared::default(),
+            names: Shared::default(),
+            repositories: Turnstile::default(),
             timers: Notify::new(),
             terminals: terminals::Terminals::default(),
         }));
@@ -103,6 +129,8 @@ fn routes() -> Routes {
     accounts::routes(&mut routes);
     agent::routes(&mut routes);
     asks::routes(&mut routes);
+    files::routes(&mut routes);
+    git::routes(&mut routes);
     limits::routes(&mut routes);
     messages::routes(&mut routes);
     projects::routes(&mut routes);
@@ -114,6 +142,7 @@ fn routes() -> Routes {
     terminals::routes(&mut routes);
     threads::routes(&mut routes);
     turns::routes(&mut routes);
+    worktrees::routes(&mut routes);
     routes
 }
 

@@ -8,7 +8,7 @@ use crate::{
     error::{Error, Result, log},
     snooze,
     store::Tx,
-    threads, turns,
+    threads, turns, worktrees,
 };
 use api::{ThreadId, Time};
 use serde::{Deserialize, Serialize};
@@ -35,6 +35,8 @@ pub enum Timer {
     Snooze(ThreadId),
     /// An agent asked to go on.
     Wake(ThreadId),
+    /// The worktree of an archived conversation has waited long enough.
+    Worktree(ThreadId),
 }
 
 impl Timer {
@@ -46,6 +48,10 @@ impl Timer {
             Self::Compact(thread) => turns::compact_if_full(tx, thread),
             Self::Snooze(thread) => snooze::due(tx, thread),
             Self::Wake(thread) => turns::wake(tx, thread),
+            Self::Worktree(thread) => {
+                worktrees::tidy(tx, thread);
+                Ok(())
+            }
         }
     }
 }

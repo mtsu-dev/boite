@@ -19,9 +19,9 @@ mod os;
 pub mod server;
 
 pub use client::{Child, Host, Output};
-pub use command::{Finished, command, locate};
+pub use command::{Finished, command, locate, run};
 pub use frame::{ChildId, Exit, Load, Measure, Size, Spec, Status};
 /// What `BROWSER` is set to for an agent whose links Boite shows itself: it takes one, and opens nothing.
 pub use os::NO_BROWSER;
-pub use os::{conpty, link_folder, private_folder, shell};
+pub use os::{conpty, link_folder, path_of, private_folder, shell};
 pub use server::AHEAD;

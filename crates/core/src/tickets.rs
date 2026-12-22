@@ -1,0 +1,129 @@
+//! Files a client fetches over HTTP: a picture, a sound, anything that is not text. A ticket stands for one file and
+//! one caller who was allowed to read it, for a few minutes.
+
+use crate::{App, server::Body};
+use bytes::Bytes;
+use futures_util::stream;
+use http_body_util::{BodyExt, StreamBody};
+use hyper::{
+    HeaderMap, Response, StatusCode,
+    body::Frame,
+    header::{
+        ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, HeaderValue,
+        RANGE, X_CONTENT_TYPE_OPTIONS,
+    },
+};
+use std::{
+    collections::HashMap,
+    fmt::Write,
+    io::SeekFrom,
+    ops::Range,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+use tokio::{
+    fs::File,
+    io::{AsyncReadExt, AsyncSeekExt},
+};
+
+/// Where tickets are taken.
+pub const ROUTE: &str = "/file/";
+const VALID: Duration = Duration::from_secs(10 * 60);
+const CHUNK: u64 = 64 << 10;
+
+pub type Tickets = HashMap<String, Ticket>;
+
+#[derive(Clone)]
+pub struct Ticket {
+    path: PathBuf,
+    mime: &'static str,
+    until: Instant,
+}
+
+/// The address of a file.
+pub fn open(app: &'static App, path: PathBuf, mime: &'static str) -> String {
+    let id = String::from_utf8_lossy(&api::random::<32>("")).into_owned();
+    let mut tickets = app.tickets.lock();
+    let now = Instant::now();
+    tickets.retain(|_, ticket| ticket.until > now);
+    tickets.insert(id.clone(), Ticket { path, mime, until: now + VALID });
+    format!("{ROUTE}{id}")
+}
+
+/// The file of a ticket, or the bytes of it a player asks for.
+pub async fn answer(app: &'static App, id: &str, headers: &HeaderMap) -> Option<Response<Body>> {
+    let ticket = app.tickets.lock().get(id).filter(|ticket| ticket.until > Instant::now()).cloned()?;
+    let mut file = File::open(&ticket.path).await.ok()?;
+    let size = file.metadata().await.ok().filter(|metadata| metadata.is_file())?.len();
+    let mut response = Response::new(Body::default());
+    let asked = headers.get(RANGE).and_then(|range| range.to_str().ok()).and_then(|range| read_range(range, size));
+    let range = asked.clone().unwrap_or(0..size);
+    if range.is_empty() && size > 0 {
+        *response.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
+        return Some(response);
+    }
+    let name = ticket.path.file_name().unwrap_or_default().to_string_lossy();
+    let mut set = |name, value: &str| response.headers_mut().insert(name, HeaderValue::from_str(value).expect("ASCII"));
+    set(CONTENT_TYPE, ticket.mime);
+    set(CONTENT_LENGTH, &(range.end - range.start).to_string());
+    set(CONTENT_DISPOSITION, &format!("attachment; filename*=UTF-8''{}", escaped(&name)));
+    set(ACCEPT_RANGES, "bytes");
+    set(CACHE_CONTROL, "private, max-age=600");
+    set(X_CONTENT_TYPE_OPTIONS, "nosniff");
+    if asked.is_some() {
+        set(CONTENT_RANGE, &format!("bytes {}-{}/{size}", range.start, range.end - 1));
+        *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+    }
+    file.seek(SeekFrom::Start(range.start)).await.ok()?;
+    let chunks = stream::try_unfold((file, range.end - range.start), async |(mut file, left)| {
+        let mut chunk = vec![0; left.min(CHUNK) as usize];
+        // A file that shrank ends early, and the client sees that it did.
+        let read = file.read(&mut chunk).await?;
+        chunk.truncate(read);
+        Ok((read > 0).then(|| (Frame::data(Bytes::from(chunk)), (file, left - read as u64))))
+    });
+    *response.body_mut() = StreamBody::new(chunks).boxed_unsync();
+    Some(response)
+}
+
+/// `bytes=0-99`, `bytes=100-` or `bytes=-100`. Empty when the file has no such bytes, nothing when it makes no sense.
+fn read_range(range: &str, size: u64) -> Option<Range<u64>> {
+    let (start, end) = range.strip_prefix("bytes=")?.split_once('-')?;
+    match (start.parse::<u64>(), end.parse::<u64>()) {
+        (Ok(start), Ok(end)) if start <= end => Some(start.min(size)..size.min(end.saturating_add(1))),
+        (Ok(start), Err(_)) if end.is_empty() => Some(start.min(size)..size),
+        (Err(_), Ok(last)) if start.is_empty() => Some(size.saturating_sub(last)..size),
+        _ => None,
+    }
+}
+
+fn escaped(name: &str) -> String {
+    name.bytes().fold(String::new(), |mut text, byte| {
+        if byte.is_ascii_alphanumeric() || b"-._".contains(&byte) {
+            text.push(byte.into());
+        } else {
+            let _ = write!(text, "%{byte:02X}");
+        }
+        text
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_range;
+
+    #[test]
+    fn a_player_asks_for_some_bytes() {
+        for (asked, given) in [
+            ("bytes=0-3", Some(0..4)),
+            ("bytes=8-", Some(8..10)),
+            ("bytes=8-99", Some(8..10)),
+            ("bytes=-3", Some(7..10)),
+            ("bytes=20-", Some(10..10)),
+            ("bytes=5-2", None),
+            ("bytes=0-1,4-5", None),
+        ] {
+            assert_eq!(read_range(asked, 10), given, "{asked}");
+        }
+    }
+}

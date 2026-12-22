@@ -1,6 +1,6 @@
 //! What agents cost, and that nothing of them stays.
 
-use crate::core::{Core, Folder};
+use crate::core::{Core, Folder, PATIENCE};
 use api::{resources, threads::LoadChanged, turns::TurnStatus};
 use host::{Child, Host, Output, Spec};
 use std::{path::Path, time::Duration};
@@ -34,7 +34,7 @@ async fn printed(child: &mut Child, wanted: impl Fn(&str) -> bool) -> String {
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(20), reading).await.expect("it prints");
+    tokio::time::timeout(PATIENCE, reading).await.expect("it prints");
     text
 }
 

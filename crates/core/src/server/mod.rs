@@ -4,14 +4,14 @@
 mod assets;
 mod socket;
 
-use crate::{App, Caller, token};
+use crate::{App, Caller, tickets, token};
 use anyhow::{Context, Result, bail};
 use api::{
     PROTOCOL, Time,
     core::{CoreInfo, Endpoint, Principal, Welcome},
 };
 use bytes::Bytes;
-use http_body_util::Full;
+use http_body_util::{BodyExt, Full, combinators::UnsyncBoxBody};
 use hyper::{
     Method, Request, Response, StatusCode,
     body::Incoming,
@@ -26,6 +26,7 @@ use std::{
     convert::Infallible,
     env,
     fs::{self, File},
+    io,
     net::SocketAddr,
     path::{Path, PathBuf},
     process,
@@ -41,7 +42,7 @@ use tokio::{
 const PORTS: std::ops::RangeInclusive<u16> = 7347..=7356;
 pub(crate) const CHANNEL: &str = "dev";
 
-type Body = Full<Bytes>;
+pub type Body = UnsyncBoxBody<Bytes, io::Error>;
 
 struct Server {
     app: &'static App,
@@ -228,6 +229,10 @@ impl Server {
             (&Method::POST, path @ ("/shutdown" | "/shutdown-for-update" | "/shutdown-if-idle")) => {
                 self.end(path, request.headers())
             }
+            (&Method::GET, path) if path.starts_with(tickets::ROUTE) => {
+                let answer = tickets::answer(self.app, &path[tickets::ROUTE.len()..], request.headers()).await;
+                answer.unwrap_or_else(|| reply(StatusCode::NOT_FOUND, &json!({ "error": "This link is too old." })))
+            }
             (&Method::GET | &Method::HEAD, _) => assets::answer(&self.ui, &request).await,
             _ => reply(StatusCode::METHOD_NOT_ALLOWED, &json!({ "error": "This path has no such method." })),
         }
@@ -300,8 +305,12 @@ async fn told_to_end() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
+fn whole(content: impl Into<Bytes>) -> Body {
+    Full::new(content.into()).map_err(|never| match never {}).boxed_unsync()
+}
+
 fn reply(status: StatusCode, content: &impl Serialize) -> Response<Body> {
-    let mut response = Response::new(Full::from(serde_json::to_vec(content).expect("an answer serialises")));
+    let mut response = Response::new(whole(serde_json::to_vec(content).expect("an answer serialises")));
     *response.status_mut() = status;
     response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     response.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));

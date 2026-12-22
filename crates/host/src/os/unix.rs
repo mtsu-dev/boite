@@ -15,10 +15,13 @@ use rustix::{
     termios::{Winsize, tcsetwinsize},
 };
 use std::{
-    env, fs, io,
+    env,
+    ffi::OsStr,
+    fs, io,
     os::{
         fd::{BorrowedFd, OwnedFd},
         unix::{
+            ffi::OsStrExt,
             fs::PermissionsExt,
             process::{CommandExt, ExitStatusExt},
         },
@@ -47,6 +50,11 @@ pub fn private_folder(dir: &Path) -> io::Result<()> {
 /// A folder that is another one, elsewhere.
 pub fn link_folder(from: &Path, to: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(from, to)
+}
+
+/// A path as another program wrote it, whatever its bytes.
+pub fn path_of(bytes: &[u8]) -> PathBuf {
+    OsStr::from_bytes(bytes).into()
 }
 
 /// The path of a socket holds about a hundred bytes. When the data folder leaves no room, the socket is in a folder

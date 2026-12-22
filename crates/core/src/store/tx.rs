@@ -5,12 +5,16 @@ use crate::{
     App, Caller,
     error::Result,
     hub::{ClientId, Frame, Live, To},
-    threads, turns,
+    projects, threads, turns,
 };
-use api::{Event, ThreadId, Time};
+use api::{Event, ProjectId, ThreadId, Time};
 use rusqlite::Params;
 use serde::Serialize;
-use std::{collections::BTreeMap, mem::take, ops::Deref};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    mem::take,
+    ops::Deref,
+};
 
 type Effect = Box<dyn FnOnce(&'static App) + Send>;
 type Change = Box<dyn FnOnce(&mut Live) + Send>;
@@ -34,6 +38,8 @@ pub struct Tx<'a> {
     effects: Vec<Effect>,
     /// The conversations whose row changed, with its last JSON.
     threads: BTreeMap<ThreadId, String>,
+    /// The projects whose row or count of conversations changed.
+    projects: BTreeSet<ProjectId>,
     schedule: bool,
     /// What the caller is told once all of it is true.
     pub(crate) answer: Option<Frame>,
@@ -72,6 +78,7 @@ impl App {
             live: vec![],
             effects: vec![],
             threads: BTreeMap::new(),
+            projects: BTreeSet::new(),
             schedule: false,
             answer: None,
         };
@@ -149,12 +156,22 @@ impl Tx<'_> {
         self.threads.insert(id, json);
     }
 
+    /// What a project shows changed.
+    pub(crate) fn project_changed(&mut self, id: ProjectId) {
+        self.projects.insert(id);
+    }
+
     pub(crate) fn schedule_changed(&mut self) {
         self.schedule = true;
     }
 
     fn commit(&mut self) -> Result<Vec<Effect>> {
         let schedule = if self.schedule { Some(turns::schedule(self)?) } else { None };
+        for id in take(&mut self.projects) {
+            if let Some(updated) = projects::updated(self, id)? {
+                self.emit(&updated);
+            }
+        }
         // Under the hub's lock: a view sees all of this change or none of it, rows and events alike.
         let mut hub = self.app.hub.lock();
         if self.wrote {

@@ -154,7 +154,7 @@ pub fn lost(tx: &mut Tx, thread: ThreadId, why: &str, again: Again) -> Result<()
 
 /// Whether something waits that needs an agent. The rest is only for one that already runs.
 fn is_waiting(db: &Db, thread: ThreadId) -> Result<bool> {
-    let sql = format!("SELECT 1 FROM commands WHERE thread = ?1 AND {OPENING} LIMIT 1");
+    let sql = format!("SELECT 1 FROM ready WHERE thread = ?1 AND {OPENING} LIMIT 1");
     Ok(db.one::<i64>(&sql, [thread])?.is_some())
 }
 
@@ -249,9 +249,12 @@ impl Agent {
         let mut out = Out::default();
         let started = app.write(|tx| {
             // Whatever comes before a prompt was for an agent that is already gone.
-            let opening = format!("SELECT min(seq) FROM commands WHERE thread = ?1 AND {OPENING}");
+            let opening = format!("SELECT min(seq) FROM ready WHERE thread = ?1 AND {OPENING}");
             let first = tx.one::<Option<i64>>(&opening, [thread])?.flatten();
-            let gone = format!("DELETE FROM commands WHERE thread = ?1 AND seq < ?2 AND NOT {STEER}");
+            let gone = format!(
+                "DELETE FROM commands
+                  WHERE seq IN (SELECT seq FROM ready WHERE thread = ?1 AND seq < ?2 AND NOT {STEER})"
+            );
             tx.execute(&gone, (thread, first.unwrap_or(i64::MAX)))?;
             if first.is_none() {
                 return Ok(None);
@@ -323,7 +326,7 @@ impl Agent {
             // Put away, or gone back to before what this one knows.
             full = full || thread.archived || thread.session_generation != run.generation;
             // What a person adds comes after what it is added to.
-            let sql = format!("SELECT seq, data FROM commands WHERE thread = ?1 ORDER BY {STEER}, seq");
+            let sql = format!("SELECT seq, data FROM ready WHERE thread = ?1 ORDER BY {STEER}, seq");
             let waiting = tx.all(&sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
             for (seq, data) in waiting {
                 let command = serde_json::from_str(&data)?;

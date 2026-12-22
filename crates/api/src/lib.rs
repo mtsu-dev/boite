@@ -28,6 +28,8 @@ pub mod agent;
 pub mod branches;
 pub mod capabilities;
 pub mod core;
+pub mod files;
+pub mod git;
 pub mod messages;
 pub mod permissions;
 pub mod projects;
@@ -42,6 +44,7 @@ pub mod terminals;
 pub mod threads;
 pub mod trash;
 pub mod turns;
+pub mod worktrees;
 
 pub use call::{AGENT, Audience, Callers, DEVICE, Event, Method, OWNER};
 pub use id::{AccountId, MessageId, ProjectId, QuestionId, RequestId, ThreadId, TurnId, random};

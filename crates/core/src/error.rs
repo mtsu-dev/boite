@@ -1,6 +1,7 @@
 //! Why something did not happen: a reason to show the person who asked, or a fault of ours to log.
 
 use api::{Problem, code};
+use serde_json::Value;
 use std::fmt::Display;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -9,6 +10,8 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub enum Error {
     /// The caller can do something about it. The text is shown as it is.
     Refused(String),
+    /// The same, for a client that acts on it: the JSON says which refusal it is.
+    Because(String, Value),
     NotFound(String),
     /// This build knows no such method.
     Unknown(String),
@@ -44,7 +47,7 @@ impl Error {
 
     pub fn problem(&self) -> Problem {
         let (code, message) = match self {
-            Self::Refused(message) => (code::REFUSED, message.as_str()),
+            Self::Refused(message) | Self::Because(message, _) => (code::REFUSED, message.as_str()),
             Self::NotFound(message) => (code::NOT_FOUND, message.as_str()),
             Self::Unknown(message) => (code::UNKNOWN_METHOD, message.as_str()),
             Self::Unauthorized(message) => (code::UNAUTHORIZED, message.as_str()),
@@ -52,7 +55,8 @@ impl Error {
             Self::Unavailable(message) => (code::UNAVAILABLE, message.as_str()),
             Self::Internal(_) => (code::INTERNAL, "Something went wrong. Try again."),
         };
-        Problem { code, message: message.into(), data: None }
+        let data = if let Self::Because(_, data) = self { Some(data.clone()) } else { None };
+        Problem { code, message: message.into(), data }
     }
 }
 
