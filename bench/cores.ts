@@ -9,16 +9,19 @@
  * 1. From nothing to the line that says it is ready.
  * 2. Four seconds at rest with one client connected.
  * 3. Thirty turns one after the other: how long `turns.start` takes to answer.
- * 4. `--agents` conversations at once, each with a process that writes 16 characters every 5 ms, `--words` times, all
+ * 4. Twenty commands of the command line that ask the core something (`boite projects`), one after the other.
+ * 5. `--agents` conversations at once, each with a process that writes 16 characters every 5 ms, `--words` times, all
  *    heard by one client, which also asks for the schedule 40 times a second: how long that takes to answer.
  *
  * Processor time and memory are those of the core and of the process that holds the agents (`host`, `keeper`), read
- * in /proc: Linux only. The agents themselves are left out. A run that loses a character fails.
+ * in /proc: Linux only. Memory is everything resident; "of its own" leaves out the pages of files, its program first,
+ * which the system takes back when it needs room. The agents themselves are left out. A run that loses a character
+ * fails, as does a command that fails.
  */
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { availableParallelism, loadavg, tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { connect } from '../packages/core/src/client.ts';
 import { median, percentile } from './lib/report.ts';
@@ -37,17 +40,18 @@ assert(cores.length === 2, 'give the paths of two cores');
 const TICKS = 100; // clock ticks a second, on every Linux there is
 const WORD = 'fifteen-letters ';
 
-interface Use { cpu: number; rss: number; peak: number }
+interface Use { cpu: number; rss: number; own: number; peak: number }
 
 /** What the core and the process that holds its agents have used so far, in seconds and megabytes. */
 function use(pids: number[]): Use {
-  const total = { cpu: 0, rss: 0, peak: 0 };
+  const total = { cpu: 0, rss: 0, own: 0, peak: 0 };
   for (const pid of pids) {
     const stat = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1]!.split(' ');
     const status = readFileSync(`/proc/${pid}/status`, 'utf8');
     const megabytes = (field: string): number => Number(new RegExp(`${field}:\\s+(\\d+)`).exec(status)?.[1] ?? 0) / 1024;
     total.cpu += (Number(stat[11]) + Number(stat[12])) / TICKS;
     total.rss += megabytes('VmRSS');
+    total.own += megabytes('RssAnon');
     total.peak += megabytes('VmHWM');
   }
   return total;
@@ -69,8 +73,10 @@ function processes(core: number, dir: string): number[] {
 async function run(path: string): Promise<Record<string, number>> {
   const rust = basename(path) === 'boite';
   const dir = mkdtempSync(join(tmpdir(), 'boite-cores-'));
+  // Not those of the conversation that may run this: a command would speak for it.
+  const outside = Object.entries(process.env).filter(([name]) => !name.startsWith('BOITE_'));
   const env = {
-    ...process.env, BOITE_DATA_DIR: dir, BOITE_DRAFTS_DIR: join(dir, 'drafts'), BOITE_ECHO: '1', BOITE_UI_DIR: '',
+    ...Object.fromEntries(outside), BOITE_DATA_DIR: dir, BOITE_DRAFTS_DIR: join(dir, 'drafts'), BOITE_ECHO: '1', BOITE_UI_DIR: '',
     BOITE_TELEMETRY_URL: '', BOITE_TAILNET: '0',
   };
   const started = performance.now();
@@ -114,6 +120,16 @@ async function run(path: string): Promise<Record<string, number>> {
       await end;
     }
 
+    const command = rust ? path : join(dirname(path), 'boite');
+    const commands: number[] = [];
+    for (let time = 0; time < 20; time += 1) {
+      const asked = performance.now();
+      const done = Bun.spawn([command, 'projects'], { env, stdout: 'pipe', stderr: 'pipe' });
+      const [said, code] = [await new Response(done.stdout).text(), await done.exited];
+      commands.push(performance.now() - asked);
+      assert(code === 0 && said.includes('work'), `${command} projects: ${said}${await new Response(done.stderr).text()}`);
+    }
+
     // The same text at the same pace from a process of its own, in the words of each echo agent.
     const text = WORD.repeat(words);
     const prompt = rust ? `/slow 5\n${text}` : `[process] ${text}`;
@@ -144,8 +160,10 @@ async function run(path: string): Promise<Record<string, number>> {
     return {
       'ready (ms)': ready,
       'memory at rest (MB)': idle.rss,
+      'of its own (MB)': idle.own,
       'processor at rest (% of a core)': idleCpu,
       'turns.start answers (ms)': median(answers),
+      'a command, boite projects (ms)': median(commands),
       'processor for that work (s)': after.cpu - before.cpu,
       'peak memory (MB)': after.peak,
       'answers under load, median (ms)': median(probes),
