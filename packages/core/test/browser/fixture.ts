@@ -354,7 +354,8 @@ export function createBrowserFixture() {
         if (browser) {
           if (browser.exitCode === null) {
             // Browser.close lets Chromium's helpers release the profile before removal.
-            stuck = setTimeout(() => attempt(() => browser!.kill()), 10_000);
+            // One that ignored it can ignore SIGTERM as well, and its exit is awaited without a limit.
+            stuck = setTimeout(() => attempt(() => browser!.kill('SIGKILL')), 10_000);
             attempt(() => {
               if (socket?.open) socket.send(JSON.stringify({ id: 2 ** 31 - 1, method: 'Browser.close', params: {} }));
               else browser!.kill();
@@ -394,7 +395,7 @@ export function createBrowserFixture() {
         else connectedSocket.send(message);
       });
       connectedSocket.onMessage(text => void connectedApp.call('browser.hostReply', { profile: 'default', messages: [text] }).catch(() => {}));
-      return { app: connectedApp, relayed, close };
+      return { app: connectedApp, relayed, process: started, close };
     } catch (error) {
       try { await close(); }
       catch (cleanupError) { throw new AggregateError([error, cleanupError], 'desktop browser host setup and cleanup failed', { cause: error }); }
