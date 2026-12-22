@@ -102,6 +102,56 @@ async fn an_account_of_its_own_has_what_the_person_has() {
 }
 
 #[tokio::test]
+async fn the_hooks_of_a_person_are_counted_where_the_agent_reads_them() {
+    let folder = Folder::new();
+    let person = folder.path().join("home/.hermes");
+    for inside in ["hooks", "plugins/one", "plugins/.cache"] {
+        fs::create_dir_all(person.join(inside)).unwrap();
+    }
+    let hooks = |count| json!({ "hooks": { "Stop": [{ "hooks": vec![json!({}); count] }] } }).to_string();
+    let odd = json!({ "hooks": { "PreToolUse": [{ "command": "x" }, { "hooks": [{}] }], "Stop": "x" } });
+    let files = [
+        ("hooks/a.json", odd.to_string()),
+        ("hooks/b.json", hooks(2)),
+        ("hooks/notes.md", hooks(4)),
+        ("plugins/two.ts", hooks(0)),
+    ];
+    files.iter().for_each(|(path, text)| fs::write(person.join(path), text).unwrap());
+    let can = json!({
+        "approvals": true, "hooks": true, "checkpoint": false, "images": true, "planMode": false, "resume": true,
+    });
+    let from = json!([
+        { "variable": "HERMES_HOME", "path": "hooks", "format": "events" },
+        { "variable": "HERMES_HOME", "path": "plugins", "format": "modules" },
+        { "path": "~/.claude/settings.json", "format": "events" },
+    ]);
+    let shared = json!([{ "variable": "HERMES_HOME", "paths": ["hooks", "plugins", "rules"] }]);
+    agent(&folder, "hooked", json!({ "capabilities": can, "hookSources": from, "shared": shared }));
+    let core = alone(&folder).await;
+    let own = add(&core, "hooked", true).await.isolation_dir.unwrap();
+    let read = async || {
+        let all = core.call::<api::hooks::Read>(Empty {}).await.providers;
+        all.into_iter().find(|one| one.provider_id == "hooked").unwrap()
+    };
+    let told = read().await;
+    let found: Vec<_> = told.sources.iter().map(|source| (&*source.path, source.count)).collect();
+    let wanted = [("~/.hermes/hooks", Some(4)), ("~/.hermes/plugins", Some(2)), ("~/.claude/settings.json", None)];
+    assert_eq!((told.runs_hooks, told.reports, &found[..]), (true, false, &wanted[..]));
+    let [account] = &told.accounts[..] else { panic!("{told:?}") };
+    assert_eq!((&*account.label, &account.problems[..]), ("Work", &[][..]));
+
+    // The account wrote rules before its person had some, and a hook is no longer what it was.
+    fs::write(Path::new(&own).join("rules"), "its own").unwrap();
+    fs::write(person.join("rules"), "of the person").unwrap();
+    fs::write(person.join("hooks/b.json"), "{ not").unwrap();
+    let told = read().await;
+    let missed: Vec<_> = told.accounts[0].problems.iter().map(|missed| &*missed.path).collect();
+    assert_eq!((&missed[..], &*told.sources[0].path), (&["rules"][..], "~/.hermes/hooks/b.json"));
+    assert!(told.sources[0].error.as_ref().unwrap().contains("not valid JSON"), "{told:?}");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_program_signs_someone_in() {
     let folder = Folder::new();
     let signs = folder.path().join("signs");

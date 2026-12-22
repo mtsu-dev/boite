@@ -6,11 +6,10 @@
 //!   made before it is asked for. No client asks without the feature `draftPreparation`.
 //! - `composer.revision`: a size told ahead of a large box. `composer.updated` always carries the whole box.
 //! - `threads.agentShape`, `journal.inspect`: tools for whoever repairs Boite, and `boite journal-check` with them.
-//! - `hooks.status`: each agent runs its hooks by itself, and nothing here counts them.
 //! - `announcements.translate`: the news stay in the language they were written in.
 //!
 //! `thread.memory`, `process.muted` and `process.focusPushed` are never told: nothing here stops, mutes or moves the
-//! programs of an agent.
+//! programs of an agent. Neither is `hooks.changed`: each agent runs its hooks by itself, and says nothing of a run.
 
 use crate::error::{Error, Result, log};
 use serde_json::value::RawValue;
