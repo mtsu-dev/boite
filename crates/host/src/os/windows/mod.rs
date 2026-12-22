@@ -43,6 +43,11 @@ pub fn make_program(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// A file, there already or not. The folder it is in says who can read it.
+pub fn private_file(path: &Path) -> io::Result<fs::File> {
+    fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)
+}
+
 /// A path as another program wrote it: programs that write bytes write UTF-8.
 pub fn path_of(bytes: &[u8]) -> PathBuf {
     String::from_utf8_lossy(bytes).into_owned().into()

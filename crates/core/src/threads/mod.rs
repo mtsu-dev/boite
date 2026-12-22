@@ -445,7 +445,9 @@ pub fn count_asks(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let (questions, permissions) = (count("questions")?.unwrap_or(0), count("permissions")?.unwrap_or(0));
     // Those an agent does not wait for.
     let aside = tx.one::<u32>("SELECT count(*) FROM questions WHERE thread = ?1 AND data ->> 'async'", [thread])?;
-    let waits = questions + permissions > aside.unwrap_or(0);
+    let cards = "SELECT count(*) FROM secret_requests WHERE thread = ?1 AND data ->> 'status' = 'pending'";
+    let cards = tx.one::<u32>(cards, [thread])?.unwrap_or(0);
+    let waits = questions + permissions + cards > aside.unwrap_or(0);
     let thread = tx.edit(thread, |thread: &mut Thread| {
         thread.open_questions = questions;
         if waits {

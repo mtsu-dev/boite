@@ -26,6 +26,7 @@ use api::{
         Wanted,
     },
     questions::Question,
+    secrets::SecretRequest,
     threads::Thread,
     turns::{Operation, Turn, TurnStatus},
 };
@@ -149,6 +150,11 @@ pub fn permission(tx: &mut Tx, asked: &Permission) -> Result<()> {
 
 pub fn question(tx: &mut Tx, asked: &Question) -> Result<()> {
     request(tx, asked.thread_id, asked.id.to_string(), &asked.text, kind(asked))
+}
+
+/// Only that somebody is wanted.
+pub fn secret(tx: &mut Tx, asked: &SecretRequest) -> Result<()> {
+    request(tx, asked.thread_id, asked.id.to_string(), "", Kind::Questions)
 }
 
 fn kind(asked: &Question) -> Kind {

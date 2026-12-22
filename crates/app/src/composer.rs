@@ -39,7 +39,7 @@ impl Composer {
     pub fn pick(&mut self, open: &Conversation, question: QuestionId, option: String) -> Option<Order> {
         let multiple = open.questions.iter().find(|asked| asked.id == question)?.multiple;
         if !multiple {
-            let answer = QuestionAnswer { option_ids: vec![option], text: None };
+            let answer = QuestionAnswer { option_ids: vec![option], ..QuestionAnswer::default() };
             return Some(Order::Answer(question, answer));
         }
         if self.picked.0 != Some(question) {
@@ -127,7 +127,7 @@ impl Composer {
         let ready = !words.is_empty() || !self.picked.1.is_empty();
         if let Some(question) = open.and_then(|open| open.questions.first()) {
             let text = (!words.is_empty()).then(|| words.to_string());
-            let answer = QuestionAnswer { option_ids: self.picked.1.clone(), text };
+            let answer = QuestionAnswer { option_ids: self.picked.1.clone(), text, value: None };
             let pressed = answer_button(ui, set, end, ready);
             return (ready && (pressed || entered)).then_some(Order::Answer(question.id, answer));
         }

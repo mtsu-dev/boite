@@ -16,7 +16,7 @@ use crate::{
     store::{Tx, View},
     stub,
 };
-use api::{Method, Request, ThreadId};
+use api::{Method, Request, ThreadId, secrets};
 use futures_util::FutureExt;
 use serde::Serialize;
 use serde_json::value::{RawValue, to_raw_value};
@@ -143,7 +143,13 @@ impl App {
     /// Answers one request of a client.
     pub fn dispatch(&'static self, caller: Caller, client: ClientId, request: Request) {
         let id = request.id.unwrap_or_else(|| to_raw_value(&()).expect("null"));
-        let call = Call { app: self, caller, client, id, params: request.params };
+        // What an agent was shown it may repeat, in a question or a prompt. What it gives a command stays as it is.
+        let repeats = matches!(caller, Caller::Agent(_)) && request.method != secrets::Use::NAME;
+        let masked = request.params.filter(|_| repeats).map(|params| {
+            let masked = self.secrets.known.over(params.get()).into_owned();
+            RawValue::from_string(masked).unwrap_or_else(|_| to_raw_value(&()).expect("null"))
+        });
+        let call = Call { app: self, caller, client, id, params: masked.as_deref().or(request.params) };
         let started = Instant::now();
         let done = match self.routes.0.get(&*request.method) {
             Some(route) if !caller.may(route.callers) => {

@@ -35,8 +35,6 @@ const ANSWERS: &[(&str, &str)] = &[
     ("keybindings.get", r#"{"path":"","bindings":{},"errors":[]}"#),
     ("plugins.list", "[]"),
     ("plugins.ui", "[]"),
-    ("secrets.held", r#"{"held":[]}"#),
-    ("secrets.pending", "[]"),
     ("sharedProjects.list", "[]"),
     ("workflows.list", "[]"),
     ("workflows.templates.list", "[]"),

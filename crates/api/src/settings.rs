@@ -1,13 +1,15 @@
 //! Settings: one document, with the value of each until somebody chooses another.
 
 use crate::{
+    AGENT,
     Audience::Everyone,
-    DEVICE, Empty, OWNER,
+    DEVICE, Empty, OWNER, QuestionId, ThreadId,
+    agent::OwnParams,
     call::{events, methods},
     none,
     rules::{
         Dashboard, Folder, FolderName, Items, Name, Network, Origin, ProfileId, ProfileName, Program, PublicOrigin,
-        Service, Socket, SyncKey, UserAgent, Whole, given, written,
+        Service, Socket, SyncKey, UserAgent, Whole, given, some, written,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -368,8 +370,73 @@ methods! {
     /// What another machine of the owner has, for the settings that this one takes from it.
     Follow = "settings.follow" (FollowParams) -> Settings, OWNER;
     Instruct = "settings.boiteInstruction" (InstructParams) -> Settings, OWNER;
+    /// What an agent may read, and ask a person to change.
+    Read = "agent.settings" (OwnParams) -> Reading, AGENT;
+    /// Puts a card in the conversation. How it went comes to the agent as a message.
+    Request = "settings.request" (RequestParams) -> Requested, AGENT;
     /// An app says what it is set to, and hears what the desktop app is.
     Prefer = "client.preferences" (Preferences) -> Preferred, DEVICE;
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Reading {
+    /// The app of the person. This core does not know it.
+    pub app: Option<()>,
+    pub settings: Vec<Readable>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Readable {
+    pub key: String,
+    pub value: Value,
+    /// Where it is in the settings.
+    pub page: String,
+    pub section: String,
+    /// A person only changes it there, where it says what it does.
+    pub sensitive: bool,
+}
+
+/// Another value for a setting, or a page to open.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestParams {
+    pub thread_id: ThreadId,
+    /// What the person reads.
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub key: Option<String>,
+    #[serde(default, deserialize_with = "some", skip_serializing_if = "none")]
+    pub value: Option<Value>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub page: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub section: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Requested {
+    pub question_id: QuestionId,
+    pub setting: SettingAsk,
+}
+
+/// What a card about the settings asks of a person.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SettingAsk {
+    Change {
+        key: String,
+        value: Value,
+        /// What it was when the agent asked.
+        previous: Value,
+        page: String,
+        section: String,
+        sensitive: bool,
+    },
+    Open {
+        page: String,
+        section: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

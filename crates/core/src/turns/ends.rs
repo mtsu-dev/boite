@@ -9,7 +9,7 @@
 use super::{active, add, alone::read_letters, compact, new_turn, pump, resume};
 use crate::{
     accounts::set_status, artifacts::answers, asks, checkpoints, error::Result, gateway, goals, messages, pulls, push,
-    store::Tx, team, titles,
+    secrets, store::Tx, team, titles,
 };
 use agents::{Failure, Outcome};
 use api::{
@@ -91,6 +91,7 @@ fn leave_open(tx: &mut Tx, turn: &Turn) -> Result<()> {
 /// A turn is over, and its conversation is free for the next one.
 fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> Result<()> {
     let (now, thread) = (tx.now, turn.thread_id);
+    secrets::turn_over(tx, &turn)?;
     if turn.started_at.is_some() {
         asks::withdraw(tx, thread, None)?;
         if let Some(why) = &error {

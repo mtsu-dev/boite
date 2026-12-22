@@ -6,6 +6,8 @@ mod commands;
 mod delegate;
 mod place;
 mod pulls;
+mod secrets;
+mod settings;
 mod show;
 mod threads;
 mod todos;

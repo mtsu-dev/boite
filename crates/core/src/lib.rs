@@ -45,6 +45,7 @@ mod push;
 mod resources;
 mod router;
 mod search;
+mod secrets;
 pub mod server;
 mod settings;
 mod shared;
@@ -131,6 +132,7 @@ pub struct App {
     /// Rung when a [team](team) did something.
     stirred: Notify,
     terminals: terminals::Terminals,
+    secrets: secrets::Secrets,
     /// Files that are still coming, by the id of their upload.
     incoming: Mutex<HashMap<String, attachments::Incoming>>,
 }
@@ -170,6 +172,7 @@ impl App {
             news: Notify::new(),
             stirred: Notify::new(),
             terminals: terminals::Terminals::default(),
+            secrets: secrets::Secrets::default(),
             incoming: Mutex::default(),
         }));
         attachments::start(app);
@@ -179,6 +182,7 @@ impl App {
         let survivors = terminals::recover(app, survivors).map_err(error::Error::into_anyhow)?;
         let survivors = providers::updates::recover(app, survivors).map_err(error::Error::into_anyhow)?;
         turns::recover(app, survivors).map_err(error::Error::into_anyhow)?;
+        secrets::recover(app).map_err(error::Error::into_anyhow)?;
         drafts::start(app).map_err(error::Error::into_anyhow)?;
         providers::tidy(app);
         providers::updates::start(app).map_err(error::Error::into_anyhow)?;
@@ -218,6 +222,7 @@ fn routes() -> Routes {
     push::routes(&mut routes);
     resources::routes(&mut routes);
     search::routes(&mut routes);
+    secrets::routes(&mut routes);
     settings::routes(&mut routes);
     steps::routes(&mut routes);
     tasks::routes(&mut routes);

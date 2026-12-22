@@ -1,5 +1,6 @@
 //! Settings. The journal keeps only what a person chose: the rest follows [the values](Settings) of the build.
 
+pub mod asked;
 mod check;
 pub mod experiments;
 
@@ -52,6 +53,7 @@ pub fn routes(routes: &mut Routes) {
         blocks.extend(text.map(|text| (id, text)));
         set(tx, Map::from_iter([("boiteInstructions".into(), json!(blocks))]))
     });
+    asked::routes(routes);
     experiments::routes(routes);
 }
 
@@ -113,6 +115,7 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
     }
     tx.emit(&Updated(settings.clone()));
     tx.then(|app| app.reach.asked.notify_one());
+    asked::changed(tx)?;
     threads::tidy(tx)?;
     Ok(settings)
 }

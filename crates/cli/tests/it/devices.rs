@@ -67,7 +67,7 @@ async fn an_agent_speaks_for_its_conversation_as_long_as_it_lives() {
     let aside = AskParams { thread_id, text: "Which one?".into(), options, multiple: false };
     let question_id = agent.call::<Ask>(&aside).await.unwrap().question_id;
 
-    let said = QuestionAnswer { option_ids: vec![], text: Some("yes".into()) };
+    let said = QuestionAnswer { text: Some("yes".into()), ..QuestionAnswer::default() };
     core.call::<questions::Answer>(AnswerParams { thread_id, question_id: ready.id, answer: said }).await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
     while events.next().await.is_some() {}
@@ -75,7 +75,7 @@ async fn an_agent_speaks_for_its_conversation_as_long_as_it_lives() {
 
     let open = core.call::<questions::List>(serde_json::from_str("{}").unwrap()).await;
     assert_eq!(open.iter().map(|question| question.id).collect::<Vec<_>>(), [question_id]);
-    let red = QuestionAnswer { option_ids: vec!["2".into()], text: None };
+    let red = QuestionAnswer { option_ids: vec!["2".into()], ..QuestionAnswer::default() };
     core.call::<questions::Answer>(AnswerParams { thread_id, question_id, answer: red }).await;
     core.hear::<turns::Finished>(|_| true).await;
     assert_eq!(core.last_words(thread_id).await.trim(), "Answer to \"Which one?\": Red");
@@ -84,14 +84,14 @@ async fn an_agent_speaks_for_its_conversation_as_long_as_it_lives() {
 }
 
 /// A device with a key of its own.
-struct Phone {
+pub struct Phone {
     key: Ed25519KeyPair,
     public: String,
     id: String,
 }
 
 impl Phone {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let key = Ed25519KeyPair::from_pkcs8(Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap().as_ref());
         let key = key.unwrap();
         let public = BASE64_URL.encode(key.public_key());
@@ -103,7 +103,7 @@ impl Phone {
         BASE64_URL.encode(self.key.sign(text.as_bytes()))
     }
 
-    fn offer(&self, grant: &str) -> Hello {
+    pub fn offer(&self, grant: &str) -> Hello {
         let sig = self.sign(&format!("boite-device-admit\n{grant}\n{}", self.public));
         let device = DeviceHello::Offer { public_key: self.public.clone(), name: "Phone".into(), sig };
         Hello { grant: Some(grant.into()), nonce: Some("a nonce of the page".into()), device: Some(device), ..nobody() }
@@ -230,7 +230,7 @@ fn knock(address: &str, headers: &str) -> u16 {
     }
 }
 
-async fn set(core: &Core, change: Value) {
+pub async fn set(core: &Core, change: Value) {
     core.call::<settings::Set>(change.as_object().unwrap().clone()).await;
 }
 
@@ -344,7 +344,7 @@ struct Browser {
 const AUTH: [u8; 16] = [7; 16];
 
 impl Browser {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let key = EphemeralPrivateKey::generate(&ECDH_P256, &SystemRandom::new()).unwrap();
         let public = key.compute_public_key().unwrap().as_ref().to_vec();
         Self { key, public }
@@ -442,7 +442,7 @@ async fn a_phone_is_notified_of_what_nobody_looks_at() {
     // They saw how the first turn ended, and left before the second did.
     let browser = Browser::new();
     phone.call::<push::Subscribe>(&browser.subscription()).await.unwrap();
-    let answer = QuestionAnswer { option_ids: vec![], text: Some("yes".into()) };
+    let answer = QuestionAnswer { text: Some("yes".into()), ..QuestionAnswer::default() };
     core.call::<questions::Answer>(AnswerParams { thread_id, question_id: asked.id, answer }).await;
     core.finished(turn.id).await;
     core.call::<Focus>(look(true, Some(0.0))).await;

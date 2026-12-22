@@ -7,8 +7,10 @@ use crate::{
     call::{events, methods},
     none,
     permissions::ListParams,
+    settings::SettingAsk,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +25,9 @@ pub struct Question {
     /// The agent works on without the answer.
     #[serde(default, skip_serializing_if = "none")]
     pub r#async: Option<bool>,
+    /// It is a card about a setting, which closes by itself once the person changes it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub setting: Option<SettingAsk>,
     pub created_at: Time,
 }
 
@@ -40,6 +45,9 @@ pub struct QuestionAnswer {
     pub option_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub text: Option<String>,
+    /// What the setting of a card about one holds now.
+    #[serde(default, deserialize_with = "crate::rules::some", skip_serializing_if = "none")]
+    pub value: Option<Value>,
 }
 
 methods! {

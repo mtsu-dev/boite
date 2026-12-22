@@ -30,6 +30,7 @@ mod pulls;
 mod resources;
 mod restarts;
 mod search;
+mod secrets;
 mod settings;
 mod stage;
 mod steps;

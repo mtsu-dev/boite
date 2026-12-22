@@ -6,6 +6,7 @@ use crate::{
     error::{Error, Result, log, refuse},
     messages,
     router::Routes,
+    secrets::mask::{Known, Mask},
     store::Tx,
 };
 use api::{
@@ -38,7 +39,10 @@ impl Runs {
 /// How a command went.
 #[derive(Default)]
 struct Outcome {
-    printed: Vec<u8>,
+    printed: String,
+    /// The start of a character.
+    fresh: Vec<u8>,
+    mask: Mask,
     omitted: u64,
     exit_code: Option<i32>,
     stopped: Option<&'static str>,
@@ -112,7 +116,7 @@ async fn follow(app: &App, spec: Spec, stop: &Notify) -> Outcome {
     let mut outcome = Outcome::default();
     let mut child: Child = match Host::new_child() {
         Ok(id) => app.host.spawn(id, spec),
-        Err(error) => return Outcome { printed: error.to_string().into(), ..outcome },
+        Err(error) => return Outcome { printed: error.to_string(), ..outcome },
     };
     child.close_input();
     let late = sleep(PATIENCE);
@@ -122,16 +126,16 @@ async fn follow(app: &App, spec: Spec, stop: &Notify) -> Outcome {
             output = child.next() => match output {
                 Output::Started { .. } => {}
                 Output::Wrote { at, bytes, .. } => {
-                    outcome.keep(&bytes);
+                    outcome.keep(&app.secrets.known, &bytes);
                     child.ack(at + bytes.len() as u64);
                 }
-                Output::Errors(bytes) => outcome.keep(&bytes),
+                Output::Errors(bytes) => outcome.keep(&app.secrets.known, &bytes),
                 Output::Exited(exit) => {
                     outcome.exit_code = exit.code.filter(|_| outcome.stopped.is_none());
                     return outcome;
                 }
                 Output::Lost(why) => {
-                    outcome.keep(why.as_bytes());
+                    outcome.keep(&app.secrets.known, why.as_bytes());
                     return outcome;
                 }
             },
@@ -148,20 +152,23 @@ async fn follow(app: &App, spec: Spec, stop: &Notify) -> Outcome {
 }
 
 impl Outcome {
-    fn keep(&mut self, bytes: &[u8]) {
-        self.printed.extend_from_slice(bytes);
-        let over = self.printed.len().saturating_sub(KEPT);
+    fn keep(&mut self, known: &Known, bytes: &[u8]) {
+        self.fresh.extend_from_slice(bytes);
+        self.printed += &self.mask.over(known, super::text(&mut self.fresh));
+        let over = self.printed.ceil_char_boundary(self.printed.len().saturating_sub(KEPT));
         self.printed.drain(..over);
         self.omitted += over as u64;
     }
 }
 
-fn tell(tx: &mut Tx, head: Head, command: String, outcome: Outcome) -> Result<()> {
+fn tell(tx: &mut Tx, head: Head, command: String, mut outcome: Outcome) -> Result<()> {
+    let known = &tx.app.secrets.known;
+    outcome.printed += &outcome.mask.rest(known);
     let tool = Tool {
         tool_id: format!("user-{}", head.id),
         name: "Bash".into(),
-        input: json!({ "command": command }),
-        output: Some(plain(&String::from_utf8_lossy(&outcome.printed))),
+        input: json!({ "command": known.over(&command) }),
+        output: Some(plain(&outcome.printed)),
         status: if outcome.exit_code == Some(0) { ToolStatus::Done } else { ToolStatus::Error },
         exit_code: outcome.exit_code,
         started_at: Some(head.created_at),

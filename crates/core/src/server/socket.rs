@@ -46,6 +46,7 @@ pub fn upgrade(
     let distant = server.origin(request.headers(), from);
     let knock = distant.and_then(|from| server.strangers.knock(from));
     let near = distant.is_none();
+    let is_sealed = near || server.is_sealed(request.headers(), from);
     if knock.is_none() && !near {
         return reply(StatusCode::TOO_MANY_REQUESTS, &json!({ "error": "Too many attempts. Try again in a minute." }));
     }
@@ -61,7 +62,7 @@ pub fn upgrade(
                 if !trusted {
                     end(&mut to, close::BAD_ORIGIN, "This page is not Boite's.").await;
                 } else {
-                    converse(server, to, from, knock, door).await;
+                    converse(server, to, from, knock, is_sealed, door).await;
                 }
             });
             response.map(|_| Body::default())
@@ -76,6 +77,7 @@ async fn converse(
     mut to: Sender,
     mut from: Receiver,
     knock: Option<Knock>,
+    is_sealed: bool,
     mut door: watch::Receiver<()>,
 ) {
     let near = knock.is_none();
@@ -96,7 +98,7 @@ async fn converse(
     drop(knock);
     let (client, outgoing, answer) = {
         let mut hub = server.app.hub.lock();
-        let (client, outgoing) = hub.join(caller, key.clone());
+        let (client, outgoing) = hub.join(caller, key.clone(), is_sealed);
         if program == "shell" {
             hub.is_desktop(client, near);
         }

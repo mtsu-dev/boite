@@ -21,7 +21,7 @@ use std::{
         atomic::{AtomicUsize, Ordering::Relaxed},
     },
 };
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 /// A client that lets this much pile up is not keeping up. It is disconnected, and starts over from an answer.
 const BEHIND: usize = 32 << 20;
@@ -56,6 +56,10 @@ struct Client {
     watched: HashSet<Audience>,
     /// The conversation a person has before their eyes there, and until when that is believed.
     look: Option<(ThreadId, Time)>,
+    /// Nobody between it and this core can read what it says.
+    is_sealed: bool,
+    /// Goes with it, which tells whoever works for it.
+    here: watch::Sender<()>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -103,7 +107,7 @@ impl State {
         Slot(slot)
     }
 
-    pub fn join(&mut self, caller: Caller, key: String) -> (ClientId, Outgoing) {
+    pub fn join(&mut self, caller: Caller, key: String, is_sealed: bool) -> (ClientId, Outgoing) {
         // An agent has its own conversation open from the start.
         let watched = match caller {
             Caller::Agent(own) => HashSet::from([Audience::Watchers(own)]),
@@ -114,7 +118,9 @@ impl State {
         self.joined += 1;
         self.stirred.notify_one();
         let outbox = Outbox { items, waiting: waiting.clone() };
-        self.clients.insert(self.joined, Client { caller, key, desktop: None, outbox, watched, look: None });
+        let here = watch::Sender::new(());
+        let client = Client { caller, key, desktop: None, outbox, watched, look: None, is_sealed, here };
+        self.clients.insert(self.joined, client);
         (self.joined, Outgoing { items: rest, slot: None, waiting, end: (close::ENDING, "Boite is closing.") })
     }
 
@@ -130,6 +136,20 @@ impl State {
 
     pub fn desktop(&self, client: ClientId) -> Option<bool> {
         self.clients.get(&client)?.desktop
+    }
+
+    pub fn is_sealed(&self, client: ClientId) -> bool {
+        self.clients.get(&client).is_some_and(|client| client.is_sealed)
+    }
+
+    /// Comes to an end when a client leaves.
+    pub fn departure(&self, client: ClientId) -> impl Future<Output = ()> + use<> {
+        let here = self.clients.get(&client).map(|client| client.here.subscribe());
+        async move {
+            if let Some(mut here) = here {
+                while here.changed().await.is_ok() {}
+            }
+        }
     }
 
     pub fn leave(&mut self, client: ClientId) {

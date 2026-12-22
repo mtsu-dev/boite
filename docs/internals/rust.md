@@ -93,6 +93,20 @@ closing one ends the connections that came through it.
 The other way, `web.rs` alone asks something of the internet. The tests stand
 in for all of it (`BOITE_WEB`).
 
+## A key for an agent
+
+An agent asks for a key on a card and gets a reference (`secrets/`). The value
+is in one type (`uses::Value`) that cannot be printed, copied or written, in
+memory only: it goes to a file that git ignores or to one command, and a core
+that starts again knows nothing of it.
+
+- Whatever an agent, a terminal or a command says goes through a `Mask` where
+  the core first hears it, so nothing behind that has to think of keys. A new
+  output takes a `Mask` of its own: a value may come in two pieces.
+- The card is a row, and closes with the turn, with its hour, or when nobody
+  waits for it any more.
+- A person answers from this machine or over HTTPS (`State::is_sealed`).
+
 ## The journal
 
 One SQLite file, one writer, a few readers. A record is a row with its `id` and

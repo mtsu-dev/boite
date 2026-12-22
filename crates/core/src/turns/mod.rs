@@ -27,6 +27,7 @@ use crate::{
     providers::{models, updates},
     pulls,
     router::Routes,
+    secrets::pastes,
     snooze,
     store::{Db, Row, Tx},
     tasks, team,
@@ -131,13 +132,25 @@ pub fn active(db: &Db, thread: ThreadId) -> Result<Vec<Turn>> {
 }
 
 pub fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
-    // Somebody is there.
-    snooze::end(tx, asked.thread_id)?;
-    say_on(tx, asked, None)
+    let typed = asked.prompt.clone();
+    start_with(tx, asked, &typed)
 }
 
-/// A prompt becomes a turn, which runs on what the prompt was written for while the conversation keeps its account.
+/// The same for a prompt of which a person only `typed` a part. What an agent wrote in the rest may name a key that is
+/// gone, which is no reason to refuse.
+pub fn start_with(tx: &mut Tx, asked: StartParams, typed: &str) -> Result<Turn> {
+    // Somebody is there.
+    snooze::end(tx, asked.thread_id)?;
+    say_as(tx, asked, typed, None)
+}
+
+/// A prompt that waited becomes a turn, which runs on what it was written for while the conversation keeps its account.
 pub fn say_on(tx: &mut Tx, asked: StartParams, choice: Option<&Choice>) -> Result<Turn> {
+    let typed = asked.prompt.clone();
+    say_as(tx, asked, &typed, choice)
+}
+
+fn say_as(tx: &mut Tx, asked: StartParams, typed: &str, choice: Option<&Choice>) -> Result<Turn> {
     if let Some(turn) = made(tx, asked.client_request_id.as_deref())? {
         return tx.get(turn);
     }
@@ -151,6 +164,7 @@ pub fn say_on(tx: &mut Tx, asked: StartParams, choice: Option<&Choice>) -> Resul
     threads::forget_rewound(tx, thread.id)?;
     self::asked(tx, thread.id, &asked.prompt)?;
     goals::prompted(tx, thread.id, &asked.prompt)?;
+    pastes::send(tx, &thread, turn.id, typed)?;
     say(tx, &turn, Role::User, &messages::sent(asked.prompt, asked.attachments))?;
     tx.put(&turn)?;
     remember(tx, asked.client_request_id.as_deref(), turn.id)?;
@@ -178,7 +192,7 @@ fn asked(tx: &mut Tx, thread: ThreadId, said: &str) -> Result<()> {
 }
 
 /// Refuses a turn that could not run.
-fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
+pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
     if thread.archived {
         refuse!("This conversation is archived. Bring it back to write in it.");
     }
@@ -281,7 +295,10 @@ fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
     if turn.status != TurnStatus::Running {
         return Ok(Steered { accepted: false });
     }
-    check_images(tx, &tx.get(turn.thread_id)?, &asked.attachments)?;
+    let thread = tx.get(turn.thread_id)?;
+    check_images(tx, &thread, &asked.attachments)?;
+    pastes::send(tx, &thread, turn.id, &asked.prompt)?;
+    pastes::lend(tx, thread.id, turn.id)?;
     let message = say(tx, &turn, Role::User, &messages::sent(asked.prompt, asked.attachments))?;
     remember(tx, Some(&asked.client_request_id), turn.id)?;
     add(tx, turn.thread_id, message)?;
@@ -383,6 +400,7 @@ fn pump(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 
 fn begin(tx: &mut Tx, turn: TurnId) -> Result<()> {
     let turn = started(tx, turn)?;
+    pastes::lend(tx, turn.thread_id, turn.id)?;
     run::progress(tx, turn.thread_id, turn.id, Phase::Starting, None, tx.now);
     let mut command = opening(tx, &turn)?;
     if let Command::Prompt(prompt) = &mut command

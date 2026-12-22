@@ -9,6 +9,7 @@ use crate::{
     error::{Error, Result, refuse},
     hub::ClientId,
     router::{Ctx, Routes},
+    secrets::mask::Mask,
     store::{Row, Tx, View},
 };
 use api::{
@@ -32,6 +33,8 @@ use tokio::{
 const KEPT: usize = 256 << 10;
 /// A shell that prints a lot is passed on this often.
 const PACE: Duration = Duration::from_millis(16);
+/// What may be the start of a key is kept back for as long as this.
+const LULL: Duration = Duration::from_millis(100);
 /// A shell says where its history is when it starts, or never.
 const SOON: u64 = 64 << 10;
 
@@ -211,6 +214,7 @@ fn follow(app: &'static App, id: TerminalId, child: Child) -> Running {
 /// Passes on what a shell prints and what is typed, until it ends.
 async fn serve(app: &'static App, id: TerminalId, mut child: Child, mut asks: UnboundedReceiver<Ask>) -> Option<i32> {
     let (mut fresh, mut end, mut due) = (vec![], 0, None);
+    let (mut mask, known) = (Mask::default(), &app.secrets.known);
     let mut passed = Instant::now() - PACE;
     loop {
         tokio::select! {
@@ -220,21 +224,25 @@ async fn serve(app: &'static App, id: TerminalId, mut child: Child, mut asks: Un
                     fresh.extend_from_slice(&bytes);
                     end = at + bytes.len() as u64;
                     // The first of it goes at once: a person waits for the echo of what they type.
-                    due.get_or_insert(passed + PACE);
+                    due = Some(due.map_or(passed + PACE, |due: Instant| due.min(passed + PACE)));
                 }
                 Output::Errors(bytes) => fresh.extend_from_slice(&bytes),
                 Output::Exited(exit) => {
-                    print(app, id, &text(&mut fresh), end);
+                    print(app, id, &(mask.over(known, text(&mut fresh)) + &mask.rest(known)), end);
                     return exit.code;
                 }
                 Output::Lost(why) => {
-                    print(app, id, &format!("{}{why}\r\n", text(&mut fresh)), end);
+                    let last = mask.over(known, text(&mut fresh)) + &mask.rest(known);
+                    print(app, id, &format!("{last}{why}\r\n"), end);
                     return None;
                 }
             },
             () = sleep_until(due.unwrap_or(passed)), if due.is_some() => {
-                (passed, due) = (Instant::now(), None);
-                print(app, id, &text(&mut fresh), end);
+                // Kept back in vain: a person typed how a key begins, and waits to see it.
+                let data = if fresh.is_empty() { mask.rest(known) } else { mask.over(known, text(&mut fresh)) };
+                passed = Instant::now();
+                due = mask.holds().then(|| passed + LULL);
+                print(app, id, &data, end);
                 // The rest stays in the host, for the next core.
                 child.ack(end.saturating_sub(KEPT as u64));
             }

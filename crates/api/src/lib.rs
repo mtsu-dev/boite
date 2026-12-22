@@ -52,6 +52,7 @@ pub mod resources;
 pub mod rules;
 pub mod scheduler;
 pub mod search;
+pub mod secrets;
 pub mod settings;
 pub mod steps;
 pub mod team;

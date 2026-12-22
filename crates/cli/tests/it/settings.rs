@@ -1,9 +1,13 @@
 //! What a person chooses, and what the machines and the apps of one owner agree on.
 
-use crate::core::{Core, Folder};
+use crate::core::{Core, Folder, words};
 use api::{
     Empty, Method,
-    settings::{self, DesktopExperiments, Follow, Get, Instruct, Prefer, Set, Settings, Updated},
+    messages::Role,
+    permissions::ListParams,
+    questions::{self, Question, QuestionAnswer},
+    settings::{self, DesktopExperiments, Follow, Get, Instruct, Prefer, Set, SettingAsk, Settings, Updated},
+    turns::Finished,
 };
 use client::Client;
 use serde_json::{Map, Value, json};
@@ -141,4 +145,76 @@ fn the_settings_are_those_of_the_typescript_contract() {
     };
     let ours: BTreeSet<_> = told(&ours).as_object().unwrap().keys().cloned().collect();
     assert_eq!(ours, theirs);
+}
+
+#[tokio::test]
+async fn an_agent_asks_for_a_setting_and_a_person_decides() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    // Whatever an agent writes, a card never keeps a person from changing a setting.
+    let gone = "secret:sec_paste_0123456789abcdefghjk";
+    let later = format!("boite settings request warmProcessMinutes 7 --why {gone}");
+    fs::write(folder.path().join("project/later"), later).unwrap();
+    let lines = [
+        "/run boite settings request focusGuard false --why windows",
+        "/run boite settings request experiment.discord-presence true --why presence",
+        "/run sh later",
+        "/run boite settings request warmProcessMinutes 8 --why again",
+        "/run boite settings request shortAnswers true --why same",
+        "/run boite settings request agentCpuCapPercent 101 --why much",
+        "/run boite settings request quotaOrder [] --why accounts",
+        "/run boite settings open machines#updates --why look",
+        "/run boite settings open vault --why look",
+        "/run boite settings machines",
+        "/run boite settings quotaOrder",
+    ];
+    let turn = core.prompt(thread, &lines.join("\n")).await;
+    core.finished(turn.id).await;
+    let messages = core.messages(thread).await;
+    let said: String = messages.iter().map(|message| words(&message.parts)).collect();
+    for expected in [
+        "\nchange: focusGuard true -> false\nKeep working.",
+        "\nchange: discordPresence false -> true\n",
+        "error: A card about warmProcessMinutes already waits in this conversation.\n",
+        "error: shortAnswers is already true.\n",
+        "error: agentCpuCapPercent: expected a whole number between 0 and 100.",
+        "error: quotaOrder is not a setting an agent may ask about. Those are asyncQuestions, ",
+        "\ncard: opens Settings at machines#updates\n",
+        "error: vault is not a page of the settings.",
+        "\nautoInstallUpdates false machines#updates\ngroupThreads false machines#machines\n",
+        "error: there is no setting quotaOrder",
+    ] {
+        assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
+    }
+
+    let waiting = core.call::<questions::List>(ListParams { thread_id: Some(thread) }).await;
+    let [windows, _, minutes, page] = &waiting[..] else { panic!("{waiting:?}") };
+    assert!(matches!(&windows.setting, Some(SettingAsk::Change { sensitive: true, .. })), "{windows:?}");
+    let answer = |question: &Question, id: &str| {
+        let answer = QuestionAnswer { option_ids: vec![id.into()], ..QuestionAnswer::default() };
+        questions::AnswerParams { thread_id: thread, question_id: question.id, answer }
+    };
+    assert!(core.client.call::<questions::Answer>(&answer(windows, "applied")).await.is_err(), "nothing was applied");
+    core.call::<questions::Answer>(answer(windows, "refuse")).await;
+    core.call::<questions::Answer>(answer(page, "open")).await;
+    // As the card does, then as the page does with a value of its own.
+    set(&core, json!({ "discordPresence": true })).await.unwrap();
+    set(&core, json!({ "warmProcessMinutes": 9 })).await.unwrap();
+    let changed = core.hear::<questions::Answered>(|event| event.question_id == minutes.id).await.answer.unwrap();
+    assert_eq!((changed.option_ids, changed.value), (vec!["changed".into()], Some(json!(9))));
+    core.hear::<Finished>(|event| event.0.id != turn.id).await;
+    let prompts: Vec<_> = core.messages(thread).await.into_iter().filter(|said| said.head.role == Role::User).collect();
+    let prompts: Vec<_> = prompts[1..].iter().map(|message| words(&message.parts)).collect();
+    assert_eq!(
+        prompts,
+        [
+            "Answer to \"windows\": refused: focusGuard stays true",
+            "Answer to \"look\": opened: the user opened Settings at machines#updates",
+            "Answer to \"presence\": applied: discordPresence is now true",
+            &format!("Answer to \"{gone}\": changed: the user set warmProcessMinutes to 9, not 7"),
+        ]
+    );
+    assert!(core.call::<questions::List>(ListParams { thread_id: None }).await.is_empty());
+    core.stop().await;
 }

@@ -214,6 +214,12 @@ CREATE TABLE questions (
   data   TEXT NOT NULL,
   thread TEXT AS (data ->> 'threadId')
 );
+-- Cards that ask for a key. The key itself is never in here.
+CREATE TABLE secret_requests (
+  id     TEXT PRIMARY KEY,
+  data   TEXT NOT NULL,
+  thread TEXT AS (data ->> 'threadId')
+);
 
 -- Documents there is only one of: settings, the slash commands of a conversation.
 CREATE TABLE documents (

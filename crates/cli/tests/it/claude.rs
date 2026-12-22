@@ -91,7 +91,7 @@ impl Scene {
 
     async fn reply(&self, asked: &questions::Question, option_ids: &[&str], text: Option<&str>) {
         let option_ids = option_ids.iter().map(ToString::to_string).collect();
-        let answer = questions::QuestionAnswer { option_ids, text: text.map(str::to_string) };
+        let answer = questions::QuestionAnswer { option_ids, text: text.map(str::to_string), value: None };
         let params = questions::AnswerParams { thread_id: self.thread.id, question_id: asked.id, answer };
         self.core.call::<questions::Answer>(params).await;
     }

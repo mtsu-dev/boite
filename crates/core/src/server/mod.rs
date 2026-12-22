@@ -161,6 +161,7 @@ pub async fn run(dir: &Path, program: &Path, port: Option<u16>, import: Option<&
     // No door lets anybody in from here on.
     server.ending.send_replace(Some(ending));
     app.hub.lock().close();
+    app.secrets.wipe();
     if ending == Ending::All {
         crate::turns::abandon(app);
         incognito::sweep(app);
@@ -311,6 +312,17 @@ impl Server {
             _ if LOOPBACK.contains(&name) && passed.is_none() => None,
             from => Some(passed.and_then(|passed| passed.rsplit(',').next()?.trim().parse().ok()).unwrap_or(from)),
         }
+    }
+
+    /// Whether nobody reads along on the way of a distant client: a program of this machine, such as Tailscale, took
+    /// it in over HTTPS. The page it opened says so, or the name it asked for, which is the public address.
+    fn is_sealed(&self, headers: &HeaderMap, from: IpAddr) -> bool {
+        let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
+        let public = self.app.read(|view| settings(view)).ok().and_then(|settings| settings.public_url);
+        let is_public = |site: String| public.as_ref().is_some_and(|own| own.0 == site);
+        from.to_canonical().is_loopback()
+            && (text(ORIGIN).is_some_and(|page| page.starts_with("https://") && !page.ends_with("tauri.localhost"))
+                || text(HOST).is_some_and(|host| is_public(format!("https://{}", host.to_ascii_lowercase()))))
     }
 
     /// Whether a page that opens a connection is ours: a browser says which site it is on. Programs say nothing.

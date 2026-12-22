@@ -195,7 +195,9 @@ fn reply(questions: &[Question], text: &str) -> Result<Option<(api::QuestionId, 
         };
         return Ok(Some((question.id, answer)));
     }
-    let named = questions.iter().filter_map(|question| Some((question.id, answer(question, text)?)));
+    // What becomes of a setting is for a person to say.
+    let open = questions.iter().filter(|question| question.setting.is_none());
+    let named = open.filter_map(|question| Some((question.id, answer(question, text)?)));
     Ok(named.into_iter().find(|(_, answer)| !answer.option_ids.is_empty()))
 }
 
@@ -213,8 +215,9 @@ fn answer(question: &Question, text: &str) -> Option<QuestionAnswer> {
         Some(ids).filter(|ids| question.multiple && !ids.is_empty())
     };
     let option_ids = whole.or_else(several);
-    let words = || question.allow_text.then(|| QuestionAnswer { option_ids: vec![], text: Some(text.into()) });
-    option_ids.map(|option_ids| QuestionAnswer { option_ids, text: None }).or_else(words)
+    let chosen = option_ids.map(|option_ids| QuestionAnswer { option_ids, ..QuestionAnswer::default() });
+    let words = || QuestionAnswer { text: Some(text.into()), ..QuestionAnswer::default() };
+    chosen.or_else(|| question.allow_text.then(words))
 }
 
 #[cfg(test)]

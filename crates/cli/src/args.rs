@@ -30,6 +30,13 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--details", false),
     ("--timeout", true),
     ("--limit", true),
+    ("--why", true),
+    ("--placeholder", true),
+    ("--env-file", true),
+    ("--key", true),
+    ("--allow-unignored", false),
+    ("--as", true),
+    ("--check", true),
 ];
 /// Those that say how to answer and for whom: every command takes them.
 const COMMON: &[&str] = &["--json", "--thread", "--data-dir"];

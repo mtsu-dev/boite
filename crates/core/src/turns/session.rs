@@ -17,6 +17,7 @@ use crate::{
     error::{Error, Result, log},
     guide,
     providers::updates,
+    secrets::mask::Mask,
     settings::settings,
     store::{Db, Tx},
     token,
@@ -245,6 +246,7 @@ struct Agent {
     scanned: usize,
     /// The end of what it said on its error stream.
     complaint: String,
+    mask: Mask,
     /// How much of its output the host may forget.
     acked: u64,
     exit: Option<Exit>,
@@ -323,6 +325,7 @@ impl Agent {
             line: BytesMut::new(),
             scanned: 0,
             complaint: String::new(),
+            mask: Mask::default(),
             acked: 0,
             exit: None,
             digested: Instant::now(),
@@ -401,7 +404,7 @@ impl Agent {
                 }
             }
             Output::Errors(bytes) => {
-                self.complaint += &String::from_utf8_lossy(&bytes);
+                self.complaint += &self.mask.over(&self.app.secrets.known, String::from_utf8_lossy(&bytes));
                 let extra = self.complaint.len().saturating_sub(2048);
                 self.complaint.drain(..self.complaint.ceil_char_boundary(extra));
             }
@@ -437,9 +440,10 @@ impl Agent {
 
     /// Has the codec read some lines, and does what they say.
     fn read(&mut self, lines: &Bytes) -> Result<()> {
-        let mut out = Out::default();
+        let (mut out, known) = (Out::default(), &self.app.secrets.known);
         for line in lines.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
-            self.codec.line(&String::from_utf8_lossy(line), &mut out);
+            // Before anything reads it. What is cut between two lines is masked where the pieces come together.
+            self.codec.line(&known.over(&String::from_utf8_lossy(line)), &mut out);
         }
         self.run.read += lines.len() as u64;
         self.commit(|_, _, _| Ok(out))
@@ -549,6 +553,7 @@ impl Agent {
             self.read(&line)?;
         }
         let exit = self.exit.unwrap_or_default();
+        self.complaint += &self.mask.rest(&self.app.secrets.known);
         let complaint = self.complaint.trim();
         // Not one that failed: one that nobody can say anything of, because its host went away.
         let vanished = self.run.read > 0 && exit.code.is_none() && exit.signal.is_none();

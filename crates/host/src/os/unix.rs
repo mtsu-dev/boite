@@ -22,7 +22,7 @@ use std::{
         fd::{BorrowedFd, OwnedFd},
         unix::{
             ffi::OsStrExt,
-            fs::PermissionsExt,
+            fs::{OpenOptionsExt, PermissionsExt},
             process::{CommandExt, ExitStatusExt},
         },
     },
@@ -45,6 +45,21 @@ pub const NO_BROWSER: &str = "true";
 pub fn private_folder(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+}
+
+/// A file nobody but this user can read, there already or not. A link is refused, wherever it leads.
+pub fn private_file(path: &Path) -> io::Result<fs::File> {
+    let flags = rustix::fs::OFlags::NOFOLLOW.bits() as i32;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(flags)
+        .open(path)?;
+    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    Ok(file)
 }
 
 /// A folder that is another one, elsewhere.

@@ -5,6 +5,7 @@ use crate::{
     messages::{self, Place},
     push,
     router::Routes,
+    settings::asked,
     store::{Db, Row, Tx},
     team, threads, turns,
 };
@@ -14,6 +15,7 @@ use api::{
     messages::{Decision, Head, MessageState, Part, Role},
     permissions::{self, Permission, Requested, Resolved},
     questions::{self, Answered, AskAnswer, AskParams, Asked, Question, QuestionAnswer, QuestionOption},
+    settings::SettingAsk,
     threads::Thread,
 };
 use serde::{Deserialize, Serialize};
@@ -65,7 +67,14 @@ pub fn routes(routes: &mut Routes) {
         Ok(DONE)
     });
     routes.write::<questions::Ask>(ask);
-    routes.write::<questions::Answer>(|tx, given| answer(tx, given.question_id, Some(given.answer)));
+    routes.write::<questions::Answer>(|tx, given| {
+        let Question { options, setting, .. } = tx.get::<Held<Question>>(given.question_id)?.asked;
+        let chosen = &given.answer.option_ids;
+        if setting.is_some() && !options.iter().any(|option| *chosen == [&*option.id]) {
+            refuse!("What becomes of a setting is not said here: change it, or refuse to.");
+        }
+        answer(tx, given.question_id, Some(given.answer))
+    });
     routes.write::<questions::Skip>(|tx, given| answer(tx, given.question_id, None));
 }
 
@@ -123,8 +132,9 @@ pub fn open(
         }
         About::Question { text, options, allow_text, multiple } => {
             let id = QuestionId::new();
+            let (r#async, setting) = (None, None);
             let asked =
-                Question { id, thread_id, turn_id, text, options, allow_text, multiple, r#async: None, created_at };
+                Question { id, thread_id, turn_id, text, options, allow_text, multiple, r#async, setting, created_at };
             tx.emit(&Asked(asked.clone()));
             push::question(tx, &asked)?;
             team::asked(tx, &asked)?;
@@ -140,6 +150,7 @@ pub fn open(
                 r#async: None,
                 started_at: Some(created_at),
                 finished_at: None,
+                setting: None,
             }
         }
     })
@@ -181,12 +192,30 @@ pub fn answer(tx: &mut Tx, question: QuestionId, given: Option<QuestionAnswer>) 
         let reply = given.map_or(Reply::Skipped, Reply::Answered);
         turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply })?;
     } else if let Some(answer) = given {
-        let prompt = format!("Answer to \"{}\": {}", held.asked.text, words(&held.asked.options, answer));
+        let typed = answer.text.clone().unwrap_or_default();
+        let words = match &held.asked.setting {
+            Some(setting) => asked::words(setting, &answer),
+            None => words(&held.asked.options, answer),
+        };
+        let prompt = format!("Answer to \"{}\": {words}", held.asked.text);
         let thread_id = held.asked.thread_id;
-        turns::start(tx, serde_json::from_value(json!({ "threadId": thread_id, "prompt": prompt }))?)?;
+        let asked = serde_json::from_value(json!({ "threadId": thread_id, "prompt": prompt }))?;
+        turns::start_with(tx, asked, &typed)?;
     }
     threads::count_asks(tx, held.asked.thread_id)?;
     Ok(DONE)
+}
+
+/// The core answers for the person, who did what the question is about. A conversation that takes no prompt now is not
+/// told.
+pub fn answer_alone(tx: &mut Tx, question: QuestionId, given: QuestionAnswer) -> Result<()> {
+    let held = tx.get::<Held<Question>>(question)?;
+    let thread = held.asked.thread_id;
+    if turns::check(tx, &tx.get(thread)?, None).is_ok() {
+        return answer(tx, question, Some(given)).map(drop);
+    }
+    settle(tx, &held, Some(given))?;
+    threads::count_asks(tx, thread)
 }
 
 /// What a person chose and wrote, as a sentence for the agent.
@@ -196,36 +225,54 @@ fn words(options: &[QuestionOption], answer: QuestionAnswer) -> String {
     chosen.chain(answer.text).collect::<Vec<_>>().join(", ")
 }
 
-/// An agent asks and works on: the card is a message of its own, in the turn that runs or under the last one.
+/// An agent asks and works on.
 fn ask(tx: &mut Tx, asked: AskParams) -> Result<AskAnswer> {
     const LONGEST: usize = 4000;
     let (text, thread_id) = (asked.text.trim().to_string(), asked.thread_id);
     if text.is_empty() || text.chars().count() > LONGEST {
         refuse!("A question has 1 to {LONGEST} characters.");
     }
-    if tx.get::<Thread>(thread_id)?.archived {
-        refuse!("This conversation is archived: nobody would see the question.");
-    }
-    let last =
-        "SELECT id FROM turns WHERE thread = ?1 ORDER BY status = 'running' DESC, queued DESC, rowid DESC LIMIT 1";
-    let Some(turn_id) = tx.one::<TurnId>(last, [thread_id])? else { refuse!("Nothing was said here yet.") };
     let option = |(index, label): (usize, String)| QuestionOption {
         id: (index + 1).to_string(),
         label: label.trim().into(),
         description: None,
     };
     let options: Vec<_> = asked.options.into_iter().enumerate().map(option).collect();
-    let (id, multiple, r#async) = (QuestionId::new(), asked.multiple && options.len() > 1, Some(true));
+    let multiple = asked.multiple && options.len() > 1;
+    let question_id = draw(tx, thread_id, Draw { text, options, allow_text: true, multiple, setting: None })?;
+    Ok(AskAnswer { question_id })
+}
+
+/// What a card of an agent that works on has.
+pub struct Draw {
+    pub text: String,
+    pub options: Vec<QuestionOption>,
+    pub allow_text: bool,
+    pub multiple: bool,
+    pub setting: Option<SettingAsk>,
+}
+
+/// Puts a card in a message of its own, in the turn that runs or under the last one.
+pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> {
+    if tx.get::<Thread>(thread_id)?.archived {
+        refuse!("This conversation is archived: nobody would see the question.");
+    }
+    let last =
+        "SELECT id FROM turns WHERE thread = ?1 ORDER BY status = 'running' DESC, queued DESC, rowid DESC LIMIT 1";
+    let Some(turn_id) = tx.one::<TurnId>(last, [thread_id])? else { refuse!("Nothing was said here yet.") };
+    let Draw { text, options, allow_text, multiple, setting } = card;
+    let (id, r#async) = (QuestionId::new(), Some(true));
     let part = Part::Question {
         question_id: id,
         text: text.clone(),
         options: options.clone(),
-        allow_text: true,
+        allow_text,
         multiple,
         answer: None,
         r#async,
         started_at: None,
         finished_at: None,
+        setting: setting.as_ref().map(serde_json::to_value).transpose()?,
     };
     let head = Head {
         id: MessageId::new(),
@@ -236,14 +283,17 @@ fn ask(tx: &mut Tx, asked: AskParams) -> Result<AskAnswer> {
         created_at: tx.now,
     };
     let place = Place { message: messages::add(tx, head, &[part])?, index: 0 };
+    let created_at = tx.now;
     let question =
-        Question { id, thread_id, turn_id, text, options, allow_text: true, multiple, r#async, created_at: tx.now };
+        Question { id, thread_id, turn_id, text, options, allow_text, multiple, r#async, setting, created_at };
     tx.emit(&Asked(question.clone()));
     push::question(tx, &question)?;
-    team::asked(tx, &question)?;
+    if question.setting.is_none() {
+        team::asked(tx, &question)?;
+    }
     tx.put(&Held { asked: question, ask: String::new(), place })?;
     threads::count_asks(tx, thread_id)?;
-    Ok(AskAnswer { question_id: id })
+    Ok(id)
 }
 
 /// Nobody answers in a conversation that goes away.

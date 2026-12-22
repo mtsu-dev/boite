@@ -467,6 +467,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]
@@ -558,6 +559,7 @@ dependencies = [
  "tokio-rustls",
  "unicode-normalization",
  "yawc",
+ "zeroize",
  "zstd",
 ]
 

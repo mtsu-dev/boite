@@ -327,7 +327,7 @@ fn a_request_waits_for_its_answer() {
         json!([{ "id": "a", "question": "A?", "options": [{ "label": "x" }] }, { "id": "b", "question": "B?" }]);
     let (events, _) = talk.hear([ask("item/tool/requestUserInput", json!({ "questions": questions }))]);
     let asked = |event: &Event| if let Event::Ask(ask) = event { Ask::clone(ask).id } else { panic!("{event:?}") };
-    let given = api::questions::QuestionAnswer { option_ids: vec!["x".into()], text: Some("more".into()) };
+    let given = api::questions::QuestionAnswer { option_ids: vec!["x".into()], text: Some("more".into()), value: None };
     assert_eq!(
         talk.tell(Command::Answer { ask: asked(&events[0]), reply: Reply::Answered(given) }).1,
         [] as [Value; 0]

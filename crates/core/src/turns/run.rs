@@ -13,6 +13,7 @@ use crate::{
     limits,
     messages::{self, Place},
     providers::models,
+    secrets::mask::{Known, Mask},
     snooze, steps,
     store::{Db, Row, Tx},
     tasks, threads, titles, token,
@@ -106,6 +107,8 @@ struct Open {
     thinking: bool,
     text: String,
     since: Time,
+    #[serde(skip)]
+    mask: Mask,
 }
 
 struct Call {
@@ -113,6 +116,8 @@ struct Call {
     since: Option<Time>,
     /// All that is known of it, for as long as it runs.
     running: Option<Tool>,
+    input: Mask,
+    output: Mask,
 }
 
 impl Row for Run {
@@ -216,7 +221,7 @@ impl Run {
             Event::Thinking(text) => self.write(tx, true, text)?,
             Event::Tool(tool) => self.call(tx, *tool)?,
             Event::Input { tool_id, text } => self.input(tx, &tool_id, text)?,
-            Event::Output { tool_id, text } => self.output(tool_id, &text),
+            Event::Output { tool_id, text } => self.output(&tx.app.secrets.known, tool_id, text),
             Event::Part(part) => {
                 let place = self.next(tx)?;
                 self.put(tx, place, &part.0)?;
@@ -340,18 +345,23 @@ impl Run {
     }
 
     fn write(&mut self, tx: &mut Tx, thinking: bool, text: String) -> Result<()> {
-        let thread_id = self.thread;
+        let (thread_id, known) = (self.thread, &tx.app.secrets.known);
         if let Some(Writing { id, open: Some(open), .. }) = &mut self.writing
             && open.thinking == thinking
         {
             let (message_id, part_index) = (*id, open.index);
+            let text = open.mask.over(known, text);
+            if text.is_empty() {
+                return Ok(());
+            }
             open.text.push_str(&text);
             tx.emit(&Delta { thread_id, message_id, part_index, text: text.clone() });
             tx.live(move |live| live.edit(thread_id).append(message_id, part_index, &text));
             return Ok(());
         }
         let Place { index, .. } = self.next(tx)?;
-        let open = Open { index, thinking, text, since: tx.now };
+        let mut mask = Mask::default();
+        let open = Open { index, thinking, text: mask.over(known, text), since: tx.now, mask };
         let part = open.part(None);
         self.writing(tx)?.open = Some(open);
         self.step(tx, index, &part)?;
@@ -361,7 +371,8 @@ impl Run {
     /// The text that grew is complete: the journal gets it.
     fn settle(&mut self, tx: &mut Tx) -> Result<()> {
         let Some(writing) = &mut self.writing else { return Ok(()) };
-        let Some(open) = writing.open.take() else { return Ok(()) };
+        let Some(mut open) = writing.open.take() else { return Ok(()) };
+        open.text += &open.mask.rest(&tx.app.secrets.known);
         let place = Place { message: writing.message, index: open.index };
         let now = tx.now;
         self.put(tx, place, &open.part(Some(now)))
@@ -395,7 +406,7 @@ impl Run {
         }
         let writing = self.writing(tx)?;
         writing.unseen.remove(&id);
-        writing.calls.insert(id, Call { index: place.index, since, running: runs.then_some(tool) });
+        writing.calls.insert(id, Call::new(place.index, since, runs.then_some(tool)));
         Ok(())
     }
 
@@ -404,8 +415,8 @@ impl Run {
         let thread_id = self.thread;
         let Some(writing) = &mut self.writing else { return Ok(()) };
         let message_id = writing.id;
-        let Some(Call { index, running: Some(tool), .. }) = writing.calls.get_mut(id) else { return Ok(()) };
-        let part_index = *index;
+        let Some(Call { index, running: Some(tool), input, .. }) = writing.calls.get_mut(id) else { return Ok(()) };
+        let (part_index, more) = (*index, input.over(&tx.app.secrets.known, more));
         if let Some(text) = &mut tool.input_text {
             text.push_str(&more);
             tx.emit(&Delta { thread_id, message_id, part_index, text: more.clone() });
@@ -418,11 +429,11 @@ impl Run {
     }
 
     /// A call that runs says more. The clients are [shown](Self::show) it now and then, the journal only the end of it.
-    fn output(&mut self, id: String, more: &str) {
+    fn output(&mut self, known: &Known, id: String, more: String) {
         let Some(writing) = &mut self.writing else { return };
-        if let Some(Call { running: Some(tool), .. }) = writing.calls.get_mut(&id) {
+        if let Some(Call { running: Some(tool), output: mask, .. }) = writing.calls.get_mut(&id) {
             let output = tool.output.get_or_insert_default();
-            output.push_str(more);
+            output.push_str(&mask.over(known, more));
             if output.len() > 2 * TAIL {
                 output.drain(..output.ceil_char_boundary(output.len() - TAIL));
                 tool.output_deferred = Some(true);
@@ -457,11 +468,13 @@ impl Run {
 
     /// The process has nothing more to say in this turn, whether it said so or not.
     pub fn end(&mut self, tx: &mut Tx, turn: TurnId, how: End) -> Result<()> {
-        let calls = self
-            .writing
-            .iter_mut()
-            .flat_map(|writing| writing.calls.values_mut())
-            .filter_map(|call| call.running.take());
+        let calls = self.writing.iter_mut().flat_map(|writing| writing.calls.values_mut()).filter_map(|call| {
+            let mut tool = call.running.take()?;
+            if call.output.holds() {
+                *tool.output.get_or_insert_default() += &call.output.rest(&tx.app.secrets.known);
+            }
+            Some(tool)
+        });
         for tool in calls.collect::<Vec<_>>() {
             // Either it was left running, or the agent never came back from it.
             let is_left = self.background.iter().any(|left| left.task.tool_id.as_ref() == Some(&tool.tool_id));
@@ -522,9 +535,15 @@ fn account(db: &Db, turn: TurnId) -> Result<Account> {
 fn calls(db: &Db, message: i64) -> Result<HashMap<String, Call>> {
     let known = |(index, tool): (usize, Tool)| {
         let (since, runs) = (tool.started_at, tool.status == ToolStatus::Running);
-        (tool.tool_id.clone(), Call { index, since, running: runs.then_some(tool) })
+        (tool.tool_id.clone(), Call::new(index, since, runs.then_some(tool)))
     };
     Ok(messages::calls(db, message)?.into_iter().map(known).collect())
+}
+
+impl Call {
+    fn new(index: usize, since: Option<Time>, running: Option<Tool>) -> Self {
+        Self { index, since, running, input: Mask::default(), output: Mask::default() }
+    }
 }
 
 impl Open {

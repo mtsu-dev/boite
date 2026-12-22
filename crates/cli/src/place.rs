@@ -1,12 +1,11 @@
-//! Where an agent is, and what is around it: `where`, `projects`, `settings`, `state`.
+//! Where an agent is, and what is around it: `where`, `projects`, `state`.
 
 use crate::commands::{Boite, Said};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use api::{
     Empty,
     agent::{InboxRow, Known, OwnParams, Projects, Reading, State, StateParams, Where},
     projects::{Add, AddParams, List, Project},
-    settings,
 };
 
 pub async fn here(boite: Boite) -> Result<Said> {
@@ -55,19 +54,6 @@ pub async fn add(boite: Boite) -> Result<Said> {
         format!("git: {}", if project.repository { "yes" } else { "no" }),
     ];
     Said::new(lines, &project)
-}
-
-pub async fn settings(boite: Boite) -> Result<Said> {
-    boite.no_more_than(1)?;
-    let mut all = serde_json::to_value(boite.call::<settings::Get>(Empty {}).await?)?;
-    let all = all.as_object_mut().context("the settings are not an object")?;
-    if let Some(key) = boite.args.words.first() {
-        all.retain(|name, _| name == key);
-        if all.is_empty() {
-            anyhow::bail!("there is no setting {key}: boite settings lists them");
-        }
-    }
-    Said::new(all.iter().map(|(name, value)| format!("{name} {value}")), all)
 }
 
 /// One part of what the user sees, or all that this version keeps.

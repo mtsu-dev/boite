@@ -7,7 +7,7 @@ use super::{family, refuse_busy, row, shown};
 use crate::{
     asks, attachments, checkpoints,
     error::{Error, Result, refuse},
-    goals, incognito, messages,
+    goals, incognito, messages, secrets,
     settings::settings,
     store::{Tx, View},
     terminals,
@@ -57,6 +57,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
             turns::stop_all(tx, id)?;
             turns::review(tx, id);
             terminals::close_all(tx, id);
+            secrets::conversation_over(tx, id)?;
         }
     } else {
         turns::read_letters(tx, thread_id)?;
@@ -94,6 +95,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
         goals::pause(tx, id)?;
         turns::cut(tx, id)?;
         asks::close_all(tx, id)?;
+        secrets::conversation_over(tx, id)?;
         terminals::close_all(tx, id);
         // Or it would leave again the moment it comes back.
         let thread = Thread { archived, done_at: None, snoozed_until: None, ..tx.get(id)? };

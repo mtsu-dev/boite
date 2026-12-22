@@ -1,7 +1,7 @@
 //! The commands an agent and its owner type. A new one is a function in the file of its family, and its line in
 //! [`COMMANDS`], which also is the help.
 
-use crate::{args::Args, ask, delegate, place, pulls, show, threads, todos};
+use crate::{args::Args, ask, delegate, place, pulls, secrets, settings, show, threads, todos};
 use anyhow::{Context, Result, anyhow, bail};
 use api::{Method, ThreadId, agent::env as names};
 use client::Client;
@@ -69,6 +69,12 @@ const COMMANDS: &[Command] = commands! {
     "pr watch" "[url|number]" [] pulls::watch, "wake on checks, reviews, comments, conflicts or queue removal; end your turn";
     "pr unwatch" "[url|number]" [] pulls::unwatch, "stop one watch, or all of this thread";
     "pr review" "<url>" [] pulls::review, "checks, comments and reviews of a linked one (owner only)";
+    "secret list" "" [] secrets::list, "the keys this thread holds: reference, name, how long";
+    "secret ask" "<NAME> --why <reason> [--placeholder <example>] [--timeout <minutes>]" ["--why" "--placeholder" "--timeout"] secrets::ask, "ask the user for a key on a card and wait: saved <ref>, declined, cancelled or timed_out";
+    "secret write" "<ref> --env-file <path> --key <VAR> [--allow-unignored]" ["--env-file" "--key" "--allow-unignored"] secrets::write, "put VAR=<value> in a file of this thread that git ignores";
+    "secret run" "<ref> --as <VAR> -- <command> [args...]" ["--as"] secrets::run, "run a command with the value in the variable VAR; what it prints is masked";
+    "secret pipe" "<ref> [--check <arg>] -- <command> [args...]" ["--check"] secrets::pipe, "run a command that reads the value; --check runs it with <arg> and nothing to read first";
+    "secret revoke" "<ref>" [] secrets::revoke, "erase a key once you no longer need it";
     "task" "[list]" [] todos::tasks, "your task list";
     "task add" "<text>" [] todos::add_task, "add a task (id t1, t2, ...)";
     "task start" "<id>" [] todos::start, "you work on it now";
@@ -78,19 +84,25 @@ const COMMANDS: &[Command] = commands! {
     "todo" "[list]" [] todos::list, "the cards of this project";
     "todo add" "<text>" [] todos::add, "add a card for the user";
     "todo claim" "<id>" [] todos::claim, "mark a card finished, awaiting the user";
-    "settings" "[key]" [] place::settings, "the settings of Boite and their values (owner only)";
+    "settings" "[key|page]" [] settings::list, "the settings of Boite and their values: for an agent, those it may ask about";
+    "settings request" "<key> <value> --why <reason>" ["--why"] settings::request, "ask the user to change one on a card: the outcome arrives as a message";
+    "settings open" "<page>[#card] --why <reason>" ["--why"] settings::open, "point the user at a page of the settings";
     "state" "[version|inbox]" [] place::state, "what the user sees in Boite, read-only";
 };
 
 /// What a command answers: lines to read, or with `--json` the value they were made from.
 pub struct Said {
-    lines: Vec<String>,
-    value: Value,
+    pub output: String,
+    pub errors: String,
+    /// What this process ends with.
+    pub code: i32,
+    pub value: Value,
 }
 
 impl Said {
     pub fn new(lines: impl IntoIterator<Item = String>, value: &impl Serialize) -> Result<Self> {
-        Ok(Self { lines: lines.into_iter().collect(), value: serde_json::to_value(value)? })
+        let output = lines.into_iter().map(|line| line + "\n").collect();
+        Ok(Self { output, errors: String::new(), code: 0, value: serde_json::to_value(value)? })
     }
 }
 
@@ -137,17 +149,16 @@ pub fn run(typed: Vec<String>) -> ExitCode {
         let json = args.has("--json");
         Ok((answer(args)?, json))
     });
-    let text = match answered {
-        Ok((Said { value, .. }, true)) => value.to_string(),
-        Ok((Said { lines, .. }, false)) => lines.join("\n"),
-        Err(error) => {
-            eprintln!("error: {error:#}");
-            return ExitCode::FAILURE;
-        }
+    let (output, errors, code) = match answered {
+        Ok((Said { value, code, .. }, true)) => (format!("{value}\n"), String::new(), code),
+        Ok((Said { output, errors, code, .. }, false)) => (output, errors, code),
+        Err(error) => (String::new(), format!("error: {error:#}\n"), 1),
     };
     // Whoever reads may have had enough, as `head` does.
-    let _ = writeln!(io::stdout(), "{text}");
-    ExitCode::SUCCESS
+    let _ = io::stdout().write_all(output.as_bytes());
+    let _ = io::stderr().write_all(errors.as_bytes());
+    // Some systems keep only the last byte of it: none of those of a failure may look like a success.
+    ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
 
 fn answer(mut args: Args) -> Result<Said> {

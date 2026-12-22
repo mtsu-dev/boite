@@ -8,6 +8,7 @@ use crate::{
     json::split,
     none,
     questions::{QuestionAnswer, QuestionOption},
+    secrets::{CardStatus, Lifetime},
     steps::Deed,
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -96,6 +97,22 @@ pub enum Part {
         started_at: Option<Time>,
         #[serde(default, skip_serializing_if = "none")]
         finished_at: Option<Time>,
+        /// The [`SettingAsk`](crate::settings::SettingAsk) it is about, or one of an older Boite that is not known here.
+        #[serde(default, skip_serializing_if = "none")]
+        setting: Option<Value>,
+    },
+    /// Its ids are plain text: those of an older Boite look otherwise.
+    SecretRequest {
+        request_id: String,
+        name: String,
+        reason: String,
+        placeholder: Option<String>,
+        status: CardStatus,
+        r#ref: Option<String>,
+        #[serde(default, skip_serializing_if = "none")]
+        expires_at: Option<Time>,
+        #[serde(default, skip_serializing_if = "none")]
+        lifetime: Option<Lifetime>,
     },
     Compaction {
         trigger: Trigger,

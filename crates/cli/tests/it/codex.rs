@@ -195,7 +195,7 @@ async fn codex_edits_asks_and_changes_its_ways() {
     decide(&mut core, Decision::Deny).await;
     let asked = core.hear::<questions::Asked>(|_| true).await.0;
     assert_eq!(asked.text, "Which one?");
-    let answer = questions::QuestionAnswer { option_ids: vec![asked.options[1].id.clone()], text: None };
+    let answer = questions::QuestionAnswer { option_ids: vec![asked.options[1].id.clone()], text: None, value: None };
     core.call::<questions::Answer>(questions::AnswerParams { thread_id: thread.id, question_id: asked.id, answer })
         .await;
     done(&mut core, turn.id).await;

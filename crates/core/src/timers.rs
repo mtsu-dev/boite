@@ -8,7 +8,7 @@ use crate::{
     error::{Error, Result, log},
     goals, limits,
     providers::updates,
-    pulls, snooze,
+    pulls, secrets, snooze,
     store::Tx,
     team, threads, turns, worktrees,
 };
@@ -59,6 +59,8 @@ pub enum Timer {
     Updates,
     /// Somebody wants to hear of a plan that is nearly used up.
     Limits,
+    /// A card for a key waited too long, or a key was lent for long enough.
+    Secrets,
 }
 
 impl Timer {
@@ -84,6 +86,7 @@ impl Timer {
             Self::Settled(thread) => pulls::settled(tx, thread),
             Self::Updates => updates::due(tx),
             Self::Limits => limits::due(tx),
+            Self::Secrets => secrets::review(tx),
         }
     }
 }
