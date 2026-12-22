@@ -3,8 +3,8 @@
 use super::{TABS, failed, profiles};
 use crate::{
     App,
+    disk::write_private,
     error::{Result, log},
-    server::write_private,
 };
 use ::browser::{Chrome, Tab, Told};
 use api::ThreadId;
