@@ -179,7 +179,7 @@ async fn take_back(app: &'static App, cwd: &Path, turns: &[TurnId]) -> Result<Op
     // One that ended this very moment is still being noted. Later, what changed since would be taken for its work.
     if let Some(last) = turns.last()
         && let Some(ended) = app.read(|view| view.find::<Turn>(*last))?.and_then(|turn| turn.finished_at)
-        && Time::now().0 - ended.0 < PATIENCE.as_millis() as i64
+        && Time::now() - ended < PATIENCE
     {
         after(app, *last).await;
     }

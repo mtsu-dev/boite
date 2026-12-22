@@ -33,7 +33,7 @@ pub fn remember(tx: &mut Tx, request: Option<&str>, made: impl ToSql) -> Result<
 
 /// Forgets the requests nobody will repeat any more.
 pub fn forget_requests(tx: &mut Tx) -> Result<()> {
-    let old = Time(tx.now.0 - REPEATED.as_millis() as i64);
+    let old = tx.now - REPEATED;
     tx.execute("DELETE FROM requests WHERE at <= ?1", [old])?;
     match tx.one::<Time>("SELECT at FROM requests ORDER BY at LIMIT 1", [])? {
         Some(oldest) => timers::set(tx, &Timer::Requests, oldest + REPEATED),

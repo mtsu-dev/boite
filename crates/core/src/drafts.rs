@@ -190,7 +190,7 @@ fn save(tx: &mut Tx, record: &mut Record) -> Result<()> {
     if record.value.is_none() {
         // Those of the conversations go with them.
         let old = "DELETE FROM drafts WHERE id < 'inputs/' AND data ->> 'value' IS NULL AND data ->> 'updatedAt' <= ?1";
-        tx.execute(old, [tx.now.0 - REPEATED.as_millis() as i64])?;
+        tx.execute(old, [tx.now - REPEATED])?;
     }
     tx.emit(&Updated(record.clone()));
     Ok(())

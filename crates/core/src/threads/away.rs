@@ -191,7 +191,7 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
     ];
     let mut next: Option<Time> = None;
     for (days, kind, leave) in kinds.into_iter().filter(|(days, ..)| *days > 0) {
-        let before = Time(tx.now.0 - (DAY * days).as_millis() as i64);
+        let before = tx.now - DAY * days;
         for id in tx.all(&format!("SELECT id FROM ({kind}) WHERE at <= ?1"), [before], |row| row.get(0))? {
             leave(tx, id)?;
         }
