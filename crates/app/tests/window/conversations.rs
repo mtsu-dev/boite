@@ -109,7 +109,9 @@ fn a_person_stops_an_answer_and_begins_a_conversation() {
 #[test]
 fn a_person_finds_a_conversation_by_what_was_said() {
     let Some(core) = Core::start("search") else { return };
-    core.conversation("Rewrite the parser", "The word is pamplemousse");
+    let parser = core.conversation("Rewrite the parser", "The word is pamplemousse");
+    // The window asks once, and the core finds what is written by then.
+    core.rests(parser);
     core.conversation("Another one", "Something else");
     let mut window = core.window();
     window.click("Another one");

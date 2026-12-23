@@ -5,7 +5,7 @@
 
 use api::{
     ThreadId, accounts, projects,
-    threads::{self, CreateParams, Thread},
+    threads::{self, CreateParams, Thread, ThreadStatus},
     turns::{self, StartParams},
 };
 use app::{App, Words};
@@ -152,6 +152,14 @@ impl Core {
     fn threads(&self) -> Vec<Thread> {
         let all = self.runtime.block_on(self.client.call::<threads::List>(&threads::ListParams::default())).unwrap();
         all.read().unwrap()
+    }
+
+    /// Waits for the end of an answer.
+    fn rests(&self, id: ThreadId) {
+        let runs = |thread: &Thread| thread.id == id && thread.status != ThreadStatus::Idle;
+        while self.threads().iter().any(runs) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 
     fn window(&self) -> Window<'_> {
