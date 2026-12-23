@@ -5,10 +5,12 @@
 
 mod live;
 mod outbox;
+mod pace;
 mod stream;
 
 pub use live::{Live, Running};
 pub use outbox::{Frame, Outgoing, Slot};
+pub use pace::Pace;
 pub use stream::{Changed, Ear, Look, Piece};
 
 use crate::Caller;
@@ -101,7 +103,12 @@ impl Client {
         // What everybody hears is not about the conversation of an agent.
         let open =
             matches!(audience, Audience::Everyone | Audience::Members(_)) && !matches!(self.caller, Caller::Agent(_));
-        (open || self.is_plugin || self.watched.contains(&audience))
+        let watches = |audience| self.watched.contains(&audience);
+        let is_open = match audience {
+            Audience::Family(child, parent) => [child, parent].map(Audience::Watchers).into_iter().any(watches),
+            _ => watches(audience),
+        };
+        (open || self.is_plugin || is_open)
             && match self.caller {
                 Caller::Plugin(plugin) => plugin.granted.meets(Permissions::hearing(event)),
                 caller => caller.may(hearers),

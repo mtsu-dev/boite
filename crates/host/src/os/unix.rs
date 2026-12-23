@@ -1,11 +1,11 @@
 //! Linux and macOS.
 
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 use super::linux as system;
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 use super::macos as system;
 
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 pub use system::mouse;
 pub(super) mod family;
 mod files;

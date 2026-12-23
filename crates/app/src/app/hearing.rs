@@ -27,7 +27,13 @@ use egui::Context;
 impl App {
     pub(super) fn hear(&mut self, ctx: &Context, news: News) {
         match news {
-            News::Store(change) => self.store.apply(change),
+            News::Store(change) => {
+                let asks = self.store.asks_anew(&change);
+                self.store.apply(change);
+                if asks {
+                    self.requests();
+                }
+            }
             News::Said(thread, said) => self.store.said(thread, said),
             News::Connected(machine) => self.connected(machine),
             News::Refused(reason) => self.store.problem = Some(reason),

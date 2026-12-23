@@ -517,7 +517,7 @@ export class ProcRegistry {
 
     if (entry.untraced) return;
     // The trace row only: a copy in the event log would be read by nothing.
-    traceWrite(this.#bus, threadId, () => this.#journal.putProcess(record));
+    traceWrite(this.#journal, this.#bus, threadId, () => this.#journal.putProcess(record));
     this.#bus.emit('process.started', { ...record });
   }
 
@@ -723,7 +723,7 @@ export class ProcRegistry {
       this.#sweepTimers.delete(threadId);
       this.sweepOrphans(threadId);
       // A finished turn bounds the thread's trace too (journal/processes.ts).
-      if (!this.#journal.isClosed()) traceWrite(this.#bus, threadId, () => this.#journal.pruneProcesses(threadId));
+      if (!this.#journal.isClosed()) traceWrite(this.#journal, this.#bus, threadId, () => this.#journal.pruneProcesses(threadId));
     }, this.#orphanGraceMs);
     timer.unref();
     this.#sweepTimers.set(threadId, timer);
@@ -798,7 +798,7 @@ export class ProcRegistry {
       if (fromJob.ioBytes !== null) record.ioBytes = fromJob.ioBytes;
     }
     if (entry.untraced) return;
-    traceWrite(this.#bus, threadId, () => this.#journal.finishProcess(record));
+    traceWrite(this.#journal, this.#bus, threadId, () => this.#journal.finishProcess(record));
 
     this.#bus.emit('process.exited', { ...record });
   }
@@ -825,7 +825,7 @@ export class ProcRegistry {
       // The thread's Job Object too: an id minted per call would otherwise hold
       // one kernel handle for the life of the core.
       this.platform.forget(threadId);
-      if (!this.#journal.isClosed()) traceWrite(this.#bus, threadId, () => { this.#journal.forgetProcessesWithoutThread(threadId); this.#journal.pruneProcesses(threadId); });
+      if (!this.#journal.isClosed()) traceWrite(this.#journal, this.#bus, threadId, () => { this.#journal.forgetProcessesWithoutThread(threadId); this.#journal.pruneProcesses(threadId); });
     }, this.#forgetDelayMs);
     timer.unref();
     this.forgetTimers.set(threadId, timer);

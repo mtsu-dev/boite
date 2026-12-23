@@ -159,12 +159,15 @@ pub struct SetActivityParams {
     pub attachments: Vec<Attachment>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewGoal {
     pub objective: String,
     #[serde(default)]
     pub only_if_missing: bool,
+    /// Others were to say when it is reached: older apps still ask for that, and nothing does it any more.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub review: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -253,7 +256,7 @@ impl Typed {
         let body = body.trim();
         Some(match name {
             "goal" if body.is_empty() => Err("Say what is to be reached: /goal every test passes"),
-            "goal" => Ok(Self::Goal(NewGoal { objective: body.into(), only_if_missing: false })),
+            "goal" => Ok(Self::Goal(NewGoal { objective: body.into(), ..NewGoal::default() })),
             "goal2" | "goal-reviewed" => Err("Reviewed goals were removed. Use /goal followed by an objective."),
             "loop" => paced(body).map(Self::Loop).ok_or("Say how often, then what: /loop 5m look at the checks"),
             _ => return None,
@@ -321,7 +324,7 @@ mod tests {
         for other in ["/goals win", "see /goal", "goal", "/", ""] {
             assert_eq!(Typed::read(other), None, "{other}");
         }
-        let goal = NewGoal { objective: "win\nthe race".into(), only_if_missing: false };
+        let goal = NewGoal { objective: "win\nthe race".into(), ..NewGoal::default() };
         assert_eq!(Typed::read("/goal\twin\nthe race\n"), Some(Ok(Typed::Goal(goal))));
     }
 }

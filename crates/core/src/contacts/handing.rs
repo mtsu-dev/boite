@@ -38,7 +38,7 @@ const SOON: Duration = Duration::from_secs(1);
 /// The same after it failed, at first and at most. The other machine may just not know yet that it is the one.
 const AGAIN: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(10 * 60)];
 /// The same for a contact that does not reach the other machine: it may be on a network where it never will.
-const FAR: [Duration; 2] = [Duration::from_secs(10 * 60), Duration::from_secs(6 * 60 * 60)];
+pub const FAR: [Duration; 2] = [Duration::from_secs(10 * 60), Duration::from_secs(6 * 60 * 60)];
 /// How a refusal begins that says so.
 const UNREACHABLE: &str = "unreachable";
 

@@ -1,14 +1,14 @@
 //! A conversation that changes accounts, and comes back to one.
 
 use super::{said, turns};
-use crate::core::{Core, Folder, holds};
+use crate::core::{Core, Folder, commands, holds};
 use api::{
     AccountId, ThreadId,
     accounts::{Add, AddParams},
     branches::{PointParams, Rewind, RewindParams},
     messages::Role,
     questions::Asked,
-    threads::{AfterSwitch, PreviewAccountSwitch, SwitchParams, Update},
+    threads::{AfterSwitch, Compact, PreviewAccountSwitch, SwitchParams, Update},
     turns::{Given, Steer, Switched, TurnStatus},
 };
 use serde_json::json;
@@ -92,6 +92,24 @@ async fn what_an_account_missed_is_told_until_it_answers() {
 }
 
 #[tokio::test]
+async fn a_summary_is_no_answer_to_what_was_cut_before_it() {
+    let folder = Folder::new();
+    let (mut core, thread, first, second) = begin(&folder).await;
+    core.turn(thread, "blue widgets").await;
+    let cut = core.prompt(thread, "/ask Which one?").await;
+    core.hear::<Asked>(|_| true).await;
+    core.stop_turn(&cut).await;
+    let compact = core.ask::<Compact>(json!({ "threadId": thread })).await;
+    assert_eq!(core.finished(compact.id).await.status, TurnStatus::Done);
+    core.change(thread, json!({ "accountId": second })).await;
+    core.change(thread, json!({ "accountId": first })).await;
+    let told = core.answer(thread, "back").await;
+    holds(&told, &["User: /ask Which one?", "\nback"]);
+    assert!(!told.contains("blue widgets"), "it answered that one: {told}");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn an_account_with_too_much_to_catch_up_on_starts_anew() {
     let folder = Folder::new();
     let (mut core, thread, first, second) = begin(&folder).await;
@@ -112,12 +130,40 @@ async fn an_account_with_too_much_to_catch_up_on_starts_anew() {
     // The turn that the session ended with is no longer in the conversation.
     let message_id = core.messages(thread).await.into_iter().filter(|it| it.head.role == Role::User).nth(1);
     let point = PointParams { thread_id: thread, message_id: message_id.unwrap().head.id };
-    core.call::<Rewind>(RewindParams { point, keep: true }).await;
+    core.call::<Rewind>(RewindParams { point, keep: true, images: false }).await;
     let back = core.change(thread, json!({ "accountId": first })).await;
     assert_eq!(back.session_id, None);
     let told = core.answer(thread, "back").await;
     holds(&told, &[ALL, "User: kept"]);
     assert!(!told.contains("taken out"), "{told}");
+    core.stop().await;
+}
+
+/// It would believe that a call gave nothing, or that nothing was said.
+#[tokio::test]
+async fn a_new_agent_is_told_what_the_calls_gave_and_how_to_read_the_rest() {
+    let folder = Folder::new();
+    let (mut core, thread, first, second) = begin(&folder).await;
+    let (short, long) = ("ab".repeat(300), format!("{}needle{}", "c".repeat(4000), "d".repeat(4000)));
+    for gives in [&short, &long] {
+        core.turn(thread, &format!("/tool {gives}")).await;
+    }
+    core.change(thread, json!({ "accountId": second })).await;
+    let told = core.answer(thread, "go on").await;
+    holds(&told, &[&format!(": {short}]")]);
+    let read = told.split("read it whole with: boite ").nth(1).and_then(|rest| rest.split(']').next()).unwrap();
+    holds(&core.answer(thread, &commands([read])).await, &["needle"]);
+
+    for _ in 0..6 {
+        core.turn(thread, &format!("{}\n/say Noted.", "x".repeat(11_500))).await;
+    }
+    core.change(thread, json!({ "accountId": first })).await;
+    let told = core.answer(thread, "back").await;
+    let left_out = told.split("messages are left out here").nth(1).and_then(|rest| rest.split(']').next()).unwrap();
+    let last = left_out.rsplit(' ').next().unwrap();
+    holds(left_out, &[&format!("boite threads read {thread} --entry <id>"), &format!("Assistant {last}")]);
+    let said = core.answer(thread, &commands([format!("threads read {thread} --entry {last}")])).await;
+    holds(&said, &["assistant:", "needle"]);
     core.stop().await;
 }
 
@@ -146,5 +192,23 @@ async fn a_turn_stays_with_the_account_it_was_asked_for() {
     holds(&told, &[SINCE, "User: next"]);
     assert!(!told.contains("Which one?"), "it was there: {told}");
     assert_eq!((turns(&core, thread).await.len(), said(&core, thread).await.len()), (3, 6));
+    core.stop().await;
+}
+
+/// Somebody who chose another account by mistake, and takes it back, as the agent works.
+#[tokio::test]
+async fn a_turn_stays_in_the_session_that_its_conversation_comes_back_to() {
+    let folder = Folder::new();
+    let (mut core, thread, first, second) = begin(&folder).await;
+    core.turn(thread, "blue widgets\n/context 1200").await;
+    let turn = core.prompt(thread, "/ask Which one?\n/context 2400").await;
+    let Asked(asked) = core.hear::<Asked>(|_| true).await;
+    core.change(thread, json!({ "accountId": second })).await;
+    let back = core.change(thread, json!({ "accountId": first, "requireSavedSession": true })).await;
+    assert_eq!(back.context.unwrap().tokens, 1200);
+    core.reply(&asked, "this one").await;
+    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+    assert_eq!(core.row(thread).await.context.unwrap().tokens, 2400);
+    assert_eq!(core.answer(thread, "go on").await, "go on", "it was there");
     core.stop().await;
 }

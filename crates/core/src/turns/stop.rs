@@ -30,7 +30,7 @@ pub fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopPar
         talk::stopped(tx, thread_id)?;
         pulls::stop(tx, thread_id)?;
         stop(tx, turn)?;
-        return Ok(Stopped { stopped: true, pending: None });
+        return Ok(Stopped { stopped: true, pending: team::far::unheard(tx, thread_id, None)? });
     }
     let team = turns.is_empty() && team::stopped(tx, thread_id)?;
     let is_all = turns.is_empty() && expected_turn_id.is_none();
@@ -39,7 +39,7 @@ pub fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopPar
         talk::stopped(tx, thread_id)?;
     }
     let rest = is_all && stop_rest(tx, thread_id)?;
-    Ok(Stopped { stopped: team || rest, pending: None })
+    Ok(Stopped { stopped: team || rest, pending: team::far::unheard(tx, thread_id, None)? })
 }
 
 /// Ends a turn, or has the agent that works on it do so.
@@ -111,7 +111,11 @@ pub fn stop_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 
 /// A person gives up what was planned.
 pub fn cancel(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Cancelled> {
-    let Some(retry) = tx.get::<Thread>(thread_id)?.retry else { return Ok(Cancelled { cancelled: false }) };
+    let Thread { retry, recovery, .. } = tx.get(thread_id)?;
+    if let Some(cut) = recovery {
+        resume::note(tx, thread_id, |trouble| trouble.let_be = Some(cut.turn_id))?;
+    }
+    let Some(retry) = retry else { return Ok(Cancelled { cancelled: false }) };
     if retry.kind != RetryKind::Capacity {
         stay(tx, retry.turn_id)?;
     } else {

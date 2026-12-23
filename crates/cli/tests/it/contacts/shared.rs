@@ -136,7 +136,9 @@ async fn belong_together(host: Person, mut guest: Person) {
     let found = ada.core().ask::<AsItIs<Search>>(search).await;
     assert_eq!(of_bob(&found), Some(json!(["title", "chat"])));
 
-    // The agents find each other as before, through the association now.
+    // The agents find each other as before, through the association now. It has a rule of its own: how far they reach
+    // otherwise says nothing of it.
+    ada.core().set(json!({ "coordinationReach": "project" })).await;
     let found = ada.core().call::<AsItIs<ListContacts>>(ada.at()).await;
     let bobs = &found["agents"][0];
     assert_eq!((&bobs["threadId"], &bobs["sharedThread"]["project"]), (&json!(bob.thread), &bob.place()));

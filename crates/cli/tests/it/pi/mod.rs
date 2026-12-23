@@ -1,12 +1,13 @@
 //! pi: a small one of ours that keeps its conversations as the real one does, and the real one with a model of ours
 //! behind it.
 
+mod pictures;
 mod real;
 
 pub use real::Set;
 
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, repository, soon},
     providers::describe,
 };
 use api::{
@@ -16,7 +17,7 @@ use api::{
     messages::Role,
     providers::{Probe, ProbeParams},
     threads::Update,
-    turns::TurnStatus,
+    turns::{Switched, TurnStatus},
 };
 use serde_json::json;
 use std::{env, fs, os::unix::fs::PermissionsExt};
@@ -152,6 +153,55 @@ async fn a_conversation_with_pi_is_kept_continued_and_branched() {
     let started = fs::read_to_string(folder.path().join("home/started")).unwrap();
     assert!(started.lines().last().unwrap().contains("--no-session"), "{started}");
     assert!(!kept(hidden.id).exists());
+}
+
+#[tokio::test]
+async fn a_copy_in_a_worktree_goes_on_with_what_pi_knew() {
+    let folder = Folder::new();
+    repository(&folder);
+    let mut core = Core::start_with(&folder, [install(&folder, PROGRAM)]).await;
+    let thread = core.thread_with(&folder, "pi").await;
+    core.change(thread.id, json!({ "model": "a/b" })).await;
+    assert_eq!(core.answer(thread.id, "one").await, "1 on b");
+    let answer = core.said_by(Role::Assistant, thread.id).await[0];
+    let point = json!({ "threadId": thread.id, "messageId": answer, "worktree": true });
+    let copy = core.ask::<Fork>(point).await.read().unwrap();
+    assert!(copy.cwd != thread.cwd);
+    assert_eq!(copy.fork_origin.unwrap().mode, Memory::Native);
+    core.subscribe(copy.id).await;
+    assert_eq!(core.answer(copy.id, "two").await, "2 on b");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_turn_starts_on_the_effort_that_pi_was_told_with_its_prompt() {
+    let folder = Folder::new();
+    let slow = PROGRAM.replacen("get_state)\n", "get_state)\nwhile [ -e \"$HOME/slow\" ]; do sleep 0.1; done\n", 1);
+    let mut core = Core::start_with(&folder, [install(&folder, &slow)]).await;
+    let thread = core.thread_with(&folder, "pi").await.id;
+    core.change(thread, json!({ "model": "a/b", "effort": "low" })).await;
+    core.turn(thread, "one").await;
+    let (home, wait) = (folder.path().join("home"), folder.path().join("home/slow"));
+    let started = || fs::read_to_string(home.join("started")).unwrap().lines().count();
+
+    for (before, sent) in [("high", "medium"), ("high", "low")] {
+        core.change(thread, json!({ "effort": before })).await;
+        let known = started();
+        fs::write(&wait, "").unwrap();
+        let turn = core.prompt(thread, "two").await;
+        soon("pi starts", async || started() > known).await;
+        core.change(thread, json!({ "effort": sent })).await;
+        let told = core.hear::<Switched>(|_| true).await;
+        assert_eq!((told.turn_id, told.effort), (turn.id, Some(Some(sent.into()))));
+        fs::remove_file(&wait).unwrap();
+        let done = core.finished(turn.id).await;
+        assert_eq!((done.execution.effort.as_deref(), done.execution.started_on), (Some(sent), None));
+        let sides = done.switched.map(|switch| (switch.from.effort.unwrap(), switch.to.effort.unwrap()));
+        assert_eq!(sides, (sent != "low").then(|| ("low".into(), sent.into())), "what the turn before it was on");
+        core.change(thread, json!({ "effort": "low" })).await;
+        core.turn(thread, "three").await;
+    }
+    core.stop().await;
 }
 
 #[tokio::test]

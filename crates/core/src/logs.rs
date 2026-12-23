@@ -17,7 +17,7 @@
 
 pub mod story;
 
-use crate::{App, token, veil};
+use crate::{App, files::modified, token, veil};
 use api::{
     Time,
     logs::{Data, Level, Line, LogFile, Origin, Record},
@@ -44,6 +44,10 @@ use tokio::{sync::oneshot, task::spawn_blocking};
 
 /// The file that grows, and the one before it. The older one goes when this one is as large as it may be.
 const FILES: [&str; 2] = ["core.ndjson", "core.old.ndjson"];
+/// How many files, numbered from the newest, hold the log of the Boite before this program, and how many that of the
+/// window of the desktop app. Both write the lines of this one.
+const BEFORE: usize = 8;
+const SHELL: usize = 4;
 const LARGEST: u64 = 8 << 20;
 /// How many lines are at hand.
 const LAST: usize = 1000;
@@ -67,6 +71,8 @@ struct Log {
     run: String,
     count: u64,
     last: VecDeque<Arc<Record>>,
+    /// How many of those, the newest, the disk did not take yet.
+    unwritten: usize,
     folder: PathBuf,
     /// The one that grows, and how large it is.
     file: Option<(File, u64)>,
@@ -78,7 +84,7 @@ pub fn start(app: &'static App) -> io::Result<()> {
     let folder = folder(app);
     fs::create_dir_all(&folder)?;
     let run = token::id::<12>("run_");
-    let mut log = Log { app, run, count: 0, last: VecDeque::new(), folder, file: None };
+    let mut log = Log { app, run, count: 0, last: VecDeque::new(), unwritten: 0, folder, file: None };
     let (writer, tasks) = sync_channel::<Task>(WAITING);
     let _ = WRITER.set((app, writer));
     thread::Builder::new().name("log".into()).spawn(move || tasks.into_iter().for_each(|task| task(&mut log)))?;
@@ -115,17 +121,23 @@ pub fn write(level: Level, module: &str, line: u32, text: fmt::Arguments) {
 }
 
 /// Takes a line and comes back at once. The owner's clients hear of it when it `is_news`.
-pub fn keep(origin: Origin, mut line: Line, is_news: bool) {
+pub fn keep(origin: Origin, line: Line, is_news: bool) {
     if CLOSED.load(Ordering::Relaxed) {
         return;
     }
-    line.message = clean(&line.message, LONG);
-    line.data = line.data.map(facts).filter(|data| !data.is_empty());
+    let line = allowed(line);
     // Whoever reads may be gone, which is no reason to end.
     let _ = writeln!(io::stderr(), "{:?} {}/{}: {}", line.level, line.source, line.event, line.message);
     if let Some((_, writer)) = WRITER.get() {
         let _ = writer.try_send(Box::new(move |log| log.keep(origin, line, is_news)));
     }
+}
+
+/// A line with no more in it than one may hold.
+fn allowed(mut line: Line) -> Line {
+    line.message = clean(&line.message, LONG);
+    line.data = line.data.map(facts).filter(|data| !data.is_empty());
+    line
 }
 
 /// A text without the keys lent to agents, nor what looks like a secret.
@@ -166,9 +178,19 @@ pub async fn close() {
     read(Time::now(), 0, |_| false).await;
 }
 
+/// The files of the core, the newest first.
+fn of_the_core() -> impl Iterator<Item = String> {
+    FILES.into_iter().map(String::from).chain(numbered("core", BEFORE))
+}
+
+fn numbered(program: &str, count: usize) -> impl Iterator<Item = String> {
+    (0..count).map(move |one| format!("{program}.{one}.ndjson"))
+}
+
 pub fn files(app: &App) -> Vec<LogFile> {
-    let size = |name: &&str| fs::metadata(folder(app).join(name)).ok().map(|file| file.len());
-    FILES.iter().filter_map(|name| Some(LogFile { name: name.to_string(), bytes: size(name)? })).collect()
+    let folder = folder(app);
+    let size = |name: String| Some(LogFile { bytes: fs::metadata(folder.join(&name)).ok()?.len(), name });
+    of_the_core().chain(numbered("shell", SHELL)).filter_map(size).collect()
 }
 
 impl Log {
@@ -187,13 +209,19 @@ impl Log {
         if is_news {
             self.app.hub.lock().emit(&record.line);
         }
-        // Without its file, the log is what is at hand. To say so here would only make another line.
-        if self.append(&record).is_err() {
-            self.file = None;
-        }
         self.last.push_back(record.into());
         if self.last.len() > LAST {
             self.last.pop_front();
+        }
+        self.unwritten = (self.unwritten + 1).min(LAST);
+        while self.unwritten > 0 {
+            let record = self.last[self.last.len() - self.unwritten].clone();
+            // A full disk takes them once it has room. To say so here would only make another line.
+            if self.append(&record).is_err() {
+                self.file = None;
+                break;
+            }
+            self.unwritten -= 1;
         }
     }
 
@@ -202,6 +230,8 @@ impl Log {
         if self.file.as_ref().is_some_and(|(_, size)| *size > LARGEST) {
             self.file = None;
             fs::rename(&now, old)?;
+            // There is as much of this program by now as the one before it kept.
+            numbered("core", BEFORE).for_each(|name| drop(fs::remove_file(self.folder.join(name))));
         }
         if self.file.is_none() {
             let mut file = OpenOptions::new().append(true).create(true).open(now)?;
@@ -219,23 +249,47 @@ impl Log {
     fn read(&self, since: Time, limit: usize, wanted: impl Fn(&Record) -> bool) -> Vec<Arc<Record>> {
         let is_asked = |record: &Record| record.line.at >= since && wanted(record);
         let mut found: Vec<_> = self.last.iter().rev().filter(|record| is_asked(record)).cloned().collect();
-        let mut goes_on = found.len() < limit && self.last.front().is_none_or(|first| first.line.at + LATE > since);
         let at_hand: HashSet<_> = self.last.iter().map(|record| &*record.id).collect();
-        for name in FILES {
-            let text = if goes_on { fs::read(self.folder.join(name)).unwrap_or_default() } else { break };
-            for line in text.rsplit(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
-                let Ok(record) = serde_json::from_slice::<Record>(line) else { continue };
-                goes_on = found.len() < limit && record.line.at + LATE > since;
-                if !goes_on {
-                    break;
-                }
-                if is_asked(&record) && !at_hand.contains(&*record.id) {
-                    found.push(record.into());
-                }
-            }
+        let is_new = |record: &Record| !at_hand.contains(&*record.id) && is_asked(record);
+        if self.last.front().is_none_or(|first| first.line.at + LATE > since) {
+            self.search(of_the_core(), since, limit, is_new, &mut found);
         }
+        // The app turns the pages of its own log, so its last lines can be newer than any of those.
+        let mut of_the_shell = vec![];
+        self.search(numbered("shell", SHELL), since, limit, is_new, &mut of_the_shell);
+        found.append(&mut of_the_shell);
         found.sort_by_key(|record| std::cmp::Reverse(record.line.at));
         found.truncate(limit);
         found
+    }
+
+    /// Adds to `found` what is asked for in these files, the newest first, until there is enough or the rest is older.
+    fn search(
+        &self,
+        files: impl Iterator<Item = String>,
+        since: Time,
+        limit: usize,
+        is_asked: impl Fn(&Record) -> bool,
+        found: &mut Vec<Arc<Record>>,
+    ) {
+        for name in files {
+            let file = self.folder.join(name);
+            let Ok(about) = fs::metadata(&file) else { continue };
+            if found.len() >= limit || modified(&about) + LATE <= since {
+                return;
+            }
+            let text = fs::read(file).unwrap_or_default();
+            for line in text.rsplit(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+                let Ok(record) = serde_json::from_slice::<Record>(line) else { continue };
+                if found.len() >= limit {
+                    return;
+                }
+                // They are not in the order of their times: a turn that waited is told with the moment it began to.
+                if is_asked(&record) {
+                    // Another program wrote it, or a key it quotes was lent since.
+                    found.push(Record { line: allowed(record.line), ..record }.into());
+                }
+            }
+        }
     }
 }

@@ -48,6 +48,7 @@ jobs:
         with:
           toolchain: stable
           components: clippy, rustfmt
+          targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: rust-ubuntu-24.04
@@ -60,6 +61,13 @@ jobs:
       - name: Clippy
         if: ${{ !cancelled() }}
         run: cargo clippy --locked --quiet --workspace --all-targets -- -D warnings
+      # The release packs a core for Boite Server on Android (apps/shell/scripts/build-core.ts).
+      - name: Clippy, on Android
+        if: ${{ !cancelled() }}
+        run: |
+          bin=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+          export CC_aarch64_linux_android=$bin/aarch64-linux-android24-clang AR_aarch64_linux_android=$bin/llvm-ar
+          cargo clippy --locked --quiet --package boite-cli --target aarch64-linux-android -- -D warnings
       # The tests that start a real one, against a model of their own, pass over one that is not there.
       - name: The agents the tests know
         if: ${{ !cancelled() }}

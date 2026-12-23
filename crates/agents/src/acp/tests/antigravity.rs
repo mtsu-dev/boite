@@ -56,6 +56,17 @@ fn its_calls_and_its_questions_are_those_of_any_agent() {
 }
 
 #[test]
+fn an_answer_that_has_begun_makes_no_way() {
+    let mut talk = open();
+    let yields = |talk: &mut Talk| talk.bare(|codec, out| codec.yields(out)).stdin;
+    talk.says(json!({ "sessionUpdate": "tool_call", "toolCallId": "c", "status": "completed" }));
+    talk.text("So");
+    assert_eq!(yields(&mut talk), "");
+    talk.says(json!({ "sessionUpdate": "tool_call", "toolCallId": "d", "status": "completed" }));
+    assert!(yields(&mut talk).contains("session/cancel"));
+}
+
+#[test]
 fn an_image_it_takes_no_block_of_goes_as_a_file() {
     let mut talk = open();
     let image = |kind: &str| Attachment::Image {

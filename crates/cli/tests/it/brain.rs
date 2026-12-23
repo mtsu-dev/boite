@@ -56,7 +56,7 @@ pub fn config(root: &Path) -> Config {
 }
 
 /// What the agent of a conversation was started with.
-fn told(folder: &Folder, thread: ThreadId) -> String {
+pub fn told(folder: &Folder, thread: ThreadId) -> String {
     let sql = "SELECT data ->> '$.session.instructions' FROM runs WHERE id = ?1";
     folder.journal().query_row(sql, [thread.to_string()], |row| row.get(0)).unwrap()
 }

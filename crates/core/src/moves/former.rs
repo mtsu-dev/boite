@@ -46,7 +46,7 @@ pub fn take_over(
         }
         (state, _) => state,
     };
-    put(tx, &Move { thread: id, request, state, mochi, at: tx.now })
+    put(tx, &Move { thread: id, request, state, mochi, at: tx.now, again: None })
 }
 
 /// What was answered to a machine that sent something, under the name it has there. What a mochi was made of is not

@@ -1,14 +1,15 @@
-//! What differs from one system to another. Each file offers the same functions.
+//! What differs from one system to another. Each file offers the same functions. A phone runs the kernel of Linux, so
+//! `linux` is every Unix but macOS.
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(windows, target_os = "macos"))]
 mod came;
 #[cfg(unix)]
 mod grants;
-#[cfg(target_os = "linux")]
+#[cfg(all(unix, not(target_os = "macos")))]
 mod linux;
-#[cfg(all(unix, not(target_os = "linux")))]
+#[cfg(target_os = "macos")]
 mod macos;
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod mouse;
 #[cfg(any(windows, test))]
 mod orphans;

@@ -78,7 +78,7 @@ pub use routines::due;
 pub use settings::outcome;
 pub use tidy::night;
 pub use told::{before_prompt, compacted};
-pub use wakes::{consider, consider_all};
+pub use wakes::{consider, consider_all, remark};
 
 use household::{Household, household, put_household, root};
 
@@ -194,7 +194,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Note>(folder::note);
     routes.call::<PutOnDesk, _>(desk::watch);
     routes.write::<Entrust>(given::entrust);
-    routes.write::<Tell>(facts::from_outside);
+    routes.call::<Tell, _>(facts::from_outside);
     remote::routes(routes);
     merge::routes(routes);
     routes.read::<api::domains::List>(domains::list);

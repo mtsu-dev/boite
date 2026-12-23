@@ -4,7 +4,9 @@
 use super::{
     DOCUMENT, Peer,
     ask::{self, LIMIT, Said},
-    call, changed, is_carried, is_on, list, mirror, tell,
+    call, changed, is_carried, is_on, list, mirror, own,
+    state::NAMED,
+    tell,
 };
 use crate::{
     App,
@@ -20,7 +22,7 @@ use std::{collections::HashMap, future::pending, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::{mpsc, oneshot, watch},
-    time::{Instant, interval_at, timeout},
+    time::{Instant, interval_at, sleep, timeout},
 };
 use yawc::{Frame as WebFrame, OpCode, WebSocket, close::CloseCode};
 
@@ -242,9 +244,18 @@ pub async fn stay<S: AsyncRead + AsyncWrite + Send + Unpin>(
         () = write => {}
         () = read => {}
         () = told => {}
+        () = named(app), if !is_caller => {}
         () = shut => {}
     }
     closed(app, id, number);
+}
+
+/// Nothing tells when this machine gets another name, which whoever calls it has to hear of. It never ends by itself.
+async fn named(app: &'static App) {
+    loop {
+        own(app).await;
+        sleep(NAMED).await;
+    }
 }
 
 /// It takes the place of the one before.

@@ -34,12 +34,12 @@ use after::{review_loss, work_lost, work_replaced};
 pub use ahead::{Ahead, changed, show};
 pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, take_up_rest, wake};
 pub use begin::{begin_waiting, let_go, pump, says_loss};
-pub use check::{check, refusal};
+pub use check::{check, check_images, refusal, sees};
 pub use clock::{rest, stand};
 pub use compact::{MARGIN, due as compact_if_full, in_words};
 pub use copies::{Copies, close as close_copies};
 pub use ends::{Again, End};
-pub use left::{Saved, can_come_back, moves, session as session_of, take_over as sessions_left};
+pub use left::{Saved, begin_anew, can_come_back, moves, session as session_of, take_over as sessions_left};
 pub use limited::{forget_limits, freed, moved};
 pub use live::chosen;
 pub use now::{
@@ -51,11 +51,11 @@ pub use requests::{
     REPEATED, content, forget_requests, made, made_saying, remember, remember_in, remember_saying, request_in, reused,
 };
 pub use restart::{ABSENCE, Arrival, UPDATED, abandon, came_in, recover};
-pub use resume::{due, forget_session, lose_session, resume as resume_failed, take_up};
+pub use resume::{due, forget_session, give_up, lose_session, resume as resume_failed, stated, take_up};
 pub use run::Run;
 pub use session::prepared::{self, Prepared};
 pub use session::{Sessions, cut, expel, lost, review};
-pub use stop::{drop_queued, is_stopping, make_way, stop, stop_all, stop_background, stop_one};
+pub use stop::{drop_queued, is_stopping, make_way, stay, stop, stop_all, stop_background, stop_one};
 pub use warm::{due as ping, is_ping};
 
 use crate::{
@@ -63,9 +63,7 @@ use crate::{
     attachments::{for_agent, refuse_named, settle},
     contacts,
     error::{Error, Result, refuse},
-    goals,
-    logs::story,
-    messages, moves, origin, providers, references,
+    goals, messages, moves, origin, providers, references,
     router::Routes,
     secrets::pastes,
     snooze,
@@ -86,8 +84,7 @@ use api::{
         Turn, TurnStatus,
     },
 };
-use begin::{opening, prepare, started};
-use check::check_images;
+use begin::{opening, prepare, queue, started};
 use serde_json::{Value, json};
 
 impl Row for Turn {
@@ -220,9 +217,7 @@ fn put_prompt(
     origin::sign(tx, &mut parts, from);
     moves::said(tx, &thread)?;
     say(tx, &turn, Role::User, &parts)?;
-    tx.put(&turn)?;
-    let waits = turn.clone();
-    tx.then(move |_| story::queued(&waits));
+    queue(tx, &turn)?;
     Ok(turn)
 }
 
@@ -370,14 +365,19 @@ pub fn say_in_as(
     from: Option<SentFrom>,
 ) -> Result<()> {
     let references = references::read(references, &prompt)?;
-    let thread = tx.get(turn.thread_id)?;
-    check_images(tx, &thread, &attachments)?;
+    let (thread, now) = (tx.get::<Thread>(turn.thread_id)?, tx.now);
+    // The turn stays on its model, whatever the conversation is on since.
+    let Execution { provider_id, account_id, model, .. } = turn.execution.clone();
+    check_images(tx, &Thread { provider_id, account_id, model, ..thread.clone() }, &attachments)?;
     pastes::send(tx, &thread, turn.id, typed)?;
     pastes::lend(tx, thread.id, turn.id)?;
     let mut parts = messages::sent(prompt, attachments);
     references::attach(&mut parts, &references)?;
     origin::sign(tx, &mut parts, from);
     let message = say(tx, turn, Role::User, &parts)?;
+    // The lists have a conversation where its person last wrote in it.
+    snooze::end(tx, thread.id)?;
+    tx.edit(thread.id, |thread: &mut Thread| (thread.last_user_message_at, thread.updated_at) = (Some(now), now))?;
     agent::moved(tx, thread.id, false)?;
     if !matches!(tx.caller, Caller::Plugin(_)) {
         talk::resumed(tx, thread.id)?;

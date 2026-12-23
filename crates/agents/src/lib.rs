@@ -35,6 +35,7 @@ pub use deeds::describe;
 pub use event::{About, Ask, Background, Cached, Event, Failure, Out, Outcome, PartEvent};
 pub use look::{Look, Seen, Step};
 pub use protected::Machine;
+pub use read::task;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use session::{Bridge, Compaction, Env, Launch, Protected, Server, Session, TOKEN};
@@ -203,6 +204,11 @@ impl Protocol {
         }
     }
 
+    /// Whether that goes for another folder than the one the conversation was in.
+    pub fn goes_anywhere(self) -> bool {
+        matches!(self, Self::Codex | Self::Dsh | Self::Pi)
+    }
+
     /// Whether it can be asked something [without its tools](Session::bare).
     pub fn answers_bare(self) -> bool {
         match self {
@@ -258,8 +264,8 @@ impl Protocol {
     /// Whether a copy of a conversation is compacted for it while it goes on. The others do that themselves, or never.
     pub fn compacts_a_copy(self) -> bool {
         match self {
-            Self::Claude | Self::Echo => true,
-            Self::Acp | Self::Codex | Self::Dsh | Self::Muse | Self::Pi => false,
+            Self::Claude | Self::Codex | Self::Echo => true,
+            Self::Acp | Self::Dsh | Self::Muse | Self::Pi => false,
         }
     }
 

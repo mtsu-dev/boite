@@ -232,6 +232,14 @@ fn it_changes_model_and_effort_before_the_prompt_that_wants_them() {
     // Its own model is only known to a new process, and one it never listed too.
     assert!(!talk.adapts(&second, &session()));
     assert!(!talk.adapts(&second, &on("x/y", None)));
+    // As is one whose name another provider has since.
+    let by = |vendor: &str| Session { vendor: Some(vendor.into()), ..on("a/c/d", None) };
+    let mut talk = Talk::new(&by("a"));
+    talk.does("get_commands", json!({}));
+    talk.does("get_state", state("c/d", false));
+    talk.does("get_available_models", json!({ "models": [model("c/d")] }));
+    assert!(talk.adapts(&by("a"), &by("a")));
+    assert!(!talk.adapts(&by("a"), &by("a/c")));
 
     let low = on("a/b", Some("low"));
     let mut talk = Talk::open(&low);
@@ -243,8 +251,10 @@ fn it_changes_model_and_effort_before_the_prompt_that_wants_them() {
     assert_eq!(talk.tell(prompt("go")).1, ["set_thinking_level"]);
     let events = talk.refuses("set_thinking_level", "no such level").0;
     assert_eq!(why(&events), (Failure::Other, "no such level"));
-    // The next prompt has it try again.
+    // The next prompt has it try again, if it comes before this process is over.
+    assert!(talk.pi.is_spent());
     assert_eq!(talk.tell(prompt("go")).1, ["get_state"]);
+    assert!(!talk.pi.is_spent());
 }
 
 #[test]

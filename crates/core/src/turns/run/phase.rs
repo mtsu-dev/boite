@@ -39,6 +39,13 @@ impl Run {
         Ok(())
     }
 
+    /// Tells the clients again what only the last core told them.
+    pub(super) fn show_phase(&mut self, tx: &mut Tx) {
+        if let Some(progress) = self.progress.clone() {
+            self.shows(tx, progress, true);
+        }
+    }
+
     /// Who asks sees it at once. The others hear it when it is new, or now and then.
     fn shows(&mut self, tx: &mut Tx, progress: Progress, is_new: bool) {
         self.progress = Some(progress.clone());

@@ -3,7 +3,7 @@
 use crate::core::{Core, Folder, shown};
 use api::{
     Time,
-    activity::{Change, ChangeParams, SuggestionChanged, TasksChange, TasksGet},
+    activity::{Change, ChangeParams, SuggestionChanged, TasksChange, TasksGet, TasksSet},
     messages::Role,
     threads::{BackgroundChanged, Snooze, SnoozeParams, ThreadParams, Updated},
     turns::{Operation, Started, Stop, StopParams, TurnStatus},
@@ -95,6 +95,13 @@ async fn a_list_is_kept_by_the_agent_and_by_its_tools() {
     let done = core.call::<TasksChange>(change(Change::Done { id: "t3".into() })).await;
     assert_eq!(done.tasks.iter().map(|task| &*task.id).collect::<Vec<_>>(), ["t1", "t3"]);
     assert!(!done.tasks_dismissed);
+    // Another list takes its place whole or not at all.
+    let task = |id: &str| json!({ "id": id, "text": "more", "status": "pending" });
+    for (tasks, said) in [(vec![task("t1"); 201], "at most 200 tasks, got 201"), (vec![task("")], "task 0 needs an id")]
+    {
+        let refused = core.refused::<TasksSet>(json!({ "threadId": thread.id, "tasks": tasks })).await;
+        assert!(refused.message.contains(said), "{}", refused.message);
+    }
 
     core.turn(thread.id, "something else").await;
     assert_eq!(core.open(thread.id).await["activity"]["tasksDismissed"], true);

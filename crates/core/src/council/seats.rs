@@ -102,7 +102,11 @@ fn nearest(levels: &[String], asked: &str) -> Option<String> {
 
 pub async fn seats(app: &'static App, parent: &Thread, asked: &Asked) -> Result<Seats> {
     let has_all = |known: &Models| asked.models.iter().all(|name| find(known, split(known, name).0).is_some());
-    let known = team::known(app, parent, has_all).await?;
+    let mut known = team::known(app, parent, has_all).await?;
+    let unheard = app.read(|view| unheard(view, &known, asked))?;
+    if !unheard.is_empty() {
+        known = team::known_deep(app, parent, &unheard).await?;
+    }
     let (mut members, mut warnings) = (Vec::<(Member, Ready)>::new(), vec![]);
     for at in 0..asked.models.len() {
         let (member, wanted) = seat(app, &known, asked, at, &mut warnings)?;
@@ -124,6 +128,17 @@ pub async fn seats(app: &'static App, parent: &Thread, asked: &Asked) -> Result<
         warnings.extend(warning(member));
     }
     Ok(Seats { members, warnings })
+}
+
+/// What was asked for and is not known to have levels.
+fn unheard(view: &View, known: &Models, asked: &Asked) -> Result<Vec<ModelChoice>> {
+    let mut unheard = vec![];
+    for name in &asked.models {
+        let (route, _) = split(known, name);
+        let seat = if asked.named { route.into() } else { placed(view, known, route)? };
+        unheard.extend(find(known, &seat).filter(|choice| choice.efforts.is_empty()).cloned());
+    }
+    Ok(unheard)
 }
 
 /// The member that was asked for at this place, and what its conversation needs.

@@ -234,6 +234,33 @@ async fn what_goes_with_a_loop_waits_for_its_first_turn() {
     assert!(logged(&folder).contains(&format!("a file for the goal or the loop of {thread} stays there: ")));
 }
 
+/// Other agents reviewed such a goal, until Boite had that no more.
+#[tokio::test]
+async fn a_goal_that_was_to_be_reviewed_goes_on_no_more() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let [reviewed, reached] = [1, 2].map(|number| before.thread(number, 900 - number));
+    for (number, thread, status) in [(1, reviewed, "active"), (2, reached, "complete")] {
+        before.turn(thread, number, "done", "good morning");
+        let goal = json!({ "objective": "Paint the shed", "status": status, "iterations": 1, "error": null,
+            "review": { "reviewerThreadId": null, "verdicts": [] } });
+        let activity = json!({ "goal": goal, "loop": null, "tasks": [], "tasksDismissed": false });
+        before.keep(&format!("activity:{thread}"), &activity);
+    }
+    before.left();
+
+    let core = Core::start(&folder).await;
+    let goal = async |thread| core.open(thread).await["activity"]["goal"].take();
+    soon("it is here", async || goal(reviewed).await["retired"] == true && goal(reached).await["retired"] == true)
+        .await;
+    let now = goal(reviewed).await;
+    let why = "Reviewed goals were removed. Remove this goal or start a new /goal.";
+    assert_eq!((&now["status"], &now["error"]), (&json!("paused"), &json!(why)));
+    assert_eq!(goal(reached).await["status"], "complete");
+    assert_eq!(core.said(reviewed).await, ["good morning"]);
+    core.stop().await;
+}
+
 /// A job of BoiteOS that ended while the agent worked. It hears of it once, also when BoiteOS says it again.
 #[tokio::test]
 async fn an_agent_hears_of_the_jobs_that_ended() {

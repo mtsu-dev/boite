@@ -4,9 +4,11 @@ use super::{Agent, MOUTHFUL};
 use crate::{
     artifacts::answers,
     drafts,
-    error::{Error, Result, log},
+    error::{Error, Result},
+    logs::story,
     store::Tx,
     turns::{
+        now::can_be_cut,
         pause,
         run::Run,
         session::{look::look, over::note_files},
@@ -14,8 +16,9 @@ use crate::{
     words,
 };
 use agents::{Codec, Command, Event, Out, TOKEN};
-use api::turns::ToolCompleted;
+use api::{logs::Level, turns::ToolCompleted};
 use bytes::Bytes;
+use serde_json::Value;
 use std::mem::take;
 use tokio::time::Instant;
 
@@ -52,7 +55,8 @@ impl Agent {
             if !line.trim_start().starts_with(['{', '"']) {
                 // A person looks there for what the agent wanted them to read, such as the link of a sign-in.
                 let (who, said) = (format!("{:?}", self.run.protocol).to_lowercase(), words::start(&line, 2000));
-                log!("{}: {who} agent: {said}", self.run.thread);
+                let what = (&*who, story::PRINTED);
+                story::news(self.run.thread, Level::Warn, what, format!("{who} agent: {said}"), Value::Null);
             }
             self.codec.line(&line, &mut out);
         }
@@ -117,7 +121,11 @@ impl Agent {
                     stdin += &out.stdin;
                 } else if goes_on && codec.steers() {
                     drafts::join(tx, turn_id)?;
-                } else if goes_on && !run.is_calling() && drafts::is_due(tx, turn_id, codec.sees())? {
+                } else if goes_on
+                    && !run.is_calling()
+                    && can_be_cut(tx, turn_id)?
+                    && drafts::is_due(tx, turn_id, codec.sees())?
+                {
                     let mut out = Out::default();
                     codec.yields(&mut out);
                     run.yields = run.yields || !out.stdin.is_empty();

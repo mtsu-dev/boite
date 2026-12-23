@@ -980,7 +980,10 @@ describe('why a settled worktree stays', () => {
     for (const thread of [applied, pending]) await client.call('threads.archive', { threadId: thread.id });
 
     // A matching tree proves the files, not the commits behind them: both branches stay.
+    const logs = cleanupLogs();
     const ran = await cleanup.run();
+    // First, so that a worktree left behind says why.
+    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept').map((entry) => entry.message)).toEqual([]);
     expect(ran.map((entry) => [entry.branch, entry.branchDeleted, entry.branchKept]).sort()).toEqual([[applied.branch, false, true], [pending.branch, false, true]].sort());
     for (const thread of [applied, pending]) expect(existsSync(thread.cwd)).toBe(false);
     expect(branches(project).sort()).toEqual(['main', applied.branch!, pending.branch!].sort());

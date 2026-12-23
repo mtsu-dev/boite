@@ -42,7 +42,7 @@ pub async fn ask(app: &'static App, asked: Question) -> Result<String> {
     let answer = async {
         loop {
             let mut agent = Apart::start(app, &account, wanted.clone())?;
-            attachments::load(&mut prompt.attachments, agent.codec.widest())?;
+            attachments::load(&mut prompt, agent.codec.widest())?;
             // An answer that nobody waits for any more is not worth its price.
             agent.agent.may_finish(None);
             agent.tell(Command::Prompt(prompt.clone()));

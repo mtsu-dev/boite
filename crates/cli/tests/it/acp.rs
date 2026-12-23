@@ -5,6 +5,8 @@ mod antigravity;
 #[cfg(unix)]
 mod fakes;
 #[cfg(unix)]
+mod levels;
+#[cfg(unix)]
 mod native;
 #[cfg(unix)]
 mod plans;
@@ -354,12 +356,7 @@ async fn takes_more_words(program: &str) {
         assert_eq!(core.hear::<Finished>(|_| true).await.0.status, TurnStatus::Done);
     }
     let said: Vec<_> = core.messages(thread).await.iter().map(|message| words(&message.parts)).collect();
-    let all = if is_second {
-        vec!["hello", "one two \n\nthree", "in French"]
-    } else {
-        vec!["hello", "one two ", "in French", "three"]
-    };
-    assert_eq!(said, all);
+    assert_eq!(said, ["hello", "one two ", "in French", "three"]);
     assert!(scene.stage.asked()[1]["messages"].to_string().contains("in French"));
     core.stop().await;
 }

@@ -19,7 +19,7 @@ use api::{
 };
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
-const RETIRED: &str = "Reviewed goals were removed. Remove this goal or start a new /goal.";
+pub(super) const RETIRED: &str = "Reviewed goals were removed. Remove this goal or start a new /goal.";
 
 pub fn set(tx: &mut Tx, asked: SetActivityParams) -> Result<Activity> {
     set_on(tx, asked, None)
@@ -34,11 +34,12 @@ pub fn set_on(tx: &mut Tx, asked: SetActivityParams, choice: Option<&Choice>) ->
     }
     moves::refuse_locked(&thread)?;
     let mut now = activity(tx, id)?;
+    let said = [goal.is_some(), repeated.is_some()];
     let new = [goal.as_ref().is_some_and(Option::is_some), repeated.as_ref().is_some_and(Option::is_some)];
-    let is_said = [goal.is_some(), repeated.is_some()];
     if !attachments.is_empty() && new[0] == new[1] {
         return Err(Error::Invalid("attachments: expected exactly one new goal or one new loop to go with".into()));
     }
+    turns::check_images(tx, &thread, &attachments)?;
     if let Some(goal) = goal {
         now.goal = goal.map(|goal| new_goal(goal, now.goal.is_some())).transpose()?;
         tx.put_document(&since(id), &0)?;
@@ -46,10 +47,8 @@ pub fn set_on(tx: &mut Tx, asked: SetActivityParams, choice: Option<&Choice>) ->
     if let Some(repeated) = repeated {
         now.r#loop = repeated.map(|it| new_loop(it, tx.now)).transpose()?;
     }
-    for (kind, _) in KINDS.into_iter().zip(new).filter(|(_, new)| *new) {
-        keep(tx, kind, id, &attachments)?;
-    }
-    for (kind, _) in KINDS.into_iter().zip(is_said).filter(|(_, is_said)| *is_said) {
+    for ((kind, new), _) in KINDS.into_iter().zip(new).zip(said).filter(|(_, is_said)| *is_said) {
+        keep(tx, kind, id, if new { &attachments } else { &[] })?;
         tx.put_document(&written_for(kind, id), &choice)?;
     }
     save(tx, id, now)?;
@@ -57,7 +56,10 @@ pub fn set_on(tx: &mut Tx, asked: SetActivityParams, choice: Option<&Choice>) ->
     activity(tx, id)
 }
 
-fn new_goal(NewGoal { objective, only_if_missing }: NewGoal, has_one: bool) -> Result<Goal> {
+fn new_goal(NewGoal { objective, only_if_missing, review }: NewGoal, has_one: bool) -> Result<Goal> {
+    if review {
+        refuse!({ "field": "goal.review", "expected": "absent or false" }, "Reviewed goals were removed. Start a plain /goal instead.");
+    }
     if only_if_missing && has_one {
         refuse!("This conversation already has a goal. Open it to review the goal.");
     }

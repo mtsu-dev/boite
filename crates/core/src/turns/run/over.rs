@@ -5,6 +5,7 @@ use crate::{
     artifacts::answers,
     background,
     error::Result,
+    logs::story,
     processes,
     store::Tx,
     turns::{
@@ -71,6 +72,7 @@ impl Run {
         (self.turn, self.progress, self.interrupted, self.tuned) = (None, None, false, None);
         self.told_at = Time::default();
         self.last = Some(turn);
+        story::complained(turn, &take(&mut self.complaint));
         end(tx, turn, how, self.usage.take())
     }
 

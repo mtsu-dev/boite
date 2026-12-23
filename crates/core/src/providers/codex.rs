@@ -8,7 +8,10 @@ use crate::{
     store::Db,
 };
 use agents::{Compaction, Env, Session};
-use api::threads::{PermissionMode, Thread};
+use api::{
+    settings::CompactionPolicy,
+    threads::{PermissionMode, Thread},
+};
 use std::env::var_os;
 
 /// How much of what the person allows is there when a summary beside the work begins, as with the agents that Boite
@@ -18,12 +21,9 @@ const START: f64 = 0.8;
 pub fn complete(db: &Db, provider: &Provider, thread: &Thread, session: &mut Session, env: &mut Env) -> Result<()> {
     let settings = settings(db)?;
     let rules = compaction(&settings, thread);
-    let tokens = limit(&rules);
-    let window = thread.context.as_ref().and_then(|context| context.window);
-    // A provider that is not OpenAI's may not know how, and neither may a gateway.
-    let sums_up = !names_provider(&session.args) && gateway::of(db, provider)?.is_none();
-    let starts_at = tokens.zip(window).filter(|_| rules.background_compaction && sums_up).map(share);
-    session.compaction = Some(Compaction { tokens, background: rules.background_compaction, starts_at, summary: None });
+    let (tokens, background) = (limit(&rules), rules.background_compaction);
+    let starts_at = starts_at(db, provider, thread, &rules)?;
+    session.compaction = Some(Compaction { tokens, background, starts_at, summary: None });
     session.measured = thread.context.clone();
     // Nobody types in the others.
     let is_alone =
@@ -36,6 +36,14 @@ pub fn complete(db: &Db, provider: &Provider, thread: &Thread, session: &mut Ses
         env.extend(host::sandbox_path(&path).map(|path| ("PATH".into(), Some(path))));
     }
     Ok(())
+}
+
+/// Where Codex begins a summary beside the work by itself, if it does.
+pub fn starts_at(db: &Db, provider: &Provider, thread: &Thread, rules: &CompactionPolicy) -> Result<Option<u8>> {
+    let window = thread.context.as_ref().and_then(|context| context.window);
+    // A provider that is not OpenAI's may not know how, and neither may a gateway.
+    let sums_up = !names_provider(&provider.args) && gateway::of(db, provider)?.is_none();
+    Ok(limit(rules).zip(window).filter(|_| rules.background_compaction && sums_up).map(share))
 }
 
 /// Codex counts in percent of the window, not of what the person allows.

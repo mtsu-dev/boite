@@ -141,6 +141,8 @@ enum Asked {
     Hooks,
     Models,
     Open,
+    /// The last turn of this copy of the conversation.
+    Copied(String),
     Unarchive,
     Turn,
     /// Whether the turn takes what is added to it.
@@ -226,15 +228,11 @@ impl Codex {
                 self.servers = servers.map(|(name, server)| (name.clone(), server["enabled"] != false)).collect();
                 self.open_thread(out);
             }
-            (Asked::Skills(which), listed) => self.skills_listed(which, &listed.unwrap_or_default(), out),
+            (Asked::Skills(which), listed) => self.skills_listed(which, listed.ok(), out),
             (Asked::Hooks, Ok(listed)) => Self::hooks_listed(&listed, out),
             (Asked::Models, Ok(listed)) => self.models_listed(&listed, out),
-            (Asked::Open, Ok(opened)) => {
-                let id = text(&opened["thread"]["id"]);
-                (self.served, self.is_direct) = (string(&opened["model"]), opened["modelProvider"] == "openai");
-                (self.state, self.thread, self.session.resume_at) = (State::Ready, Some(id.clone()), None);
-                out.event(Event::Session { id, resume_at: None });
-            }
+            (Asked::Open, Ok(opened)) => self.opened(&opened, out),
+            (Asked::Copied(id), listed) => self.copied(id, &listed.unwrap_or_default(), out),
             (Asked::Open, Err(fault)) if fault.message.contains("codex unarchive") => {
                 self.rpc.ask(out, "thread/unarchive", json!({ "threadId": self.thread }), Asked::Unarchive);
             }
@@ -367,8 +365,8 @@ impl Codec for Codex {
     fn adapt(&mut self, from: &Session, to: &Session, _: &mut Out) -> bool {
         let Session { model, effort, speed, permission_mode, suggests, .. } = to.clone();
         let mut near = Session { model, effort, speed, permission_mode, suggests, ..from.clone() };
-        // It follows the window, which is only known once the conversation runs.
-        if let (Some(rules), Some(wanted)) = (&mut near.compaction, &to.compaction) {
+        // One that is too old for it is never told where it starts.
+        if let (Some(rules), Some(wanted), ..=162) = (&mut near.compaction, &to.compaction, self.release) {
             rules.starts_at = wanted.starts_at;
         }
         let is_near = near == *to;

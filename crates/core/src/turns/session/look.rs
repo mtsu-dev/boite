@@ -153,7 +153,9 @@ fn children(home: &Path, conversation: &str, calls: &[String]) -> Option<Seen> {
             at_work.insert(name.map_or_else(|| child.clone(), |name| format!("{name} ({child})")));
         }
     }
-    let owes_answer = launched > 0 && owes(home, conversation, &letters);
+    // An answer that failed leaves the message it was for as the last thing that happened.
+    let has_failed = || last_step(home, conversation, None).is_some_and(|step| step.error.is_some());
+    let owes_answer = launched > 0 && owes(home, conversation, &letters) && !has_failed();
     Some(Seen::Children { launched, at_work, owes_answer })
 }
 
@@ -212,4 +214,43 @@ fn last_line(home: &Path, inside: &str) -> Option<Value> {
     let last = lines.next()?;
     // The first one read may be the end of a longer one.
     (start == 0 || lines.next().is_some()).then(|| serde_json::from_str(last).ok())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::{env, process};
+
+    #[test]
+    fn an_answer_that_failed_is_not_waited_for() {
+        let home = env::temp_dir().join(format!("boite-look-{}", process::id()));
+        let all = home.join("antigravity-acp");
+        let write = |file: &str, what: Value| {
+            fs::create_dir_all(all.join(file).parent().unwrap()).unwrap();
+            fs::write(all.join(file), what.to_string()).unwrap();
+        };
+        let (parent, child) = ("brain/parent/.system_generated", "brain/child/.system_generated");
+        let call = json!({ "tool": { "toolCall": { "id": "call", "name": "swarm" } } });
+        write(&format!("{parent}/subagents/child.json"), json!({ "state": "SUBAGENT_STATE_RUNNING" }));
+        write(&format!("{child}/messages/first.json"), json!({ "sender": "parent", "sourceMetadata": call }));
+        write(&format!("{parent}/messages/found.json"), json!({ "sender": "child" }));
+        write(&format!("{parent}/logs/transcript.jsonl"), json!({ "type": "SYSTEM_MESSAGE", "content": "It is full" }));
+        let waits = || {
+            let wanted = Look::Children { conversation: "parent".into(), calls: vec!["call".into()] };
+            let Seen::Children { launched: 1, at_work, owes_answer } = look(home.to_str(), &wanted) else { panic!() };
+            assert!(at_work.is_empty());
+            owes_answer
+        };
+        fs::create_dir_all(all.join("conversations")).unwrap();
+        let steps = Connection::open(all.join("conversations/parent.db")).unwrap();
+        steps
+            .execute_batch("CREATE TABLE steps (idx, step_type, step_payload); INSERT INTO steps VALUES (1, 9, NULL)")
+            .unwrap();
+        assert!(waits());
+        steps.execute("INSERT INTO steps VALUES (2, 17, 'No quota')", []).unwrap();
+        assert!(!waits());
+        drop(steps);
+        fs::remove_dir_all(home).unwrap();
+    }
 }

@@ -99,8 +99,11 @@ impl Bridge {
         self.go(steps);
     }
 
-    /// Sends the words, once the server is as it has to be for them.
+    /// Sends the words, once the server is as it has to be for them. One that starts calls this when it is there.
     pub(super) fn go(&mut self, steps: &mut Steps) {
+        if self.server == Server::Starting {
+            return;
+        }
         let wanted = buffer(self.limit, self.controls.ceiling());
         let is_free = self.work.is_empty();
         let Some(run) = self.run.as_mut().filter(|run| !run.is_sent) else { return };

@@ -4,8 +4,12 @@
 //! one leaves its owner: names, paths and addresses become placeholders, the same ones each time on this machine, so
 //! that a story can still be followed.
 
-use crate::{App, error::Result, server, store::View, token};
-use api::{accounts::Account, logs::Record, projects::Project};
+use crate::{App, error::Result, logs::story::PRINTED, server, store::View, token};
+use api::{
+    accounts::Account,
+    logs::{Origin, Record},
+    projects::Project,
+};
 use serde_json::Value;
 use std::{collections::HashMap, env, net::IpAddr};
 
@@ -16,6 +20,8 @@ const SECRETS: [&str; 11] =
 const SAID: [&str; 9] =
     ["token", "secret", "password", "apikey", "api_key", "api-key", "authorization", "grant", "cookie"];
 const REDACTED: &str = "[redacted]";
+/// What stands for the words of an agent, which can repeat those of a person.
+const KEPT: &str = "[agent output kept on this machine]";
 /// Names that say which service was away, and nothing of the person.
 const PUBLIC: &str = "\
     anthropic.com claude.ai claude.com openai.com chatgpt.com x.ai grok.com googleapis.com google.com \
@@ -262,11 +268,16 @@ impl Veil {
     }
 
     pub fn record(&self, mut record: Record) -> Record {
-        let line = &mut record.line;
-        line.message = self.text(&line.message);
-        for value in line.data.iter_mut().flat_map(|data| data.values_mut()) {
+        let Record { origin, line, model, .. } = &mut record;
+        *model = model.take().map(|model| words(&model, |word| self.address(word)));
+        // Those of the core are words of its code, those of a client are its own.
+        if *origin == Origin::Ui {
+            (line.source, line.event) = (self.text(&line.source), self.text(&line.event));
+        }
+        line.message = if line.event == PRINTED { KEPT.into() } else { self.text(&line.message) };
+        for (name, value) in line.data.iter_mut().flatten() {
             if let Value::String(text) = value {
-                *text = self.text(text);
+                *text = if name == "stderrTail" { KEPT.into() } else { self.text(text) };
             }
         }
         record

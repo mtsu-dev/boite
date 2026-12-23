@@ -145,7 +145,7 @@ fn wish(tx: &mut Tx, asked: MochiMoveParams) -> Result<Move> {
         return Err(Error::Invalid("requestId: expected 1 to 160 characters".into()));
     }
     let (thread, mochi) = (thread.id, Some(asked.agent_id));
-    let now = Move { thread, request, state: State::Waiting { target: to }, mochi, at: tx.now };
+    let now = Move { thread, request, state: State::Waiting { target: to }, mochi, at: tx.now, again: None };
     put(tx, &now)?;
     Ok(now)
 }

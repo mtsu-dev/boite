@@ -3,7 +3,7 @@
 //! One leaves in the change that makes a turn of it, under its own id: a client that sent it as well, or a core that
 //! stopped in between, makes one turn of it. One that cannot leave stays, says why, and holds those behind it.
 
-use super::{attached, find, key_of, save};
+use super::{attached, find, key_of, launch::find_folder, save};
 use crate::{
     attachments::place_all,
     error::{Error, Result, refuse},
@@ -21,7 +21,10 @@ use api::{
     threads::{Thread, ThreadStatus},
     turns::{Execution, RecoveryKind, RetryKind, StartParams, Turn, TurnStatus},
 };
-use std::{fmt::Display, path::PathBuf};
+use std::{
+    fmt::Display,
+    path::{Path, PathBuf},
+};
 
 /// In the words of `COMPACTION_FAILED` in `packages/contracts/src/composer.ts`, which the clients look for.
 const COMPACTION_FAILED: &str = "The compaction before this message failed; send it as is or compact again.";
@@ -56,14 +59,13 @@ pub fn drop_sent(db: &Db, key: &Key, input: &mut Input) -> Result<()> {
 /// Says on each prompt what it is for, if its client did not: the person may choose something else before it leaves.
 /// One of a terminal, which chose nothing, runs on what its conversation is on by then.
 pub fn choose(tx: &Tx, key: &Key, value: &mut Value) -> Result<()> {
-    let of_thread = |id: ThreadId| tx.find::<Thread>(id).map(|thread| thread.map(chosen));
     for item in &mut value.input.queued {
         let from_terminal = item.id.starts_with("cli_")
             || item.request.as_ref().is_some_and(|request| item.id == turns::request_in(&key.id, &request.id));
         if item.choice.is_none() && !from_terminal {
             let written = choice(item).or(value.choice.as_ref().and_then(Option::as_ref)).cloned();
             item.choice = match (written, key.section, key.id.parse()) {
-                (None, Section::Inputs, Ok(thread)) => of_thread(thread)?,
+                (None, Section::Inputs, Ok(thread)) => tx.find::<Thread>(thread)?.map(chosen),
                 (written, ..) => written,
             };
         }
@@ -98,11 +100,8 @@ pub fn next(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let record = find(tx, key_of(thread))?;
     let account = head(record.value.as_ref()).and_then(choice).map_or(row.account_id, |choice| choice.account_id);
     let limit = row.recovery.filter(|recovery| recovery.kind == RecoveryKind::UsageLimit);
-    if limit
-        .map(|limit| tx.get::<Turn>(limit.turn_id))
-        .transpose()?
-        .is_some_and(|turn| turn.execution.account_id == account)
-    {
+    let used_up = limit.map(|limit| tx.get::<Turn>(limit.turn_id)).transpose()?;
+    if used_up.is_some_and(|turn| turn.execution.account_id == account) {
         return hold(tx, key_of(thread), "The usage limit of this account was reached. Send it again once it is back.");
     }
     if tx.find::<Account>(account)?.is_some_and(|account| account.status == AccountStatus::Unauthenticated) {
@@ -122,6 +121,10 @@ pub fn leave(tx: &mut Tx, id: ThreadId) -> Result<()> {
     let Some(thread) = tx.find::<Thread>(id)? else { return pause(tx, id) };
     let mut record = find(tx, key_of(id))?;
     if head(record.value.as_ref()).is_none() || is_held(&thread) || is_put_away(tx, thread.project_id)? {
+        return Ok(());
+    }
+    if !Path::new(&thread.cwd).is_dir() {
+        find_folder(tx, id);
         return Ok(());
     }
     let Some(Value { input, .. }) = &mut record.value else { return Ok(()) };

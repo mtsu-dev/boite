@@ -1,5 +1,7 @@
 //! What a conversation does beside its turns, and between them.
 
+mod beside;
+
 use crate::{
     core::{Core, Folder, script, sh, soon, words},
     restarts,
@@ -204,6 +206,8 @@ async fn a_goal_that_a_person_completes_says_nothing_more() {
     core.reply(&asked, "yes").await;
     let now = core.comes(|now| now["loop"]["status"] == "complete").await;
     assert_eq!((&now["goal"]["status"], &now["goal"]["error"]), (&json!("complete"), &Value::Null));
+    let turns = core.open(id).await["turns"].as_array().unwrap().len();
+    assert_eq!(turns, 2, "nobody wants the goal to be tried again before the loop");
     core.stop().await;
 }
 

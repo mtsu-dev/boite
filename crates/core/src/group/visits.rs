@@ -61,7 +61,7 @@ pub fn call(tx: &mut Tx, id: &str) -> Result<()> {
 
 /// Something waits for a machine that more may go with. One that is away hears it once it is back.
 pub fn soon(tx: &mut Tx, id: &str, after: Duration) -> Result<()> {
-    if tx.app.group.peers.lock().get(id).is_some_and(|peer| peer.away) {
+    if is_away(tx.app, id) {
         return Ok(());
     }
     timers::set_first(tx, &Timer::Visit(id.into()), tx.now + after)
@@ -101,6 +101,11 @@ pub fn visit(tx: &mut Tx, id: String) -> Result<()> {
 fn agrees(db: &Db, app: &App, id: &str) -> Result<bool> {
     let mine = roster(db)?;
     Ok(app.group.peers.lock().get(id).is_some_and(|peer| peer.has.is_some() && peer.has == mine))
+}
+
+/// Whether a machine did not answer the last time.
+pub fn is_away(app: &App, id: &str) -> bool {
+    app.group.peers.lock().get(id).is_some_and(|peer| peer.away)
 }
 
 /// Whether a machine answered since this core started.
@@ -150,7 +155,7 @@ fn again(tx: &Tx, id: &str, asked: &HashSet<String>) -> Result<Option<Time>> {
     }
     let news = far::news::again(tx, tx.now, id)?;
     let contacts = [contacts::again(tx, id, asked)?, machines::again(tx, tx.app, id)?];
-    Ok([mail::again(tx, id, asked)?, news].into_iter().chain(contacts).flatten().min())
+    Ok([mail::again(tx, id, asked)?, news, moves::again(tx, id)?].into_iter().chain(contacts).flatten().min())
 }
 
 /// Adds what another machine knows. Gives the list as it is then, or none if it takes this machine out.
@@ -172,9 +177,9 @@ pub fn absorb(tx: &mut Tx, from: &str, theirs: &Roster) -> Result<Option<Roster>
     }
     if merged == *theirs {
         let (from, has) = (from.to_string(), Some(merged.clone()));
-        // What else waits for it still does.
+        // It is there, so what else waits for it goes now.
         match again(tx, &from, &HashSet::new())? {
-            Some(now) => timers::set(tx, &Timer::Visit(from.clone()), now)?,
+            Some(_) => timers::set(tx, &Timer::Visit(from.clone()), tx.now)?,
             None => timers::unset(tx, &Timer::Visit(from.clone()))?,
         }
         tx.then(move |app| {

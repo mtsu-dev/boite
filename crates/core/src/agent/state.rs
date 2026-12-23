@@ -173,15 +173,20 @@ fn inbox(view: &View) -> Result<Vec<InboxRow>> {
         .filter(|thread| !thread.is_private() && thread.council_id.is_none() && thread.snoozed_until.is_none())
         .map(|thread| (thread.id, thread))
         .collect();
+    // What it still watches or runs has more for it to say.
+    let rests = |thread: &Thread| match thread.status {
+        ThreadStatus::Error => true,
+        ThreadStatus::Idle => thread.background_work.is_none() && thread.pull_request_watches.is_empty(),
+        ThreadStatus::Queued | ThreadStatus::Running | ThreadStatus::Waiting => false,
+    };
     let news = |thread: &Thread| match asked.get(&thread.id) {
         Some((kind, _)) => Some(*kind),
         // A mochi says how it stands with its picture.
         None if thread.agent_session_id.is_some() || !thread.unread => None,
         None if thread.status == ThreadStatus::Error => Some(News::Failed),
-        None => thread.agent_done_at.filter(|_| thread.status == ThreadStatus::Idle).map(|_| News::Done),
-    };
-    let rests = |thread: &Thread| {
-        thread.background_work.is_none() && matches!(thread.status, ThreadStatus::Idle | ThreadStatus::Error)
+        None => {
+            thread.agent_done_at.filter(|_| thread.status == ThreadStatus::Idle && rests(thread)).map(|_| News::Done)
+        }
     };
     // The kind of a row, the conversation that leads it, and those below it.
     let mut rows = HashMap::<(ThreadId, News), Vec<&Thread>>::new();

@@ -18,6 +18,7 @@ use crate::{
     providers::dsh,
     pulls,
     store::Tx,
+    team,
     timers::{self, Timer},
     workflows,
 };
@@ -79,6 +80,9 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
         let idle = run.as_ref().is_some_and(|run| run.turn.is_none() && run.background.is_empty());
         let recent = run.as_ref().is_some_and(|run| run.seen + ABSENCE > Time::now());
         let again = if recent && !closed { Again::AfterCrash } else { Again::IfAsked };
+        if again == Again::IfAsked {
+            app.write(|tx| team::cut(tx, thread))?;
+        }
         let survivor = run.as_ref().and_then(|run| survivors.remove(&run.child));
         match (survivor, run) {
             (Some(status), Some(run)) => {
@@ -129,6 +133,7 @@ fn begins_again(tx: &mut Tx, run: &Run) -> Result<bool> {
 pub fn came_in(tx: &mut Tx, thread: ThreadId, arrival: Arrival) -> Result<()> {
     let Arrival { is_recent, is_closed, retry, answers, mut work } = arrival;
     if !is_recent || is_closed {
+        team::cut(tx, thread)?;
         hold_old_prompts(tx, Some(thread))?;
     }
     goals::go_on(tx, thread, is_recent, is_closed, tx.now - ABSENCE)?;

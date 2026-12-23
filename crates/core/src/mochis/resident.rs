@@ -31,6 +31,7 @@ use api::{
     worktrees::{FolderAction, RecoverParams},
 };
 use serde_json::json;
+use std::path::Path;
 
 pub fn view(view: &View, asked: ThreadParams) -> Result<Viewed> {
     let nobody = |started| Ok(Viewed { agent_id: None, name: None, projects: vec![], started });
@@ -165,7 +166,6 @@ impl Steward {
         }
     }
 
-    /// One of the projects, by its id or its name.
     fn project(&self, db: &Db, asked: &str) -> Result<Project> {
         pick(self.projects(db)?, asked)
     }
@@ -190,17 +190,25 @@ impl Steward {
     }
 }
 
-/// One of the projects, by its id or its name.
 fn project(db: &Db, mochi: &Mochi, asked: &str) -> Result<Project> {
     pick(projects(db, mochi)?, asked)
 }
 
-fn pick(projects: Vec<Project>, asked: &str) -> Result<Project> {
+/// One of the projects, by its id, its folder, or its name if it alone has that one.
+fn pick(mut projects: Vec<Project>, asked: &str) -> Result<Project> {
     let asked = asked.trim();
-    let is_it = |project: &Project| asked == project.id.as_str() || project.name.eq_ignore_ascii_case(asked);
-    match projects.into_iter().find(is_it) {
-        Some(project) => Ok(project),
-        None => refuse!("{asked:?} is no active project; boite projects lists them"),
+    let is_it = |project: &Project| asked == project.id.as_str() || Path::new(asked) == Path::new(&project.path);
+    if let Some(found) = projects.iter().position(is_it) {
+        return Ok(projects.remove(found));
+    }
+    projects.retain(|project| project.name.to_lowercase() == asked.to_lowercase());
+    match projects.len() {
+        0 => refuse!("{asked:?} is no active project; boite projects lists them"),
+        1 => Ok(projects.remove(0)),
+        many => refuse!(
+            { "field": "project", "expected": "one project" },
+            "{many} projects are named {asked}; name one by its id or folder"
+        ),
     }
 }
 

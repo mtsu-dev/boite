@@ -3,7 +3,10 @@
 //! An agent lists them as a conversation starts, so one is opened without a prompt and closed again. What it said is
 //! kept: the next start of Boite shows it at once.
 
+mod blind;
 mod kept;
+
+pub use blind::{To, blind, refuse_pictures};
 
 use super::{Provider, origin::origin, pi};
 use crate::{
@@ -36,8 +39,15 @@ use tokio::time::timeout;
 const OLD: Duration = Duration::from_secs(6 * 60 * 60);
 /// How long an agent that failed to list its models is left alone, unless something of it changes.
 const AGAIN: Duration = Duration::from_secs(5 * 60);
-/// How long an agent has to list its models. Some unpack themselves first.
+/// How long an agent has to list its models.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// The same for Antigravity, which unpacks more than a gigabyte before it reads a line. That alone took up to 54 s on a
+/// laptop with little memory left.
+const UNPACKING: Duration = Duration::from_secs(90);
+
+fn patience(quirks: &[String]) -> Duration {
+    if quirks.iter().any(|quirk| quirk == "antigravity") { UNPACKING } else { PATIENCE }
+}
 
 /// Forgets what an account may run, so that the next look asks its agent.
 pub fn forget(tx: &mut Tx, account: AccountId) -> Result<()> {
@@ -60,19 +70,6 @@ pub fn learned(tx: &mut Tx, account: AccountId, offers: Value) -> Result<()> {
     if is_new { Kept { offers, ..kept }.put(tx, account) } else { Ok(()) }
 }
 
-/// What sees no images, when an agent does not or this model of it.
-pub fn blind(db: &Db, provider: &Provider, account: &Account, on: (Option<&str>, &str)) -> Result<Option<String>> {
-    let (model, cwd) = on;
-    if !provider.can("images") {
-        return Ok(Some(provider.name.clone()));
-    }
-    let own = provider.env(account.isolation_dir.as_deref());
-    let is_true = |kept: &Catalog| provider.protocol != Some(Protocol::Pi) || !pi::changed(&own, cwd, kept.probed_at);
-    let listed = kept(db, account.id)?.filter(is_true).map_or(Ok(vec![]), |kept| kept.models.read())?;
-    let blind = |found: &&Model| Some(&*found.id) == model && found.images == Some(false);
-    Ok(provider.models.iter().chain(&listed).find(blind).map(|model| model.name.clone()))
-}
-
 /// The models that the file of a provider names. A `default` alone leaves all of it to the agent.
 fn named(provider: &Provider) -> impl Iterator<Item = &Model> {
     provider.models.iter().filter(|model| model.id != "default")
@@ -93,7 +90,10 @@ pub fn check(db: &Tx, thread: &Thread, model: Option<&str>, effort: Option<&str>
     }
     let levels = found.and_then(|found| found.effort.as_ref()).map(|efforts| &efforts.levels);
     let is_known = |effort: &str| levels.is_some_and(|levels| levels.iter().any(|level| level.id == effort));
-    if found.is_some() && effort.is_some_and(|effort| !is_known(effort)) {
+    if let (Some(found), Some(effort)) = (found, effort)
+        && !is_known(effort)
+        && !Kept::of(db, thread.account_id)?.may_have(&provider, found)
+    {
         refuse!("the model does not offer this reasoning effort");
     }
     Ok(())
@@ -214,8 +214,14 @@ async fn list(app: &'static App, provider: &Provider, account: &Account) -> Resu
         gateway.list(app, provider).await?;
     }
     let route = served.as_ref().map(|gateway| gateway.route());
-    let late = || Error::Refused(format!("{} did not list its models within {} s.", provider.name, PATIENCE.as_secs()));
-    match timeout(PATIENCE, ask(app, account, None)).await.map_err(|_| late()).flatten() {
+    let patience = patience(&provider.quirks);
+    let late = || Error::Refused(format!("{} did not list its models within {} s.", provider.name, patience.as_secs()));
+    let is_free = pi::is_free(app, provider, account);
+    match timeout(patience, ask(app, account, None)).await.map_err(|_| late()).flatten() {
+        // Before it started and still: what it ran was its own choice.
+        Ok(models) if is_free && pi::is_free(app, provider, account) => {
+            Ok(Listed { models: Some(blind::with_blind(provider, models)), route })
+        }
         // Its own list is a bonus here: that of the gateway is enough to work.
         Err(error) if lists.is_some() => {
             log!("models of {}: {}", provider.name, error.problem().message);
@@ -312,9 +318,9 @@ async fn hold_older(app: &'static App, account: &Account, model: &str) -> Result
 
 /// The list of an agent that is started on a model.
 async fn ask_on(app: &'static App, account: &Account, model: &str) -> Result<Vec<Model>> {
-    let name = app.providers.get(&account.provider_id)?.name.clone();
-    let late = || Error::Refused(format!("{name} did not say what {model} takes."));
-    timeout(PATIENCE, ask(app, account, Some(model.into()))).await.map_err(|_| late())?
+    let provider = app.providers.get(&account.provider_id)?;
+    let late = || Error::Refused(format!("{} did not say what {model} takes.", provider.name));
+    timeout(patience(&provider.quirks), ask(app, account, Some(model.into()))).await.map_err(|_| late())?
 }
 
 async fn ask(app: &'static App, account: &Account, model: Option<String>) -> Result<Vec<Model>> {
@@ -411,4 +417,15 @@ pub fn drop_changed(tx: &mut Tx, before: &[Arc<Provider>], now: &[Arc<Provider>]
         tx.emit(&CatalogsDropped { provider_ids });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_that_unpacks_itself_has_longer() {
+        assert_eq!(patience(&[]), Duration::from_secs(60));
+        assert_eq!(patience(&["antigravity".into()]), Duration::from_secs(90));
+    }
 }

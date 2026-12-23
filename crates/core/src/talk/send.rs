@@ -44,12 +44,14 @@ pub fn send(tx: &mut Tx, asked: SendParams, origin: Origin) -> Result<Letter> {
     words::text("requestId", &request_id, 128, true)?;
     let (key, to) = (format!("{thread_id}:{request_id}"), abroad::address(tx.app, to));
     if let Some(made) = turns::made::<String>(tx, Some(&key))? {
+        // That of a mochi has an origin of its own, which who sends it does not say.
+        let is_by_owner = |origin: Origin| origin == Origin::ContactHuman;
+        let is_same = |letter: &Letter| {
+            (&letter.text, &letter.to, &letter.reply_to) == (&text, &to, &reply_to)
+                && is_by_owner(letter.origin) == is_by_owner(origin)
+        };
         return match letters::find(tx, &made)? {
-            Some(letter)
-                if letter.text == text && letter.to == to && letter.reply_to == reply_to && letter.origin == origin =>
-            {
-                Ok(letter)
-            }
+            Some(letter) if is_same(&letter) => Ok(letter),
             _ => refuse!("requestId already used for different content"),
         };
     }

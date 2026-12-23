@@ -5,9 +5,12 @@
 //! what the agent left running, and when a [timer](Timer::Activity) says so.
 
 mod control;
+mod next;
+mod rewound;
 mod words;
 
 pub use control::{control, controls, set, set_on};
+pub use rewound::{cut, give_back};
 pub use words::{task, told};
 
 use crate::{
@@ -34,7 +37,8 @@ use api::{
     threads::{BackgroundKind, Thread},
     turns::{Operation, Turn, TurnStatus},
 };
-use control::is_over;
+use control::{RETIRED, is_over};
+use next::{Next, next};
 use serde::Deserialize;
 use std::time::Duration;
 use words::{BLOCKED, REACHED, last_line, summary, typed, without_claims};
@@ -85,29 +89,6 @@ fn since(thread: ThreadId) -> String {
     format!("goal-since/{thread}")
 }
 
-#[derive(Debug, PartialEq)]
-enum Next {
-    Turn(ActivityKind),
-    /// Look again then.
-    At(Time),
-    Nothing,
-}
-
-/// What a conversation does by itself at this moment. `free`: nothing runs or is planned in it. `waits`: its agent has
-/// others at work, whose results come back by themselves.
-fn next(Activity { goal, r#loop: it, .. }: &Activity, now: Time, free: bool, waits: bool) -> Next {
-    let is_active = |course: &Course| course.status == CourseStatus::Active;
-    let run = it.as_ref().filter(|it| is_active(&it.course)).and_then(|it| it.next_run_at);
-    let goal = goal.as_ref().filter(|goal| is_active(&goal.course) && !(waits && goal.course.iterations > 0));
-    match run {
-        _ if !free => Next::Nothing,
-        Some(at) if at <= now => Next::Turn(ActivityKind::Loop),
-        _ if goal.is_some() => Next::Turn(ActivityKind::Goal),
-        Some(at) => Next::At(at),
-        None => Next::Nothing,
-    }
-}
-
 /// Asks what comes [next], and does it.
 pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
     let Some(thread) = tx.find::<Thread>(id)? else { return Ok(()) };
@@ -152,8 +133,10 @@ fn start(tx: &mut Tx, thread: &Thread, mut now: Activity, kind: ActivityKind) ->
         Ok(turn) => turn,
         // Its agent is not there any more, or cannot run.
         Err(error) => {
+            let was_at_work = is_at_work(&now);
             hold(&mut now, Some(&error.problem().message));
-            return save(tx, thread.id, now).map(drop);
+            save(tx, thread.id, now)?;
+            return if was_at_work { mochis::goal_over(tx, thread.id, End::Stopped, "") } else { Ok(()) };
         }
     };
     keep(tx, kind, thread.id, &[])?;
@@ -182,6 +165,11 @@ fn settle(it: &mut Loop, status: IterationStatus, summary: String, now: Time) {
     if let Some(run) = it.history.last_mut().filter(|run| run.status == IterationStatus::Running) {
         (run.status, run.summary, run.finished_at) = (status, summary, Some(now));
     }
+}
+
+/// Whether its goal is what it works on.
+fn is_at_work(now: &Activity) -> bool {
+    now.goal.as_ref().is_some_and(|goal| goal.course.status == CourseStatus::Active)
 }
 
 /// Pauses what is active.
@@ -235,6 +223,10 @@ pub fn take_over(
         if let Some(it) = &mut there.r#loop {
             settle(it, IterationStatus::Stopped, String::new(), tx.now);
         }
+    }
+    // It was never to go on without those who reviewed it.
+    if let Some(goal) = there.goal.as_mut().filter(|it| it.retired && it.course.status != CourseStatus::Complete) {
+        (goal.course.status, goal.course.error) = (CourseStatus::Paused, Some(RETIRED.into()));
     }
     save(tx, id, there).map(drop)
 }
@@ -324,13 +316,18 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
         }
         _ => {}
     }
-    let was_at_work = |now: &Activity| now.goal.as_ref().is_some_and(|goal| goal.course.status == CourseStatus::Active);
-    let upkeep = turns::is_upkeep(turn) || turn.execution.operation == Some(Operation::Background);
-    if turn.status != TurnStatus::Done && !goes_on && !upkeep && own.is_some() == counts.is_some() {
-        end = end.or(was_at_work(&now).then_some(End::Stopped));
+    let is_former = own.is_some() && counts.is_none();
+    // What becomes of a letter from elsewhere says nothing of what the person wants here.
+    let is_beside = turns::is_upkeep(turn) || turn.execution.operation == Some(Operation::Coordination);
+    if turn.status != TurnStatus::Done && !goes_on && !is_beside && !is_former {
+        end = end.or(is_at_work(&now).then_some(End::Stopped));
         hold(&mut now, Some(turn.error.as_deref().unwrap_or(STOPPED)));
     }
     save(tx, id, now)?;
+    if is_former && !goes_on && self::goes_on(tx, id)? {
+        // What a person put in its place comes next, not another try at it.
+        turns::give_up(tx, id)?;
+    }
     if let Some(end) = end {
         mochis::goal_over(tx, id, end, &without_claims(&texts))?;
     }
@@ -372,86 +369,4 @@ fn judge(tx: &mut Tx, id: ThreadId, goal: &mut Goal, texts: &[String]) -> Result
     };
     (goal.course.status, goal.course.error) = (status, error);
     Ok(Some(end))
-}
-
-/// A rewind takes back the turns that are now of the conversation `gone`. Gives what was there before and after.
-pub fn cut(tx: &mut Tx, id: ThreadId, gone: ThreadId) -> Result<[Activity; 2]> {
-    let before = activity(tx, id)?;
-    let mut after = before.clone();
-    for kind in KINDS {
-        let Some(first) = first(tx, gone, kind)? else { continue };
-        if let Some(course) = after.course(kind).filter(|course| course.iterations >= first) {
-            course.iterations = first - 1;
-            if course.status == CourseStatus::Complete {
-                course.status = CourseStatus::Paused;
-            }
-        }
-        if let Some(it) = after.r#loop.as_mut().filter(|_| kind == ActivityKind::Loop) {
-            it.history.retain(|run| run.iteration < first);
-        }
-    }
-    Ok([before, save(tx, id, after)?])
-}
-
-/// The first iteration that a conversation holds.
-fn first(db: &Db, thread: ThreadId, kind: ActivityKind) -> Result<Option<u32>> {
-    let sql = "SELECT min(head ->> '$.activity.iteration') FROM parts JOIN messages ON message = messages.seq
-               WHERE thread = ?1 AND head ->> '$.activity.kind' = ?2";
-    let kind = match kind {
-        ActivityKind::Goal => "goal",
-        ActivityKind::Loop => "loop",
-    };
-    Ok(db.one::<Option<u32>>(sql, (thread, kind))?.flatten())
-}
-
-/// The turns are back. What a person changed since stays.
-pub fn give_back(tx: &mut Tx, id: ThreadId, [before, after]: [Activity; 2]) -> Result<()> {
-    let mut now = activity(tx, id)?;
-    if now.goal == after.goal {
-        now.goal = before.goal;
-    }
-    if now.r#loop == after.r#loop {
-        now.r#loop = before.r#loop;
-    }
-    save(tx, id, now).map(drop)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        control::{begun, new_loop},
-        *,
-    };
-    use api::activity::NewLoop;
-
-    fn doing(goal: Option<u32>, run: Option<i64>) -> Activity {
-        let goal = goal.map(|iterations| Goal {
-            objective: "win".into(),
-            course: Course { iterations, ..begun() },
-            dismissed: false,
-            blocked: false,
-            retired: false,
-        });
-        let new = NewLoop { prompt: "look".into(), interval_ms: 1000, max_iterations: None };
-        let it = run.map(|at| new_loop(new, Time(at)).unwrap());
-        Activity { goal, r#loop: it, ..Activity::default() }
-    }
-
-    #[test]
-    fn what_comes_next() {
-        let (goal, run) = (Next::Turn(ActivityKind::Goal), Next::Turn(ActivityKind::Loop));
-        let cases = [
-            (doing(None, None), true, false, Next::Nothing),
-            (doing(Some(3), Some(5)), false, false, Next::Nothing),
-            (doing(Some(3), None), true, false, goal),
-            (doing(Some(3), None), true, true, Next::Nothing),
-            (doing(Some(0), None), true, true, Next::Turn(ActivityKind::Goal)),
-            (doing(Some(3), Some(5)), true, true, run),
-            (doing(Some(3), Some(50)), true, false, Next::Turn(ActivityKind::Goal)),
-            (doing(Some(3), Some(50)), true, true, Next::At(Time(50))),
-        ];
-        for (activity, free, waits, expected) in cases {
-            assert_eq!(next(&activity, Time(10), free, waits), expected, "{activity:?} {free} {waits}");
-        }
-    }
 }

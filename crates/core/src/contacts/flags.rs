@@ -208,7 +208,7 @@ pub fn check(tx: &mut Tx, letter: &Letter, contact: &Outside) -> Result<()> {
     };
     flags.push(flag.clone());
     keep(tx, flags)?;
-    operator::flagged(tx, &flag, letter)
+    operator::flagged(tx, &flag, Some(letter))
 }
 
 /// A shared project refused something to somebody of a contact, or doubts it. One of each kind is open at a time: many
@@ -217,7 +217,7 @@ pub fn raise(tx: &mut Tx, contact: &str, kind: Danger, why: String) -> Result<()
     let mut flags = all(tx)?;
     let is_open = |flag: &Flag| is_open(flag) && flag.core_id == contact && flag.kind == kind;
     let Some(known) = copies::known(tx, contact)?.filter(|_| !flags.iter().any(is_open)) else { return Ok(()) };
-    flags.push(Flag {
+    let flag = Flag {
         id: token::id::<24>("cflag_"),
         core_id: contact.into(),
         contact: known.shown.name,
@@ -228,8 +228,10 @@ pub fn raise(tx: &mut Tx, contact: &str, kind: Danger, why: String) -> Result<()
         relation_id: None,
         at: tx.now,
         status: Verdict::Open,
-    });
-    keep(tx, flags)
+    };
+    flags.push(flag.clone());
+    keep(tx, flags)?;
+    operator::flagged(tx, &flag, None)
 }
 
 /// Decides those that are open and that `is_one` says.

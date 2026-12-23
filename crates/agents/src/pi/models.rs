@@ -42,6 +42,15 @@ impl Pair {
         listed.iter().filter(|pair| pair.name() == text).max_by_key(|pair| pair.provider.len()).cloned()
     }
 
+    /// Whether the model of a conversation is among `listed`, of the one that is known to serve it.
+    pub fn is_listed(listed: &[Self], session: &Session) -> bool {
+        let Some(model) = session.asked_model() else { return false };
+        match session.vendor.as_deref().and_then(|vendor| Self::served(vendor, model)) {
+            Some(pair) => listed.contains(&pair),
+            None => Self::listed(listed, model).is_some(),
+        }
+    }
+
     /// What `text` names where nothing else tells.
     pub fn guessed(text: &str) -> Option<Self> {
         let (provider, id) = text.split_once('/').filter(|(provider, id)| !provider.is_empty() && !id.is_empty())?;

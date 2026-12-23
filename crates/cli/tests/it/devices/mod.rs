@@ -1,6 +1,7 @@
 //! Who may talk to a core, and for how long.
 
 mod door;
+mod pace;
 mod push;
 mod reads;
 

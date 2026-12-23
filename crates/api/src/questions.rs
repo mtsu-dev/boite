@@ -2,7 +2,7 @@
 
 use crate::{
     AGENT,
-    Audience::Everyone,
+    Audience::Watchers,
     DEVICE, Done, QuestionId, ThreadId, Time, TurnId,
     call::{events, methods},
     mails,
@@ -184,8 +184,8 @@ pub struct AskAnswer {
 }
 
 events! {
-    Asked = "question.asked", |_| Everyone, DEVICE;
-    Answered = "question.answered", |_| Everyone, DEVICE;
+    Asked = "question.asked", |event| Watchers(event.0.thread_id), DEVICE;
+    Answered = "question.answered", |event| Watchers(event.thread_id), DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

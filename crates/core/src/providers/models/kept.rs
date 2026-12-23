@@ -56,6 +56,11 @@ impl Kept {
         Ok(own.chain(listed).collect())
     }
 
+    /// Whether a model may have levels that its agent did not say yet, as it only says those of the model it is on.
+    pub fn may_have(&self, provider: &Provider, model: &Model) -> bool {
+        provider.protocol == Some(Protocol::Acp) && model.effort.is_none() && !self.asked.contains(&model.id)
+    }
+
     /// Whether the list has a model with its levels, or Claude Code said that it has none.
     pub fn knows(&self, model: &str) -> Result<bool> {
         let listed = self.catalog.as_ref().map(|list| list.models.read()).transpose()?.unwrap_or_default();

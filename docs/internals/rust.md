@@ -80,7 +80,10 @@ copy of what has to be done: it wakes something that reads the journal.
 
 An event names its `Audience`: everybody, those who have a conversation open,
 those who watch one thing. The same value is the key a client watches
-(`Tx::watch`), so a new kind of audience is one variant and no new list.
+(`Tx::watch`), so a new kind of audience is one variant and no new list. What an
+agent asks a person goes to those who have its conversation open, or that of its
+parent (`asks::hearers`). The question of a mochi goes to everybody, for its page
+shows it. Any other client reads them with `permissions.list` and `questions.list`.
 
 ## The door
 
@@ -101,6 +104,9 @@ closing one ends the connections that came through it.
   order lets one through.
 - Whoever comes from elsewhere and cannot say who they are waits longer each
   time, then is refused (`server/strangers.rs`).
+- A client on this machine hears every piece of a text that is written. One
+  that comes from elsewhere hears the first at once, then what was added every
+  150 ms (`hub/pace.rs`), before anything that was said after it.
 
 A data folder has one core. It holds `core.lock` for as long as it runs, and the
 next one names it and leaves. The file goes with the core: the installer on
@@ -649,6 +655,11 @@ after 15 minutes (`Timer::Stale`); those between a parent and its child never
 are. What an agent asks for its own conversation (`agent/`) waits for the end of
 its turn in a document: `done/<id>`, `model/<id>`, `started/<id>`.
 
+A team whose child was at work when somebody closed the core, or when it went away
+for over an hour, is paused (`team::cut`), as a workflow is. Its parent is not woken
+to hear that the child was cut: it reads that with the next prompt of a person.
+After any other restart the children go on.
+
 An agent that lost an answer asks again with the same request id, and gets what
 the first one made (`requests.rs`). A command that waits for an answer, a letter
 or a result looks again at each `ring` of `stirred.rs`, and at nothing else.
@@ -857,16 +868,22 @@ merges.
   for an agent that lists nothing itself.
 - A model says which sounds it listens to (`Model::media`), and `drafts.media`
   answers for the one that a draft is about to go to. Without it a sound is a file.
+- A prompt with pictures is refused before it is sent when its model sees none
+  (`providers/models/blind.rs`). Where nobody chose the model, pi takes one from its
+  own files, so the core reads them the way pi does (`providers/pi/start.rs`), and
+  refuses nothing when an extension or a script could change what they say.
 - What the context of a conversation is made of (`Context::breakdown`) is kept from
   an agent that says so: the app warns from it before a prompt that a cold cache
   makes dear.
 - A list that an agent gives again while it runs (the skills of Codex) counts by
   the order it was asked in: an older answer is dropped, and a prompt that calls a
-  skill waits for the last one.
+  skill waits for the last one, for five seconds at most.
 - What Boite sets in Codex goes with each conversation, over what the person set
   (`codex/settings.rs`): the keys that its command line takes are frozen. A Codex
   does not open a conversation with a key it cannot read, so a new one waits for
-  the release that `initialize` says it is.
+  the release that `initialize` says it is. An older one copies the whole of a
+  conversation that was to end at a turn, and does not say so: the copy is looked at
+  before its first prompt, and one that knows too much is left for a new one.
 - Muse Code says the efforts of its models only in a catalog of its own folder
   (`muse/catalog.rs`). Words added to one of its turns that it did not read before
   the end start another turn by themselves: for Boite, the turn goes on.
@@ -912,6 +929,8 @@ merges.
   prompt has another process, unless this one left something running.
 - An agent that takes no words while it works ends its prompt between two calls
   for the message that waits (`Codec::yields`), and gets it with the next prompt.
+  Not once its answer has begun, nor while a goal, or the agent that started the
+  conversation, waits for what comes of the turn (`turns/now.rs`).
 - Antigravity writes more of its end in its own files than it says. The codec
   asks (`Look`), and `turns/session/look.rs` reads.
 - The agents that an agent starts by itself are in `Tool::native_agents` of the

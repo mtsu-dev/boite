@@ -332,12 +332,13 @@ pub fn said(program: &Program, text: Option<String>) -> (String, Version) {
     (shown, Version { date, text })
 }
 
-/// Asks a program for its version. `None` when it does not answer in time.
-pub async fn ask((program, args): Unsure) -> Option<(String, Version)> {
+/// Asks a program for its version. Says why when it does not answer in time.
+pub async fn ask((program, args): Unsure) -> Result<(String, Version), String> {
     let args = version_args(args);
     let args: Vec<&str> = program.script.iter().chain(&args).map(String::as_str).collect();
-    let said = host::command(&env::temp_dir(), &behind(&program.path), &args, Duration::from_secs(20)).await.ok()?;
-    Some(self::said(&program, version_in(&said.stdout).or_else(|| version_in(&said.stderr))))
+    let said = host::command(&env::temp_dir(), &behind(&program.path), &args, Duration::from_secs(20)).await;
+    let said = said.map_err(|why| format!("Reading the version of {} failed: {why:#}", program.shown()))?;
+    Ok(self::said(&program, version_in(&said.stdout).or_else(|| version_in(&said.stderr))))
 }
 
 #[cfg(all(test, unix))]

@@ -324,6 +324,8 @@ impl Codec for Acp {
     fn yields(&mut self, out: &mut Out) {
         let is_free = self.state == State::Answering
             && !self.steers()
+            // Its answer may have begun since the call ended.
+            && self.message.is_none()
             && self.asks.is_empty()
             && self.permitted.is_empty()
             && !self.output.is_suspect()

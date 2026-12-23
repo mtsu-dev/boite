@@ -20,7 +20,7 @@ pub mod threads;
 pub mod wire;
 
 pub use machines::{Wish, ask, called, dashed, is_called, is_unknown, named, unread};
-pub use stops::{retire, stop, stop_all};
+pub use stops::{retire, stop, stop_all, unheard};
 pub use sum::summed;
 
 use crate::{

@@ -1,9 +1,13 @@
 //! The core ends in the middle of something, and another one takes its place.
 
-use crate::core::{Core, Folder, runs, soon};
+use crate::{
+    core::{Core, Folder, holds, runs, soon},
+    team::{alone, spawn},
+};
 use api::{
     composer, messages, questions, resources,
-    turns::{self, TurnStatus},
+    team::{self, PauseOrigin},
+    turns::{self, Operation, TurnStatus},
 };
 use host::Host;
 use serde_json::json;
@@ -44,6 +48,37 @@ async fn a_question_still_waits_after_a_restart() {
     core.reply(&asked, "yes").await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
     assert_eq!(core.last_words(thread.id).await, "yes\n");
+    core.stop().await;
+}
+
+/// Nobody asked a parent for more once somebody closed Boite with a child at work: it is not woken to hear of it.
+#[tokio::test]
+async fn a_team_waits_for_a_person_once_somebody_closed_its_core() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    let child = spawn(&core, parent, "/slow 60000\nfar away").await;
+    core.hear::<messages::PartChanged>(|_| true).await;
+    core.stop().await;
+
+    let mut core = Core::reopen(&folder, parent).await;
+    core.subscribe(child).await;
+    let team = json!({ "threadId": parent });
+    soon("what became of the child is written down", async || {
+        !core.ask::<team::Get>(team.clone()).await.messages.is_empty()
+    })
+    .await;
+    assert_eq!(core.open(parent).await["turns"], json!([]));
+    let config = core.ask::<team::Get>(team.clone()).await.config;
+    assert_eq!((config.paused, config.paused_by), (true, Some(PauseOrigin::Restart)));
+
+    // A person has it work, and it hears of that too.
+    core.turn(parent, "Where are we?").await;
+    holds(&core.last_words(parent).await, &["Where are we?", "/slow 60000: error"]);
+    let resumed = core.ask::<team::ResumeTeam>(team).await;
+    assert_eq!((resumed.unpaused, resumed.agents), (true, vec![child]));
+    let next = core.next_end(child).await;
+    assert_eq!((next.status, next.execution.operation), (TurnStatus::Done, Some(Operation::Resume)));
     core.stop().await;
 }
 

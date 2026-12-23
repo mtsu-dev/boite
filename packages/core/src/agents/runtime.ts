@@ -373,7 +373,7 @@ export class AgentRuntime {
     if (!this.#told.has(key)) {
       this.#told.add(key);
       // After the caller's transaction, which this refusal rolls back.
-      queueMicrotask(() => { if (!this.#closed && !this.#core.journal.isClosed()) this.line(agent.id, text); });
+      queueMicrotask(() => this.#core.journal.unattended.run('mochi notice', () => { if (!this.#closed && !this.#core.journal.isClosed()) this.line(agent.id, text); }));
     }
     throw refused(text, { reason: AGENT_HELD, threadId: thread.id, source, held: held ?? 'budget' });
   }

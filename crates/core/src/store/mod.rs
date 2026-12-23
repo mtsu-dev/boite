@@ -182,6 +182,8 @@ impl Db {
         // The last to close would move the log into the file, wherever that leads.
         db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
         db.set_prepared_statement_cache_capacity(128);
+        // A change of more than 64 KiB would open a file to undo it from, and some disks wait for each one.
+        db.execute_batch("PRAGMA temp_store = MEMORY;")?;
         db.execute_batch(settings)?;
         Ok(Self(db))
     }
@@ -276,6 +278,18 @@ mod tests {
     /// What `store` says of itself: its version, and the words in it.
     fn told(db: &Db) -> (usize, Vec<String>) {
         (version(&db.0).unwrap(), db.all("SELECT * FROM said", [], |row| row.get(0)).unwrap())
+    }
+
+    #[test]
+    fn nothing_is_put_aside_on_the_disk() {
+        let folder = std::env::temp_dir().join(format!("boite-aside-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let store = Store::open(&folder.join("journal")).unwrap();
+        let place = |db: &Db| db.one::<i64>("PRAGMA temp_store", []).unwrap();
+        let (writer, reader) = (place(&store.writer.lock()), place(&store.reader().unwrap()));
+        assert_eq!((writer, reader), (Some(2), Some(2)));
+        drop(store);
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

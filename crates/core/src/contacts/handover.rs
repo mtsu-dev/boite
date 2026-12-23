@@ -6,7 +6,9 @@
 use super::{
     Known, MOST, call, card, find, fingerprint,
     follow::{self, Place},
-    free, funnel, hello, invite, keep, list,
+    free, funnel,
+    handing::FAR,
+    hello, invite, is_on, keep, list,
     machines::{self, Answer, Hand},
     messages,
     offer::{Batch, Of, Offer, Since, Touch},
@@ -19,7 +21,7 @@ use crate::{
     App,
     error::{Result, log, refuse},
     group::{self, Member},
-    store::{Db, Tx},
+    store::{Db, Tx, View},
     token,
 };
 use api::{
@@ -28,7 +30,7 @@ use api::{
 };
 use serde::{Deserialize, Serialize};
 use std::{mem, time::Duration};
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, sleep, timeout};
 
 /// Those that are on their way here.
 pub const COMING: &str = "contacts:incoming";
@@ -218,6 +220,27 @@ async fn seat(app: &'static App, coming: Coming, how: hello::Call) -> Option<Str
     }
     let came = app.write(|tx| arrived(tx, &known.core_id, Some(known.added_at)));
     came.err().map(|error| error.problem().message)
+}
+
+/// Calls whoever this machine had called when it stopped, until each is a contact here. One that followed waits for this
+/// machine alone since, and the one that handed it over may be gone.
+pub fn resume(app: &'static App) {
+    let left = |view: &View| {
+        let (mut left, here): (Vec<Coming>, _) = (view.document(COMING)?, list(view)?);
+        let is_here = |one: &Coming| here.iter().any(|known| known.core_id == one.contact.core_id);
+        left.retain(|one| one.dialed && one.url.is_some() && is_on(view) && !is_here(one));
+        Ok(left)
+    };
+    tokio::spawn(async move {
+        let mut wait = FAR[0];
+        while let Some(left) = app.read(left).ok().filter(|left: &Vec<Coming>| !left.is_empty()) {
+            for coming in left {
+                seat(app, coming, hello::Call::Resume).await;
+            }
+            sleep(wait).await;
+            wait = (wait * 2).min(FAR[1]);
+        }
+    });
 }
 
 /// Who may call here though it is no contact yet: another machine of the group told of it.

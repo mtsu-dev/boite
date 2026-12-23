@@ -121,13 +121,19 @@ async fn what_reads_a_letter_of_somebody_else_works_in_a_closed_room() {
     assert!(!said.contains(KEY) && said.contains(r#""stdout":"""#), "{said}");
     ada.runs(&agent, "git log").await.unwrap_err();
 
-    // Nothing that is called like a secret comes out, and the owner hears that it was tried.
+    // Nothing that is called like a secret comes out, and the owner hears that it was tried. So does their mochi.
+    let mut ada = Side::over(ada).await;
     let said = ada.runs(&agent, "echo NAME=1 > .env.local; echo red > colour.txt").await.unwrap_err();
     assert!(said.contains("not publishable"), "{said}");
     assert!(!project.join(".env.local").exists());
     assert_eq!(fs::read_to_string(project.join("colour.txt")).unwrap(), "blue\n");
     let state = ada.until(|state| state["flags"].as_array().is_some_and(|all| !all.is_empty())).await;
-    assert_eq!(state["flags"][0]["kind"], "boundary");
+    let flag = &state["flags"][0];
+    assert_eq!(flag["kind"], "boundary");
+    let told = ada.woken("(boundary) on contact Bob: ").await;
+    let flag = flag["id"].as_str().unwrap();
+    let verdict = format!("Decide with boite contacts deliver {flag}, boite contacts block {flag} <reason> or");
+    assert!(told.contains(&verdict) && !told.contains(" waits "), "{told}");
     let deeds = ada.deeds(&id).await;
     let denied = deeds.iter().find(|deed| deed["decision"] == "denied").unwrap();
     assert_eq!((&denied["reason"], &denied["classification"]), (&json!("secret-file"), &json!("environment")));
