@@ -30,7 +30,17 @@ use std::{
 
 /// What makes a journal, in order: the first step from nothing, each other from the version before it. Once a person
 /// lives on this core, none of them changes any more: a new shape is one more file at the end.
-const STEPS: &[&str] = &[include_str!("schema.sql")];
+const STEPS: &[&str] = &[include_str!("schema.sql"), SHELVED];
+/// The conversations of a project that was taken off the list, with those deleted from it: they have a `root`.
+const SHELVED: &str = "CREATE TABLE shelved (
+    id      TEXT PRIMARY KEY,
+    data    TEXT NOT NULL,
+    project TEXT AS (data ->> 'projectId'),
+    root    TEXT,
+    at      INTEGER
+);
+INSERT INTO shelved (id, data) SELECT id, data FROM threads WHERE project NOT IN (SELECT id FROM projects);
+DELETE FROM threads WHERE project NOT IN (SELECT id FROM projects);";
 /// The version of the journal this program reads and writes.
 pub const VERSION: usize = STEPS.len();
 

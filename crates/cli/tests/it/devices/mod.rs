@@ -54,16 +54,16 @@ async fn an_agent_speaks_for_its_conversation_as_long_as_it_lives() {
         "/run printenv BOITE_AGENT_TOKEN"
     );
     let other = agent.call::<Where>(&ThreadParams { thread_id: ThreadId::new() }).await;
-    assert_eq!(other.unwrap_err().code, code::UNAUTHORIZED);
+    assert_eq!(other.unwrap_err().code, code::REFUSED);
     let whole = serde_json::from_value(serde_json::json!({ "threadId": thread_id })).unwrap();
-    assert_eq!(agent.call::<threads::Get>(&whole).await.unwrap_err().code, code::UNAUTHORIZED);
+    assert_eq!(agent.call::<threads::Get>(&whole).await.unwrap_err().code, code::REFUSED);
 
     core.crash().await;
     let mut core = Core::start(&folder).await;
     let (agent, _, mut events) = Client::connect(&core.url, &token, "boite").await.unwrap();
     let options = vec!["Blue".into(), "Red".into()];
     let aside =
-        AskParams { thread_id, text: "Which one?".into(), options, multiple: false, open: None, decision: None };
+        AskParams { thread_id, text: "Which one?".into(), options, multiple: false.into(), open: None, decision: None };
     let question_id = agent.call::<Ask>(&aside).await.unwrap().question_id;
 
     core.reply(&ready, "yes").await;
@@ -74,7 +74,7 @@ async fn an_agent_speaks_for_its_conversation_as_long_as_it_lives() {
     let open = core.call::<questions::List>(serde_json::from_str("{}").unwrap()).await;
     assert_eq!(open.iter().map(|question| question.id).collect::<Vec<_>>(), [question_id]);
     let red = QuestionAnswer { option_ids: vec!["2".into()], ..QuestionAnswer::default() };
-    core.call::<questions::Answer>(AnswerParams { thread_id, question_id, answer: red }).await;
+    core.call::<questions::Answer>(AnswerParams::new(thread_id, question_id, red)).await;
     core.hear::<turns::Finished>(|_| true).await;
     assert_eq!(core.last_words(thread_id).await.trim(), "> Which one?\n\nRed");
     assert!(core.call::<questions::List>(serde_json::from_str("{}").unwrap()).await.is_empty());
@@ -176,7 +176,7 @@ async fn a_phone_comes_in_with_a_link_and_leaves_when_the_owner_says() {
     assert_eq!(refusal(&core, &phone.proof("another core", Time::now())).await.code, code::UNAUTHORIZED);
     let late = Time(Time::now().0 - 3 * 60 * 1000);
     assert_eq!(refusal(&core, &phone.proof(core_id, late)).await.code, code::REFUSED);
-    assert_eq!(guest.call::<Pair>(&PairParams::default()).await.unwrap_err().code, code::UNAUTHORIZED);
+    assert_eq!(guest.call::<Pair>(&PairParams::default()).await.unwrap_err().code, code::REFUSED);
     assert!(guest.call::<List>(&Empty {}).await.unwrap()[0].current);
 
     core.call::<Revoke>(RevokeParams { session_id: session }).await;

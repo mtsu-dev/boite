@@ -7,16 +7,22 @@ mod away;
 mod branch;
 mod capabilities;
 mod from_prompt;
+mod left;
 mod listed;
 mod new;
 mod opened;
+mod request;
+mod selection;
+mod shelf;
 mod update;
 
 pub use away::{archive, erase_incognito, forget, tidy};
 pub use branch::{forget as forget_rewound, fork_aside};
 pub use from_prompt::project;
+pub use left::missed_since;
 pub use new::{blank, create, open_new};
-pub use update::update;
+pub use shelf::{shelve, unshelve};
+pub use update::{refuse_accountless, update};
 
 use crate::{
     agent,
@@ -69,7 +75,7 @@ pub fn routes(routes: &mut Routes) {
     routes.open::<Subscribe>(opened::watch, |_, _| Ok(DONE));
     routes.open::<Unsubscribe>(opened::unwatch, |_, _| Ok(DONE));
     routes.call::<Create, _>(|ctx, asked| create(ctx, asked, |_, _| Ok(())));
-    routes.write::<Update>(|tx, asked| {
+    routes.write_after::<Update>(update::learn, |tx, asked| {
         mochis::check_pick(tx, &asked)?;
         update(tx, asked)
     });

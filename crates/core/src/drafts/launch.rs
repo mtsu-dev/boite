@@ -70,6 +70,7 @@ async fn open(app: &'static App, key: &Key, sent: &str) -> Result<()> {
         effort: choice.effort,
         speed: choice.speed.flatten(),
         permission_mode: Some(choice.permission_mode),
+        client_request_id: None,
         subscribe: false,
         incognito: false,
         context: None,

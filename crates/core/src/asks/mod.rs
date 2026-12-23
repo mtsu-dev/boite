@@ -1,6 +1,7 @@
 //! What an agent waits for a person to say: permissions and questions.
 
 mod cards;
+mod given;
 
 pub use cards::{Draw, agreed, answer_alone, draw, take_back};
 
@@ -71,21 +72,11 @@ pub fn routes(routes: &mut Routes) {
         Ok(DONE)
     });
     routes.write::<questions::Ask>(cards::ask);
-    routes.write::<questions::Answer>(|tx, given| {
-        let Question { options, setting, agent_setting, decision, .. } =
-            tx.get::<Held<Question>>(given.question_id)?.asked;
-        let chosen = &given.answer.option_ids;
-        if !options.iter().any(|option| *chosen == [&*option.id]) {
-            if setting.is_some() || agent_setting.is_some() {
-                refuse!("What becomes of a setting is not said here: change it, or refuse to.");
-            }
-            if decision.is_some() {
-                refuse!("A decision is answered with Go or Not yet.");
-            }
-        }
-        answer(tx, given.question_id, Some(given.answer))
+    routes.write_after::<questions::Answer>(given::keep_files, given::answer);
+    routes.write::<questions::Skip>(|tx, given| {
+        given::named(tx, given.thread_id, given.question_id)?;
+        answer(tx, given.question_id, None)
     });
-    routes.write::<questions::Skip>(|tx, given| answer(tx, given.question_id, None));
 }
 
 pub fn permissions(db: &Db, thread: Option<ThreadId>) -> Result<Vec<Permission>> {
@@ -222,15 +213,25 @@ fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) ->
 }
 
 pub fn answer(tx: &mut Tx, question: QuestionId, given: Option<QuestionAnswer>) -> Result<Done> {
+    told(tx, question, given.clone(), given)
+}
+
+/// The conversation keeps `given`, and `told` goes to the agent.
+fn told(
+    tx: &mut Tx,
+    question: QuestionId,
+    given: Option<QuestionAnswer>,
+    told: Option<QuestionAnswer>,
+) -> Result<Done> {
     let held = tx.get::<Held<Question>>(question)?;
-    settle(tx, &held, given.clone())?;
+    let typed = given.as_ref().and_then(|answer| answer.text.clone()).unwrap_or_default();
+    settle(tx, &held, given)?;
     if held.asked.model_switch.is_some() {
-        agent::answered(tx, &held.asked, given)?;
+        agent::answered(tx, &held.asked, told)?;
     } else if held.asked.r#async.is_none() {
-        let reply = given.map_or(Reply::Skipped, Reply::Answered);
+        let reply = told.map_or(Reply::Skipped, Reply::Answered);
         turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply })?;
-    } else if let Some(answer) = given {
-        let typed = answer.text.clone().unwrap_or_default();
+    } else if let Some(answer) = told {
         let thread_id = held.asked.thread_id;
         let words = match &held.asked {
             Question { setting: Some(setting), .. } => asked::words(setting, &answer),

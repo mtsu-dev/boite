@@ -247,6 +247,7 @@ pub fn rewrite(tx: &mut Tx, mut mochi: Mochi, own: Draft, config: Option<Config>
             thread_id,
             title: Some(own.name.clone()),
             account_id: moves.as_ref().map(|to| to.account_id),
+            require_saved_session: false,
             expected_selection_version: None,
             model: moves.as_ref().map(|to| to.model.clone()),
             effort: moves.as_ref().map(|to| to.effort.clone()),

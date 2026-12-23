@@ -59,15 +59,16 @@ impl Document for Rewind {
 }
 
 pub async fn rewind(ctx: Ctx, asked: RewindParams) -> Result<Rewound> {
-    let (thread, turns) = ctx.app.read(|view| {
+    let (thread, turns, inside) = ctx.app.read(|view| {
         let (thread, seq) = editable(view, asked.point)?;
-        // Those it takes out whole: one that goes on from an earlier message has done more than what goes.
         let sql = "SELECT id FROM turns WHERE thread = ?1 AND data ->> 'startedAt' IS NOT NULL
-                      AND NOT EXISTS (SELECT 1 FROM messages WHERE turn = turns.id AND seq < ?2) ORDER BY queued, rowid";
-        let whole = view.all(sql, (thread.id, seq), |row| row.get::<_, TurnId>(0))?;
-        Ok((thread, whole))
+                      AND EXISTS (SELECT 1 FROM messages WHERE turn = turns.id AND seq >= ?2) ORDER BY queued, rowid";
+        let turns = view.all(sql, (thread.id, seq), |row| row.get::<_, TurnId>(0))?;
+        // One that began with an earlier message has done more than what goes.
+        let earlier = "SELECT 1 FROM messages WHERE seq < ?1 AND turn = (SELECT turn FROM messages WHERE seq = ?1)";
+        Ok((thread, turns, view.one::<i64>(earlier, [seq])?.is_some()))
     })?;
-    let (files, undo) = checkpoints::rewind(ctx.app, &thread, &turns).await;
+    let (files, undo) = checkpoints::rewind(ctx.app, &thread, &turns, inside).await?;
     let cut = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| cut(tx, asked, files, undo.as_ref()));
     if let (Err(_), Some(undo)) = (&cut, &undo) {
         back(ctx, undo).await;

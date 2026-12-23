@@ -180,6 +180,8 @@ pub struct App {
     repositories: Turnstile,
     /// Folders that hold too much to [copy](checkpoints) before every prompt.
     heavy: Mutex<HashSet<PathBuf>>,
+    /// Conversations being made, by the name of what asked for them.
+    creating: Turnstile<String>,
     asides: Mutex<aside::Asides>,
     /// One change at a time of the [folder of instructions](brain) and of what leads to it.
     brain: tokio::sync::Mutex<()>,
@@ -261,6 +263,7 @@ impl App {
             pulls: pulls::Kept::default(),
             repositories: Turnstile::default(),
             heavy: Mutex::default(),
+            creating: Turnstile::default(),
             asides: Mutex::default(),
             brain: tokio::sync::Mutex::default(),
             waiting: Mutex::default(),

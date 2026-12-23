@@ -28,10 +28,10 @@ pub use now::{
 pub use pause::{Update, paused, unpause};
 pub use requests::{REPEATED, forget_requests, made, remember, request_in};
 pub use restart::{abandon, recover};
-pub use resume::{due, forget_session, lose_session, take_up};
+pub use resume::{due, forget_session, lose_session, resume as resume_failed, take_up};
 pub use run::Run;
 pub use session::{Sessions, cut, review};
-pub use stop::{make_way, stop, stop_all, stop_one};
+pub use stop::{make_way, stop, stop_all, stop_background, stop_one};
 
 use crate::{
     attachments::{for_agent, settle},
@@ -44,7 +44,7 @@ use crate::{
     store::{Row, Tx},
     talk,
     threads::{self, UNTITLED},
-    titles,
+    titles, worktrees,
 };
 use agents::{Command, Prompt};
 use api::{
@@ -76,7 +76,13 @@ impl Row for Turn {
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<scheduler::Get>(|view, _| schedule(view));
-    routes.write_after::<Start>(|app, asked| settle(app, &mut asked.attachments, &asked.attachment_ids), start);
+    routes.write_after::<Start>(
+        |app, asked| {
+            worktrees::present(app, asked.thread_id)?;
+            settle(app, &mut asked.attachments, &asked.attachment_ids)
+        },
+        start,
+    );
     routes.write_after::<Steer>(|app, asked| settle(app, &mut asked.attachments, &[]), steer);
     routes.write::<Stop>(stop_one);
     routes.write::<Compact>(compact::compact);
@@ -170,6 +176,7 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
     if seen.is_some_and(|seen| seen != thread.selection_version) {
         refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
     }
+    threads::refuse_accountless(db, thread)?;
     db.app.providers.get(&thread.provider_id)?.runnable().map(drop)
 }
 

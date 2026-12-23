@@ -7,7 +7,7 @@ mod light;
 mod moves;
 pub mod pages;
 
-pub use history::{excerpt, so_far};
+pub use history::{excerpt, missed, so_far};
 pub use moves::{copy_through, move_from, remove_all};
 
 use crate::{
@@ -17,6 +17,7 @@ use crate::{
     router::Routes,
     steps,
     store::{Db, Tx, View},
+    threads,
 };
 use api::{
     Json, MessageId, ThreadId, Time, TurnId,
@@ -296,26 +297,30 @@ pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
     if let Some(own) = activity_of(tx, turn)?.filter(|_| head.role == Role::User) {
         text = goals::told(own, &text);
     }
-    let is_new = tx.get::<Thread>(head.thread_id)?.session_id.is_none();
+    let thread = tx.get::<Thread>(head.thread_id)?;
+    let is_new = thread.session_id.is_none();
     text = brain::expand(tx, head.thread_id, text)?;
     // A command of the agent has to come first.
     if !text.starts_with('/') {
         text = crate::moves::note(tx, message)? + &origin::note(tx, message, is_new)? + &text;
     }
     if is_new {
-        text = history::tell(tx, head.thread_id, message, text)?;
+        text = history::tell(tx, thread.id, message, text)?;
+    } else if let Some(known) = threads::missed_since(tx, &thread)? {
+        text = history::tell_missed(tx, thread.id, known, message, text)?;
     }
     Ok((text, attachments))
 }
 
-/// What a turn has an agent told that knows nothing of its conversation.
+/// What a turn has an agent told that knows nothing of its conversation, or not all of it.
 pub fn handover(tx: &Tx, turn: TurnId) -> Result<Option<Handover>> {
     let message = opening(tx, turn)?;
-    let thread = head(tx, message)?.thread_id;
-    if tx.get::<Thread>(thread)?.session_id.is_some() {
-        return Ok(None);
+    let thread = tx.get::<Thread>(head(tx, message)?.thread_id)?;
+    if thread.session_id.is_none() {
+        return Ok(so_far(tx, thread.id, message)?.map(|(_, handover)| handover));
     }
-    Ok(so_far(tx, thread, message)?.map(|(_, handover)| handover))
+    let Some(known) = threads::missed_since(tx, &thread)? else { return Ok(None) };
+    Ok(missed(tx, thread.id, known, message)?.filter(|told| told.chars > 0))
 }
 
 /// The message a turn begins with.

@@ -67,7 +67,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Archive>(|tx, ArchiveParams { project_id, archived }| {
         let archived = archived.unwrap_or(true);
         if archived {
-            not_drafts(tx, project_id)?;
+            not_drafts(tx, project_id, "cannot be archived: a thread with no folder lands in it")?;
         }
         edit(tx, project_id, |project| project.archived = archived.then_some(true))
     });
@@ -181,16 +181,20 @@ fn named(name: &str, longest: usize) -> Result<String> {
     Ok(name.into())
 }
 
-fn not_drafts(db: &Db, id: ProjectId) -> Result<Project> {
+/// `why` is what cannot be done to the drafts.
+fn not_drafts(db: &Db, id: ProjectId, why: &str) -> Result<Project> {
     let project = db.get::<Project>(id)?;
     if project.kind == Some(ProjectKind::Drafts) {
-        refuse!("The drafts stay as they are: a conversation with no project lands there.");
+        refuse!(
+            { "field": "projectId", "projectId": id, "expected": "a project other than the drafts" },
+            "the drafts project {why}"
+        );
     }
     Ok(project)
 }
 
 fn rename(tx: &mut Tx, RenameParams { project_id, name }: RenameParams) -> Result<Project> {
-    not_drafts(tx, project_id)?;
+    not_drafts(tx, project_id, "has a localized system name")?;
     let name = named(&name, LONGEST_NAME)?;
     edit(tx, project_id, |project| project.name = name)
 }

@@ -40,6 +40,11 @@ pub fn stop(tx: &mut Tx, turn: &Turn) -> Result<()> {
     end(tx, turn.id, End::Said(Outcome::Stopped), None)
 }
 
+/// Ends what the agent of a conversation left running.
+pub fn stop_background(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    if tx.get::<Thread>(thread)?.background_work.is_some() { tell(tx, thread, &Command::Interrupt) } else { Ok(()) }
+}
+
 /// Ends what goes on in a conversation without a turn.
 fn stop_rest(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
     let Thread { background_work, wake, .. } = tx.get(thread)?;

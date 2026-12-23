@@ -1,6 +1,6 @@
 //! `boite new`: a conversation out of a prompt and the name of a project.
 
-use super::new::add;
+use super::{UNTITLED, new::add, request::Request};
 use crate::{
     error::{Result, refuse},
     projects,
@@ -17,7 +17,8 @@ use api::{
 
 pub fn create(tx: &mut Tx, asked: FromPromptParams) -> Result<FromPrompt> {
     let project = project(tx, &asked.project)?;
-    if let Some(turn) = turns::made(tx, Some(&asked.client_request_id))? {
+    let request = Request::new("prompt", &asked.client_request_id, &asked)?;
+    if let Some(turn) = request.made(tx)? {
         let turn = tx.get::<api::turns::Turn>(turn)?;
         let thread = super::row(tx, &tx.get(turn.thread_id)?)?;
         return Ok(FromPrompt { thread, turn, project: project.name });
@@ -39,11 +40,14 @@ pub fn create(tx: &mut Tx, asked: FromPromptParams) -> Result<FromPrompt> {
         speed: asked.speed,
         permission_mode: base.map(|base| base.permission_mode),
         worktree: None,
+        client_request_id: None,
         incognito: false,
         context: None,
         subscribe: false,
     };
-    let thread = add(tx, new, projects::folder_of(&project)?, None)?;
+    let title = new.title.as_deref().unwrap_or(UNTITLED);
+    let cwd = projects::folder_of(&project, title)?;
+    let thread = add(tx, new, cwd, None)?;
     let turn = turns::start(
         tx,
         StartParams {
@@ -55,7 +59,7 @@ pub fn create(tx: &mut Tx, asked: FromPromptParams) -> Result<FromPrompt> {
             client_request_id: Some(asked.client_request_id.clone()),
         },
     )?;
-    turns::remember(tx, Some(&asked.client_request_id), turn.id)?;
+    request.remember(tx, turn.id)?;
     let thread = super::row(tx, &tx.get(turn.thread_id)?)?;
     Ok(FromPrompt { thread, turn, project: project.name })
 }
@@ -64,7 +68,7 @@ pub fn project(db: &Db, asked: &str) -> Result<Project> {
     let mut found =
         db.rows::<Project>("WHERE id = ?1 OR data ->> 'path' = ?1 OR data ->> 'name' = ?1 COLLATE NOCASE", [asked])?;
     match found.len() {
-        0 => refuse!("There is no project {asked}. Add its folder first."),
+        0 => refuse!("There is no project {asked} in Boite. Add its folder first."),
         1 => Ok(found.remove(0)),
         _ => refuse!("Several projects are named {asked}. Give the folder of the one you mean."),
     }

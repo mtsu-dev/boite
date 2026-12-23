@@ -185,7 +185,7 @@ impl Core {
     /// Answers a question in words.
     pub async fn reply(&self, asked: &Question, text: &str) {
         let answer = QuestionAnswer { text: Some(text.into()), ..QuestionAnswer::default() };
-        let params = questions::AnswerParams { thread_id: asked.thread_id, question_id: asked.id, answer };
+        let params = questions::AnswerParams::new(asked.thread_id, asked.id, answer);
         self.call::<questions::Answer>(params).await;
     }
 

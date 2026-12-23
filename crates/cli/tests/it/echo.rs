@@ -23,8 +23,7 @@ async fn a_word_in_brackets_does_what_the_suite_expects() {
     }
     let asked = core.hear::<questions::Asked>(|_| true).await.0;
     let answer = QuestionAnswer { option_ids: vec!["short".into()], ..QuestionAnswer::default() };
-    core.call::<questions::Answer>(questions::AnswerParams { thread_id: thread.id, question_id: asked.id, answer })
-        .await;
+    core.call::<questions::Answer>(questions::AnswerParams::new(thread.id, asked.id, answer)).await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
 
     let said = core.messages(thread.id).await.pop().unwrap();

@@ -91,6 +91,7 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
 
 /// The agent is done with what it was told, and the turn is not over.
 fn leave_open(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    checkpoints::reopen(tx, turn.id)?;
     asks::withdraw(tx, turn.thread_id, None)?;
     messages::close(tx, turn.id, MessageState::Complete)
 }
@@ -112,6 +113,7 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         tx.execute("DELETE FROM commands WHERE thread = ?1", [thread])?;
         tx.live(move |live| live.clear(thread));
         let id = turn.id;
+        // It is noted already when its agent said the end itself.
         tx.then(move |app| drop(tokio::spawn(checkpoints::after(app, id))));
         if status == TurnStatus::Done {
             tx.then(move |app| answers::ended(app, id));

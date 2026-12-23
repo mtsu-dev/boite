@@ -51,12 +51,13 @@ pub async fn folder(app: &'static App, thread: ThreadId) -> Result<PathBuf> {
     if tokio::fs::metadata(&cwd).await.is_ok_and(|found| found.is_dir()) {
         return Ok(cwd);
     }
-    let data = json!({ "reason": "cwd-gone", "field": "cwd", "threadId": thread, "cwd": cwd, "expected": "an existing folder" });
-    Err(Error::Because(gone(&cwd), data))
+    Err(gone(thread, &cwd))
 }
 
-pub fn gone(cwd: &Path) -> String {
-    format!("The folder {} this conversation works in is gone: it was removed, moved or renamed.", cwd.display())
+pub fn gone(thread: ThreadId, cwd: &Path) -> Error {
+    let data = json!({ "reason": "cwd-gone", "field": "cwd", "threadId": thread, "cwd": cwd, "expected": "an existing folder" });
+    let why = "this conversation works in is gone: it was removed, moved or renamed";
+    Error::Because(format!("The folder {} {why}.", cwd.display()), data)
 }
 
 pub struct Found {

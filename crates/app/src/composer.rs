@@ -351,8 +351,8 @@ pub fn field() -> Id {
 }
 
 fn answer(asked: &Question, option_ids: Vec<String>, text: Option<String>) -> Order {
-    let answer = QuestionAnswer { option_ids, text, value: None };
-    Order::tell::<Answer>(AnswerParams { thread_id: asked.thread_id, question_id: asked.id, answer })
+    let answer = QuestionAnswer { option_ids, text, ..QuestionAnswer::default() };
+    Order::tell::<Answer>(AnswerParams::new(asked.thread_id, asked.id, answer))
 }
 
 /// What the box says while it is empty.

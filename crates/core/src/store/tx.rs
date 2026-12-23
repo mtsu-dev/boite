@@ -176,6 +176,11 @@ impl Tx<'_> {
         self.threads.insert(id, json);
     }
 
+    /// What clients would hear of the row, for whoever tells it at another moment, or that it is gone.
+    pub(crate) fn take_change(&mut self, id: ThreadId) -> Option<String> {
+        self.threads.remove(&id)
+    }
+
     /// What a project shows changed.
     pub(crate) fn project_changed(&mut self, id: ProjectId) {
         self.projects.insert(id);
