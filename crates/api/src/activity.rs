@@ -21,6 +21,7 @@ pub struct Activity {
     pub r#loop: Option<Loop>,
     pub tasks: Vec<Task>,
     /// All of it was done when the person asked for something else.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub tasks_dismissed: bool,
 }
 

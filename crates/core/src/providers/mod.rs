@@ -96,7 +96,7 @@ pub struct Provider {
     release: Option<Release>,
     /// Where the file is, when it is the person's own.
     own: Option<PathBuf>,
-    enabled: bool,
+    pub enabled: bool,
     /// `None` when this build does not speak it.
     pub protocol: Option<Protocol>,
     found: Found,

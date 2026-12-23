@@ -20,6 +20,7 @@ pub fn of(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Capab
         Some(provider) if provider.runnable().is_ok() => {
             view.find::<Account>(thread.account_id)?.is_none().then_some(Reason::AccountUnavailable)
         }
+        Some(provider) if !provider.enabled => Some(Reason::ProviderDisabled),
         _ => Some(Reason::ProviderUnavailable),
     };
     let archived = thread.archived.then_some(Reason::Archived);

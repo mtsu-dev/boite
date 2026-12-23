@@ -7,7 +7,7 @@
 use super::{new::created, opened::whole, refuse_busy};
 use crate::{
     aside::Seen,
-    attachments, checkpoints, drafts,
+    attachments, background, checkpoints, drafts,
     error::{Error, Result, log, refuse},
     goals, messages, moves,
     router::Ctx,
@@ -123,6 +123,7 @@ fn cut(tx: &mut Tx, asked: RewindParams, files: Option<Files>, undo: Option<&Und
     forget(tx, thread_id)?;
     let under = ThreadId::new();
     messages::move_from(tx, thread_id, seq, under)?;
+    background::cut(tx, thread_id, seq)?;
     let activity = goals::cut(tx, thread_id, under)?;
     let generation = go_on(tx, thread_id, checkpoint.unzip(), (None, None))?;
     let Thread { session_id, session_resume_at, context, prompt_cache, .. } = thread;
