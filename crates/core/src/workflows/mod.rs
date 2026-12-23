@@ -147,6 +147,12 @@ pub fn resume(tx: &mut Tx, root: ThreadId) -> Result<Vec<RunId>> {
     Ok(resumed)
 }
 
+/// Whether a conversation has a run that is not over.
+pub fn is_open(db: &Db, root: ThreadId) -> Result<bool> {
+    let open = "SELECT 1 FROM workflows WHERE thread = ?1 AND state IN ('running', 'paused') LIMIT 1";
+    Ok(db.one::<i64>(open, [root])?.is_some())
+}
+
 /// Runs whose end the conversation has not heard of.
 const UNTOLD: &str = "WHERE thread = ?1 AND state IN ('done', 'failed') AND NOT data ->> 'delivered'";
 

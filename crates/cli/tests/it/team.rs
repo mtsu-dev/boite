@@ -197,6 +197,11 @@ async fn whoever_stops_a_parent_pauses_its_team() {
     assert!(said.starts_with("Continue your task") && !said.contains("all is done"), "{said}");
     core.hear::<Finished>(|event| event.0.thread_id == parent).await;
 
+    // Somebody has to lift a pause: one that stops nothing is none.
+    let stopped = core.ask::<team::StopTeam>(json!({ "threadId": parent })).await.stopped;
+    let team = core.ask::<team::Get>(json!({ "threadId": parent })).await;
+    assert_eq!((stopped, team.config.paused), (0, false));
+
     // Those put away with their parent say nothing more to it.
     let last = spawn(&core, parent, "/ask really?").await;
     core.hear::<Asked>(|_| true).await;

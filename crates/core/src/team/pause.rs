@@ -86,15 +86,21 @@ pub fn let_read(tx: &mut Tx, root: ThreadId) -> Result<()> {
     near(tx, root)?.iter().try_for_each(|child| turns::read_letters(tx, child.id))
 }
 
+/// Whether a team has something left to do: only that is worth a pause, which somebody has to lift.
+fn is_live(db: &Db, root: ThreadId) -> Result<bool> {
+    let children = children(db, root)?;
+    Ok(children.iter().any(is_at_work)
+        || !children.is_empty() && (letters::waits(db, root)? || workflows::has_news(db, root)?)
+        || workflows::is_open(db, root)?)
+}
+
 /// A conversation is stopped, and by whom: a person who stops a parent wants its team to stop too. Says whether it
 /// had something to do.
 pub fn stopped(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
-    let children = children(tx, thread)?;
-    let has_news = !children.is_empty() && (letters::waits(tx, thread)? || workflows::has_news(tx, thread)?);
-    let works = children.iter().any(is_at_work);
+    let is_live = is_live(tx, thread)?;
     let had_runs = workflows::stop(tx, thread, "Stopped with its thread")?;
     let had_round = stop_round(tx, thread)?;
-    if tx.caller.is_agent() || !has_news && !works && !had_runs {
+    if tx.caller.is_agent() || !is_live {
         return Ok(had_runs || had_round);
     }
     pause(tx, thread, PauseOrigin::Stop)?;
@@ -123,8 +129,10 @@ pub fn stop(tx: &mut Tx, MemberParams { thread_id, agent_id }: MemberParams) -> 
         }
         None => {
             // First, or the end of the first child would wake the parent.
-            let agent = tx.caller.is_agent();
-            pause(tx, thread_id, if agent { PauseOrigin::Agent } else { PauseOrigin::Owner })?;
+            if is_live(tx, thread_id)? {
+                let agent = tx.caller.is_agent();
+                pause(tx, thread_id, if agent { PauseOrigin::Agent } else { PauseOrigin::Owner })?;
+            }
             stop_children(tx, thread_id)?
         }
     };
