@@ -101,6 +101,25 @@ fn what_codex_does_not_take_is_given_back() {
 }
 
 #[test]
+fn what_it_says_of_a_turn_shows_that_it_goes_on() {
+    let mut talk = Talk::running(Session::default());
+    let mut is_heard = |method: &str, thread: &str, turn: &str| {
+        let (events, _) = talk.hear([notice(method, json!({ "threadId": thread, "turnId": turn }))]);
+        assert!(!events.iter().any(|event| matches!(event, Event::Progress { .. })), "{method}: {events:?}");
+        (talk.0.is_heard(), talk.0.is_heard())
+    };
+    // Said once, whether or not anything else comes of it.
+    assert_eq!(is_heard("thread/status/changed", "t", "u"), (true, false));
+    assert_eq!(is_heard("thread/status/changed", "of another", "u"), (false, false));
+    assert_eq!(is_heard("thread/status/changed", "t", "before"), (false, false));
+    assert_eq!(is_heard("hook/completed", "t", "u"), (false, false));
+    assert_eq!(is_heard("thread/tokenUsage/updated", "t", "u"), (false, false));
+    let mut talk = Talk::open(Session::default());
+    talk.hear([notice("thread/status/changed", json!({ "threadId": "t" }))]);
+    assert!(!talk.0.is_heard(), "no turn runs");
+}
+
+#[test]
 fn calls_are_cards() {
     let card = |item: Value| {
         let mut talk = Talk::running(Session::default());

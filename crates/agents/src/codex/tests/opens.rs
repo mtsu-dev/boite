@@ -52,6 +52,25 @@ fn what_comes_too_early_waits() {
 }
 
 #[test]
+fn its_models_are_listed_without_a_conversation() {
+    let look = || {
+        let session = Session { look: true, private: true, ..Session::default() };
+        let mut talk = Talk(Codex::open(&session, &mut Out::default()));
+        let (_, asked) = talk.hear([answer(1, json!({}))]);
+        let methods = asked.iter().map(|asked| asked["method"].as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(methods, ["initialized", "model/list"]);
+        talk
+    };
+    let (events, asked) = look().hear([answer(2, json!({ "data": [{ "id": "one", "displayName": "One" }] }))]);
+    let [Event::Models(models)] = &events[..] else { panic!("{events:?}") };
+    assert_eq!((models.len(), &*models[0].name, asked), (1, "One", vec![]));
+    assert_eq!(look().hear([answer(2, json!({ "data": [] }))]).0, [Event::Models(vec![])], "it has none to list");
+    let (events, _) = look().hear([refusal(&json!(2), "sign in first")]);
+    let [Event::Done(Outcome::Failed { message, .. })] = &events[..] else { panic!("{events:?}") };
+    assert_eq!(message, "sign in first");
+}
+
+#[test]
 fn a_prompt_waits_for_the_last_list_of_skills() {
     let list = |name: &str| {
         let path = format!("/{name}.md");
@@ -122,6 +141,7 @@ fn a_conversation_opens_with_the_settings_its_codex_takes() {
         let config = Talk::settings(&plain, agent);
         assert_eq!((config["features.multi_agent"] == false, config["agents.enabled"] == false), (true, has_key));
         assert_eq!((&config["features.hooks"], &config["mcp_servers"]), (&Value::Null, &Value::Null), "the person's");
+        assert_eq!(config["features.step_model_switching"], json!(true), "the effort of a turn that runs can change");
     }
     let mochi = Talk::settings(&Session { mochi: true, ..plain.clone() }, "boite/0.179.0 (Linux)");
     assert_eq!((&mochi["features.hooks"], &mochi["project_doc_max_bytes"]), (&json!(false), &json!(0)));

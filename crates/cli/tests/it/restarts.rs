@@ -235,7 +235,7 @@ async fn nobody_else_can_look_into_the_data_folder() {
 }
 
 /// What the core answers to the script or the installer that asks for a path.
-fn told(core: &Core, method: &str, path: &str, host: &str, token: &str) -> u16 {
+pub fn told(core: &Core, method: &str, path: &str, host: &str, token: &str) -> u16 {
     let mut stream = TcpStream::connect(core.url.trim_start_matches("http://")).unwrap();
     let head = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n");
     stream.write_all(format!("{head}Connection: close\r\nContent-Length: 0\r\n\r\n").as_bytes()).unwrap();

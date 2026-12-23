@@ -17,6 +17,12 @@
     "unicorn/no-new-array": "off",
     "unicorn/no-useless-spread": "off"
   },
+  "overrides": [
+    {
+      "files": ["crates/browser/src/*.js"],
+      "rules": { "no-unused-expressions": "off" }
+    }
+  ],
   "ignorePatterns": [
     "**/dist/**",
     "**/build/**",

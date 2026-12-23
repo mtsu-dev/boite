@@ -79,6 +79,22 @@ impl Kept {
     }
 }
 
+/// Those copies have every byte of a file, and git would end its lines another way.
+#[tokio::test]
+async fn turns_from_before_have_the_line_endings_they_had() {
+    let kept = Kept::new("endings");
+    let place = &kept.place;
+    place
+        .run("git init -q -b main; git config core.autocrlf true; printf 'one\\n' > a.txt; printf 'one\\r\\n' > b.txt");
+    place.run("git add .; git commit -qm first");
+    let turn = kept.turn("printf 'one\\n2\\n' > a.txt; printf '2\\n' > b.txt", json!({}));
+    let (undo, _) = kept.back(&[turn], vec![]).await.unwrap();
+    let both = || ["a.txt", "b.txt"].map(|name| place.read(name).unwrap());
+    assert_eq!(both(), ["one\n", "one\r\n"]);
+    place.repository().await.0.undo(&undo.unwrap()).await.unwrap();
+    assert_eq!(both(), ["one\n2\n", "2\n"]);
+}
+
 const ALL: &str = "for name in $(find . -name .git -prune -o ! -type d -print | sort)
     do echo \"$name $(readlink $name || cat $name) $(test -x $name && echo runs)\"; done";
 

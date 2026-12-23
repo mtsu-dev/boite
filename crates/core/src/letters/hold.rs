@@ -26,7 +26,7 @@ pub fn wait(tx: &mut Tx, reader: &Thread, waiting: &[Letter]) -> Result<bool> {
     let Some(first) = waiting.first() else { return Ok(false) };
     let until = latest(first.created_at, reader.prompt_cache.as_ref());
     let results = waiting.iter().all(|letter| letter.origin == Origin::Result);
-    if !results || tx.now >= until || is_left_over(tx, reader, first)? || !team::others_work(tx, reader.id, waiting)? {
+    if !results || tx.now >= until || is_left_over(tx, reader, first)? || !team::others_write(tx, reader.id, waiting)? {
         return Ok(false);
     }
     timers::set(tx, &Timer::Letters(reader.id), until)?;

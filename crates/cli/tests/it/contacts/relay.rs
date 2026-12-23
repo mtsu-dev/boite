@@ -8,6 +8,7 @@ use crate::{
 };
 use api::{
     contacts::{CloseProject, OpenProject},
+    shared::Offer,
     talk::{self, ListContacts, Read, Search},
 };
 use serde_json::{Value, json};
@@ -40,14 +41,20 @@ pub async fn hears_of(barn: &mut Desk, bob: &Desk) {
 }
 
 /// Ada is linked to Bob, and has another machine in the barn.
-async fn work_from_the_barn(host: Person, mut barn: Person, mut guest: Person) {
+pub async fn three(host: Person, mut barn: Person, mut guest: Person) -> [Desk; 3] {
     let (mut host, [host_id, guest_id]) = meet(host, &mut guest).await;
     let barn_id = barn.id().await;
     join(&mut host.core, &mut barn.core).await;
     barn.core.set(json!({ "contacts": true })).await;
-    let mut ada = Desk::new(host, &host_id, "I count the nails").await;
-    let mut barn = Desk::new(barn, &barn_id, "I paint the shed").await;
-    let mut bob = Desk::new(guest, &guest_id, "I buy the paint").await;
+    let ada = Desk::new(host, &host_id, "I count the nails").await;
+    let barn = Desk::new(barn, &barn_id, "I paint the shed").await;
+    let bob = Desk::new(guest, &guest_id, "I buy the paint").await;
+    [ada, barn, bob]
+}
+
+async fn work_from_the_barn(host: Person, barn: Person, guest: Person) {
+    let [mut ada, mut barn, mut bob] = three(host, barn, guest).await;
+    let (host_id, barn_id) = (ada.id.clone(), barn.id.clone());
 
     // Ada opens it from the machine that is linked, which asks the other for its name.
     let nowhere = json!({ "coreId": bob.id, "projectId": barn.project, "machine": "nobody" });
@@ -144,7 +151,7 @@ async fn one_with_a_boite_of_before_works_with_them() {
 }
 
 /// What a finding closed to a contact stays closed when the Boite changes, though the machine that is linked to it still
-/// says that it is open. There its owner opens it anew.
+/// says that it is open, or says it anew. Its owner has to open it on the machine that has it.
 #[tokio::test]
 async fn what_was_closed_by_a_finding_stays_closed() {
     let Some(mut barn) = Person::shipped("Barn").await else { return };
@@ -177,5 +184,9 @@ async fn what_was_closed_by_a_finding_stays_closed() {
     let copies = || barn.person.folder.journal().query_row(copies, [], |row| row.get::<_, String>(0)).unwrap();
     soon("the barn hears of it", async || copies() == "[]").await;
     open(&ada, &barn, &bob, false).await;
+    soon("the barn hears that it is open", async || copies().contains(&barn.project)).await;
+    assert_eq!(list(&bob).await["agents"], json!([]));
+    let offer = json!({ "coreId": bob.id, "projectId": barn.project, "remote": bob.place(), "requestId": "again" });
+    barn.core().ask::<AsItIs<Offer>>(offer).await;
     soon("Bob sees it again", async || list(&bob).await["agents"].as_array().unwrap().len() == 1).await;
 }

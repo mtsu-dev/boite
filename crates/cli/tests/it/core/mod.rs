@@ -6,7 +6,7 @@ mod talk;
 mod zip;
 
 pub use folder::{Folder, git, install, repository, write};
-pub use script::{program, script, sh};
+pub use script::{program, replace, script, sh};
 pub use talk::{PIXEL, commands, holds, shown, tools, words};
 pub use zip::zip;
 

@@ -238,7 +238,7 @@ impl Pass {
             self.proofs = left;
             let here = self.within(one);
             let owner = here.iter().find(|holder| !holder.is_deleted).map(|holder| holder.id);
-            merged = pulls::merged(self.app, owner, project, branch, head).await;
+            merged = pulls::merged(self.app, owner, project, Some(branch), head).await;
         }
         let stays = !giving.is_empty() || unmerged && merged.is_none();
         let action = if stays { Action::Retire } else { Action::Remove };

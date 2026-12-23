@@ -141,6 +141,30 @@ async fn a_result_waits_for_the_others_five_minutes_at_most() {
 }
 
 #[tokio::test]
+async fn a_result_does_not_wait_for_one_whose_plan_is_used_up() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    let slow = spawn(&core, parent, "/allow rest\n/limit 3600000").await;
+    let asked = core.hear::<Requested>(|_| true).await.0.id;
+    let one = async |core: &mut Core, task: &str| {
+        let quick = spawn(core, parent, task).await;
+        core.hear::<Finished>(|event| event.0.thread_id == quick).await;
+        quick
+    };
+    let first = one(&mut core, "the first one").await;
+    assert!(core.messages(parent).await.is_empty(), "the slow one may still write soon");
+    core.allow(asked).await;
+    core.hear::<Finished>(|event| event.0.thread_id == parent).await;
+    assert!(core.row(slow).await.retry.is_some(), "it goes on in an hour");
+    let second = one(&mut core, "the second one").await;
+    core.hear::<Finished>(|event| event.0.thread_id == parent).await;
+    let said = team_of(&core, parent).await.messages;
+    let from = said.iter().map(|letter| (letter.from.thread_id.thread(), letter.status)).collect::<Vec<_>>();
+    assert_eq!(from, [first, second].map(|child| (Some(child), LetterStatus::Delivered)));
+}
+
+#[tokio::test]
 async fn a_team_names_the_agents_that_run_inside_its_own() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;

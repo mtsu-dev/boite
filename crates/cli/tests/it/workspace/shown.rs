@@ -60,7 +60,9 @@ async fn an_address_is_for_one_file_as_it_was() {
     write(&path, name, b"\x000123456789");
     let read = async |file: &str| {
         let read = core.ask::<files::Read>(json!({ "threadId": id, "path": file })).await;
-        let FileContent { content: Content::Binary(given), .. } = read else { panic!("{read:?}") };
+        let FileContent { content: Content::Binary(given) | Content::Audio(given), .. } = read else {
+            panic!("{read:?}")
+        };
         given.url
     };
     let url = read(name).await;
@@ -69,6 +71,10 @@ async fn an_address_is_for_one_file_as_it_was() {
     assert_eq!(head(&core.url, &url, "accept-ranges"), "bytes");
     assert_eq!(fetch(&core.url, &url, "Range: bytes=3-5\r\n"), ("206".into(), "234".into()));
     assert_eq!(fetch(&core.url, "/file/nobody", ""), ("404".into(), "unknown or expired ticket".into()));
+    write(&path, "silence.mp3", b"");
+    let silence = read("silence.mp3").await;
+    assert_eq!(fetch(&core.url, &silence, "Range: bytes=0-\r\n").0, "416", "a player asks for all of it this way");
+    assert_eq!(fetch(&core.url, &silence, "").0, "200");
 
     write(&path, name, b"\x00another");
     assert_eq!(fetch(&core.url, &url, "").0, "404", "whoever has it was shown another file");

@@ -81,6 +81,7 @@ impl Claude {
         self.ultrathink = to.effort.as_deref() == Some(ULTRATHINK);
         self.asked = to.asked_model().map(String::from);
         self.focus = to.focus().map(String::from);
+        self.has_copies = to.has_copies();
         self.mode = to.permission_mode;
         if let Some(asked) = self.ask_mode(out) {
             self.awaited.insert(asked, Awaited::Setting);

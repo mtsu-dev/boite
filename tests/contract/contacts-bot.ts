@@ -74,6 +74,8 @@ export const CONTACTS_BOT_SCENARIOS: Record<string, Scenario> = {
     const account = (await env.call('accounts.list', {})).find(entry => entry.providerId === 'echo')!;
     const project = await env.call('projects.add', { path: await env.newFolder(), name: 'Cancel contract' });
     const thread = await env.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, title: 'Asks then withdraws' });
+    // Each says what it is able to do once the link is up, which may be after all of this.
+    await until(async () => (await env.call('contacts.get', {})).contacts.find(entry => entry.coreId === coreId)?.capabilities?.contactsBot === 1, 'requests were not negotiated');
     const asked = await env.call('collaboration.ask', { threadId: thread.id, contact: coreId, want: 'talk', text: 'Who keeps the release notes?' });
     const copy = async () => (await contact.call('contacts.get', {})).requests.find(request => request.direction === 'in' && request.text === 'Who keeps the release notes?');
     await until(async () => (await copy())?.status === 'pending', 'the contact never received the request');

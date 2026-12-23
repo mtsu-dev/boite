@@ -234,7 +234,8 @@ async fn what_is_put_away_still_counts_and_what_was_private_never_did() {
     assert_eq!((json!(hidden.rows), hidden.threads.len(), hidden.projects.len()), (json!(before.rows), 0, 0));
     assert!(phone.call::<History>(&asked(Some(thread.project_id))).await.unwrap().rows.is_empty());
     let of = api::usage::ThreadParams { thread_id: thread.id, edges: edges(), provider_id: None };
-    assert!(phone.call::<OfThread>(&of).await.is_err(), "it does not see that conversation");
+    let refused = phone.call::<OfThread>(&of).await.expect_err("it does not see that conversation");
+    assert_eq!(refused.data, Some(json!({ "field": "threadId", "threadId": thread.id })));
 
     core.ask::<projects::Add>(json!({ "path": thread.cwd })).await;
     let back = phone.call::<History>(&asked(None)).await.unwrap();

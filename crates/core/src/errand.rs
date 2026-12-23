@@ -9,13 +9,26 @@ use host::{Child, ChildId, Host, Output, Spec};
 use parking_lot::Mutex;
 use std::{
     collections::{HashMap, VecDeque},
+    env,
     future::pending,
+    sync::LazyLock,
     time::Duration,
 };
 use tokio::{runtime::Handle, select, sync::watch, time::sleep};
 
 /// The longest line, in bytes. What comes after it is another one: a program that never ends its line fills no memory.
 const LONGEST: usize = 16 << 20;
+
+/// The longest that a limit on the time of an agent is, in milliseconds: the tests do not wait for a minute and a half.
+static MOST: LazyLock<Option<Duration>> = LazyLock::new(|| {
+    let set = env::var("BOITE_PATIENCE").ok().and_then(|most| most.parse().ok());
+    set.map(Duration::from_millis)
+});
+
+/// How long an agent is waited for that has this limit.
+pub fn patience(limit: Duration) -> Duration {
+    MOST.map_or(limit, |most| limit.min(most))
+}
 
 /// Its process ends when this is dropped.
 pub struct Errand {

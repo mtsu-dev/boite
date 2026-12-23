@@ -1,16 +1,17 @@
-//! Updates that nobody asked for, and what agents left running.
+//! Updates that nobody asked for, and what agents left running or are to go on with.
 
-use super::{is_time, named, row, seen};
+use super::{behind, is_time, is_updated, named, row, seen};
 use crate::{
     core::{Core, Folder, script, soon},
     internet::Internet,
     providers::describe,
     team,
+    turns::turns,
 };
 use api::{
-    Refresh, ThreadId,
+    Refresh, ThreadId, Time,
     installs::{Skip, SkipParams, Update, UpdateState, Updates},
-    threads::BackgroundChanged,
+    threads::{BackgroundChanged, Snooze, Updated},
 };
 use serde_json::json;
 use std::fs;
@@ -107,5 +108,31 @@ async fn a_subagent_whose_work_an_update_ended_goes_on_with_its_task() {
     // Its parent hears of the result alone, not of an interruption that is over.
     let told = core.messages(parent).await;
     assert!(!told.iter().any(|message| json!(message.parts).to_string().contains("interrupted")), "{told:?}");
+    core.stop().await;
+}
+
+/// What lets a conversation go on after its limit can change while it could not begin.
+#[tokio::test]
+async fn a_conversation_goes_on_after_its_limit_once_its_agent_is_there() {
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    let mut core = behind(&folder, &internet).await;
+    let thread = core.thread_with(&folder, "theirs").await.id;
+    core.turn(thread, "/limit 3600000").await;
+    is_updated(&core, &folder).await;
+
+    // Its plan is back, while the agent is not there to go on.
+    folder.journal().execute("UPDATE timers SET at = 0 WHERE what LIKE '%Retry%'", []).unwrap();
+    let other = core.thread(&folder).await.id;
+    core.open(other).await;
+    core.ask::<Snooze>(json!({ "threadId": other, "until": Time::now().0 + 100 })).await;
+    let is_awake = |told: &Updated| told.0.read().is_ok_and(|row| row.id == other && row.snoozed_until.is_none());
+    core.hear::<Updated>(is_awake).await;
+    core.set(json!({ "autoResumeLimitedThreads": false })).await;
+
+    fs::write(folder.path().join("go"), "").unwrap();
+    seen(&mut core, "theirs", |row| row.state != UpdateState::Updating).await;
+    let row = core.row(thread).await;
+    assert_eq!((turns(&core, thread).await.len(), row.retry), (1, None), "nobody wants it to go on by itself");
+    assert!(row.recovery.is_some(), "a person still can");
     core.stop().await;
 }

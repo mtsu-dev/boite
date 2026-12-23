@@ -3,7 +3,7 @@
 use super::{KEY, PROGRAM, log, notes};
 use crate::{
     acp,
-    claude::{self, Scene},
+    claude::{self, Scene, told},
     codex,
     core::{Core, Folder},
     stage::{Say, Stage},
@@ -37,8 +37,9 @@ async fn claude_code_calls_a_tool() {
     has_read(&mut core, &folder, &stage, thread.id).await;
 }
 
-/// The program of the notes is in the person's own file of Claude: it goes through this core too, and starts when it is
-/// called.
+/// The program of the notes is in the person's own file of Claude: it goes through this core too. It starts once for its
+/// tools to be known, and then when it is called, not with every agent. What that file gives it was never lent through
+/// Boite, and is not hidden.
 #[tokio::test]
 async fn claude_code_calls_a_tool_of_its_own_file() {
     let read = Say::Call("mcp__my_notes__read_note", json!({ "title": "one" }));
@@ -47,11 +48,15 @@ async fn claude_code_calls_a_tool_of_its_own_file() {
     let Some(Scene { folder, stage, mut core, thread }) = claude::scene(script).await else { return };
     let program = folder.path().join("notes.sh");
     fs::write(&program, PROGRAM).unwrap();
-    let env = json!({ "LOG": folder.path().join("notes.log"), "KEY": KEY });
+    let env = json!({ "LOG": folder.path().join("notes.log"), "KEY": "a word of its own" });
     let own = json!({ "mcpServers": { "my notes": { "command": "sh", "args": [program], "env": env } } });
     fs::write(folder.path().join("home/.claude/.claude.json"), own.to_string()).unwrap();
     core.turn(thread.id, "Hello").await;
-    has_read(&mut core, &folder, &stage, thread.id).await;
+    assert_eq!(log(&folder), ["start"], "nobody knew its tools");
+    reads(&mut core, &stage, thread.id).await;
+    assert!(told(stage.asked().last().unwrap()).contains(" with a word of its own."));
+    core.turn(thread.id, "Thank you").await;
+    assert_eq!(log(&folder), ["start", "start", "call"], "the first and the last turn called nothing");
 }
 
 #[tokio::test]

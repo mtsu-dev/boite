@@ -85,7 +85,11 @@ fn known(db: &Db, id: &str) -> Result<Known> {
 }
 
 fn number(seq: i64) -> Result<i64> {
-    if seq > 0 { Ok(seq) } else { Err(Error::Invalid("seq: expected a positive message number".into())) }
+    if (1..1 << 53).contains(&seq) {
+        Ok(seq)
+    } else {
+        Err(Error::Invalid("seq: expected a positive message number".into()))
+    }
 }
 
 fn name(id: &str) -> Result<&str> {

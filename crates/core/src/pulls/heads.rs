@@ -52,14 +52,14 @@ pub fn repository_of(url: &str) -> Option<String> {
     Repository::of_remote(url).map(|found| named(&found.host, &found.path))
 }
 
-/// The pull request that was merged with exactly the commit a branch is at, unless another of that branch is open. One
-/// that the conversation linked counts under any name: its agent may have pushed the commit as another branch. What
+/// The pull request that was merged with exactly `commit`, unless another of its branch is open. One that the
+/// conversation linked counts under any name, or none: its agent may have pushed the commit as another branch. What
 /// GitHub does not say proves nothing.
 pub async fn merged(
     app: &'static App,
     thread: Option<ThreadId>,
     project: &Project,
-    branch: &str,
+    branch: Option<&str>,
     commit: &str,
 ) -> Option<MergedIn> {
     let repository = app.pulls.remotes.keep(project.id, super::REMOTE, remote(app, project.id)).await.ok()??;
@@ -79,6 +79,8 @@ pub async fn merged(
             _ => {}
         }
     }
+    let is = |link: LinkedPullRequest| MergedIn { number: link.number, url: link.url };
+    let Some(branch) = branch else { return proof.map(is) };
     let page = page(app, &repository).await.ok()?;
     let of_branch = if page.whole { page.pulls } else { github::of_branch(&repository, branch).await.ok()? };
     if best(of_branch.iter().cloned(), branch).is_some_and(|link| link.state == PullState::Open) {
@@ -87,6 +89,5 @@ pub async fn merged(
     let own = |pull: &&github::Pull| !pull.foreign && pull.link.head == branch && pull.tip == commit;
     let is_merged = |link: &&LinkedPullRequest| link.state == PullState::Merged;
     let named = || of_branch.iter().filter(own).map(|pull| &pull.link).find(is_merged).cloned();
-    let link = proof.or_else(named)?;
-    Some(MergedIn { number: link.number, url: link.url })
+    proof.or_else(named).map(is)
 }

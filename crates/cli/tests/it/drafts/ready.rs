@@ -109,8 +109,8 @@ async fn an_agent_starts_while_its_first_message_is_written() {
     let sent = create(&core, choice.clone()).await;
     let said = core.answer(sent.id, "/shell echo $PPID").await;
     assert!(said.contains(&agent[0]), "{said} is not {agent:?}");
-    // A Git that is about to start is still the core for a moment.
-    soon("no other was started", async || at_work(&there) == agent).await;
+    // A program of the core has its name until it is started. Another agent would stay.
+    soon("no other agent is there", async || at_work(&there) == agent).await;
     assert_eq!(running(&core, sent.id).await, 1, "it is told once");
     // It goes on like any other.
     let said = core.answer(sent.id, "Good morning").await;

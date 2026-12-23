@@ -261,6 +261,9 @@ pub fn set_status(tx: &mut Tx, id: AccountId, status: AccountStatus) -> Result<(
         tell_status(&account, status);
         tx.edit(id, |account: &mut Account| account.status = status)?;
         forget_refusal(tx, id)?;
+        if status == AccountStatus::Ok {
+            limits::retry(tx, id)?;
+        }
     }
     Ok(())
 }

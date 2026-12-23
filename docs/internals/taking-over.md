@@ -66,6 +66,7 @@ Those of a conversation, whose key ends with its id:
 | `turn-user-stop-result:` | what a stop was to report, until its turn is closed |
 | `auto-continues`, `limit-resumes` | older names of `resumes`, which that Boite had moved |
 | `shared-publication:` | the files that a conversation which works for a contact gave out, for a repeat: here it gives out none |
+| `thread-erase:` | a conversation that left the trash while its words were still being erased, a slice at a time. No list and no trash names it any more, so nothing of it is read |
 | `opencode-db:` | under which accounts a child had a database of its own: it has the same name here, and is looked for under each of them when the child is erased |
 
 Those of the mochis:

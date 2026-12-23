@@ -108,7 +108,7 @@ pub fn page(view: &View, ActivityParams { scope, after }: ActivityParams) -> Res
     let kept = get(view, &scope.shared_project_id)?;
     if view.caller.is_agent() {
         kept.check_active(view)?;
-        actor(view, view.app, true, scope.thread_id, &kept)?;
+        actor(view, true, scope.thread_id, &kept)?;
     } else if !is_of(view, scope.thread_id, &kept)? {
         refuse!("threadId: expected a local thread of this audit project");
     }

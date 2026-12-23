@@ -194,7 +194,8 @@ async fn stream_of(
     let mut response = Response::new(Body::default());
     let asked = headers.get(RANGE).and_then(|range| range.to_str().ok()).and_then(|range| read_range(range, size));
     let range = asked.clone().unwrap_or(0..size);
-    if range.is_empty() && size > 0 {
+    // A player asks for a range of an empty file too, which has none to give.
+    if range.is_empty() && asked.is_some() {
         *response.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
         return Some(response);
     }

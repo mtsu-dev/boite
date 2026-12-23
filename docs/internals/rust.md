@@ -1308,6 +1308,10 @@ which ends what the change no longer allows in the same transaction.
   consented to, over the link of the contact (`contact.project`), and `hear.rs` answers it. A consent that changed
   meanwhile is another one, so the request is refused rather than answered under the wrong one. What has to arrive is a
   row in `shared_queue` until it did.
+- **Through another machine of the group**: a side is a machine that has the project (`coreId`) and the one that is
+  linked to the contact (`ownerCoreId`). Where these are two, all that goes between the owners passes by the second,
+  which looks at its own grant and hands it on (`relay.project`, `relay.rs` and `through.rs`) without any row of its
+  own. When the contact goes over to another machine of the group its associations end (`shared::settle`).
 - **A job** (`work/`) is a row on both sides too. `here.rs` is the machine that does it: a child of the conversation its
   owner chose, bound from its start, whose end is read from git and not from the agent. `there.rs` is the one that asked:
   the job is written before it is asked for, and has the same name on both sides, so it is never done twice. A step of a
@@ -1317,7 +1321,8 @@ which ends what the change no longer allows in the same transaction.
   lent to all they work for (`lent.rs`).
 - **What the other side did** is in `shared_deeds` (`deeds.rs`), with no text, no path and no name of a file. A model of
   the owner may look at it (`review.rs`). It is told nothing else, has no tools, and what it finds ends an association only
-  if a refusal of this core says the same.
+  if a refusal of this core says the same. The project is closed to that contact then, until its owner opens it
+  again (`barred.rs`).
 
 ## Adding something
 
@@ -1345,7 +1350,9 @@ itself and says nothing of this one: what it protects needs a test of ours.
 there too says nothing.
 
 `rust.yml` runs both on Linux and prints the result in the summary of the job.
-Neither holds a release back.
+Neither holds a release back. The browser tests run there with the loopback
+alone: they expect links to `127.0.0.1`, and with a home network in reach both
+cores put its address in them.
 
 ## House rules
 

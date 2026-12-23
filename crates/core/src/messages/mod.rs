@@ -12,7 +12,7 @@ mod shown;
 mod stopped;
 mod told;
 
-pub use history::{excerpt, fits, so_far};
+pub use history::{Since, excerpt, fits, so_far, tell_the_rest};
 pub use moves::{copy_through, move_from, remove_all, remove_former};
 pub use shown::{live, show, written};
 pub use stopped::is_command;
@@ -203,11 +203,13 @@ pub fn first_asked(db: &Db, thread: ThreadId) -> Result<Option<String>> {
 }
 
 /// How many times a person, or an agent in the place of one, wrote in a conversation. A goal and a loop repeat what was
-/// written once.
+/// written once, and an older Boite wrote as a person's what asked for a compaction.
 pub fn prompts(db: &Db, thread: ThreadId) -> Result<u32> {
     let sql = "SELECT count(*) FROM messages LEFT JOIN parts ON message = messages.seq AND idx = 0
-                WHERE thread = ?1 AND messages.data ->> 'role' = 'user'
-                AND coalesce(head ->> '$.activity.iteration', 1) <= 1";
+                LEFT JOIN turns ON turns.id = messages.turn
+                WHERE messages.thread = ?1 AND messages.data ->> 'role' = 'user'
+                AND coalesce(head ->> '$.activity.iteration', 1) <= 1
+                AND coalesce(turns.data ->> '$.execution.operation', '') <> 'compact'";
     Ok(db.one(sql, [thread])?.unwrap_or_default())
 }
 

@@ -13,7 +13,7 @@ mod requests;
 mod writing;
 
 use super::{
-    alone,
+    alone, copies,
     ends::{End, count, give_back},
     last_begun, live, tell,
 };
@@ -32,7 +32,7 @@ use api::{
     AccountId, ThreadId, Time, TurnId,
     accounts::Account,
     messages::{Artifact, Part, ToolStatus},
-    threads::{BackgroundRecord, Context, Phase, Thread},
+    threads::{BackgroundRecord, Context, Phase, Progress, Thread},
     turns::{Turn, Usage},
 };
 use host::ChildId;
@@ -74,6 +74,9 @@ pub struct Run {
     /// It was, so that it goes on with the same turn under another permission mode.
     #[serde(default)]
     pub starts_over: bool,
+    /// It ends where it is, so that the same turn goes on in a compacted copy of its conversation.
+    #[serde(default)]
+    pub swaps: bool,
     /// It was asked to stop where it is, for a message that waits.
     #[serde(default)]
     pub yields: bool,
@@ -105,8 +108,12 @@ pub struct Run {
     /// When its provider last read or wrote its prompt cache in this turn, and for how long that keeps it, if it said so.
     #[serde(default)]
     cached: Option<(Time, Option<Cached>)>,
-    /// What it is busy with, and since when.
-    phase: Option<(Phase, Option<String>, Time)>,
+    /// What it is busy with.
+    #[serde(default)]
+    progress: Option<Progress>,
+    /// When the clients heard of that last.
+    #[serde(skip)]
+    told_at: Time,
     resume_at: Option<String>,
     /// What it said of itself before anybody asked it something.
     #[serde(default)]
@@ -175,6 +182,7 @@ impl Run {
             pictures: vec![],
             interrupted: false,
             starts_over: false,
+            swaps: false,
             tuned: None,
             background: vec![],
             jobs: vec![],
@@ -186,7 +194,8 @@ impl Run {
             context_shown: context.as_ref().map_or(0, |context| context.tokens),
             context,
             cached: None,
-            phase: None,
+            progress: None,
+            told_at: Time::default(),
             resume_at: None,
             early: Early::default(),
         }
@@ -261,6 +270,10 @@ impl Run {
             (Event::Late(usage), _) => self.last.map_or(Ok(()), |turn| count(tx, turn, Some(usage)).map(drop)),
             (Event::Context { tokens, window, breakdown }, _) => self.measured(tx, tokens, window, breakdown),
             (Event::Billed(sum), _) => self.billed(tx, sum),
+            (Event::SumsUpEarly(why), _) => {
+                copies::leave_to(tx.app, self.protocol, thread_id, &why);
+                Ok(())
+            }
             (Event::Emptied, _) => self.shortened(tx, None, None),
             (Event::Summed(summary), Some(_)) => self.summed(tx, summary),
             (Event::CountsAnew, _) => accounts::counts_anew(tx, thread_id),
@@ -282,25 +295,32 @@ impl Run {
             // Between two turns there is no message to say the rest in.
             (_, None) => Ok(()),
             (Event::Text(text), _) => {
-                self.shows(tx, Phase::Working, None);
+                self.is_at(tx, Phase::Working, None);
                 self.write(tx, false, text)
             }
             (Event::Thinking(text), _) => {
-                self.shows(tx, Phase::Thinking, None);
+                self.is_at(tx, Phase::Thinking, None);
                 self.write(tx, true, text)
             }
             (Event::Tool(tool), _) => {
                 let runs = tool.status == ToolStatus::Running;
                 let phase = if runs { Phase::Tool } else { Phase::Working };
-                self.shows(tx, phase, runs.then(|| tool.name.clone()));
+                self.is_at(tx, phase, runs.then_some(&*tool.name));
                 self.call(tx, *tool)
             }
-            (Event::Input { tool_id, text }, _) => self.input(tx, &tool_id, text),
+            (Event::Input { tool_id, text }, _) => {
+                self.calls_on(tx, &tool_id);
+                self.input(tx, &tool_id, text)
+            }
             (Event::Output { tool_id, text }, _) => {
+                self.calls_on(tx, &tool_id);
                 self.output(&tx.app.secrets.known, tool_id, text);
                 Ok(())
             }
-            (Event::Part(part), _) => self.part(tx, part.0),
+            (Event::Part(part), _) => {
+                self.is_at(tx, Phase::Working, None);
+                self.part(tx, part.0)
+            }
             (Event::Request(id), _) => self.asks_again(tx, id),
             (Event::TakeBack(id), _) => self.take_back(tx, &id),
             (Event::Apart, _) => self.settle(tx, false),
@@ -320,7 +340,7 @@ impl Run {
                 if phase == Phase::Thinking && self.is_answering() {
                     self.settle(tx, true)?;
                 }
-                self.is_at(tx, phase, detail);
+                self.is_at(tx, phase, detail.as_deref());
                 Ok(())
             }
             (Event::Usage(usage), _) => {

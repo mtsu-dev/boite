@@ -1,7 +1,7 @@
 //! What the owner chose for a plugin: whether it is on, what it may do, its settings and what of it starts by itself.
 //! They are kept apart from what is installed, so an update that asks for more brings nothing they did not tick.
 
-use super::{brings, gateway, settings};
+use super::{brings, gateway, settings, unfit};
 use crate::{
     App,
     error::{Error, Result},
@@ -105,7 +105,8 @@ pub fn ticked(grants: &Value, manifest: &Manifest) -> Result<Vec<Permission>> {
     for (at, grant) in grants.iter().enumerate() {
         let known = asked.iter().find(|one| grant.as_str() == Some(one.name()));
         let Some(one) = known.filter(|one| !ticked.contains(*one)) else {
-            return Err(Error::Invalid(format!("grants[{at}] must be one of {expected}; got {grant}")));
+            let text = format!("grants[{at}] must be one of {expected}; got {grant}");
+            return Err(unfit(&format!("grants[{at}]"), &expected, text));
         };
         ticked.push(*one);
     }

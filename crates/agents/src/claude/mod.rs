@@ -2,7 +2,7 @@
 //!
 //! What it starts with is in [`launch`], what it has to confirm then in [`limit`], and how it changes on the way in
 //! [`changes`]. What it writes is read in [`stream`], the answer of its model in [`message`], what it says of itself in [`notices`], what it asks a person in
-//! [`asks`], why it failed in [`failure`].
+//! [`asks`], why it failed in [`failure`]. Where a turn can go on in a compacted copy is in [`steps`], by the [`size`] it has.
 //!
 //! Every prompt carries a uuid, and the program says when it takes each one up. A steer that comes too late for the
 //! running answer gets one of its own, so a turn ends with the first result that leaves no prompt waiting.
@@ -12,6 +12,7 @@ mod changes;
 mod choices;
 mod failure;
 mod hooks;
+mod jobs;
 mod launch;
 mod limit;
 mod message;
@@ -20,20 +21,23 @@ mod notices;
 mod past;
 mod pictures;
 pub mod protected;
+mod size;
 mod splice;
+mod steps;
 mod stream;
 
-use crate::{Background, Codec, Command, Event, Out, Outcome, Prompt, Session, uuid};
+use crate::{Background, Codec, Command, Event, Out, Outcome, Prompt, Session, Stand, read::string, uuid};
 use api::{
     messages::Tool,
     threads::{PermissionMode, Phase},
     turns::Usage,
 };
 use changes::{Awaited, Change};
-use choices::{mode, name};
+use choices::mode;
+pub use choices::name;
 pub use launch::launch;
 use limit::Limit;
-pub use models::start;
+pub use models::{canonical, start};
 pub use past::File;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -69,10 +73,13 @@ pub struct Claude {
     background: Vec<Background>,
     /// What a summary has to keep.
     focus: Option<String>,
+    /// Copies of its conversation are compacted while it works, and take the place of it.
+    has_copies: bool,
     /// The folder that its answers may show pictures from.
     pictures_from: Option<String>,
     /// What it asked to be woken with, which the core knows too.
     wakes: Vec<String>,
+    jobs: jobs::Jobs,
     limit: Option<Limit>,
     /// What it answers before its next prompt, by the names of the requests.
     awaited: BTreeMap<String, Awaited>,
@@ -90,6 +97,8 @@ pub struct Claude {
 struct Turn {
     /// Prompts it has not taken up yet.
     waiting: Vec<String>,
+    /// The messages of those that were added to the turn.
+    added: BTreeMap<String, i64>,
     /// It is answering one.
     busy: bool,
     interrupted: bool,
@@ -104,6 +113,17 @@ struct Turn {
     declined: Vec<String>,
     /// The last thing its session keeps of this turn.
     last: Option<String>,
+    /// It waits for the core, between two requests.
+    held: Option<steps::Held>,
+    /// It ends here, and goes on in a copy.
+    swaps: bool,
+}
+
+impl Turn {
+    /// Its session keeps this line, and another process can go back to it.
+    fn keeps(&mut self, line: &Value) {
+        self.last = string(&line["uuid"]).or(self.last.take());
+    }
 }
 
 impl Claude {
@@ -151,6 +171,7 @@ impl Claude {
             asked: session.asked_model().map(String::from),
             is_cut: session.resume_at.is_some(),
             focus: session.focus().map(String::from),
+            has_copies: session.has_copies(),
             pictures_from: session.attaches.then(|| session.cwd.clone()),
             ..Self::default()
         }
@@ -161,6 +182,7 @@ impl Claude {
         if take(&mut self.is_elsewhere) {
             request(out, &json!({ "subtype": "set_model", "model": self.asked.as_deref().map(name) }));
         }
+        let added = prompt.added;
         let (mut text, images) = prompt.split();
         if self.ultrathink {
             text = format!("{text} {ULTRATHINK}");
@@ -172,16 +194,20 @@ impl Claude {
         let id = uuid('4');
         out.send(&json!({ "type": "user", "uuid": id, "session_id": "", "parent_tool_use_id": null,
             "message": { "role": "user", "content": content } }));
-        self.turn.get_or_insert_default().waiting.push(id);
+        let turn = self.turn.get_or_insert_default();
+        turn.added.extend(added.map(|message| (id.clone(), message)));
+        turn.waiting.push(id);
+    }
+
+    fn swaps(&self) -> bool {
+        self.turn.as_ref().is_some_and(|turn| turn.swaps)
     }
 
     fn progress(&mut self, phase: Phase, detail: Option<String>, out: &mut Out) {
         let Some(turn) = &mut self.turn else { return };
-        let progress = Some((phase, detail.clone()));
-        if turn.progress != progress {
-            turn.progress = progress;
-            out.event(Event::Progress { phase, detail });
-        }
+        turn.progress = Some((phase, detail.clone()));
+        // The same again shows that it goes on.
+        out.event(Event::Progress { phase, detail });
     }
 
     fn end(&mut self, outcome: Outcome, out: &mut Out) {
@@ -212,6 +238,7 @@ impl Codec for Claude {
                     turn.interrupted = true;
                     request(out, &json!({ "subtype": "interrupt", "cancel_queued": true }));
                 }
+                self.leaves(false, out);
             }
             Command::Answer { ask, reply } => self.answer(&ask, reply, out),
         }
@@ -271,6 +298,10 @@ impl Codec for Claude {
         self.is_changing_mode()
     }
 
+    fn may_wake(&self) -> bool {
+        self.jobs.is_unsure
+    }
+
     /// Past 20 pictures in a conversation, one that is longer than this has every request of it refused.
     fn widest(&self) -> Option<u32> {
         Some(2000)
@@ -279,6 +310,26 @@ impl Codec for Claude {
     /// It goes on without an answer, but another one has the turn from here on.
     fn late(&mut self, out: &mut Out) -> bool {
         self.hears() && self.is_fit().is_some() && self.gives_up_mode(out)
+    }
+
+    fn stands(&self) -> Option<Stand> {
+        self.stand()
+    }
+
+    fn goes_on(&mut self, in_copy: bool, out: &mut Out) {
+        self.leaves(in_copy, out);
+    }
+
+    /// Of its calls that just ended, the results may still come.
+    fn waits(&self) -> Option<Duration> {
+        let is_held = self.turn.as_ref().is_some_and(|turn| turn.held.is_some());
+        (is_held && self.stand().is_none()).then_some(steps::COMES)
+    }
+
+    fn woken(&mut self, out: &mut Out) {
+        if self.stand().is_none() {
+            self.leaves(false, out);
+        }
     }
 
     fn save(&self) -> Value {

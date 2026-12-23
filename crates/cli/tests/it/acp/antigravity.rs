@@ -31,8 +31,9 @@ async fn the_server_of_antigravity_unpacks_in_a_folder_that_goes_with_it() {
     install(&folder.data(), "antigravity", &["agy_acp_server.par"]);
     let certificates = folder.path().join("trusted.crt").to_string_lossy().into_owned();
     write(folder.path(), "trusted.crt", "");
-    // What the machine names already stays.
-    let trusted = std::env::var("SSL_CERT_FILE").unwrap_or(certificates.clone());
+    // What the machine names already stays. Elsewhere than on Linux they are in no file.
+    let own = if cfg!(target_os = "linux") { certificates.clone() } else { String::new() };
+    let trusted = std::env::var("SSL_CERT_FILE").unwrap_or(own);
     let env = [("NIX_SSL_CERT_FILE", certificates), ("GEMINI_API_KEY", "the person's own".to_string())];
     let mut core = Core::start_with(&folder, env).await;
     let account = core.account("antigravity").await.expect("it has one that waits for its sign-in");

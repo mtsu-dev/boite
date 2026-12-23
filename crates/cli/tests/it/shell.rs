@@ -74,6 +74,7 @@ fn a_call_that_is_not_right_is_told_how_to_be_without_a_core() {
         (&["council", "x"], "unknown command council: it is boite delegate council <request>\n"),
         (&["No_plugin", "x"], "must be lowercase words joined by hyphens\nusage: boite <command> [args] [--json]\n"),
         (&["thread", "show", "x", "--full"], "boite threads read <thread>"),
+        (&["app", "nope"], "unknown app action nope\nusage: boite app"),
     ] {
         let ran = person.run(words);
         assert_eq!((ran.code, &*ran.output), (Some(2), ""), "{words:?}: {}", ran.errors);

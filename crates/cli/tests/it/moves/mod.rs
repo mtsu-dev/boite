@@ -8,7 +8,7 @@ use crate::{
     group::{AsItIs, join},
 };
 use api::{
-    ThreadId, composer, moves, questions, settings,
+    ThreadId, Time, composer, moves, questions, settings,
     threads::{self, Thread},
     turns,
 };
@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use std::{
     fs,
     path::{MAIN_SEPARATOR, Path, PathBuf},
+    time::Duration,
 };
 
 /// A git that waits before one command for as long as the test wants, so that a core can end there.
@@ -159,11 +160,15 @@ fn work(cwd: &Path) {
     fs::write(cwd.join("src/main.rs"), "one\r\n2\nthree").unwrap();
     fs::remove_file(cwd.join("old name.txt")).unwrap();
     fs::write(cwd.join("new, not added.bin"), [0, 159, 146, 150, 13, 10]).unwrap();
+    // Git would change both on their way into a commit or out of one, but nobody committed them.
+    fs::write(cwd.join(".gitattributes"), "*.unix text eol=lf\n*.dos text eol=crlf\n").unwrap();
+    fs::write(cwd.join("new.unix"), "one\r\ntwo\r\n").unwrap();
+    fs::write(cwd.join("new.dos"), "one\ntwo\n").unwrap();
 }
 
 /// What git and the disk say of a folder. On Windows git ends the lines of the files it follows in its own way.
 fn state(cwd: &Path) -> (String, String, Vec<Option<Vec<u8>>>) {
-    let files = ["src/main.rs", "staged.txt", "old name.txt", "new, not added.bin"];
+    let files = ["src/main.rs", "staged.txt", "old name.txt", "new, not added.bin", "new.unix", "new.dos"];
     let mut files = files.map(|name| fs::read(cwd.join(name)).ok()).to_vec();
     for text in files[..2].iter_mut().flatten().filter(|_| cfg!(windows)) {
         text.retain(|byte| *byte != b'\r');
@@ -205,8 +210,11 @@ async fn arrived(near: &Machine, far: &mut Machine, thread: ThreadId, moved: &Va
 
 async fn goes(from: bool, to: bool) {
     let Some((mut near, mut far, thread)) = pair(from, to).await else { return };
+    let until = Some(Time::now() + Duration::from_secs(3600));
+    near.core.call::<threads::Snooze>(threads::SnoozeParams { thread_id: thread.id, until }).await;
     leave(&near, &far, thread.id).await;
     let moved = near.settled(thread.id).await;
+    assert_eq!(near.row(thread.id).await["snoozedUntil"], Value::Null, "nobody comes back to it here");
     arrived(&near, &mut far, thread.id, &moved).await;
     assert_eq!((near.live().await.len(), far.live().await.len()), (0, 1));
 }

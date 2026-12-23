@@ -26,6 +26,7 @@ use api::{
         Unrewound,
     },
     messages::{Head, MessageState, Role},
+    moves::Notice,
     projects::Project,
     threads::{Context, PromptCache, Thread, ThreadStatus},
     turns::Turn,
@@ -50,6 +51,8 @@ struct Held {
     prompt_cache: Option<PromptCache>,
     /// Of the conversation once cut. It has changed since if this has.
     generation: u64,
+    #[serde(default)]
+    move_note: Option<Notice>,
     /// Its goal and its loop, before and after.
     activity: [Activity; 2],
     /// What gives the files back.
@@ -122,11 +125,12 @@ fn cut(tx: &mut Tx, asked: RewindParams, files: Option<Files>, undo: Option<&Und
 
     forget(tx, thread_id)?;
     let under = ThreadId::new();
+    moves::unsay(tx, &thread, seq)?;
     messages::move_from(tx, thread_id, seq, under)?;
     background::cut(tx, thread_id, seq)?;
     let activity = goals::cut(tx, thread_id, under)?;
     let generation = go_on(tx, thread_id, checkpoint.unzip(), (None, None))?;
-    let Thread { session_id, session_resume_at, context, prompt_cache, .. } = thread;
+    let Thread { session_id, session_resume_at, context, prompt_cache, move_note, .. } = thread;
     let files_back = undo.cloned();
     let out = Held {
         under,
@@ -136,6 +140,7 @@ fn cut(tx: &mut Tx, asked: RewindParams, files: Option<Files>, undo: Option<&Und
         context,
         prompt_cache,
         generation,
+        move_note,
         activity,
         files: files_back,
     };
@@ -183,6 +188,7 @@ fn put_back(tx: &mut Tx, point: PointParams, files: Files) -> Result<Unrewound> 
     let (thread_id, kept) = (point.thread_id, taken_out(tx, point)?);
     messages::move_from(tx, kept.under, 0, thread_id)?;
     goals::give_back(tx, thread_id, kept.activity)?;
+    tx.edit(thread_id, |thread: &mut Thread| thread.move_note = kept.move_note)?;
     go_on(tx, thread_id, (kept.session_id, kept.session_resume_at), (kept.context, kept.prompt_cache))?;
     Rewind::forget(tx, thread_id)?;
     tx.emit(&Restored(point));
@@ -379,7 +385,9 @@ fn checkpoint(tx: &Tx, thread: &Thread, seq: i64) -> Result<Option<(String, Stri
     // A checkpoint is the end of a turn. One that goes on after `seq` has none that fits.
     let goes_on = tx.one::<i64>("SELECT 1 FROM messages WHERE turn = ?1 AND seq >= ?2", (turn, seq))?.is_some();
     let Turn { execution, checkpoint, .. } = tx.get::<Turn>(turn)?;
-    let same = execution.provider_id == thread.provider_id && execution.account_id == thread.account_id;
+    // Its session is found from the folder it was in.
+    let moved = moves::since(tx, thread, seq)?.is_some();
+    let same = !moved && execution.provider_id == thread.provider_id && execution.account_id == thread.account_id;
     let goes_back = tx.app.providers.get(&thread.provider_id)?.protocol.is_some_and(Protocol::goes_back);
     let checkpoint = checkpoint.filter(|_| same && goes_back && !goes_on && !thread.is_private());
     Ok(checkpoint.map(|Checkpoint { session_id, entry }| (session_id, entry)))
