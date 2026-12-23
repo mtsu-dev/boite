@@ -1,7 +1,7 @@
 //! The link that somebody comes in with: `boite://contact#`, then who invites and where they answer. Its token is good
 //! once, for a day, and only what it hashes to is kept.
 
-use super::{Card, Known, MOST, card, check, list};
+use super::{Card, Known, MOST, card, check, funnel, lan, list, shares};
 use crate::{
     App,
     devices::tailscale,
@@ -43,6 +43,8 @@ struct Written<'a> {
     t: &'a str,
     s: Option<&'a str>,
     e: Time,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    n: Option<&'a str>,
 }
 
 /// The same, read.
@@ -51,8 +53,9 @@ pub struct Invite {
     pub url: String,
     pub token: String,
     /// Where Tailscale lets this machine reach the other one.
-    #[expect(dead_code, reason = "a key of Tailscale accepts it")]
     pub share: Option<String>,
+    /// It leads into a local network.
+    pub lan: bool,
 }
 
 /// An invitation that somebody may still come in with, by the hash of its token.
@@ -73,19 +76,33 @@ pub async fn make(Ctx { app, .. }: Ctx, InviteParams { share, internet, lan }: I
         return Err(wrong("lan", "expected false with internet; an invitation reaches one network"));
     }
     app.read(|view| has_room(view, Time::now()))?;
-    if lan || internet {
-        refuse!("This machine makes no invitation for another network yet.");
+    if internet {
+        let turn = funnel::turn(app).await;
+        let made = match funnel::open(app).await {
+            Ok(url) => written(app, &url, Share::None, Via::Internet).inspect(|_| funnel::watch(app, url)),
+            Err(error) => Err(error),
+        };
+        drop(turn);
+        // What was opened for an invitation that came to nothing is closed again.
+        if made.is_err() {
+            funnel::settle(app);
+        }
+        return made;
     }
-    let share = share.unwrap_or(true);
-    // Not what `name` remembers: whoever invites again may have just connected Tailscale.
-    let url = own_url(app, tailscale::name(app).await, share)?;
-    let share = if share {
-        let reason =
-            "No Tailscale API key is stored: share this machine with the invitee from the Tailscale admin console.";
-        Share::Manual { reason: reason.into() }
-    } else {
-        Share::None
-    };
+    if lan {
+        let (url, _hold) = lan::open(app).await?;
+        return written(app, &url, Share::None, Via::Lan);
+    }
+    // Not what was heard a minute ago: whoever invites again may have just connected Tailscale.
+    let (own, share) = (tailscale::own(app).await, share.unwrap_or(true));
+    let url = own_url(app, &own, share)?;
+    let share = if share { shares::share(app, own.address).await } else { Share::None };
+    written(app, &url, share, Via::Tailnet)
+}
+
+/// Writes an invitation down, and the link that shows it.
+fn written(app: &'static App, url: &str, share: Share, via: Via) -> Result<Invitation> {
+    let lan = via == Via::Lan;
     app.write(|tx| {
         // Another one may have been made meanwhile, or contacts turned off.
         has_room(tx, tx.now)?;
@@ -95,10 +112,12 @@ pub async fn make(Ctx { app, .. }: Ctx, InviteParams { share, internet, lan }: I
         open.insert(token::hash(&secret), Open { expires_at, lan });
         keep(tx, &open)?;
         let s = if let Share::Created { url } = &share { Some(url.as_str()) } else { None };
-        let (c, k, x, m, u, t) = (&own.core_id, &own.public_key, &own.sealed, &own.machine, &url, &secret);
-        let written = serde_json::to_vec(&Written { v: 1, c, k, x, m, u, t, s, e: expires_at })?;
+        let (c, k, x, m, t) = (&own.core_id, &own.public_key, &own.sealed, &own.machine, &secret);
+        // An older Boite refuses the second version rather than call an address of a local network.
+        let (v, n) = if lan { (2, Some("lan")) } else { (1, None) };
+        let written = serde_json::to_vec(&Written { v, c, k, x, m, u: url, t, s, e: expires_at, n })?;
         let link = format!("{PREFIX}{}", BASE64.encode(written));
-        Ok(Invitation { link, expires_at, share, via: Via::Tailnet })
+        Ok(Invitation { link, expires_at, share, via })
     })
 }
 
@@ -114,9 +133,12 @@ fn has_room(db: &Db, now: Time) -> Result<()> {
 }
 
 /// Where somebody finds this machine in its tailnet, or in theirs once it is shared.
-pub fn own_url(app: &App, name: Option<String>, share: bool) -> Result<String> {
-    let Some(name) = name else {
-        let why = "this machine is not on a tailnet; connect it to Tailscale, then invite again";
+pub fn own_url(app: &App, own: &tailscale::Own, share: bool) -> Result<String> {
+    let Some(name) = &own.name else {
+        let why = match own.address {
+            Some(_) => tailscale::NAMELESS,
+            None => "this machine is not on a tailnet; connect it to Tailscale, then invite again",
+        };
         return Err(Error::Unavailable(format!("contacts.invite: {why}")));
     };
     // No other server of tailnets has one machine in two of them.
@@ -127,7 +149,7 @@ pub fn own_url(app: &App, name: Option<String>, share: bool) -> Result<String> {
              already on it"
         )));
     }
-    Ok(app.url.replace("127.0.0.1", &name))
+    Ok(app.url.replace("127.0.0.1", name))
 }
 
 pub fn cancel(tx: &mut Tx) -> Result<Cancelled> {
@@ -160,8 +182,9 @@ fn keep(tx: &mut Tx, open: &BTreeMap<String, Open>) -> Result<()> {
         None => timers::unset(tx, &Timer::Invitations)?,
     }
     tx.emit(&Updated {});
-    // This machine is open to its tailnet for as long as somebody may come.
+    // This machine is open to its tailnet, or to its network, for as long as somebody may come.
     tx.then(|app| app.reach.asked.notify_one());
+    tx.then(funnel::settle);
     Ok(())
 }
 
@@ -173,8 +196,13 @@ pub fn due(tx: &mut Tx) -> Result<()> {
 
 /// Whether somebody may call this machine by its name in the tailnet.
 pub fn is_awaited(db: &Db, now: Time) -> Result<bool> {
+    Ok(super::is_on(db) && is_needed(db, now)?)
+}
+
+/// The same, whether or not contacts are on just now.
+pub fn is_needed(db: &Db, now: Time) -> Result<bool> {
     let calls = |known: &Known| known.role == Role::Host && !known.lan;
-    Ok(super::is_on(db) && (list(db)?.iter().any(calls) || open(db, now)?.values().any(|open| !open.lan)))
+    Ok(list(db)?.iter().any(calls) || open(db, now)?.values().any(|open| !open.lan))
 }
 
 /// What a link says, if all of it makes sense and it is not too late.
@@ -185,11 +213,12 @@ pub fn read(link: &str, now: Time) -> Result<Invite> {
     let said = said.filter(Value::is_object);
     let said = said.ok_or_else(|| wrong("link", "expected base64url JSON after the prefix"))?;
     let word = |name: &str| said[name].as_str().unwrap_or_default();
-    match said["v"].as_u64() {
-        Some(1) if said["n"].is_null() => {}
+    let lan = match said["v"].as_u64() {
+        Some(1) if said["n"].is_null() => false,
+        Some(2) if said["n"] == "lan" => true,
         Some(1 | 2) => return Err(wrong("link.n", "expected 'lan' in a version 2 invitation only")),
         _ => return Err(wrong("link.v", "expected 1 or 2; this invitation needs a newer Boite")),
-    }
+    };
     let card = Card {
         core_id: word("c").into(),
         public_key: word("k").into(),
@@ -210,8 +239,12 @@ pub fn read(link: &str, now: Time) -> Result<Invite> {
     if share.is_some_and(|share| !share.as_str().is_some_and(is_share)) {
         return Err(wrong("link.share", "expected a https://login.tailscale.com share link or null"));
     }
+    if lan && share.is_some() {
+        return Err(wrong("link.share", "expected null in a local network invitation"));
+    }
     let share = share.and_then(Value::as_str).map(str::to_string);
-    Ok(Invite { card, url: origin(word("u"), "link.url")?, token: word("t").into(), share })
+    let url = if lan { lan::origin(word("u"), "link.url") } else { origin(word("u"), "link.url") }?;
+    Ok(Invite { card, url, token: word("t").into(), share, lan })
 }
 
 pub fn is_token(text: &str) -> bool {

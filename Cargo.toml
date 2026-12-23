@@ -30,6 +30,7 @@ getrandom = "0.4"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+if-addrs = "0.15"
 if-watch = { version = "3", features = ["tokio"] }
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 # A small server or a container has no time zones of its own.

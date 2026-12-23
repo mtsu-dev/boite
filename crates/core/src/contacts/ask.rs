@@ -2,7 +2,7 @@
 //! the [link](super::link) that it or this machine keeps open. Whoever calls may ask at the address of the other too,
 //! for a link can fall while an answer is on its way.
 
-use super::{Known, OFF, find, is_on, link, operations};
+use super::{Known, OFF, call, find, is_on, link, operations};
 use crate::{
     App,
     error::{Error, Result, log},
@@ -111,13 +111,13 @@ async fn carry(
     if let Some(Ok(answered)) = by_link {
         return Ok(answered);
     }
-    super::invite::check_name(url, "contact.url").await.map_err(Error::into_anyhow)?;
+    let at = call::place(app, known).await?;
     let request = Request::post(format!("{url}{ROUTE}"))
         .header(CONTENT_TYPE, "application/json")
         .header(PEER, &app.keys.id)
         .header(SIGNATURE, SEALED)
         .body(body.to_vec())?;
-    let (head, body) = web::member(request, LIMIT, LARGEST_ANSWER).await?.into_parts();
+    let (head, body) = web::whole(web::dial(request, at), LIMIT, LARGEST_ANSWER).await?.into_parts();
     let is_sealed = named(&head.headers, SIGNATURE) == SEALED;
     open(Said { status: head.status, body: body.into(), is_sealed })
 }

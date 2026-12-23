@@ -28,6 +28,8 @@ pub enum Error {
     Invalid(String),
     /// Not now: something this needs is away.
     Unavailable(String),
+    /// The same, for a client that acts on it.
+    Away(String, Value),
     /// Our fault. The log has it whole, the caller is only told that it failed.
     Internal(anyhow::Error),
 }
@@ -77,11 +79,11 @@ impl Error {
                 return Problem { code: code::UNAVAILABLE, message, data: Some(proof.clone()) };
             }
             Self::Invalid(message) => (code::INVALID_PARAMS, message.as_str()),
-            Self::Unavailable(message) => (code::UNAVAILABLE, message.as_str()),
+            Self::Unavailable(message) | Self::Away(message, _) => (code::UNAVAILABLE, message.as_str()),
             Self::Internal(_) => (code::INTERNAL, "Something went wrong. Try again."),
         };
         let data = match self {
-            Self::Because(_, data) | Self::Gone(_, data) => Some(data.clone()),
+            Self::Because(_, data) | Self::Gone(_, data) | Self::Away(_, data) => Some(data.clone()),
             Self::Refused(message) | Self::Invalid(message) => named(message),
             _ => None,
         };
