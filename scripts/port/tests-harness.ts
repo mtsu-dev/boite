@@ -12,6 +12,7 @@ import * as drivers from '../../packages/core/src/drivers/index.ts';
 import * as real from '../../packages/core/test/harness.ts';
 import type { TestCore, TestCoreOptions } from '../../packages/core/test/harness.ts';
 import { Inside, coreOf, shownInPart, type Far } from './tests-answers.ts';
+import { asPlayed, askGmail, playGmail } from './tests-gmail.ts';
 import { isPlayed, kept, play, setDriver } from './tests-driver.ts';
 import { askNow } from './tests-socket.ts';
 
@@ -37,7 +38,7 @@ const web = Bun.serve({
       const body = request.body === null ? {} : { body: await request.arrayBuffer() };
       return globalThis.fetch(url.href, { method: request.method, headers: request.headers, ...body });
     }
-    if (!near) return new Response(null, { status: 503 });
+    if (!near) return await askGmail(request, fetchOf).catch(() => undefined) ?? new Response(null, { status: 503 });
     return fetchOf(new Request(request, { redirect: 'manual' })).catch(() => new Response(null, { status: 502 }));
   },
 });
@@ -70,6 +71,7 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
     const prompt = Array.from(core.journal.walkTurnMessages(id, turn.id)).filter((message) => message.role === 'user');
     return { thread, turn, hasFiles: prompt.some(({ parts }) => parts.some(({ type }) => type !== 'text')) };
   });
+  if (options.mail?.gmailUrl !== undefined) playGmail(options.mail.gmailUrl);
   const log = join(dataDir, 'core.log');
   const program = Bun.spawn([PROGRAM, 'core', '--port', String(options.port ?? 0)], {
     env: {
@@ -78,6 +80,7 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
       BOITE_WEB: `127.0.0.1:${web.port}`,
       BOITE_POLICY_FILE: options.policyFile ?? join(dataDir, 'no-policy.json'),
       BOITE_HOST_ALONE: '10',
+      BOITE_MAIL_PACE: options.mail?.pollMs?.toString(),
       // The test agent of the TypeScript core says 16 letters every 5 ms, this one a word at a time.
       BOITE_ECHO_PACE: '2',
     },
@@ -93,9 +96,11 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
   const open = async (): Promise<CoreClient> => {
     const client = await connect(url, token);
     clients.push(client);
+    const asked = client.call.bind(client);
+    const call = (async (method: RpcMethodName, params: never) => asPlayed(await asked(method, params))) as typeof client.call;
+    client.call = call;
     if (forget === undefined) return client;
     // The TypeScript core has asked the driver when it answers, this one starts the agent meanwhile.
-    const call = client.call.bind(client);
     client.call = (async (method: RpcMethodName, params: never) => {
       const result = await call(method, params);
       const thread = method === 'delegation.spawn' ? (result as RpcMethods['delegation.spawn']['result']).thread.id
