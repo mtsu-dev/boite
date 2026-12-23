@@ -357,8 +357,10 @@ async fn an_invitation_lets_one_person_in_once() {
         assert!(problem.message.starts_with(words), "{}", problem.message);
         assert_eq!((problem.code, &problem.data.unwrap()["field"]), (-32602, &json!(field)), "{words}");
     }
-    let unread = why(bob.core.refused::<AnyInvite>(json!({ "share": "yes" })).await);
-    assert_eq!(unread, "contacts.invite.share: expected true or false");
+    assert_eq!(
+        why(bob.core.refused::<AnyInvite>(json!({ "share": "yes" })).await),
+        "contacts.invite.share: expected true or false"
+    );
     bob.core.ask::<Join>(by(&link)).await;
     let spent =
         "Ada refused the join: token: this invitation was already used, cancelled or expired; ask for a new one";

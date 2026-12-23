@@ -132,7 +132,6 @@ async fn a_conversation_is_listed_and_brought_in_once() {
     core.ask::<threads::Remove>(json!({ "threadId": thread.id })).await;
     let again = json!({ "projectId": project, "accountId": codex_id, "sessionId": "x-1" });
     assert_eq!(core.refused::<Run>(again).await.message, "this session is already a thread");
-    // The file of the other one is gone.
     assert_eq!(list().await[0].thread_id, Some(thread.id));
     core.ask::<trash::Restore>(json!({ "threadId": thread.id })).await;
     core.stop().await;
