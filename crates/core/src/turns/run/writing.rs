@@ -335,6 +335,7 @@ impl Run {
 
     /// Finds again what the row leaves out, and shows the clients what only the last core knew.
     pub fn recall(&mut self, tx: &mut Tx) -> Result<()> {
+        self.show_phase(tx);
         let Some(writing) = &mut self.writing else { return Ok(()) };
         let messages = "SELECT seq FROM messages WHERE turn = ?1 AND data ->> 'role' = 'assistant' ORDER BY seq";
         for message in tx.all(messages, [self.turn], |row| row.get(0))? {

@@ -288,12 +288,19 @@ impl Run {
                 self.is_at(tx, phase, runs.then(|| tool.name.clone()));
                 self.call(tx, *tool)
             }
-            (Event::Input { tool_id, text }, _) => self.input(tx, &tool_id, text),
+            (Event::Input { tool_id, text }, _) => {
+                self.goes_on(tx);
+                self.input(tx, &tool_id, text)
+            }
             (Event::Output { tool_id, text }, _) => {
+                self.goes_on(tx);
                 self.output(&tx.app.secrets.known, tool_id, text);
                 Ok(())
             }
-            (Event::Part(part), _) => self.part(tx, part.0),
+            (Event::Part(part), _) => {
+                self.is_at(tx, Phase::Working, None);
+                self.part(tx, part.0)
+            }
             (Event::Request(id), _) => self.asks_again(tx, id),
             (Event::TakeBack(id), _) => self.take_back(tx, &id),
             (Event::Apart, _) => self.settle(tx, false),

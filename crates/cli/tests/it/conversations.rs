@@ -148,6 +148,16 @@ async fn a_person_sees_what_an_agent_is_at() {
     .await;
     assert_eq!(told[..3], [(Phase::Starting, false), (Phase::Thinking, false), (Phase::Tool, true)]);
     assert_eq!(told.len(), 4, "once each");
+
+    // A call that goes on is more of the same, as what it writes is.
+    let turn = core.prompt(thread.id, "/build 2500").await.id;
+    let mut calls = async || {
+        let of_a_call = |news: &ProgressChanged| news.progress.turn_id == turn && news.progress.phase == Phase::Tool;
+        core.hear::<ProgressChanged>(of_a_call).await.progress
+    };
+    let (first, then) = (calls().await, calls().await);
+    assert_eq!(first.since, then.since);
+    assert!(then.at - first.at >= Duration::from_secs(1), "{first:?} {then:?}");
     core.stop().await;
 }
 

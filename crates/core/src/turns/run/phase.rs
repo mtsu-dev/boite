@@ -26,6 +26,20 @@ impl Run {
         self.progress = Some(progress(tx, self.thread, turn, phase, detail, since));
     }
 
+    /// It does more of what it is at.
+    pub(super) fn goes_on(&mut self, tx: &mut Tx) {
+        if let Some(Progress { phase, detail, .. }) = self.progress.clone() {
+            self.is_at(tx, phase, detail);
+        }
+    }
+
+    /// Tells the clients again what only the last core told them.
+    pub(super) fn show_phase(&self, tx: &mut Tx) {
+        if let Some(progress) = &self.progress {
+            tell(tx, self.thread, progress.clone());
+        }
+    }
+
     /// Its provider answers, though nothing of it shows.
     pub(super) fn is_heard(&mut self, tx: &mut Tx) {
         if let Some(progress) = self.progress.as_mut().filter(|before| tx.now - before.provider_at >= GOES_ON) {
