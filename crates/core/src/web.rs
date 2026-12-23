@@ -3,7 +3,7 @@
 use crate::error::{self, refuse};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::{
     Request, Response, StatusCode, Uri,
     body::Incoming,
@@ -21,7 +21,7 @@ use std::{
 };
 use tokio::{
     fs::OpenOptions,
-    io::{AsyncRead, AsyncWrite, AsyncWriteExt},
+    io::{AsyncRead, AsyncSeekExt, AsyncWrite, AsyncWriteExt, SeekFrom},
     net::{TcpStream, lookup_host},
     sync::OnceCell,
     task::spawn_blocking,
@@ -45,7 +45,7 @@ pub async fn send(request: Request<Vec<u8>>) -> Result<Response<Bytes>> {
 
 /// What another machine of the owner answers, whatever its status.
 pub async fn member(request: Request<Vec<u8>>, limit: Duration, largest: usize) -> Result<Response<Bytes>> {
-    whole(dial(request), limit, largest).await
+    whole(dial(request, None), limit, largest).await
 }
 
 /// What a server that runs on this machine answers, whatever its status.
@@ -75,10 +75,13 @@ pub async fn whole(
 ) -> Result<Response<Bytes>> {
     let answer = timeout(limit, async {
         let (head, body) = answer.await?.into_parts();
-        let body = Limited::new(body, largest).collect().await.map_err(|error| anyhow!(error))?;
+        let body = Limited::new(body, largest).collect().await.map_err(|error| {
+            // Boxed, nobody could tell it from the others.
+            error.downcast::<LengthLimitError>().map_or_else(|error| anyhow!(error), |error| anyhow!(*error))
+        })?;
         Ok(Response::from_parts(head, body.to_bytes()))
     });
-    answer.await.map_err(|_| anyhow!("it took too long")).flatten()
+    answer.await.map_err(|late| anyhow!(late).context("it took too long")).flatten()
 }
 
 /// The text at an address.
@@ -99,8 +102,9 @@ pub async fn download(
     silence: Duration,
     mut heard: impl FnMut(u64),
 ) -> error::Result<()> {
-    let mut file = OpenOptions::new().create(true).append(true).open(to).await?;
-    let mut at = file.metadata().await?.len();
+    // Windows does not let go of what is there in a file that is only added to.
+    let mut file = OpenOptions::new().create(true).write(true).truncate(false).open(to).await?;
+    let mut at = file.seek(SeekFrom::End(0)).await?;
     if at == whole {
         return Ok(());
     }
@@ -112,7 +116,7 @@ pub async fn download(
         StatusCode::OK if at == 0 => {}
         StatusCode::OK => {
             file.set_len(0).await?;
-            at = 0;
+            at = file.seek(SeekFrom::Start(0)).await?;
         }
         StatusCode::PARTIAL_CONTENT | StatusCode::RANGE_NOT_SATISFIABLE => {
             file.set_len(0).await?;
@@ -228,10 +232,11 @@ fn bare(mut request: Request<Vec<u8>>) -> Result<(Request<Vec<u8>>, Uri)> {
     Ok((request, to))
 }
 
-/// The answer of another machine of the owner, as it comes.
-pub async fn dial(request: Request<Vec<u8>>) -> Result<Response<Incoming>> {
+/// The answer of another machine of the owner, or of somebody else's, as it comes: from where its name leads, or `at`
+/// the address that is known of it.
+pub async fn dial(request: Request<Vec<u8>>, at: Option<SocketAddr>) -> Result<Response<Incoming>> {
     let (request, to) = bare(request)?;
-    ask(connect(&to, None).await?, request).await
+    ask(connect(&to, at).await?, request).await
 }
 
 /// Something that bytes come from and go to.

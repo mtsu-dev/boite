@@ -1,7 +1,7 @@
 //! The arguments of pi, read as pi 1.6.1 reads them: an option takes its value with it, whatever that value looks like.
 
 /// They take the next argument, whatever it is.
-const VALUED: [&str; 22] = [
+const VALUED: [&str; 23] = [
     "--provider",
     "--model",
     "--api-key",
@@ -23,13 +23,13 @@ const VALUED: [&str; 22] = [
     "--skill",
     "--prompt-template",
     "--theme",
+    "--extension",
     "-e",
 ];
-const EXTENSION: &str = "--extension";
 /// They take the next argument, unless it looks like an option.
 const OPTIONAL: [&str; 4] = ["--mode", "--use-theme", "--tui-mode", "--list-models"];
 /// They take nothing. Any other option takes the next argument, unless that is an option or a file.
-const FLAGS: [&str; 26] = [
+const FLAGS: [&str; 29] = [
     "--help",
     "-h",
     "--version",
@@ -55,9 +55,11 @@ const FLAGS: [&str; 26] = [
     "-nc",
     "--verbose",
     "--approve",
+    "-a",
+    "--no-approve",
+    "-na",
     "--offline",
 ];
-const SHORT_FLAGS: [&str; 3] = ["-a", "--no-approve", "-na"];
 
 /// The arguments one by one, each with the value it takes. What follows `--` stays together.
 pub fn split(args: &[String]) -> Vec<&[String]> {
@@ -79,11 +81,10 @@ pub fn split(args: &[String]) -> Vec<&[String]> {
 fn takes(option: &str, next: &str) -> bool {
     let (is_option, is_file) = (next.starts_with('-'), next.starts_with('@'));
     match option {
-        EXTENSION => true,
-        _ if VALUED.contains(&option) => true,
+        _ if needs_value(option) => true,
         _ if OPTIONAL.contains(&option) => !is_option && !(option == "--list-models" && is_file),
         "--print" | "-p" => !is_file && (!is_option || next.starts_with("---")),
-        _ if FLAGS.contains(&option) || SHORT_FLAGS.contains(&option) || option.contains('=') => false,
+        _ if FLAGS.contains(&option) || option.contains('=') => false,
         _ => option.starts_with("--") && !is_option && !is_file,
     }
 }
@@ -97,42 +98,9 @@ pub fn value<'a>(args: &'a [String], option: &str) -> Option<&'a str> {
         .map(|[_, value]| &**value)
 }
 
-/// They choose the conversation, which Boite does.
-const CONVERSATION: [&str; 8] =
-    ["--continue", "-c", "--resume", "-r", "--session", "--session-id", "--fork", "--no-session"];
-
-/// The first of these arguments that pi would not start with, once Boite adds its own, or that would have it lose what
-/// Boite says. The other word is what is right.
-pub fn fault(args: &[String]) -> Option<(usize, String)> {
-    let mut at = 0;
-    let groups: Vec<(usize, &[String])> = split(args)
-        .into_iter()
-        .map(|group| {
-            at += group.len();
-            (at - group.len(), group)
-        })
-        .collect();
-    let first = |is_it: &dyn Fn(&str, usize) -> bool| groups.iter().find(|(_, group)| is_it(&group[0], group.len()));
-    let has_model = first(&|option, length| option == "--model" && length == 2).is_some();
-    if let Some((at, _)) = first(&|option, _| option == "--api-key") {
-        // pi takes it for whichever provider it starts on, and Boite may change that.
-        let expected = "no --api-key: the provider's own variable in env (ANTHROPIC_API_KEY, OPENAI_API_KEY) or a pi \
-                        /login";
-        return Some((*at, expected.into()));
-    }
-    if let Some((at, group)) = first(&|option, _| CONVERSATION.contains(&option)) {
-        return Some((*at, format!("no {}: Boite opens and resumes each thread's session itself", group[0])));
-    }
-    if let Some((at, _)) = first(&|option, length| option == "--provider" && length == 2 && !has_model) {
-        return Some((*at, "--provider with a --model, or neither".into()));
-    }
-    if let Some((at, _)) = first(&|option, _| option == "--") {
-        return Some((*at, "no --".into()));
-    }
-    // It would take the first argument of Boite for its value.
-    let (at, group) = groups.last()?;
-    let is_open = group.len() == 1 && (VALUED.contains(&&*group[0]) || group[0] == EXTENSION);
-    is_open.then(|| (*at, format!("a value after {}", group[0])))
+/// Whether an option is nothing without a value.
+pub fn needs_value(option: &str) -> bool {
+    VALUED.contains(&option)
 }
 
 #[cfg(test)]
@@ -160,29 +128,5 @@ mod tests {
             ["cli.js", "--append-system-prompt --model", "--mode rpc", "--model a", "--model b", "--x", "-y"];
         assert_eq!(groups, expected);
         assert_eq!((value(&args, "--model"), value(&args, "--provider")), (Some("b"), None));
-    }
-
-    #[test]
-    fn what_pi_would_not_start_with_is_refused() {
-        let wrong = |args: &str| fault(&args.split_whitespace().map(String::from).collect::<Vec<_>>());
-        let said = |args: &str| wrong(args).map(|(at, expected)| (at, expected.split(':').next().unwrap().to_string()));
-        for (args, at, expected) in [
-            ("cli.js --provider b", 1, "--provider with a --model, or neither"),
-            ("--provider b --append-system-prompt --model", 0, "--provider with a --model, or neither"),
-            ("--model b/c --append-system-prompt", 2, "a value after --append-system-prompt"),
-            ("--mode rpc --", 2, "no --"),
-            ("-- --session", 0, "no --"),
-            ("--mode rpc -r", 2, "no -r"),
-            ("--session old.jsonl", 0, "no --session"),
-            ("--model a --api-key secret", 2, "no --api-key"),
-        ] {
-            assert_eq!(said(args), Some((at, expected.into())), "{args}");
-        }
-        for right in
-            ["--append-system-prompt --continue", "--append-system-prompt --api-key", "--provider a --model b", ""]
-        {
-            assert_eq!(wrong(right), None, "{right}");
-        }
-        assert!(!wrong("--api-key secret").unwrap().1.contains("secret"));
     }
 }

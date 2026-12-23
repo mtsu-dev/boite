@@ -32,7 +32,7 @@ use api::{
 use asks::Wait;
 use gauge::Gauge;
 use limits::Limit;
-pub use limits::{limits, next_reset};
+pub use limits::{is_whole, limits, next_reset};
 use opening::Step;
 pub use orders::SOUNDS;
 pub use past::File;

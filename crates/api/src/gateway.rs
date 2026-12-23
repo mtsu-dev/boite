@@ -48,6 +48,9 @@ pub struct SetEnabledParams {
 pub struct Pools {
     pub status: PoolStatus,
     pub providers: Vec<Pool>,
+    /// Whether it answers Muse's own program, where it has an account of Meta.
+    #[serde(default, skip_serializing_if = "none")]
+    pub native_muse: Option<bool>,
     pub updated_at: Option<Time>,
     pub checked_at: Option<Time>,
     pub error: Option<String>,
@@ -95,10 +98,10 @@ pub struct PoolEntry {
     pub accounts: u32,
     pub status: EntryStatus,
     pub error: Option<String>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub status_reason: Option<String>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub retry_at: Option<String>,
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "none")]
+    pub status_reason: Option<Option<String>>,
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "none")]
+    pub retry_at: Option<Option<String>>,
     pub updated_at: Option<Time>,
     pub windows: Vec<Window>,
     pub credits: Vec<PoolCredit>,

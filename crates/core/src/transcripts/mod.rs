@@ -175,14 +175,14 @@ fn is_due(since: Option<Time>, days: Option<Whole<0, 3650>>) -> bool {
 
 /// The files of the accounts that this core made. One that a link leads out of its folder to is not.
 fn on_disk(app: &'static App) -> Result<HashMap<Owned, Vec<Seen>>> {
-    let ours = app.dir.canonicalize()?;
+    let ours = host::real(&app.dir)?;
     let mut found = HashMap::<Owned, Vec<Seen>>::new();
     for account in app.read(|view| view.rows::<Account>("true", []))? {
         let (Some(home), Ok(Some(protocol))) = (&account.isolation_dir, outside::protocol(app, &account)) else {
             continue;
         };
         for Kept { file, session } in outside::kept(protocol, Path::new(home), None) {
-            if file.canonicalize().is_ok_and(|file| file.starts_with(&ours)) {
+            if host::real(&file).is_ok_and(|file| file.starts_with(&ours)) {
                 let beside = all(&file.with_extension(""));
                 found.entry((account.id, session)).or_default().extend(Seen::of(&file).into_iter().chain(beside));
             }
@@ -194,6 +194,10 @@ fn on_disk(app: &'static App) -> Result<HashMap<Owned, Vec<Seen>>> {
 fn plan(app: &'static App, policy: &TranscriptPolicy) -> Result<Plan> {
     let mut disk = on_disk(app)?;
     let bytes = disk.values().map(weight).sum();
+    // Which files a conversation goes on from is known once all of them are here.
+    if !app.coming.is_empty() {
+        return Ok(Plan { old: vec![], unlinked: HashMap::new(), bytes });
+    }
     let (open, gone, mut own, named) = app.read(|view| {
         let gone =
             view.all("SELECT data, at FROM trash", [], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Time>(1)?)))?;

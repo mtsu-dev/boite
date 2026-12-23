@@ -78,7 +78,7 @@ async fn a_video_of_a_tab_is_saved_where_the_agent_works() {
         video.starts_with(b"\x1a\x45\xdf\xa3")
     };
     assert!(is && video.len() as u64 == saved["bytes"], "{saved}");
-    assert_eq!(path.parent().unwrap().canonicalize().unwrap(), folder.path().canonicalize().unwrap());
+    assert_eq!(host::real(path.parent().unwrap()).unwrap(), host::real(folder.path()).unwrap());
     // The core keeps nothing of it.
     let again = typed.run(&["recording-stop"], "").await.unwrap_err();
     assert!(again.contains("no browser recording has started in this tab"), "{again}");

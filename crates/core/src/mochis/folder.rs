@@ -185,7 +185,7 @@ fn chosen(tx: &Tx, path: &str) -> Result<PathBuf> {
     if let Err(error) = fs::create_dir_all(path) {
         refuse!("path: cannot create {path}: {error}");
     }
-    let (folder, data) = (fs::canonicalize(path)?, fs::canonicalize(&tx.app.dir)?);
+    let (folder, data) = (host::real(path)?, host::real(&tx.app.dir)?);
     if folder.starts_with(&data) || data.starts_with(&folder) {
         refuse!("path: {} holds the core's own data; choose a folder of its own", folder.display());
     }

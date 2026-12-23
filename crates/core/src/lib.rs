@@ -110,15 +110,15 @@ mod worktrees;
 pub use browser::{download_name, refusal as browser_refusal};
 
 use accounts::logins::Logins;
-use api::{ThreadId, gateway::Pools, git::GitStatus};
+use api::{AccountId, ThreadId, git::GitStatus};
 use awake::Wake;
 use devices::Door;
 use error::{Error, Result};
 use find::Names;
 use host::{Host, Status};
 use hub::Hub;
-use import::{Coming, Import, Mode, Old};
-use keys::{Former, Keys};
+use import::{Coming, Import, Old};
+use keys::Keys;
 use parking_lot::Mutex;
 use prices::Prices;
 use providers::Providers;
@@ -170,11 +170,16 @@ pub struct App {
     /// Whether agents work, and what then holds the machine back from its sleep.
     wake: Wake,
     logins: Mutex<Logins>,
+    errands: errand::Accounts,
+    /// Accounts whose agent is asked who they are.
+    checks: accounts::identity::Checks,
+    /// What was last told of the things that an account of its own does not [share](accounts::share).
+    missed: Mutex<HashMap<AccountId, Vec<String>>>,
     /// What came of the person's [hooks].
     hooks: hooks::Ledger,
     /// Accounts, and gateways, that are being asked what is left of their plans.
     limits: limits::Asking,
-    pools: Shared<String, Pools>,
+    pools: gateway::quotas::Asking,
     desktop: Mutex<Desktop>,
     sessions: Mutex<Sessions>,
     tickets: Mutex<Tickets>,
@@ -243,12 +248,10 @@ impl App {
         let store = Store::open(&dir.join("boite.db")).map_err(Error::into_anyhow)?;
         // Whoever knows this core by its key would not know it by another.
         let known = "SELECT 1 FROM sessions UNION ALL SELECT 1 FROM documents WHERE id = 'group' AND data <> 'null'";
-        let is_known = store.reader().and_then(|db| db.one::<i64>(known, [])).map_err(Error::into_anyhow)?;
-        let is_known = is_known.is_some();
-        // In its own folder this core may be known already, or the first to need a name.
-        let before = import.filter(|import| import.mode == Mode::Machine || import.mode == Mode::Next && !is_known);
-        let before = before.map(|it| (it.mode, Former::read(it.folder, import::push_keys(it.folder))));
-        let before = before.map(|(mode, it)| if mode == Mode::Machine { it.named() } else { Ok(it) }).transpose()?;
+        let here = store.reader().map_err(Error::into_anyhow)?;
+        let is_known = here.one::<i64>(known, []).map_err(Error::into_anyhow)?.is_some();
+        let before = import.map(|import| import::keys(import, &here, is_known)).transpose()?.flatten();
+        drop(here);
         let keys = Keys::load(dir, before, is_known)?;
         let (host, survivors) = Host::hold(dir, program).await?;
         let app: &'static Self = Box::leak(Box::new(Self {
@@ -274,12 +277,15 @@ impl App {
             presence: presence::Presence::default(),
             wake: Wake::default(),
             logins: Mutex::default(),
+            errands: errand::Accounts::default(),
+            checks: accounts::identity::Checks::default(),
+            missed: Mutex::default(),
             desktop: Mutex::default(),
             sessions: Mutex::default(),
             tickets: Mutex::default(),
             hooks: hooks::Ledger::default(),
-            limits: Shared::default(),
-            pools: Shared::default(),
+            limits: limits::Asking::default(),
+            pools: gateway::quotas::Asking::default(),
             designs: Mutex::default(),
             panel_apps: panel_apps::Live::default(),
             blocks: Mutex::default(),
@@ -328,6 +334,7 @@ impl App {
         // Its accounts first: an agent that has one needs no other.
         let old = import.map(|import| Old::open(self, import)).transpose()?.flatten();
         providers::reload(self)?;
+        accounts::start(self)?;
         let survivors = terminals::recover(self, survivors)?;
         let survivors = desktop::recover(self, survivors)?;
         let survivors = plugins::recover(self, survivors)?;

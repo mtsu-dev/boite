@@ -56,13 +56,16 @@ pub fn thread_ids(goes_on: bool) -> String {
 pub const TRASH: &str = "SELECT json_array(thread_id, root_id, deleted_at, json(iif(archived, 'true', 'false')))
     FROM thread_deletions";
 
-/// The conversations with something under way, which go on as soon as they are here.
+/// The conversations with something under way, which go on as soon as they are here. A mochi may begin a turn any time.
 pub const UNDER_WAY: &str = "
     SELECT json_quote(thread_id) FROM turns WHERE status IN ('queued', 'running')
+    UNION SELECT json_quote(one.value ->> 'threadId') FROM settings, json_each(settings.value, '$.turns') AS one
+      WHERE settings.key = 'restart-handoff'
+    UNION SELECT json_quote(id) FROM threads WHERE agent_session_id IS NOT NULL
     UNION SELECT json_quote(substr(key, 10)) FROM settings
       WHERE key LIKE 'activity:thr%' AND value LIKE '%\"active\"%'
     UNION SELECT json_quote(one.key) FROM settings, json_each(settings.value) AS one
-      WHERE settings.key IN ('resumes', 'scheduled-wakes')
+      WHERE settings.key IN ('resumes', 'scheduled-wakes', 'thread-snoozes')
     UNION SELECT json_quote(substr(key, 12)) FROM settings WHERE key LIKE 'pr-watches:%'
     UNION SELECT json_quote(id) FROM composer_records
       WHERE section = 'inputs' AND json_array_length(value, '$.input.queued') > 0
@@ -76,6 +79,9 @@ pub const HELPERS: &str = "
     SELECT json_quote(id) FROM threads WHERE parent_thread_id = ?1 AND EXISTS (
       SELECT 1 FROM workflow_runs WHERE root_id = ?1 AND data ->> 'status' = 'running'
       UNION ALL SELECT 1 FROM debates WHERE parent_thread_id = ?1 AND data ->> 'status' = 'running')";
+
+/// Who ever worked for a conversation.
+pub const CHILDREN: &str = "SELECT json_quote(id) FROM threads WHERE parent_thread_id = ?1";
 
 /// The salon of a council is a child here, of the conversation that started it.
 pub const THREAD: &str = "

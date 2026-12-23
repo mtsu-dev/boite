@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     error::Result,
-    messages, moves,
+    import, messages, moves,
     store::{Db, Document, Tx},
     threads,
     timers::{self, Timer},
@@ -90,6 +90,7 @@ fn hold(tx: &mut Tx, mochi: &Mochi) -> Result<Option<Hold>> {
         || thread.archived
         || threads::is_busy(tx, thread.id)?
         || thread.retry.is_some()
+        || import::is_coming(tx, thread.id)?
     {
         return Ok(Some(Hold::Event));
     }

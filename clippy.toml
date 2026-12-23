@@ -1,3 +1,0 @@
-# A JSON value keeps the order of its fields, which makes it 72 bytes in place of 32.
-large-error-threshold = 200
-enum-variant-size-threshold = 300

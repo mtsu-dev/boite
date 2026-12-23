@@ -171,7 +171,8 @@ async fn carried(mut near: Core, mut far: Core, folders: &[Folder; 2]) {
     let _ = (there.await, back.await);
     let refused = near.refused::<Read>(page).await;
     assert!(refused.message.contains("did not answer"), "{}", refused.message);
-    (near.stop().await, far.stop().await);
+    near.stop().await;
+    far.stop().await;
 }
 
 #[tokio::test]

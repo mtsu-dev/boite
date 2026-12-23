@@ -22,20 +22,20 @@ pub fn place(app: &'static App, thread: &Thread, asked: Option<&Path>) -> Result
     let own = own(app, thread.id);
     host::private_folder(&own)?;
     let Some(asked) = asked else {
-        return Ok(own.canonicalize()?.join(format!("window-{}-{}.png", Time::now().0, token::id::<6>(""))));
+        return Ok(host::real(own)?.join(format!("window-{}-{}.png", Time::now().0, token::id::<6>(""))));
     };
     let is_png = asked.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("png"));
     let (true, true, Some(folder), Some(name)) = (asked.is_absolute(), is_png, asked.parent(), asked.file_name())
     else {
         return Err(Error::Invalid("output: expected the absolute path of a new .png file".into()));
     };
-    let Ok(folder) = folder.canonicalize() else {
+    let Ok(folder) = host::real(folder) else {
         refuse!("There is no folder {} to write the picture in.", folder.display());
     };
     let project = thread.project_id.map(|project| app.read(|view| view.get::<Project>(project))).transpose()?;
     let mut roots = vec![own, PathBuf::from(&thread.cwd)];
     roots.extend(project.map(|project| PathBuf::from(project.path)));
-    if !roots.iter().filter_map(|root| root.canonicalize().ok()).any(|root| folder.starts_with(root)) {
+    if !roots.iter().filter_map(|root| host::real(root).ok()).any(|root| folder.starts_with(root)) {
         refuse!(
             "A picture is written in the folder of the conversation or in its project, not in {}.",
             folder.display()
@@ -47,7 +47,7 @@ pub fn place(app: &'static App, thread: &Thread, asked: Option<&Path>) -> Result
 /// A person may have taken minutes to allow it: a folder that leads elsewhere since is refused.
 pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     let folder = path.parent().unwrap_or(path);
-    if folder.canonicalize().ok().as_deref() != Some(folder) {
+    if host::real(folder).ok().as_deref() != Some(folder) {
         refuse!("{} is not what it was when the picture was asked for. Ask again.", folder.display());
     }
     match fs::File::create_new(path).and_then(|mut file| file.write_all(bytes)) {

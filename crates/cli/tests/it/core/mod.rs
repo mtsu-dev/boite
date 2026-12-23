@@ -1,9 +1,11 @@
 //! A core for one test: how it starts, how a client speaks to it, how it ends.
 
 mod folder;
+mod script;
 mod talk;
 
 pub use folder::{Folder, git, repository, write};
+pub use script::{program, script, sh};
 pub use talk::{PIXEL, commands, holds, shown, tools, words};
 
 use api::{Event, Method, Problem, code, settings};
@@ -110,7 +112,8 @@ impl Core {
 
     async fn run(mut command: Command, folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {
         let home = folder.path().join("home");
-        fs::create_dir_all(&home).unwrap();
+        // Windows finds its folder for the data of programs in there, and Chrome starts for nobody who has none.
+        fs::create_dir_all(home.join(if cfg!(windows) { "AppData/Local" } else { "" })).unwrap();
         for name in PROFILES {
             command.env_remove(name);
         }
@@ -125,6 +128,8 @@ impl Core {
             .env("BOITE_KEEP_AWAKE", "0")
             // Nor worth an address that others reach.
             .env("BOITE_TAILNET", "0")
+            // How much of the disk is free here says nothing.
+            .env("BOITE_SPARE_DISK", "0")
             .envs(env)
             .stdout(Stdio::piped())
             .kill_on_drop(true)
@@ -161,7 +166,6 @@ impl Core {
         (client, events)
     }
 
-    #[cfg(unix)]
     pub fn pid(&self) -> u32 {
         self.process.as_ref().and_then(Child::id).expect("it runs")
     }
@@ -294,6 +298,17 @@ pub async fn soon(what: &str, mut is_so: impl AsyncFnMut() -> bool) {
         }
     };
     timeout(PATIENCE, so).await.unwrap_or_else(|_| panic!("{what}, not in time"));
+}
+
+/// Whether a process runs, as the system says. One that ended and that nobody waited for does not.
+pub fn runs(pid: u32) -> bool {
+    let (program, args) = match cfg!(windows) {
+        true => ("tasklist", ["/nh".into(), "/fi".into(), format!("pid eq {pid}")]),
+        false => ("ps", ["-ostat=".into(), "-p".into(), pid.to_string()]),
+    };
+    let said = std::process::Command::new(program).args(args).output().unwrap().stdout;
+    let said = String::from_utf8_lossy(&said);
+    if cfg!(windows) { said.contains(&format!(" {pid} ")) } else { said.starts_with(|state: char| state != 'Z') }
 }
 
 /// Keeps what the core said for `scripts/port/wire.ts`, which holds it against the contract.

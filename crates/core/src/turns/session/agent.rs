@@ -2,7 +2,7 @@
 
 use super::{OPENING, beginning, due::PATIENCE, is_waiting, retell, wanted};
 use crate::{
-    App, agent, attachments, background, checkpoints,
+    App, accounts, agent, attachments, background, checkpoints,
     disk::write_all,
     drafts,
     error::{Error, Result},
@@ -175,6 +175,8 @@ impl Agent {
             // The update waits for a turn that began before it.
             full = full || rests && updates::is_held(tx.app, &thread.provider_id) && !is_waiting(tx, run.thread)?;
             full = full || rests && plugins::is_held(tx, tx.app, thread.account_id)?;
+            // Turned off, or of an account that is gone.
+            full = full || rests && !accounts::is_usable(tx, &thread)?;
             // What a person adds comes after what it is added to.
             let sql = format!("SELECT seq, data FROM ready WHERE thread = ?1 ORDER BY {STEER}, seq");
             let waiting = tx.all(&sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;

@@ -1,7 +1,7 @@
 //! HTTPS for a phone through `tailscale serve`, on the name this machine has in its tailnet.
 //!
 //! Port 443 belongs to the machine: what it already leads to stays, unless the owner says to replace it. What the
-//! program prints can hold a key, so nothing of it leaves this file but a word that says what went wrong.
+//! program prints can hold a key, so whoever runs it passes on a word that says what went wrong, and nothing of it.
 
 use crate::{
     App,
@@ -15,10 +15,10 @@ use api::devices::{
 };
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use std::{env, io, path::PathBuf, time::Duration};
+use std::{env, io, net::IpAddr, net::Ipv4Addr, path::PathBuf, time::Duration};
 
-const LOOK: Duration = Duration::from_secs(5);
-const CHANGE: Duration = Duration::from_secs(15);
+pub const LOOK: Duration = Duration::from_secs(5);
+pub const CHANGE: Duration = Duration::from_secs(15);
 /// Where it is when `PATH` does not say.
 const PLACES: [&str; 4] = [
     r"C:\Program Files\Tailscale\tailscale.exe",
@@ -26,6 +26,8 @@ const PLACES: [&str; 4] = [
     "/usr/local/bin/tailscale",
     "/opt/homebrew/bin/tailscale",
 ];
+/// What an owner reads whose machine has an address in the tailnet and no name.
+pub const NAMELESS: &str = "Tailscale gave this machine no name; turn MagicDNS on for the tailnet, then invite again";
 const PAGES: &str = "https://login.tailscale.com/";
 const OFF: &[&str] = &["serve", "--https=443", "off"];
 
@@ -38,8 +40,8 @@ pub fn routes(routes: &mut Routes) {
 /// What `tailscale status --json` says, as far as it matters here.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
-struct Daemon {
-    backend_state: String,
+pub struct Daemon {
+    pub backend_state: String,
     #[serde(rename = "AuthURL")]
     auth_url: String,
     #[serde(rename = "Self")]
@@ -53,6 +55,22 @@ struct Daemon {
 struct Machine {
     #[serde(rename = "DNSName")]
     name: String,
+    #[serde(rename = "TailscaleIPs")]
+    addresses: Option<Vec<IpAddr>>,
+}
+
+impl Daemon {
+    /// The name of this machine in its tailnet.
+    pub fn name(&self) -> Option<String> {
+        let name = self.own.name.trim_end_matches('.').to_lowercase();
+        Some(name).filter(|name| !name.is_empty())
+    }
+
+    /// Whether it can show that a name is its own, as a browser asks.
+    pub fn is_certified(&self, name: &str) -> bool {
+        let is_it = |domain: &String| domain.trim_end_matches('.').eq_ignore_ascii_case(name);
+        !name.is_empty() && self.cert_domains.iter().flatten().any(is_it)
+    }
 }
 
 async fn status(app: &'static App) -> Result<Tailnet> {
@@ -86,13 +104,12 @@ async fn status(app: &'static App) -> Result<Tailnet> {
         }
         _ => return Ok(Tailnet { state: State::Stopped, ..nothing }),
     }
-    let name = daemon.own.name.trim_end_matches('.').to_lowercase();
-    let named = daemon.current_tailnet.is_none_or(|tailnet| tailnet.get("MagicDNSEnabled") != Some(&false.into()));
-    let certain = |domain: &String| domain.trim_end_matches('.').eq_ignore_ascii_case(&name);
-    let certified = !name.is_empty() && daemon.cert_domains.iter().flatten().any(certain);
-    if !named || !certified {
+    let name = daemon.name().unwrap_or_default();
+    let named =
+        daemon.current_tailnet.as_ref().is_none_or(|tailnet| tailnet.get("MagicDNSEnabled") != Some(&false.into()));
+    if !named || !daemon.is_certified(&name) {
         let dns_name = Some(name).filter(|name| !name.is_empty());
-        let action_url = Some(format!("{PAGES}admin/dns"));
+        let action_url = Some(names());
         return Ok(Tailnet { state: State::HttpsDisabled, dns_name, action_url, ..nothing });
     }
     let url = format!("https://{name}");
@@ -166,12 +183,12 @@ fn failed(now: Tailnet, said: &Said) -> Tailnet {
     }
 }
 
-/// What it printed. It stays here.
-struct Said {
-    ok: bool,
-    late: bool,
-    stdout: String,
-    stderr: String,
+/// What it printed. Nobody reads it but whoever asked.
+pub struct Said {
+    pub ok: bool,
+    pub late: bool,
+    pub stdout: String,
+    pub stderr: String,
 }
 
 impl Said {
@@ -192,28 +209,42 @@ impl Said {
     }
 }
 
-/// The name of this machine in the tailnet that it is connected to.
-pub async fn name(app: &App) -> Option<String> {
+/// This machine in the tailnet that it is connected to, if it is.
+#[derive(Clone, Default)]
+pub struct Own {
+    pub name: Option<String>,
+    pub address: Option<Ipv4Addr>,
+}
+
+pub async fn own(app: &App) -> Own {
     // A test of the core is no machine of the tailnet it runs in.
     let is_out = env::var_os("BOITE_TAILNET").is_some_and(|open| open == "0");
     if is_out && env::var_os("BOITE_TAILSCALE_CLI").is_none() || program().is_none() {
-        return None;
+        return Own::default();
     }
     let said = run(app, &["status", "--json"], LOOK).await;
-    let daemon = serde_json::from_str::<Daemon>(&said.stdout).ok().filter(|it| it.backend_state == "Running")?;
-    let name = daemon.own.name.trim_end_matches('.').to_lowercase();
-    Some(name).filter(|name| !name.is_empty())
+    let daemon = serde_json::from_str::<Daemon>(&said.stdout).ok().filter(|it| it.backend_state == "Running");
+    let Some(daemon) = daemon else { return Own::default() };
+    let first = |addresses: &Vec<IpAddr>| {
+        addresses.iter().find_map(|at| if let IpAddr::V4(at) = at { Some(*at) } else { None })
+    };
+    Own { name: daemon.name(), address: daemon.own.addresses.as_ref().and_then(first) }
+}
+
+/// The page where an owner turns on the names and the certificates of the tailnet.
+pub fn names() -> String {
+    format!("{PAGES}admin/dns")
 }
 
 /// `BOITE_TAILSCALE_CLI` names another one.
-fn program() -> Option<PathBuf> {
+pub fn program() -> Option<PathBuf> {
     let given = env::var_os("BOITE_TAILSCALE_CLI").filter(|given| !given.is_empty()).map(PathBuf::from);
     given
         .or_else(|| host::locate("tailscale"))
         .or_else(|| PLACES.into_iter().map(PathBuf::from).find(|place| place.is_file()))
 }
 
-async fn run(app: &App, args: &[&str], limit: Duration) -> Said {
+pub async fn run(app: &App, args: &[&str], limit: Duration) -> Said {
     let program = program().unwrap_or_default();
     match host::command(&app.dir, &program.to_string_lossy(), args, limit).await {
         Ok(host::Finished { ok, stdout, stderr }) => Said { ok, late: false, stdout, stderr },
@@ -225,7 +256,7 @@ async fn run(app: &App, args: &[&str], limit: Duration) -> Said {
 }
 
 /// A page of Tailscale in what it printed.
-fn page(said: &str) -> Option<String> {
+pub fn page(said: &str) -> Option<String> {
     let page = &said[said.find(PAGES)?..];
     let end = page.find(|c: char| !c.is_ascii_alphanumeric() && !"_./?=&%-:".contains(c));
     Some(page[..end.unwrap_or(page.len())].into())

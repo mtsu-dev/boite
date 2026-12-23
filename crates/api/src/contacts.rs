@@ -9,7 +9,8 @@ use crate::{
     none,
     rules::MachineId,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 mod messages;
@@ -31,6 +32,8 @@ methods! {
     /// Forgets a contact, and all it could reach.
     Remove = "contacts.remove" (ContactParams) -> Done, OWNER;
     Configure = "contacts.settings" (SettingsParams) -> Settings, OWNER;
+    /// Keeps the key that shares this machine with whoever is invited, or forgets it.
+    TailscaleKey = "contacts.tailscaleKey" (KeyParams) -> Tailscale, OWNER;
     /// What this owner and that of a contact wrote to each other.
     History = "contacts.history" (HistoryParams) -> Page, OWNER;
     Say = "contacts.message" (SayParams) -> Message, OWNER;
@@ -177,12 +180,24 @@ pub struct Latest {
 #[serde(default)]
 pub struct InviteParams {
     /// Shares this machine in Tailscale too. Without it, whoever is invited reaches it there already.
-    #[serde(skip_serializing_if = "none")]
+    #[serde(skip_serializing_if = "none", deserialize_with = "yes_or_no")]
     pub share: Option<bool>,
     /// They come from another network, through the internet.
+    #[serde(deserialize_with = "yes")]
     pub internet: bool,
     /// They are on the same local network.
+    #[serde(deserialize_with = "yes")]
     pub lan: bool,
+}
+
+/// What is asked goes into the link of somebody else: a word in its place is said to be one.
+fn yes_or_no<'de, D: Deserializer<'de>>(from: D) -> Result<Option<bool>, D::Error> {
+    let given = Value::deserialize(from)?;
+    given.as_bool().map(Some).ok_or_else(|| D::Error::custom("expected true or false"))
+}
+
+fn yes<'de, D: Deserializer<'de>>(from: D) -> Result<bool, D::Error> {
+    yes_or_no(from).map(Option::unwrap_or_default)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -277,6 +292,8 @@ pub struct State {
     pub invitations: usize,
     /// This core makes links for another network.
     pub internet: bool,
+    /// The way in for those of another network, while there is one.
+    pub funnel: Option<Funnel>,
     pub lan: Lan,
     /// The mochi that answers contacts for the owner.
     pub bot: Option<Mochi>,
@@ -314,6 +331,38 @@ pub struct Tailscale {
     /// What to add to the rules of the tailnet when it is [open](Reachable::Open).
     #[serde(default, skip_serializing_if = "none")]
     pub policy_fix: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct KeyParams {
+    /// Null forgets it. One that is left out is a mistake.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub key: Option<String>,
+}
+
+/// How somebody of another network comes in, through Tailscale Funnel.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Funnel {
+    pub url: String,
+    pub status: FunnelStatus,
+    pub checked_at: Option<Time>,
+    /// The internet did not learn its name for a long time, so it was turned off and on again.
+    pub repaired: bool,
+}
+
+/// What the internet sees of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FunnelStatus {
+    Checking,
+    /// Somebody would come through.
+    Ready,
+    /// The name is not known yet.
+    Unpublished,
+    Unreachable,
+    /// Nobody could be asked.
+    Unknown,
 }
 
 /// What somebody this machine is shared with reaches of it.

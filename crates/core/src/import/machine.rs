@@ -4,18 +4,19 @@
 //! On a trial the old Boite may still run beside this one. So whatever opens this machine to others, shares something or
 //! acts on what both have stays off until a person turns it on here, and the log says what that is.
 
-use super::{JOURNAL, Mode, Old, is_new, mark, rows};
+use super::{Import, JOURNAL, Mode, Old, is_here, is_new, mark, open, rows};
 use crate::{
     brain,
     devices::{self, Paired},
-    error::{Result, log},
+    error::{Error, Result, log},
     gateway,
     group::{
         self, links,
         readers::{self, Granted},
     },
+    keys::Former,
     limits, mochis, moves, providers, settings,
-    store::Tx,
+    store::{Db, Tx},
     token, transcripts,
     whips::{self, Crack},
     workflows,
@@ -27,7 +28,7 @@ use api::{
     talk::Peer,
     workflows::Template,
 };
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::OptionalExtension;
 use serde_json::{Map, Value, json, value::RawValue};
 use std::{collections::BTreeMap, fs, path::Path, time::Duration};
 
@@ -208,11 +209,30 @@ impl Old {
     }
 }
 
-/// The keys that push services know the old Boite by, if any device has its notifications.
-pub fn push_keys(folder: &Path) -> Option<(String, String)> {
-    let db = Connection::open_with_flags(folder.join(JOURNAL), OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+/// The keys of that Boite, for a core that goes on under its name. In its own folder this one may be `known` already, or
+/// the first to need a name. One that is there and cannot be read stops the first start: the devices and the other
+/// machines would never know this one again.
+pub fn keys(Import { folder, mode }: Import, here: &Db, is_known: bool) -> anyhow::Result<Option<Former>> {
+    if mode == Mode::Trial || mode == Mode::Next && is_known {
+        return Ok(None);
+    }
+    let former = push_keys(folder).map_err(Error::into_anyhow).and_then(|push| Former::read(folder, push));
+    match former {
+        Err(error) if mode == Mode::Next && is_here(here).map_err(Error::into_anyhow)? => {
+            log!("import: it keeps its own keys: {error:?}");
+            Ok(None)
+        }
+        Ok(former) if mode == Mode::Machine => former.named().map(Some),
+        former => former.map(Some),
+    }
+}
+
+/// Those that push services know it by, if any device has its notifications.
+fn push_keys(folder: &Path) -> Result<Option<(String, String)>> {
+    let Some(db) = open(&folder.join(JOURNAL))? else { return Ok(None) };
     let sql = "SELECT value ->> 'publicKey', value ->> 'privateKey' FROM settings WHERE key = 'web-push.keys'";
-    db.query_row(sql, [], |row| Ok((row.get(0)?, row.get(1)?))).ok()
+    let keys = db.query_row(sql, [], |row| Ok(row.get::<_, Option<_>>(0)?.zip(row.get(1)?))).optional()?;
+    Ok(keys.flatten())
 }
 
 /// Writes a document of the old Boite under what was chosen here already.

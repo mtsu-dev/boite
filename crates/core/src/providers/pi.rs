@@ -94,7 +94,7 @@ pub fn branch(session: &Session) -> Result<Option<String>> {
     let Some(from) = kept.parent().and_then(|all| find(all, id)) else { return Ok(None) };
     let (new, now) = (agents::uuid('4'), Time::now().precise().replace(' ', "T"));
     // As pi writes it, which looks for a conversation by the folder too.
-    let cwd = fs::canonicalize(&session.cwd).unwrap_or_else(|_| session.cwd.clone().into());
+    let cwd = host::real(&session.cwd).unwrap_or_else(|_| session.cwd.clone().into());
     let about = json!({ "id": new, "timestamp": now, "cwd": cwd, "parentSession": from });
     let Some(copy) = file::copy(&fs::read_to_string(&from)?, id, entry, about) else { return Ok(None) };
     fs::create_dir_all(kept)?;

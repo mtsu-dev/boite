@@ -72,7 +72,7 @@ pub fn root(db: &Db, trigger: &Trigger) -> Result<Option<Root>> {
     let Source::File { project_id, .. } = &trigger.own.source else { return Ok(None) };
     let Some(project) = db.find::<Project>(*project_id)? else { return Ok(None) };
     let folder = PathBuf::from(project.path);
-    let there = folder.ancestors().find_map(|above| Some((above, above.canonicalize().ok()?)));
+    let there = folder.ancestors().find_map(|above| Some((above, host::real(above).ok()?)));
     let real = there
         .map_or_else(|| folder.clone(), |(above, real)| real.join(folder.strip_prefix(above).unwrap_or(Path::new(""))));
     Ok(Some(Root { folder, real }))
@@ -158,8 +158,7 @@ async fn listen(
         Ok::<_, io::Error>((tree, known))
     });
     let (mut tree, known) = opened.await??;
-    let is_same =
-        || folder.canonicalize().is_ok_and(|now| now == real) && identity(&real).is_ok_and(|now| now == known);
+    let is_same = || host::real(&folder).is_ok_and(|now| now == real) && identity(&real).is_ok_and(|now| now == known);
     if !is_same() {
         return Err(io::Error::other("another folder took its place"));
     }

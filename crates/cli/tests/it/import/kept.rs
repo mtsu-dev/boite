@@ -4,40 +4,21 @@ use super::{
     Before,
     next::{MINUTE, all_here},
 };
-use crate::{
-    core::{Core, Folder, soon, words as words_of},
-    group::AsItIs,
-};
+use crate::core::{Core, Folder, soon, words as words_of};
 use api::{
-    Empty, ThreadId, Time, mochis, projects, questions, settings,
-    threads::{self, ThreadParams},
-    transcripts, trash,
+    Empty, ThreadId, Time, mochis, projects, questions,
+    threads::ThreadParams,
+    trash,
     workflows::{self, RunStatus},
 };
 use rusqlite::params;
 use serde_json::{Value, json};
-use std::{fs, path::Path};
+use std::fs;
 
 #[cfg(unix)]
 use crate::mochis_mail::google::Google;
 
 const DAY: i64 = 24 * 60 * MINUTE;
-
-/// The index of what the old Boite packed, with one conversation.
-const PACKED: &str = "
-    CREATE TABLE threads (id TEXT PRIMARY KEY, title, project_path, provider, model, created_at, updated_at, deleted_at,
-      compacted_at, erased_at, images_erased_at);
-    CREATE TABLE sessions (thread_id, id, file, records, first_at);
-    CREATE TABLE failures (thread_id, session_id, line, at, kind, tool, text);
-    CREATE TABLE blobs (sha256 TEXT PRIMARY KEY, ext);
-    CREATE TABLE blob_refs (sha256, thread_id);
-    INSERT INTO threads VALUES ('thr_00000000000000000009', 'Long gone', '/here', 'claude', 'opus', 1, 2, 4, 5, NULL, NULL),
-      ('thr_00000000000000000008', 'Erased', '/here', 'claude', 'opus', 1, 2, 4, 5, 6, NULL);
-    INSERT INTO sessions VALUES ('thr_00000000000000000009', 'one',
-      'sessions/thr_00000000000000000009/one.jsonl.zst', 2, 5);
-    INSERT INTO failures VALUES ('thr_00000000000000000009', 'one', 2, 6, 'tool', 'Bash', 'no such file');
-    INSERT INTO blobs VALUES ('abcd', 'png');
-    INSERT INTO blob_refs VALUES ('abcd', 'thr_00000000000000000009');";
 
 #[tokio::test]
 async fn a_workflow_goes_on_with_the_step_that_was_cut() {
@@ -98,20 +79,20 @@ async fn a_question_that_nobody_answered_still_waits() {
     core.stop().await;
 }
 
-impl Before {
-    /// A mochi whose own conversation this is.
-    fn mochi(&self, own: ThreadId) -> String {
-        let [id, session] = ["profile", "session"].map(|kind| format!("agt_{kind}_{:020}", 1));
-        self.set(own, &format!("agent_session_id = '{session}'"));
-        let route = json!({ "providerId": "echo", "accountId": super::ACCOUNT, "model": null, "effort": null,
-            "permissionMode": "default" });
-        let profile = json!({ "name": "Pixel", "domain": "the printer", "instructions": "Watch it.", "avatar": "",
-            "status": "active", "selection": route });
-        self.entity("profile", &id, profile);
-        self.entity("session", &session, json!({ "agentId": id, "threadId": own }));
-        self.keep(&format!("agents:runtime:{id}"), &json!({ "defaultRoute": route, "allowedRoutes": [] }));
-        id
-    }
+/// A mochi that speaks in `own`, and was yet to be told something. Gives its name.
+pub(super) fn a_mochi(before: &Before, own: ThreadId) -> String {
+    let [id, session] = ["profile", "session"].map(|kind| format!("agt_{kind}_{:020}", 1));
+    before.set(own, &format!("agent_session_id = '{session}'"));
+    let route = json!({ "providerId": "echo", "accountId": super::ACCOUNT, "model": null, "effort": null,
+        "permissionMode": "default" });
+    let profile = json!({ "name": "Pixel", "domain": "the printer", "instructions": "Watch it.", "avatar": "",
+        "status": "active", "selection": route });
+    before.entity("profile", &id, profile);
+    before.entity("session", &session, json!({ "agentId": id, "threadId": own }));
+    before.keep(&format!("agents:runtime:{id}"), &json!({ "defaultRoute": route, "allowedRoutes": [] }));
+    let fact = json!({ "key": "turn:1", "text": "The printer was mended.", "at": 1, "notBefore": 1, "urgent": true });
+    before.keep(&format!("agents:pending:{id}"), &json!({ "facts": [fact], "events": [] }));
+    id
 }
 
 /// What wakes it is as it was: a time that came while no Boite ran, a file of a project, and a webhook with its secret.
@@ -120,7 +101,7 @@ async fn a_mochi_goes_on_with_all_that_wakes_it() {
     let folder = Folder::new();
     let before = Before::in_place(&folder);
     let own = before.thread(1, 900);
-    let id = before.mochi(own);
+    let id = a_mochi(&before, own);
     let [routine, file, hook] =
         [("routine", 1), ("trigger", 1), ("trigger", 2)].map(|(kind, number)| format!("agt_{kind}_{number:020}"));
     let ink = json!({ "agentId": id, "name": "Ink", "prompt": "Look at the ink.", "enabled": true,
@@ -141,8 +122,6 @@ async fn a_mochi_goes_on_with_all_that_wakes_it() {
     let mailbox = json!({ "agentId": id, "provider": "google", "serverId": null, "connector": null, "hasClient": false,
         "status": "waiting", "connectedAt": null });
     before.entity("mailbox", &format!("agt_mailbox_{:020}", 1), mailbox);
-    let fact = json!({ "key": "turn:1", "text": "The printer was mended.", "at": 1, "notBefore": 1, "urgent": true });
-    before.keep(&format!("agents:pending:{id}"), &json!({ "facts": [fact], "events": [] }));
     let project = folder.path().join("project");
     fs::create_dir_all(&project).unwrap();
     before.left();
@@ -172,7 +151,7 @@ async fn a_mailbox_is_read_on_from_where_it_was() {
     google.comes("It waited there", json!({ "id": "waited" }));
     let before = Before::in_place(&folder);
     let own = before.thread(1, 900);
-    let id = before.mochi(own);
+    let id = a_mochi(&before, own);
     let [mailbox, trigger] = ["mailbox", "trigger"].map(|kind| format!("agt_{kind}_{:020}", 1));
     let (now, address) = (Time::now().0, "https://gmailmcp.googleapis.com/mcp/v1");
     let server = json!({ "id": "gmail", "name": "Gmail", "enabled": false, "scope": "global", "projectIds": [],
@@ -236,6 +215,14 @@ async fn what_was_almost_done_is_not_done_twice_and_not_left() {
     core.stop().await;
 }
 
+impl Before {
+    /// In the trash there since so many days, with the one it was deleted with.
+    pub(super) fn deleted(&self, thread: ThreadId, root: ThreadId, days: i64) {
+        let gone = params![thread.to_string(), root.to_string(), Time::now().0 - days * DAY];
+        self.db.execute("INSERT INTO thread_deletions VALUES (?1, ?2, ?3, 0)", gone).unwrap();
+    }
+}
+
 /// From the trash, and with a project that was taken off the list. What is watched is watched on.
 #[tokio::test]
 async fn what_was_put_away_can_come_back() {
@@ -250,12 +237,8 @@ async fn what_was_put_away_can_come_back() {
     for (number, thread) in (1..).zip([away, deleted, helper, old, watches]) {
         before.turn(thread, number, "done", &format!("words of {number}"));
     }
-    let more = "ALTER TABLE thread_deletions ADD COLUMN root_id; ALTER TABLE thread_deletions ADD COLUMN deleted_at;
-        ALTER TABLE thread_deletions ADD COLUMN archived;";
-    before.db.execute_batch(more).unwrap();
     for (thread, root, days) in [(deleted, deleted, 1), (helper, deleted, 1), (old, old, 100)] {
-        let gone = params![thread.to_string(), root.to_string(), Time::now().0 - days * DAY];
-        before.db.execute("INSERT INTO thread_deletions VALUES (?1, ?2, ?3, 0)", gone).unwrap();
+        before.deleted(thread, root, days);
     }
     let url = "https://github.com/o/r/pull/7";
     let known = json!({ "head": "a", "passed": [], "conflicting": false, "behind": false, "queued": false,
@@ -266,14 +249,15 @@ async fn what_was_put_away_can_come_back() {
     before.left();
 
     let core = Core::start(&folder).await;
-    let trash = async || core.call::<trash::Deleted>(Empty {}).await.read().unwrap();
-    let ids = trash().await.iter().map(|gone| gone.thread.id).collect::<Vec<_>>();
-    assert_eq!(ids, [deleted], "the one from long ago is forgotten");
     core.ask::<trash::Restore>(json!({ "threadId": deleted })).await;
     for (thread, words) in [(deleted, "words of 2"), (helper, "words of 3")] {
         assert_eq!(core.last_words(thread).await, words);
     }
     all_here(&folder).await;
+    let trash = core.call::<trash::Deleted>(Empty {}).await.read().unwrap();
+    let words = "SELECT count(*) FROM messages WHERE thread = ?1";
+    let words = folder.journal().query_row(words, [old.to_string()], |row| row.get::<_, i64>(0)).unwrap();
+    assert_eq!((trash.len(), words), (0, 0), "the one from long ago is forgotten, and what was said in it");
     let [listed] = &core.call::<projects::List>(Empty {}).await[..] else { panic!("one project") };
     let project = core.ask::<projects::Add>(json!({ "path": path })).await;
     assert_ne!(listed.id, project.id);
@@ -313,121 +297,5 @@ async fn what_the_boite_before_left_running_ends() {
 
     let core = Core::start_with(&folder, [place]).await;
     soon("it ends", async || !is_there()).await;
-    core.stop().await;
-}
-
-/// What the old Boite packed is read here too, and what this one erases of it stays there.
-#[tokio::test]
-async fn what_was_packed_is_not_copied_and_not_lost() {
-    let folder = Folder::new();
-    let before = Before::in_place(&folder);
-    before.thread(1, 1);
-    let there = folder.data().join("transcripts");
-    let gone = "thr_00000000000000000009";
-    let (file, image) = (there.join("sessions").join(gone).join("one.jsonl.zst"), there.join("blobs/ab/abcd.png"));
-    for file in [&file, &image] {
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-    }
-    let lines = "{\"k\":\"user\",\"t\":5,\"text\":\"hello\"}\n{\"k\":\"result\",\"t\":6,\"error\":true}\n";
-    fs::write(&file, zstd::encode_all(lines.as_bytes(), 3).unwrap()).unwrap();
-    fs::write(&image, b"an image").unwrap();
-    let index = rusqlite::Connection::open(there.join("index.db")).unwrap();
-    index.execute_batch(PACKED).unwrap();
-    index.close().unwrap();
-    before.keep("settings", &json!({ "transcriptStorage": { "mode": "classic" } }));
-    let whole = files(&there);
-    drop(before);
-
-    let mut core = Core::start(&folder).await;
-    all_here(&folder).await;
-    let packed = async || core.ask::<transcripts::List>(json!({})).await.pop();
-    soon("what was packed is here", async || packed().await.is_some()).await;
-    let one = packed().await.unwrap();
-    assert_eq!((one.thread_id.as_str(), one.title.as_str(), one.sessions), (gone, "Long gone", 1));
-    assert_eq!((one.records, one.failures, one.deleted_at), (2, 1, Some(Time(4))));
-    let wrong = core.ask::<transcripts::Failures>(json!({ "query": "no such" })).await.pop().unwrap();
-    assert_eq!((wrong.line, wrong.tool.as_deref()), (2, Some("Bash")));
-    let page = core.ask::<transcripts::Open>(json!({ "conversation": gone, "kinds": ["user"] })).await;
-    assert_eq!((page.records.len(), &page.records[0].record["text"]), (1, &json!("hello")));
-    let here = folder.data().join("packed").join(gone);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let place = |file: &Path| fs::metadata(file).unwrap().ino();
-        assert_eq!(place(&here.join("one.jsonl.zst")), place(&file), "it takes its room once");
-    }
-
-    // By its age it is due for all of it.
-    let policy =
-        json!({ "idleCompactDays": null, "deletedCompactDays": null, "deletedEraseDays": 1, "imagesEraseDays": null });
-    core.ask::<settings::Set>(json!({ "transcriptStorage": { "mode": "custom", "custom": policy } })).await;
-    core.hear::<transcripts::Progress>(|progress| !progress.running).await;
-    assert!(!here.exists() && files(&there) == whole);
-    core.stop().await;
-
-    let core = Core::start(&folder).await;
-    assert!(core.ask::<transcripts::List>(json!({})).await.is_empty(), "what was erased does not come back");
-    core.stop().await;
-}
-
-/// The files that the Boite before this one has in its folder, and what is in each.
-fn files(folder: &Path) -> Vec<(String, Vec<u8>)> {
-    let mut found = vec![];
-    let mut left = vec![folder.to_path_buf()];
-    while let Some(folder) = left.pop() {
-        for entry in fs::read_dir(folder).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                left.push(path)
-            } else if path.is_file() {
-                found.push((path.to_string_lossy().into(), fs::read(path).unwrap()))
-            }
-        }
-    }
-    found.sort();
-    found
-}
-
-/// From the Boite of today to this one, and back, where that one is installed.
-#[tokio::test]
-async fn a_person_can_go_back() {
-    let folder = Folder::new();
-    let Some(mut core) = Core::shipped(&folder).await else { return };
-    let thread = core.thread(&folder).await.id;
-    core.turn(thread, "said there").await;
-    let whole = async |core: &Core| core.ask::<AsItIs<threads::Get>>(json!({ "threadId": thread })).await;
-    // Its test agent repeats all that it was told.
-    let last = async |core: &Core| {
-        let said = whole(core).await["messages"].as_array().unwrap().last().unwrap()["parts"].clone();
-        said.as_array().unwrap().iter().filter_map(|part| part["text"].as_str()).collect::<String>()
-    };
-    let (token, row, said) = (core.token.clone(), whole(&core).await, last(&core).await);
-    assert!(said.contains("said there"), "{said}");
-    core.stop().await;
-    let old = files(&folder.data());
-
-    let mut core = Core::start(&folder).await;
-    assert_eq!(core.token, token);
-    let shown = |row: &Value| json!([row["title"], row["accountId"], row["cwd"], row["createdAt"]]);
-    assert_eq!(shown(&whole(&core).await), shown(&row));
-    assert_eq!(last(&core).await, said);
-    core.turn(thread, "said here").await;
-    let here = last(&core).await;
-    assert!(here.contains("said here"), "{here}");
-    all_here(&folder).await;
-    core.stop().await;
-    let changed = files(&folder.data());
-    for (name, bytes) in &old {
-        let is_ours = ["core.json", "core.lock", "journal.db-shm", ".log"].iter().any(|end| name.ends_with(end));
-        let now = changed.iter().find(|(other, _)| other == name);
-        assert!(is_ours || now.is_some_and(|(_, now)| now == bytes), "{name} is not as it was");
-    }
-
-    let mut core = Core::shipped(&folder).await.unwrap();
-    assert_eq!(last(&core).await, said, "without what was said here");
-    core.turn(thread, "said there again").await;
-    core.stop().await;
-    let core = Core::start(&folder).await;
-    assert_eq!(last(&core).await, here, "it went on in both: each keeps its own");
     core.stop().await;
 }

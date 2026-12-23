@@ -32,10 +32,20 @@ impl Finished {
 
 /// The program a name stands for: the first one `PATH` leads to.
 pub fn locate(name: &str) -> Option<PathBuf> {
-    let folders = env::var_os("PATH")?;
-    env::split_paths(&folders)
-        .flat_map(|folder| crate::os::names(name).map(move |name| folder.join(name)))
-        .find(|path| crate::os::is_program(path))
+    places(name).next()
+}
+
+/// The same for what is started with arguments of its own, which `cmd` would take apart: the scripts that start a
+/// program on Windows are passed over. The error is the first of them, if there is nothing else of that name.
+pub fn locate_program(name: &str) -> Result<PathBuf, Option<PathBuf>> {
+    places(name).find(|path| !crate::os::is_script(path)).ok_or_else(|| locate(name))
+}
+
+fn places(name: &str) -> impl Iterator<Item = PathBuf> {
+    let folders = env::var_os("PATH").unwrap_or_default();
+    let folders: Vec<_> = env::split_paths(&folders).collect();
+    let all = folders.into_iter().flat_map(move |folder| crate::os::names(name).map(move |name| folder.join(name)));
+    all.filter(|path| crate::os::is_program(path))
 }
 
 /// Runs a command to its end, which `limit` puts a term to. It reads nothing and never shows a window.

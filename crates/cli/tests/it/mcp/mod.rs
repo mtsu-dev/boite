@@ -6,7 +6,7 @@ mod remote;
 pub mod site;
 
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, script},
     mochis::born,
     team::alone,
 };
@@ -44,13 +44,12 @@ done
 
 /// The program above, as a person sets it up.
 async fn notes(core: &Core, folder: &Folder) -> Server {
-    let script = folder.path().join("notes.sh");
-    fs::write(&script, PROGRAM).unwrap();
+    let program = script(&folder.path().join("notes"), PROGRAM);
     let log = folder.path().join("notes.log");
     save(
         core,
         json!({
-            "name": "Notes", "transport": "stdio", "command": "sh", "args": [script], "scope": "global",
+            "name": "Notes", "transport": "stdio", "command": program, "args": [], "scope": "global",
             "projectIds": [], "enabled": true,
             "env": { "LOG": log }, "secretEnv": { "KEY": KEY },
         }),

@@ -38,6 +38,14 @@ pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
     fs::rename(part, path)
 }
 
+/// The same for a file that may be there: whoever could read it still can, and nobody else.
+pub fn write_like(path: &Path, content: &[u8]) -> io::Result<()> {
+    let rights = fs::metadata(path).map(|now| now.permissions());
+    fs::create_dir_all(path.parent().unwrap_or(path))?;
+    write_private(path, content)?;
+    rights.map_or(Ok(()), |rights| fs::set_permissions(path, rights))
+}
+
 /// Writes the files that a process starts with, unless they are there. One that holds a secret is for this user alone.
 pub fn write_all(files: &[(String, String)], secret: impl Fn(&str) -> Option<String>) -> io::Result<()> {
     for (path, text) in files {

@@ -2,7 +2,7 @@
 
 use super::{add_project, converse};
 #[cfg(unix)]
-use crate::providers::script;
+use crate::core::script;
 use crate::{
     attachments::emptied,
     core::{Core, Folder, git, repository, write},

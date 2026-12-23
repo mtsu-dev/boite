@@ -88,11 +88,11 @@ fn beside(program: &Path, package: &str) -> Option<PathBuf> {
     let read = |folder: &Path| -> Option<Package> {
         serde_json::from_slice(&fs::read(folder.join("package.json")).ok()?).ok()
     };
-    let program = program.canonicalize().ok()?;
+    let program = host::real(program).ok()?;
     let version = program.ancestors().skip(1).find_map(read)?.version;
     let folder = program.ancestors().map(|folder| folder.join("node_modules").join(package)).find(|it| it.is_dir())?;
     let found = read(&folder).filter(|found| found.version == version)?;
-    folder.join(found.main?).canonicalize().ok()
+    host::real(folder.join(found.main?)).ok()
 }
 
 /// Puts a process of dsh behind its fence, in a folder of its own that has nothing of the last one.
@@ -153,7 +153,7 @@ mod tests {
         let program = package("dsh", "0.3.0").join("bin.js");
         let module = package("dsh-hooks-codex", "0.3.0").join("index.js");
         package("dsh-hooks-claude-code", "0.2.9");
-        assert_eq!(beside(&program, "@deepseek-ai/dsh-hooks-codex"), module.canonicalize().ok());
+        assert_eq!(beside(&program, "@deepseek-ai/dsh-hooks-codex"), host::real(&module).ok());
         for other in ["@deepseek-ai/dsh-hooks-claude-code", "@deepseek-ai/dsh-hooks-none"] {
             assert_eq!(beside(&program, other), None, "{other}");
         }

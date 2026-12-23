@@ -9,7 +9,7 @@ use std::path::Path;
 
 pub fn fence(fence: &Fence) -> Result<Fenced, String> {
     let Grants { read, write } = Grants::of(fence)?;
-    let home = fence.home.canonicalize().map_err(|error| told(&fence.home, &error))?;
+    let home = crate::real(&fence.home).map_err(|error| told(&fence.home, &error))?;
     let quoted = |path: &Path| json!(path.to_string_lossy()).to_string();
     let within = |path: &Path| format!("(subpath {})", quoted(path));
     let read: Vec<_> = read.iter().map(|path| within(path)).collect();

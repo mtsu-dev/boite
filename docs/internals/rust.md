@@ -121,6 +121,9 @@ counted. What is sent, and how a person turns it off, is in
 | The gateway of the person (`gateway/`) | while it is on | `gateway`, `gateway.allowedBaseUrls` |
 | Notifications of a device (`push.rs`) | when a turn ends, for a device that asked | `network.push` |
 | Machines of the group (`group/`, `server/relay.rs`) | while there is a group | `network.groups` |
+| Boites of other people (`contacts/`) | while there is a contact, and when an invitation is used | `network.contacts`, `network.lan` for one of the local network |
+| The API of Tailscale (`contacts/shares.rs`) | with a key of the owner: at an invitation, and while somebody looks at contacts | `network.contacts` |
+| The servers of names of `ts.net`, and who says where they are (`contacts/public.rs`) | while an invitation through the internet waits to be reachable, and when the system does not know a contact's name | `network.contacts` |
 | `agent-desktop`, once (`desktop/tool.rs`) | when an agent first drives its desktop | `agentDesktop` |
 | MCP servers at an address, and their sign-in (`mcp/`) | when an agent calls one, or at a click | `mcp` |
 | Notice of a mochi to an agent outside (`mochis/remote.rs`) | when an answer is ready | `mochiRemoteAccess` |
@@ -189,6 +192,31 @@ one takes over from, so its words and its signed texts change in neither.
   number: it ends nothing that its parent asked for later.
 - `boite thread new --machine` starts a conversation there that is no child
   (`far/threads.rs`). Its first answer comes back as a letter.
+
+## Somebody else's Boite
+
+A contact is a core of another person (`contacts/`). It has the keys of a machine
+of the group and speaks with the same seals, and nothing it says of itself is
+believed beyond that. The words and the signed texts are those of the Boite that
+this one takes over from.
+
+- One of the two calls and keeps the line open (`call.rs`, `link.rs`), since a
+  machine shared in Tailscale is reached and reaches nobody. Both ask over it,
+  each thing once (`ask.rs`). What one may ask is a line of the table in
+  `operations.rs`, and `reach.rs` alone says which conversations it gets to.
+- What waits for a contact is rows, and one task a contact brings them
+  (`tell.rs`): the list of what is open, messages, answers, then letters. It is
+  rung by `contacts::call` in the change that makes something wait, and again
+  when the line opens.
+- A letter of a contact is a row of `letters` with `contact`. The agent gets it
+  once the owner let it in or trusts whoever wrote it (`held.rs`). What an agent
+  read of a contact takes tools away from the rest of its turn there.
+- There are three ways in, and each is open only while an invitation or a
+  contact needs it. In the tailnet it is the door of the group. On the internet
+  it is three routes that Tailscale Funnel leads here (`funnel.rs`), written down
+  before they are opened, so a core that ended in between closes them. On the
+  local network it is a door of its own that knows these three routes and
+  nothing else (`lan.rs`, `Door::Contacts` in `server/`).
 
 ## What goes to another machine
 
@@ -304,13 +332,19 @@ In the order in which it happens:
    projects, those that were taken off the list, settings, devices with their
    tokens and notifications, the keys, the group, mochis with all that wakes
    them, MCP servers, plugins with what they keep, may do and were set to
-   (`plugins.rs`), and a row for every conversation, with its turns. What an
-   incognito conversation left on the disk goes now if that Boite had no time to.
+   (`plugins.rs`), and a row for every conversation, with the turns that are
+   under way in it. All else waits: where Boite updates itself, the new core has
+   30 seconds to serve, or the old one is put back. What an incognito
+   conversation left on the disk goes now if that Boite had no time to.
    Meanwhile `core.starting.json` tells the desktop app to go on waiting.
-3. Then, on a thread of its own, what was said in each: first those with
-   something under way, then the last ones to move. A request that names a
-   conversation which is still to come has it brought in at once, and waits
-   (`coming.rs`): nothing is ever shown, or begun, without what was said before.
+3. Then, on a thread of its own, what was said in each, with its other turns:
+   first those with something under way, then the last ones to move. A request
+   that names a conversation which is still to come has it brought in at once,
+   and waits (`coming.rs`): nothing is ever shown, or begun, without what was
+   said before. Whatever ends that thread, whoever waits is told. Until all of
+   it is here, search and the sums of what was used know what came, and nothing
+   leaves the trash or is packed: which files of the agents are still needed is
+   known at the end.
 4. With the last of its words a conversation goes on (`turns::came_in`): a
    prompt that waited is sent, a turn that was cut is taken up, a goal, a loop,
    a workflow, a council, a watch or a planned wake goes on. If that Boite
@@ -318,15 +352,17 @@ In the order in which it happens:
    after [any long absence](#a-turn): what waited waits for a person.
    A request that a client repeats, since that Boite ended before it answered, is
    known here for a day.
-5. The conversations that were packed come last (`archive.rs`). Their files get a
-   second name in `packed/`, or a copy on a disk that has no such thing, so
-   erasing one here leaves the old archive whole.
+5. What was used in conversations that are gone, and those that were packed, come
+   last (`archive.rs`), each pack once. Its files get a second name in `packed/`,
+   or a copy on a disk that has no such thing, so erasing one here leaves the old
+   archive whole.
 
 The document `imported:<id>` says how far each is: `0` is a row without words.
 So a core that is cut anywhere goes on at the next start, and one that has it
 all (`imported`) opens the old journal only to see that nothing was added.
-When it was, because a person had gone back, what went on only there comes, and
-what went on in both stays as it is here.
+When it was, because a person had gone back, what went on only there comes, what
+was deleted, restored or packed there is so here, and what went on in both stays
+as it is here.
 
 - A journal older than version 27 is refused, with what to do. What later
   versions added has a stand-in (`older.rs`), and one that is newer than any
@@ -334,8 +370,13 @@ what went on in both stays as it is here.
 - A damaged page takes only what was on it: each message is read by itself, and
   the log says what stayed there. A journal that cannot be opened at all stops
   the first start. It is never taken for an empty one.
-- 200 MB of the disk stay free. With less the rest waits, whoever asks for a
-  conversation is told why, and it goes on once there is room.
+- What nobody waits for comes only while more than 5 GB of the disk, and more
+  than a twentieth of it, stay free. A conversation that somebody opens, or that
+  has something under way, comes all the same, until 200 MB are left. Then all of
+  it waits, whoever asks is told why, and it goes on once there is room.
+- A key of the old Boite that is there and cannot be read stops the first start,
+  which names the file. A new one would make this another machine for its devices
+  and for the other machines, for good.
 
 ### Going back
 

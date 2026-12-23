@@ -180,7 +180,7 @@ async fn a_check_wakes_it_only_for_what_is_new() {
     let (id, thread) = born(&mut core, &folder, "Pixel").await;
     let hourly = json!({ "kind": "interval", "everyMinutes": 60 });
     let ink = routine(&core, id, hourly, "/say The ink is low.").await;
-    let check = json!({ "id": ink.id, "expectedRevision": ink.revision, "value": { "check": "echo 3 percent" } });
+    let check = json!({ "id": ink.id, "expectedRevision": ink.revision, "value": { "check": "echo '3 percent'" } });
     core.ask::<routines::Save>(check).await;
     let of = |snapshot: &Snapshot| snapshot.routines.iter().find(|routine| routine.id == ink.id).cloned().unwrap();
 

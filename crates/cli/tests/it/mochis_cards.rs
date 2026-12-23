@@ -1,7 +1,7 @@
 //! What a mochi asks to change of itself, what it does in the projects, and what its person gives it.
 
 use crate::{
-    core::{Core, Folder, commands, words},
+    core::{Core, Folder, commands, sh, words},
     devices::Phone,
     mochis::{born, count, missed, routine, snapshot, until, woken},
     pulls::{GitHub, link, pull},
@@ -193,7 +193,7 @@ async fn it_hears_of_a_turn_that_says_nothing_and_not_of_everything() {
     core.ask::<SetLimits>(json!({ "paused": true })).await;
     let other = core.thread(&folder).await.id;
     let script = folder.path().join("wait.sh");
-    let wait = format!("cd {}\nwhile [ ! -e go ]; do sleep 0.02; done\n", folder.path().display());
+    let wait = format!("cd '{}'\nwhile [ ! -e go ]; do sleep 0.02; done\n", sh(folder.path()));
     fs::write(&script, wait).unwrap();
     let turn = core.prompt(other, &format!("Wait.\n/run sh {}", script.display())).await;
     core.hear::<PartChanged>(|part| matches!(part.part.read(), Ok(Part::Text(_)))).await;
@@ -278,7 +278,8 @@ async fn its_desk_tells_it_what_fails_and_what_waits_for_a_person() {
     let (id, thread) = born(&mut core, &folder, "Pixel").await;
     let hourly = json!({ "kind": "interval", "everyMinutes": 60 });
     let ink = routine(&core, id, hourly, "/say Why?").await;
-    let check = json!({ "id": ink.id, "expectedRevision": ink.revision, "value": { "check": "echo no ink; exit 3" } });
+    let check =
+        json!({ "id": ink.id, "expectedRevision": ink.revision, "value": { "check": "echo 'no ink'; exit 3" } });
     core.ask::<routines::Save>(check).await;
     core.stop().await;
     folder.journal().execute_batch(&missed(&ink)).unwrap();

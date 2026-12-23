@@ -36,7 +36,7 @@ pub struct Grants {
 
 impl Grants {
     pub fn of(fence: &Fence) -> Result<Self, String> {
-        let real = |path: &Path| path.canonicalize().map_err(|error| told(path, &error));
+        let real = |path: &Path| crate::real(path).map_err(|error| told(path, &error));
         let (cwd, home) = (real(&fence.cwd)?, real(&fence.home)?);
         // An account that came from another Boite is still in the folder of that one.
         let its_data = home.ancestors().nth(2).unwrap_or(&home).to_owned();
@@ -54,12 +54,12 @@ impl Grants {
             return Err("Install dsh outside the Boite data directory".into());
         }
         let tools = TOOLS.iter().filter_map(|name| crate::locate(name));
-        let others = tools.chain(SYSTEM.iter().map(PathBuf::from)).filter_map(|path| path.canonicalize().ok());
+        let others = tools.chain(SYSTEM.iter().map(PathBuf::from)).filter_map(|path| crate::real(path).ok());
         let mut read: BTreeSet<_> = others.filter(|path| !data.iter().any(|data| touch(path, data))).collect();
         read.extend([runtime, real(&fence.boite)?]);
         let mut write = vec![cwd, home, real(&fence.scratch)?, "/dev/null".into()];
         // Of the project as Boite knows it: never what a file in the folder of the agent leads to.
-        let kept = fence.project.as_ref().and_then(|project| Some(project.canonicalize().ok()?.join(".git")));
+        let kept = fence.project.as_ref().and_then(|project| Some(crate::real(project).ok()?.join(".git")));
         let is_folder = |path: &PathBuf| fs::symlink_metadata(path).is_ok_and(|about| about.is_dir());
         write.extend(kept.filter(|kept| is_folder(kept) && !data.iter().any(|data| touch(kept, data))));
         Ok(Self { read, write })
@@ -81,7 +81,7 @@ mod tests {
 
     #[test]
     fn an_agent_reaches_its_project_and_its_account_and_nothing_of_the_others() {
-        let root = env::temp_dir().canonicalize().unwrap().join(format!("boite-fence-{}", std::process::id()));
+        let root = crate::real(env::temp_dir()).unwrap().join(format!("boite-fence-{}", std::process::id()));
         let folder = |name: &str| {
             let path = root.join(name);
             fs::create_dir_all(&path).unwrap();

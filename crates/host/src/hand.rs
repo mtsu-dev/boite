@@ -159,7 +159,7 @@ exec "$@"
         fs::create_dir_all(folder.join("home/sub")).unwrap();
         fs::write(folder.join("os"), OS).unwrap();
         fs::set_permissions(folder.join("os"), fs::Permissions::from_mode(0o755)).unwrap();
-        folder.canonicalize().unwrap()
+        crate::real(folder).unwrap()
     }
 
     #[tokio::test]

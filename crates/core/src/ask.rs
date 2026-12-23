@@ -64,7 +64,7 @@ pub fn start(app: &'static App, account: &Account, wanted: Session) -> Result<(P
     let (protocol, session, own) = app.write(|tx| accounts::outfit(app, tx, account, session))?;
     let Launch { program, args, env, .. } = protocol.launch(&session);
     let spec = Spec { program, args, env: [env, own].concat(), cwd: session.cwd.clone(), ..Spec::default() };
-    Ok((protocol, session, Errand::start(app, spec)?))
+    Ok((protocol, session, Errand::with(app, account.id, spec)?))
 }
 
 /// An agent the core speaks to for itself. It ends when this is dropped.

@@ -12,7 +12,7 @@ use super::{
 use crate::{
     App,
     error::{Result, log},
-    goals, moves, pulls,
+    goals, import, moves, pulls,
     store::Tx,
     timers::{self, Timer},
     workflows,
@@ -53,7 +53,7 @@ pub fn abandon(app: &'static App) {
 /// Goes on with every agent the last core left, and with everything it had to tell them.
 pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
     let closed = app.write(|tx| {
-        hold_old_prompts(tx)?;
+        hold_old_prompts(tx, None)?;
         let closed = tx.document::<bool>(CLOSED)?;
         let old = tx.now - ABSENCE;
         goals::recover(tx, closed, old)?;
@@ -99,6 +99,9 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
 /// A conversation of the Boite before this one goes on with all that was under way in it, as [after](recover) any other
 /// absence. It is called once the whole of it is here, in the change that says so.
 pub fn came_in(tx: &mut Tx, thread: ThreadId, Arrival { is_recent, is_closed, retry }: Arrival) -> Result<()> {
+    if !is_recent || is_closed {
+        hold_old_prompts(tx, Some(thread))?;
+    }
     goals::go_on(tx, thread, is_recent, is_closed, tx.now - ABSENCE)?;
     workflows::came_in(tx, thread, is_recent && !is_closed)?;
     lost(tx, thread, UPDATED, if is_recent && !is_closed { Again::Alone } else { Again::IfAsked })?;
@@ -116,13 +119,18 @@ pub fn came_in(tx: &mut Tx, thread: ThreadId, Arrival { is_recent, is_closed, re
     pump(tx, thread)
 }
 
-/// Has a person say whether what waited through a long absence still goes.
-fn hold_old_prompts(tx: &mut Tx) -> Result<()> {
+/// Has a person say whether what waited through a long absence still goes, in `one` conversation or in all that are here.
+fn hold_old_prompts(tx: &mut Tx, one: Option<ThreadId>) -> Result<()> {
     let now = tx.now;
     let old = now - ABSENCE;
-    let waiting = "WHERE status = 'queued' AND data ->> 'queueHold' IS NULL AND thread NOT IN
+    let waiting = "WHERE status = 'queued' AND data ->> 'queueHold' IS NULL AND thread = coalesce(?2, thread)
+        AND thread NOT IN
         (SELECT id FROM runs WHERE data ->> 'seen' > ?1 UNION SELECT thread FROM turns WHERE queued > ?1)";
-    for turn in tx.rows::<Turn>(waiting, [old])? {
+    for turn in tx.rows::<Turn>(waiting, (old, one))? {
+        // How long the Boite before this one was away is looked at when it comes in.
+        if one.is_none() && import::is_coming(tx, turn.thread_id)? {
+            continue;
+        }
         let hold = QueueHold { reason: HoldReason::CoreRestarted, since: now };
         tx.edit(turn.id, |turn: &mut Turn| turn.queue_hold = Some(hold))?;
     }

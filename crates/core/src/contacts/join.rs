@@ -1,7 +1,11 @@
 //! How somebody comes in: they show the invitation to the machine that made it and leave their card, and get that of
 //! the machine. Both are signed and sealed, so an address that leads elsewhere learns nothing and can say nothing.
 
-use super::{Card, Known, MOST, add, ask, card, change, check, find, get, invite, is_on, link, list, shown};
+use super::{
+    Card, Known, MOST, add, ask, card, change, check, find, get, invite, is_on, lan, link, list,
+    public::{self, Place},
+    shares, shown,
+};
 use crate::{
     App,
     error::{Error, Result, log, refuse},
@@ -10,6 +14,7 @@ use crate::{
         ask::{PEER, answered, closed, is_sealed, named, read, whole_body},
         seal::{self, SEALED, SIGNATURE, Way},
     },
+    policy,
     router::Ctx,
     server::{Body, text},
     store::Tx,
@@ -18,6 +23,7 @@ use crate::{
 use api::{
     Time,
     contacts::{Contact, JoinParams, Role},
+    policy::Rule,
 };
 use hyper::{
     Request, Response, StatusCode,
@@ -26,7 +32,10 @@ use hyper::{
 };
 use invite::Invite;
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use serde_json::json;
+use std::{io, time::Duration};
+use tokio::time::error::Elapsed;
+use tokio_rustls::rustls;
 
 pub const ROUTE: &str = "/contacts/join";
 /// What is said here passes for nothing that is said elsewhere.
@@ -75,8 +84,20 @@ pub async fn enter(Ctx { app, .. }: Ctx, JoinParams { link }: JoinParams) -> Res
         check(view)?;
         invite::read(&link, Time::now())
     })?;
+    if invite.lan {
+        policy::check(Rule::NetworkLan)?;
+    }
     let _slot = slot(app, &invite.card.core_id)?;
-    invite::check_name(&invite.url, "link.url").await?;
+    if invite.lan {
+        lan::check(&invite.url, "link.url")?;
+    } else {
+        invite::check_name(&invite.url, "link.url").await?;
+    }
+    if let Some(share) = invite.share.as_deref().filter(|_| shares::has_key(app))
+        && let Err(why) = shares::accept(app, share).await
+    {
+        log!("contacts: the Tailscale share of {} was not accepted: {why}", invite.card.machine);
+    }
     let (id, name) = (&invite.card.core_id, &invite.card.machine);
     let mut reply = show(app, &invite).await?;
     // Its clock is not that of this machine: it said its time, signed, and is asked again by that. The date is looked
@@ -104,8 +125,8 @@ pub async fn enter(Ctx { app, .. }: Ctx, JoinParams { link }: JoinParams) -> Res
     let known = app.write(|tx| match find(tx, id)? {
         Some(known) if known.role == Role::Guest => refuse!("{KNOWN}"),
         // It came to this machine meanwhile.
-        Some(_) => pair(tx, id, Some(invite.url.clone()), false, false),
-        None => add(tx, invite.card.clone(), Role::Guest, Some(invite.url.clone()), false),
+        Some(_) => pair(tx, id, Some(invite.url.clone()), invite.lan, false),
+        None => add(tx, invite.card.clone(), Role::Guest, Some(invite.url.clone()), invite.lan),
     })?;
     app.read(|view| shown(app, view, &known))
 }
@@ -150,13 +171,7 @@ async fn show(app: &'static App, invite: &Invite) -> Result<Reply> {
         .header(PEER, own)
         .header(SIGNATURE, SEALED)
         .body(body)?;
-    let (head, body) = web::member(request, LIMIT, LARGEST)
-        .await
-        .map_err(|error| {
-            log!(Info, "contacts: no answer to the invitation of {name}: {error:#}");
-            away(invite)
-        })?
-        .into_parts();
+    let (head, body) = carry(app, invite, request).await?.into_parts();
     if named(&head.headers, SIGNATURE) != SEALED {
         let said = crate::words::start(&String::from_utf8_lossy(&body), 200);
         refuse!("{name} refused the join ({}: {said})", head.status.as_u16());
@@ -173,19 +188,80 @@ async fn show(app: &'static App, invite: &Invite) -> Result<Reply> {
     Ok(reply)
 }
 
-/// The invitation is still good: nobody saw it.
-fn away(invite: &Invite) -> Error {
+async fn carry(app: &App, invite: &Invite, request: Request<Vec<u8>>) -> Result<Response<Bytes>> {
+    let at = match public::place(app, request.uri()).await {
+        Place::Known => None,
+        Place::At(at) => Some(at),
+        Place::Nowhere => return Err(away(invite, &Why::Nameless)),
+        Place::Unknown => return Err(away(invite, &Why::Away)),
+    };
+    web::whole(web::dial(request, at), LIMIT, LARGEST).await.map_err(|error| {
+        log!(Info, "contacts: no answer to the invitation of {}: {error:#}", invite.card.machine);
+        away(invite, &why(&error))
+    })
+}
+
+/// Why nobody answered.
+#[derive(Debug, PartialEq)]
+enum Why {
+    /// The internet does not know its name yet.
+    Nameless,
+    Late,
+    Shut,
+    /// Something else answered in its place.
+    Unproven(String),
+    Away,
+}
+
+fn why(error: &anyhow::Error) -> Why {
+    let cause = error.chain().find_map(|cause| cause.downcast_ref::<io::Error>());
+    let tls = cause.and_then(|cause| cause.get_ref()?.downcast_ref::<rustls::Error>());
+    match (cause.map(io::Error::kind), tls) {
+        (_, Some(rustls::Error::InvalidCertificate(problem))) => {
+            let problem = format!("{problem:?}");
+            Why::Unproven(problem.split([' ', '(']).next().unwrap_or_default().into())
+        }
+        (Some(io::ErrorKind::ConnectionRefused | io::ErrorKind::ConnectionReset), _) => Why::Shut,
+        (Some(io::ErrorKind::TimedOut), _) => Why::Late,
+        _ if error.is::<Elapsed>() => Why::Late,
+        _ => Why::Away,
+    }
+}
+
+/// The invitation is still good: nobody saw it. What passes by itself says when to try again.
+fn away(invite: &Invite, why: &Why) -> Error {
     let at = format!("{} at {}", invite.card.machine, invite.url);
-    Error::Unavailable(if invite.url.starts_with("https:") {
-        format!(
-            "could not reach {at}: its Boite or its Tailscale Funnel is off; ask the inviter to check, then join again"
-        )
-    } else {
-        format!(
+    let away = match why {
+        _ if invite.lan => format!(
+            "could not reach {at} on the local network: both machines must be on the same Wi-Fi or wired network, with \
+             the inviter's Boite open; then join again"
+        ),
+        _ if !invite.url.starts_with("https:") => format!(
             "could not reach {at}: accept its Tailscale share, or ask for an invitation for another network, then \
              join again"
-        )
-    })
+        ),
+        Why::Nameless => format!(
+            "could not find {at}: Tailscale has not published its address on the internet yet, which takes a few \
+             minutes; join again shortly"
+        ),
+        Why::Late => format!(
+            "{at} did not answer within 10 seconds: its machine is off or asleep, or its Tailscale Funnel is still \
+             setting up its certificate; join again shortly"
+        ),
+        Why::Shut => format!(
+            "{at} refused the connection: Tailscale Funnel is off on that machine; ask the inviter to open Contacts, \
+             which turns it on again, then join again"
+        ),
+        Why::Unproven(problem) => format!(
+            "{at} did not prove its name ({problem}): something on this network stands between the two machines, or \
+             this machine's date is wrong; check the date, then join again"
+        ),
+        Why::Away => format!(
+            "could not reach {at}: its Boite or its Tailscale Funnel is off; ask the inviter to check, then join again"
+        ),
+    };
+    let passes = !invite.lan && invite.url.starts_with("https:") && matches!(why, Why::Nameless | Why::Late);
+    if passes { Error::Away(away, json!({ "retryAfterMs": 5000 })) } else { Error::Unavailable(away) }
 }
 
 /// How far two clocks are apart, as a person says it.
@@ -249,8 +325,10 @@ fn admit(tx: &mut Tx, guest: &str, plea: Plea, signed: &str) -> Result<Card> {
     }
     // First of all: one who has none leaves no trace here.
     let hash = token::hash(&plea.token);
-    if !invite::open(tx, tx.now)?.contains_key(&hash) {
-        refuse!("{SPENT}");
+    match invite::open(tx, tx.now)?.get(&hash) {
+        Some(open) if open.lan => policy::check(Rule::NetworkLan)?,
+        Some(_) => {}
+        None => refuse!("{SPENT}"),
     }
     if read(&theirs.public_key, SHOWS, signed).is_err() {
         return Err(Error::Invalid("signature: expected the card's key to sign the join".into()));

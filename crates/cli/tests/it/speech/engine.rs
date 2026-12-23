@@ -2,7 +2,7 @@
 
 use super::{configure, dictation, sound};
 use crate::{
-    core::{Core, Folder, soon},
+    core::{Core, Folder, runs, script, soon},
     devices::Phone,
 };
 use api::{
@@ -69,11 +69,6 @@ async fn heard(core: &Core, params: TranscribeParams) -> String {
     core.call::<Transcribe>(params).await.text
 }
 
-/// Whether a process ended, where that is easy to see.
-fn is_gone(process: u32) -> bool {
-    !cfg!(target_os = "linux") || !PathBuf::from(format!("/proc/{process}")).exists()
-}
-
 #[tokio::test]
 async fn a_process_of_its_own_holds_the_model() {
     let shelf = Shelf::new("plain");
@@ -91,7 +86,7 @@ async fn a_process_of_its_own_holds_the_model() {
 
     // Another model has another process, once this one is gone.
     let now = configure(&core, json!({ "model": "cohere-transcribe" })).await.unwrap();
-    assert!(is_gone(parakeet[0]));
+    assert!(!runs(parakeet[0]));
     assert_eq!(heard(&core, dictation(&now, "three")).await, "en 1000");
     let french = TranscribeParams { app_language: Some("fr".into()), ..dictation(&now, "four") };
     assert_eq!(heard(&core, french.clone()).await, "fr 1000");
@@ -116,7 +111,7 @@ async fn a_process_of_its_own_holds_the_model() {
     // Even with one that leaves its agents to the next.
     core.call::<Restart>(Empty {}).await;
     core.ended().await;
-    soon("its process ends with the core", async || is_gone(cohere)).await;
+    soon("its process ends with the core", async || !runs(cohere)).await;
     Core::start(&shelf.folder).await.stop().await;
 }
 
@@ -262,24 +257,20 @@ async fn a_recording_is_written_down_while_it_is_made() {
 }
 
 /// Whistle hears half a minute at most, so its program gets a recording in pieces that share a second.
-#[cfg(unix)]
 #[tokio::test]
 async fn whistle_hears_a_long_recording_in_pieces() {
-    use std::os::unix::fs::PermissionsExt;
-
     let shelf = Shelf { folder: Folder::new() };
     fs::create_dir_all(shelf.place("runtime-whistle")).unwrap();
     fs::write(shelf.place("whistle.cact"), "").unwrap();
     let program = shelf.place("runtime-whistle/needle");
-    let script = "#!/bin/sh
+    let needle = "
         echo \"$*\" >> \"$0.asked\"
         case $(wc -l < \"$0.asked\") in
             *1) echo '{ \"text\": \"Un deux trois\", \"language\": \"fr\" }' ;;
             *2) echo '{ \"text\": \"deux, trois quatre.\", \"language\": \"fr\" }' ;;
             *) echo '{ \"text\": \"Cinq.\", \"language\": \"fr\" }' ;;
         esac";
-    fs::write(&program, script).unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    script(&program, needle);
     // What a core that was killed left of a recording goes when the next one starts.
     fs::create_dir_all(shelf.place("speech-left")).unwrap();
     let core = Core::start(&shelf.folder).await;

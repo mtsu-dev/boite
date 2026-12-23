@@ -49,7 +49,7 @@ use hyper::{
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
 use lock::Lock;
-use reach::Listening;
+use reach::{Door, Listening};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
 use std::{
@@ -65,7 +65,7 @@ use tokio::{net::TcpStream, sync::watch, time::timeout};
 
 pub use about::{hostname, machine_name};
 pub use answers::{Body, reply, text, whole};
-pub use reach::Reach;
+pub use reach::{Reach, rank};
 pub(crate) use who::LOOPBACK;
 pub use who::bearer;
 
@@ -185,7 +185,7 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
     log!(Info, "Boite {} started on {address}, process {}", server.info.version, server.info.pid);
     // Whoever started it may have stopped listening.
     let _ = writeln!(io::stdout(), "boite-core ready {}", app.url);
-    let here = Listening::open(server, listener);
+    let here = Listening::open(server, listener, Door::Everybody);
     tokio::spawn(reach::follow(server, host.is_some()));
     let ending = server.ended().await;
     close(app, ending, here).await;
@@ -193,7 +193,7 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
 }
 
 fn same_file(one: &Path, other: &Path) -> bool {
-    fs::canonicalize(one).ok().is_some_and(|one| fs::canonicalize(other).is_ok_and(|other| one == other))
+    host::real(one).is_ok_and(|one| host::real(other).is_ok_and(|other| one == other))
 }
 
 async fn close(app: &'static App, ending: Ending, here: Listening) {
@@ -204,8 +204,8 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
     browser::stop(app).await;
     if ending == Ending::All {
         turns::abandon(app);
-        incognito::sweep(app);
         app.host.stop().await;
+        let _ = incognito::sweep(app).await;
     }
     // Every connection holds on to this until it said goodbye.
     let _ = timeout(Duration::from_secs(1), app.ending.closed()).await;
@@ -228,13 +228,21 @@ impl Server {
     }
 
     /// `closed` changes when the door this came through does.
-    async fn connect(&'static self, stream: TcpStream, from: IpAddr, mut closed: watch::Receiver<()>) {
+    async fn connect(&'static self, stream: TcpStream, from: IpAddr, mut closed: watch::Receiver<()>, door: Door) {
         // Words of an answer are worth more at once than together.
         let _ = stream.set_nodelay(true);
-        let door = closed.clone();
-        let answer = service_fn(move |request| {
-            let door = door.clone();
-            async move { Ok::<_, Infallible>(self.answer(request, from, door).await) }
+        let ending = closed.clone();
+        let answer = service_fn(move |request: Request<Incoming>| {
+            let ending = ending.clone();
+            async move {
+                let is_let_in = door == Door::Everybody || contacts::lets_in(request.uri().path(), from);
+                let answer = if is_let_in {
+                    self.answer(request, from, ending).await
+                } else {
+                    reply(StatusCode::NOT_FOUND, &json!({ "error": "not found" }))
+                };
+                Ok::<_, Infallible>(answer)
+            }
         });
         let connection = http1::Builder::new().timer(TokioTimer::new()).serve_connection(TokioIo::new(stream), answer);
         // A client that goes away in the middle is no concern of ours.

@@ -51,7 +51,7 @@ pub async fn release(folder: &Path) {
 /// How many it held.
 async fn end(folder: &Path, shared: &[u8]) -> Result<usize> {
     let Shared { token } = serde_json::from_slice(shared)?;
-    let real = fs::canonicalize(folder)?;
+    let real = host::real(folder)?;
     let name = hex(&Sha256::digest(real.as_os_str().as_encoded_bytes())[..6]);
     let path = host::keepers().join(format!("keeper-{name}-v{PROTOCOL}.sock"));
     if !path.exists() {

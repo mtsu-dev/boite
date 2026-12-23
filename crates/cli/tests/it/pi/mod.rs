@@ -29,7 +29,7 @@ fn install(folder: &Folder, script: &str) -> (&'static str, String) {
 }
 
 /// `pi --mode rpc`. It says how many prompts its file has, and which model it runs. `/theirs` is a command of an
-/// extension, and `wait` a run that goes on until it is stopped.
+/// extension that also brings a model, and `wait` a run that goes on until it is stopped.
 const PROGRAM: &str = r#"
 echo "$*" >> "$HOME/started"
 model=b
@@ -43,6 +43,7 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+[ "$is_bare" = yes ] || theirs=',{"provider":"theirs","id":"d","name":"D","input":["text"]}'
 if [ "$is_bare" = yes ] && [ "${model#theirs/}" != "$model" ]; then
     echo 'Unknown provider "theirs". Use --list-models to see available providers/models.' >&2
     exit 1
@@ -67,7 +68,7 @@ while read -r line; do
     case "$kind" in
         get_state)
             did "{\"model\":$(model "$model"),\"thinkingLevel\":\"medium\",\"isStreaming\":${busy:-false},\"sessionId\":\"$id\"}" ;;
-        get_available_models) did "{\"models\":[$(model b),$(model c)]}" ;;
+        get_available_models) did "{\"models\":[$(model b),$(model c)$theirs]}" ;;
         get_session_stats) did "{\"contextUsage\":{\"tokens\":5,\"contextWindow\":100},\"sessionFile\":\"$file\"}" ;;
         set_model) model=$(text modelId); did "$(model "$model")" ;;
         abort) busy=false; did '{}' ;;
@@ -98,7 +99,10 @@ async fn a_conversation_with_pi_is_kept_continued_and_branched() {
     let thread = core.thread_with(&folder, "pi").await;
     let probe = json!({ "providerId": "pi", "accountId": thread.account_id });
     let models = core.call::<Probe>(serde_json::from_value::<ProbeParams>(probe).unwrap()).await.models.read().unwrap();
-    assert_eq!(models.iter().map(|model| &*model.name).collect::<Vec<_>>(), ["pi default", "A / The b", "A / The c"]);
+    assert_eq!(
+        models.iter().map(|model| &*model.name).collect::<Vec<_>>(),
+        ["pi default", "A / The b", "A / The c", "Theirs / D"]
+    );
 
     assert_eq!(core.answer(thread.id, "one").await, "1 on b");
     assert_eq!(core.answer(thread.id, "/theirs").await, "pi: Mine.");
