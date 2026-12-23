@@ -18,7 +18,7 @@ mod update;
 pub use away::{archive, erase_incognito, forget, tidy};
 pub use branch::{forget as forget_rewound, fork_aside};
 pub use from_prompt::project;
-pub use new::{blank, create, create_from, open_new};
+pub use new::{blank, create, open_new};
 pub use shelf::{shelve, unshelve};
 pub use update::{refuse_accountless, update};
 
@@ -73,7 +73,7 @@ pub fn routes(routes: &mut Routes) {
     routes.open::<Get>(opened::open, opened::get);
     routes.open::<Subscribe>(opened::watch, |_, _| Ok(DONE));
     routes.open::<Unsubscribe>(opened::unwatch, |_, _| Ok(DONE));
-    routes.call::<Create, _>(|ctx, asked| create(ctx, asked, |_, _| Ok(())));
+    routes.call::<Create, _>(|ctx, asked| create(ctx, asked, None, |_, _| Ok(())));
     routes.write_after::<Update>(update::learn, |tx, asked| {
         mochis::check_pick(tx, &asked)?;
         update(tx, asked)
@@ -126,7 +126,7 @@ fn rows(view: &View, filter: &str, params: impl Params) -> Result<Json<Vec<Threa
 }
 
 fn list(view: &View, ListParams { project_id, include_archived }: ListParams) -> Result<Json<Vec<Thread>>> {
-    let filter = "WHERE (?1 IS NULL OR project = ?1) AND (?2 OR NOT archived) ORDER BY updated DESC";
+    let filter = "WHERE (?1 IS NULL OR project = ?1) AND (?2 OR NOT archived) ORDER BY updated DESC, rowid DESC";
     rows(view, filter, (project_id, include_archived))
 }
 

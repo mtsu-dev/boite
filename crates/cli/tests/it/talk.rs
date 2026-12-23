@@ -296,6 +296,7 @@ async fn an_agent_asks_another_and_gets_one_answer() {
             "(delivered): Which colour?",
         ],
     );
+    assert_eq!(told.matches("matched: ").count(), 2, "{told}");
     core.stop().await;
 }
 

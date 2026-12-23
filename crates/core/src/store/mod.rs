@@ -35,6 +35,7 @@ const STEPS: &[&str] = &[
     include_str!("schema.sql"),
     include_str!("wakers.sql"),
     include_str!("shelved.sql"),
+    // One a line, which they also count on.
     include_str!("names.sql"),
     include_str!("requests.sql"),
 ];

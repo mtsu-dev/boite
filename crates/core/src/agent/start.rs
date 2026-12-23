@@ -93,7 +93,7 @@ pub async fn start(ctx: Ctx, asked: SpawnThreadParams) -> Result<Spawned> {
         client_request_id: None,
         subscribe: false,
     };
-    let made = threads::create_from(ctx, new, Some(&from), |tx, id| {
+    let made = threads::create(ctx, new, Some(&from), |tx, id| {
         // The same request may have come twice at once, and the source may have changed meanwhile.
         if turns::made::<ThreadId>(tx, Some(&key))?.is_some() {
             refuse!("agent.spawn: this request is already being served");

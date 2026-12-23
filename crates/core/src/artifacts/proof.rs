@@ -44,7 +44,7 @@ pub fn find(view: &View, asked: &ProveParams) -> Result<Part> {
     invalid("line", &format!("no tool output of this thread has the line {}; {searched}", json!(line)))
 }
 
-fn invalid<T>(field: &str, expected: &str) -> Result<T> {
+pub fn invalid<T>(field: &str, expected: &str) -> Result<T> {
     Err(Error::Wrong(format!("artifacts.prove.{field}: {expected}"), json!({ "field": field })))
 }
 

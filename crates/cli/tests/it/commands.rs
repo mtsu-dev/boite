@@ -65,10 +65,11 @@ async fn the_owner_leads_a_conversation_from_a_terminal() {
 
     let added = boite(&["projects", "add", "project", "--name", "Mine"]).unwrap();
     assert!(added.contains("\nname: Mine\n") && added.ends_with("\ngit: no"), "{added}");
-    let started = boite(&["thread", "new", "mine", "/ask ready?", "--model", "echo/default"]).unwrap();
+    let started = boite(&["thread", "new", "mine", "/ask ready?", "--model", "echo/echo"]).unwrap();
     let id = started.lines().next().unwrap().strip_prefix("thread: ").unwrap().to_string();
     let question = core.hear::<Asked>(|_| true).await.0;
-    assert_eq!(boite(&["thread", "done", &id]).unwrap_err(), "error: /ask ready? is running. Stop it first.");
+    let busy = "error: threadId: a turn is still running; expected an idle conversation family";
+    assert_eq!(boite(&["thread", "done", &id]).unwrap_err(), busy);
     let shown = boite(&["thread", "show", &id]).unwrap();
     assert!(shown.contains(&format!("\nquestion {} ({id}, ", question.id)), "{shown}");
     let answer = serde_json::json!({ "threadId": id, "questionId": question.id, "optionIds": [], "text": "yes" });
