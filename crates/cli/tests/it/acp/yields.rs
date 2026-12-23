@@ -17,6 +17,9 @@ async fn a_prompt_that_takes_no_words_ends_for_the_message_that_waits() {
     let next = scene.core.hear::<Finished>(|_| true).await.0;
     assert_eq!((next.status, &*scene.core.last_words(scene.thread).await), (TurnStatus::Done, "Fine."));
     assert_eq!((scene.count("session/new"), scene.count("session/cancel")), (1, 1), "it is told in the same process");
+    let heard = scene.heard();
+    let last = heard.iter().rfind(|line| line.contains("session/prompt")).unwrap();
+    assert!(!last.contains("slow step"), "this process has heard that already: {last}");
     scene.core.stop().await;
 }
 

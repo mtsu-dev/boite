@@ -69,6 +69,8 @@ impl Run {
             End::Said(Outcome::Stopped) => {
                 let session = tx.get::<Thread>(self.thread)?.session_id;
                 self.received = Some(turn);
+                // The message that waits begins with this end, and is written for the agent that is known here.
+                tx.put(&*self)?;
                 tx.edit(turn, |turn: &mut Turn| turn.execution.queued_input_session = session)?;
                 return Ok(how);
             }
