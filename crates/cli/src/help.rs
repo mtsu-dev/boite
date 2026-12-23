@@ -5,7 +5,7 @@ use crate::{
     args::{Usage, wrong},
     browser,
     commands::is_ours,
-    desktop, view, window,
+    desktop, device, view, window,
 };
 use anyhow::Result;
 
@@ -35,6 +35,9 @@ pub fn about(words: &[String]) -> Result<String> {
     let Some(family) = words.first() else { return Ok(USAGE.trim_end().into()) };
     if !is_ours(family) {
         return Err(unknown(family, ""));
+    }
+    if family == "device" {
+        return Ok(device::help());
     }
     if let Some((_, text)) = FAMILIES.iter().find(|(name, _)| name == family || *name == words.join(" ")) {
         return Ok(text.trim_end().into());
@@ -120,7 +123,7 @@ mod tests {
     }
 
     /// Those that are on their way.
-    const NOT_YET: [&str; 2] = ["contacts", "device"];
+    const NOT_YET: [&str; 1] = ["contacts"];
 
     #[test]
     fn every_line_is_a_command_that_exists() {

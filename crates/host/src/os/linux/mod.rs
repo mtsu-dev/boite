@@ -1,9 +1,11 @@
 //! The processes of Linux, as `/proc` shows them.
 
 mod changes;
+pub mod computer;
 pub mod desktop;
 mod fence;
 pub mod machine;
+pub mod mouse;
 mod tree;
 pub mod view;
 pub mod work;
@@ -72,6 +74,12 @@ fn documents_in(settings: &str, home: &Path) -> Option<PathBuf> {
     // The home folder itself: the desktop has no such folder.
     (folder.is_absolute() && folder != home).then_some(folder)
 }
+
+/// Only a Mac plays an iPhone.
+pub const SIMULATORS: bool = false;
+
+/// Where Android Studio puts its tools, from the home folder.
+pub const ANDROID_SDK: &str = "Android/Sdk";
 
 pub const BROWSERS: &[&str] =
     &["/opt/google/chrome/chrome", "/opt/google/chrome-beta/chrome", "/opt/google/chrome-unstable/chrome"];

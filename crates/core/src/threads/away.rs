@@ -9,7 +9,7 @@ use crate::{
     artifacts::previews,
     asks, attachments, browser, checkpoints, contacts, council, desktop,
     error::{Error, Result, refuse},
-    goals, import, incognito, letters, messages, mochis, moves, plugins, pulls, secrets,
+    goals, import, incognito, letters, messages, mobiles, mochis, moves, plugins, pulls, secrets,
     settings::settings,
     store::{Tx, View},
     team::{self, far},
@@ -175,6 +175,7 @@ fn close_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     previews::close_all(tx, thread);
     browser::close_all(tx, thread);
     windows::close_all(tx, thread)?;
+    mobiles::close_all(tx, thread);
     desktop::close_all(tx, thread)
 }
 

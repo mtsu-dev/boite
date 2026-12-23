@@ -7,7 +7,7 @@ use crate::{
 };
 use api::{
     Empty, Method, Refresh, ThreadId,
-    desktop::Run,
+    desktop::{Point, Run},
     gateway::SetEnabled,
     group::Create,
     installs::{Install, Update, Updates},
@@ -120,10 +120,12 @@ async fn what_the_administrator_decides_is_no_setting_of_the_person() {
         refused::<Create>(&core, json!({ "name": "Home" })).await,
         refused::<Run>(&core, json!({ "threadId": ThreadId::new(), "command": ["true"], "cwd": "/" })).await,
         refused::<Inspect>(&core, json!({ "url": "https://example.test/plugin.git" })).await,
+        refused::<Point>(&core, json!({ "threadId": ThreadId::new(), "instruction": "Click OK" })).await,
     ];
     let named = refusals.map(|(_, data)| data["policy"].as_str().unwrap().to_string());
     let gateway = "gateway.allowedBaseUrls";
-    let keys = ["network.lan", "updates.app", gateway, gateway, "network.groups", "agentDesktop", "plugins.install"];
+    let (gate, plugins) = ("agentDesktop", "plugins.install");
+    let keys = ["network.lan", "updates.app", gateway, gateway, "network.groups", gate, plugins, gate];
     assert_eq!(named, keys);
 
     // A client that gives back what it was told changes nothing of what the person chose.

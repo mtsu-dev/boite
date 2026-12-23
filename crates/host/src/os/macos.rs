@@ -1,6 +1,7 @@
 //! What only a Mac has.
 
 mod changes;
+pub mod computer;
 pub mod desktop;
 mod events;
 mod fence;
@@ -29,6 +30,12 @@ pub fn documents() -> Option<PathBuf> {
 
 /// The system does that well by itself.
 pub fn share_memory() {}
+
+/// Xcode plays iPhones here.
+pub const SIMULATORS: bool = true;
+
+/// Where Android Studio puts its tools, from the home folder.
+pub const ANDROID_SDK: &str = "Library/Android/sdk";
 
 pub const BROWSERS: &[&str] = &[
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",

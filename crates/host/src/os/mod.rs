@@ -8,6 +8,8 @@ mod grants;
 mod linux;
 #[cfg(all(unix, not(target_os = "linux")))]
 mod macos;
+#[cfg(not(target_os = "linux"))]
+pub mod mouse;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]

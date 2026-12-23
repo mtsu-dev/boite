@@ -54,6 +54,7 @@ mod markup;
 mod mcp;
 mod memory;
 mod messages;
+mod mobiles;
 mod mochis;
 mod moves;
 mod origin;
@@ -113,9 +114,10 @@ mod worktrees;
 
 pub use browser::{download_name, refusal as browser_refusal};
 pub use plugins::{NAMED as COMMAND_NAMED, is_name as is_command_name};
+pub use settings::experiments::has as has_experiment;
 
 use accounts::logins::Logins;
-use api::{AccountId, ThreadId, announcements::Section, git::GitStatus};
+use api::{AccountId, RequestId, ThreadId, announcements::Section, git::GitStatus, messages::Decision};
 use awake::Wake;
 use devices::Door;
 use error::{Error, Result};
@@ -139,7 +141,7 @@ use std::{
 use stirred::Stirred;
 use store::Store;
 use tickets::Tickets;
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, oneshot, watch};
 use turns::Sessions;
 
 /// The core. There is one a process, it lives as long as the process does, and everything borrows it.
@@ -189,6 +191,8 @@ pub struct App {
     desktop: Mutex<Desktop>,
     apps: Mutex<Apps>,
     sessions: Mutex<Sessions>,
+    /// Who waits for a card of [Boite itself](asks::own).
+    approvals: Mutex<HashMap<RequestId, oneshot::Sender<Decision>>>,
     /// The conversations on a screen, whose agents are [ready](turns::show).
     ahead: Mutex<turns::Ahead>,
     tickets: Mutex<Tickets>,
@@ -235,6 +239,7 @@ pub struct App {
     mail: mochis::mail::Live,
     browsers: browser::Browsers,
     windows: windows::Windows,
+    mobiles: mobiles::Mobiles,
     desktops: desktop::Desktops,
     /// What becomes of the [old conversations](transcripts).
     packing: Mutex<api::transcripts::Progress>,
@@ -297,6 +302,7 @@ impl App {
             desktop: Mutex::default(),
             apps: Mutex::default(),
             sessions: Mutex::default(),
+            approvals: Mutex::default(),
             ahead: Mutex::default(),
             tickets: Mutex::default(),
             hooks: hooks::Ledger::default(),
@@ -333,6 +339,7 @@ impl App {
             mail: mochis::mail::Live::default(),
             browsers: browser::Browsers::default(),
             windows: windows::Windows::default(),
+            mobiles: mobiles::Mobiles::default(),
             desktops: desktop::Desktops::default(),
             ending: watch::Sender::new(None),
             update: update::Updates::new(program, dir),
@@ -428,6 +435,7 @@ fn routes() -> Routes {
     limits::routes(&mut routes);
     mcp::routes(&mut routes);
     messages::routes(&mut routes);
+    mobiles::routes(&mut routes);
     mochis::routes(&mut routes);
     moves::routes(&mut routes);
     outside::routes(&mut routes);

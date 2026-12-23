@@ -3,6 +3,7 @@
 pub mod always;
 mod cards;
 mod given;
+pub mod own;
 pub mod root;
 
 pub use cards::{Draw, agreed, answer_alone, asked, draw, take_back, take_over};
@@ -216,7 +217,7 @@ fn reply(given: Decision) -> Reply {
 fn grant(tx: &mut Tx, held: &Held<Permission>, given: Decision) -> Result<()> {
     if held.is_root {
         crate::root::answer(tx, &held.ask, given == Decision::Allow);
-    } else {
+    } else if !own::is_own(held) {
         turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply: reply(given) })?;
     }
     decide(tx, held, given, false)
@@ -234,7 +235,7 @@ fn rule(asked: &Permission, scope: Option<Scope>) -> Result<Grant> {
 /// From here on, and for what waits already.
 fn for_good(tx: &mut Tx, thread: ThreadId, rule: Grant) -> Result<()> {
     for held in tx.rows::<Held<Permission>>("WHERE thread = ?1", [thread])? {
-        if !held.is_root && rule.covers(&held.asked, held.path.as_deref()) {
+        if !held.is_root && !own::is_own(&held) && rule.covers(&held.asked, held.path.as_deref()) {
             grant(tx, &held, Decision::Allow)?;
         }
     }
@@ -261,7 +262,7 @@ pub fn withdraw(tx: &mut Tx, thread: ThreadId, ask: Option<&str>) -> Result<()> 
 }
 
 /// A conversation has another mode: what waits for a permission that this mode gives or refuses by itself no longer does.
-/// Its questions stay, and so does a command that asks for the rights of the machine's owner.
+/// Its questions stay, and so do what [Boite asks](own) and a command that asks for the rights of the machine's owner.
 pub fn settle_by_mode(tx: &mut Tx, thread: ThreadId, mode: PermissionMode) -> Result<()> {
     let given = match mode {
         PermissionMode::BypassPermissions | PermissionMode::Yolo => Decision::Allow,
@@ -269,7 +270,7 @@ pub fn settle_by_mode(tx: &mut Tx, thread: ThreadId, mode: PermissionMode) -> Re
         PermissionMode::Default | PermissionMode::AcceptEdits => return Ok(()),
     };
     let waiting = tx.rows::<Held<Permission>>("WHERE thread = ?1", [thread])?;
-    for held in waiting.iter().filter(|held| !held.is_root) {
+    for held in waiting.iter().filter(|held| !held.is_root && !own::is_own(held)) {
         grant(tx, held, given)?;
     }
     threads::count_asks(tx, thread)
@@ -296,6 +297,9 @@ fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) ->
         }
     })?;
     tx.emit(&Resolved { request_id, thread_id, decision: given, unanswered: alone.then_some(true) });
+    if own::is_own(held) {
+        own::tell(tx, request_id, (!alone).then_some(given));
+    }
     Ok(())
 }
 

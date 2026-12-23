@@ -17,7 +17,7 @@ use crate::{
     accounts::{set_status, signed_out},
     agent,
     artifacts::answers,
-    asks, background, browser, checkpoints, drafts,
+    asks, background, browser, checkpoints, desktop, drafts,
     error::Result,
     gateway, goals, letters,
     logs::story,
@@ -188,6 +188,9 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
     tx.then(move |app| {
         story::finished(&ended);
         app.providers.ended.notify_waiters();
+        desktop::computer::rest(app, thread);
+        // The agent that asked for it hears no more of it.
+        desktop::pointer::stop(app, thread);
     });
     let (app, ended) = (tx.app, turn.clone());
     tx.live(move |_| _ = app.telemetry.count(&Fact::Turn(&ended)));

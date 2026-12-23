@@ -212,5 +212,14 @@ Boite refuses with an explicit reason in these cases:
 
 ### macOS
 
-Refused: window capture there needs ScreenCaptureKit, which Boite does not
-drive yet.
+The TypeScript core refuses it. The Rust core (`crates/host/src/os/macos/view.rs`)
+asks Core Graphics for the windows and for the picture of one by its number, so
+what covers it is not in the picture.
+
+- macOS shows titles and pictures only to an app with the Screen Recording
+  right. Without it Boite asks once, and refuses with the place in System
+  Settings where a person gives it.
+- Menus, the Dock and the windows a program keeps aside (off the screen and
+  without a title, or 40 points or less on a side) are not on the list.
+- A window of a hidden app or of another desktop counts as minimized: it is on
+  the list, and a picture of it is refused.

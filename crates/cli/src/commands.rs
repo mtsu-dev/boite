@@ -5,8 +5,8 @@ use crate::{
     args::{Args, Usage, wrong},
     ask,
     boite::{Boite, Said},
-    browser, council, delegate, design, desktop, help, logs, mcp, mochi, msys, panel_apps, pending, place, plugins,
-    projects, pulls,
+    browser, council, delegate, design, desktop, device, help, logs, mcp, mochi, msys, panel_apps, pending, place,
+    plugins, projects, pulls,
     reach::{Reach, reach},
     report, route, secrets, send, server, settings, show, state, talk, thread, threads, todos, transcripts, view,
     window, workflow,
@@ -154,6 +154,15 @@ const COMMANDS: &[Command] = commands! {
     "design delete" design::delete;
     "browser" browser::browser;
     "desktop" desktop::desktop;
+    "device" device::list;
+    "device list" device::list;
+    "device open" device::open;
+    "device screenshot" device::screenshot;
+    "device tap" device::tap;
+    "device swipe" device::swipe;
+    "device type" device::text;
+    "device key" device::key;
+    "device close" device::close;
     "window" window::list;
     "window list" window::list;
     "window screenshot" window::screenshot;
@@ -254,6 +263,7 @@ const ACTIONS: &[(&str, &str, &str)] = &[
     ("app", "", "unknown app action {}"),
     ("delegate", delegate::NEEDS, delegate::EXPECTS),
     ("design", "", "design: unknown action {}. Run 'boite design help'."),
+    ("device", "", "boite device <command> [args] [--json]"),
     ("incidents", "", "incidents: unknown action {}; list, show, take, release, resolve, reopen or note"),
     ("issue", ISSUE, ISSUE),
     ("logs", "", "logs expects list, problems, export or help, got {}"),
@@ -317,7 +327,10 @@ fn told(Usage { message, is_whole }: &Usage, words: &[String]) -> String {
 
 fn answer(mut args: Args) -> Result<Said> {
     if let Some(words) = args.help() {
-        let text = help::about(&words)?;
+        let text = match &words[..] {
+            [family] if family == "desktop" => help_of_desktops(&args)?,
+            words => help::about(words)?,
+        };
         let said = Said::new([text.clone()], &json!({ "help": text }))?;
         // All of it is no answer to anything: a script that forgot its command must not take it for one.
         let is_all = words.is_empty() && !args.has("--json");
@@ -333,8 +346,7 @@ fn answer(mut args: Args) -> Result<Said> {
         false => find(args.naming()).map(|(command, length)| (command.run, length))?,
     };
     let called = args.take_words(length);
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    runtime.block_on(async {
+    runtime()?.block_on(async {
         let Reach { client, principal, is_agent, thread } =
             reach(&args, &called).await.map_err(|error| help::guessed(&called).unwrap_or(error))?;
         let agent = thread.filter(|_| is_agent);
@@ -343,6 +355,21 @@ fn answer(mut args: Args) -> Result<Said> {
         open.close().await;
         said
     })
+}
+
+fn runtime() -> io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread().enable_all().build()
+}
+
+/// Only the core knows what drives the programs of a conversation. Without one, it is what usually does.
+fn help_of_desktops(args: &Args) -> Result<String> {
+    let text = runtime()?.block_on(async {
+        let Ok(reached) = reach(args, "desktop").await else { return desktop::HELP };
+        let text = desktop::help(&reached).await;
+        reached.client.close().await;
+        text
+    });
+    Ok(text.trim_end().into())
 }
 
 /// The command whose words come first, the longest that does, and how many they are.
@@ -410,11 +437,11 @@ mod tests {
             let line = line.split(" [").next().unwrap_or(line);
             // A line may tell of three commands: `secret write|run|pipe <ref>`.
             let nth = |nth: usize| {
-                line.split(' ').map(|word| word.split('|').take(nth + 1).last().unwrap_or(word).into()).collect()
+                let words = line.split(' ').map(|word| word.trim_start_matches('['));
+                words.map(|word| word.split('|').take(nth + 1).last().unwrap_or(word).into()).collect()
             };
             let three: [Vec<String>; 3] = [nth(0), nth(1), nth(2)];
-            // Emulators are told of before they are there.
-            let is_known = line == "help" || line.starts_with(['<', '[']) || line.starts_with("device ");
+            let is_known = line == "help" || line.starts_with(['<', '[']);
             let is_family = |(family, actions): (&str, &str)| {
                 let mut actions = actions.split('|').map(|action| action.split([' ', ']']).next().unwrap_or(action));
                 actions.all(|action| is_command(&[family.into(), action.into()]))

@@ -154,26 +154,27 @@ fn text(text: &OsStr) -> Vec<u16> {
     text.encode_wide().chain([0]).collect()
 }
 
-/// The program and its arguments as one line, which it takes apart again by the rules of `CommandLineToArgvW`: a
-/// backslash counts only before a quote, and is doubled there.
+/// The program and its arguments as one line, which it takes apart again by the rules of `CommandLineToArgvW`.
 pub fn line(command: &std::process::Command) -> Vec<u16> {
-    let quoted = |arg: &OsStr| {
+    let word = |arg: &OsStr| {
         let arg = arg.to_string_lossy();
-        if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
-            return arg.into_owned();
-        }
-        let (mut quoted, mut slashes) = (String::from('"'), 0);
-        for letter in arg.chars() {
-            if letter == '"' {
-                quoted += &"\\".repeat(slashes + 1);
-            }
-            slashes = if letter == '\\' { slashes + 1 } else { 0 };
-            quoted.push(letter);
-        }
-        quoted + &"\\".repeat(slashes) + "\""
+        if arg.is_empty() || arg.contains([' ', '\t', '"']) { quoted(&arg) } else { arg.into_owned() }
     };
-    let all: Vec<_> = [command.get_program()].into_iter().chain(command.get_args()).map(quoted).collect();
+    let all: Vec<_> = [command.get_program()].into_iter().chain(command.get_args()).map(word).collect();
     wide(&all.join(" "))
+}
+
+/// A word for those rules: a backslash counts only before a quote, and is doubled there.
+pub fn quoted(word: &str) -> String {
+    let (mut quoted, mut slashes) = (String::from('"'), 0);
+    for letter in word.chars() {
+        if letter == '"' {
+            quoted += &"\\".repeat(slashes + 1);
+        }
+        slashes = if letter == '\\' { slashes + 1 } else { 0 };
+        quoted.push(letter);
+    }
+    quoted + &"\\".repeat(slashes) + "\""
 }
 
 /// The variables of the host with those of the command over them, whose names have no case.

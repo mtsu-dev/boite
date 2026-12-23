@@ -35,6 +35,11 @@ pub const EXCLUDED: &[&str] = &[
     "lockapp",
     "credentialuibroker",
     "consent",
+    "passwords",
+    "keychain access",
+    "securityagent",
+    "loginwindow",
+    "coreautha",
 ];
 
 methods! {

@@ -7,11 +7,11 @@ pub mod experiments;
 pub mod there;
 
 use crate::{
-    browser, contacts,
+    browser, contacts, desktop,
     error::{Error, Result, refuse},
     gateway, guide,
     logs::story,
-    plugins,
+    mobiles, plugins,
     policy::{self, Rules},
     router::Routes,
     store::{Db, Tx},
@@ -209,6 +209,15 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
     tx.then(|app| app.reach.asked.notify_one());
     if settings.contacts != before.contacts {
         tx.then(contacts::switched);
+    }
+    if !settings.device_stream {
+        tx.then(mobiles::stop_films);
+    }
+    if !settings.codex_computer_use {
+        tx.then(desktop::computer::end_all);
+    }
+    if !settings.dexter_pointer {
+        tx.then(desktop::pointer::stop_all);
     }
     asked::changed(tx)?;
     there::changed(tx, before, settings)?;

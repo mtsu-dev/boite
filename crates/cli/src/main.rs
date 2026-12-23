@@ -10,6 +10,7 @@ mod council;
 mod delegate;
 mod design;
 mod desktop;
+mod device;
 mod help;
 mod logs;
 mod mcp;

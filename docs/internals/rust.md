@@ -128,6 +128,7 @@ is in [network flows](network.md).
 | The API of Tailscale (`contacts/shares.rs`) | with a key of the owner: at an invitation, and while somebody looks at contacts | `network.contacts` |
 | The servers of names of `ts.net`, and who says where they are (`contacts/public.rs`) | while an invitation through the internet waits to be reachable, and when the system does not know a contact's name | `network.contacts` |
 | `agent-desktop`, once (`desktop/tool.rs`) | when an agent first drives its desktop | `agentDesktop` |
+| A Dexter server of the owner (`desktop/pointer/link.rs`) | while it carries out an instruction of `boite desktop point` | `agentDesktop` |
 | MCP servers at an address, and their sign-in (`mcp/`) | when an agent calls one, at a click, and before a token ends | `mcp` |
 | Notice of a mochi to an agent outside (`mochis/remote.rs`) | when an answer is ready | `mochiRemoteAccess` |
 | The mail of a mochi (`mochis/mail/`) | every 15 seconds while a trigger reads a mailbox | `mailTriggers`, `mcp` |
@@ -1003,21 +1004,92 @@ programs of the person. `boite desktop` gives a conversation a screen of its own
 - A picture goes to a new `.png` in the conversation's folder or its project, and
   to the conversation as a card. Neither its bytes nor a title is ever logged.
 - `host/src/os/*/view.rs` is the only code that touches a window, and it only
-  reads: Composite on X11, `PrintWindow` on Windows. A machine that cannot, such
-  as one on Wayland, answers why.
+  reads: Composite on X11, Windows Graphics Capture (`frames.rs`) and `PrintWindow`
+  where that has nothing, the window server on a Mac once its person allowed Boite
+  to record the screen. A machine that cannot answers why: Wayland shows a window
+  only through a picker of its own.
 - Nothing is captured until a client asks for a frame of the panel, and a picture
   serves everybody who asks within 200 ms.
 - A desktop on Linux is Xvfb, a session bus and openbox, each started once the one
   before says it is ready (`core/src/desktop/x11.rs`). The bus starts one service,
   the accessibility bus, when a program asks for it. On Windows the desktop is a
   hidden one, which `boite desktop-hold` keeps and `boite desktop-run` starts each
-  program on.
+  program on, a script through `cmd.exe` with its words escaped. A Mac has one desktop only: `open` starts the apps there, behind what
+  the person does, and `desktop-run` stays beside each to end with it.
+- Where the session is that of the person, `cli/src/desktop/shared.rs` lets only
+  through what needs neither their keyboard nor their mouse, and on a Mac `aim.rs`
+  only what goes to a program the conversation started.
 - All of it runs in the host, so it outlives the core. The document
   `desktop/<thread>` says what to take back. It goes in the change that archives
   the conversation, and what it named ends right after. A core that crashed in
   between finds children that no document names, and ends them.
 - `agent-desktop` is a program of somebody else: one release, checked against the
-  digest in `core/src/desktop/tool.rs`, in `<data>/tools`.
+  digest in `core/src/desktop/tool.rs`, in `<data>/tools`. It is brought again once
+  one of its files has another size.
+
+## Dexter pointer
+
+`boite desktop point` has a Dexter server of the owner move the mouse of a Linux
+desktop (`core/src/desktop/pointer/`). It is an experiment of Dev builds.
+
+- `mod.rs` says who may, keeps the key in its own file and knows which
+  conversations play. `play.rs` is one instruction from its first word to the last
+  button that goes up, `player.rs` turns the rows of the model into motions,
+  `wire.rs` has the messages and `link.rs` the way to the server.
+- `host/src/os/linux/mouse.rs` is the only code that moves a mouse, and only that of
+  a display whose cookie it was given. When it is dropped, for whatever reason,
+  every button goes up.
+- The mouse has a thread of its own. A picture that finds no room on the way to the
+  server is not sent: the model needs what is there now.
+- The tests play the server (`cli/tests/it/pointer.rs`) on a real display.
+
+## Codex Computer Use
+
+With the setting `codexComputerUse` and the ChatGPT app, `boite desktop` drives
+the programs of the person through that app (`core/src/desktop/computer/`), and
+starts no desktop.
+
+- `host/src/os/*/computer.rs` finds it, and passes only what OpenAI signed and no
+  link leads to. It looks again when one of its files changed.
+- Each conversation has a task (`acting.rs`) and at most one broker, a child of the
+  host. One command acts at a time, and another is refused meanwhile: there is one
+  mouse. The mouse is given back 15 seconds after a command, or with the turn.
+- `Speaks` in `broker.rs` is what a broker is told and says. On a Mac it is the
+  app-server of Codex (`codex.rs`), with no model and no tool but this one: when it
+  begins to think, it is ended. On Windows it is `sky-host.mjs`, which loads the
+  scripts of OpenAI in the Bun of Boite (`sky.rs`).
+- A program is allowed by a person, on a card that Boite asks by itself
+  (`asks/own.rs`). Without a turn nobody would see it, so it is refused.
+- What it says is checked and cut in `answers.rs`. Its pictures are files in
+  `<data>/computer-use/<thread>/`, which go with the conversation.
+- The tests bring a `codex` and a package of their own (`cli/tests/it/computer/`):
+  no ChatGPT app has run with this core.
+
+## Phones and tablets
+
+`core/src/mobiles/` works the devices of this machine through the tools of
+Android Studio and Xcode. A device paired with Boite is another thing:
+`core/src/devices.rs`.
+
+- `sdk.rs` finds the tools and lists what there is. Nothing is remembered between
+  two lists: the tools know, and a phone is unplugged at any time.
+- `boot.rs` starts an emulator, which is a child of the host. It is ready once
+  Android says that it has booted. A device that is starting belongs to nobody:
+  whoever opens it next waits for the same boot.
+- What a conversation shows is in memory only (`Mobiles`). A device goes on when
+  none shows it any more, until somebody asks to power it off. An emulator ends
+  with the core that started it too.
+- A picture goes out once: its name comes from its bytes and its size, and whoever
+  has that name is told `unchanged`. Two who look within the same moment share one.
+- The live stream (`film.rs`) is scrcpy, whose server is the file pinned in
+  `scrcpy.rs`. One film serves all who watch a device: `film/reel.rs` keeps what
+  is needed to join it, from the last whole picture on. It ends 3 seconds after
+  the last question, with the last panel that shows it, or with its setting.
+- An input goes through the film when there is one, and through `adb` otherwise.
+  The answer says which, and a phone that did not confirm a copied text never
+  counts as having it.
+- The tests bring an `adb` and an `emulator` of their own
+  (`cli/tests/it/mobiles/`), shell scripts that keep their state in files.
 
 ## Adding something
 

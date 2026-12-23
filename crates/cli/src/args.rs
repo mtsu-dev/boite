@@ -179,7 +179,8 @@ impl Args {
     /// Boite tells how a command of `agent-desktop` is written, but not how the program it starts is.
     fn asks_a_desktop_for_help(&self, word: &str) -> bool {
         let is_its_own = self.words.get(1).is_some_and(|action| action != "run" || self.words.len() == 2);
-        self.family() == "desktop" && is_its_own && matches!(word, "--help" | "-h")
+        let is_text = self.words.iter().any(|word| word == "--");
+        self.family() == "desktop" && is_its_own && !is_text && matches!(word, "--help" | "-h")
     }
 
     fn family(&self) -> &str {
@@ -382,6 +383,7 @@ mod tests {
             ("browser run -- batch.js --core", 4),
             ("desktop run app --json --help", 5),
             ("desktop click @e1 --json", 4),
+            ("desktop type @e1 -- --help", 5),
             ("standup --json --help", 3),
         ] {
             let args = read(typed);

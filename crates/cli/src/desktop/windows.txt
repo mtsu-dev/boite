@@ -1,0 +1,30 @@
+boite desktop <command> [args]   backend: Codex Computer Use (Windows)
+The ChatGPT app's Codex Computer Use drives the apps on the user's own desktop;
+Boite runs no model in it, each command is one action. While it acts, ChatGPT
+shows that it is using the computer and holds the mouse and keyboard; they come
+back 15 s after the last command, at the end of the turn or on stop. The first
+use of an app asks the owner on a card.
+  status                          the backend, the broker and this desktop
+  run <program> [args...]         start an app (notepad) on the user's desktop
+  stop                            stop the broker and every app run started
+  list-apps                       the apps and their windows (app, id)
+  list-windows                    every window, as id - app - title
+  window --window <id> [--app <app>]   one window
+  launch <app>                    start an app through the broker
+  window-state --app <app> --window <id> [--text] [--no-screenshot]
+                                  its accessibility tree with element indexes and
+                                  a screenshot, saved as a file whose path is printed
+  click --app <app> --window <id> @N | --x X --y Y [--button left|right|middle] [--count N]
+  type --app <app> --window <id> "text"
+  key --app <app> --window <id> <key>       Enter, ctrl+s
+  set-value --app <app> --window <id> @N "value"
+  secondary-action --app <app> --window <id> @N <action>
+  scroll --app <app> --window <id> --x X --y Y --dx DX --dy DY
+  drag --app <app> --window <id> --from X,Y --to X,Y
+  activate --app <app> --window <id>        bring the window to the front
+Every action takes --json-args '<json>', the tool's own arguments (list_apps,
+list_windows, get_window, launch_app, get_window_state, click, type_text,
+press_key, set_value, perform_secondary_action, scroll, drag, activate_window),
+which win over the flags; a window is {"app": "...", "id": N}. Element indexes
+come from the last window-state. --json prints the whole answer. Archiving the
+conversation stops the broker.
