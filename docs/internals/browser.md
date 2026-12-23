@@ -1079,10 +1079,12 @@ stopped and thrown away.
 
 No picture of a Google Cloud console page reaches the agent, as it can show
 an OAuth client secret ([Mail trigger](mochis.md)). A screenshot there is
-refused, and checked again once taken. Each frame of a take is checked
-against the tab's address as it arrives, and the address once more at
-`recording-stop`: a take that showed the console at any moment stops and is
-thrown away unread. `recording-stop` fails saying so, or the next
+refused, and checked again once taken. A take stops as soon as its tab goes to
+the console and is thrown away unread, without waiting for a picture: Chrome
+can send the last pictures of a page after the tab has left it, when the
+address no longer tells. Each frame is also checked against the tab's address
+as it arrives, and the address once more at `recording-stop`. A take that
+finished before the visit is kept. `recording-stop` fails saying so, or the next
 `recording-start` when the agent never stopped that take; the agent never
 gets a recording ID for it, so `recording-read` has nothing to find
 (`browser/google-guard.ts`).
