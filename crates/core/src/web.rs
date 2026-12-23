@@ -293,7 +293,7 @@ async fn trust() -> Result<Arc<ClientConfig>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::net::TcpListener;
+    use tokio::{io::AsyncReadExt, net::TcpListener};
 
     #[test]
     fn a_private_address_is_told_from_a_public_one() {
@@ -342,6 +342,19 @@ mod tests {
         let (_open, done) = tokio::join!(talk, download(&from, &to, 10, Duration::from_millis(200), |_| {}));
         assert_eq!(done.unwrap_err().into_anyhow().to_string(), "the server went silent");
         assert_eq!(std::fs::read(&to).unwrap(), b"half");
+        // The next try asks for the rest only. A server that sends all of it is heard from the start.
+        let talk = async {
+            let (mut stream, _) = server.accept().await.unwrap();
+            let mut head = vec![];
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(stream.read_u8().await.unwrap());
+            }
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nfrom anew.").await.unwrap();
+            String::from_utf8(head).unwrap()
+        };
+        let (head, done) = tokio::join!(talk, download(&from, &to, 10, Duration::from_secs(9), |_| {}));
+        assert!(head.contains("bytes=4-") && done.is_ok(), "{head}");
+        assert_eq!(std::fs::read(&to).unwrap(), b"from anew.");
         std::fs::remove_file(to).unwrap();
     }
 }

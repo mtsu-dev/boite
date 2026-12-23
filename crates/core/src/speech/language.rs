@@ -56,3 +56,23 @@ pub fn for_whistle<'a>(chosen: &'a str, heard: Option<&'a str>) -> Result<Option
     let known = |language: &&str| WHISTLE.contains(language);
     Ok(Some(chosen).filter(known).or(heard.filter(known)))
 }
+
+/// What Whisper is told: its own word for a language that it heard in a preview will do.
+pub fn for_whisper<'a>(chosen: &'a str, heard: Option<&'a str>) -> &'a str {
+    if chosen.is_empty() { heard.unwrap_or("auto") } else { chosen }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_chosen_wins_over_what_was_heard() {
+        assert_eq!(["", "de"].map(|chosen| for_whisper(chosen, Some("french"))), ["french", "de"]);
+        assert_eq!(["", "de"].map(|chosen| for_whistle(chosen, Some("fr")).unwrap()), [Some("fr"), Some("de")]);
+        assert_eq!(["", "de"].map(|chosen| for_cohere(chosen, Some("fr")).unwrap()), ["fr", "de"]);
+        assert_eq!((for_whisper("", None), for_whistle("", Some("ja")).unwrap()), ("auto", None));
+        assert_eq!(for_cohere("", Some("ru")).unwrap(), "en");
+        assert!(for_whistle("ja", None).is_err() && for_cohere("ru", None).is_err());
+    }
+}

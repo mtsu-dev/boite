@@ -158,8 +158,11 @@ impl Shelf {
             return gone(&self.0.join(entry.folder));
         }
         for file in self.files(id) {
+            // A folder in the place of a file is somebody else's.
             for path in [part(&file), file.with_added_extension("part.json"), file] {
-                gone(&path)?;
+                if !path.is_dir() {
+                    gone(&path)?;
+                }
             }
         }
         if is_added(id) { gone(&self.note(id)) } else { Ok(()) }

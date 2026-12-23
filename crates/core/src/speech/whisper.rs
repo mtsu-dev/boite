@@ -3,6 +3,7 @@
 
 use super::{
     engine::{LARGEST, threads},
+    language::for_whisper,
     sound::{form, length},
 };
 use crate::{
@@ -21,11 +22,6 @@ use std::{
     time::Duration,
 };
 use tokio::{net::TcpStream, process::Command, time::sleep};
-
-/// The language to listen for.
-fn language<'a>(config: &'a Config, asked: &'a TranscribeParams) -> &'a str {
-    if config.language.is_empty() { asked.language.as_deref().unwrap_or("auto") } else { &config.language }
-}
 
 /// How much of its half minute the model looks at for a preview, in fiftieths of a second: twice as fast for a little
 /// less care.
@@ -93,7 +89,7 @@ pub async fn ask(address: &str, config: &Config, asked: &TranscribeParams, sound
         ("no_timestamps", "true"),
         // Only how sure it is of the language: that takes as long as the rest.
         ("no_language_probabilities", "true"),
-        ("language", language(config, asked)),
+        ("language", for_whisper(&config.language, asked.language.as_deref())),
     ];
     fields.extend(context.as_deref().map(|context| ("audio_ctx", context)));
     let (kind, body) = form(&fields, sound);
@@ -117,7 +113,16 @@ pub async fn once(
 ) -> Result<Heard> {
     let mut command = Command::new(path);
     command.current_dir(&app.dir).arg("-m").arg(model);
-    command.args(["-f", "-", "-t", &threads().to_string(), "-l", language(config, asked), "-ng", "-nt"]);
+    command.args([
+        "-f",
+        "-",
+        "-t",
+        &threads().to_string(),
+        "-l",
+        for_whisper(&config.language, asked.language.as_deref()),
+        "-ng",
+        "-nt",
+    ]);
     if let Some(context) = context(asked, sound) {
         command.args(["-ac", &context]);
     }

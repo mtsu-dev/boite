@@ -143,6 +143,19 @@ async fn whoever_gives_up_keeps_the_model_for_the_next_one() {
     assert!(given_up.unwrap_err().message.contains("cancelled"));
     assert_eq!(heard(&core, dictation(&now, "three")).await, "any 1000");
     assert_eq!(shelf.loads("parakeet").len(), 1);
+
+    // So does whoever gives up before the model was read.
+    let now = configure(&core, json!({ "model": "nemotron-streaming" })).await.unwrap();
+    let early = core.refused::<StreamStart>(json!({ "requestId": "four", "revision": now.revision }));
+    let (refused, ()) = tokio::join!(early, async {
+        soon("it is being read", async || !shelf.loads("nemotron").is_empty()).await;
+        core.call::<Cancel>(CancelParams { request_id: "four".into() }).await;
+    });
+    assert!(refused.message.contains("cancelled"), "{}", refused.message);
+    let refused = core.refused::<StreamChunk>(piece(&now, "four", 0, 1000)).await.message;
+    assert!(refused.contains("no active stream"), "{refused}");
+    begin(&core, &now, "five").await;
+    assert_eq!(shelf.loads("nemotron").len(), 1);
     core.stop().await;
 }
 

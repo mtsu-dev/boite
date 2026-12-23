@@ -214,7 +214,7 @@ async fn work(app: &'static App, id: String, added: Option<Added>, steps: Vec<St
         Some(Ok(())) => activate(app, id, is_new.then_some((before.model, before.model_path))).await.err(),
         Some(Err(error)) => {
             // A link that leads to no model leaves no row. One that stopped halfway goes on from there.
-            if is_added(&id) && !shelf.files(&id).iter().any(|file| file.exists() || part(file).exists()) {
+            if is_added(&id) && !shelf.files(&id).iter().any(|file| file.is_file() || part(file).exists()) {
                 let _ = shelf.remove(&id);
             }
             Some(error)

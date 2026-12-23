@@ -45,7 +45,11 @@ unsafe fn load(settings: *const Word, encoders: &[usize], words: usize, processo
     writeln!(loads, "{}", process::id()).unwrap();
     match &*fs::read_to_string(words).unwrap() {
         "broken" => process::exit(255),
-        kind => Box::into_raw(Box::new(kind == "slow")),
+        kind => {
+            let is_slow = kind == "slow";
+            sleep(Duration::from_millis(if is_slow { 600 } else { 0 }));
+            Box::into_raw(Box::new(is_slow))
+        }
     }
 }
 

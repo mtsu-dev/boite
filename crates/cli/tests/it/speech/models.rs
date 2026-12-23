@@ -139,7 +139,7 @@ async fn a_model_on_its_way_is_given_up_or_gone_on_with() {
     internet.stick(TINY, &model(1), 100_000);
     let core = online(&folder, &internet).await;
     let before = used(&core).await;
-    bring(&core, TINY).await;
+    let id = bring(&core, TINY).await;
     some(&core).await;
     assert_eq!(status(&core).await.models.total_bytes, 200_000);
     let refused = core.refused::<Install>(json!({ "model": "whistle" })).await.message;
@@ -148,6 +148,15 @@ async fn a_model_on_its_way_is_given_up_or_gone_on_with() {
     assert_eq!((gone.models.installing, gone.models.downloaded_bytes, gone.models.models.len()), (false, 0, 7));
     assert_eq!((used(&core).await, gone.error), (before, None));
     assert_eq!(there(&folder, "custom"), Vec::<String>::new());
+
+    // Something else in its place stays there, and nothing of the model does.
+    let kept = write(&folder, &format!("custom/{id}.bin/mine"), b"");
+    internet.put(TINY, model(1));
+    bring(&core, TINY).await;
+    assert!(landed(&core).await.error.is_some());
+    assert_eq!((there(&folder, "custom"), kept.exists()), (vec![format!("{id}.bin")], true), "its row is gone too");
+    fs::remove_dir_all(kept.parent().unwrap()).unwrap();
+    internet.stick(TINY, &model(1), 100_000);
 
     // After a crash there is half of it, that the same link goes on from.
     let id = bring(&core, TINY).await;
@@ -178,12 +187,16 @@ async fn a_file_that_was_changed_is_not_installed() {
     let error = landed(&core).await.error.unwrap();
     assert!(error.contains("its digest is another one"), "{error}");
     assert_eq!((used(&core).await, there(&folder, "runtime-whistle")), (before, vec![]));
-    assert_eq!(internet.asked(&format!("{place}/whistle.cact")), Vec::<u64>::new());
+    let model_of_it =
+        "huggingface.co/Cactus-Compute/whistle/resolve/b358ddadd89b7a713b5aa131f23032d3cca1b251/whistle.cact";
+    assert_eq!(internet.asked(model_of_it), Vec::<u64>::new());
+    write(&folder, "runtime-whistle/needle", b"");
+    core.ask::<Install>(json!({ "model": "whistle" })).await;
+    assert!(landed(&core).await.error.unwrap().contains("404"));
+    assert_eq!(internet.asked(model_of_it), [0], "it is at another place than its program");
 
     // The model in use works on while another one comes with its own engine.
-    for file in ["runtime-whistle/needle", "whistle.cact"] {
-        write(&folder, file, b"");
-    }
+    write(&folder, "whistle.cact", b"");
     assert!(configure(&core, json!({ "model": "whistle" })).await.unwrap().ready);
     internet.stick("registry.npmjs.org/sherpa-onnx-linux-x64/-/sherpa-onnx-linux-x64-1.13.8.tgz", &model(1), 100_000);
     let asked = core.ask::<Install>(json!({ "model": "parakeet-v3" })).await;
