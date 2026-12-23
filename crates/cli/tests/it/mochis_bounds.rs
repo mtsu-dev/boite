@@ -2,13 +2,14 @@
 
 use crate::{
     core::Folder,
-    mochis::{born, count},
+    mochis::{born, born_beside, count},
     team::alone,
 };
 use api::{
     code,
-    mochis::{GetBrain, SetLimits, Tell},
+    mochis::{Ensure, GetBrain, Profile, SetLimits, Tell},
     notebooks::{Read, Write},
+    projects, triggers,
 };
 use serde_json::{Value, json};
 
@@ -75,5 +76,32 @@ async fn a_link_leads_nowhere_out_of_the_folder_of_a_mochi() {
     assert!(std::process::Command::new("mkfifo").arg(&memory).status().unwrap().success());
     let pipe = core.refused::<GetBrain>(json!({ "agentId": id })).await;
     assert!(pipe.message.contains("it is not a regular file"), "nobody waits for it: {}", pipe.message);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn the_mochi_that_comes_with_boite_watches_no_project() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let other = core.thread(&folder).await;
+    let (id, _) = born_beside(&mut core, &other, "Pixel").await;
+    core.set(json!({ "contacts": true })).await;
+    let own: Profile = core.ask::<Ensure>(json!({ "kind": "contacts" })).await;
+    let project = core.ask::<projects::Add>(json!({ "path": folder.path().join("project") })).await.id;
+    let sources = [
+        json!({ "kind": "file", "projectId": project, "patterns": ["*.md"], "debounceMs": 500 }),
+        json!({ "kind": "pr", "projectId": project, "events": ["opened"] }),
+        json!({ "kind": "incidents", "projectId": project }),
+    ];
+    let save = |agent: Value, source: &Value| {
+        json!({ "value": { "agentId": agent, "name": "News", "prompt": "Look.", "enabled": true, "cooldownSeconds": 60,
+            "source": source } })
+    };
+    for source in &sources {
+        let why = core.refused::<triggers::Save>(save(json!(own.id), source)).await.message;
+        assert!(why.contains("source.projectId: expected an active local project outside drafts"), "{why}");
+        core.ask::<triggers::Save>(save(json!(id), source)).await;
+    }
+    core.ask::<triggers::Save>(save(json!(own.id), &json!({ "kind": "webhook" }))).await;
     core.stop().await;
 }
