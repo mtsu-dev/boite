@@ -142,9 +142,9 @@ pub fn trade(one: &Path, other: &Path) -> io::Result<()> {
     fs::rename(aside, other)
 }
 
-/// Whether this user may put things into a folder, which nobody asks here.
-pub fn can_write(_folder: &Path) -> bool {
-    false
+/// Whether this user may put things into a folder. Only trying would tell here, so every folder counts.
+pub fn can_write(folder: &Path) -> bool {
+    folder.is_dir()
 }
 
 /// Goes on as another program, in a process of its own. Comes back only with why it cannot.
