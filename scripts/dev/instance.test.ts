@@ -56,15 +56,15 @@ const stampSchema = (devDir: string, version: number): void => {
 const temporaryDir = (out: string): string => /^data\s+(\S+)/m.exec(out)?.[1] ?? '';
 
 afterEach(async () => {
+  // Only the processes this file spawned, before their folders: Windows removes none that a program has open.
+  for (const proc of spawned.splice(0)) {
+    proc.kill();
+    await proc.exited;
+  }
   for (const box of boxes.splice(0)) {
     await instance(box, 'stop');
     rmSync(statePath(box.devDir).replace(/\.json$/, '.log'), { force: true });
     rmSync(box.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-  }
-  // Only the processes this file spawned.
-  for (const proc of spawned.splice(0)) {
-    proc.kill();
-    await proc.exited;
   }
 }, TIMEOUT);
 
@@ -461,7 +461,7 @@ describe('bun run dev:instance', () => {
       expect(existsSync(left)).toBe(true);
     } finally {
       process.kill(state.pid, 'SIGKILL');
-      rmSync(left, { recursive: true, force: true });
+      rmSync(left, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   }, TIMEOUT);
 
