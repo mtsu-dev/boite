@@ -1,6 +1,10 @@
 //! Folders: what is in them, what changed, and the ones conversations get for themselves.
 
+mod begins;
+#[cfg(unix)]
+mod cleanup;
 mod copies;
+mod shown;
 mod worktrees;
 
 use crate::core::{Core, Folder, git, repository, write};
@@ -43,6 +47,9 @@ async fn changes_and_files_are_shown_as_they_are() {
     write(&project, "src/main.rs", "one\nTWO\nthree\n");
     git(&project, &["mv", "old name.txt", "new\tname é.txt"]);
     write(&project, "notes/deep.md", "# Notes\n");
+    // Whoever only looks writes nothing: an agent may be at work with the same index.
+    write(&project, ".git/index.lock", "");
+    let index = fs::read(project.join(".git/index")).unwrap();
     let status = core.ask::<git::Status>(json!({ "threadId": id })).await;
     let mut seen: Vec<_> =
         status.changes.iter().map(|change| (&*change.path, change.status, change.additions)).collect();
@@ -53,6 +60,8 @@ async fn changes_and_files_are_shown_as_they_are() {
         ("src/main.rs", GitChangeStatus::Modified, Some(2)),
     ];
     assert_eq!((status.branch.as_deref(), seen), (Some("main"), expected.to_vec()));
+    assert_eq!(fs::read(project.join(".git/index")).unwrap(), index);
+    fs::remove_file(project.join(".git/index.lock")).unwrap();
 
     let diff = core.ask::<git::Diff>(json!({ "threadId": id, "path": "src/main.rs" })).await;
     let diff = serde_json::to_value(diff).unwrap();

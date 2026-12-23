@@ -15,7 +15,7 @@ use api::{
 use serde_json::json;
 use std::{fs, path::Path};
 
-async fn archive(core: &Core, thread: ThreadId) {
+pub async fn archive(core: &Core, thread: ThreadId) {
     core.ask::<threads::Archive>(json!({ "threadId": thread })).await;
 }
 
@@ -24,14 +24,14 @@ async fn worktrees(core: &Core, project: &Project) -> Vec<Worktree> {
 }
 
 /// What the cleanup says of the worktree at `path`, or does with it.
-async fn weighed(core: &Core, apply: bool, path: &str) -> Item {
+pub async fn weighed(core: &Core, apply: bool, path: &str) -> Item {
     let report = core.ask::<worktrees::Cleanup>(json!({ "apply": apply })).await;
     let found = report.items.iter().find(|item| item.path == path).cloned();
     found.unwrap_or_else(|| panic!("nothing is said of {path}: {:?}", report.items))
 }
 
 /// Everybody put away has been so for long.
-fn long_ago(folder: &Folder) {
+pub fn long_ago(folder: &Folder) {
     let sql = "UPDATE threads SET data = json_set(data, '$.archivedAt', 1, '$.updatedAt', 1) WHERE archived";
     folder.journal().execute(sql, []).unwrap();
 }

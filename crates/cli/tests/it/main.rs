@@ -37,6 +37,7 @@ mod installs;
 mod internet;
 mod letters;
 mod limits;
+#[cfg(unix)]
 mod live;
 mod logs;
 #[cfg(unix)]

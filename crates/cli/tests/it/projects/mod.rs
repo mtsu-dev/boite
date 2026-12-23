@@ -1,5 +1,8 @@
 //! What an agent does to the list of projects, and its owner from a terminal.
 
+mod icons;
+mod list;
+
 use crate::{
     commands::boite,
     core::{Core, Folder},
