@@ -55,7 +55,8 @@ async fn a_subagent_that_was_stopped_goes_on_once_its_owner_says_on_what() {
 
     // Two times: it is allowed what its parent wants for it, then stopped again before the owner answers.
     for (model, goes_on) in [("large", true), ("small", false)] {
-        let child = spawn(&core, id, "/pause 60000\nthe shed").await;
+        // The same task asked twice would be the same subagent.
+        let child = spawn(&core, id, &format!("/pause 60000\nthe {model} shed")).await;
         core.hear::<Started>(|event| event.0.thread_id == child).await;
         let member = json!({ "threadId": id, "agentId": child });
         said(&mut core, id, &commands([&format!("thread model lister/{model} --thread {child}")])).await;
