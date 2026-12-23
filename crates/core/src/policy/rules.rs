@@ -217,11 +217,14 @@ impl Rules {
     }
 
     pub fn refusal_of(&self, what: &str, rule: Rule) -> Error {
-        let message = format!("{what} is blocked by your organization's policy, rule {rule} in {}.", self.file);
+        let is_agent = matches!(rule, Rule::ProvidersAllow | Rule::ProvidersDeny);
+        let verb = if is_agent { " is" } else { ":" };
         let mut data = json!(self.block(rule));
-        if matches!(rule, Rule::ProvidersAllow | Rule::ProvidersDeny) {
+        if is_agent {
             data["disabled"] = json!(true);
         }
+        // The interface looks for these words, and takes the key and the file out of them.
+        let message = format!("{what}{verb} blocked by your organization's policy, key {rule} in {}", self.file);
         Error::Because(message, data)
     }
 }
