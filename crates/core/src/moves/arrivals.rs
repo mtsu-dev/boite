@@ -18,7 +18,7 @@ use crate::{
     messages,
     store::{Db, Row, Tx},
     timers::{self, Timer},
-    turns,
+    turns, worktrees,
 };
 use api::{
     MessageId, Time, TurnId,
@@ -156,7 +156,7 @@ pub async fn undo(app: &'static App, id: &str) -> Result<()> {
     };
     match place {
         Place::Worktree(place) => {
-            let _alone = app.repositories.lock(place.project.clone()).await;
+            let _alone = worktrees::gate(app, &place.project.to_string_lossy()).await;
             work::remove(&place).await
         }
         Place::Folder { made, brain } => nests::clear(app, &made, &brain),

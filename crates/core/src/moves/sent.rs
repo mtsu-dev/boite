@@ -14,7 +14,7 @@ use crate::{
     messages, mochis,
     router::Ctx,
     store::{Db, Tx},
-    threads,
+    threads, worktrees,
 };
 use api::{
     DONE, Done, Json, ThreadId,
@@ -24,10 +24,7 @@ use api::{
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
 use futures_util::future::join_all;
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{path::Path, time::Duration};
 use tokio::time::timeout;
 
 /// How long to answer somebody who looks on.
@@ -191,7 +188,7 @@ pub async fn hand_over(app: &'static App, id: ThreadId, request: &str, to: &Targ
     let workspace = match cwd {
         Some(cwd) => {
             // A branch that takes its name has none for a moment.
-            let alone = app.repositories.lock(PathBuf::from(&project.path)).await;
+            let alone = worktrees::gate(app, &project.path).await;
             let (work, data) = work::pack(project.path.as_ref(), cwd, &there, folder).await?;
             drop(alone);
             for (index, piece) in data.chunks(offer::PIECE).enumerate() {
@@ -244,7 +241,7 @@ async fn over_there(
 ) -> Result<Match> {
     let candidates = match cwd {
         Some(cwd) => {
-            let _alone = app.repositories.lock(PathBuf::from(&project.path)).await;
+            let _alone = worktrees::gate(app, &project.path).await;
             work::candidates(cwd).await?
         }
         None => vec![],
