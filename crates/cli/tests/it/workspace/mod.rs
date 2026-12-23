@@ -1,16 +1,15 @@
 //! Folders: what is in them, what changed, and the ones conversations get for themselves.
 
 mod copies;
+mod worktrees;
 
 use crate::core::{Core, Folder, git, repository, write};
 use api::{
-    Problem, ThreadId, accounts,
+    Problem, accounts,
     files::{self, Content, FileContent},
     git::{self, GitChangeStatus},
     projects::{self, Project},
     threads::{self, Thread},
-    turns::{self, TurnStatus},
-    worktrees::{self, Action, Worktree},
 };
 use serde_json::{Value, json};
 use std::{
@@ -32,14 +31,6 @@ async fn converse(core: &Core, project: &Project, more: Value) -> Result<Thread,
         json!({ "projectId": project.id, "providerId": "echo", "accountId": account.id, "subscribe": true });
     params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
     core.attempt::<threads::Create>(params).await.map(|thread| thread.read().unwrap())
-}
-
-async fn archive(core: &Core, thread: ThreadId) {
-    core.ask::<threads::Archive>(json!({ "threadId": thread })).await;
-}
-
-async fn worktrees(core: &Core, project: &Project) -> Vec<Worktree> {
-    core.ask::<worktrees::List>(json!({ "projectId": project.id })).await
 }
 
 #[tokio::test]
@@ -121,98 +112,6 @@ fn answered(core: &str, path: &str, headers: &str) -> (String, String) {
     stream.read_to_string(&mut answer).unwrap();
     let (head, body) = answer.split_once("\r\n\r\n").unwrap();
     (head.into(), body.into())
-}
-
-#[tokio::test]
-async fn a_conversation_has_a_worktree_until_nothing_in_it_is_missing_elsewhere() {
-    let folder = Folder::new();
-    let path = repository(&folder);
-    let core = Core::start(&folder).await;
-    let project = add_project(&core, &path).await;
-    let worktree = |branch: &str| json!({ "worktree": { "branch": branch } });
-
-    let clean = converse(&core, &project, json!({ "title": "Fix the Login!", "worktree": {} })).await.unwrap();
-    assert!(clean.branch.as_ref().unwrap().starts_with("boite/fix-the-login-"), "{:?}", clean.branch);
-    let folder_of = Path::new(&clean.cwd).file_name().unwrap().to_string_lossy();
-    assert!(folder_of.starts_with("wt-"), "the branch gets a better name later: {folder_of}");
-    assert_eq!(clean.worktree_start.unwrap().commit, git(&path, &["rev-parse", "HEAD"]));
-    assert_eq!(git(Path::new(&clean.cwd), &["branch", "--show-current"]), clean.branch.unwrap());
-    assert_eq!(git(&path, &["status", "--porcelain"]), "", "the project does not see its worktrees");
-    let committed = converse(&core, &project, worktree("committed")).await.unwrap();
-    let dirty = converse(&core, &project, worktree("dirty")).await.unwrap();
-    let gone = converse(&core, &project, worktree("gone")).await.unwrap();
-    converse(&core, &project, worktree("dirty")).await.unwrap_err();
-    converse(&core, &project, worktree("no..name")).await.unwrap_err();
-
-    for thread in [&committed, &gone] {
-        write(Path::new(&thread.cwd), "work.txt", "committed");
-        git(Path::new(&thread.cwd), &["add", "."]);
-        git(Path::new(&thread.cwd), &["commit", "-q", "-m", thread.branch.as_ref().unwrap()]);
-    }
-    fs::remove_dir_all(&gone.cwd).unwrap();
-    write(Path::new(&dirty.cwd), "work.txt", "nowhere else");
-    let state = |list: &[Worktree], id| {
-        let found = list.iter().find(|worktree| worktree.thread_id == Some(id)).unwrap();
-        (found.dirty, found.unmerged)
-    };
-    let list = worktrees(&core, &project).await;
-    let states = [clean.id, committed.id, dirty.id, gone.id].map(|id| state(&list, id));
-    assert_eq!(states, [(false, false), (false, true), (true, false), (false, true)]);
-
-    let removal = |force: bool| json!({ "projectId": project.id, "path": dirty.cwd, "force": force });
-    core.refused::<worktrees::Remove>(removal(true)).await;
-    for thread in [clean.id, committed.id, dirty.id, gone.id] {
-        archive(&core, thread).await;
-    }
-    core.refused::<worktrees::Remove>(removal(false)).await;
-
-    let report = core.ask::<worktrees::Cleanup>(json!({ "apply": true })).await;
-    let action = |path: &str| report.items.iter().find(|item| item.path == path).map(|item| (item.action, item.done));
-    assert_eq!(action(&clean.cwd), Some((Action::Remove, Some(true))));
-    assert_eq!(action(&committed.cwd), Some((Action::Retire, Some(true))));
-    assert_eq!(action(&gone.cwd), Some((Action::Retire, Some(true))));
-    assert_eq!(action(&dirty.cwd), Some((Action::Keep, None)));
-    assert!(!Path::new(&clean.cwd).exists() && !Path::new(&committed.cwd).exists());
-    assert_eq!(git(&path, &["show", "committed:work.txt"]), "committed");
-    assert_eq!(git(&path, &["show", "gone:work.txt"]), "committed");
-
-    assert!(core.ask::<worktrees::Remove>(removal(true)).await.branch_deleted);
-    let kept = core.call::<worktrees::Recoveries>(api::Empty {}).await;
-    let [kept] = &kept[..] else { panic!("{kept:?}") };
-    assert_eq!(git(&path, &["show", &format!("{}:work.txt", kept.recovery_path)]), "nowhere else");
-    assert_eq!(kept.path, dirty.cwd);
-    core.stop().await;
-}
-
-#[tokio::test]
-async fn a_worktree_comes_back_for_the_next_turn_or_a_person_chooses() {
-    let folder = Folder::new();
-    let path = repository(&folder);
-    let mut core = Core::start(&folder).await;
-    let project = add_project(&core, &path).await;
-    let thread = converse(&core, &project, json!({ "worktree": { "branch": "mine" } })).await.unwrap();
-    assert_eq!(core.turn(thread.id, "hello").await.status, TurnStatus::Done);
-
-    fs::remove_dir_all(&thread.cwd).unwrap();
-    assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
-    assert!(Path::new(&thread.cwd).join("src/main.rs").exists());
-
-    fs::remove_dir_all(&thread.cwd).unwrap();
-    git(&path, &["worktree", "prune"]);
-    git(&path, &["branch", "-D", "mine"]);
-    let again = json!({ "threadId": thread.id, "prompt": "and again" });
-    let refused = core.refused::<turns::Start>(again).await;
-    assert_eq!(refused.data.unwrap()["reason"], "cwd-gone");
-    let row = core.hear::<threads::Updated>(|row| row.0.read().unwrap().folder_gone.is_some()).await.0.read().unwrap();
-    let gone = row.folder_gone.unwrap();
-    assert_eq!((gone.path, gone.turn_id, gone.worktree), (thread.cwd.clone(), None, true));
-
-    let recover = |action: &str| json!({ "threadId": thread.id, "action": action });
-    core.refused::<worktrees::RecoverFolder>(recover("check")).await;
-    let row = core.ask::<worktrees::RecoverFolder>(recover("folder")).await.read().unwrap();
-    assert_eq!((Path::new(&row.cwd), row.folder_gone), (&*path, None));
-    assert_eq!(core.turn(thread.id, "here now").await.status, TurnStatus::Done);
-    core.stop().await;
 }
 
 #[tokio::test]

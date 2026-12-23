@@ -1,6 +1,6 @@
 //! `boite projects`: the projects of the user and how they are grouped, from a terminal or for an agent in its thread.
 
-use crate::boite::{Boite, Said};
+use crate::boite::{Boite, Said, word};
 use anyhow::{Context, Result, bail};
 use api::{
     Empty,
@@ -10,6 +10,7 @@ use api::{
         RenameCategoryParams, SetCategoryParams,
     },
     threads::ThreadParams,
+    worktrees::{self, Action, CleanupParams, Item, Recovery, Report},
 };
 use std::path;
 
@@ -63,6 +64,59 @@ pub async fn add(boite: Boite) -> Result<Said> {
         false => "Already a project; nothing changed.".into(),
     });
     Said::new(said, &answer)
+}
+
+/// What removed worktrees had that was committed nowhere.
+pub async fn recoveries(boite: Boite) -> Result<Said> {
+    if boite.agent.is_some() {
+        bail!("projects recoveries is owner only");
+    }
+    if !boite.args.words.is_empty() {
+        bail!("projects recoveries takes no arguments");
+    }
+    let kept = boite.call::<worktrees::Recoveries>(Empty {}).await?;
+    if kept.is_empty() {
+        return Said::new(["No worktree recoveries.".into()], &kept);
+    }
+    let lines = kept.iter().map(|Recovery { path, commit, recovery_path }| {
+        format!("{recovery_path} (from {path}, {})", commit.as_deref().unwrap_or("commit unknown"))
+    });
+    Said::new(lines, &kept)
+}
+
+/// What the core would clean up by itself later, now.
+pub async fn clean_up(boite: Boite) -> Result<Said> {
+    if boite.agent.is_some() {
+        bail!("projects cleanup is owner only");
+    }
+    let apply = match &boite.args.words[..] {
+        [] => false,
+        [word] if word == "apply" => true,
+        _ => bail!("projects cleanup takes only apply"),
+    };
+    let report = boite.call::<worktrees::Cleanup>(CleanupParams { apply }).await?;
+    let Report { applied, items } = &report;
+    let mut lines: Vec<_> = items
+        .iter()
+        .map(|Item { kind, path, branch, action, reason, done, error, .. }| {
+            let branch = branch.as_ref().map(|name| format!(" ({name})")).unwrap_or_default();
+            let state = match error {
+                Some(error) => format!(" failed: {error}"),
+                None if *applied && *action != Action::Keep && *done != Some(true) => " not done".into(),
+                None => String::new(),
+            };
+            format!("{} {} {path}{branch}: {reason}{state}", word(action), word(kind))
+        })
+        .collect();
+    let count = |action| items.iter().filter(|item| item.action == action).count();
+    let (remove, retire, verb) =
+        (count(Action::Remove), count(Action::Retire), if *applied { "done" } else { "planned" });
+    let keep = count(Action::Keep);
+    lines.push(format!("{remove} to remove, {retire} to retire (branch kept), {keep} kept; {verb}."));
+    if !applied && remove + retire > 0 {
+        lines.push("Run boite projects cleanup apply to do it.".into());
+    }
+    Said::new(lines, &report)
 }
 
 pub async fn categories(boite: Boite) -> Result<Said> {

@@ -41,6 +41,8 @@ const COMMANDS: &[Command] = commands! {
     "where" "" [] place::here, "this thread: project, folder, branch, agent";
     "projects" "" [] projects::list, "the projects of the user";
     "projects add" "<folder> [--name <n>]" ["--name"] projects::add, "make a folder a project";
+    "projects recoveries" "" [] projects::recoveries, "what removed worktrees had that was committed nowhere, for the owner";
+    "projects cleanup" "[apply]" [] projects::clean_up, "list, then remove, settled worktrees and old scratch folders, for the owner";
     "projects categories" "" [] projects::categories, "how the user groups the projects";
     "projects category add" "<name>" [] projects::add_category, "make a category";
     "projects category rename" "<category> <name>" [] projects::rename_category, "give one another name";
