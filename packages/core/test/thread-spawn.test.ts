@@ -98,6 +98,14 @@ test('an agent starts a real thread in another project, which answers it back as
   expect(h.core.journal.listThreads(notes.id)).toHaveLength(1);
 });
 
+test('a part of a model name starts the thread on the current model that has it, not on an older one', async () => {
+  answering(); const { h, cli } = await setup();
+  h.core.providers.require('echo').models.push({ id: 'swift-1', name: 'Swift 1', legacy: true }, { id: 'swift-2', name: 'Swift 2' });
+  const started = await cli(['thread', 'new', 'notes', 'Write the notes', '--model', 'swift', '--json']);
+  expect(started.err).toBe('');
+  expect((JSON.parse(started.out) as AgentSpawn).thread.model).toBe('swift-2');
+});
+
 test('the first answer of a started thread comes back whatever the reach, and nothing else passes with it', async () => {
   answering(); const { h, owner, threadId, cli } = await setup();
   // A new install keeps an agent inside its project.

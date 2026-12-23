@@ -416,13 +416,16 @@ test('the owner can undo a deletion and recover a remote follow without activity
   const group = desk.core.workforce.group;
   await group.watch(agent(), machine, ledger, true);
   await group.sync(pcId);
+  // From here only the rows the other machine sends may change the desk. A send its outbox timer
+  // already started makes `flush` return before that row has arrived, hence the waits.
+  group.sync = async () => {};
   const held = () => group.desk(agent()).some(entry => entry.threadId === ledger);
   await pcOwner.call('threads.remove', { threadId: ledger });
   await pc.core.workforce.groupHost.flush(deskId);
-  expect(held()).toBe(false);
+  await waitFor(() => !held(), 3_000);
   await pcOwner.call('threads.restore', { threadId: ledger });
   await pc.core.workforce.groupHost.flush(deskId);
-  expect(held()).toBe(true);
+  await waitFor(held, 3_000);
 }, 30_000);
 
 test('a project archive hides its remote follow until restored, unlike an explicit unwatch', async () => {

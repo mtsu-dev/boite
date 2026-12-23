@@ -34,7 +34,7 @@ import { invalidParams, messageOf, refused, unavailable } from '../../errors.ts'
 import { processPlatform } from '../../platform/index.ts';
 import { runCommand } from '../../run-command.ts';
 import { codexHostCommand } from '../launcher.ts';
-import { appServerArgs, appServerEnv, startAppServer, type Approve, type Broker, type BrokerProcess } from './app-server.ts';
+import { appServerConfig, appServerEnv, startAppServer, type Approve, type Broker, type BrokerProcess } from './app-server.ts';
 import { CodexComputerUseDetector, MACOS_APP, nodeDetectFs, type CodexComputerUseDetection, type CodexComputerUseInstall } from './detect.ts';
 import { brokerResult } from './results.ts';
 import { startSkyHost } from './sky.ts';
@@ -334,9 +334,9 @@ export class CodexComputerUse {
       const codexHome = join(temp, 'codex-home'), workDir = join(temp, 'work');
       mkdirSync(codexHome, { mode: 0o700 });
       mkdirSync(workDir, { mode: 0o700 });
-      writeFileSync(join(codexHome, 'config.toml'), '', { mode: 0o600 });
+      writeFileSync(join(codexHome, 'config.toml'), appServerConfig(workDir, install.clientPath, install.codexPath), { mode: 0o600 });
       const componentHome = install.componentHome ?? legacyComponentHome(temp, install.appPath);
-      const spawned = this.#core.procs.spawnPiped(SCOPE, install.codexPath, appServerArgs(workDir, install.clientPath, install.codexPath), {
+      const spawned = this.#core.procs.spawnPiped(SCOPE, install.codexPath, ['app-server', '--stdio'], {
         agentRoot: false, cwd: workDir, env: appServerEnv(codexHome, temp),
       });
       return startAppServer({

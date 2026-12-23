@@ -90,7 +90,7 @@ test('no window open names the machine; a release the window does not offer is r
   expect(old.appError).toBeNull();
 });
 
-test('the install order reaches this machine\'s window alone, once the agents it started are done', async () => {
+test('the install order reaches this machine\'s window alone, once no agent it started is installing', async () => {
   const h = await start();
   const local = await window(h);
   const tab = await connect(h.url, h.token, { client: { name: 'pwa', version: '1' } });
@@ -102,11 +102,13 @@ test('the install order reaches this machine\'s window alone, once the agents it
   remote.on('ui.appUpdate', ({ version }) => heard.push({ who: 'member', version }));
   await local.call('core.desktopUpdateReport', { status: offered });
 
-  // An agent whose update runs until the test lets it end.
-  let busy = true;
+  // An agent whose updater runs until the test lets it end. Its update then still waits
+  // for a turn, which the restart hands over: the window does not wait for that.
+  let installing = true;
   const agent = 'agent-under-update' as ProviderId;
   h.core.providers.require = ((id: ProviderId) => ({ id })) as unknown as (id: ProviderId) => ProviderDescriptor;
-  h.core.updates.updating = (id: ProviderId) => id === agent && busy;
+  h.core.updates.updating = (id: ProviderId) => id === agent;
+  h.core.updates.holds = (id: ProviderId | undefined) => id === agent && installing;
 
   const answer = await remote.call('core.updateEverything', { agents: [agent], server: null, app: '2.0.0-beta.2' });
   expect(answer.agents).toEqual([agent]);
@@ -115,7 +117,7 @@ test('the install order reaches this machine\'s window alone, once the agents it
   await Bun.sleep(600);
   expect(heard).toEqual([]);
 
-  busy = false;
+  installing = false;
   await waitFor(() => heard.length > 0);
   await Bun.sleep(100);
   expect(heard).toEqual([{ who: 'window', version: '2.0.0-beta.2' }]);

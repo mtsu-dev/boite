@@ -14,7 +14,7 @@ import { runCli } from '../src/cli.ts';
 import { cliHelp } from '../src/cli-help.ts';
 import type { CoreClient } from '../src/client.ts';
 import { computerUseCall, computerUseHelp } from '../src/desktop/computer-use-cli.ts';
-import { acceptContent, appServerArgs } from '../src/desktop/codex-computer-use/app-server.ts';
+import { acceptContent, appServerConfig } from '../src/desktop/codex-computer-use/app-server.ts';
 import {
   CodexComputerUseDetector, detectCodexComputerUse, MACOS_CLIENT_IN_APP, MACOS_CODEX_PATHS, OPENAI_SIGNER_ORGANIZATION, OPENAI_TEAM_ID,
   SKY_CLIENT_MODULE, SKY_TRANSPORT_MODULE, windowsHelperName, compareVersions, msixRootsScript,
@@ -323,11 +323,10 @@ describe('results', () => {
   });
 
   test('the app-server runs no model and no shell, with Computer Use as its only MCP server', () => {
-    const args = appServerArgs('/tmp/work', '/Apps/Client', '/Apps/codex');
-    expect(args.slice(-2)).toEqual(['app-server', '--stdio']);
-    expect(args).toContain('features.shell_tool=false');
-    expect(args).toContain('model_provider="direct_disabled"');
-    expect(args.find(arg => arg.startsWith('mcp_servers='))).toContain('command = "/Apps/Client", args = ["mcp"]');
+    const config = Bun.TOML.parse(appServerConfig('/tmp/work', '/Apps/Client', '/Apps/codex')) as Record<string, unknown>;
+    expect(config).toMatchObject({ model_provider: 'direct_disabled', web_search: 'disabled', features: { shell_tool: false, unified_exec: false, hooks: false, plugins: false } });
+    expect(config['mcp_servers']).toEqual({ 'computer-use': { command: '/Apps/Client', args: ['mcp'], cwd: '/tmp/work', enabled: true,
+      startup_timeout_sec: 30, tool_timeout_sec: 900, env: { CODEX_CLI_PATH: '/Apps/codex' } } });
   });
 });
 
@@ -339,12 +338,12 @@ function fakeAppServer(dir: string, { procs }: TestCore['core'], endFailures = 0
   const log = join(dir, 'app-server.log');
   const path = join(dir, 'fake-codex.mjs');
   writeFileSync(path, `
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 const LOG = ${JSON.stringify(log)};
 const PNG = ${JSON.stringify(PNG)};
 const note = (value) => appendFileSync(LOG, JSON.stringify(value) + '\\n');
 const send = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
-note({ pid: process.pid, argv: process.argv.slice(2), env: { CODEX_HOME: process.env.CODEX_HOME, HOME: process.env.HOME } });
+note({ pid: process.pid, argv: process.argv.slice(2), env: { CODEX_HOME: process.env.CODEX_HOME, HOME: process.env.HOME }, config: readFileSync(process.env.CODEX_HOME + '/config.toml', 'utf8') });
 const waiting = new Map();
 let attempts = 0;
 let buffer = '';
@@ -519,8 +518,10 @@ describe('boite desktop with Codex Computer Use', () => {
     expect(apps).toMatchObject({ code: 0, out: 'TextEdit\nCalculator\n' });
     const first = logLines(fake.log);
     // A temporary CODEX_HOME, never the user's; then initialize, initialized, one ephemeral thread and the call.
-    const started = first[0] as { argv: string[]; env: { CODEX_HOME: string } };
-    expect(started.argv.slice(-2)).toEqual(['app-server', '--stdio']);
+    const started = first[0] as { argv: string[]; env: { CODEX_HOME: string }; config: string };
+    expect(started.argv).toEqual(['app-server', '--stdio']);
+    // The file in that home is what keeps the app-server without a model, a shell or another MCP server.
+    expect(started.config).toBe(appServerConfig(join(dirname(started.env.CODEX_HOME), 'work'), install.clientPath!, install.codexPath));
     expect(started.env.CODEX_HOME).toContain('boite-codex-cu-');
     expect(first.slice(1).map(message => message['method'])).toEqual(['initialize', 'initialized', 'thread/start', 'mcpServer/tool/call']);
     expect(first[3]).toMatchObject({ params: { ephemeral: true, approvalPolicy: 'never' } });

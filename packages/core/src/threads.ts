@@ -53,7 +53,7 @@ import { ResumePlanner } from './threads/resume.ts';
 import { ThreadTitles } from './threads/retitle.ts';
 import { SideQuestions } from './threads/side-questions.ts';
 import { messagePage, threadSnapshot, type MessagePage } from './threads/snapshot.ts';
-import { checkEffort, checkModel, checkSpeed, defaultModel, selectionFor } from './threads/selection.ts';
+import { checkEffort, checkModel, checkSpeed, defaultModel, selectionFor, type HeldSelection } from './threads/selection.ts';
 import { TurnContexts } from './threads/turn-context.ts';
 import { checkContextOn } from './context-mode.ts';
 import { TurnRunner } from './threads/turn-runner.ts';
@@ -213,9 +213,10 @@ export class ThreadStore {
 
   // -- writes ---------------------------------------------------------------
 
-  createInWorktree(params: CreateParams): Promise<ThreadSummary> { return this.creation.createInWorktree(params); }
-  create(params: CreateParams, placed?: { id: ThreadId; branch: string | null; branchNamingPending?: boolean; parentThreadId?: ThreadId }): ThreadSummary {
-    return this.creation.create(params, placed);
+  /** `held`: the conversation that starts this one, whose own model stays valid (`checkSelection`). */
+  createInWorktree(params: CreateParams, held?: HeldSelection): Promise<ThreadSummary> { return this.creation.createInWorktree(params, true, undefined, held); }
+  create(params: CreateParams, placed?: { id: ThreadId; branch: string | null; branchNamingPending?: boolean; parentThreadId?: ThreadId }, held?: HeldSelection): ThreadSummary {
+    return this.creation.create(params, placed, true, undefined, held);
   }
 
   /**

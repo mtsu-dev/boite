@@ -10,16 +10,32 @@ export const HOOK_OUTCOMES: Record<string, HookOutcome> = {
 
 /** What the agent sees as `clientInfo.name`. */
 export const CLIENT_NAME = 'boite';
-/** Subagents in Boite are Boite conversations; Codex's own `spawn_agent` family stays off. */
 /**
  * `turn/settings/update` changes the effort and the service tier of a running
- * turn, and the app-server refuses it without this feature at launch and the
- * `experimentalApi` capability at `initialize` (codex 0.160.1, where the
- * feature is listed "under development" and cannot be enabled at runtime). An
- * older codex ignores the unknown feature with one `configWarning`.
+ * turn, and the app-server refuses it unless the thread opened with this
+ * feature and `initialize` with the `experimentalApi` capability (codex
+ * 0.160.1, where the feature is listed "under development"). An older codex
+ * ignores the unknown feature with one `configWarning`.
  */
-export const LIVE_TURN_SETTINGS = ['--config', 'features.step_model_switching=true'] as const;
-export const NO_NATIVE_SUBAGENTS = ['--config', 'features.multi_agent=false', '--config', 'features.multi_agent_v2=false'] as const;
+export const LIVE_TURN_SETTINGS = { 'features.step_model_switching': true } as const;
+/** The answer to `initialize`; `userAgent` is `<client>/<version> (<system>)`. */
+export type CodexInitialized = { userAgent?: string } | null;
+/**
+ * The minor of the app-server's `0.<minor>.<patch>`, for a key an older codex
+ * refuses. A version that does not read, or a source build's `0.0.0`, counts as
+ * the newest.
+ */
+export const codexMinor = (answer: CodexInitialized): number => Number(/^[^/]+\/0\.(\d+)\./.exec(answer?.userAgent ?? '')?.[1]) || Infinity;
+/**
+ * Subagents in Boite are Boite conversations; Codex's own `spawn_agent` family
+ * stays off. `agents.enabled` does it for a model whose catalog entry names a
+ * subagent version, as every GPT-6 one does in codex 0.177.4: the feature
+ * switches alone leave it the tools there. Before 0.145 Codex reads that key as
+ * a role and refuses the thread.
+ */
+export const noNativeSubagents = (codex: number): Record<string, boolean> => ({
+  ...(codex < 145 ? {} : { 'agents.enabled': false }), 'features.multi_agent': false, 'features.multi_agent_v2': false,
+});
 
 /**
  * Config overrides every `thread/start`, `thread/resume` and `thread/fork` of a
@@ -40,10 +56,10 @@ export const THREAD_CONFIG = {
 } as const;
 
 /**
- * A title call needs the prompt and nothing else: plugins and apps bring MCP
- * servers of their own, so both stay off for its app-server. These follow the
- * launch args, so they also win over a `features.plugins=true` there. The user's
- * own MCP servers are turned off by name at `thread/start` (`titleTurn`).
+ * Plugins and apps bring MCP servers of their own. Both go off at launch, not
+ * with the thread: the app-server fetches the plugin catalog as it starts.
+ * These follow the launch args, so they also win over a `features.plugins=true`
+ * there. The user's own MCP servers are turned off by name at `thread/start`.
  */
 export const NO_PLUGINS = ['--config', 'features.plugins=false', '--config', 'features.apps=false'] as const;
 
@@ -53,20 +69,32 @@ export const NO_PLUGINS = ['--config', 'features.plugins=false', '--config', 'fe
  * checklist stay. (`features.shell_tool=false` would drop the shell too, which
  * protected execution does; a context mode keeps it.)
  */
-export const NO_OPTIONAL_TOOLS = ['--config', 'web_search="disabled"', ...[
+export const NO_OPTIONAL_TOOLS: Record<string, unknown> = { web_search: 'disabled', ...Object.fromEntries([
   'browser_use', 'browser_use_external', 'computer_use', 'in_app_browser', 'image_generation', 'view_image', 'memories',
-].flatMap(feature => ['--config', `features.${feature}=false`])] as const;
+].map(feature => [`features.${feature}`, false])) };
 
 /**
- * Codex's skills catalog, which goes with the instructions: the user's, the
- * host's and the bundled ones. Codex 0.174.0 reads all three keys.
+ * Codex's skills catalog, which goes with the instructions: the user's and the
+ * host's. The bundled ones are `contextArgs`'s.
  */
-export const NO_SKILLS = ['--config', 'skills.include_instructions=false', '--config', 'skills.bundled.enabled=false',
-  '--config', 'features.skip_host_skill_discovery=true'] as const;
+const NO_SKILLS = { 'skills.include_instructions': false, 'features.skip_host_skill_discovery': true } as const;
 
 /**
- * What a thread in a context mode leaves out on the command line. MCP servers
- * go off by name at `thread/start` (`threadConfig`), plugins and apps here.
+ * What a context mode leaves out on the command line, since the app-server
+ * reads it outside any thread: plugins and apps as it starts, the bundled
+ * skills when it lists the `/name` menu. The rest is `contextConfig`'s.
+ */
+export function contextArgs(mode: ThreadContextMode | null | undefined): string[] {
+  return [
+    ...(!mode || mode.mcp ? [] : NO_PLUGINS),
+    ...(mode?.instructions === false ? ['--config', 'skills.bundled.enabled=false'] : []),
+  ];
+}
+
+/**
+ * What a thread in a context mode leaves out in its own `config`, above the
+ * user's `config.toml` and launch arguments, `--enable` included. MCP servers
+ * go off by name there too (`threadConfig`), plugins and apps in `contextArgs`.
  * Instructions: every folder's AGENTS.md and the skills catalog. The user's
  * global `$CODEX_HOME/AGENTS.md` has no switch, so `instructions` is in the
  * mode's `partly`. A thread with no tool (`TOOL_FREE_CONTEXT`) or `light`'s
@@ -77,15 +105,13 @@ export const NO_SKILLS = ['--config', 'skills.include_instructions=false', '--co
  * AGENTS.md of a folder. The user's global `$CODEX_HOME/AGENTS.md` and skills
  * still reach it (docs/internals/mochis.md#its-brain-and-nothing-else).
  */
-export function contextArgs(mode: ThreadContextMode | null | undefined, mochi = false): string[] {
-  if (!mode && !mochi) return [];
-  return [
-    ...(mode?.hooks !== false && !mochi ? [] : ['--config', 'features.hooks=false']),
-    ...(!mode || mode.mcp ? [] : NO_PLUGINS),
-    ...(mode?.instructions !== false && !mochi ? [] : ['--config', 'project_doc_max_bytes=0']),
-    ...(mode?.instructions === false ? NO_SKILLS : []),
-    ...(mode?.tools?.length === 0 || mode?.partly?.includes('tools') ? NO_OPTIONAL_TOOLS : []),
-  ];
+export function contextConfig(mode: ThreadContextMode | null | undefined, mochi = false): Record<string, unknown> {
+  return {
+    ...(mode?.hooks !== false && !mochi ? {} : { 'features.hooks': false }),
+    ...(mode?.instructions !== false && !mochi ? {} : { project_doc_max_bytes: 0 }),
+    ...(mode?.instructions === false ? NO_SKILLS : {}),
+    ...(mode?.tools?.length === 0 || mode?.partly?.includes('tools') ? NO_OPTIONAL_TOOLS : {}),
+  };
 }
 
 /**

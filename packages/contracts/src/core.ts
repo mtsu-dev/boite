@@ -69,6 +69,8 @@ export interface CoreInfo {
     pluginGrants?: boolean;
     /** `projects.browse` and `projects.add` answer a paired device: the Add a project form works from a phone. */
     deviceProjects?: boolean;
+    /** `agents.settings.apply` answers a paired device, without `value`: a mochi's setting card has its Apply on a phone. */
+    deviceAgentSettings?: boolean;
     /** Shared-project version 1 RPCs and scoped invalidations; absent until all enforcing handlers exist. */
     sharedProjects?: 1;
     /** contacts.sendHuman preserves a contact's human provenance without owner authority. */
@@ -204,7 +206,10 @@ export interface CoreRpcMethods {
   /** Owner only. Stop the way an update does, each running turn ending its tool call first, for the next core to resume; the desktop shell starts that core again. */
   'core.restart': { params: Record<string, never>; result: { ok: true } };
   'core.updateStatus': { params: { refresh?: boolean }; result: ServerUpdateStatus };
-  /** Confirm the version shown to the owner so a stale dialog cannot install another release. */
+  /**
+   * `version` names the offer shown to the owner: any other is refused. When the check that found it is over a minute
+   * old, the core asks the channel again and installs the newest build it can; the status then names that one.
+   */
   'core.updateInstall': { params: { version: string }; result: ServerUpdateStatus };
   'core.updateCancel': { params: Record<string, never>; result: ServerUpdateStatus };
   /**

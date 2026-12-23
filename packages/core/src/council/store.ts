@@ -11,6 +11,7 @@ import { catalog, providersNamed, type ChildRoute } from '../delegation/routes.t
 import { withLoad } from '../threads/records.ts';
 import type { TurnInput } from '../threads/turn-origin.ts';
 import { modelsFor } from '../threads/selection.ts';
+import { defaultSeat } from './default-seat.ts';
 import { clip, endedMessage, hasScoreLine, roundMessage, roundPrompt, scoreOf } from './prompt.ts';
 
 /** What the core keeps beside the council and never sends. */
@@ -271,8 +272,8 @@ export class CouncilStore {
     const requestId = params.requestId === undefined ? null : text(params.requestId, 'requestId', 100);
     const roles = this.#roles(params.roles, models);
     const fingerprint = hash([request, models, effort, timeoutMinutes, roles]);
-    // What the lists are read for: a member's route, and the whole text too when its end may be an effort or part of a model id.
-    const routes = [...new Set(models.flatMap(model => [councilSplitEffort(model)?.model ?? model, model]))];
+    // What the lists are read for: a member's route, and the whole text too when its end may be an effort or part of a model id, which no default's is.
+    const routes = [...new Set(models.flatMap(model => { const route = councilSplitEffort(model)?.model ?? model; return named ? [route, model] : [route]; }))];
     const asked = { parent, request, named, models, routes, roles, timeoutMinutes, effort, requestId, fingerprint };
     if (requestId !== null) {
       const row = this.#core.journal.db.query('SELECT id, fingerprint FROM debates WHERE parent_thread_id = ? AND request_id = ?').get(parent.id, requestId) as { id: string; fingerprint: string } | null;
@@ -289,7 +290,9 @@ export class CouncilStore {
   /**
    * Checks everything, creates the salon and every member's thread in one go,
    * then asks round 1. Routes were read by the RPC (`prepareRoutes`) before this
-   * runs. A route that cannot run refuses the whole council: a member is never replaced.
+   * runs. A route that cannot run refuses the whole council: a member someone
+   * named is never replaced. Only a default member whose model its provider no
+   * longer lists gives its seat to another there (`defaultSeat`), with a warning.
    */
   /** `unread`: the routes whose lists or effort scales `prepareMembers` could not read. */
   start(params: RpcParams<'council.start'>, unread: ReadonlySet<string> = new Set()): Council {
@@ -302,9 +305,11 @@ export class CouncilStore {
       const split = councilSplitEffort(entry);
       const whole = split !== null && catalog(this.#core, parent, true).choices.some(choice => `${choice.providerId}/${choice.model}`.toLowerCase() === entry.toLowerCase());
       const own = split !== null && !whole ? split.effort : null;
-      const model = own === null ? entry : split!.model;
+      const asked = own === null ? entry : split!.model;
+      // A list still owed says nothing about the model: only one that was read moves a default's seat.
+      const model = named || unread.has(asked) ? asked : defaultSeat(this.#core, parent, asked);
       const effort = own ?? shared;
-      const unavailable = (why: string, details: Record<string, string>) => invalidParams(`${what}: ${why}. A council member is never replaced${named ? '' : '; name others with --models'}.`, { field: 'models', ...details });
+      const unavailable = (why: string, details: Record<string, string>) => invalidParams(`${what}: ${why}. ${named ? 'A council member is never replaced' : 'Name the members with --models'}.`, { field: 'models', ...details });
       // A route with a slash is that very provider/model: `antigravity/x` is not `codex/antigravity/x`, which a gateway may list, and `twin/alpha` is not `twin/alpha-next`.
       const head = providersNamed(this.#core, model)?.[0];
       const prefix = model.includes('/') ? head ?? model.slice(0, model.indexOf('/')) : null;
@@ -321,8 +326,9 @@ export class CouncilStore {
       const provider = this.#core.providers.require(resolved.providerId);
       // One level across models that name theirs differently: the strongest not above the one asked, and any other than that is said.
       const levels = modelsFor(provider, resolved.accountId).find(entry => entry.id === resolved.model)?.effort?.levels ?? [];
-      // A level written on the member itself is that level or a refusal; the one shared by all falls to the nearest below.
-      if (own !== null && !levels.some(level => level.id === own)) {
+      if (model.toLowerCase() !== asked.toLowerCase()) warnings.push(`${asked} is not offered here, so ${resolved.name} takes its seat.`);
+      // A level written on a named member is that level or a refusal; a default's own and the one shared by all fall to the nearest below.
+      if (named && own !== null && !levels.some(level => level.id === own)) {
         throw invalidParams(`${what}: ${notRead ?? (levels.length > 0 ? `${resolved.providerId}/${resolved.model} has no ${own} effort; its levels are ${levels.map(level => level.id).join(', ')}` : `${resolved.providerId}/${resolved.model} takes no effort level; name it without :${own}`)}. Nothing was started.`, { field: 'models', model: entry, expected: levels.map(level => level.id).join(', ') });
       }
       const level = levels.some(entry => entry.id === effort) ? effort : councilNearestEffort(levels.map(entry => entry.id), effort);

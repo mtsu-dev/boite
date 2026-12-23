@@ -299,11 +299,20 @@ before it has no `DISPLAY` and skips that file. The same step installs
 desktop` starts a real virtual desktop of its own, runs programs on it and
 stops it. Linux desktop packages build on Ubuntu 22.04,
 setting a glibc 2.35 floor. Both Linux apt steps, these packages and the X11
-capture tools, run `scripts/ci/ubuntu-apt.sh`: it reads only Ubuntu's sources
-and, when a mirror's name does not resolve, as no `ubuntu.com` name did for hours
-on 2026-11-11, tries Ubuntu mirrors on other domains (kernel.org, MIT, dotsrc)
-before Ubuntu's own archive. apt still checks each index against Ubuntu's key,
-and a missing index or a bad signature fails the step.
+capture tools, run `scripts/ci/ubuntu-apt.sh`: it reads only Ubuntu's sources,
+downloads the packages, then installs them. Each apt call has a time limit, and
+the whole script takes at most 195 seconds in the X11 step and 545 in the desktop
+jobs, which set `BOITE_APT_SECONDS`. On 2026-12-22 the logs of the desktop jobs showed
+the image's mirror sending files at a trickle, which apt's own timeout never ends. The
+same slowness likely explains the X11 step that outlasted its job, where `-qq` hid the
+downloads. A stalled download gets a second attempt at the same mirror. If that stalls
+too, or when a mirror's name does not resolve, as no `ubuntu.com` name did for hours on
+2026-11-11, the script tries Ubuntu's own archive, then slower mirrors on other
+domains (kernel.org, MIT, dotsrc) with more time for each download, and moves past
+one that fails. On arm64 Ubuntu's server comes last, since the image already reads it.
+apt checks each index against Ubuntu's key at every mirror. A missing index or a bad
+signature in the image's own sources fails the step, as do an unknown package and an
+installation that exceeds its limit, which is never repeated.
 Portable jobs run Rust tests and installed smoke checks against Debian, extracted AppImage and macOS application bundles.
 These verify startup, UI serving, authenticated RPC and a fixture echo turn
 outside the checkout. Native WebView2 E2E remains Windows-only.
@@ -657,6 +666,15 @@ finish and observe the page's completion request before reading its title.
 Network-diagnostic assertions wait for the asynchronous response event, which
 DOM readiness does not include. Desktop-host fixtures close Chromium and remove
 their profiles when setup fails, and register cleanup before returning a host.
+They refuse downloads: with one still running, Chrome on macOS answers
+`Browser.close`, then waits in a native dialog and ignores SIGTERM. A Chromium
+still up after 10 s gets SIGKILL.
+The one a test stops with SIGSTOP leads a session of its own: on a Mac runner
+the tests share a process group with GitHub's agent, and Git's background
+maintenance, started by a fixture's commit, leaves that group with `setsid`. The
+first time, macOS sees the group orphaned and, if a member is stopped, sends
+SIGHUP to all of it. The runner is gone, and its job stays open with no log
+until 5 minutes past its limit (six Intel jobs of `main`, 2026-12-22).
 The command/dialog scenario prints a bounded, content-free CDP timing trace only
 on failure, retaining the original error and restoring its observers afterward.
 Fold-reveal coverage includes lazy rows arriving after the opening animation;

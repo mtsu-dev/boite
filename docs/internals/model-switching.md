@@ -25,8 +25,8 @@ Checked on 2026-10-07. Claude CLI 2.1.291: the tool hooks of the same turn
 reported the new effort, and answers went from `fast` to `standard` after the
 switch off. Codex 0.160.1, against an endpoint that records requests: the
 second request of the turn carried the new `reasoning.effort` and
-`service_tier`. Codex needs the `step_model_switching` feature at launch and
-the `experimentalApi` capability, which Boite sets; a Codex without them
+`service_tier`. Codex needs the `step_model_switching` feature on the thread
+and the `experimentalApi` capability, which Boite sets; a Codex without them
 refuses once and keeps the next-turn behaviour. OpenCode 1.18.35 answered the
 option change during a tool call and finished its prompt. pi was read in
 source (`pi-agent-core` 1.0.4), not run. Grok takes its effort inside
@@ -138,12 +138,19 @@ The composer remembers the last selection on the same account. Existing
 threads keep their selection. A first send probes the account when needed.
 The retired per-provider overrides have no effect on a new draft.
 
-Before the first choice, Claude starts on Opus 5.5 at high effort, Codex
+Before the first choice, Claude starts on Opus 5.6 at medium effort, Codex
 on GPT 6.3 Astra at medium and Grok on Grok 4.7 at high (`BUILT_IN_MODELS` in
 `packages/ui/src/lib/model-defaults.ts`). Each built-in entry carries the
 effort scale its agent reported, so the composer offers reasoning levels
 before the account's catalog is read; the catalog's entry replaces it once it
-arrives.
+arrives. Claude then takes the default level of that entry, which
+[follows Claude Code](providers.md#the-models-probe).
+
+A model or a level somebody chose is never moved to a new built-in one: a
+client keeps its last selection, and threads, subagent profiles, routines and
+mochis keep theirs. A saved selection on a former built-in model
+(`FORMER_BUILT_IN_MODELS`) moves to its replacement only once the account's
+catalog no longer lists it, and keeps its level when the replacement has it.
 
 ## Picker and favorites
 
@@ -258,7 +265,10 @@ filtered before deduplication so they cannot hide the named Opus row or its Fast
 capability. Native discovery replaces the descriptor list rather than adding
 older descriptor ids. Models without an explicit legacy classification stay in
 the main list, including models found on a manual refresh; the legacy submenu
-appears only when the list contains explicitly classified legacy entries.
+appears only when the list contains explicitly classified legacy entries. A
+Claude model a conversation kept after the CLI's list dropped it is one: the
+core [reads its own row](providers.md#the-models-probe), so its effort still
+changes there, and an agent may change the effort of a conversation on it.
 Capabilities absent from native discovery remain absent instead of inheriting
 another model's settings.
 

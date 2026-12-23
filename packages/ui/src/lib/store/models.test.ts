@@ -147,6 +147,10 @@ test('a list that drops a model keeps the effort attempts of the account; one th
   expect(cache.effortAttempts.has(`${key}::kept`)).toBe(true);
   cache.takeProbed(key, [{ id: 'kept', name: 'Kept' }]);
   expect(cache.effortAttempts.has(`${key}::kept`)).toBe(false);
+  // An account that changed loses what the core read for it, a model asked for alone included.
+  cache.effortAttempts.add(`${key}::former`).add('claude::acc-2::former');
+  cache.dropProbes('acc-1');
+  expect([...cache.effortAttempts]).toEqual(['claude::acc-2::former']);
 });
 
 test('a look asks nothing for an account that is signed out or failing', () => {

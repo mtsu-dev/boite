@@ -667,7 +667,7 @@ function chipText(testid: string): string | null {
 async function openDraft(): Promise<void> {
   query<HTMLButtonElement>('[data-testid=new-thread]').click();
   await waitFor(() => store.draft !== null);
-  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Opus 5.5') === true);
+  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Opus 5.6') === true);
   // The built-in default shows its scale before discovery; wait for the account's own catalog.
   await waitFor(() => { const choice = store.defaultChoice(); return !!choice && store.modelsOf(choice.providerId, choice.accountId).length > 0; });
 }
@@ -690,6 +690,21 @@ test('the reasoning chip reads the model default level and saves the pick on the
   // The effort chip names the live level; the model chip names the model alone.
   await waitFor(() => chipText('composer-effort') === 'Effort Low');
   expect(query('[data-testid=composer-picker]').textContent).not.toContain('Low');
+});
+
+test('a conversation on a Claude model the list no longer has keeps it, and its level still changes', async ({ app: _app }) => {
+  // The demo list has no Opus 5.4: Claude Code runs it, and names it once launched on it.
+  const thread = await store.client!.call('threads.create', { projectId: store.projects[0]!.id, title: 'Former model', providerId: 'claude', accountId: 'a-claude-main', model: 'claude-opus-5-6' });
+  fakeCore(store.core!.coreId!)!.thread(thread.id).model = 'claude-opus-5-4';
+  await store.open(thread.id);
+  await waitFor(() => effortChip() !== null);
+  expect(query('[data-testid=composer-picker]').textContent).toContain('Opus 5.4');
+
+  await openEffort();
+  query<HTMLButtonElement>('[data-testid=composer-effort-menu] [data-value=low]').click();
+  await waitFor(() => store.openThread?.effort === 'low');
+  expect(store.openThread?.model).toBe('claude-opus-5-4');
+  await waitFor(() => chipText('composer-effort') === 'Effort Low');
 });
 
 test('picking the model already ticked keeps the level picked for it on a thread', async ({ app: _app }) => {
@@ -716,8 +731,8 @@ test('picking the model already ticked in a draft keeps the level picked for it'
   query<HTMLButtonElement>('[data-testid=composer-effort-menu] [data-value=xhigh]').click();
   await waitFor(() => chipText('composer-effort') === 'Effort Extra high');
   inPicker('composer-picker-menu');
-  await waitFor(() => document.querySelector('[data-testid=composer-picker-menu] [data-model="claude-opus-5-5"]') !== null);
-  query<HTMLButtonElement>('[data-testid=composer-picker-menu] [data-model="claude-opus-5-5"]').click();
+  await waitFor(() => document.querySelector('[data-testid=composer-picker-menu] [data-model="claude-opus-5-6"]') !== null);
+  query<HTMLButtonElement>('[data-testid=composer-picker-menu] [data-model="claude-opus-5-6"]').click();
   await waitFor(() => document.querySelector('[data-testid=composer-picker-menu]') === null);
   expect(chipText('composer-effort')).toBe('Effort Extra high');
 });
@@ -739,14 +754,14 @@ test('a level that would rebuild a long thread\'s cache shuts the slider first, 
 test('the reasoning chip remembers the level a draft picks', async ({ app: _app }) => {
   await openDraft();
   await waitFor(() => effortChip() !== null);
-  expect(chipText('composer-effort')).toBe('Effort High');
+  expect(chipText('composer-effort')).toBe('Effort Medium');
   await openEffort();
   expect(effortRows()).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultrathink']);
 
   query<HTMLButtonElement>('[data-testid=composer-effort-menu] [data-value=xhigh]').click();
   await waitFor(() => store.prefs.effort === 'xhigh');
   expect(JSON.parse(window.localStorage.getItem(PREFS_STORAGE_KEY) ?? 'null')).toMatchObject({
-    model: 'claude-opus-5-5',
+    model: 'claude-opus-5-6',
     effort: 'xhigh'
   });
   await waitFor(() => chipText('composer-effort') === 'Effort Extra high');
@@ -815,9 +830,10 @@ test('a first run shows the model, reasoning and permission chips at their defau
   work.load();
   await mountOnFake();
   store.startDraft('p-boite');
-  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Opus 5.5') === true);
+  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Opus 5.6') === true);
   // The calm preset hides nothing from the bar: every chip is there at the model's default.
   await waitFor(() => effortChip() !== null);
+  expect(chipText('composer-effort')).toBe('Effort Medium');
   // The built-in entry shows the scale at once; the account's catalog adds the fast mode.
   await waitFor(() => store.modelOf(store.defaultChoice())?.speeds !== undefined);
   // Three chips in a row, each reading its value at rest.
@@ -832,7 +848,7 @@ test('a first run shows the model, reasoning and permission chips at their defau
   expect(document.querySelector('[data-testid=composer-pin-effort]')).toBeNull();
 
   await openEffort();
-  // Opus 5.5 has a fast mode: its bolt sits in the slider's heading, before the level.
+  // Opus 5.6 has a fast mode: its bolt sits in the slider's heading, before the level.
   const heading = query('[data-testid=composer-effort-menu] .heading');
   expect(heading.firstElementChild?.getAttribute('data-testid')).toBe('effort-speed');
   expect(document.querySelector('[data-testid=effort-fast-mark]')).toBeNull();

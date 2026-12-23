@@ -1397,7 +1397,23 @@ a Job Object and in the trace like any other, then asks the protocol's own quest
   `strictMcpConfig` with no servers so it starts none of the user's MCP servers
   (an empty `mcpServers` alone passes no flag). The CLI quota read, titles and
   side questions do the same. Effort levels, adaptive
-  thinking and Fast support come from each returned model. Descriptor effort
+  thinking and Fast support come from each returned model. No row says which
+  level the CLI starts on, so Boite marks as default the one Claude Code applies
+  with no setting: `medium` from Opus 5.5, Sonnet 5.5 and Fable 5.2 on and on
+  Haiku 5.5, `high` on earlier versions (`claudeStartLevels` in
+  `drivers/model-capabilities.ts`, read from Claude Code 2.1.355's
+  `applied.effort` on 2026-12-22). A default the row or the gateway announces
+  wins, and a model without that level starts on one it has. The CLI still runs
+  models its list dropped, as 2.1.355 did with Opus 5.5 and Sonnet 5.5, and
+  names one only when launched on it. For the model a conversation is already
+  on, `threads.update` and `agent.model` (a new effort or speed,
+  `readHeldModel`) and that conversation's composer therefore ask for one more
+  launch (`providers.probe` with `model`, `readClaudeModel`), and its row joins
+  the account's list as `legacy`, through later refreshes. A gateway that lists
+  the model without its levels gets them from that row, which is then no
+  `legacy` one. Such a launch adds a
+  row for any id, so a newly picked model, or the one a draft remembers, is
+  never looked up that way: it must be in the list. Descriptor effort
   controls stay hidden until that account has answered. Once answered, the
   probe and the quota read end the prompt stream, which closes the CLI's stdin,
   and give it up to 30 seconds to exit before the stop (`ProbeContext.letExit`).
@@ -1629,7 +1645,8 @@ reach the caller, and the next request for that account can proceed.
 Every list an account answers is also saved in the journal
 (`providers/saved-catalogs.ts`), under a hash of the descriptor, the resolved
 executable, the account's gateway settings and its status, identity and
-isolation folder. When the account has not answered since the core started, or
+isolation folder. A Claude list saved while Boite started every model at `high`
+is read again. When the account has not answered since the core started, or
 since a reload or an account change dropped its list, a probe with no `refresh`
 and no `model`, on a provider turned on, returns the saved list at once if that
 hash still matches, and a `refresh` read starts behind it; its answer reaches
@@ -1656,6 +1673,10 @@ A probe that finds no executable, whose agent dies or that runs past
 twenty seconds, thirty for pi, throws with the reason and caches nothing. `threads.create` and
 `threads.update` accept what the last probe listed on top of the descriptor's; a
 model nobody probed is refused, saying to open the picker.
+A model the agent stopped listing stays valid for a conversation already on it
+(Claude Code 2.1.355 no longer lists Opus 5.5): its queued prompts, the subagents
+and the threads its agent starts without naming a model keep it, with its effort
+(`checkSelection` in `threads/selection.ts`). Choosing it anew is refused.
 
 A probed scale lives in memory. After a core restart a thread may carry an
 effort whose scale is not read yet: `turns.start` lets it through, because it
@@ -1686,6 +1707,14 @@ sets `suppressAlwaysAllowRule`; a hook's ask does not. `drivers/claude/permissio
 denies the first kind without a card, with the CLI's `decisionReason`, which
 names the safe form, so the agent retries it. A hook's ask and an ask rule of
 the user's settings (`matchedAskRule`) keep their card.
+
+A user who turns on Claude Code's own sandbox in their settings gets two kinds
+of requests (CLI 2.1.355 on Linux, 2026-12-22). A site outside the allowed ones
+reaches the permission callback as `SandboxNetworkAccess` while the command
+waits, so it is a card like any other; in Auto the CLI opens it without asking.
+A path under `sandbox.filesystem.ask` never reaches the callback, nor a dialog
+kind the SDK documents: it stays closed, and the tool result tells the agent
+that no one allowed it. The user opens the path from Claude Code's settings.
 
 Protected shared work adds an immutable file/tool capability to the host-selected
 mode and account. Claude removes native tools and user MCP/plugins/hooks and
@@ -2193,6 +2222,34 @@ history, makes `thread/resume` answer `session <id> is archived`. Boite then cal
 `thread/unarchive` on it and resumes once more, so the thread keeps its native
 history instead of failing every turn. A rollout that is gone is different: the
 turn starts a new native thread and carries the conversation in its prompt.
+
+#### Codex settings
+
+Codex 0.175.0 deprecated `-c`/`--config` and froze the keys it takes. Boite
+never writes the user's `config.toml`, whose values stand wherever Boite sets
+nothing, so its own settings go to one of these places:
+
+| Where | What | Why there |
+| --- | --- | --- |
+| `config` of `thread/start`, `thread/resume` and `thread/fork` | `tools.update_plan.enabled`, the MCP startup grace, live turn settings, native subagents off, Codex's background compaction, the [context mode](context-modes.md), and a title's or a translation's own switches | Codex layers it above `config.toml` and the launch arguments, `--enable` included. An ordinary conversation starts a bare `codex app-server`. |
+| `--config` at launch | `features.plugins=false` and `features.apps=false` | The app-server fetches the plugin catalog as it starts, before any thread. |
+| `--config` at launch | `skills.bundled.enabled=false` | `skills/list`, the `/name` menu, reads no thread. |
+| `--config` at launch, with `--strict-config` | Protected execution (`drivers/codex/protected.ts`) | Its limits hold for the whole process, and an unknown key stops it. |
+| `--config` at launch | The subscription proxy's `model_providers` entry | `model/list`, the sign-in check and the provider a resumed thread must match read it from the process. Addresses only: the key stays in the environment. |
+| `config.toml` of a private, temporary `CODEX_HOME` | [Computer Use](desktop.md) on macOS | That home is Boite's own, readable by its user alone. |
+
+The process that sets up a fork runs no turn and opens it without the live turn
+settings, the compaction percentage or the rest of the context mode: the fork
+gets them when it resumes in its own app-server.
+
+A Codex refuses a thread whose `config` it cannot read. Two keys therefore wait
+for the version `initialize` reports: `agents.enabled` from 0.145.0 and the
+background compaction percentage from 0.163.0. An older one keeps the
+`features.multi_agent*` switches and the core's own background copy.
+
+`config/read` answers with `config.toml` and the launch arguments only, so a
+thread's settings show in the requests Codex sends, not there. `hooks/list`
+too: a conversation that runs no hook does not ask for the skipped ones.
 
 The app-server that writes a title or a branch name starts with
 `features.plugins=false` and `features.apps=false`, reads the effective

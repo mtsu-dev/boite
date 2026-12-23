@@ -27,6 +27,9 @@ export function turnError(turn: CodexTurn, params: Record<string, unknown>): voi
   else if (info !== undefined && info !== null) turn.lastErrorInfo = info;
 }
 
+/** Spend caps (0.179), of an API key, its project or its organization, or a gateway's. Codex never retries them and names no reset. */
+const SPEND_LIMITS = new Set(['apiKeySpendLimitExceeded', 'projectSpendLimitExceeded', 'organizationSpendLimitExceeded', 'gatewaySpendLimitExceeded']);
+
 /**
  * What a failed Codex turn says about availability. The code is the source;
  * the sentences are the ones the agent writes for those codes, for a failure
@@ -35,11 +38,14 @@ export function turnError(turn: CodexTurn, params: Record<string, unknown>): voi
 export function codexRefusal(info: unknown, message: string | undefined, resetsAt: number | null, model: string | null = null): TurnRefusal | undefined {
   const code = errorCodeOf(info);
   if (code === 'serverOverloaded' || /\bSelected model is at capacity\b/i.test(message ?? '')) return { kind: 'capacity' };
-  const isLimit = code === 'usageLimitExceeded'
+  // No time is read from a spend cap's `message`: a gateway's is its administrator's own words, and for the others Codex writes a fixed sentence.
+  const spendLimit = code !== null && SPEND_LIMITS.has(code);
+  const isLimit = spendLimit
+    || code === 'usageLimitExceeded'
     || code === 'usage_limit_exceeded'
     || /\bYou(?:'ve|\u2019ve|\s+have)\s+hit\s+your\s+usage\s+limit\b/i.test(message ?? '')
     || isGatewayUsageLimitText(message, httpStatusOf(info));
-  if (isLimit) return { kind: 'usage-limit', resetsAt: resetsAt ?? parseUsageLimitReset(message), ...(model === null ? {} : { model }) };
+  if (isLimit) return { kind: 'usage-limit', resetsAt: resetsAt ?? (spendLimit ? null : parseUsageLimitReset(message)), ...(model === null ? {} : { model }) };
   return undefined;
 }
 

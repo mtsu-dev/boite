@@ -141,13 +141,17 @@ How each one does it:
   so keeping one keeps the three. Version 2 still sends a denied tool's
   schema to the model, so it keeps every tool. Protected execution has its
   own shadow configuration and ignores the mode.
-- **Codex** (`contextArgs` in `drivers/codex/protocol.ts`): instructions through
+- **Codex** (`contextConfig` and `contextArgs` in `drivers/codex/protocol.ts`):
+  the mode goes in the thread's own
+  [`config`](providers.md#codex-settings), and on the command line only what
+  the app-server reads outside a thread. Instructions through
   `project_doc_max_bytes=0` and the skills switches
-  (`skills.include_instructions=false`, `skills.bundled.enabled=false`,
-  `features.skip_host_skill_discovery=true`). The user's global
+  (`skills.include_instructions=false`, `features.skip_host_skill_discovery=true`,
+  and `skills.bundled.enabled=false` at launch). The user's global
   `$CODEX_HOME/AGENTS.md` has no switch and stays, hence `partly`. MCP servers
-  go off by name at `thread/start` and plugins and apps on the command line.
-  Hooks through `features.hooks=false`. Codex 0.174.0 applies a launch
+  go off by name in the thread's `config`, plugins and apps at launch.
+  Hooks through `features.hooks=false`. The thread's `config` beats a launch
+  argument's `--enable`, unlike `--config`: Codex 0.174.0 applies a launch
   argument's `--enable` after every `--config`, so a feature the user enables
   there and Boite's own arguments turn off also gets `--disable`
   (`overUserEnables`), only then, since `--disable` of a feature an older
@@ -180,7 +184,7 @@ provider reported, in this repository's root:
 | Provider | Full | Light | Saved | Date | Command |
 | --- | --- | --- | --- | --- | --- |
 | Claude Haiku (Windows) | 34.9k | 12.7k | 22.2k | 2026-10-13 | `/context` at startup |
-| Codex 0.174.0 (ChatGPT plan) | 24,343 | 15,926 | 8,417 | 2026-12-08 | `codex exec --json` with `light`'s `contextArgs` and the user's three MCP servers off |
+| Codex 0.174.0 (ChatGPT plan) | 24,343 | 15,926 | 8,417 | 2026-12-08 | `codex exec --json` with `light`'s settings, all as `--config` arguments then, and the user's three MCP servers off |
 
 The Codex `light` turn still carries the 14 KB global `AGENTS.md` of the
 machine it ran on. pi, OpenCode and Antigravity were not measured: pi was not

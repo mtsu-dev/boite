@@ -204,8 +204,23 @@ update command and another unmanaged core's tip points to this guide. A core pre
 
 The server checks eight seconds after startup, then every six hours. An owner
 client that connects, or whose window is shown again, asks it to check at once
-when its last check is more than 15 minutes old; a download, a wait or a
-failure is left as it is. It follows
+when its last check is more than 15 minutes old; an offer, a download, a wait
+or a failure is left as it is.
+
+An install goes straight to the newest build. When the check that found the
+offer is more than a minute old, the core asks the channel again before it
+downloads, for 10 seconds at most, and installs what it finds: the request can
+name 2.0.1 and the status then says 2.0.2. Installing the version shown, then
+finding the next one at the restart, once stopped a server twice in two
+minutes and copied its data twice. The offer in hand installs when the channel
+does not answer in time, answers an error, or names nothing better: a build
+that cannot read the data, an older one or none. The channel's feed only moves
+forward, so an older answer comes from a cache behind it; a release withdrawn
+from GitHub has no archive left, and its download fails with the server still
+running. Cancel works during that check, and a change of channel is refused as
+during the download. The Android server asks its controller the same way.
+
+The server follows
 its [channel](#update-channel): it reads the channel's tag from the desktop
 feed (`desktop-feed-<channel>` branch, moved by `scripts/ci/desktop-feed.ts`),
 then that release, and reads GitHub's release listing, 20 releases a page,
@@ -219,8 +234,9 @@ wait can be cancelled. An idle server installs through the idle gate. A busy
 one hands its turns to the next core at once, as a desktop update does
 ([restart handoff](restart-handoff.md)): each running turn ends its tool call,
 30 seconds at most, queued turns stay queued, and all resume after the
-restart. Only an agent install under way holds it, since the restart would
-replace the core under a half-written agent. Waiting for idle instead held a
+restart. Only an agent updater that runs holds it, since the restart would
+cut a half-written install; an agent update that still waits for a turn goes
+to the next core ([agent updates](agent-updates.md#restarts)). Waiting for idle instead held a
 machine with an agent working for hours on "Waiting for work to finish" for
 good.
 
@@ -283,9 +299,12 @@ update as if nothing had happened; a newer version replaces it. The rejected dat
 the snapshot left out, which move back with the restored data.
 Pairings and conversations survive; clients reconnect normally.
 Backups remain private beside the installation as `.boite-backup-<id>`, each
-with a `backup.json` naming its installation. A successful update keeps its
-own and the newest older one of the same installation that still holds a
-complete snapshot, and deletes that installation's older ones. It never
+with a `backup.json` naming its installation. A successful update keeps only
+its own: once the new version answered its health check, it deletes the older
+complete ones of the same installation. An update that fails or is killed
+deletes none of them. The job runs the replaced version's code, so this rule
+applies from the first update that a core with it starts; earlier cores kept
+the newest older one too. It never
 touches a backup another installation in the same folder made, or one without
 that marker, older releases' included: remove those by hand.
 Failure artifacts also remain for diagnosis; inspect them before removing them.
@@ -533,6 +552,7 @@ Restart=on-failure
 RestartSec=5
 KillMode=mixed
 TimeoutStopSec=60
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target
@@ -546,7 +566,10 @@ leaves the group on purpose (a daemon calling `setsid`) escapes it, and a core
 killed hard leaves the groups it started running. Stopping the unit still reaps
 them: `KillMode=mixed` sends `SIGTERM` to the core alone, then ends whatever is
 left in the service's cgroup once the core exited or `TimeoutStopSec` passed.
-Never set `KillMode=process`, which leaves them running.
+Never set `KillMode=process`, which leaves them running. `OOMPolicy=continue`
+keeps the unit up when the kernel kills one of its processes for memory: with
+systemd's default, `stop`, the core and every agent outside the
+[keeper](keeper.md) would end with it.
 
 `systemctl --user restart boite` is how an update is installed: replace the
 files, then restart. On `SIGTERM` the core starts a

@@ -1211,6 +1211,20 @@ test('fake probes expose distinct OpenCode, Codex, pi, Grok, Muse and Antigravit
   expect(new Set([...catalogs.values()].map((models) => JSON.stringify(models))).size).toBe(6);
 });
 
+test('a council without members runs as in the core: a default model its agent does not list gives its seat away, one that was named refuses', async ({ createClient }) => {
+  vi.useFakeTimers();
+  const client = await createClient({ delayMs: 0 });
+  const settled = async <T>(pending: Promise<T>): Promise<T> => (await Promise.all([pending, vi.runAllTimersAsync()]))[0];
+  await client.call('providers.install', { providerId: 'antigravity' });
+  await vi.runAllTimersAsync();
+  for (const [providerId, accountId] of [['claude', 'a-claude-main'], ['codex', 'a-codex'], ['antigravity', 'a-antigravity']] as const) await settled(client.call('providers.probe', { providerId, accountId }));
+  const { id: threadId } = await settled(client.call('threads.create', { projectId: 'p-boite', providerId: 'claude', accountId: 'a-claude-main', model: 'claude-opus-5-6' }));
+  const council = await settled(client.call('council.start', { threadId, request: 'Review the cache plan.' }));
+  expect(council.members.map((member) => `${member.providerId}/${member.model}`)).toEqual(['claude/claude-opus-5-6', 'codex/codex-demo', 'antigravity/antigravity-demo']);
+  expect(council.warnings).toContain('codex/gpt-6.3-astra is not offered here, so Codex demo model takes its seat.');
+  await expect(client.call('council.start', { threadId, request: 'Again.', models: ['codex/gpt-6.3-astra', 'claude/claude-opus-5-6'] })).rejects.toThrow('A council member is never replaced');
+});
+
 test('fake probes use descriptor models for protocols without probing', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
   const { loaded } = await client.call('providers.list', {});

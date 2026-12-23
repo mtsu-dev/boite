@@ -166,7 +166,8 @@ fn request_shutdown(path: &str, port: u16, token: &str, pid: u32) -> Result<Admi
 }
 
 /// Cancellation and each admission request share the mutex. Once committed, cancellation is too late.
-/// A core with the handoff commits on the first request, busy or not; an older one is polled until idle.
+/// A core with the handoff commits on the first request, busy or not, unless an agent's updater runs:
+/// it is asked again until that ends. An older one is polled until idle.
 /// `idle_only`, for an install nobody asked for now, skips the handoff and asks for the idle stop
 /// once: a busy core keeps running and the answer is false. `still` checks
 /// visibility and policy again immediately before every stop request.
@@ -189,7 +190,12 @@ pub(crate) fn stop_for_update(directory: &Path, control: &Mutex<InstallState>, i
         if handoff {
             match request_shutdown("/shutdown-for-update", core.port, &core.token, pid)? {
                 Admission::Accepted => {}
-                _ => { handoff = false; continue; }
+                Admission::Busy => {
+                    drop(state);
+                    std::thread::sleep(Duration::from_millis(250));
+                    continue;
+                }
+                Admission::Unsupported => { handoff = false; continue; }
             }
         } else {
             match request_shutdown("/shutdown-if-idle", core.port, &core.token, pid)? {
@@ -221,13 +227,14 @@ mod tests {
     use std::sync::Arc;
 
     const SCRIPT: &str = r#"
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 const [dir, mode] = process.argv.slice(2);
 const server = Bun.serve({ hostname:'127.0.0.1', port:0, fetch(request) {
  const url = new URL(request.url);
  if (url.pathname === '/health') return Response.json({ok:true,pid:process.pid,version:'test'});
  if (url.pathname === '/shutdown-for-update') {
-  if (mode !== 'handoff') return new Response('missing',{status:404});
+  if (mode === 'updater' && !existsSync(`${dir}/updated`)) { writeFileSync(`${dir}/refused`,''); return new Response('an agent updater is running',{status:409}); }
+  if (mode !== 'handoff' && mode !== 'updater') return new Response('missing',{status:404});
   setTimeout(() => process.exit(0),300);
   return Response.json({ok:true,pid:process.pid},{status:202});
  }
@@ -295,6 +302,28 @@ const server = Bun.serve({ hostname:'127.0.0.1', port:0, fetch(request) {
         assert_eq!(result.unwrap_err(), "installer did not launch");
         assert!(state.finish(), "a failed installer launch must recover the dead webview");
         assert!(!state.finish());
+    }
+    #[test]
+    fn a_core_whose_agent_updater_runs_is_asked_for_the_handoff_again() {
+        let _guard = crate::process_test_guard();
+        let mut fixture = Fixture::new("agent-updater", "updater");
+        let control = Arc::new(Mutex::new(InstallState::Waiting));
+        let (done, stopped) = std::sync::mpsc::channel();
+        let other = control.clone(); let directory = fixture.directory.clone();
+        std::thread::spawn(move || { let _ = done.send(stop_for_update(&directory, &other, false, || Ok(true), || {})); });
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !fixture.directory.join("refused").exists() {
+            assert!(std::time::Instant::now() < deadline, "the handoff was never asked for");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(fixture.child.try_wait().unwrap().is_none());
+        // Turns still run once the updater ended: an idle stop would never come.
+        std::fs::write(fixture.directory.join("updated"), "").unwrap();
+        let answer = stopped.recv_timeout(Duration::from_secs(5));
+        if answer.is_err() { *control.lock().unwrap() = InstallState::Cancelled; }
+        assert_eq!(answer, Ok(Ok(true)));
+        assert_eq!(fixture.child.wait().unwrap().code(), Some(0));
+        assert!(*control.lock().unwrap() == InstallState::Committed);
     }
     #[test]
     fn cancellation_leaves_a_busy_core_running() {

@@ -88,8 +88,8 @@ async function worktreeOn() {
 // composer's own controls, which the heading no longer repeats.
 test('the draft composer follows worktree, permissions, model and effort on desktop and phone', async () => {
   await page.click(id('new-thread'));
-  await page.waitFor(`document.querySelector('${id('draft-sentence')}') && document.querySelector('${id('composer-picker')}')?.textContent.includes('Opus 5.5')`);
-  expect(await page.evaluate<string>(`document.querySelector('${id('draft-sentence')}').textContent`)).not.toContain('Opus 5.5');
+  await page.waitFor(`document.querySelector('${id('draft-sentence')}') && document.querySelector('${id('composer-picker')}')?.textContent.includes('Opus 5.6')`);
+  expect(await page.evaluate<string>(`document.querySelector('${id('draft-sentence')}').textContent`)).not.toContain('Opus 5.6');
   await toggleWorktree();
   await page.click(id('composer-mode'));
   await page.click(`${id('composer-mode-menu')} [data-value="bypassPermissions"]`);
