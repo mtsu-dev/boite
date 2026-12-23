@@ -29,6 +29,15 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 base64.workspace = true
+windows = { version = "0.62", features = [
+  "Graphics_Capture",
+  "Graphics_DirectX_Direct3D11",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_System_WinRT_Direct3D11",
+  "Win32_System_WinRT_Graphics_Capture",
+] }
 windows-sys = { version = "0.61", features = [
   "Wdk_System_SystemServices",
   "Wdk_System_Threading",
@@ -39,6 +48,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_Storage_FileSystem",
   "Win32_Storage_Xps",
   "Win32_System_Console",
+  "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_IO",
   "Win32_System_JobObjects",
   "Win32_System_LibraryLoader",

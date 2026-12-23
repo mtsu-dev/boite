@@ -6,6 +6,7 @@ pub mod computer;
 pub mod desktop;
 mod files;
 mod firewall;
+mod frames;
 mod group;
 pub mod machine;
 mod processes;
