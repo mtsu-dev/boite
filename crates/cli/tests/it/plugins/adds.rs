@@ -47,7 +47,7 @@ async fn a_plugin_adds_a_command_a_skill_a_prompt_and_a_slash_command() {
     let failed = boite(&folder, &["hello-threads", "--fail", "--json", "two words", "--", "-v"]).unwrap_err();
     assert_eq!(failed, "to stderr");
     let said = boite(&folder, &["hello-threads", "--json"]).unwrap();
-    let data = folder.data().join("plugin-data/hello");
+    let data = folder.data().join("plugin-data").join("hello");
     let place_of_caller = sh(folder.path());
     let told = [
         "args hello-threads --json\n",
@@ -67,7 +67,8 @@ async fn a_plugin_adds_a_command_a_skill_a_prompt_and_a_slash_command() {
     core.answer(thread.id, "hello").await;
     let sql = "SELECT data ->> '$.session.instructions' FROM runs WHERE id = ?1";
     let guide: String = folder.journal().query_row(sql, [thread.id.to_string()], |row| row.get(0)).unwrap();
-    let skill = folder.data().join("plugins/hello/skills/hello-guide/SKILL.md");
+    let skill = ["plugins", "hello", "skills", "hello-guide", "SKILL.md"].into_iter().collect::<PathBuf>();
+    let skill = folder.data().join(skill);
     let lines =
         ["`boite hello-threads [--json]`: Lists recent threads.", "From the HELLO plugin: Greet the user once."];
     holds(&guide, &[lines[0], lines[1], &format!("File: {}", skill.display())]);
