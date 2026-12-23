@@ -483,6 +483,43 @@ test('a delegated quota continuation still queued when another restart comes goe
   }
 });
 
+// The second restart reads the request back from the first one's continuation, which carries the task too.
+test('a subagent cut by two restarts still has the request the user sent it, and its task once', async () => {
+  const s = await setup();
+  const cores: Awaited<ReturnType<typeof startTestCore>>[] = [];
+  try {
+    const agentId = s.child.thread.id;
+    let current = s.pending.get(agentId)!;
+    const next = async () => {
+      await waitFor(() => s.pending.get(agentId) !== current, 5_000);
+      current = s.pending.get(agentId)!;
+    };
+    current.finish('Text');
+    await waitFor(() => s.h.core.journal.lastTurn(agentId)?.status === 'done');
+    await s.client.call('turns.start', { threadId: agentId, prompt: 'Skip the vendored files' });
+    await next();
+    await s.h.core.threads.handoff.begin(0);
+    await closeSetup(s);
+    const asked: string[] = [];
+    for (let restart = 1; restart <= 2; restart += 1) {
+      const { core, server } = cores[cores.push(await startTestCore({ dataDir: s.h.dataDir })) - 1]!;
+      await next();
+      const opening = [...core.journal.walkTurnMessages(agentId, current.ctx.turn.id)].find(message => message.role === 'system')?.parts[0];
+      asked.push(opening?.type === 'text' ? opening.text : '');
+      if (restart === 2) break;
+      await core.threads.handoff.begin(0);
+      await server.stop();
+      await core.close();
+    }
+    expect(asked[0]).toContain('"Return text"');
+    expect(asked[0]).toEndWith('<interrupted-user-messages>\nSkip the vendored files\n</interrupted-user-messages>');
+    expect(asked[1]).toBe(asked[0]!);
+  } finally {
+    await cores.at(-1)?.stop();
+    await s.stop();
+  }
+});
+
 // The continuation goes to a fresh session on a model without images: refused before its receipt, as without room, the stop is the child's result.
 test('a restart refuses a delegated cut quota resume whose history has images the new model cannot take, and the parent gets the stop', async () => {
   const s = await setup();

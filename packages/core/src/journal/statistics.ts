@@ -9,18 +9,24 @@ import type { Database } from 'bun:sqlite';
  * and later list them under 0x10000, an older library (the system one Bun
  * opens on macOS) ignores that bit, so they are also read from
  * `sqlite_stat1` here, the tables with a row and no statistics.
+ *
+ * The tables behind the search index are left out: SQLite reads them by key
+ * only, so no plan uses their statistics, and `analysis_limit` does not apply
+ * to a table with no index: `messages_fts_infix_data` was read whole.
  */
 export function staleStatistics(db: Database, all: boolean): string[] {
+  const search = new Set((db.query("SELECT name FROM pragma_table_list WHERE type IN ('virtual', 'shadow')").all() as { name: string }[]).map(row => row.name));
   const statements = (db.query(`PRAGMA optimize=${all ? '0x10003' : '0x03'}`).all() as Record<string, unknown>[])
     .map(row => String(Object.values(row)[0]))
     .filter(statement => /^ANALYZE /i.test(statement))
     .filter(statement => {
       const table = /^ANALYZE "main"\."(\w+)"$/i.exec(statement)?.[1];
+      if (table !== undefined && search.has(table)) return false;
       // SQLite stores no statistics for an empty table and otherwise proposes it again forever.
       return table === undefined || db.query(`SELECT 1 FROM "${table}" LIMIT 1`).get() !== null;
     });
   if (!all) return statements;
-  const missing = neverAnalyzed(db).map(table => `ANALYZE "main"."${table}"`).filter(statement => !statements.includes(statement));
+  const missing = neverAnalyzed(db).filter(table => !search.has(table)).map(table => `ANALYZE "main"."${table}"`).filter(statement => !statements.includes(statement));
   return [...statements, ...missing];
 }
 

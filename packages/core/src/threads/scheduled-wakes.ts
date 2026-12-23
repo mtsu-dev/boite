@@ -4,6 +4,7 @@ import { journalLocked, messageOf } from '../errors.ts';
 import { isAgentHeld } from '../agents/runtime.ts';
 import type { ThreadStore } from '../threads.ts';
 import { withLoad } from './records.ts';
+import { RESUME_TEXT } from './resume-text.ts';
 
 /**
  * Mutable so a test can shorten them. `graceMs`: how long past its time, with
@@ -14,8 +15,6 @@ export const WAKE_TIMING = { graceMs: 30_000, startDelayMs: 3_000 };
 
 /** The tool an agent schedules its own next turn with (Claude Code's dynamic `/loop`). */
 const WAKE_TOOL = 'ScheduleWakeup';
-/** The conversation's label for the turn a wake opens. */
-const WAKE_LABEL = 'Scheduled wake';
 /** A CLI's own fire and the core's record are the same wake within this much (the CLI rounds up to the minute). */
 const SAME_WAKE_MS = 90_000;
 /** The journal setting holding every thread's wake. */
@@ -206,7 +205,7 @@ export class ScheduledWakes {
     if (this.threads.machineMoves.blocked(threadId)) return;
     try {
       // Taken off the record in the commit that queues its turn: a core that dies under the start neither loses it nor sends it twice.
-      const turn = this.threads.startTurn(threadId, { prompt: SENTINEL_TEXT[wake.prompt] ?? wake.prompt, display: WAKE_LABEL },
+      const turn = this.threads.startTurn(threadId, { prompt: SENTINEL_TEXT[wake.prompt] ?? wake.prompt, display: RESUME_TEXT.wake.label },
         { kind: 'resume', reason: 'wake', requestId: `wake_${entry.toolId}` }, { persistAdmission: () => this.#consume(threadId, entry.toolId) });
       this.#log('info', threadId, `Turn ${turn.id} opens the wake turn ${wake.turnId} scheduled`, 'started', wake);
     } catch (error) {

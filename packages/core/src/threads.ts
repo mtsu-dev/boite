@@ -18,7 +18,7 @@ import type {
   Thread,
   ThreadId,
   ThreadRewind, ThreadUnrewind,
-  ThreadSummary, Turn, TurnId,
+  DeletedThreadSummary, ThreadSummary, Turn, TurnId,
   TurnInFlightData,
 } from '@boite/contracts';
 import type { Core } from './core.ts';
@@ -65,7 +65,7 @@ import { ProgressState } from './threads/progress.ts';
 import { BackgroundLosses } from './threads/background-loss.ts';
 import { eraseIncognito } from './threads/incognito.ts';
 import { AccountSessions } from './threads/account-sessions.ts';
-import { purgeExpiredThreads } from './threads/deletion-retention.ts';
+import { listDeletedThreads, purgeExpiredThreads } from './threads/deletion-retention.ts';
 import { ThreadCreation } from './threads/creation.ts';
 import { accountRemoved, stayOnAccount } from './threads/account-fallback.ts';
 import { requireAgent } from './threads/agentless.ts';
@@ -544,8 +544,8 @@ export class ThreadStore {
   }
 
   restoreDeleted(threadId: ThreadId): ThreadSummary {
-    this.purgeDeleted();
-    const root = this.#core.journal.listDeletedThreads().find(t => t.id === threadId);
+    this.purgeDeleted(threadId);
+    const root = this.listDeleted().find(t => t.id === threadId);
     if (!root) throw notFound(`threadId: no recoverable deletion for ${threadId}`, { threadId });
     if (root.projectId !== null) this.#core.projects.require(root.projectId);
     const ids = this.#core.journal.append(
@@ -558,7 +558,9 @@ export class ThreadStore {
     return this.#withLoad(this.require(threadId));
   }
 
-  purgeDeleted(): void { purgeExpiredThreads(this.#core); }
+  listDeleted(): DeletedThreadSummary[] { return listDeletedThreads(this.#core); }
+  /** Purges the expired families, or `rootId`'s alone if it expired. */
+  purgeDeleted(rootId?: ThreadId): void { purgeExpiredThreads(this.#core, rootId); }
 
   pin(threadId: ThreadId, pinned: boolean): ThreadSummary {
     this.machineMoves.assertManageable(threadId);

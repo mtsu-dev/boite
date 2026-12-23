@@ -298,6 +298,8 @@ export class AgentBrowser {
     ({ health: tab.health, readTitle: tab.readTitle } = watchPage(tab, on, (accept, promptText) => void engine.cdp.send('Page.handleJavaScriptDialog', { accept, ...(promptText === undefined ? {} : { promptText }) }, sessionId).catch(() => {}),
       url => {
         tab.url = url;
+        // At once, not at the console's first picture: that one can come when the tab has already left.
+        if (consolePage(url) && tab.recorder?.running) tab.recorder.withhold();
         if (this.#tabs.get(tab.id) === tab) { this.#remote.stale(tab); this.#changed(threadId); }
         this.#engines.saveCookiesSoon(engine);
       }, () => { if (this.#tabs.get(tab.id) === tab) this.#changed(threadId); }));

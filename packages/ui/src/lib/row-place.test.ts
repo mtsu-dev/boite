@@ -17,9 +17,9 @@ test('a flat list names the project when it spans several, the machine when it s
   const projects = [...one, { machine: machine('m1'), project: site, thread: { id: 'c', title: 'Fix CI' } }];
   expect(projects.map(rowPlaces(projects)).map(place => place?.text)).toEqual(['orbit', 'orbit', 'site']);
   const machines = [...one, { machine: machine('m2'), project: orbit, thread: { id: 'a', title: 'Fix CI' } }];
-  expect(machines.map(rowPlaces(machines)).map(place => place?.text)).toEqual(['orbit on m1', 'orbit on m1', 'orbit on m2']);
+  expect(machines.map(rowPlaces(machines)).map(place => place?.text)).toEqual(['orbit · m1', 'orbit · m1', 'orbit · m2']);
   // This app's own machine goes unsaid: only the other one is named, on its rows.
-  expect(machines.map(rowPlaces(machines, 'm1')).map(place => place?.text)).toEqual(['orbit', 'orbit', 'orbit on m2']);
+  expect(machines.map(rowPlaces(machines, 'm1')).map(place => place?.text)).toEqual(['orbit', 'orbit', 'orbit · m2']);
 });
 
 test('the machine is named only while two are connected, and an unreachable one always says so', () => {
@@ -32,14 +32,14 @@ test('the machine is named only while two are connected, and an unreachable one 
     { machine: at('m1', 'ready'), project: site, thread: { id: 'b', title: 'Docs' } },
     { machine: at('m2', 'closed'), project: orbit, thread: { id: 'c', title: 'Render' } }
   ];
-  expect(asleep.map(rowPlaces(asleep)).map(place => place?.text)).toEqual(['orbit', 'site', 'orbit on m2 · Offline']);
-  expect(asleep.map(rowPlaces(asleep, 'm1')).map(place => place?.text)).toEqual(['orbit', 'site', 'orbit on m2 · Offline']);
+  expect(asleep.map(rowPlaces(asleep)).map(place => place?.text)).toEqual(['orbit', 'site', 'orbit · m2 · Offline']);
+  expect(asleep.map(rowPlaces(asleep, 'm1')).map(place => place?.text)).toEqual(['orbit', 'site', 'orbit · m2 · Offline']);
   // Both connected: the other machine is named, this app's own goes unsaid.
   const awake = asleep.map(row => ({ ...row, machine: at(row.machine.id, 'ready') }));
-  expect(awake.map(rowPlaces(awake, 'm1')).map(place => place?.text)).toEqual(['orbit', 'site', 'orbit on m2']);
+  expect(awake.map(rowPlaces(awake, 'm1')).map(place => place?.text)).toEqual(['orbit', 'site', 'orbit · m2']);
 });
 
-test('the machine is a place apart from its state: "on m2", then Offline as its own mark', () => {
+test('the machine is a place apart from its state: "m2", then Offline as its own mark', () => {
   const orbit = project('o', 'orbit');
   const rows = [
     { machine: { id: 'm1', label: 'm1', store: { connection: 'ready' } }, project: orbit, thread: { id: 'a', title: 'Fix CI' } },

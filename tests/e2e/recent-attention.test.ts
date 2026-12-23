@@ -140,11 +140,7 @@ test('working grouping persists on the device, retains attention and works on th
   await phoneGroup('working');
   await page.waitFor(`document.querySelector(${JSON.stringify(phoneRow(main))})`);
   await page.click(phoneToggle('working'));
-  // The magnifier opens the search field in the title's place.
-  await page.click(id('mobile-search-open'));
-  await page.type(id('mobile-search'), 'Finish the trace');
-  await page.waitFor(`document.querySelector(${JSON.stringify(phoneRow(main))})`);
-  // The phone groups from the display options at the end of its search field.
+  // The phone groups from the display options in its header.
   await page.click(id('mobile-grouping-options'));
   await page.waitFor(`document.querySelector('${id('mobile-grouping-options-menu')} [data-value=working]')?.getAttribute('aria-checked') === 'true'`);
   expect(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')).toBe(true);
@@ -152,7 +148,6 @@ test('working grouping persists on the device, retains attention and works on th
   await page.click(`${id('mobile-grouping-options-menu')} [data-value=working]`);
   expect(await page.evaluate(`JSON.parse(localStorage.getItem('boite.recent.v1')).groupWorking`)).toBe(false);
   await page.click(id('mobile-grouping-options'));
-  await page.type(id('mobile-search'), '');
   await page.waitFor(`!document.querySelector('${phoneToggle('working')}')`);
   await page.waitFor(`document.querySelector(${JSON.stringify(phoneRow(main))})`);
 }, 30_000);

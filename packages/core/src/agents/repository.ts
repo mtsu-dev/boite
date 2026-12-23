@@ -135,19 +135,19 @@ export class AgentsRepository {
     return this.journal.db.transaction(run)();
   }
 
-  /** When the last pass dropped receipts and record events past `REQUEST_RETENTION_MS`. */
+  /** When the last pass dropped receipts past `REQUEST_RETENTION_MS`. */
   #pruned = 0;
 
   /**
    * Once an hour, from whichever write comes first: every routine run adds
-   * receipts and record events, and neither is read back after a month.
+   * receipts, and none is read back after a month. The record events leave with
+   * every other event of that age (`journal/retention.ts`): looking for them
+   * here read each one of the month, up to 7.5 s on a 28 GB journal.
    */
   #prune(now: number): void {
     if (now - this.#pruned <= HOUR) return;
     this.#pruned = now;
-    const cutoff = now - REQUEST_RETENTION_MS;
-    this.journal.db.query('DELETE FROM agent_requests WHERE created_at < ?').run(cutoff);
-    this.journal.db.query(PRUNE_RECORD_EVENTS).run(cutoff);
+    this.journal.db.query('DELETE FROM agent_requests WHERE created_at < ?').run(now - REQUEST_RETENTION_MS);
   }
 
   /**
@@ -193,14 +193,6 @@ const HOUR = 60 * 60 * 1000;
  * seconds, and a routine's ids carry its occurrence, so none comes back later.
  */
 const REQUEST_RETENTION_MS = 30 * 24 * HOUR;
-
-/**
- * Drops `agents.record` events older than the cutoff. Nothing reads their
- * payload: `revision()` takes the newest id, and that event always stays, so
- * the revision never goes back. The inner query names the partial index
- * `events_agents` with its WHERE clause written the same way.
- */
-const PRUNE_RECORD_EVENTS = "DELETE FROM events WHERE id IN (SELECT id FROM events WHERE type IN ('agents.record', 'agents.limits') AND type = 'agents.record' AND ts < ? AND id < (SELECT MAX(id) FROM events WHERE type IN ('agents.record', 'agents.limits')))";
 
 /** What an `agents.record` event says: which record changed, not the record again. */
 function recordEvent(kind: AgentEntityKind, record: { id: string; revision: number }): { kind: AgentEntityKind; id: string; revision: number } {

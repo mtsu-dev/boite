@@ -11,10 +11,11 @@
   /**
    * One row per contact of every listed machine, a contact several machines
    * of a group hold listed once, with its link and what it asks; a row opens
-   * the contact's page in the main card. The right column and the Contacts
-   * side of the list column both draw them.
+   * the contact's page in the main card. The right column, the Contacts side
+   * of the list column and, on a phone, the Contacts page draw them. That page
+   * has its own way to add a contact (`adds`), so with none it lists nothing.
    */
-  let { store }: { store: Store } = $props();
+  let { store, adds = true }: { store: Store; adds?: boolean } = $props();
   const labels = $derived(strings.contacts);
   // A machine whose owner turned contacts off lists none: its rows would open a page it no longer shows.
   const machines = $derived(workspace.machinesOr(store).filter(machine => contactsShown(machine.store)));
@@ -38,10 +39,10 @@
       </span>
     </button>
   {:else}
-    <button type="button" class="ghost row empty" onclick={() => show(store, null)} data-testid="contacts-rail-empty">
+    {#if adds}<button type="button" class="ghost row empty" onclick={() => show(store, null)} data-testid="contacts-rail-empty">
       <span class="avatar add" aria-hidden="true"><UserPlus size={14} /></span>
       <span class="text"><span class="name">{labels.add}</span><span class="state">{labels.tip}</span></span>
-    </button>
+    </button>{/if}
   {/each}
 
 <style>

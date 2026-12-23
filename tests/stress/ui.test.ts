@@ -123,10 +123,12 @@ async function exercise(revisit: boolean): Promise<void> {
     await page.evaluate(`document.querySelector('[data-testid=mobile-list] [data-testid=project-more][aria-expanded=false]')?.click()`);
     await page.waitFor(`!document.querySelector('[data-testid=mobile-list] [data-testid=project-more][aria-expanded=false]')`);
     assert((await page.evaluate<number>(`document.querySelectorAll('[data-testid^=mobile-thread-]:not([data-testid^=mobile-thread-menu-])').length`)) < 100);
-    // The magnifier opens the search field in the title's place.
+    // The magnifier opens the app's search, the one the sidebar opens.
     await page.click('[data-testid=mobile-search-open]');
-    await page.type('[data-testid=mobile-search]', 'foreground survives load');
-    await page.click(`[data-testid=mobile-thread-${selected.id}]`);
+    await page.type('[data-testid=palette-input]', 'foreground survives load');
+    // Only the message says it, so the row is the core's own answer, a moment after the last letter.
+    await page.waitFor(`document.querySelector('[data-testid=palette-row][data-palette-id^="mention:"]')`);
+    await page.click('[data-testid=palette-row][data-palette-id^="mention:"]');
     await page.waitFor(`document.querySelector('[data-testid=composer-input]')?.value === 'phone draft survives'`);
     await page.evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
     // Scroll-driven animations (the redesign's list edges) never finish: only time-based ones are awaited.

@@ -172,6 +172,8 @@ export class DeferredInput {
     });
     core.bus.emit('message.started', message);
     core.bus.emit('message.completed', { threadId, messageId: message.id, state: 'complete' });
+    // An answer that joins a running turn is his next message, as it is when it starts a turn.
+    core.coordination.resumeForUser(threadId);
     return createdAt;
   }
 

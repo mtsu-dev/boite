@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
-import MobileThreadRow, { NARROW } from './MobileThreadRow.svelte';
+import MobileThreadRow from './MobileThreadRow.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
 let client: FakeClient;
@@ -74,7 +74,7 @@ test('a phone row that needs you says it beside its dot, and an Activity row rea
   expect(opened).toBe(false);
 });
 
-test('a phone list row says its state in a word after its mark, before its time: Needs you, Failed; work counts its own time', async () => {
+test('a phone list row says its state in a word after its mark, and its time only with no state to say: Needs you, Failed; work counts its own time', async () => {
   client = new FakeClient({ delayMs: 0 });
   store = new Store(); store.attach(client); await store.connect();
   const thread = store.threads.find(row => !row.parentThreadId && row.projectId && row.id !== store.openThread?.id)!;
@@ -91,7 +91,6 @@ test('a phone list row says its state in a word after its mark, before its time:
     expect(shown.dataset['state']).toBe(state);
     // The phone has the room: the word always shows, never the desktop's narrow rule.
     expect(shown.classList.contains('fit')).toBe(false);
-    const parts = [...shown.parentElement!.children];
     expect(shown.querySelector(mark)).not.toBeNull();
     if (start) {
       // Work: the clock since the turn began stands for the word, and the last message's age gives way to it.
@@ -101,23 +100,28 @@ test('a phone list row says its state in a word after its mark, before its time:
       mounted = undefined;
       continue;
     }
-    const at = shown.parentElement!.querySelector('.at')!;
-    expect(at).not.toBeNull();
+    expect(shown.parentElement!.querySelector('.at')).toBeNull();
     expect(shown.querySelector('[data-testid=thread-elapsed]')).toBeNull();
     expect(shown.querySelector('.word')?.textContent).toBe(word);
-    // Mark, word, then the time, on the title's line.
-    expect(parts.indexOf(at)).toBe(parts.indexOf(shown) + 1);
     expect(shown.firstElementChild!.compareDocumentPosition(shown.querySelector('.word')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await unmount(mounted);
     mounted = undefined;
   }
-  // A turn that ended unread: "Done" in words, then the time.
+  // A turn that ended unread: "Done" in words. Read, the row says when.
   thread.status = 'idle'; thread.unread = true; thread.openQuestions = 0; thread.backgroundWork = null; thread.pullRequestWatches = [];
   mounted = mount(MobileThreadRow, { target: document.body, props: { machine, thread, project, now: Date.now(), items: [], onopen: () => {}, onaction: () => {} } });
   flushSync();
   const done = document.querySelector<HTMLElement>('[data-testid=thread-state]')!;
   expect([done.dataset['state'], done.textContent?.trim()]).toEqual(['done', 'Done']);
-  expect(done.nextElementSibling?.matches('.at')).toBe(true);
+  await unmount(mounted);
+  thread.unread = false; thread.branch = 'boite/rows';
+  mounted = mount(MobileThreadRow, { target: document.body, props: { machine, thread, project, where: { project: 'orbit', text: 'orbit' }, now: Date.now(), items: [], onopen: () => {}, onaction: () => {} } });
+  flushSync();
+  expect(document.querySelector('[data-testid=thread-state]')).toBeNull();
+  expect(document.querySelector('.headline .when')).not.toBeNull();
+  // The line under the title is the desktop's: the project, then the branch at its end.
+  const line = document.querySelector('[data-testid=thread-where]')!;
+  expect([...line.querySelectorAll('[data-testid=thread-project], [data-testid=thread-branch]')].map(part => part.textContent?.trim())).toEqual(['orbit', 'boite/rows']);
 });
 
 test('an Activity row keeps the title on the row\'s width: the ask is whole under it, a sub-agent one line, the verb follows the content', () => {
@@ -154,56 +158,4 @@ test('a mochi\'s own conversation is not named twice: its title says the mochi, 
       mounted = undefined;
     }
   } finally { agentDirectory(store).snapshot = null; }
-});
-
-test('at 330 px a list row gives the title its line: state and time share the line under it, and the branch unfolds from its mark', async () => {
-  const original = window.matchMedia;
-  window.matchMedia = (media: string) => media === NARROW
-    ? Object.assign(new EventTarget(), { media, matches: true, onchange: null, addListener() {}, removeListener() {} }) as unknown as MediaQueryList
-    : original(media);
-  try {
-    client = new FakeClient({ delayMs: 0 });
-    store = new Store(); store.attach(client); await store.connect();
-    const thread = store.threads.find(row => !row.parentThreadId && row.projectId && row.id !== store.openThread?.id)!;
-    thread.status = 'waiting'; thread.requestSince = null; thread.runningSince = null; thread.archived = false;
-    thread.branch = 'boite/narrow-rows';
-    const project = store.projects.find(row => row.id === thread.projectId);
-    const machine = { id: 'local', label: 'Local', store };
-    mounted = mount(MobileThreadRow, { target: document.body, props: { machine, thread, project, now: Date.now(), items: [], onopen: () => {}, onaction: () => {} } });
-    flushSync();
-    // The title's line holds the title alone; the state, its word and the time lead the line under it, before the place.
-    const button = document.querySelector<HTMLElement>(`[data-testid="mobile-thread-${thread.id}"]`)!;
-    expect(button.querySelector('[data-testid=thread-state]')).toBeNull();
-    expect(button.querySelector('.at')).toBeNull();
-    const line = document.querySelector<HTMLElement>('[data-testid=mobile-row-state-line]')!;
-    const state = line.querySelector<HTMLElement>('[data-testid=thread-state]')!;
-    expect([state.dataset['state'], state.querySelector('.word')?.textContent]).toEqual(['waiting', 'Needs you']);
-    expect(state.nextElementSibling?.matches('time.at')).toBe(true);
-    const meta = line.parentElement!;
-    expect(line.compareDocumentPosition(meta.querySelector('[data-testid=mobile-row-where]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // The branch: a mark on that line, its name folded until a tap or the keyboard opens it on a line of its own.
-    expect(document.querySelector('[data-testid=thread-branch]')).toBeNull();
-    const toggle = document.querySelector<HTMLButtonElement>('[data-testid=mobile-row-branch-toggle]')!;
-    expect(toggle.closest('button.thread')).toBeNull();
-    expect([toggle.getAttribute('aria-expanded'), toggle.getAttribute('aria-label')]).toEqual(['false', 'Show branch boite/narrow-rows']);
-    toggle.click();
-    flushSync();
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect(document.querySelector('[data-testid=thread-branch]')!.textContent).toBe('boite/narrow-rows');
-    expect(toggle.getAttribute('aria-label')).toBe('Hide branch boite/narrow-rows');
-    // The row's button keeps a line of room for it, so the branch's line never covers the next row.
-    expect(button.querySelectorAll('.meta-room').length).toBe(2);
-    toggle.click();
-    flushSync();
-    expect(document.querySelector('[data-testid=thread-branch]')).toBeNull();
-    await unmount(mounted);
-    // Without a branch, no mark.
-    thread.branch = null;
-    mounted = mount(MobileThreadRow, { target: document.body, props: { machine, thread, project, now: Date.now(), items: [], onopen: () => {}, onaction: () => {} } });
-    flushSync();
-    expect(document.querySelector('[data-testid=mobile-row-branch-toggle]')).toBeNull();
-    expect(document.querySelector('[data-testid=mobile-row-state-line] [data-testid=thread-state]')).not.toBeNull();
-  } finally {
-    window.matchMedia = original;
-  }
 });

@@ -45,7 +45,7 @@
     const machines = workspace.machinesOr(store);
     // The machine's own name: "This computer" says nothing on a phone that reaches a remote one.
     const found = machines.length > 1 ? machines.find(m => m.store === store) : undefined;
-    const where = { project: project ? projectName(project) : '', machine: found ? hostMark(machineName(found), found.store.connection) : null };
+    const where = { project: project ? projectName(project) : '', machine: found ? hostMark({ ...found, label: machineName(found) }) : null };
     return where.project || where.machine ? where : null;
   });
   /** How many panels the door holds, read beside its name. */
@@ -141,7 +141,7 @@
     { id: `checks:${watch.url}`, label: `${strings.thread.openChecks} #${watch.number}`, hint: watchDetails(watch), title: watch.url, glyph: GitPullRequest },
     { id: `watch:${watch.url}`, label: fill(strings.tasks.stopWatchOf, { number: String(watch.number) }), title: watch.url, glyph: Pause },
   ]));
-  /** Where it lives, first in the group's folder rows: its pull request, then its watches on a phone, its branch on a desktop. */
+  /** Where it lives, first in the group's folder rows: its pull request, its watches on a phone, then its branch, which a list row leaves unsaid when it has nothing beside it. */
   let where = $derived.by((): MenuItem[] => {
     if (!thread) return [];
     const pr = pullRequest;
@@ -153,7 +153,7 @@
         id: 'thread-base', glyph: GitBranch, label: fill(strings.thread.copyBase, { commit: start.commit.slice(0, 8) }), title: start.commit,
         hint: start.fallback ? fill(start.diverged ? strings.thread.divergedBase : strings.thread.offlineBase, { ref: start.fallback }) : undefined
       }] : []),
-      ...(thread.branch && work.shows('header.branch') && !mobile.current ? [{ id: 'thread-branch', label: thread.branch, title: `${thread.branch}: ${strings.thread.branchHint}: ${thread.cwd}`, glyph: GitBranch, clip: true }] : [])
+      ...(thread.branch && work.shows('header.branch') ? [{ id: 'thread-branch', label: thread.branch, title: `${thread.branch}: ${strings.thread.branchHint}: ${thread.cwd}`, glyph: GitBranch, clip: true }] : [])
     ];
   });
 

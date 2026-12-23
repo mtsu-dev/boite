@@ -2,8 +2,7 @@ import { Database } from 'bun:sqlite';
 import { MESSAGE_PAGE_MAX_BYTES } from '@boite/contracts';
 import type { Account, DeletedThreadSummary, Message, MessagePart, PairingRole, Project, ProcessRecord, QuestionRequest, ThreadSummary, Timestamp, Turn } from '@boite/contracts';
 import { isNativeAgentPart } from './journal/native-agent-parts.ts';
-import { eraseThreadApps } from './journal/panel-apps.ts';
-import { TRAIL_ONLY, UNWRITTEN, pruneOldEvents, pruneTrail, rewindTrailCursor, trailOf } from './journal/trail.ts';
+import { TRAIL_ONLY, UNWRITTEN, pruneOldEvents, pruneTrail, trailOf } from './journal/trail.ts';
 import { UnattendedWork, lockFirst } from './journal/write-lock.ts';
 import { analyze, staleStatistics } from './journal/statistics.ts';
 import { hydrate, hydratePart, type HydrateOptions } from './journal/part-blobs.ts';
@@ -11,7 +10,8 @@ import { migrate } from './journal/schema.ts';
 import { openAsyncQuestions, projectQuestion } from './journal/questions.ts';
 import { PROCESS_COLUMNS, PROCESS_FROM, ProcessRows } from './journal/processes.ts';
 import { archivedThreadCounts, getProject, listProjects, projectIconImage, projectIcons, putProjectIcon, type ProjectIconImage } from './journal/project-rows.ts';
-import { cachePages, runWrite } from './journal/statements.ts';
+import { noteSlowStatements } from './journal/statement-names.ts';
+import { cachePages, runWrite, timedBy } from './journal/statements.ts';
 import { WAL_LIMIT_BYTES, WalCheckpoints, type WalCheckpointOptions } from './journal/wal-checkpoints.ts';
 import { toAccount, toMessage, toProcess, toThread, toTurn } from './journal/rows.ts';
 import { ensureThreadIndexes, REMOVED_PROJECTS, restoreDeletedRows, threadsWhere, VISIBLE_THREAD_ROWS, VISIBLE_THREADS, writeThread } from './journal/thread-rows.ts';
@@ -23,11 +23,11 @@ import type { DetectedIcon as StoredProjectIcon } from './project-icons.ts';
 import { copyStoredParts, foldStreamingParts, StreamBuffer } from './journal/stream-buffer.ts';
 import { requestSince } from './journal/request-since.ts';
 import { threadStats } from './journal/thread-stats.ts';
-import { eraseThreadUsage } from './journal/usage-slots.ts';
-import { keepRemovedTurnUsage, usageByBucket, usageByThread, usageOfTree, type UsageGroupRow, type UsageSumRow, type UsageThreadRow } from './journal/usage-sums.ts';
+import { ReadAhead } from './journal/read-ahead.ts';
+import { eraseThreads, type EraseOptions } from './journal/thread-erase.ts';
+import { usageByBucket, usageByThread, usageOfTree, type UsageGroupRow, type UsageSumRow, type UsageThreadRow } from './journal/usage-sums.ts';
 import { sent, type Projection } from './journal/sent.ts';
 import { threadSessions, type TranscriptTarget } from './threads/native-sessions.ts';
-import { deleteComposerInput } from './journal/composer-assets.ts';
 
 export interface JournalOptions {
   /** Where a write that fails on a timer, with no caller to throw to, is reported. */
@@ -87,13 +87,24 @@ export class Journal {
   readonly checkpoints: WalCheckpoints | null = null;
   /** Runs the work of a timer, a microtask or a native callback: a held lock puts it off. */
   readonly unattended = new UnattendedWork(this, message => this.onError(message));
+  /** Reads what the background passes come to next, off the event loop (`journal/read-ahead.ts`). */
+  readonly ahead: ReadAhead;
+  /** The same for what a client or an agent waits for, which never queues behind those. */
+  readonly pages: ReadAhead;
+  /** Runs synchronous work and tells `onTimed` what it took. */
+  readonly timed: <T>(label: string, run: () => T) => T;
   /** The schema version found on disk and the one after migration, for the startup log. */
   schema = { from: 0, to: 0 };
 
   constructor(file: string, options: JournalOptions = {}) {
     this.onError = options.onError ?? ((message) => console.error(message));
     this.db = cachePages(new Database(file, { create: true }));
+    noteSlowStatements(this.db, options.onTimed);
     this.stream = new StreamBuffer(this.db, this, this.onError, options.onTimed);
+    this.timed = timedBy(options.onTimed);
+    const read = file === '' || file === ':memory:' ? null : file;
+    this.ahead = new ReadAhead(read, this.onError);
+    this.pages = new ReadAhead(read, this.onError);
     this.processes = new ProcessRows(this.db);
     this.settingsCache = new SettingsCache(this.db);
     try {
@@ -167,6 +178,8 @@ export class Journal {
     } finally {
       this.stream.clear();
       this.closed = true;
+      this.ahead.close();
+      this.pages.close();
       this.checkpoints?.close();
       this.db.close(false);
     }
@@ -310,15 +323,25 @@ export class Journal {
     return this.#incognitoSessions.splice(0);
   }
 
-  /** Purge expired families atomically, using their root's deletion time; `beforeDelete` reads their rows last. */
-  purgeDeletedThreads(before: number, beforeDelete?: (threadIds: string[]) => void): number {
+  /** The roots of the families deleted at `before` or earlier, oldest first. */
+  expiredFamilies(before: number): string[] {
+    if (this.closed) return [];
+    return (this.db.query('SELECT root_id FROM thread_deletions WHERE thread_id = root_id AND deleted_at <= ? ORDER BY deleted_at').all(before) as { root_id: string }[]).map(row => row.root_id);
+  }
+
+  /**
+   * Purges expired families atomically, using their root's deletion time;
+   * `beforeDelete` reads their rows last. `rootId` takes that family alone, and
+   * `historyLater` leaves what they said and ran to `eraseHistoryOnce`.
+   */
+  purgeDeletedThreads(before: number, beforeDelete?: (threadIds: string[]) => void, { rootId, historyLater = false }: { rootId?: string | undefined; historyLater?: boolean } = {}): number {
     if (this.closed) return 0;
-    const rows = this.db.query(`SELECT thread_id FROM thread_deletions WHERE root_id IN
-      (SELECT root_id FROM thread_deletions WHERE thread_id = root_id AND deleted_at <= ?)`)
-      .all(before) as { thread_id: string }[];
-    if (rows.length > 0) beforeDelete?.(rows.map(row => row.thread_id));
-    this.deleteThreads(rows.map(row => row.thread_id), { keepUsage: true });
-    return rows.length;
+    const ids = (this.db.query(`SELECT thread_id FROM thread_deletions WHERE root_id IN
+      (SELECT root_id FROM thread_deletions WHERE thread_id = root_id AND deleted_at <= ?1 AND (?2 IS NULL OR root_id = ?2))`)
+      .all(before, rootId ?? null) as { thread_id: string }[]).map(row => row.thread_id);
+    if (ids.length > 0) beforeDelete?.(ids);
+    this.deleteThreads(ids, { keepUsage: true, historyLater });
+    return ids.length;
   }
 
   /**
@@ -333,41 +356,12 @@ export class Journal {
       AND EXISTS (SELECT 1 FROM thread_deletions WHERE thread_id = ?1 AND root_id = ?1 AND deleted_at = ?2)`).all(rootId, deletedAt) as { thread_id: string }[];
     const ids = rows.map(row => row.thread_id);
     if (ids.length > 0) beforeDelete?.(ids);
-    this.deleteThreads(ids, { keepUsage: true });
+    this.deleteThreads(ids, { keepUsage: true, historyLater: true });
     return ids;
   }
 
-  /** Erase conversation history and its dependent records in one transaction, before client notifications. */
-  deleteThreads(threadIds: string[], options: { keepUsage?: boolean } = {}): void {
-    if (threadIds.length === 0) return;
-    // Foreign keys are off: clear dependent records, including unsent composer input.
-    this.db.transaction(() => {
-      // Trash purge keeps what the usage page counts of the turns; an incognito erase does not.
-      if (options.keepUsage === true) keepRemovedTurnUsage(this.db, threadIds);
-      // Their turns leave the usage page's slots; the copies just kept count again under no project.
-      eraseThreadUsage(this.db, threadIds);
-      eraseThreadApps(this, threadIds);
-      for (const table of ['background_observations', 'turn_requests', 'turns', 'messages', 'native_agent_messages', 'part_blobs', 'streaming_parts', 'media_previews', 'media_displays', 'processes', 'command_lines', 'coordination_letters', 'coordination_wakes', 'events', 'pending_questions']) {
-        const query = this.db.query(`DELETE FROM ${table} WHERE thread_id = ?`);
-        for (const id of threadIds) query.run(id);
-      }
-      rewindTrailCursor(this.db);
-      for (const id of threadIds) {
-        // A conversation's terminals use separate process groups and trace keys.
-        for (const table of ['processes', 'command_lines']) this.db.query(`DELETE FROM ${table} WHERE thread_id = 'terminal:' || ?1 OR (thread_id > 'terminal:' || ?1 || ':' AND thread_id < 'terminal:' || ?1 || ';')`).run(id);
-        this.db.query('DELETE FROM delegated_agents WHERE thread_id = ? OR root_id = ?').run(id, id);
-        this.db.query('DELETE FROM delegation_messages WHERE root_id = ? OR sender_id = ? OR recipient_id = ?').run(id, id, id);
-        this.db.query('DELETE FROM workflow_steps WHERE thread_id = ? OR run_id IN (SELECT id FROM workflow_runs WHERE root_id = ?)').run(id, id);
-        this.db.query('DELETE FROM workflow_requests WHERE run_id IN (SELECT id FROM workflow_runs WHERE root_id = ?)').run(id);
-        this.db.query('DELETE FROM workflow_runs WHERE root_id = ?').run(id);
-        deleteComposerInput(this.db, id, this.collectComposerAssets);
-        for (const prefix of ['merged-pr-archive:', 'linked-pull-requests:', 'pr-watches:', 'activity:', 'activity-input:', 'activity-choice:', 'move-note:', 'compaction-tail:', 'history-start:', 'agents:handoff:', 'agents:new-session:', 'session-totals:', 'brain-sent:', 'coordination-sent:', 'account-sessions:', 'opencode-db:', 'memory-notices:', 'coordination:', 'coordination-autopause:', 'delegation:', 'delegation-turns:', 'delegation-episode:', 'delegation-follow-up-end:', 'delegation-worktree:', 'spawn-origin:', 'spawns:', 'worktree-removed:', 'folder-gone:', 'remote-parent:', 'created-by:', 'deferred-answers:', 'background-loss:', 'background-loss-hold:', 'thread-machine-out:']) this.deleteSetting(`${prefix}${id}`);
-        this.db.query('DELETE FROM threads WHERE id = ?').run(id);
-        this.db.query('DELETE FROM thread_deletions WHERE thread_id = ?').run(id);
-      }
-    })();
-    this.stream.forgetThreads(new Set(threadIds));
-  }
+  /** Erases conversations and their dependent records (`journal/thread-erase.ts`). */
+  deleteThreads(threadIds: string[], options: EraseOptions = {}): void { eraseThreads(this, threadIds, options); }
 
   // -- sessions -------------------------------------------------------------
   putSession(row: SessionRow): void {

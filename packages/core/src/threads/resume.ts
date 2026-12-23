@@ -4,7 +4,7 @@ import { plannedFileReference } from '../attachments.ts';
 import { historyHasImages, switchBackImages } from '../continuation.ts';
 import { childMayRetry } from '../delegation/interruption.ts';
 import { stageComposerResult } from '../delegation/composer-results.ts';
-import { LIMIT_RESUME_REQUEST } from '../delegation/restart-cut.ts';
+import { CARRY_ON_REQUEST, LIMIT_RESUME_REQUEST } from '../delegation/restart-cut.ts';
 import { confirmQuotaResume, PARENT_REFUSED_RESUME, quotaResumeAssignment } from '../delegation/quota-resume.ts';
 import type { ParentLink } from '../delegation/remote-wire.ts';
 import { journalLocked, messageOf, refused } from '../errors.ts';
@@ -447,9 +447,9 @@ export class ResumePlanner {
     const refusal = this.#refusal(thread, plan);
     if (refusal !== null) { this.#refuse(threadId, refusal); return; }
     // A prompt still preparing its folder or uploads goes first, if it is admitted: the resume waits for it, and confirms nothing before.
-    // A check taken before such a wait is dropped, not carried: once back, the room is read again before anything goes.
+    // A check taken before such a wait is dropped, not carried: once back, a room it read is read again before anything goes.
     const again = (): void => {
-      if (check !== undefined) this.#stale.set(threadId, plan);
+      if (check?.read) this.#stale.set(threadId, plan);
       this.#fire(threadId, plan);
     };
     if (this.awaitStart(threadId, 'plan', again)) return;
@@ -460,7 +460,9 @@ export class ResumePlanner {
       return;
     }
     const snapshot = this.threads.limitResumes.snapshot(thread);
-    if (check !== undefined && check.snapshot !== snapshot) check = { snapshot, read: true };
+    // Under another snapshot a room read is read again, and the parent asked again. A plan on its reset has no reading to
+    // lose: an agent list announced meanwhile leaves it that basis, since its provider may have no quota reader.
+    if (check !== undefined && check.snapshot !== snapshot) check = check.read ? { snapshot, read: true } : undefined;
     // A reset proves room only on the route that reported it.
     const selection = plan.selection;
     const moved = selection !== undefined && !this.threads.limitResumes.sameRoute(selection.providerId, selection.accountId, selection.effectiveModel ?? selection.model, selection.route);
@@ -791,7 +793,7 @@ function failedRecovery(thread: ThreadSummary, source: Turn | null): ThreadRecov
 }
 
 function requestId(turnId: TurnId, limit: boolean): string {
-  return `${limit ? LIMIT_RESUME_REQUEST : 'auto-continue_'}${turnId}`;
+  return `${limit ? LIMIT_RESUME_REQUEST : CARRY_ON_REQUEST}${turnId}`;
 }
 
 function manualRequestId(turnId: TurnId): string { return `manual-resume_${turnId}`; }
