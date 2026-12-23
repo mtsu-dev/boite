@@ -26,7 +26,8 @@ pub(super) fn is_outside(answer: &str, cwd: &str) -> bool {
         None => {
             let named = Path::new(path);
             let climbs = named.components().any(|part| part == Component::ParentDir);
-            path.starts_with("~/") || climbs || (named.is_absolute() && !named.starts_with(cwd))
+            // On Windows `/tmp/a.png` has a root and is still not absolute.
+            path.starts_with("~/") || climbs || (named.has_root() && !named.starts_with(cwd))
         }
     })
 }
