@@ -208,8 +208,10 @@ bun.afterEach(() => {
 });
 
 /** What a test puts in place of a function of the TypeScript core, or of its clock, changes nothing in another one. */
+/** The true one, taken before `bun:test` is replaced: `bun.spyOn` is ours after that, and would call itself for ever. */
+const spyOnOf = bun.spyOn;
 const spyOn = ((target: object, name: string) => {
-  if (target === globalThis || target === console) return bun.spyOn(target as typeof console, name as 'log');
+  if (target === globalThis || target === console) return spyOnOf(target as typeof console, name as 'log');
   throw new Inside(`spyOn(${target === Date ? 'Date' : target.constructor?.name ?? 'core'}, '${name}')`);
 }) as typeof bun.spyOn;
 const setSystemTime = (time?: Date | number): typeof bun.jest => {
