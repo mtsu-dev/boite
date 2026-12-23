@@ -16,6 +16,7 @@ use crate::{
     error::{Result, log},
     goals, import, moves, pulls,
     store::Tx,
+    team,
     timers::{self, Timer},
     workflows,
 };
@@ -77,6 +78,9 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
         let idle = run.as_ref().is_some_and(|run| run.turn.is_none() && run.background.is_empty());
         let recent = run.as_ref().is_some_and(|run| run.seen + ABSENCE > Time::now());
         let again = if recent && !closed { Again::AfterCrash } else { Again::IfAsked };
+        if again == Again::IfAsked {
+            app.write(|tx| team::cut(tx, thread))?;
+        }
         match run.and_then(|run| Some((survivors.remove(&run.child)?, run))) {
             Some((status, run)) => {
                 if let Err(error) = Agent::has_servers(app, &run) {
@@ -111,6 +115,7 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
 pub fn came_in(tx: &mut Tx, thread: ThreadId, arrival: Arrival) -> Result<()> {
     let Arrival { is_recent, is_closed, retry, answers, mut work } = arrival;
     if !is_recent || is_closed {
+        team::cut(tx, thread)?;
         hold_old_prompts(tx, Some(thread))?;
     }
     goals::go_on(tx, thread, is_recent, is_closed, tx.now - ABSENCE)?;

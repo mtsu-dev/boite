@@ -1,6 +1,6 @@
 //! Stopping a team and letting it go on. A pause says who made it, and so who may lift it.
 
-use super::{changed, child, children, far, is_at_work, is_child, near, paused, put_config};
+use super::{Given, awaits_its_work, changed, child, children, far, is_at_work, is_child, near, paused, put_config};
 use crate::{
     Caller, agent, council,
     error::{Result, refuse},
@@ -132,6 +132,17 @@ pub fn stopped(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
 pub fn left(tx: &mut Tx, parent: ThreadId) -> Result<()> {
     unread(tx, parent)?;
     if is_live(tx, parent)? { pause(tx, parent, PauseOrigin::Stop) } else { Ok(()) }
+}
+
+/// A core that somebody closed, or that was away for long, left a child at work. Its parent is not woken for that: it
+/// hears of it once somebody has it work, and the team goes on when a person or that parent says so. Steps are of a run,
+/// which waits by itself.
+pub fn cut(tx: &mut Tx, child: ThreadId) -> Result<()> {
+    let Some(child) = tx.find::<Thread>(child)? else { return Ok(()) };
+    let Some(root) = child.parent_thread_id else { return Ok(()) };
+    let Given { step, job, pass, .. } = Given::of(tx, child.id)?;
+    let works = awaits_its_work(&child) || !turns::active(tx, child.id)?.is_empty();
+    if works && step.is_none() && !job && !pass { pause(tx, root, PauseOrigin::Restart) } else { Ok(()) }
 }
 
 /// Whether a parent has children or runs at work, or news of them that it did not read. Those that are done are history,
