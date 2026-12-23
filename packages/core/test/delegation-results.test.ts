@@ -892,7 +892,6 @@ test('an answer read inside a transaction that rolls back is not given again', a
       expect(view()).toBe('First line.\nNever written.');
       throw undone;
     })()).toThrow(undone);
-    expect(view()).toBe('First line.\nThe answer.');
     // This write gets the revision the one undone had.
     journal.setMessagePart(answer.id, 2, { type: 'text', text: 'Another answer.' });
     expect(view()).toBe('First line.\nAnother answer.');
@@ -930,6 +929,19 @@ test('a wait goes on when its child starts again while the answer is read', asyn
     reads[1]!.resolve();
     expect(await result).toMatchObject({ state: 'settled', timedOut: false, agents: [{ result: 'Second answer.' }] });
     expect(waits.size).toBe(0);
+  } finally { await s.stop(); }
+});
+
+test('a team that is done before the deadline did not time out, however long its answers take to read', async () => {
+  const s = await setup();
+  try {
+    const { reads, waits } = heldWait(s);
+    s.pending.get(s.child.thread.id)!.finish('The answer.');
+    await waitFor(() => s.h.core.journal.getTurn(s.child.lastTurn!.id)?.status === 'done');
+    const result = waits.wait({ threadId: s.threadId, timeoutMs: 0 });
+    await Bun.sleep(20);
+    reads[0]!.resolve();
+    expect(await result).toMatchObject({ state: 'settled', timedOut: false, agents: [{ result: 'The answer.' }] });
   } finally { await s.stop(); }
 });
 

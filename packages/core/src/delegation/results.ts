@@ -363,7 +363,7 @@ export class DelegationWaits {
           }
           cleanup();
           const state = asks ? 'needs_input' : waiting ? 'waiting_for_children' : params.agentId && agents.some(agent => agent.settlement === 'result_available') ? 'result_available' : 'settled';
-          resolve({ state, timedOut: expired && !asks, agents });
+          resolve({ state, timedOut: expired && waiting && !asks, agents });
         } catch (error) { cleanup(); reject(error); }
       };
       this.#pending.add(cancel);

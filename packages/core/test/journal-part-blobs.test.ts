@@ -299,10 +299,12 @@ test('a page for a client that defers documents never reads the pictures it leav
   expect(project(page(true))).toEqual(project(page(false)));
   expect(page(true)[0]).toMatchObject({ documentsDeferred: true, documents: [{ kind: 'image', data: '', alt: 'shot 0' }, { kind: 'diff', path: 'a.ts', oldText: '' }, { data: '' }] });
   expect(page(true).slice(1)).toEqual(parts.slice(1));
-  // A picture that changes under the same card still changes the resume proof.
+  // A picture or a diff that changes under the same card still changes the resume proof.
   const digest = previewDigests.get(page(true)[0]!);
   expect(digest).toBeString();
   journal.setMessagePart('msg_a', 0, shown(0, picture(9), diff, picture(1)));
+  expect(previewDigests.get(page(true)[0]!)).not.toBe(digest);
+  journal.setMessagePart('msg_a', 0, shown(0, picture(0), { ...diff, newText: 'six\n' }, picture(1)));
   const last = page(true);
   expect(previewDigests.get(last[0]!)).not.toBe(digest);
   // Zstd that does not decompress: reading one of the pictures left out would throw.
@@ -311,7 +313,7 @@ test('a page for a client that defers documents never reads the pictures it leav
   expect(page(true)).toEqual(last);
 });
 
-test('pictures an older core left beside the documents go back in their place', () => {
+test('pictures an older core left beside the documents go back in their place', async () => {
   const parts = [shown(0, picture(0), diff, picture(1)), { ...shown(1, picture(2)), output: 'a line\n'.repeat(1_000) }];
   journal.putMessage({ id: 'msg_a', threadId: 'thr_a', turnId: 'trn_a', role: 'assistant', parts, state: 'complete', createdAt: 1 });
   // An app that goes back a version reads each moved value as a field of the part, and writes the part again.
@@ -326,8 +328,8 @@ test('pictures an older core left beside the documents go back in their place', 
   expect(journal.getMessage('msg_a')!.parts).toEqual(parts);
   expect(journal.messagePart('msg_a', part => part.type === 'tool' && part.toolId === 'shot-1')?.part).toEqual(parts[1]);
   expect(journal.listMessagePage('thr_a', { limit: 10, toolPreviews: true }).messages[0]!.parts).toEqual(parts);
-  // The next write of the message stores them as this core does.
-  journal.putMessage(journal.getMessage('msg_a')!);
+  // The pass over old rows stores them as this core does.
+  expect(await moveInlineValues(journal.db, 0, () => false)).toBe(journal.messageRowid('thr_a', 'msg_a')!);
   expect(row()).toEqual([first!, second!]);
   expect(journal.getMessage('msg_a')!.parts).toEqual(parts);
 });

@@ -303,7 +303,8 @@ function restorePictures(db: Database, id: string, index: number, part: Record<s
   }
   part.documents = documents.map(documentStub);
   part.documentsDeferred = true;
-  return fields.map(field => `:${row(field)?.digest ?? ''}`).join('');
+  // The diffs and small pictures the stubs cut are in the row: hashed as they are there.
+  return `${fields.map(field => `:${row(field)?.digest ?? ''}`).join('')}:${Bun.hash(JSON.stringify(documents)).toString(36)}`;
 }
 
 function readMatchingData(db: Database, id: string, index: number, digest: string): string | null {
@@ -357,9 +358,9 @@ export async function moveInlineValues(db: Database, afterRowid: number, isOpen:
   return done ? row.rowid : afterRowid;
 }
 
-/** The inline values of a stored row that the current rules move out: pictures beside an output that moved earlier too. */
-function inlineValues(stored: (Stored | null)[]): string[] {
-  return stored.flatMap(part => [...movedValues(part).values()]);
+/** The inline values of a stored part that the current rules move out: pictures beside an output that moved earlier too. */
+function inlineValues(part: Stored | null): string[] {
+  return [...movedValues(gatherStrays(part)).values()];
 }
 
 const STALE = new Error('the row changed while its values were compressed');
@@ -374,7 +375,7 @@ const STALE = new Error('the row changed while its values were compressed');
  */
 async function moveRows(db: Database, rows: MessageRow[], isOpen: (messageId: string) => boolean): Promise<boolean[]> {
   const parsed = rows.map(row => JSON.parse(row.parts) as (Stored | null)[]);
-  const values = parsed.map(inlineValues);
+  const values = parsed.map(parts => parts.flatMap(inlineValues));
   if (values.every(list => list.length === 0)) return rows.map(() => true);
   const packed = await packValues(values.flat());
   let guarded: ReturnType<Database['query']> | undefined;
@@ -385,7 +386,7 @@ async function moveRows(db: Database, rows: MessageRow[], isOpen: (messageId: st
     guarded ??= db.query('UPDATE messages SET parts = ? WHERE rowid = ? AND id = ? AND thread_id = ? AND parts = ?');
     try {
       db.transaction(() => {
-        const texts = parsed[at]!.map((part, index) => part === null || (part[MARK] && movedValues(part).size === 0) ? JSON.stringify(part)
+        const texts = parsed[at]!.map((part, index) => part === null || (part[MARK] && inlineValues(part).length === 0) ? JSON.stringify(part)
           : storePart(db, { id: row.id, threadId: row.threadId }, index, hydratePart(db, row.id, index, part), packed));
         if (guarded!.run(`[${texts.join(',')}]`, row.rowid, row.id, row.threadId, row.parts).changes !== 1) throw STALE;
       })();
