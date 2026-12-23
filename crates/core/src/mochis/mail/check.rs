@@ -18,7 +18,7 @@ use crate::{
     turns,
 };
 use api::{
-    MailboxId, Time,
+    MailboxId, Time, TriggerId,
     mails::{Access, Filter, Mail, Mailbox, Sorter, Withheld},
     mcp::Server,
     policy::Rule,
@@ -180,8 +180,8 @@ impl Check<'_> {
         let seen = self.app.read(|view| Seen::of(view, self.round.mailbox))?.0;
         let news = self.read(found.mails, &seen, span.floor).await?;
         self.app.write(|tx| self.take_in(tx, news, span.is_full.then_some(found.withheld), now))?;
-        for trigger in self.round.readers.clone() {
-            self.offer(&trigger).await?;
+        for trigger in self.round.readers.iter().map(|trigger| trigger.id).collect::<Vec<_>>() {
+            self.offer(trigger).await?;
         }
         Ok(())
     }
@@ -277,9 +277,10 @@ impl Check<'_> {
     }
 
     /// Hands a trigger what waits for it, once its sort let it through.
-    async fn offer(&mut self, trigger: &Trigger) -> Result<()> {
-        let Some((filter, sorter)) = wants(trigger) else { return Ok(()) };
+    async fn offer(&mut self, trigger: TriggerId) -> Result<()> {
         let (id, app) = (self.round.mailbox, self.app);
+        let Some(trigger) = app.read(|view| view.find::<Trigger>(trigger))? else { return Ok(()) };
+        let Some((filter, sorter)) = wants(&trigger) else { return Ok(()) };
         let queue = app.read(|view| Reading::of(view, id))?.queues.remove(&trigger.id).unwrap_or_default();
         let (mut mails, mut dropped, mut looked) = (vec![], vec![], 0);
         for queued in &queue {
@@ -289,7 +290,9 @@ impl Check<'_> {
             looked += 1;
             match self.letter(&queued.id).await?.filter(|letter| letter.counts(filter)) {
                 None => dropped.push(queued.id.clone()),
-                Some(letter) if self.is_through(trigger, sorter, queued, &letter.mail)? => mails.push(letter.mail),
+                Some(letter) if sorter.is_none() || self.is_through(trigger.id, queued, &letter.mail)? => {
+                    mails.push(letter.mail);
+                }
                 Some(_) => {}
             }
         }
@@ -307,25 +310,30 @@ impl Check<'_> {
     }
 
     /// Whether a mail wakes its mochi. One that nobody sorted yet is sorted now, if there is room.
-    fn is_through(&self, trigger: &Trigger, sorter: Option<&Sorter>, queued: &Queued, mail: &Mail) -> Result<bool> {
-        let Some(sorter) = sorter.filter(|_| queued.sort != Sort::Wakes) else { return Ok(true) };
-        if queued.sort == Sort::Running {
-            return Ok(false);
+    fn is_through(&self, trigger: TriggerId, queued: &Queued, mail: &Mail) -> Result<bool> {
+        match queued.sort {
+            Sort::Wakes => return Ok(true),
+            Sort::Running => return Ok(false),
+            Sort::New => {}
         }
         let (app, id) = (self.app, self.round.mailbox);
         let begun = app.write(|tx| {
             self.is_current(tx)?;
+            // Its owner may have changed it while Google answered.
+            let trigger = tx.get::<Trigger>(trigger)?;
+            let Some((_, Some(sorter))) = wants(&trigger) else { return Ok(true) };
             let mochi = tx.get::<Mochi>(trigger.own.agent_id)?;
-            if !wakes::may_work(tx, &mochi)? || sort::running(tx, trigger)? >= SORTS {
-                return Ok(());
+            if wakes::may_work(tx, &mochi)? && sort::running(tx, &trigger)? < SORTS {
+                sort::begin(tx, &mochi, &trigger, sorter, id, mail)?;
             }
-            sort::begin(tx, &mochi, trigger, sorter, id, mail)
+            Ok(false)
         });
-        let Err(error) = begun else { return Ok(false) };
-        app.read(|view| self.is_current(view))?;
-        log!("the sort of a mail for {} could not begin, so it wakes its mochi: {error:?}", trigger.id);
-        app.write(|tx| mark(tx, id, trigger.id, &queued.id, Sort::Wakes))?;
-        Ok(true)
+        if let Err(error) = &begun {
+            app.read(|view| self.is_current(view))?;
+            log!("the sort of a mail for {trigger} could not begin, so it wakes its mochi: {error:?}");
+            app.write(|tx| mark(tx, id, trigger, &queued.id, Sort::Wakes))?;
+        }
+        Ok(begun.unwrap_or(true))
     }
 }
 
