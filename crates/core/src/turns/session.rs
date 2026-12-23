@@ -32,10 +32,15 @@ use api::{
     threads::{BackgroundEnd, Thread},
     turns::TurnStatus,
 };
+use due::Due;
 use futures_util::FutureExt;
 use host::Status;
 use std::{collections::HashMap, panic::AssertUnwindSafe, sync::Arc, time::Duration};
-use tokio::{sync::Notify, task::AbortHandle, time::sleep_until};
+use tokio::{
+    sync::Notify,
+    task::AbortHandle,
+    time::{Instant, sleep_until},
+};
 
 /// What an agent writes within this is one change: a screen shows no more.
 const FRAME: Duration = Duration::from_millis(16);
@@ -255,6 +260,11 @@ async fn serve(app: &'static App, thread: ThreadId, bell: &Notify, left: Option<
     agent.hand_over()?;
     while agent.exit.is_none() {
         let (at, due) = agent.next_due();
+        // One that is kept for no time ends with its turn, whatever it still writes.
+        if matches!(due, Due::Close) && at <= Instant::now() {
+            agent.act(due)?;
+            continue;
+        }
         tokio::select! {
             output = agent.child.next() => {
                 sleep_until(agent.digested + FRAME).await;
