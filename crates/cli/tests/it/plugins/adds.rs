@@ -260,7 +260,7 @@ async fn a_pool_of_logins_changes_the_one_of_this_machine() {
         assert_eq!(core.refused::<ChangeAccount>(wrong).await.message, "plugin email must be an email address");
     }
     let failed = core.refused::<ChangeAccount>(change("remove", json!("a@b.c"))).await.message;
-    assert_eq!(failed, "pool remove -opencode a@b.c failed with exit code 4.");
+    assert_eq!(failed, "pool remove -opencode failed with exit code 4.");
     let pools = json!(core.ask::<ChangeAccount>(change("switch", json!("d@e.f"))).await);
     assert_eq!(
         (&pools[0]["accounts"][1]["active"], &pools[0]["provider"]),
@@ -268,7 +268,9 @@ async fn a_pool_of_logins_changes_the_one_of_this_machine() {
         "{pools}"
     );
     let asked = fs::read_to_string(place.join("asked")).unwrap();
-    let expected = ["list -opencode -Json", "remove -opencode a@b.c", "switch -opencode d@e.f", "list -opencode -Json"];
+    let [list, remove, switch] =
+        ["list -opencode -Json", "remove -opencode -Email a@b.c -Yes", "switch -opencode -Email d@e.f -Yes"];
+    let expected = [list, remove, switch, list];
     assert_eq!(asked.lines().collect::<Vec<_>>(), expected, "a listing is read once a minute");
     drop(core.heard());
     core.stop().await;
