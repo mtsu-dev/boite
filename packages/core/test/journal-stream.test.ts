@@ -282,7 +282,7 @@ describe('journal streaming', () => {
     } finally { setSystemTime(); }
   });
 
-  test('rows slow to write are written one per pass, then less often, and no streamed part waits for them', () => {
+  test('rows slow to write fill the 50 ms a pass gives, then come due less often, and no streamed part waits for them', () => {
     const start = Date.now();
     // Each clock read moves 40 ms: a whole row takes that long, as on a busy disk.
     let clock = 0;
