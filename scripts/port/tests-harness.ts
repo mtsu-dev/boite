@@ -179,9 +179,11 @@ bun.afterEach(() => {
   if (!isAsked) console.error('inside: this test starts no core');
 });
 
+/** Taken now: once `bun:test` is replaced below, its name leads to the one of this file. */
+const trueSpyOn = bun.spyOn;
 /** What a test puts in place of a function of the TypeScript core, or of its clock, changes nothing in another one. */
 const spyOn = ((target: object, name: string) => {
-  if (target === globalThis || target === console) return bun.spyOn(target as typeof console, name as 'log');
+  if (target === globalThis || target === console) return trueSpyOn(target as typeof console, name as 'log');
   throw new Inside(`spyOn(${target === Date ? 'Date' : target.constructor?.name ?? 'core'}, '${name}')`);
 }) as typeof bun.spyOn;
 const setSystemTime = (time?: Date | number): typeof bun.jest => {
