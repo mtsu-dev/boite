@@ -1,0 +1,96 @@
+//! Antigravity, whose failures are its answer, and whose files say what the protocol does not.
+
+use super::*;
+use crate::{Look, Step};
+
+const PROGRAM: &str = "/agents/agy_acp_server.par";
+
+fn open() -> Talk {
+    let info = json!({ "name": "agy", "version": "1.4.5" });
+    Talk::answering(&session(PROGRAM, &["--uid="]), info, json!({ "sessionId": "s" })).0
+}
+
+impl Talk {
+    /// Without an answer to what it looks for.
+    fn bare(&mut self, act: impl FnOnce(&mut dyn Codec, &mut Out)) -> Out {
+        let mut out = Out::default();
+        act(&mut *self.codec, &mut out);
+        out
+    }
+
+    fn sees(&mut self, seen: Seen) -> Out {
+        self.bare(|codec, out| codec.seen(seen, out))
+    }
+}
+
+#[test]
+fn it_is_told_who_asks_and_what_to_leave_out() {
+    let (mut talk, sent) = Talk::open(&session(PROGRAM, &["--uid="]));
+    assert_eq!(only(&sent).1["clientInfo"]["name"], "zed");
+    let (_, sent) = talk.answers(json!({ "agentInfo": { "name": "agy", "version": "1.4.5" } }));
+    let off = json!({ "antigravity": { "disabledTools": ["run_workflow", "invoke_subagent"] } });
+    assert_eq!(only(&sent).1["_meta"], off);
+}
+
+#[test]
+fn its_calls_and_its_questions_are_those_of_any_agent() {
+    let mut talk = open();
+    assert_eq!(talk.line("Open https://accounts.google.com/o/oauth2 to sign in"), (vec![], vec![]));
+    let done = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c", "status": "completed", "title": "Run ls",
+        "rawInput": { "CommandLine": "ls" }, "rawOutput": { "combinedOutput": "notes.md\n", "exitCode": 0 } });
+    let events = talk.says(done.clone());
+    assert_eq!(
+        (&card(&events).input["command"], card(&events).output.as_deref()),
+        (&json!("ls"), Some("notes.md\n[exit 0]"))
+    );
+    assert_eq!(talk.says(done), [], "a call ends once");
+
+    let options = json!([{ "optionId": "a", "name": "This one", "kind": "allow_once" }]);
+    let (events, _) = talk.asks(json!({ "toolCallId": "interaction_1", "title": "Which one?" }), options);
+    let [Event::Ask(ask)] = &events[..] else { panic!("{events:?}") };
+    assert!(matches!(&ask.about, About::Question { text, options, .. } if text == "Which one?" && options.len() == 1));
+    let answer = QuestionAnswer { option_ids: vec!["a".into()], ..QuestionAnswer::default() };
+    let (_, sent) = talk.command(Command::Answer { ask: "7".into(), reply: Reply::Answered(answer) });
+    assert_eq!(sent[0]["result"]["outcome"]["optionId"], "a");
+}
+
+#[test]
+fn its_last_words_may_be_a_failure() {
+    let mut talk = open();
+    assert_eq!(talk.text("Agent execution error: is what I looked for."), []);
+    let events = talk.says(json!({ "sessionUpdate": "tool_call", "toolCallId": "d", "title": "Look" }));
+    assert!(matches!(&events[..], [Event::Text(_), Event::Tool(_)]), "{events:?}");
+    talk.text("Usage Limit Reached\n\nYou have reached");
+    assert_eq!(talk.text(" your current quota for this period."), []);
+    let (events, _) = talk.answers(json!({ "stopReason": "end_turn" }));
+    assert_eq!(failed(&events).0, Failure::Limit { resets_at: None });
+    assert!(!talk.codec.is_worn());
+
+    talk.command(prompt("again"));
+    let note = "Note: browser automation is unavailable this session (chrome-devtools-mcp).\n\n";
+    assert!(matches!(&talk.text(note)[..], [Event::Progress { phase: Phase::Working, detail: Some(_) }]));
+    assert_eq!(talk.text("Half an answer. "), [Event::Text("Half an answer. ".into())]);
+}
+
+#[test]
+fn a_silent_end_is_looked_for_in_its_files() {
+    let mut talk = open();
+    talk.answers(json!({ "stopReason": "end_turn" }));
+    talk.bare(|codec, out| codec.command(prompt("again"), out));
+    let before = talk.codec.looks();
+    assert_eq!(before, Some(Look::LastStep { conversation: "s".into(), after: None }));
+    let sent = talk.sees(Seen::LastStep(Step { at: Some(2), ..Step::default() })).stdin;
+    let sent: Value = serde_json::from_str(sent.trim()).unwrap();
+    assert_eq!(sent["method"], "session/prompt");
+    let end = json!({ "id": sent["id"], "result": { "stopReason": "end_turn" } }).to_string();
+    let out = talk.bare(|codec, out| codec.line(&end, out));
+    assert_eq!(talk.codec.looks(), Some(Look::LastStep { conversation: "s".into(), after: Some(2) }));
+    assert_eq!(out.events, []);
+    let step = Step {
+        at: Some(3),
+        error: Some("Error 429, Message: Too many requests, Status: RESOURCE_EXHAUSTED".into()),
+        answered: false,
+    };
+    let events = talk.sees(Seen::LastStep(step)).events;
+    assert_eq!(failed(&events).0, Failure::Limit { resets_at: None });
+}

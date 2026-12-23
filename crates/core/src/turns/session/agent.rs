@@ -1,9 +1,9 @@
 //! An agent process: what it is started with, what it is told, and what is made of its output.
 
-use super::{OPENING, due::PATIENCE, is_waiting, retell, wanted};
+use super::{OPENING, due::PATIENCE, is_waiting, look::look, retell, wanted};
 use crate::{
     App, agent, attachments, background, drafts,
-    error::{Error, Result},
+    error::{Error, Result, log},
     memory, moves, processes,
     providers::updates,
     secrets::mask::Mask,
@@ -56,6 +56,7 @@ pub struct Agent {
     pub show_at: Option<Instant>,
     pub close_at: Option<Instant>,
     pub kill_at: Option<Instant>,
+    pub wake_at: Option<Instant>,
     /// Its input is closed: it takes no other prompt.
     pub closed: bool,
 }
@@ -145,6 +146,7 @@ impl Agent {
             show_at: None,
             close_at: None,
             kill_at: None,
+            wake_at: None,
             closed: false,
         }
     }
@@ -161,6 +163,8 @@ impl Agent {
             let rests = run.turn.is_none() && run.background.is_empty();
             // The update waits for a turn that began before it.
             full = full || rests && updates::is_held(tx.app, &thread.provider_id) && !is_waiting(tx, run.thread)?;
+            // The person removed it.
+            full = full || rests && tx.app.providers.get(&thread.provider_id).is_err();
             // What a person adds comes after what it is added to.
             let sql = format!("SELECT seq, data FROM ready WHERE thread = ?1 ORDER BY {STEER}, seq");
             let waiting = tx.all(&sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
@@ -168,7 +172,7 @@ impl Agent {
                 let mut command = serde_json::from_str(&data)?;
                 match &command {
                     Command::Prompt(_) | Command::Compact => {
-                        full = full || !run.takes(codec, wanted(app, tx, run.thread)?, &mut out);
+                        full = full || codec.is_worn() || !run.takes(codec, wanted(app, tx, run.thread)?, &mut out);
                         if full {
                             // Another process will have it.
                             break;
@@ -204,6 +208,15 @@ impl Agent {
             self.close();
         }
         Ok(())
+    }
+
+    /// Tells the codec that it waited as long as it wanted.
+    pub fn wake(&mut self) -> Result<()> {
+        self.commit(|_, codec, _| {
+            let mut out = Out::default();
+            codec.woken(&mut out);
+            Ok(out)
+        })
     }
 
     pub fn hear(&mut self, output: Output) -> Result<()> {
@@ -260,14 +273,35 @@ impl Agent {
         let (mut out, known) = (Out::default(), &self.app.secrets.known);
         for line in lines.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
             // Before anything reads it. What is cut between two lines is masked where the pieces come together.
-            self.codec.line(&known.over(&String::from_utf8_lossy(line)), &mut out);
+            let line = String::from_utf8_lossy(line);
+            let line = known.over(&line);
+            if !line.trim_start().starts_with(['{', '"']) {
+                // A person looks there for what the agent wanted them to read, such as the link of a sign-in.
+                let (who, said) = (format!("{:?}", self.run.protocol).to_lowercase(), words::start(&line, 2000));
+                log!("{}: {who} agent: {said}", self.run.thread);
+            }
+            self.codec.line(&line, &mut out);
         }
         self.run.read += lines.len() as u64;
         self.commit(|_, _, _| Ok(out))
     }
 
-    /// Makes what the codec answers true: in the journal, for the clients, then for the agent.
+    /// Makes what the codec answers true, and shows it the files it asks for meanwhile.
     fn commit(&mut self, ask: impl FnOnce(&mut Run, &mut dyn Codec, &mut Tx) -> Result<Out>) -> Result<()> {
+        self.record(ask)?;
+        while let Some(wanted) = self.codec.looks() {
+            let seen = look(self.run.session.home.as_deref(), &wanted);
+            self.record(|_, codec, _| {
+                let mut out = Out::default();
+                codec.seen(seen, &mut out);
+                Ok(out)
+            })?;
+        }
+        Ok(())
+    }
+
+    /// In the journal, for the clients, then for the agent.
+    fn record(&mut self, ask: impl FnOnce(&mut Run, &mut dyn Codec, &mut Tx) -> Result<Out>) -> Result<()> {
         let (app, acked) = (self.app, self.acked);
         let Self { run, codec, .. } = self;
         let (saved, stdin) = app.write(|tx| {
@@ -287,6 +321,10 @@ impl Agent {
                     stdin += &out.stdin;
                 } else if goes_on && codec.steers() {
                     drafts::join(tx, turn_id)?;
+                } else if goes_on && !run.is_calling() && drafts::is_due(tx, turn_id)? {
+                    let mut out = Out::default();
+                    codec.yields(&mut out);
+                    stdin += &out.stdin;
                 }
             }
             run.written += stdin.len() as u64;
@@ -339,9 +377,9 @@ impl Agent {
                 let how = exit.code.map(|code| format!("code {code}"));
                 let why = match how.or_else(|| exit.signal.map(|signal| format!("signal {signal}"))) {
                     Some(how) if complaint.is_empty() => {
-                        format!("The agent ended before its answer did, with {how}.")
+                        format!("The agent exited with {how} before its answer ended.")
                     }
-                    Some(how) => format!("The agent ended with {how}: {complaint}"),
+                    Some(how) => format!("The agent exited with {how}: {complaint}"),
                     None => format!("The agent could not run: {complaint}"),
                 };
                 self.run.end(tx, turn, End::Cut { why, again })?;

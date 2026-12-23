@@ -18,6 +18,8 @@ const ONLY_COPY: u32 = 60;
 #[derive(Clone, Copy)]
 pub enum Due {
     Nothing,
+    /// The agent may answer otherwise by now.
+    Wake,
     /// The clients see how far its calls are.
     Show,
     /// It worked, nobody asked for more, and it has been kept ready long enough.
@@ -36,11 +38,14 @@ impl Agent {
         if self.closed {
             return Ok(());
         }
+        self.wake_at = self.codec.waits().map(|wait| self.wake_at.unwrap_or(now + wait));
         if self.run.turn.is_some() {
             self.close_at = None;
             if self.run.interrupted {
                 self.kill_at.get_or_insert(if self.codec.hears() { now + STOPS } else { now });
             }
+        } else if self.codec.is_worn() {
+            self.close();
         } else {
             self.kill_at = None;
             if !self.run.background.is_empty() {
@@ -58,7 +63,12 @@ impl Agent {
     }
 
     pub fn next_due(&self) -> (Instant, Due) {
-        let dues = [(self.show_at, Due::Show), (self.close_at, Due::Close), (self.kill_at, Due::Kill)];
+        let dues = [
+            (self.show_at, Due::Show),
+            (self.close_at, Due::Close),
+            (self.kill_at, Due::Kill),
+            (self.wake_at, Due::Wake),
+        ];
         let first = dues.into_iter().filter_map(|(at, due)| Some((at?, due))).min_by_key(|(at, _)| *at);
         first.unwrap_or((Instant::now() + Duration::from_secs(3600), Due::Nothing))
     }
@@ -66,6 +76,10 @@ impl Agent {
     pub fn act(&mut self, due: Due) -> Result<()> {
         match due {
             Due::Nothing => {}
+            Due::Wake => {
+                self.wake_at = None;
+                self.wake()?;
+            }
             Due::Show => {
                 self.show_at = None;
                 self.app.write(|tx| self.run.show(tx))?;

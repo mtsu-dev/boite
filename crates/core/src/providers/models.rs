@@ -12,7 +12,7 @@ use crate::{
     router::Ctx,
     store::{Db, Document, Tx},
 };
-use agents::{Event, Protocol, Session};
+use agents::{Event, Outcome, Protocol, Session};
 use api::{
     AccountId, Json, Time,
     accounts::Account,
@@ -51,6 +51,20 @@ impl Kept {
         listed
     }
 
+    /// An agent of the protocol says the levels of the model it is on alone: those it said before of the others stand. The
+    /// row that a file has for the agent's own choice comes first.
+    fn with_efforts(&self, provider: &Provider, mut listed: Vec<Model>) -> Result<Vec<Model>> {
+        if provider.protocol != Some(Protocol::Acp) || listed.is_empty() {
+            return Ok(listed);
+        }
+        let before = self.catalog.as_ref().map(|kept| kept.models.read()).transpose()?.unwrap_or_default();
+        for model in listed.iter_mut().filter(|model| model.effort.is_none()) {
+            model.effort = before.iter().find(|before| before.id == model.id).and_then(|before| before.effort.clone());
+        }
+        let own = provider.models.iter().filter(|row| listed.iter().all(|model| model.id != row.id)).cloned();
+        Ok(own.collect::<Vec<_>>().into_iter().chain(listed).collect())
+    }
+
     /// Whether the list has a model with its levels, or Claude Code said that it has none.
     fn knows(&self, model: &str) -> Result<bool> {
         let listed = self.catalog.as_ref().map(|list| list.models.read()).transpose()?.unwrap_or_default();
@@ -71,6 +85,12 @@ pub fn forget(tx: &mut Tx, account: AccountId) -> Result<()> {
 
 pub fn kept(db: &Db, account: AccountId) -> Result<Option<Catalog>> {
     Ok(Kept::of(db, account)?.catalog)
+}
+
+/// The model that the agent of an account chose for itself, as it said when it listed them.
+pub fn own(db: &Db, account: &Account) -> Result<Option<String>> {
+    let listed = kept(db, account.id)?.map_or(Ok(vec![]), |kept| kept.models.read())?;
+    Ok(listed.into_iter().find(|model| model.default && model.id != "default").map(|model| model.id))
 }
 
 /// What sees no images, when an agent does not or this model of it.
@@ -191,10 +211,12 @@ pub async fn hold(app: &'static App, account: &Account, model: &str) -> Result<O
 }
 
 async fn ask(app: &'static App, account: &Account, model: Option<String>) -> Result<Vec<Model>> {
-    let mut agent = Apart::start(app, account, Session { model, ..Session::default() })?;
+    let mut agent = Apart::start(app, account, Session { model, private: true, ..Session::default() })?;
     loop {
-        if let Event::Models(models) = agent.next().await? {
-            return Ok(models);
+        match agent.next().await? {
+            Event::Models(models) => return Ok(models),
+            Event::Done(Outcome::Failed { message, .. }) => refuse!("{message}"),
+            _ => {}
         }
     }
 }
@@ -237,11 +259,13 @@ pub fn heard(tx: &mut Tx, account: &Account, models: Vec<Model>, on: Option<&str
 
 /// An agent listed what it offers an account.
 fn keep(tx: &mut Tx, account: &Account, models: Vec<Model>, sign_in: bool) -> Result<Catalog> {
-    let models = match gateway::of(tx, &*tx.app.providers.get(&account.provider_id)?)? {
+    let provider = tx.app.providers.get(&account.provider_id)?;
+    let models = match gateway::of(tx, &provider)? {
         Some(gateway) => gateway.join(tx, models)?,
         None => models,
     };
     let kept = Kept::of(tx, account.id)?;
+    let models = kept.with_efforts(&provider, models)?;
     let catalog = Catalog { models: Json::new(&kept.with_held(models)), probed_at: tx.now };
     save(tx, account, kept, catalog, sign_in)
 }

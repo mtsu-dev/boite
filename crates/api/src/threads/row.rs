@@ -199,6 +199,9 @@ pub struct Context {
     pub tokens: u64,
     pub window: Option<u64>,
     pub at: Time,
+    /// The agent summed up the conversation, and has not said yet what is left. `tokens` is 0 until it does.
+    #[serde(default, skip_serializing_if = "none")]
+    pub pending: Option<bool>,
 }
 
 /// What the processes of a conversation use.

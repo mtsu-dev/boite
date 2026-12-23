@@ -1,9 +1,9 @@
 //! The calls of a turn: their cards, and what the agent asks the person before it runs one.
 
-use super::{Acp, Agent, State};
+use super::{Acp, Agent, State, antigravity};
 use crate::{
     About, Ask, Event, Out, Reply,
-    read::{list, string, text},
+    read::{list, string, text, words},
     rpc::answer,
 };
 use api::{
@@ -28,6 +28,10 @@ struct Card {
     named: bool,
 }
 
+/// As much of a text as a card keeps: it is written down, and sent again each time the call changes.
+const LONGEST: usize = 64 * 1024;
+const LARGEST_IMAGE: usize = 2 * 1024 * 1024;
+
 impl Cards {
     /// The card goes out whole, except for the text a call produces while it runs, which goes out as it grows.
     pub fn update(&mut self, told: &Value, agent: Agent, out: &mut Out) {
@@ -47,6 +51,19 @@ impl Cards {
             None => out.event(Event::Tool(Box::new(after))),
         }
     }
+
+    pub fn knows(&self, id: &str) -> bool {
+        self.0.contains_key(id)
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = &String> {
+        self.0.keys()
+    }
+
+    /// Whether one of these still runs that the prompt before did not start.
+    pub fn runs_beside(&self, before: &[String]) -> bool {
+        self.0.iter().any(|(id, card)| card.is_some() && !before.contains(id))
+    }
 }
 
 impl Card {
@@ -56,16 +73,23 @@ impl Card {
         if let Some(name) = told["name"].as_str() {
             (tool.name, *named) = (name.into(), true);
         } else if let Some(title) = told["title"].as_str().filter(|_| !*named) {
-            tool.name = title.into();
+            // The later titles of OpenCode 2 say what a call does, and the first one which tool it is.
+            (tool.name, *named) = (title.into(), agent == Agent::OpenCode2);
         }
-        if !told["rawInput"].is_null() {
-            tool.input = agent.input(&told["rawInput"]);
+        let (input, output) = (&told["rawInput"], &told["rawOutput"]);
+        if !input.is_null() {
+            tool.input = agent.input(input, output);
         }
-        if !told["rawOutput"].is_null() {
-            tool.output = agent.output(&told["rawOutput"]);
+        if !output.is_null() {
+            tool.output = Some(agent.output(output));
         }
         if told["content"].is_array() {
-            *documents = list(&told["content"]).filter_map(document).collect();
+            let mut told: Vec<_> = list(&told["content"]).filter_map(document).collect();
+            if agent == Agent::OpenCode2 {
+                // What it says beside the text is of no use to a person.
+                tool.output = texts(&mut told).or(tool.output.take());
+            }
+            *documents = told;
         }
         // What a command is for is read in it.
         tool.deed = match told["kind"].as_str() {
@@ -78,7 +102,8 @@ impl Card {
         tool.status = match told["status"].as_str() {
             Some("completed") => ToolStatus::Done,
             Some("failed") => ToolStatus::Error,
-            _ => ToolStatus::Running,
+            Some("pending" | "in_progress") => ToolStatus::Running,
+            _ => tool.status,
         };
     }
 
@@ -86,17 +111,35 @@ impl Card {
     fn show(&self) -> Tool {
         let mut tool = Tool { documents: self.documents.clone(), ..self.tool.clone() };
         if tool.output.is_none() {
-            let mut texts = vec![];
-            tool.documents.retain(|document| match document {
-                Document::Markdown { text, .. } => {
-                    texts.push(text.clone());
-                    false
-                }
-                Document::Diff { .. } | Document::Image { .. } => true,
-            });
-            tool.output = (!texts.is_empty()).then(|| texts.join("\n"));
+            tool.output = texts(&mut tool.documents);
+        }
+        tool.output = tool.output.map(head);
+        for document in &mut tool.documents {
+            if let Document::Markdown { text, .. } = document {
+                *text = head(std::mem::take(text));
+            }
         }
         tool
+    }
+}
+
+/// Takes the untitled texts out of these documents.
+fn texts(documents: &mut Vec<Document>) -> Option<String> {
+    let mut texts = vec![];
+    documents.retain(|document| match document {
+        Document::Markdown { text, title: None } => {
+            texts.push(text.clone());
+            false
+        }
+        Document::Markdown { .. } | Document::Diff { .. } | Document::Image { .. } => true,
+    });
+    (!texts.is_empty()).then(|| texts.join("\n"))
+}
+
+fn head(text: String) -> String {
+    match text.char_indices().nth(LONGEST).filter(|_| text.len() > LONGEST) {
+        Some((at, _)) => format!("{}\n[cut at {LONGEST} characters]", &text[..at]),
+        None => text,
     }
 }
 
@@ -108,12 +151,27 @@ fn more<'a>(before: &Tool, after: &'a Tool) -> Option<&'a str> {
 }
 
 fn document(told: &Value) -> Option<Document> {
-    let text = |name: &str| text(&told[name]);
+    let field = |name: &str| text(&told[name]);
+    let says = |title, text| Document::Markdown { title, text };
     Some(match told["type"].as_str()? {
         "content" => return document(&told["content"]),
-        "text" => Document::Markdown { title: None, text: text("text") },
-        "image" => Document::Image { mime_type: text("mimeType"), data: text("data"), alt: None },
-        "diff" => Document::Diff { path: text("path"), old_text: text("oldText"), new_text: text("newText") },
+        "text" => says(None, field("text")),
+        "image" if words(&told["data"]).len() > LARGEST_IMAGE => {
+            let size = words(&told["data"]).len() as f64 / 1_048_576.0;
+            let text = format!("The image is too large to show: {size:.1} MB of base64, over the 2.0 MB cap.");
+            says(None, text)
+        }
+        "image" => Document::Image { mime_type: field("mimeType"), data: field("data"), alt: None },
+        "diff" => {
+            let (path, old_text, new_text) = (field("path"), field("oldText"), field("newText"));
+            let size = old_text.chars().count() + new_text.chars().count();
+            // Half a change would read as a real one.
+            if size > LONGEST {
+                says(Some(path), format!("The change is too large to show here ({size} characters)."))
+            } else {
+                Document::Diff { path, old_text, new_text }
+            }
+        }
         _ => return None,
     })
 }
@@ -122,39 +180,61 @@ impl Acp {
     pub(super) fn permission(&mut self, id: Value, params: &Value, out: &mut Out) {
         let (call, options) = (&params["toolCall"], &params["options"]);
         let (name, title) = (text(&call["toolCallId"]), string(&call["title"]));
-        let question = self.agent.is_question(&name);
+        let question = self.agent == Agent::Antigravity && antigravity::is_question(&name, options);
         if self.state != State::Answering {
             return decide(&id, Value::Null, out);
         }
+        self.release(out);
         if self.session.permission_mode == PermissionMode::Yolo && !question {
-            return decide(&id, pick(options, ["allow_once", "allow_always"]), out);
+            let option = pick(options, ["allow_once", "allow_always"]);
+            self.permits(&name, &option);
+            return decide(&id, option, out);
         }
         let about = if question {
             let option =
                 |it: &Value| QuestionOption { id: text(&it["optionId"]), label: text(&it["name"]), description: None };
-            let options = list(options).map(option).collect();
-            About::Question { text: title.unwrap_or_default(), options, allow_text: false, multiple: false }
+            let (options, text) = (list(options).map(option).collect(), title.unwrap_or("Antigravity asks".into()));
+            About::Question { text, options, allow_text: false, multiple: false }
         } else {
-            let tool = string(&call["name"]).or(title.clone()).unwrap_or(name);
+            let tool = string(&call["name"]).or(title.clone()).unwrap_or_else(|| name.clone());
             About::Permission { tool, input: call["rawInput"].clone(), description: title }
         };
-        self.release(out);
         let ask = id.to_string();
-        self.asks.insert(ask.clone(), (id, options.clone()));
+        self.asks.insert(ask.clone(), Asking { id, options: options.clone(), call: name });
         out.event(Event::Ask(Box::new(Ask { id: ask, about })));
     }
 
     pub(super) fn reply(&mut self, ask: &str, reply: Reply, out: &mut Out) {
-        let Some((id, options)) = self.asks.remove(ask) else { return };
+        let Some(Asking { id, options, call }) = self.asks.remove(ask) else { return };
         let option = match reply {
             Reply::Allow { always: false } => pick(&options, ["allow_once", "allow_always"]),
             Reply::Allow { always: true } => pick(&options, ["allow_always", "allow_once"]),
-            Reply::Deny => pick(&options, ["reject_once", "reject_always"]),
-            Reply::Answered(answer) => json!(answer.option_ids.first()),
-            Reply::Skipped => Value::Null,
+            Reply::Deny => return decide(&id, pick(&options, ["reject_once", "reject_always"]), out),
+            Reply::Answered(answer) => {
+                let chosen = json!(answer.option_ids.first());
+                let is_one = list(&options).any(|option| option["optionId"] == chosen);
+                return decide(&id, if is_one { chosen } else { Value::Null }, out);
+            }
+            Reply::Skipped => return decide(&id, Value::Null, out),
         };
+        self.permits(&call, &option);
         decide(&id, option, out);
     }
+
+    /// An agent may run what it was allowed before it says that it does.
+    fn permits(&mut self, call: &str, option: &Value) {
+        if !option.is_null() && !self.cards.knows(call) {
+            self.permitted.insert(call.into());
+        }
+    }
+}
+
+/// A permission that waits for the person.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Asking {
+    pub id: Value,
+    options: Value,
+    call: String,
 }
 
 /// The first answer of these kinds, the first kind before the other.

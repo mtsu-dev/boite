@@ -25,7 +25,9 @@ fn grok_has_its_mode_on_its_command_line_and_its_effort_with_its_model() {
     assert_eq!(talk.refuses(-32603, "no"), (vec![], vec![]));
     let ended = json!({ "id": first, "result": { "stopReason": "end_turn" } });
     let (events, sent) = talk.line(&ended.to_string());
-    assert_eq!(events, [Event::Model("grok-4.6".into())], "the same turn goes on");
+    let goes_on = [Event::Model("grok-4.6".into()), Event::phase(Phase::Waiting)];
+    assert_eq!(events, goes_on, "the same turn goes on");
+    assert!(!talk.codec.steers(), "it is not asked again");
     assert_eq!(only(&sent).1["prompt"][0]["text"], "in French");
     assert_eq!(talk.answers(json!({ "stopReason": "end_turn" })).0, [Event::Done(Outcome::Done)]);
 
@@ -35,8 +37,6 @@ fn grok_has_its_mode_on_its_command_line_and_its_effort_with_its_model() {
     let (_, sent) = talk.command(prompt("more"));
     let params = json!({ "sessionId": "s", "modelId": "grok-4.5", "_meta": { "reasoningEffort": "low" } });
     assert_eq!(only(&sent), ("session/set_model", &params));
-    // One request gives both, and goes out once for each.
-    assert_eq!(only(&talk.answers(json!({})).1), ("session/set_model", &params));
     assert_eq!(only(&talk.answers(json!({})).1).0, "session/prompt");
 }
 
@@ -56,10 +56,16 @@ fn hermes_answers_nothing_for_a_conversation_it_lost() {
     let mode = |id: &str| json!({ "id": id, "name": id });
     let modes = json!({ "currentModeId": "default",
         "availableModes": [mode("default"), mode("accept_edits"), mode("dont_ask")] });
-    let models = json!({ "currentModelId": "a", "availableModels": [] });
+    let models = json!({ "currentModelId": "a", "availableModels": [{ "modelId": "a" }, { "modelId": "b" }] });
     let (events, sent) = talk.answers(json!({ "sessionId": "s", "modes": modes, "models": models }));
-    let opened = vec![Event::Session { id: "s".into(), resume_at: None }, Event::Model("a".into())];
-    assert_eq!((events, only(&sent).0), (opened, "session/prompt"));
+    let model = |id: &str, default| Model { id: id.into(), name: id.into(), default, ..Model::default() };
+    let opened = [
+        Event::Session { id: "s".into(), resume_at: None },
+        Event::Models(vec![model("a", true), model("b", false)]),
+        Event::Model("a".into()),
+        Event::phase(Phase::Waiting),
+    ];
+    assert_eq!((&events[..], only(&sent).0), (&opened[..], "session/prompt"));
     talk.answers(json!({ "stopReason": "end_turn" }));
 
     assert!(talk.adapt(&hermes, &Session { permission_mode: PermissionMode::AcceptEdits, ..hermes.clone() }));
@@ -123,48 +129,13 @@ fn vibe_thinks_under_another_name() {
 }
 
 #[test]
-fn antigravity_has_ways_of_its_own() {
-    let program = session("/agents/agy_acp_server.par", &["--uid="]);
-    let (_, sent) = Talk::open(&program);
-    assert_eq!(only(&sent).1["clientInfo"]["name"], "zed");
-    let info = json!({ "name": "agy", "version": "1.4.5" });
-    let (mut talk, _) = Talk::open(&program);
-    let (_, sent) = talk.answers(json!({ "agentInfo": info }));
-    let off = json!({ "antigravity": { "disabledTools": ["run_workflow", "invoke_subagent"] } });
-    assert_eq!(only(&sent).1["_meta"], off);
-
-    let (mut talk, _) = Talk::answering(&program, info, json!({ "sessionId": "s" }));
-    assert_eq!(talk.line("Open https://accounts.google.com/o/oauth2 to sign in"), (vec![], vec![]));
-
-    let command = json!({ "CommandLine": "ls", "Cwd": "/project" });
-    let events = talk.says(json!({ "sessionUpdate": "tool_call", "toolCallId": "c", "title": "Run ls",
-        "status": "in_progress", "rawInput": command }));
-    let input = json!({ "CommandLine": "ls", "Cwd": "/project", "command": "ls", "cwd": "/project" });
-    assert_eq!(card(&events).input, input);
-    let output = json!({ "combinedOutput": "notes.md\n", "formatted_output": "notes.md\n", "exitCode": 0 });
-    let done = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c", "status": "completed",
-        "rawOutput": output });
-    let events = talk.says(done.clone());
-    assert_eq!(card(&events).output.as_deref(), Some("notes.md\n[exit 0]"));
-    assert_eq!(talk.says(done), [], "a call ends once");
-
-    let options = json!([{ "optionId": "a", "name": "This one", "kind": "allow_once" }]);
-    let (events, _) = talk.asks(json!({ "toolCallId": "interaction_1", "title": "Which one?" }), options);
-    let [Event::Ask(ask)] = &events[..] else { panic!("{events:?}") };
-    assert!(matches!(&ask.about, About::Question { text, options, .. } if text == "Which one?" && options.len() == 1));
-    let answer = QuestionAnswer { option_ids: vec!["a".into()], ..QuestionAnswer::default() };
-    let (_, sent) = talk.command(Command::Answer { ask: "7".into(), reply: Reply::Answered(answer) });
-    assert_eq!(sent[0]["result"]["outcome"]["optionId"], "a");
-
-    // Its failures come as its last words, and only as the last.
-    assert_eq!(talk.text("Agent execution error: is what I looked for."), []);
-    let events = talk.says(json!({ "sessionUpdate": "tool_call", "toolCallId": "d", "title": "Look" }));
-    assert!(matches!(&events[..], [Event::Text(_), Event::Tool(_)]), "{events:?}");
-    assert_eq!(talk.text("Usage Limit Reached\n\nYou have reached your current quota for this period."), []);
-    let (events, _) = talk.answers(json!({ "stopReason": "end_turn" }));
-    assert_eq!(failed(&events).0, Failure::Limit { resets_at: None });
-
-    talk.command(prompt("again"));
-    talk.command(Command::Interrupt);
-    assert_eq!(talk.answers(json!({ "stopReason": "end_turn" })).0, [Event::Done(Outcome::Stopped)]);
+fn opencode_2_calls_a_tool_by_its_name_and_gives_its_output_as_text() {
+    let info = json!({ "name": "OpenCode", "version": "2.6.6" });
+    let (mut talk, _) = Talk::answering(&session("opencode2", &["acp"]), info, json!({ "sessionId": "s" }));
+    talk.says(json!({ "sessionUpdate": "tool_call", "toolCallId": "c", "title": "bash", "rawInput": {} }));
+    let ended = talk.says(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c", "title": "Lists the files",
+        "status": "completed", "rawOutput": { "exit": 0 }, "content": [{ "type": "content", "content": { "type": "text", "text": "notes.md" } }] }));
+    let tool = card(&ended);
+    assert_eq!((tool.name.as_str(), tool.output.as_deref(), tool.documents.len()), ("bash", Some("notes.md"), 0));
+    assert_eq!(only(&talk.command(steer("in French")).1).0, "_session/steering");
 }

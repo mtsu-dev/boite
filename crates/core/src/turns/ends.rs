@@ -69,8 +69,15 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
         End::Said(Outcome::Failed { why, message }) => match why {
             Failure::Busy if resume::wait_for_room(tx, &turn, &message)? => leave_open(tx, &turn),
             Failure::Lost if resume::tell_again(tx, &turn)? => leave_open(tx, &turn),
+            Failure::Unsure if was_unsure(tx, &turn, &message)? && resume::tell_again(tx, &turn)? => {
+                leave_open(tx, &turn)
+            }
             Failure::Limit { resets_at } => {
                 limited::after_limit(tx, &turn, resets_at.map(api::Time))?;
+                close(tx, turn, TurnStatus::Error, Some(message))
+            }
+            Failure::LimitFor { millis } => {
+                limited::after_limit(tx, &turn, Some(api::Time(tx.now.0 + millis)))?;
                 close(tx, turn, TurnStatus::Error, Some(message))
             }
             Failure::SignedOut => {
@@ -83,7 +90,7 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
                 };
                 close(tx, turn, TurnStatus::Error, Some(what))
             }
-            Failure::Busy | Failure::Lost | Failure::Other => {
+            Failure::Busy | Failure::Lost | Failure::Unsure | Failure::Other => {
                 resume::after_cut(tx, &turn, Again::IfAsked)?;
                 close(tx, turn, TurnStatus::Error, Some(message))
             }
@@ -93,6 +100,15 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
             close(tx, turn, TurnStatus::Error, Some(why))
         }
     }
+}
+
+/// Whether the turn before failed in the same words, up to the reason they give.
+fn was_unsure(tx: &Tx, turn: &Turn, message: &str) -> Result<bool> {
+    let last =
+        "WHERE thread = ?1 AND id <> ?2 AND data ->> 'startedAt' IS NOT NULL ORDER BY queued DESC, rowid DESC LIMIT 1";
+    let before = tx.rows::<Turn>(last, (turn.thread_id, turn.id))?.pop().and_then(|before| before.error);
+    let words = |message: &str| message.split(" (").next().map(str::to_string);
+    Ok(before.is_some_and(|before| words(&before) == words(message)))
 }
 
 /// The agent is done with what it was told, and the turn is not over.

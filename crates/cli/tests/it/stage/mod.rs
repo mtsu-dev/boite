@@ -169,7 +169,7 @@ impl Stage {
         play.open.send_replace(play.asked.len());
     }
 
-    /// What a path answers from now on to whoever only reads it.
+    /// What a path answers from now on. A model still answers what it is asked there.
     pub fn give(&self, path: &'static str, status: u16, answer: Value) {
         self.play.lock().unwrap().given.insert(path, (status, answer));
     }
@@ -203,7 +203,7 @@ async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Re
     let given = {
         let mut play = play.lock().unwrap();
         play.calls.push(Call { what: call, headers: request.headers().clone() });
-        play.given.get(path).filter(|_| request.method() == Method::GET).cloned()
+        play.given.get(path).filter(|_| request.method() == Method::GET || dialect(path).is_none()).cloned()
     };
     if let Some((status, answer)) = given {
         return Ok(whole(status, answer.to_string()));

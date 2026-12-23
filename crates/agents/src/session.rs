@@ -10,6 +10,10 @@ pub struct Session {
     /// The agent's executable, and the arguments its file asks for.
     pub program: String,
     pub args: Vec<String>,
+    /// What people call it, for what is said of it.
+    pub name: String,
+    /// What its provider's file says it does in a way of its own.
+    pub quirks: Vec<String>,
     pub cwd: String,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -35,6 +39,16 @@ pub struct Session {
     pub mochi: bool,
     /// The MCP servers it has through Boite.
     pub servers: Vec<Server>,
+    /// The model the agent chose for itself, when an earlier conversation of the account said it.
+    pub own_model: Option<String>,
+    /// How the names of the models begin that Boite adds to those the agent knows. It takes them without listing them.
+    pub added: Option<String>,
+    /// What the conversation to go on with cost so far in dollars, as far as the journal knows.
+    pub spent: Option<f64>,
+    /// What to ask for in the place of `/compact`, for an agent that has none.
+    pub summary: Option<String>,
+    /// It has to work in the very permission mode that is asked for, or not at all.
+    pub strict: bool,
 }
 
 impl Session {

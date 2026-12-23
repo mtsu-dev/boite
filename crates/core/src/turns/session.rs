@@ -6,9 +6,10 @@
 
 mod agent;
 mod due;
+pub mod look;
 
 use super::{
-    Turn, active,
+    Turn, active, compact,
     ends::{Again, End, end},
     opening, pause,
     resume::lose_session,
@@ -27,7 +28,7 @@ use anyhow::anyhow;
 use api::{
     ThreadId,
     accounts::Account,
-    threads::{BackgroundEnd, Thread},
+    threads::{BackgroundEnd, PermissionMode, Thread},
     turns::TurnStatus,
 };
 use futures_util::FutureExt;
@@ -158,6 +159,8 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
     let account = db.get::<Account>(execution.account_id)?;
     let (private, instructions) = (thread.is_private(), guide::instructions(app, db, &thread)?);
     let (servers, mochi) = (mcp::entries(app, db, &thread)?, mochis::works_in(db, &thread)?);
+    let summary = compact::in_words(app, db, &thread)?;
+    let (seated, is_plan) = (thread.council_id.is_some(), execution.permission_mode == PermissionMode::Plan);
     let session = Session {
         cwd: thread.cwd,
         model: execution.model,
@@ -171,9 +174,18 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
         context: thread.context_mode,
         mochi,
         servers,
+        strict: seated && is_plan,
+        spent: spent(db, thread.id, thread.session_generation)?,
+        summary,
         ..Session::default()
     };
     accounts::outfit(app, db, &account, session)
+}
+
+/// What the agent's conversation cost so far in dollars.
+fn spent(db: &Db, thread: ThreadId, generation: u64) -> Result<Option<f64>> {
+    let sql = "SELECT sum(cost) FROM turns WHERE thread = ?1 AND data ->> '$.execution.sessionGeneration' = ?2";
+    Ok(db.one::<Option<f64>>(sql, (thread, generation.cast_signed()))?.flatten())
 }
 
 /// What the last agent of an incognito conversation knew left with it. The prompt that waits for the next one, the

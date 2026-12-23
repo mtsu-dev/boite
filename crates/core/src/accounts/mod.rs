@@ -16,10 +16,11 @@ use crate::{
 };
 use agents::{Env, Protocol, Session};
 use api::{
-    AccountId, DONE, Done, Time,
+    AccountId, DONE, Done, ThreadId, Time,
     accounts::{
         self, Account, AccountStatus, AddParams, CheckParams, Count, List, Named, Removed, RenameParams, Updated,
     },
+    threads::Thread,
 };
 use rusqlite::{Connection, OpenFlags};
 use std::{
@@ -33,6 +34,8 @@ use tokio::task::spawn_blocking;
 const REMOVED: &str = "accounts.removed";
 /// The accounts whose login their agent refused, whatever the files say, until something shows that it works again.
 const REFUSED: &str = "accounts.refused";
+/// The agents that count what a conversation costs from zero again when another process goes on with it.
+const COUNTS_ANEW: &str = "accounts.countsAnew";
 
 impl Row for Account {
     const TABLE: &'static str = "accounts";
@@ -146,13 +149,35 @@ pub fn outfit(app: &App, db: &Db, account: &Account, session: Session) -> Result
         program: behind(program),
         args: provider.args.clone(),
         home: account.isolation_dir.clone(),
+        name: provider.name.clone(),
+        quirks: provider.quirks.clone(),
         ..session
     };
+    if protocol == Protocol::Acp {
+        session.own_model = models::own(db, account)?;
+        session.added = gateway::of(db, &provider)?.map(|gateway| gateway.prefix());
+        if db.document::<Vec<String>>(COUNTS_ANEW)?.contains(&provider.id) {
+            session.spent = None;
+        }
+    } else {
+        session.spent = None;
+    }
     let mut env = provider.env(account.isolation_dir.as_deref());
     if let Some(gateway) = gateway::of(db, &provider)? {
         gateway.lead(app, db, &provider, &mut session, &mut env)?;
     }
     Ok((protocol, session, env))
+}
+
+/// Remembers that of the agent of a conversation.
+pub fn counts_anew(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let provider = tx.get::<Thread>(thread)?.provider_id;
+    let mut known = tx.document::<Vec<String>>(COUNTS_ANEW)?;
+    if !known.contains(&provider) {
+        known.push(provider);
+        tx.put_document(COUNTS_ANEW, &known)?;
+    }
+    Ok(())
 }
 
 /// Makes the folder of an account ready for its agent, which starts right after. What cannot be shared is no reason

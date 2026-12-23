@@ -201,6 +201,12 @@ impl Db {
         self.one::<Option<Time>>(sql, [date]).ok().flatten().flatten()
     }
 
+    /// A moment as such a date.
+    pub fn iso(&self, at: Time) -> Result<String> {
+        let sql = "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1 / 1000.0, 'unixepoch')";
+        Ok(self.one::<String>(sql, [at.0])?.unwrap_or_default())
+    }
+
     /// Everything a statement gives.
     pub fn all<T>(
         &self,

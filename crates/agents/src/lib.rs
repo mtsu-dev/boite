@@ -15,6 +15,7 @@ mod deeds;
 pub mod echo;
 mod event;
 mod hooks;
+mod look;
 pub mod muse;
 pub mod past;
 mod read;
@@ -25,9 +26,11 @@ mod writing;
 pub use command::{Attachment, Command, Prompt, Reply};
 pub use deeds::describe;
 pub use event::{About, Ask, Background, Event, Failure, Out, Outcome, PartEvent};
+pub use look::{Look, Seen, Step};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use session::{Env, Launch, Server, Session, TOKEN};
+use std::time::Duration;
 
 /// One conversation with one agent process.
 pub trait Codec: Send {
@@ -51,6 +54,36 @@ pub trait Codec: Send {
     /// Whether the agent hears a [`Command::Steer`] before its turn ends. If not, it is kept for the next one.
     fn steers(&self) -> bool {
         true
+    }
+
+    /// How long the codec wants to wait before it is [woken](Codec::woken), for an agent that may answer otherwise later.
+    fn waits(&self) -> Option<Duration> {
+        None
+    }
+
+    fn woken(&mut self, out: &mut Out) {
+        let _ = out;
+    }
+
+    /// What the codec wants to know of the files the agent keeps, before it does anything else.
+    fn looks(&self) -> Option<Look> {
+        None
+    }
+
+    /// What was found there.
+    fn seen(&mut self, seen: Seen, out: &mut Out) {
+        let _ = (seen, out);
+    }
+
+    /// Asks the agent to end its turn here, between two calls, for a message that waits in the composer, unless it is in the
+    /// middle of something. Only for one that does not [steer](Codec::steers).
+    fn yields(&mut self, out: &mut Out) {
+        let _ = out;
+    }
+
+    /// Whether the process is of no use for another turn.
+    fn is_worn(&self) -> bool {
+        false
     }
 
     /// Everything it takes to go on from here in another process: [`Protocol::resume`] reads it back.

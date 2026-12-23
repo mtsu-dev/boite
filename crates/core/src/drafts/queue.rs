@@ -262,6 +262,20 @@ pub fn join(tx: &mut Tx, turn: TurnId) -> Result<()> {
     save(tx, &mut record)
 }
 
+/// Whether the first prompts wait for the end of a turn, and could be told once it is over. One that could not says so
+/// at once, and the turn goes on.
+pub fn is_due(tx: &mut Tx, turn: TurnId) -> Result<bool> {
+    let turn = tx.get::<Turn>(turn)?;
+    let mut record = find(tx, key_of(turn.thread_id))?;
+    let is_asked = tx.get::<Thread>(turn.thread_id)?.status != ThreadStatus::Running;
+    let Some(first) = head(record.value.as_ref()).filter(|_| !is_asked) else { return Ok(false) };
+    let why = turns::refusal(tx, turn.thread_id, choice(first), &by_id(tx.app, tx, &first.attachments)?)?;
+    let (Some(why), Some(value)) = (why, &mut record.value) else { return Ok(true) };
+    blame(&mut value.input, &why, tx.now);
+    save(tx, &mut record)?;
+    Ok(false)
+}
+
 /// Sets a goal or a loop, which makes its own turns. Gives the conversation that has it.
 fn begin(tx: &mut Tx, thread_id: ThreadId, typed: Typed, attachments: Vec<Attachment>) -> Result<ThreadId> {
     let (goal, r#loop) = match typed {

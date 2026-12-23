@@ -1,5 +1,8 @@
 //! The agents of the Agent Client Protocol: the real OpenCode, with a model on the [`Stage`].
 
+mod fakes;
+mod plans;
+
 use crate::{
     core::{Core, Folder, PATIENCE, tools, words},
     stage::{Line, Say, Stage, installed},

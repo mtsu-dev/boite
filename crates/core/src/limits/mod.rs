@@ -5,8 +5,10 @@
 //! and take the place of those of this machine while it serves its agents.
 
 mod alerts;
+mod antigravity;
 mod claude;
 mod codex;
+mod grok;
 mod reset;
 pub mod room;
 
@@ -27,7 +29,7 @@ use api::{
     AccountId, Time,
     accounts::{
         Account, ConfigureQuota, ConfigureQuotaParams, Limits, Observation, Quota, QuotaProgress, QuotaStatus, Quotas,
-        QuotasParams, QuotasUpdated, ResetQuota, SetAlert,
+        QuotasParams, QuotasUpdated, ResetQuota, SetAlert, Window,
     },
     policy::Rule,
 };
@@ -106,16 +108,29 @@ pub fn routes(routes: &mut Routes) {
 /// The providers that can be asked.
 #[derive(Clone, Copy)]
 enum Source {
+    Antigravity,
     Claude,
     Codex,
+    Grok,
 }
 
-fn source(provider: &Provider) -> Option<Source> {
+fn source(provider: &Provider, account: &Account) -> Option<Source> {
     match &*provider.id {
         "claude" => Some(Source::Claude),
         "codex" => Some(Source::Codex),
+        "grok" => Some(Source::Grok),
+        // Only a server in a folder of its own has its sign-in in a file.
+        _ if account.isolation_dir.is_some() && provider.quirks.iter().any(|quirk| quirk == "antigravity") => {
+            Some(Source::Antigravity)
+        }
         _ => None,
     }
+}
+
+/// How much of a window is used, up to all of it.
+fn window(id: &str, label: &str, used: f64, resets_at: Option<Time>) -> Window {
+    let used_percent = used.clamp(0.0, 100.0);
+    Window { id: id.into(), label: label.into(), used_percent, resets_at, primary: None, outside_percent: None }
 }
 
 async fn list(ctx: Ctx, asked: QuotasParams) -> Result<Vec<Quota>> {
@@ -156,7 +171,7 @@ pub async fn look(app: &'static App, haste: Haste, listener: Option<(ClientId, S
 /// Asks the provider of an account, unless it was a moment ago. Whoever comes meanwhile has the same answer.
 pub async fn read(app: &'static App, account: &Account, haste: Haste) -> Result<()> {
     let Ok(provider) = app.providers.get(&account.provider_id) else { return Ok(()) };
-    let Some(source) = source(&provider) else { return Ok(()) };
+    let Some(source) = source(&provider, account) else { return Ok(()) };
     let find = async {
         let due = app.read(|view| {
             let kept = Reading::of(view, account.id)?;
@@ -168,8 +183,10 @@ pub async fn read(app: &'static App, account: &Account, haste: Haste) -> Result<
         }
         let ask = async {
             let limits = match source {
+                Source::Antigravity => antigravity::ask(app, account).await?,
                 Source::Claude => claude::ask(app, account).await?,
                 Source::Codex => codex::ask(app, account).await?,
+                Source::Grok => grok::ask(app, account).await?,
             };
             if limits.windows.is_empty() {
                 refuse!("No subscription usage limits were returned. Retrying in five minutes.");
@@ -241,7 +258,7 @@ pub fn tell(tx: &mut Tx) -> Result<()> {
 
 fn configure(tx: &mut Tx, ConfigureQuotaParams { account_id, enabled }: ConfigureQuotaParams) -> Result<Vec<Quota>> {
     let account = tx.get::<Account>(account_id)?;
-    if source(&*tx.app.providers.get(&account.provider_id)?).is_none() {
+    if source(&*tx.app.providers.get(&account.provider_id)?, &account).is_none() {
         refuse!("{} does not say how much of its plan is used.", account.label);
     }
     let mut off: BTreeSet<AccountId> = tx.document(OFF)?;
@@ -282,7 +299,9 @@ fn all(db: &Db, app: &App) -> Result<Vec<Quota>> {
 
 fn quota(db: &Db, app: &App, account: Account) -> Result<Quota> {
     let provider = app.providers.get(&account.provider_id).ok();
-    let tells = provider.as_ref().is_some_and(|provider| TELL.contains(&&*provider.speaks));
+    let tells = provider
+        .as_ref()
+        .is_some_and(|provider| TELL.contains(&&*provider.speaks) || source(provider, &account).is_some());
     let is_served = provider.as_ref().map_or(Ok(false), |provider| is_served(db, provider))?;
     let is_unwanted = is_unwanted(db, account.id)?;
     let forbidden = policy::check(Rule::QuotaReads).err().filter(|_| tells && !is_unwanted);

@@ -17,6 +17,8 @@ mod search;
 pub mod signin;
 mod tokens;
 
+pub use oauth::form;
+
 use crate::{
     App,
     error::{Error, Result, log},

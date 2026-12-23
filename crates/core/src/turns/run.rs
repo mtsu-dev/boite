@@ -3,6 +3,7 @@
 //! A [`Run`] is an agent process at work in a conversation, and how far the journal has followed it. Its row is saved
 //! in the same change as what it wrote, so the next core goes on from the very byte where this one stopped.
 
+mod meter;
 mod writing;
 
 use super::{
@@ -11,7 +12,7 @@ use super::{
     last_begun,
 };
 use crate::{
-    asks, background,
+    accounts, asks, background,
     error::Result,
     hooks, limits, processes,
     providers::models,
@@ -68,6 +69,9 @@ pub struct Run {
     writing: Option<Writing>,
     usage: Option<Usage>,
     context: Option<Context>,
+    /// The model that context is of.
+    #[serde(default)]
+    measured_on: Option<String>,
     /// The context its conversation shows.
     context_shown: u64,
     /// What it is busy with, and since when.
@@ -123,6 +127,7 @@ impl Run {
             writing: None,
             usage: None,
             context: None,
+            measured_on: None,
             context_shown: 0,
             phase: None,
             resume_at: None,
@@ -174,6 +179,10 @@ impl Run {
                 last.map_or(Ok(()), |turn| tasks::suggest(tx, thread_id, Some((turn.id, text))))
             }
             (Event::Hook(ran), _) => hooks::ran(tx, thread_id, ran),
+            (Event::Context { tokens, window }, _) => self.measured(tx, tokens, window),
+            (Event::Emptied, _) => self.emptied(tx),
+            (Event::Summed(summary), Some(turn)) => self.summed(tx, turn, summary),
+            (Event::CountsAnew, _) => accounts::counts_anew(tx, thread_id),
             // Between two turns there is no message to say the rest in.
             (_, None) => Ok(()),
             (Event::Text(text), _) => {
@@ -211,12 +220,6 @@ impl Run {
             (Event::Usage(usage), _) => {
                 self.usage = Some(usage);
                 Ok(())
-            }
-            (Event::Context { tokens, window }, _) => {
-                self.context = Some(Context { tokens, window, at: tx.now });
-                // Every answer moves it a little. The row follows by steps that someone could see.
-                let moved = tokens.abs_diff(self.context_shown) > window.unwrap_or(200_000) / 100;
-                if moved { self.show_context(tx) } else { Ok(()) }
             }
             (Event::Model(model), Some(turn)) => {
                 tx.edit(turn, |turn: &mut Turn| turn.execution.effective_model = Some(model)).map(drop)
@@ -262,14 +265,6 @@ impl Run {
         if let Some(turn) = self.turn {
             progress(tx, self.thread, turn, phase, detail, since);
         }
-    }
-
-    fn show_context(&mut self, tx: &mut Tx) -> Result<()> {
-        if let Some(context) = self.context.clone().filter(|context| context.tokens != self.context_shown) {
-            self.context_shown = context.tokens;
-            tx.edit(self.thread, |thread: &mut Thread| thread.context = Some(context))?;
-        }
-        Ok(())
     }
 
     /// The process has nothing more to say in this turn, whether it said so or not.

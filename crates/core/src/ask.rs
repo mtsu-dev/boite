@@ -7,6 +7,7 @@ use crate::{
     App, accounts, attachments,
     errand::{Errand, Said},
     error::{Result, refuse},
+    turns::session::look::look,
 };
 use agents::{Codec, Command, Event, Launch, Out, Outcome, Prompt, Protocol, Session};
 use api::{AccountId, accounts::Account};
@@ -56,6 +57,8 @@ pub fn start(app: &'static App, account: &Account, wanted: Session) -> Result<(P
 pub struct Apart {
     agent: Errand,
     codec: Box<dyn Codec>,
+    /// The folder of its account, when that has one of its own.
+    home: Option<String>,
     out: Out,
     said: VecDeque<Event>,
     /// Its name, and the last thing it said on its error stream.
@@ -69,7 +72,7 @@ impl Apart {
         let (protocol, session, agent) = start(app, account, wanted)?;
         let mut out = Out::default();
         let codec = protocol.open(&session, &mut out);
-        Ok(Self { agent, codec, out, said: VecDeque::new(), name, complaint: String::new() })
+        Ok(Self { agent, codec, home: session.home, out, said: VecDeque::new(), name, complaint: String::new() })
     }
 
     fn tell(&mut self, command: Command) {
@@ -83,7 +86,21 @@ impl Apart {
             if let Some(event) = self.said.pop_front() {
                 return Ok(event);
             }
-            match self.agent.next().await {
+            if let Some(wanted) = self.codec.looks() {
+                self.codec.seen(look(self.home.as_deref(), &wanted), &mut self.out);
+                continue;
+            }
+            let said = match self.codec.waits() {
+                Some(wait) => match timeout(wait, self.agent.next()).await {
+                    Ok(said) => said,
+                    Err(_) => {
+                        self.codec.woken(&mut self.out);
+                        continue;
+                    }
+                },
+                None => self.agent.next().await,
+            };
+            match said {
                 Said::Line(line) => self.codec.line(&line, &mut self.out),
                 Said::Complaint(line) => self.complaint = line,
                 Said::Ended { .. } => refuse!("{} ended before it answered. {}", self.name, self.complaint),

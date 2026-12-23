@@ -42,7 +42,11 @@ pub async fn reset(ctx: Ctx, ResetQuotaParams { account_id, confirmed }: ResetQu
     }
     let account = app.read(|view| view.get::<Account>(account_id))?;
     let provider = app.providers.get(&account.provider_id)?;
-    let Some(source) = source(&provider) else { refuse!("{} has no reset in reserve.", provider.name) };
+    let is_claude = match source(&provider, &account) {
+        Some(Source::Claude) => true,
+        Some(Source::Codex) => false,
+        Some(Source::Antigravity | Source::Grok) | None => refuse!("{} has no reset in reserve.", provider.name),
+    };
     let _alone = app.repositories.lock(accounts::home(app, &account)?).await;
     let attempt = app.write(|tx| {
         let mut attempt = Attempt::of(tx, account_id)?;
@@ -53,10 +57,7 @@ pub async fn reset(ctx: Ctx, ResetQuotaParams { account_id, confirmed }: ResetQu
         Ok(attempt)
     })?;
     let spend = async {
-        match source {
-            Source::Claude => spend_claude(app, &account, attempt).await,
-            Source::Codex => spend_codex(app, &account, attempt).await,
-        }
+        if is_claude { spend_claude(app, &account, attempt).await } else { spend_codex(app, &account, attempt).await }
     };
     let unsure = || {
         Error::Refused(format!("{} did not confirm the reset. Look at the limits before you try again.", provider.name))

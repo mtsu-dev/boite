@@ -95,6 +95,12 @@ pub enum Event {
         tokens: u64,
         window: Option<u64>,
     },
+    /// It counts what a conversation costs from zero again when another process goes on with it.
+    CountsAnew,
+    /// It summed up the conversation, and says later how full the window is now.
+    Emptied,
+    /// It summed up the conversation because it was asked to: another one goes on with this in the place of what was said.
+    Summed(String),
     /// The model that answers, when it is not the one asked for.
     Model(String),
     Commands(Vec<threads::Command>),
@@ -186,10 +192,15 @@ pub enum Failure {
     SignedOut,
     /// Waiting for the plan's limit to reset, at that time in milliseconds when the agent said it.
     Limit { resets_at: Option<i64> },
+    /// The same, for as many milliseconds from now.
+    LimitFor { millis: i64 },
     /// Trying again in a moment.
     Busy,
     /// Telling it again what was said: it no longer has the conversation it was to resume.
     Lost,
+    /// Trying once more to open the conversation: it may be gone, or only out of reach. The second time in a row, it is
+    /// gone.
+    Unsure,
     /// Reading the message.
     Other,
 }

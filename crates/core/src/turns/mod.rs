@@ -14,7 +14,7 @@ mod requests;
 mod restart;
 mod resume;
 mod run;
-mod session;
+pub mod session;
 mod stop;
 mod switched;
 
@@ -35,7 +35,7 @@ pub use stop::{make_way, stop, stop_all, stop_one};
 
 use crate::{
     attachments::{for_agent, settle},
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
     goals, messages, moves, origin,
     providers::models,
     router::Routes,
@@ -171,6 +171,19 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
         refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
     }
     db.app.providers.get(&thread.provider_id)?.runnable().map(drop)
+}
+
+/// Why a prompt that waits could not be said, if it could not.
+pub fn refusal(db: &Tx, thread: ThreadId, choice: Option<&Choice>, files: &[Attachment]) -> Result<Option<String>> {
+    let mut thread = db.get::<Thread>(thread)?;
+    if let Some(choice) = choice.filter(|choice| choice.account_id == thread.account_id) {
+        thread.model.clone_from(&choice.model);
+    }
+    match check(db, &thread, None).and_then(|()| check_images(db, &thread, files)) {
+        Ok(()) => Ok(None),
+        Err(Error::Internal(error)) => Err(Error::Internal(error)),
+        Err(error) => Ok(Some(error.problem().message)),
+    }
 }
 
 fn check_images(db: &Tx, thread: &Thread, sent: &[Attachment]) -> Result<()> {

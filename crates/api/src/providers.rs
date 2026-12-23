@@ -134,6 +134,24 @@ pub struct Model {
     /// `false` for one that sees none, whatever its agent does.
     #[serde(default, skip_serializing_if = "none")]
     pub images: Option<bool>,
+    /// The other names it answers to: those it had, and those that say its effort too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<Alias>,
+}
+
+/// The model of a name, and the alias when it is one. An id comes before an alias.
+pub fn resolve<'a>(models: &'a [Model], id: &str) -> Option<(&'a Model, Option<&'a Alias>)> {
+    let alias = |model: &'a Model| Some((model, Some(model.aliases.iter().find(|alias| alias.id == id)?)));
+    let exact = models.iter().find(|model| model.id == id).map(|model| (model, None));
+    exact.or_else(|| models.iter().find_map(alias))
+}
+
+/// Another name of a model, and the effort that name asks for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Alias {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub effort: Option<String>,
 }
 
 /// How hard a model can be asked to think.
