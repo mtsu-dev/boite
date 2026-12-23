@@ -71,6 +71,13 @@ async fn what_is_prepared_is_seen_once_it_is_sent() {
     core.stop().await;
 }
 
+/// How many processes a conversation has now, for who asks.
+#[cfg(target_os = "linux")]
+async fn running(core: &Core, thread: api::ThreadId) -> usize {
+    let known = core.ask::<api::trace::Get>(json!({ "threadId": thread })).await;
+    known.iter().filter(|process| process.exited_at.is_none()).count()
+}
+
 /// The processes that work in a folder.
 #[cfg(target_os = "linux")]
 fn at_work(folder: &Path) -> Vec<String> {
@@ -93,10 +100,14 @@ async fn an_agent_starts_while_its_first_message_is_written() {
     let there = place.join(&inside(&place)[0]);
     soon("its agent runs", async || at_work(&there).len() == 1).await;
     let agent = at_work(&there);
+    // Who asks what runs is told, though no list has the conversation.
+    let hidden = core.ask::<Prepare>(choice.clone()).await.thread_id;
+    soon("its process is known", async || running(&core, hidden).await == 1).await;
     let sent = create(&core, choice.clone()).await;
     let said = core.answer(sent.id, "/shell echo $PPID").await;
     assert!(said.contains(&agent[0]), "{said} is not {agent:?}");
     assert_eq!(at_work(&there), agent, "and no other was started");
+    assert_eq!(running(&core, sent.id).await, 1, "it is told once");
     // It goes on like any other.
     let said = core.answer(sent.id, "Good morning").await;
     assert!(said.contains("Good morning"), "{said}");
@@ -112,12 +123,14 @@ async fn an_agent_starts_while_its_first_message_is_written() {
     soon("one agent is left", async || at_work(&other).len() == 1).await;
 
     let third = with(&choice, "preparationId", "with-a-third");
-    core.ask::<Prepare>(third).await;
+    let hidden = core.ask::<Prepare>(third).await.thread_id;
     let third = inside(&place).into_iter().map(|name| place.join(name)).find(|one| *one != there && *one != other);
     let third = third.unwrap();
     soon("the third runs", async || at_work(&third).len() == 1).await;
+    soon("its process is known", async || running(&core, hidden).await == 1).await;
     core.ask::<Release>(json!({ "preparationId": "with-a-third" })).await;
     assert!(at_work(&third).is_empty() && !third.exists(), "gone by the time it is said");
+    assert_eq!(running(&core, hidden).await, 0);
     core.stop().await;
 }
 

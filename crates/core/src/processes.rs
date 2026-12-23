@@ -11,13 +11,12 @@ use crate::{
     router::{Ctx, Routes},
     secrets::mask::Known,
     store::{Document, Tx},
-    turns::Run,
+    turns::{Run, warm},
     veil::clean,
 };
 use api::{
     ThreadId, Time,
     resources::ProcessRecord,
-    threads::Thread,
     trace::{Exited, Get, MOST, Started},
 };
 use host::{Measure, Process};
@@ -31,10 +30,8 @@ const DRIFT: u64 = 2000;
 pub fn routes(routes: &mut Routes) {
     routes.call::<Get, _>(|Ctx { app, .. }, asked| async move {
         let thread = asked.thread_id;
-        let child = app.read(|view| {
-            view.get::<Thread>(thread)?;
-            Ok(view.find::<Run>(thread)?.map(|run| run.child))
-        })?;
+        warm::note(app, thread)?;
+        let child = app.read(|view| Ok(view.find::<Run>(thread)?.map(|run| run.child)))?;
         let measures = app.host.measure(child.into_iter().collect()).await;
         // Where the system does not say what is inside, an agent that runs has nothing in it, not even itself.
         let mut looks = measures.iter().filter(|measure| !measure.inside.is_empty());
@@ -59,10 +56,13 @@ impl Document for Trace {
 
 /// Writes down the agent itself, which can be over before anybody looks. `line` is all it was started with.
 pub fn begin(tx: &mut Tx, thread: ThreadId, pid: u32, program: String, line: String) -> Result<()> {
+    let mut trace = Trace::of(tx, thread)?;
+    if trace.0.iter().any(|old| old.pid == pid && old.exited_at.is_none()) {
+        return Ok(());
+    }
     let process = Process { pid, program, line: Some(line), since: tx.now.0.cast_unsigned(), ..Process::default() };
     // No look has seen it yet: what it uses is not known.
     let record = ProcessRecord { cpu_ms: None, ..record(&tx.app.secrets.known, thread, &process) };
-    let mut trace = Trace::of(tx, thread)?;
     trace.0.insert(0, record.clone());
     trace.0.truncate(MOST);
     trace.put(tx, thread)?;
@@ -75,6 +75,17 @@ pub fn end(tx: &mut Tx, thread: ThreadId, pid: u32, code: Option<i32>) -> Result
     let mut trace = Trace::of(tx, thread)?;
     if let Some(record) = trace.0.iter_mut().find(|record| record.pid == pid && record.exited_at.is_none()) {
         record.exit_code = code;
+        trace.put(tx, thread)?;
+    }
+    Ok(())
+}
+
+/// An agent that no conversation has is over. It is only known here if somebody asked while it ran.
+pub fn gone(tx: &mut Tx, thread: ThreadId, pid: u32) -> Result<()> {
+    let mut trace = Trace::of(tx, thread)?;
+    if let Some(record) = trace.0.iter_mut().find(|record| record.pid == pid && record.exited_at.is_none()) {
+        record.exited_at = Some(tx.now);
+        tx.emit(&Exited(record.clone()));
         trace.put(tx, thread)?;
     }
     Ok(())

@@ -4,7 +4,15 @@
 //! leaves it to the next one, which ends it.
 
 use super::{agent::token_of, outfit};
-use crate::{App, agent, error::Result, memory, providers::updates, settings::settings, store::Db, turns::execution};
+use crate::{
+    App, agent,
+    error::{Result, log},
+    memory, processes,
+    providers::updates,
+    settings::settings,
+    store::Db,
+    turns::execution,
+};
 use agents::{Codec, Env, Out, Protocol, Session, TOKEN};
 use api::{ThreadId, threads::Thread};
 use host::{Child, ChildId, Host, Output, Spec};
@@ -57,6 +65,10 @@ impl Begun {
         let Ok(child) = &mut self.child else { return false };
         self.said.extend(std::iter::from_fn(|| child.try_next()));
         !self.said.iter().any(is_over)
+    }
+
+    fn pid(&self) -> Option<u32> {
+        self.said.iter().find_map(|said| if let Output::Started { pid } = said { Some(*pid) } else { None })
     }
 }
 
@@ -113,9 +125,22 @@ pub fn take_one(app: &App, thread: ThreadId) -> Option<Warm> {
     app.warm.lock().remove(&thread)
 }
 
+/// Writes down the process of one for somebody who asks what runs: until a conversation has it, nobody listens to it.
+pub fn note(app: &'static App, thread: ThreadId) -> Result<()> {
+    let known = app.warm.lock().get_mut(&thread).and_then(|Warm { begun, .. }| {
+        begun.lives();
+        Some((begun.pid()?, begun.program.clone()))
+    });
+    let Some((pid, (program, line))) = known else { return Ok(()) };
+    app.write(|tx| processes::begin(tx, thread, pid, program, line))
+}
+
 /// There will be no such conversation, or it wants another agent.
 pub async fn discard(app: &'static App, thread: ThreadId) {
-    if let Some(warm) = take_one(app, thread) {
-        warm.discard().await;
+    let Some(warm) = take_one(app, thread) else { return };
+    let pid = warm.begun.pid();
+    warm.discard().await;
+    if let Some(Err(error)) = pid.map(|pid| app.write(|tx| processes::gone(tx, thread, pid))) {
+        log!("{thread}: {error:?}");
     }
 }
