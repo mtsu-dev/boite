@@ -1,6 +1,11 @@
 //! The agents that a conversation starts as programs of a shell, which only what it has running tells of.
 
-use crate::{error::Result, processes::Trace, store::Db, turns::Run};
+use crate::{
+    error::Result,
+    processes::Trace,
+    store::{Db, Document},
+    turns::Run,
+};
 use api::{
     ThreadId,
     resources::ProcessRecord,
@@ -234,7 +239,9 @@ mod tests {
             let told = agent.told.clone();
             (told.name.unwrap(), told.model.unwrap_or_default(), agent.effort.clone().unwrap_or_default(), told.status)
         };
-        let is = |name: &str, model: &str, effort: &str, status| (name.into(), model.into(), effort.into(), status);
+        let is = |name: &str, model: &str, effort: &str, status| {
+            (name.to_string(), model.to_string(), effort.to_string(), status)
+        };
         let expected = [
             is("Claude Code", "opus", "xhigh", NativeStatus::Running),
             is("Codex", "reviewer", "high", NativeStatus::Running),

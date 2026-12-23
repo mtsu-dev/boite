@@ -22,21 +22,26 @@ use api::{
     turns::{self, TurnStatus},
 };
 use serde_json::json;
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, path::PathBuf, process::Command, time::Duration};
 use tokio::time::timeout;
 
 /// OpenCode in a folder of its own, whose model is a [`Stage`].
 pub struct Scene {
     pub folder: Folder,
     pub stage: Stage,
+    provider: &'static str,
 }
 
 impl Scene {
-    /// `None` where the program is not installed. Its file asks for version 2, which this build finds on the `PATH`:
-    /// a script of that name starts the wanted one there, with the settings of the test.
+    /// `None` where the program is not installed. `opencode` is either version, each with an agent and a name of its own:
+    /// a script of that name starts it, with the settings of the test.
     pub async fn open(program: &str, script: impl IntoIterator<Item = Line>) -> Option<Self> {
         let real = installed(program)?;
         let (folder, stage) = (Folder::new(), Stage::open(script).await);
+        let version = Command::new(&real).arg("--version").env("HOME", folder.path()).output().unwrap().stdout;
+        let version = String::from_utf8(version).unwrap();
+        let is_first = version.split(|letter: char| !letter.is_ascii_digit()).find(|it| !it.is_empty()) == Some("1");
+        let (provider, name) = if is_first { ("opencode", "opencode") } else { ("opencode-v2", "opencode2") };
         fs::write(folder.path().join("project/notes.md"), "one\ntwo\n").unwrap();
         let model = |context: u32| {
             json!({ "name": "Stage", "reasoning": true, "tool_call": true,
@@ -57,8 +62,8 @@ impl Scene {
         // Version 1 would fill its new settings folder with 170 MB of packages.
         let offline = "OPENCODE_DISABLE_MODELS_FETCH=1 npm_config_registry=http://127.0.0.1:9";
         let text = format!("export {offline} OPENCODE_CONFIG_CONTENT='{config}'\nexec '{}' \"$@\"", real.display());
-        crate::core::script(&folder.path().join("bin/opencode2"), &text);
-        Some(Self { folder, stage })
+        crate::core::script(&folder.path().join("bin").join(name), &text);
+        Some(Self { folder, stage, provider })
     }
 
     pub async fn core(&self) -> Core {
@@ -73,7 +78,7 @@ impl Scene {
     }
 
     pub async fn thread(&self, core: &Core) -> ThreadId {
-        core.thread_with(&self.folder, "opencode-v2").await.id
+        core.thread_with(&self.folder, self.provider).await.id
     }
 }
 
@@ -177,7 +182,7 @@ fn processes(scene: &Scene) -> Vec<PathBuf> {
     let is_agent = |process: &PathBuf| {
         fs::read_link(process.join("cwd")).is_ok_and(|cwd| cwd == folder)
             && fs::read(process.join("cmdline"))
-                .is_ok_and(|line| line.split(|byte| *byte == 0).any(|word| word == b"acp"))
+                .is_ok_and(|line| line.split(|byte| *byte == 0).any(|word| word == b"acp" || word == b"serve"))
     };
     fs::read_dir("/proc").unwrap().flatten().map(|entry| entry.path()).filter(is_agent).collect()
 }
@@ -285,12 +290,10 @@ async fn is_told_again(program: &str) {
 
     let mut core = scene.core().await;
     core.subscribe(thread).await;
-    let mut turn = core.turn(thread, "more").await;
-    if program == "opencode" {
-        // It only says that something failed, which may be over the next time.
-        assert!(turn.error.is_some_and(|why| why.contains("The session is kept")));
-        turn = core.turn(thread, "more").await;
-    }
+    let turn = core.turn(thread, "more").await;
+    // It only says that something failed, which may be over the next time.
+    assert!(turn.error.is_some_and(|why| why.contains("The session is kept")));
+    let turn = core.turn(thread, "more").await;
     assert_eq!((turn.status, &turn.error), (TurnStatus::Done, &None));
     let heard = scene.stage.asked().pop().unwrap()["messages"].to_string();
     assert!(heard.contains("hello") && heard.contains("first") && heard.contains("more"), "{heard}");
@@ -323,9 +326,8 @@ async fn a_model_changes_between_two_prompts() {
     assert!(asked[1]["messages"].to_string().contains("Plan"), "it is told to plan");
     assert_eq!(processes(&scene), before, "in the same process");
 
-    core.change(thread, json!({ "model": "stage/none" })).await;
-    let error = core.turn(thread, "and now").await.error.unwrap();
-    assert!(error.contains("stage/none"), "{error}");
+    let refusal = core.refused::<threads::Update>(json!({ "threadId": thread, "model": "stage/none" })).await;
+    assert!(refusal.message.contains("does not offer stage/none"), "{}", refusal.message);
     core.stop().await;
 }
 

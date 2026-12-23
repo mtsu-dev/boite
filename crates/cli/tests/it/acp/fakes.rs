@@ -51,9 +51,8 @@ while read -r line; do
                     tell '"tool_call_update","toolCallId":"t","status":"completed","rawOutput":"Checked"'
                     answer '{"stopReason":"end_turn"}' ;;
                 *'runs a program"'*)
-                    cp "$(command -v sh)" "${0%/*}/claude"
-                    echo 'read -r _ < "$1"' > "$0.work"
-                    "${0%/*}/claude" "$0.work" "$0.step" --print --model reviewer --effort high
+                    cp "$(command -v cat)" "${0%/*}/claude"
+                    "${0%/*}/claude" -- "$0.step" --print --model reviewer --effort high > /dev/null 2>&1
                     answer '{"stopReason":"end_turn"}' ;;
                 *'slow"'*) speak "I begin." ;;
                 *) speak "Fine."; answer '{"stopReason":"end_turn"}' ;;
@@ -195,18 +194,16 @@ async fn an_agent_that_a_shell_runs_is_in_its_team() {
     let thread = scene.thread;
     scene.core.open(thread).await;
     let turn = scene.core.prompt(thread, "runs a program").await;
-    scene.core.hear::<team::Changed>(|changed| changed.thread_id == thread).await;
-    let team = scene.core.ask::<team::Get>(json!({ "threadId": thread })).await;
-    let [agent] = &team.native_agents[..] else { panic!("{:?}", team.native_agents) };
-    let NativeAgent { told, source, effort, finished_at, .. } = agent;
+    let ask = async |core: &Core| core.ask::<team::Get>(json!({ "threadId": thread })).await.native_agents;
+    soon("the program is among its agents", async || !ask(&scene.core).await.is_empty()).await;
+    let agents = ask(&scene.core).await;
+    let [NativeAgent { told, source, effort, finished_at, .. }] = &agents[..] else { panic!("{agents:?}") };
     assert_eq!((told.name.as_deref(), told.model.as_deref()), (Some("Claude Code"), Some("reviewer")));
     assert_eq!((told.status, *source, finished_at), (NativeStatus::Running, Some(NativeSource::Process), &None));
     assert_eq!(effort.as_deref(), Some("high"));
     scene.step().await;
     scene.core.done(turn.id).await;
-    scene.core.hear::<team::Changed>(|changed| changed.thread_id == thread).await;
-    let team = scene.core.ask::<team::Get>(json!({ "threadId": thread })).await;
-    assert!(team.native_agents[0].finished_at.is_some(), "{:?}", team.native_agents);
+    soon("it is known to be over", async || ask(&scene.core).await[0].finished_at.is_some()).await;
     scene.core.stop().await;
 }
 
