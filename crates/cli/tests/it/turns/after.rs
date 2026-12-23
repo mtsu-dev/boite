@@ -162,7 +162,7 @@ async fn lost_work_follows_the_prompt_that_is_tried_again() {
     let take_out = async |core: &Core| {
         let message_id = core.messages(thread).await[0].head.id;
         let point = PointParams { thread_id: thread, message_id };
-        core.call::<Rewind>(RewindParams { point, keep: false }).await;
+        core.call::<Rewind>(RewindParams { point, keep: false, images: false }).await;
     };
 
     core.turn(thread, prompt).await;

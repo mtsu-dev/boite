@@ -71,6 +71,12 @@ pub fn is_free(app: &App, provider: &Provider, account: &Account) -> bool {
     provider.protocol == Some(Protocol::Pi) && told().is_some_and(|told| told.is_named || told.say_nothing())
 }
 
+/// The folders whose files tell pi what to run.
+pub fn told_in(provider: &Provider, account: &Account, cwd: &str) -> [PathBuf; 2] {
+    let own = provider.env(account.isolation_dir.as_deref());
+    [Path::new(cwd).join(".pi"), agent_folder(&own, Path::new(cwd))]
+}
+
 /// A folder as a program that starts there has it: only Windows leaves it as it was named.
 fn as_pi_sees(cwd: &str) -> PathBuf {
     let real = if cfg!(windows) { None } else { host::real(cwd).ok() };

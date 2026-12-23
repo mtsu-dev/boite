@@ -4,8 +4,11 @@
 //! back to one, its own conversation resumes there. Otherwise it starts another, and the next prompt
 //! [tells it](messages::prompt) what was said. The files of the turns that go [go back](checkpoints::rewind) with them.
 
+mod pictures;
+
 use super::{new::created, opened::whole, refuse_busy};
 use crate::{
+    App,
     aside::Seen,
     attachments, background, checkpoints, drafts,
     error::{Error, Result, log, refuse},
@@ -62,15 +65,20 @@ impl Document for Rewind {
 }
 
 pub async fn rewind(ctx: Ctx, asked: RewindParams) -> Result<Rewound> {
-    let (thread, turns, inside) = ctx.app.read(|view| {
+    let (thread, turns, inside, left) = ctx.app.read(|view| {
         let (thread, seq) = editable(view, asked.point)?;
         let sql = "SELECT id FROM turns WHERE thread = ?1 AND data ->> 'startedAt' IS NOT NULL
                       AND EXISTS (SELECT 1 FROM messages WHERE turn = turns.id AND seq >= ?2) ORDER BY queued, rowid";
         let turns = view.all(sql, (thread.id, seq), |row| row.get::<_, TurnId>(0))?;
         // One that began with an earlier message has done more than what goes.
         let earlier = "SELECT 1 FROM messages WHERE seq < ?1 AND turn = (SELECT turn FROM messages WHERE seq = ?1)";
-        Ok((thread, turns, view.one::<i64>(earlier, [seq])?.is_some()))
+        let (session_id, session_resume_at) = checkpoint(view.app, view, &thread, seq)?.unzip();
+        let left = Thread { session_id, session_resume_at, ..thread.clone() };
+        Ok((thread, turns, view.one::<i64>(earlier, [seq])?.is_some(), left))
     })?;
+    if asked.images {
+        pictures::check(ctx.app, &left, &turns).await?;
+    }
     let (files, undo) = checkpoints::rewind(ctx.app, &thread, &turns, inside).await?;
     let cut = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| cut(tx, asked, files, undo.as_ref()));
     if let (Err(_), Some(undo)) = (&cut, &undo) {
@@ -112,12 +120,12 @@ fn editable(db: &Db, point: PointParams) -> Result<(Thread, i64)> {
 }
 
 fn cut(tx: &mut Tx, asked: RewindParams, files: Option<Files>, undo: Option<&Undo>) -> Result<Rewound> {
-    let RewindParams { point, keep } = asked;
+    let RewindParams { point, keep, .. } = asked;
     let PointParams { thread_id, message_id } = point;
     let (thread, seq) = editable(tx, point)?;
     let ((prompt, preview_references), attachments) = messages::as_written(tx, seq)?;
     let attachments = attachments::give_back(tx.app, tx, attachments)?;
-    let checkpoint = checkpoint(tx, &thread, seq)?;
+    let checkpoint = checkpoint(tx.app, tx, &thread, seq)?;
     let session = if checkpoint.is_some() { Memory::Native } else { Memory::Seeded };
 
     forget(tx, thread_id)?;
@@ -258,7 +266,7 @@ fn copy(tx: &mut Tx, point: PointParams, own: Option<&Made>) -> Result<Json<Thre
     // An agent finds its conversation by the folder it was in.
     let source: Thread = tx.get(point.thread_id)?;
     moves::refuse_locked(&source)?;
-    let checkpoint = if own.is_none() { checkpoint(tx, &source, seq + 1)? } else { None };
+    let checkpoint = if own.is_none() { checkpoint(tx.app, tx, &source, seq + 1)? } else { None };
     let thread = copy_to(tx, source, (seq, head), checkpoint, own)?;
     created(tx, &thread)
 }
@@ -373,14 +381,14 @@ fn found(db: &Db, PointParams { thread_id, message_id }: PointParams) -> Result<
 }
 
 /// Where the agent can go back to so as to know all that comes before the message at `seq` and nothing after it.
-fn checkpoint(tx: &Tx, thread: &Thread, seq: i64) -> Result<Option<(String, String)>> {
+fn checkpoint(app: &App, db: &Db, thread: &Thread, seq: i64) -> Result<Option<(String, String)>> {
     let last = "SELECT turn FROM messages WHERE thread = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT 1";
-    let Some(turn) = tx.one(last, (thread.id, seq))? else { return Ok(None) };
+    let Some(turn) = db.one(last, (thread.id, seq))? else { return Ok(None) };
     // A checkpoint is the end of a turn. One that goes on after `seq` has none that fits.
-    let goes_on = tx.one::<i64>("SELECT 1 FROM messages WHERE turn = ?1 AND seq >= ?2", (turn, seq))?.is_some();
-    let Turn { execution, checkpoint, .. } = tx.get::<Turn>(turn)?;
+    let goes_on = db.one::<i64>("SELECT 1 FROM messages WHERE turn = ?1 AND seq >= ?2", (turn, seq))?.is_some();
+    let Turn { execution, checkpoint, .. } = db.get::<Turn>(turn)?;
     let same = execution.provider_id == thread.provider_id && execution.account_id == thread.account_id;
-    let goes_back = tx.app.providers.get(&thread.provider_id)?.protocol.is_some_and(Protocol::goes_back);
+    let goes_back = app.providers.get(&thread.provider_id)?.protocol.is_some_and(Protocol::goes_back);
     let checkpoint = checkpoint.filter(|_| same && goes_back && !goes_on && !thread.is_private());
     Ok(checkpoint.map(|Checkpoint { session_id, entry }| (session_id, entry)))
 }

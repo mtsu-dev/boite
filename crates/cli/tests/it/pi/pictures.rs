@@ -6,7 +6,9 @@ use crate::core::{Core, Folder, PIXEL, write};
 use api::{
     Problem, ThreadId,
     attachments::Images,
+    branches::{Memory, Rewind},
     capabilities::Get,
+    messages::Role,
     providers::Probe,
     turns::{Start, TurnStatus},
 };
@@ -128,5 +130,14 @@ async fn a_picture_is_refused_before_it_is_sent_where_the_model_of_pi_sees_none(
     assert!(talk.sees().await && !talk.draft_sees(None, json!({})).await);
     let turn = talk.core.ask::<Start>(talk.shown()).await;
     assert_eq!(talk.core.finished(turn.id).await.status, TurnStatus::Done);
+
+    // The first prompt again is that of a new conversation, on the model of the folder: nothing goes.
+    let prompts = talk.core.said_by(Role::User, thread.id).await;
+    let again = |prompt: usize| json!({ "threadId": thread.id, "messageId": prompts[prompt], "images": true });
+    let problem = talk.core.refused::<Rewind>(again(0)).await;
+    assert_eq!(problem.message, "A / The b takes no images: send the prompt without them");
+    assert_eq!(problem.data.unwrap()["field"], "images");
+    assert_eq!(talk.core.said_by(Role::User, thread.id).await, prompts);
+    assert_eq!(talk.core.ask::<Rewind>(again(1)).await.session, Memory::Native);
     talk.core.stop().await;
 }
