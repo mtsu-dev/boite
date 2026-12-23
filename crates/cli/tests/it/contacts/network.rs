@@ -113,6 +113,24 @@ async fn somebody_of_another_network_comes_in_by_three_routes_that_close_again()
 }
 
 #[tokio::test]
+async fn a_route_that_could_not_be_closed_is_closed_later() {
+    let site = internet().await;
+    let ada = Person::on(&site, "Ada", NAMED).await;
+    ada.core.ask::<Invite>(json!({ "internet": true })).await;
+    let program = ada.folder.path().join(if cfg!(windows) { "tailscale.cmd" } else { "tailscale" });
+    let works = fs::read(&program).unwrap();
+    let fails =
+        if cfg!(windows) { "@type nul > \"%~dpn0.tried\" & exit /b 1\r\n" } else { "touch \"$0.tried\"; exit 1\n" };
+    fs::write(&program, fails).unwrap();
+    assert_eq!(ada.core.call::<CancelInvites>(Empty {}).await.cancelled, 1);
+    soon("it is tried", async || program.with_extension("tried").exists()).await;
+    let (open, before) = (ada.routes(), routes_to(&ada.core));
+    assert_eq!(open, before);
+    let ada = ada.away(async { fs::write(&program, works).unwrap() }).await;
+    soon("nothing is left open", async || ada.routes().is_empty()).await;
+}
+
+#[tokio::test]
 async fn an_owner_without_tailscale_reads_what_to_do() {
     let site = internet().await;
     let nameless = r#"{"BackendState":"Running","Self":{"DNSName":"","TailscaleIPs":["100.64.0.7"]}}"#;
