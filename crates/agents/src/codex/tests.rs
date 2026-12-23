@@ -5,7 +5,7 @@ mod live;
 mod opens;
 
 use super::*;
-use crate::{About, Ask, Background, Failure, PartEvent, Reply, Server};
+use crate::{About, Ask, Background, Compaction, Failure, PartEvent, Reply, Server};
 use api::{
     hooks::{Outcome as Came, Ran},
     messages::{Part, Tool, ToolStatus},
@@ -270,5 +270,16 @@ fn a_prompt_can_change_the_model_and_the_mode() {
     );
     for other in [Session::default(), Session { cwd: "/other".into(), ..to.clone() }] {
         assert!(!talk.0.adapt(&to, &other, &mut Out::default()), "{other:?}");
+    }
+
+    // Codex reads where a summary beside the work begins as it opens, and the window is only known after a turn.
+    let sums_up = |starts_at| {
+        let rules = Compaction { tokens: Some(9000), background: true, starts_at, summary: None };
+        Session { compaction: Some(rules), ..Session::default() }
+    };
+    for (agent, stays) in [("boite/0.162.0 (Linux)", true), ("boite/0.179.0 (Linux)", false)] {
+        let mut talk = Talk(Codex::open(&sums_up(None), &mut Out::default()));
+        talk.hear([answer(1, json!({ "userAgent": agent }))]);
+        assert_eq!(talk.0.adapt(&sums_up(None), &sums_up(Some(80)), &mut Out::default()), stays, "{agent}");
     }
 }

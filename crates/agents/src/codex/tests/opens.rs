@@ -4,7 +4,6 @@ use super::{
     super::opening::{ENDS, LISTS, READS},
     *,
 };
-use crate::Compaction;
 use std::collections::BTreeMap;
 
 impl Talk {
