@@ -40,7 +40,7 @@ pub use agent::run;
 
 use crate::{
     About, Ask, Attachment, Background, Cached, Codec, Command, Event, Failure, Launch, Out, Outcome, Reply, Session,
-    cache,
+    cache, read::string,
 };
 use api::{
     accounts::{Limits, Window},
@@ -143,7 +143,8 @@ impl Codec for Echo {
             }
             Output::Allow { .. } if self.trusted => return out.send(&Input::Answer(Some("allowed".into()))),
             Output::Allow { id, tool, input, description } => {
-                Event::Ask(Box::new(Ask { id, about: About::Permission { tool, input, description } }))
+                let path = string(&input["file_path"]);
+                Event::Ask(Box::new(Ask { id, about: About::Permission { tool, input, description, path } }))
             }
             Output::Tasks(tasks) => Event::Tasks(tasks),
             Output::Suggest(text) => Event::Suggestion(text),
@@ -183,7 +184,7 @@ impl Codec for Echo {
             ),
             Output::Beside(tasks) => Event::Background(tasks),
             Output::Over { id, state } => Event::Over { id, state },
-            Output::Begin(text) => Event::Begin { text, label: None },
+            Output::Begin(text) => Event::Begin { text, label: None, is_wake: false },
             Output::Untold(message) => Event::Untold(message),
             Output::Spent(words) => self.usage(words),
             Output::Cost(usage) => {

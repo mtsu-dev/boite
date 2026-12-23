@@ -2,7 +2,7 @@
 
 use super::{agent::Agent, due::PATIENCE};
 use crate::{
-    App, background, checkpoints,
+    App, checkpoints,
     error::Result,
     processes,
     providers::dsh,
@@ -12,6 +12,7 @@ use crate::{
         run::Run,
     },
 };
+use agents::Out;
 use api::{
     TurnId,
     threads::{BackgroundEnd, Thread},
@@ -37,6 +38,11 @@ impl Agent {
             self.read(&line).await?;
         }
         note_files(self.app, self.run.turn).await;
+        if self.run.turn.is_some() {
+            let mut out = Out::default();
+            self.codec.dies(&mut out);
+            self.commit(|_, _, _| Ok(out))?;
+        }
         let exit = self.exit.unwrap_or_default();
         self.complaint += &self.mask.rest(&self.app.secrets.known);
         let complaint = dsh::explain(self.complaint.trim());
@@ -46,7 +52,7 @@ impl Agent {
         // What a person stops is no loss, nor is what Boite closes.
         let lost = if self.closed || self.run.interrupted { vec![] } else { self.codec.lost() };
         self.app.write(|tx| {
-            background::lose(tx, self.run.thread, &mut self.run.background, &lost, BackgroundEnd::SessionEnded)?;
+            self.run.lose_work(tx, lost, BackgroundEnd::SessionEnded)?;
             if let Some(turn) = self.run.turn {
                 let how = match (exit.code, exit.signal) {
                     (Some(code), _) => format!("exited with code {code}"),

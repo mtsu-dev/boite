@@ -7,7 +7,7 @@ use crate::{
     disk::write_private,
     error::Result,
     files::modified,
-    settings::{compaction, settings},
+    settings::{compaction, limit, settings},
     store::Db,
     token,
 };
@@ -77,12 +77,8 @@ fn agent_folder(own: &Env, cwd: &Path) -> PathBuf {
 
 /// The rules for a conversation that is full, where a summary is to be made beside the work.
 fn background(rules: CompactionPolicy) -> Option<Compaction> {
-    let tokens = rules.auto_compact?.tokens?.0.into();
-    rules.background_compaction.then_some(Compaction {
-        tokens: Some(tokens),
-        background: true,
-        ..Compaction::default()
-    })
+    let tokens = Some(limit(&rules)?);
+    rules.background_compaction.then_some(Compaction { tokens, background: true, ..Compaction::default() })
 }
 
 /// Has the conversation go on from the entry it goes back to: in a file of its own, for pi only goes on from the last.

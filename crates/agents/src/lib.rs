@@ -89,6 +89,11 @@ pub trait Codec: Send {
         false
     }
 
+    /// The agent is gone in the middle of a turn. Ends it when the agent had already said why.
+    fn dies(&mut self, out: &mut Out) {
+        let _ = out;
+    }
+
     /// What ends with its process, by the names a person knows it by, beside what [`Event::Background`] told of.
     fn lost(&self) -> Vec<String> {
         vec![]

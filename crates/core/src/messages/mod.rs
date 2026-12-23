@@ -58,7 +58,7 @@ pub fn routes(routes: &mut Routes) {
 }
 
 /// Where a part is: the place of its message in the journal, then its own in the message.
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct Place {
     pub message: i64,
     pub index: usize,

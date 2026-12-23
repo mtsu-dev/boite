@@ -12,7 +12,7 @@ use crate::{
     error::{Result, log},
     guide, import, letters,
     logs::story,
-    memory, messages, mochis, moves, plugins,
+    messages, mochis, moves, plugins,
     providers::updates,
     secrets::pastes,
     store::Tx,
@@ -68,19 +68,27 @@ fn begin(tx: &mut Tx, turn: TurnId) -> Result<()> {
     pastes::lend(tx, turn.thread_id, turn.id)?;
     run::progress(tx, turn.thread_id, turn.id, Phase::Starting, None, tx.now);
     let mut command = opening(tx, &turn)?;
+    says_loss(tx, &turn, &mut command)?;
     if let Command::Prompt(prompt) = &mut command {
-        if hears_of_losses(tx, &turn)?
-            && !messages::is_command(&prompt.text)
-            && let Some(lost) = background::say_loss(tx, &turn)?
-        {
-            prompt.text = format!("{lost}\n\n{}", prompt.text);
-        }
         alone::join_letters(tx, &turn, prompt)?;
     }
     let held = "INSERT INTO commands (thread, data, held) VALUES (?1, ?2, ?3)";
     tx.execute(held, (turn.thread_id, serde_json::to_string(&command)?, turn.id))?;
     tx.then(move |app| prepare(app, turn.thread_id, turn.id));
     Ok(())
+}
+
+/// Puts what was lost of the work left running ahead of the prompt of a turn, if that is where it is said.
+pub fn says_loss(tx: &mut Tx, turn: &Turn, command: &mut Command) -> Result<bool> {
+    if let Command::Prompt(prompt) = command
+        && hears_of_losses(tx, turn)?
+        && !messages::is_command(&prompt.text)
+        && let Some(lost) = background::say_loss(tx, turn)?
+    {
+        prompt.text = format!("{lost}\n\n{}", prompt.text);
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 /// Whether the prompt of a turn says what its agent had left running and lost. Letters and wakes are about something else,
@@ -167,9 +175,7 @@ pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     }
     moves::begun(tx, turn)?;
     let (said, attachments) = messages::prompt(tx, turn.id)?;
-    // A command of the agent has to come first.
-    let guide = if messages::is_command(&said) { String::new() } else { guide::before_prompt(tx, turn)? };
-    let text = guide + &mochis::before_prompt(tx, turn)? + &memory::before_prompt(tx, turn.thread_id)? + &said;
+    let text = if messages::is_command(&said) { said } else { guide::before(tx, turn, &said)? };
     let wordless = messages::prompt_of(tx, turn.id)?.0.trim().is_empty();
     Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx.app, tx, attachments)?, wordless, added: None }))
 }

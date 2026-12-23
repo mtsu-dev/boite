@@ -7,7 +7,7 @@ use crate::{
     error::{Result, refuse},
     gateway::dsh::{door, gateway},
     projects,
-    settings::{compaction, settings},
+    settings::{compaction, limit, settings},
     store::Db,
     turns::Run,
 };
@@ -40,12 +40,12 @@ pub fn complete(app: &App, db: &Db, provider: &Provider, thread: &Thread, sessio
     let settings = settings(db)?;
     let rules = compaction(&settings, thread);
     session.compaction = Some(Compaction {
-        tokens: rules.auto_compact.and_then(|rule| rule.tokens).map(|tokens| tokens.0.into()),
+        tokens: limit(&rules),
         background: rules.background_compaction,
         summary: rules.compaction_summary,
         starts_at: None,
     });
-    session.summaries = settings.tool_summaries;
+    session.sums_up = settings.tool_summaries;
     session.relay = Some(door(app));
     session.additions = scratch(app, thread.id).to_string_lossy().into_owned();
     session.bridges = bridges(session)?;

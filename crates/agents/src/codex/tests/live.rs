@@ -125,7 +125,7 @@ fn what_the_person_might_say_next_is_asked_after_a_turn() {
         let (_, asked) = talk.hear([over(status, Value::Null)]);
         (talk, asked)
     };
-    let wants = || Session { predicts: true, ..Session::default() };
+    let wants = || Session { suggests: true, ..Session::default() };
     assert_eq!(after(Session::default(), "completed").1, [Value::Null; 0]);
     assert_eq!(after(wants(), "interrupted").1, [Value::Null; 0]);
     let (mut talk, asked) = after(wants(), "completed");

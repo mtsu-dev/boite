@@ -245,6 +245,7 @@ fn it_asks_before_a_call_and_one_question_after_another() {
         tool: "bash".into(),
         input: json!({ "command": "ls" }),
         description: Some("writes".into()),
+        path: None,
     };
     assert_eq!(asked.about, about);
     talk.tell(Command::Answer { ask: asked.id.clone(), reply: Reply::Allow { always: false } });

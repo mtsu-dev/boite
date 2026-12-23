@@ -9,7 +9,7 @@ pub mod there;
 use crate::{
     browser, contacts,
     error::{Error, Result, refuse},
-    gateway,
+    gateway, guide,
     logs::story,
     plugins,
     policy::{self, Rules},
@@ -61,10 +61,13 @@ pub fn routes(routes: &mut Routes) {
         if patch.is_empty() { settings(tx) } else { set(tx, patch) }
     });
     routes.write::<Instruct>(|tx, InstructParams { id, text }| {
-        if !check::is_editable(&id) {
-            return Err(Error::Invalid("id: expected a block of the guide that can be edited".into()));
+        if !guide::names().any(|name| name == id) {
+            return Err(Error::Wrong(
+                format!("boiteInstructions.{id} must be {}", check::a_block()),
+                json!({ "field": "id" }),
+            ));
         }
-        let mut blocks = settings(tx)?.boite_instructions;
+        let mut blocks = settings(tx)?.boite_instructions.unwrap_or_default();
         blocks.remove(&id);
         blocks.extend(text.map(|text| (id, text)));
         set(tx, Map::from_iter([("boiteInstructions".into(), json!(blocks))]))
@@ -86,11 +89,18 @@ pub fn compaction(settings: &Settings, thread: &Thread) -> CompactionPolicy {
         (None, Some(_)) => &by_type.bot,
         (None, None) => &by_type.agent,
     };
-    own.clone().unwrap_or_else(|| CompactionPolicy {
+    let mut rules = own.clone().unwrap_or_else(|| CompactionPolicy {
         auto_compact: settings.auto_compact.clone(),
         background_compaction: settings.background_compaction,
         compaction_summary: settings.compaction_summary.clone(),
-    })
+    });
+    rules.compaction_summary = rules.compaction_summary.filter(|focus| !focus.trim().is_empty());
+    rules
+}
+
+/// How many tokens they let a conversation hold.
+pub fn limit(rules: &CompactionPolicy) -> Option<u64> {
+    rules.auto_compact.as_ref()?.tokens.as_ref().map(|tokens| tokens.0.into())
 }
 
 /// The settings in force with these rules. A value that this version refuses waits in the journal for one that takes it.

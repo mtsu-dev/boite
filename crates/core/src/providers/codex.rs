@@ -4,7 +4,7 @@ use super::Provider;
 use crate::{
     error::Result,
     gateway,
-    settings::{compaction, settings},
+    settings::{compaction, limit, settings},
     store::Db,
 };
 use agents::{Compaction, Env, Session};
@@ -17,7 +17,7 @@ const START: f64 = 0.8;
 pub fn complete(db: &Db, provider: &Provider, thread: &Thread, session: &mut Session, env: &mut Env) -> Result<()> {
     let settings = settings(db)?;
     let rules = compaction(&settings, thread);
-    let tokens = rules.auto_compact.and_then(|rule| rule.tokens).map(|tokens| u64::from(tokens.0));
+    let tokens = limit(&rules);
     let window = thread.context.as_ref().and_then(|context| context.window);
     // A provider that is not OpenAI's may not know how, and neither may a gateway.
     let sums_up = !names_provider(&session.args) && gateway::of(db, provider)?.is_none();
@@ -27,7 +27,7 @@ pub fn complete(db: &Db, provider: &Provider, thread: &Thread, session: &mut Ses
     // Nobody types in the others.
     let is_alone =
         thread.parent_thread_id.is_some() || thread.agent_session_id.is_some() || thread.council_id.is_some();
-    session.predicts = settings.prompt_suggestions && !is_alone;
+    session.suggests = settings.prompt_suggestions && !is_alone;
     if cfg!(windows) && session.permission_mode == PermissionMode::Plan {
         let is_path = |name: &str| name.eq_ignore_ascii_case("PATH");
         let own = env.iter().rev().find(|(name, _)| is_path(name)).and_then(|(_, value)| value.clone());

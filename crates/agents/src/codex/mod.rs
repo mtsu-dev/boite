@@ -342,8 +342,8 @@ impl Codec for Codex {
 
     /// Every turn says what it wants, except that Codex keeps what one leaves out.
     fn adapt(&mut self, from: &Session, to: &Session, _: &mut Out) -> bool {
-        let Session { model, effort, speed, permission_mode, predicts, .. } = to.clone();
-        let mut near = Session { model, effort, speed, permission_mode, predicts, ..from.clone() };
+        let Session { model, effort, speed, permission_mode, suggests, .. } = to.clone();
+        let mut near = Session { model, effort, speed, permission_mode, suggests, ..from.clone() };
         // It follows the window, which is only known once the conversation runs.
         if let (Some(rules), Some(wanted)) = (&mut near.compaction, &to.compaction) {
             rules.starts_at = wanted.starts_at;

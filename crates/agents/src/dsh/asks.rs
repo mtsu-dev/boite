@@ -68,7 +68,7 @@ impl Dsh {
         }
         let input = self.turn.calls.get(words(&params["callId"])).map_or(Value::Null, |call| call.input.clone());
         let description = string(&params["reason"]).filter(|reason| !reason.is_empty());
-        let about = About::Permission { tool: text(&params["toolName"]), input, description };
+        let about = About::Permission { tool: text(&params["toolName"]), input, description, path: None };
         self.shows(id.to_string(), card, about, out);
     }
 

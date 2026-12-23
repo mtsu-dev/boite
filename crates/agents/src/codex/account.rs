@@ -115,7 +115,7 @@ impl Codex {
 
     /// Asks what the person might say next, which is no request of its own for the model.
     pub(super) fn predict(&mut self, outcome: &Outcome, turn: String, out: &mut Out) {
-        if *outcome != Outcome::Done || !self.session.predicts || self.prediction == Prediction::Never {
+        if *outcome != Outcome::Done || !self.session.suggests || self.prediction == Prediction::Never {
             return;
         }
         let about = json!({ "threadId": self.thread, "sourceTurnId": turn });

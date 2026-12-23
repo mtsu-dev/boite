@@ -518,6 +518,19 @@ write: the host keeps it until the journal has it.
 - A person who presses stop waits for it: an agent has four seconds to end its
   turn before its process is ended, and one that still starts is ended at once
   (`Codec::hears`, `turns/session/due.rs`). The next prompt resumes its session.
+- An agent has 90 seconds to begin a turn (`BEGINS`): one that never says a word is
+  ended, and another begins it with all that was said. One that left work running, or
+  jobs of its own that are due later (`Event::Jobs`), is kept for them. What it takes
+  along when it dies is said in the conversation and to the next one (`background.rs`).
+- A person's limit of a conversation reaches Claude Code when it starts: it sums up in
+  the middle of a turn too. The others are summed up between two turns (`compact.rs`).
+- What a person allows for good (`asks/always.rs`) is a call or a folder with its
+  links followed, and counts in one mode of one conversation until Boite closes. The
+  agents are never told of it: Boite answers in the person's place.
+- What BoiteOS wants to run as root ([root requests](root-requests.md)) is heard in
+  `root.rs` and shown by `asks/root.rs`. It is a permission like the others, but no
+  mode and no `always` allows it: a person does, on its card. The end of the turn
+  refuses it.
 - What is added to a turn stands where it came: the answer goes on in another
   message after it (`Run::turn_the_page`).
 - A prompt keeps the app it was written in (`origin.rs`), and its agent is told
@@ -810,6 +823,9 @@ signature of the archive makes any of it true (`sign.rs`).
   what was read, and reads it again when one differs, so an edit counts from the
   next one. An agent whose protocol has no place for instructions reads them
   ahead of its first prompt, and again when they change (`guide.rs`).
+- What Boite itself says to an agent is in `guide/blocks.txt`, in the blocks that a
+  person can write again ([Boite instructions](boite-instructions.md)). The code says
+  when each is told, and never has the words of one.
 - What is written into the profiles of the agents, for what runs outside Boite,
   waits for the person to turn it on. A file that was there is moved beside
   itself first, and comes back when the link goes (`brain/links.rs`).

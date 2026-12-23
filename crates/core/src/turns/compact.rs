@@ -10,7 +10,7 @@ use crate::{
     App, accounts,
     error::{Error, Result, log},
     goals, letters,
-    settings::settings,
+    settings::{compaction, settings},
     store::{Db, Tx},
     timers::{self, Timer},
 };
@@ -98,15 +98,9 @@ fn goes_on(tx: &Tx, thread: &Thread) -> Result<bool> {
     Ok(wakes || thread.retry.is_some() || letters::waits(tx, thread.id)? || goals::goes_on(tx, thread.id)?)
 }
 
+/// When a conversation is made shorter.
 fn rule(db: &Db, thread: &Thread) -> Result<Option<AutoCompact>> {
-    let settings = settings(db)?;
-    let own = settings.compaction_by_type;
-    let own = match (thread.parent_thread_id, thread.agent_session_id) {
-        (Some(_), _) => own.subagent,
-        (None, Some(_)) => own.bot,
-        (None, None) => own.agent,
-    };
-    Ok(own.map_or(settings.auto_compact, |own| own.auto_compact))
+    Ok(compaction(&settings(db)?, thread).auto_compact)
 }
 
 fn tokens(thread: &Thread) -> Option<u64> {

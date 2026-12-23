@@ -20,7 +20,7 @@ use crate::{
     App, accounts, background,
     error::{Error, Result, log},
     guide, mcp, mochis,
-    providers::{codex, dsh, pi},
+    providers::{claude, codex, dsh, pi},
     store::{Db, Tx},
 };
 use agent::Agent;
@@ -146,7 +146,7 @@ pub fn lost(tx: &mut Tx, thread: ThreadId, why: &str, again: Again) -> Result<()
     match tx.find::<Run>(thread) {
         Ok(Some(mut run)) => {
             let left = background::names(&run.background);
-            background::lose(tx, thread, &mut run.background, &[], BackgroundEnd::CoreRestarted)?;
+            run.lose_work(tx, vec![], BackgroundEnd::CoreRestarted)?;
             if let Some(turn) = run.turn {
                 run.recall(tx)?;
                 run.end(tx, turn, cut())?;
@@ -227,6 +227,7 @@ fn wanted(app: &'static App, db: &Db, thread: ThreadId) -> Result<(Protocol, Ses
     let (protocol, mut session, mut env) = accounts::outfit(app, db, &account, session)?;
     session.servers.extend(mcp::own::entries(app, protocol, &session));
     match protocol {
+        Protocol::Claude => claude::complete(db, &thread, &mut session)?,
         Protocol::Codex => {
             codex::complete(db, &*app.providers.get(&account.provider_id)?, &thread, &mut session, &mut env)?;
         }

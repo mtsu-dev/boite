@@ -129,7 +129,7 @@ fn model(session: &Session) -> Value {
 fn added(session: &Session, path: impl Fn(&str) -> String) -> Vec<Value> {
     let bridge = |bridge: &crate::Bridge| json!({ "id": bridge.name, "name": bridge.module, "config": { "configPath": bridge.rules } });
     let mut rows: Vec<Value> = session.bridges.iter().map(bridge).collect();
-    let tokens = session.compaction.as_ref().and_then(|rules| rules.tokens);
+    let tokens = session.limit();
     let full = tokens.map_or(FULL, |tokens| (tokens as f64 / WINDOW as f64).min(1.0));
     rows.push(json!({ "id": "boite-sdk", "inject": ["sdkAppStartup", "loader"], "name": address(&path("sdk.mjs")),
         "config": { "maxTokensAsSuccess": false, "startupWaitMs": 5000 } }));

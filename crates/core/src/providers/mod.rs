@@ -3,6 +3,7 @@
 //! The list is read as a whole, at the start and whenever something may have changed it. An agent at work keeps what
 //! it was started with.
 
+pub mod claude;
 pub mod codex;
 pub mod dsh;
 mod file;

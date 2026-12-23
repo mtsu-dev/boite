@@ -72,7 +72,7 @@ impl Muse {
         // It starts one by itself, for something it watches or that was to happen now.
         if self.state == State::Ready {
             (self.state, self.turn) = (State::Running(turn), Turn::default());
-            return out.event(Event::Begin { text: "Background work finished".into(), label: None });
+            return out.event(Event::Begin { text: "Background work finished".into(), label: None, is_wake: false });
         }
         let goes_on = self.turn.added.iter().any(|added| added.order == turn);
         if self.state != State::Starting || !goes_on && turn != self.turn.order {

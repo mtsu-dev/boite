@@ -101,7 +101,7 @@ impl Dsh {
         let parsed = told["arguments"].as_str().and_then(|written| serde_json::from_str(written).ok());
         let input: Value = parsed.unwrap_or_else(|| told["arguments"].clone());
         let summary = ["description", "command", "path", "file_path"].into_iter().map(|name| words(&input[name]));
-        let summary = summary.filter(|_| self.session.summaries).find(|said| !said.is_empty());
+        let summary = summary.filter(|_| self.session.sums_up).find(|said| !said.is_empty());
         let summary = summary.map(|said| said.chars().take(SUMMARY).collect());
         let call = Tool { tool_id: tool_id.clone(), name, input, summary, ..Tool::default() };
         self.turn.calls.insert(tool_id, call.clone());

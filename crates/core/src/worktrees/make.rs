@@ -8,7 +8,7 @@ use crate::{
     settings::settings,
     store::{Db, Tx},
     team::far,
-    token, words,
+    token, words, workflows,
 };
 use api::{projects::Project, settings::WorktreeStorage, threads::Thread, worktrees::Start};
 use std::{
@@ -248,16 +248,29 @@ pub async fn default_branch(git: &Git, remote: Option<&str>) -> Result<Option<(S
     Ok(None)
 }
 
+enum From {
+    Commit(String),
+    /// What this folder is at.
+    Folder(String),
+}
+
 /// Where a new branch of a subagent starts, at its first turn or after one that left nothing: with what its parent has
-/// now, or what the project has here if that works in another one or on another machine.
-fn base(db: &Db, project: &Project, thread: &Thread) -> Result<Option<String>> {
-    Ok(match thread.parent_thread_id {
+/// now, or what the project has here if that works in another one or on another machine. A step of a workflow that is
+/// tried again starts from where it did.
+fn base(db: &Db, project: &Project, thread: &Thread) -> Result<Option<From>> {
+    if thread.worktree_start.is_none()
+        && let Some(commit) = workflows::start_before(db, thread.id)?
+    {
+        return Ok(Some(From::Commit(commit)));
+    }
+    let folder = match thread.parent_thread_id {
         Some(parent) => {
             let parent = db.get::<Thread>(parent)?;
             Some(if parent.project_id == thread.project_id { parent.cwd } else { project.path.clone() })
         }
         None => far::guest(db, thread.id)?.map(|_| project.path.clone()),
-    })
+    };
+    Ok(folder.map(From::Folder))
 }
 
 /// Checks the branch of a conversation out where its worktree was, or is to be. Gives the commit it starts from when the
@@ -275,8 +288,12 @@ pub(super) async fn back(
     if exists {
         args.extend([&*thread.cwd, branch]);
     } else if let Some(from) = app.read(|view| base(view, project, thread))? {
-        let Some(head) = head(app, project, &from).await? else { return Ok(None) };
-        let head = start.insert(head);
+        let from = match from {
+            From::Commit(commit) => Some(commit),
+            From::Folder(folder) => head(app, project, &folder).await?,
+        };
+        let Some(from) = from else { return Ok(None) };
+        let head = start.insert(from);
         args.extend(["--no-track", "-b", branch, &thread.cwd, head]);
     } else if thread.worktree_removed.as_ref().is_some_and(|removed| removed.branch_deleted) {
         // All it had is in the default branch by now.

@@ -38,6 +38,7 @@ mod gateway;
 mod given;
 mod goals;
 mod group;
+mod guide;
 mod import;
 mod incidents;
 mod installs;
@@ -65,8 +66,9 @@ mod muse;
 mod outside;
 mod panel_apps;
 #[cfg(unix)]
-mod pi;
+mod permissions;
 #[cfg(unix)]
+mod pi;
 mod plugins;
 mod policy;
 mod presence;
@@ -77,6 +79,8 @@ mod reading;
 mod refusals;
 mod resources;
 mod restarts;
+#[cfg(target_os = "linux")]
+mod root;
 mod search;
 mod secrets;
 mod settings;

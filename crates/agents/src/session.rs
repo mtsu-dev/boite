@@ -55,12 +55,20 @@ pub struct Session {
     pub bridges: Vec<Bridge>,
     /// The address at which the core asks the model for an agent that has no key.
     pub relay: Option<String>,
-    /// Its calls say in a few words what they are for.
-    pub summaries: bool,
     /// How full its window was when the last process ended, for an agent that repeats old counts.
     pub measured: Option<threads::Context>,
     /// It is a person who goes on with this conversation, and who wants to be told what they might say next.
-    pub predicts: bool,
+    pub suggests: bool,
+    /// It says in a few words what its calls are for.
+    pub sums_up: bool,
+    /// The name of its conversation, for an agent that would ask a model for one. It is only told when it begins one.
+    pub title: String,
+    /// The instruction files that it would read twice, being in a copy of the folder that they are in.
+    pub repeated: Vec<String>,
+    /// It can have Boite show a picture that is outside of its folder, and is told of one that nobody would see.
+    pub attaches: bool,
+    /// It was asked to say little while it works.
+    pub is_brief: bool,
     /// Why the model that was [wanted first](crate::Protocol::lacks_model) did not answer. The one it runs in its place
     /// has to be one it lists.
     pub instead: Option<String>,
@@ -99,6 +107,22 @@ impl Session {
     /// Whether its [context](Self::context) goes without a part of what the person set up.
     pub fn lacks(&self, part: impl Fn(&ContextMode) -> bool) -> bool {
         self.context.as_ref().is_some_and(|context| !part(context))
+    }
+
+    /// The same without what only counts when a process starts: two that are equal then can use the same one.
+    pub fn running(self) -> Self {
+        let Self { name, resume, resume_at, title, repeated, measured, .. } = Self::default();
+        Self { name, resume, resume_at, title, repeated, measured, ..self }
+    }
+
+    /// How many tokens its window may hold before it sums them up by itself, in the middle of a turn too.
+    pub fn limit(&self) -> Option<u64> {
+        self.compaction.as_ref().and_then(|rules| rules.tokens)
+    }
+
+    /// What the person wants a summary of the conversation to keep.
+    pub fn focus(&self) -> Option<&str> {
+        self.compaction.as_ref().and_then(|rules| rules.summary.as_deref())
     }
 
     /// The model to ask for. `default` is Boite's word for the one of the person's own configuration.

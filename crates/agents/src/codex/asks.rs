@@ -26,7 +26,8 @@ pub(super) enum Wait {
 impl Codex {
     pub(super) fn request(&mut self, request: Value, method: &str, params: &Value, out: &mut Out) {
         let why = params["reason"].as_str().or(params["message"].as_str()).map(String::from);
-        let permission = |tool: &str, input| About::Permission { tool: tool.into(), input, description: why };
+        let permission =
+            |tool: &str, input| About::Permission { tool: tool.into(), input, description: why, path: None };
         let (wait, about) = match method {
             "item/commandExecution/requestApproval" => {
                 let input = json!({ "command": text(&params["command"]), "cwd": params["cwd"] });

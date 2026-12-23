@@ -232,7 +232,7 @@ impl Pi {
         // It answers that by itself, unless it only keeps it for the next prompt.
         if is_report && self.state == State::Ready {
             self.state = State::Running;
-            out.event(Event::Begin { text: "Background work finished".into(), label: None });
+            out.event(Event::Begin { text: "Background work finished".into(), label: None, is_wake: false });
             self.order("get_state", json!({}), Asked::Idle, out);
         }
     }

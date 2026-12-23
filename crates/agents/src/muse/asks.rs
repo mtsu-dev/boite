@@ -132,7 +132,7 @@ fn card(params: &Value) -> About {
     });
     let whole = ["command", "path", "host", "target"].into_iter().find_map(|name| subject[name].as_str());
     let description = stage.or(whole.or(params["rawArgs"].as_str()).map(String::from));
-    About::Permission { tool: tool.into(), input: input.collect(), description }
+    About::Permission { tool: tool.into(), input: input.collect(), description, path: None }
 }
 
 /// The choice an answer stands for: the one that allows the least, or that lasts when it is to.

@@ -5,9 +5,10 @@ use super::{Given, far};
 use crate::{
     council,
     error::Result,
-    group, mochis,
+    group,
+    guide::Words,
+    mochis,
     store::{Db, Document},
-    workflows,
 };
 use api::{
     ThreadId,
@@ -15,21 +16,14 @@ use api::{
     threads::Thread,
 };
 
-const HEAD: &str = "Boite subagents (native Agent/Task/spawn_agent tools do not exist here):";
-const OFF: &str = "the owner turned them off for this conversation; work alone and point the user to Subagents > \
-    Settings if they asked for some.";
 const SPAWN: &str = "- boite delegate spawn \"<brief>\" [--model <provider/model>] [--effort <level>] [--speed <tier>] \
-    [--context light|neutral] [--worktree]: one bounded job each, on your model, standard \
-    speed without --speed (tiers: boite delegate models). --context light: a bounded read, search or review needing \
-    only its brief and file/shell tools, not the user's instructions or MCP. ";
-const MACHINE: &str = " --machine <name> [--project <name>] runs it on another machine of your group (boite delegate \
-    models --machine <name> lists its models), in the matching or named project. A mochi must name the remote project \
-    with --project.";
-const REST: &str =
-    "- The brief is all a child sees: goal, files it owns, limits, how to verify. Shared checkout: give \
-    parallel children distinct files, or --worktree (a branch from your last commit; its result names it).
-- Results return as messages: keep working or end your turn, never poll. Follow: boite delegate list; steer with boite \
-    send <id> <text>; boite delegate stop|resume [id].";
+    [--context light|neutral] [--worktree]";
+const ELSEWHERE: &str = " [--machine <name> [--project <name>]]";
+const JOB: &str = ": one bounded job each, on your model, standard speed without --speed (tiers: boite delegate models). \
+    --context light: a bounded read, search or review needing only its brief and file/shell tools, not the user's \
+    instructions or MCP. ";
+const MACHINES: &str = " --machine runs it on another machine of your group (boite delegate models --machine <name> \
+    lists its models), in the matching or named project. A mochi must name the remote project with --project.";
 
 /// The words of a request to have others work, in the languages the app speaks.
 const ASKED: [&str; 17] = [
@@ -69,7 +63,7 @@ pub fn is_wanted(db: &Db, thread: ThreadId) -> Result<bool> {
 
 /// Nothing for a subagent, which has none and is told so with its task, but for one that sits on a council or looks for
 /// a mochi.
-pub fn guide(db: &Db, thread: &Thread) -> Result<Option<String>> {
+pub fn guide(db: &Db, thread: &Thread, words: &Words) -> Result<Option<String>> {
     if thread.parent_thread_id.is_some() {
         let given = Given::of(db, thread.id)?;
         let told = given.council.map(|_| council::MEMBER);
@@ -80,7 +74,9 @@ pub fn guide(db: &Db, thread: &Thread) -> Result<Option<String>> {
     }
     let Config { enabled, any_model, profiles, .. } = Config::of(db, thread.id)?;
     if !enabled {
-        return Ok(Some(format!("{HEAD} {OFF}\n{}\n{}", council::GUIDE, workflows::GUIDE)));
+        let head = words.several(["delegation.head", "delegation.off"], " ");
+        let rest = words.several(["delegation.workflow", "delegation.council"], "\n");
+        return Ok(Some(format!("{}\n{rest}", head.trim_end())));
     }
     let models = match (any_model, profiles.is_empty()) {
         (Some(true) | None, _) => {
@@ -95,6 +91,46 @@ pub fn guide(db: &Db, thread: &Thread) -> Result<Option<String>> {
     };
     let named = profiles.iter().map(profile).collect::<Vec<_>>().join(", ");
     let named = if named.is_empty() { named } else { format!(" --profile: {named}.") };
-    let machine = if group::roster(db)?.is_some() { MACHINE } else { "" };
-    Ok(Some(format!("{HEAD}\n{SPAWN}{models}{named}{machine}\n{REST}\n{}\n{}", council::GUIDE, workflows::GUIDE)))
+    let (elsewhere, machines) = if group::roster(db)?.is_some() { (ELSEWHERE, MACHINES) } else { ("", "") };
+    let spawn = format!("{SPAWN}{elsewhere}{JOB}{models}{named}{machines}\n");
+    let rest = ["brief", "results", "workflow", "council"].map(|name| words.get(&format!("delegation.{name}")));
+    let rest = rest.into_iter().filter(|text| !text.is_empty()).map(|text| format!("- {text}\n"));
+    Ok(Some(words.several(["delegation.head"], "\n") + &spawn + &rest.collect::<String>()))
+}
+
+/// How a person speaks of subagents and of councils, in the languages of the app.
+const TEAM: [&str; 17] = [
+    "delegat",
+    "delegu",
+    "délegu",
+    "delégu",
+    "delègu",
+    "délégu",
+    "délègu",
+    "subagent",
+    "sub-agent",
+    "sous-agent",
+    "parall",
+    "team of agents",
+    "quipe d'agents",
+    "council",
+    "conseil d",
+    "debat",
+    "débat",
+];
+
+/// The command that a request is about, for an agent that was told of all of them when its session began.
+pub fn reminder(db: &Db, thread: &Thread, request: &str) -> Result<String> {
+    let is_child = thread.parent_thread_id.is_some() || far::guest(db, thread.id)?.is_some();
+    if is_child || thread.context_mode.as_ref().is_some_and(|context| !context.guides) {
+        return Ok(String::new());
+    }
+    let request = request.to_lowercase();
+    let block = match request.contains("workflow") {
+        true => "delegation.reminderWorkflow",
+        false if TEAM.iter().any(|word| request.contains(word)) => "delegation.reminderDelegate",
+        false => return Ok(String::new()),
+    };
+    let text = Words::of(db)?.several([block], "\n");
+    Ok(if text.is_empty() { text } else { format!("\n{text}") })
 }

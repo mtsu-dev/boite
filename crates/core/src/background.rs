@@ -8,7 +8,7 @@ use crate::{
     store::{Db, Document, Tx},
     team,
     timers::{self, Timer},
-    turns,
+    turns, words,
 };
 use agents::Background;
 use api::{
@@ -26,6 +26,8 @@ use std::time::Duration;
 
 /// How many of those that ended are remembered.
 const KEPT: usize = 100;
+/// How much is told of one that was lost.
+const LONGEST: usize = 1200;
 /// How long an agent has to go on by itself once what it left running is over.
 pub const GRACE: Duration = Duration::from_secs(30);
 
@@ -193,24 +195,25 @@ pub fn cancel(tx: &mut Tx, thread: ThreadId, known: &mut Vec<BackgroundRecord>) 
     tell(tx, thread, known)
 }
 
-/// Its agent went away under it, and under what else the agent [had](agents::Codec::lost). The conversation says so,
-/// and so does its next prompt.
+/// Its agent went away under it, and under what else that one had. The conversation says so, and so does its next prompt.
 pub fn lose(
     tx: &mut Tx,
     thread: ThreadId,
     known: &mut Vec<BackgroundRecord>,
-    more: &[String],
+    more: Vec<String>,
     why: BackgroundEnd,
 ) -> Result<()> {
     if known.is_empty() && more.is_empty() {
         return Ok(());
     }
-    let names = known.iter().map(|record| &record.task.description).chain(more);
-    let names = names.map(|name| format!("\"{name}\"")).collect::<Vec<_>>().join(", ");
+    let names = known.iter().map(|record| record.task.description.clone()).chain(more);
+    let names =
+        names.map(|name| format!("\"{}\"", words::cut(&words::line(&name), LONGEST))).collect::<Vec<_>>().join(", ");
     let text = format!("Background work did not finish before the agent process exited: {names}.");
     let last = "SELECT turn FROM messages WHERE thread = ?1 ORDER BY seq DESC LIMIT 1";
     let shown = tx.one::<TurnId>(last, [thread])?.map(|turn| show(tx, thread, turn, &text)).transpose()?;
     owe(tx, thread, format!("[Boite: {text} Check the work before rerunning it.]"), shown.map(|at| (at, text)))?;
+    tell_waiting(tx, thread)?;
     let state = if why == BackgroundEnd::CoreRestarted { BackgroundState::Cancelled } else { BackgroundState::Ended };
     finish(tx, thread, std::mem::take(known), state, why, known)?;
     tell(tx, thread, known)
@@ -232,6 +235,18 @@ fn owe(tx: &mut Tx, thread: ThreadId, text: String, shown: Option<(i64, String)>
     let mut lost = Lost::of(tx, thread)?;
     lost.losses.push(Loss { text, shown, said: None, again: None });
     lost.put(tx, thread)
+}
+
+/// The prompt that waits for another process of the agent was written before this was known.
+fn tell_waiting(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let sql = "SELECT seq, data FROM commands WHERE thread = ?1 AND data LIKE '{\"Prompt\"%' ORDER BY seq LIMIT 1";
+    let waiting = tx.all(sql, [thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?.pop();
+    let (Some((seq, data)), Some(turn)) = (waiting, turns::running(tx, thread)?) else { return Ok(()) };
+    let mut command = serde_json::from_str(&data)?;
+    if turns::says_loss(tx, &turn, &mut command)? {
+        tx.execute("UPDATE commands SET data = ?1 WHERE seq = ?2", (serde_json::to_string(&command)?, seq))?;
+    }
+    Ok(())
 }
 
 /// What the prompt of this turn has to say of it.
