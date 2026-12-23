@@ -25,8 +25,12 @@
     }
     var found = out(body) ? body : Array.prototype.find.call(body.getElementsByTagName("*"), function (one) { return out(one) && !out(one.parentElement) && free(one); });
     if (!found) return "the page is " + (root.scrollWidth - 8) + "px wide";
-    var name = "<" + found.tagName.toLowerCase() + (found.id ? ' id="' + found.id + '"' : "") + (found.getAttribute("class") ? ' class="' + found.getAttribute("class").slice(0, 60) + '"' : "") + ">";
-    return name + " ends " + Math.ceil(found.getBoundingClientRect().right - width + 4) + "px past the right edge";
+    function name(one) {
+      var kind = (one.getAttribute("class") || "").trim().replace(/\s+/g, " ").slice(0, 60);
+      return "<" + one.tagName.toLowerCase() + (one.id ? ' id="' + one.id + '"' : "") + (kind ? ' class="' + kind + '"' : "") + ">";
+    }
+    var around = found !== body && found.parentElement !== body ? " inside " + name(found.parentElement) : "";
+    return name(found) + around + " ends " + Math.ceil(found.getBoundingClientRect().right - width + 4) + "px past the right edge";
   }
   window.addEventListener("load", function () {
     parent.postMessage({ boiteCheck: 1, loaded: true }, "*");
