@@ -55,6 +55,8 @@ pub struct Core {
     pub token: String,
     pub client: Client,
     pub events: Events,
+    /// Not the Boite before this one: what that says is not ours to check.
+    is_ours: bool,
 }
 
 impl Core {
@@ -107,7 +109,12 @@ impl Core {
         let mut command = Command::new(&program);
         command.args(["--port", "0"]).env("BOITE_KEEPER", "0");
         let env = nowhere.map(|name| (name, "http://127.0.0.1:9".to_string()));
-        if program.exists() { Some(Self::run(command, folder, env.into_iter().chain(own)).await) } else { None }
+        if !program.exists() {
+            return None;
+        }
+        let mut core = Self::run(command, folder, env.into_iter().chain(own)).await;
+        core.is_ours = false;
+        Some(core)
     }
 
     async fn run(mut command: Command, folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {
@@ -151,7 +158,7 @@ impl Core {
             client.call::<settings::Set>(&change).await.unwrap();
         }
         let (client, _, events) = Client::connect(&url, &token, "test").await.unwrap();
-        Self { process: Some(process), said: lines, url, token, client, events }
+        Self { process: Some(process), said: lines, url, token, client, events, is_ours: true }
     }
 
     /// Where the core of a folder is, and the token of its owner.
@@ -188,7 +195,7 @@ impl Core {
 
     async fn send<M: Method>(&self, params: &M::Params) -> Result<M::Answer, Problem> {
         let answer = self.client.call::<M>(params).await?;
-        record("result", M::NAME, &serde_json::to_string(&answer).unwrap());
+        self.record("result", M::NAME, &serde_json::to_string(&answer).unwrap());
         Ok(answer)
     }
 
@@ -219,6 +226,12 @@ impl Core {
         self.client.call::<Raw<M>>(&params).await.expect_err(M::NAME)
     }
 
+    fn record(&self, kind: &str, name: &str, said: &str) {
+        if self.is_ours {
+            record(kind, name, said);
+        }
+    }
+
     /// Changes the settings that `change` has.
     pub async fn set(&self, change: Value) {
         self.ask::<settings::Set>(change).await;
@@ -229,7 +242,7 @@ impl Core {
         let heard = async {
             loop {
                 let told = self.events.next().await.expect("the core still runs");
-                record("event", &told.name, told.text());
+                self.record("event", &told.name, told.text());
                 if told.is::<E>() {
                     let event = told.read::<E>().unwrap();
                     if wanted(&event) {
@@ -247,7 +260,7 @@ impl Core {
     /// Everything that was said until now.
     pub fn heard(&mut self) -> Vec<Told> {
         let heard: Vec<Told> = std::iter::from_fn(|| self.events.try_next()).collect();
-        heard.iter().for_each(|told| record("event", &told.name, told.text()));
+        heard.iter().for_each(|told| self.record("event", &told.name, told.text()));
         heard
     }
 
