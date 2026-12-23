@@ -7,7 +7,7 @@ use crate::{
 use api::{
     ThreadId, accounts, branches,
     letters::{LetterStatus, Origin},
-    messages::Role,
+    messages::{Role, Started},
     projects,
     questions::{self, Asked, Question},
     settings, talk,
@@ -242,6 +242,22 @@ async fn an_agent_goes_on_with_the_model_of_another_agent() {
     let switch = core.turn(id, "still there?").await.switched.expect("the turn says where it went");
     assert_eq!((json!(switch.from.account_id), switch.to.account_id), (own, second));
     core.stop().await;
+}
+
+#[tokio::test]
+async fn what_another_wrote_to_an_agent_that_gives_it_back_says_so_again() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let [one, other] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
+    let turn = core.prompt(other, "/deaf\n/ask ready?").await.id;
+    let question = core.hear::<Asked>(|_| true).await.0;
+    core.prompt(one, &commands([&format!("send {other} The door is open")])).await;
+    core.hear::<Started>(|event| event.0.head.thread_id == other && event.0.head.role == Role::System).await;
+    core.reply(&question, "yes").await;
+    core.finished(turn).await;
+    let next = core.hear::<Finished>(|event| event.0.thread_id == other).await.0;
+    assert_eq!(next.execution.operation, Some(Operation::Coordination));
+    holds(&core.last_words(other).await, &["\"text\":\"The door is open\""]);
 }
 
 #[tokio::test]

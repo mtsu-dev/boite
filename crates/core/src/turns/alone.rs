@@ -123,9 +123,7 @@ pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     if reader.retry.is_none()
         && let Some(Mail { said, letters }) = letters::take(tx, &reader, true)?
     {
-        let is_family = letters.iter().any(letters::is_family);
-        let operation = if is_family { Operation::Delegation } else { Operation::Coordination };
-        let mut turn = new_turn(&reader, tx.now, Some(operation));
+        let mut turn = new_turn(&reader, tx.now, Some(letters::operation(&letters)));
         turn.execution.opens_request = is_new.then_some(true);
         let message = say(tx, &turn, Role::System, &[Part::Text(said)])?;
         tx.put(&turn)?;
