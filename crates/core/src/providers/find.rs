@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     env, fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     time::{Duration, UNIX_EPOCH},
 };
 
@@ -169,14 +169,22 @@ impl<'a> Search<'a> {
             let folder = packages.join(package);
             let about: Value = serde_json::from_slice(&fs::read(folder.join("package.json")).ok()?).ok()?;
             let script = match &about["bin"] {
-                Value::Object(all) => all.get(name).or_else(|| all.values().next())?.as_str()?,
-                one => one.as_str()?,
+                Value::Object(all) if name.is_empty() => all.values().next()?,
+                Value::Object(all) => all.get(name)?,
+                one => one,
             };
-            let script = folder.join(script.trim_start_matches("./"));
+            let script = Path::new(script.as_str()?.trim_start_matches("./"));
+            // A package may not have Boite run what is outside of it.
+            let is_inside = script.components().all(|part| matches!(part, Component::Normal(_)));
+            if !is_inside || about["name"] != package {
+                return None;
+            }
+            let script = folder.join(script);
             // The Node that the package was installed with, before any other.
             let own = [packages.join("../../bin/node"), packages.join("../node.exe")];
-            let node = own.into_iter().find(|node| node.is_file()).or_else(|| host::locate("node"));
-            let node = node.or_else(|| host::locate("bun"))?;
+            let is_there = |node: &PathBuf| node.is_file();
+            let node = own.into_iter().find(is_there).or_else(|| host::locate("node"));
+            let node = node.or_else(|| usual_nodes().find(is_there)).or_else(|| host::locate("bun"))?;
             let text = |path: PathBuf| path.to_string_lossy().into_owned();
             script.is_file().then(|| Program { path: text(node), script: Some(text(script)) })
         })
@@ -205,6 +213,13 @@ fn packages() -> Vec<PathBuf> {
     all.extend(["/usr/local", "/opt/homebrew", "/usr"].map(|prefix| Path::new(prefix).join("lib/node_modules")));
     all.retain(|folder| folder.is_dir());
     all
+}
+
+/// Where Node is on most machines, for whoever starts Boite without the `PATH` of a shell.
+fn usual_nodes() -> impl Iterator<Item = PathBuf> {
+    let programs = env::var_os("ProgramFiles").map(|programs| Path::new(&programs).join("nodejs/node.exe"));
+    let unix = ["/usr/local/bin/node", "/opt/homebrew/bin/node", "/usr/bin/node"].map(PathBuf::from);
+    programs.into_iter().chain(unix)
 }
 
 /// Where the packages are, on Windows and elsewhere, of what installed the program that `PATH` has by this name.

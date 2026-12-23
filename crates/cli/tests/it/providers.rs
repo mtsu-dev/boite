@@ -1,6 +1,6 @@
 //! What this machine can run: agents of every kind, played by scripts in a folder of the test.
 
-use crate::core::{Core, Folder, script, sh};
+use crate::core::{Core, Folder, script, sh, write};
 use api::{
     AccountId, Empty, code, messages,
     providers::{self, Listing, Probed, Provider},
@@ -56,6 +56,16 @@ async fn an_agent_is_found_wherever_its_file_says() {
     host::make_program(&at("npm/lib/node_modules/@some/packed/run.js")).unwrap();
     let package = json!({ "name": "@some/packed", "bin": { "packed": "./run.js" } });
     fs::write(at("npm/lib/node_modules/@some/packed/package.json"), package.to_string()).unwrap();
+    // None of these is what was asked for: one goes by another name, one has its program elsewhere, one has another.
+    let packages = [("renamed", "@some/packed", "./run.js"), ("leaves", "leaves", "../@some/packed/run.js")];
+    for (package, name, bin) in packages {
+        let file = json!({ "name": name, "bin": bin }).to_string();
+        write(&at("npm/lib/node_modules"), &format!("{package}/package.json"), file);
+        write(&at("npm/lib/node_modules"), &format!("{package}/run.js"), "");
+    }
+    for (id, package) in [("renamed", "renamed"), ("leaves", "leaves"), ("nameless", "@some/packed#other")] {
+        describe(&folder, id, json!([{ "kind": "npm", "value": package }]), json!({ "protocol": "acp" }));
+    }
     let placed_in = |program: &str| format!("{program}{}", std::env::consts::EXE_SUFFIX);
     // Two programs that go by the same name, one for each major version.
     script(&at("bin/twin"), &format!("echo asked >> '{}'; echo twin 2.1.0", sh(&at("asked"))));
@@ -80,6 +90,9 @@ async fn an_agent_is_found_wherever_its_file_says() {
     for id in ["named", "placed", "kept", "packed", "inside"] {
         assert!(runs(&listing, id), "{id}");
         assert!(core.account(id).await.is_some(), "{id} has a login");
+    }
+    for id in ["renamed", "leaves", "nameless"] {
+        assert!(!runs(&listing, id), "{id}");
     }
     let refused: Vec<_> = listing.rejected.iter().map(|one| (&*one.field, &*one.expected)).collect();
     let system = std::env::consts::OS;
