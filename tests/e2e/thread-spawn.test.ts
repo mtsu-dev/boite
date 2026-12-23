@@ -21,6 +21,10 @@ beforeAll(async () => {
   const account = (await owner.call('accounts.list', {})).find(a => a.providerId === 'echo')!;
   const caller = await owner.call('threads.create', { projectId: desk.id, providerId: 'echo', accountId: account.id, model: 'echo', title: 'Coordinate the 2.4 release' });
   callerId = caller.id;
+  await owner.call('threads.subscribe', { threadId: callerId });
+  const finished = owner.next('turn.finished', turn => turn.threadId === callerId);
+  await owner.call('turns.start', { threadId: callerId, prompt: 'Coordinate the 2.4 release' });
+  await finished;
   const spawned = await owner.call('agent.spawn', { threadId: callerId, project: 'website', prompt: 'Publish the 2.4 announcement on the blog', title: 'Blog post for 2.4', requestId: 'e2e-spawn' });
   startedId = spawned.thread.id;
   page = await BrowserPage.launch({ url: pairingUrlOf(core) });

@@ -200,6 +200,7 @@ reports its own name (`Desktop`), never the inner ones. So:
   is not part of `ci.yml`: it runs on its own on a pull request that changes
   `apps/mobile/` or the workflow, unsigned, and the nightly signs and
   publishes it. No ruleset requires it.
+- `rust.yml` checks the [Rust core](rust.md) on its own on a pull request that changes `crates/`, `Cargo.*` or the workflow, or by hand; no ruleset requires it.
 - CodeQL reports alerts separately from the required checks. `codeql.yml`
   scans Actions, C/C++, JavaScript/TypeScript and Rust on pull requests and
   pushes to main. `codeql-android.yml` traces both Android builds on changes

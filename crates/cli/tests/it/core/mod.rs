@@ -1,0 +1,292 @@
+//! A core for one test: how it starts, how a client speaks to it, how it ends.
+
+mod folder;
+mod talk;
+
+pub use folder::{Folder, git, repository, write};
+pub use talk::{PIXEL, commands, holds, shown, tools, words};
+
+use api::{Event, Method, Problem, code, settings};
+use client::{Client, Events, Told};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use std::{
+    fs,
+    io::{Read, Write},
+    net::TcpStream,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader, Lines},
+    process::{Child, ChildStdout, Command},
+    time::{sleep, timeout},
+};
+
+/// Longer than anything here takes, even on a machine that does ten other things.
+pub const PATIENCE: Duration = Duration::from_secs(90);
+
+/// What would lead a core to the real folders of whoever runs the tests, where it writes links.
+const PROFILES: [&str; 8] = [
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+    "GEMINI_HOME",
+    "GROK_HOME",
+    "PI_CODING_AGENT_DIR",
+    "VIBE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+];
+
+/// A core that runs, and a client of it.
+pub struct Core {
+    /// `None` for one that took the place of another by itself.
+    process: Option<Child>,
+    said: Lines<BufReader<ChildStdout>>,
+    pub url: String,
+    pub token: String,
+    pub client: Client,
+    pub events: Events,
+}
+
+impl Core {
+    pub async fn start(folder: &Folder) -> Self {
+        Self::start_with(folder, []).await
+    }
+
+    /// With variables of its own, which its agents have too.
+    pub async fn start_with(folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {
+        Self::start_as(folder, &[], env).await
+    }
+
+    /// It finds no login of whoever runs the tests, and nobody to show one to.
+    pub async fn start_as(folder: &Folder, args: &[&str], env: impl IntoIterator<Item = (&str, String)>) -> Self {
+        Self::start_from(Path::new(env!("CARGO_BIN_EXE_boite")), folder, args, env).await
+    }
+
+    /// From a program that is installed somewhere.
+    pub async fn start_from(
+        program: &Path,
+        folder: &Folder,
+        args: &[&str],
+        env: impl IntoIterator<Item = (&str, String)>,
+    ) -> Self {
+        let mut command = Command::new(program);
+        command.args(["core", "--port", "0"]).args(args);
+        Self::run(command, folder, env).await
+    }
+
+    /// The Boite that this one takes over from, where it is installed: it has to get on with it.
+    pub async fn shipped(folder: &Folder) -> Option<Self> {
+        Self::shipped_with(folder, []).await
+    }
+
+    pub async fn shipped_with(folder: &Folder, own: impl IntoIterator<Item = (&str, String)>) -> Option<Self> {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        let program = home.join(".local/lib/boite/boite-core");
+        let nowhere = "http://127.0.0.1:9";
+        let mut command = Command::new(&program);
+        command.args(["--port", "0"]).env("PATH", "/usr/bin:/bin").env("BOITE_KEEPER", "0");
+        let addresses = ["BOITE_ANNOUNCEMENTS_URL", "BOITE_MODEL_PRICES_URL", "BOITE_TELEMETRY_URL"];
+        let env = addresses.map(|name| (name, nowhere.to_string())).into_iter().chain(own);
+        if program.exists() { Some(Self::run(command, folder, env).await) } else { None }
+    }
+
+    async fn run(mut command: Command, folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {
+        let home = folder.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        for name in PROFILES {
+            command.env_remove(name);
+        }
+        let mut process = command
+            .env("BOITE_DATA_DIR", folder.data())
+            .env("BOITE_ECHO", "1")
+            .env("BOITE_WEB", "127.0.0.1:9")
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            // Nothing here is worth keeping the machine of a developer awake.
+            .env("BOITE_KEEP_AWAKE", "0")
+            // Nor worth an address that others reach.
+            .env("BOITE_TAILNET", "0")
+            .envs(env)
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(process.stdout.take().unwrap()).lines();
+        let ready = timeout(PATIENCE, lines.next_line()).await.expect("a core starts at once").unwrap();
+        assert!(ready.expect("it says it is ready").starts_with("boite-core ready http://"));
+        let (url, token) = Self::written(folder);
+        let (client, _, events) = Client::connect(&url, &token, "test").await.unwrap();
+        Self { process: Some(process), said: lines, url, token, client, events }
+    }
+
+    /// Where the core of a folder is, and the token of its owner.
+    fn written(folder: &Folder) -> (String, String) {
+        let record: Value = serde_json::from_slice(&fs::read(folder.data().join("core.json")).unwrap()).unwrap();
+        (format!("http://127.0.0.1:{}", record["port"]), record["token"].as_str().unwrap().into())
+    }
+
+    /// Another core takes the place of this one: one that this one starts, or itself again.
+    pub async fn follow(&mut self, folder: &Folder) {
+        if timeout(PATIENCE, self.said.next_line()).await.expect("it comes back").unwrap().is_none() {
+            self.wait().await;
+            self.process = None;
+        }
+        (self.url, self.token) = Self::written(folder);
+        (self.client, _, self.events) = Client::connect(&self.url, &self.token, "test").await.unwrap();
+    }
+
+    /// Another client of it.
+    pub async fn another(&self) -> (Client, Events) {
+        let (client, _, events) = Client::connect(&self.url, &self.token, "another").await.unwrap();
+        (client, events)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn pid(&self) -> u32 {
+        self.process.as_ref().and_then(Child::id).expect("it runs")
+    }
+
+    pub async fn call<M: Method>(&self, params: M::Params) -> M::Answer {
+        accepted::<M>(self.send::<M>(&params).await)
+    }
+
+    async fn send<M: Method>(&self, params: &M::Params) -> Result<M::Answer, Problem> {
+        let answer = self.client.call::<M>(params).await?;
+        record("result", M::NAME, &serde_json::to_string(&answer).unwrap());
+        Ok(answer)
+    }
+
+    /// Asks for something in JSON, for what is written shorter so.
+    pub async fn ask<M: Method>(&self, params: Value) -> M::Answer {
+        accepted::<M>(self.attempt::<M>(params).await)
+    }
+
+    /// The same, where it may be refused.
+    pub async fn attempt<M: Method>(&self, params: Value) -> Result<M::Answer, Problem> {
+        self.send::<M>(&serde_json::from_value(params).unwrap()).await
+    }
+
+    /// Why it was refused.
+    pub async fn refused<M: Method>(&self, params: Value) -> Problem {
+        self.attempt::<M>(params).await.err().unwrap_or_else(|| panic!("{} was not refused", M::NAME))
+    }
+
+    /// Changes the settings that `change` has.
+    pub async fn set(&self, change: Value) {
+        self.ask::<settings::Set>(change).await;
+    }
+
+    /// The next event of a kind that satisfies `wanted`. Those before it are gone.
+    pub async fn hear<E: Event + DeserializeOwned>(&mut self, mut wanted: impl FnMut(&E) -> bool) -> E {
+        let heard = async {
+            loop {
+                let told = self.events.next().await.expect("the core still runs");
+                record("event", &told.name, told.text());
+                if told.is::<E>() {
+                    let event = told.read::<E>().unwrap();
+                    if wanted(&event) {
+                        return event;
+                    }
+                }
+            }
+        };
+        timeout(PATIENCE, heard).await.unwrap_or_else(|_| panic!("no {} came", E::NAME))
+    }
+
+    /// Everything that was said until now.
+    pub fn heard(&mut self) -> Vec<Told> {
+        let heard: Vec<Told> = std::iter::from_fn(|| self.events.try_next()).collect();
+        heard.iter().for_each(|told| record("event", &told.name, told.text()));
+        heard
+    }
+
+    /// Ends the core as a crash would, and leaves everything else.
+    pub async fn crash(mut self) {
+        self.process.as_mut().expect("it is a child of the test").kill().await.unwrap();
+    }
+
+    /// Ends the core, the host and the agents.
+    pub async fn stop(self) {
+        assert!(shut_down(&self.url, &self.token), "the core takes the order");
+        self.ended().await;
+    }
+
+    /// It was told to end, and does.
+    pub async fn ended(mut self) {
+        self.wait().await;
+    }
+
+    async fn wait(&mut self) {
+        match &mut self.process {
+            Some(process) => assert!(timeout(PATIENCE, process.wait()).await.expect("it ends").unwrap().success()),
+            None => while timeout(PATIENCE, self.events.next()).await.expect("it ends").is_some() {},
+        }
+    }
+}
+
+impl Drop for Core {
+    fn drop(&mut self) {
+        self.heard();
+        // A test that failed leaves no agent behind.
+        let mut runs = || self.process.as_mut().is_none_or(|it| it.try_wait().is_ok_and(|ended| ended.is_none()));
+        if runs() {
+            shut_down(&self.url, &self.token);
+            for _ in 0..30 {
+                if !runs() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
+fn accepted<M: Method>(answer: Result<M::Answer, Problem>) -> M::Answer {
+    answer.unwrap_or_else(|problem| panic!("{}: {problem:?}", M::NAME))
+}
+
+pub fn shut_down(url: &str, token: &str) -> bool {
+    let Ok(mut stream) = TcpStream::connect(url.trim_start_matches("http://")) else { return false };
+    let request = format!(
+        "POST /shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n"
+    );
+    let mut answer = [0; 12];
+    stream.write_all(request.as_bytes()).is_ok() && stream.read_exact(&mut answer).is_ok() && answer.ends_with(b"202")
+}
+
+/// Waits for what nobody tells of.
+pub async fn soon(what: &str, mut is_so: impl AsyncFnMut() -> bool) {
+    let so = async {
+        while !is_so().await {
+            sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(PATIENCE, so).await.unwrap_or_else(|_| panic!("{what}, not in time"));
+}
+
+/// Keeps what the core said for `scripts/port/wire.ts`, which holds it against the contract.
+pub fn record(kind: &str, name: &str, said: &str) {
+    if let Some(file) = std::env::var_os("BOITE_WIRE") {
+        let mut file = fs::OpenOptions::new().create(true).append(true).open(file).unwrap();
+        file.write_all(format!("{kind}\t{name}\t{said}\n").as_bytes()).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_stranger_is_turned_away() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    assert!(Client::connect(&core.url, "not the token", "stranger").await.is_err());
+    struct Nothing;
+    impl Method for Nothing {
+        const NAME: &'static str = "nothing.such";
+        const CALLERS: api::Callers = api::OWNER;
+        type Params = api::Empty;
+        type Answer = api::Empty;
+    }
+    assert_eq!(core.client.call::<Nothing>(&api::Empty {}).await.unwrap_err().code, code::UNKNOWN_METHOD);
+    core.stop().await;
+}

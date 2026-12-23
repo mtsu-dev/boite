@@ -1,0 +1,242 @@
+//! From the name of a method to the function that answers it.
+//!
+//! A domain registers its methods in a `routes` function, each in the kind that fits:
+//!
+//! - [`Routes::read`] answers from the journal. The answer takes its place among the events: the caller hears
+//!   everything that happened after it and nothing it already tells.
+//! - [`Routes::write`] changes the journal. The answer leaves when the change is true, after its events.
+//! - [`Routes::call`] does anything slow: a process, the network, a large file. The answer leaves when it is ready.
+//!
+//! The first two are quick by contract, for the other requests of the client wait behind them.
+
+use crate::{
+    App,
+    error::{Error, Result, log},
+    hub::{ClientId, Frame, To},
+    mochis, policy,
+    store::{Tx, View},
+    stub,
+};
+use api::{Method, Request, SessionId, ThreadId, devices::Role, policy::Rule, secrets};
+use futures_util::{FutureExt, future::BoxFuture};
+use serde::Serialize;
+use serde_json::value::{RawValue, to_raw_value};
+use std::{
+    collections::HashMap,
+    panic::{AssertUnwindSafe, catch_unwind},
+    time::{Duration, Instant},
+};
+
+/// Who asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Caller {
+    /// The core itself.
+    Core,
+    /// Whoever holds the owner's token.
+    Owner,
+    /// A device the owner let in: a phone, a browser, or another computer that may do all the owner may.
+    Paired(SessionId, Role),
+    /// The agent of a conversation.
+    Agent(ThreadId),
+}
+
+impl Caller {
+    pub fn may(self, callers: api::Callers) -> bool {
+        match self {
+            Self::Core | Self::Owner | Self::Paired(_, Role::Owner) => true,
+            Self::Paired(_, Role::Device) => callers & api::DEVICE != 0,
+            Self::Agent(_) => callers & api::AGENT != 0,
+        }
+    }
+
+    pub fn is_agent(self) -> bool {
+        matches!(self, Self::Agent(_))
+    }
+
+    /// Whether it is a device that may do less than the owner.
+    pub fn is_guest(self) -> bool {
+        matches!(self, Self::Paired(_, Role::Device))
+    }
+}
+
+#[derive(Default)]
+pub struct Routes(HashMap<&'static str, Route>);
+
+type Run = Box<dyn Fn(&Call) -> Result<()> + Send + Sync>;
+
+struct Route {
+    callers: api::Callers,
+    /// What an administrator can say to close it.
+    closed_by: Option<Rule>,
+    run: Run,
+}
+
+/// One request, and who waits for its answer.
+struct Call<'a> {
+    app: &'static App,
+    caller: Caller,
+    client: ClientId,
+    reply: Reply,
+    params: Option<&'a RawValue>,
+}
+
+/// How a request wants its answer.
+#[derive(Clone)]
+struct Reply {
+    id: Box<RawValue>,
+    in_pieces: bool,
+}
+
+/// What a slow method works with.
+#[derive(Clone, Copy)]
+pub struct Ctx {
+    pub app: &'static App,
+    pub caller: Caller,
+    /// The connection that asked.
+    pub client: ClientId,
+}
+
+impl Routes {
+    pub fn read<M: Method>(&mut self, run: fn(&View, M::Params) -> Result<M::Answer>) {
+        self.open::<M>(|_, _, _| Ok(()), run);
+    }
+
+    /// A read with something to do first: `before` runs just ahead of the moment the answer shows.
+    pub fn open<M: Method>(
+        &mut self,
+        before: fn(&'static App, ClientId, &M::Params) -> Result<()>,
+        run: fn(&View, M::Params) -> Result<M::Answer>,
+    ) {
+        self.add::<M>(move |call, params| {
+            before(call.app, call.client, &params)?;
+            let (view, slot) = View::open(call.app, call.caller, |hub| hub.reserve(call.client))?;
+            slot.fill(call.reply.frame(&run(&view, params)));
+            Ok(())
+        });
+    }
+
+    pub fn write<M: Method>(&mut self, run: fn(&mut Tx, M::Params) -> Result<M::Answer>) {
+        self.write_after::<M>(|_, _| Ok(()), run);
+    }
+
+    /// A write with something to do first that takes too long for a transaction, which everybody waits for.
+    pub fn write_after<M: Method>(
+        &mut self,
+        before: fn(&'static App, &mut M::Params) -> Result<()>,
+        run: fn(&mut Tx, M::Params) -> Result<M::Answer>,
+    ) {
+        self.add::<M>(move |call, mut params| {
+            before(call.app, &mut params)?;
+            call.app.write_for(call.caller, Some(call.client), |tx| {
+                let answer = run(tx, params)?;
+                tx.answer = Some(call.reply.frame(&Ok(answer)));
+                Ok(())
+            })
+        });
+    }
+
+    pub fn call<M: Method, F>(&mut self, run: fn(Ctx, M::Params) -> F)
+    where
+        F: Future<Output = Result<M::Answer>> + Send + 'static,
+    {
+        self.add::<M>(move |call, params| {
+            let (work, reply) =
+                (run(Ctx { app: call.app, caller: call.caller, client: call.client }, params), call.reply.clone());
+            call.answer_later(M::NAME, Box::pin(async move { reply.frame(&work.await) }));
+            Ok(())
+        });
+    }
+
+    fn add<M: Method>(&mut self, run: impl Fn(&Call, M::Params) -> Result<()> + Send + Sync + 'static) {
+        let run = Box::new(move |call: &Call| {
+            let params = serde_json::from_str(call.params.map_or("{}", RawValue::get));
+            run(call, params.map_err(|error| Error::Invalid(format!("{}: {error}", M::NAME)))?)
+        });
+        let known = self.0.insert(M::NAME, Route { callers: M::CALLERS, closed_by: policy::closing(M::NAME), run });
+        assert!(known.is_none(), "{} is registered twice", M::NAME);
+    }
+}
+
+#[cfg(test)]
+impl Routes {
+    pub fn closed_by(&self, method: &str) -> Option<Rule> {
+        self.0.get(method)?.closed_by
+    }
+}
+
+impl Call<'_> {
+    fn answer_later(&self, method: &'static str, answer: BoxFuture<'static, Frame>) {
+        let (app, client, reply) = (self.app, self.client, self.reply.clone());
+        tokio::spawn(async move {
+            let answer = AssertUnwindSafe(answer).catch_unwind().await;
+            let answer = answer.unwrap_or_else(|_| reply.frame(&Err::<(), _>(panicked(method))));
+            app.hub.lock().send(To::Client(client), answer);
+        });
+    }
+}
+
+impl Reply {
+    fn frame(&self, result: &Result<impl Serialize>) -> Frame {
+        let frame = Frame::answer(&self.id, result);
+        if self.in_pieces { frame.in_pieces(&self.id) } else { frame }
+    }
+}
+
+/// A bug in one method is an error for whoever called it, not the end of the connection.
+fn panicked(method: &str) -> Error {
+    Error::Internal(anyhow::anyhow!("{method} panicked"))
+}
+
+/// The conversation a request is about.
+fn named(params: Option<&RawValue>) -> Option<ThreadId> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Named {
+        thread_id: ThreadId,
+    }
+    serde_json::from_str::<Named>(params?.get()).ok().map(|named| named.thread_id)
+}
+
+impl App {
+    /// Refuses what is not for its caller.
+    fn check(&'static self, caller: Caller, route: &Route, (method, params): (&str, Option<&RawValue>)) -> Result<()> {
+        if !caller.may(route.callers) {
+            let whom = if caller.is_guest() { "for the owner only" } else { "not for you to call" };
+            return Err(Error::Unauthorized(format!("{method} is {whom}.")));
+        }
+        route.closed_by.map_or(Ok(()), policy::check)?;
+        let Caller::Agent(own) = caller else { return Ok(()) };
+        if named(params) != Some(own) {
+            return Err(Error::Unauthorized("An agent speaks for its own conversation only.".into()));
+        }
+        self.read(|view| mochis::refuse_call(view, own, method))
+    }
+
+    /// Answers one request of a client.
+    pub fn dispatch(&'static self, caller: Caller, client: ClientId, request: Request) {
+        let id = request.id.unwrap_or_else(|| to_raw_value(&()).expect("null"));
+        // What an agent was shown it may repeat, in a question or a prompt. What it gives a command stays as it is.
+        let repeats = matches!(caller, Caller::Agent(_)) && request.method != secrets::Use::NAME;
+        let masked = request.params.filter(|_| repeats).map(|params| {
+            let masked = self.secrets.known.over(params.get()).into_owned();
+            RawValue::from_string(masked).unwrap_or_else(|_| to_raw_value(&()).expect("null"))
+        });
+        let reply = Reply { id, in_pieces: request.progress };
+        let call = Call { app: self, caller, client, reply, params: masked.as_deref().or(request.params) };
+        let started = Instant::now();
+        let done = match self.routes.0.get(&*request.method) {
+            Some(route) => self.check(caller, route, (&request.method, request.params)).and_then(|()| {
+                tokio::task::block_in_place(|| catch_unwind(AssertUnwindSafe(|| (route.run)(&call))))
+                    .unwrap_or_else(|_| Err(panicked(&request.method)))
+            }),
+            None => stub::answer(&request.method)
+                .map(|answer| self.hub.lock().send(To::Client(client), call.reply.frame(&Ok(answer)))),
+        };
+        if let Err(error) = done {
+            self.hub.lock().send(To::Client(client), call.reply.frame(&Err::<(), _>(error)));
+        }
+        if started.elapsed() > Duration::from_millis(50) {
+            log!("slow: {} held its client for {:?}", request.method, started.elapsed());
+        }
+    }
+}

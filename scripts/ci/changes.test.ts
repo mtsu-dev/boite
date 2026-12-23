@@ -103,7 +103,7 @@ test('docs-only changes keep the cheap check path', () => {
 });
 
 test('what only the repository checks run selects no other job', () => {
-  for (const file of ['.oxlintrc.json', '.github/workflows/nightly.yml', '.github/workflows/mobile.yml', '.github/workflows/release.yml', 'scripts/ci/required-checks.test.ts', 'scripts/ci/nightly-retry.ts', 'scripts/ci/changelog.ts', 'apps/mobile/src-tauri/gen/android/app/build.gradle.kts']) {
+  for (const file of ['.oxlintrc.json', '.github/workflows/nightly.yml', '.github/workflows/mobile.yml', '.github/workflows/release.yml', 'scripts/ci/required-checks.test.ts', 'scripts/ci/nightly-retry.ts', 'scripts/ci/changelog.ts', 'apps/mobile/src-tauri/gen/android/app/build.gradle.kts', 'crates/core/src/lib.rs', 'Cargo.lock']) {
     expect(needsCodeChecks([file]), file).toBe(false);
     expect(needsNativeWindows([file]), file).toBe(false);
   }

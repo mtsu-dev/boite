@@ -1,0 +1,217 @@
+//! Remote access: an agent outside Boite that a person lets talk to one mochi, over MCP.
+//!
+//! What it sends is a [fact](super::wakes) that begins a turn of its own, for the last message of that turn is what it
+//! reads: nothing else a mochi had to hear may be in it. It comes in by the [door](door), and [notices](notices) tell it
+//! that there is something to read.
+
+mod door;
+mod notices;
+mod talk;
+
+pub use door::{Calls, ROUTE, answer};
+pub use notices::due;
+pub use talk::{began, ended, forget_closed, is_from_one, label};
+
+use super::{Mochi, wakes, words::text};
+use crate::{
+    error::{Result, refuse},
+    mcp::safe::{Key, Safe},
+    policy,
+    router::Routes,
+    secrets::check_link,
+    settings::settings,
+    store::{Db, Document, Row, Tx},
+    timers::{self, Timer},
+    token,
+};
+use api::{
+    MochiId, RemoteId, Removed,
+    mochis::Standing,
+    policy::Rule,
+    remote::{Access, AccessParams, Leave, Notify, Remove, Rotate, Rotated, Save, SaveParams, Saved, Try},
+};
+use hyper::Uri;
+use serde_json::json;
+use talk::Talk;
+
+/// How many one mochi has.
+const MOST: usize = 4;
+
+impl Row for Access {
+    const TABLE: &'static str = "remotes";
+    const NAME: &'static str = "remote access";
+    type Id = RemoteId;
+
+    fn id(&self) -> RemoteId {
+        self.id
+    }
+
+    fn written(&self, _: String, tx: &mut Tx) {
+        tx.mochis_changed();
+    }
+}
+
+pub fn routes(routes: &mut Routes) {
+    routes.write::<Save>(save);
+    routes.write::<Rotate>(|tx, AccessParams { access_id }| {
+        check_open(tx)?;
+        check_link(tx.app, tx.client)?;
+        let (access, token) = (tx.get::<Access>(access_id)?, token::new());
+        Safe::change(tx.app, |held| held.remotes.entry(access_id).or_default().token = token::hash(&token))?;
+        Ok(Rotated { access, token })
+    });
+    routes.write::<Remove>(|tx, AccessParams { access_id }| {
+        let access = tx.get::<Access>(access_id)?;
+        forget(tx, access_id)?;
+        wakes::consider(tx, access.agent_id)?;
+        Ok(Removed { removed: true })
+    });
+    routes.call::<Try, _>(notices::test);
+    routes.write::<Leave>(talk::leave);
+}
+
+pub fn of(db: &Db, mochi: MochiId) -> Result<Vec<Access>> {
+    db.rows("WHERE mochi = ?1 ORDER BY rowid", [mochi])
+}
+
+pub fn forget(tx: &mut Tx, id: RemoteId) -> Result<()> {
+    tx.remove::<Access>(id)?;
+    Talk::forget(tx, id)?;
+    timers::unset(tx, &Timer::Notice(id))?;
+    tx.mochis_changed();
+    // Last: while its key cannot be erased, the access stays, and its person hears of it.
+    Safe::change(tx.app, |held| held.remotes.remove(&id)).map(drop)
+}
+
+/// Whether the person turned this on, and the administrator of the machine lets it be.
+fn check_open(db: &Db) -> Result<()> {
+    policy::check(Rule::MochiRemoteAccess)?;
+    if !settings(db)?.remote_access {
+        refuse!("Remote access is off. Turn it on in Settings, Experiments.");
+    }
+    Ok(())
+}
+
+/// One that is on, of a mochi that is still there.
+fn live(db: &Db, id: RemoteId) -> Result<Option<(Access, Mochi)>> {
+    let Some(access) = db.find::<Access>(id)?.filter(|access| access.enabled && check_open(db).is_ok()) else {
+        return Ok(None);
+    };
+    let mochi = db.find::<Mochi>(access.agent_id)?;
+    Ok(mochi.filter(|mochi| mochi.profile.own.status != Standing::Archived).map(|mochi| (access, mochi)))
+}
+
+/// Those that a person sees, or that a mochi sees of its own: the rest of an address may be a secret.
+pub fn shown(db: &Db, own: Option<&[Mochi]>) -> Result<Vec<Access>> {
+    let Some(own) = own else { return db.rows("ORDER BY rowid", []) };
+    let mut all = own.iter().map(|mochi| of(db, mochi.profile.id)).collect::<Result<Vec<_>>>()?.concat();
+    for access in &mut all {
+        let uri = access.notify.url.take().and_then(|url| url.parse::<Uri>().ok());
+        access.notify.url = uri.and_then(|uri| Some(format!("{}://{}", uri.scheme_str()?, uri.authority()?)));
+    }
+    Ok(all)
+}
+
+/// What a mochi knows of it.
+pub fn section(db: &Db, mochi: MochiId) -> Result<String> {
+    let names: Vec<_> = match check_open(db) {
+        Ok(()) => of(db, mochi)?.iter().filter(|one| one.enabled).map(|one| json!(one.name).to_string()).collect(),
+        Err(_) => vec![],
+    };
+    if names.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(format!(
+        "Remote access: outside agents reach you over MCP, not the user: {}. What they send arrives as an event labelled \"Remote access\"; your last message of that turn is the reply they read. `boite mochi notice <text> [--access <name>]` leaves them a note and wakes them.",
+        names.join(", ")
+    ))
+}
+
+fn save(tx: &mut Tx, SaveParams { id, expected_revision, value }: SaveParams) -> Result<Saved> {
+    check_open(tx)?;
+    let name = text("name", &value.name, 40, true)?;
+    let url =
+        value.notify_url.as_deref().map(str::trim).filter(|url| !url.is_empty()).map(notices::address).transpose()?;
+    let header = match &value.notify_header {
+        Some(Some(line)) => Some(Some(notices::header(line).map(|(name, value)| format!("{name}: {value}"))?)),
+        Some(None) => Some(None),
+        None => None,
+    };
+    let mochi = tx.get::<Mochi>(value.agent_id)?;
+    if mochi.profile.own.status == Standing::Archived {
+        refuse!("{} is archived.", mochi.name());
+    }
+    let before = id.map(|id| tx.get::<Access>(id)).transpose()?;
+    if let Some(Access { id, agent_id, revision, config_revision, .. }) = &before {
+        if *agent_id != value.agent_id {
+            refuse!("A remote access stays with its mochi. Make another one.");
+        }
+        let seen = expected_revision.unwrap_or_default();
+        if !(config_revision.unwrap_or(*revision)..=*revision).contains(&seen) {
+            refuse!("remote {id}: expected revision {revision}, received {seen}");
+        }
+    }
+    let mut others = of(tx, value.agent_id)?;
+    others.retain(|other| Some(other.id) != id);
+    if before.is_none() && others.len() >= MOST {
+        refuse!("{} has {MOST} remote accesses, and no mochi has more.", mochi.name());
+    }
+    if others.iter().any(|other| other.name.to_lowercase() == name.to_lowercase()) {
+        refuse!("{} already has a remote access named {name}.", mochi.name());
+    }
+    // A token is shown once and a header is typed: neither travels where somebody reads along.
+    if before.is_none() || matches!(header, Some(Some(_))) {
+        check_link(tx.app, tx.client)?;
+    }
+    let token = before.is_none().then(token::new);
+    let (id, revision, created_at) =
+        before.as_ref().map_or((RemoteId::new(), 0, tx.now), |before| (before.id, before.revision, before.created_at));
+    let has_header = Safe::change(tx.app, |held| {
+        let key = held.remotes.entry(id).or_default();
+        if let Some(token) = &token {
+            key.token = token::hash(token);
+        }
+        if let Some(header) = header {
+            key.header = header;
+        }
+        key.header.is_some()
+    })?;
+    let access = Access {
+        id,
+        revision: revision + 1,
+        created_at,
+        updated_at: tx.now,
+        agent_id: value.agent_id,
+        name,
+        enabled: value.enabled,
+        config_revision: Some(revision + 1),
+        endpoint_path: format!("{ROUTE}{id}"),
+        notify: Notify { url, has_header, on_reply: value.on_reply },
+        last_call: before.as_ref().and_then(|before| before.last_call),
+        last_notice: before.as_ref().and_then(|before| before.last_notice),
+        has_token: true,
+    };
+    tx.put(&access)?;
+    // What waits for a mochi that it may not reach any more ends here.
+    wakes::consider(tx, access.agent_id)?;
+    Ok(Saved { access, token })
+}
+
+/// One that comes from the Boite before this one.
+pub struct Former {
+    pub access: Access,
+    pub key: Option<Key>,
+    /// The last cursor there: an outside agent reads on from the one it saw.
+    pub seq: u64,
+}
+
+/// The person turns it on: that Boite may still answer there.
+pub fn take_over(tx: &mut Tx, Former { access, key, seq }: Former) -> Result<()> {
+    let notify = Notify { has_header: key.as_ref().is_some_and(|key| key.header.is_some()), ..access.notify };
+    let access = Access { enabled: false, has_token: key.is_some(), notify, ..access };
+    if let Some(key) = key {
+        Safe::change(tx.app, |held| held.remotes.insert(access.id, key))?;
+    }
+    Talk::after(seq).put(tx, access.id)?;
+    tx.put(&access)
+}

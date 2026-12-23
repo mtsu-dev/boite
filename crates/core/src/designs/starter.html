@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="stylesheet" href="../tokens.css" />
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; padding: 40px; font-family: var(--font-sans, system-ui, sans-serif); background: var(--bg, #fff); color: var(--text, #111); }
+    .hero { padding: 32px; border-radius: var(--radius, 12px); background: var(--surface, #f6f7f9); border: 1px solid var(--border, #e5e7eb); }
+    h1 { margin: 0 0 8px; font-size: 28px; }
+    p { margin: 0; color: var(--muted, #6b7280); font-size: 15px; line-height: 1.5; }
+    .cta { margin-top: 20px; padding: 10px 18px; border: none; border-radius: var(--radius, 12px); background: var(--accent, #2563eb); color: #fff; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <section class="hero">
+    <h1>{title}</h1>
+    <p>Edit this artboard HTML directly or ask an agent to iterate on it.</p>
+    <button class="cta" type="button">Primary action</button>
+  </section>
+</body>
+</html>

@@ -1,0 +1,188 @@
+//! Turns that no person asked for: the agent goes on because something it left running ended, or because it had asked
+//! to be [woken](wake), or because a goal or a loop [is not over](go_on_alone).
+
+use super::{
+    active, asked, check, check_images, has_running, new_turn, pump, review, run::Run, running, say, shown_last,
+    started, stop,
+};
+use crate::{
+    error::Result,
+    goals, letters, messages, moves,
+    store::Tx,
+    threads,
+    timers::{self, Timer},
+    wakes, workflows,
+};
+use agents::{Command, Prompt};
+use api::{
+    ThreadId, Time, TurnId,
+    activity::ActivityTurn,
+    messages::{Attachment, Part, Role, Text},
+    threads::{Thread, Wake},
+    turns::{Operation, Turn, TurnStatus},
+};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+/// The call an agent makes to be woken.
+pub const WAKE: &str = "ScheduleWakeup";
+/// How long an agent that still runs has to wake by itself.
+const GRACE: Duration = Duration::from_secs(30);
+
+/// Writes a turn whose first words are not a person's.
+pub fn add(tx: &mut Tx, thread: ThreadId, operation: Operation, text: String, label: &str) -> Result<Turn> {
+    add_said(tx, thread, operation, labelled(text, label))
+}
+
+fn add_said(tx: &mut Tx, thread: ThreadId, operation: Operation, said: Text) -> Result<Turn> {
+    let turn = new_turn(&tx.get(thread)?, tx.now, Some(operation));
+    say(tx, &turn, Role::System, &[Part::Text(said)])?;
+    tx.put(&turn)?;
+    Ok(turn)
+}
+
+/// The first turn of a conversation that the agent of another one starts.
+pub fn begin_with(tx: &mut Tx, thread: &Thread, brief: Text) -> Result<()> {
+    asked(tx, thread.id, &brief.text)?;
+    let turn = new_turn(&tx.get(thread.id)?, tx.now, None);
+    say(tx, &turn, Role::User, &[Part::Text(brief)])?;
+    tx.put(&turn)?;
+    pump(tx, thread.id)
+}
+
+/// A line of the core in a conversation, under what was last said in it.
+pub fn note(tx: &mut Tx, thread: ThreadId, line: Part) -> Result<()> {
+    let Some(turn) = shown_last(tx, thread)? else { return Ok(()) };
+    say(tx, &turn, Role::System, &[line]).map(drop)
+}
+
+/// Has an agent go on when nothing else runs.
+pub fn go_on(tx: &mut Tx, thread: ThreadId, operation: Operation, text: String, label: &str) -> Result<()> {
+    add(tx, thread, operation, text, label)?;
+    pump(tx, thread)
+}
+
+/// A turn of a goal or a loop. It says what a person would type, and its agent is [told](goals::told) more.
+pub fn go_on_alone(
+    tx: &mut Tx,
+    thread: &Thread,
+    own: ActivityTurn,
+    said: String,
+    files: Vec<Attachment>,
+) -> Result<Turn> {
+    check(tx, thread, None)?;
+    check_images(tx, thread, &files)?;
+    threads::forget_rewound(tx, thread.id)?;
+    if own.iteration == 1 {
+        asked(tx, thread.id, goals::task(own.kind, &said))?;
+    }
+    let turn = new_turn(thread, tx.now, None);
+    let mut parts = messages::sent(said, files);
+    if let Some(Part::Text(text)) = parts.first_mut() {
+        text.activity = Some(own);
+    }
+    say(tx, &turn, Role::User, &parts)?;
+    tx.put(&turn)?;
+    pump(tx, thread.id)?;
+    Ok(turn)
+}
+
+/// Stops that one of them, if it is not over.
+pub fn stop_own(tx: &mut Tx, thread: ThreadId, own: ActivityTurn) -> Result<()> {
+    for turn in active(tx, thread)? {
+        if messages::activity_of(tx, turn.id)? == Some(own) {
+            stop(tx, &turn)?;
+        }
+    }
+    Ok(())
+}
+
+/// Has the agent of a conversation read the letters that wait for it: now if it takes additions to its turn, else in a
+/// turn of its own once it is free. What a workflow has to say comes first, in a turn that names it, then the
+/// [jobs](wakes) that ended.
+pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    if moves::is_held(tx, thread)? && !has_running(tx, thread)? {
+        return Ok(());
+    }
+    if active(tx, thread)?.is_empty()
+        && let Some((text, label)) = workflows::news(tx, thread)?
+    {
+        go_on(tx, thread, Operation::Delegation, text, &label)?;
+    }
+    wakes::read(tx, thread)?;
+    if !letters::waits(tx, thread)? {
+        return Ok(());
+    }
+    if !active(tx, thread)?.is_empty() {
+        review(tx, thread);
+        return Ok(());
+    }
+    let reader = tx.get::<Thread>(thread)?;
+    // One that waits to try again will read them after that.
+    if reader.retry.is_none()
+        && let Some(prompt) = letters::take(tx, &reader, true)?
+    {
+        add_said(tx, thread, Operation::Delegation, prompt)?;
+        pump(tx, thread)?;
+    }
+    Ok(())
+}
+
+/// The letters that wait for an agent in the middle of a turn, as an addition to it.
+pub fn slip_letters(tx: &mut Tx, thread: &Thread, turn: TurnId) -> Result<Option<Command>> {
+    let Some(said) = letters::take(tx, thread, false)? else { return Ok(None) };
+    let (text, turn) = (said.text.clone(), tx.get::<Turn>(turn)?);
+    let added = Some(say(tx, &turn, Role::System, &[Part::Text(said)])?);
+    Ok(Some(Command::Steer(Prompt { text, added, ..Prompt::default() })))
+}
+
+/// Words of the core, of which a person sees only what they are about.
+pub fn labelled(text: String, label: &str) -> Text {
+    let more = [("displayText".to_string(), json!(label))].into_iter().collect();
+    Text { text, more, ..Text::default() }
+}
+
+/// The agent has started a turn by itself. One that it was about to be given waits behind it.
+pub fn begun(tx: &mut Tx, thread: ThreadId, text: String, label: Option<String>) -> Result<TurnId> {
+    if let Some(turn) = running(tx, thread)? {
+        tx.edit(turn.id, |turn: &mut Turn| (turn.status, turn.started_at) = (TurnStatus::Queued, None))?;
+        tx.execute("DELETE FROM commands WHERE thread = ?1 AND data NOT LIKE '{\"Steer\"%'", [thread])?;
+    }
+    let turn = add(tx, thread, Operation::Background, text, label.as_deref().unwrap_or("Background work finished"))?;
+    tx.edit(thread, |thread: &mut Thread| thread.wake = None)?;
+    Ok(started(tx, turn.id)?.id)
+}
+
+/// The agent asks to be woken, or no longer wants to be.
+pub fn ask(tx: &mut Tx, thread: ThreadId, turn_id: TurnId, input: &Value) -> Result<()> {
+    let text = |name: &str| input[name].as_str().map(str::to_string);
+    let wake = if input["stop"] == true {
+        None
+    } else {
+        let delay = Duration::from_secs(input["delaySeconds"].as_f64().unwrap_or(0.0).clamp(60.0, 3600.0) as u64);
+        let at = tx.now + delay;
+        timers::set(tx, &Timer::Wake(thread), at)?;
+        Some(Wake { at, prompt: text("prompt").unwrap_or_default(), reason: text("reason"), turn_id })
+    };
+    tx.edit(thread, |thread: &mut Thread| thread.wake = wake).map(drop)
+}
+
+pub fn wake(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let Some(Wake { at, prompt, .. }) = tx.find::<Thread>(thread)?.and_then(|thread| thread.wake) else {
+        return Ok(());
+    };
+    let grace: Time = at + GRACE;
+    if tx.find::<Run>(thread)?.is_some() && tx.now < grace {
+        return timers::set(tx, &Timer::Wake(thread), grace);
+    }
+    // Its own word for "go on as you were".
+    let text = if prompt.is_empty() || prompt.starts_with("<<autonomous-loop") {
+        "Your scheduled wake is due: continue the task you were pacing yourself on, and call ScheduleWakeup again if \
+         more is left."
+            .into()
+    } else {
+        prompt
+    };
+    tx.edit(thread, |thread: &mut Thread| thread.wake = None)?;
+    go_on(tx, thread, Operation::Background, text, "Scheduled wake")
+}

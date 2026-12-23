@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BrowserPage } from './lib/cdp.ts';
@@ -36,6 +36,15 @@ function writeState(serve: Record<string, unknown> = {}): void {
   }));
 }
 
+/** The fake CLI as one program, which any core can start. On Windows a script is none: there the core has to know Bun. */
+function fakeCli(folder: string): string {
+  if (process.platform === 'win32') return FAKE_CLI;
+  const program = join(folder, 'tailscale');
+  writeFileSync(program, `#!/bin/sh\nexec '${process.execPath}' '${FAKE_CLI}' "$@"\n`);
+  chmodSync(program, 0o755);
+  return program;
+}
+
 async function capture(page: BrowserPage, name: string): Promise<void> {
   await page.settleAnimations();
   await page.screenshot(join(captures, name));
@@ -51,7 +60,7 @@ beforeAll(async () => {
   stateDir = mkdtempSync(join(tmpdir(), 'boite-e2e-tailscale-'));
   statePath = join(stateDir, 'state.json');
   writeState();
-  core = await startCore({ env: { BOITE_TAILSCALE_CLI: FAKE_CLI, FAKE_TAILSCALE_STATE: statePath } });
+  core = await startCore({ env: { BOITE_TAILSCALE_CLI: fakeCli(stateDir), FAKE_TAILSCALE_STATE: statePath } });
   desk = await BrowserPage.launch({ url: pairingUrlOf(core) });
   await desk.send('Emulation.setDeviceMetricsOverride', DESKTOP);
 }, 60_000);
