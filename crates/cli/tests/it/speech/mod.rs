@@ -116,6 +116,7 @@ async fn a_service_hears_a_dictation_and_its_key_stays_in_one_file() {
         (json!({ "groqKey": "two words" }), "no spaces"),
         (json!({ "groqKey": "k".repeat(513) }), "512"),
         (json!({ "language": "French" }), "two-letter"),
+        (json!({ "language": "zz" }), "zz is no language code"),
         (json!({ "executable": "whisper-cli" }), "absolute path"),
     ] {
         let refused = configure(&core, wrong).await.unwrap_err();
@@ -180,6 +181,32 @@ async fn a_service_hears_a_dictation_and_its_key_stays_in_one_file() {
     assert_eq!((kept.fallback, kept.api_provider), (false, Service::Groq));
     assert_eq!(kept, chosen);
     assert!(!configure(&core, json!({ "groqKey": "" })).await.unwrap().groq_key_set);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_choice_that_makes_no_sense_waits_for_another_one() {
+    let folder = Folder::new();
+    let file = folder.data().join("speech.json");
+    fs::create_dir_all(folder.data()).unwrap();
+    let broken = json!({ "engine": "neither", "groqKey": "fixture-key" }).to_string();
+    fs::write(&file, &broken).unwrap();
+    let core = Core::start(&folder).await;
+    let now = status(&core).await;
+    assert!(!now.ready && now.error.unwrap().contains("speech.json"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), broken);
+    let now = configure(&core, json!({ "engine": "api", "groqKey": KEY })).await.unwrap();
+    assert!(now.ready && now.error.is_none());
+    core.stop().await;
+
+    // One from before there was a choice of models.
+    let old = json!({
+        "engine": "local", "language": "", "apiProvider": "groq", "fallback": false, "executable": "", "modelPath": "",
+    });
+    fs::write(&file, old.to_string()).unwrap();
+    let core = Core::start(&folder).await;
+    assert_eq!(core.call::<ReadConfig>(Empty {}).await.model, "small-q5_1");
+    assert_eq!(status(&core).await.error, None);
     core.stop().await;
 }
 

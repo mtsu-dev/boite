@@ -1,10 +1,17 @@
 //! What listens on this machine: the process that holds a model, with a library that this test builds, and Whistle.
 
 use super::{configure, dictation, sound};
-use crate::core::{Core, Folder, soon};
-use api::speech::{
-    Cancel, CancelParams, Heard, Install, Status, StreamChunk, StreamFinish, StreamStart, Transcribe, TranscribeParams,
-    Uninstall,
+use crate::{
+    core::{Core, Folder, soon},
+    devices::Phone,
+};
+use api::{
+    Empty,
+    devices::{Pair, PairParams},
+    speech::{
+        Cancel, CancelParams, Heard, Install, InstallCancel, InstallParams, ReadConfig, Status, StreamChunk,
+        StreamFinish, StreamStart, Transcribe, TranscribeParams, Uninstall, UninstallParams, Warm,
+    },
 };
 use client::Client;
 use serde_json::{Value, json};
@@ -139,6 +146,22 @@ async fn whoever_gives_up_keeps_the_model_for_the_next_one() {
     core.stop().await;
 }
 
+/// A phone of the owner, which dictates as well as anybody and chooses nothing.
+async fn phone(core: &Core) -> (Client, impl Sized) {
+    let link = core.call::<Pair>(PairParams::default()).await;
+    let (phone, _, events) = Client::open(&core.url, &Phone::new().offer(&link.grant)).await.unwrap();
+    for refused in [
+        phone.call::<ReadConfig>(&Empty {}).await.err(),
+        phone.call::<InstallCancel>(&Empty {}).await.err(),
+        phone.call::<Install>(&InstallParams { model: None, url: None }).await.err(),
+        phone.call::<Uninstall>(&UninstallParams { model: None }).await.err(),
+    ] {
+        assert!(refused.unwrap().message.contains("for the owner only"));
+    }
+    phone.call::<Warm>(&Empty {}).await.unwrap();
+    (phone, events)
+}
+
 /// The next piece of a stream, or its last.
 fn piece(now: &Status, id: &str, sequence: u32, milliseconds: u32) -> Value {
     json!({ "requestId": id, "revision": now.revision, "sequence": sequence, "audio": sound(milliseconds) })
@@ -183,7 +206,7 @@ async fn a_recording_is_written_down_while_it_is_made() {
         let refused = core.refused::<StreamChunk>(wrong).await.message;
         assert!(refused.contains(why), "{refused}");
     }
-    let (other, _events) = core.another().await;
+    let (other, _events) = phone(&core).await;
     let asked = serde_json::from_value(piece(&now, "live", 1, 1000)).unwrap();
     let refused = other.call::<StreamChunk>(&asked).await.unwrap_err().message;
     assert!(refused.contains("on this connection"), "{refused}");
