@@ -857,16 +857,22 @@ merges.
   for an agent that lists nothing itself.
 - A model says which sounds it listens to (`Model::media`), and `drafts.media`
   answers for the one that a draft is about to go to. Without it a sound is a file.
+- A prompt with pictures is refused before it is sent when its model sees none
+  (`providers/models/blind.rs`). Where nobody chose the model, pi takes one from its
+  own files, so the core reads them the way pi does (`providers/pi/start.rs`), and
+  refuses nothing when an extension or a script could change what they say.
 - What the context of a conversation is made of (`Context::breakdown`) is kept from
   an agent that says so: the app warns from it before a prompt that a cold cache
   makes dear.
 - A list that an agent gives again while it runs (the skills of Codex) counts by
   the order it was asked in: an older answer is dropped, and a prompt that calls a
-  skill waits for the last one.
+  skill waits for the last one, for five seconds at most.
 - What Boite sets in Codex goes with each conversation, over what the person set
   (`codex/settings.rs`): the keys that its command line takes are frozen. A Codex
   does not open a conversation with a key it cannot read, so a new one waits for
-  the release that `initialize` says it is.
+  the release that `initialize` says it is. An older one copies the whole of a
+  conversation that was to end at a turn, and does not say so: the copy is looked at
+  before its first prompt, and one that knows too much is left for a new one.
 - Muse Code says the efforts of its models only in a catalog of its own folder
   (`muse/catalog.rs`). Words added to one of its turns that it did not read before
   the end start another turn by themselves: for Boite, the turn goes on.

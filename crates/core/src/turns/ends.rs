@@ -112,13 +112,8 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
             Failure::Unsure if was_unsure(tx, &turn, &message)? && resume::tell_again(tx, &turn)? => {
                 leave_open(tx, &turn)
             }
-            Failure::Limit { resets_at } => {
-                let resets_at = resets_at.map(api::Time).filter(|at| *at > tx.now);
-                limited::after_limit(tx, &turn, resets_at.or_else(|| resets::read(&message, tx.now)))?;
-                close(tx, turn, TurnStatus::Error, Some(message))
-            }
-            Failure::LimitFor { millis } => {
-                limited::after_limit(tx, &turn, Some(api::Time(tx.now.0 + millis)))?;
+            Failure::Limit { .. } | Failure::LimitFor { .. } | Failure::Cap { .. } => {
+                limited::after_limit(tx, &turn, resets::after(why, &message, tx.now))?;
                 close(tx, turn, TurnStatus::Error, Some(message))
             }
             Failure::SignedOut => {

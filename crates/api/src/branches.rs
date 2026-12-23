@@ -34,6 +34,9 @@ pub struct RewindParams {
     pub point: PointParams,
     #[serde(default)]
     pub keep: bool,
+    /// The prompt that takes its place has pictures: nothing goes where its agent would not take them.
+    #[serde(default)]
+    pub images: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

@@ -32,6 +32,7 @@ pub fn set(tx: &mut Tx, asked: SetActivityParams) -> Result<Activity> {
     if !attachments.is_empty() && new[0] == new[1] {
         return Err(Error::Invalid("attachments: expected exactly one new goal or one new loop to go with".into()));
     }
+    turns::check_images(tx, &thread, &attachments)?;
     if let Some(goal) = goal {
         now.goal = goal.map(|goal| new_goal(goal, now.goal.is_some())).transpose()?;
         tx.put_document(&since(id), &0)?;

@@ -235,6 +235,22 @@ async fn changed(
     Ok(changed)
 }
 
+/// Whether some turns changed a file in one of these folders, as far as their copies tell.
+pub async fn touched(app: &'static App, turns: &[TurnId], folders: &[PathBuf]) -> Result<bool> {
+    let real = |folder: &Path| host::real(folder).unwrap_or_else(|_| folder.into());
+    let folders: Vec<_> = folders.iter().map(|folder| real(folder)).collect();
+    for turn in turns {
+        let Some(noted) = app.read(|view| view.find::<Checkpoint>(*turn))? else { continue };
+        let Some(after) = &noted.after else { continue };
+        let changed = changed(&noted.repository(app).await?, &noted.before, after).await?;
+        let root = real(&noted.root);
+        if changed.keys().any(|name| folders.iter().any(|folder| root.join(name).starts_with(folder))) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Lets go of what is older than the turns that are kept, and has git keep the rest.
 async fn tidy(app: &'static App, last: &Checkpoint) -> Result<()> {
     let repository = last.repository(app).await?;

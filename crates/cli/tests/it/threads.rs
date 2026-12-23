@@ -34,7 +34,7 @@ impl Core {
 
     pub async fn rewind(&self, thread_id: ThreadId, message_id: MessageId) -> branches::Rewound {
         let point = PointParams { thread_id, message_id };
-        self.call::<branches::Rewind>(RewindParams { point, keep: true }).await
+        self.call::<branches::Rewind>(RewindParams { point, keep: true, images: false }).await
     }
 
     pub async fn unrewind(&self, thread_id: ThreadId, message_id: MessageId) -> Option<branches::Unrewound> {

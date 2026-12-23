@@ -101,8 +101,11 @@ fn images(view: &View, asked: ImagesParams) -> Result<Supported> {
     if incognito && project.kind != Some(ProjectKind::Drafts) {
         return wrong("incognito", format!("{} is not the drafts project", project.id), "the drafts project");
     }
-    let on = (model.as_deref(), thread.as_ref().map_or(&*project.path, |thread| &*thread.cwd));
-    Ok(Supported { supported: models::blind(view, &provider, &account, on)?.is_none() })
+    // A folder that is still to be made has nothing of what lies in that of the project.
+    let is_new = worktree || project.kind == Some(ProjectKind::Drafts);
+    let cwd = thread.map(|thread| thread.cwd).or_else(|| (!is_new).then_some(project.path));
+    let to = models::To { model: model.as_deref(), cwd: cwd.as_deref(), thread: None };
+    Ok(Supported { supported: models::blind(view.app, view, &provider, &account, &to)?.is_none() })
 }
 
 /// The disk has its own threads.

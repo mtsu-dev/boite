@@ -48,13 +48,7 @@ pub fn refusal(db: &Tx, thread: ThreadId, choice: Option<&Choice>, files: &[Atta
     }
 }
 
-pub(super) fn check_images(db: &Tx, thread: &Thread, sent: &[Attachment]) -> Result<()> {
-    if sent.iter().any(|attachment| attachment.kind == Kind::Image)
-        && let provider = db.app.providers.get(&thread.provider_id)?
-        && let account = db.get(thread.account_id)?
-        && let Some(blind) = models::blind(db, &provider, &account, (thread.model.as_deref(), &thread.cwd))?
-    {
-        refuse!("{blind} takes no images: send the prompt without them");
-    }
-    Ok(())
+pub fn check_images(db: &Tx, thread: &Thread, sent: &[Attachment]) -> Result<()> {
+    let has_pictures = sent.iter().any(|attachment| attachment.kind == Kind::Image);
+    if has_pictures { models::refuse_pictures(db.app, db, thread) } else { Ok(()) }
 }

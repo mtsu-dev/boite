@@ -2,7 +2,7 @@
 
 use crate::{
     Failure, Outcome,
-    read::{list, text, words},
+    read::{is_shared_out, list, text, words},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -148,15 +148,6 @@ fn is_spent(said: &str) -> bool {
     });
     let limit = ["usage limit", "hour limit", "weekly limit", "session limit", "subscription limit"];
     hit || limit.iter().any(|limit| ["reached", "exceeded"].iter().any(|end| said.contains(&format!("{limit} {end}"))))
-}
-
-/// The same in the words of a gateway that shares several plans out.
-fn is_shared_out(said: &str, status: Option<u64>) -> bool {
-    let said = said.to_lowercase().replace('\u{2019}', "'");
-    let is_too_many = status == Some(429) || said.contains("429") || said.contains("too many requests");
-    said.contains("no available subscription for this model")
-        || said.contains("client's share is used up")
-        || is_too_many && said.contains("all accounts for this provider are unavailable")
 }
 
 fn is_signed_out(said: &str) -> bool {

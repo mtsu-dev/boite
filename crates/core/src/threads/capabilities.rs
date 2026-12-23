@@ -41,8 +41,8 @@ pub fn of(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Capab
     let known = protocol.is_some();
     let sees = match &provider {
         Some(provider) => {
-            let on = (thread.model.as_deref(), &*thread.cwd);
-            models::blind(view, provider, &view.get(thread.account_id)?, on)?.is_none()
+            let to = models::To { model: thread.model.as_deref(), cwd: Some(&thread.cwd), thread: Some(&thread) };
+            models::blind(view.app, view, provider, &view.get(thread.account_id)?, &to)?.is_none()
         }
         None => false,
     };

@@ -10,6 +10,7 @@ use crate::{
     token,
 };
 use api::accounts::Account;
+use percent_encoding::percent_decode_str;
 use sha2::{Digest, Sha256};
 use std::{
     env,
@@ -78,10 +79,13 @@ fn sources(provider: &Provider, account: &Account) -> Vec<PathBuf> {
 }
 
 /// Pi takes a home written as `~` and an address of a file, which mean nothing to the system.
-fn read_by_pi(folder: PathBuf) -> PathBuf {
+pub(super) fn read_by_pi(folder: PathBuf) -> PathBuf {
     let Some(text) = folder.to_str() else { return folder };
     if let Some(path) = text.strip_prefix("file://") {
-        return path.into();
+        let path = percent_decode_str(path).decode_utf8_lossy();
+        // `/C:/pi` is on a drive.
+        let on_a_drive = path.strip_prefix('/').filter(|path| cfg!(windows) && path.get(1..2) == Some(":"));
+        return on_a_drive.unwrap_or(&path).into();
     }
     let inside = text.strip_prefix('~').filter(|inside| inside.is_empty() || inside.starts_with('/'));
     let home = inside.and_then(|inside| Some(env::home_dir()?.join(inside.trim_start_matches('/'))));
@@ -99,6 +103,7 @@ mod tests {
             ("~/external", home.join("external")),
             ("~", home.clone()),
             ("file:///srv/pi", "/srv/pi".into()),
+            ("file:///srv/my%20pi", "/srv/my pi".into()),
             ("/srv/pi", "/srv/pi".into()),
             ("~other/pi", "~other/pi".into()),
             // It follows the folder that pi starts in.

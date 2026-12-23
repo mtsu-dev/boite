@@ -1,5 +1,7 @@
 //! The real Codex, with a model of ours behind it.
 
+mod copies;
+
 use crate::{
     core::{Core, Folder, PIXEL, tools, words},
     mochis,
@@ -9,9 +11,8 @@ use crate::{
     titles,
 };
 use api::{
-    branches::Memory,
     composer,
-    messages::{self, Decision, Part, Role, ToolStatus},
+    messages::{self, Decision, Part, ToolStatus},
     permissions, providers, questions, routines,
     threads::{self, PermissionMode, Thread},
     turns::{self, TurnStatus},
@@ -226,7 +227,7 @@ async fn codex_can_be_stopped_and_steered() {
 
 /// Nobody adds to a compaction: a client has it wait, and it is said next.
 #[tokio::test]
-async fn words_for_a_compaction_are_the_next_turn() {
+async fn what_is_said_while_codex_makes_room_is_the_next_turn() {
     let script = [vec![Say::Text("Fine.")], vec![Say::Text("Hurried.")]];
     let Some(set) = Set::open(script).await else { return };
     let mut core = set.core().await;
@@ -234,13 +235,13 @@ async fn words_for_a_compaction_are_the_next_turn() {
     let turn = core.prompt(thread.id, "go").await;
     core.done(turn.id).await;
     let compact = threads::CompactParams { thread_id: thread.id, expected_selection_version: None };
-    let turn = core.call::<threads::Compact>(compact).await;
-    let hurry = json!({ "threadId": thread.id, "prompt": "hurry", "clientRequestId": "hurry" });
-    let into = api::merge(&hurry.to_string(), &json!({ "turnId": turn.id }).to_string());
-    assert!(!core.ask::<turns::Steer>(serde_json::from_str(&into).unwrap()).await.accepted);
-    core.ask::<composer::Enqueue>(hurry).await;
-    core.done(turn.id).await;
-    let next = core.hear::<turns::Started>(|turns::Started(next)| next.id != turn.id).await.0;
+    let room = core.call::<threads::Compact>(compact).await;
+    let more = json!({ "threadId": thread.id, "turnId": room.id, "prompt": "hurry", "clientRequestId": "hurry" });
+    assert!(!core.ask::<turns::Steer>(more).await.accepted);
+    let asked = json!({ "threadId": thread.id, "prompt": "hurry", "clientRequestId": "hurry-then" });
+    core.ask::<composer::Enqueue>(asked).await;
+    core.done(room.id).await;
+    let next = core.hear::<turns::Started>(|turns::Started(next)| next.id != room.id).await.0;
     core.done(next.id).await;
     assert_eq!(core.last_words(thread.id).await, "Hurried.");
     assert!(set.stage.heard().contains("hurry"), "{}", set.stage.heard());
@@ -335,26 +336,6 @@ async fn an_incognito_conversation_is_written_nowhere() {
     core.call::<threads::Remove>(threads::ThreadParams { thread_id: thread.id }).await;
     core.stop().await;
     assert_eq!(set.folder.holding("My name is Ada"), [""; 0].map(PathBuf::from));
-}
-
-#[tokio::test]
-async fn a_prompt_said_anew_goes_to_the_session_as_it_was() {
-    let script = ["Apricot noted.", "Blueberry noted.", "Cherry noted."].map(|text| vec![Say::Text(text)]);
-    let Some(set) = Set::open(script).await else { return };
-    let mut core = set.core().await;
-    let thread = core.thread_with(&set.folder, "codex").await;
-    for prompt in ["Buy an apricot", "Buy a blueberry"] {
-        let turn = core.prompt(thread.id, prompt).await;
-        core.done(turn.id).await;
-    }
-    let prompts = core.said_by(Role::User, thread.id).await;
-    assert_eq!(core.rewind(thread.id, prompts[1]).await.session, Memory::Native);
-    let turn = core.prompt(thread.id, "Buy a cherry").await;
-    core.done(turn.id).await;
-    let heard = set.stage.heard();
-    assert!(heard.contains("Apricot noted") && heard.contains("Buy a cherry"), "{heard}");
-    assert!(!heard.contains("lueberry"), "{heard}");
-    core.stop().await;
 }
 
 #[tokio::test]

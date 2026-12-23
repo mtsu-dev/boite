@@ -1,5 +1,6 @@
 //! When a plan is back, read from what an agent wrote for a person: some say it nowhere else.
 
+use agents::Failure;
 use api::Time;
 use jiff::{Timestamp, ToSpan, Zoned, civil, tz::TimeZone};
 
@@ -9,10 +10,21 @@ const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "au
 /// No plan is shut for longer.
 const LONGEST: i64 = 31 * 86_400;
 
+/// When what a failure waits for is back: as its agent counted it, or else as its message says it.
+pub fn after(why: Failure, message: &str, now: Time) -> Option<Time> {
+    let counted = match why {
+        Failure::Limit { resets_at } | Failure::Cap { resets_at } => resets_at.map(Time),
+        Failure::LimitFor { millis } => Some(Time(now.0 + millis)),
+        _ => None,
+    };
+    let is_said = matches!(why, Failure::Limit { .. });
+    counted.filter(|at| *at > now).or_else(|| if is_said { read(message, now) } else { None })
+}
+
 /// As a moment, as a while from now, or as the time of a clock: `resets Nov 23, 5:30pm (Europe/Paris)`.
 pub fn read(said: &str, now: Time) -> Option<Time> {
     let now = Timestamp::from_millisecond(now.0).ok()?;
-    let at = moment(said).or_else(|| after(said, now)).or_else(|| by_the_clock(said, now))?;
+    let at = moment(said).or_else(|| in_a_while(said, now)).or_else(|| by_the_clock(said, now))?;
     Some(Time(at.as_millisecond()))
 }
 
@@ -28,7 +40,7 @@ fn moment(said: &str) -> Option<Timestamp> {
 }
 
 /// `Try again in 2 hours 15 minutes.`
-fn after(said: &str, now: Timestamp) -> Option<Timestamp> {
+fn in_a_while(said: &str, now: Timestamp) -> Option<Timestamp> {
     let said = said.to_lowercase();
     let after = said.match_indices("in ").filter(|(at, _)| said[..*at].ends_with(' ')).map(|(at, _)| &said[at + 3..]);
     let seconds = after.filter_map(|rest| {
@@ -137,7 +149,17 @@ impl Day {
 
 #[cfg(test)]
 mod tests {
-    use super::{Time, Timestamp, read};
+    use super::{Failure, Time, Timestamp, after, read};
+
+    #[test]
+    fn a_time_in_the_words_of_an_administrator_is_no_reset() {
+        let (now, said) = (Time(1_000_000), "Request access. Approvals take effect in 15 minutes.");
+        let limit = Failure::Limit { resets_at: Some(9) };
+        assert_eq!(after(limit, said, now), Some(Time(1_900_000)), "the one it counted has passed");
+        assert_eq!(after(Failure::Cap { resets_at: None }, said, now), None);
+        assert_eq!(after(Failure::Cap { resets_at: Some(2_000_000) }, said, now), Some(Time(2_000_000)));
+        assert_eq!(after(Failure::LimitFor { millis: 5 }, said, now), Some(Time(1_000_005)));
+    }
 
     #[test]
     fn a_reset_is_read_however_it_is_written() {

@@ -90,7 +90,7 @@ fn an_edit_that_muse_does_not_guard_is_for_the_core_to_place() {
 fn questions_that_came_together_are_answered_together() {
     let question = |id: &str, mode: &str| {
         json!({ "id": id, "header": "Pick", "question": "Which?", "selection": { "mode": mode },
-            "options": [{ "label": "A", "description": "a" }, { "label": "B" }] })
+            "options": [{ "label": "A", "description": "a" }, { "label": "B" }, { "label": "A" }, { "label": "" }] })
     };
     let asked = notice(
         "userInput/requested",
@@ -113,10 +113,12 @@ fn questions_that_came_together_are_answered_together() {
         let (mut talk, _) = Talk::running(in_mode(PermissionMode::Default));
         let (events, _) = talk.hear([asked.clone()]);
         let texts = events.iter().filter_map(|event| match event {
-            Event::Ask(ask) if let About::Question { text, .. } = &ask.about => Some(&**text),
+            Event::Ask(ask) if let About::Question { text, options, .. } = &ask.about => {
+                Some((&**text, options.iter().map(|option| &*option.id).collect::<Vec<_>>()))
+            }
             _ => None,
         });
-        assert_eq!(texts.collect::<Vec<_>>(), ["Pick: Which?"; 2]);
+        assert_eq!(texts.collect::<Vec<_>>(), [("Pick: Which?", vec!["A", "B"]), ("Pick: Which?", vec!["A", "B"])]);
         let [first, second] = replies;
         assert_eq!(talk.tell(Command::Answer { ask: "u x".into(), reply: first }).1, [Value::Null; 0]);
         let (_, asked) = talk.tell(Command::Answer { ask: "u y".into(), reply: second });

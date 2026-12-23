@@ -328,8 +328,10 @@ impl Run {
         }
     }
 
-    pub fn has_unseen(&self) -> bool {
-        self.writing.as_ref().is_some_and(|writing| !writing.unseen.is_empty())
+    /// How much there is to show of the calls that say more, if one does: each is shown whole.
+    pub fn unseen(&self) -> Option<usize> {
+        let Writing { calls, unseen, .. } = self.writing.as_ref().filter(|writing| !writing.unseen.is_empty())?;
+        Some(unseen.iter().filter_map(|id| calls.get(id)?.running.as_ref()?.output.as_ref().map(String::len)).sum())
     }
 
     pub fn show(&mut self, tx: &mut Tx) -> Result<()> {

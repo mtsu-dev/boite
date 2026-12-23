@@ -3,7 +3,10 @@
 //! An agent lists them as a conversation starts, so one is opened without a prompt and closed again. What it said is
 //! kept: the next start of Boite shows it at once.
 
+mod blind;
 mod kept;
+
+pub use blind::{To, blind, refuse_pictures};
 
 use super::{Provider, origin::origin, pi};
 use crate::{
@@ -58,19 +61,6 @@ pub fn learned(tx: &mut Tx, account: AccountId, offers: Value) -> Result<()> {
     let kept = Kept::of(tx, account)?;
     let is_new = kept.offers != offers && tx.find::<Account>(account)?.is_some();
     if is_new { Kept { offers, ..kept }.put(tx, account) } else { Ok(()) }
-}
-
-/// What sees no images, when an agent does not or this model of it.
-pub fn blind(db: &Db, provider: &Provider, account: &Account, on: (Option<&str>, &str)) -> Result<Option<String>> {
-    let (model, cwd) = on;
-    if !provider.can("images") {
-        return Ok(Some(provider.name.clone()));
-    }
-    let own = provider.env(account.isolation_dir.as_deref());
-    let is_true = |kept: &Catalog| provider.protocol != Some(Protocol::Pi) || !pi::changed(&own, cwd, kept.probed_at);
-    let listed = kept(db, account.id)?.filter(is_true).map_or(Ok(vec![]), |kept| kept.models.read())?;
-    let blind = |found: &&Model| Some(&*found.id) == model && found.images == Some(false);
-    Ok(provider.models.iter().chain(&listed).find(blind).map(|model| model.name.clone()))
 }
 
 /// The models that the file of a provider names. A `default` alone leaves all of it to the agent.
@@ -215,7 +205,12 @@ async fn list(app: &'static App, provider: &Provider, account: &Account) -> Resu
     }
     let route = served.as_ref().map(|gateway| gateway.route());
     let late = || Error::Refused(format!("{} did not list its models within {} s.", provider.name, PATIENCE.as_secs()));
+    let is_free = pi::is_free(app, provider, account);
     match timeout(PATIENCE, ask(app, account, None)).await.map_err(|_| late()).flatten() {
+        // Before it started and still: what it ran was its own choice.
+        Ok(models) if is_free && pi::is_free(app, provider, account) => {
+            Ok(Listed { models: Some(blind::with_blind(provider, models)), route })
+        }
         // Its own list is a bonus here: that of the gateway is enough to work.
         Err(error) if lists.is_some() => {
             log!("models of {}: {}", provider.name, error.problem().message);

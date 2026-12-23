@@ -15,7 +15,7 @@ use api::{
 
 /// Takes a prompt and what followed it out of the conversation. It goes back in the box, or is sent again.
 pub fn take(link: &Link, thread_id: ThreadId, message_id: MessageId, edit: bool) {
-    let params = RewindParams { point: PointParams { thread_id, message_id }, keep: true };
+    let params = RewindParams { point: PointParams { thread_id, message_id }, keep: true, images: false };
     link.try_ask::<Rewind>(params, move |answer| {
         let taken = answer.map_err(|problem| problem.message);
         let read = taken.and_then(|taken| Ok((taken.thread.read().map_err(|error| error.to_string())?, taken)));

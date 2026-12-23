@@ -3,7 +3,7 @@
 use super::Codex;
 use crate::{
     Event, Failure, Out, Outcome,
-    read::{list, text},
+    read::{is_shared_out, list, text},
 };
 use api::{
     Time,
@@ -142,10 +142,11 @@ fn failure(error: &Value, resets_at: Option<i64>) -> Outcome {
     let code = info.as_str().unwrap_or_default();
     let status = info.as_object().and_then(|info| info.values().next()?["httpStatusCode"].as_u64());
     let says = |sign: &str| message.contains(sign);
-    // Of a key, a project, an organization or a gateway. Its message is not read for when that ends: whoever runs the
-    // gateway writes it, and the others name no time.
-    let is_limit = code == "usageLimitExceeded" || code.ends_with("SpendLimitExceeded");
-    let why = if is_limit || says("hit your usage limit") {
+    let is_limit = code == "usageLimitExceeded" || says("hit your usage limit") || is_shared_out(&message, status);
+    // Of a key, a project, an organization or a gateway, whose own words are in the message.
+    let why = if code.ends_with("SpendLimitExceeded") {
+        Failure::Cap { resets_at }
+    } else if is_limit {
         Failure::Limit { resets_at }
     } else if code == "unauthorized" || status == Some(401) || says("401 Unauthorized") {
         Failure::SignedOut
@@ -154,7 +155,7 @@ fn failure(error: &Value, resets_at: Option<i64>) -> Outcome {
         || says("Selected model is at capacity")
     {
         Failure::Busy
-    } else if says("no rollout found") || says("thread not found") {
+    } else if ["no rollout found", "thread not found", "lastTurnId"].into_iter().any(says) {
         Failure::Lost
     } else {
         Failure::Other

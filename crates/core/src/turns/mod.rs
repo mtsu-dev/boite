@@ -34,7 +34,7 @@ use after::{review_loss, work_lost, work_replaced};
 pub use ahead::{Ahead, changed, show};
 pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, take_up_rest, wake};
 pub use begin::{begin_waiting, let_go, pump, says_loss};
-pub use check::{check, refusal};
+pub use check::{check, check_images, refusal};
 pub use clock::{rest, stand};
 pub use compact::{MARGIN, due as compact_if_full, in_words};
 pub use copies::{Copies, close as close_copies};
@@ -87,7 +87,6 @@ use api::{
     },
 };
 use begin::{opening, prepare, started};
-use check::check_images;
 use serde_json::{Value, json};
 
 impl Row for Turn {
@@ -370,8 +369,10 @@ pub fn say_in_as(
     from: Option<SentFrom>,
 ) -> Result<()> {
     let references = references::read(references, &prompt)?;
-    let thread = tx.get(turn.thread_id)?;
-    check_images(tx, &thread, &attachments)?;
+    let thread = tx.get::<Thread>(turn.thread_id)?;
+    // The turn stays on its model, whatever the conversation is on since.
+    let Execution { provider_id, account_id, model, .. } = turn.execution.clone();
+    check_images(tx, &Thread { provider_id, account_id, model, ..thread.clone() }, &attachments)?;
     pastes::send(tx, &thread, turn.id, typed)?;
     pastes::lend(tx, thread.id, turn.id)?;
     let mut parts = messages::sent(prompt, attachments);

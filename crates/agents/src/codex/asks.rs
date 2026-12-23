@@ -3,10 +3,10 @@
 use super::Codex;
 use crate::{
     About, Ask, Event, Out, Reply,
-    read::{list, question, string, text},
+    read::{list, options, question, text},
     rpc,
 };
-use api::{Time, questions::QuestionOption, threads::PermissionMode};
+use api::{Time, threads::PermissionMode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -139,15 +139,6 @@ impl Codex {
 fn takes_a_word(params: &Value) -> bool {
     let is_optional = params["requestedSchema"]["required"].as_array().is_none_or(Vec::is_empty);
     params["_meta"]["codex_approval_kind"] == "mcp_tool_call" || params["mode"] == "form" && is_optional
-}
-
-/// The answers that a question offers. Codex names each by its label, which can be all there is of it.
-pub(super) fn options(asked: &Value) -> Vec<QuestionOption> {
-    let option = |option: &Value| {
-        let label = string(option).or_else(|| string(&option["label"]))?;
-        Some(QuestionOption { id: label.clone(), label, description: string(&option["description"]) })
-    };
-    list(&asked["options"]).filter_map(option).collect()
 }
 
 fn card(asked: &Value) -> About {

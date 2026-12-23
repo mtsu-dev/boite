@@ -112,7 +112,7 @@ async fn an_account_with_too_much_to_catch_up_on_starts_anew() {
     // The turn that the session ended with is no longer in the conversation.
     let message_id = core.messages(thread).await.into_iter().filter(|it| it.head.role == Role::User).nth(1);
     let point = PointParams { thread_id: thread, message_id: message_id.unwrap().head.id };
-    core.call::<Rewind>(RewindParams { point, keep: true }).await;
+    core.call::<Rewind>(RewindParams { point, keep: true, images: false }).await;
     let back = core.change(thread, json!({ "accountId": first })).await;
     assert_eq!(back.session_id, None);
     let told = core.answer(thread, "back").await;
