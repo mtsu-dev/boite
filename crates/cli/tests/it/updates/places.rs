@@ -120,6 +120,50 @@ async fn a_launcher_is_there_for_the_updater_alone() {
     core.stop().await;
 }
 
+/// As a system puts before every agent, to have them all take less.
+#[tokio::test]
+async fn an_agent_behind_a_wrapper_is_updated_where_it_is() {
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    let at = |inside: &str| folder.path().join(inside);
+    let run = at("theirs/lib/node_modules/@some/agent/run");
+    super::agent(&run);
+    super::npm(folder.path());
+    fs::write(at("go"), "").unwrap();
+    fs::create_dir_all(at("theirs/bin")).unwrap();
+    std::os::unix::fs::symlink(&run, at("theirs/bin/wrapped")).unwrap();
+    let text = format!("echo \"$@\" >> '{}'\nexec '{}' \"$@\"", at("asked").display(), run.display());
+    script(&at("shims/wrapped"), &text);
+    let place = json!({ "kind": "path", "value": "wrapped" });
+    with(&folder, "mine", place, json!({ "args": ["update"], "latestNpm": "@some/agent" }));
+    internet.put("registry.npmjs.org/@some%2Fagent/latest", json!({ "version": "2.0.0" }).to_string());
+
+    let text = |inside: &str| at(inside).to_string_lossy().into_owned();
+    let env = [
+        ("HOME", text("home")),
+        ("PATH", ["shims", "bin", "theirs/bin"].map(text).join(":")),
+        // That of the core is another one.
+        ("npm_config_prefix", text("npm")),
+        ("BOITE_WEB", internet.address.clone()),
+    ];
+    let mut core = Core::start_with(&folder, env).await;
+    let found = row(&refresh(&core).await, "mine");
+    assert_eq!((found.route, found.current.as_deref(), found.pending), (Route::Own, Some("1.0.0"), true));
+
+    // Updated in a terminal: the wrapper stays as it was.
+    super::agent(&run);
+    fs::write(run.with_extension("version"), "1.1.0\n").unwrap();
+    assert_eq!(row(&refresh(&core).await, "mine").current.as_deref(), Some("1.1.0"));
+
+    core.call::<Update>(named("mine")).await;
+    let done = seen(&mut core, "mine", |row| row.state != UpdateState::Updating).await;
+    assert_eq!((done.state, done.current.as_deref(), done.message), (UpdateState::Idle, Some("2.0.0"), None));
+    let told = fs::read_to_string(at("npm.log")).unwrap();
+    assert_eq!(told, "install -g --allow-scripts=@some/agent @some/agent@2.0.0\n");
+    assert!(!at("npm/lib").exists(), "it is not installed a second time");
+    assert!(fs::read_to_string(at("asked")).unwrap().ends_with("--version\n"), "it still starts through the wrapper");
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn agents_of_a_phone_are_updated_by_its_package_manager() {
     let (folder, internet) = (Folder::new(), Internet::new().await);

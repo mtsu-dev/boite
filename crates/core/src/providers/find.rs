@@ -3,13 +3,17 @@
 use super::{
     file::{Kind, Place, Profile},
     newest::{self, version_in},
+    updates::is_of_apt,
 };
 use api::Time;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
-    env, fs,
+    env,
+    ffi::OsStr,
+    fs::{self, File},
+    io::Read,
     path::{Component, Path, PathBuf},
     time::{Duration, UNIX_EPOCH},
 };
@@ -251,11 +255,45 @@ fn packages() -> Vec<PathBuf> {
     all
 }
 
-/// npm gives every file it installs one and the same date, so the day it came here counts too.
+/// npm gives every file it installs one and the same date, so the day it came here counts too. An update leaves a wrapper
+/// as it was, so it is as new as the newest of what it may start.
 fn date(path: &str) -> Option<Time> {
-    let about = fs::metadata(behind(path)).ok()?;
-    let since = about.modified().ok().max(about.created().ok())?.duration_since(UNIX_EPOCH).ok()?;
-    Some(Time(since.as_millis() as i64))
+    let day = |program: &str| {
+        let about = fs::metadata(behind(program)).ok()?;
+        let since = about.modified().ok().max(about.created().ok())?.duration_since(UNIX_EPOCH).ok()?;
+        Some(Time(since.as_millis() as i64))
+    };
+    let own = day(path)?;
+    Some(wrapped(path).iter().filter_map(|copy| day(copy)).fold(own, Time::max))
+}
+
+/// The copies of an agent that a wrapper first on `PATH` may start, such as one that limits what every agent takes.
+/// Nobody reads which one, so they are all those of its name that come after it. None for what is no wrapper.
+pub fn wrapped(program: &str) -> Vec<String> {
+    let Some(name) = Path::new(program).file_name().and_then(OsStr::to_str).filter(|_| is_wrapper(program)) else {
+        return vec![];
+    };
+    let mut found = host::places(name).map(|path| path.to_string_lossy().into_owned());
+    // One that a file names outright is what it says.
+    if found.next().as_deref() != Some(program) {
+        return vec![];
+    }
+    let mut last = real(program);
+    found.filter(|copy| real(copy) != std::mem::replace(&mut last, real(copy))).collect()
+}
+
+/// The copy that is installed: of a wrapper, the first program after it that is none.
+pub fn unwrapped(program: &str) -> String {
+    let copies = wrapped(program);
+    copies.iter().find(|copy| !is_wrapper(copy)).or(copies.last()).map_or_else(|| program.into(), Clone::clone)
+}
+
+/// A script that no package manager put there.
+fn is_wrapper(program: &str) -> bool {
+    let mut start = [0; 2];
+    let is_script = || File::open(program).and_then(|mut file| file.read_exact(&mut start)).is_ok() && start == *b"#!";
+    let is_packed = || real(program).iter().any(|part| part == "node_modules") || is_of_apt(program);
+    cfg!(unix) && is_script() && !is_packed()
 }
 
 /// Where the links to a program lead.

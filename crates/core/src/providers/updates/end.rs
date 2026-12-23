@@ -8,7 +8,7 @@ use super::{
 use crate::{
     App,
     error::{Error, Result, refuse},
-    providers::{find::Program, newest},
+    providers::{find::unwrapped, newest},
     words::keep_end,
 };
 use host::{Child, Host, Output};
@@ -82,10 +82,10 @@ pub async fn starts(
             }
         };
         let provider = app.providers.get(id).map_err(said)?;
-        let program = provider.found.program.as_ref().map_or("", Program::shown);
+        let program = provider.found.program.as_ref().map_or_else(String::new, |program| unwrapped(program.shown()));
         // Another copy that answers is not the one that was updated.
         match package {
-            Some(package) if !package.has(program) => {
+            Some(package) if !package.has(&program) => {
                 why = format!("the program that answers is not in {}", package.folder().display());
             }
             _ => return Ok(version),

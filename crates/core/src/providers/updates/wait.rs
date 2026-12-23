@@ -4,7 +4,7 @@ use super::{Asked, Doing, Known, known, note, route, tell};
 use crate::{
     App,
     error::{Result, log},
-    providers::find::real,
+    providers::find::{real, unwrapped},
     settings::settings,
     store::Tx,
     turns::{self, Update},
@@ -146,7 +146,7 @@ fn wanted(app: &'static App, id: &str) -> Result<Option<Asked>> {
 
 pub fn is_same_program(app: &App, id: &str, known: &Known) -> bool {
     let Ok(provider) = app.providers.get(id) else { return false };
-    let program = provider.installed().ok().map(|program| real(program.shown()));
+    let program = provider.installed().ok().map(|program| real(&unwrapped(program.shown())));
     let was = known.asked.as_ref().map(|asked| PathBuf::from(&asked.program));
     route(&provider) == Some(Route::Own) && program == was
 }

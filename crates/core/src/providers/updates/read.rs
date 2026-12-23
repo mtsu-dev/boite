@@ -7,7 +7,7 @@ use crate::{
     gateway,
     providers::{
         Provider, find,
-        find::{Program, behind},
+        find::{Program, behind, unwrapped},
         installs,
         newest::version_in,
         reload, remember,
@@ -37,7 +37,7 @@ impl Call {
     /// The agent itself, as it is installed: some updaters read how from what their launcher sets.
     pub fn own(provider: &Provider, program: &Program, args: &[String]) -> Self {
         // An updater that runs npm has it replace this very copy, whatever prefix npm is set to.
-        let npm = npm::Package::of(program.shown()).into_iter().flat_map(|package| package.env());
+        let npm = npm::Package::of(&unwrapped(program.shown())).into_iter().flat_map(|package| package.env());
         let own = provider.found.update_env.iter().map(|(name, value)| (name.clone(), Some(value.clone())));
         Self {
             program: program.path.clone(),
@@ -132,7 +132,7 @@ pub async fn latest(app: &'static App, provider: &Provider, since: Instant) -> R
         return Ok(installs::fresh(app, provider, since.elapsed()).await.map(|install| install.version));
     }
     let (program, update) = (provider.installed()?, &provider.profile.update);
-    let shown = program.shown().to_string();
+    let shown = unwrapped(program.shown());
     // Its own releases can be a few days behind those of the publisher.
     if let Some(package) = spawn_blocking(move || apt::Package::of(&shown)).await? {
         return package.latest(app, &provider.name, since).await.map(Some);

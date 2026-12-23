@@ -1,7 +1,10 @@
 //! What the models of an account were read from: the file of its provider, the program that listed them, and the
 //! configuration where a person adds some. A program replaced in its place and a file edited in a terminal give another list, and nobody says so.
 
-use super::{Provider, find::behind};
+use super::{
+    Provider,
+    find::{behind, wrapped},
+};
 use crate::{
     accounts::{linked, share},
     token,
@@ -28,8 +31,8 @@ fn programs(provider: &Provider, account: &Account) -> Vec<PathBuf> {
         return provider.linked.iter().map(PathBuf::from).collect();
     }
     let Ok(program) = provider.installed() else { return vec![] };
-    let started = behind(&program.path);
-    let mut files: Vec<PathBuf> = vec![program.path.clone().into(), started.into()];
+    let copies = wrapped(&program.path).into_iter().chain([program.path.clone()]);
+    let mut files: Vec<PathBuf> = copies.flat_map(|copy| [behind(&copy).into(), copy.into()]).collect();
     files.extend(program.script.as_ref().map(PathBuf::from));
     // Such a script stays as it was when what it starts beside it is replaced.
     let is_script = |file: &Path| {

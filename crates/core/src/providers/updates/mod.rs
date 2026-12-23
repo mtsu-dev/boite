@@ -35,6 +35,11 @@ use api::{
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 
+/// Whether the package manager of a phone brought a program.
+pub fn is_of_apt(program: &str) -> bool {
+    apt::Package::of(program).is_some()
+}
+
 /// What is known of the updates of every agent, by its id.
 const KNOWN: &str = "updates";
 

@@ -28,7 +28,7 @@ pub mod speech;
 pub mod windows;
 
 pub use client::{Child, Host, Output};
-pub use command::{Captured, Finished, capture, command, locate, locate_program, run};
+pub use command::{Captured, Finished, capture, command, locate, locate_program, places, run};
 pub use frame::{ChildId, Ended, Exit, Load, Measure, Process, Size, Spec, Status, VERSION as PROTOCOL};
 pub use hand::{Handed, Recipient, hand};
 /// What `BROWSER` is set to for an agent whose links Boite shows itself: it takes one, and opens nothing.

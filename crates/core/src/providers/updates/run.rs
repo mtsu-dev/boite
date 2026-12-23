@@ -17,7 +17,7 @@ use crate::{
     policy,
     providers::{
         Provider,
-        find::{Program, real},
+        find::{Program, real, unwrapped},
     },
     timers::{self, Timer},
     turns::{self, Update},
@@ -59,13 +59,14 @@ enum Way {
 
 impl Way {
     fn of(provider: &Provider, program: &Program, latest: Option<&str>) -> Result<Self> {
-        if let Some(package) = apt::Package::of(program.shown()) {
+        let program = unwrapped(program.shown());
+        if let Some(package) = apt::Package::of(&program) {
             return Ok(Self::Apt(package));
         }
-        if let Some(release) = alone::Release::of(provider, program.shown()) {
+        if let Some(release) = alone::Release::of(provider, &program) {
             return Ok(Self::Alone(release));
         }
-        let Some(package) = npm::Package::of(program.shown()) else { return Ok(Self::Own) };
+        let Some(package) = npm::Package::of(&program) else { return Ok(Self::Own) };
         package.check_place(&provider.name)?;
         // Its own updater would only look for the version again, and some give that no time.
         let is_named = latest.is_some() && provider.profile.update.latest_npm.as_ref() == Some(&package.name);
@@ -96,7 +97,7 @@ pub fn begin(app: &'static App, provider: &Arc<Provider>, automatic: bool) -> Re
     if is_under_way(app, id) {
         refuse!({ "providerId": id }, "{} is already updating", provider.name);
     }
-    let program = real(provider.installed()?.shown()).to_string_lossy().into_owned();
+    let program = real(&unwrapped(provider.installed()?.shown())).to_string_lossy().into_owned();
     app.write(|tx| {
         let waits = Waits::of(tx, id, automatic, false)?;
         waits.show(tx, id)?;
