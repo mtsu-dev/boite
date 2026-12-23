@@ -949,9 +949,10 @@ test('a subagent on another machine runs on the parent\'s model there, or on the
   expect(named.profileId).toBe('twin/twin-b');
 
   // A model the PC lacks: refused with the PC's list, and no delegation.start is sent.
+  // Two machines that just met also swap their mochis, about 2 s later: that request is not counted.
   const asked: string[] = [];
   const request = desk.core.coordination.request.bind(desk.core.coordination);
-  desk.core.coordination.request = ((peer, operation, payload) => { asked.push(operation); return request(peer, operation, payload); }) as typeof desk.core.coordination.request;
+  desk.core.coordination.request = ((peer, operation, payload) => { if (operation !== 'bot.roster') asked.push(operation); return request(peer, operation, payload); }) as typeof desk.core.coordination.request;
   const before = pc.core.journal.listThreads().length;
   const missing = await cli(['delegate', 'spawn', 'Read the notes', '--machine', machine, '--project', 'notes', '--model', 'echo/missing', '--request-id', 'model-3']);
   expect(missing.err).toContain(`model: no installed model matches "echo/missing"; run boite delegate models --machine ${machine}`);
