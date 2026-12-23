@@ -12,13 +12,18 @@ use api::{ThreadId, turns::TurnStatus};
 use serde_json::json;
 use std::fs;
 
-/// A real agent called the tool of the notes, and its model read what the tool said.
+/// A real agent called the tool of the notes, which it had started once, and its model read what the tool said.
 async fn has_read(core: &mut Core, folder: &Folder, stage: &Stage, thread: ThreadId) {
+    reads(core, stage, thread).await;
+    assert_eq!(log(folder), ["start", "call"]);
+}
+
+/// What the tool says reaches the model.
+async fn reads(core: &mut Core, stage: &Stage, thread: ThreadId) {
     core.change(thread, json!({ "permissionMode": "bypassPermissions" })).await;
     let turn = core.turn(thread, "What does the note say?").await;
     assert_eq!((turn.status, &turn.error), (TurnStatus::Done, &None));
     let heard = stage.asked().last().unwrap().to_string();
-    assert_eq!(log(folder), ["start", "call"], "{heard}");
     assert!(heard.contains("The note says 1789, from ") && !heard.contains(KEY), "{heard}");
 }
 
@@ -71,5 +76,9 @@ async fn opencode_calls_a_tool() {
     let mut core = scene.core().await;
     notes(&core, &scene.folder).await;
     let thread = scene.thread(&core).await;
-    has_read(&mut core, &scene.folder, &scene.stage, thread).await;
+    reads(&mut core, &scene.stage, thread).await;
+    // Version 2 greets a server in a session that it leaves at once, then in the one it keeps.
+    let mut log = log(&scene.folder);
+    log.dedup();
+    assert_eq!(log, ["start", "call"]);
 }
