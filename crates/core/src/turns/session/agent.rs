@@ -4,7 +4,7 @@ use super::{OPENING, due::PATIENCE, is_waiting, retell, wanted};
 use crate::{
     App, agent, attachments, background, drafts,
     error::{Error, Result},
-    memory, moves, processes,
+    memory, moves, processes, protected,
     providers::updates,
     secrets::mask::Mask,
     settings::settings,
@@ -80,13 +80,15 @@ impl Agent {
             }
             let (protocol, session, env) = wanted(app, tx, thread)?;
             let codec = protocol.open(&session, &mut out);
-            let launch = protocol.launch(&session);
             let child = Host::new_child()?;
             let token = token_of(app, child);
+            let mut launch = protocol.launch(&session);
+            launch.env.extend(env.iter().cloned());
+            protected::dress(&session, protocol, &mut launch, &token)?;
             let spec = Spec {
                 program: launch.program,
                 args: launch.args,
-                env: agent::env(app, thread, &token, [launch.env, env.clone()].concat())?,
+                env: agent::env(app, thread, &token, launch.env)?,
                 cwd: session.cwd.clone(),
                 memory: memory::quota(&settings(tx)?),
                 ..Spec::default()

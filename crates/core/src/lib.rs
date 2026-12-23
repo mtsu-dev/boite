@@ -62,6 +62,7 @@ mod presence;
 mod prices;
 mod processes;
 mod projects;
+mod protected;
 mod providers;
 mod pulls;
 mod push;
@@ -181,6 +182,10 @@ pub struct App {
     /// Folders that hold too much to [copy](checkpoints) before every prompt.
     heavy: Mutex<HashSet<PathBuf>>,
     asides: Mutex<aside::Asides>,
+    /// Our own tools that wait for a person's word.
+    asked: asks::Waiting,
+    /// Where what others ask for runs.
+    protected: protected::Rooms,
     /// One change at a time of the [folder of instructions](brain) and of what leads to it.
     brain: tokio::sync::Mutex<()>,
     /// The agents that wait for a letter in a command.
@@ -265,6 +270,8 @@ impl App {
             repositories: Turnstile::default(),
             heavy: Mutex::default(),
             asides: Mutex::default(),
+            asked: Mutex::default(),
+            protected: protected::Rooms::default(),
             brain: tokio::sync::Mutex::default(),
             waiting: Mutex::default(),
             naming: Mutex::default(),
@@ -302,6 +309,8 @@ impl App {
         let survivors = terminals::recover(self, survivors)?;
         let survivors = desktop::recover(self, survivors)?;
         let survivors = providers::updates::recover(self, survivors)?;
+        protected::start(self);
+        self.write(asks::recover)?;
         turns::recover(self, survivors)?;
         secrets::recover(self)?;
         windows::recover(self)?;

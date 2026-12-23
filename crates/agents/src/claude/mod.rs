@@ -10,6 +10,7 @@ mod failure;
 mod hooks;
 mod models;
 mod past;
+pub mod protected;
 mod stream;
 
 use crate::{Background, Codec, Command, Event, Launch, Out, Outcome, Prompt, Session, uuid};

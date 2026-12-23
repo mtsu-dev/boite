@@ -9,6 +9,7 @@
 //! - [`machine`] is what the whole machine is and uses.
 //! - [`desktop`] is a screen nobody sees, for the programs of an agent.
 //! - [`windows`] are what the programs of this machine show, and pictures of them.
+//! - [`sandbox`] is a closed room for the commands of somebody who is not at this machine.
 //! - [`speech`] is what listens to a dictation, a process that lives as long as its model is wanted.
 //! - [`command`] runs a short command such as `git status`, directly, with no host involved.
 //! - `os` is the only place that differs from one system to another.
@@ -20,6 +21,7 @@ mod frame;
 pub mod machine;
 #[expect(unsafe_code, reason = "what only the system has is behind its C interface; each block says why it is sound")]
 mod os;
+pub mod sandbox;
 pub mod server;
 pub mod speech;
 pub mod windows;
@@ -30,8 +32,8 @@ pub use frame::{ChildId, Ended, Exit, Load, Measure, Process, Size, Spec, Status
 /// What `BROWSER` is set to for an agent whose links Boite shows itself: it takes one, and opens nothing.
 pub use os::NO_BROWSER;
 pub use os::{
-    Awake, Changes, Driven, FOLLOWS, Firewall, Tree, browsers, can_write, chat_apps, conpty, dial, drive, graphics,
-    identity, link_file, link_folder, make_program, path_of, private_file, private_folder, room, share_memory, shell,
-    start_key, trade, turn_into,
+    Awake, Changes, Driven, FOLLOWS, Firewall, Kind, Look, Tree, browsers, can_write, chat_apps, conpty, dial, drive,
+    graphics, identity, link_file, link_folder, look, look_at, make_file, make_program, open_itself, path_of, place,
+    private_file, private_folder, room, share_memory, shell, start_key, trade, turn_into,
 };
 pub use server::AHEAD;

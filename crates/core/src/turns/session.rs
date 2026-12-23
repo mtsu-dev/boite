@@ -18,7 +18,7 @@ use super::{
 use crate::{
     App, accounts, background,
     error::{Error, Result, log},
-    guide, mcp, mochis,
+    guide, mcp, mochis, protected,
     store::{Db, Tx},
 };
 use agent::Agent;
@@ -106,6 +106,7 @@ pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) 
         });
         // What came as it left rang a bell nobody hears any more. From here on, it starts another agent by itself.
         app.sessions.lock().remove(&thread);
+        app.protected.close(thread);
         match closed.and_then(|()| app.read(|view| is_waiting(view, thread))) {
             Ok(true) => wake(app, thread),
             Ok(false) => {}
@@ -159,21 +160,23 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
     let (private, instructions) = (thread.is_private(), guide::instructions(app, db, &thread)?);
     let (servers, mochi) = (mcp::entries(app, db, &thread)?, mochis::works_in(db, &thread)?);
     let session = Session {
-        cwd: thread.cwd,
+        cwd: thread.cwd.clone(),
         model: execution.model,
         effort: execution.effort,
         speed: execution.speed,
         permission_mode: execution.permission_mode,
-        resume: thread.session_id,
-        resume_at: thread.session_resume_at,
+        resume: thread.session_id.clone(),
+        resume_at: thread.session_resume_at.clone(),
         instructions,
         private,
-        context: thread.context_mode,
+        context: thread.context_mode.clone(),
         mochi,
         servers,
         ..Session::default()
     };
-    accounts::outfit(app, db, &account, session)
+    let (protocol, mut session, env) = accounts::outfit(app, db, &account, session)?;
+    protected::hold(app, db, &mut session, protocol, &thread)?;
+    Ok((protocol, session, env))
 }
 
 /// What the last agent of an incognito conversation knew left with it. The prompt that waits for the next one, the

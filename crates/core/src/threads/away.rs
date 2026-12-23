@@ -8,7 +8,7 @@ use crate::{
     artifacts::previews,
     asks, attachments, browser, checkpoints, council, desktop,
     error::{Error, Result, refuse},
-    goals, incognito, messages, moves, secrets,
+    goals, incognito, messages, moves, protected, secrets,
     settings::settings,
     store::{Tx, View},
     team::far,
@@ -207,6 +207,7 @@ fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     far::forget(tx, thread)?;
     checkpoints::forget(tx, thread)?;
     moves::forget(tx, thread)?;
+    protected::erase(tx, thread);
     messages::remove_all(tx, thread)?;
     attachments::forget_thread(tx, thread)?;
     tx.execute("DELETE FROM drafts WHERE id LIKE '%/' || ?1", [thread])?;

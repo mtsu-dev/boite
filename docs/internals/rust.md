@@ -706,6 +706,31 @@ programs of the person. `boite desktop` gives a conversation a screen of its own
 - `agent-desktop` is a program of somebody else: one release, checked against the
   digest in `core/src/desktop/tool.rs`, in `<data>/tools`.
 
+## What works for somebody else
+
+A conversation that works for a person who is not at this machine is bound (`protected::Bound`): to a checkout, to a
+branch when its work ends in one, and to the few files that look like secrets and are lent all the same, each for a
+time. Parts of the core that let others in write that record. Nothing else is needed: what follows happens to whatever
+is bound.
+
+- **The agent is held in.** `agents::protected::dress` changes how it starts: its own tools, hooks, plugins, servers and
+  memory are off, it finds a folder of its own instead of the person's, and its one server is ours. What each agent
+  needs for that is in `agents/src/<agent>/protected.rs`. An agent that cannot be held in, or not in the asked mode, is
+  refused before anything starts, and so is a release that was never verified where the agent says which one it is.
+- **It has two tools.** `boite_exec` runs a program and `boite_commit` keeps what was made. They are at the
+  [MCP door](../../crates/core/src/mcp/door.rs) under a name no server of a person can have
+  (`protected/door.rs`), and they ask the person where the conversation asks.
+- **Its programs run in a closed room.** `host::sandbox` closes it: no network, no other process, nothing of the disk
+  but the system and one folder. Linux needs bubblewrap 0.13.1 or newer (`BOITE_BWRAP_PATH`, or `bwrap` on the path),
+  Windows the helper `protected-tool.exe` (`BOITE_WINDOWS_SANDBOX_PATH`, or next to the core), and macOS has none.
+- **The folder is a copy.** `protected/copy.rs` leaves out what looks like a secret, by its name or by its text, and
+  what leads out of the project. After each command `protected/publish.rs` brings back what changed, all of it or
+  nothing: not over a file that somebody changed meanwhile, and not a secret or a link.
+
+The room is opened before the agent hears anything. Where none can be closed the turn ends with the reason, and the
+tests of the room say `NOT RUN` rather than pass in silence. What may be done is read again before and after each
+command: once the record is gone or another one, the room closes and what runs in it ends.
+
 ## Adding something
 
 - **A method**: declare it in `api/src/<domain>.rs`, never in the folder beside

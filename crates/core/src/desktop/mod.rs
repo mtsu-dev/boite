@@ -12,7 +12,7 @@ mod x11;
 use crate::{
     App,
     error::{Error, Result, log, refuse},
-    policy,
+    policy, protected,
     router::{Ctx, Routes},
     shared::Turnstile,
     store::{Db, Document, Tx},
@@ -220,6 +220,9 @@ async fn open(app: &'static App, thread: ThreadId, size: (u32, u32)) -> Result<D
 fn active(db: &Db, thread: ThreadId) -> Result<()> {
     if db.get::<Thread>(thread)?.archived {
         refuse!("This conversation is archived. Restore it to use its desktop.");
+    }
+    if protected::is_bound(db, thread)? {
+        refuse!("This conversation runs under execution protection: what its desktop starts would run outside of it.");
     }
     Ok(())
 }

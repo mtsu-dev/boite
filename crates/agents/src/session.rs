@@ -35,6 +35,9 @@ pub struct Session {
     pub mochi: bool,
     /// The MCP servers it has through Boite.
     pub servers: Vec<Server>,
+    /// It works for somebody who is not at this machine: it is [held in](crate::protected).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protected: Option<Protected>,
 }
 
 impl Session {
@@ -42,6 +45,17 @@ impl Session {
     pub fn asked_model(&self) -> Option<&str> {
         self.model.as_deref().filter(|model| *model != "default")
     }
+}
+
+/// What an agent that works for somebody else is held in by.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Protected {
+    /// Another one once it is held to something else.
+    pub edition: String,
+    /// A folder of its own, for what it reads instead of the person's files.
+    pub folder: String,
+    /// Whether it may use the tools.
+    pub tools: bool,
 }
 
 /// An MCP server of the person, at an address of this machine that the [token](TOKEN) of the agent opens.

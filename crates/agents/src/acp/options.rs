@@ -108,6 +108,12 @@ impl Options {
         Some(&self.0.get(&Control::Model)?.current)
     }
 
+    /// Whether the agent is in this very mode, rather than in one that stands in for it.
+    pub fn keeps(&self, mode: PermissionMode) -> bool {
+        let only_plans = |choice: &Choice| plain(&choice.current) == "plan";
+        self.0.get(&Control::Mode).is_some_and(|choice| only_plans(choice) == (mode == PermissionMode::Plan))
+    }
+
     /// The request that gives a control the value the session wants, unless it has it or has nothing like it.
     pub fn change(&self, control: Control, wanted: &Session) -> Option<(&'static str, Value, String)> {
         let choice = self.0.get(&control);

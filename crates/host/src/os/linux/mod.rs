@@ -2,11 +2,14 @@
 
 mod changes;
 pub mod desktop;
+mod filter;
 pub mod machine;
+mod sandbox;
 mod tree;
 pub mod view;
 
 pub use changes::Changes;
+pub use sandbox::Walls;
 pub use tree::{Tree, identity};
 
 use super::{Process as Shown, Usage};

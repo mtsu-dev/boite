@@ -6,6 +6,7 @@
 mod agent;
 mod calls;
 mod options;
+pub mod protected;
 #[cfg(test)]
 mod tests;
 
@@ -133,6 +134,10 @@ impl Acp {
                 return self.ask(method, params, Asked::Set(control, value), out);
             }
         }
+        if self.session.protected.is_some() && !self.options.keeps(self.session.permission_mode) {
+            return self
+                .fail("execution.acp.permissionMode: native agent offers no exact mode for this conversation", out);
+        }
         if let Some(model) = self.options.model().filter(|model| self.session.model.as_deref() != Some(model)) {
             out.event(Event::Model(model.into()));
         }
@@ -160,6 +165,10 @@ impl Acp {
         }
         match (to, result) {
             (Asked::Introduction, Ok(about)) => {
+                if let (Some(_), Err(why)) = (&self.session.protected, protected::admit(&about)) {
+                    self.state = State::Closed;
+                    return self.fail(&why, out);
+                }
                 self.agent = self.agent.met(&about["agentInfo"]);
                 self.about = about;
                 self.enter(out);
@@ -177,6 +186,10 @@ impl Acp {
             // The answer would come from another model than the one that was chosen.
             (Asked::Set(Control::Model, value), Err(fault)) => {
                 self.fail(&format!("The agent refused the model {value}: {}.", reason(&fault)), out);
+            }
+            (Asked::Set(Control::Mode, value), Err(fault)) if self.session.protected.is_some() => {
+                let why = reason(&fault);
+                self.fail(&format!("execution.acp.permissionMode: native agent refused {value}: {why}"), out);
             }
             (Asked::Set(control, value), told) => {
                 self.options.set(control, value, &told.unwrap_or_default());

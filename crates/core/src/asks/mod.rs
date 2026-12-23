@@ -1,8 +1,10 @@
 //! What an agent waits for a person to say: permissions and questions.
 
 mod cards;
+mod own;
 
 pub use cards::{Draw, agreed, answer_alone, draw, take_back};
+pub use own::{Waiting, allowed, recover};
 
 use crate::{
     agent,
@@ -65,7 +67,9 @@ pub fn routes(routes: &mut Routes) {
             Decision::Allow => Reply::Allow { always: given.always },
             Decision::Deny => Reply::Deny,
         };
-        turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply })?;
+        if held.ask != own::OURS {
+            turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply })?;
+        }
         decide(tx, &held, given.decision, false)?;
         threads::count_asks(tx, held.asked.thread_id)?;
         Ok(DONE)
@@ -218,6 +222,7 @@ fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) ->
         }
     })?;
     tx.emit(&Resolved { request_id, thread_id, decision: given });
+    own::tell(tx, request_id, given);
     Ok(())
 }
 

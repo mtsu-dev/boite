@@ -10,7 +10,7 @@ use crate::{
     attachments::for_agent,
     background, checkpoints, drafts,
     error::{Result, log},
-    guide, messages, mochis, moves,
+    guide, messages, mochis, moves, protected,
     providers::updates,
     secrets::pastes,
     store::Tx,
@@ -73,10 +73,12 @@ fn begin(tx: &mut Tx, turn: TurnId) -> Result<()> {
 /// Makes what a prompt is held for: a folder to work in, and a copy of its files as they are. Then it is told.
 pub fn prepare(app: &'static App, thread: ThreadId, turn: TurnId) {
     tokio::spawn(async move {
-        let ready = worktrees::ready(app, thread, Some(turn)).await;
-        if let Ok(thread) = &ready {
-            checkpoints::before(app, thread, turn).await;
-        }
+        let ready = async {
+            let now = worktrees::ready(app, thread, Some(turn)).await?;
+            checkpoints::before(app, &now, turn).await;
+            protected::ready(app, thread).await
+        };
+        let ready = ready.await;
         let told = app.write(|tx| match ready {
             Ok(_) => tx.execute("UPDATE commands SET held = NULL WHERE held = ?1", [turn]).map(drop),
             Err(error) if tx.find::<Turn>(turn)?.is_some_and(|turn| turn.status == TurnStatus::Running) => {

@@ -6,7 +6,7 @@ use super::{
     links, of, search,
 };
 use crate::{
-    App,
+    App, protected,
     server::{Body, reply, whole},
 };
 use agents::rpc::Fault;
@@ -161,6 +161,9 @@ async fn ask(
     params: Value,
     heard: Heard,
 ) -> Answer {
+    if protected::is_here(&entry) {
+        return protected::answer(app, thread, &method, params).await;
+    }
     let (Thread { cwd, .. }, servers) = app.read(|view| {
         let thread = view.get::<Thread>(thread)?;
         Ok((thread.clone(), of(app, view, &thread)?))

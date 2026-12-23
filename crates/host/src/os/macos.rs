@@ -1,7 +1,10 @@
 //! What macOS has instead of `/proc`: only the group. A process that leaves it is lost, and nothing is measured.
 
 pub mod desktop;
+mod sandbox;
 pub mod view;
+
+pub use sandbox::Walls;
 
 use super::{Enters, Process, Usage};
 use rustix::process::{Pid, Signal, kill_process_group};

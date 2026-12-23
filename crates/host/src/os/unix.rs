@@ -5,7 +5,10 @@ use super::linux as system;
 #[cfg(not(target_os = "linux"))]
 use super::macos as system;
 
-pub use system::{desktop, view};
+mod look;
+
+pub use look::{look, look_at, make_file, open_itself};
+pub use system::{Walls, desktop, view};
 
 use super::{Driven, Process, Started, Usage, short_name};
 use crate::{
@@ -61,6 +64,11 @@ pub unsafe fn library(path: &Path) -> Result<libloading::Library, libloading::Er
 pub fn private_folder(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+}
+
+/// A folder for the closed rooms, which may be anywhere.
+pub fn place(wanted: &Path) -> Result<PathBuf> {
+    Ok(wanted.into())
 }
 
 /// A file nobody but this user can read, there already or not. A link is refused, wherever it leads.

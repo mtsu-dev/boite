@@ -17,6 +17,7 @@ mod event;
 mod hooks;
 pub mod muse;
 pub mod past;
+pub mod protected;
 mod read;
 pub mod rpc;
 mod session;
@@ -25,9 +26,10 @@ mod writing;
 pub use command::{Attachment, Command, Prompt, Reply};
 pub use deeds::describe;
 pub use event::{About, Ask, Background, Event, Failure, Out, Outcome, PartEvent};
+pub use protected::Machine;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-pub use session::{Env, Launch, Server, Session, TOKEN};
+pub use session::{Env, Launch, Protected, Server, Session, TOKEN};
 
 /// One conversation with one agent process.
 pub trait Codec: Send {
