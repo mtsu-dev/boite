@@ -236,7 +236,7 @@ async fn what_waits_is_for_what_was_chosen_as_it_was_written() {
     assert_eq!((of.head.turn_id, &*words(&of.parts)), (one.id, "One"), "what was chosen since is for the next turn");
 
     // It goes where it was written for, and only the permissions are those of now.
-    let running = core.prompt(thread.id, "[permission] wait").await;
+    let running = core.busy(thread.id).await;
     let mut kept = put(&core.client, &input, left, written("", json!([item("b", "Two")]))).await;
     core.change(thread.id, json!({ "accountId": other, "permissionMode": "acceptEdits" })).await;
     let queued = &mut kept.value.as_mut().unwrap().input.queued;
