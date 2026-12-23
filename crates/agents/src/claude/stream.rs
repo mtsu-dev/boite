@@ -169,7 +169,7 @@ impl Claude {
                 let tool_id = words(&block["id"]).to_string();
                 self.message.calls.insert(index, tool_id.clone());
                 let (name, input) = (words(&block["name"]).into(), block["input"].clone());
-                self.call(Tool { tool_id, name, input, input_text: Some(String::new()), ..Tool::default() }, out);
+                self.call(Tool { tool_id, name, input, input_text: Some(Some(String::new())), ..Tool::default() }, out);
             }
             "content_block_delta" => match words(&delta["type"]) {
                 "text_delta" => out.event(Event::Text(words(&delta["text"]).into())),

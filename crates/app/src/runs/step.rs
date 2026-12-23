@@ -52,7 +52,9 @@ pub(super) fn steps<'a>(words: &Words, message: &'a Message, run: &[usize], goes
         let part = &parts[*index];
         let live = match part {
             Part::Tool(call) => call.status == ToolStatus::Running,
-            Part::Thinking(thought) => message.streams() && *index + 1 == parts.len() && thought.finished_at.is_none(),
+            Part::Thinking(thought) => {
+                message.streams() && *index + 1 == parts.len() && thought.finished_at.flatten().is_none()
+            }
             _ => verdict.is_some(),
         };
         let shown = !matches!(part, Part::Permission { .. }) || verdict.is_some();
@@ -86,7 +88,7 @@ impl Step<'_> {
     pub(super) const fn times(&self) -> (Option<Time>, Option<Time>) {
         match self.part {
             Part::Tool(call) => (call.started_at, call.finished_at),
-            Part::Thinking(thought) => (thought.started_at, thought.finished_at),
+            Part::Thinking(thought) => (thought.started_at, thought.finished_at.flatten()),
             _ => (None, None),
         }
     }

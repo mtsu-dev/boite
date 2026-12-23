@@ -19,7 +19,7 @@ async fn a_prompt_is_answered_and_kept() {
 
     let said = core.messages(thread.id).await;
     assert_eq!(said.iter().map(|message| message.head.role).collect::<Vec<_>>(), [Role::User, Role::Assistant]);
-    assert_eq!(words(&said[1].parts), "hello there\nbye\n");
+    assert_eq!(words(&said[1].parts), "hello there\nbye");
     let Part::Tool(call) = said[1].parts[1].read().unwrap() else { panic!("the call comes between the two texts") };
     assert_eq!((call.status, call.output.as_deref()), (ToolStatus::Done, Some("out")));
 
@@ -61,7 +61,7 @@ async fn a_stopped_turn_makes_room_for_the_next() {
     assert!(stopped.stopped);
     assert_eq!(core.finished(first.id).await.status, TurnStatus::Stopped);
     assert_eq!(core.finished(next.id).await.status, TurnStatus::Done);
-    assert_eq!(core.last_words(thread.id).await, "after\n");
+    assert_eq!(core.last_words(thread.id).await, "after");
     core.stop().await;
 }
 
@@ -94,7 +94,7 @@ async fn a_prompt_stopped_before_its_agent_is_ready_is_never_answered() {
     assert_eq!(core.turn(thread.id, "third").await.status, TurnStatus::Done);
     let said = core.messages(thread.id).await;
     let answers = said.iter().filter(|message| message.head.role == Role::Assistant);
-    assert_eq!(answers.map(|message| words(&message.parts)).collect::<Vec<_>>(), ["first\n", "third\n"]);
+    assert_eq!(answers.map(|message| words(&message.parts)).collect::<Vec<_>>(), ["first", "third"]);
     core.stop().await;
 }
 
@@ -125,8 +125,8 @@ async fn a_line_larger_than_any_buffer_comes_back_whole() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
     let long = "word".repeat(3 << 18);
-    assert_eq!(core.turn(thread.id, &long).await.status, TurnStatus::Done);
-    assert!(core.last_words(thread.id).await == format!("{long}\n"), "all of it");
+    assert_eq!(core.turn(thread.id, &format!("/say {long}")).await.status, TurnStatus::Done);
+    assert!(core.last_words(thread.id).await == long, "all of it");
     core.stop().await;
 }
 
