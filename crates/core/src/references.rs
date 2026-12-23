@@ -425,7 +425,7 @@ mod tests {
     fn those_of_prompts_said_together_keep_their_places_and_their_names() {
         let one = element(json!({ "mention": { "start": 0, "end": 4 } }));
         let mut all = vec![];
-        join(&mut all, &[one.clone()], 0);
+        join(&mut all, std::slice::from_ref(&one), 0);
         join(&mut all, &[one], 10);
         assert_eq!((&all[1]["id"], &all[1]["mention"]["start"]), (&json!("element-1-queue-1"), &json!(10)));
     }

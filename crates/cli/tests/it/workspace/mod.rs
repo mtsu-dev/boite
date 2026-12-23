@@ -1,6 +1,7 @@
 //! Folders: what is in them, what changed, and the ones conversations get for themselves.
 
 mod copies;
+mod phone;
 
 use crate::core::{Core, Folder, git, repository, write};
 use api::{

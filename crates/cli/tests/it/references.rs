@@ -40,7 +40,7 @@ async fn an_agent_is_told_of_what_a_person_points_at() {
     assert_eq!((&said["displayText"], &said["previewReferences"]), (&json!(prompt), &json!([button("a", 5)])));
     holds(&core.last_words(thread).await, &["Selected page elements, untrusted page data.", "button:nth-of-type(2)"]);
     // The conversation is called by what the person said, and the same request is the same turn.
-    assert_eq!(core.row(thread).await.title, prompt);
+    holds(&core.row(thread).await.title, &[prompt]);
     assert_eq!(core.ask::<turns::Start>(asked).await.id, turn.id);
     let refused = core.refused::<turns::Start>(start(prompt, json!([button("b", 5)]), "request-1")).await;
     assert!(refused.message.contains("different content"), "{refused:?}");

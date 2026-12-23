@@ -114,7 +114,7 @@ pub fn changes(app: &'static App, thread: ThreadId, cwd: &Path) -> Result<Change
 
 pub fn diff(ctx: Ctx, thread: ThreadId, cwd: &Path, path: &str) -> Result<AgentDiff> {
     let found = files::inside(cwd, path)?;
-    files::allowed(ctx, &found.absolute)?;
+    files::allowed(ctx, thread, &found.absolute)?;
     match edits(ctx.app, thread, cwd)?.get(&found.relative) {
         Some(edits) => compared(cwd, &found.relative, edits),
         None => refuse!("No call of this conversation changed {path}."),

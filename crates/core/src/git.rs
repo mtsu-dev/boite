@@ -271,7 +271,7 @@ async fn diff(ctx: Ctx, asked: DiffParams) -> Result<GitDiff> {
     }
     let cwd = files::folder(ctx.app, asked.thread_id).await?;
     let found = files::inside(&cwd, &asked.path)?;
-    files::allowed(ctx, &found.absolute)?;
+    files::allowed(ctx, asked.thread_id, &found.absolute)?;
     let (known, old_path) = match asked.old_path {
         Some(Some(old)) => (Some(GitChangeStatus::Renamed), Some(files::inside(&cwd, &old)?.relative)),
         Some(None) => (None, None),
@@ -281,6 +281,9 @@ async fn diff(ctx: Ctx, asked: DiffParams) -> Result<GitDiff> {
             change.map_or((None, None), |change| (Some(change.status), change.old_path))
         }
     };
+    if let Some(old) = old_path.as_ref().filter(|_| ctx.caller.is_guest()) {
+        files::allowed(ctx, asked.thread_id, &files::inside(&cwd, old)?.absolute)?;
+    }
     let git = Git::at(&cwd);
     let old = blob(&git, &revision, old_path.as_ref().unwrap_or(&found.relative));
     let old = old.await.map_err(|error| about(error, asked.thread_id))?;

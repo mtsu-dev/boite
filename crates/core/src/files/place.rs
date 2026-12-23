@@ -1,48 +1,17 @@
-//! Where a path somebody gave leads, and who may go there: never out of the folder of the conversation, and for a paired
-//! device never to a login.
+//! Where a path somebody gave leads: never out of the folder of the conversation.
 
 use crate::{
     App,
     error::{Error, Result, refuse},
-    router::Ctx,
 };
 use api::ThreadId;
 use serde_json::json;
 use std::{
-    env, fs,
+    fs,
     fs::Metadata,
     io::ErrorKind,
     path::{Component, Path, PathBuf},
 };
-
-/// Folders of the home folder that hold logins and keys. A paired device reads nothing there.
-const LOGINS: &[&str] = &[
-    ".aws",
-    ".azure",
-    ".cargo",
-    ".claude",
-    ".claude.json",
-    ".codex",
-    ".config/gcloud",
-    ".config/gh",
-    ".copilot",
-    ".cursor",
-    ".docker",
-    ".gemini",
-    ".git-credentials",
-    ".gnupg",
-    ".grok",
-    ".kimi",
-    ".kube",
-    ".local/share",
-    ".netrc",
-    ".npmrc",
-    ".pi",
-    ".qwen",
-    ".ssh",
-    "AppData",
-    "Library",
-];
 
 /// The folder a conversation works in, or why there is none.
 pub async fn folder(app: &'static App, thread: ThreadId) -> Result<PathBuf> {
@@ -77,13 +46,13 @@ pub fn inside(cwd: &Path, path: &str) -> Result<Found> {
             Component::CurDir => {}
             Component::Normal(name) if !path.contains('\0') => parts.push(name.into()),
             Component::ParentDir if parts.pop().is_some() => {}
-            _ => refuse!("{path} is outside the folder of this conversation."),
+            _ => refuse!("{path} leaves the folder of this conversation."),
         }
     }
     let absolute = parts.iter().fold(cwd.to_path_buf(), |folder, part| folder.join(part));
     let real = absolute.ancestors().skip(1).find_map(|folder| folder.canonicalize().ok());
     if !parts.is_empty() && !real.is_some_and(|real| cwd.canonicalize().is_ok_and(|cwd| real.starts_with(cwd))) {
-        refuse!("{path} leads outside the folder of this conversation.");
+        refuse!("{path} leads elsewhere: it leaves the folder of this conversation.");
     }
     let relative = parts.iter().map(|part| part.to_string_lossy()).collect::<Vec<_>>().join("/");
     Ok(Found { absolute, relative })
@@ -95,38 +64,16 @@ pub fn existing(cwd: &Path, path: &str) -> Result<(Found, Metadata)> {
     let real = match found.absolute.canonicalize() {
         Ok(real) => real,
         Err(error) if error.kind() == ErrorKind::PermissionDenied => refuse!("{path} cannot be read."),
-        Err(_) => refuse!("There is no {path} in the folder of this conversation."),
+        Err(_) => refuse!("{path} does not exist in the folder of this conversation."),
     };
     if !real.starts_with(cwd.canonicalize()?) {
-        refuse!("{path} leads outside the folder of this conversation.");
+        refuse!("{path} leads elsewhere: it leaves the folder of this conversation.");
     }
     let metadata = fs::metadata(&real)?;
     Ok((Found { absolute: real, ..found }, metadata))
 }
 
-fn real(path: &Path) -> PathBuf {
+/// Where a path leads once its links are followed.
+pub fn real(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.into())
-}
-
-/// The folders that hold logins and keys: those of the person's programs, and ours.
-fn logins(app: &App) -> impl Iterator<Item = PathBuf> {
-    let home = env::home_dir().unwrap_or_default();
-    LOGINS.iter().map(move |login| real(&home.join(login))).chain([real(&app.dir)])
-}
-
-/// Whether a folder is in one that holds logins, or has one in it.
-pub fn holds_logins(app: &App, folder: &Path) -> bool {
-    let folder = real(folder);
-    logins(app).any(|login| folder.starts_with(&login) || login.starts_with(&folder))
-}
-
-/// Whether the caller may have a file. A paired device reads no login of the person, wherever a project was added.
-pub fn allowed(ctx: Ctx, path: &Path) -> Result<()> {
-    if ctx.caller.is_guest() && logins(ctx.app).any(|login| real(path).starts_with(login)) {
-        refuse!(
-            "A paired device does not read {}: it may hold a login. Open it on the machine itself.",
-            path.display()
-        );
-    }
-    Ok(())
 }

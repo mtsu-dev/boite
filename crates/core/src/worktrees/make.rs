@@ -28,6 +28,9 @@ use tokio::fs;
 
 use super::CHECKOUT;
 
+/// The folder of a project that has what Boite makes there.
+const OWN: &str = ".boite";
+
 /// A conversation starts within this, whatever its remote does.
 const REMOTE: Duration = Duration::from_millis(2500);
 /// The longest branch name a person may choose.
@@ -156,19 +159,24 @@ fn slug(text: &str) -> String {
     words.collect::<Vec<_>>().join("-").to_lowercase()
 }
 
-/// The folder that has the worktrees of a project, as the settings say.
+/// Where the worktrees of a project are, as the settings say.
+pub fn root(db: &Db, project: &Project) -> Result<PathBuf> {
+    let path = Path::new(&project.path);
+    Ok(match settings(db)?.worktree_storage {
+        WorktreeStorage::Shared { directory } => {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            Path::new(&directory.0).join(format!("{}-{}", slug(&name), project.id))
+        }
+        WorktreeStorage::Project { .. } => path.join(OWN).join("worktrees"),
+    })
+}
+
+/// The same folder, once it is there.
 async fn storage(app: &'static App, project: &Project) -> Result<PathBuf> {
-    if let WorktreeStorage::Shared { directory } = app.read(|view| settings(view))?.worktree_storage {
-        let name = Path::new(&project.path).file_name().unwrap_or_default().to_string_lossy();
-        let folder = Path::new(&directory.0).join(format!("{}-{}", slug(&name), project.id));
-        fs::create_dir_all(&folder).await?;
-        return Ok(folder);
-    }
-    let own = Path::new(&project.path).join(".boite");
-    let folder = own.join("worktrees");
+    let (folder, own) = (app.read(|view| root(view, project))?, Path::new(&project.path).join(OWN));
     fs::create_dir_all(&folder).await?;
     // Nothing under it shows in the status of the project.
-    if !fs::try_exists(own.join(".gitignore")).await? {
+    if folder.starts_with(&own) && !fs::try_exists(own.join(".gitignore")).await? {
         fs::write(own.join(".gitignore"), "*\n").await?;
     }
     Ok(folder)

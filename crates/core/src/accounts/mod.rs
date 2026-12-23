@@ -174,6 +174,18 @@ pub fn home(app: &App, account: &Account) -> Result<PathBuf> {
     Ok(homes.into_iter().next().unwrap_or_default())
 }
 
+/// The folders that hold the logins of the agents here, but for those that other programs share with them.
+pub fn homes(app: &'static App) -> Result<Vec<PathBuf>> {
+    let accounts = app.read(|view| view.rows::<Account>("", ()))?;
+    let mut homes: Vec<PathBuf> =
+        accounts.into_iter().filter_map(|account| Some(account.isolation_dir?.into())).collect();
+    for provider in app.providers.all() {
+        let own = provider.profile.isolation.keys().filter(|variable| !variable.starts_with("XDG_"));
+        homes.extend(own.filter_map(|variable| share::home(&provider, variable)));
+    }
+    Ok(homes)
+}
+
 /// Whether an agent can work with a login. Whoever the gateway serves needs none.
 fn standing(db: &Db, provider: &Provider, folder: Option<&str>) -> Result<AccountStatus> {
     Ok(if gateway::of(db, provider)?.is_some() { AccountStatus::Ok } else { status(provider, folder) })

@@ -1,11 +1,13 @@
 //! The files of the folder a conversation works in: listed, read and saved, and never one outside of it.
 
+mod guest;
 mod kinds;
 mod place;
 mod sides;
 
+pub use guest::{allowed, holds_logins};
 pub use kinds::mime;
-pub use place::{allowed, existing, folder, gone, holds_logins, inside};
+pub use place::{existing, folder, gone, inside};
 pub use sides::{COMPARED, Side, compare, side};
 
 use crate::{
@@ -42,10 +44,10 @@ const PDF: u64 = 8 << 20;
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<List, _>(|ctx, ListParams { thread_id, path }| {
-        looking(ctx, thread_id, move |cwd| list(ctx, cwd, &path))
+        looking(ctx, thread_id, move |cwd| list(ctx, thread_id, cwd, &path))
     });
     routes.call::<Read, _>(|ctx, FileParams { thread_id, path }| {
-        looking(ctx, thread_id, move |cwd| read(ctx, cwd, &path))
+        looking(ctx, thread_id, move |cwd| read(ctx, thread_id, cwd, &path))
     });
     routes.call::<Write, _>(|ctx, WriteParams { thread_id, path, text }| {
         looking(ctx, thread_id, move |cwd| {
@@ -81,12 +83,12 @@ pub fn modified(metadata: &Metadata) -> Time {
 }
 
 /// One folder, its folders first. A link is listed as a file: it is followed when somebody opens it.
-fn list(ctx: Ctx, cwd: &Path, path: &str) -> Result<Vec<FileEntry>> {
+fn list(ctx: Ctx, thread: ThreadId, cwd: &Path, path: &str) -> Result<Vec<FileEntry>> {
     let (found, metadata) = existing(cwd, path)?;
     if !metadata.is_dir() {
         refuse!("{path} is not a folder.");
     }
-    allowed(ctx, &found.absolute)?;
+    allowed(ctx, thread, &found.absolute)?;
     let mut entries: Vec<_> = fs::read_dir(&found.absolute)?
         .flatten()
         .map(|entry| {
@@ -109,12 +111,12 @@ fn list(ctx: Ctx, cwd: &Path, path: &str) -> Result<Vec<FileEntry>> {
     Ok(listed.collect())
 }
 
-fn read(ctx: Ctx, cwd: &Path, path: &str) -> Result<FileContent> {
+fn read(ctx: Ctx, thread: ThreadId, cwd: &Path, path: &str) -> Result<FileContent> {
     let (found, metadata) = existing(cwd, path)?;
     if !metadata.is_file() {
         refuse!("{path} is not a file.");
     }
-    allowed(ctx, &found.absolute)?;
+    allowed(ctx, thread, &found.absolute)?;
     let bytes = metadata.len();
     let extension = found.relative.rsplit_once('.').map_or("", |(_, extension)| extension).to_lowercase();
     let mime = mime(&extension);

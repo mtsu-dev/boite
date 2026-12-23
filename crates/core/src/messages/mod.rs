@@ -359,8 +359,11 @@ pub fn said(db: &Db, message: i64) -> Result<(String, Vec<Attachment>)> {
     Ok((texts.into_iter().map(|part| part.text).collect(), attachments))
 }
 
-/// The same as the person wrote it: their own words, and what these point at.
-pub fn written(db: &Db, message: i64) -> Result<((String, Vec<Value>), Vec<Attachment>)> {
+/// The words of a person, and what these point at.
+pub type Written = (String, Vec<Value>);
+
+/// The same as the person wrote it.
+pub fn written(db: &Db, message: i64) -> Result<(Written, Vec<Attachment>)> {
     let (texts, attachments) = sent_in(db, message)?;
     let mut written = (String::new(), vec![]);
     for (text, references) in texts.into_iter().map(references::written) {
