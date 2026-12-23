@@ -964,7 +964,7 @@ programs of the person. `boite desktop` gives a conversation a screen of its own
   before says it is ready (`core/src/desktop/x11.rs`). The bus starts one service,
   the accessibility bus, when a program asks for it. On Windows the desktop is a
   hidden one, which `boite desktop-hold` keeps and `boite desktop-run` starts each
-  program on. A Mac has one desktop only: `open` starts the apps there, behind what
+  program on, a script through `cmd.exe` with its words escaped. A Mac has one desktop only: `open` starts the apps there, behind what
   the person does, and `desktop-run` stays beside each to end with it.
 - Where the session is that of the person, `cli/src/desktop/shared.rs` lets only
   through what needs neither their keyboard nor their mouse, and on a Mac `aim.rs`
@@ -974,7 +974,8 @@ programs of the person. `boite desktop` gives a conversation a screen of its own
   the conversation, and what it named ends right after. A core that crashed in
   between finds children that no document names, and ends them.
 - `agent-desktop` is a program of somebody else: one release, checked against the
-  digest in `core/src/desktop/tool.rs`, in `<data>/tools`.
+  digest in `core/src/desktop/tool.rs`, in `<data>/tools`. It is brought again once
+  one of its files has another size.
 
 ## Dexter pointer
 
