@@ -218,6 +218,7 @@ async fn share_a_table(mut host: Person, mut guest: Person) {
 }
 
 #[tokio::test]
+#[cfg_attr(windows, ignore = "the firewall keeps the door closed until somebody allows this program")]
 async fn two_people_meet_on_the_local_network() {
     share_a_table(Person::new("Ada").await, Person::new("Bob").await).await;
     let Some(shipped) = Person::shipped("Bob").await else { return };
@@ -236,6 +237,7 @@ fn status(at: &str, path: &str) -> Option<u16> {
 }
 
 #[tokio::test]
+#[cfg_attr(windows, ignore = "the firewall keeps the door closed until somebody allows this program")]
 async fn the_door_on_the_local_network_is_for_contacts_and_the_administrator_shuts_it() {
     let office = Folder::new();
     let rules = office.path().join("policy.json");

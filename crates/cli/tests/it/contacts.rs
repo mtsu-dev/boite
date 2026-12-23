@@ -48,6 +48,38 @@ case "$*" in
 *) exit 2 ;;
 esac
 "#;
+/// The same on Windows.
+const TAILSCALE_CMD: &str = r#"@echo off
+setlocal enabledelayedexpansion
+set "routes=%~dpn0.routes"
+if not exist "%routes%" type nul > "%routes%"
+if "%~1 %~2"=="status --json" goto status
+if "%~1 %~2 %~3"=="serve status --json" goto routes
+set "road=%~4"
+if "%~1 %~2 %~3"=="funnel --bg --https=8443" goto open
+set "road=%~3"
+if "%~1 %~2 %~4"=="serve --https=8443 off" goto close
+exit /b 2
+:status
+type "%~dpn0.status"
+exit /b 0
+:routes
+set "list="
+for /f "usebackq tokens=1,2" %%a in ("%routes%") do (
+  if defined list set "list=!list!,"
+  set "list=!list!"%%a":{"Proxy":"%%b"}"
+)
+echo {"AllowFunnel":{"box.tail0.ts.net:8443":true},"Web":{"box.tail0.ts.net:8443":{"Handlers":{!list!}}}}
+exit /b 0
+:open
+call :close
+>>"%routes%" echo %road:~11% %~5
+exit /b 0
+:close
+findstr /v /b /l /c:"%road:~11% " "%routes%" > "%routes%.left"
+move /y "%routes%.left" "%routes%" > nul
+exit /b 0
+"#;
 /// Its name in the tailnet leads back to this machine.
 const NEAR: &str =
     r#"{"BackendState":"Running","Self":{"DNSName":"localhost."},"CurrentTailnet":{"MagicDNSEnabled":true}}"#;
@@ -191,8 +223,13 @@ impl Person {
 }
 
 fn tailnet(folder: &Folder, name: &str, status: &str) -> Env {
-    let program = folder.path().join("tailscale");
-    fs::write(&program, TAILSCALE).unwrap();
+    let (name_here, script) = if cfg!(windows) {
+        ("tailscale.cmd", TAILSCALE_CMD.replace('\n', "\r\n"))
+    } else {
+        ("tailscale", TAILSCALE.into())
+    };
+    let program = folder.path().join(name_here);
+    fs::write(&program, script).unwrap();
     host::make_program(&program).unwrap();
     fs::write(program.with_extension("status"), status).unwrap();
     vec![("BOITE_TAILSCALE_CLI", program.to_string_lossy().into()), ("BOITE_MACHINE_NAME", name.into())]
