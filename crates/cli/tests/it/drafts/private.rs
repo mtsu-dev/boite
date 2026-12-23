@@ -131,7 +131,7 @@ async fn a_private_draft_becomes_a_private_conversation() {
     assert!(row.incognito, "{row:?}");
     let messages = core.messages(thread).await;
     let said = messages.iter().find(|said| said.head.role == Role::User).unwrap();
-    assert_eq!((words(&said.parts), said.parts.len()), ("Between us\n\nAnd nobody else".into(), 2));
+    assert_eq!((words(&said.parts), said.parts.len()), ("Between us".into(), 2));
     let boxes = "SELECT count(*) FROM drafts";
     assert_eq!(folder.journal().query_row(boxes, [], |row| row.get::<_, i64>(0)).unwrap(), 0);
 

@@ -92,16 +92,21 @@ fn settle(tx: &mut Tx, client: ClientId) -> Result<()> {
     tx.execute(taken, (client as i64, &files)).map(drop)
 }
 
-/// Keeps a file for the box that will name it.
+/// Keeps a file for the box that will name it. A client that sends it again gets the same id.
 pub fn receive(ctx: Ctx, file: &Attachment) -> Result<String> {
     attachments::check(std::slice::from_ref(file))?;
-    let (id, data) = (token::id::<24>(FILE), serde_json::to_string(file)?);
+    let data = serde_json::to_string(file)?;
+    let id = [FILE, &token::hash(format!("{} {data}", ctx.client))[..32]].concat();
     ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
         // One that left meanwhile would leave it here for good.
         if !tx.app.hub.lock().knows(ctx.client) {
             refuse!("The connection of this private composer is over.");
         }
         tx.execute("DELETE FROM private_files WHERE until <= ?1", [tx.now])?;
+        if tx.one::<i64>("SELECT 1 FROM private_files WHERE id = ?1", [&id])?.is_some() {
+            let again = "UPDATE private_files SET until = ?2 WHERE id = ?1 AND until IS NOT NULL";
+            return tx.execute(again, (&id, tx.now + KEPT));
+        }
         let (client, bytes) = (ctx.client as i64, data.len() as i64);
         let waiting = "SELECT coalesce(sum(bytes), 0), coalesce(sum(bytes) FILTER (WHERE client = ?1), 0)
                        FROM private_files WHERE until IS NOT NULL";
