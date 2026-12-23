@@ -3,6 +3,7 @@
 use super::agent::Agent;
 use crate::{
     App, background,
+    errand::patience,
     error::Result,
     settings::settings,
     turns::{
@@ -10,7 +11,7 @@ use crate::{
         ends::{Again, End},
     },
 };
-use agents::{Out, Protocol};
+use agents::{Failure, Out, Outcome, Protocol};
 use api::{ThreadId, threads::Thread};
 use std::time::Duration;
 use tokio::time::Instant;
@@ -56,7 +57,7 @@ impl Agent {
         let is_unsure = self.codec.is_fit().is_none();
         let step = if is_unsure || self.run.turn.is_some() { self.codec.unanswered() } else { None };
         if self.opening.as_ref().map(|(step, _)| step) != step.as_ref().map(|(step, _)| step) {
-            self.opening = step.map(|(step, limit)| (step, now + limit));
+            self.opening = step.map(|(step, limit)| (step, now + patience(limit)));
         }
         if self.run.turn.is_some() {
             (self.close_at, self.lingers, self.has_worked) = (None, false, true);
@@ -87,7 +88,8 @@ impl Agent {
                     Ok(if private { warm.max(ONLY_COPY) } else { warm })
                 })?;
                 let is_kept = self.is_ahead || self.run.is_kept;
-                let least = [(is_kept, GRACE), (self.lingers, LINGERS)].map(|(is_it, least)| is_it.then_some(least));
+                let least =
+                    [(is_kept, GRACE), (self.lingers, patience(LINGERS))].map(|(is_it, least)| is_it.then_some(least));
                 let least = least.into_iter().flatten().max();
                 let warm = Duration::from_secs(60 * u64::from(minutes));
                 if warm.is_zero() && least.is_none() && self.has_worked {
@@ -153,7 +155,14 @@ impl Agent {
                         && let Some(turn) = self.run.turn
                     {
                         let why = format!("{step} within {} s", limit.as_secs());
-                        self.app.write(|tx| self.run.end(tx, turn, End::Cut { why, again: Again::AfterError }))?;
+                        // Claude Code may hang on the conversation it goes on with: another one is told what was said.
+                        let is_lost = self.run.protocol == Protocol::Claude && !self.codec.hears();
+                        let how = if is_lost {
+                            End::Said(Outcome::Failed { why: Failure::Lost, message: why })
+                        } else {
+                            End::Cut { why, again: Again::AfterError }
+                        };
+                        self.app.write(|tx| self.run.end(tx, turn, how))?;
                     }
                     self.close();
                     self.opening = None;
