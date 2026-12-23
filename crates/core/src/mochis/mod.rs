@@ -152,7 +152,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<SetAvatar>(pictures::wear);
     routes.read::<GetConfig>(|view, asked| Ok(view.get::<Mochi>(asked.agent_id)?.config()));
     routes.write::<Configure>(profile::configure);
-    routes.write::<SetLimits>(profile::set_limits);
+    routes.write::<SetLimits>(set_limits);
     routes.write::<SetGrants>(profile::set_grants);
     routes.write::<NewSession>(session::ask);
     routes.read::<GetBrain>(|view, who| folder::read(&called(view, who)?.brain));
