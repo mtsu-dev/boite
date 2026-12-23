@@ -8,7 +8,8 @@ use crate::{
 };
 use api::{
     ThreadId, TurnId,
-    messages::{Part, Role, Text, Tool},
+    attachments::{LARGEST_TURN, MOST},
+    messages::{Attachment, Kind, Part, Role, Text, Tool},
     turns::Handover,
 };
 
@@ -35,29 +36,72 @@ const AFTER: &str = "\n\nCurrent user request:\n";
 
 /// A prompt, after what its conversation said before the message at `seq`: how it opened, or the summary of what came
 /// before the rest, then as much of its end as fits. An agent that was there until `after`, or has a summary until then,
-/// hears only what came since.
+/// hears only what came since. One that `sees` has the pictures of it before those of the prompt.
 pub fn tell(
     tx: &Tx,
     thread: ThreadId,
     (after, is_summed): (Option<TurnId>, bool),
     seq: i64,
-    prompt: String,
-) -> Result<String> {
-    let since = if is_summed { SUMMED } else { SINCE };
-    Ok(match so_far(tx, thread, after, seq)? {
-        Some((said, _)) if after.is_some() => [since, &said, UNTIL, AFTER, &prompt].concat(),
-        Some((said, _)) => [BEFORE, &said, AFTER, &prompt].concat(),
-        None => prompt,
-    })
+    (prompt, files): (String, Vec<Attachment>),
+    sees: bool,
+) -> Result<(String, Vec<Attachment>)> {
+    let Some((said, _, told)) = so_far(tx, thread, after, seq)? else { return Ok((prompt, files)) };
+    let (mut given, count) = if sees { pictures(tx, &told, &files)? } else { Default::default() };
+    let note = match given.len() {
+        0 => String::new(),
+        some => format!(
+            "\n\n{some} of the {count} images named above are in this message, from the oldest to the newest, before those \
+             of the current request."
+        ),
+    };
+    let (since, until) = match after {
+        Some(_) if is_summed => (SUMMED, UNTIL),
+        Some(_) => (SINCE, UNTIL),
+        None => (BEFORE, ""),
+    };
+    given.extend(files);
+    Ok(([since, &said, until, &note, AFTER, &prompt].concat(), given))
 }
 
-/// What was said before the message at `seq`, for an agent to read, and how much of the conversation that is.
-pub fn so_far(db: &Tx, thread: ThreadId, after: Option<TurnId>, seq: i64) -> Result<Option<(String, Handover)>> {
+/// The newest pictures of these messages, as many as a turn can have beside its own files, and how many there are.
+fn pictures(tx: &Tx, told: &[i64], files: &[Attachment]) -> Result<(Vec<Attachment>, usize)> {
+    let mut slots = MOST.saturating_sub(files.len());
+    let mut room = LARGEST_TURN.saturating_sub(files.iter().map(attachments::weight).sum());
+    let (mut given, mut count) = (vec![], 0);
+    for message in told {
+        for file in super::said(tx, *message)?.1.into_iter().rev().filter(|file| file.kind == Kind::Image) {
+            count += 1;
+            // What goes on with a cut turn brings the files of that turn itself.
+            if files.iter().any(|own| own.data == file.data) {
+                continue;
+            }
+            let weight = attachments::weight(&file);
+            if weight > room {
+                slots = 0;
+            }
+            if slots > 0 && attachments::is_kept(tx, &file)? {
+                (slots, room) = (slots - 1, room - weight);
+                given.push(file);
+            }
+        }
+    }
+    given.reverse();
+    Ok((given, count))
+}
+
+/// What was said before the message at `seq`, for an agent to read, how much of the conversation that is, and the
+/// messages it is from, the newest first.
+pub fn so_far(
+    db: &Tx,
+    thread: ThreadId,
+    after: Option<TurnId>,
+    seq: i64,
+) -> Result<Option<(String, Handover, Vec<i64>)>> {
     let known = "SELECT max(seq) FROM messages WHERE turn = ?1";
     let known = after.map_or(Ok(None), |turn| db.one::<Option<i64>>(known, [turn]))?.flatten();
     // What an older Boite kept comes before zero.
     let known = known.unwrap_or(i64::MIN);
-    let (mut entries, mut handover) = (vec![], Handover::default());
+    let (mut entries, mut told, mut handover) = (vec![], vec![], Handover::default());
     let (mut room, mut at) = (WHOLE, seq);
     let summed = if after.is_none() { summed(db, thread, seq)? } else { None };
     let since = summed.as_ref().map_or(known, |(at, _)| *at);
@@ -67,6 +111,7 @@ pub fn so_far(db: &Tx, thread: ThreadId, after: Option<TurnId>, seq: i64) -> Res
         let entry = entry(db, seq, &mut handover)?;
         room = room.saturating_sub(entry.len());
         entries.push(entry);
+        told.push(seq);
         at = seq;
     }
     let older = "SELECT min(seq), count(*) FROM messages WHERE thread = ?1 AND seq < ?2 AND seq > ?3";
@@ -74,6 +119,7 @@ pub fn so_far(db: &Tx, thread: ThreadId, after: Option<TurnId>, seq: i64) -> Res
     if let Some((Some(first), count)) = older.first() {
         entries.push("[Some messages are left out here.]".into());
         entries.push(entry(db, *first, &mut handover)?);
+        told.push(*first);
         handover.omitted = *count as usize - 1;
     }
     entries.retain(|entry| !entry.is_empty());
@@ -90,7 +136,7 @@ pub fn so_far(db: &Tx, thread: ThreadId, after: Option<TurnId>, seq: i64) -> Res
         );
     }
     handover.chars = said.chars().count();
-    Ok((!said.is_empty()).then_some((said, handover)))
+    Ok((!said.is_empty()).then_some((said, handover, told)))
 }
 
 /// The last summary that an agent wrote in the place of what was said, and its message.

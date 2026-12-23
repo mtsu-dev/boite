@@ -13,6 +13,7 @@ use api::{
     composer::Choice,
     messages::{Attachment, Kind},
     threads::Thread,
+    turns::Turn,
 };
 
 /// Refuses a turn that could not run.
@@ -57,4 +58,11 @@ pub fn check_images(db: &Tx, thread: &Thread, sent: &[Attachment]) -> Result<()>
         refuse!("{blind} takes no images: send the prompt without them");
     }
     Ok(())
+}
+
+/// Whether the agent of a turn can be given images.
+pub fn sees(db: &Tx, Turn { thread_id, execution: on, .. }: &Turn) -> Result<bool> {
+    let (provider, account) = (db.app.providers.get(&on.provider_id)?, db.get(on.account_id)?);
+    let cwd = db.get::<Thread>(*thread_id)?.cwd;
+    Ok(models::blind(db, &provider, &account, (on.model.as_deref(), &cwd))?.is_none())
 }

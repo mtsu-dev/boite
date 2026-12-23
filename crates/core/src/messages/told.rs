@@ -42,7 +42,8 @@ pub fn prompt(tx: &Tx, turn: TurnId, received: Option<TurnId>) -> Result<(String
     // Nothing goes before a command, or it would be none.
     let is_command = is_command(&text);
     if is_new || its.missed.is_some() && !is_command {
-        text = history::tell(tx, row.thread_id, (its.missed, its.is_summed), message, text)?;
+        let (since, sees) = ((its.missed, its.is_summed), turns::sees(tx, &row)?);
+        (text, attachments) = history::tell(tx, row.thread_id, since, message, (text, attachments), sees)?;
     } else if !is_command {
         (text, attachments) = stopped::recall(tx, row.thread_id, message, text, attachments, received)?;
     }
@@ -59,6 +60,6 @@ pub fn handover(tx: &Tx, turn: TurnId) -> Result<Option<Handover>> {
         return Ok(None);
     }
     let told = history::so_far(tx, turn.thread_id, its.missed, message)?;
-    let told = told.map(|(_, told)| told).or((session == Given::Resumed).then(Handover::default));
+    let told = told.map(|(_, told, _)| told).or((session == Given::Resumed).then(Handover::default));
     Ok(told.map(|told| Handover { session, ..told }))
 }

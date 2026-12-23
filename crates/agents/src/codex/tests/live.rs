@@ -75,7 +75,8 @@ fn models_come_in_pages_and_some_listen() {
     let sent = |talk: &mut Talk, model: &str| {
         talk.0.session.model = Some(model.into());
         let (attachments, text) = (vec![sound("a.mp3"), sound("b.mid")], "What was said before:\n".into());
-        let (_, sent) = talk.tell(Command::Prompt(Prompt { text, attachments, wordless: true, added: None }));
+        let prompt = Prompt { text, attachments, wordless: true, ..Prompt::default() };
+        let (_, sent) = talk.tell(Command::Prompt(prompt));
         talk.hear([notice("turn/started", json!({ "turn": { "id": "u" } })), over("completed", Value::Null)]);
         let [Value::Object(told), files @ ..] = &sent[0]["params"]["input"].as_array().unwrap()[..] else { panic!() };
         let is_request =
