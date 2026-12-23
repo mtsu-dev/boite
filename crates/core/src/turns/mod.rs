@@ -164,11 +164,27 @@ fn say_as(
     choice: Option<&Choice>,
     from: Option<SentFrom>,
 ) -> Result<Turn> {
-    let request = asked.client_request_id.map(|request| request_in(asked.thread_id, &request));
+    let request = asked.client_request_id.as_ref().map(|request| request_in(asked.thread_id, request));
     let said = content(&asked.prompt, &asked.attachments);
     if let Some(turn) = made_saying(tx, request.as_deref(), &said)? {
         return tx.get(turn);
     }
+    let turn = put_prompt(tx, asked, typed, choice, from)?;
+    remember_saying(tx, request.as_deref(), turn.id, Some(&said))?;
+    // As it was sent: an event says that it began.
+    let sent = tx.get(turn.id)?;
+    pump(tx, turn.thread_id)?;
+    Ok(sent)
+}
+
+/// A turn that waits, with its prompt.
+fn put_prompt(
+    tx: &mut Tx,
+    asked: StartParams,
+    typed: &str,
+    choice: Option<&Choice>,
+    from: Option<SentFrom>,
+) -> Result<Turn> {
     team::back(tx, asked.thread_id)?;
     let mut thread = tx.get::<Thread>(asked.thread_id)?;
     if let Some(choice) = choice.filter(|choice| choice.account_id == thread.account_id).cloned() {
@@ -189,11 +205,7 @@ fn say_as(
     tx.put(&turn)?;
     let waits = turn.clone();
     tx.then(move |_| story::queued(&waits));
-    remember_saying(tx, request.as_deref(), turn.id, Some(&said))?;
-    // As it was sent: an event says that it began.
-    let sent = tx.get(turn.id)?;
-    pump(tx, thread.id)?;
-    Ok(sent)
+    Ok(turn)
 }
 
 /// A person asks for something. A conversation is called by the first of it until it has a name.

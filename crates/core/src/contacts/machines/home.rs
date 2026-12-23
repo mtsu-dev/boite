@@ -22,7 +22,7 @@ use api::{
 use futures_util::future::join_all;
 
 /// The machine whose Operator is on its way here.
-const COMING: &str = "contacts:bot-coming";
+pub const COMING: &str = "contacts:bot-coming";
 /// The home that said it has its own, as `<machine>:<how often the role changed>`.
 const SPARE: &str = "contacts:spare";
 /// The one here was put away for that of another machine, as `<group> <machine>`.

@@ -4,7 +4,7 @@
 //! answers. As long as there is one, no other conversation sees more of a contact than who it is in touch with.
 
 mod act;
-mod cards;
+pub mod cards;
 mod chat;
 mod hears;
 mod settle;

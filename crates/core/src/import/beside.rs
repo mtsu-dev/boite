@@ -6,6 +6,7 @@ use super::{
     marks::{is_due, mark},
 };
 use crate::{
+    agent::start,
     asks, attachments, contacts, council, drafts,
     error::{Error, Result},
     goals, letters,
@@ -114,6 +115,8 @@ pub struct Beside {
     move_note: Option<Notice>,
     links: Vec<LinkedPullRequest>,
     asked: Vec<Question>,
+    /// Who started it, if that was an agent.
+    started: Option<start::Former>,
     requests: Vec<(String, TurnId)>,
     activity: Option<Activity>,
     config: Option<Config>,
@@ -157,6 +160,7 @@ impl Old {
             move_note: self.kept("move-note", id)?,
             links: self.kept("linked-pull-requests", id)?,
             asked: self.beside(format!("a question of {id}"), ASKED, [id])?,
+            started: self.kept("spawn-origin", id)?,
             requests: self.beside(format!("a request of {id}"), REQUESTS, (id, Time::now() - turns::REPEATED))?,
             activity: self.kept("activity", id)?,
             config: self.kept("delegation", id)?,
@@ -226,6 +230,7 @@ impl Beside {
         moves::take_over(tx, id, self.moved, self.move_note, why)?;
         pulls::take_over(tx, id, self.links, self.watches)?;
         self.asked.into_iter().try_for_each(|asked| asks::take_over(tx, asked))?;
+        self.started.map_or(Ok(()), |started| start::take_over(tx, id, started, why.is_none()))?;
         self.requests.iter().try_for_each(|(request, turn)| turns::remember_in(tx, id, request, *turn))?;
         self.talk.map_or(Ok(()), |(config, is_paused)| talk::take_over(tx, id, config, is_paused))?;
         self.activity.map_or(Ok(()), |activity| goals::take_over(tx, id, activity, why))?;

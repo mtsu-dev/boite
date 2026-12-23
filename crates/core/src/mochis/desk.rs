@@ -18,7 +18,7 @@ use crate::{
 };
 use api::{
     MochiId, ThreadId, Time,
-    mochis::{Origin, Watch, WatchParams, WatchState, WatchedQuestion},
+    mochis::{Origin, Watch, WatchParams, WatchState, WatchedPull, WatchedQuestion},
     questions::Question,
     threads::{Thread, ThreadStatus},
 };
@@ -26,6 +26,7 @@ use rusqlite::{
     ToSql,
     types::{Assign, FromSql, FromSqlError, FromSqlResult, ValueRef},
 };
+use serde::Deserialize;
 use serde_json::json;
 use std::time::Duration;
 
@@ -148,6 +149,31 @@ pub fn places(db: &Db, mochi: MochiId) -> Result<Vec<Place>> {
         let (thread, since, objective, lasting) = (row.get(0)?, row.get(2)?, row.get(3)?, row.get(7)?);
         Ok(Place { thread, origin, since, objective, before, pull: row.get(4)?, quiet: row.get(5)?, lasting })
     })
+}
+
+/// A conversation on a desk of the Boite before this one.
+#[derive(Deserialize)]
+pub struct Follow {
+    thread: ThreadId,
+    origin: Origin,
+    since: Time,
+    objective: Option<String>,
+    lasting: bool,
+    /// The pull requests as it was told of them.
+    pulls: Vec<WatchedPull>,
+}
+
+/// Says whether the conversation is still there to be followed, and by whom.
+pub fn take_over(tx: &mut Tx, mochi: MochiId, former: Follow) -> Result<bool> {
+    let Follow { thread, origin: own, since, objective, lasting, pulls } = former;
+    if tx.find::<Thread>(thread)?.is_none() || tx.find::<Mochi>(mochi)?.is_none() {
+        return Ok(false);
+    }
+    let origin = if objective.is_some() { own.max(Origin::Entrusted) } else { own };
+    let before = Some(own).filter(|own| *own != origin);
+    let pull = Some(pulls::told_of(&pulls)?);
+    put(tx, mochi, &Place { thread, origin, since, objective, before, pull, quiet: 0, lasting })?;
+    Ok(true)
 }
 
 /// Has a mochi have a conversation like that, whatever it was to it before. No other keeps what it was given for.

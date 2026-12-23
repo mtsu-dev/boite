@@ -5,7 +5,10 @@ use super::{
     funnel::{self, Opened},
     held::Read,
     invite::{self, Open},
-    mailboxes, reach, relations, requests,
+    machines::{self, Withdrawn},
+    mailboxes,
+    operator::cards::{self, Card},
+    reach, relations, requests,
 };
 use crate::{
     error::Result,
@@ -40,11 +43,26 @@ pub struct Former {
     /// Where contacts of this machine answer conversations of the others, and what they answered.
     pub mailboxes: Vec<mailboxes::Mailbox>,
     pub answers: Vec<(End, Letter)>,
+    /// The cards that wait for the owner, by the name of their question.
+    pub cards: Vec<(String, Card)>,
+    /// The messages that ask for the Operator and that it has yet to hear of, and what became of the work that others
+    /// asked for.
+    pub calls: Vec<i64>,
+    pub work: Vec<Worked>,
+    /// Where the Operator of this machine went, and whose is on its way here.
+    pub away: Option<String>,
+    pub coming: Option<String>,
+    /// What agents of other machines took back before it came here.
+    pub withdrawn: Vec<Withdrawn>,
 }
 
 /// What two owners wrote to each other: a row of theirs.
 #[derive(Deserialize)]
 pub struct Said(i64, String, String, String, String, Time, String, bool, Option<String>);
+
+/// The work that one of them asked for: the message, what became of it, the project, the brief and the conversation.
+#[derive(Deserialize)]
+pub struct Worked(i64, String, Option<String>, Option<String>, Option<String>);
 
 pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
     tx.put_document(DOCUMENT, &former.contacts)?;
@@ -61,6 +79,16 @@ pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
     for Said(seq, peer, id, direction, text, at, status, unread, chat) in former.messages {
         tx.execute(sql, (seq, peer, id, direction, text, at, status, unread, chat))?;
     }
+    for seq in former.calls {
+        tx.execute("INSERT INTO contact_chat_wakes (seq) SELECT seq FROM contact_messages WHERE seq = ?1", [seq])?;
+    }
+    let sql = "INSERT INTO contact_chat_work (seq, outcome, project, brief, thread)
+        SELECT seq, ?2, ?3, ?4, ?5 FROM contact_messages WHERE seq = ?1";
+    for Worked(seq, outcome, project, brief, thread) in former.work {
+        tx.execute(sql, (seq, outcome, project, brief, thread))?;
+    }
+    cards::keep(tx, &former.cards.into_iter().collect())?;
+    machines::take_over(tx, former.away.as_deref(), former.coming.as_deref(), &former.withdrawn)?;
     tx.put_document(copies::DOCUMENT, &former.copies)?;
     tx.put_document(elsewhere::DOCUMENT, &former.held)?;
     mailboxes::take_over(tx, &former.mailboxes, former.answers)?;

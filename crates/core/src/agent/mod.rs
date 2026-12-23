@@ -6,7 +6,7 @@ mod done;
 pub mod door;
 mod model;
 mod projects;
-mod start;
+pub mod start;
 mod state;
 
 pub use change::{answered, moved, rested};

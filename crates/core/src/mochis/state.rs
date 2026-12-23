@@ -149,6 +149,11 @@ pub fn count(tx: &mut Tx, turn: &Turn) -> Result<()> {
     Unread { times: times + 1, last: Some(turn.id) }.put(tx, thread.id)
 }
 
+/// The Boite before this one counted these.
+pub fn take_over(tx: &mut Tx, thread: ThreadId, times: u32) -> Result<()> {
+    if times > 0 { Unread { times, last: None }.put(tx, thread) } else { Ok(()) }
+}
+
 /// Its person read the conversation.
 pub fn read(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     Unread::forget(tx, thread)

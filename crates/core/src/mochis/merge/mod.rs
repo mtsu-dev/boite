@@ -100,7 +100,7 @@ struct Source {
 }
 
 #[derive(Default, Serialize, Deserialize)]
-struct Kept(Option<Record>);
+pub struct Kept(Option<Record>);
 
 impl Document for Kept {
     const NAME: &'static str = "merges";

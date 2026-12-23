@@ -322,10 +322,13 @@ pub fn stir(app: &App) {
 }
 
 /// Goes on in the group of the Boite that this core takes the place of.
-pub fn take_over(tx: &mut Tx, list: &Roster) -> Result<()> {
+pub fn take_over(tx: &mut Tx, list: &Roster, seen: &BTreeMap<String, Time>) -> Result<()> {
     list.check()?;
     match list.member(&tx.app.keys.id) {
-        Some(_) if roster(tx)?.is_none() => keep(tx, Some(list)),
+        Some(_) if roster(tx)?.is_none() => {
+            keep(tx, Some(list))?;
+            tx.put_document(SEEN, seen)
+        }
         _ => Ok(()),
     }
 }

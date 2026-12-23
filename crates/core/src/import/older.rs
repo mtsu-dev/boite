@@ -6,7 +6,7 @@ use rusqlite::Connection;
 use std::collections::HashSet;
 
 /// The tables of the old journal that are read, with the columns that not every journal has and what stands in for each.
-const LATER: [(&str, &[(&str, &str)]); 26] = [
+const LATER: [(&str, &[(&str, &str)]); 29] = [
     ("events", &[("id", "NULL"), ("ts", "NULL")]),
     ("projects", &[("archived", "0"), ("worktree_default", "0"), ("removed_at", "NULL")]),
     (
@@ -16,6 +16,7 @@ const LATER: [(&str, &[(&str, &str)]); 26] = [
             ("fork_origin", "NULL"),
             ("speed", "NULL"),
             ("context_mode", "NULL"),
+            ("prompt_cache", "NULL"),
             ("worktree_start", "NULL"),
             ("agent_session_id", "NULL"),
             ("incognito", "0"),
@@ -25,6 +26,8 @@ const LATER: [(&str, &[(&str, &str)]); 26] = [
             ("done_at", "NULL"),
             ("agent_done_at", "NULL"),
             ("archived_at", "NULL"),
+            ("interruption_read_at", "NULL"),
+            ("first_unread_message_id", "NULL"),
         ],
     ),
     (
@@ -35,6 +38,7 @@ const LATER: [(&str, &[(&str, &str)]); 26] = [
             ("switched", "NULL"),
             ("quiet", "0"),
             ("stop_requested", "0"),
+            ("waited", "NULL"),
         ],
     ),
     ("turn_requests", &[("thread_id", "NULL"), ("request_id", "NULL"), ("turn_id", "NULL")]),
@@ -43,6 +47,7 @@ const LATER: [(&str, &[(&str, &str)]); 26] = [
         "part_blobs",
         &[("message_id", "NULL"), ("part_index", "NULL"), ("field", "NULL"), ("data", "NULL"), ("codec", "0")],
     ),
+    ("message_compactions", &[("message_id", "NULL"), ("thread_id", "NULL"), ("count", "0")]),
     ("pending_questions", &[("thread_id", "NULL"), ("payload", "NULL")]),
     ("sessions", &[("role", "'device'")]),
     ("thread_deletions", &[("thread_id", "NULL"), ("root_id", "thread_id"), ("archived", "0"), ("deleted_at", "0")]),
@@ -76,6 +81,11 @@ const LATER: [(&str, &[(&str, &str)]); 26] = [
             ("unread", "NULL"),
             ("chat", "NULL"),
         ],
+    ),
+    ("contact_chat_wakes", &[("seq", "NULL")]),
+    (
+        "contact_chat_work",
+        &[("seq", "NULL"), ("outcome", "NULL"), ("project", "NULL"), ("brief", "NULL"), ("threadId", "NULL")],
     ),
     ("contact_route_letters", &[("mailbox", "NULL"), ("direction", "NULL"), ("data", "NULL")]),
     ("workflow_runs", &[("root_id", "NULL"), ("data", "NULL")]),

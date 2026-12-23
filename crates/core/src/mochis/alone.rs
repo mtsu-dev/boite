@@ -37,6 +37,11 @@ pub fn gather(tx: &mut Tx, thread: ThreadId, from: ThreadId) -> Result<()> {
     proposals.put(tx, thread)
 }
 
+/// What a mochi was refused in the Boite before this one, and whether it has a Go that no proposal followed.
+pub fn take_over(tx: &mut Tx, thread: ThreadId, go: bool, lines: &[String]) -> Result<()> {
+    Proposals { go, refused: lines.iter().map(|line| plain(line)).collect() }.put(tx, thread)
+}
+
 /// A person answered Go to a question.
 pub fn said_go(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     if of_thread(tx, thread)?.is_none() {

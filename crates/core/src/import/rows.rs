@@ -109,7 +109,9 @@ pub const THREAD: &str = "
       'folderGone', json((SELECT value FROM settings WHERE key = 'folder-gone:' || id)),
       'selectionVersion', selection_version, 'sessionId', session_id, 'sessionGeneration', session_generation,
       'sessionResumeAt', session_resume_at, 'status', iif(status = 'error', 'error', 'idle'),
-      'context', json(context), 'contextMode', json(context_mode), 'unread', json(iif(unread, 'true', 'false')),
+      'context', json(context), 'contextMode', json(context_mode), 'promptCache', json(prompt_cache),
+      'unread', json(iif(unread, 'true', 'false')), 'firstUnreadMessageId', iif(unread, first_unread_message_id, NULL),
+      'interruptionReadAt', interruption_read_at,
       'archived', json(iif(archived, 'true', 'false')), 'pinned', json(iif(pinned, 'true', 'false')),
       'doneAt', done_at, 'agentDoneAt', agent_done_at, 'archivedAt', archived_at, 'createdAt', created_at, 'updatedAt', updated_at)
     FROM threads WHERE id = ?1";
@@ -125,7 +127,7 @@ pub fn turns(goes_on: bool) -> String {
            iif(status IN ('queued', 'running') AND NOT is_cut, NULL, coalesce(finished_at, started_at, queued_at)),
            'usage', {usage}, 'error', error, 'execution', json(coalesce(execution, ?2)),
            'checkpoint', json(checkpoint), 'queueHold', json(queue_hold), 'switched', json(switched),
-           'quiet', json(iif(quiet, 'true', 'null')))
+           'quiet', json(iif(quiet, 'true', 'null')), 'waited', waited)
          FROM (SELECT rowid AS place, *, status IN ('queued', 'running') AND {is_over} AS is_cut FROM turns)
          WHERE thread_id = ?1 ORDER BY place"
     )

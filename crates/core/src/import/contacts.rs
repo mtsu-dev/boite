@@ -17,6 +17,16 @@ const MESSAGES: &str = "
 const ANSWERS: &str = "
     SELECT json_array(mailbox, data -> '$.wire') FROM contact_route_letters WHERE direction = 'in'";
 
+/// The messages that ask for the Operator and that it has yet to hear of.
+const CALLS: &str = "SELECT json_quote(seq) FROM contact_chat_wakes ORDER BY seq";
+
+/// What became of the work that such a message asked for.
+const WORK: &str = "SELECT json_array(seq, outcome, project, brief, threadId) FROM contact_chat_work";
+
+/// The cards that wait for the owner, by the name of their question.
+const CARDS: &str = "SELECT json_array(one.key, json(one.value)) FROM settings, json_each(settings.value) AS one
+    WHERE settings.key = 'contacts:cards'";
+
 /// Whom a conversation read, where that Boite wrote nothing down of it.
 const READ: &str = "
     SELECT DISTINCT json_quote(data ->> '$.contact.coreId') FROM coordination_letters
@@ -40,6 +50,12 @@ impl Old {
             held: self.each("contacts:held")?,
             mailboxes: self.each("contacts:mailboxes")?,
             answers: self.beside("an answer of a contact", ANSWERS, [])?,
+            cards: self.beside("a card about a contact", CARDS, [])?,
+            calls: self.beside("a message for the Operator", CALLS, [])?,
+            work: self.beside("work that a contact asked for", WORK, [])?,
+            away: self.setting("contacts:bot-away")?,
+            coming: self.setting("contacts:bot-coming")?,
+            withdrawn: self.each("contacts:withdrawn-asks")?,
         };
         self.app.write(|tx| if is_new(tx, "contacts")? { contacts::take_over(tx, former) } else { Ok(()) })?;
         // In its own folder the key is where it was.

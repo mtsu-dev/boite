@@ -409,6 +409,14 @@ as it is here.
   longer ago than the settings keep it leaves at the end, as it would have there,
   and the log counts these too. What all of them used is counted, but for what
   was incognito.
+- What stood beside the rows comes too. Of a conversation (`beside.rs`,
+  `left.rs`): letters of every origin, whatever became of their other end; what a
+  person answered and the agent had not heard, which it is told as a prompt; what
+  was read; who waits for its first answer. Of a mochi (`habits.rs`): its desk,
+  the notes of its nights, what it merged and can undo, what its person said.
+  Of contacts (`contacts.rs`): settings, requests, messages, cards, and the
+  mentions that wait for the Operator. What cannot be read stays there alone, with
+  a line in the log that names it, and the last line says how many these were.
 - A key of the old Boite that is there and cannot be read stops the first start,
   which names the file. A new one would make this another machine for its devices
   and for the other machines, for good.

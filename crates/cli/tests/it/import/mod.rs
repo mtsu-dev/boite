@@ -1,10 +1,13 @@
 //! Taking over from the Boite before this one.
 
 mod again;
+mod beside;
 mod first;
+mod habits;
 mod kept;
 mod left;
 mod next;
+mod people;
 mod person;
 #[cfg(unix)]
 mod plugins;
@@ -16,7 +19,7 @@ use api::{
     Empty, MessageId, ThreadId, accounts,
     attachments::Read,
     incidents,
-    messages::{Message, Part, PartParams, ToolParams, ToolPart},
+    messages::{Message, Part, PartParams, Role, ToolParams, ToolPart},
     mochis, projects,
     pulls::{Linked, LookParams},
     search::{Search, SearchParams},
@@ -123,7 +126,7 @@ impl Before {
         let (id, turn, thread) = (format!("msg_{number:020}"), format!("trn_{number:020}"), thread.to_string());
         let sql = "INSERT INTO messages VALUES (?1, ?2, ?3, ?4, ?5, 'streaming', ?6)";
         self.db.execute(sql, params![id, thread, turn, role, parts.to_string(), number]).unwrap();
-        let sql = "INSERT INTO turns VALUES (?1, ?2, 'running', ?3, NULL, NULL, NULL, NULL, NULL, NULL)";
+        let sql = "INSERT INTO turns (id, thread_id, status, queued_at) VALUES (?1, ?2, 'running', ?3)";
         self.db.execute(sql, params![turn, thread, number]).unwrap();
         id.parse().unwrap()
     }
@@ -142,6 +145,13 @@ impl Core {
     async fn threads(&self) -> Vec<Thread> {
         let all = threads::ListParams { project_id: None, include_archived: true };
         self.call::<threads::List>(all).await.read().unwrap()
+    }
+
+    /// How often an agent was told something.
+    async fn was_told(&self, thread: ThreadId, what: &str) -> usize {
+        let said = self.messages(thread).await;
+        let is_it = |said: &&Message| said.head.role != Role::Assistant && words(&said.parts).contains(what);
+        said.iter().filter(is_it).count()
     }
 }
 

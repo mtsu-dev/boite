@@ -24,13 +24,13 @@ use api::{
 use serde::{Deserialize, Serialize};
 
 /// What was taken back before it came here: it is not filed when it does.
-const WITHDRAWN: &str = "contacts:withdrawn-asks";
+pub const WITHDRAWN: &str = "contacts:withdrawn-asks";
 const KEPT: usize = 256;
 /// How many conversations of a project go with an answer.
 const NAMED: usize = 20;
 
 #[derive(Serialize, Deserialize)]
-struct Withdrawn {
+pub struct Withdrawn {
     from: String,
     id: String,
     at: Time,

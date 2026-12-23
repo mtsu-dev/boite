@@ -10,7 +10,7 @@ mod asks;
 mod files;
 
 pub use asks::{answered, cancel, forwarded, leave, taken_back};
-pub use files::{file, tell_asker, tell_forward, withdrawn};
+pub use files::{WITHDRAWN, Withdrawn, file, tell_asker, tell_forward, withdrawn};
 
 use super::{Hand, Said, ask, home_id, others};
 use crate::{

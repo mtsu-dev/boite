@@ -67,6 +67,7 @@ impl Old {
             None => self.folder.join("agent-workspaces").join(id.to_string()).join("brain"),
             Some(root) => root.join(self.kept::<PathBuf>("agents:brain-dir", id)?),
         };
+        let habits = self.habits(&profile, session.thread_id)?;
         Ok(Some(Former {
             profile,
             session,
@@ -78,6 +79,7 @@ impl Old {
             triggers: self.triggers(id)?,
             mailboxes: self.mailboxes(id)?,
             facts: self.kept::<Pending>("agents:pending", id)?.all(),
+            habits,
         }))
     }
 }

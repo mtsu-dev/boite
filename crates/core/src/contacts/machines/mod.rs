@@ -8,14 +8,14 @@ mod relay;
 
 pub use away::{Live, put_away};
 pub use home::{elsewhere, look, rested, settle};
-pub use relay::{Relay, alias, as_ours, cancel, home as through, late, leave, tell_asker, tell_forward};
+pub use relay::{Relay, Withdrawn, alias, as_ours, cancel, home as through, late, leave, tell_asker, tell_forward};
 
 use super::{ask::is_off_there, check, is_on, route::Asked};
 use crate::{
     App,
     error::{Error, Result, log, refuse},
     group::{self, Member, ask, ask::Operation},
-    store::Db,
+    store::{Db, Tx},
 };
 use api::{
     Time,
@@ -172,6 +172,14 @@ fn stand(db: &Db) -> Result<Option<Stand>> {
 
 fn home_id(db: &Db) -> Result<Option<String>> {
     Ok(stand(db)?.and_then(|stand| stand.home))
+}
+
+/// What the Boite before this one knew: whose machine has the Operator that went from here, the one from where another
+/// is on its way, and what was taken back before it came.
+pub fn take_over(tx: &mut Tx, away: Option<&str>, coming: Option<&str>, withdrawn: &[Withdrawn]) -> Result<()> {
+    tx.put_document(home::AWAY, &away)?;
+    tx.put_document(home::COMING, &coming)?;
+    tx.put_document(relay::WITHDRAWN, &withdrawn)
 }
 
 /// The machines of the group but this one.

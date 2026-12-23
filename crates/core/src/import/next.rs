@@ -18,16 +18,13 @@ use crate::{
     error::{Result, log},
     messages, mochis,
     store::{Db, Tx},
-    team, threads, titles, transcripts,
-    turns::{self, Arrival},
+    team, threads, titles, transcripts, turns,
 };
 use api::{
-    ThreadId, Time, TurnId,
-    threads::{Thread, ThreadStatus, Wake},
-    turns::{Recovery, Retry, RetryKind, Turn, TurnStatus},
+    ThreadId, Time,
+    threads::{Thread, ThreadStatus},
+    turns::{Turn, TurnStatus},
 };
-use rusqlite::OptionalExtension;
-use serde::{Deserialize, de::DeserializeOwned};
 use std::{
     collections::{HashMap, HashSet},
     time::Duration,
@@ -37,61 +34,6 @@ use std::{
 const OUTLINES: usize = 200;
 /// How long it rests when it cannot go on by itself.
 const PAUSE: Duration = Duration::from_secs(60);
-/// What was under way is taken up without asking anybody if that Boite ended this recently.
-const RECENT: Duration = turns::ABSENCE;
-
-/// What the old Boite would have gone on with by itself.
-#[derive(Default)]
-pub struct Left {
-    /// It ended a moment ago, and not because somebody had closed it.
-    pub is_recent: bool,
-    is_closed: bool,
-    /// The turns it cut when it ended, to be taken up by the next one.
-    cut: HashMap<TurnId, TurnStatus>,
-    snoozes: HashMap<ThreadId, Snooze>,
-    wakes: HashMap<ThreadId, Woken>,
-    resumes: HashMap<ThreadId, Resumed>,
-}
-
-#[derive(Deserialize)]
-struct Snooze {
-    until: Time,
-}
-
-#[derive(Deserialize)]
-struct Woken {
-    wake: Option<Wake>,
-}
-
-#[derive(Clone, Deserialize)]
-struct Resumed {
-    plan: Option<Plan>,
-    recovery: Option<Recovery>,
-}
-
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Plan {
-    reason: String,
-    turn_id: TurnId,
-    at: Time,
-    resets_at: Option<Time>,
-}
-
-#[derive(Default, Deserialize)]
-struct Handoff {
-    at: Time,
-    turns: Vec<Cut>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Cut {
-    turn_id: TurnId,
-    was: TurnStatus,
-    /// The one that took it up already.
-    admitted_turn_id: Option<TurnId>,
-}
 
 /// A conversation without its words.
 struct Outline {
@@ -107,30 +49,6 @@ struct Outline {
 type Deleted = (ThreadId, ThreadId, Time, bool);
 
 impl Old {
-    pub(super) fn was_left(&self) -> Result<Left> {
-        let last = "SELECT ts FROM events ORDER BY id DESC LIMIT 1";
-        let last = self.db.query_row(last, [], |row| row.get::<_, Time>(0)).optional()?;
-        let old = Time::now() - RECENT;
-        let is_recent = last.is_some_and(|last| last > old);
-        let handoff = self.setting::<Handoff>("restart-handoff")?;
-        let cut = handoff.turns.into_iter().filter(|cut| handoff.at > old && cut.admitted_turn_id.is_none());
-        Ok(Left {
-            is_recent,
-            is_closed: self.setting::<Option<Time>>("auto-continue-stopped")?.is_some(),
-            cut: cut.map(|cut| (cut.turn_id, cut.was)).collect(),
-            snoozes: self.by_thread("thread-snoozes")?,
-            wakes: self.by_thread("scheduled-wakes")?,
-            resumes: self.by_thread("resumes")?,
-        })
-    }
-
-    /// What a setting says of each conversation.
-    fn by_thread<T: DeserializeOwned>(&self, key: &str) -> Result<HashMap<ThreadId, T>> {
-        let sql = "SELECT json_array(one.key, json(one.value)) FROM settings, json_each(settings.value) AS one
-            WHERE settings.key = ?1 AND one.type = 'object'";
-        Ok(self.beside::<(ThreadId, T)>(key, sql, [key])?.into_iter().collect())
-    }
-
     /// Puts every conversation on the list, and says which are still to come.
     pub(super) fn outlines(&self) -> Result<()> {
         let ids = self.ids()?;
@@ -151,6 +69,7 @@ impl Old {
             }
             self.app.write(|tx| outlines.into_iter().try_for_each(|outline| outline.write(tx)))?;
         }
+        self.desks()?;
         // It erases these when it ends, unless it had no time to.
         let private = "SELECT json_array(account_id, session_id) FROM threads
             WHERE coalesce(incognito, 0) AND session_id IS NOT NULL";
@@ -181,9 +100,7 @@ impl Old {
             thread.running_since = turn.started_at.filter(|_| is_running);
         }
         thread.last_user_message_at = self.db.prepare_cached(rows::LAST_SAID)?.query_row([id], |row| row.get(0))?;
-        thread.snoozed_until = self.left.snoozes.get(&id).filter(|_| !thread.archived).map(|snooze| snooze.until);
-        thread.wake = self.left.wakes.get(&id).and_then(|woken| woken.wake.clone());
-        thread.recovery = self.left.resumes.get(&id).and_then(|resumed| resumed.recovery.clone());
+        self.left.plans(&mut thread);
         if let Some(at) = thread.project_id.and_then(|project| self.gone.get(&project)) {
             thread.archived_at = thread.archived_at.or(Some(*at));
             thread.archived = true;
@@ -343,14 +260,8 @@ impl Old {
         if thread.is_none_or(|thread| thread.archived) {
             return turns::lost(tx, id, turns::UPDATED, turns::Again::IfAsked);
         }
-        let plan = self.left.resumes.get(&id).and_then(|resumed| resumed.plan.clone());
-        let retry = plan.map(|Plan { reason, turn_id, at, resets_at }| {
-            let kind = if reason == "limit" { RetryKind::UsageLimit } else { RetryKind::AutoContinue };
-            Retry { kind, turn_id, at, attempt: 1, attempts: 1, resets_at }
-        });
-        let Left { is_recent, is_closed, .. } = self.left;
         titles::consider(tx, id)?;
-        turns::came_in(tx, id, Arrival { is_recent, is_closed, retry })?;
+        turns::came_in(tx, id, self.arrival(id)?)?;
         // What it was yet to be told waited for it to be here.
         mochis::of_thread(tx, id)?.map_or(Ok(()), |mochi| mochis::consider(tx, mochi.profile.id))
     }

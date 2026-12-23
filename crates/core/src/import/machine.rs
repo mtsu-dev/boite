@@ -10,7 +10,7 @@ use super::{
     rows,
 };
 use crate::{
-    brain,
+    accounts, brain,
     devices::{self, Paired},
     error::{Error, Result, log},
     gateway,
@@ -86,6 +86,7 @@ fn spent(mode: Mode) -> String {
 impl Old {
     /// Each thing once, before the core serves.
     pub(super) fn machine(&self) -> Result<()> {
+        self.logins()?;
         let (chosen, mut held) = self.chosen()?;
         // Connected and told to the agents, as there. The links in their profiles are still those of the old Boite.
         let mut folder = self.setting::<Option<Config>>("brain")?;
@@ -147,6 +148,7 @@ impl Old {
         let links = self.setting::<Vec<Peer>>("coordination:peers")?;
         self.app.write(|tx| if is_new(tx, "links")? { links::take_over(tx, links) } else { Ok(()) })?;
         let Some(roster) = self.setting::<Option<group::Roster>>("group")? else { return Ok(()) };
+        let seen = self.setting("group:member-last-seen")?;
         let readers = self.setting::<BTreeMap<String, Granted>>("coordination:group-reads")?;
         let answers = "SELECT json_array(key, json(value)) FROM settings
             WHERE key LIKE 'thread-machine-receipt:%' OR key LIKE 'agents:moved-in:%'";
@@ -155,9 +157,26 @@ impl Old {
             if !is_new(tx, "group")? {
                 return Ok(());
             }
-            group::take_over(tx, &roster)?;
+            group::take_over(tx, &roster, &seen)?;
             readers::take_over(tx, readers)?;
             answers.into_iter().try_for_each(|(name, answer)| moves::answered(tx, &name, answer))
+        })
+    }
+
+    /// Whose own login a person took out, which ones were refused, and at which share of a plan they want to hear of it.
+    fn logins(&self) -> Result<()> {
+        let is_said = "SELECT json_quote(substr(key, length(?1) + 1)) FROM settings
+            WHERE substr(key, 1, length(?1)) = ?1 AND value = 'true'";
+        let removed = self.beside("a login that was taken out", is_said, ["account-default-removed:"])?;
+        let refused = self.beside("a login that was refused", is_said, ["account-auth-rejected:"])?;
+        let (set, told) = (self.setting("quota-alerts")?, self.setting("quota-alerts.fired")?);
+        self.app.write(|tx| {
+            if !is_new(tx, "logins")? {
+                return Ok(());
+            }
+            accounts::take_over(tx, removed, refused)?;
+            // That Boite tells of it itself while it lives.
+            if self.lives_on() { Ok(()) } else { limits::alerts::take_over(tx, set, told) }
         })
     }
 

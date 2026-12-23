@@ -16,7 +16,9 @@ mod beside;
 mod coming;
 mod contacts;
 mod disk;
+mod habits;
 pub mod keeper;
+mod left;
 mod lists;
 mod machine;
 mod marks;
@@ -99,7 +101,7 @@ pub struct Old {
     accounts: HashMap<AccountId, AccountId>,
     projects: HashMap<ProjectId, ProjectId>,
     /// What it was up to when it ended.
-    left: next::Left,
+    left: left::Left,
     /// How much was written since the log was last emptied.
     logged: Cell<usize>,
     said: Cell<usize>,
