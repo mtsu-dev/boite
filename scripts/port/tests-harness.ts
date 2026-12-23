@@ -2,15 +2,17 @@
  * Stands for `packages/core/test/harness.ts` when `tests.ts` runs a file on another core: the same names, but
  * `startTestCore` starts the program of `BOITE_TEST_CORE`, and `core` is what `tests-answers.ts` makes of it.
  */
-import { mock } from 'bun:test';
+import * as bun from 'bun:test';
 import { appendFileSync, mkdirSync, mkdtempSync, openSync, readFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OPEN_AGENT_DEFAULTS } from '../../packages/contracts/src/index.ts';
 import { connect, type CoreClient } from '../../packages/core/src/client.ts';
+import * as drivers from '../../packages/core/src/drivers/index.ts';
 import * as real from '../../packages/core/test/harness.ts';
 import type { TestCore, TestCoreOptions } from '../../packages/core/test/harness.ts';
 import { Inside, coreOf, type Far } from './tests-answers.ts';
+import { play, setDriver } from './tests-driver.ts';
 import { askNow } from './tests-socket.ts';
 
 const PROGRAM = process.env.BOITE_TEST_CORE as string;
@@ -54,21 +56,27 @@ function surroundings(dataDir: string): void {
 }
 
 async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
+  isAsked = true;
   const other = Object.entries(options).find(([name, value]) => value !== undefined && !OPTIONS.includes(name));
   if (other !== undefined) throw new Inside(`startTestCore({ ${other[0]} })`);
   const dataDir = options.dataDir ?? mkdtempSync(join(tmpdir(), 'boite-core-'));
   const isNew = !(await Bun.file(join(dataDir, 'boite.db')).exists());
   surroundings(dataDir);
   mkdirSync(homedir(), { recursive: true });
+  const forget = process.env.BOITE_TEST_PLAYS === undefined ? undefined : play(dataDir, PROGRAM, (id) => {
+    const thread = isStopped ? null : core.journal.getThread(id);
+    const turn = core.journal.lastTurn(id);
+    return thread === null || turn === null ? undefined : { thread, turn };
+  });
   const log = join(dataDir, 'core.log');
-  const core = Bun.spawn([PROGRAM, 'core', '--port', String(options.port ?? 0)], {
-    env: { ...process.env, BOITE_WEB: `127.0.0.1:${web.port}`, BOITE_POLICY_FILE: options.policyFile ?? join(dataDir, 'no-policy.json'), BOITE_HOST_ALONE: '10' },
+  const program = Bun.spawn([PROGRAM, 'core', '--port', String(options.port ?? 0)], {
+    env: { ...process.env, ...(forget === undefined ? {} : { BOITE_ECHO: undefined }), BOITE_WEB: `127.0.0.1:${web.port}`, BOITE_POLICY_FILE: options.policyFile ?? join(dataDir, 'no-policy.json'), BOITE_HOST_ALONE: '10' },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: openSync(log, 'a'),
   });
-  appendFileSync(PIDS, `${core.pid}\n`);
-  const url = await ready(core.stdout, log);
+  appendFileSync(PIDS, `${program.pid}\n`);
+  const url = await ready(program.stdout, log);
   const { token } = JSON.parse(readFileSync(join(dataDir, 'core.json'), 'utf8')) as { token: string };
 
   const clients: CoreClient[] = [];
@@ -78,33 +86,43 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
     return client;
   };
   let isStopped = false;
+  up += 1;
   const end = async (): Promise<void> => {
     if (isStopped) return;
     isStopped = true;
+    up -= 1;
+    forget?.();
     // With its agents, which live in a process of their own.
     await fetchOf(`${url}/shutdown`, { method: 'POST', headers: { authorization: `Bearer ${token}` } }).catch(() => undefined);
-    await Promise.race([core.exited, Bun.sleep(5000)]);
-    core.kill('SIGKILL');
-    await core.exited;
+    await Promise.race([program.exited, Bun.sleep(5000)]);
+    program.kill('SIGKILL');
+    await program.exited;
   };
-  void core.exited.then(() => {
+  void program.exited.then(() => {
     if (!isStopped) options.onShutdown?.();
   });
 
-  const far: Far = {
-    dataDir,
-    now: (method, params) => askNow({ url, token, method, params }) as never,
-    client: open,
-    stop: end,
-  };
   const defaults = isNew && options.agentDefaults !== 'boot' ? { ...OPEN_AGENT_DEFAULTS, contacts: true } : {};
   const setup = await connect(url, token);
   await setup.call('settings.set', { asyncQuestions: false, shortAnswers: false, ...defaults, ...options.settings });
   if (options.boiteGuide !== true) await setup.call('brain.configure', { path: null, enabled: false, boiteGuide: false });
   setup.close();
 
+  const far: Far = {
+    dataDir,
+    now(method, params) {
+      if (isStopped) throw new Inside(`${method} of a core that has stopped`);
+      return askNow({ url, token, method, params }) as never;
+    },
+    client: open,
+    info: setup.core,
+    url,
+    stop: end,
+  };
+
+  const core = coreOf(far) as TestCore['core'];
   return {
-    core: coreOf(far) as TestCore['core'],
+    core,
     server: { url, port: Number(new URL(url).port), stop: end } as TestCore['server'],
     url,
     token,
@@ -153,6 +171,27 @@ function waitFor(predicate: () => boolean, timeoutMs = 5000): Promise<void> {
   });
 }
 
-const path = join(import.meta.dir, '../../packages/core/test/harness.ts');
-const bridged = { ...real, startTestCore, waitFor };
-await mock.module(path, () => bridged);
+/** How many cores are up, and whether this test had any. */
+let up = 0;
+let isAsked = false;
+bun.beforeEach(() => { isAsked = up > 0; });
+bun.afterEach(() => {
+  if (!isAsked) console.error('inside: this test starts no core');
+});
+
+/** What a test puts in place of a function of the TypeScript core, or of its clock, changes nothing in another one. */
+const spyOn = ((target: object, name: string) => {
+  if (target === globalThis || target === console) return bun.spyOn(target as typeof console, name as 'log');
+  throw new Inside(`spyOn(${target === Date ? 'Date' : target.constructor?.name ?? 'core'}, '${name}')`);
+}) as typeof bun.spyOn;
+const setSystemTime = (time?: Date | number): typeof bun.jest => {
+  if (time !== undefined) throw new Inside('setSystemTime()');
+  return bun.jest;
+};
+
+const stands = async (path: string, module: object): Promise<void> => { await bun.mock.module(path, () => module); };
+const tests = join(import.meta.dir, '../../packages/core');
+const mine = { ...bun, spyOn, setSystemTime };
+await stands(join(tests, 'src/drivers/index.ts'), { ...drivers, setDriver });
+await stands(join(tests, 'test/harness.ts'), { ...real, startTestCore, waitFor });
+await stands('bun:test', mine);

@@ -15,7 +15,7 @@
  * - `fail`: the core answers something else, or too late. A bug of the core, or a sentence that changed.
  * - `missing`: the core says that it has no such method.
  * - `inside`: the test looks at something of the TypeScript core that the contract does not tell (`tests-answers.ts`
- *   has what it does). It says nothing of the other core.
+ *   has what it does), puts something in its place, or starts no core. It says nothing of the other core.
  * - `skipped`: the test skips itself here.
  * A file that is stopped at its limit, or falls, has a line `(the file)` with `fail`. The tests after that did not run.
  */
@@ -78,7 +78,7 @@ function chosen(): Run[] {
 }
 
 /** A file and its cores have a home and a temporary folder of their own, and none of the agents installed here. */
-function alone(folder: string): Record<string, string> {
+function alone(folder: string, plays: boolean): Record<string, string> {
   for (const name of ['home', 'bin', 'tmp']) mkdirSync(join(folder, name), { recursive: true });
   symlinkSync(process.execPath, join(folder, 'bin/bun'));
   writeFileSync(join(folder, 'pids'), '');
@@ -88,11 +88,13 @@ function alone(folder: string): Record<string, string> {
     TMPDIR: join(folder, 'tmp'),
     LANG: 'C.UTF-8',
     ...(isTypeScript ? {} : { BOITE_TEST_CORE: resolve(values.core), BOITE_TEST_PIDS: join(folder, 'pids') }),
+    // The core has an agent of the test's own only where a test asks for it.
+    ...(!isTypeScript && plays ? { BOITE_TEST_PLAYS: '1' } : {}),
   };
 }
 
 async function run({ file, only }: Run, folder: string): Promise<Result[]> {
-  const env = alone(folder);
+  const env = alone(folder, /setDriver\(|scripted\(/.test(readFileSync(join(CORE, 'test', file), 'utf8')));
   const command = [
     process.execPath, 'test', '--timeout', String(TEST_MS),
     ...(isTypeScript ? [] : ['--preload', join(import.meta.dir, 'tests-harness.ts')]),
@@ -103,7 +105,9 @@ async function run({ file, only }: Run, folder: string): Promise<Result[]> {
   const log = join(folder, 'log');
   const patience = 1000 * Math.round(Number(values.limit) + usual(file));
   const test = Bun.spawn(command, { cwd: CORE, env, stdin: 'ignore', stdout: 'ignore', stderr: Bun.file(log), timeout: patience, killSignal: 'SIGKILL' });
+  running.add(test);
   await test.exited;
+  running.delete(test);
   for (const pid of readFileSync(join(folder, 'pids'), 'utf8').split('\n').filter(Boolean)) end(Number(pid));
 
   const output = readFileSync(log, 'utf8');
@@ -112,6 +116,15 @@ async function run({ file, only }: Run, folder: string): Promise<Result[]> {
   if (test.signalCode !== null) results.push({ file, test: '(the file)', verdict: 'fail', reason: `stopped after ${patience / 1000} s` });
   else if (results.length === 0 && only === undefined) results.push({ file, test: '(the file)', verdict: 'fail', reason: reasonOf(output.split('\n')) });
   return results;
+}
+
+/** The files that run now. When this one is stopped, they are, and what ran so far is told. */
+const running = new Set<Bun.Subprocess>();
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    waiting.length = 0;
+    for (const test of running) test.kill('SIGKILL');
+  });
 }
 
 /** Ends a core that a stopped file left, with its agents. */
@@ -131,7 +144,9 @@ function read(file: string, output: string): Result[] {
   for (const line of output.split('\n')) {
     const [, end, name] = /^\((pass|fail|skip|todo)\) (.*?)(?: \[[\d.]+m?s\])?$/.exec(line) ?? [];
     if (end !== undefined && name !== undefined) {
-      const verdict = end === 'pass' ? 'pass' : end === 'fail' ? why(said) : 'skipped';
+      const told = why(said);
+      // One that passes without what it asked for proves nothing.
+      const verdict = end === 'fail' || (end === 'pass' && told === 'inside') ? told : end === 'pass' ? 'pass' : 'skipped';
       results.push({ file, test: name, verdict, reason: verdict === 'pass' || verdict === 'skipped' ? '' : reasonOf(said, verdict) });
       said = [];
     } else if (/^ {2}\^ this test timed out/.test(line)) {
