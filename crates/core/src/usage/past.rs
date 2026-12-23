@@ -87,9 +87,10 @@ impl Spending<'_> {
         for (bucket, sums) in days.iter().enumerate() {
             for (sums, (provider, model)) in sums.iter().zip(&models.0) {
                 if sums.turns > 0 && wanted.is_none_or(|wanted| wanted == provider) {
-                    let (Total { usage, turns, reported, priced }, price) = sums.priced(&self.prices, model.as_deref());
+                    let (Total { usage, turns, reported, priced, estimated }, price) =
+                        sums.priced(&self.prices, model.as_deref());
                     let (provider_id, model) = (provider.clone(), model.clone());
-                    rows.push(Row { bucket, provider_id, model, turns, reported, priced, usage, price });
+                    rows.push(Row { bucket, provider_id, model, turns, reported, priced, estimated, usage, price });
                 }
             }
         }

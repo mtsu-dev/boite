@@ -1,12 +1,16 @@
-use crate::core::{Core, Folder};
+use crate::{
+    core::{Core, Folder, soon},
+    internet::Internet,
+};
 use api::{
     Empty, Time,
+    logs::{Query, Read},
     threads::{AboutParams, Remove, ThreadParams},
     trash,
     turns::Usage,
     usage::{History, HistoryParams, OfThread, Origin, Past, Totals},
 };
-use serde_json::json;
+use serde_json::{Map, Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -53,7 +57,11 @@ async fn what_was_spent_is_known_even_of_what_is_gone() {
     let model = |release: &str, output: &str| json!({ "release_date": release, "modalities": { "output": [output] }, "cost": { "input": 1000, "output": 2000 } });
     let models = json!({ "Brand-New-1": model("2026-12-01", "text"), "old": model("2024-12-01", "text"),
         "painter": model("2026-12-01", "image"), "open-70b": model("2026-12-01", "text") });
-    let list = json!({ "anthropic": { "models": {} }, "openai": { "models": models }, "seller": 1 }).to_string();
+    // A list without most of what this build knows is some other one.
+    let shipped: Value = serde_json::from_str(include_str!("../../../core/src/prices.json")).unwrap();
+    let names = shipped["models"].as_object().unwrap().keys();
+    let others: Map<_, _> = names.map(|name| (name.clone(), model("2026-11-01", "text"))).collect();
+    let list = json!({ "anthropic": { "models": others }, "openai": { "models": models }, "seller": 1 }).to_string();
     let asked = serve(&internet, &list).await.to_lowercase();
     assert!(asked.starts_with("get /api.json http/1.1") && asked.contains("host: models.dev"), "{asked}");
     let known = timeout(Duration::from_secs(20), async {
@@ -96,5 +104,54 @@ async fn what_was_spent_is_known_even_of_what_is_gone() {
     assert_eq!((by_thread.len(), total), (0, used));
     let left: String = folder.journal().query_row("SELECT data FROM turns", [], |row| row.get(0)).unwrap();
     assert!(!left.contains(&id.to_string()), "{left}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn prices_come_from_where_the_machine_says_or_from_nowhere() {
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    let place = "prices.test/list";
+    internet.put(place, r#"{ "anthropic": { "models": {} }, "openai": { "models": {} } }"#);
+    let start = async |source: &str| {
+        let env = [("BOITE_WEB", internet.address.clone()), ("BOITE_MODEL_PRICES_URL", source.into())];
+        Core::start_with(&folder, env).await
+    };
+    for source in ["", "prices.test"] {
+        let mut core = start(source).await;
+        let id = core.thread(&folder).await.id;
+        core.change(id, json!({ "model": "brand-new-1" })).await;
+        core.turn(id, "one").await;
+        assert_eq!(past(&core).await.pricing.origin, Origin::Bundled);
+        core.stop().await;
+    }
+    // One that lost its models is not taken for the prices of today, nor asked again and again.
+    let core = start(&format!("https://{place}")).await;
+    past(&core).await;
+    soon("it is asked", async || !internet.asked(place).is_empty()).await;
+    let logged = async || {
+        let lines = core.call::<Read>(Query::default()).await;
+        lines.iter().any(|it| it.line.message.contains("https://prices.test/list has only 0 of the "))
+    };
+    soon("it is refused", logged).await;
+    assert_eq!(past(&core).await.pricing.origin, Origin::Bundled);
+    assert_eq!((internet.asked(place).len(), internet.asked("models.dev/api.json").len()), (1, 0));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn turns_of_an_older_boite_are_told_apart() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    for words in ["one", "one two"] {
+        core.turn(id, words).await;
+    }
+    assert_eq!(past(&core).await.rows[0].estimated, 0);
+    core.stop().await;
+    let older = "UPDATE turns SET data = json_remove(data, '$.usage.buckets') WHERE rowid = 1";
+    folder.journal().execute(older, ()).unwrap();
+    let core = Core::start(&folder).await;
+    let rows = past(&core).await.rows;
+    assert_eq!((rows.len(), rows[0].reported, rows[0].estimated, rows[0].usage.input_tokens), (1, 2, 1, 3));
     core.stop().await;
 }

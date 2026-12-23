@@ -12,6 +12,7 @@ pub(super) struct Sums {
     /// How many of them said what they used, and how many of these what it cost.
     reported: u64,
     priced: u64,
+    estimated: u64,
     /// What those cost that counted no token.
     tokenless: f64,
 }
@@ -21,22 +22,24 @@ impl Sums {
         self.turns += 1;
         let Some(used) = used else { return };
         self.reported += 1;
+        let is_sure = used.buckets.is_some();
+        self.estimated += u64::from(!is_sure);
         self.usage = self.usage + used;
         if let Some(cost) = used.cost_usd_equivalent {
             self.priced += 1;
-            self.tokenless += if used.tokens() == 0 { cost } else { 0.0 };
+            self.tokenless += if is_sure && used.tokens() == 0 { cost } else { 0.0 };
         }
     }
 
     /// The public price when there is one, so that all agents are counted alike. Else what the agent said.
     pub(super) fn priced(&self, prices: &Table, model: Option<&str>) -> (Total, Option<Price>) {
-        let Self { mut usage, turns, reported, mut priced, tokenless } = self.clone();
+        let Self { mut usage, turns, reported, mut priced, estimated, tokenless } = self.clone();
         let quote = model.filter(|_| reported > 0).and_then(|model| prices.cost(model, &usage));
         if let Some((cost, _)) = &quote {
             usage.cost_usd_equivalent = Some(cost + tokenless);
             priced = reported;
         }
-        (Total { usage, turns, reported, priced }, quote.map(|(_, price)| price))
+        (Total { usage, turns, reported, priced, estimated }, quote.map(|(_, price)| price))
     }
 }
 
@@ -47,6 +50,7 @@ pub(super) struct Total {
     pub(super) turns: u64,
     pub(super) reported: u64,
     pub(super) priced: u64,
+    pub(super) estimated: u64,
 }
 
 impl Total {
@@ -55,6 +59,7 @@ impl Total {
         self.turns += other.turns;
         self.reported += other.reported;
         self.priced += other.priced;
+        self.estimated += other.estimated;
     }
 
     pub(super) fn cost(&self) -> f64 {
@@ -99,7 +104,7 @@ pub(super) struct Over<'a> {
 /// Each turn that is over, of those a condition selects.
 pub(super) fn over(db: &Db, which: &str, params: impl Params, mut tell: impl FnMut(&Over)) -> Result<()> {
     let sql = format!(
-        "SELECT finished, thread, provider, model, input, output, cached, wrote, kept, cost FROM turns
+        "SELECT finished, thread, provider, model, input, output, cached, wrote, kept, cost, sure FROM turns
           WHERE finished IS NOT NULL AND {which}"
     );
     let read = |row: &rusqlite::Row| {
@@ -112,7 +117,7 @@ pub(super) fn over(db: &Db, which: &str, params: impl Params, mut tell: impl FnM
                 cache_write_tokens: count(7)?,
                 cache_write_hour_tokens: row.get::<_, Option<i64>>(8)?.map(i64::cast_unsigned),
                 cost_usd_equivalent: row.get(9)?,
-                buckets: None,
+                buckets: row.get(10)?,
             })
         });
         tell(&Over {

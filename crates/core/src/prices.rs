@@ -12,7 +12,7 @@ use api::{
     usage::{Origin, Price, Pricing, Rates},
 };
 use hyper::{
-    Request, StatusCode,
+    Request, StatusCode, Uri,
     header::{ETAG, IF_NONE_MATCH, USER_AGENT},
 };
 use parking_lot::Mutex;
@@ -20,13 +20,21 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    fs,
+    env, fs,
     iter::successors,
-    sync::Arc,
+    sync::{Arc, LazyLock},
     time::Duration,
 };
 
-const SOURCE: &str = "https://models.dev/api.json";
+/// Where the list is. `None` when this machine was told to fetch none.
+static SOURCE: LazyLock<Option<String>> = LazyLock::new(|| {
+    let Ok(named) = env::var("BOITE_MODEL_PRICES_URL") else { return Some("https://models.dev/api.json".into()) };
+    let address = named.parse::<Uri>().ok().filter(|at| matches!(at.scheme_str(), Some("https" | "http")));
+    if address.is_none() && !named.is_empty() {
+        log!("BOITE_MODEL_PRICES_URL is not an http(s) URL: model prices are not fetched");
+    }
+    address.map(|_| named)
+});
 const SHIPPED: &str = include_str!("prices.json");
 /// In the data folder: the last list that was fetched, reduced.
 const KEPT: &str = "prices.json";
@@ -57,16 +65,40 @@ pub struct Prices(Mutex<State>);
 #[derive(Default)]
 struct State {
     table: Option<Arc<Table>>,
+    is_looking: bool,
+    /// When the source last gave nothing, and when a model without a price last had it asked.
+    failed: Time,
     asked: Time,
     /// The models no table has, each worth one look.
     unknown: HashSet<String>,
+}
+
+impl State {
+    /// A source that is away is not asked again and again.
+    fn may_look(&self, now: Time) -> bool {
+        !self.is_looking && self.failed + HOUR <= now
+    }
+
+    /// Whether a model without a price is worth a look now. Any other time, it stays so.
+    fn is_worth(&mut self, model: &str, now: Time) -> bool {
+        let is_named = !["", "default"].contains(&model);
+        let is_worth = is_named
+            && self.may_look(now)
+            && self.asked + HOUR <= now
+            && self.unknown.len() < 1000
+            && self.unknown.insert(model.into());
+        if is_worth {
+            self.asked = now;
+        }
+        is_worth
+    }
 }
 
 /// The prices as they are known now. The next ones may be on their way.
 pub fn now(app: &'static App) -> Arc<Table> {
     let mut state = app.prices.0.lock();
     let table = state.table.get_or_insert_with(|| Arc::new(Table::load(app))).clone();
-    if table.at + DAY < Time::now() {
+    if table.at + DAY < Time::now() && state.may_look(Time::now()) {
         look(app, &mut state, table.clone());
     }
     table
@@ -75,43 +107,50 @@ pub fn now(app: &'static App) -> Arc<Table> {
 /// A model has no price: it may be newer than the table.
 pub fn missed(app: &'static App, table: &Arc<Table>, model: &str) {
     let mut state = app.prices.0.lock();
-    if state.unknown.len() < 1000 && state.unknown.insert(model.into()) {
+    if !policy::forbids(Rule::ModelPrices) && state.is_worth(model, Time::now()) {
         look(app, &mut state, table.clone());
     }
 }
 
 fn look(app: &'static App, state: &mut State, known: Arc<Table>) {
-    // A source that is away is not asked again and again.
-    if state.asked + HOUR > Time::now() || policy::forbids(Rule::ModelPrices) {
-        return;
-    }
-    state.asked = Time::now();
+    let Some(source) = SOURCE.as_deref().filter(|_| !policy::forbids(Rule::ModelPrices)) else { return };
+    state.is_looking = true;
     tokio::spawn(async move {
-        match fetch(&known).await {
+        let fetched = fetch(source, &known).await;
+        let mut state = app.prices.0.lock();
+        state.is_looking = false;
+        match fetched {
             Ok(table) => {
                 let text = serde_json::to_string(&table).expect("a table serialises");
                 if let Err(error) = write_whole(&app.dir.join(KEPT), text) {
                     log!("prices: could not be kept: {error}");
                 }
-                app.prices.0.lock().table = Some(Arc::new(table.with_shipped()));
+                log!(Info, "prices: those of {} models, from {source}", table.models.len());
+                (state.table, state.failed) = (Some(Arc::new(table.with_shipped())), Time::default());
             }
-            Err(error) => log!("prices: {error:#}"),
+            Err(error) => {
+                log!("prices: {error:#}");
+                state.failed = Time::now();
+            }
         }
     });
 }
 
-async fn fetch(known: &Table) -> anyhow::Result<Table> {
-    let mut request = Request::get(SOURCE).header(USER_AGENT, "boite");
-    if let Some(tag) = &known.tag {
+async fn fetch(source: &str, known: &Table) -> anyhow::Result<Table> {
+    let mut request = Request::get(source).header(USER_AGENT, "boite");
+    if let Some(tag) = known.tag.as_ref().filter(|_| known.source == source) {
         request = request.header(IF_NONE_MATCH, tag);
     }
     let answer = web::send(request.body(vec![])?).await?;
     if answer.status() == StatusCode::NOT_MODIFIED {
         return Ok(Table { at: Time::now(), ..known.clone() });
     }
-    ensure!(answer.status().is_success(), "{SOURCE} answers {}", answer.status());
+    ensure!(answer.status().is_success(), "{source} answers {}", answer.status());
     let tag = answer.headers().get(ETAG).and_then(|tag| tag.to_str().ok()).map(Into::into);
-    Ok(Table { source: SOURCE.into(), at: Time::now(), tag, models: reduce(answer.body())? })
+    let (models, shipped) = (reduce(answer.body())?, Table::shipped().models);
+    let there = shipped.keys().filter(|name| models.contains_key(*name)).count();
+    ensure!(there * 2 >= shipped.len(), "{source} has only {there} of the {} models of this build", shipped.len());
+    Ok(Table { source: source.into(), at: Time::now(), tag, models })
 }
 
 /// What is worth keeping of the whole list, which has every seller of every model.
@@ -144,7 +183,7 @@ fn reduce(list: &[u8]) -> anyhow::Result<BTreeMap<String, Rate>> {
     for (place, maker) in MAKERS.iter().enumerate() {
         // The first two are always there, or it is something else that answered.
         let Some(maker) = list.get(maker) else {
-            ensure!(place > 1, "{SOURCE} says nothing of {maker}");
+            ensure!(place > 1, "the list says nothing of {maker}");
             continue;
         };
         for (name, model) in serde_json::from_str::<Maker>(maker.get()).context("another shape of list")?.models {
@@ -260,6 +299,19 @@ mod tests {
         let cost = |usage| Table::shipped().cost("claude-opus-5-5", &usage).unwrap();
         assert_eq!([usage, cached, long].map(|usage| cost(usage).0), [24.0, 5.2, 8.2]);
         assert_eq!([cached, long].map(|usage| cost(usage).1.rates.cache_write), [5.0, 8.0]);
+    }
+
+    #[test]
+    fn a_model_without_a_price_is_worth_one_look() {
+        let (mut state, now) = (State::default(), Time::now());
+        assert!(!state.is_worth("default", now) && !state.is_worth("", now));
+        assert!(state.is_worth("new", now));
+        // What comes too soon is worth one later.
+        assert!(!state.is_worth("newer", now + HOUR / 2) && state.is_worth("newer", now + HOUR));
+        assert!(!state.is_worth("new", now + HOUR * 3), "it was looked for");
+        state.failed = now + HOUR * 3;
+        assert!(!state.is_worth("newest", now + HOUR * 3) && !state.may_look(now + HOUR * 3));
+        assert!(state.is_worth("newest", now + HOUR * 4));
     }
 
     #[test]

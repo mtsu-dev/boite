@@ -81,8 +81,15 @@ pub struct Row {
     pub reported: u64,
     /// How many of them have a cost.
     pub priced: u64,
+    /// How many of those that said it come from an older Boite, which may have counted some tokens twice.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub estimated: u64,
     pub usage: Usage,
     pub price: Option<Price>,
+}
+
+fn is_none(count: &u64) -> bool {
+    *count == 0
 }
 
 /// The public price of a model, by the name it was found under.
