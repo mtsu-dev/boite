@@ -4,7 +4,11 @@
 //! On a trial the old Boite may still run beside this one. So whatever opens this machine to others, shares something or
 //! acts on what both have stays off until a person turns it on here, and the log says what that is.
 
-use super::{Import, JOURNAL, Mode, Old, is_here, is_new, mark, open, rows};
+use super::{
+    Import, JOURNAL, Mode, Old, journal,
+    marks::{is_here, is_new, mark},
+    rows,
+};
 use crate::{
     brain,
     devices::{self, Paired},
@@ -216,7 +220,7 @@ pub fn keys(Import { folder, mode }: Import, here: &Db, is_known: bool) -> anyho
 
 /// Those that push services know it by, if any device has its notifications.
 fn push_keys(folder: &Path) -> Result<Option<(String, String)>> {
-    let Some(db) = open(&folder.join(JOURNAL))? else { return Ok(None) };
+    let Some(db) = journal(&folder.join(JOURNAL))? else { return Ok(None) };
     let sql = "SELECT value ->> 'publicKey', value ->> 'privateKey' FROM settings WHERE key = 'web-push.keys'";
     let keys = db.query_row(sql, [], |row| Ok(row.get::<_, Option<_>>(0)?.zip(row.get(1)?))).optional()?;
     Ok(keys.flatten())

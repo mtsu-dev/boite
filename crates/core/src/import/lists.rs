@@ -1,6 +1,6 @@
 //! The accounts and the projects of the old Boite, and the names they have here.
 
-use super::{Old, is_new, rows};
+use super::{Old, marks::is_new, rows};
 use crate::{error::Result, incidents, projects, todos};
 use api::{
     AccountId, ProjectId, ThreadId, Time,

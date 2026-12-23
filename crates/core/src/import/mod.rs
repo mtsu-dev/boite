@@ -14,9 +14,11 @@
 mod archive;
 mod beside;
 mod coming;
+mod disk;
 pub mod keeper;
 mod lists;
 mod machine;
+mod marks;
 mod messages;
 mod mochi;
 mod next;
@@ -24,28 +26,29 @@ mod older;
 mod rows;
 mod servers;
 mod starting;
+mod trash;
 
 pub use coming::{Coming, holds, is_coming};
 pub use machine::keys;
+pub use trash::{complete, wake};
 
 use crate::{
     App,
     error::{Error, Result, log, refuse},
     messages::remove_all,
-    projects, speech,
-    store::{Db, Tx},
-    turns,
+    projects, speech, turns,
 };
 use api::{AccountId, ProjectId, ThreadId, Time, threads::Thread, turns::Turn};
+use disk::is_full;
+use marks::{DONE, is_due, is_here, mark, moved, without_words};
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Params};
 use serde::de::DeserializeOwned;
 use starting::Starting;
 use std::{
     cell::Cell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fmt::Display,
-    fs,
-    io::{self, ErrorKind},
+    fs, io,
     path::{Path, PathBuf},
     thread::Builder,
     time::{Duration, Instant},
@@ -55,8 +58,6 @@ use tokio::runtime::Handle;
 /// The first version of the old journal whose rows still mean what they do today. What later ones added has a
 /// [stand-in](older).
 const OLDEST: i64 = 27;
-/// The document that says which old journal is here whole, and which build brought it in: a later one may read more.
-const DONE: &str = "imported";
 
 /// The Boite that this one takes over from.
 #[derive(Clone, Copy)]
@@ -111,10 +112,10 @@ pub struct Old {
 impl Old {
     /// Opens the journal in the data folder of the old Boite, and brings in all but its conversations. There is nothing
     /// to do when all of it is here.
-    pub fn open(app: &'static App, Import { folder, mode }: Import) -> Result<Option<Self>> {
+    fn open(app: &'static App, Import { folder, mode }: Import) -> Result<Option<Self>> {
         let path = folder.join(JOURNAL);
         let (goes_on, is_known) = (mode == Mode::Next, app.read(|view| is_here(view))?);
-        let db = match open(&path) {
+        let db = match journal(&path) {
             Ok(Some(db)) => db,
             // The Boite that made it never began.
             Ok(None) if goes_on => return Ok(None),
@@ -126,10 +127,7 @@ impl Old {
             }
             Err(error) => return Err(error),
         };
-        let (accounts, projects, left, gone) = Default::default();
-        let (logged, said, unread, starting) = Default::default();
-        let folder = folder.into();
-        let mut old = Self { app, folder, mode, db, accounts, projects, left, logged, said, unread, gone, starting };
+        let mut old = Self::of(app, folder, mode, db);
         if goes_on && app.read(|view| view.document::<Option<Whole>>(DONE))? == Some(old.whole()?) {
             return Ok(None);
         }
@@ -151,6 +149,13 @@ impl Old {
             old.outlines()?;
         }
         Ok(Some(old))
+    }
+
+    fn of(app: &'static App, folder: &Path, mode: Mode, db: Connection) -> Self {
+        let (accounts, projects, left, gone) = Default::default();
+        let (logged, said, unread, starting) = Default::default();
+        let folder = folder.into();
+        Self { app, folder, mode, db, accounts, projects, left, logged, said, unread, gone, starting }
     }
 
     fn goes_on(&self) -> bool {
@@ -233,38 +238,17 @@ impl Old {
         Ok(())
     }
 
-    /// Brings in the conversations, on a thread of its own.
-    pub fn start(mut self) -> Result<()> {
-        self.starting = None;
-        // What goes on once it is here is work for the threads of the core.
-        let (app, core) = (self.app, Handle::current());
-        if self.goes_on() {
-            let core = core.clone();
-            // A project on a disk that does not answer holds up nothing else.
-            let find = move || {
-                let _core = core.enter();
-                if let Err(error) = projects::find_icons(app) {
-                    log!("import: the marks of the projects: {error:?}");
-                }
-            };
-            Builder::new().name("icons".into()).spawn(find)?;
+    fn bring_all(self) {
+        let started = Instant::now();
+        match if self.goes_on() { self.follow() } else { self.conversations() } {
+            Ok(brought) => log!(
+                "import: {brought} conversations with {} messages in {:.0?}, {} things could not be read",
+                self.said.get(),
+                started.elapsed(),
+                self.unread.get()
+            ),
+            Err(error) => log!("import: it stopped, and goes on the next time: {error:?}"),
         }
-        let bring = move || {
-            let (_core, _bringing) = (core.enter(), app.coming.begins());
-            let started = Instant::now();
-            let conversations = if self.goes_on() { self.follow() } else { self.conversations() };
-            match conversations {
-                Ok(brought) => log!(
-                    "import: {brought} conversations with {} messages in {:.0?}, {} things could not be read",
-                    self.said.get(),
-                    started.elapsed(),
-                    self.unread.get()
-                ),
-                Err(error) => log!("import: it stopped, and goes on the next time: {error:?}"),
-            }
-        };
-        Builder::new().name("import".into()).spawn(bring)?;
-        Ok(())
     }
 
     /// Says how many came in.
@@ -335,16 +319,61 @@ impl Old {
     }
 }
 
-/// Whether the disk takes nothing more, which is no fault of what was to be written.
-fn is_full(error: &io::Error) -> bool {
-    matches!(error.kind(), ErrorKind::StorageFull | ErrorKind::QuotaExceeded | ErrorKind::ReadOnlyFilesystem)
+/// Opens what this one takes over, and brings in what is there before the core serves. Without that journal, or with all
+/// of it, there may still be conversations whose words are only there.
+pub fn open(app: &'static App, import: Option<Import>) -> Result<Option<Old>> {
+    let old = import.map(|import| Old::open(app, import)).transpose()?.flatten();
+    if old.is_none() {
+        let (mut left, asleep) = app.read(|view| without_words(view))?;
+        // One that lives goes on without its words when nobody has them any more.
+        if !left.is_empty()
+            && let Err(error) = Old::again(app)
+        {
+            log!("import: {} conversations go on without what was said before: {error:?}", left.len());
+            left.clear();
+        }
+        app.coming.expect(left.into_iter().collect(), HashSet::new(), asleep);
+    }
+    Ok(old)
+}
+
+/// Brings in the conversations, on a thread of its own.
+pub fn start(app: &'static App, mut old: Option<Old>) -> Result<()> {
+    if old.is_none() && app.coming.is_empty() && app.coming.asleep() == 0 {
+        return Ok(());
+    }
+    // What goes on once it is here is work for the threads of the core.
+    let core = Handle::current();
+    if let Some(old) = &mut old {
+        old.starting = None;
+        if old.goes_on() {
+            let core = core.clone();
+            // A project on a disk that does not answer holds up nothing else.
+            let find = move || {
+                let _core = core.enter();
+                if let Err(error) = projects::find_icons(app) {
+                    log!("import: the marks of the projects: {error:?}");
+                }
+            };
+            Builder::new().name("icons".into()).spawn(find)?;
+        }
+    }
+    let bring = move || {
+        let (_core, _bringing) = (core.enter(), app.coming.begins());
+        if let Some(old) = old {
+            old.bring_all();
+        }
+        trash::serve(app);
+    };
+    Builder::new().name("import".into()).spawn(bring)?;
+    Ok(())
 }
 
 /// The last thing that happened in an old journal, and the build that brought it in.
 type Whole = (i64, String);
 
 /// None for one that nothing was ever written in.
-fn open(path: &Path) -> Result<Option<Connection>> {
+fn journal(path: &Path) -> Result<Option<Connection>> {
     let open = || {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         db.busy_timeout(Duration::from_secs(5))?;
@@ -359,39 +388,4 @@ fn open(path: &Path) -> Result<Option<Connection>> {
         Err(error) => refuse!("{} cannot be read: {}", path.display(), Error::into_anyhow(error)),
         open => open,
     }
-}
-
-/// Whether the machine is here, for a person who works here since.
-fn is_here(db: &Db) -> Result<bool> {
-    Ok(came(db, "settings")?.is_some())
-}
-
-/// The document that says up to when something came in. It outlives that: what a person removed here does not come back.
-fn mark(what: impl Display) -> String {
-    format!("imported:{what}")
-}
-
-/// Whether this never came in, for what does so once. From here on it has.
-fn is_new(tx: &mut Tx, what: impl Display) -> Result<bool> {
-    let (mark, now) = (mark(what), tx.now);
-    let is_new = tx.document::<Option<Time>>(&mark)?.is_none();
-    if is_new {
-        tx.put_document(&mark, &now)?;
-    }
-    Ok(is_new)
-}
-
-fn came(db: &Db, what: impl Display) -> Result<Option<Time>> {
-    db.document(&mark(what))
-}
-
-/// When a conversation that is here last changed.
-fn moved(db: &Db, id: ThreadId) -> Result<Option<Time>> {
-    Ok(db.find::<Thread>(id)?.map(|here| here.updated_at))
-}
-
-/// Whether there is something to bring in: it never came, or it went on there and not here.
-fn is_due(db: &Db, what: impl Display, here: Option<Time>, there: Time) -> Result<bool> {
-    let came = came(db, what)?;
-    Ok(came == here && came < Some(there))
 }

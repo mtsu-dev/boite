@@ -1,6 +1,6 @@
 //! What was said in a conversation, on its way in.
 
-use super::{Old, is_full, rows};
+use super::{Old, disk::is_full, rows, trash::is_known};
 use crate::{
     attachments::{self, Stored},
     error::{Error, Result},
@@ -73,12 +73,12 @@ impl Old {
             bytes += said.parts.iter().map(Kept::len).sum::<usize>();
             step.push(said);
             if step.len() == MESSAGES || bytes > BYTES {
-                self.write(&step, bytes)?;
+                self.write(id, &step, bytes)?;
                 (step, bytes) = (vec![], 0);
                 self.give_way()?;
             }
         }
-        self.write(&step, bytes)?;
+        self.write(id, &step, bytes)?;
         Ok(last)
     }
 
@@ -186,8 +186,11 @@ impl Old {
         only(&only(&self.folder.join("attachments").join("large").join(id))?)
     }
 
-    fn write(&self, step: &[Said], bytes: usize) -> Result<()> {
+    fn write(&self, id: ThreadId, step: &[Said], bytes: usize) -> Result<()> {
         self.app.write(|tx| {
+            if self.goes_on() && !is_known(tx, id)? {
+                return Ok(());
+            }
             for Said { place, head, parts } in step {
                 let before = self.goes_on().then(|| BEFORE + place);
                 let sql = "INSERT INTO messages (seq, data) VALUES (?1, ?2)";

@@ -11,7 +11,7 @@ use crate::{
     App, attachments,
     disk::write_whole,
     error::{Error, Result, log},
-    messages,
+    import, messages,
     store::Tx,
     threads, turns,
 };
@@ -65,7 +65,13 @@ fn work(app: &'static App, unlinked: Option<u32>) -> Result<()> {
             if !is_wanted()? {
                 break;
             }
-            step(app, old.len() - index, || put_away(app, one));
+            step(app, old.len() - index, || {
+                // Its words may be with the Boite before this one still. They are not worth fetching to be erased.
+                if one.deleted.is_some() && !is_due(one.deleted, policy.deleted_erase_days) {
+                    import::complete(app, one.thread.id)?;
+                }
+                put_away(app, one)
+            });
         }
         for folder in folders(app) {
             if !is_wanted()? {

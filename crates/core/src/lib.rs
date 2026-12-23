@@ -112,7 +112,7 @@ use error::{Error, Result};
 use find::Names;
 use host::{Host, Status};
 use hub::Hub;
-use import::{Coming, Import, Old};
+use import::{Coming, Import};
 use keys::Keys;
 use parking_lot::Mutex;
 use prices::Prices;
@@ -302,7 +302,7 @@ impl App {
         mcp::start(self)?;
         speech::open(self);
         // Its accounts first: an agent that has one needs no other.
-        let old = import.map(|import| Old::open(self, import)).transpose()?.flatten();
+        let old = import::open(self, import)?;
         providers::reload(self)?;
         let survivors = terminals::recover(self, survivors)?;
         let survivors = desktop::recover(self, survivors)?;
@@ -326,7 +326,7 @@ impl App {
         moves::start(self)?;
         timers::start(self)?;
         mochis::triggers::files::follow(self);
-        old.map_or(Ok(()), Old::start)
+        import::start(self, old)
     }
 }
 

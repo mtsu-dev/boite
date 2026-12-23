@@ -1,7 +1,10 @@
 //! The conversations that the old Boite packed. They are read where they are, under one more name: nothing is copied
 //! where the disk allows that, and nothing is taken from it. Each comes once: what a person erases here stays away.
 
-use super::{Old, came, is_new};
+use super::{
+    Old,
+    marks::{came, is_new},
+};
 use crate::{
     error::Result,
     transcripts::{self, About, Session},
@@ -146,7 +149,7 @@ mod tests {
             assert!(share(cut, &to, || true).is_err() && !to.exists(), "half a file is none");
         }
         let full = share(cut, &to, || false).unwrap_err();
-        assert!(super::super::is_full(&full), "nobody waits for it, so it leaves the disk some room: {full}");
+        assert!(crate::import::disk::is_full(&full), "nobody waits for it, so it leaves the disk some room: {full}");
         fs::write(folder.join("whole"), "all of it").unwrap();
         copy(&folder.join("whole"), &to).unwrap();
         assert_eq!(fs::read_to_string(&to).unwrap(), "all of it", "over what was left of the last try");

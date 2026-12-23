@@ -1,14 +1,14 @@
 //! Conversations put away: archived, done, or deleted until they are gone for good.
 //!
 //! A deleted one leaves the `threads` table for `trash`, so nothing else has to know that it exists. What was said in it
-//! stays in place until [`tidy`] finds that its time has come.
+//! stays in place until [`tidy`] finds that its time has come: here, or in the journal of the Boite before this one.
 
 use super::{family, new::created, refuse_busy, row, shown};
 use crate::{
     artifacts::previews,
     asks, attachments, browser, checkpoints, council, desktop,
     error::{Error, Result, refuse},
-    goals, incognito, messages, moves, secrets,
+    goals, import, incognito, messages, moves, secrets,
     settings::settings,
     store::{Tx, View},
     team::far,
@@ -188,6 +188,7 @@ pub fn restore(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<
         tx.put(thread)?;
         counted(tx, thread);
         created(tx, thread)?;
+        import::wake(tx, thread.id)?;
     }
     tx.emit(&DeletionsUpdated {});
     row(tx, root)
@@ -245,6 +246,7 @@ pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     usage::keep(tx, thread)?;
     erase(tx, thread)?;
     tx.execute("DELETE FROM trash WHERE id = ?1", [thread])?;
+    tx.then(move |app| app.coming.forget(thread));
     tx.emit(&Removed { thread_id: thread, undoable: None });
     tx.emit(&DeletionsUpdated {});
     Ok(())
