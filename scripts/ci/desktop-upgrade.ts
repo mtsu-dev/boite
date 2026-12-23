@@ -180,9 +180,18 @@ function journal(): string {
   return files.filter(({ length }) => length > 0).map(file => `${createHash('sha256').update(file).digest('hex').slice(0, 16)} (${file.length} bytes)`).join(' + ');
 }
 
+/** Whether it is still that process: Windows soon gives a number to another one. */
+async function isStill([pid, command]: [number, string]): Promise<boolean> {
+  return isRunning(pid) && (!windows || (await windowsProcessTree(pid)).some(one => one.ProcessId === pid && (one.CommandLine ?? one.Name) === command));
+}
+
 async function gone(old: Map<number, string>, wait = 10): Promise<string> {
-  let left = [...old].filter(([pid]) => isRunning(pid));
-  for (const deadline = Date.now() + wait * 1000; left.length > 0 && Date.now() < deadline; left = left.filter(([pid]) => isRunning(pid))) await Bun.sleep(100);
+  let left = [...old];
+  for (const deadline = Date.now() + wait * 1000; ; await Bun.sleep(100)) {
+    const still = await Promise.all(left.map(isStill));
+    left = left.filter((_, index) => still[index]);
+    if (left.length === 0 || Date.now() >= deadline) break;
+  }
   if (left.length > 0) throw new Error(`of ${old.size} these are left after ${wait} seconds: ${left.map(([pid, command]) => `${pid} ${command.slice(0, 200)}`).join('; ')}`);
   return `none of the ${old.size} runs`;
 }
