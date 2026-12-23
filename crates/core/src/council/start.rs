@@ -132,10 +132,10 @@ fn read(asked: StartParams) -> Result<Asked> {
 fn may_start(db: &Db, thread: ThreadId) -> Result<Thread> {
     let thread = db.get::<Thread>(thread)?;
     if thread.council_id.is_some() {
-        refuse!("a council salon cannot start a council");
+        refuse!({ "threadId": thread.id }, "a council salon cannot start a council");
     }
     if team::is_child(db, &thread)? {
-        refuse!("a subagent cannot start a council; ask its parent");
+        refuse!({ "threadId": thread.id }, "a subagent cannot start a council; ask its parent");
     }
     may_ask(db, &thread, "a council")?;
     Ok(thread)
@@ -144,14 +144,14 @@ fn may_start(db: &Db, thread: ThreadId) -> Result<Thread> {
 /// Refuses `what` to a conversation whose agent could not read the answers.
 pub fn may_ask(db: &Db, parent: &Thread, what: &str) -> Result<()> {
     if parent.archived {
-        refuse!("the thread that asks for {what} is archived");
+        refuse!({ "threadId": parent.id }, "the thread that asks for {what} is archived");
     }
     moves::refuse_locked(parent)?;
     if !team::is_on(db, parent.id)? {
         refuse!("{}", team::OFF);
     }
     if team::paused(db, parent.id)?.is_some() {
-        refuse!("this conversation's subagents are paused; resume them before {what}");
+        refuse!({ "threadId": parent.id }, "this conversation's subagents are paused; resume them before {what}");
     }
     Ok(())
 }

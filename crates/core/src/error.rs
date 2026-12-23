@@ -181,7 +181,7 @@ fn named_by(id: &str) -> Option<(&'static str, &'static str)> {
         "qst" => ("questionId", "question"),
         "ses" => ("sessionId", "session"),
         "wfr" => ("runId", "run"),
-        "cnl" => ("channelId", "channel"),
+        "cnl" => ("councilId", "council"),
         _ => return None,
     })
 }

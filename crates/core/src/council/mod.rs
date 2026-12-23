@@ -63,7 +63,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<CloseRound>(|tx, CouncilParams { council_id }| {
         let council = find(tx, &council_id)?;
         if council.status != Status::Running {
-            refuse!("no round is under way");
+            refuse!({ "councilId": council.id, "status": council.status }, "no round is under way");
         }
         close(tx, council, "closed early")
     });
@@ -331,14 +331,17 @@ pub fn take_over(tx: &mut Tx, mut council: Council, said: &[Post], why: Option<&
 
 fn find(db: &Db, id: &str) -> Result<Council> {
     let found = id.parse::<CouncilId>().ok().map(|id| db.find::<Council>(id)).transpose()?.flatten();
-    found.ok_or_else(|| Error::NotFound(format!("council {id} not found; boite delegate list shows those of a thread")))
+    found.ok_or_else(|| {
+        let why = format!("council {id} not found; boite delegate list shows those of a thread");
+        Error::Gone(why, json!({ "councilId": id }))
+    })
 }
 
 /// A council that the caller may use.
 fn own(db: &Db, caller: Caller, id: &str) -> Result<Council> {
     let council = find(db, id)?;
     if matches!(caller, Caller::Agent(thread) if thread != council.parent_thread_id) {
-        refuse!("a council answers only the thread that started it");
+        refuse!({ "councilId": council.id }, "a council answers only the thread that started it");
     }
     Ok(council)
 }
@@ -360,7 +363,8 @@ fn again(tx: &mut Tx, asked: AgainParams) -> Result<Council> {
     };
     let (changes, wanted) = (text("changes", &asked.changes)?, text("request", &asked.request)?);
     if asked.send_changes && changes.is_none() {
-        return Err(Error::Invalid("sendChanges: nothing to send; say what changed".into()));
+        let why = "sendChanges: nothing to send; say what changed".into();
+        return Err(Error::Wrong(why, json!({ "field": "changes" })));
     }
     let said = json!([changes, wanted, asked.send_changes]);
     let request = asked.request_id.as_deref().map(|name| Request::new(id, name, &said)).transpose()?;
@@ -371,14 +375,22 @@ fn again(tx: &mut Tx, asked: AgainParams) -> Result<Council> {
     }
     match council.status {
         Status::Running => {
-            refuse!("round {round} of council {id} is still running; its answers come back as a message")
+            refuse!(
+                { "councilId": id, "status": council.status },
+                "round {round} of council {id} is still running; its answers come back as a message"
+            )
         }
         Status::Waiting if !council.delivered => refuse!(
+            { "councilId": id, "status": council.status },
             "the answers of round {round} have not reached the thread yet: end your turn to receive them, then ask \
              again"
         ),
         Status::Waiting => {}
-        over => refuse!("council {id} is over ({}); start a new one with boite delegate council", over.word()),
+        over => refuse!(
+            { "councilId": id, "status": over },
+            "council {id} is over ({}); start a new one with boite delegate council",
+            over.word()
+        ),
     }
     start::may_ask(tx, &tx.get(council.parent_thread_id)?, "a new round")?;
     if let Some(request) = request {

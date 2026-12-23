@@ -183,6 +183,7 @@ async fn an_answer_too_long_for_the_letter_is_read_whole_with_the_command_it_nam
     assert!(!letter.contains("One more round"), "{letter}");
     assert_eq!(council.status, Status::Done);
     let whole = letter.lines().find_map(|line| line.strip_prefix("Whole answer: boite delegate result ")).unwrap();
+    core.rests(id).await;
     core.turn(id, &format!("/run boite delegate result {whole} 12000")).await;
     holds(&core.last_words(id).await, &["End your answer with one line of its own", "\nnext offset: complete\n"]);
     core.stop().await;
@@ -252,6 +253,7 @@ async fn a_round_waits_for_answers_and_the_owner_ends_it_without_the_last_one() 
     let folder = Folder::new();
     let mut core = start(&folder).await;
     let id = core.thread(&folder).await.id;
+    let first = core.turn(id, "First").await;
     let council = convene(
         &core,
         id,
@@ -272,6 +274,8 @@ async fn a_round_waits_for_answers_and_the_owner_ends_it_without_the_last_one() 
             "ONE has no read-only mode and asks no permission: it could change files.",
         ]
     );
+    let card = core.messages(id).await.pop().expect("its card");
+    assert_eq!((card.head.turn_id, &json!(card.parts[0])["councilId"]), (first.id, &json!(council.id)));
     let is_last = |council: &Council| council.members.iter().filter(|member| member.pending).count() == 1;
     let late = when(&mut core, &council, is_last).await;
     assert!(late.members[1].pending);
@@ -298,6 +302,8 @@ async fn a_round_waits_for_answers_and_the_owner_ends_it_without_the_last_one() 
     );
     let heard = core.heard();
     assert!(!heard.iter().any(|told| told.is::<Requested>() || told.is::<Asked>()), "nobody is asked anything");
+    let read: Turn = serde_json::from_value(core.open(id).await["turns"][1].clone()).unwrap();
+    assert_eq!(read.execution.opens_request, Some(true), "the time at rest before the council is nobody's work");
     assert_eq!(core.refused::<CloseRound>(json!({ "councilId": council.id })).await.message, "no round is under way");
 
     // The one that was late is asked again, and what stops the subagents stops the round.
@@ -371,8 +377,9 @@ async fn a_council_is_what_was_asked_for_or_there_is_none() {
     let council = core.ask::<Start>(twice.clone()).await;
     assert_eq!(core.ask::<Start>(twice.clone()).await.id, council.id);
     twice["request"] = "Another?".into();
-    let other = core.refused::<Start>(twice).await.message;
-    assert_eq!(other, "requestId already used for different content");
+    let other = core.refused::<Start>(twice).await;
+    assert_eq!(other.message, "requestId already used for different content");
+    assert_eq!(other.data.unwrap()["field"], "requestId");
     let names: Vec<_> = council.members.iter().map(|member| &*member.name).collect();
     assert_eq!(names, ["Echo", "Echo 2"]);
     told(&mut core, &council, 1).await;
@@ -381,10 +388,14 @@ async fn a_council_is_what_was_asked_for_or_there_is_none() {
     core.hear::<turns::Finished>(|event| event.0.thread_id == child).await;
     holds(&core.last_words(child).await, &["a subagent cannot start a council; ask its parent"]);
     let salon = json!({ "threadId": council.salon_thread_id, "prompt": "hello" });
-    let refusal = core.refused::<turns::Start>(salon).await.message;
-    assert!(refusal.contains("salon"), "{refusal}");
-    let unknown = core.refused::<Stop>(json!({ "councilId": "cnl_none" })).await.message;
-    assert_eq!(unknown, "council cnl_none not found; boite delegate list shows those of a thread");
+    let refusal = core.refused::<turns::Start>(salon).await;
+    assert!(refusal.message.contains("salon"), "{refusal:?}");
+    assert_eq!(refusal.data, Some(json!({ "threadId": council.salon_thread_id })));
+    let unknown = core.refused::<Stop>(json!({ "councilId": "cnl_none" })).await;
+    assert_eq!(unknown.message, "council cnl_none not found; boite delegate list shows those of a thread");
+    assert_eq!(unknown.data, Some(json!({ "councilId": "cnl_none" })));
+    let late = core.refused::<CloseRound>(json!({ "councilId": council.id })).await;
+    assert_eq!(late.data, Some(json!({ "councilId": council.id, "status": "waiting" })), "{}", late.message);
 
     // It leaves with the conversation that started it.
     core.ask::<Again>(json!({ "councilId": council.id, "request": "/hear" })).await;
