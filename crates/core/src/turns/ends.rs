@@ -8,7 +8,7 @@
 
 use super::{active, add, alone::read_letters, compact, has_running, limited, new_turn, pause, pump, resume};
 use crate::{
-    accounts::set_status, agent, artifacts::answers, asks, background, checkpoints, error::Result, gateway, goals,
+    accounts::set_status, agent, artifacts::answers, asks, background, browser, checkpoints, error::Result, gateway, goals,
     logs, messages, mochis, moves, pulls, push, secrets, store::Tx, team, titles,
 };
 use agents::{Failure, Outcome};
@@ -132,6 +132,7 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         logs::turn(&ended);
         app.providers.ended.notify_waiters();
     });
+    browser::turn_ends(tx, turn.thread_id);
     tx.emit(&Finished(turn.clone()));
 
     let rest = active(tx, thread)?;

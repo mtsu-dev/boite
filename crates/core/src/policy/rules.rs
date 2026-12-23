@@ -217,7 +217,7 @@ impl Rules {
     }
 
     pub fn refusal_of(&self, what: &str, rule: Rule) -> Error {
-        let message = format!("{what} is blocked by your organization's policy, rule {rule} in {}.", self.file);
+        let message = format!("{what} is blocked by your organization's policy, key {rule} in {}.", self.file);
         let mut data = json!(self.block(rule));
         if matches!(rule, Rule::ProvidersAllow | Rule::ProvidersDeny) {
             data["disabled"] = json!(true);

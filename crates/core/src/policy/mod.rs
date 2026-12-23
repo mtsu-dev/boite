@@ -24,10 +24,14 @@ use tokio::{
 
 pub use rules::{Rules, read};
 
-const CLOSED: [(&str, Rule); 25] = [
+const CLOSED: [(&str, Rule); 29] = [
     ("browser.command", Rule::AgentBrowser),
+    ("browser.hostAttach", Rule::AgentBrowser),
+    ("browser.hostReply", Rule::AgentBrowser),
+    ("browser.importCookies", Rule::AgentBrowser),
     ("browser.remoteFrame", Rule::AgentBrowser),
     ("browser.remoteInput", Rule::AgentBrowser),
+    ("browser.remotePasskeyCancel", Rule::AgentBrowser),
     ("browser.remoteSelection", Rule::AgentBrowser),
     ("browser.remoteStream", Rule::AgentBrowser),
     ("browser.remoteWatch", Rule::AgentBrowser),

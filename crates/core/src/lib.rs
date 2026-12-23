@@ -104,6 +104,8 @@ mod words;
 mod workflows;
 mod worktrees;
 
+pub use browser::{download_name, refusal as browser_refusal};
+
 use accounts::logins::Logins;
 use api::{ThreadId, gateway::Pools, git::GitStatus};
 use awake::Wake;

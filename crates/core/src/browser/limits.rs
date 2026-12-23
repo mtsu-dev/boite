@@ -1,61 +1,105 @@
 //! What an action may ask for: a client can send anything, and a page should not be handed all of it.
 
 use crate::error::{Result, refuse};
-use api::browser::{Action, Gesture, Point};
-use std::{fmt::Display, ops::RangeInclusive};
+use api::browser::{Action, Decision, Modifier, Property};
+use serde_json::json;
+use std::ops::RangeInclusive;
 
-const TARGET: usize = 4000;
-const TEXT: usize = 20_000;
-const SCRIPT: usize = 32_000;
-const ADDRESS: usize = 16_384;
 /// The sides of a page, in its own pixels.
 const SIDES: RangeInclusive<u64> = 240..=3840;
 const WAITS: RangeInclusive<u64> = 100..=15_000;
+const KEYS: [&str; 15] = [
+    "Enter", "Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End",
+    "PageUp", "PageDown", "Space", "Insert",
+];
+const HOLDS: [&str; 6] = ["Control+", "Ctrl+", "Alt+", "Shift+", "Meta+", "Cmd+"];
+const ELEMENT: &str = "browser selector must contain 1 to 4000 characters";
+
+/// Refuses in these words what is not so.
+macro_rules! need {
+    ($is:expr, $($why:tt)+) => {
+        if !$is {
+            refuse!($($why)+);
+        }
+    };
+}
+
+mod gestures;
+mod kept;
+
+pub use gestures::{check_gesture, check_view};
+pub use kept::{check_cookies, check_profile, is_request};
 
 pub fn check(action: &Action) -> Result<()> {
     match action {
-        Action::Open { url, .. } | Action::Navigate { url } => page(url),
-        Action::ProfileAdd { name } if name.trim().is_empty() => refuse!("name must say how the profile is called."),
-        Action::ProfileAdd { name } => short("name", name, 40),
+        Action::Open { url, profile, .. } => {
+            need!(is_page(url), "browser url must be an absolute HTTP or HTTPS address");
+            need!(
+                profile.as_deref().is_none_or(is_named),
+                "browser profile must be a profile name or id of 1 to 40 characters, default or private"
+            );
+        }
+        Action::Navigate { url } => need!(is_page(url), "browser url must be an absolute HTTP or HTTPS address"),
+        Action::ProfileAdd { name } => need!(
+            is_named(name) && !name.contains(char::is_control) && !["default", "private"].contains(&name.trim().to_lowercase().as_str()),
+            "a browser profile name is 1 to 40 characters other than default or private"
+        ),
+        Action::ProfileSwitch { profile } => {
+            need!(is_named(profile), "choose a browser profile from browser profiles");
+        }
         Action::Click(click) => {
-            within("count", click.count, 1..=3)?;
-            target(&click.selector)
+            need!(matches!(click.count, None | Some(1 | 2)), "browser click count must be 1 or 2");
+            let twice = |(at, key): (usize, &Modifier)| click.modifiers[..at].contains(key);
+            need!(
+                !click.modifiers.iter().enumerate().any(twice),
+                "browser click modifiers must be distinct keys among alt, control, meta, shift"
+            );
+            need!(has(&click.selector, 4000), "{ELEMENT}");
         }
         Action::Hover { selector }
         | Action::Focus { selector }
         | Action::Scrollintoview { selector }
         | Action::Check { selector, .. }
-        | Action::Uncheck { selector, .. } => target(selector),
-        Action::Fill { selector, text } | Action::Type { selector, text } => {
-            target(selector)?;
-            short("text", text, TEXT)
+        | Action::Uncheck { selector, .. } => need!(has(selector, 4000), "{ELEMENT}"),
+        Action::Fill { selector, text } | Action::Type { selector, text } => need!(
+            has(selector, 4000) && length(text) <= 20_000,
+            "browser fill needs a selector and at most 20000 text characters"
+        ),
+        Action::Select { selector, values } => need!(
+            has(selector, 4000) && (1..=50).contains(&values.len()) && values.iter().all(|value| length(value) <= 1000),
+            "browser select needs a selector and 1 to 50 values"
+        ),
+        Action::Press { key } => need!(
+            is_key(key),
+            "unsupported browser key {}: a character, F1 to F12 or {}, after optional Control+, Alt+, Shift+ or Meta+",
+            json!(key),
+            KEYS.join(", ")
+        ),
+        Action::Scroll { x, y, selector } => {
+            need!(selector.as_ref().is_none_or(|selector| has(selector, 4000)), "{ELEMENT}");
+            need!(
+                [x, y].iter().all(|way| way.abs() <= 100_000.0),
+                "browser scroll coordinates must be finite and within 100000 pixels"
+            );
         }
-        Action::Select { selector, values } => {
-            target(selector)?;
-            values.iter().try_for_each(|value| short("values", value, TEXT))
+        Action::Evaluate { expression } => {
+            need!(has(expression, 32_000), "browser expression must contain 1 to 32000 characters");
         }
-        Action::Press { key } => short("key", key, 100),
-        Action::Scroll { x, y, .. } if !x.is_finite() || !y.is_finite() => refuse!("x and y must be numbers."),
-        Action::Scroll { selector, .. } | Action::Get { selector, .. } => selector.as_deref().map_or(Ok(()), target),
-        Action::Snapshot(look) => {
-            within("depth", look.depth, 1..=50)?;
-            within("maxChars", look.max_chars, 500..=40_000)?;
-            look.selector.as_deref().map_or(Ok(()), target)
-        }
-        Action::Wait(wait) => {
-            within("timeoutMs", wait.timeout_ms, WAITS)?;
-            within("ms", wait.ms, 0..=*WAITS.end())?;
-            let texts = [("selector", &wait.selector), ("text", &wait.text), ("url", &wait.url), ("fn", &wait.r#fn)];
-            texts
-                .iter()
-                .filter_map(|(name, text)| Some((name, text.as_ref()?)))
-                .try_for_each(|(name, text)| short(name, text, TEXT))
-        }
-        Action::Evaluate { expression } => short("expression", expression, SCRIPT),
-        Action::Dialog { text: Some(text), .. } | Action::Network { filter: Some(text) } => short("text", text, TEXT),
-        Action::Resize { width, height } => size(*width, *height),
-        Action::DownloadWait { timeout_ms, .. } => within("timeoutMs", *timeout_ms, WAITS).map(drop),
-        Action::Unknown => refuse!("This Boite does not know this browser command."),
+        Action::Dialog { text: Some(text), decision } => need!(
+            *decision == Decision::Accept && length(text) <= 20_000,
+            "browser dialog text goes with accept and holds at most 20000 characters"
+        ),
+        Action::Resize { width, height } => size(*width, *height)?,
+        Action::Get { .. } | Action::Snapshot(_) | Action::Wait(_) => check_read(action)?,
+        Action::Network { filter } => need!(
+            filter.as_ref().is_none_or(|filter| has(filter, 200)),
+            "network --filter must contain 1 to 200 characters"
+        ),
+        Action::NetworkDetail { call_id } => need!(
+            call_id.strip_prefix('n').is_some_and(|number| (1..=7).contains(&number.len()) && digits(number)),
+            "a network call id comes from browser network, like n3"
+        ),
+        Action::Unknown => refuse!("unknown browser action"),
         Action::Status
         | Action::Profiles
         | Action::Activate
@@ -68,81 +112,112 @@ pub fn check(action: &Action) -> Result<()> {
         | Action::Preset { .. }
         | Action::Appearance { .. }
         | Action::Diagnostics { .. }
-        | Action::Network { .. }
-        | Action::NetworkDetail { .. }
         | Action::NetworkStop
         | Action::Downloads
-        | Action::DownloadRead { .. }
-        | Action::DownloadDiscard { .. }
-        | Action::Script(_) => Ok(()),
-    }
-}
-
-/// Points of a picture lie in it, and what is typed has an end.
-pub fn check_gesture(gesture: &Gesture) -> Result<()> {
-    let inside = |at: &Point| {
-        if !(0.0..=1.0).contains(&at.x) || !(0.0..=1.0).contains(&at.y) {
-            refuse!("x and y must be from 0 to 1: they are parts of the picture.");
-        }
-        Ok(())
-    };
-    match gesture {
-        Gesture::Tap { at, count, .. } => {
-            within("count", *count, 1..=3)?;
-            inside(at)
-        }
-        Gesture::Pointer { at, .. } | Gesture::Choose { at, .. } => inside(at),
-        Gesture::Drag { from, to, .. } => inside(from).and_then(|()| inside(to)),
-        Gesture::Text { text } => short("text", text, TEXT),
-        Gesture::Press { keys } => within("keys", Some(keys.len()), 1..=64).map(drop),
-        Gesture::Viewport { width, height, .. } => size(*width, *height),
-        Gesture::Scroll { x, y, at } => {
-            if !(x.abs() <= 2000.0 && y.abs() <= 2000.0) {
-                refuse!("x and y must be from -2000 to 2000 pixels.");
-            }
-            at.as_ref().map_or(Ok(()), inside)
-        }
-        Gesture::Navigate { url } => page(url),
-        Gesture::SelectAll
-        | Gesture::ResetViewport
-        | Gesture::Key { .. }
-        | Gesture::History { .. }
-        | Gesture::Reload => Ok(()),
-    }
-}
-
-fn page(url: &str) -> Result<()> {
-    if !url.starts_with("http://") && !url.starts_with("https://") {
-        refuse!("{url:?} is no address of a page: it begins with http:// or https://.");
-    }
-    short("url", url, ADDRESS)
-}
-
-fn size(width: u32, height: u32) -> Result<()> {
-    within("width", Some(width.into()), SIDES)?;
-    within("height", Some(height.into()), SIDES).map(drop)
-}
-
-fn target(selector: &str) -> Result<()> {
-    if selector.trim().is_empty() {
-        refuse!("selector must name an element: a ref such as @e3, a CSS selector, or text=Sign in.");
-    }
-    short("selector", selector, TARGET)
-}
-
-fn short(name: &str, text: &str, most: usize) -> Result<()> {
-    if text.chars().count() > most {
-        refuse!("{name} must have at most {most} characters.");
+        | Action::RecordingStop
+        | Action::Recipes
+        | Action::Script(_) => {}
+        of_kept => kept::check(of_kept)?,
     }
     Ok(())
 }
 
-/// What was given, if it was and is in there.
-pub fn within<T: Display + PartialOrd>(name: &str, given: Option<T>, range: RangeInclusive<T>) -> Result<Option<T>> {
-    match given {
-        Some(given) if !range.contains(&given) => {
-            refuse!("{name} must be from {} to {}, not {given}.", range.start(), range.end())
+/// What is read of a page and waited for in it.
+fn check_read(action: &Action) -> Result<()> {
+    match action {
+        Action::Get { what, selector, name } => {
+            use Property::{Attr, Box, Checked, Count, Enabled, Visible};
+            let is_of_one = selector.as_ref().is_some_and(|selector| has(selector, 4000));
+            need!(selector.is_none() || is_of_one, "{ELEMENT}");
+            if *what == Attr {
+                let is_whole = is_of_one && name.as_ref().is_some_and(|name| has(name, 200));
+                need!(is_whole, "browser get attr needs a selector and an attribute name");
+            }
+            let needs = matches!(what, Count | Visible | Enabled | Checked | Box);
+            need!(is_of_one || !needs, "browser get {} needs a selector", json!(what).as_str().unwrap_or_default());
         }
-        given => Ok(given),
+        Action::Snapshot(look) => {
+            let depth = look.depth.is_none_or(|depth| (1..=50).contains(&depth));
+            need!(depth, "snapshot depth must be an integer from 1 to 50");
+            let selector = look.selector.as_ref().is_none_or(|selector| has(selector, 4000));
+            need!(selector, "snapshot selector must contain 1 to 4000 characters");
+            let most = look.max_chars.is_none_or(|most| (500..=40_000).contains(&most));
+            need!(most, "snapshot maxChars must be an integer from 500 to 40000");
+        }
+        Action::Wait(wait) => {
+            need!(within(wait.timeout_ms, WAITS), "browser wait timeout must be an integer from 100 to 15000 ms");
+            let texts = [&wait.selector, &wait.text, &wait.url];
+            let conditions =
+                texts.iter().filter(|text| text.is_some()).count() + usize::from(wait.r#fn.is_some()) + usize::from(wait.load.is_some());
+            if wait.ms.is_some() {
+                need!(
+                    conditions == 0 && within(wait.ms, 0..=*WAITS.end()),
+                    "browser wait takes a delay from 0 to 15000 ms, or one condition"
+                );
+                return Ok(());
+            }
+            need!(
+                conditions == 1,
+                "browser wait needs exactly one condition: a selector, --text, --url, --fn or --load"
+            );
+            let script = wait.r#fn.as_ref().is_none_or(|script| has(script, 32_000));
+            need!(script, "browser wait --fn must contain 1 to 32000 characters");
+            let all = texts.into_iter().flatten().all(|text| has(text, 4000));
+            need!(all, "browser wait condition must contain 1 to 4000 characters");
+        }
+        _ => {}
     }
+    Ok(())
+}
+
+/// As the page of a client counts them.
+fn length(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+fn has(text: &str, most: usize) -> bool {
+    (1..=most).contains(&length(text))
+}
+
+fn within(given: Option<u64>, range: RangeInclusive<u64>) -> bool {
+    given.is_none_or(|given| range.contains(&given))
+}
+
+fn digits(text: &str) -> bool {
+    text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+pub fn is_page(url: &str) -> bool {
+    let rest = url.split_once("://").filter(|(scheme, _)| ["http", "https"].contains(&scheme.to_lowercase().as_str()));
+    let host = rest.map_or("", |(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or_default());
+    !host.is_empty() && length(url) <= 16_384 && !url.contains(char::is_whitespace)
+}
+
+pub fn is_tab(id: &str) -> bool {
+    let rest = id.strip_prefix("browser:").unwrap_or_default();
+    has(rest, 100) && rest.bytes().all(|byte| byte.is_ascii_alphanumeric() || b":-".contains(&byte))
+}
+
+fn is_named(profile: &str) -> bool {
+    (1..=40).contains(&profile.trim().chars().count())
+}
+
+fn is_key(key: &str) -> bool {
+    let mut key = key;
+    while let Some(rest) = HOLDS.iter().find_map(|held| key.strip_prefix(held)) {
+        if rest.is_empty() {
+            break;
+        }
+        key = rest;
+    }
+    let number = key.strip_prefix('F').and_then(|number| number.parse::<u8>().ok().filter(|_| !number.starts_with('0')));
+    let mut letters = key.chars();
+    let is_letter = matches!((letters.next(), letters.next()), (Some(letter), None) if !letter.is_whitespace());
+    KEYS.contains(&key) || is_letter || number.is_some_and(|number| (1..=12).contains(&number))
+}
+
+fn size(width: u32, height: u32) -> Result<()> {
+    let is_one = [width, height].iter().all(|side| SIDES.contains(&u64::from(*side)));
+    need!(is_one, "browser dimensions must be integers between 240 and 3840");
+    Ok(())
 }

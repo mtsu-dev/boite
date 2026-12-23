@@ -6,6 +6,7 @@ pub mod experiments;
 pub mod there;
 
 use crate::{
+    browser,
     error::{Error, Result, refuse},
     gateway,
     policy::{self, Rules},
@@ -150,6 +151,9 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
     asked::changed(tx)?;
     there::changed(tx, before, settings)?;
     threads::tidy(tx)?;
+    if json!(settings.browser_profiles) != json!(before.browser_profiles) {
+        browser::settled(tx);
+    }
     let kept = |settings: &Settings| json!([settings.transcript_storage, settings.thread_deletion_retention_days]);
     if kept(settings) == kept(before) { Ok(()) } else { transcripts::chosen(tx, Duration::ZERO) }
 }

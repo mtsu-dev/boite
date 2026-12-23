@@ -1,6 +1,6 @@
 //! Whoever watches a tab, and acts in it: its pictures on a socket of their own, and what a person does in them.
 
-use super::{Held, failed, limits::within, living};
+use super::{failed, limits, living, tabs::Held};
 use crate::{
     App,
     error::{Result, refuse},
@@ -11,7 +11,7 @@ use crate::{
 };
 use ::browser::Picture;
 use api::{
-    DONE, Done, ThreadId, Time,
+    Audience, DONE, Done, ThreadId, Time,
     browser::{
         self, FrameAnswer, FrameParams, Gesture, InputAnswer, InputParams, STREAM, SelectionAnswer, SelectionParams,
         StreamAsked, StreamParams, StreamPath, StreamTold, WatchParams, stream_close,
@@ -21,6 +21,7 @@ use base64::prelude::{BASE64_STANDARD, Engine};
 use futures_util::{SinkExt, StreamExt};
 use hyper::{Request, Response, StatusCode, body::Incoming};
 use std::{
+    collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     time::{Duration, Instant},
 };
@@ -41,13 +42,16 @@ const FIRST: Duration = Duration::from_secs(5);
 /// How often a viewer is asked whether it still is there, and how long its silence may last.
 const PING: Duration = Duration::from_secs(25);
 const SILENCE: Duration = Duration::from_secs(70);
-/// How long a tab is of the person who acts in it, after the last thing they did.
-const HOLD: Duration = Duration::from_secs(15);
+/// Of all clients together.
+const VIEWERS: usize = 32;
+/// How soon a client that asks for each picture may ask for the next.
+const APART: Duration = Duration::from_millis(120);
 
 /// Why a socket of pictures closes, as its client understands it.
 const GONE: (u16, &str) = (stream_close::TAB_GONE, "tab closed");
 const AGAIN: (u16, &str) = (1012, "reconnect");
 const LEFT: (u16, &str) = (1000, "viewer gone");
+const REPLACED: (u16, &str) = (1000, "replaced");
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<browser::Stream, _>(offer);
@@ -62,6 +66,7 @@ pub struct Ticket {
     id: String,
     until: Instant,
     client: ClientId,
+    thread: ThreadId,
     held: Held,
     width: u32,
     quality: u32,
@@ -114,16 +119,45 @@ impl Aim {
     }
 }
 
+/// Whoever watches a conversation, by its last look at it.
+#[derive(Default)]
+pub struct Viewers(HashMap<(ClientId, ThreadId), Viewer>);
+
+struct Viewer {
+    /// Its last stream: an earlier one ends.
+    stream: watch::Sender<String>,
+    asked: Option<Instant>,
+}
+
+/// Refuses who does not have the conversation open.
+fn admit(app: &'static App, client: ClientId, thread: ThreadId) -> Result<()> {
+    living(app, thread)?;
+    if !app.hub.lock().watches(client, Audience::Watchers(thread)) {
+        refuse!("subscribe to the active conversation before watching its browser");
+    }
+    let mut viewers = app.browsers.viewers.lock();
+    if !viewers.0.contains_key(&(client, thread)) {
+        let hub = app.hub.lock();
+        viewers.0.retain(|(client, thread), _| hub.watches(*client, Audience::Watchers(*thread)));
+        if viewers.0.len() >= VIEWERS {
+            refuse!("too many remote browser viewers");
+        }
+        viewers.0.insert((client, thread), Viewer { stream: watch::Sender::default(), asked: None });
+    }
+    Ok(())
+}
+
 async fn offer(Ctx { app, client, .. }: Ctx, asked: StreamParams) -> Result<StreamPath> {
-    living(app, asked.thread_id)?;
-    let width = within("maxWidth", asked.max_width, 160..=3840)?.unwrap_or(WIDTH);
-    let quality = within("quality", asked.quality, 20..=100)?.unwrap_or(QUALITY);
+    limits::check_view("stream", asked.max_width, asked.quality, 100)?;
+    admit(app, client, asked.thread_id)?;
+    let (width, quality) = (asked.max_width.unwrap_or(WIDTH), asked.quality.unwrap_or(QUALITY));
     let held = app.browsers.held(asked.thread_id, asked.tab_id.as_deref())?;
     let id = token::id::<32>("");
     let mut tickets = app.browsers.tickets.lock();
     let now = Instant::now();
     tickets.retain(|ticket| ticket.until > now);
-    tickets.push(Ticket { id: id.clone(), until: now + TICKET, client, held, width, quality });
+    let thread = asked.thread_id;
+    tickets.push(Ticket { id: id.clone(), until: now + TICKET, client, thread, held, width, quality });
     Ok(StreamPath { path: format!("{STREAM}{id}") })
 }
 
@@ -158,10 +192,16 @@ pub fn upgrade(
 /// is kept, so that a slow link shows fewer pictures and never late ones.
 async fn push(
     app: &'static App,
-    Ticket { client, held, width, quality, .. }: &Ticket,
+    Ticket { id, client, thread, held, width, quality, .. }: &Ticket,
     socket: &mut WebSocket<HttpStream>,
     mut door: watch::Receiver<()>,
 ) -> (u16, &'static str) {
+    let mut last = {
+        let viewers = app.browsers.viewers.lock();
+        let Some(viewer) = viewers.0.get(&(*client, *thread)) else { return LEFT };
+        viewer.stream.send_replace(id.clone());
+        viewer.stream.subscribe()
+    };
     let Ok(mut screen) = held.tab.watch(*width, *quality).await else { return AGAIN };
     let (mut news, mut ping, mut heard) = (held.tab.changes(), interval(PING), Instant::now());
     let (mut sent, mut waiting): (Option<Picture>, Option<Picture>) = (None, None);
@@ -170,8 +210,13 @@ async fn push(
         tokio::select! {
             picture = screen.next() => match picture {
                 Some(picture) => drop(waiting.replace(picture).map(|late| screen.taken(&late))),
+                // Another tab has its name, with the sign-ins of another profile.
+                None if app.browsers.held(*thread, Some(&held.name)).is_ok_and(|now| now.tab.id != held.tab.id) => {
+                    return AGAIN;
+                }
                 None => return GONE,
             },
+            true = async { last.wait_for(|last| last != id).await.is_ok() } => return REPLACED,
             said = socket.next() => {
                 heard = Instant::now();
                 match said {
@@ -192,7 +237,7 @@ async fn push(
             }
             _ = door.changed() => return LEFT,
         }
-        if !app.hub.lock().knows(*client) {
+        if !app.hub.lock().watches(*client, Audience::Watchers(*thread)) {
             return LEFT;
         }
         let picture = if sent.is_none() { waiting.take() } else { None };
@@ -222,16 +267,26 @@ async fn push(
 }
 
 /// One picture, or the word that nothing changed since the one the client has.
-async fn frame(Ctx { app, .. }: Ctx, asked: FrameParams) -> Result<FrameAnswer> {
-    living(app, asked.thread_id)?;
-    let width = within("maxWidth", asked.max_width, 160..=3840)?.unwrap_or(WIDTH);
-    let quality = within("quality", asked.quality, 20..=80)?.unwrap_or(QUALITY_ASKED);
+async fn frame(Ctx { app, client, .. }: Ctx, asked: FrameParams) -> Result<FrameAnswer> {
+    limits::check_view("frame", asked.max_width, asked.quality, 80)?;
+    if asked.after.as_ref().is_some_and(|after| !(1..=100).contains(&after.len())) {
+        refuse!("remote frame after must be the id of a frame, 1 to 100 characters");
+    }
+    admit(app, client, asked.thread_id)?;
+    if let Some(viewer) = app.browsers.viewers.lock().0.get_mut(&(client, asked.thread_id)) {
+        let now = Instant::now();
+        if viewer.asked.is_some_and(|before| now - before < APART) {
+            refuse!("wait before requesting another browser frame");
+        }
+        viewer.asked = Some(now);
+    }
+    let (width, quality) = (asked.max_width.unwrap_or(WIDTH), asked.quality.unwrap_or(QUALITY_ASKED));
     let held = app.browsers.held(asked.thread_id, asked.tab_id.as_deref())?;
     let start = Instant::now();
     let mut screen = held.tab.watch(width, quality).await.map_err(failed)?;
     let until = start + if asked.after.is_some() { SAME } else { FIRST };
     while let Ok(picture) = timeout_at(until.into(), screen.next()).await {
-        let Some(picture) = picture else { refuse!("This browser tab is closed.") };
+        let Some(picture) = picture else { refuse!("that browser tab is closed") };
         let mut drawn = DefaultHasher::new();
         picture.jpeg.hash(&mut drawn);
         let page = Aim::at(&held, &picture).page(&held, drawn.finish());
@@ -245,17 +300,18 @@ async fn frame(Ctx { app, .. }: Ctx, asked: FrameParams) -> Result<FrameAnswer> 
         }
         screen.taken(&picture);
     }
-    let Some(id) = asked.after else { refuse!("The page shows nothing yet; ask again.") };
+    let Some(id) = asked.after else { refuse!("the page is loading; ask for the next frame") };
     let waited_ms = start.elapsed().as_millis() as u64;
     Ok(FrameAnswer::Same { unchanged: true, id, tab_id: held.name, at: Time::now(), waited_ms })
 }
 
-async fn input(Ctx { app, .. }: Ctx, InputParams { thread_id, frame_id, input }: InputParams) -> Result<InputAnswer> {
-    living(app, thread_id)?;
-    super::limits::check_gesture(&input)?;
+async fn input(ctx: Ctx, InputParams { thread_id, frame_id, input }: InputParams) -> Result<InputAnswer> {
+    let Ctx { app, client, .. } = ctx;
+    limits::check_gesture(&input)?;
+    admit(app, client, thread_id)?;
     let (aim, held) = aimed(app, thread_id, &frame_id)?;
     if is_own(&input) {
-        app.browsers.used(thread_id, &held);
+        app.browsers.edit(thread_id, &held.name, |held| held.used = Some(Instant::now()));
     }
     let there = held.tab.page().document == aim.document && held.tab.page().moves == aim.moves;
     // What is about the tab and not about a place in its page is done whatever it shows.
@@ -269,14 +325,14 @@ async fn input(Ctx { app, .. }: Ctx, InputParams { thread_id, frame_id, input }:
             | Gesture::Pointer { action: browser::PointerAction::Up, .. }
     );
     if !there && !anywhere {
-        refuse!("The page changed; look at it again before you act in it.");
+        refuse!("the page changed; wait for a fresh frame before interacting");
     }
     let picker = held.tab.gesture(&input, aim.width, aim.height).await.map_err(failed)?;
     Ok(InputAnswer { ok: true, picker })
 }
 
 fn aimed(app: &'static App, thread: ThreadId, id: &str) -> Result<(Aim, Held)> {
-    let Some(aim) = Aim::read(id) else { refuse!("frameId must be that of a picture of the browser.") };
+    let Some(aim) = Aim::read(id) else { refuse!("refresh the live browser before interacting") };
     let held = app.browsers.held(thread, Some(&aim.tab))?;
     Ok((aim, held))
 }
@@ -292,54 +348,18 @@ fn is_own(input: &Gesture) -> bool {
 }
 
 async fn selection(
-    Ctx { app, .. }: Ctx,
+    Ctx { app, client, .. }: Ctx,
     SelectionParams { thread_id, frame_id }: SelectionParams,
 ) -> Result<SelectionAnswer> {
-    living(app, thread_id)?;
-    let (_, held) = aimed(app, thread_id, &frame_id)?;
+    admit(app, client, thread_id)?;
+    let Ok((_, held)) = aimed(app, thread_id, &frame_id) else {
+        refuse!("refresh the live browser before copying")
+    };
     timeout(FIRST, held.tab.selection()).await.map_err(anyhow::Error::from)?.map_err(failed)
 }
 
-async fn stay(Ctx { app, .. }: Ctx, WatchParams { thread_id, tab_id }: WatchParams) -> Result<Done> {
-    living(app, thread_id)?;
+async fn stay(Ctx { app, client, .. }: Ctx, WatchParams { thread_id, tab_id }: WatchParams) -> Result<Done> {
+    admit(app, client, thread_id)?;
     app.browsers.held(thread_id, Some(&tab_id))?;
     Ok(DONE)
-}
-
-/// Refuses what an agent would do in a page that a person uses now: it would take their keyboard away.
-pub fn yields(held: &Held, action: &browser::Action) -> Result<()> {
-    use browser::Action;
-    let moves = matches!(
-        action,
-        Action::Open { .. }
-            | Action::Navigate { .. }
-            | Action::Close { manual: false }
-            | Action::History { .. }
-            | Action::Click(_)
-            | Action::Hover { .. }
-            | Action::Focus { .. }
-            | Action::Scrollintoview { .. }
-            | Action::Check { .. }
-            | Action::Uncheck { .. }
-            | Action::Fill { .. }
-            | Action::Type { .. }
-            | Action::Select { .. }
-            | Action::Press { .. }
-            | Action::Scroll { .. }
-            | Action::Resize { .. }
-            | Action::ResetViewport
-            | Action::Preset { .. }
-            | Action::Appearance { .. }
-    );
-    let since = held.used.map(|used| used.elapsed()).filter(|since| *since < HOLD);
-    if let Some(since) = since.filter(|_| moves) {
-        refuse!(
-            "The user is using browser tab {} in the panel (last input {} s ago), so nothing was done there. Wait for \
-             their answer, or for {} s without input. Snapshot and other reads still work, and another tab is free.",
-            held.name,
-            since.as_secs(),
-            (HOLD - since).as_secs() + 1
-        );
-    }
-    Ok(())
 }
