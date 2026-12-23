@@ -1,6 +1,9 @@
 //! Who pays: accounts with a folder of their own, and sign-ins played by scripts. No test signs in anywhere.
 
+#[cfg(unix)]
 mod known;
+#[cfg(unix)]
+mod linked;
 mod share;
 
 use crate::{
@@ -41,7 +44,8 @@ fn agent(folder: &Folder, id: &str, more: Value) {
 
 pub async fn add(core: &Core, provider: &str, own: bool) -> Account {
     let label = " Work ".into();
-    let params = accounts::AddParams { provider_id: provider.into(), label, use_default_location: !own };
+    let params =
+        accounts::AddParams { provider_id: provider.into(), label, use_default_location: !own, antigravity_cli: None };
     core.call::<accounts::Add>(params).await
 }
 

@@ -28,10 +28,22 @@ async fn a_phone_and_what_a_person_chose_come_too() {
     let brain = json!({ "path": shared, "enabled": true, "autoPull": pull, "globalInstructions": true });
     before.keep("brain", &brain);
     before.keep("quota-accounts", &json!({ ACCOUNT: false }));
+    let login = json!(["codex", shared]).to_string();
+    before.keep("quota-reset-attempts", &json!({ login: { "requestId": "a-reset-under-way", "creditId": "credit" } }));
+    before.keep("account:antigravity-cli", &json!("/somewhere/agy"));
     before.keep("provider-switches", &json!({ "echo": true, "claude": false }));
     before.keep("subscription-proxy-key", &json!(["not a key, but a secret word"]));
     std::fs::create_dir(before.folder.join("providers")).unwrap();
     std::fs::write(before.folder.join("providers/mine.json"), "{}").unwrap();
+
+    // What it installed, and an update that nobody wants.
+    let release = before.folder.join("agents/mine/releases/1.0.0");
+    std::fs::create_dir_all(release.join("bin")).unwrap();
+    std::fs::write(release.join("bin/mine"), "a program").unwrap();
+    let whole = r#"{ "version": "1.0.0", "files": ["bin/mine"], "installedAt": 7 }"#;
+    std::fs::write(release.join(".install-complete.json"), whole).unwrap();
+    host::link_folder(&release, &before.folder.join("agents/mine/current")).unwrap();
+    std::fs::write(before.folder.join("harness-updates.json"), r#"{ "skipped": { "mine": "1.1.0" } }"#).unwrap();
 
     // Somebody had a look at this core first: it has an account of its own.
     Core::start(&folder).await.stop().await;
@@ -50,8 +62,16 @@ async fn a_phone_and_what_a_person_chose_come_too() {
     let kept = "SELECT data FROM documents WHERE id = ?1";
     let kept = |name: &str| folder.journal().query_row(kept, [name], |row| row.get::<_, String>(0)).unwrap();
     assert_eq!(kept("limits.off"), json!([account.id]).to_string());
+    assert_eq!(kept("account:antigravity-cli"), json!("/somewhere/agy").to_string());
+    let attempt = "SELECT data FROM documents WHERE data ->> '$.name' = 'a-reset-under-way'";
+    let attempt = folder.journal().query_row(attempt, [], |row| row.get::<_, String>(0)).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&attempt).unwrap()["credit"], "credit", "it goes on under its name");
     assert_eq!(serde_json::from_str::<Value>(&kept("providers")).unwrap()["claude"], false);
     assert!(folder.data().join("providers/mine.json").exists());
+    let mine = folder.data().join("agents/mine");
+    assert_eq!(std::fs::read(mine.join("current/bin/mine")).unwrap(), b"a program");
+    assert!(mine.join("releases/1.0.0/.install-complete.json").exists() && release.join("bin/mine").exists());
+    assert_eq!(serde_json::from_str::<Value>(&kept("updates")).unwrap()["mine"]["skipped"], "1.1.0");
     let brain = core.call::<api::brain::Get>(Empty {}).await;
     assert_eq!(json!(brain.config), json!({ "path": shared, "enabled": true }), "its links wait for a person");
     assert!(brain.links.is_empty());

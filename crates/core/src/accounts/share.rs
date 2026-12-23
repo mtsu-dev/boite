@@ -49,6 +49,12 @@ pub fn home(provider: &Provider, variable: &str) -> Option<PathBuf> {
     set(provider, None, variable).filter(|set| !set.is_empty()).map(Into::into).or_else(|| usual(variable))
 }
 
+/// What it stands for in an account of its own, whose folder is `folder`.
+pub fn own(provider: &Provider, folder: &Path, variable: &str) -> Option<PathBuf> {
+    let place = provider.profile.isolation.get(variable)?;
+    Some(place.replace("{isolationDir}", &folder.to_string_lossy()).into())
+}
+
 /// The folder that a variable stands for on this machine.
 pub fn usual(variable: &str) -> Option<PathBuf> {
     if let Some(set) = env::var(variable).ok().filter(|set| !set.is_empty()) {
@@ -71,13 +77,10 @@ pub fn prepare(provider: &Provider, folder: &Path) -> Vec<Missed> {
     if let Err(error) = seed(provider, folder) {
         return vec![missed("", error.problem().message)];
     }
-    let (before, own) = (Mark::read(folder), |variable: &str| {
-        let place = provider.profile.isolation.get(variable)?;
-        Some(PathBuf::from(place.replace("{isolationDir}", &folder.to_string_lossy())))
-    });
+    let before = Mark::read(folder);
     let (mut mark, mut problems) = (before.clone(), vec![]);
     for shared in &provider.shared {
-        let Some(to) = own(&shared.variable) else { continue };
+        let Some(to) = own(provider, folder, &shared.variable) else { continue };
         let from = home(provider, &shared.variable);
         for path in &shared.paths {
             let taken = match &from {
@@ -93,7 +96,7 @@ pub fn prepare(provider: &Provider, folder: &Path) -> Vec<Missed> {
         }
     }
     for shared in &provider.shared_keys {
-        let Some(to) = own(&shared.variable) else { continue };
+        let Some(to) = own(provider, folder, &shared.variable) else { continue };
         let moved = env::var_os(&shared.variable).is_some_and(|set| !set.is_empty());
         let beside = shared.home.as_ref().and_then(|path| Some(env::home_dir()?.join(path.strip_prefix("~/")?)));
         let from = beside.filter(|_| !moved).or_else(|| Some(home(provider, &shared.variable)?.join(&shared.path)));
