@@ -13,6 +13,7 @@ mod design;
 mod desktop;
 mod logs;
 mod mochi;
+mod operator;
 mod panel_apps;
 mod place;
 mod plugins;

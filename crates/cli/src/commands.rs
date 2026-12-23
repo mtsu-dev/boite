@@ -5,8 +5,8 @@ use crate::{
     args::Args,
     ask,
     boite::{Boite, Said},
-    browser, contacts, council, delegate, design, desktop, logs, mochi, panel_apps, place, plugins, projects, pulls,
-    report, resident, secrets, settings, show, state, talk, threads, todos, transcripts, view, window, workflow,
+    browser, contacts, council, delegate, design, desktop, logs, mochi, operator, panel_apps, place, plugins, projects,
+    pulls, report, resident, secrets, settings, show, state, talk, threads, todos, transcripts, view, window, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{ThreadId, agent::env as names};
@@ -54,6 +54,7 @@ const COMMANDS: &[Command] = commands! {
     "threads log" "<id>" [] talk::log, "what you and that thread wrote to each other";
     "threads wait" "[id] [--timeout <seconds>]" ["--timeout"] talk::wait, "the next message, from that thread or from any";
     "threads contacts" "" [] contacts::list, "the contacts of the user: other people's Boites, what they opened to you and the threads there you are in touch with";
+    "contacts" "<command>" ["--project" "--model" "--effort" "--worktree"] operator::contacts, "for the Contacts mochi, what comes from contacts and what goes to them: boite contacts help says how";
     "threads ask" "<text> [--contact <name>] [--to <contact>/<thread-id>] [--new|--share] [--wait [--timeout <seconds>]]" ["--contact" "--to" "--new" "--share" "--wait" "--timeout"] contacts::ask, "ask a contact for a thread to work with, a new one, or a project";
     "threads job-wake" "<thread-id> <job-id>" [] threads::job_wake, "tell a thread that a BoiteOS job it started ended, with what it says on standard input (owner only)";
     "thread new" "<project> <prompt> [--title <t>] [--worktree] [--machine <name>] [--request-id <id>] [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>]"
@@ -236,7 +237,8 @@ const COMMANDS: &[Command] = commands! {
 };
 
 /// The families whose help is more than a line for each command.
-const HELPS: &[(&str, &str)] = &[("browser", browser::HELP), ("desktop", desktop::HELP), ("window", window::HELP)];
+const HELPS: &[(&str, &str)] =
+    &[("browser", browser::HELP), ("contacts", operator::HELP), ("desktop", desktop::HELP), ("window", window::HELP)];
 
 pub fn run(typed: Vec<String>) -> ExitCode {
     let answered = match typed.split_first() {
