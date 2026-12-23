@@ -21,6 +21,7 @@ import { migrate } from './journal/schema.ts';
 import { openAsyncQuestions, projectQuestion } from './journal/questions.ts';
 import { PROCESS_COLUMNS, PROCESS_FROM, ProcessRows } from './journal/processes.ts';
 import { archivedThreadCounts, getProject, listProjects, projectIconImage, projectIcons, putProjectIcon, type ProjectIconImage } from './journal/project-rows.ts';
+import { noteSlowStatements } from './journal/statement-names.ts';
 import { cachePages, runWrite, timedBy } from './journal/statements.ts';
 import { WAL_LIMIT_BYTES, WalCheckpoints, type WalCheckpointOptions } from './journal/wal-checkpoints.ts';
 import { toAccount, toMessage, toProcess, toThread, toTurn } from './journal/rows.ts';
@@ -107,6 +108,7 @@ export class Journal {
   constructor(file: string, options: JournalOptions = {}) {
     this.onError = options.onError ?? ((message) => console.error(message));
     this.db = cachePages(new Database(file, { create: true }));
+    noteSlowStatements(this.db, options.onTimed);
     this.stream = new StreamBuffer(this.db, this, this.onError, options.onTimed);
     this.timed = timedBy(options.onTimed);
     const read = file === '' || file === ':memory:' ? null : file;
