@@ -4,17 +4,21 @@
  */
 
 type Names = [string, string][];
+const SIGN_IN = 'https://accounts.google.com';
+const DOOR = '/google';
 let there: Names = [];
+let shown: Names = [];
 
-/** The core that starts next has its mailboxes at `address`. */
-export function playGmail(address: string): void {
+/** The core that starts next has its mailboxes at `address`. The page of a sign-in is behind a door of `web`. */
+export function playGmail(address: string, web: string): void {
   const { origin } = new URL(address);
   there = [
-    ['https://accounts.google.com/.well-known/oauth-authorization-server', `${origin}/.well-known/oauth-authorization-server/as`],
+    [`${SIGN_IN}/.well-known/oauth-authorization-server`, `${origin}/.well-known/oauth-authorization-server/as`],
     ['https://gmailmcp.googleapis.com/mcp/v1', `${origin}/mcp`],
-    ['https://accounts.google.com', `${origin}/as`],
+    [SIGN_IN, `${origin}/as`],
     ['https://gmailmcp.googleapis.com', origin],
   ];
+  shown = [[SIGN_IN, `${web}${DOOR}`], ...there.slice(1, 2)];
 }
 
 /** Each name as it is and as it stands in an address. */
@@ -26,12 +30,14 @@ const back = (text: string): string => swap(text, there.map(([name, played]) => 
 
 /** An answer of the core as a test reads it: it goes to the page of a sign-in, which must not be Google's own. */
 export function asPlayed<T>(answer: T): T {
-  return there.length === 0 || answer === undefined ? answer : JSON.parse(swap(JSON.stringify(answer), there)) as T;
+  return shown.length === 0 || answer === undefined ? answer : JSON.parse(swap(JSON.stringify(answer), shown)) as T;
 }
 
-/** What the played Google says to a request of the core, if that is for it. */
+/** What the played Google says to a request of the core, or of the browser of a person, if that is for it. */
 export async function askGmail(request: Request, fetchOf: typeof fetch): Promise<Response | undefined> {
-  const asked = request.url.replace(/^http:/, 'https:');
+  const { pathname, search } = new URL(request.url);
+  const isPage = pathname.startsWith(`${DOOR}/`);
+  const asked = isPage ? `${SIGN_IN}${pathname.slice(DOOR.length)}${search}` : request.url.replace(/^http:/, 'https:');
   const to = swap(asked, there);
   if (to === asked) return undefined;
   const headers = new Headers(request.headers);

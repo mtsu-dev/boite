@@ -38,7 +38,9 @@ const web = Bun.serve({
       const body = request.body === null ? {} : { body: await request.arrayBuffer() };
       return globalThis.fetch(url.href, { method: request.method, headers: request.headers, ...body });
     }
-    if (!near) return await askGmail(request, fetchOf).catch(() => undefined) ?? new Response(null, { status: 503 });
+    const said = near && url.port !== String(web.port) ? undefined : await askGmail(request, fetchOf).catch(() => undefined);
+    if (said !== undefined) return said;
+    if (!near) return new Response(null, { status: 503 });
     return fetchOf(new Request(request, { redirect: 'manual' })).catch(() => new Response(null, { status: 502 }));
   },
 });
@@ -71,7 +73,7 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
     const prompt = Array.from(core.journal.walkTurnMessages(id, turn.id)).filter((message) => message.role === 'user');
     return { thread, turn, hasFiles: prompt.some(({ parts }) => parts.some(({ type }) => type !== 'text')) };
   });
-  if (options.mail?.gmailUrl !== undefined) playGmail(options.mail.gmailUrl);
+  if (options.mail?.gmailUrl !== undefined) playGmail(options.mail.gmailUrl, web.url.origin);
   const log = join(dataDir, 'core.log');
   const program = Bun.spawn([PROGRAM, 'core', '--port', String(options.port ?? 0)], {
     env: {
@@ -139,7 +141,7 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
     now(method, params) {
       // One that ends as it was asked to has no answers left, where the true one still is in the test's own process.
       if (isStopped || program.exitCode === 0) throw new Inside(`${method} of a core that has stopped`);
-      return askNow({ url, token, method, params }) as never;
+      return asPlayed(askNow({ url, token, method, params })) as never;
     },
     client: open,
     info: setup.core,
