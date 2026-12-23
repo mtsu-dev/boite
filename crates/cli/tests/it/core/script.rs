@@ -13,14 +13,26 @@ pub fn script(path: &Path, text: &str) -> PathBuf {
     path.push(EXE_SUFFIX);
     let path = PathBuf::from(path);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    // One that still runs keeps its file on Windows, and not its name.
-    if fs::remove_file(&path).is_err() {
-        static LEFT: AtomicU32 = AtomicU32::new(0);
-        let _ = fs::rename(&path, path.with_extension(format!("old-{}", LEFT.fetch_add(1, Relaxed))));
-    }
+    leave(&path);
     fs::write(&path, program(text)).unwrap();
     host::make_program(&path).unwrap();
     path
+}
+
+/// Has a program take the place of another one, in one step where the system can.
+pub fn replace(path: &Path, next: &Path) {
+    if cfg!(windows) {
+        leave(path);
+    }
+    fs::rename(next, path).unwrap();
+}
+
+/// A program that still runs keeps its file on Windows, and not its name.
+fn leave(path: &Path) {
+    static LEFT: AtomicU32 = AtomicU32::new(0);
+    if fs::remove_file(path).is_err() {
+        let _ = fs::rename(path, path.with_extension(format!("old-{}", LEFT.fetch_add(1, Relaxed))));
+    }
 }
 
 /// What is in the file of a program.

@@ -17,6 +17,7 @@ mod parted;
 mod relay;
 mod settled;
 mod shared;
+mod through;
 
 use crate::{
     core::{Core, Folder},

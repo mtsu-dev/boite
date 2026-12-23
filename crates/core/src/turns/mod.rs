@@ -59,7 +59,7 @@ pub use stop::{drop_queued, is_stopping, make_way, stay, stop, stop_all, stop_ba
 pub use warm::{due as ping, is_ping};
 
 use crate::{
-    App, accounts, agent,
+    App, Caller, accounts, agent,
     attachments::{for_agent, refuse_named, settle},
     contacts,
     error::{Error, Result, refuse},
@@ -162,7 +162,6 @@ pub fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
 pub fn start_with(tx: &mut Tx, asked: StartParams, typed: &str, from: Option<SentFrom>) -> Result<Turn> {
     // Somebody is there.
     snooze::end(tx, asked.thread_id)?;
-    talk::resumed(tx, asked.thread_id)?;
     say_as(tx, asked, typed, None, from)
 }
 
@@ -184,6 +183,7 @@ fn say_as(
     if let Some(turn) = made_saying(tx, request.as_deref(), &said)? {
         return tx.get(turn);
     }
+    talk::resumed(tx, asked.thread_id)?;
     let turn = put_prompt(tx, asked, typed, choice, from)?;
     remember_saying(tx, request.as_deref(), turn.id, Some(&said))?;
     // As it was sent: an event says that it began.
@@ -381,6 +381,9 @@ pub fn say_in_as(
     snooze::end(tx, thread.id)?;
     tx.edit(thread.id, |thread: &mut Thread| (thread.last_user_message_at, thread.updated_at) = (Some(now), now))?;
     agent::moved(tx, thread.id, false)?;
+    if !matches!(tx.caller, Caller::Plugin(_)) {
+        talk::resumed(tx, thread.id)?;
+    }
     add(tx, thread.id, message)
 }
 

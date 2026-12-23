@@ -235,9 +235,11 @@ pub fn is_child(db: &Db, thread: &Thread) -> Result<bool> {
 
 /// Whether a child has something left to do, be it to wait for what it left running.
 fn is_at_work(child: &Thread) -> bool {
+    is_running(child) || child.retry.is_some() || awaits_its_work(child)
+}
+
+fn is_running(child: &Thread) -> bool {
     matches!(child.status, ThreadStatus::Queued | ThreadStatus::Running | ThreadStatus::Waiting)
-        || child.retry.is_some()
-        || awaits_its_work(child)
 }
 
 /// Whether its last answer is a checkpoint: what it left running wakes it once that is over.
@@ -245,10 +247,19 @@ pub fn awaits_its_work(child: &Thread) -> bool {
     matches!(child.background_wait, Some(BackgroundWait::Waiting { .. }))
 }
 
-/// Whether children other than those that wrote these letters will write soon.
-pub fn others_work(db: &Db, root: ThreadId, letters: &[Letter]) -> Result<bool> {
+/// Whether children other than those that wrote these letters will write soon. One whose plan is used up will not.
+pub fn others_write(db: &Db, root: ThreadId, letters: &[Letter]) -> Result<bool> {
     let wrote: HashSet<_> = letters.iter().filter_map(|letter| letter.from.thread_id.thread()).collect();
-    for child in children(db, root)?.iter().filter(|child| is_at_work(child) && !wrote.contains(&child.id)) {
+    any_child(db, root, |child| is_running(child) && !wrote.contains(&child.id))
+}
+
+/// Whether children have something left to do.
+pub fn has_work(db: &Db, root: ThreadId) -> Result<bool> {
+    any_child(db, root, is_at_work)
+}
+
+fn any_child(db: &Db, root: ThreadId, is_so: impl Fn(&Thread) -> bool) -> Result<bool> {
+    for child in children(db, root)?.iter().filter(|child| is_so(child)) {
         if !Given::of(db, child.id)?.job {
             return Ok(true);
         }

@@ -86,7 +86,7 @@ pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
     let now = activity(tx, id)?;
     let free = !thread.archived && !moves::is_held(tx, id)? && thread.retry.is_none() && !threads::is_busy(tx, id)?;
     let others = [BackgroundKind::Agent, BackgroundKind::Workflow];
-    let waits = team::others_work(tx, id, &[])?
+    let waits = team::has_work(tx, id)?
         || council::has_round(tx, id)?
         || background::running(tx, id)?.iter().any(|record| others.contains(&record.task.kind));
     match next(&now, tx.now, free, waits) {

@@ -3,7 +3,7 @@
 //! It cannot be taken back, so an attempt has a name that is written down before it is made. One whose end nobody
 //! saw is made again under that name, which spends nothing twice.
 
-use super::{Haste, PATIENCE, Source, claude, codex, is_unwanted, page, quota, read};
+use super::{Haste, PATIENCE, Source, claude, codex, is_unwanted, page, quota, read, retry};
 use crate::{
     App, accounts,
     error::{Error, Result, refuse},
@@ -129,6 +129,7 @@ pub async fn reset(ctx: Ctx, ResetQuotaParams { account_id, confirmed }: ResetQu
         })
     };
     let outcome = app.limits.resets.get(login.clone(), spend).await?;
+    app.write(|tx| retry(tx, account_id))?;
     read(app, &account, Haste::Now).await?;
     if outcome == ResetOutcome::Reset {
         app.write(|tx| turns::freed(tx, account_id))?;

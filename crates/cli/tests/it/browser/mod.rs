@@ -36,12 +36,12 @@ async fn start(folder: &Folder) -> Option<Core> {
 }
 
 pub async fn start_with<const N: usize>(folder: &Folder, own: [(&str, String); N]) -> Option<Core> {
-    let mut env = Vec::from(own);
-    env.push(("HOME", folder.path().to_string_lossy().into_owned()));
+    let mut env = vec![("HOME", folder.path().to_string_lossy().into_owned())];
     // One made for tests, before the one of a person.
     env.extend(
         ::host::locate("chrome-headless-shell").map(|path| ("BOITE_BROWSER", path.to_string_lossy().into_owned())),
     );
+    env.extend(own);
     let core = Core::start_with(folder, env).await;
     let thread_id = core.thread(folder).await.id;
     if core.call::<Status>(ThreadParams { thread_id }).await.available {

@@ -89,8 +89,12 @@ pub fn state(app: &'static App, id: &str, one: &Program, chosen: &Choices) -> Ga
 
 /// Whether it answers.
 pub fn runs(app: &'static App, id: &str) -> bool {
+    is(app, id, Status::Running)
+}
+
+fn is(app: &'static App, id: &str, status: Status) -> bool {
     let state = app.plugins.lock();
-    state.programs.get(&(id.into(), Part::Gateway)).is_some_and(|one| one.status == Status::Running)
+    state.programs.get(&(id.into(), Part::Gateway)).is_some_and(|one| one.status == status)
 }
 
 /// Runs it once.
@@ -218,11 +222,12 @@ fn configure(file: &Path, port: u16) -> Result<()> {
     Ok(())
 }
 
-/// Asks a page of the gateway of this machine.
+/// Asks a page of the gateway of this machine. `None` is no answer, and one that says nothing of use is empty.
 async fn page(port: u16, page: &str, limit: Duration) -> Option<Value> {
     let request = Request::get(format!("http://127.0.0.1:{port}{page}")).body(vec![]).ok()?;
     let answer = web::member(request, limit, 1 << 20).await.ok()?;
-    answer.status().is_success().then(|| serde_json::from_slice(answer.body()).ok()).flatten()
+    let said = answer.status().is_success().then(|| serde_json::from_slice(answer.body()).ok()).flatten();
+    Some(said.unwrap_or_default())
 }
 
 /// Waits until it says that it is well, and gives its version.
@@ -299,10 +304,10 @@ pub async fn drain(app: &'static App, id: &str, next: &str) -> bool {
         });
         let Ok(chosen) = choices::of(app, id) else { return programs::stop(app, id, Part::Gateway).await };
         let since = Instant::now();
-        while since.elapsed() < DRAIN {
+        while since.elapsed() < DRAIN && is(app, id, Status::Updating) {
             let said = page(port(&chosen), "/admin/api/summary", Duration::from_secs(5)).await;
-            // One that does not say it is not waited for.
-            if said.is_none_or(|said| said["in_flight"].as_u64().is_none_or(|count| count == 0)) {
+            // One that does not answer is busy, and one that does not say it is not waited for.
+            if said.is_some_and(|said| said["in_flight"].as_u64().is_none_or(|count| count == 0)) {
                 break;
             }
             sleep(Duration::from_secs(1)).await;

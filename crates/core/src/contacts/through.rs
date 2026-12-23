@@ -6,9 +6,9 @@ use super::{
     ask::{ask_raw, is_off_there, why_off},
     copies::Through,
     find,
-    operations::{Deliver, Stands},
+    operations::{Deliver, Project, Stands},
     own_face,
-    relay::{RELAYED, alias, joined},
+    relay::{RELAYED, alias, joined, stake},
     route,
 };
 use crate::{
@@ -17,7 +17,10 @@ use crate::{
     group::{self, Member, ask, ask::Operation},
     talk::mail::{Receipt, Sent},
 };
-use api::letters::{Address, Letter};
+use api::{
+    letters::{Address, Letter},
+    shared,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::value::{RawValue, to_raw_value};
 
@@ -64,7 +67,7 @@ async fn carried(
 pub async fn out(app: &'static App, from: Member, asked: Out) -> Result<Box<RawValue>> {
     let Out { contact, operation, mut payload } = asked;
     if !RELAYED.contains(&&*operation) {
-        let why = "relay.operation: expected directory, search, read, deliver or receipt";
+        let why = "relay.operation: expected directory, search, read, deliver, receipt or contact.project";
         return Err(Error::Invalid(why.into()));
     }
     if let Some(why) = why_off(app) {
@@ -99,11 +102,35 @@ pub async fn out(app: &'static App, from: Member, asked: Out) -> Result<Box<RawV
     if !is_holder && !is_joined {
         refuse!("{NOTHING}");
     }
+    if operation == Project::NAME {
+        return associated(app, &known, member, payload).await;
+    }
     let answer = ask_raw(app, &known, &operation, payload).await?;
     let Some(thread_id) = sender else { return Ok(answer) };
     let mut receipt: Receipt = serde_json::from_str(answer.get())?;
     receipt.from = Address { core_id: member.clone(), thread_id };
     Ok(to_raw_value(&receipt)?)
+}
+
+/// About a project of the machine `member` that belongs together with one of the contact.
+async fn associated(app: &'static App, known: &Known, member: &str, payload: Box<RawValue>) -> Result<Box<RawValue>> {
+    let route = parsed::<shared::Asked>(Project::NAME, &payload)?.between();
+    let is_between = |route: &shared::Route| {
+        let shared::Route { source, target } = route;
+        source.owner_core_id == app.keys.id && source.core_id == *member && target.owner_core_id == known.core_id
+    };
+    let stake = || match &route {
+        Some(route) if is_between(route) => app.read(|view| stake(view, app, &known.core_id, &route.source)),
+        _ => Ok(None),
+    };
+    let Some(before) = stake()? else {
+        refuse!("route.source: expected this member current granted endpoint");
+    };
+    let answer = ask_raw(app, known, Project::NAME, payload).await?;
+    if stake()? != Some(before) {
+        refuse!("route.source: member or project grant changed during request");
+    }
+    Ok(answer)
 }
 
 fn parsed<T: DeserializeOwned>(operation: &str, payload: &RawValue) -> Result<T> {

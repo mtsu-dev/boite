@@ -24,7 +24,9 @@ while read -r line; do
   case "$line" in
     *rateLimits/read*)
       limits=$(cat "$CODEX_HOME/limits.json")
-      while [ -e "$CODEX_HOME/hold" ]; do touch "$CODEX_HOME/held"; sleep 0.05; done
+      if mv "$CODEX_HOME/hold" "$CODEX_HOME/held" 2> /dev/null; then
+        while [ -e "$CODEX_HOME/held" ]; do sleep 0.05; done
+      fi
       echo "{\"id\":$id,\"result\":$limits}" ;;
     *account/read*)
       if [ -e "$CODEX_HOME/who.json" ]; then echo "{\"id\":$id,\"result\":$(cat "$CODEX_HOME/who.json")}"; fi ;;
@@ -74,6 +76,14 @@ impl Machine {
     fn age(&self) {
         let sql = "UPDATE documents SET data = json_set(data, '$.asked', 1) WHERE data ->> '$.asked' IS NOT NULL";
         assert!(self.folder.journal().execute(sql, []).unwrap() > 0);
+    }
+
+    /// The time to look for the alerts comes. A timer that is set wakes the others.
+    async fn is_time(&self, core: &Core) {
+        self.age();
+        self.folder.journal().execute("UPDATE timers SET at = 1 WHERE what = '\"Limits\"'", []).unwrap();
+        let thread = core.thread(&self.folder).await;
+        core.ask::<threads::Snooze>(json!({ "threadId": thread.id, "until": Time::now().0 + 3_600_000 })).await;
     }
 
     fn asked(&self, path: &str) -> usize {
@@ -224,15 +234,18 @@ async fn an_account_of_the_gateway_tells_when_it_is_nearly_used_up() {
     let wrong = core.client.call::<accounts::SetAlert>(&alert(vec![20, 100])).await.unwrap_err();
     let refused = "quotas.alert.thresholds must be a list of at most 6 whole percentages left, from 0 to 99";
     assert_eq!(wrong.message, refused);
+    for account_id in ["proxy:claude:z".into(), core.account("claude").await.unwrap().id.to_string()] {
+        let nowhere = accounts::SetAlertParams { account_id, ..alert(vec![20]) };
+        let refused = core.client.call::<accounts::SetAlert>(&nowhere).await.unwrap_err();
+        let data = json!({ "field": "accountId", "expected": "an accountId quotas.list returns" });
+        assert_eq!(refused.data, Some(data), "{refused:?}");
+    }
     let quotas = core.call::<accounts::SetAlert>(alert(vec![20, 70])).await;
     assert_eq!(quotas[0].alerts, Some([(Period::Weekly, vec![70, 20])].into()));
 
     // Nobody looks: the core does, for as long as somebody wants to hear of it.
     machine.web.give("/v1/quotas", 200, pools(85.5));
-    machine.age();
-    machine.folder.journal().execute("UPDATE timers SET at = 1 WHERE what = '\"Limits\"'", []).unwrap();
-    let thread = core.thread(&machine.folder).await;
-    core.ask::<threads::Snooze>(json!({ "threadId": thread.id, "until": Time::now().0 + 3_600_000 })).await;
+    machine.is_time(&core).await;
     let told = core.hear::<accounts::QuotaAlert>(|_| true).await;
     assert_eq!((&*told.account_id, told.threshold, told.window.used_percent), ("proxy:claude:a", 20, 85.5));
     core.stop().await;

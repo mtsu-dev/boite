@@ -15,7 +15,7 @@ use crate::{
     router::Ctx,
     store::{Db, Document, Tx},
 };
-use agents::{Event, Outcome, Protocol, Session};
+use agents::{Event, Outcome, Protocol, Session, claude};
 use api::{
     AccountId, Json, Time,
     accounts::Account,
@@ -254,6 +254,7 @@ impl Listed {
 /// hear.
 pub async fn hold(app: &'static App, account: &Account, model: &str) -> Result<Option<Catalog>> {
     let provider = app.providers.get(&account.provider_id)?;
+    let model = if provider.protocol == Some(Protocol::Claude) { claude::name(model) } else { model };
     let is_its_own = model.starts_with("claude-") && !model.contains('/');
     match provider.protocol {
         _ if are_fixed(&provider) => Ok(None),

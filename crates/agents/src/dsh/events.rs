@@ -23,6 +23,7 @@ impl Dsh {
         {
             return;
         }
+        self.is_heard = true;
         match (method, words(&told["type"])) {
             ("user-question.cancelled", _) => self.withdraw(&told["requestId"], out),
             ("boite.delta", "text-delta") => out.event(Event::Text(text(&told["text"]))),

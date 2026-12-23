@@ -3,12 +3,17 @@
 use super::{Run, Writing};
 use crate::{
     error::Result,
-    messages,
+    messages::{self, Place},
     store::{Db, Tx},
 };
 use api::{ThreadId, messages::MessageState};
 
 impl Run {
+    /// Where its next part would be.
+    pub fn place(&self) -> Option<Place> {
+        self.writing.as_ref().map(|writing| Place { message: writing.message, index: writing.parts })
+    }
+
     /// Whether something was added after this message. A page has its place in the answer, or after it.
     pub(super) fn is_followed(&self, db: &Db) -> Result<bool> {
         let Some(writing) = &self.writing else { return Ok(false) };

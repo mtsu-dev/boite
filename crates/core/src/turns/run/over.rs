@@ -14,7 +14,7 @@ use crate::{
 };
 use agents::{Failure, Outcome};
 use api::{
-    ThreadId, TurnId,
+    ThreadId, Time, TurnId,
     branches::Checkpoint,
     threads::{BackgroundEnd, Thread},
     turns::Turn,
@@ -45,6 +45,7 @@ impl Run {
         let untold = "SELECT 1 FROM commands WHERE thread = ?1 AND data = '\"Interrupt\"'";
         let is_asked = tx.one::<i64>(untold, [self.thread])?.is_some();
         let starts_over = take(&mut self.starts_over) && !is_asked;
+        let swaps = take(&mut self.swaps) && !self.interrupted && !is_asked;
         if (self.interrupted || is_asked)
             && !starts_over
             && is_here
@@ -55,6 +56,7 @@ impl Run {
         let how = match how {
             End::Said(Outcome::Done) => how,
             _ if starts_over => End::StartsOver,
+            _ if swaps => End::Swaps,
             End::Said(Outcome::Failed { .. }) | End::Cut { .. } if self.interrupted || is_asked => {
                 End::Said(Outcome::Stopped)
             }
@@ -67,6 +69,7 @@ impl Run {
             answers::show(tx, self.thread, turn, pictures)?;
         }
         (self.turn, self.progress, self.interrupted, self.tuned) = (None, None, false, None);
+        self.told_at = Time::default();
         self.last = Some(turn);
         end(tx, turn, how, self.usage.take())
     }
@@ -86,7 +89,7 @@ impl Run {
                 tx.edit(turn, |turn: &mut Turn| turn.execution.queued_input_session = session)?;
                 return Ok(how);
             }
-            End::Said(Outcome::Done) | End::GaveWay { .. } | End::StartsOver => return Ok(how),
+            End::Said(Outcome::Done) | End::GaveWay { .. } | End::StartsOver | End::Swaps => return Ok(how),
         };
         tx.edit(turn, |turn: &mut Turn| turn.execution.queued_input_interrupted = Some(true))?;
         Ok(End::GaveWay { why })

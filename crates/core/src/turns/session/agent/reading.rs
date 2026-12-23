@@ -13,7 +13,7 @@ use crate::{
     },
     words,
 };
-use agents::{Codec, Command, Event, Out, Protocol, TOKEN};
+use agents::{Codec, Command, Event, Out, TOKEN};
 use api::turns::ToolCompleted;
 use bytes::Bytes;
 use std::mem::take;
@@ -56,19 +56,21 @@ impl Agent {
             }
             self.codec.line(&line, &mut out);
         }
-        // These tell all that their provider sends.
-        if matches!(self.run.protocol, Protocol::Codex | Protocol::Dsh) {
-            out.event(Event::Heard);
-        }
         self.run.read += lines.len() as u64;
         // What it is about to look up is how its prompt ended.
         if self.codec.looks().is_some() || out.events.iter().any(|event| matches!(event, Event::Done(_))) {
             note_files(self.app, self.run.turn).await;
         }
         self.run.pictures = answers::pictures(self.app, &self.run, &out.events).await;
-        self.commit(|_, _, _| Ok(out))?;
-        // What waited for its word is for it now, or for another one.
-        if was_unsure && self.codec.is_fit().is_some() { self.hand_over() } else { Ok(()) }
+        self.commit(|run, codec, tx| {
+            if codec.is_heard() {
+                run.is_heard(tx)?;
+            }
+            Ok(out)
+        })?;
+        // What waited for its word is for it now, or for another one. Or it waits for ours.
+        let is_sure = was_unsure && self.codec.is_fit().is_some();
+        if is_sure || self.codec.stands().is_some() { self.hand_over() } else { Ok(()) }
     }
 
     /// Makes what the codec answers true, and shows it the files it asks for meanwhile.

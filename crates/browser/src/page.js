@@ -262,6 +262,18 @@
     ticked: target => ticked(find(target)),
     focus: target => find(target).focus(),
     view: () => ({ x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, scale: 1 / devicePixelRatio }),
+    // A picture of the page as large as the page, on a screen that draws several pixels for one of its own.
+    shrink: async png => {
+      const drawn = await createImageBitmap(new Blob([Uint8Array.from(atob(png), byte => byte.charCodeAt(0))], { type: 'image/png' }));
+      const side = length => Math.max(1, Math.round(length / devicePixelRatio));
+      // In a document of XML, an element is of HTML only by its namespace.
+      const canvas = document.createElementNS('http://www.w3.org/1999/xhtml', 'canvas');
+      Object.assign(canvas, { width: side(drawn.width), height: side(drawn.height) });
+      const context = canvas.getContext('2d');
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(drawn, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL().split(',')[1];
+    },
     reveal: (target, block = 'center') => void find(target).scrollIntoView({ block, inline: block, behavior: 'instant' }),
     scroll: (x, y, target) => { (target ? find(target) : window).scrollBy({ left: x, top: y, behavior: 'instant' }); return { x: Math.round(scrollX), y: Math.round(scrollY) }; },
     get: (what, target, attribute) => {

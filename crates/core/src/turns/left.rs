@@ -10,7 +10,7 @@
 use super::{Turn, resume::forget_session};
 use crate::{
     error::Result,
-    messages,
+    messages::{self, Place, Since},
     store::{Db, Document, Tx},
 };
 use api::{
@@ -51,6 +51,9 @@ pub struct Saved {
 struct Missed {
     generation: u64,
     after: TurnId,
+    /// Where in that turn, if it was not over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    place: Option<Place>,
     /// All that was said until then is a summary now, instead of the session as it was.
     #[serde(default)]
     is_summed: bool,
@@ -66,9 +69,9 @@ pub struct Its {
     pub session: Option<String>,
     pub resume_at: Option<String>,
     pub generation: u64,
-    /// It is to be told what was said after this turn.
-    pub missed: Option<TurnId>,
-    /// What came before that turn was summed up meanwhile.
+    /// It is to be told what was said from there on.
+    pub missed: Option<Since>,
+    /// What came before that was summed up meanwhile.
     pub is_summed: bool,
     /// Its conversation has moved to another account since.
     pub elsewhere: bool,
@@ -101,9 +104,9 @@ pub fn place(db: &Db, thread: ThreadId, account: AccountId) -> Result<Option<(u6
 }
 
 impl Left {
-    fn missed(&self, thread: &Thread) -> Option<TurnId> {
+    fn missed(&self, thread: &Thread) -> Option<Since> {
         let missed = self.missed.filter(|missed| missed.generation == thread.session_generation)?;
-        thread.session_id.as_ref().map(|_| missed.after)
+        thread.session_id.as_ref().map(|_| Since { turn: missed.after, place: missed.place })
     }
 
     /// The session an account can go on with: what came since is told whole, or it would know less than a new one.
@@ -111,7 +114,7 @@ impl Left {
         let Some(saved) = self.saved.get(&account.id) else { return Ok(None) };
         let is_there = saved.session.is_some() && saved.provider == account.provider_id && saved.cwd == thread.cwd;
         let Some(after) = saved.after.filter(|_| is_there) else { return Ok(None) };
-        Ok(messages::fits(db, thread.id, after)?.then_some((saved, after)))
+        Ok(messages::fits(db, thread.id, after.into())?.then_some((saved, after)))
     }
 }
 
@@ -135,8 +138,8 @@ pub fn take_over(
         // It does not know the first turn whole: another one is told all of it.
         super::lose_session(tx, id)?;
     }
-    let missed =
-        missed.and_then(|(generation, after, is_summed)| Some(Missed { generation, after: after?, is_summed }));
+    let missed = missed
+        .and_then(|(generation, after, is_summed)| Some(Missed { generation, after: after?, place: None, is_summed }));
     Left { since, saved: saved.into_iter().collect(), missed }.put(tx, id)
 }
 
@@ -155,8 +158,9 @@ pub fn moves(tx: &mut Tx, thread: &Thread, to: &Account) -> Result<impl FnOnce(&
                     AND ifnull(data ->> '$.execution.operation', '') NOT IN ('compact', 'keepalive')
                     ORDER BY queued DESC, rowid DESC LIMIT 1";
     let after = match left.missed(thread) {
-        Some(after) => Some(after),
-        None => tx.one::<TurnId>(answered, (thread.id, thread.account_id, left.since as i64))?,
+        Some(Since { turn, place: None }) => Some(turn),
+        // It knows a part of a turn, and is told all of that again.
+        _ => tx.one::<TurnId>(answered, (thread.id, thread.account_id, left.since as i64))?,
     };
     left.saved.remove(&thread.account_id);
     // An agent keeps nothing of a private conversation once it left.
@@ -178,7 +182,7 @@ pub fn moves(tx: &mut Tx, thread: &Thread, to: &Account) -> Result<impl FnOnce(&
     let generation = thread.session_generation + 1;
     left.saved.remove(&to.id);
     left.since = generation;
-    left.missed = found.as_ref().map(|(_, after)| Missed { generation, after: *after, is_summed: false });
+    left.missed = found.as_ref().map(|(_, after)| Missed { generation, after: *after, place: None, is_summed: false });
     left.put(tx, thread.id)?;
     Ok(move |thread: &mut Thread| {
         forget_session(thread);
@@ -193,11 +197,11 @@ pub fn moves(tx: &mut Tx, thread: &Thread, to: &Account) -> Result<impl FnOnce(&
     })
 }
 
-/// The conversation goes on in a shorter copy of its session, which has yet to be told what was said after a turn, if
-/// that is not in it. No other account has one that could be told all of it.
-pub fn shortened(tx: &mut Tx, thread: ThreadId, generation: u64, after: Option<TurnId>) -> Result<()> {
+/// The conversation goes on in a shorter copy of its session, which has yet to be told what was said since, if that is
+/// not in it. No other account has one that could be told all of it.
+pub fn shortened(tx: &mut Tx, thread: ThreadId, generation: u64, after: Option<Since>) -> Result<()> {
     let left = Left::of(tx, thread)?;
-    let missed = after.map(|after| Missed { generation, after, is_summed: true });
+    let missed = after.map(|Since { turn, place }| Missed { generation, after: turn, place, is_summed: true });
     Left { missed, saved: BTreeMap::new(), ..left }.put(tx, thread)
 }
 
@@ -228,8 +232,9 @@ pub fn answered(tx: &mut Tx, turn: &Turn, how: TurnStatus) -> Result<()> {
     if on.session_generation < left.since {
         return change(tx, turn.thread_id, on.session_generation, |saved| saved.after = Some(turn.id));
     }
-    // A command is told alone.
-    let told = left.missed.is_some_and(|missed| missed.generation == on.session_generation);
+    // A command is told alone. The turn may have begun in the session before.
+    let generation = tx.get::<Thread>(turn.thread_id)?.session_generation;
+    let told = left.missed.is_some_and(|missed| missed.generation == generation);
     if told && !messages::is_command(&messages::prompt_of(tx, turn.id)?.0) {
         left.missed = None;
         left.put(tx, turn.thread_id)?;

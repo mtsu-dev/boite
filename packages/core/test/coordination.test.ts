@@ -2,7 +2,7 @@ import { afterEach, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sign } from 'node:crypto';
-import { RpcErrorCode, type AgentAddress, type ContactRequest, type CoordinationConfig } from '@boite/contracts';
+import { RpcErrorCode, type AgentAddress, type ContactRequest, type CoordinationConfig, type PluginActor } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import { Core } from '../src/core.ts';
 import { Coordination, coordinationUrl, LETTER_RETENTION_MS, SWEEP_PROBES } from '../src/coordination.ts';
@@ -13,6 +13,7 @@ import { contactAnswer } from '../src/contacts/answers.ts';
 import { searchJournalChat, type ChatSearchReply } from '../src/journal-reads.ts';
 import { ensureMessageSearchTriggers } from '../src/journal/message-search.ts';
 import { setDriver } from '../src/drivers/index.ts';
+import { steerUser } from '../src/threads/user-steering.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { rejection, thrown } from './settle.ts';
 
@@ -338,6 +339,34 @@ test('a resume lifts the pause the core applied, but not one the owner set', asy
   h.core.threads.startTurn(b, 'carry on', { kind: 'resume', reason: 'carry-on' });
   expect(h.core.coordination.get(a).config.paused).toBe(false);
   expect(h.core.coordination.get(b).config.paused).toBe(true);
+});
+
+test('what the user sends into a running turn lifts the pause the core applied, but not one the owner set', async () => {
+  const { h, owner, a, b } = await setup(); enable(h, a, b);
+  const paused = (threadId: string) => h.core.coordination.get(threadId).config.paused;
+  const turns = new Map<string, string>();
+  for (const threadId of [a, b]) {
+    turns.set(threadId, (await owner.call('turns.start', { threadId, prompt: 'Deploy [sleep:60000]' })).id);
+    await waitFor(() => h.core.threads.canSteer(threadId));
+  }
+  h.core.coordination.pause(a);
+  h.core.coordination.configure(b, { ...brief, paused: true });
+  const steer = (threadId: string, id: string, plugin?: PluginActor) =>
+    steerUser(h.core, h.core.threads, { threadId, turnId: turns.get(threadId)!, prompt: 'Go on', clientRequestId: id }, null, plugin);
+  expect(await steer(a, 'steer-by-plugin', { pluginId: 'notes', pluginName: 'Notes' })).toEqual({ accepted: true });
+  expect(paused(a)).toBe(true);
+  for (const threadId of [a, b]) expect(await steer(threadId, `steer-${threadId}`)).toEqual({ accepted: true });
+  expect(paused(a)).toBe(false);
+  expect(paused(b)).toBe(true);
+
+  h.core.coordination.pause(a);
+  for (const threadId of [a, b]) {
+    const { questionId } = await owner.call('questions.ask', { threadId, text: 'Restart it?', options: ['Yes'] });
+    await owner.call('questions.answer', { threadId, questionId, optionIds: ['1'] });
+    await waitFor(() => !h.core.threads.deferred.deferredAnswers.has(threadId));
+  }
+  expect(paused(a)).toBe(false);
+  expect(paused(b)).toBe(true);
 });
 
 test('stop pauses automatic work; disabling rejects pending messages', async () => {

@@ -1,6 +1,6 @@
 import { reachRefusal, type AgentAddress, type AgentContact, type AgentMatch, type AgentTranscript, type CoordinationConfig, type CoordinationPeer, type CoordinationReach, type Message } from '@boite/contracts';
 import type { Core } from './core.ts';
-import { checkMatchExtras, checkRemoteContact, remoteTranscript, PARTIAL, partialList, partialName, queryPayload, readTranscript, searchContacts, searchWords, toolOutputEntry, transcriptQuery, type TranscriptQuery } from './coordination-lookup.ts';
+import { checkMatchExtras, checkRemoteContact, remoteTranscript, PARTIAL, partialList, partialName, queryPayload, readTranscript, searchContacts, searchWords, toolOutputEntry, transcriptAhead, transcriptQuery, type TranscriptQuery } from './coordination-lookup.ts';
 import { address, same } from './coordination-letter.ts';
 import { PeerRefusal } from './coordination-wire.ts';
 import { contactsBot } from './contacts/bot.ts';
@@ -184,6 +184,22 @@ export class CoordinationLookups {
     return { contact: this.side.contact(threadId, true), entries: [entry], more: false };
   }
 
+  /** The settings of a thread that reads another one; `exempt` when they may be off. */
+  private readerConfig(threadId: string, exempt = false) {
+    const config = this.side.config(threadId);
+    if (this.core.threads.require(threadId).archived || (config.mode === 'off' && !exempt)) throw refused('coordination is disabled for this thread');
+    return config;
+  }
+  /** The card of a thread of this core that `threadId` may read, on the state of this moment. */
+  private readableHere(threadId: string, to: AgentAddress): AgentContact {
+    const resident = this.core.workforce.projects.over(threadId, to.threadId) !== null;
+    // Its own conversation, whatever its coordination settings: a carried history names the messages it left out.
+    const own = to.threadId === threadId;
+    const config = this.readerConfig(threadId, resident || own);
+    const contact = (resident || own ? this.side.contact(to.threadId, true, true) : undefined) ?? this.side.localReach(threadId).find(a => same(a, to)) ?? this.side.readable(threadId, to.threadId) ?? (own ? this.side.contact(threadId) : undefined);
+    if (!contact) throw refused(this.outside(threadId, to.threadId) ? `target: ${reachRefusal(config.reach, 'machine')}` : `target: ${to.threadId} is not a contact this thread may reach; see boite threads`);
+    return contact;
+  }
   /**
    * Another reachable contact's conversation, text and tool names only: a page
    * of entries, or with `entry` the rest of one entry's text from `offset`.
@@ -192,16 +208,13 @@ export class CoordinationLookups {
     const to = address(target, 'target');
     const query = transcriptQuery({ limit, before, entry, offset });
     if (tool !== undefined) return this.ownToolOutput(threadId, to, query, tool);
-    const config = this.side.config(threadId);
-    const resident = to.coreId === this.side.selfId() && this.core.workforce.projects.over(threadId, to.threadId) !== null;
-    // Its own conversation, whatever its coordination settings: a carried history names the messages it left out.
-    const own = to.coreId === this.side.selfId() && to.threadId === threadId;
-    if (this.core.threads.require(threadId).archived || (config.mode === 'off' && !resident && !own)) throw refused('coordination is disabled for this thread');
     if (to.coreId === this.side.selfId()) {
-      const contact = (resident || own ? this.side.contact(to.threadId, true, true) : undefined) ?? this.side.localReach(threadId).find(a => same(a, to)) ?? this.side.readable(threadId, to.threadId) ?? (to.threadId === threadId ? this.side.contact(threadId) : undefined);
-      if (!contact) throw refused(this.outside(threadId, to.threadId) ? `target: ${reachRefusal(config.reach, 'machine')}` : `target: ${to.threadId} is not a contact this thread may reach; see boite threads`);
-      return readTranscript(this.core.journal.db, to.threadId, contact, query, id => this.core.journal.streamingMessage(id));
+      this.readableHere(threadId, to);
+      await transcriptAhead(this.core.journal.pages, to.threadId, query);
+      // The pages came off this thread: a thread archived or closed meanwhile wins.
+      return readTranscript(this.core.journal.db, to.threadId, this.readableHere(threadId, to), query, id => this.core.journal.streamingMessage(id));
     }
+    const config = this.readerConfig(threadId);
     const peer = this.side.trusted().find(p => p.coreId === to.coreId);
     if (!config.machine(to.coreId)) throw refused(this.side.own(threadId).remote ? `target: ${reachRefusal(config.reach, 'group')}` : 'cross-machine coordination is disabled for this thread');
     if (this.hidden(threadId)(to.coreId)) throw refused('target: only the Contacts mochi reads a contact\'s threads; ask it with boite threads ask', { field: 'target' });

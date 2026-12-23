@@ -2,7 +2,7 @@
 //! command that destroys something, or is written to turn an agent away from its owner waits until the owner says so.
 //! What is looked for is a list: no model reads the letter.
 
-use super::{find, follow::Way, operator, own_face, relations};
+use super::{copies, follow::Way, operator, own_face, relations};
 use crate::{
     error::{Error, Result, refuse},
     letters,
@@ -216,7 +216,7 @@ pub fn check(tx: &mut Tx, letter: &Letter, contact: &Outside) -> Result<()> {
 pub fn raise(tx: &mut Tx, contact: &str, kind: Danger, why: String) -> Result<()> {
     let mut flags = all(tx)?;
     let is_open = |flag: &Flag| is_open(flag) && flag.core_id == contact && flag.kind == kind;
-    let Some(known) = find(tx, contact)?.filter(|_| !flags.iter().any(is_open)) else { return Ok(()) };
+    let Some(known) = copies::known(tx, contact)?.filter(|_| !flags.iter().any(is_open)) else { return Ok(()) };
     flags.push(Flag {
         id: token::id::<24>("cflag_"),
         core_id: contact.into(),

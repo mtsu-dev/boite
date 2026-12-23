@@ -1,19 +1,45 @@
 //! What the core of a contact asks about an association: that there is one, what became of it, and what an agent or an
 //! owner of the other side wants to see. Every question says of which consent it is, and who asks.
 
-use super::{Asking, EVERYTHING, Kept, deeds, deeds::What, grant, look, owner, queue::once, watch, work};
+use super::{Asking, EVERYTHING, Kept, deeds, deeds::What, grant, look, owner, queue::once, reached, watch, work};
 use crate::{
     App,
-    contacts::{Known, tier},
+    contacts::{Known, relay, tier},
     error::{Error, Result, refuse},
     store::{Db, Tx},
     words::text,
 };
-use api::shared::{Access, Action, Actor, Asked, ReadAsked, Shared, State, ThreadRef};
+use api::shared::{Access, Action, Actor, Asked, Place, ReadAsked, Route, Shared, State, ThreadRef};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json, to_value};
 
+const NO_ENDS: &str = "route: member requests require explicit canonical endpoints";
+
+/// The machine of the group that a contact asks about a project of, when that is not this one.
+fn elsewhere(db: &Db, app: &App, from: &Known, asked: &Asked) -> Result<Option<Place>> {
+    let (own, contact, through) = (&app.keys.id, &from.core_id, from.through.as_ref().map(|through| &through.machine));
+    let Some(Route { source, target }) = asked.between() else {
+        return if through.is_none() { Ok(None) } else { refuse!("{NO_ENDS}") };
+    };
+    if source.owner_core_id != *contact {
+        refuse!("route.source: expected the authenticated contact owner");
+    }
+    if target.core_id != *own {
+        if through.is_some() || target.owner_core_id != *own {
+            refuse!("route.target: expected this gateway and its granted member");
+        }
+        return Ok(Some(target));
+    }
+    if target.owner_core_id != *through.unwrap_or(own) || reached(db, &target, contact)?.is_none() {
+        refuse!("route.target: expected a current contact admission on this endpoint");
+    }
+    Ok(None)
+}
+
 pub async fn hear(app: &'static App, from: Known, asked: Asked) -> Result<Value> {
+    if let Some(there) = app.read(|view| elsewhere(view, app, &from, &asked))? {
+        return relay::associated(app, &from.core_id, &there, &asked).await;
+    }
     let contact = from.shown.core_id;
     let of = asked.project.as_ref().map(|project| &project.id).or(asked.shared_project_id.as_ref());
     let actor = format!("peer:{contact}:{}", text("offer.id", of.map_or("", |id| id), 100, true)?);
@@ -36,9 +62,8 @@ fn offered(tx: &mut Tx, contact: &str, asked: &Asked) -> Result<()> {
         return Err(Error::Invalid("offer.project: expected two project endpoints and access records".into()));
     };
     shared.projects.iter().try_for_each(|project| owner::place(project, "project"))?;
-    let (own, [there, here]) = (&tx.app.keys.id, &shared.projects);
-    let is_between = there.owner_core_id == contact && here.owner_core_id == *own && here.core_id == *own;
-    if !is_between || shared.authority != *there {
+    let [there, here] = &shared.projects;
+    if there.owner_core_id != contact || here.core_id != tx.app.keys.id || shared.authority != *there {
         refuse!("offer.project: expected authenticated sender and the selected local endpoint");
     }
     if shared.state != State::Pending {
@@ -48,7 +73,7 @@ fn offered(tx: &mut Tx, contact: &str, asked: &Asked) -> Result<()> {
     if theirs.project != *there || theirs.revoked_at.is_some() || *ours != Access::new(here.clone()) {
         refuse!("offer.access: receiver consent must remain disabled");
     }
-    if grant(tx, contact, &here.project_id)?.is_none() {
+    if grant(tx, here, contact)?.is_none() {
         refuse!("offer.project: local project is not granted to this contact");
     }
     if tx.find::<Kept>(shared.id.clone())?.is_some() {
@@ -63,15 +88,18 @@ fn offered(tx: &mut Tx, contact: &str, asked: &Asked) -> Result<()> {
 /// The association it speaks of, between the two projects it says.
 fn named(db: &Db, contact: &str, asked: &Asked) -> Result<Kept> {
     let kept = owner::theirs(db, contact, asked.shared_project_id.as_deref())?;
-    if asked.route.as_ref().is_some_and(|route| route.source != *kept.remote() || route.target != *kept.local()) {
-        refuse!("route: expected the two endpoints of this association");
+    match &asked.route {
+        Some(route) if route.source != *kept.remote() || route.target != *kept.local() => {
+            refuse!("route: expected the two endpoints of this association")
+        }
+        None if kept.projects.iter().any(|place| place.owner_core_id != place.core_id) => refuse!("{NO_ENDS}"),
+        _ => Ok(kept),
     }
-    Ok(kept)
 }
 
 fn decided(tx: &mut Tx, contact: &str, asked: &Asked) -> Result<()> {
     let mut kept = named(tx, contact, asked)?;
-    let is_awaited = kept.own == 0 && kept.state == State::Pending && grant(tx, contact, &kept.project)?.is_some();
+    let is_awaited = kept.own == 0 && kept.state == State::Pending && kept.grant(tx)?.is_some();
     let Some(accept) = asked.accept.filter(|_| is_awaited) else {
         refuse!("decide: expected a pending outgoing association and current project grant");
     };
@@ -203,14 +231,14 @@ fn params<T: DeserializeOwned>(method: &str, params: Value) -> Result<T> {
 async fn run(app: &'static App, asking: &Asking, method: &str, given: Value, request: &str) -> Result<Value> {
     Ok(match method {
         "view" => to_value(&asking.kept.shared)?,
-        "threads" => to_value(app.read(|view| look::listed(view, app, asking))?)?,
+        "threads" => to_value(app.read(|view| look::listed(view, asking))?)?,
         "search" => {
             let look::Words { query } = params(method, given)?;
-            to_value(app.read(|view| look::searched(view, app, asking, &query))?)?
+            to_value(app.read(|view| look::searched(view, asking, &query))?)?
         }
         "read" => {
             let wanted: ReadAsked = params(method, given)?;
-            to_value(app.read(|view| look::shown(view, app, asking, &wanted))?)?
+            to_value(app.read(|view| look::shown(view, asking, &wanted))?)?
         }
         "subscribe" => to_value(watch::wanted(app, asking, &params(method, given)?)?)?,
         "changed" => to_value(watch::heard(app, asking, params(method, given)?)?)?,

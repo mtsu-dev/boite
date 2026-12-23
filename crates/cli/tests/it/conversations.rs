@@ -178,3 +178,24 @@ async fn an_agent_that_goes_on_with_the_same_is_said_to_every_second() {
     assert!(told[1].at - told[0].at >= Duration::from_secs(1), "{told:?}");
     core.stop().await;
 }
+
+#[tokio::test]
+async fn a_person_sees_that_an_agent_goes_on_or_is_only_heard() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    core.prompt(thread.id, "one\n/pause 1100\ntwo\n/pause 1100\n/alive\n/pause 100").await;
+    let mut told = vec![];
+    core.hear::<ProgressChanged>(|news| {
+        let now = &news.progress;
+        told.push(now.clone());
+        now.provider_at.is_some_and(|heard| heard.0 - now.at.0 > 1000)
+    })
+    .await;
+    let [begins, works, goes_on, is_heard] = &told[..] else { panic!("{told:?}") };
+    assert_eq!((begins.phase, begins.provider_at), (Phase::Starting, None));
+    assert!([works, goes_on, is_heard].iter().all(|now| (now.phase, now.since) == (Phase::Working, works.since)));
+    assert_eq!((works.provider_at, goes_on.provider_at), (Some(works.at), Some(goes_on.at)));
+    assert!(goes_on.at.0 - works.at.0 >= 1000, "{told:?}");
+    core.stop().await;
+}

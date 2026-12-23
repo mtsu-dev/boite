@@ -71,6 +71,8 @@ pub struct Stage {
 #[derive(Default)]
 struct Play {
     script: VecDeque<Line>,
+    /// What it says to a question on the side, when a test wants that.
+    aside: Option<&'static str>,
     asked: Vec<Value>,
     given: HashMap<&'static str, (u16, Value)>,
     calls: Vec<Call>,
@@ -176,6 +178,11 @@ impl Stage {
         play.open.send_replace(play.asked.len());
     }
 
+    /// What it says from now on to a question on the side.
+    pub fn says_aside(&self, text: &'static str) {
+        self.play.lock().unwrap().aside = Some(text);
+    }
+
     /// What a path answers from now on. A model only answers so to whoever reads. A method before the path is that one
     /// alone.
     pub fn give(&self, path: &'static str, status: u16, answer: Value) {
@@ -242,7 +249,7 @@ async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Re
         number = play.asked.len();
         play.script.pop_front().unwrap_or_else(|| vec![Say::Text("The script is over.")])
     } else {
-        vec![Say::Text("aside")]
+        vec![Say::Text(play.lock().unwrap().aside.unwrap_or("aside"))]
     };
     if let [Say::Fail(status, message)] = line[..] {
         let mut response = whole(status, refusal(status, message).to_string());

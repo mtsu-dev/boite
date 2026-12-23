@@ -2,23 +2,28 @@
 
 use super::{Set, free_thread};
 use crate::{core::soon, stage::Say};
-use api::{threads, turns};
+use api::{composer, threads, turns};
 use serde_json::json;
 
-/// Codex takes nothing while it makes room, so the app keeps it for the next turn.
+/// Nobody adds to a compaction: a client has it wait, and it is said next.
 #[tokio::test]
-async fn what_is_said_while_codex_makes_room_is_the_next_turn() {
+async fn words_for_a_compaction_are_the_next_turn() {
     let script = [vec![Say::Text("Fine.")], vec![Say::Text("Hurried.")]];
     let Some(set) = Set::open(script).await else { return };
     let mut core = set.core().await;
     let thread = free_thread(&core, &set.folder).await;
-    core.turn(thread.id, "go").await;
+    let turn = core.prompt(thread.id, "go").await;
+    core.done(turn.id).await;
     let compact = threads::CompactParams { thread_id: thread.id, expected_selection_version: None };
     let turn = core.call::<threads::Compact>(compact).await;
-    let more = json!({ "threadId": thread.id, "turnId": turn.id, "prompt": "hurry", "clientRequestId": "hurry-up" });
-    assert!(!core.ask::<turns::Steer>(more).await.accepted);
+    let hurry = json!({ "threadId": thread.id, "prompt": "hurry", "clientRequestId": "hurry" });
+    let into = api::merge(&hurry.to_string(), &json!({ "turnId": turn.id }).to_string());
+    assert!(!core.ask::<turns::Steer>(serde_json::from_str(&into).unwrap()).await.accepted);
+    core.ask::<composer::Enqueue>(hurry).await;
     core.done(turn.id).await;
-    assert_eq!(core.answer(thread.id, "hurry").await, "Hurried.");
+    let next = core.hear::<turns::Started>(|turns::Started(next)| next.id != turn.id).await.0;
+    core.done(next.id).await;
+    assert_eq!(core.last_words(thread.id).await, "Hurried.");
     assert!(set.stage.heard().contains("hurry"), "{}", set.stage.heard());
     core.stop().await;
 }

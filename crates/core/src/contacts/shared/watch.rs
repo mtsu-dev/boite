@@ -124,7 +124,7 @@ pub async fn subscribe(
 }
 
 fn asking(app: &'static App, look: &Look) -> Result<Asking> {
-    app.read(|view| Asking::open(view, app, look.is_agent, &look.scope))
+    app.read(|view| Asking::open(view, look.is_agent, &look.scope))
 }
 
 async fn renew(app: &'static App, look: &Look, asking: &Asking, enabled: bool) -> Result<Until> {

@@ -127,9 +127,9 @@ fn follow(app: &'static App, thread: ThreadId) {
 }
 
 async fn name(app: &'static App, job: Job) -> Result<()> {
-    let initial = job.initial;
-    let before = job.thread.clone();
-    let said = write_or(app, job, None).await;
+    let (before, initial) = (job.thread.clone(), job.initial);
+    // What the answer could not name either is left for the next core to try, as its row says.
+    let said = if initial { write_or(app, job, None).await } else { write(app, job).await? };
     app.write(|tx| save(tx, &before, said, initial)).map(drop)
 }
 
@@ -200,18 +200,21 @@ async fn write(app: &'static App, Job { thread, first, initial }: Job) -> Result
         Ok((writer, Prompt { text, attachments, ..Prompt::default() }))
     })?;
     let mut pauses = PAUSES.into_iter();
-    let answer = loop {
+    let said = loop {
         let (model, effort) = (writer.model.clone(), writer.effort.clone());
         let question = Question { account: writer.account, model, effort, prompt: prompt.clone(), limit: LIMIT };
-        match ask(app, question).await {
-            Ok(answer) => break answer,
+        let said = ask(app, question).await.and_then(|answer| match read(&answer) {
+            Some(said) => Ok(said),
+            None => refuse!("{} wrote no usable title", writer.provider.name),
+        });
+        match said {
+            Ok(said) => break said,
             Err(error) => match pauses.next() {
                 Some(pause) => sleep(pause).await,
                 None => return Err(error),
             },
         }
     };
-    let Some(said) = read(&answer) else { refuse!("{} wrote no usable title", writer.provider.name) };
     if let (true, Some(branch), Some(slug)) = (thread.branch_naming_pending, &thread.branch, &said.branch) {
         worktrees::name_branch(app, &thread, branch, slug).await?;
     }

@@ -29,7 +29,7 @@ const KEPT: usize = 100;
 /// How much is told of one that was lost.
 const LONGEST: usize = 1200;
 /// How long an agent has to go on by itself once what it left running is over.
-pub const GRACE: Duration = Duration::from_secs(30);
+const GRACE: Duration = Duration::from_secs(30);
 
 #[derive(Default, Serialize, Deserialize)]
 struct Ended(Vec<BackgroundRecord>);

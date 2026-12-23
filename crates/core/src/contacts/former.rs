@@ -1,7 +1,7 @@
 //! The contacts of the Boite before this one. They go on as they were, on both sides: nobody meets anybody again.
 
 use super::{
-    DOCUMENT, Known, SETTINGS, changed, copies, elsewhere, flags, follow,
+    DOCUMENT, Known, SETTINGS, barred, changed, copies, elsewhere, flags, follow,
     funnel::{self, Opened},
     handing, handover,
     held::Read,
@@ -36,12 +36,12 @@ pub struct Former {
     pub ended: BTreeMap<String, Vec<String>>,
     pub flags: Vec<Flag>,
     pub recent: reach::Recent,
+    /// What the reviewer closed of the projects here.
+    pub barred: barred::Barred,
     pub funnel: Option<Opened>,
     pub messages: Vec<Said>,
     /// What the other machines of the group said of theirs.
     pub copies: Vec<copies::Kept>,
-    /// What a finding closed of the projects here, for the contact that is named first.
-    pub barred: Vec<(String, String)>,
     pub held: Vec<elsewhere::Kept>,
     /// Where contacts of this machine answer conversations of the others, and what they answered.
     pub mailboxes: Vec<mailboxes::Mailbox>,
@@ -67,6 +67,7 @@ pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
     tx.put_document(relations::ENDED, &former.ended)?;
     tx.put_document(flags::DOCUMENT, &former.flags)?;
     tx.put_document(reach::RECENT, &former.recent)?;
+    tx.put_document(barred::DOCUMENT, &former.barred)?;
     tx.put_document(funnel::DOCUMENT, &former.funnel)?;
     let sql = "INSERT INTO contact_messages (seq, peer, id, direction, text, at, status, unread, chat)
         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)";
@@ -74,7 +75,6 @@ pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
         tx.execute(sql, (seq, peer, id, direction, text, at, status, unread, chat))?;
     }
     tx.put_document(copies::DOCUMENT, &former.copies)?;
-    former.barred.iter().try_for_each(|(contact, project)| copies::bar(tx, contact, project))?;
     tx.put_document(elsewhere::DOCUMENT, &former.held)?;
     mailboxes::take_over(tx, &former.mailboxes, former.answers)?;
     operator::take_over(tx, former.operator)?;

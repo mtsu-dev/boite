@@ -157,8 +157,10 @@ async fn projects_that_belong_together_still_do() {
     friends.associates("shp_own", [here.clone(), there.clone()], "active");
     friends.associates("shp_two", [here.clone(), there.clone()], "active");
     friends.associates("shp_new", [there.clone(), here.clone()], "pending");
-    // Another machine of the group holds that contact, and one cannot be read.
-    friends.associates("shp_via", [place(&"c".repeat(64), &friends.me, PROJECT), there.clone()], "active");
+    // One through a machine that is of no group with this one any more, one of two others, and one that cannot be read.
+    let other = "c".repeat(64);
+    friends.associates("shp_via", [place(&other, &friends.me, PROJECT), there.clone()], "active");
+    friends.associates("shp_far", [place(&other, &other, PROJECT), there.clone()], "active");
     before.db.execute("INSERT INTO shared_projects VALUES ('shp_bad', 'x', 'y', '{}')", []).unwrap();
     // What Bob did not hear yet.
     let told = json!({ "method": "access", "requestId": "tell", "grantRevision": 2,
@@ -192,7 +194,8 @@ async fn projects_that_belong_together_still_do() {
     assert_eq!((&seen["local"], &seen["remote"], &seen["contact"]["name"]), (&here, &there, &json!("Bob")));
     let decide = json!({ "sharedProjectId": "shp_new", "accept": true, "requestId": "accept" });
     assert_eq!(core.ask::<AsItIs<Decide>>(decide).await["shared"]["state"], "active");
-    core.refused::<Get>(scope(own, "shp_via")).await;
+    assert_eq!(core.ask::<AsItIs<Get>>(scope(own, "shp_via")).await["shared"]["state"], "revoked");
+    core.refused::<Get>(scope(own, "shp_far")).await;
     // It was offered already, whatever else is said of it now.
     let offer = json!({ "coreId": bob, "projectId": PROJECT, "remote": there, "requestId": "offer" });
     assert_eq!(core.ask::<AsItIs<Offer>>(offer).await["shared"]["id"], "shp_own");
@@ -209,7 +212,7 @@ async fn projects_that_belong_together_still_do() {
     assert_eq!(core.open(board).await["contactHold"], json!({ "contacts": ["Bob"] }));
     core.stop().await;
     let said = logged(&folder);
-    for line in ["an association stays there: another machine", "an association with a contact stays there: "] {
+    for line in ["an association stays there: neither of its projects", "an association with a contact stays there: "] {
         assert!(said.contains(line), "{line}: {said}");
     }
 }

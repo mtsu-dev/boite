@@ -1,3 +1,4 @@
+import type { Database } from 'bun:sqlite';
 import type { Journal } from '../journal.ts';
 import { backfillMessageSearchOnce, SEARCH_BACKFILL } from './message-search.ts';
 import { moveInlineOutputs, moveInlineValues, recodePartBlobs, type PassResult } from './part-blobs.ts';
@@ -76,23 +77,23 @@ export function scheduleEventRetention(journal: Journal, onError: (message: stri
     try {
       // Waiting for checkpoints is not a productive tick, including for ANALYZE.
       if (journal.checkpoints?.behind === true) { arm(MOVE_RETRY_MS); return; }
-      statistics ??= first ? journal.staleStatistics(true) : [];
+      statistics ??= first ? journal.timed('journal statistics', () => journal.staleStatistics(true)) : [];
       first = false;
       const statement = statistics[0];
       if (statement !== undefined) {
-        journal.analyze(statement);
+        journal.timed('journal statistics', () => journal.analyze(statement));
         statistics.shift();
         arm(10);
         return;
       }
       if (!pruned) {
-        const more = await pace.run(limit => pruneEventsOnce(journal, Date.now(), limit));
+        const more = await pace.run(limit => journal.timed('event retention', () => pruneEventsOnce(journal, Date.now(), limit)));
         if (stopped || journal.isClosed()) return;
         if (more) {
           arm(10);
           return;
         }
-        statistics = journal.staleStatistics();
+        statistics = journal.timed('journal statistics', () => journal.staleStatistics());
         pruned = true;
         arm(10);
         return;
@@ -134,8 +135,10 @@ const MOVE_FIRST_MS = 3 * 60_000;
 export const MOVE_EVERY_MS = 250;
 /**
  * While a turn streams, the compaction rests this many times what its last
- * tick took: 2% of the loop at most. It used to wait until none did, which on
- * a machine whose agents work around the clock put it off for good.
+ * tick held the event loop: 2% of it at most. It used to wait until none did,
+ * which on a machine whose agents work around the clock put it off for good.
+ * What the Worker read meanwhile (`read-ahead.ts`) held nothing: the rest is as
+ * long as the tick then, so that the disk is left to the turns half the time.
  */
 const MOVE_SHARE = 50;
 const MOVE_RETRY_MS = 30_000;
@@ -182,18 +185,27 @@ function dailyPass(journal: Journal, now: number, atKey: string, throughKey: str
   return 'done';
 }
 
+/** Free pages a tick gives back at most: each one moved is written to the WAL. */
+const VACUUM_PAGES = 4_096;
+
 /**
  * Gives free pages back to the disk on a journal in incremental auto-vacuum
- * (set when the journal is created, or by `journal/vacuum.ts` for an older one), `pages` per tick, until the free list is
- * back to `FREE_KEPT_BYTES`.
+ * (set when the journal is created, or by `journal/vacuum.ts` for an older one)
+ * until the free list is back to `FREE_KEPT_BYTES`. SQLite moves the last page
+ * of the file into a free one at each step, and reads both and the page that
+ * names it, wherever they are: the tick stops at the first page past its time,
+ * and what it moved is committed.
  */
-function freePages(journal: Journal, pages: number): Step {
-  const db = journal.db;
+export function freePages(db: Database, late: () => boolean): Step {
   if ((db.query('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum !== 2) return 'done';
   const { freelist_count: free } = db.query('PRAGMA freelist_count').get() as { freelist_count: number };
   const { page_size: size } = db.query('PRAGMA page_size').get() as { page_size: number };
   if (free * size <= FREE_KEPT_BYTES) return 'done';
-  db.exec(`PRAGMA incremental_vacuum(${Math.min(pages, free)})`);
+  const statement = db.prepare(`PRAGMA incremental_vacuum(${Math.min(VACUUM_PAGES, free)})`);
+  try {
+    // One row per page moved.
+    for (const _ of statement.iterate()) if (late()) break;
+  } finally { statement.finalize(); }
   return 'more';
 }
 
@@ -205,17 +217,18 @@ export function compactionFinished(read: (key: string) => unknown): boolean {
 /**
  * The steps of the background compaction, in order. A step that finished is
  * skipped from then on; the daily ones run again a day after they last ended.
- * Each sizes its batch with its own `Pace`.
+ * Each sizes its batch with its own `Pace`. `timed` runs what holds the event loop.
  */
-export function compactionSteps(journal: Journal): ((now: number) => Promise<Step>)[] {
+export function compactionSteps(journal: Journal, timed: Journal['timed'] = journal.timed): ((now: number) => Promise<Step>)[] {
   const isOpen = (id: string) => journal.isClosed() || journal.streamingMessage(id) !== undefined;
   // A command line read back costs up to 70 µs, overflow pages included.
-  const [outputs, recode, intern, vacuum] = [bytePace(), bytePace(), new Pace(500, 50, 800), new Pace(256, 32, 4_096)];
+  const [outputs, recode, intern] = [bytePace(), bytePace(), new Pace(500, 50, 800)];
+  const { db, ahead } = journal;
   // Scanning or deleting a thread's old rows reads each row's page, cold and
   // spread over the table: up to 180 µs a row scanned and 130 µs a row deleted
   // on the 4.2 GB journal, so a batch grown on warm pages stays under 100 ms.
   const trace: Record<TracePhase, Pace> = { find: rowPace(), scan: new Pace(200, 50, 400), delete: new Pace(250, 50, 500), sweep: rowPace() };
-  const prune = new TracePrune(journal.db, trace.find.size);
+  const prune = new TracePrune(db, trace.find.size);
   // A tick waits while the checkpoints catch up with the WAL, so that the
   // passes rarely make this thread copy its frames (`WalCheckpoints.behind`):
   // the check runs before a tick, so only that tick's writes can cross it.
@@ -223,23 +236,26 @@ export function compactionSteps(journal: Journal): ((now: number) => Promise<Ste
     journal.checkpoints?.behind === true ? Promise.resolve('more') : step(now);
   const steps: ((now: number) => Promise<Step>)[] = [
     // Values of 32 KiB and more of rows written before `part_blobs`, one row per tick.
-    () => rowPass(journal, ONE_TIME_PASSES[0], after => moveInlineValues(journal.db, after, isOpen)),
+    () => rowPass(journal, ONE_TIME_PASSES[0], after => moveInlineValues(db, after, isOpen, { ahead, timed })),
     // Tool outputs of 4 to 32 KiB of rows written before schema 37.
-    () => outputs.run(size => rowPass(journal, ONE_TIME_PASSES[1], after => moveInlineOutputs(journal.db, after, size, isOpen))),
+    () => outputs.run(size => rowPass(journal, ONE_TIME_PASSES[1], after => moveInlineOutputs(db, after, size, isOpen, { timed }))),
     // `part_blobs` rows stored as text before schema 37.
-    () => recode.run(size => rowPass(journal, ONE_TIME_PASSES[2], after => recodePartBlobs(journal.db, after, size, () => journal.isClosed()))),
+    () => recode.run(size => rowPass(journal, ONE_TIME_PASSES[2], after => recodePartBlobs(db, after, size, () => journal.isClosed(), { timed }))),
     // Every thread's trace cut to what it keeps, then once a day; before the
     // command lines move, so the lines of the rows it deletes are never written.
     now => trace[prune.phase].run(size => {
       prune.limit = size;
-      return dailyPass(journal, now, PRUNED_AT, PRUNED_THROUGH, after => prune.step((after as string | undefined) ?? ''));
+      return timed('journal compaction (process trace)', () => dailyPass(journal, now, PRUNED_AT, PRUNED_THROUGH, after => prune.step((after as string | undefined) ?? '')));
     }),
     // Command lines of trace rows written before schema 37.
-    () => intern.run(size => rowPass(journal, ONE_TIME_PASSES[3], after => internOldCommandLines(journal.db, after, size))),
+    () => intern.run(size => rowPass(journal, ONE_TIME_PASSES[3], after => timed('journal compaction (command lines)', () => internOldCommandLines(db, after, size)))),
     // The pictures of tool results, kept inline until they moved to `part_blobs` too, one row per tick.
-    () => rowPass(journal, ONE_TIME_PASSES[4], after => moveInlineValues(journal.db, after, isOpen)),
+    () => rowPass(journal, ONE_TIME_PASSES[4], after => moveInlineValues(db, after, isOpen, { ahead, timed })),
     // Free pages back to the disk, once the journal is in incremental auto-vacuum.
-    () => vacuum.run(pages => freePages(journal, pages)),
+    () => {
+      const until = performance.now() + TICK_TARGET_MS;
+      return Promise.resolve(timed('journal compaction (free pages)', () => freePages(db, () => performance.now() >= until)));
+    },
   ];
   return steps.map(unlessBehind);
 }
@@ -267,7 +283,11 @@ export async function compactOnce(steps: ((now: number) => Promise<Step>)[], now
 export function scheduleInlineValueMoves(journal: Journal, onError: (message: string) => void): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
-  const steps = compactionSteps(journal);
+  let held = 0;
+  const steps = compactionSteps(journal, (label, run) => {
+    const at = performance.now();
+    try { return journal.timed(label, run); } finally { held += performance.now() - at; }
+  });
   const arm = (delay: number): void => {
     timer = setTimeout(pass, delay);
     timer.unref?.();
@@ -277,6 +297,7 @@ export function scheduleInlineValueMoves(journal: Journal, onError: (message: st
     if (journal.isClosed()) return;
     let result: Step;
     const started = performance.now();
+    held = 0;
     try {
       journal.flushDeltas();
       result = await compactOnce(steps, Date.now());
@@ -286,7 +307,7 @@ export function scheduleInlineValueMoves(journal: Journal, onError: (message: st
       result = 'busy';
     }
     if (journal.isClosed() || stopped) return;
-    const rest = journal.hasOpenMessages() ? (performance.now() - started) * MOVE_SHARE : 0;
+    const rest = journal.hasOpenMessages() ? Math.max(held * MOVE_SHARE, performance.now() - started) : 0;
     arm(result === 'more' ? Math.max(MOVE_EVERY_MS, rest) : result === 'busy' ? MOVE_RETRY_MS : DAILY_MS);
   };
   arm(MOVE_FIRST_MS);
@@ -323,7 +344,7 @@ export function scheduleMessageSearchBackfill(journal: Journal, onError: (messag
     if (stopped || journal.isClosed()) return;
     if (journal.checkpoints?.behind === true) { arm(BACKFILL_RETRY_MS); return; }
     try {
-      if (await pace.run(size => backfillMessageSearchOnce(journal, size))) arm(BACKFILL_EVERY_MS);
+      if (await pace.run(size => journal.timed('message search backfill', () => backfillMessageSearchOnce(journal, size)))) arm(BACKFILL_EVERY_MS);
     } catch (error) {
       if (journal.isClosed()) return;
       onError(`message search backfill: ${messageOfError(error)}`);

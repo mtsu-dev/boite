@@ -1,11 +1,7 @@
 //! What Claude Code says of the person's hooks, and what it asks through [ours](OURS).
 
 use super::{Claude, pictures};
-use crate::{
-    Event, Out,
-    hooks::ended,
-    read::{list, string, words},
-};
+use crate::{Event, Out, hooks::ended, read::words};
 use api::{
     hooks::{Outcome, Ran},
     threads::PermissionMode,
@@ -19,8 +15,13 @@ pub(super) struct Hook {
     timeout: u32,
 }
 
-/// It sums up its conversation, or it is about to end its answer.
-pub(super) const OURS: [Hook; 2] = [Hook { event: "PreCompact", timeout: 330 }, Hook { event: "Stop", timeout: 60 }];
+/// All the calls of an answer ended, it sums up its conversation, or it is about to end its answer. The first two may
+/// wait for a [copy](super::steps), which has 300 s.
+pub(super) const OURS: [Hook; 3] = [
+    Hook { event: "PostToolBatch", timeout: 330 },
+    Hook { event: "PreCompact", timeout: 330 },
+    Hook { event: "Stop", timeout: 60 },
+];
 
 impl Hook {
     pub(super) fn asked(&self) -> (String, Value) {
@@ -30,23 +31,28 @@ impl Hook {
 }
 
 impl Claude {
-    /// It runs one of ours, and waits for the answer.
-    pub(super) fn hooked(&mut self, event: &str, input: &Value, out: &mut Out) -> Value {
-        match event {
+    /// It runs one of ours, and waits for the answer. `None` when the core has yet to say.
+    pub(super) fn hooked(&mut self, id: &str, event: &str, input: &Value, out: &mut Out) -> Option<Value> {
+        Some(match event {
+            "PostToolBatch" if self.stops_by(id, input) => return None,
+            "PreCompact" if self.is_full(id, input, out) => return None,
             // What a person wrote after `/compact` counts for more.
-            "PreCompact" if words(&input["custom_instructions"]).trim().is_empty() => {
-                self.focus.as_ref().map_or(json!({}), |focus| json!({ "systemMessage": focus }))
-            }
+            "PreCompact" if words(&input["custom_instructions"]).trim().is_empty() => self.wishes(),
             "Stop" => {
-                let jobs = list(&input["session_crons"]).filter(|job| !self.is_wake(job));
-                out.event(Event::Jobs(jobs.filter_map(|job| string(&job["prompt"])).collect()));
+                self.lists_jobs(input, out);
                 if self.misses_a_picture(input) {
-                    return json!({ "decision": "block", "reason": pictures::TOLD });
+                    json!({ "decision": "block", "reason": pictures::TOLD })
+                } else {
+                    json!({})
                 }
-                json!({})
             }
             _ => json!({}),
-        }
+        })
+    }
+
+    /// What a summary has to keep.
+    pub(super) fn wishes(&self) -> Value {
+        self.focus.as_ref().map_or(json!({}), |focus| json!({ "systemMessage": focus }))
     }
 
     /// Whether the answer it is about to end shows one that nobody would see. It hears so once in a turn.
@@ -58,15 +64,6 @@ impl Claude {
             && pictures::is_outside(words(&input["last_assistant_message"]), cwd);
         turn.missed_a_picture |= is_missing;
         is_missing
-    }
-
-    /// Whether it is a call of `ScheduleWakeup`, for which the core has a timer. The program cuts its prompt when it is
-    /// long, and says how much is left out.
-    fn is_wake(&self, job: &Value) -> bool {
-        let prompt = words(&job["prompt"]);
-        let start = prompt.rsplit_once("\u{2026} [+").map_or(prompt, |(start, _)| start);
-        job["recurring"] != true
-            && self.wakes.iter().any(|wake| wake == prompt || (start != prompt && wake.starts_with(start)))
     }
 }
 

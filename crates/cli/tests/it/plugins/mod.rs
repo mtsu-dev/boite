@@ -55,8 +55,11 @@ fn bun(folder: &Folder) -> (&'static str, String) {
     ("BOITE_BUN", script(&folder.path().join("bun"), skip).to_str().unwrap().into())
 }
 
+/// As one that an agent started, whose token is not for a plugin.
 async fn start(folder: &Folder) -> Core {
-    Core::start_with(folder, [bun(folder), ("BOITE_GIT", folder.path().join("git").to_str().unwrap().into())]).await
+    let git = folder.path().join("git").to_str().unwrap().into();
+    let env = [bun(folder), ("BOITE_GIT", git), ("BOITE_AGENT_TOKEN", "that of an agent".into())];
+    Core::start_with(folder, env).await
 }
 
 /// A repository at `https://example.com/<path>`.

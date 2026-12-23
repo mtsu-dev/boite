@@ -3,6 +3,7 @@
 use super::{agent::Agent, due::PATIENCE};
 use crate::{
     App, checkpoints,
+    errand::patience,
     error::Result,
     processes,
     providers::dsh,
@@ -26,7 +27,7 @@ impl Agent {
         if !self.closed {
             self.closed = true;
             self.close_at = None;
-            self.kill_at = Some(Instant::now() + PATIENCE);
+            self.kill_at = Some(Instant::now() + patience(PATIENCE));
             self.child.close_input();
         }
     }

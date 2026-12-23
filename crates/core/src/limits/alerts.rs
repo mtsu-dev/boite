@@ -1,8 +1,10 @@
 //! The shares left at which a person wants to hear of an account.
 
-use super::{Haste, all, look};
+use super::{Haste, all, read};
 use crate::{
+    App,
     error::{Error, Result, log},
+    gateway::quotas,
     push,
     store::{Db, Tx},
     timers::{self, Timer},
@@ -12,6 +14,7 @@ use api::{
     accounts::{Account, Period, Quota, QuotaAlert, QuotaStatus, QuotasUpdated, SetAlertParams, Window},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::{collections::BTreeMap, str::FromStr, time::Duration};
 
 const DOCUMENT: &str = "limits.alerts";
@@ -109,13 +112,14 @@ pub fn set(tx: &mut Tx, asked: SetAlertParams) -> Result<Vec<Quota>> {
     let mut alerts: Alerts = tx.document(DOCUMENT)?;
     // One that is not there any more can still be turned off.
     if row.is_none() && !(thresholds.is_empty() && alerts.contains_key(&account_id)) {
-        let what = if account_id.starts_with("proxy:") {
+        let what = if is_pooled(&account_id) {
             "is not an entry the gateway reports now"
         } else {
             tx.get::<Account>(AccountId::from_str(&account_id).map_err(|_| Error::missing("account", &account_id))?)?;
             "has no row in quotas.list now"
         };
-        return Err(Error::Invalid(format!("quotas.alert accountId {account_id} {what}")));
+        let data = json!({ "field": "accountId", "expected": "an accountId quotas.list returns" });
+        return Err(Error::Wrong(format!("quotas.alert accountId {account_id} {what}"), data));
     }
     let alert = alerts.entry(account_id.clone()).or_default();
     alert.set.insert(period, thresholds);
@@ -209,14 +213,35 @@ pub fn forget(tx: &mut Tx, account: &str, gone: bool) -> Result<()> {
     tx.put_document(DOCUMENT, &alerts)
 }
 
+/// Whether it is one of those of a gateway.
+fn is_pooled(account: &str) -> bool {
+    account.starts_with("proxy:")
+}
+
+/// Reads what somebody wants to hear of, and nothing else: an agent may have to start for it.
+async fn watch(app: &'static App, alerts: Alerts) -> Result<()> {
+    if alerts.keys().any(|account| is_pooled(account)) {
+        quotas::read(app, Haste::Look).await?;
+    }
+    if app.read(|view| quotas::rows(view))?.is_some() {
+        return Ok(());
+    }
+    let accounts = app.read(|view| view.rows::<Account>("ORDER BY rowid", []))?;
+    for account in accounts.iter().filter(|account| alerts.contains_key(&account.id.to_string())) {
+        read(app, account, Haste::Look).await?;
+    }
+    Ok(())
+}
+
 /// Looks by itself, for as long as there is an alert.
 pub fn due(tx: &mut Tx) -> Result<()> {
-    if tx.document::<Alerts>(DOCUMENT)?.is_empty() {
+    let alerts: Alerts = tx.document(DOCUMENT)?;
+    if alerts.is_empty() {
         return Ok(());
     }
     tx.then(|app| {
         tokio::spawn(async move {
-            if let Err(error) = look(app, Haste::Look, None).await {
+            if let Err(error) = watch(app, alerts).await {
                 log!("limits: {error:?}");
             }
         });

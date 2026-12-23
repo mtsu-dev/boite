@@ -108,7 +108,7 @@ impl Codex {
 
     /// The list is whole, or as much of it as there will be.
     pub(super) fn models_known(&mut self, out: &mut Out) {
-        if !self.models.is_empty() {
+        if !self.models.is_empty() || self.session.look {
             out.event(Event::Models(take(&mut self.models)));
         }
     }

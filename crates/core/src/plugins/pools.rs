@@ -4,7 +4,7 @@
 use super::{
     access, brings, choices, command,
     disk::{self, Installed},
-    hold, shown,
+    hold, shown, unfit,
 };
 use crate::{
     App, accounts,
@@ -111,8 +111,9 @@ fn pool(provider: &str, said: &str) -> anyhow::Result<Pool> {
 async fn run(app: &'static App, plugin: &Installed, args: Vec<String>) -> Result<String> {
     let (id, manifest) = (&plugin.manifest.id, &plugin.manifest);
     let Some(program) = plugin.program() else { refuse!("{id} ships no executable.") };
-    let env = access::variables(app, plugin, &choices::of(app, id)?, None)?;
-    let called = format!("{} {}", manifest.executable.as_deref().unwrap_or(id), args.join(" "));
+    let env = access::of_pool(app, plugin, &choices::of(app, id)?)?;
+    // Without the login it is about.
+    let called = format!("{} {}", manifest.executable.as_deref().unwrap_or(id), args[..2].join(" "));
     let folder = plugin.dev.clone().unwrap_or_else(|| disk::folder(app, id));
     let ran = command::execute(app, id, &program, args, (env, &folder), (LIMIT, MOST)).await?;
     let Some(status) = ran.status else {
@@ -168,14 +169,15 @@ pub async fn change(Ctx { app, .. }: Ctx, asked: AccountParams) -> Result<Vec<Po
     let plugin = shown::usable(app, &id)?;
     let pools = brings::pools(&plugin.manifest);
     if !pools.contains(&provider) {
-        return Err(Error::Invalid(format!("plugin provider must be one of {}", pools.join(", "))));
+        let expected = format!("one of {}", pools.join(", "));
+        return Err(unfit("provider", &expected, format!("plugin provider must be {expected}")));
     }
     let email = email.filter(|email| is_address(email));
     let args = match (action, &email) {
         (AccountAction::Add, _) => brings::pool_command("add", &provider, &[]),
-        (AccountAction::Switch, Some(email)) => brings::pool_command("switch", &provider, &[email]),
-        (AccountAction::Remove, Some(email)) => brings::pool_command("remove", &provider, &[email]),
-        (_, None) => return Err(Error::Invalid("plugin email must be an email address".into())),
+        (AccountAction::Switch, Some(email)) => brings::pool_change("switch", &provider, email),
+        (AccountAction::Remove, Some(email)) => brings::pool_change("remove", &provider, email),
+        (_, None) => return Err(unfit("email", "an email address", "plugin email must be an email address".into())),
     };
     let known = known(app, &id);
     let Ok(mut known) = known.try_lock() else { refuse!("Wait for the current plugin operation to finish.") };

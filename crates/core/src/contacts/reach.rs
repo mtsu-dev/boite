@@ -2,7 +2,7 @@
 //! [touch](super::relations) with one of its own, and for a week those that wrote to it. Whatever it asks for that is
 //! none of these gets the same answer as what does not exist.
 
-use super::{Known, call, change, copies, follow::Way, get, list, operator, relay, shown};
+use super::{Known, barred, call, change, copies, follow::Way, get, list, operator, relay, shown};
 use crate::{
     error::{Error, Result},
     group, letters,
@@ -31,6 +31,7 @@ pub async fn open(Ctx { app, .. }: Ctx, asked: GrantParams) -> Result<Contact> {
     let far = machine.filter(|machine| !machine.is_empty() && *machine != app.keys.id);
     let Some(machine) = far else {
         return app.write(|tx| {
+            barred::lift(tx, &core_id, &project_id)?;
             grant(tx, &core_id, &project_id, read_threads)?;
             shown(app, tx, &get(tx, &core_id)?)
         });

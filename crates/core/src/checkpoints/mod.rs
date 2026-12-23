@@ -222,8 +222,13 @@ async fn changed(
     after: &Snapshot,
 ) -> Result<HashMap<String, Option<Change>>> {
     let changes = repository.changes(&before.tree, &after.tree).await?.into_iter();
-    let mut changed: HashMap<_, _> =
-        changes.map(|change| (String::from_utf8_lossy(&change.path).into_owned(), Some(change))).collect();
+    let mut changed: HashMap<_, _> = changes
+        .map(|change| {
+            let name = String::from_utf8_lossy(&change.path).into_owned();
+            let endings = after.endings.contains(&name);
+            (name, Some(Change { endings, ..change }))
+        })
+        .collect();
     let marked = before.large.keys().chain(after.large.keys());
     let marked = marked.filter(|name| before.large.get(*name) != after.large.get(*name));
     changed.extend(marked.map(|name| (name.clone(), None)));

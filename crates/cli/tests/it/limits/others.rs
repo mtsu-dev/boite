@@ -6,7 +6,7 @@ use crate::{
     core::{script, soon},
 };
 use api::{
-    accounts::{self, QuotaStatus},
+    accounts::{self, Period, QuotaStatus},
     gateway, installs,
 };
 use rusqlite::Connection;
@@ -181,14 +181,61 @@ async fn what_is_read_of_somebody_who_left_is_nobodys() {
         let window = json!({ "usedPercent": 7, "windowDurationMins": 300, "resetsAt": 4_070_908_800_i64 });
         write(&home.join("limits.json"), &json!({ "rateLimits": { "primary": window } }));
         let second = check().await;
-        fs::remove_file(home.join("hold")).unwrap();
+        // Whoever looks now does not wait for what is asked of the one before.
+        assert_eq!(used(of(&look(&core).await, "codex")), [("5 hours", 7.0)]);
+        fs::remove_file(home.join("held")).unwrap();
         second
     };
     let params = accounts::QuotasParams::default();
     let (quotas, second) = tokio::join!(client.call::<accounts::Quotas>(&params), meanwhile);
     assert_eq!(second.identity.as_deref(), Some("two@example.com"));
     assert_ne!(first.login_revision, second.login_revision);
-    assert!(used(of(&quotas.unwrap(), "codex")).is_empty(), "nothing is known yet of the new one");
-    assert_eq!(used(of(&look(&core).await, "codex")), [("5 hours", 7.0)]);
+    assert_eq!(used(of(&quotas.unwrap(), "codex")), [("5 hours", 7.0)], "that of the one before is dropped");
     core.stop().await;
+}
+
+#[tokio::test]
+async fn what_went_wrong_goes_with_a_login_that_works_again() {
+    let machine = Machine::new().await;
+    let login = machine.folder.path().join("home/.claude/.credentials.json");
+    machine.web.give("/api/oauth/usage", 401, json!({}));
+    let core = machine.core().await;
+    let row = async || of(&look(&core).await, "claude").clone();
+    assert_eq!(row().await.status, QuotaStatus::Unavailable);
+    let account = core.account("claude").await.unwrap().id;
+    let check = async || core.ask::<accounts::Check>(json!({ "accountId": account, "refresh": false })).await.status;
+
+    // The person signs out and in again with the agent itself.
+    let kept = read(&login);
+    fs::remove_file(&login).unwrap();
+    // Unknown where Claude Code can keep it somewhere else.
+    assert_ne!(check().await, accounts::AccountStatus::Ok);
+    write(&login, &kept);
+    assert_eq!(check().await, accounts::AccountStatus::Ok);
+    machine.web.give("/api/oauth/usage", 200, super::claude(12.0));
+    assert_eq!(row().await.status, QuotaStatus::Ready, "nobody has to wait for it");
+    core.stop().await;
+}
+
+/// An agent is started to say how far an account is.
+#[tokio::test]
+async fn an_alert_reads_the_account_it_is_about_alone() {
+    let machine = Machine::new().await;
+    let mut core = machine.core().await;
+    look(&core).await;
+    let account_id = core.account("codex").await.unwrap().id.to_string();
+    let params = accounts::SetAlertParams { account_id, period: Period::Weekly, thresholds: vec![20] };
+    core.call::<accounts::SetAlert>(params).await;
+    machine.web.calls();
+
+    let home = machine.folder.path().join("home/.codex");
+    let window = json!({ "usedPercent": 85, "windowDurationMins": 10080, "resetsAt": 4_070_908_800_i64 });
+    write(&home.join("limits.json"), &json!({ "rateLimits": { "secondary": window } }));
+    fs::write(home.join("hold"), "").unwrap();
+    machine.is_time(&core).await;
+    soon("the plan is asked for", async || home.join("held").exists()).await;
+    fs::remove_file(home.join("held")).unwrap();
+    assert_eq!(core.hear::<accounts::QuotaAlert>(|_| true).await.provider_id, "codex");
+    core.stop().await;
+    assert_eq!(machine.asked("/api/oauth/usage"), 0, "nobody wants to hear of that one");
 }

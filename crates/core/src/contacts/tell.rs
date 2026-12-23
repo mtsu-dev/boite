@@ -53,7 +53,7 @@ async fn tell(app: &'static App, id: &str) -> Result<Option<Duration>> {
         return Ok(Some(AGAIN));
     }
     // A letter goes by an association that the other side has to know first.
-    if !shared::flush(app, id).await? {
+    if !shared::flush(app, id, &app.keys.id).await? {
         return Ok(Some(AGAIN));
     }
     let next = mail::hand_over(app, &known).await?;

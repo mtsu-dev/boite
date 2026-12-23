@@ -1,10 +1,10 @@
 //! What an owner decides on its associations: it proposes one, takes one or not, ends one, and says what the other side
 //! may do here. Without the project being open to the contact, there is none.
 
-use super::{EVERYTHING, Kept, UNKNOWN, get, grant, list_all, queue, review, seen, watch, work};
+use super::{EVERYTHING, Kept, UNKNOWN, get, grant, list_all, queue, reached, review, seen, watch, work};
 use crate::{
     App,
-    contacts::{check, find},
+    contacts::{barred, check, copies, find},
     error::{Error, Result, refuse},
     router::Ctx,
     store::{Db, Tx},
@@ -33,21 +33,26 @@ pub async fn offer(Ctx { app, .. }: Ctx, asked: OfferParams) -> Result<Seen> {
     if asked.machine.as_ref().is_some_and(|machine| *machine != own) {
         refuse!("machine: offer from the project owning Store/core");
     }
-    let local = Place { owner_core_id: own.clone(), core_id: own, project_id: asked.project_id.clone() };
+    let opener = app.read(|view| match find(view, &asked.core_id)? {
+        Some(_) => Ok(None),
+        None => copies::opener(view, &asked.core_id, &asked.project_id),
+    })?;
+    let owner_core_id = opener.unwrap_or_else(|| own.clone());
+    let local = Place { owner_core_id, core_id: own, project_id: asked.project_id.clone() };
     place(&local, "project")?;
     place(&asked.remote, "remote")?;
     let id = app.write(|tx| {
         check(tx)?;
-        let known = find(tx, &asked.core_id)?.filter(|_| asked.remote.owner_core_id == asked.core_id);
-        let Some(known) = known.filter(|_| grant(tx, &asked.core_id, &asked.project_id).is_ok_and(|it| it.is_some()))
-        else {
-            refuse!("projectId: expected a project explicitly granted to this contact");
-        };
-        if known.capabilities.as_ref().and_then(|able| able.get(ABLE)) != Some(&1) {
-            refuse!("coreId: contact must negotiate sharedProjects version 1 before association");
-        }
         let actor = format!("owner:offer:{}", asked.project_id);
         queue::once(tx, &actor, &asked.request_id, &json!(["offer", asked]), |tx| {
+            barred::lift(tx, &asked.core_id, &asked.project_id)?;
+            let known = reached(tx, &local, &asked.core_id)?.filter(|_| asked.remote.owner_core_id == asked.core_id);
+            let Some(known) = known.filter(|_| grant(tx, &local, &asked.core_id).is_ok_and(|it| it.is_some())) else {
+                refuse!("projectId: expected a project explicitly granted to this contact");
+            };
+            if known.capabilities.as_ref().and_then(|able| able.get(ABLE)) != Some(&1) {
+                refuse!("coreId: contact must negotiate sharedProjects version 1 before association");
+            }
             let shared = Shared {
                 id: token::id::<40>("shp_"),
                 projects: [local.clone(), asked.remote.clone()],
@@ -77,7 +82,7 @@ pub async fn decide(Ctx { app, .. }: Ctx, asked: DecideParams) -> Result<Seen> {
         check(tx)?;
         queue::once(tx, &format!("owner:{id}"), request_id, &json!(["decide", asked]), |tx| {
             let mut kept = get(tx, id)?;
-            let is_open = grant(tx, &kept.contact, &kept.project)?.is_some();
+            let is_open = kept.grant(tx)?.is_some();
             if kept.own != 1 || kept.state != State::Pending || !is_open {
                 refuse!("sharedProjectId: expected an incoming pending association with a current project grant");
             }
@@ -133,8 +138,8 @@ pub async fn configure(Ctx { app, .. }: Ctx, asked: ConfigureParams) -> Result<S
 
 /// Gives the contact what it is to hear, and what the owner sees then.
 async fn told(app: &'static App, id: &str) -> Result<Seen> {
-    let contact = app.read(|view| get(view, id))?.contact;
-    super::flush(app, &contact).await?;
+    let kept = app.read(|view| get(view, id))?;
+    super::flush(app, &kept.contact, &kept.local().owner_core_id).await?;
     app.read(|view| seen(view, app, get(view, id)?))
 }
 
@@ -157,7 +162,7 @@ pub fn close(tx: &mut Tx, kept: &mut Kept) -> Result<()> {
 /// asked before under another consent is asked again.
 pub fn settle(tx: &mut Tx) -> Result<()> {
     for mut kept in list_all(tx)? {
-        let opened = grant(tx, &kept.contact, &kept.project)?;
+        let opened = kept.grant(tx)?;
         if opened.is_none() {
             close(tx, &mut kept)?;
         }
@@ -174,13 +179,11 @@ pub fn settle(tx: &mut Tx) -> Result<()> {
             watch::changed(tx, &kept, &EVERYTHING);
         }
     }
-    Ok(())
+    queue::sweep(tx)
 }
 
-/// A contact is gone, and what waited for it.
+/// A contact is gone, and may ask everything again when it comes back.
 pub fn forget(tx: &mut Tx, contact: &str) -> Result<()> {
-    settle(tx)?;
-    tx.execute("DELETE FROM shared_queue WHERE contact = ?1", [contact])?;
     tx.execute("DELETE FROM shared_receipts WHERE actor GLOB 'peer:' || ?1 || ':*'", [contact]).map(drop)
 }
 

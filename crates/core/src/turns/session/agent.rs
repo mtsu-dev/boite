@@ -16,7 +16,15 @@ use crate::{
     moves, plugins, processes,
     providers::updates,
     secrets::mask::Mask,
-    turns::{active, alone::slip_letters, left, live, run::Run, work_replaced},
+    store::Tx,
+    turns::{
+        active,
+        alone::slip_letters,
+        copies::{self, Step},
+        left, live,
+        run::Run,
+        work_replaced,
+    },
     words,
 };
 use agents::{Codec, Command, Out, TOKEN};
@@ -259,9 +267,11 @@ impl Agent {
                         run.jobs.clear();
                         continue;
                     }
-                    Command::Interrupt => (run.interrupted, run.starts_over) = (true, false),
-                    // It stays, for the turn or for the next.
-                    Command::Steer(_) if run.turn.is_none() || !codec.steers() => continue,
+                    Command::Interrupt => {
+                        (run.interrupted, run.starts_over, run.swaps) = (true, false, false);
+                    }
+                    // It stays, for the turn or for the next, or for the copy where the turn goes on.
+                    Command::Steer(_) if run.turn.is_none() || run.swaps || !codec.steers() => continue,
                     Command::Steer(_) | Command::Answer { .. } => {}
                 }
                 if let Command::Prompt(prompt) | Command::Steer(prompt) = &mut command {
@@ -270,13 +280,14 @@ impl Agent {
                 codec.command(command, &mut out);
                 tx.execute("DELETE FROM commands WHERE seq = ?1", [seq])?;
             }
-            if let Some(turn) = run.turn.filter(|_| codec.steers() && !full && !run.interrupted)
+            if let Some(turn) = run.turn.filter(|_| codec.steers() && !full && !run.interrupted && !run.swaps)
                 && let Some(letters) = slip_letters(tx, &thread, turn)?
             {
                 codec.command(letters, &mut out);
             }
             if !full {
                 live::follow(run, codec, tx, &mut out)?;
+                step(run, codec, tx, &mut out)?;
             }
             // Somebody has the conversation on a screen, and chose something else for it.
             if app.ahead.lock().take(run.thread) && run.turn.is_none() && run.background.is_empty() {
@@ -329,4 +340,18 @@ impl Agent {
         }
         Ok(())
     }
+}
+
+/// Its agent waits between two requests to hear where its turn goes on.
+fn step(run: &mut Run, codec: &mut dyn Codec, tx: &mut Tx, out: &mut Out) -> Result<()> {
+    let Some((stand, turn)) = codec.stands().zip(run.turn.filter(|_| !run.interrupted)) else { return Ok(()) };
+    let turn = tx.get(turn)?;
+    match copies::step(tx, run, &turn, stand)? {
+        Step::Waits => {}
+        step => {
+            run.swaps = step == Step::Swaps;
+            codec.goes_on(run.swaps, out);
+        }
+    }
+    Ok(())
 }

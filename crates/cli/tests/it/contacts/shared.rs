@@ -15,6 +15,11 @@ impl Desk {
         json!({ "ownerCoreId": self.id, "coreId": self.id, "projectId": self.project })
     }
 
+    /// Its project, whose contacts another machine of its owner is linked to.
+    pub fn place_behind(&self, other: &Self) -> Value {
+        json!({ "ownerCoreId": other.id, "coreId": self.id, "projectId": self.project })
+    }
+
     /// Its association as this owner sees it, once `state` is what became of it.
     pub async fn one(&mut self, state: &str) -> Value {
         self.finds(|one| one["shared"]["state"] == state).await
@@ -42,7 +47,7 @@ impl Desk {
     }
 
     /// What it hears of its association, once that is true.
-    async fn sees(&mut self, scope: &Value, mut wanted: impl FnMut(&Value) -> bool) -> Value {
+    pub async fn sees(&mut self, scope: &Value, mut wanted: impl FnMut(&Value) -> bool) -> Value {
         loop {
             match self.core().attempt::<AsItIs<Threads>>(scope.clone()).await {
                 Ok(found) if wanted(&found) => return found,
@@ -62,12 +67,17 @@ pub async fn associate(host: &mut Desk, guest: &mut Desk) -> String {
     host.open(guest, false).await;
     guest.open(host, false).await;
     host.until(|state| state["contacts"][0]["capabilities"]["sharedProjects"] == 1).await;
+    agree((host.place(), host), (guest.place(), guest), "offer").await
+}
+
+/// The first proposes that these places belong together, and the other says yes.
+pub async fn agree((own, host): (Value, &mut Desk), (there, guest): (Value, &mut Desk), request: &str) -> String {
     let offer = json!({
-        "coreId": guest.id, "projectId": host.project, "remote": guest.place(), "requestId": "offer"
+        "coreId": there["ownerCoreId"], "projectId": own["projectId"], "remote": there, "requestId": request
     });
     host.core().ask::<AsItIs<Offer>>(offer).await;
     let id = guest.one("pending").await["shared"]["id"].as_str().unwrap().to_string();
-    let decide = json!({ "sharedProjectId": id, "accept": true, "requestId": "accept" });
+    let decide = json!({ "sharedProjectId": id, "accept": true, "requestId": request });
     guest.core().ask::<AsItIs<Decide>>(decide).await;
     host.one("active").await;
     id
@@ -184,4 +194,46 @@ async fn a_project_belongs_to_one_of_a_boite_that_did_not_change_yet() {
 async fn a_boite_that_did_not_change_yet_proposes_to_belong_together() {
     let Some(shipped) = Person::shipped("Ada").await else { return };
     belong_together(shipped, Person::new("Bob").await).await;
+}
+
+/// Bob answers at once and the machine in the barn, which cannot, is waited for. What he said is not shown any more if
+/// Ada ends in between what he said it by.
+#[cfg(unix)]
+#[tokio::test]
+async fn what_ends_while_another_is_waited_for_is_not_shown() {
+    use super::{
+        moves::people,
+        relay::{list, three},
+    };
+
+    let [ada, barn, bob] = people(&[]).await.unwrap();
+    let [mut ada, barn, mut bob] = three(ada, barn, bob).await;
+    let signal = |name: &str| {
+        let mut kill = std::process::Command::new("kill");
+        assert!(kill.args([name, &barn.person.core.pid().to_string()]).status().unwrap().success());
+    };
+    ada.open(&bob, false).await;
+    bob.open(&ada, true).await;
+    ada.until(|state| state["contacts"][0]["capabilities"]["sharedProjects"] == 1).await;
+    let mut id = agree((ada.place(), &mut ada), (bob.place(), &mut bob), "at first").await;
+    for (is_search, next) in [(false, "after the list"), (true, "after the search")] {
+        let asks = async || {
+            let words = json!({ "threadId": ada.thread, "query": "buy paint" });
+            if is_search { ada.core().ask::<AsItIs<talk::Search>>(words).await } else { list(&ada).await }
+        };
+        let is_named = |found: &Value| found.to_string().contains(&bob.id);
+        let found = asks().await;
+        assert!(is_named(&found), "{found}");
+        signal("-STOP");
+        let ends = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let end = json!({ "sharedProjectId": id, "requestId": format!("before {next}") });
+            ada.core().ask::<AsItIs<Revoke>>(end).await;
+            signal("-CONT");
+        };
+        let (found, ()) = tokio::join!(asks(), ends);
+        assert!(!is_named(&found), "{found}");
+        bob.one("revoked").await;
+        id = agree((ada.place(), &mut ada), (bob.place(), &mut bob), next).await;
+    }
 }

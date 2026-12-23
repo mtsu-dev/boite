@@ -99,6 +99,8 @@ export async function steerUser(core: Core, threads: ThreadStore, params: RpcPar
     })());
     acceptPaste?.();
     published = true;
+    // His next message, as a turn of his own is: a pause the core applied by itself ends here too.
+    if (!plugin) core.coordination.resumeForUser(threadId);
   };
   try {
     // Reserve before crossing the native boundary. A lost acknowledgement or crash cannot cause duplicate work.

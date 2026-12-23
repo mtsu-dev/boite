@@ -119,8 +119,6 @@ pub enum Event {
         phase: Phase,
         detail: Option<String>,
     },
-    /// Its provider answers, though nothing of it may show.
-    Heard,
     /// What the turn used so far, in total.
     Usage(Usage),
     /// What was not in it yet when the turn before this moment ended.
@@ -137,6 +135,9 @@ pub enum Event {
     Emptied,
     /// It summed up the conversation because it was asked to: another one goes on with this in the place of what was said.
     Summed(String),
+    /// It sums up its conversation long before it has to, beside its work. It says so once in a while, in these words, and
+    /// no copy of a conversation is compacted for it from then on.
+    SumsUpEarly(String),
     /// What the conversation has used, said while nothing tells how full its window is: the next process knows an old
     /// count by it.
     Billed(u64),

@@ -107,3 +107,14 @@ pub enum Reply {
     Answered(QuestionAnswer),
     Skipped,
 }
+
+/// A place between two requests of a turn, where a copy of its conversation can take over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stand {
+    /// What the session keeps last there.
+    pub entry: String,
+    /// How full the window will be for the next request.
+    pub tokens: u64,
+    /// The agent is about to sum up its conversation: it is as full as it gets.
+    pub sums_up: bool,
+}

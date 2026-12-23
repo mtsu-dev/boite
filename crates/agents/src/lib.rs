@@ -30,7 +30,7 @@ mod session;
 mod writing;
 
 use api::threads::PermissionMode;
-pub use command::{Attachment, Command, Prompt, Reply};
+pub use command::{Attachment, Command, Prompt, Reply, Stand};
 pub use deeds::describe;
 pub use event::{About, Ask, Background, Cached, Event, Failure, Out, Outcome, PartEvent};
 pub use look::{Look, Seen, Step};
@@ -95,6 +95,16 @@ pub trait Codec: Send {
         None
     }
 
+    /// Where its turn stands between two requests, if the agent waits there to hear whether it [goes on](Self::goes_on).
+    fn stands(&self) -> Option<Stand> {
+        None
+    }
+
+    /// It does, or its turn ends here and another process has the rest of it, in a compacted copy of the conversation.
+    fn goes_on(&mut self, in_copy: bool, out: &mut Out) {
+        let _ = (in_copy, out);
+    }
+
     /// How long the codec wants to wait before it is [woken](Codec::woken), for an agent that may answer otherwise later.
     fn waits(&self) -> Option<Duration> {
         None
@@ -118,6 +128,16 @@ pub trait Codec: Send {
     /// middle of something. Only for one that does not [steer](Codec::steers).
     fn yields(&mut self, out: &mut Out) {
         let _ = out;
+    }
+
+    /// Whether the agent may have something scheduled in its process that it has not listed yet. It is kept until it has.
+    fn may_wake(&self) -> bool {
+        false
+    }
+
+    /// Whether its provider gave a sign of life since this was last asked, whatever else came of it.
+    fn is_heard(&mut self) -> bool {
+        false
     }
 
     /// Whether nothing more comes of the process: another one has the next prompt.

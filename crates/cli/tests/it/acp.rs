@@ -38,7 +38,9 @@ impl Scene {
     pub async fn open(program: &str, script: impl IntoIterator<Item = Line>) -> Option<Self> {
         let real = installed(program)?;
         let (folder, stage) = (Folder::new(), Stage::open(script).await);
-        let version = Command::new(&real).arg("--version").env("HOME", folder.path()).output().unwrap().stdout;
+        let mut version = Command::new(&real);
+        version.arg("--version").env("HOME", folder.path()).env("USERPROFILE", folder.path());
+        let version = version.output().unwrap().stdout;
         let version = String::from_utf8(version).unwrap();
         let is_first = version.split(|letter: char| !letter.is_ascii_digit()).find(|it| !it.is_empty()) == Some("1");
         let (provider, name) = if is_first { ("opencode", "opencode") } else { ("opencode-v2", "opencode2") };
@@ -73,7 +75,7 @@ impl Scene {
 
     pub async fn core(&self) -> Core {
         let home = self.folder.path().to_string_lossy().into_owned();
-        Core::start_with(&self.folder, [("HOME", home)]).await
+        Core::start_with(&self.folder, [("HOME", home.clone()), ("USERPROFILE", home)]).await
     }
 
     /// A conversation whose process is kept for the next prompt.

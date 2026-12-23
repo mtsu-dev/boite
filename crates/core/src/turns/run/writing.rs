@@ -21,6 +21,7 @@ use crate::{
 use api::{
     MessageId, Time,
     messages::{Channel, Delta, Head, MessageState, Part, Role, Tool, ToolStatus},
+    threads::Phase,
 };
 use page::last_letter;
 use serde::{Deserialize, Serialize};
@@ -275,6 +276,14 @@ impl Run {
 
     pub fn is_calling(&self) -> bool {
         self.writing.as_ref().is_some_and(|writing| writing.calls.values().any(|call| call.running.is_some()))
+    }
+
+    /// More comes of a call that runs, which is what it is at then.
+    pub(super) fn calls_on(&mut self, tx: &mut Tx, id: &str) {
+        let call = self.writing.as_ref().and_then(|writing| writing.calls.get(id));
+        if let Some(name) = call.and_then(|call| call.running.as_ref()).map(|tool| tool.name.clone()) {
+            self.is_at(tx, Phase::Tool, Some(&name));
+        }
     }
 
     /// The model writes more of the input of a call. The clients hear it as it comes, the journal once it is whole.
