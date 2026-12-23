@@ -26,7 +26,7 @@ const TYPED: Typed = Typed {
     keep: "kept=still; echo be''fore; stty size\r",
     kept: "echo $kept there; stty size\r",
     // In the background, so that the wait is for its end and not for its output.
-    deaf: "(trap '' HUP TERM; sleep 1000) & echo pid=$!.\r",
+    deaf: "(trap '' HUP TERM; sleep 1000) & echo pid=$!'.'\r",
     print_and_fail: "echo one; echo two >&2; exit 4",
     place: "echo $BOITE_THREAD_ID$BOITE_AGENT_TOKEN",
     one: "echo o''ne",
