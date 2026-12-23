@@ -57,7 +57,6 @@ impl Machine {
             ("HOME", at("home")),
             ("CLAUDE_CONFIG_DIR", at("home/.claude")),
             ("CODEX_HOME", at("home/.codex")),
-            ("PATH", format!("{}:/usr/bin:/bin", at("bin"))),
             ("BOITE_WEB", self.web.url.trim_start_matches("http://").into()),
         ];
         Core::start_with(&self.folder, env).await

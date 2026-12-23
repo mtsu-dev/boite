@@ -26,8 +26,9 @@ pub struct Set {
 impl Set {
     /// Nothing where Codex is not installed: its tests have nothing to say there.
     pub async fn open(script: impl IntoIterator<Item = Line>) -> Option<Self> {
-        installed("codex")?;
+        let codex = installed("codex")?;
         let (folder, stage) = (Folder::new(), Stage::open(script).await);
+        folder.brings(&codex);
         let config = format!(
             r#"
             model = "gpt-stage"
