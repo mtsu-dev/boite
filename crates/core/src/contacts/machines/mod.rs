@@ -39,6 +39,8 @@ use std::time::Duration;
 /// How soon a machine is asked again that answered without doing what it was asked, at first and at most.
 const SOON: i64 = 15_000;
 const LATE: i64 = 5 * 60_000;
+/// When an Operator that could not go to the home tries again.
+const NEXT: i64 = 30_000;
 
 /// All that one machine tells the home of the contacts, or hears from it, but what an agent [asks](Asked).
 #[derive(Serialize, Deserialize)]
@@ -138,7 +140,7 @@ pub fn again(db: &Db, app: &App, member: &str) -> Result<Option<Time>> {
     }
     let now = Time::now();
     let asks = relay::since(db, app, member)?.map(|since| (now.0 - since.0).clamp(SOON, LATE));
-    let moves = home::waits(db, member)?.then_some(LATE);
+    let moves = home::waits(db, member)?.then_some(NEXT);
     Ok(asks.into_iter().chain(moves).min().map(|wait| Time(now.0 + wait)))
 }
 

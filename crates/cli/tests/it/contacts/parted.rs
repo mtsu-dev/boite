@@ -120,6 +120,25 @@ async fn it_goes_on_from_a_machine_of_before() {
     goes_on(ada, Person::new("Barn").await, Person::new("Bob").await).await;
 }
 
+/// Bob asked more often than an Operator hears in an hour. That of the other machine hears of the last one.
+#[tokio::test]
+async fn what_an_operator_was_not_told_it_hears_at_the_other_machine() {
+    let (mut ada, bob) = operated(Person::new("Ada").await, Person::new("Bob").await).await;
+    let mut barn = desk(Person::new("Barn").await, "I mix the paint").await;
+    enter(&mut ada.person, &mut barn.person).await;
+    for time in 1..=15 {
+        bob.mentions(&mut ada, &format!("Are you there {time}?")).await;
+    }
+    bob.writes(&ada, "Are you there at last?", Some("mention")).await;
+    ada.read(&bob, "Are you there at last?").await;
+    let operator = ada.operator;
+    home(&barn.id.clone(), &mut [&mut ada.desk.person, &mut barn.person]).await;
+    let mut barn = arrived(barn).await;
+    barn.woken("\"mention\",\"Are you there at last?\"]").await;
+    let told = json!(ada.core().messages(operator).await).to_string();
+    assert!(!told.contains("there at last"), "{told}");
+}
+
 /// Both machines have an Operator, and Bob does not reach the one that is named.
 #[tokio::test]
 async fn a_spare_operator_serves_who_did_not_move_yet() {
