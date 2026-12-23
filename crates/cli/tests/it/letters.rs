@@ -8,6 +8,7 @@ use api::{
     ThreadId,
     messages::{Role, Started},
     permissions, team,
+    threads::{Phase, ProgressChanged},
     turns::{Finished, Operation, TurnStatus},
 };
 use serde_json::{Value, json};
@@ -112,4 +113,40 @@ async fn a_core_that_crashes_before_a_letter_writes_it_when_it_is_back() {
     assert_eq!(read.len(), 1, "{read:?}");
     assert!(read[0].contains("no commit and no change beyond"), "{}", read[0]);
     assert!(!git(&path, &["branch"]).contains("sub-"));
+}
+
+/// How the messages of a conversation follow each other: who wrote each, and what.
+async fn said(core: &Core, thread: ThreadId) -> Vec<(Role, String)> {
+    let messages = core.messages(thread).await;
+    messages.iter().map(|message| (message.head.role, words(&message.parts).trim().to_string())).collect()
+}
+
+#[tokio::test]
+async fn an_answer_goes_on_after_what_came_between() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let one = core.thread(&folder).await.id;
+    let other = core.thread(&folder).await.id;
+    let turn = core.prompt(one, &format!("Before it.\n/run boite send {other} Hello\n/tool look\nAfter it.")).await;
+    core.done(turn.id).await;
+    let messages = core.messages(one).await;
+    let letter = &core.ask::<api::talk::Get>(json!({ "threadId": one })).await.messages[0];
+    let answers: Vec<_> = messages.iter().filter(|message| message.head.role == Role::Assistant).collect();
+    assert_eq!(answers.len(), 2, "{messages:?}");
+    let sent = letter.letter.created_at;
+    assert!(answers[0].head.created_at <= sent && sent <= answers[1].head.created_at);
+    assert_eq!(words(&answers[1].parts).trim(), "After it.");
+
+    // The paragraph being written comes to its end where it is. The next one follows what a person added.
+    let turn = core.prompt(one, "/slow 400\nIt is so. \n\nAnd so.").await;
+    core.hear::<ProgressChanged>(|news| news.progress.turn_id == turn.id && news.progress.phase == Phase::Working)
+        .await;
+    let before = core.row(one).await.last_user_message_at;
+    core.steer(&turn, "Is it?").await;
+    assert!(core.row(one).await.last_user_message_at > before, "the lists have it where a person last wrote");
+    core.done(turn.id).await;
+    let said = said(&core, one).await;
+    let expected = [(Role::Assistant, "It is so."), (Role::User, "Is it?"), (Role::Assistant, "And so.Is it?")];
+    assert_eq!(said[said.len() - 3..], expected.map(|(role, text)| (role, text.to_string())));
+    core.stop().await;
 }

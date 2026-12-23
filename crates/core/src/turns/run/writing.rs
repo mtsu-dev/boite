@@ -1,5 +1,8 @@
 //! The message an agent writes: its text as it grows, its calls, and what comes between them.
 
+mod page;
+mod shown;
+
 use super::Run;
 use crate::{
     designs,
@@ -17,9 +20,11 @@ use crate::{
 };
 use api::{
     MessageId, Time,
-    messages::{Channel, Delta, Head, MessageState, Part, Role, Text, Thinking, Tool, ToolStatus},
+    messages::{Channel, Delta, Head, MessageState, Part, Role, Tool, ToolStatus},
 };
+use page::last_letter;
 use serde::{Deserialize, Serialize};
+use shown::Shown;
 use std::{
     collections::{BTreeSet, HashMap},
     mem::take,
@@ -30,7 +35,7 @@ use std::{
 const TAIL: usize = 16 << 10;
 
 /// The message being written, from the first thing the agent says. A turn has another one after each file or prompt that
-/// was added to it, so that they stay where they came.
+/// was added to it, and after each letter, so that they stay where they came.
 #[derive(Serialize, Deserialize)]
 pub struct Writing {
     id: MessageId,
@@ -38,6 +43,9 @@ pub struct Writing {
     message: i64,
     /// How many parts it has.
     parts: usize,
+    /// The last letter from or to the conversation as it began.
+    #[serde(default)]
+    letter: i64,
     /// The text that still grows. The journal has it once it is complete: until then, only the clients see it.
     open: Option<Open>,
     /// Its calls, by their ids. They are in the journal already, so the row leaves them out.
@@ -86,9 +94,9 @@ impl Run {
                 state: MessageState::Streaming,
                 created_at: tx.now,
             };
-            let message = messages::add(tx, head, &[])?;
-            self.writing =
-                Some(Writing { id, message, parts: 0, open: None, calls: HashMap::new(), unseen: BTreeSet::new() });
+            let (message, letter) = (messages::add(tx, head, &[])?, last_letter(tx, self.thread)?);
+            let (calls, unseen) = (HashMap::new(), BTreeSet::new());
+            self.writing = Some(Writing { id, message, parts: 0, letter, open: None, calls, unseen });
             titles::consider(tx, self.thread)?;
         }
         Ok(self.writing.as_mut().expect("just written"))
@@ -103,24 +111,6 @@ impl Run {
         let place = Place { message: writing.message, index: writing.parts - 1 };
         self.begins_at(place);
         Ok(place)
-    }
-
-    /// Goes on in a new message if something was added after this one. A page has its place in the answer, or after it.
-    fn turn_the_page(&mut self, tx: &mut Tx) -> Result<()> {
-        let Some((writing, turn)) = self.writing.as_ref().zip(self.turn) else { return Ok(()) };
-        let later = "SELECT 1 FROM messages WHERE turn = ?1 AND seq > ?2 AND NOT EXISTS
-                       (SELECT 1 FROM parts WHERE message = messages.seq AND head ->> 'view' IS NOT NULL) LIMIT 1";
-        if tx.one::<i64>(later, (turn, writing.message))?.is_none() {
-            return Ok(());
-        }
-        // The end of a call that runs is still to be written there.
-        if writing.calls.values().all(|call| call.running.is_none()) {
-            messages::close(tx, turn, MessageState::Complete)?;
-        }
-        let Some(Writing { calls, unseen, .. }) = self.writing.take() else { return Ok(()) };
-        let new = self.writing(tx)?;
-        (new.calls, new.unseen) = (calls, unseen);
-        Ok(())
     }
 
     /// The name of the message a part is in.
@@ -155,7 +145,15 @@ impl Run {
         Ok(())
     }
 
-    pub(super) fn write(&mut self, tx: &mut Tx, thinking: bool, text: String) -> Result<()> {
+    pub(super) fn write(&mut self, tx: &mut Tx, thinking: bool, mut text: String) -> Result<()> {
+        // A paragraph is not cut in two, but the next one answers what was added since.
+        if text.starts_with("\n\n") && self.is_followed(tx)? {
+            self.settle(tx, false)?;
+            text = text.trim_start().into();
+            if text.is_empty() {
+                return Ok(());
+            }
+        }
         let (thread_id, known) = (self.thread, &tx.app.secrets.known);
         if let Some(Writing { id, open: Some(open), .. }) = &mut self.writing
             && open.thinking == thinking
@@ -383,27 +381,5 @@ fn calls(db: &Db, message: i64) -> Result<HashMap<String, Call>> {
 impl Call {
     fn new(place: Place, since: Option<Time>, running: Option<Tool>) -> Self {
         Self { place, since, running, input: Mask::default(), output: Mask::default() }
-    }
-}
-
-/// How a text stands when it is shown.
-enum Shown {
-    Grows,
-    Ended { at: Time, is_said: bool },
-}
-
-impl Open {
-    fn part(&self, shown: Shown) -> Part {
-        let text = self.text.clone();
-        let (finished_at, complete) = match shown {
-            Shown::Grows => (None, None),
-            Shown::Ended { at, is_said } => (Some(at), is_said.then_some(true)),
-        };
-        if self.thinking {
-            let (started_at, finished_at) = (Some(self.since), Some(finished_at));
-            Part::Thinking(Thinking { text, started_at, finished_at, ..Thinking::default() })
-        } else {
-            Part::Text(Text { text, complete, ..Text::default() })
-        }
     }
 }

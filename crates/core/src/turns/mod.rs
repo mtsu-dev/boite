@@ -362,13 +362,16 @@ pub fn say_in_as(
     attachments: Vec<Attachment>,
     from: Option<SentFrom>,
 ) -> Result<()> {
-    let thread = tx.get(turn.thread_id)?;
+    let (thread, now) = (tx.get(turn.thread_id)?, tx.now);
     check_images(tx, &thread, &attachments)?;
     pastes::send(tx, &thread, turn.id, typed)?;
     pastes::lend(tx, thread.id, turn.id)?;
     let mut parts = messages::sent(prompt, attachments);
     origin::sign(tx, &mut parts, from);
     let message = say(tx, turn, Role::User, &parts)?;
+    // The lists have a conversation where its person last wrote in it.
+    snooze::end(tx, thread.id)?;
+    tx.edit(thread.id, |thread: &mut Thread| (thread.last_user_message_at, thread.updated_at) = (Some(now), now))?;
     agent::moved(tx, thread.id, false)?;
     add(tx, thread.id, message)
 }
