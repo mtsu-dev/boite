@@ -3,7 +3,7 @@
  * `startTestCore` starts the program of `BOITE_TEST_CORE`, and `core` is what `tests-answers.ts` makes of it.
  */
 import * as bun from 'bun:test';
-import { appendFileSync, mkdirSync, mkdtempSync, openSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OPEN_AGENT_DEFAULTS } from '../../packages/contracts/src/index.ts';
@@ -11,7 +11,7 @@ import { connect, type CoreClient } from '../../packages/core/src/client.ts';
 import * as drivers from '../../packages/core/src/drivers/index.ts';
 import * as real from '../../packages/core/test/harness.ts';
 import type { TestCore, TestCoreOptions } from '../../packages/core/test/harness.ts';
-import { Inside, coreOf, type Far } from './tests-answers.ts';
+import { Inside, TAILNET, coreOf, invite, type Far } from './tests-answers.ts';
 import { play, setDriver } from './tests-driver.ts';
 import { askNow } from './tests-socket.ts';
 
@@ -69,8 +69,10 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
     return thread === null || turn === null ? undefined : { thread, turn };
   });
   const log = join(dataDir, 'core.log');
+  const tailscale = join(dataDir, 'tailscale');
+  writeFileSync(tailscale, `#!/bin/sh\nexec cat '${join(dataDir, TAILNET)}'\n`, { mode: 0o755 });
   const program = Bun.spawn([PROGRAM, 'core', '--port', String(options.port ?? 0)], {
-    env: { ...process.env, ...(forget === undefined ? {} : { BOITE_ECHO: undefined }), BOITE_WEB: `127.0.0.1:${web.port}`, BOITE_POLICY_FILE: options.policyFile ?? join(dataDir, 'no-policy.json'), BOITE_HOST_ALONE: '10' },
+    env: { ...process.env, ...(forget === undefined ? {} : { BOITE_ECHO: undefined }), BOITE_WEB: `127.0.0.1:${web.port}`, BOITE_TAILSCALE_CLI: tailscale, BOITE_POLICY_FILE: options.policyFile ?? join(dataDir, 'no-policy.json'), BOITE_HOST_ALONE: '10' },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: openSync(log, 'a'),
@@ -83,6 +85,9 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
   const open = async (): Promise<CoreClient> => {
     const client = await connect(url, token);
     clients.push(client);
+    const call = client.call.bind(client);
+    const plain = { ...client, call } as CoreClient;
+    client.call = ((method, params) => method === 'contacts.invite' ? invite(far, plain, params as never) : call(method, params)) as typeof client.call;
     return client;
   };
   let isStopped = false;
