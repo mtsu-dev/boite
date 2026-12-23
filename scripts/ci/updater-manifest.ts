@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { RUST_CORE, rustJournal } from './core-kind.ts';
 
 /**
  * The updater target each signed payload serves, keyed by the file name
@@ -34,7 +35,7 @@ export function targetOf(file: string): string | undefined {
 }
 
 /**
- * The journal schema the release's core writes, from the line the shell's
+ * The journal schema the TypeScript core writes, from the line the shell's
  * build.rs also reads. The shell offers no release older than its own data:
  * a core refuses a journal newer than it knows.
  */
@@ -44,7 +45,7 @@ export function journalSchema(source = readFileSync(join(import.meta.dir, '../..
   return Number(match[1]);
 }
 
-export function updaterManifest(version: string, repository: string, payloads: Payload[], notes: string, date: string, journal_schema = journalSchema()) {
+export function updaterManifest(version: string, repository: string, payloads: Payload[], notes: string, date: string, journal_schema = RUST_CORE ? rustJournal() : journalSchema()) {
   if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(version)) throw new Error('expected a semantic version');
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('expected owner/repository');
   if (!Number.isFinite(Date.parse(date))) throw new Error('expected an ISO publication date');

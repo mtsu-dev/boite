@@ -58,6 +58,7 @@ mod restarts;
 mod search;
 mod secrets;
 mod settings;
+mod ship;
 mod small;
 mod speech;
 mod stage;

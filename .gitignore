@@ -16,6 +16,7 @@ Thumbs.db
 bench/results/*.json
 tests/e2e/.artifacts/
 apps/shell/src-tauri/binaries/
+packages/ui/public/crate-licenses.txt
 .bun-cache/
 telemetry/.wrangler/
 telemetry/.dev.vars*

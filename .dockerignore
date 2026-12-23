@@ -8,6 +8,8 @@
 !apps/
 !apps/shell/
 !apps/shell/package.json
+!apps/shell/scripts/
+!apps/shell/scripts/crate-licenses.ts
 !apps/shell/src-tauri/
 !apps/shell/src-tauri/tauri.conf.json
 !apps/android-server/
@@ -27,3 +29,7 @@
 **/*.db*
 **/test
 **/tests
+!Cargo.toml
+!Cargo.lock
+!crates/
+!crates/**

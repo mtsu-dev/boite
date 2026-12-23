@@ -33,7 +33,7 @@ export const TRANSFER_HEADROOM = 0.01;
 export const TRANSFER_REASON = 'Thread transfer';
 
 /** `MEASURES` of budgets.ts, which imports this file: a test keeps the two equal. */
-export const BUNDLE_MEASURES = ['uiEntryChunk', 'uiDist', 'coreBundle', 'coreJavaScript'] as const;
+export const BUNDLE_MEASURES = ['uiEntryChunk', 'uiDist', 'coreBundle', 'coreJavaScript', 'coreProgram'] as const;
 export type BundleSizes = Sizes;
 /** `EXPLAIN_ABOVE` of budgets.ts, kept equal the same way. */
 export const BUNDLE_EXPLAIN_ABOVE = 0.001;
@@ -162,10 +162,11 @@ export function renderTransfer(report: { metrics: Transfer; baseline: Transfer |
  * growth rule is not judged, and without a ceiling the ceiling rule.
  */
 export function renderBundle(report: { sizes: BundleSizes; baseSizes: BundleSizes | null; ceiling: BundleSizes | null; reason: boolean }): string {
-  const rows = BUNDLE_MEASURES.map((key) => {
+  // 0 is a measure of the other core (budgets.ts).
+  const rows = BUNDLE_MEASURES.filter((key) => report.sizes[key] > 0).map((key) => {
     const value = report.sizes[key];
-    const base = report.baseSizes?.[key];
-    const limit = report.ceiling?.[key];
+    const base = report.baseSizes?.[key] || undefined;
+    const limit = report.ceiling?.[key] || undefined;
     const overCeiling = limit !== undefined && value > limit && (base === undefined || base <= limit || value > base);
     const unexplained = base !== undefined && base > 0 && (value - base) / base > BUNDLE_EXPLAIN_ABOVE && !report.reason;
     const status = base === undefined && limit === undefined ? '' : overCeiling || unexplained ? '❌' : '✅';
