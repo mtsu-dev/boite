@@ -36,7 +36,7 @@ impl Pi {
             "extension_ui_request" => self.dialog(told, out),
             "agent_settled" => self.settle(out),
             // An extension can change it too.
-            "thinking_level_changed" => self.level = string(&told["level"]).or(self.level.take()),
+            "thinking_level_changed" => self.thinks(string(&told["level"])),
             _ if !self.is_busy() => {}
             "message_update" => {
                 let piece = &told["assistantMessageEvent"];
@@ -204,12 +204,15 @@ impl Pi {
             _ => return,
         }
         let Ok(told) = serde_json::from_str::<Value>(says) else { return };
-        if self.model["provider"] == told["provider"] && self.model["id"] == told["id"] {
-            self.level = string(&told["level"]).or(self.level.take());
-            for name in ["reasoning", "thinkingLevelMap"] {
-                self.model[name] = told[name].clone();
-            }
+        let Some(level) = string(&told["level"]) else { return };
+        if self.model["provider"] != told["provider"] || self.model["id"] != told["id"] {
+            // An extension of the person picked it. What it sees is read before the next prompt with an image.
+            self.model = json!({ "provider": told["provider"], "id": told["id"], "input": ["text"] });
         }
+        for name in ["reasoning", "thinkingLevelMap"] {
+            self.model[name] = told[name].clone();
+        }
+        (self.level, self.own) = (Some(level.clone()), Some(level));
     }
 }
 

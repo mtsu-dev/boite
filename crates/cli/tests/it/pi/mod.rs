@@ -53,7 +53,7 @@ if [ -z "$file" ]; then
     file=$dir/1_$id.jsonl
     echo "{\"type\":\"session\",\"id\":\"$id\",\"cwd\":\"$PWD\"}" > "$file"
 fi
-text() { rest=${line#*\"$1\":\"}; echo "${rest%%\"*}"; }
+text() { rest=${line#*\"$1\":\"}; printf '%s\n' "${rest%%\"*}"; }
 did() { printf '{"type":"response","id":"%s","success":true,"data":%s}\n' "$(text id)" "$1"; }
 model() { echo "{\"provider\":\"a\",\"id\":\"$1\",\"name\":\"The $1\",\"input\":[\"text\"],\"reasoning\":true}"; }
 says() { echo "{\"type\":\"message_update\",\"assistantMessageEvent\":{\"type\":\"text_delta\",\"delta\":\"$1\"}}"; }
@@ -116,9 +116,11 @@ async fn a_conversation_with_pi_is_kept_continued_and_branched() {
 
     // In another conversation from the first answer on, and in this one from the second.
     let answers = core.said_by(Role::Assistant, thread.id).await;
-    let fork = core.ask::<Fork>(json!({ "threadId": thread.id, "messageId": answers[0] })).await.read().unwrap().id;
+    let fork = core.ask::<Fork>(json!({ "threadId": thread.id, "messageId": answers[0] })).await.read().unwrap();
+    assert_eq!(fork.fork_origin.as_ref().unwrap().mode, Memory::Native);
+    let fork = fork.id;
     core.subscribe(fork).await;
-    assert_eq!(core.answer(fork, "another two").await, "2 on b", "{:?}", core.said_by(Role::User, thread.id).await);
+    assert_eq!(core.answer(fork, "another two").await, "2 on b");
     let prompts = core.said_by(Role::User, thread.id).await;
     assert_eq!(core.rewind(thread.id, prompts[3]).await.session, Memory::Native);
     assert_eq!(core.answer(thread.id, "another three").await, "3 on b");

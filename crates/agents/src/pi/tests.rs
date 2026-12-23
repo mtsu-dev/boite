@@ -1,3 +1,4 @@
+mod levels;
 mod waits;
 use super::*;
 use crate::{About, Attachment, Failure, Launch, Outcome, Reply};
@@ -226,9 +227,8 @@ fn it_changes_model_and_effort_before_the_prompt_that_wants_them() {
     talk.does("prompt", json!({ "disposition": "handled" }));
     talk.does("get_session_stats", json!({}));
 
-    // Its own model and its own level are only known to a new process, and one it never listed too.
+    // Its own model is only known to a new process, and one it never listed too.
     assert!(!talk.adapts(&second, &session()));
-    assert!(!talk.adapts(&second, &on("a/c", Some("high"))));
     assert!(!talk.adapts(&second, &on("x/y", None)));
 
     let low = on("a/b", Some("low"));

@@ -49,6 +49,8 @@ pub struct Pi {
     /// The model it runs, as it describes it, and how hard that thinks.
     model: Value,
     level: Option<String>,
+    /// How hard it thinks when Boite asks for nothing: its settings say, or an extension.
+    own: Option<String>,
     /// The model it was last told to run: its name for Boite, and the pair pi takes that for.
     on: (Option<String>, Option<Pair>),
     /// The level its arguments name. pi leaves it for another when it is told to run another model.
@@ -71,8 +73,8 @@ enum Asked {
     /// What it runs now.
     Seen,
     Level(String),
-    /// The same for a turn that runs.
-    Tuned(String),
+    /// The same for a turn that runs, and whether that is its own again.
+    Tuned(String, bool),
     Prompt,
     /// Whether a run goes on.
     Idle,
@@ -144,24 +146,27 @@ impl Pi {
             (Asked::Opened, Ok(told)) => self.opened(&told, out),
             (Asked::Models, Ok(told)) => self.listed(&told["models"], out),
             (Asked::Model(pair), Ok(told)) => {
-                if !pair.is(&self.model) {
-                    self.model = told;
-                    (self.model["provider"], self.model["id"]) = (json!(pair.provider), json!(pair.id));
-                }
+                self.model = told;
+                (self.model["provider"], self.model["id"]) = (json!(pair.provider), json!(pair.id));
                 self.on = (self.session.model.clone(), Some(pair));
                 self.order("get_state", json!({}), Asked::Seen, out);
             }
             (Asked::Seen, Ok(told)) => {
                 self.sees(&told);
+                self.own = self.launched.take().or(self.own.take());
                 (self.state, self.turn.is_seen) = (State::Ready, true);
             }
             (Asked::Level(level), Ok(_)) => {
                 self.level = Some(models::bounded(&self.model, &level));
-                (self.state, self.launched) = (State::Ready, None);
+                self.state = State::Ready;
             }
-            (Asked::Tuned(level), Ok(_)) => {
+            (Asked::Tuned(level, is_own), Ok(_)) => {
                 self.level = Some(models::bounded(&self.model, &level));
-                out.event(Event::Effort(Some(level)));
+                match self.own.clone().filter(|own| is_own && *own != level) {
+                    // An extension picked another meanwhile, which this one took the place of.
+                    Some(own) => self.tunes(own, true, out),
+                    None => out.event(Event::Effort((!is_own).then_some(level))),
+                }
             }
             (Asked::Prompt, Ok(told)) => {
                 self.state = State::Running;
@@ -183,7 +188,7 @@ impl Pi {
             }
             (Asked::Prompt, Err(message)) => self.end(failed(message), out),
             // One that cannot stop is ended.
-            (Asked::Commands | Asked::Tuned(_) | Asked::Idle | Asked::Cleared | Asked::Aborted, Err(_))
+            (Asked::Commands | Asked::Tuned(..) | Asked::Idle | Asked::Cleared | Asked::Aborted, Err(_))
             | (Asked::Idle | Asked::Steer(_), Ok(_)) => {}
         }
     }
@@ -200,7 +205,7 @@ impl Pi {
         if is_probe || self.session.asked_model().is_some() || self.session.instead.is_some() {
             self.order("get_available_models", json!({}), Asked::Models, out);
         } else {
-            self.state = State::Ready;
+            (self.state, self.launched) = (State::Ready, None);
         }
     }
 
@@ -208,9 +213,7 @@ impl Pi {
         if told["model"].is_object() {
             self.model = told["model"].clone();
         }
-        if let Some(level) = string(&told["thinkingLevel"]) {
-            self.level = Some(level);
-        }
+        self.thinks(string(&told["thinkingLevel"]));
     }
 
     /// All it can run. pi takes a name it does not know for a new model like one it has, with what that one can do: a
@@ -277,30 +280,31 @@ impl Codec for Pi {
         self.go_on(out);
     }
 
-    /// pi changes model and effort as it runs, but knows its own only as it starts. It enforces no permission mode.
+    /// pi changes model and effort as it runs, but knows its own model only as it starts. It enforces no permission mode.
     fn adapt(&mut self, from: &Session, to: &Session, _: &mut Out) -> bool {
         let Session { model, vendor, effort, speed, permission_mode, .. } = to.clone();
         let is_near = Session { model, vendor, effort, speed, permission_mode, ..from.clone() } == *to;
-        let is_own = |session: &Session| (session.asked_model().is_none(), session.effort.is_none());
+        let is_own = |session: &Session| session.asked_model().is_none();
         let is_known = to.model == from.model || to.asked_model().is_some_and(|model| self.listed.contains(model));
+        let is_level_known = to.effort.is_some() || from.effort.is_none() || self.knows_own();
         if to.vendor != from.vendor {
             self.on.0 = None;
         }
         self.session = to.clone();
-        is_near && is_own(from) == is_own(to) && is_known
+        is_near && is_own(from) == is_own(to) && is_known && is_level_known
     }
 
-    /// It reads its level before each request, and a prompt it has yet to be told takes the one of the session. Without
-    /// one, the level it started with is only known to a new process.
+    /// It reads its level before each request, and a prompt it has yet to be told takes the one of the session.
     fn retune(&mut self, from: &Session, to: &Session, out: &mut Out) {
-        let Some(level) = to.effort.clone().filter(|level| from.effort.as_ref() != Some(level)) else { return };
-        self.session.effort = Some(level.clone());
-        match self.state {
-            State::Starting | State::Running => {
-                self.order("set_thinking_level", json!({ "level": level }), Asked::Tuned(level), out)
-            }
-            State::Opening | State::Shut | State::Ready => out.event(Event::Effort(Some(level))),
-            State::Compacting | State::Counting => {}
+        let effort = to.effort.clone();
+        if effort == from.effort || effort.is_none() && !self.knows_own() {
+            return;
+        }
+        self.session.effort = effort.clone();
+        match (self.state, effort.clone().or(self.own.clone())) {
+            (State::Starting | State::Running, Some(level)) => self.tunes(level, effort.is_none(), out),
+            (State::Compacting | State::Counting, _) => {}
+            _ => out.event(Event::Effort(effort)),
         }
     }
 

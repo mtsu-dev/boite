@@ -62,7 +62,12 @@ impl Pi {
         {
             let named = self.session.vendor.as_deref().and_then(|vendor| Pair::served(vendor, &asked));
             match named.or_else(|| Pair::guessed(&asked)) {
-                Some(pair) => self.runs(pair, out),
+                // The next model keeps the level it finds, where the settings of pi have none for it.
+                Some(pair) => {
+                    if !self.asks(self.own.clone(), out) {
+                        self.runs(pair, out);
+                    }
+                }
                 None => {
                     let why = format!("pi cannot switch to the model {asked}: its id is not <provider>/<id>");
                     self.refuse(why, out);
@@ -82,15 +87,38 @@ impl Pi {
             self.refuse(format!("{name} takes no images: send the prompt without them"), out);
             return true;
         }
-        let level = self.session.effort.clone().or(self.launched.clone());
-        match level.filter(|level| self.level.as_ref() != Some(&models::bounded(&self.model, level))) {
-            Some(level) => {
-                self.state = State::Opening;
-                self.order("set_thinking_level", json!({ "level": level }), Asked::Level(level), out);
-                true
-            }
-            None => false,
+        self.asks(self.session.effort.clone().or(self.own.clone()), out)
+    }
+
+    /// Asks for a level, unless pi has it.
+    fn asks(&mut self, level: Option<String>, out: &mut Out) -> bool {
+        let is_new = |level: &String| self.level.as_ref() != Some(&models::bounded(&self.model, level));
+        let Some(level) = level.filter(is_new) else { return false };
+        self.state = State::Opening;
+        self.order("set_thinking_level", json!({ "level": level }), Asked::Level(level), out);
+        true
+    }
+
+    /// The level it says it has. One that Boite did not ask for is its own.
+    pub(super) fn thinks(&mut self, level: Option<String>) {
+        let Some(level) = level.filter(|level| self.level.as_ref() != Some(level)) else { return };
+        let is_asked = self.asked.values().any(|asked| match asked {
+            Asked::Level(asked) | Asked::Tuned(asked, _) => models::bounded(&self.model, asked) == level,
+            _ => false,
+        });
+        if !is_asked {
+            self.own = Some(level.clone());
         }
+        self.level = Some(level);
+    }
+
+    pub(super) fn tunes(&mut self, level: String, is_own: bool, out: &mut Out) {
+        self.order("set_thinking_level", json!({ "level": level }), Asked::Tuned(level, is_own), out);
+    }
+
+    /// Whether it can go back to its own level: it said which, or never left it.
+    pub(super) fn knows_own(&self) -> bool {
+        self.own.is_some() || self.level.is_none()
     }
 
     /// The prompt that waits is not for this model.
