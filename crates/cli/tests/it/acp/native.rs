@@ -12,7 +12,10 @@ use serde_json::{Value, json};
 use std::{
     fs,
     process::Command,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -48,10 +51,10 @@ impl Scene {
         let address = format!("http://{}", listener.local_addr().unwrap());
         script(&folder.path().join("bin/opencode2"), &PROGRAM.replace("ADDRESS", &address));
         let ((ask, asked), (events, _)) = (unbounded_channel(), broadcast::channel(64));
-        let heard = events.clone();
+        let (heard, is_read) = (events.clone(), Arc::new(AtomicBool::default()));
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                tokio::spawn(serve(stream, ask.clone(), heard.clone()));
+                tokio::spawn(serve(stream, ask.clone(), heard.clone(), is_read.clone()));
             }
         });
         let core = Core::start(&folder).await;
@@ -125,7 +128,13 @@ impl Scene {
     }
 }
 
-async fn serve(mut stream: TcpStream, asked: UnboundedSender<(String, Value)>, events: broadcast::Sender<String>) {
+/// As the real one, it has no model until it `is_read`: it says so once it was asked for them.
+async fn serve(
+    mut stream: TcpStream,
+    asked: UnboundedSender<(String, Value)>,
+    events: broadcast::Sender<String>,
+    is_read: Arc<AtomicBool>,
+) {
     static WORDS: AtomicU64 = AtomicU64::new(1);
     let mut head = vec![];
     while !head.ends_with(b"\r\n\r\n") {
@@ -159,6 +168,10 @@ async fn serve(mut stream: TcpStream, asked: UnboundedSender<(String, Value)>, e
     let session =
         json!({ "id": "ses_1", "cost": 1.5, "agent": "build", "model": { "providerID": "go", "id": "pickle" } });
     let answer = match last {
+        "model" if !is_read.swap(true, Ordering::Relaxed) => {
+            say("model.updated", json!({}));
+            json!([])
+        }
         "model" => json!([{ "providerID": "go", "id": "pickle", "name": "Pickle", "enabled": true,
             "variants": [{ "id": "high" }], "limit": { "context": 1_000_000 } }]),
         "default" => json!({ "providerID": "go", "id": "pickle" }),

@@ -42,6 +42,10 @@ impl Scene {
     /// The server says what there is.
     fn opens(&mut self) {
         self.told(OWN, json!({ "id": "ses_1", "cost": 1.0 }));
+        self.opens_with_parts();
+    }
+
+    fn opens_with_parts(&mut self) {
         let limit = json!({ "context": 1000, "input": 800 });
         let model = json!({ "providerID": "go", "id": "pickle", "name": "Pickle", "variants": [{ "id": "high" }],
             "limit": limit });

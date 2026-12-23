@@ -20,11 +20,11 @@ fn a_conversation_opens_once_its_agents_are_read() {
     // The first list comes before OpenCode has read the folder.
     scene.told("/api/agent", json!([]));
     assert_eq!(scene.call("/api/agent").after, Duration::ZERO);
-    scene.does(|bridge, steps| bridge.told(To::Part(AGENTS), Ok(json!({ "data": [] })), steps));
+    scene.does(|bridge, steps| bridge.told(To::Part(AGENTS, 0), Ok(json!({ "data": [] })), steps));
     assert_eq!(scene.call("/api/agent").after, Duration::from_millis(250));
     let agents = json!([{ "id": "build", "name": "Build", "mode": "primary" }, { "id": "general", "mode": "subagent" },
         { "id": "title", "mode": "primary", "hidden": true }, { "id": "plan", "name": "Plan", "mode": "primary" }]);
-    scene.does(|bridge, steps| bridge.told(To::Part(AGENTS), Ok(json!({ "data": agents })), steps));
+    scene.does(|bridge, steps| bridge.told(To::Part(AGENTS, 0), Ok(json!({ "data": agents })), steps));
     let limit = json!({ "context": 1000, "input": 800 });
     let model = json!({ "providerID": "go", "id": "pickle", "name": "Pickle", "limit": limit });
     scene.told("/api/model", json!([model, { "providerID": "go", "id": "old", "enabled": false }]));
@@ -42,6 +42,48 @@ fn a_conversation_opens_once_its_agents_are_read() {
     assert_eq!((values(2), &options[2]["currentValue"]), (vec!["build".into(), "plan".into()], &json!("build")));
     let window = |place: &str| Do::Remember(place.into(), 800);
     assert_eq!(scene.todo, [window("ses_1"), window("/work")], "what a request may hold is less than the window");
+}
+
+/// It has its own models before those the person configured, and another one that it takes by itself.
+#[test]
+fn a_server_without_a_model_yet_is_waited_for() {
+    let own = json!([{ "providerID": "free", "id": "one" }]);
+    let begins = || {
+        let mut scene = Scene::new(None, &[]);
+        let number = scene.asks("session/new", json!({ "cwd": "/work" }));
+        scene.does(|bridge, steps| bridge.started(Ok(()), steps));
+        scene.told(OWN, json!({ "id": "ses_1" }));
+        scene.told("/api/model/default", Value::Null);
+        scene.told("/api/agent", json!([{ "id": "build" }]));
+        scene.told("/api/command", json!([]));
+        scene.told("/api/model", json!([]));
+        (scene, number)
+    };
+    let models = |told: &Value| {
+        let options = &told["result"]["configOptions"][0];
+        let all: Vec<_> = list(&options["options"]).map(|model| text(&model["value"])).collect();
+        (all, text(&options["currentValue"]))
+    };
+
+    let (mut scene, number) = begins();
+    scene.told("/api/model/default", json!({ "providerID": "free", "id": "one" }));
+    scene.told("/api/model", own.clone());
+    assert!(scene.said().is_empty(), "nobody said that these are all");
+    let late = scene.call("/api/model").to;
+    scene.todo.clear();
+    scene.event("model.updated", json!({}));
+    scene.does(|bridge, steps| bridge.told(late, Ok(json!({ "data": own })), steps));
+    scene.opens_with_parts();
+    assert_eq!(models(&scene.answer(number)), (vec!["go/pickle".into()], "go/pickle".into()));
+
+    // One that never says so has what it had after the last wait.
+    let (mut scene, number) = begins();
+    for _ in 0..6 {
+        assert!(scene.said().is_empty());
+        scene.told("/api/model/default", json!({ "providerID": "free", "id": "one" }));
+        scene.told("/api/model", own.clone());
+    }
+    assert_eq!(models(&scene.answer(number)), (vec!["free/one".into()], "free/one".into()));
 }
 
 #[test]
@@ -67,7 +109,7 @@ fn an_example_leaves_the_conversation_alone() {
     let Call { to, .. } = scene.call("/api/session");
     scene.does(|bridge, steps| bridge.told(to, Ok(json!({ "data": { "id": "ses_2" } })), steps));
     for (part, told) in [json!([]), json!({}), json!([{ "id": "build" }]), json!([])].into_iter().enumerate() {
-        scene.does(|bridge, steps| bridge.told(To::Part(part), Ok(json!({ "data": told })), steps));
+        scene.does(|bridge, steps| bridge.told(To::Part(part, 0), Ok(json!({ "data": told })), steps));
     }
     let said = scene.said();
     assert_eq!((said.len(), &said[0]["result"]["sessionId"]), (1, &json!("ses_2")), "{number}");

@@ -6,13 +6,13 @@ use super::{
     cost, encode,
 };
 use crate::{
-    read::{text, words},
+    read::{list, text, words},
     rpc::{Fault, answer},
 };
 use serde_json::{Value, json};
 use std::time::Duration;
 
-/// A folder that OpenCode did not know yet has no agent for a moment. What it waits before it asks for them again.
+/// A server that begins has no agent and no model for a moment. What it waits before it asks for them again.
 const AGAIN: [u64; 6] = [0, 250, 500, 1000, 1000, 2000];
 
 #[derive(Debug)]
@@ -23,10 +23,13 @@ pub(super) struct Opening {
     session: Value,
     /// The models, the one it takes by itself, the agents and the commands.
     parts: [Option<Value>; 4],
-    tries: usize,
+    /// How often the models and the agents were asked for again.
+    tries: [usize; 2],
 }
 
 const PARTS: [&str; 4] = ["model", "model/default", "agent", "command"];
+const MODELS: usize = 0;
+const PREFERRED: usize = 1;
 pub const AGENTS: usize = 2;
 
 impl Bridge {
@@ -34,7 +37,7 @@ impl Bridge {
         let known = params["sessionId"].as_str().map(String::from);
         let guess = known.as_ref().and_then(|id| self.windows.get(id)).or_else(|| self.windows.get(&self.cwd));
         let buffer = buffer(self.limit, guess.copied());
-        self.opening = Some(Opening { request, known, session: Value::Null, parts: Default::default(), tries: 0 });
+        self.opening = Some(Opening { request, known, session: Value::Null, parts: Default::default(), tries: [0; 2] });
         match self.server {
             Server::On => self.ask_session(steps),
             Server::Starting => {}
@@ -46,7 +49,7 @@ impl Bridge {
     }
 
     pub(super) fn start(&mut self, buffer: Option<u64>, steps: &mut Steps) {
-        (self.server, self.buffer) = (Server::Starting, buffer);
+        (self.server, self.buffer, self.is_read) = (Server::Starting, buffer, false);
         steps.todo.push(Do::Start(Start { servers: self.servers.clone(), buffer }));
     }
 
@@ -79,12 +82,27 @@ impl Bridge {
     fn ask_part(&self, part: usize, wait: u64, steps: &mut Steps) {
         let path = format!("/api/{}?location%5Bdirectory%5D={}", PARTS[part], encode(&self.cwd));
         let after = Duration::from_millis(wait);
-        let call = Call { method: "GET", path, body: None, to: To::Part(part), after, patience: PATIENCE };
+        let to = To::Part(part, self.reading);
+        let call = Call { method: "GET", path, body: None, to, after, patience: PATIENCE };
         steps.todo.push(Do::Call(call));
     }
 
-    pub(super) fn opens(&mut self, part: Option<usize>, result: Result<Value, Fault>, steps: &mut Steps) {
+    /// The server read what the person configured. What it said of its models before was without that.
+    pub(super) fn has_read(&mut self, steps: &mut Steps) {
+        self.is_read = true;
+        self.reading += 1;
+        if let Some(opening) = self.opening.as_mut().filter(|opening| !opening.session.is_null()) {
+            opening.parts = Default::default();
+            (0..PARTS.len()).for_each(|part| self.ask_part(part, 0, steps));
+        }
+    }
+
+    /// `part` comes with the [reading](Bridge::has_read) it was asked in.
+    pub(super) fn opens(&mut self, part: Option<(usize, u64)>, result: Result<Value, Fault>, steps: &mut Steps) {
         let Some(opening) = &mut self.opening else { return };
+        if part.is_some_and(|(_, reading)| reading != self.reading) {
+            return;
+        }
         let told = match result {
             Ok(mut told) => told["data"].take(),
             Err(fault) => {
@@ -93,7 +111,7 @@ impl Bridge {
                 return steps.fail(&request, &fault);
             }
         };
-        let Some(part) = part else {
+        let Some((part, _)) = part else {
             if words(&told["id"]).is_empty() {
                 let message = "OpenCode session.id must be a nonempty string".into();
                 steps.fail(&opening.request, &Fault { code: -32603, message, data: Value::Null });
@@ -103,11 +121,23 @@ impl Bridge {
             opening.session = told;
             return (0..PARTS.len()).for_each(|part| self.ask_part(part, 0, steps));
         };
-        // There is always one, so none is one that it did not read yet.
-        if part == AGENTS && primary(&told).is_empty() && opening.tries < AGAIN.len() {
-            opening.tries += 1;
-            let wait = AGAIN[opening.tries - 1];
-            return self.ask_part(part, wait, steps);
+        let [models, agents] = &mut opening.tries;
+        // There is always an agent, so none is one that it did not read yet. Without a model at first, those that come
+        // are its own, and those of the person after them: it says when it has them all.
+        let again = match part {
+            MODELS if !self.is_read && (*models > 0 || list(&told).next().is_none()) => Some(models),
+            AGENTS if primary(&told).is_empty() => Some(agents),
+            _ => None,
+        };
+        if let Some(tries) = again
+            && let Some(wait) = AGAIN.get(*tries)
+        {
+            *tries += 1;
+            if part == MODELS {
+                opening.parts[PREFERRED] = None;
+                self.ask_part(PREFERRED, *wait, steps);
+            }
+            return self.ask_part(part, *wait, steps);
         }
         opening.parts[part] = Some(told);
         if opening.parts.iter().all(Option::is_some) {
@@ -117,6 +147,7 @@ impl Bridge {
 
     fn opened(&mut self, steps: &mut Steps) {
         let Some(Opening { request, known, session, parts, .. }) = self.opening.take() else { return };
+        self.is_read = true;
         let [models, preferred, agents, commands] = parts.map(Option::unwrap_or_default);
         let controls = Controls::new(&session, &models, &preferred, primary(&agents), &commands);
         let id = text(&session["id"]);

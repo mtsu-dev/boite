@@ -13,6 +13,9 @@ use std::mem::take;
 impl Bridge {
     pub fn event(&mut self, event: Value, steps: &mut Steps) {
         let (kind, data) = parts(&event);
+        if kind == "model.updated" {
+            self.has_read(steps);
+        }
         self.work.note(kind, data, &self.conversation, self.run.is_some());
         self.show_work(steps);
         let is_own = !self.conversation.is_empty() && data["sessionID"] == *self.conversation;

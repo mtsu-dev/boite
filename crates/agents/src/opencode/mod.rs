@@ -83,8 +83,9 @@ pub struct Call {
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
     Session,
-    /// What the conversation offers, by its place in [`Opening::parts`].
-    Part(usize),
+    /// What the conversation offers, by its place in [`Opening::parts`], and which [reading](Bridge::reading) of the
+    /// server it is of.
+    Part(usize, u64),
     Control(Value, Change),
     Removal(Value),
     /// What the conversation cost before the prompt.
@@ -119,6 +120,9 @@ pub struct Bridge {
     /// How many fit in the window, by conversation and by folder, as far as an earlier process saw.
     windows: BTreeMap<String, u64>,
     server: Server,
+    /// Whether the server read what the person configured, and how often one said so.
+    is_read: bool,
+    reading: u64,
     buffer: Option<u64>,
     servers: Map<String, Value>,
     conversation: String,
@@ -149,6 +153,8 @@ impl Bridge {
             read,
             rpc: Rpc::default(),
             server: Server::Off,
+            is_read: false,
+            reading: 0,
             buffer: None,
             servers: Map::new(),
             conversation: String::new(),
@@ -205,7 +211,7 @@ impl Bridge {
     pub fn told(&mut self, to: To, result: Result<Value, Fault>, steps: &mut Steps) {
         match to {
             To::Session => self.opens(None, result, steps),
-            To::Part(part) => self.opens(Some(part), result, steps),
+            To::Part(part, reading) => self.opens(Some((part, reading)), result, steps),
             To::Control(request, change) => match result {
                 Ok(_) => {
                     self.controls.changed(change);
