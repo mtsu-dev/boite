@@ -73,7 +73,7 @@ impl Step {
     /// What a part says was done, if it does.
     pub fn of(message_id: MessageId, part_index: usize, part: &Part) -> Option<Self> {
         let (kind, started_at, finished_at, lines, failed) = match part {
-            Part::Thinking(thought) => (Kind::Think, thought.started_at, thought.finished_at, None, false),
+            Part::Thinking(thought) => (Kind::Think, thought.started_at, thought.finished_at.flatten(), None, false),
             Part::Permission { started_at, finished_at, .. } | Part::Question { started_at, finished_at, .. } => {
                 (Kind::Wait, *started_at, *finished_at, None, false)
             }
