@@ -54,3 +54,12 @@ export function runWrite(db: Database, sql: string, ...params: SQLQueryBindings[
     statement.finalize();
   }
 }
+
+/** Runs synchronous work and tells `note` what it took, for the stall report (`loop-watch.ts`). */
+export function timedBy(note: ((label: string, ms: number) => void) | undefined): <T>(label: string, run: () => T) => T {
+  if (note === undefined) return (_label, run) => run();
+  return (label, run) => {
+    const started = performance.now();
+    try { return run(); } finally { note(label, performance.now() - started); }
+  };
+}
