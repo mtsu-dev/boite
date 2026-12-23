@@ -519,11 +519,17 @@ addresses, and a new one takes the place of an older one of the same member,
 never of another's. A member the core never served yet can be turned away with
 the strangers while such a flood lasts. Requests from the machine itself are not
 counted, since a reverse proxy puts every remote peer behind that one address. A member's own
-allowance, 120 requests a minute, is only spent by requests that are its own,
+allowance, 600 requests a minute, is only spent by requests that are its own,
 fresh and not seen before, one turned away for that allowance included: by
 name up to three times the allowance a minute, and past that by date, nothing
 as old as what was turned away being taken again. A request is dated against
-the clock once its body is in.
+the clock once its body is in. An agent that reads or writes to a conversation
+of a member spends about ten of them: the member's directory, the contacts it
+carries and each of their lists. A contact, or a machine linked by hand, keeps
+120 (`REQUESTS_PER_MINUTE`). Past it the machine answers a signed "later" with
+the time left. That is the machine's word for all its addresses, so the asker
+tries no other one, nor the owner app's relay: each would only hear it again
+and be counted once more.
 
 **Tickets.** A device of the group needs none: its key opens every member. A
 ticket is what the desktop app of a member, and a client paired the older way

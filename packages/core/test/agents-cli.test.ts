@@ -75,6 +75,9 @@ test('a thread address written as the composer mentions it, with its @, names th
   expect(resolveAgent('@thr_0123456789ab', elsewhere, core)).toEqual({ coreId: core, threadId: 'thr_0123456789ab' });
   expect(resolveAgent('@thr_0123456789ab', [], core)).toEqual({ coreId: core, threadId: 'thr_0123456789ab' });
   expect(() => resolveAgent('thr_0123456789ab', [], core)).toThrow('no reachable thread');
+  // A machine that did not answer listed none of its threads: the address is unknown, not wrong.
+  expect(() => resolveAgent('build-box/thr_0123456789ab', [], core, ['Build box'])).toThrow('Build box did not answer');
+  expect(() => resolveAgent('build-box/thr_0123456789ab', [], core, ['Laptop'])).toThrow('no reachable thread');
   expect(resolveAgent(`@${core}/thr_0123456789ab`, [], 'other')).toEqual({ coreId: core, threadId: 'thr_0123456789ab' });
   expect(threadArgument('@thr_0123456789ab')).toBe('thr_0123456789ab');
   expect(threadArgument('thr_0123456789ab')).toBe('thr_0123456789ab');

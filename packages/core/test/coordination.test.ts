@@ -461,6 +461,11 @@ test('signed peer errors expose validation messages but hide unexpected implemen
     expect(response.status).toBe(500);
     expect(await response.json()).toMatchObject({ error: 'Machine could not process the request' });
   } finally { failure.mockRestore(); }
+  // Linked by hand, it is no machine of a group: its minute stays the short one.
+  const rates = (two.h.core.coordination as unknown as { desk: { rates: Map<string, { since: number; count: number }> } }).desk.rates;
+  rates.set(cardA.coreId, { since: Date.now(), count: 119 });
+  expect((await request('directory')).status).toBe(200);
+  expect((await request('directory')).status).toBe(429);
 });
 
 test('federation rejects forged signatures, replay, sender substitution, cleartext remote URLs and device configuration', async () => {

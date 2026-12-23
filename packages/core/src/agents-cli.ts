@@ -92,7 +92,7 @@ export function threadArgument(typed: string): string {
  * another machine's that happens to share the id. The core then says whether
  * this thread may read it.
  */
-export function resolveAgent(typed: string, contacts: AgentContact[], selfCore: string): AgentAddress {
+export function resolveAgent(typed: string, contacts: AgentContact[], selfCore: string, unavailable: readonly string[] = []): AgentAddress {
   const target = threadArgument(typed);
   const parts = target.split('/');
   if (parts.length > 2 || parts.some(part => part.length === 0)) throw new AgentsUsage(`thread: expected <thread-id>, <machine>/<thread-id> or <core-id>/<thread-id>, got ${target}`);
@@ -104,6 +104,9 @@ export function resolveAgent(typed: string, contacts: AgentContact[], selfCore: 
     || (/^[0-9a-f]{6,}$/.test(where) && contact.coreId.startsWith(where))
     || (where === 'here' && contact.coreId === selfCore)));
   if (found.length === 1) return { coreId: found[0]!.coreId, threadId };
+  // A machine that did not answer lists nothing: its thread may well exist.
+  const silent = where === null ? undefined : unavailable.find(name => name.replace(/\s+/g, '-').toLowerCase() === where.toLowerCase());
+  if (found.length === 0 && silent !== undefined) throw new Error(`thread ${target}: ${silent} did not answer, so whether it has this thread is unknown; try again in a minute`);
   if (found.length === 0) throw new Error(`thread ${target}: no reachable thread has this address; boite threads lists them, boite threads find <words> searches them`);
   throw new Error(`thread ${target}: ${found.length} threads share this id; name the machine: ${found.map(contact => shortAddress(contact, '')).join(', ')}`);
 }
@@ -184,8 +187,8 @@ export async function agentsCommand(client: CoreClient, threadId: string, rest: 
   const resolve = async (target: string, contact = true): Promise<{ to: AgentAddress; self: AgentAddress; contact?: AgentContact }> => {
     const bare = threadArgument(target);
     const named = /^[0-9a-f]{64}\//.test(bare) || (!contact && bare !== target && !bare.includes('/'));
-    const [{ self }, { agents }] = await Promise.all([view(), named ? Promise.resolve({ agents: [] as AgentContact[] }) : directory()]);
-    const to = resolveAgent(target, agents, self.coreId);
+    const [{ self }, { agents, unavailable }] = await Promise.all([view(), named ? Promise.resolve({ agents: [] as AgentContact[], unavailable: [] }) : directory()]);
+    const to = resolveAgent(target, agents, self.coreId, unavailable);
     return { to, self, contact: agents.find(agent => sameAddress(agent, to)) };
   };
   const timeoutMs = (given = options.timeout): number => {

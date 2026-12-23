@@ -21,6 +21,15 @@ import { policedRoutes } from './coordination-group.ts';
 import { awaitingImport, heldLetter } from './contacts/handover.ts';
 import { assertContacts, contactsPeerRefusal } from './contacts/switch.ts';
 
+/**
+ * How many requests a minute one machine may have answered. One lookup by an
+ * agent is about ten of them: its directory, the contacts behind the member
+ * and each of their lists. A machine of the group works for the same owner
+ * and may hold dozens of agents; a contact, or a machine linked by hand, asks
+ * for itself.
+ */
+export const REQUESTS_PER_MINUTE = { member: 600, other: 120 };
+
 /** What the desk reads of the coordination it answers for. */
 export interface PeerSide {
   closed(): boolean;
@@ -67,7 +76,8 @@ export class PeerDesk {
     const peer = (known && !this.#core.contacts.isRelayPeer(known) ? known : undefined) ?? this.#core.group.removedPeer(id);
     if (!peer) return new Response('unknown peer', { status: 403 });
     // These HTTP requests bypass the owner RPC gate, including ones carried by an existing link.
-    try { policedRoutes(this.#core, peer); }
+    let quota: number;
+    try { quota = policedRoutes(this.#core, peer) === null ? REQUESTS_PER_MINUTE.other : REQUESTS_PER_MINUTE.member; }
     catch { return new Response('forbidden', { status: 403 }); }
     let envelope: Envelope;
     let sealing: Sealing | null = null;
@@ -97,7 +107,7 @@ export class PeerDesk {
       this.rates.set(peer.coreId, rate);
       // Remembered before the quota decides, so a request recorded and sent again never spends the member's allowance, in this minute or,
       // turned away here, in the next. Up to three times the quota by name; past that by date, nothing as old being taken again: bounded either way.
-      if (++rate.count <= 360) this.nonces.set(key, now);
+      if (++rate.count <= quota * 3) this.nonces.set(key, now);
       else rate.floor = Math.max(rate.floor ?? 0, envelope.at);
       // A member that sent a signed request is up, even past its quota: the next tick offers it the roster, whatever its wait.
       this.#core.group.backoff.heard(peer.coreId);
@@ -106,7 +116,7 @@ export class PeerDesk {
       // And its copy of the contacts, when it is behind.
       this.#core.contacts.members.heard(peer.coreId);
       // When its minute ends, signed with the refusal: the member can wait it out rather than ask again at once.
-      if (rate.count > 120) return this.#signed({ nonce: envelope.nonce, error: RATE_ERROR, retryMs: rate.since + 60_001 - now }, 429, sealing);
+      if (rate.count > quota) return this.#signed({ nonce: envelope.nonce, error: RATE_ERROR, retryMs: rate.since + 60_001 - now }, 429, sealing);
     } catch { return new Response('invalid signed message', { status: 403 }); }
     const groupOnly = envelope.operation === 'group.sync' || envelope.operation === 'group.push' || envelope.operation === 'contact.route' || envelope.operation === 'contact.hand'
       || envelope.operation.startsWith('thread.') || envelope.operation === 'project.add' || envelope.operation.startsWith('delegation.') || envelope.operation.startsWith('setting.') || envelope.operation.startsWith('bot.'); // the group's own: sealed, from a member

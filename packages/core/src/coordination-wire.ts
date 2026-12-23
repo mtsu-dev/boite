@@ -87,6 +87,12 @@ export const RATE_WINDOW_MS = 61_000;
 export class PeerBusy extends Error {
   constructor(readonly retryMs: number) { super('peer request failed: this machine asked too much this minute'); }
 }
+/**
+ * Whether the peer itself said, signed, to ask later. Every address of a
+ * machine leads to that same core, so another route would only hear it again,
+ * and count once more against the sender.
+ */
+export function saidLater(error: unknown): error is PeerHeld | PeerBusy { return error instanceof PeerHeld || error instanceof PeerBusy; }
 
 /**
  * A reply whose signature held: an answer, a refusal the peer signed, or its
@@ -166,7 +172,8 @@ const HEAD_START_MS = 1000;
  * at once would have it do everything several times over. So the first
  * address, the one that answered last, is asked alone. The others are asked
  * once it failed, or has stayed silent for a moment, each with a request of
- * its own, and whichever answers first counts.
+ * its own, and whichever answers first counts. A signed "later" is no failure
+ * of the address (`saidLater`): it ends the request there.
  */
 export async function firstAnswer<T>(routes: readonly string[], send: (url: string) => Promise<T>, headStartMs = HEAD_START_MS): Promise<T> {
   if (!routes.length) throw new Error('peer unreachable');
@@ -174,10 +181,9 @@ export async function firstAnswer<T>(routes: readonly string[], send: (url: stri
   if (routes.length === 1) return first;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const early = await Promise.race([
-    first.then((value) => ({ value }), () => null),
+    first.then((value) => ({ value }), (error: unknown) => { if (saidLater(error)) throw error; return null; }),
     new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), headStartMs); }),
-  ]);
-  clearTimeout(timer);
+  ]).finally(() => clearTimeout(timer));
   if (early) return early.value;
   return Promise.any([...(early === null ? [] : [first]), ...routes.slice(1).map(send)]);
 }

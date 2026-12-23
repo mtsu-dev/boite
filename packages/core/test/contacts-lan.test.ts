@@ -309,9 +309,9 @@ test('LAN policy covers joining, repairs, active links and retries on both ends'
     expect(filtered).toEqual([]);
     const attempts: (string | null)[] = [];
     const send = async (url: string | null) => { attempts.push(url); return 'sent'; };
-    expect(await askMember(filtered, false, () => true, send)).toBe('sent');
+    expect(await askMember(filtered, () => true, send)).toBe('sent');
     expect(attempts).toEqual([null]);
-    expect(await thrown(askMember(filtered, false, () => false, send))).toThrow('peer unreachable');
+    expect(await thrown(askMember(filtered, () => false, send))).toThrow('peer unreachable');
     expect(attempts).toEqual([null]);
   } finally { routes.mockRestore(); }
   lanSeen.interfaces = () => HOME;
@@ -356,11 +356,11 @@ test('a local network guest follows its host\'s private address on the sync, and
 test('a handover hold keeps its type through the member routes and the owner app relay', async () => {
   const relayed: (string | null)[] = [];
   const held = (url: string | null) => { relayed.push(url); return Promise.reject(new PeerHeld()); };
-  expect(await thrown(askMember(['http://a'], false, () => true, held))).toThrow(PeerHeld);
+  expect(await thrown(askMember(['http://a', 'http://b'], () => true, held))).toThrow(PeerHeld);
   // A signed hold on a direct route is not spent again through the relay.
   expect(relayed).toEqual(['http://a']);
   const viaRelay = (url: string | null) => Promise.reject(url ? new Error('down') : new PeerHeld());
-  expect(await thrown(askMember(['http://a'], false, () => true, viaRelay))).toThrow(PeerHeld);
+  expect(await thrown(askMember(['http://a'], () => true, viaRelay))).toThrow(PeerHeld);
   // A contact that dials its host hears the hold on its link and does not ask the address again.
   const asked: (string | null)[] = [];
   const overLink = (url: string | null) => { asked.push(url); return Promise.reject(url ? new Error('down') : new PeerHeld()); };
@@ -369,4 +369,13 @@ test('a handover hold keeps its type through the member routes and the owner app
   const busy = (url: string | null) => { asked.push(url); return Promise.reject(url ? new Error('down') : new PeerBusy(1000)); };
   expect(await thrown(askContact({ name: 'Host', url: 'http://h' }, true, true, busy))).toThrow(PeerBusy);
   expect(asked).toEqual([null, null]);
+  // A member that says the minute is spent says it for all its addresses: none of them, nor the relay, is asked again.
+  const spent: (string | null)[] = [];
+  const over = (url: string | null) => { spent.push(url); return Promise.reject(url === 'http://down' ? new Error('down') : new PeerBusy(1000)); };
+  expect(await thrown(askMember(['http://a', 'http://b', 'http://c'], () => true, over))).toThrow(PeerBusy);
+  expect(spent).toEqual(['http://a']);
+  // Heard on a second address only, it is kept over the first one's failure.
+  spent.length = 0;
+  expect(await thrown(askMember(['http://down', 'http://b'], () => true, over))).toThrow(PeerBusy);
+  expect(spent).toEqual(['http://down', 'http://b']);
 });
