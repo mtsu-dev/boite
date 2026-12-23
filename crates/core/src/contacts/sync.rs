@@ -1,0 +1,141 @@
+//! What the two sides tell each other whenever it changes: what they call themselves, what their Boite can do, where
+//! this one answers now, and which projects are open.
+
+use super::{DOCUMENT, Known, change, face, get, invite, list};
+use crate::{
+    App,
+    error::{Error, Result},
+    group,
+};
+use api::contacts::{Bot, Capabilities, Contact, Offer, Role, SharedProject};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+/// How many projects one side opens to the other.
+const OFFERS: usize = 256;
+/// What this Boite does with a contact. A name says one thing for ever: the other side does without what is not here.
+const ABLE: [&str; 2] = ["directMessages", "operatorChat"];
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct News {
+    offers: Vec<Offer>,
+    #[serde(default)]
+    capabilities: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "api::none")]
+    bot: Option<Bot>,
+    /// From the side that is called.
+    #[serde(default, skip_serializing_if = "api::none")]
+    origin: Option<Origin>,
+    /// The name of its group, or of its machine: a contact sees one or the other.
+    #[serde(default, skip_serializing_if = "api::none")]
+    group: Option<String>,
+    #[serde(default, skip_serializing_if = "api::none")]
+    machine: Option<String>,
+}
+
+/// Where it answers, by each road that leads there.
+#[derive(Default, Serialize, Deserialize)]
+struct Origin {
+    #[serde(default, skip_serializing_if = "api::none")]
+    url: Option<String>,
+    #[serde(default, skip_serializing_if = "api::none")]
+    internet: Option<String>,
+    #[serde(default, skip_serializing_if = "api::none")]
+    lan: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Heard {
+    pub ok: bool,
+}
+
+/// What this machine has to tell a contact.
+pub async fn news(app: &'static App, known: &Known) -> Result<News> {
+    let url = match known.role {
+        // Its share stands already.
+        Role::Host if !known.lan => invite::own_url(app, super::name(app).await, false).ok(),
+        Role::Host | Role::Guest => None,
+    };
+    let group = app.read(|view| face(view))?;
+    Ok(News {
+        offers: vec![],
+        capabilities: ABLE.iter().map(|name| (name.to_string(), 1.into())).collect(),
+        bot: None,
+        origin: url.map(|url| Origin { url: Some(url), ..Origin::default() }),
+        machine: group.is_none().then(group::own_name),
+        group,
+    })
+}
+
+pub async fn hear(app: &'static App, from: Known, news: News) -> Result<Heard> {
+    let News { offers, capabilities, bot, origin, group, machine } = news;
+    if offers.len() > OFFERS {
+        return Err(Error::Invalid(format!("sync.offers: expected up to {OFFERS} projects")));
+    }
+    let own = |offer: &Offer| {
+        let is_own =
+            |shared: &SharedProject| shared.owner_core_id == from.core_id && shared.project_id == offer.project_id;
+        offer.shared_project.as_ref().is_none_or(is_own)
+    };
+    if !offers.iter().all(own) {
+        return Err(Error::Refused("sync.offers: expected the contact owner and matching project id".into()));
+    }
+    let spoken = capabilities.into_iter().filter(|(_, version)| *version == 1).map(|(name, _)| (name, 1));
+    let capabilities = Some(spoken.collect::<Capabilities>()).filter(|all| !all.is_empty());
+    let origin = origin.filter(|_| from.role == Role::Guest).and_then(|origin| moved(&from, origin));
+    let group = group.map(|name| invite::machine(&name, "sync.group")).transpose()?;
+    let machine = machine.map(|name| invite::machine(&name, "sync.machine")).transpose()?;
+    app.write(|tx| {
+        let before = get(tx, &from.core_id)?;
+        let mut after =
+            Known { shown: Contact { offers, capabilities, bot, ..before.shown.clone() }, ..before.clone() };
+        if let Some(name) = group.clone().or(machine) {
+            if after.name == after.machine {
+                after.name.clone_from(&name);
+            }
+            after.machine = name;
+        }
+        after.group = group;
+        if origin.is_some() {
+            after.url.clone_from(&origin);
+            after.announced = origin;
+        }
+        // It says all of it at every link, and mostly nothing changed.
+        if after != before {
+            change(tx, &from.core_id, |known| {
+                *known = after;
+                Ok(())
+            })?;
+        }
+        Ok(())
+    })?;
+    Ok(Heard { ok: true })
+}
+
+/// Another address on the road that this contact is called by. What it says again changes nothing: the owner may have
+/// written another one since.
+fn moved(known: &Known, origin: Origin) -> Option<String> {
+    let url = match known.url.as_deref()? {
+        _ if known.lan => origin.lan,
+        url if url.starts_with("https:") => origin.internet,
+        _ => origin.url,
+    };
+    let url = invite::origin(&url?, "sync.origin").ok()?;
+    let told = known.announced.as_ref().or(known.url.as_ref());
+    (told != Some(&url)).then_some(url)
+}
+
+/// The contact heard what it had to, unless more changed meanwhile.
+pub fn told(app: &'static App, known: &Known) -> Result<()> {
+    app.write(|tx| {
+        let pending = known.sync_pending;
+        let mut list = list(tx)?;
+        let same = list.iter_mut().find(|other| other.core_id == known.core_id && other.sync_pending == pending);
+        if let Some(known) = same {
+            known.sync_pending = 0;
+            tx.put_document(DOCUMENT, &list)?;
+        }
+        Ok(())
+    })
+}

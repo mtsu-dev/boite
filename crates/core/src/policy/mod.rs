@@ -9,7 +9,7 @@ mod rules;
 mod says;
 
 use crate::{
-    App,
+    App, contacts,
     error::{Result, log},
     providers,
     router::{Ctx, Routes},
@@ -84,6 +84,7 @@ fn look(app: &'static App) -> Result<Policy> {
         providers::reload(app)?;
         app.write(|tx| {
             tx.emit(&Changed(now.told()));
+            tx.then(contacts::switched);
             settings::ruled(tx, &before, &now)
         })?;
     }
