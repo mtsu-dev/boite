@@ -7,6 +7,7 @@ import { BARE_CORE, coreCommand, coreSchema, isRust, missing } from './dev-core.
 import { journalSchema as schemaOf, lockHolder, schemaState } from './dev-data.ts';
 import { parseArgs, statePath } from './instance.ts';
 import { connect } from '../../packages/core/src/client.ts';
+import { removeDirectory } from '../../tests/e2e/lib/cleanup.ts';
 
 const SCRIPT = join(import.meta.dir, 'instance.ts');
 /**
@@ -64,7 +65,7 @@ afterEach(async () => {
   for (const box of boxes.splice(0)) {
     await instance(box, 'stop');
     rmSync(statePath(box.devDir).replace(/\.json$/, '.log'), { force: true });
-    rmSync(box.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    await removeDirectory(box.home);
   }
 }, TIMEOUT);
 
@@ -461,7 +462,7 @@ describe('bun run dev:instance', () => {
       expect(existsSync(left)).toBe(true);
     } finally {
       process.kill(state.pid, 'SIGKILL');
-      rmSync(left, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      expect(await removeDirectory(left)).toBe(true);
     }
   }, TIMEOUT);
 
