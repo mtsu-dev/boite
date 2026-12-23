@@ -12,7 +12,7 @@ use super::{
     Old,
     marks::{ASLEEP, DONE, OUTLINE, came, mark, moved, without_words},
     rows,
-    trash::{is_deleted, is_known},
+    trash::{in_trash, is_deleted, is_known},
 };
 use crate::{
     error::{Result, log},
@@ -228,7 +228,14 @@ impl Old {
             }
             coming.rest(PAUSE);
         }
-        self.app.write(threads::tidy)?;
+        let gone = self.app.write(|tx| {
+            let before = in_trash(tx)?;
+            threads::tidy(tx)?;
+            Ok(before - in_trash(tx)?)
+        })?;
+        if gone > 0 {
+            log!("import: {gone} conversations left the trash: the settings keep none that was deleted that long ago");
+        }
         let whole = self.whole()?;
         self.app.write(|tx| tx.put_document(DONE, &whole))?;
         log!(Info, "import: the words of {} conversations in the trash stay in that journal", coming.asleep());

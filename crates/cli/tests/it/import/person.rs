@@ -1,6 +1,6 @@
 //! What a person chose and set up there comes too.
 
-use super::{ACCOUNT, Before, kept::a_mochi};
+use super::{ACCOUNT, Before, kept::a_mochi, logged};
 use crate::{
     core::{Core, Folder},
     devices::Phone,
@@ -86,8 +86,7 @@ async fn a_phone_and_what_a_person_chose_come_too() {
     core.stop().await;
 
     // The log is of the core, and has no word of a person.
-    let logs = std::fs::read_dir(folder.data().join("logs")).unwrap();
-    let log = logs.map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap()).collect::<String>();
+    let log = logged(&folder);
     assert!(log.contains("listenOnLan") && log.contains("subscription-proxy-key stays there"), "{log}");
     assert!(log.contains("brain.globalInstructions, brain.autoPull"), "{log}");
     assert!(!log.contains("secret word"), "{log}");

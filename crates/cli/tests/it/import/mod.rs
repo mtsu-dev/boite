@@ -3,6 +3,7 @@
 mod again;
 mod first;
 mod kept;
+mod left;
 mod next;
 mod person;
 mod plugins;
@@ -141,6 +142,12 @@ impl Core {
         let all = threads::ListParams { project_id: None, include_archived: true };
         self.call::<threads::List>(all).await.read().unwrap()
     }
+}
+
+/// What a core that stopped wrote in its log.
+fn logged(folder: &Folder) -> String {
+    let logs = std::fs::read_dir(folder.data().join("logs")).unwrap();
+    logs.map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap()).collect()
 }
 
 fn text(text: &str) -> Value {

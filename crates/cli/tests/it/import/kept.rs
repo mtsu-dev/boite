@@ -83,13 +83,17 @@ async fn a_question_that_nobody_answered_still_waits() {
 pub(super) fn a_mochi(before: &Before, own: ThreadId) -> String {
     let [id, session] = ["profile", "session"].map(|kind| format!("agt_{kind}_{:020}", 1));
     before.set(own, &format!("agent_session_id = '{session}'"));
-    let route = json!({ "providerId": "echo", "accountId": super::ACCOUNT, "model": null, "effort": null,
+    let route = json!({ "providerId": "echo", "accountId": super::ACCOUNT, "model": "default", "effort": null,
         "permissionMode": "default" });
     let profile = json!({ "name": "Pixel", "domain": "the printer", "instructions": "Watch it.", "avatar": "",
         "status": "active", "selection": route });
     before.entity("profile", &id, profile);
     before.entity("session", &session, json!({ "agentId": id, "threadId": own }));
-    before.keep(&format!("agents:runtime:{id}"), &json!({ "defaultRoute": route, "allowedRoutes": [] }));
+    let subagents = json!({ "enabled": true, "paused": false, "profiles": [] });
+    let mut allowed = route.clone();
+    allowed.as_object_mut().unwrap().extend([("id".into(), json!("default")), ("name".into(), json!("Default"))]);
+    let config = json!({ "defaultRoute": route, "allowedRoutes": [allowed], "subagents": subagents });
+    before.keep(&format!("agents:runtime:{id}"), &config);
     let fact = json!({ "key": "turn:1", "text": "The printer was mended.", "at": 1, "notBefore": 1, "urgent": true });
     before.keep(&format!("agents:pending:{id}"), &json!({ "facts": [fact], "events": [] }));
     id

@@ -426,6 +426,12 @@ as it is here.
   than a twentieth of it, stay free. A conversation that somebody opens, or that
   has something under way, comes all the same, until 200 MB are left. Then all of
   it waits, whoever asks is told why, and it goes on once there is room.
+- No conversation stays there without a line in the log that says why, and how
+  many do (`stays.rs`): the incognito ones, those of the teams of mochis that
+  ended long ago, and those whose row or project cannot be read. What was deleted
+  longer ago than the settings keep it leaves at the end, as it would have there,
+  and the log counts these too. What all of them used is counted, but for what
+  was incognito.
 - A key of the old Boite that is there and cannot be read stops the first start,
   which names the file. A new one would make this another machine for its devices
   and for the other machines, for good.
