@@ -6,7 +6,7 @@ import { RESUME_TEXT } from '../threads/resume-text.ts';
 import { RESUME_TIMING } from '../threads/resume.ts';
 import { composerOwnsFollowUp } from '../threads/stopped-input.ts';
 import { stageComposerResult } from './composer-results.ts';
-import { RESTART_CUT, RESTART_REQUEST, restartContinues, restartCuts, restartOrigin, type RestartCut } from './restart-cut.ts';
+import { RESTART_CUT, RESTART_REQUEST, restartContinues, restartCuts, resumeOrigin, type RestartCut } from './restart-cut.ts';
 
 /**
  * The teams a dead core left with work pending: mail still to deliver, or a
@@ -48,15 +48,20 @@ export function endRestart(core: Core, childId: string): void {
   } catch (error) { core.log('warn', `subagent ${childId}: its restart records were not cleared: ${messageOf(error)}`); }
 }
 
-/** The turn a team's mail opened in the parent, or a restart's continuation of it, not over yet: waiting, at work, or cut by a restart that carries it on. */
+/** The turn a team's mail opened in the parent, or Boite's continuation of it, not over yet: waiting, at work, or ended with a continuation still to come. */
 export function mailTurnOpen(core: Core, turn: Turn | null): turn is Turn {
-  return turn !== null && restartOrigin(core, turn).execution?.operation === 'delegation'
-    && (turn.status === 'queued' || turn.status === 'running' || restartContinues(core, turn));
+  return turn !== null && resumeOrigin(core, turn).execution?.operation === 'delegation'
+    && (turn.status === 'queued' || turn.status === 'running' || restartContinues(core, turn) || resumePlanned(core, turn));
+}
+
+function resumePlanned(core: Core, turn: Turn): boolean {
+  return core.threads.resumes.entry(turn.threadId)?.plan?.turnId === turn.id;
 }
 
 /** Stopping a team ends that turn. The Stop commits first, so no restart carries the turn on. */
 export function stopMailTurn(core: Core, turn: Turn | null): boolean {
   if (!mailTurnOpen(core, turn)) return false;
+  if (resumePlanned(core, turn)) return core.threads.resumes.cancel(turn.threadId, 'its subagents were stopped');
   if (turn.status === 'stopped') return core.threads.handoff.forget(turn.threadId);
   core.threads.handoff.recordUserStop(turn.id);
   return core.scheduler.stop(turn.threadId);

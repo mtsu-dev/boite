@@ -299,8 +299,8 @@ sent while the socket was down reach no client.
 ### Stop, pause and resume
 
 Stop subagents pauses the team and cancels queued and running children, with the
-parent turn their results opened, one a restart resumed included. Stopping or
-archiving the parent does the same. A parent turn that fails or that the system
+parent turn their results opened and any resume Boite started or planned for
+it. Stopping or archiving the parent does the same. A parent turn that fails or that the system
 cuts (a provider error, an agent update) pauses nothing: the children keep
 working, and their results reach the parent at its next prompt. A team with
 no child is never paused that way: there is nothing to stop. An unsuccessful

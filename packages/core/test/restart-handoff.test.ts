@@ -8,13 +8,19 @@ import { setDriver } from '../src/drivers/index.ts';
 import type { TurnResult } from '../src/drivers/types.ts';
 import { profileFor } from '../src/providers/resolve.ts';
 import { startServer, type RunningServer } from '../src/server.ts';
+import { AUTO_CONTINUE } from '../src/threads/auto-continue.ts';
 import { HANDOFF } from '../src/threads/handoff.ts';
+import { LIMIT_RESUME } from '../src/threads/limit-resume.ts';
 import { RESUME_TEXT } from '../src/threads/resume-text.ts';
 import { echoThread, holdAccountTurns, letterTurn, removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 
-const DEFAULTS = { ...HANDOFF };
-afterEach(() => { Object.assign(HANDOFF, DEFAULTS); });
+const DEFAULTS = { ...HANDOFF }, CARRY_ON_DEFAULTS = { ...AUTO_CONTINUE }, LIMIT_DEFAULTS = { ...LIMIT_RESUME };
+afterEach(() => {
+  Object.assign(HANDOFF, DEFAULTS);
+  Object.assign(AUTO_CONTINUE, CARRY_ON_DEFAULTS);
+  Object.assign(LIMIT_RESUME, LIMIT_DEFAULTS);
+});
 
 test('a committed async answer is delivered once after its scheduler admission fails', async () => {
   const h = await startTestCore();
@@ -717,29 +723,52 @@ test('a queued turn runs once on the next core, and a turn the user stopped, by 
   } finally { await (next ?? h).stop(); if (next) await h.stop().catch(() => undefined); }
 });
 
-test.each([1, 2])('stopping a team ends the turn that goes on with its mail after %i restarts, and pauses the team', async restarts => {
-  const h = await startTestCore();
-  // At work until it is stopped, whatever its prompt means to the echo agent.
+/** An agent at work until it is stopped or `end` settles its turn, whatever its prompt means to the echo agent. */
+function heldAgent() {
+  let settle: ((result: TurnResult) => void) | undefined;
   const restore = setDriver('echo', { protocol: 'echo', startTurn() {
     const { promise, resolve } = Promise.withResolvers<TurnResult>();
+    settle = resolve;
     return { done: promise, stop: () => resolve({ status: 'stopped', sessionId: 'native', usage: null }) };
   } });
+  return { restore, end: (result: Partial<TurnResult>) => settle!({ status: 'error', sessionId: 'native', usage: null, ...result }) };
+}
+
+/** A conversation at work on the end of its one subagent, nothing else of the team left. */
+async function readingMail(h: TestCore) {
+  const client = await h.connect();
+  const { threadId } = await echoThread(h, client, 'leads a team');
+  await client.call('delegation.configure', { threadId, config: { ...DEFAULT_DELEGATION_CONFIG, enabled: true } });
+  const child = (await client.call('delegation.spawn', { threadId, task: 'a part of the work', requestId: 'worker' })).thread.id;
+  await waitFor(() => h.core.journal.lastTurn(child)?.status === 'running');
+  await client.call('delegation.stop', { threadId, agentId: child });
+  await waitFor(() => h.core.journal.lastTurn(threadId)?.status === 'running');
+  return { client, threadId };
+}
+
+test.each(['restart', 'restart, restart', 'crash', 'crash, limit', 'crash, limit, restart'])('stopping a team ends the turn that goes on with its mail after a %s, and pauses the team', async cuts => {
+  AUTO_CONTINUE.startDelayMs = LIMIT_RESUME.marginMs = LIMIT_RESUME.startDelayMs = 0;
+  const h = await startTestCore({ settings: { autoResumeLimitedThreads: true } });
+  const agent = heldAgent();
   let next: Next | undefined;
   try {
-    const client = await h.connect();
-    const { threadId } = await echoThread(h, client, 'leads a team');
-    await client.call('delegation.configure', { threadId, config: { ...DEFAULT_DELEGATION_CONFIG, enabled: true } });
-    const child = (await client.call('delegation.spawn', { threadId, task: 'a part of the work', requestId: 'worker' })).thread.id;
-    await waitFor(() => h.core.journal.lastTurn(child)?.status === 'running');
-    // The end of its one subagent opens a turn in the parent: nothing else of the team is at work.
-    await client.call('delegation.stop', { threadId, agentId: child });
-    await waitFor(() => h.core.journal.lastTurn(threadId)?.status === 'running');
+    const { client, threadId } = await readingMail(h);
     client.close();
-    for (let restart = 1; restart <= restarts; restart += 1) {
-      await (next?.core ?? h.core).threads.handoff.begin(0);
-      if (next) { await next.server.stop(); await next.core.close(); } else await exit(h);
-      const { core } = next = startNext(h);
-      await waitFor(() => core.journal.listTurns(threadId)[restart]?.status === 'running');
+    const ended: string[] = [];
+    for (const cut of cuts.split(', ')) {
+      const { core, server } = next ?? h;
+      if (cut === 'limit') agent.end({ refusal: { kind: 'usage-limit', resetsAt: Date.now() + 200 } });
+      else {
+        if (cut === 'restart') { await core.threads.handoff.begin(0); await core.drain(); }
+        // Dead at once: nothing more is written.
+        else core.journal.close();
+        await server.stop();
+        await core.close();
+        next = startNext(h);
+      }
+      ended.push(cut === 'restart' ? 'stopped' : 'error');
+      const { journal } = (next ?? h).core;
+      await waitFor(() => journal.listTurns(threadId)[ended.length]?.status === 'running');
     }
     const { core, server } = next!;
     const continued = core.journal.lastTurn(threadId)!;
@@ -748,9 +777,21 @@ test.each([1, 2])('stopping a team ends the turn that goes on with its mail afte
     await waitFor(() => core.journal.getTurn(continued.id)?.status !== 'running');
     owner.close();
     expect(core.journal.listTurns(threadId).map(turn => `${turn.execution?.operation} ${turn.status}`))
-      .toEqual(['delegation stopped', ...Array<string>(restarts).fill('resume stopped')]);
+      .toEqual([...ended, 'stopped'].map((status, index) => `${index === 0 ? 'delegation' : 'resume'} ${status}`));
     expect({ paused: core.delegation.config(threadId).paused, final: core.journal.stopRequested(continued.id) }).toEqual({ paused: true, final: true });
-  } finally { restore(); await (next ?? h).stop(); if (next) await h.stop().catch(() => undefined); }
+  } finally { agent.restore(); await (next ?? h).stop(); if (next) await h.stop().catch(() => undefined); }
+});
+
+test('stopping a team cancels the resume planned for the turn its mail opened, and pauses the team', async () => {
+  const h = await startTestCore();
+  const agent = heldAgent();
+  try {
+    const { client, threadId } = await readingMail(h);
+    agent.end({ error: 'API Error: 529 overloaded' });
+    await waitFor(() => h.core.threads.resumes.planned(threadId));
+    await client.call('delegation.stop', { threadId });
+    expect({ planned: h.core.threads.resumes.planned(threadId), paused: h.core.delegation.config(threadId).paused }).toEqual({ planned: false, paused: true });
+  } finally { agent.restore(); await h.stop(); }
 });
 
 test('a core killed during the grace still hands its turn over, closed without an error', async () => {
