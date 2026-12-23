@@ -1,7 +1,7 @@
 //! Agents that Boite installs itself, from a publisher that the test plays.
 
 use crate::{
-    core::{self, Core, Folder},
+    core::{self, Core, Folder, sh, soon},
     internet::Internet,
     providers::describe,
 };
@@ -254,5 +254,45 @@ async fn a_download_is_cancelled_or_gone_on_with_after_a_crash() {
     let state = &listed(&core.call::<providers::List>(Empty {}).await, "kept")["install"];
     let why = state["message"].as_str().unwrap_or_default();
     assert!(state["state"] == "failed" && why.contains(".install-complete.json: invalid completion record"), "{state}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn nothing_is_brought_of_an_agent_that_goes() {
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    let (hold, lingers) = (folder.path().join("hold"), folder.path().join("lingers"));
+    // Its process takes a while to end.
+    let run = core::program(&format!(
+        "'{}' \"$@\"\n: > '{}'\nwhile [ -e '{}' ]; do sleep 0.1; done",
+        env!("CARGO_BIN_EXE_boite"),
+        sh(&lingers),
+        sh(&hold)
+    ));
+    for version in ["1.0.0", "1.1.0"] {
+        internet.put(&format!("dl.test/kept-{version}"), zip(&[(RUN, &run, FILE)]));
+    }
+    let release = |version| offer(&folder, "kept", version, &zip(&[(RUN, &run, FILE)]), run.len(), json!({}));
+    release("1.0.0");
+    let mut core = internet.core(&folder).await;
+    install(&core, "kept").await;
+    installed(&mut core, "kept").await;
+    let thread = core.thread_with(&folder, "kept").await;
+    let turn = core.prompt(thread.id, "hello").await;
+    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+    release("1.1.0");
+    core.call::<providers::Reload>(Empty {}).await;
+
+    fs::write(&hold, "").unwrap();
+    let named = ProviderParams { provider_id: "kept".into() };
+    let (gone, ()) = tokio::join!(core.client.call::<Uninstall>(&named), async {
+        soon("its process is about to end", async || lingers.exists()).await;
+        let refused = core.client.call::<Install>(&named).await;
+        fs::remove_file(&hold).unwrap();
+        assert_eq!(refused.unwrap_err().message, "kept is being updated or removed");
+    });
+    assert!(matches!(gone, Ok(InstallState::Absent { .. })), "{gone:?}");
+    install(&core, "kept").await;
+    let done = installed(&mut core, "kept").await;
+    assert!(matches!(&done, InstallState::Installed { version, .. } if version == "1.1.0"), "{done:?}");
     core.stop().await;
 }

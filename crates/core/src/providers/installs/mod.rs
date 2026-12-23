@@ -142,6 +142,10 @@ pub fn begin(app: &'static App, provider: &Arc<Provider>, install: Install) -> R
     if let Some(operation) = operation(&attempts, id) {
         refuse!({ "providerId": id, "operationId": operation }, "an install of {id} is already running");
     }
+    // Its folder may be on its way out, with all that would come into it.
+    if updates::is_held(app, id) {
+        refuse!({ "providerId": id }, "{} is being updated or removed", provider.name);
+    }
     let shelf = Shelf::new(&app.dir, id);
     if !is_plain(&install.version) {
         let (name, folder) = (&install.version, shelf.releases().display().to_string());
