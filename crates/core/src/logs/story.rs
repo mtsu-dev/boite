@@ -190,15 +190,15 @@ pub fn finished(turn: &Turn) {
             data[name] = value;
         }
     }
-    let message = format!("Turn finished: {}", status.as_str().unwrap_or_default());
-    let said = Said::new(level, "turns", "turn.finished", message).of(turn).with(data);
-    let took = turn.finished_at.zip(turn.started_at).map(|(end, began)| end - began);
-    Said { took, ..said }.write();
     if turn.status == TurnStatus::Error {
         let why = turn.error.as_deref().unwrap_or("unknown error");
         let message = format!("turn {} failed: {why}", turn.id);
         Said::new(Level::Error, &run.provider_id, "turn.failed", message).of(turn).write();
     }
+    let message = format!("Turn finished: {}", status.as_str().unwrap_or_default());
+    let said = Said::new(level, "turns", "turn.finished", message).of(turn).with(data);
+    let took = turn.finished_at.zip(turn.started_at).map(|(end, began)| end - began);
+    Said { took, ..said }.write();
 }
 
 /// A call that was answered: one that failed, that was refused, or that took long.
