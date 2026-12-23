@@ -57,7 +57,7 @@ async fn an_agent_hears_of_the_cards_of_its_own_project() {
     core.prompt(own, "/run printenv BOITE_AGENT_TOKEN\n/ask ready?").await;
     core.hear::<api::questions::Asked>(|_| true).await;
     let token = core.last_words(own).await;
-    let (_agent, _, mut events) = client::Client::connect(&core.url, token.trim(), "boite").await.unwrap();
+    let (agent, _, mut events) = client::Client::connect(&core.url, token.trim(), "boite").await.unwrap();
     for (thread, text) in [(elsewhere, "Not for it"), (own, "For it")] {
         core.ask::<todos::Add>(json!({ "threadId": thread, "text": text })).await;
     }
@@ -70,6 +70,16 @@ async fn an_agent_hears_of_the_cards_of_its_own_project() {
     assert_eq!(told.todos.iter().map(|todo| &*todo.text).collect::<Vec<_>>(), ["For it"]);
     let wrong = core.refused::<todos::Update>(json!({ "threadId": own, "todoId": told.todos[0].id, "status": "over" }));
     assert_eq!(wrong.await.message, "a todo is open, claimed, done, not over");
+
+    // It adds none to a list as long as this, until its owner is done with one.
+    for number in 2..=200 {
+        core.ask::<todos::Add>(json!({ "threadId": own, "text": format!("Card {number}") })).await;
+    }
+    let one_more = || todos::AddParams { thread_id: own, text: "One more".into() };
+    let full = agent.call::<todos::Add>(&one_more()).await.unwrap_err().message;
+    assert!(full.contains("fewer than 200 open or claimed cards, this one has 200"), "{full}");
+    core.ask::<todos::Update>(json!({ "threadId": own, "todoId": told.todos[0].id, "status": "done" })).await;
+    agent.call::<todos::Add>(&one_more()).await.unwrap();
     core.stop().await;
 }
 
