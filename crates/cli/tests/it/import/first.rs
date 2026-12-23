@@ -135,19 +135,15 @@ async fn a_turn_that_nobody_cut_is_taken_up() {
     let [thread, other] = [1, 2].map(|number| before.thread(number, 900 - number));
     let cut = before.turn(thread, 1, "running", "long work");
     before.turn(other, 2, "running", "more of it");
-    before.turn(other, 3, "queued", "and then this");
+    let waited = before.turn(other, 3, "queued", "and then this");
     before.left();
     let core = Core::start(&folder).await;
-    let goes_on = |count: usize| {
-        move |turns: &[api::turns::Turn]| {
-            turns.len() == count && turns.iter().skip(1).all(|turn| turn.status == TurnStatus::Done)
-        }
-    };
-    let taken_up = until(&core, thread, "it goes on", goes_on(2)).await;
-    assert_eq!(taken_up[0].id, cut);
+    let goes_on = |turns: &[api::turns::Turn]| turns.len() == 2 && turns[1].status == TurnStatus::Done;
+    assert_eq!(until(&core, thread, "it goes on", goes_on).await[0].id, cut);
     let said = core.messages(thread).await.iter().map(|said| words(&said.parts)).collect::<String>();
     assert!(said.contains("Verify interrupted commands and resume where you stopped."), "{said}");
-    until(&core, other, "so does the other, and what waited behind it", goes_on(3)).await;
+    // Where a prompt waited, that is what the conversation goes on with.
+    assert_eq!(until(&core, other, "so does the other", goes_on).await[1].id, waited);
     core.stop().await;
 }
 
