@@ -17,6 +17,8 @@ import { Inside } from './tests-answers.ts';
 interface Known {
   thread: ThreadSummary;
   turn: Turn;
+  /** Whether its prompt has more than words. */
+  hasFiles: boolean;
 }
 /** Where a conversation is, by its name: each core that is up has its own. */
 const cores = new Set<(thread: string) => Known | undefined>();
@@ -27,6 +29,12 @@ const usual = drivers.getDriver('echo');
 let playing: Driver | undefined;
 /** The session each conversation was left in. */
 const sessions = new Map<string, string>();
+/** The TypeScript core asks a driver to compact as it asks anything else. */
+const COMPACT = '[compact]';
+/** The conversations whose turn the driver of the test has now. */
+const atWork = new Set<string>();
+
+export const isPlayed = (thread: string): boolean => playing === undefined || atWork.has(thread);
 
 /** Stands for the function of the TypeScript core. */
 export function setDriver(protocol: Driver['protocol'], driver: Driver): () => void {
@@ -42,10 +50,10 @@ export function setDriver(protocol: Driver['protocol'], driver: Driver): () => v
   };
 }
 
-/** A test that stopped before it could put the usual driver back leaves nothing to the next one. */
-export function putBack(): void {
-  playing = undefined;
-  trulySet('echo', usual);
+/** Gives what puts the driver of now back: a test that is `inside` ends before it does so itself. */
+export function kept(): () => void {
+  const now = playing;
+  return () => { playing = now; };
 }
 
 /** Has a core that starts in this folder take the agent of the test for the test agent. Gives what makes it forget. */
@@ -74,9 +82,9 @@ function answer(link: Socket): void {
   const say = (output: unknown): void => { link.write(`${JSON.stringify(output)}\n`); };
   const hear = (input: unknown): void => {
     if (input === 'interrupt') turn?.stop();
-    else if (input === 'compact') say({ failed: new Inside('a driver that compacts').message });
+    else if (input === 'compact') void take(thread as string, COMPACT, say, (started) => { turn = started; });
     else if (typeof input === 'object' && input !== null && 'prompt' in input) {
-      void take(thread as string, String(input.prompt), say, (started) => { turn = started; });
+      void take(thread as string, input.prompt === '/compact' ? COMPACT : String(input.prompt), say, (started) => { turn = started; });
     }
   };
   link.on('error', () => undefined);
@@ -100,9 +108,11 @@ async function take(thread: string, prompt: string, say: (output: unknown) => vo
   try {
     const known = [...cores].map((find) => find(thread)).find((found) => found !== undefined);
     if (known === undefined || playing === undefined) throw new Inside('a driver that is gone');
-    if (String(playing.startTurn).includes('steer')) throw new Inside('a driver that takes more during its turn');
     const turn = playing.startTurn(contextOf(known, prompt, say));
+    // The core adds nothing to the turn of this agent: what the test wants to come during it comes after.
+    if (turn.steer !== undefined) console.error('perhaps inside: a driver that takes more during its turn');
     started(turn);
+    atWork.add(thread);
     const result = await turn.done;
     if (result.sessionId !== null) {
       sessions.set(thread, result.sessionId);
@@ -111,6 +121,8 @@ async function take(thread: string, prompt: string, say: (output: unknown) => vo
     say(endOf(result));
   } catch (error) {
     say({ failed: error instanceof Error ? error.message : String(error) });
+  } finally {
+    atWork.delete(thread);
   }
 }
 
@@ -131,7 +143,7 @@ function endOf(result: TurnResult): unknown {
   return { failed: error };
 }
 
-function contextOf({ thread, turn }: Known, prompt: string, say: (output: unknown) => void): TurnContext {
+function contextOf({ thread, turn, hasFiles }: Known, prompt: string, say: (output: unknown) => void): TurnContext {
   const parts = new Map<string, MessagePart>();
   let messages = 0;
   /** The text a part has more than before. */
@@ -154,7 +166,7 @@ function contextOf({ thread, turn }: Known, prompt: string, say: (output: unknow
   const known: Partial<TurnContext> = {
     thread, turn, prompt,
     sessionId: sessions.get(thread.id) ?? null,
-    attachments: [],
+    ...(hasFiles ? {} : { attachments: [] }),
     emit: {
       startMessage: () => `msg_${(messages += 1)}`,
       delta(message, index, text) {
@@ -166,6 +178,11 @@ function contextOf({ thread, turn }: Known, prompt: string, say: (output: unknow
       complete: () => undefined,
     },
     context: ({ tokens }) => { say({ context: tokens }); },
+    background: (tasks) => {
+      if (tasks.length > 1) throw new Inside('ctx.background() of several');
+      console.error('perhaps inside: ctx.background()');
+      say({ left: tasks[0]?.description ?? null });
+    },
     commands: () => undefined,
     log: () => undefined,
     reportProgress: () => undefined,
