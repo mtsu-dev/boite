@@ -1,9 +1,9 @@
 //! The model that an agent asks for, on what its owner left it.
 
-use super::{decide, row, said};
+use super::{decide, row, said, said_in};
 use crate::{
     core::{Core, Folder, commands, holds, soon, words},
-    team::spawn,
+    team::{spawn, spawn_with},
 };
 use api::{
     ThreadId,
@@ -98,11 +98,11 @@ async fn a_subagent_told_to_go_on_waits_for_no_end_of_a_turn() {
     core.hear::<Finished>(|event| event.0.thread_id == id).await;
 
     let lines = [format!("thread model lister/large --thread {child}"), format!("delegate resume {child}")];
-    let turn = core.prompt(id, &commands(lines)).await.id;
+    let turn = core.prompt(id, &commands(lines)).await;
     let card = card(&mut core, id).await;
     holds(&card.text, &[" to lister/large (default effort) now?"]);
-    core.finished(turn).await;
-    holds(&core.last_words(id).await, &[&format!("continued: {child}")]);
+    core.finished(turn.id).await;
+    holds(&said_in(&core, &turn).await, &[&format!("continued: {child}")]);
     assert_eq!(last(&folder, child).status, TurnStatus::Stopped, "it waits for the answer");
     decide(&core, &card, "once").await;
     let turn = core.hear::<Finished>(|event| event.0.thread_id == child).await.0;
@@ -176,7 +176,7 @@ async fn a_subagent_stopped_for_a_switch_goes_on_whatever_becomes_of_it() {
         gate("held").display(),
         gate("go").display()
     );
-    let child = spawn(&core, id, &holds_on).await;
+    let child = spawn_with(&core, id, &holds_on, json!({ "requestId": "holds on" })).await;
     let (made, not_made) = ("switched your model to", "but the switch did not happen: you still run on");
     // What its parent wants at once, what it wants next in the same turn and hears of that, and what the child hears.
     let rounds = [
@@ -193,10 +193,10 @@ async fn a_subagent_stopped_for_a_switch_goes_on_whatever_becomes_of_it() {
         soon("the subagent stands still", async || gate("held").exists()).await;
         let at_once = format!("thread model lister/{wanted} --thread {child} --now");
         let next_one = next.map(|(model, _)| format!("thread model lister/{model} --thread {child}"));
-        let turn = core.prompt(id, &commands([at_once].into_iter().chain(next_one))).await.id;
+        let turn = core.prompt(id, &commands([at_once].into_iter().chain(next_one))).await;
         let asked = if wanted == "large" { Some(card(&mut core, id).await) } else { None };
-        core.finished(turn).await;
-        holds(&core.last_words(id).await, &[next.map_or("", |(_, says)| says)]);
+        core.finished(turn.id).await;
+        holds(&said_in(&core, &turn).await, &[next.map_or("", |(_, says)| says)]);
         if let Some(asked) = asked {
             decide(&core, &asked, "allow").await;
         }
