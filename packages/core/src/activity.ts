@@ -424,29 +424,30 @@ export class ActivityStore {
       const turnActivity: ActivityTurn = { kind, iteration };
       const followUp = this.composerFollowUp(threadId);
       const requestId = followUp?.kind === kind ? followUp.requestId : undefined;
-      const turn = this.#core.threads.startTurn(threadId, { prompt, attachments: pending[kind] ?? [] }, { kind: 'goal', activity: turnActivity, requestId }, {
-        choice,
-        ...(requestId ? { persistAdmission: () => {
-          this.#core.journal.deleteSetting(composerFollowUpKey(threadId));
-          return () => {};
-        } } : {}),
-      });
-      delete pending[kind];
-      this.#saveAttachments(threadId, pending);
-      this.#ownTurns.set(turn.id, { kind, generation: this.#generations.get(`${threadId}:${kind}`) ?? 0, iteration });
-      // Drivers may synchronously report tasks while startTurn runs.
-      const current = this.#states.get(threadId)!;
-      current[kind]!.iterations++;
-      if (kind === 'loop') {
-        current.loop!.nextRunAt = null;
-        current.loop!.history = [...(current.loop!.history ?? []), { iteration, turnId: turn.id, status: 'running' as const, summary: '', startedAt: Date.now(), finishedAt: null }].slice(-50);
-      }
-      this.#save(threadId);
+      // Counted in the commit that queues its turn: a write that fails leaves neither, so no iteration stops the loop or runs twice.
+      this.#core.threads.startTurn(threadId, { prompt, attachments: pending[kind] ?? [] }, { kind: 'goal', activity: turnActivity, requestId }, { choice, persistAdmission: turn => {
+        if (requestId) this.#core.journal.deleteSetting(composerFollowUpKey(threadId));
+        delete pending[kind];
+        this.#saveAttachments(threadId, pending);
+        const next = this.get(threadId);
+        next[kind]!.iterations = iteration;
+        if (kind === 'loop') {
+          next.loop!.nextRunAt = null;
+          next.loop!.history = [...(next.loop!.history ?? []), { iteration, turnId: turn.id, status: 'running' as const, summary: '', startedAt: Date.now(), finishedAt: null }].slice(-50);
+        }
+        this.#core.journal.setSetting(`activity:${threadId}`, next);
+        // Before the driver starts: it may report tasks at once.
+        return () => {
+          this.#ownTurns.set(turn.id, { kind, generation, iteration });
+          this.#install(threadId, next);
+          this.#publish(threadId, next);
+        };
+      } });
     } catch (error) {
       // A persistent agent that is paused or out of budget: the goal waits for it rather than ending.
       if (isAgentHeld(error)) { this.#core.agentRuntime.whenAdmitted(threadId, 'goal', () => this.#run(threadId)); return; }
-      // A held journal lock queued nothing: the goal or loop goes on once it is free.
-      if (journalLocked(error) && !threadActive(this.#core.journal.getThread(threadId)?.status ?? 'idle')) { this.#schedule(threadId, 1_000); return; }
+      // A held journal lock says nothing against the goal or loop: it goes on once the lock is free.
+      if (journalLocked(error)) { this.#schedule(threadId, 1_000); return; }
       this.#stop(threadId, error instanceof Error ? error.message : String(error));
     }
   }

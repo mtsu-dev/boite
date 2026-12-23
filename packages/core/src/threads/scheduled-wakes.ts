@@ -214,11 +214,9 @@ export class ScheduledWakes {
         // Nothing was queued: the wake stays and goes once the agent is admitted again.
         this.#core.agentRuntime.whenAdmitted(threadId, 'scheduled-wake', () => this.#fire(threadId));
         this.#log('info', threadId, `The scheduled wake of turn ${wake.turnId} waits for its agent to be admitted`, 'held', wake);
-      } else {
-        // Nothing was queued either: the wake stays for the thread's next turn end or the next core.
-        this.#log('warn', threadId, `The scheduled wake of turn ${wake.turnId} could not start: ${messageOf(error)}`, 'failed', wake);
-        if (journalLocked(error)) this.#arm(threadId, WAKE_TIMING.graceMs);
-      }
+      } else if (journalLocked(error)) this.#arm(threadId, 0); // Its next try waits for the lock.
+      // Nothing was queued either: the wake stays for the thread's next turn end or the next core.
+      else this.#log('warn', threadId, `The scheduled wake of turn ${wake.turnId} could not start: ${messageOf(error)}`, 'failed', wake);
     }
     this.#announce(threadId);
   }

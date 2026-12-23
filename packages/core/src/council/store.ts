@@ -539,7 +539,7 @@ export class CouncilStore {
       } });
     } catch (error) {
       // A held journal lock is not the member's silence: it is asked once the lock is gone.
-      if (journalLocked(error)) { this.#waiting.add(threadId); return this.#timed('council round', `council member ${threadId}`, () => this.#wake(threadId)); }
+      if (journalLocked(error)) return this.#timed('council round', `council member ${threadId}`, () => this.#ask(id, memberId, round));
       this.#absent(id, memberId, round, `could not start: ${messageOf(error)}`);
     }
   }
@@ -556,19 +556,19 @@ export class CouncilStore {
   }
 
   #absent(id: string, memberId: string, round: number, why: string): void {
-    let name = '';
-    const council = this.#mutate(id, current => {
-      const member = current.members.find(m => m.id === memberId);
-      if (current.round !== round || !member?.pending) return false;
+    // With its line, so a try that comes after a held lock finds both missing.
+    const absent = this.#core.journal.db.transaction(() => {
+      const council = this.#load(id), member = council?.members.find(m => m.id === memberId);
+      if (!council || council.round !== round || !member?.pending) return false;
       member.pending = false;
       if (!member.absent.includes(round)) member.absent.push(round);
       member.scores[round - 1] = null;
-      current.internal.turns[memberId] = null;
-      name = member.name;
-    });
-    if (!name || !council) return;
-    this.#system(id, round, `${name} did not answer round ${round}: ${why}.`);
-    this.#settleSoon(id);
+      council.internal.turns[memberId] = null;
+      this.#save(council);
+      this.#system(id, round, `${member.name} did not answer round ${round}: ${why}.`);
+      return true;
+    })();
+    if (absent) this.#settleSoon(id);
   }
 
   /** Every member still asked stops: what it wrote so far, on its own background work, is its answer, or it is absent from the round. */
@@ -702,8 +702,8 @@ export class CouncilStore {
   #settle(council: Stored, member: CouncilMember, why: string): void {
     const said = member.threadId ? this.#said(council, member.threadId) : null;
     if (!said?.text) return this.#absent(council.id, member.id, council.round, why);
-    this.#record(council, member, said);
-    this.#system(council.id, council.round, `${member.name} did not finish round ${council.round}: ${why}. Its answer is what it wrote before.`);
+    const line = `${member.name} did not finish round ${council.round}: ${why}. Its answer is what it wrote before.`;
+    this.#core.journal.db.transaction(() => { this.#record(council, member, said); this.#system(council.id, council.round, line); })();
   }
 
   #record(council: Stored, member: CouncilMember, said: { text: string; turnIds: string[] }): void {

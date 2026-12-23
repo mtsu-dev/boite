@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { afterAll, afterEach, expect, test } from 'bun:test';
-import { DEFAULT_DELEGATION_CONFIG } from '@boite/contracts';
+import { COUNCIL_SYSTEM, DEFAULT_DELEGATION_CONFIG } from '@boite/contracts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnResult } from '../src/drivers/types.ts';
 import { AUTO_CONTINUE } from '../src/threads/auto-continue.ts';
@@ -108,7 +108,7 @@ async function setup() {
       ctx.emit.complete(id, 'complete');
       done.resolve({ status, sessionId: `session:${thread}`, usage: null, ...(status === 'error' ? { error: 'API Error: 503 upstream connect error' } : {}) });
     };
-    if (ctx.prompt.includes('[hold]') && !ctx.prompt.includes('Council cnl_')) held.set(thread, () => finish());
+    if (ctx.prompt.includes('[hold]') && !ctx.prompt.includes('Council cnl_')) held.set(thread, () => finish(failing.delete(thread) ? 'error' : 'done'));
     // A lock lasts one tick here: what an agent writes comes after it.
     else setTimeout(() => finish(ctx.prompt.includes('[fail]') || failing.delete(thread) ? 'error' : 'done'), 0);
     return { done: done.promise, stop() { finish('stopped'); } };
@@ -159,6 +159,10 @@ interface Scenario {
   child?: boolean;
   /** What the turn it launches on the marked thread says, besides the mark. */
   opens?: string;
+  /** How many turns a council's two members take together. */
+  asks?: number;
+  /** What else holds at the end, on each marked thread. */
+  leaves?(s: Setup, threadId: string): void;
   begin(s: Setup, threadId: string, mark: string): Promise<void>;
 }
 
@@ -184,6 +188,8 @@ const SCENARIOS: Record<string, Scenario> = {
   } },
   'a loop': { what: 'goals and loops', async begin(s, threadId, mark) {
     s.core.activity.set({ threadId, loop: { prompt: mark, intervalMs: 0, maxIterations: 1 } });
+  }, leaves(s, threadId) {
+    expect(s.core.activity.get(threadId).loop).toMatchObject({ status: 'complete', iterations: 1, error: null, history: [{ iteration: 1, status: 'done' }] });
   } },
   'a subagent result': { what: null, opens: 'Boite delegation messages', async begin(s, threadId, mark) {
     await s.team(threadId);
@@ -203,6 +209,40 @@ const SCENARIOS: Record<string, Scenario> = {
   } },
   'the answer of a council member': { what: 'council member', opens: 'Score: 8/10', async begin(s, threadId, mark) {
     await s.client.call('council.start', { threadId, request: `Review ${mark}`, models: ['twin/alpha', 'twin/beta'] });
+  } },
+  'a council member that fails': { what: 'council member', opens: 'Score: 8/10', async begin(s, threadId, mark) {
+    const now = midway!;
+    await s.client.call('council.start', { threadId, request: `[hold] Review ${mark}`, models: ['twin/alpha', 'twin/beta'] });
+    await waitFor(() => s.held.size === 2);
+    const [alpha, beta] = [...s.held.keys()].sort((a, b) => s.core.threads.require(a).model!.localeCompare(s.core.threads.require(b).model!)) as [string, string];
+    s.failing.add(alpha);
+    s.held.get(alpha)!();
+    await waitFor(() => now.over);
+    s.held.get(beta)!();
+  }, leaves(s, threadId) {
+    const lines = s.core.journal.db.query("SELECT text FROM debate_posts WHERE author = ? AND debate_id IN (SELECT id FROM debates WHERE json_extract(data, '$.parentThreadId') = ?)").all(COUNCIL_SYSTEM, threadId) as { text: string }[];
+    expect(lines.map(line => /^(\w+) did not answer round 1/.exec(line.text)?.[1])).toEqual(['Alpha']);
+  } },
+  'a council member asked again after a restart': { what: 'restart', asks: 4, opens: 'Score: 8/10', async begin(s, threadId, mark) {
+    const now = midway!;
+    await s.client.call('council.start', { threadId, request: `[hold] Review ${mark}`, models: ['twin/alpha', 'twin/beta'] });
+    await waitFor(() => s.held.size === 2);
+    // The handoff cuts both members: each keeps the turn it was asked with.
+    const handoff = Object.defineProperty(s.core.threads.handoff, 'active', { configurable: true, value: true });
+    const members = [...s.held.keys()];
+    for (const member of members) s.core.threads.stopTurn(member);
+    for (const member of members) await s.idle(member);
+    delete (handoff as { active?: boolean }).active;
+    now.entered = inside = true;
+    s.core.council.resumeAfterRestart();
+    inside = false;
+    now.over = true;
+    free();
+    await waitFor(() => s.held.size === 2);
+    for (const finish of [...s.held.values()]) finish();
+    // This core goes on, unlike one that restarts: the next restart finds no round of this one open.
+    const status = s.core.journal.db.query("SELECT status FROM debates WHERE json_extract(data, '$.parentThreadId') = ?");
+    await waitFor(() => (status.get(threadId) as { status: string }).status !== 'running');
   } },
   'the end of a council round': { what: 'council round', opens: 'Score: 8/10', async begin(s, threadId, mark) {
     const now = midway!;
@@ -237,7 +277,7 @@ async function sweep(s: Setup, { what, child = false, begin }: Scenario): Promis
 
 test.each(Object.keys(SCENARIOS))('%s met by a lock before any of its writes opens one turn', async name => {
   const scenario = SCENARIOS[name]!;
-  const { opens = '' } = scenario;
+  const { opens = '', asks = 2 } = scenario;
   const s = await setup();
   if (name.includes('council')) {
     const shipped = JSON.parse(readFileSync(join(import.meta.dir, '../src/providers/shipped/echo.json'), 'utf8')) as Record<string, unknown>;
@@ -254,12 +294,13 @@ test.each(Object.keys(SCENARIOS))('%s met by a lock before any of its writes ope
   for (const { thread } of met) await s.idle(thread);
   const launches = met.map(({ thread, mark }) => {
     const marked = s.launched.filter(turn => turn.prompt.includes(mark));
-    // A council's two members are asked once each.
-    return [mark, marked.filter(turn => turn.thread === thread && turn.prompt.includes(opens)).length, name.includes('council') ? marked.filter(turn => turn.thread !== thread).length : 2];
+    // A council's two members are asked once each, or again after a restart.
+    return [mark, marked.filter(turn => turn.thread === thread && turn.prompt.includes(opens)).length, name.includes('council') ? marked.filter(turn => turn.thread !== thread).length : asks];
   });
   // One write met by the lock and one run without it, in both modes, at least.
   expect(met.length).toBeGreaterThanOrEqual(4);
-  expect(launches).toEqual(met.map(({ mark }) => [mark, 1, 2]));
+  expect(launches).toEqual(met.map(({ mark }) => [mark, 1, asks]));
+  for (const { thread } of met) scenario.leaves?.(s, thread);
 }, 60_000);
 
 test('an agent\'s Done met by a lock before any of its writes puts the thread in Done, and says so once', async () => {
