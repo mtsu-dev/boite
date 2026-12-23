@@ -334,11 +334,23 @@ fn begin(tx: &mut Tx, thread: &Thread, of: Source, from: Point) -> bool {
 
 /// Makes a copy, and has its conversation looked at again.
 async fn make(app: &'static App, id: ThreadId, of: Source, from: Point, unwanted: oneshot::Receiver<()>) {
-    let mut name = None;
+    // A core that ends waits for whoever holds this.
+    let _ending = app.ending.subscribe();
+    let (mut agent, mut name) = (None, None);
     let made = select! {
-        made = timeout(PATIENCE, compacted(app, id, &of, &from, &mut name)) => Some(made),
+        made = timeout(PATIENCE, compacted(app, id, &of, &from, &mut agent, &mut name)) => Some(made),
         _ = unwanted => None,
     };
+    // It writes in its file until it is gone, and makes it again if it has to.
+    if let Some(agent) = agent {
+        for event in agent.over().await {
+            if let Event::Session { id, .. } = event
+                && id != of.session
+            {
+                name = Some(id);
+            }
+        }
+    }
     let file = name.and_then(|name| file::of(app, &of, &name));
     let made = match made {
         None => return file.map_or((), remove),
@@ -378,6 +390,7 @@ async fn compacted(
     id: ThreadId,
     of: &Source,
     from: &Point,
+    agent: &mut Option<Apart>,
     name: &mut Option<String>,
 ) -> Result<Made> {
     let account = app.read(|view| view.get::<Account>(of.account))?;
@@ -389,7 +402,7 @@ async fn compacted(
     if let Some(rules) = &mut session.compaction {
         rules.tokens = None;
     }
-    let mut agent = Apart::ready(app, &account, (protocol, session, env))?;
+    let agent = agent.insert(Apart::ready(app, &account, (protocol, session, env))?);
     agent.tell(Command::Compact);
     let (mut compacted, mut read, mut window) = (None, None, None);
     loop {

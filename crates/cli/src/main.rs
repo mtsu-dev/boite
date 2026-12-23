@@ -118,6 +118,7 @@ fn main() -> ExitCode {
 }
 
 fn host(folder: &Path) -> Result<()> {
+    host::own_output();
     until_done(&mut Builder::new_current_thread(), host::server::run(folder))?
 }
 

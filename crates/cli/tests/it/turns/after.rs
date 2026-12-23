@@ -190,7 +190,7 @@ async fn a_letter_that_a_crash_cut_is_not_lost() {
     assert_eq!(next.execution.operation, Some(Operation::Resume));
     let said = core.messages(other).await.into_iter().rfind(|said| said.head.role == Role::System).unwrap();
     assert!(words(&said.parts).starts_with("Boite stopped unexpectedly"), "its agent has read the letter: {said:?}");
-    core.crash().await;
+    core.stop().await;
 }
 
 #[tokio::test]

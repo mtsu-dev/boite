@@ -38,14 +38,15 @@ fn agent(place: &Path) {
     fs::write(place.with_extension("version"), "1.0.0\n").unwrap();
 }
 
-/// An npm that notes what it is told, waits for the file `go`, and installs `@some/agent`.
+/// An npm that notes what it is told, waits for the file `go`, and installs `@some/agent`. On Windows a variable that is
+/// set again keeps the capitals it had, and this shell knows it by those alone.
 fn npm(folder: &Path) {
     let folder = sh(folder);
     let text = format!(
         "echo \"$@\" >> '{folder}/npm.log'\n\
          while [ ! -e '{folder}/go' ]; do /bin/sleep 0.02; done\n\
          echo unpacking\n\
-         at=\"$npm_config_prefix/lib/node_modules/@some/agent/run\"\n\
+         at=\"${{npm_config_prefix:-$NPM_CONFIG_PREFIX}}/lib/node_modules/@some/agent/run\"\n\
          echo \"${{4##*@}}\" > \"$at.version\"\n\
          /usr/bin/touch \"$at{EXE_SUFFIX}\""
     );
@@ -288,11 +289,15 @@ async fn a_turn_stands_still_while_its_agent_is_updated() {
 
     let core = start(&folder, &internet).await;
     let (kept, stopped) = (core.thread_with(&folder, "solo").await.id, core.thread_with(&folder, "solo").await.id);
-    let work = "/slow 300\n/tool the build\n/pause 60000";
-    let first = core.prompt(kept, work).await;
-    core.prompt(stopped, work).await;
+    // Neither makes its call before the update waits for it.
+    let hold = format!("while [ ! -e '{at}/asked' ]; do /bin/sleep 0.02; done");
+    let hold = script(&folder.path().join("bin/hold"), &hold);
+    let work = format!("/run {}\n/tool the build\n/pause 60000", hold.display());
+    let first = core.prompt(kept, &work).await;
+    core.prompt(stopped, &work).await;
     // Both began before the update, so both are waited for, and neither call is cut.
     assert_eq!(core.call::<Update>(named("solo")).await.waiting_for, Some(2));
+    fs::write(folder.path().join("asked"), "").unwrap();
     soon("the updater is started", async || folder.path().join("began").exists()).await;
     assert_eq!(core.call::<scheduler::Get>(Empty {}).await.running.len(), 2);
     let answer = &core.messages(kept).await[1];

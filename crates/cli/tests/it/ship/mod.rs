@@ -118,6 +118,7 @@ async fn it_listens_at_the_address_it_was_told_and_nowhere_else() {
     let port = record(&folder)["port"].as_u64().unwrap() as u16;
     let answers = |host: &str| std::net::TcpStream::connect((host, port)).is_ok();
     soon("its own door is open", async || answers("127.0.0.2")).await;
-    assert!(!answers("127.0.0.1"));
+    // The core of another test may have that port there, and does not know this token.
+    assert!(Client::connect(&format!("http://127.0.0.1:{port}"), &core.token, "test").await.is_err());
     core.stop().await;
 }

@@ -6,7 +6,7 @@ use super::{
     the, until_is,
 };
 use crate::{
-    browser::{Typed, download, serve, start_with},
+    browser::{Typed, serve, start_with},
     core::{Core, Folder, commands},
     mochis::{born, snapshot, woken},
     mochis_cards::{choose, next},
@@ -145,7 +145,7 @@ async fn a_client_file_goes_to_boite_and_no_agent_reads_it() {
     let typed = Typed { folder: &folder, thread };
     typed.say(&["open", "-q", &format!("{}/around", serve())]).await;
     let client = async || {
-        let file = download(&typed.say(&["click", "-q", "text=Client"]).await);
+        let file = typed.downloads("Client").await;
         typed.say(&["download", "wait", &file]).await;
         file
     };

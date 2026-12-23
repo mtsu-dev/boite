@@ -2,6 +2,7 @@
 
 mod folder;
 mod script;
+mod story;
 mod talk;
 mod zip;
 
@@ -145,6 +146,8 @@ impl Core {
             .env("BOITE_BOITEOS_GUIDE", "")
             // And neither is a command that somebody else wants run as root.
             .env("BOITE_ROOT_REQUESTS", "0")
+            // What a test leaves as it fails is gone soon after, and not in an hour.
+            .env("BOITE_HOST_ALONE", "30")
             // How much of the disk is free here says nothing.
             .env("BOITE_SPARE_DISK", "0")
             .envs(env)
@@ -154,7 +157,7 @@ impl Core {
     async fn run(mut command: Command, folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {
         let is_new = !folder.data().join("boite.db").exists();
         Self::alone(&mut command, folder, env);
-        let mut process = command.stdout(Stdio::piped()).spawn().unwrap();
+        let mut process = command.stdout(Stdio::piped()).stderr(folder.1.open()).spawn().unwrap();
         let mut lines = BufReader::new(process.stdout.take().unwrap()).lines();
         let ready = timeout(PATIENCE, lines.next_line()).await.expect("a core starts at once").unwrap();
         assert!(ready.expect("it says it is ready").starts_with("boite-core ready http://"));
@@ -174,7 +177,7 @@ impl Core {
     pub async fn cut(folder: &Folder, after: Duration) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_boite"));
         Self::alone(command.args(["core", "--port", "0"]), folder, []);
-        let mut process = command.stdout(Stdio::null()).spawn().unwrap();
+        let mut process = command.stdout(Stdio::null()).stderr(folder.1.open()).spawn().unwrap();
         sleep(after).await;
         let of_it = format!("BOITE_DATA_DIR={}\0", folder.data().display());
         let is_of_it = |pid: &String| {

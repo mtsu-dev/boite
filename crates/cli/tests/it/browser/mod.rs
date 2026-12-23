@@ -80,6 +80,19 @@ impl Typed<'_> {
     pub async fn say(&self, words: &[&str]) -> String {
         self.run(words, "").await.unwrap_or_else(|error| panic!("{words:?}: {error}"))
     }
+
+    /// The id of the one download, which a click on this begins. On a slow machine the click is answered before that.
+    pub async fn downloads(&self, text: &str) -> String {
+        let mut said = self.say(&["click", "-q", &format!("text={text}")]).await;
+        soon("the download begins", async || {
+            if !said.contains("dl-") {
+                said = self.say(&["downloads"]).await;
+            }
+            said.contains("dl-")
+        })
+        .await;
+        format!("dl-{}", &said.split("dl-").nth(1).unwrap()[..12])
+    }
 }
 
 /// The ref of the line that says `what`.
@@ -186,11 +199,6 @@ async fn an_agent_puts_a_page_before_the_eyes_of_a_person() {
     core.stop().await;
 }
 
-/// The id of the download that an action began.
-pub fn download(said: &str) -> String {
-    format!("dl-{}", &said.split("dl-").nth(1).unwrap_or_else(|| panic!("{said}"))[..12])
-}
-
 #[tokio::test]
 async fn an_agent_uses_what_a_page_opens_asks_and_downloads() {
     let folder = Folder::new();
@@ -232,8 +240,7 @@ async fn an_agent_uses_what_a_page_opens_asks_and_downloads() {
     assert!(at.iter().any(|tab| tab.active && tab.url.ends_with("/slow")), "{at:?}");
     typed.say(&["close"]).await;
 
-    let began = typed.say(&["click", "-q", "text=Notes"]).await;
-    let id = download(&began);
+    let id = typed.downloads("Notes").await;
     let done = typed.say(&["download", "wait", &id]).await;
     assert!(done.contains("done  21 B  notes.txt  script") && done.contains("its bytes are a script"), "{done}");
     let refused = typed.run(&["download", "save", &id, "../notes.txt"], "").await.unwrap_err();
@@ -242,7 +249,7 @@ async fn an_agent_uses_what_a_page_opens_asks_and_downloads() {
     assert_eq!(std::fs::read_to_string(folder.path().join("notes.txt")).unwrap(), NOTES);
     assert_eq!(typed.say(&["downloads"]).await, "no download in this conversation");
 
-    let id = download(&typed.say(&["click", "-q", "text=Client"]).await);
+    let id = typed.downloads("Client").await;
     typed.say(&["download", "wait", &id]).await;
     let sealed = typed.run(&["download", "save", &id], "").await.unwrap_err();
     assert!(sealed.contains("holds a Google OAuth client, which no agent reads"), "{sealed}");

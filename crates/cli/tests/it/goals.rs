@@ -171,6 +171,8 @@ async fn a_goal_waits_for_the_person_who_stopped_it() {
 
     core.sets(id, json!({ "loop": null, "goal": { "objective": GOAL } })).await;
     core.hear::<questions::Asked>(|_| true).await;
+    let turns = core.open(id).await["turns"].as_array().unwrap().len();
+    assert_eq!(turns, 4, "what failed is not tried again before the goal");
     core.ask::<Archive>(json!({ "threadId": id })).await;
     let archived = core.open(id).await;
     assert_eq!(
