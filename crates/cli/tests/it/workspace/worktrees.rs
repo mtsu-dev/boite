@@ -221,7 +221,7 @@ async fn a_worktree_comes_back_for_the_next_turn_or_a_person_chooses() {
     assert_eq!(core.turn(thread.id, "hello").await.status, TurnStatus::Done);
 
     taken(&core, &thread).await;
-    assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
+    assert_eq!(core.turn(thread.id, "/leave 600000 the build\nagain").await.status, TurnStatus::Done);
     assert!(Path::new(&thread.cwd).join("src/main.rs").exists());
 
     taken(&core, &thread).await;
@@ -240,6 +240,7 @@ async fn a_worktree_comes_back_for_the_next_turn_or_a_person_chooses() {
     let here = json!({ "threadId": thread.id, "action": "folder", "projectId": project.id });
     let row = core.ask::<worktrees::RecoverFolder>(here).await.read().unwrap();
     assert_eq!((Path::new(&row.cwd), row.folder_gone), (&*path, None));
+    soon("the build is over", async || core.row(thread.id).await.background_work.is_none()).await;
     assert_eq!(core.turn(thread.id, "here now").await.status, TurnStatus::Done);
     core.stop().await;
 }

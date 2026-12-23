@@ -311,7 +311,10 @@ pub fn relocate(tx: &mut Tx, thread: &Thread, project: &Project, cwd: &str, own:
     if thread.project_id != Some(project.id) {
         check(tx, thread, project)?;
     }
-    write(tx, thread, By::User, project, cwd, own)
+    // What still runs works in a folder that is not there.
+    Stops(true).put(tx, thread.id)?;
+    write(tx, thread, By::User, project, cwd, own)?;
+    Stops::forget(tx, thread.id)
 }
 
 fn place(to: &End, own: Option<&Made>) -> String {
