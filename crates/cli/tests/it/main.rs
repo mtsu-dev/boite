@@ -66,6 +66,7 @@ mod outside;
 mod panel_apps;
 #[cfg(unix)]
 mod permissions;
+#[cfg(unix)]
 mod plugins;
 mod policy;
 mod presence;
