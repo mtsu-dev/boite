@@ -121,3 +121,43 @@ fn a_conversation_that_cannot_go_back_is_lost() {
     let lost = Outcome::Failed { why: Failure::Lost, message: "No message u1".into() };
     assert_eq!(talk.reads([result(gone)]).pop(), Some(Event::Done(lost)));
 }
+
+#[test]
+fn a_conversation_is_kept_for_as_long_as_its_end_is() {
+    let kept = |mut usage: Value| {
+        usage["input_tokens"] = 5.into();
+        let start = json!({ "type": "message_start", "message": { "id": "m1", "model": MODEL, "usage": usage } });
+        begun().reads([stream(start)]).into_iter().find_map(|event| match event {
+            Event::Cached(life) => Some(life.map(|life| life.seconds)),
+            _ => None,
+        })
+    };
+    let wrote = |short: u64, long: u64| json!({ "cache_creation": { "ephemeral_5m_input_tokens": short, "ephemeral_1h_input_tokens": long } });
+    assert_eq!([kept(wrote(0, 9)), kept(wrote(9, 0)), kept(wrote(4, 9000))], [3600, 300, 300].map(|it| Some(Some(it))));
+    assert_eq!(kept(json!({ "cache_read_input_tokens": 9 })), Some(None), "for as long as before");
+    // An older version does not say for how long.
+    assert_eq!([kept(wrote(0, 0)), kept(json!({ "cache_creation_input_tokens": 9 })), kept(json!({}))], [None; 3]);
+}
+
+#[test]
+fn what_is_written_for_an_hour_is_counted_apart() {
+    let long = |turns: &[(u64, Option<u64>)]| {
+        let mut talk = begun();
+        let events = turns.iter().flat_map(|(wrote, short)| {
+            let split = short.map(|short| json!({ "ephemeral_5m_input_tokens": short }));
+            let line = json!({ "model_usage_since_last_result": { MODEL: { "cacheCreationInputTokens": wrote } },
+                "usage": { "cache_creation": split } });
+            let mut events = talk.reads([result(line)]);
+            talk.prompt("more");
+            events.retain(|event| matches!(event, Event::Usage(_)));
+            events
+        });
+        let Some(Event::Usage(last)) = events.last() else { panic!("it counts") };
+        (last.cache_write_tokens, last.cache_write_hour_tokens)
+    };
+    assert_eq!(long(&[(300, Some(300))]), (300, None));
+    assert_eq!(long(&[(300, Some(100))]), (300, Some(200)));
+    assert_eq!(long(&[(300, None)]), (300, Some(300)), "all of it, unless it says otherwise");
+    assert_eq!(long(&[(50, Some(80))]), (50, None), "no more than what it wrote");
+    assert_eq!(long(&[(0, None)]), (0, None));
+}
