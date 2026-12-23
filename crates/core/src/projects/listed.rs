@@ -94,9 +94,8 @@ fn register(
 
 fn added(tx: &mut Tx, project: &Project) {
     tx.emit(&Added(project.clone()));
-    tx.then(|app| {
-        app.telemetry.count(&Fact::Project);
-    });
+    let app = tx.app;
+    tx.live(move |_| _ = app.telemetry.count(&Fact::Project));
 }
 
 /// Puts a project back on the list, and opens the conversations that were open.

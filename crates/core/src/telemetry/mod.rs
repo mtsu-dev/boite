@@ -272,7 +272,8 @@ impl Telemetry {
         }
     }
 
-    /// Whether it is counted at all.
+    /// Whether it is counted at all. A change counts through `Tx::live`, so an export asked by whoever just heard of
+    /// that change holds it.
     pub fn count(&self, fact: &Fact) -> bool {
         let mut kept = self.kept.lock();
         let mode = if self.relay.is_some() { kept.mode() } else { Mode::Off };

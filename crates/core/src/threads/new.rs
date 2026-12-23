@@ -147,9 +147,7 @@ pub fn open_new(tx: &mut Tx, thread: &Thread) -> Result<Json<Thread>> {
 pub(super) fn created(tx: &mut Tx, thread: &Thread) -> Result<Json<Thread>> {
     let row = row(tx, thread)?;
     tx.emit(&Created(row.clone()));
-    let agent = thread.provider_id.clone();
-    tx.then(move |app| {
-        app.telemetry.count(&Fact::Thread(&agent));
-    });
+    let (app, agent) = (tx.app, thread.provider_id.clone());
+    tx.live(move |_| _ = app.telemetry.count(&Fact::Thread(&agent)));
     Ok(row)
 }

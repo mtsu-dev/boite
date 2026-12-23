@@ -141,9 +141,10 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
     let ended = turn.clone();
     tx.then(move |app| {
         story::finished(&ended);
-        app.telemetry.count(&Fact::Turn(&ended));
         app.providers.ended.notify_waiters();
     });
+    let (app, ended) = (tx.app, turn.clone());
+    tx.live(move |_| _ = app.telemetry.count(&Fact::Turn(&ended)));
     tx.emit(&Finished(turn.clone()));
 
     let rest = active(tx, thread)?;

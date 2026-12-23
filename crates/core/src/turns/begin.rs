@@ -125,9 +125,8 @@ pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
     tx.then(move |_| story::started(&begun));
     let run = turn.execution.clone();
     if thread.parent_thread_id.is_some() && !matches!(run.operation, Some(Operation::Compact | Operation::Keepalive)) {
-        tx.then(move |app| {
-            app.telemetry.count(&Fact::Child(&run));
-        });
+        let app = tx.app;
+        tx.live(move |_| _ = app.telemetry.count(&Fact::Child(&run)));
     }
     Ok(turn)
 }
