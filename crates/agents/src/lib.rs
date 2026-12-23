@@ -51,6 +51,12 @@ pub trait Codec: Send {
         from.clone()
     }
 
+    /// Whether it is what it was asked to be, or `None` while it has not said so. Until it has, no prompt goes to it.
+    /// If it is not, it is closed, and another one gets the prompt.
+    fn is_fit(&self) -> Option<bool> {
+        Some(true)
+    }
+
     /// Whether the agent hears a [`Command::Interrupt`] now. One that does not is ended instead.
     fn hears(&self) -> bool {
         true

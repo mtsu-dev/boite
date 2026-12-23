@@ -36,6 +36,10 @@ impl Agent {
             let line = self.line.copy_to_bytes(self.line.len());
             self.read(&line).await?;
         }
+        if self.codec.is_fit().is_none() && self.run.turn.is_none() && !self.closed {
+            // What waited for its word has its turn with it, which says how it went.
+            self.give(true)?;
+        }
         note_files(self.app, self.run.turn).await;
         if self.run.turn.is_some() {
             let mut out = Out::default();

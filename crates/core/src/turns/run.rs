@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     asks, background,
-    error::Result,
+    error::{Result, log},
     hooks, limits, processes,
     providers::models,
     store::{Document, Row, Tx},
@@ -227,6 +227,10 @@ impl Run {
                 last.map_or(Ok(()), |turn| tasks::suggest(tx, thread_id, Some((turn.id, text))))
             }
             (Event::Hook(ran), _) => hooks::ran(tx, thread_id, ran),
+            (Event::Warning(why), _) => {
+                log!("{thread_id}: {why}");
+                Ok(())
+            }
             // It is no part of an answer, and starts nothing.
             (Event::Part(part), None) if matches!(part.0, Part::Notice { .. }) => alone::note(tx, thread_id, part.0),
             (Event::Models(offered), _) => {

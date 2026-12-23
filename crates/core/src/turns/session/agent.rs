@@ -167,6 +167,12 @@ impl Agent {
 
     /// Gives the agent what waits for it.
     pub fn hand_over(&mut self) -> Result<()> {
+        self.give(false)
+    }
+
+    /// The same. A prompt goes to an agent that has not said yet whether it is [fit](Codec::is_fit) for it only when
+    /// it says nothing more: its turn then ends as the agent does.
+    pub(super) fn give(&mut self, is_last: bool) -> Result<()> {
         let (app, mut full) = (self.app, self.closed);
         self.commit(|run, codec, tx| {
             let mut out = Out::default();
@@ -189,6 +195,12 @@ impl Agent {
             full = full || rests && plugins::is_held(tx, tx.app, thread.account_id)?;
             // Turned off, or of an account that is gone.
             full = full || rests && !accounts::is_usable(tx, &thread)?;
+            if rests && codec.is_fit() == Some(false) {
+                full = true;
+                if app.ahead.lock().shows(run.thread) {
+                    app.ahead.lock().ask(run.thread);
+                }
+            }
             // What a person adds comes after what it is added to.
             let sql = format!("SELECT seq, data FROM ready WHERE thread = ?1 ORDER BY {STEER}, seq");
             let waiting = tx.all(&sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
@@ -199,6 +211,10 @@ impl Agent {
                         full = full || is_old || !run.takes(codec, wanted(app, tx, run.thread)?, &mut out);
                         if full {
                             // Another process will have it.
+                            break;
+                        }
+                        if codec.is_fit().is_none() && !is_last {
+                            // It says soon whether it can have it.
                             break;
                         }
                         let turn = active(tx, run.thread)?.into_iter().next();
@@ -301,6 +317,7 @@ impl Agent {
     /// Has the codec read some lines, and does what they say.
     pub(super) async fn read(&mut self, lines: &Bytes) -> Result<()> {
         let (mut out, known) = (Out::default(), &self.app.secrets.known);
+        let was_unsure = self.codec.is_fit().is_none();
         for line in lines.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
             // Before anything reads it. What is cut between two lines is masked where the pieces come together.
             self.codec.line(&known.over(&String::from_utf8_lossy(line)), &mut out);
@@ -309,7 +326,9 @@ impl Agent {
         if out.events.iter().any(|event| matches!(event, Event::Done(_))) {
             note_files(self.app, self.run.turn).await;
         }
-        self.commit(|_, _, _| Ok(out))
+        self.commit(|_, _, _| Ok(out))?;
+        // What waited for its word is for it now, or for another one.
+        if was_unsure && self.codec.is_fit().is_some() { self.hand_over() } else { Ok(()) }
     }
 
     /// Makes what the codec answers true: in the journal, for the clients, then for the agent.

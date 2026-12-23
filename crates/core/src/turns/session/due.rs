@@ -43,7 +43,8 @@ impl Agent {
             return Ok(());
         }
         // One that sums up its conversation first has begun, however long that takes.
-        let begins = self.run.turn.is_some() && !self.codec.hears() && !self.run.is_compacting();
+        let is_unsure = self.codec.is_fit().is_none();
+        let begins = (is_unsure || self.run.turn.is_some() && !self.codec.hears()) && !self.run.is_compacting();
         self.late_at = begins.then(|| self.late_at.unwrap_or(now + BEGINS));
         if self.run.turn.is_some() {
             (self.close_at, self.lingers) = (None, false);
@@ -56,7 +57,7 @@ impl Agent {
             self.is_ahead = self.is_ahead || is_shown;
             let is_left = !self.run.background.is_empty() || !self.run.jobs.is_empty();
             self.lingers = self.lingers || is_left;
-            if is_shown || is_left {
+            if is_shown || is_left || is_unsure {
                 self.close_at = None;
             } else if self.close_at.is_none() {
                 let minutes = self.app.read(|view| {
@@ -103,6 +104,9 @@ impl Agent {
                 }
             }
             Due::GiveUp => {
+                if self.run.turn.is_none() {
+                    self.give(true)?;
+                }
                 (self.late_at, self.is_late) = (None, true);
                 self.closed = true;
                 self.child.kill(Duration::ZERO);

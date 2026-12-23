@@ -82,20 +82,3 @@ fn an_answer_with_a_picture_that_nobody_would_see_is_held_back_once() {
         assert!(!ends(&mut talk, json!({})));
     }
 }
-
-#[test]
-fn the_fast_mode_and_a_limit_wait_for_what_runs_beside() {
-    let slow = Session::default();
-    let changes =
-        [Session { speed: Some("fast".into()), ..slow.clone() }, Session { compact_at: Some(200_000), ..slow.clone() }];
-    let mut talk = Talk::new(&slow);
-    for other in &changes {
-        talk.does(|codec, out| assert!(!codec.adapt(&slow, other, out)));
-        talk.does(|codec, out| assert!(codec.adapt(other, &slow, out) == (other.compact_at.is_none())));
-    }
-    talk.reads([json!({ "type": "system", "subtype": "background_tasks_changed",
-        "tasks": [{ "task_id": "b1", "task_type": "local_bash", "description": "the build" }] })]);
-    for other in &changes {
-        talk.does(|codec, out| assert!(codec.adapt(&slow, other, out)));
-    }
-}
