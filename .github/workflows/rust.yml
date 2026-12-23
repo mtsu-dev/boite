@@ -100,6 +100,12 @@ jobs:
       - name: The agents the tests know
         shell: bash
         run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.355 @openai/codex@0.179.0 @opencode/cli@2.6.6
+      # Windows takes the network of a runner for a public one, where contacts do not meet.
+      - name: A private network
+        if: runner.os == 'Windows'
+        run: |
+          Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Private
+          Set-NetFirewallProfile -Profile Private -Enabled False
       # One that hangs is named after a minute, then the step ends.
       - name: Tests
         timeout-minutes: 30

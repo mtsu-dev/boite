@@ -80,6 +80,9 @@ async fn an_agent_that_cannot_be_told_stops_and_goes_on_with_the_same_turn() {
     assert_eq!(decisions(first), [(Some(Decision::Deny), Some(true))]);
     assert_eq!(said.iter().map(|message| words(&message.parts)).collect::<Vec<_>>(), ["hello", "I look. ", "three"]);
     let asked = scene.stage.asked();
-    assert!(asked.last().unwrap()["messages"].to_string().contains("changed what you may do"), "{asked:?}");
+    assert!(
+        asked.last().unwrap()["messages"].to_string().contains("The user set permission mode to yolo."),
+        "{asked:?}"
+    );
     core.stop().await;
 }

@@ -263,8 +263,8 @@ async fn a_conversation_stays_on_a_model_that_is_no_longer_listed() {
     let change = || bash("boite thread model --effort max");
     let script = [vec![Say::Text("Hello.")], vec![change()], vec![Say::Text("Asked.")], vec![Say::Text("Bye.")]];
     let Some(mut scene) = scene(script).await else { return };
-    let choice = json!({ "model": "claude-stage-4", "effort": "low", "permissionMode": "bypassPermissions" });
-    scene.choose(choice).await;
+    scene.choose(json!({ "effort": "low", "permissionMode": "bypassPermissions" })).await;
+    scene.folder.choose(scene.thread.id, "claude-stage-4");
     assert_eq!(listed(&scene, json!({})).await, []);
     // Its conversation lists it as it starts, which does not mean that it is on offer. Nobody is on the other one.
     scene.said("hello").await;
@@ -284,7 +284,7 @@ async fn a_conversation_stays_on_a_model_that_is_no_longer_listed() {
     assert_eq!(listed(&scene, json!({ "refresh": true })).await, held);
 
     let other = scene.core.thread_with(&scene.folder, "claude").await;
-    scene.core.change(other.id, json!({ "model": "claude-stage-5" })).await;
+    scene.folder.choose(other.id, "claude-stage-5");
     let both = [held[0].clone(), ("claude-stage-5".to_string(), true)];
     assert_eq!(listed(&scene, json!({ "model": "claude-stage-5" })).await, both);
     scene.core.stop().await;
@@ -311,23 +311,25 @@ async fn a_steer_is_answered_in_the_same_turn() {
 async fn a_refusal_ends_the_turn_and_says_why() {
     let no = |status, message| vec![Say::Fail(status, message)];
     let signed_out = || no(401, "invalid x-api-key");
-    let script = [signed_out(), signed_out(), no(429, "limit"), no(529, "Overloaded"), vec![Say::Text("Better.")]];
+    let script = [no(429, "limit"), no(529, "Overloaded"), vec![Say::Text("Better.")], signed_out(), signed_out()];
     let Some(mut scene) = scene(script).await else { return };
-    for reason in [
-        "Claude is signed out. Sign in again, then resume this conversation.",
-        "This Claude account has hit its rate limit. You've hit your 5-hour limit",
-    ] {
+    let refused = async |scene: &mut Scene, reason: &str| {
         let turn = scene.said("hello").await;
         let error = turn.error.unwrap_or_default();
         assert!(turn.status == TurnStatus::Error && error.starts_with(reason), "{error}");
         let parts = scene.parts().await;
         assert!(matches!(&parts[..], [Part::Error { message }] if *message == error), "said once: {parts:?}");
-    }
+    };
+    refused(&mut scene, "This Claude account has hit its rate limit. You've hit your 5-hour limit").await;
     // One that has no room is asked again by itself, unless the person gives up.
     let turn = scene.core.prompt(scene.thread.id, "hello").await;
     let error = scene.core.given_up(&turn).await.error.unwrap();
     assert!(error.starts_with("Claude is overloaded and refused the request."), "{error}");
     assert_eq!(scene.said("hello").await.status, TurnStatus::Done);
+    refused(&mut scene, "Claude is signed out. Sign in again, then resume this conversation.").await;
+    let again = json!({ "threadId": scene.thread.id, "prompt": "hello" });
+    let refused = scene.core.refused::<turns::Start>(again).await;
+    assert!(refused.message.ends_with("is not logged in"), "{refused:?}");
     scene.core.stop().await;
 }
 

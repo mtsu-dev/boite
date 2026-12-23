@@ -73,7 +73,8 @@ async fn an_agent_that_is_ready_follows_what_is_chosen() {
     let first = ready(&scene.folder, thread).await;
 
     // Claude Code can be told of a model, and not to go back to its own.
-    scene.core.change(thread, json!({ "model": "claude-sonnet-9" })).await;
+    let other = scene.core.other_model(&scene.thread).await;
+    scene.core.change(thread, json!({ "model": other })).await;
     scene.core.change(thread, json!({ "model": null })).await;
     let is_another = async || at_work(&scene.folder, thread) == 1 && scene.folder.agent() != first;
     soon("another one is ready", is_another).await;

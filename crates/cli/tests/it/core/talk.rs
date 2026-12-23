@@ -7,7 +7,7 @@ use api::{
     composer,
     messages::{self, Decision, Light, Message, Part, Role, Tool},
     permissions::{self, Permission},
-    projects,
+    projects, providers,
     questions::{self, Question, QuestionAnswer},
     threads::{self, SubscribeParams, Thread, ThreadParams, ThreadStatus, Updated},
     turns::{self, Turn, TurnStatus},
@@ -88,6 +88,13 @@ impl Core {
     pub async fn change(&self, thread: ThreadId, mut change: Value) -> Thread {
         change["threadId"] = json!(thread);
         self.ask::<threads::Update>(change).await.read().unwrap()
+    }
+
+    /// A model of its account that a conversation does not start on.
+    pub async fn other_model(&self, thread: &Thread) -> String {
+        let asked = json!({ "providerId": thread.provider_id, "accountId": thread.account_id });
+        let models = self.ask::<providers::Probe>(asked).await.models.read().unwrap();
+        models.into_iter().find(|model| !model.default && model.id != "default").unwrap().id
     }
 
     pub async fn prompt(&self, thread_id: ThreadId, prompt: &str) -> Turn {

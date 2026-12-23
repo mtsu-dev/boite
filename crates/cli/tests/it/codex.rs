@@ -144,7 +144,8 @@ async fn codex_edits_asks_and_changes_its_ways() {
 
     let process = set.folder.agent();
     let to = PermissionMode::Default;
-    core.change(thread.id, json!({ "permissionMode": to, "model": "other-model", "effort": "high" })).await;
+    let other = core.other_model(&thread).await;
+    core.change(thread.id, json!({ "permissionMode": to, "model": other, "effort": "high" })).await;
     let turn = core.prompt(thread.id, "ask").await;
     core.decide(Decision::Allow).await;
     core.decide(Decision::Deny).await;
@@ -162,7 +163,7 @@ async fn codex_edits_asks_and_changes_its_ways() {
     assert_eq!(calls[1].0, ToolStatus::Denied);
     assert!(set.stage.heard().contains(r#"{\"answers\":[\"B\"]}"#), "{}", set.stage.heard());
     let asked = set.stage.asked().pop().unwrap();
-    assert_eq!((&asked["model"], &asked["reasoning"]["effort"]), (&json!("other-model"), &json!("high")));
+    assert_eq!((&asked["model"], &asked["reasoning"]["effort"]), (&json!(other), &json!("high")));
     assert_eq!(set.folder.agent(), process, "the process that was there goes on");
     core.stop().await;
 }
@@ -255,16 +256,14 @@ async fn a_turn_goes_on_when_the_core_does_not() {
 #[tokio::test]
 async fn a_failure_says_what_codex_says() {
     let script = [
-        vec![Say::Fail(401, "Incorrect API key provided")],
         vec![Say::Fail(429, "Slow down")],
         vec![Say::Fail(500, "Oops")],
         vec![Say::Text("Back.")],
+        vec![Say::Fail(401, "Incorrect API key provided")],
     ];
     let Some(set) = Set::open(script).await else { return };
     let mut core = set.core().await;
     let thread = core.thread_with(&set.folder, "codex").await;
-    let error = core.turn(thread.id, "try").await.error.unwrap();
-    assert!(error.ends_with("is signed out. Sign in again, then resume this conversation."), "{error}");
     for says in ["429 Too Many Requests", "high demand"] {
         let turn = core.prompt(thread.id, "try").await;
         let turn = core.given_up(&turn).await;
@@ -274,6 +273,10 @@ async fn a_failure_says_what_codex_says() {
     let turn = core.prompt(thread.id, "try").await;
     core.done(turn.id).await;
     assert_eq!(core.last_words(thread.id).await, "Back.");
+    let error = core.turn(thread.id, "try").await.error.unwrap();
+    assert!(error.ends_with("is signed out. Sign in again, then resume this conversation."), "{error}");
+    let refused = core.refused::<turns::Start>(json!({ "threadId": thread.id, "prompt": "try" })).await;
+    assert!(refused.message.ends_with("is not logged in"), "{refused:?}");
     core.stop().await;
 }
 

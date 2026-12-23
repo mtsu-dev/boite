@@ -8,7 +8,7 @@ use api::plugins::{AppKind, BUILT_IN, Dev, DevParams, InspectParams, Plugin, Run
 use api::settings::{Request, RequestParams, SettingAsk};
 use api::{ById, ThreadId};
 use client::Client;
-use std::env;
+use std::{env, path};
 
 /// Whether `boite <word> ...` can only be a command of a plugin.
 pub fn is_name(word: &str) -> bool {
@@ -56,7 +56,7 @@ pub async fn dev(boite: Boite) -> Result<Said> {
     }
     boite.no_more_than(1)?;
     let folder = boite.word(0, "one folder that holds boite-plugin.json, or --remove <id>")?;
-    let path = env::current_dir()?.join(folder).to_str().context("the folder has no name in UTF-8")?.to_string();
+    let path = path::absolute(folder)?.to_str().context("the folder has no name in UTF-8")?.to_string();
     let plugin = boite.call::<Dev>(DevParams { path: path.clone() }).await?;
     Said::new(brought(&plugin, &path), &plugin)
 }
