@@ -155,7 +155,8 @@ pub fn stop(tx: &mut Tx, MemberParams { thread_id, agent_id }: MemberParams) -> 
         }
     };
     changed(tx, thread_id);
-    Ok(StoppedTeam { stopped, pending: None })
+    let pending = far::unheard(tx, thread_id, agent_id)?;
+    Ok(StoppedTeam { stopped: stopped - pending.unwrap_or(0), pending })
 }
 
 pub fn resume(tx: &mut Tx, MemberParams { thread_id: root, agent_id }: MemberParams) -> Result<Resumed> {

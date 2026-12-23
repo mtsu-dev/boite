@@ -1,11 +1,12 @@
 //! Children that work on another machine of the group. What a parent sees of one also has to hold with the Boite that
 //! this one takes over from at either end, where it is installed.
 
+mod limits;
 mod projects;
 mod steps;
 
 use crate::{
-    core::{Core, Folder, PIXEL, soon, words},
+    core::{Core, Folder, PIXEL, words},
     group::{AsItIs, join},
     team::{alone, only_echo},
 };
@@ -320,48 +321,4 @@ async fn a_private_conversation_has_a_private_child() {
     let edges = [row.created_at - Duration::from_secs(60), row.created_at + Duration::from_secs(3600)];
     let past = it.far.ask::<AsItIs<usage::History>>(json!({ "edges": edges })).await;
     assert_eq!(past["incognito"]["inputTokens"], past["rows"][0]["usage"]["inputTokens"], "{past}");
-}
-
-/// A child whose plan was used up asks its parent whether it is still to go on, once it can.
-#[tokio::test]
-async fn a_child_goes_on_after_its_limit_if_its_parent_wants_it() {
-    let folders = [Folder::new(), Folder::new()];
-    let near = match Core::shipped(&folders[0]).await {
-        Some(shipped) => shipped,
-        None => alone(&folders[0]).await,
-    };
-    let mut it = far(near, alone(&folders[1]).await, &folders).await;
-    it.let_in().await;
-    let child = it.spawn("[usage-limit:3600000] The shed is blue").await;
-    let held = |child: &Child| child.thread.read().unwrap().retry.is_some();
-    it.child(child, held).await;
-    it.far = back(it.far, &folders[1]).await;
-    let goes_on = async || {
-        let row = it.far.open(child).await;
-        row["turns"].as_array().unwrap().iter().any(|turn| turn["execution"]["operation"] == "resume")
-    };
-    soon("it goes on", goes_on).await;
-
-    // The team is held where the parent is, which nobody told the child.
-    let (task, near) = (it.task("[usage-limit:3600000] The door is red"), &it.near);
-    let is_known = async || near.attempt::<team::Spawn>(task.clone()).await.is_ok();
-    soon("where that machine is now", is_known).await;
-    let child = id(&it.near.ask::<team::Spawn>(task.clone()).await);
-    it.child(child, held).await;
-    let mut config = it.team().await["config"].take();
-    config["paused"] = json!(true);
-    it.near.ask::<AsItIs<team::Configure>>(json!({ "threadId": it.parent, "config": config })).await;
-    it.far = back(it.far, &folders[1]).await;
-    let rests = async || it.far.row(child).await.recovery.is_some_and(|recovery| recovery.detail.is_some());
-    soon("it stays", rests).await;
-    let row = it.far.row(child).await;
-    assert_eq!(row.recovery.unwrap().detail.as_deref(), Some("the parent no longer accepts the subagent resume"));
-    assert_eq!(row.retry, None);
-}
-
-/// A core that starts again when all that it waited for is due.
-async fn back(core: Core, folder: &Folder) -> Core {
-    core.crash().await;
-    folder.journal().execute("UPDATE timers SET at = 0", []).unwrap();
-    Core::start(folder).await
 }

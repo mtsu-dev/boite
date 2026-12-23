@@ -102,8 +102,10 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
         turns::read_letters(tx, thread_id)?;
     }
     tidy(tx)?;
-    let thread = tx.get(thread_id)?;
-    row(tx, &thread)
+    let row = row(tx, &tx.get(thread_id)?)?;
+    let unheard = if archived { far::unheard(tx, thread_id, None)? } else { None };
+    let Some(stops) = unheard else { return Ok(row) };
+    Ok(Json::trusted(merge(row.text(), &format!(r#"{{"pendingRemoteStops":{stops}}}"#))))
 }
 
 /// A conversation and those that were put away with it: they come back as they were. One that was done before stays so.

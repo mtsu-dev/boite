@@ -1,0 +1,82 @@
+//! Children elsewhere whose plan is used up: they wait there for a day, while the machine of their parent may be off.
+//! And what a stop does where somebody has yet to hear of it.
+
+use super::{Far, far, id};
+use crate::{
+    core::{Core, Folder, soon},
+    group::AsItIs,
+    team::alone,
+};
+use api::{
+    ThreadId,
+    team::{self, Child},
+    threads, turns,
+};
+use serde_json::json;
+
+/// A child whose plan was used up asks its parent whether it is still to go on, once it can.
+#[tokio::test]
+async fn a_child_goes_on_after_its_limit_if_its_parent_wants_it() {
+    let folders = [Folder::new(), Folder::new()];
+    let near = match Core::shipped(&folders[0]).await {
+        Some(shipped) => shipped,
+        None => alone(&folders[0]).await,
+    };
+    let mut it = far(near, alone(&folders[1]).await, &folders).await;
+    it.let_in().await;
+    let child = it.spawn("[usage-limit:3600000] The shed is blue").await;
+    let held = |child: &Child| child.thread.read().unwrap().retry.is_some();
+    it.child(child, held).await;
+    it.far = back(it.far, &folders[1]).await;
+    soon("it goes on", async || goes_on(&it, child).await).await;
+
+    // The team is held where the parent is, which nobody told the child.
+    let (task, near) = (it.task("[usage-limit:3600000] The door is red"), &it.near);
+    let is_known = async || near.attempt::<team::Spawn>(task.clone()).await.is_ok();
+    soon("where that machine is now", is_known).await;
+    let child = id(&it.near.ask::<team::Spawn>(task.clone()).await);
+    it.child(child, held).await;
+    let mut config = it.team().await["config"].take();
+    config["paused"] = json!(true);
+    it.near.ask::<AsItIs<team::Configure>>(json!({ "threadId": it.parent, "config": config })).await;
+    it.far = back(it.far, &folders[1]).await;
+    let rests = async || it.far.row(child).await.recovery.is_some_and(|recovery| recovery.detail.is_some());
+    soon("it stays", rests).await;
+    let row = it.far.row(child).await;
+    assert_eq!(row.recovery.unwrap().detail.as_deref(), Some("the parent no longer accepts the subagent resume"));
+    assert_eq!(row.retry, None);
+}
+
+/// Whoever stops a child on a machine that is off reads that it did not hear yet.
+#[tokio::test]
+async fn a_stop_says_that_a_machine_did_not_hear_it() {
+    let folders = [Folder::new(), Folder::new()];
+    let mut it = far(alone(&folders[0]).await, alone(&folders[1]).await, &folders).await;
+    it.let_in().await;
+    let child = it.spawn("[usage-limit:3600000] The shed is blue").await;
+    it.child(child, |child| child.thread.read().unwrap().retry.is_some()).await;
+    it.far.crash().await;
+    let (near, parent) = (&it.near, json!({ "threadId": it.parent }));
+    let one = json!({ "threadId": it.parent, "agentId": child });
+    let stop = async || near.ask::<AsItIs<team::StopTeam>>(one.clone()).await;
+    soon("nobody answers there", async || stop().await == json!({ "stopped": 0, "pending": 1 })).await;
+    assert_eq!(near.ask::<AsItIs<team::StopTeam>>(parent.clone()).await, json!({ "stopped": 0, "pending": 1 }));
+    assert_eq!(near.ask::<AsItIs<turns::Stop>>(parent.clone()).await["pending"], 1);
+    let archive = async || near.ask::<AsItIs<threads::Archive>>(parent.clone()).await["pendingRemoteStops"].take();
+    assert_eq!(archive().await, 1);
+    let far = Core::start(&folders[1]).await;
+    soon("that machine hears it", async || archive().await.is_null()).await;
+    soon("the child rests", async || far.row(child).await.archived).await;
+}
+
+/// A core that starts again when all that it waited for is due.
+async fn back(core: Core, folder: &Folder) -> Core {
+    core.crash().await;
+    folder.journal().execute("UPDATE timers SET at = 0", []).unwrap();
+    Core::start(folder).await
+}
+
+async fn goes_on(it: &Far, child: ThreadId) -> bool {
+    let row = it.far.open(child).await;
+    row["turns"].as_array().unwrap().iter().any(|turn| turn["execution"]["operation"] == "resume")
+}
