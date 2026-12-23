@@ -6,6 +6,7 @@ use crate::{
     diff::CODE,
     markdown, pictures,
     sheet::{Sheet, icon_button, meta},
+    texts::{COPY_PATH, MENTION, OPEN, Text},
     theme::{Face, Theme, icon},
 };
 use api::files::{Content, FileContent, FileParams, Read};
@@ -14,6 +15,13 @@ use egui::{
     TextureOptions, Ui, UiBuilder, pos2, vec2,
 };
 
+const CUT_FILE: Text = Text(
+    "This file was cut at its size limit: what follows is not the whole file.",
+    "Ce fichier a été coupé à sa limite de taille : ce qui suit n'est pas le fichier entier.",
+);
+const NOT_TEXT: Text = Text("Nothing here reads as text.", "Rien ici ne se lit comme du texte.");
+const SOURCE: Text = Text("Show the source", "Afficher le Markdown");
+const RENDERED: Text = Text("Show it rendered", "Afficher le rendu");
 const HEAD: f32 = 38.0;
 const LARGEST: u32 = 2048;
 
@@ -47,7 +55,9 @@ impl File {
                 let sheet = markdown::prose(view.set, text, wide, theme.foreground, &mut Vec::new());
                 self.prose = Some((wide, dark, sheet));
             }
-            let Some((.., sheet)) = &self.prose else { return };
+            let Some((.., sheet)) = &self.prose else {
+                return;
+            };
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 let (id, place) = ui.allocate_space(sheet.size + vec2(32.0, 32.0));
                 sheet.draw(ui, id, place.min + vec2(16.0, 12.0), orders);
@@ -116,14 +126,14 @@ impl Pane for File {
         let middle = head.center().y;
         let folder = view.store.open.as_ref().and_then(|open| view.store.thread(open.thread)).map(|one| &one.cwd);
         let mut right = head.right() - 24.0;
-        if icon_button(ui, set, pos2(right, middle), icon::OUT, 14.0, words.open_outside(), true) {
+        if icon_button(ui, set, pos2(right, middle), icon::OUT, 14.0, words.say(OPEN), true) {
             let folder = folder.map(|folder| folder.replace('\\', "/")).unwrap_or_default();
             let slash = if folder.starts_with('/') { "" } else { "/" };
             orders.push(Order::Visit(format!("file://{slash}{folder}/{}", self.path)));
         }
         for (mark, name, order) in [
-            (icon::AT, words.mention, Order::Mention(self.path.clone())),
-            (icon::COPY, words.copy_path, Order::Copy(self.path.clone())),
+            (icon::AT, words.say(MENTION), Order::Mention(self.path.clone())),
+            (icon::COPY, words.say(COPY_PATH), Order::Copy(self.path.clone())),
         ] {
             right -= 32.0;
             if icon_button(ui, set, pos2(right, middle), mark, 14.0, name, true) {
@@ -132,7 +142,7 @@ impl Pane for File {
         }
         if self.is_prose() {
             right -= 32.0;
-            let name = if self.source { words.rendered() } else { words.source() };
+            let name = if self.source { words.say(RENDERED) } else { words.say(SOURCE) };
             if icon_button(ui, set, pos2(right, middle), icon::FILE_TEXT, 14.0, name, true) {
                 orders.push(Order::Panel(super::Wish::Flip(String::new())));
             }
@@ -153,13 +163,13 @@ impl Pane for File {
             Some(Ok(file)) => match &file.content {
                 Content::Text { text, truncated, .. } => {
                     if *truncated {
-                        say(ui, words.cut_file(), theme.live);
+                        say(ui, words.say(CUT_FILE), theme.live);
                         ui.add_space(34.0);
                     }
                     self.text(ui, view, text, orders);
                 }
                 Content::Image(_) => self.image(ui),
-                Content::Video(_) | Content::Audio(_) | Content::Binary(_) => say(ui, words.not_text(), theme.muted),
+                Content::Video(_) | Content::Audio(_) | Content::Binary(_) => say(ui, words.say(NOT_TEXT), theme.muted),
             },
         });
         self.content = content;

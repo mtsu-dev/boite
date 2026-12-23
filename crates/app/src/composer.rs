@@ -1,43 +1,42 @@
 //! The box a person writes in: the text, the files that go with it, and the row under them.
 
+mod buttons;
+mod field;
+
+pub use field::field;
+
 use crate::{
     app::{Order, Shown, View},
     aside::Aside,
-    asks, chip, choices, commands, context,
-    drafts::{Drafts, Written},
-    files::{self, Given},
-    limit, menu,
+    asks, choices, commands, context,
+    drafts::Drafts,
+    files::{self},
+    limit,
     mochis::approval,
     models::Picker,
     ongoing,
-    sheet::{Look, Setter, meta, press},
+    sheet::{Look, press},
     store::{Conversation, Request},
     suggest::Suggest,
-    texts::Text,
-    theme::{Face, LEADING_READING, RADIUS_BUBBLE, TEXT_READING, Theme, icon},
+    texts::{ANSWER, STOP, TASKS, Text},
+    theme::{LEADING_READING, RADIUS_BUBBLE, Theme, icon},
     waiting::{self, Wish},
 };
 use api::{
     QuestionId,
-    composer::Choice,
     messages::Decision,
     permissions,
     questions::{Answer, AnswerParams, Question, QuestionAnswer},
 };
-use egui::{
-    Color32, Context, Event, FontId, Frame, Id, ImeEvent, Key, KeyboardShortcut, Margin, Modifiers, Pos2, Rect,
-    RichText, ScrollArea, StrokeKind, TextBuffer, TextEdit, Ui, UiBuilder, Vec2, pos2,
-    text::{CCursor, CCursorRange},
-    text_edit::TextEditState,
-    vec2,
-};
+use buttons::{given, more, round, worded};
+use egui::{Context, Event, ImeEvent, Key, Modifiers, Pos2, Rect, StrokeKind, Ui, pos2, vec2};
+use field::{caret, hint, put_caret, reading, write};
+
+const SEND: Text = Text("Send", "Envoyer");
+const DECLINE_SEND: Text = Text("Decline and send", "Refuser et envoyer");
 
 /// Under this width, what is left of the context is only a number.
 const SNUG: f32 = 620.0;
-const WORKTREE: Text = Text("Worktree", "Worktree");
-const WORKTREE_ABOUT: Text =
-    Text("Start in a git worktree on its own branch", "Démarrer dans un worktree git sur sa propre branche");
-
 #[derive(Default)]
 pub struct Composer {
     /// What is written and not sent yet, wherever it was written.
@@ -109,7 +108,7 @@ impl Composer {
     }
 
     pub fn show(&mut self, ui: &mut Ui, view: &View, area: Rect, orders: &mut Vec<Order>) {
-        let View { set, store, shown, .. } = *view;
+        let View { set, store, shown } = *view;
         let theme = set.theme;
         let asked = store.open.as_ref().filter(|open| Shown::Thread(open.thread) == shown);
         let asked = asked.and_then(|open| store.request(open.thread));
@@ -153,7 +152,8 @@ impl Composer {
         ui.painter().add(theme.shadow().as_shape(rect, RADIUS_BUBBLE));
         ui.painter().rect(rect, RADIUS_BUBBLE, theme.surface_2, Theme::hairline(edge), StrokeKind::Inside);
         let folds = folds.map(|folds| folds.translate(rect.min.to_vec2()));
-        if folds.is_some_and(|at| press(ui, field().with("tasks"), at, set.words.tasks(), Look::Bare, theme).clicked())
+        if folds
+            .is_some_and(|at| press(ui, field().with("tasks"), at, set.words.say(TASKS), Look::Bare, theme).clicked())
         {
             self.tasks = !self.tasks;
         }
@@ -190,7 +190,9 @@ impl Composer {
 
     /// What is on top of the box: what waits to be sent, then what stopped. Says how much room it takes.
     fn above(&mut self, ui: &mut Ui, view: &View, rect: Rect, orders: &mut Vec<Order>) -> f32 {
-        let Shown::Thread(id) = view.shown else { return 0.0 };
+        let Shown::Thread(id) = view.shown else {
+            return 0.0;
+        };
         let mut under = rect;
         if let Some(written) = self.drafts.get(view.shown) {
             under.min.y -= waiting::show(ui, view, written, under, orders);
@@ -270,7 +272,7 @@ impl Composer {
             put_caret(ui.ctx(), if sign == "/" { 1 } else { written.text.chars().count() });
             ui.memory_mut(|memory| memory.request_focus(field()));
         }
-        let thread = if let Shown::Thread(id) = view.shown { view.store.thread(id) } else { None };
+        let thread = view.thread();
         let mut end = at.right - 32.0 - 8.0;
         if let Some(thread) = thread {
             end = context::show(ui, view, thread, (pos2(end, at.middle), top, at.rect.width() < SNUG), orders);
@@ -294,14 +296,14 @@ impl Composer {
         (end, entered): (Pos2, bool),
         orders: &mut Vec<Order>,
     ) {
-        let View { set, store, shown, .. } = *view;
+        let View { set, store, shown } = *view;
         let written = self.drafts.of(shown);
         if let Some(Request::Question(asked)) = asked
             && written.files.is_empty()
         {
             let words = written.text.trim();
             let ready = !words.is_empty() || !self.picked.1.is_empty();
-            let pressed = worded(ui, set, end, set.words.answer, ready.then_some(Look::Primary));
+            let pressed = worded(ui, set, end, set.words.say(ANSWER), ready.then_some(Look::Primary));
             if ready && (pressed || entered) {
                 let text = (!words.is_empty()).then(|| words.to_string());
                 orders.push(answer(asked, self.picked.1.clone(), text));
@@ -311,7 +313,7 @@ impl Composer {
         }
         let own = commands::read(view, &written.text, !written.queued.is_empty()).filter(|_| written.files.is_empty());
         if let Some(own) = own {
-            if round(ui, set, end, icon::ARROW_UP, set.words.send, true) || entered {
+            if round(ui, set, end, icon::ARROW_UP, set.words.say(SEND), true) || entered {
                 if own.is_ok() {
                     written.leave();
                 }
@@ -320,7 +322,7 @@ impl Composer {
             return;
         }
         if store.open.as_ref().and_then(Conversation::running).is_some() && written.is_empty() {
-            if round(ui, set, end, icon::SQUARE, set.words.stop, false) {
+            if round(ui, set, end, icon::SQUARE, set.words.say(STOP), false) {
                 orders.push(Order::Stop);
             }
             return;
@@ -328,7 +330,7 @@ impl Composer {
         let ready = written.is_ready();
         if let Some(Request::Permission(asked)) = asked.filter(|_| ready) {
             // Refused, with what to do in its place.
-            if worded(ui, set, end, set.words.decline_send, Some(Look::Outline)) || entered {
+            if worded(ui, set, end, set.words.say(DECLINE_SEND), Some(Look::Outline)) || entered {
                 let (request_id, decision) = (asked.id, Decision::Deny);
                 orders.push(Order::tell::<permissions::Answer>(permissions::AnswerParams {
                     request_id,
@@ -339,181 +341,13 @@ impl Composer {
             }
             return;
         }
-        if (round(ui, set, end, icon::ARROW_UP, set.words.send, ready) || entered) && ready {
+        if (round(ui, set, end, icon::ARROW_UP, set.words.say(SEND), ready) || entered) && ready {
             orders.push(Order::Send(shown, written.leave().into(), false));
         }
     }
 }
 
-/// Where a person writes when they write nowhere else.
-pub fn field() -> Id {
-    Id::unique("composer")
-}
-
 fn answer(asked: &Question, option_ids: Vec<String>, text: Option<String>) -> Order {
     let answer = QuestionAnswer { option_ids, text, ..QuestionAnswer::default() };
     Order::tell::<Answer>(AnswerParams::new(asked.thread_id, asked.id, answer))
-}
-
-/// What the box says while it is empty.
-fn hint(view: &View, asked: Option<&Request>, chosen: Option<&Choice>) -> String {
-    let (store, words) = (view.store, view.set.words);
-    let thread = if let Shown::Thread(id) = view.shown { store.thread(id) } else { None };
-    let agent = match (thread, chosen) {
-        (Some(thread), _) => thread.provider_id.clone(),
-        (None, Some(choice)) => choice.provider_id.clone(),
-        (None, None) => choices::first(store).map(|choice| choice.provider_id).unwrap_or_default(),
-    };
-    let mochi =
-        store.mochis.iter().find(|mochi| mochi.thread.is_some() && mochi.thread == thread.map(|thread| thread.id));
-    let agent = mochi.map_or_else(|| store.agent(&agent), |mochi| &mochi.name);
-    match asked {
-        Some(Request::Question(asked)) if asked.options.is_empty() => words.type_answer.into(),
-        Some(Request::Question(_)) => words.or_type_answer.into(),
-        Some(Request::Permission(_)) => words.decline(agent),
-        _ if thread.is_some() && store.open.as_ref().and_then(Conversation::running).is_some() => words.reply(agent),
-        _ => words.message(agent),
-    }
-}
-
-/// What can be added to the message. Gives the sign a mention or a command begins with.
-fn more(
-    ui: &Ui,
-    view: &View,
-    written: &mut Written,
-    (center, top): (Pos2, f32),
-    orders: &mut Vec<Order>,
-) -> Option<&'static str> {
-    let (set, words) = (view.set, view.set.words);
-    let place = Rect::from_center_size(center, Vec2::splat(30.0));
-    let button = press(ui, Id::unique("add"), place, words.add_to_message, Look::Bare, set.theme);
-    let mark = set.icon(icon::PLUS, 16.0, set.theme.muted);
-    ui.painter().galley(center - mark.size() / 2.0, mark, set.theme.muted);
-    let mut sign = None;
-    chip::card(ui, &button, top, 6, |ui| {
-        for (mark, name, folder) in
-            [(icon::PAPERCLIP, words.attach, false), (icon::FOLDER_UP, words.attach_folder, true)]
-        {
-            if menu::item(ui, set, mark, name) {
-                orders.push(Order::Files { folder });
-            }
-        }
-        for (mark, name, key) in [(icon::AT, words.mention, "@"), (icon::SLASH, words.commands, "/")] {
-            if menu::keyed(ui, set, mark, name, key) {
-                sign = Some(key);
-            }
-        }
-        // Only a conversation that does not exist yet chooses where it works.
-        let project = if let Shown::Draft(project) = view.shown { view.store.project(project) } else { None };
-        if project.is_some_and(|project| project.repository) {
-            menu::rule(ui, set);
-            let about = Some(words.say(WORKTREE_ABOUT));
-            let on = written.worktree == Some(true);
-            if menu::choice(ui, set, on, words.say(WORKTREE), about) {
-                written.isolate(!on);
-            }
-        }
-    });
-    button.on_hover_text(words.add_to_message);
-    sign
-}
-
-/// What is dropped on the window or pasted, when it is not text.
-fn given(ui: &Ui, orders: &mut Vec<Order>) {
-    let given: Vec<_> = ui.input(|input| {
-        let dropped = input.raw.dropped_files.iter().map(|file| Given::Path(file.path().into()));
-        let pasted = input.events.iter().filter_map(|event| match event {
-            Event::PasteImage(picture) => Some(Given::Picture(picture.clone())),
-            _ => None,
-        });
-        dropped.chain(pasted).collect()
-    });
-    if !given.is_empty() {
-        orders.push(Order::Attach(given));
-    }
-}
-
-fn reading(ink: Color32) -> egui::TextFormat {
-    egui::TextFormat { line_height: Some(LEADING_READING), ..Theme::text(Face::Text, TEXT_READING, ink) }
-}
-
-/// How many letters are before the caret.
-fn caret(ui: &Ui) -> usize {
-    let state = TextEditState::load(ui.ctx(), field());
-    state.and_then(|state| state.cursor.char_range()).map_or(0, |range| range.primary.index.0)
-}
-
-fn put_caret(ctx: &Context, at: usize) {
-    let mut state = TextEditState::load(ctx, field()).unwrap_or_default();
-    state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at))));
-    state.store(ctx, field());
-}
-
-/// The text itself. Says whether Enter was pressed; with Shift it starts a line.
-fn write(ui: &mut Ui, set: &Setter, place: Rect, text: &mut String, hint: String) -> bool {
-    let id = field();
-    let entered = ui.memory(|memory| memory.has_focus(id))
-        && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
-    let ink = set.theme.foreground;
-    let mut layouter = |ui: &Ui, text: &dyn TextBuffer, width: f32| {
-        Setter { ctx: ui.ctx(), ..*set }.text(text.as_str(), reading(ink), width)
-    };
-    ui.scope_builder(UiBuilder::new().max_rect(place).id_salt("field"), |ui| {
-        ScrollArea::vertical().max_height(place.height()).show(ui, |ui| {
-            let edit = TextEdit::multiline(text)
-                .id(id)
-                .hint_text(
-                    RichText::new(hint)
-                        .color(set.theme.suggestion)
-                        .size(TEXT_READING)
-                        .line_height(Some(LEADING_READING))
-                        .extra_letter_spacing(TEXT_READING * -0.006),
-                )
-                .frame(Frame::NONE)
-                .margin(Margin::ZERO)
-                .font(FontId::proportional(TEXT_READING))
-                .desired_width(place.width())
-                .desired_rows(1)
-                .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
-                .layouter(&mut layouter);
-            ui.add(edit);
-        });
-    });
-    if ui.memory(|memory| memory.focused().is_none()) {
-        ui.memory_mut(|memory| memory.request_focus(id));
-    }
-    entered
-}
-
-/// The button at the end of the box, a disc. `strong` when it sends.
-fn round(ui: &Ui, set: &Setter, right: Pos2, icon: char, name: &str, strong: bool) -> bool {
-    let theme = set.theme;
-    let rect = Rect::from_min_size(pos2(right.x - 32.0, right.y - 16.0), Vec2::splat(32.0));
-    let pressed = press(ui, ui.scope_id().with(name), rect, name, Look::Drawn, theme).on_hover_text(name);
-    let (ground, ink) = match (strong, icon) {
-        (true, _) => (theme.accent, theme.accent_ink),
-        (false, icon::SQUARE) => (theme.active, theme.foreground),
-        (false, _) => (theme.active, theme.faint),
-    };
-    ui.painter().circle_filled(rect.center(), 16.0, ground);
-    let icon = set.icon(icon, 16.0, ink);
-    ui.painter().galley(rect.center() - icon.size() / 2.0, icon, ink);
-    pressed.clicked()
-}
-
-/// The same button when what it does has to be read. Without a look, there is nothing to do yet.
-fn worded(ui: &Ui, set: &Setter, right: Pos2, name: &str, look: Option<Look>) -> bool {
-    let theme = set.theme;
-    let (ground, ink) = match look {
-        Some(Look::Primary) => (theme.accent, theme.accent_ink),
-        Some(_) => (theme.surface_2, theme.foreground),
-        None => (theme.surface_2, theme.suggestion),
-    };
-    let said = meta(set, name, ink);
-    let size = vec2(said.size().x + 30.0, 32.0);
-    let rect = Rect::from_min_size(pos2(right.x - size.x, right.y - 16.0), size);
-    let pressed = press(ui, ui.scope_id().with("answer"), rect, name, Look::Drawn, theme);
-    ui.painter().rect(rect, 16, ground, Theme::hairline(theme.border), StrokeKind::Inside);
-    ui.painter().galley(rect.center() - said.size() / 2.0, said, ink);
-    pressed.clicked()
 }

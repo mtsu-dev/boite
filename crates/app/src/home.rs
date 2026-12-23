@@ -7,12 +7,17 @@ use crate::{
     cut,
     search::Sought,
     sheet::{Look, press},
-    texts::Text,
+    texts::{PROJECT, Text},
     theme::{COLUMN, Face, RADIUS_MD, TEXT_META, Theme, icon},
 };
 use api::projects::Project;
 use egui::{Color32, Id, Pos2, Rect, Role, Sense, StrokeKind, Ui, WidgetInfo, pos2, text::LayoutJob, vec2};
 
+const START_IN: Text = Text("Start a conversation in", "Lancer une conversation dans");
+const ON_MACHINE: Text = Text("on", "sur");
+const IN_FOLDER: Text = Text("in", "dans");
+const A_FOLDER: Text = Text("a folder to choose", "un dossier à choisir");
+const CHANGE_PROJECT: Text = Text("Change project", "Changer de projet");
 const TITLE: f32 = 24.0;
 /// The project in the sentence: how tall it is, where its name begins, and what comes after it.
 const TALL: f32 = 54.0;
@@ -28,7 +33,7 @@ pub fn show(ui: &mut Ui, view: &View, page: Rect, composer: &mut Composer, order
     sentence(ui, view, project, (center, room), orders);
     if let Some(project) = project {
         let mut place = LayoutJob::default();
-        place.append(view.set.words.in_folder, 0.0, Theme::text(Face::Text, TEXT_META, view.set.theme.subtle));
+        place.append(view.set.words.say(IN_FOLDER), 0.0, Theme::text(Face::Text, TEXT_META, view.set.theme.subtle));
         place.append(&project.path, 4.0, Theme::text(Face::Mono, TEXT_META, view.set.theme.muted));
         if composer.drafts.get(view.shown).is_some_and(|written| written.worktree == Some(true)) {
             let isolated = view.set.words.say(IN_WORKTREE);
@@ -47,9 +52,9 @@ pub fn show(ui: &mut Ui, view: &View, page: Rect, composer: &mut Composer, order
 fn sentence(ui: &Ui, view: &View, project: Option<&Project>, (center, room): (Pos2, f32), orders: &mut Vec<Order>) {
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
     let said = |text: &str| set.line(text, Theme::text(Face::Title, TITLE, theme.foreground), f32::INFINITY);
-    let before = said(words.start_in);
-    let name = said(project.map_or(words.a_folder, |project| &project.name));
-    let machine = said(&format!("{} {}", words.on_machine, view.store.machine));
+    let before = said(words.say(START_IN));
+    let name = said(project.map_or(words.say(A_FOLDER), |project| &project.name));
+    let machine = said(&format!("{} {}", words.say(ON_MACHINE), view.store.machine));
     let button = |name: f32| NAME + name + END;
     let least = before.size().x + GAP;
     let whole = least + button(name.size().x) + GAP + machine.size().x;
@@ -60,12 +65,12 @@ fn sentence(ui: &Ui, view: &View, project: Option<&Project>, (center, room): (Po
     let left = center.x - width / 2.0;
     let place = Rect::from_center_size(center, vec2(width, TALL));
     let read = ui.interact(place, Id::unique("sentence"), Sense::hover());
-    read.widget_info(|| WidgetInfo::labeled(Role::Heading, true, words.start_in));
+    read.widget_info(|| WidgetInfo::labeled(Role::Heading, true, words.say(START_IN)));
     let line = |x: f32, tall: f32| pos2(x, center.y - tall / 2.0);
     ui.painter().galley(line(left, before.size().y), before, theme.foreground);
     let place = Rect::from_min_size(line(left + least, TALL), vec2(button(wide), TALL));
-    let of = project.map_or(words.a_folder, |project| &project.name);
-    let pressed = press(ui, Id::unique("project"), place, &format!("{}: {of}", words.project), Look::Drawn, theme);
+    let of = project.map_or(words.say(A_FOLDER), |project| &project.name);
+    let pressed = press(ui, Id::unique("project"), place, &format!("{}: {of}", words.say(PROJECT)), Look::Drawn, theme);
     let fill = if pressed.hovered() { theme.card.blend(theme.hover) } else { theme.card };
     ui.painter().rect(place, RADIUS_MD, fill, Theme::hairline(theme.border), StrokeKind::Inside);
     let sign = pos2(place.left() + 23.0, center.y);
@@ -82,7 +87,7 @@ fn sentence(ui: &Ui, view: &View, project: Option<&Project>, (center, room): (Po
     if after {
         ui.painter().galley(line(place.right() + GAP, machine.size().y), machine, theme.foreground);
     }
-    if pressed.on_hover_text(words.change_project).clicked() {
+    if pressed.on_hover_text(words.say(CHANGE_PROJECT)).clicked() {
         orders.push(if project.is_some() { Order::Seek(Sought::Project) } else { Order::Browse(None) });
     }
 }

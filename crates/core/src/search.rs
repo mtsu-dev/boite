@@ -96,7 +96,7 @@ pub fn matches(db: &Db, terms: &[Term], within: Within) -> Result<Vec<Match>> {
         }
     }
     let mut found = found.into_values().collect::<Vec<_>>();
-    found.sort_by(|a, b| order(a).cmp(&order(b)));
+    found.sort_by_key(order);
     Ok(found)
 }
 

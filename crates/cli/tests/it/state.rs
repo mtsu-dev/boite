@@ -2,7 +2,7 @@
 
 use crate::{
     commands::boite,
-    core::{Core, Folder, talk::holds},
+    core::{Core, Folder, holds},
 };
 use api::ThreadId;
 use serde_json::{Value, json};

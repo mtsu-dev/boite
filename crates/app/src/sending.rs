@@ -9,7 +9,7 @@ use crate::{
 };
 use api::{
     attachments::{Append, AppendParams, Appended, Begin, BeginParams, PIECE},
-    composer::{self as kept, Asset, AssetPut, AssetPutParams, Get, Named, Put, PutAnswer, Record},
+    composer::{Asset, AssetPut, AssetPutParams, Get, Named, Put, PutAnswer, Record},
     messages::Attachment,
     projects::{Files, FilesParams, ListFiles},
 };
@@ -197,9 +197,4 @@ impl Composer {
         let params = FilesParams { project_id, query: query.clone(), limit: Some(FILES) };
         link.ask::<ListFiles>(params, move |found| Heard::Found(query, found).into());
     }
-}
-
-/// What another device wrote.
-pub fn elsewhere(kept::Updated(record): kept::Updated) -> News {
-    Heard::Kept(record).into()
 }

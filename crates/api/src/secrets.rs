@@ -10,6 +10,7 @@ use crate::{
     incidents::Scope,
     none,
     text::texts,
+    threads::AboutParams,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
 use std::{collections::BTreeMap, fmt, path::PathBuf, str::FromStr};
@@ -329,6 +330,3 @@ pub struct HeldChanged {
     pub thread_id: ThreadId,
     pub held: Vec<SecretHeld>,
 }
-
-// For the callers that have not moved yet.
-pub use crate::threads::AboutParams;

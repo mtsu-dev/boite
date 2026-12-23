@@ -29,18 +29,10 @@ use std::{
 };
 
 /// What makes a journal, in order: the first step from nothing, each other from the version before it. Once a person
-/// lives on this core, none of them changes any more: a new shape is one more file at the end.
-const STEPS: &[&str] = &[include_str!("schema.sql"), SHELVED, include_str!("names.sql")];
-/// The conversations of a project that was taken off the list, with those deleted from it: they have a `root`.
-const SHELVED: &str = "CREATE TABLE shelved (
-    id      TEXT PRIMARY KEY,
-    data    TEXT NOT NULL,
-    project TEXT AS (data ->> 'projectId'),
-    root    TEXT,
-    at      INTEGER
-);
-INSERT INTO shelved (id, data) SELECT id, data FROM threads WHERE project NOT IN (SELECT id FROM projects);
-DELETE FROM threads WHERE project NOT IN (SELECT id FROM projects);";
+/// lives on this core, none of them changes any more: a new shape is one more file at the end, an `include_str!` each,
+/// as `scripts/ci/core-kind.ts` counts them.
+const STEPS: &[&str] =
+    &[include_str!("schema.sql"), include_str!("wakers.sql"), include_str!("shelved.sql"), include_str!("names.sql")];
 /// The version of the journal this program reads and writes.
 pub const VERSION: usize = STEPS.len();
 
@@ -133,7 +125,11 @@ fn version(db: &Connection) -> rusqlite::Result<usize> {
 /// Undoes what a newer program that did not [stay](Store::keep) made of the journal at `path`, unless this one can read
 /// it. No core may run.
 pub fn take_back(path: &Path) -> Result<()> {
-    if version(&Db::open(path, "")?.0)? <= VERSION {
+    undo(path, STEPS)
+}
+
+fn undo(path: &Path, steps: &[&str]) -> Result<()> {
+    if version(&Db::open(path, "")?.0)? <= steps.len() {
         return Ok(());
     }
     for log in ["-wal", "-shm"] {
@@ -142,7 +138,7 @@ pub fn take_back(path: &Path) -> Result<()> {
             fs::remove_file(log)?;
         }
     }
-    Ok(migrate(&Db::open(path, "")?, STEPS)?)
+    Ok(migrate(&Db::open(path, "")?, steps)?)
 }
 
 /// A connection, for reading.
@@ -237,11 +233,8 @@ mod tests {
     fn a_journal_goes_through_the_steps_it_lacks_and_back() {
         let folder = std::env::temp_dir().join(format!("boite-steps-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
-        let journal = |name: &str| {
-            let settings = "PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;";
-            Db::open(&folder.join(name), settings).unwrap()
-        };
-        let open = || journal("theirs");
+        let path = folder.join("journal");
+        let open = || Db::open(&path, "PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;").unwrap();
         let say = |db: &Db, word: &str| db.0.execute("INSERT INTO said VALUES (?1)", [word]).unwrap();
         let first = "CREATE TABLE said (word TEXT)";
         let second = "UPDATE said SET word = word || '!'";
@@ -258,20 +251,14 @@ mod tests {
         assert_eq!(told(&open()), (2, vec!["one!".into()]));
         assert!(migrate(&open(), &[first]).unwrap_err().to_string().contains("version 2, this build reads up to 1"));
 
-        // A program one step ahead of this one did not stay.
-        let steps = [vec![first], vec!["SELECT 1"; VERSION - 1], vec![second]].concat();
-        let (path, open) = (folder.join("ours"), || journal("ours"));
-        migrate(&open(), &steps[..VERSION]).unwrap();
-        say(&open(), "one");
-        migrate(&open(), &steps).unwrap();
+        // Here is the program from before the second step.
         say(&open(), "two");
-        assert_eq!(told(&open()), (VERSION + 1, vec!["one!".into(), "two".into()]));
-        take_back(&path).unwrap();
-        assert_eq!(told(&open()), (VERSION, vec!["one".into()]));
+        undo(&path, &[first]).unwrap();
+        assert_eq!(told(&open()), (1, vec!["one".into()]));
         // What a newer program said in the same shape is not lost.
         say(&open(), "three");
-        take_back(&path).unwrap();
-        assert_eq!(told(&open()), (VERSION, vec!["one".into(), "three".into()]));
+        undo(&path, &[first]).unwrap();
+        assert_eq!(told(&open()), (1, vec!["one".into(), "three".into()]));
         fs::remove_dir_all(folder).unwrap();
     }
 }

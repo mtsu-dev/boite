@@ -40,7 +40,7 @@ pub async fn read(Ctx { app, .. }: Ctx, StateParams { domain, .. }: StateParams)
 }
 
 fn version(view: &View) -> Result<Version> {
-    let own = update::status(view, view.app)?;
+    let own = update::status(view.app);
     Ok(Version {
         version: own.current_version,
         channel: view.app.channel.clone(),
@@ -134,7 +134,7 @@ fn machines(view: &View) -> Result<Vec<Machine>> {
 }
 
 fn updates(view: &View) -> Result<Updates> {
-    let own = update::status(view, view.app)?;
+    let own = update::status(view.app);
     let row = |agent: api::installs::AgentUpdate| AgentStands {
         offered: agent.pending,
         provider: agent.provider_id,

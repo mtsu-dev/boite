@@ -3,7 +3,7 @@
 
 use super::{active, review, run::Run, tell};
 use crate::{asks, error::Result, store::Tx};
-use agents::{Codec, Command, Out, Prompt, Session};
+use agents::{Codec, Command, Out, Prompt, Protocol, Session};
 use api::{
     TurnId,
     threads::Thread,
@@ -16,7 +16,7 @@ pub fn change(tx: &mut Tx, before: &Thread, after: &Thread) -> Result<()> {
     let is_other_mode = mode != before.permission_mode;
     let is_same_agent = (after.account_id, &after.model) == (before.account_id, &before.model);
     let is_only_mode = is_same_agent && (&after.effort, &after.speed) == (&before.effort, &before.speed);
-    let hears = tx.app.providers.get(&before.provider_id)?.protocol.adapts_at_work();
+    let hears = tx.app.providers.get(&before.provider_id)?.protocol.is_some_and(Protocol::adapts_at_work);
     for mut turn in active(tx, after.id)? {
         let is_running = turn.status == TurnStatus::Running;
         let was_next = turn.execution.selection_version == before.selection_version;

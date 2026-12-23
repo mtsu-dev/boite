@@ -53,6 +53,11 @@ pub fn memory() -> Option<Memory> {
     Some(Memory { total: status.ullTotalPhys, available: Some(status.ullAvailPhys) })
 }
 
+/// What a container was given it already sees as all there is.
+pub fn limit() -> Option<u64> {
+    None
+}
+
 pub fn disks() -> Vec<Disk> {
     // SAFETY: it takes nothing.
     let letters = unsafe { GetLogicalDrives() };

@@ -114,14 +114,14 @@ async fn a_conversation_that_a_client_holds_is_not_sent_again() {
     assert_eq!((&held["from"], &held["prefix"]["first"], &held["prefix"]["count"]), (&all[5], &all[0], &json!(5)));
 
     // It has all of it.
-    let again = async |held: &Value| core.read(id, json!({ "after": held["from"], "sync": held })).await;
-    let same = again(&held).await;
+    let again = async |core: &Core, held: &Value| core.read(id, json!({ "after": held["from"], "sync": held })).await;
+    let same = again(&core, &held).await;
     assert_eq!((&same["messagesUnchanged"], ids(&same).len()), (&json!(true), 0));
     assert_eq!((&same["messagesFrom"], &same["messagesSync"]), (&held["from"], &held));
 
     // Something was said since: only that comes, after what it holds.
     core.turn(id, "four").await;
-    let more = again(&held).await;
+    let more = again(&core, &held).await;
     assert_eq!(
         (&more["messagesUnchanged"], &more["messagesFrom"], &more["messagesBefore"]),
         (&Value::Null, &all[5], &Value::Null)
@@ -132,7 +132,7 @@ async fn a_conversation_that_a_client_holds_is_not_sent_again() {
     // What it shows of the messages before is not what they are: it gets a page again.
     let mut other = held.clone();
     other["prefix"]["hash"] = json!("A".repeat(43));
-    let page = again(&other).await;
+    let page = again(&core, &other).await;
     assert_eq!((&page["messagesFrom"], ids(&page).len()), (&Value::Null, 8));
     // With its cards open, it does not hold what a page of closed ones has.
     let light = core.read(id, json!({ "after": held["from"], "sync": held, "compactTools": true })).await;

@@ -8,7 +8,7 @@ use crate::{
     order::Card,
     pages::Page,
     sheet::{Look, press},
-    texts::{ACTIVITY, SETTINGS, Text},
+    texts::{ACTIVITY, NEEDS_YOU, SETTINGS, Text, WORKING_WORD},
     theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
     updates,
 };
@@ -27,7 +27,7 @@ pub fn show<'a>(ui: &Ui, view: &View, place: Rect, cards: impl Iterator<Item = &
     let here = view.shown == Shown::Activity;
     let mut left = place.left() + 1.0;
     for (count, name, ink, waits) in
-        [(needs, words.needs_you, theme.live, true), (works, words.working_word, theme.accent_text, false)]
+        [(needs, words.say(NEEDS_YOU), theme.live, true), (works, words.say(WORKING_WORD), theme.accent_text, false)]
     {
         if count == 0 && !waits {
             continue;

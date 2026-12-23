@@ -8,6 +8,8 @@
  * publisher's signature and the output of `bun build --compile` carries none,
  * which Windows 11 makes it pay for at every start: see "Known cost" in
  * `docs/internals/performance.md`. Everywhere else the sidecar is the compiled core.
+ * So is the Rust core (scripts/ci/core-kind.ts) on every platform, with no
+ * runtime, bundle, Worker nor launcher beside it.
  *
  * The Windows bundle configuration wants
  * `src-tauri/binaries/boite-core-<target triple>.exe` for `bundle.externalBin`,
@@ -29,6 +31,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, renameSync
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { requirePinnedBun } from '../../../scripts/ci/bun-version.ts';
+import { RUST_CORE } from '../../../scripts/ci/core-kind.ts';
 import { readSignature, signatureProblem } from './runtime-signature.ts';
 import { allSidecarWorkers, sidecarWorkers } from './sidecar-workers.ts';
 import { shellTarget } from './targets.ts';
@@ -86,10 +89,10 @@ const launcher = buildLauncher();
  * second `externalBin` (tauri.bundle.linux.conf.json), so it lands in the same
  * directory as the installed sidecar, mode 755.
  */
-const groupLauncher = process.platform === 'linux' ? join(coreDist, 'boite-launch') : null;
+const groupLauncher = process.platform === 'linux' && !RUST_CORE ? join(coreDist, 'boite-launch') : null;
 
 /** Windows only: the sidecar is the runtime, and the bundle it runs goes in this directory beside it. */
-const RUNTIME_SIDECAR = process.platform === 'win32';
+const RUNTIME_SIDECAR = process.platform === 'win32' && !RUST_CORE;
 const BUNDLE_DIR = 'core';
 
 /**
@@ -155,8 +158,7 @@ async function baselineRuntime(): Promise<string> {
 }
 
 /** The executable staged as the sidecar: Bun's baseline runtime on Windows, the compiled core elsewhere. */
-const sidecar = RUNTIME_SIDECAR ? await baselineRuntime() : join(coreDist, 'boite-core');
-
+const sidecar = RUNTIME_SIDECAR ? await baselineRuntime() : join(coreDist, `boite-core${suffix}`);
 
 /**
  * Every file of the bundle but the Workers, which stay beside the executable where the core looks first.
@@ -186,7 +188,7 @@ function stageBundle(targetDir: string): void {
  */
 export function stageCore(targetDir: string, exeName: string, launcherName = 'boite-launch'): void {
   const exeSource = sidecar;
-  const exeBytes = sizeOf(exeSource, `${exeSource} does not exist. Build it first: bun run build:core:exe`);
+  const exeBytes = sizeOf(exeSource, `${exeSource} does not exist. Build it first: bun run stage:core`);
   const names = sidecarWorkers(process.platform);
   const workers = names.map((name) => {
     const source = join(coreDist, name);
@@ -207,6 +209,8 @@ export function stageCore(targetDir: string, exeName: string, launcherName = 'bo
   utimesSync(exeTarget, new Date(), new Date());
   console.log(`stage-sidecar: ${exeTarget} (${exeBytes} bytes)`);
   if (RUNTIME_SIDECAR) stageBundle(targetDir);
+  // The shell takes a bundle that is there for the core.
+  else rmSync(join(targetDir, BUNDLE_DIR), { recursive: true, force: true });
   for (const worker of workers) {
     const target = join(targetDir, worker.name);
     copyFileSync(worker.source, target);

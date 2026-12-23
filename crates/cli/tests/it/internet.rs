@@ -1,5 +1,6 @@
 //! The whole internet, played by one server of the test: what each address gives, and what was asked of it.
 
+use crate::core::{Core, Folder};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -41,6 +42,11 @@ impl Internet {
             }
         });
         internet
+    }
+
+    /// A core that finds nothing else out there.
+    pub async fn core(&self, folder: &Folder) -> Core {
+        Core::start_with(folder, [("BOITE_WEB", self.address.clone())]).await
     }
 
     /// Addresses are written without their `https://`.

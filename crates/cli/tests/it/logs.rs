@@ -2,10 +2,9 @@
 
 use crate::core::{Core, Folder};
 use api::{
-    Empty,
     logs::{
-        ExportFile, IssueParams, Level, Line, Login, LogsParams, Origin, Query, Read as ReadLog, Report, ReportParams,
-        SummaryParams,
+        ExportFile, IssueParams, Level, Line, Login, LogsParams, NoChoice, Origin, Query, Read as ReadLog, Report,
+        ReportParams, SummaryParams,
     },
     settings,
     threads::{Thread, Update},
@@ -79,7 +78,7 @@ async fn the_log_outlives_the_core_and_goes_out_without_what_is_personal() {
     let mentioned = summary.threads.iter().find(|it| it.thread_id == thread.id).unwrap();
     assert_eq!((mentioned.errors, mentioned.warnings), (1, 1));
 
-    let file = core.call::<ExportFile>(Empty {}).await;
+    let file = core.call::<ExportFile>(NoChoice {}).await;
     let host = core.url.trim_start_matches("http://");
     let mut stream = TcpStream::connect(host).unwrap();
     write!(stream, "GET {} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n", file.url).unwrap();

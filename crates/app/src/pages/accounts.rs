@@ -6,8 +6,7 @@ use crate::{
     popover::meter,
     sheet::Look,
     store::{News, Store},
-    texts::Text,
-    updates::FAILED,
+    texts::{CANCEL, FAILED, REMOVE, SIGN_IN_PAGE, Text},
 };
 use api::{
     accounts::{
@@ -36,7 +35,6 @@ const NAME: Text = Text("Account name", "Nom du compte");
 const CHECK: Text = Text("Check connection", "Vérifier la connexion");
 const SIGN_IN: Text = Text("Sign in", "Se connecter");
 const AGAIN: Text = Text("Sign in again", "Se reconnecter");
-const REMOVE: Text = Text("Remove", "Supprimer");
 const ANOTHER: Text = Text("Add another account", "Ajouter un autre compte");
 const EARLIER: Text = Text("Show its limits first", "Afficher ses limites en premier");
 const FIRST: Text = Text("Move to the top", "Mettre en tête");
@@ -45,14 +43,12 @@ const LATEST: Text = Text("Version {} is available", "Version {} disponible");
 const UNINSTALL: Text = Text("Uninstall", "Désinstaller");
 const RELEASE: Text = Text("Installed by Boite", "Installé par Boite");
 const STARTING: Text = Text("Starting the sign-in", "Démarrage de la connexion");
-const PAGE: Text = Text("Open the sign-in page", "Ouvrir la page de connexion");
 const FINISH: Text = Text(
     "Finish in your browser. This turns ready on its own.",
     "Terminez dans votre navigateur. La connexion passera prête toute seule.",
 );
 const CODE: Text = Text("Code or address the page ends on", "Code ou adresse sur laquelle la page se termine");
 const PASTE: Text = Text("Paste it here", "Collez-le ici");
-const CANCEL: Text = Text("Cancel", "Annuler");
 const COUNT: Text = Text("{} accounts", "{} comptes");
 const FREE: Text = Text("Ready on its free models", "Prêt avec ses modèles gratuits");
 
@@ -113,7 +109,7 @@ fn known(form: &mut Form, agent: &Provider) {
         && form.button(&under, "", words.say(UPDATE), Look::Primary)
         && newer.state != UpdateState::Updating
     {
-        form.orders.push(Order::tell::<installs::Update>(installs::Named { provider_id: agent.id.clone() }));
+        form.orders.push(Order::tell::<installs::Update>(installs::ProviderParams { provider_id: agent.id.clone() }));
     }
     for account in &accounts {
         self::account(form, account);
@@ -129,7 +125,8 @@ fn known(form: &mut Form, agent: &Provider) {
     if let Some(InstallState::Installed { .. }) = agent.install
         && form.sure(words.say(RELEASE), words.say(UNINSTALL))
     {
-        form.orders.push(Order::tell::<installs::Uninstall>(installs::Named { provider_id: agent.id.clone() }));
+        form.orders
+            .push(Order::tell::<installs::Uninstall>(installs::ProviderParams { provider_id: agent.id.clone() }));
     }
 }
 
@@ -184,7 +181,7 @@ fn signing(form: &mut Form, account: &Account, login: &Login) {
     let said = last.into_iter().rev().collect::<Vec<_>>().join("\n");
     form.note(if said.is_empty() { words.say(STARTING) } else { &said }, form.view.set.theme.muted);
     if let Some(url) = &login.url {
-        if form.button(words.say(FINISH), "", words.say(PAGE), Look::Primary) {
+        if form.button(words.say(FINISH), "", words.say(SIGN_IN_PAGE), Look::Primary) {
             form.orders.push(Order::Visit(url.clone()));
         }
     } else {
@@ -225,7 +222,7 @@ fn missing(form: &mut Form, agent: &Provider) {
         let wide = crate::form::button_wide(set, words.say(INSTALL));
         let place = rect.with_min_x(rect.right() - wide);
         if crate::form::button(form.ui, set, place, (&agent.name, words.say(INSTALL)), Look::Outline) {
-            form.orders.push(Order::tell::<installs::Install>(installs::Named { provider_id }));
+            form.orders.push(Order::tell::<installs::Install>(installs::ProviderParams { provider_id }));
         }
     }
     if let Some(error) = error {

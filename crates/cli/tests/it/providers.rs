@@ -7,13 +7,13 @@ use api::{
     turns::TurnStatus,
 };
 use serde_json::{Value, json};
-use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+use std::{fs, path::Path};
 
 /// A program of the test, in shell.
 pub fn script(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    host::make_program(path).unwrap();
 }
 
 /// A file of the person's own, with what `more` says besides or instead.

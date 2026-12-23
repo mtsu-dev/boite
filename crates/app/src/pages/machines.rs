@@ -1,25 +1,26 @@
 //! The machines of one person and their devices: the group they make, the link that lets one more in, and the way into
 //! the group of another machine.
 
-use super::{OURS, mcp::typed};
+use super::{OURS, Page, mcp::typed};
 use crate::{
     app::Order,
     form::{Field, Form, button, button_wide, sure_button, sure_wide},
     sheet::Look,
-    texts::Text,
+    texts::{CLOSE, CONNECT, Text},
     times::local,
-    words::Words,
+    updates,
 };
 use api::{
-    Empty, Time,
+    ById, Empty, Time,
     group::{
-        AddDevice, CancelDevice, CancelParams, Device, DeviceLink, DeviceParams, Get, Group, Join, JoinParams, Leave,
-        Machine, MachineParams, NameParams, Remove, Rename, RevokeDevice,
+        AddDevice, CancelDevice, CancelParams, Device, DeviceLink, Get, Group, Join, JoinParams, Leave, Machine,
+        MachineParams, NameParams, Remove, Rename, RevokeDevice,
     },
 };
 use egui::{Color32, Key, Rect, Role, Sense, WidgetInfo, vec2};
 use qrcode::{EcLevel, QrCode};
 
+const MACHINES: Text = Text("Machines", "Machines");
 const GROUP: Text = Text("Group", "Groupe");
 const INTRO: Text = Text(
     "Your machines and your phones, in one group. Each machine reaches the others on its own, and a phone added on any of them reaches all of them. Every machine of a group has full control of the others: group only what is yours.",
@@ -35,7 +36,6 @@ const LAST_ONLINE: Text = Text("Last online {}", "Dernière connexion le {}");
 const NEVER: Text = Text("No connection recorded", "Aucune connexion enregistrée");
 const LEGACY: Text =
     Text("Moves to the group key the next time it connects", "Passe à la clé du groupe à sa prochaine connexion");
-const CONNECT: Text = Text("Connect", "Connecter");
 const TO_GROUP: Text = Text(
     "Add a phone, a computer or a server to this group.",
     "Ajoutez un téléphone, un ordinateur ou un serveur à ce groupe.",
@@ -59,7 +59,6 @@ const EXPIRED: Text = Text(
     "Ce lien a expiré à {} et n'ajoute plus d'appareil. Créez-en un nouveau.",
 );
 const RENEW: Text = Text("New link", "Nouveau lien");
-const CLOSE: Text = Text("Close", "Fermer");
 const ONLY_HERE: Text = Text(
     "This link only works on this computer: Boite does not listen on the local network yet.",
     "Ce lien ne marche que sur cet ordinateur\u{a0}: Boite n'écoute pas encore sur le réseau local.",
@@ -75,18 +74,43 @@ const LEAVE: Text = Text("Leave the group", "Quitter le groupe");
 const SQUARE: f32 = 4.0;
 const QUIET: usize = 4;
 
+/// The two halves of the page.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Half {
+    #[default]
+    Machines,
+    Updates,
+}
+
 /// What the page keeps between two frames.
 #[derive(Default)]
 pub struct Machines {
+    half: Half,
     /// How many machines and devices the group had: a link is for one, and spent once there is one more.
     members: usize,
     /// The link to the group of another machine, as it is written.
     link: String,
 }
 
+impl Machines {
+    /// The tabs of the page. Says whether the updates are what it shows: a person who looks for a setting comes for the
+    /// machines, that have them all.
+    pub fn is_on_updates(&mut self, form: &mut Form, seeks: bool) -> bool {
+        let words = form.view.set.words;
+        let newer = updates::count(form.view.store);
+        let newer = if newer == 0 { String::new() } else { format!("  {newer}") };
+        let updates = format!("{}{newer}", words.say(updates::TITLE));
+        let all = [(Half::Machines, words.say(MACHINES).into()), (Half::Updates, updates)];
+        let chosen = form.tabs(words.say(Page::Machines.name()), &all, self.half);
+        self.half = if seeks { Half::Machines } else { chosen.unwrap_or(self.half) };
+        self.half == Half::Updates
+    }
+}
+
 pub fn show(form: &mut Form, kept: &mut Machines) {
     let (words, view) = (form.view.set.words, form.view);
     let danger = view.set.theme.danger;
+    form.about(words.say(INTRO));
     let group = match view.store.facts.of::<Get>() {
         None => return form.card(words.say(GROUP), |form| form.wait()),
         Some(Err(reason)) => return form.card(words.say(GROUP), |form| form.note(reason, danger)),
@@ -119,11 +143,10 @@ pub fn show(form: &mut Form, kept: &mut Machines) {
 fn together(form: &mut Form, group: Option<&Group>) {
     let words = form.view.set.words;
     let Some(group) = group else {
-        form.note(words.say(INTRO), form.view.set.theme.muted);
         return form.fact(&form.view.store.machine, words.say(OURS));
     };
     let look = Field { wide: 300.0, ..Field::default() };
-    let name = form.field(words.say(NAME), words.say(INTRO), &group.name, look);
+    let name = form.field(words.say(NAME), "", &group.name, look);
     if let Some(name) = name.filter(|name| !name.trim().is_empty()) {
         form.orders.push(Order::change::<Rename>(NameParams { name: name.trim().into() }));
     }
@@ -153,7 +176,7 @@ fn device(form: &mut Form, group: &Group, one: &Device) {
     let added = one.added_at.map(|at| words.fill(ADDED, day(at)));
     let added = [added, by].into_iter().flatten().collect::<Vec<_>>().join(", ");
     let legacy = (one.legacy == Some(true)).then(|| words.say(LEGACY).to_string());
-    let order = Order::change::<RevokeDevice>(DeviceParams { id: one.id.clone() });
+    let order = Order::change::<RevokeDevice>(ById { id: one.id.clone() });
     row(form, (&one.id, &one.name), [Some(added).filter(|added| !added.is_empty()), Some(seen), legacy], Some(order));
 }
 
@@ -189,7 +212,7 @@ fn add(form: &mut Form, is_alone: bool) {
         }
     };
     let left = link.expires_at.0 - Time::now().0;
-    let until = clock(words, link.expires_at);
+    let until = words.clock(link.expires_at);
     if left <= 0 {
         form.note(&words.fill(EXPIRED, until), theme.danger);
         if form.button("", "", words.say(RENEW), Look::Primary) {
@@ -210,7 +233,8 @@ fn join(form: &mut Form, link: &mut String) {
     let words = form.view.set.words;
     let look = Field { wide: 380.0, secret: true, ..Field::default() };
     let entered = form.held(words.say(JOIN)).is_some() && form.ui.input(|input| input.key_pressed(Key::Enter));
-    typed(form, words.say(JOIN), words.say(JOIN_HINT), link, look);
+    form.about(words.say(JOIN_HINT));
+    typed(form, words.say(JOIN), "", link, look);
     form.part("join", !link.trim().is_empty(), |form| {
         if form.button("", "", words.say(ENTER), Look::Outline) || (entered && form.ui.is_enabled()) {
             form.orders.push(Order::change::<Join>(JoinParams { invite: link.trim().into() }));
@@ -237,7 +261,9 @@ fn invited(form: &mut Form, link: &DeviceLink, until: &str) {
 
 /// Black on white whatever the theme is, for the cameras that read nothing else.
 fn code(form: &mut Form, url: &str) {
-    let Ok(code) = QrCode::with_error_correction_level(url, EcLevel::M) else { return };
+    let Ok(code) = QrCode::with_error_correction_level(url, EcLevel::M) else {
+        return;
+    };
     let wide = code.width();
     let side = (wide + 2 * QUIET) as f32 * SQUARE;
     let room = form.room(side + 24.0);
@@ -253,9 +279,4 @@ fn code(form: &mut Form, url: &str) {
     let name = form.view.set.words.say(QR);
     let seen = form.ui.interact(place, form.ui.scope_id().with("qr"), Sense::hover());
     seen.widget_info(|| WidgetInfo::labeled(Role::Image, true, name));
-}
-
-fn clock(words: &Words, at: Time) -> String {
-    let at = local(at);
-    words.either(at.format("%-I:%M %p").to_string(), at.format("%H:%M").to_string())
 }

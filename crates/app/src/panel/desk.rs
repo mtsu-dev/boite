@@ -10,7 +10,7 @@ use crate::{
     mochis::{Here, What},
     order::{Row as Standing, State},
     sheet::{Act, Sign},
-    texts::Text,
+    texts::{ASLEEP, DONE_ONES, OPEN_LIST, Text},
     theme::icon,
 };
 use api::{
@@ -25,16 +25,10 @@ use egui::Ui;
 const NOW: Text = Text("Now", "Maintenant");
 const ANSWER: Text =
     Text("Answer in the conversation and it carries on.", "Répondez dans la conversation et il reprend.");
-const ASLEEP: Text = Text(
-    "No routine or event wakes it. Your messages still run.",
-    "Aucune routine ni aucun événement ne le réveille. Vos messages passent toujours.",
-);
 const TODAY: Text = Text("Today", "Aujourd'hui");
 const NOT_YET: Text = Text("It has not woken on its own today.", "Il ne s'est pas réveillé de lui-même aujourd'hui.");
 const TO_READ: Text = Text("To read", "À lire");
-const OPEN: Text = Text("Open list", "Liste de suivi");
 const AT_WORK: Text = Text("Working on", "En cours");
-const DONE: Text = Text("Done", "Terminés");
 const NOTHING: Text = Text("Nothing on its desk yet.", "Rien sur son bureau pour l'instant.");
 const DROP: Text = Text("Take {} off its desk", "Retirer {} de son bureau");
 const SILENT: Text = Text("silent for {}", "silencieux depuis {}");
@@ -55,7 +49,9 @@ impl Pane for Desk {
             pane.items = items.map(|items| items.items).unwrap_or_default();
             pane.revision += 1;
         });
-        let Some(here) = Here::of(asks.store, asks.thread) else { return };
+        let Some(here) = Here::of(asks.store, asks.thread) else {
+            return;
+        };
         asks.ask::<Self, GetConfig>(MochiParams { agent_id: here.profile.id }, |pane, config, _| {
             pane.budget = config.ok().and_then(|config| config.daily_budget_usd);
             pane.revision += 1;
@@ -79,7 +75,9 @@ impl Pane for Desk {
 
 fn now(rows: &mut Rows, view: &View, here: &Here) {
     let words = view.set.words;
-    let Some(thread) = view.store.thread(here.thread) else { return };
+    let Some(thread) = view.store.thread(here.thread) else {
+        return;
+    };
     let row = Standing::one(view.store, thread);
     if !row.state.is_busy() && row.state != State::Waits && here.is_up() {
         return;
@@ -137,7 +135,7 @@ fn day(rows: &mut Rows, view: &View, here: &Here, budget: Option<f64>) {
 
 /// What it has not finished. All of it is changed in its brain.
 fn open(rows: &mut Rows, view: &View, here: &Here, items: &[Item]) {
-    if items.is_empty() || !rows.section(view.set.words.say(OPEN), items.len()) {
+    if items.is_empty() || !rows.section(view.set.words.say(OPEN_LIST), items.len()) {
         return;
     }
     let theme = view.set.theme;
@@ -168,7 +166,7 @@ fn desk(rows: &mut Rows, view: &View, here: &Here) {
     let (new, rest): (Vec<_>, Vec<_>) = watches.into_iter().partition(|watch| is_new(watch));
     let (done, live): (Vec<_>, Vec<_>) = rest.into_iter().partition(|watch| is_done(watch));
     let none = new.is_empty() && live.is_empty() && done.is_empty();
-    for (name, all) in [(TO_READ, new), (AT_WORK, live), (DONE, done)] {
+    for (name, all) in [(TO_READ, new), (AT_WORK, live), (DONE_ONES, done)] {
         if (none && name == AT_WORK || !all.is_empty()) && rows.section(words.say(name), all.len()) {
             all.iter().for_each(|watch| one(rows, view, here, watch));
             if none {
@@ -256,14 +254,15 @@ fn answers(rows: &mut Rows, view: &View, asked: &Question) {
 }
 
 fn pulled(view: &View, pull: &api::mochis::WatchedPull) -> String {
+    let number = format!("PR #{}", pull.number);
     let state = match (pull.state, pull.checks) {
-        (PullState::Draft, _) => Text(", draft", ", brouillon"),
-        (PullState::Merged, _) => Text(", merged", ", fusionnée"),
-        (PullState::Closed, _) => Text(", closed", ", fermée"),
-        (PullState::Open, None) => Text("", ""),
-        (PullState::Open, Some(Checks::Pending)) => Text(", checks running", ", vérifications en cours"),
-        (PullState::Open, Some(Checks::Passing)) => Text(", checks pass", ", vérifications OK"),
-        (PullState::Open, Some(Checks::Failing)) => Text(", checks failing", ", vérifications en échec"),
+        (PullState::Draft, _) => Text("draft", "brouillon"),
+        (PullState::Merged, _) => Text("merged", "fusionnée"),
+        (PullState::Closed, _) => Text("closed", "fermée"),
+        (PullState::Open, None) => return number,
+        (PullState::Open, Some(Checks::Pending)) => Text("checks running", "vérifications en cours"),
+        (PullState::Open, Some(Checks::Passing)) => Text("checks pass", "vérifications OK"),
+        (PullState::Open, Some(Checks::Failing)) => Text("checks failing", "vérifications en échec"),
     };
-    format!("PR #{}{}", pull.number, view.set.words.say(state))
+    format!("{number}, {}", view.set.words.say(state))
 }

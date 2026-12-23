@@ -72,7 +72,7 @@ impl GitHub {
     }
 }
 
-fn url(number: u32) -> String {
+pub fn url(number: u32) -> String {
     format!("https://github.com/o/r/pull/{number}")
 }
 
@@ -239,18 +239,18 @@ async fn a_review_is_read_in_the_app() {
 }
 
 /// A check that failed.
-fn failed(name: &str) -> Value {
+pub fn failed(name: &str) -> Value {
     let run = json!({ "name": name, "status": "COMPLETED", "conclusion": "FAILURE", "detailsUrl": "https://x/run" });
     json!({ "nodes": [{ "commit": { "statusCheckRollup": { "first": { "totalCount": 1, "nodes": [run] } } } }] })
 }
 
-async fn snooze(core: &Core, thread: ThreadId) {
+pub async fn snooze(core: &Core, thread: ThreadId) {
     let until = api::Time::now() + Duration::from_secs(3600);
     core.ask::<threads::Snooze>(json!({ "threadId": thread, "until": until })).await;
 }
 
 /// Whoever comes back wants to know at once.
-async fn come_back(core: &Core, thread: ThreadId) {
+pub async fn come_back(core: &Core, thread: ThreadId) {
     core.ask::<threads::Snooze>(json!({ "threadId": thread, "until": null })).await;
 }
 
@@ -282,7 +282,7 @@ async fn what_changes_on_github_wakes_whoever_watches_it() {
     for expected in [
         &format!("OPEN #1 Change 1 (work-1 -> main) {}\n", url(1)),
         &format!("watching #1 {}: head aaaaaaa; no checks\nBoite wakes this thread when it changes: end", url(1)),
-        "error: threads.pullRequestReview is not for you to call.",
+        "error: threads.pullRequestReview is not one of the agent's methods: it is for the owner only",
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }

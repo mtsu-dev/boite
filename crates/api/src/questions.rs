@@ -8,8 +8,8 @@ use crate::{
     messages::{Attachment, Kind},
     mochi_settings, none,
     panel::Surface,
-    permissions::ListParams,
     settings::SettingAsk,
+    threads::AboutParams,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -107,7 +107,7 @@ pub struct AnsweredFile {
 methods! {
     /// An agent asks and works on. The answer comes to it as a message.
     Ask = "questions.ask" (AskParams) -> AskAnswer, AGENT;
-    List = "questions.list" (ListParams) -> Vec<Question>, DEVICE | AGENT;
+    List = "questions.list" (AboutParams) -> Vec<Question>, DEVICE | AGENT;
     Answer = "questions.answer" (AnswerParams) -> Done, DEVICE;
     Skip = "questions.skip" (SkipParams) -> Done, DEVICE;
     /// Shows the page of a question, or what the card of a decision has a person look at first.

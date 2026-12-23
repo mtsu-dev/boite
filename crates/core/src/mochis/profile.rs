@@ -1,6 +1,6 @@
 //! What a person says of a mochi: who it is, what it runs on, what it may spend.
 
-use super::{Mochi, household, pass, pictures, put_household, routines, settings, tidy, wakes, words::text};
+use super::{Mochi, household, pass, pictures, put_household, routines, settings, tidy, triggers, wakes, words::text};
 use crate::{
     error::{Error, Result, refuse},
     providers::models,
@@ -231,6 +231,7 @@ pub fn rewrite(tx: &mut Tx, mut mochi: Mochi, own: Draft, config: Option<Config>
     mochi.profile.updated_at = tx.now;
     tx.put(&mochi)?;
     settings::changed(tx, mochi.profile.id)?;
+    tx.then(triggers::files::follow);
     let (own, thread_id) = (&mochi.profile.own, mochi.thread());
     let Some(thread) = tx.find::<Thread>(thread_id)? else { return Ok(mochi.profile) };
     if own.status != Standing::Active {

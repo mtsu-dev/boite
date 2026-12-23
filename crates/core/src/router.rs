@@ -241,13 +241,19 @@ impl App {
     /// Refuses what is not for its caller.
     fn check(&'static self, caller: Caller, route: &Route, (method, params): (&str, Option<&RawValue>)) -> Result<()> {
         if !caller.may(route.callers) {
-            let whom = if caller.is_guest() { "for the owner only" } else { "not for you to call" };
-            refuse!("{method} is {whom}.");
+            if !caller.is_agent() {
+                refuse!({ "method": method }, "{method} is for the owner only");
+            }
+            let guests = route.callers & api::DEVICE != 0;
+            let who = if guests { "the owner and paired devices call it" } else { "it is for the owner only" };
+            refuse!({ "method": method }, "{method} is not one of the agent's methods: {who}");
         }
         route.closed_by.map_or(Ok(()), policy::check)?;
         let Caller::Agent(own) = caller else { return Ok(()) };
-        if named(params) != Some(own) {
-            refuse!("An agent speaks for its own conversation only.");
+        let asked = named(params);
+        if asked != Some(own) {
+            let which = asked.map_or_else(|| "undefined".into(), |id| id.to_string());
+            refuse!({ "method": method, "threadId": asked }, "{method} is for thread {own}, not thread {which}");
         }
         self.read(|view| mochis::refuse_call(view, own, method))
     }

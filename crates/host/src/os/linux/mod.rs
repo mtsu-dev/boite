@@ -3,9 +3,11 @@
 mod changes;
 pub mod desktop;
 pub mod machine;
+mod tree;
 pub mod view;
 
 pub use changes::Changes;
+pub use tree::{Tree, identity};
 
 use super::{Process as Shown, Usage};
 use rustix::process::{Pid, Signal, WaitOptions, getpid, kill_process, set_child_subreaper, waitpid};
@@ -90,6 +92,12 @@ impl Table {
 fn process(pid: i32) -> Option<Process> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     parse(Pid::from_raw(pid)?, &stat)
+}
+
+/// How this run of a program is told from a later one that was given its number: no step of the clock moves it.
+pub fn start_key() -> Option<String> {
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    Some(format!("{}:{}", boot.trim(), process(process::id().cast_signed())?.born))
 }
 
 /// `42 (name) S 1 42 ...`, where the name may hold anything, spaces and parentheses included.
