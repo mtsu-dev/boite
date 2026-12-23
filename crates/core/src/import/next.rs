@@ -1,19 +1,21 @@
 //! The first start in the folder of the Boite that had it before: this core is what that one became.
 //!
-//! Every conversation is on the list before the core serves, with its turns, so nothing looks lost. What was said in it
-//! follows behind, or at once when somebody [asks](super::coming) for it. With the last of its words it goes on where
-//! it was: a prompt that waited is sent, a turn that was cut is taken up, a goal, a workflow or a watch goes on.
+//! Every conversation is on the list before the core serves, with the turns that are under way, so nothing looks lost.
+//! What was said in it follows behind with its other turns, or at once when somebody [asks](super::coming) for it. With
+//! the last of its words it goes on where it was: a prompt that waited is sent, a turn that was cut is taken up, a goal,
+//! a workflow or a watch goes on.
 //!
 //! Each of these is one change, and the [mark](super::mark) of a conversation says how far it is. So a core that stops
 //! anywhere goes on from there, and a disk that is full only makes the rest wait.
 
-use super::{DONE, Old, is_due, mark, moved, rows};
+use super::{DONE, Old, came, mark, moved, rows};
 use crate::{
     error::{Result, log, refuse},
-    messages, mochis, projects,
-    store::Tx,
-    threads, titles, transcripts,
+    messages, mochis,
+    store::{Db, Tx},
+    team, threads, titles, transcripts,
     turns::{self, Arrival},
+    update,
 };
 use api::{
     ThreadId, Time, TurnId,
@@ -31,8 +33,10 @@ use std::{
 pub const OUTLINE: Time = Time(0);
 /// How many of them one change writes.
 const OUTLINES: usize = 200;
-/// What the disk keeps free for everything else.
+/// What the disk keeps free for everything else, whoever asks.
 const ROOM: u64 = 200 << 20;
+/// What it keeps free, or a twentieth of it if that is more, from what nobody waits for.
+const SPARE: u64 = 5 << 30;
 /// How long it rests when it cannot go on by itself.
 const PAUSE: Duration = Duration::from_secs(60);
 /// What was under way is taken up without asking anybody if that Boite ended this recently.
@@ -94,6 +98,7 @@ struct Cut {
 /// A conversation without its words.
 struct Outline {
     thread: Thread,
+    /// Those under way.
     turns: Vec<Turn>,
     mochi: Option<mochis::Former>,
     /// The conversation it was deleted with, and when.
@@ -133,10 +138,12 @@ impl Old {
         let ids = self.ids()?;
         let trash = self.beside::<Deleted>("a conversation in the trash", rows::TRASH, [])?;
         let trash = trash.into_iter().map(|gone| (gone.0, gone)).collect::<HashMap<_, _>>();
+        let first = self.beside::<Option<String>>("what was under way", rows::UNDER_WAY, [])?;
+        let first = first.iter().flatten().filter_map(|id| id.parse().ok()).collect::<HashSet<ThreadId>>();
         for some in ids.chunks(OUTLINES) {
             let mut outlines = vec![];
             for id in some {
-                match self.outline(*id, trash.get(id)) {
+                match self.outline(*id, trash.get(id), first.contains(id)) {
                     Ok(outline) => outlines.extend(outline),
                     Err(error) => self.stays(id, error.into_anyhow())?,
                 }
@@ -146,7 +153,6 @@ impl Old {
             }
             self.app.write(|tx| outlines.into_iter().try_for_each(|outline| outline.write(tx)))?;
         }
-        self.app.write(threads::tidy)?;
         // It erases these when it ends, unless it had no time to.
         let private = "SELECT json_array(account_id, session_id) FROM threads
             WHERE coalesce(incognito, 0) AND session_id IS NOT NULL";
@@ -158,29 +164,22 @@ impl Old {
         let left = "SELECT substr(id, 10) FROM documents WHERE id LIKE 'imported:thr%' AND data = '0'";
         let left = self.app.read(|view| view.all(left, [], |row| row.get(0)))?;
         let left = left.into_iter().collect::<HashSet<ThreadId>>();
-        let first = self.rows::<String>(rows::UNDER_WAY, [])?;
-        let first = first.iter().filter_map(|id| id.parse().ok()).collect::<HashSet<ThreadId>>();
         let mut order = ids.into_iter().filter(|id| left.contains(id)).collect::<Vec<_>>();
         // The others stay as they were: those that a person sees first, first.
         order.sort_by_key(|id| !first.contains(id));
         log!(Info, "import: the words of {} conversations are to come", order.len());
-        self.app.coming.expect(order);
+        self.app.coming.expect(order, first);
         Ok(())
     }
 
-    fn outline(&self, id: ThreadId, trash: Option<&Deleted>) -> Result<Option<Outline>> {
+    fn outline(&self, id: ThreadId, trash: Option<&Deleted>, is_under_way: bool) -> Result<Option<Outline>> {
         let Some(mut thread) = self.thread(id)? else { return Ok(None) };
-        if !self.app.read(|view| is_due(view, id, moved(view, id)?, thread.updated_at))? {
+        if !self.app.read(|view| is_next(view, id, thread.updated_at, trash.is_some()))? {
             return Ok(None);
         }
-        let mut turns = self.turns(&thread)?;
-        for turn in &mut turns {
-            if let Some(was) = self.left.cut.get(&turn.id).filter(|_| trash.is_none()) {
-                (turn.status, turn.finished_at, turn.error) = (*was, None, None);
-            }
-        }
-        let active = turns.iter().find(|turn| matches!(turn.status, TurnStatus::Running | TurnStatus::Queued));
-        if let Some(turn) = active {
+        let mut turns = if is_under_way && trash.is_none() { self.turns_left(&thread)? } else { vec![] };
+        turns.retain(|turn| matches!(turn.status, TurnStatus::Running | TurnStatus::Queued));
+        if let Some(turn) = turns.first() {
             let is_running = turn.status == TurnStatus::Running;
             thread.status = if is_running { ThreadStatus::Running } else { ThreadStatus::Queued };
             thread.running_since = turn.started_at.filter(|_| is_running);
@@ -200,29 +199,67 @@ impl Old {
         Ok(Some(Outline { thread, turns, mochi, trash: trash.map(|(_, root, at, _)| (*root, *at)) }))
     }
 
-    /// Brings in what was said in every conversation, on a thread of its own. Says how many came.
-    pub(super) fn follow(&self) -> Result<usize> {
-        self.spent()?;
-        projects::find_icons(self.app)?;
-        let mut brought = 0;
-        while let Some(id) = self.app.coming.next() {
-            match self.room().and_then(|()| self.arrive(id)) {
-                Ok(()) => brought += 1,
-                Err(error) => {
-                    let why = error.problem().message;
-                    log!("import: it stopped, and tries again in a minute: {:?}", error.into_anyhow());
-                    self.app.coming.stop(id, why, PAUSE);
-                }
+    /// The turns of a conversation. Those that were cut when that Boite ended are under way again.
+    fn turns_left(&self, thread: &Thread) -> Result<Vec<Turn>> {
+        let mut turns = self.turns(thread)?;
+        for turn in &mut turns {
+            if let Some(was) = self.left.cut.get(&turn.id) {
+                (turn.status, turn.finished_at, turn.error) = (*was, None, None);
             }
         }
-        self.archive()?;
+        Ok(turns)
+    }
+
+    /// Brings in what was said in every conversation, on a thread of its own. Says how many came.
+    pub(super) fn follow(&self) -> Result<usize> {
+        let coming = &self.app.coming;
+        let (mut brought, mut has_others, mut is_told) = (0, false, false);
+        loop {
+            let has_spare = self.has_spare();
+            if let Some(id) = coming.next(has_spare) {
+                match self.room().and_then(|()| self.arrive(id)) {
+                    Ok(()) => brought += 1,
+                    Err(error) => {
+                        let why = error.problem().message;
+                        log!("import: it stopped, and tries again in a minute: {:?}", error.into_anyhow());
+                        coming.stop(id, why);
+                        coming.rest(PAUSE);
+                    }
+                }
+                continue;
+            }
+            // Nobody waits for these, so they hold up no conversation.
+            has_others = has_others || self.others();
+            if has_others && coming.is_empty() {
+                break;
+            }
+            if !has_spare && !is_told {
+                log!("import: the disk is nearly full: the other conversations come once it has room, or when opened");
+                is_told = true;
+            }
+            coming.rest(PAUSE);
+        }
+        self.app.write(threads::tidy)?;
         let whole = self.whole()?;
         self.app.write(|tx| tx.put_document(DONE, &whole))?;
         Ok(brought)
     }
 
+    /// What was spent in conversations that are gone, and those that were packed. Whether all of it is here.
+    fn others(&self) -> bool {
+        let done = self.spent().and_then(|()| self.archive());
+        done.inspect_err(|error| log!("import: not all is here, and it tries again in a minute: {error:?}")).is_ok()
+    }
+
+    /// Whether the disk has room for what nobody waits for.
+    fn has_spare(&self) -> bool {
+        let chosen = update::debug("BOITE_SPARE_DISK").and_then(|bytes| bytes.parse().ok());
+        let spare = |total: u64| chosen.unwrap_or(SPARE.max(total / 20));
+        host::room(&self.app.dir).is_none_or(|(free, total)| free >= spare(total))
+    }
+
     fn room(&self) -> Result<()> {
-        if host::room(&self.app.dir).is_some_and(|free| free < ROOM) {
+        if host::room(&self.app.dir).is_some_and(|(free, _)| free < ROOM) {
             refuse!(
                 "The disk is full, so what was said before in your conversations cannot come in. Free {} MB, and it does.",
                 ROOM >> 20
@@ -239,28 +276,60 @@ impl Old {
         for helper in self.rows::<ThreadId>(rows::HELPERS, [id])? {
             self.arrive(helper)?;
         }
-        if let Err(error) = self.bring(id) {
+        let turns = match self.all_turns(id) {
+            Ok(turns) => turns,
+            Err(error) => self.stays(format!("a turn of {id}"), error.into_anyhow()).map(|()| vec![])?,
+        };
+        if let Err(error) = self.bring(id, &turns) {
             self.stays(id, error.into_anyhow())?;
             // Without the rest, but not at work for ever.
-            self.app.write(|tx| self.came_in(tx, id))?;
+            self.app.write(|tx| self.came_in(tx, id, &turns))?;
         }
         self.app.coming.arrived(id);
         Ok(())
     }
 
-    fn bring(&self, id: ThreadId) -> Result<()> {
+    /// The turns of a conversation, and of those that worked for it and are still to come: they are shown with it, and
+    /// what each was asked.
+    fn all_turns(&self, id: ThreadId) -> Result<Vec<Turn>> {
+        let mut children = self.rows::<ThreadId>(rows::CHILDREN, [id])?;
+        children.retain(|child| self.app.coming.is_left(*child));
+        let given = children.iter().map(|child| Ok((*child, self.given(*child)?))).collect::<Result<Vec<_>>>()?;
+        if !given.is_empty() {
+            self.app.write(|tx| given.into_iter().try_for_each(|(id, given)| team::take_over(tx, id, None, given)))?;
+        }
+        let mut turns = vec![];
+        for id in [id].into_iter().chain(children) {
+            if let Some(thread) = self.thread(id)? {
+                turns.extend(self.turns_left(&thread)?);
+            }
+        }
+        Ok(turns)
+    }
+
+    fn bring(&self, id: ThreadId, turns: &[Turn]) -> Result<()> {
         self.app.write(|tx| messages::remove_former(tx, id))?;
         self.all_said(id)?;
         let thread = self.app.read(|view| view.find::<Thread>(id))?;
         let beside = thread.map(|thread| self.what_is_beside(&thread)).transpose()?;
         self.app.write(|tx| {
             beside.map_or(Ok(()), |beside| beside.take_over(tx, id))?;
-            self.came_in(tx, id)
+            self.came_in(tx, id, turns)
         })
     }
 
     /// The change that has the last of a conversation. One that is in the trash has nothing to go on with.
-    fn came_in(&self, tx: &mut Tx, id: ThreadId) -> Result<()> {
+    fn came_in(&self, tx: &mut Tx, id: ThreadId, turns: &[Turn]) -> Result<()> {
+        for turn in turns {
+            if tx.find::<Turn>(turn.id)?.is_some() {
+                // It is under way, and came with the row.
+            } else if turn.finished_at.is_none() && tx.find::<Thread>(turn.thread_id)?.is_none() {
+                let finished_at = turn.started_at.or(Some(turn.queued_at));
+                tx.put(&Turn { status: TurnStatus::Stopped, finished_at, ..turn.clone() })?;
+            } else {
+                tx.put(turn)?;
+            }
+        }
         let (thread, now) = (tx.find::<Thread>(id)?, tx.now);
         tx.put_document(&mark(id), &thread.as_ref().map_or(now, |thread| thread.updated_at))?;
         if thread.is_none_or(|thread| thread.archived) {
@@ -273,7 +342,9 @@ impl Old {
         });
         let Left { is_recent, is_closed, .. } = self.left;
         titles::consider(tx, id)?;
-        turns::came_in(tx, id, Arrival { is_recent, is_closed, retry })
+        turns::came_in(tx, id, Arrival { is_recent, is_closed, retry })?;
+        // What it was yet to be told waited for it to be here.
+        mochis::of_thread(tx, id)?.map_or(Ok(()), |mochi| mochis::consider(tx, mochi.profile.id))
     }
 
     /// Between two steps of a conversation: another that somebody waits for goes first.
@@ -289,15 +360,30 @@ impl Outline {
     fn write(self, tx: &mut Tx) -> Result<()> {
         let Self { thread, turns, mochi, trash } = self;
         let id = thread.id;
-        for turn in turns {
-            let status = if trash.is_some() && turn.finished_at.is_none() { TurnStatus::Stopped } else { turn.status };
-            tx.put(&Turn { status, ..turn })?;
-        }
         match trash {
-            None => tx.put(&thread)?,
+            None => threads::take_over(tx, &thread)?,
             Some((root, at)) => threads::take_over_deleted(tx, &thread, root, at)?,
         }
+        // Those of a conversation that went on there come once more, with its words.
+        tx.execute("DELETE FROM turns WHERE thread = ?1", [id])?;
+        turns.iter().try_for_each(|turn| tx.put(turn))?;
         mochi.map_or(Ok(()), |mochi| mochis::take_over(tx, mochi, true))?;
         tx.put_document(&mark(id), &OUTLINE)
     }
+}
+
+/// Whether the row of a conversation is to come in: it never did, or something became of it there, and nothing here.
+/// That Boite changed it last at `there`, and has it in the trash or not.
+fn is_next(db: &Db, id: ThreadId, there: Time, is_deleted: bool) -> Result<bool> {
+    let Some(came) = came(db, id)? else { return Ok(true) };
+    let trash = "SELECT data ->> 'updatedAt', at FROM trash WHERE id = ?1";
+    let trash = db.all(trash, [id], |row| Ok((row.get::<_, Time>(0)?, row.get::<_, Time>(1)?)))?.pop();
+    let (here, is_untouched) = match (moved(db, id)?, trash) {
+        // One that came in the trash has the time at which it did.
+        (Some(here), _) => (here, came == here),
+        (None, Some((here, deleted))) => (here, deleted <= came),
+        // It was erased here.
+        (None, None) => return Ok(false),
+    };
+    Ok((came == OUTLINE || is_untouched) && (here < there || is_deleted != trash.is_some()))
 }

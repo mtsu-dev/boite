@@ -25,14 +25,14 @@ mod rows;
 mod servers;
 mod starting;
 
-pub use coming::{Coming, is_coming};
-pub use machine::push_keys;
+pub use coming::{Coming, holds, is_coming};
+pub use machine::keys;
 
 use crate::{
     App,
     error::{Error, Result, log, refuse},
     messages::remove_all,
-    speech,
+    projects, speech,
     store::{Db, Tx},
     turns,
 };
@@ -113,7 +113,7 @@ impl Old {
     /// to do when all of it is here.
     pub fn open(app: &'static App, Import { folder, mode }: Import) -> Result<Option<Self>> {
         let path = folder.join(JOURNAL);
-        let (goes_on, is_known) = (mode == Mode::Next, app.read(|view| came(view, "settings"))?.is_some());
+        let (goes_on, is_known) = (mode == Mode::Next, app.read(|view| is_here(view))?);
         let db = match open(&path) {
             Ok(Some(db)) => db,
             // The Boite that made it never began.
@@ -121,10 +121,10 @@ impl Old {
             Ok(None) => refuse!("{} is empty.", path.display()),
             // The person works here already, and has most of it.
             Err(error) if goes_on && is_known => {
-                log!("import: {} cannot be read any more: {error:?}", path.display());
+                log!("import: it goes on without that journal: {error:?}");
                 return Ok(None);
             }
-            Err(error) => refuse!("{} cannot be read: {}", path.display(), error.into_anyhow()),
+            Err(error) => return Err(error),
         };
         let (accounts, projects, left, gone) = Default::default();
         let (logged, said, unread, starting) = Default::default();
@@ -218,7 +218,7 @@ impl Old {
             // The first is what SQLite says of a text that is not JSON.
             // A damaged page has a few rows, and the others are as good as ever.
             Some(rusqlite::Error::SqliteFailure(error, _)) => {
-                matches!(error.code, ErrorCode::Unknown | ErrorCode::DatabaseCorrupt)
+                matches!(error.code, ErrorCode::Unknown | ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
             }
             _ => !error.downcast_ref::<io::Error>().is_some_and(is_full),
         };
@@ -237,9 +237,20 @@ impl Old {
     pub fn start(mut self) -> Result<()> {
         self.starting = None;
         // What goes on once it is here is work for the threads of the core.
-        let core = Handle::current();
+        let (app, core) = (self.app, Handle::current());
+        if self.goes_on() {
+            let core = core.clone();
+            // A project on a disk that does not answer holds up nothing else.
+            let find = move || {
+                let _core = core.enter();
+                if let Err(error) = projects::find_icons(app) {
+                    log!("import: the marks of the projects: {error:?}");
+                }
+            };
+            Builder::new().name("icons".into()).spawn(find)?;
+        }
         let bring = move || {
-            let _core = core.enter();
+            let (_core, _bringing) = (core.enter(), app.coming.begins());
             let started = Instant::now();
             let conversations = if self.goes_on() { self.follow() } else { self.conversations() };
             match conversations {
@@ -334,14 +345,25 @@ type Whole = (i64, String);
 
 /// None for one that nothing was ever written in.
 fn open(path: &Path) -> Result<Option<Connection>> {
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    db.busy_timeout(Duration::from_secs(5))?;
-    match db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? {
-        0 => return Ok(None),
-        version @ 1..OLDEST => refuse!("it is of a Boite too old for this one ({version}). Update that one first."),
-        _ => older::complete(&db)?,
+    let open = || {
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        match db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? {
+            0 => return Ok(None),
+            version @ 1..OLDEST => refuse!("it is of a Boite too old for this one ({version}). Update that one first."),
+            _ => older::complete(&db)?,
+        }
+        Ok(Some(db))
+    };
+    match open() {
+        Err(error) => refuse!("{} cannot be read: {}", path.display(), Error::into_anyhow(error)),
+        open => open,
     }
-    Ok(Some(db))
+}
+
+/// Whether the machine is here, for a person who works here since.
+fn is_here(db: &Db) -> Result<bool> {
+    Ok(came(db, "settings")?.is_some())
 }
 
 /// The document that says up to when something came in. It outlives that: what a person removed here does not come back.

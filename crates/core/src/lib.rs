@@ -112,8 +112,8 @@ use error::{Error, Result};
 use find::Names;
 use host::{Host, Status};
 use hub::Hub;
-use import::{Coming, Import, Mode, Old};
-use keys::{Former, Keys};
+use import::{Coming, Import, Old};
+use keys::Keys;
 use parking_lot::Mutex;
 use prices::Prices;
 use providers::Providers;
@@ -228,12 +228,10 @@ impl App {
         let store = Store::open(&dir.join("boite.db")).map_err(Error::into_anyhow)?;
         // Whoever knows this core by its key would not know it by another.
         let known = "SELECT 1 FROM sessions UNION ALL SELECT 1 FROM documents WHERE id = 'group' AND data <> 'null'";
-        let is_known = store.reader().and_then(|db| db.one::<i64>(known, [])).map_err(Error::into_anyhow)?;
-        let is_known = is_known.is_some();
-        // In its own folder this core may be known already, or the first to need a name.
-        let before = import.filter(|import| import.mode == Mode::Machine || import.mode == Mode::Next && !is_known);
-        let before = before.map(|it| (it.mode, Former::read(it.folder, import::push_keys(it.folder))));
-        let before = before.map(|(mode, it)| if mode == Mode::Machine { it.named() } else { Ok(it) }).transpose()?;
+        let here = store.reader().map_err(Error::into_anyhow)?;
+        let is_known = here.one::<i64>(known, []).map_err(Error::into_anyhow)?.is_some();
+        let before = import.map(|import| import::keys(import, &here, is_known)).transpose()?.flatten();
+        drop(here);
         let keys = Keys::load(dir, before, is_known)?;
         let (host, survivors) = Host::hold(dir, program).await?;
         let app: &'static Self = Box::leak(Box::new(Self {

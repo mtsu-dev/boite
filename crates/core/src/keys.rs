@@ -107,23 +107,36 @@ pub struct Former {
 }
 
 impl Former {
-    /// Its files have them between two lines, and its journal those that push services know, `push`.
-    pub fn read(folder: &Path, push: Option<(String, String)>) -> Self {
-        let read = |name: &str| -> Result<String> {
-            let text = fs::read_to_string(folder.join(name))?;
-            Ok(text.lines().filter(|line| !line.starts_with('-')).collect())
+    /// Its files have them between two lines, and its journal those that push services know, `push`. One that is not
+    /// there is none. One that makes no sense is not: this core would be another machine for good.
+    pub fn read(folder: &Path, push: Option<(String, String)>) -> Result<Self> {
+        let read = |name: &str, key: fn(String) -> Result<String>| {
+            let path = folder.join(name);
+            let text = match fs::read_to_string(&path) {
+                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+                text => text.map_err(Into::into),
+            };
+            let key = text.and_then(|text| key(text.lines().filter(|line| !line.starts_with('-')).collect()));
+            key.map(Some).with_context(|| {
+                format!(
+                    "{} cannot be read. Other devices and machines know this one by it: put it right, or move it away \
+                     and pair them again.",
+                    path.display()
+                )
+            })
         };
-        let own = read("coordination-key.pem").and_then(|own| pair(&own).map(|_| own));
+        let own = read("coordination-key.pem", |own| pair(&own).map(|_| own))?;
         // Its last 32 bytes, after what says which kind it is.
-        let sealed = read("group-box-key.pem").and_then(|key| Ok(BASE64.decode(key)?));
-        let sealed = sealed.ok().and_then(|key| key.last_chunk::<32>().map(|key| BASE64.encode(key)));
+        let last = |key| Ok(BASE64.encode(BASE64.decode(key)?.last_chunk::<32>().context("a torn key")?));
+        let sealed = read("group-box-key.pem", last)?;
+        // Nobody can put these right in a journal. Each device asks for its notifications again.
         let push = push.and_then(|(public, private)| {
             let (public, private) = (BASE64_URL.decode(public).ok()?, BASE64_URL.decode(private).ok()?);
             let whole = [&P256[..], &private, &P256_PUBLIC, &public].concat();
             EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &whole, &SystemRandom::new()).ok()?;
             Some(BASE64.encode(whole))
         });
-        Self { own: own.ok(), sealed, push }
+        Ok(Self { own, sealed, push })
     }
 
     /// That machine and no other.

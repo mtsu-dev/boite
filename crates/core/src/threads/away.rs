@@ -125,7 +125,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
         if incognito {
             erase(tx, id)?;
         } else {
-            take_over(tx, &thread, root, now)?;
+            put_away(tx, &thread, root, now)?;
         }
         tx.remove::<Thread>(id)?;
         tx.then(move |app| drop(app.asides.lock().remove(&id)));
@@ -142,9 +142,24 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
 }
 
 /// Puts a conversation in the trash, with the one it was deleted with.
-pub fn take_over(tx: &mut Tx, thread: &Thread, root: ThreadId, at: Time) -> Result<()> {
+fn put_away(tx: &mut Tx, thread: &Thread, root: ThreadId, at: Time) -> Result<()> {
     let sql = "INSERT INTO trash (id, data, root, at) VALUES (?1, ?2, ?3, ?4)";
     tx.execute(sql, (thread.id, serde_json::to_string(thread)?, root, at)).map(drop)
+}
+
+/// Puts a conversation of the Boite before this one on the list. It may have been deleted there when it last came.
+pub fn take_over(tx: &mut Tx, thread: &Thread) -> Result<()> {
+    tx.execute("DELETE FROM trash WHERE id = ?1", [thread.id])?;
+    tx.put(thread)
+}
+
+/// Puts one in the trash. It may have been on the list when it last came.
+pub fn take_over_deleted(tx: &mut Tx, thread: &Thread, root: ThreadId, at: Time) -> Result<()> {
+    if tx.find::<Thread>(thread.id)?.is_some() {
+        delete(tx, thread.id)?;
+    }
+    tx.execute("DELETE FROM trash WHERE id = ?1", [thread.id])?;
+    put_away(tx, thread, root, at)
 }
 
 /// Every incognito conversation leaves with its core.
@@ -183,8 +198,9 @@ pub fn restore(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<
 /// deleted one leaves that way.
 pub fn tidy(tx: &mut Tx) -> Result<()> {
     let settings = settings(tx)?;
-    let is_packed = settings.transcript_storage.is_some();
-    let forgets = if is_packed { 0 } else { settings.thread_deletion_retention_days.0 };
+    // Which files of an agent another conversation goes on from is known once all of them are here.
+    let keeps = settings.transcript_storage.is_some() || !tx.app.coming.is_empty();
+    let forgets = if keeps { 0 } else { settings.thread_deletion_retention_days.0 };
     type Leave = fn(&mut Tx, Vec<ThreadId>) -> Result<()>;
     let kinds: [(u32, &str, Leave); 2] = [
         (

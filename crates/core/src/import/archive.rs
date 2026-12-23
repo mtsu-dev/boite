@@ -1,5 +1,5 @@
 //! The conversations that the old Boite packed. They are read where they are, under one more name: nothing is copied
-//! where the disk allows that, and nothing is taken from it.
+//! where the disk allows that, and nothing is taken from it. Each comes once: what a person erases here stays away.
 
 use super::{Old, came, is_new};
 use crate::{
@@ -24,26 +24,34 @@ const FILES: &str = "
     FROM blob_refs JOIN blobs USING (sha256) WHERE thread_id = ?1";
 
 impl Old {
-    /// Brings in all of them, once.
+    /// Brings in those that never came.
     pub(super) fn archive(&self) -> Result<()> {
-        const WHAT: &str = "archive";
         let index = self.folder.join("transcripts/index.db");
-        if !index.is_file() || self.app.read(|view| came(view, WHAT))?.is_some() {
+        if !index.is_file() {
             return Ok(());
         }
-        let db = Connection::open_with_flags(&index, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        for (id, about) in all(&db, PACKED, [], about)? {
-            if let Err(error) = self.pack(&db, &id, about) {
-                self.stays(format!("what was packed of {id}"), error.into_anyhow())?;
-            }
-        }
-        self.app.write(|tx| is_new(tx, WHAT)).map(drop)
+        self.packs(&index).or_else(|error| self.stays("what was packed", error.into_anyhow()))
     }
 
-    fn pack(&self, db: &Connection, id: &str, about: About) -> Result<()> {
-        // What no conversation named begins with a word of its own there.
-        let name = id.replace(':', "-");
-        let folder = self.app.dir.join("packed").join(&name);
+    fn packs(&self, index: &Path) -> Result<()> {
+        let db = Connection::open_with_flags(index, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        for (id, about) in all(&db, PACKED, [], about)? {
+            // What no conversation named begins with a word of its own there.
+            let name = id.replace(':', "-");
+            let mark = format!("packed:{name}");
+            if self.app.read(|view| came(view, &mark))?.is_some() {
+                continue;
+            }
+            match self.pack(&db, &id, &name, about) {
+                Ok(()) => drop(self.app.write(|tx| is_new(tx, &mark))?),
+                Err(error) => self.stays(format!("what was packed of {id}"), error.into_anyhow())?,
+            }
+        }
+        Ok(())
+    }
+
+    fn pack(&self, db: &Connection, id: &str, name: &str, about: About) -> Result<()> {
+        let folder = self.app.dir.join("packed").join(name);
         // This core has packed more of it since, and knows of both.
         if folder.join(transcripts::ABOUT).exists() {
             return Ok(());
@@ -63,7 +71,7 @@ impl Old {
         }
         let failures = all(db, FAILURES, [id], |row| {
             Ok(api::transcripts::Failure {
-                thread_id: name.clone(),
+                thread_id: name.into(),
                 session_id: row.get(0)?,
                 line: row.get::<_, i64>(1)?.unsigned_abs(),
                 at: row.get(2)?,
@@ -73,7 +81,7 @@ impl Old {
             })
         })?;
         let sessions = sessions.into_iter().map(|(_, session)| session).collect();
-        transcripts::take_over(self.app, &name, About { sessions, ..about }, failures)
+        transcripts::take_over(self.app, name, About { sessions, ..about }, failures)
     }
 }
 
@@ -105,8 +113,36 @@ fn all<T>(
 /// Gives a file a second name. A disk that knows no such thing gets a copy, and one that is gone there is left out.
 fn share(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir_all(to.parent().unwrap_or(to))?;
-    match fs::hard_link(from, to).or_else(|_| if to.exists() { Ok(()) } else { fs::copy(from, to).map(drop) }) {
+    match fs::hard_link(from, to).or_else(|_| if to.exists() { Ok(()) } else { copy(from, to) }) {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         done => done,
+    }
+}
+
+/// Under its name a file is whole, wherever a copy was cut.
+fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    let mut part = to.as_os_str().to_owned();
+    part.push(".part");
+    fs::copy(from, &part)?;
+    fs::rename(part, to)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_that_was_cut_is_not_taken_for_a_file() {
+        let folder = std::env::temp_dir().join(format!("boite-cut-{}", std::process::id()));
+        let to = folder.join("one.jsonl.zst");
+        // It opens, has no second name on another disk, and cannot be read from its start.
+        let cut = Path::new("/proc/self/mem");
+        for _ in 0..2 {
+            assert!(share(cut, &to).is_err() && !to.exists(), "half a file is none");
+        }
+        fs::write(folder.join("whole"), "all of it").unwrap();
+        copy(&folder.join("whole"), &to).unwrap();
+        assert_eq!(fs::read_to_string(&to).unwrap(), "all of it", "over what was left of the last try");
+        fs::remove_dir_all(folder).unwrap();
     }
 }
