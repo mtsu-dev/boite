@@ -6,7 +6,7 @@ use std::mem::take;
 
 /// The call without all that is no change of a file.
 pub fn only(mut call: Tool) -> Tool {
-    let (input, output, typed) = (call.input.take(), call.output.take(), call.input_text.take());
+    let (input, output, typed) = (call.input.take(), call.output.take(), call.input_text.take().flatten());
     let mut documents = take(&mut call.documents);
     let bare = Tool { deed: None, lines: None, summary: None, user_run: None, ..call };
     if bare.status != ToolStatus::Done {

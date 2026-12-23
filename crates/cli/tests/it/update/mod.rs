@@ -208,7 +208,7 @@ async fn a_turn_runs_through_an_update() {
     let messages = core.messages(thread.id).await;
     let said: Vec<_> = messages.iter().filter(|message| message.head.role == Role::Assistant).collect();
     let said: Vec<_> = said.iter().map(|message| crate::core::words(&message.parts)).collect();
-    assert_eq!(said, [format!("{words}\nyes\n"), "and then this\n".into()], "every word, once");
+    assert_eq!(said, [format!("{words}\nyes\n"), "and then this".into()], "every word, once");
     core.stop().await;
 }
 

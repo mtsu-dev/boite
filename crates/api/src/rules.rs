@@ -2,7 +2,6 @@
 //! address without the page it was copied from, a list without its repeats.
 
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
-use serde_json::Value;
 use std::net::{IpAddr, Ipv6Addr};
 
 /// A whole number between two others.
@@ -52,8 +51,8 @@ pub fn here<'de, T: Deserialize<'de>, D: Deserializer<'de>>(from: D) -> Result<O
 }
 
 /// `field?: unknown`, where `null` is a value like the others.
-pub fn some<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Error> {
-    Value::deserialize(from).map(Some)
+pub fn some<'de, T: Deserialize<'de>, D: Deserializer<'de>>(from: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(from).map(Some)
 }
 
 /// A text that is as good as none when nothing is written in it.

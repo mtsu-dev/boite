@@ -177,7 +177,7 @@ async fn an_agent_asks_for_a_setting_and_a_person_decides() {
         "\nchange: discordPresence false -> true\n",
         "error: A card about warmProcessMinutes already waits in this conversation.\n",
         "error: shortAnswers is already true.\n",
-        "error: agentCpuCapPercent: expected a whole number between 0 and 100",
+        "error: agentCpuCapPercent: expected a whole number between 0 and 100\n",
         "error: quotaOrder is not a setting an agent may ask about. Those are asyncQuestions, ",
         "\ncard: opens Settings at machines#updates\n",
         "error: vault is not a page of the settings.",

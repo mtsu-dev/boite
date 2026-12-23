@@ -208,7 +208,7 @@ impl Run {
             }
             (Event::Progress { phase, detail }, _) => {
                 if phase == Phase::Thinking && self.is_answering() {
-                    self.settle(tx)?;
+                    self.settle(tx, true)?;
                 }
                 self.is_at(tx, phase, detail);
                 Ok(())
