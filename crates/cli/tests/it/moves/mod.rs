@@ -125,8 +125,10 @@ impl Machine {
 /// Two machines of a group with the same project, the first with a conversation at work in a worktree.
 async fn pair(from: bool, to: bool) -> Option<(Machine, Machine, Thread)> {
     let (mut near, mut far) = (Machine::start(from).await?, Machine::start(to).await?);
+    // On Windows, git gives the files it knows the line endings of the machine they come to.
     let project = repository(&near.folder);
-    git(far.folder.path(), &["clone", "-q", &project.to_string_lossy(), "project"]);
+    git(&project, &["config", "core.autocrlf", "false"]);
+    git(far.folder.path(), &["clone", "-q", "-c", "core.autocrlf=false", &project.to_string_lossy(), "project"]);
     let path = far.project();
     far.core.ask::<api::projects::Add>(json!({ "path": path })).await;
     (near.id, far.id) = join(&mut near.core, &mut far.core).await;
