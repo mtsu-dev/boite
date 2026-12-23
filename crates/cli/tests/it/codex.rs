@@ -72,6 +72,9 @@ fn free_shell(command: &str) -> Say {
     Say::Call("exec_command", ask)
 }
 
+/// A newer model is given its tools elsewhere, and the stage would take its requests for some on the side.
+const OLDER: &str = "gpt-5.5";
+
 /// A conversation that runs whatever it wants.
 pub async fn free_thread(core: &Core, folder: &Folder) -> Thread {
     let thread = core.thread_with(folder, "codex").await;
@@ -144,8 +147,7 @@ async fn codex_edits_asks_and_changes_its_ways() {
 
     let process = set.folder.agent();
     let to = PermissionMode::Default;
-    let other = core.other_model(&thread).await;
-    core.change(thread.id, json!({ "permissionMode": to, "model": other, "effort": "high" })).await;
+    core.change(thread.id, json!({ "permissionMode": to, "model": OLDER, "effort": "high" })).await;
     let turn = core.prompt(thread.id, "ask").await;
     core.decide(Decision::Allow).await;
     core.decide(Decision::Deny).await;
@@ -163,7 +165,7 @@ async fn codex_edits_asks_and_changes_its_ways() {
     assert_eq!(calls[1].0, ToolStatus::Denied);
     assert!(set.stage.heard().contains(r#"{\"answers\":[\"B\"]}"#), "{}", set.stage.heard());
     let asked = set.stage.asked().pop().unwrap();
-    assert_eq!((&asked["model"], &asked["reasoning"]["effort"]), (&json!(other), &json!("high")));
+    assert_eq!((&asked["model"], &asked["reasoning"]["effort"]), (&json!(OLDER), &json!("high")));
     assert_eq!(set.folder.agent(), process, "the process that was there goes on");
     core.stop().await;
 }
@@ -377,8 +379,7 @@ async fn a_mochi_goes_without_the_hooks_and_the_pages_of_its_person() {
     set_up(&set);
     let mut core = set.core().await;
     let own = core.thread_with(&set.folder, "codex").await;
-    // A newer model is given its tools elsewhere, and the stage would take its requests for some on the side.
-    let own = core.change(own.id, json!({ "model": "gpt-5.5" })).await;
+    let own = core.change(own.id, json!({ "model": OLDER })).await;
     let turn = core.prompt(own.id, "Hello").await;
     core.done(turn.id).await;
 

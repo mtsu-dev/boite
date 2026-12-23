@@ -75,6 +75,9 @@ async fn an_agent_that_is_ready_follows_what_is_chosen() {
     // Claude Code can be told of a model, and not to go back to its own.
     let other = scene.core.other_model(&scene.thread).await;
     scene.core.change(thread, json!({ "model": other })).await;
+    let runs_on = "SELECT coalesce(data -> 'session' ->> 'model', '') FROM runs";
+    let model = || scene.folder.journal().query_row(runs_on, (), |row| row.get::<_, String>(0)).unwrap();
+    soon("it is told of the model", async || model() == other).await;
     scene.core.change(thread, json!({ "model": null })).await;
     let is_another = async || at_work(&scene.folder, thread) == 1 && scene.folder.agent() != first;
     soon("another one is ready", is_another).await;
