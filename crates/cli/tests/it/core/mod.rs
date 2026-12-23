@@ -228,7 +228,10 @@ impl Core {
                 }
             }
         };
-        timeout(PATIENCE, heard).await.unwrap_or_else(|_| panic!("no {} came", E::NAME))
+        match timeout(PATIENCE, heard).await {
+            Ok(event) => event,
+            Err(_) => panic!("no {} came{}", E::NAME, self.standing().await),
+        }
     }
 
     /// Everything that was said until now.

@@ -159,7 +159,7 @@ async function cross(release: Release): Promise<string> {
     must(refusal === '' && now !== old, `it says "${refusal}" and runs ${now}, after ${old}`);
     const status = await server.ask((client) => client.call('core.updateStatus', {}));
     must(status.mode === 'systemd', `the next update is not its own to make: ${status.mode}`);
-    const found = await written(server);
+    must(await written(server) === 1, 'it lost the conversation');
     // Going back is the old program on the same folder.
     await server.stop();
     copyFileSync(from, `${server.install}/old`);
@@ -167,7 +167,7 @@ async function cross(release: Release): Promise<string> {
     copyFileSync(`${server.install}/old`, join(server.install, 'boite-core'));
     server.start();
     must(await server.answers() === old && await written(server) === 1, 'the old core lost its conversation');
-    return `${old} became ${now}, which answers ${took} ms after its start and has ${found} of its 1 conversation; the old core finds it again`;
+    return `${old} became ${now}, which answers ${took} ms after its start and has its conversation; the old core finds it again`;
   } finally {
     // Whoever runs last ends all it started.
     if (server.running) await fetch(`http://127.0.0.1:${server.port}/shutdown`, { method: 'POST', headers: { authorization: `Bearer ${server.known().token}` } }).catch(() => undefined);

@@ -66,7 +66,7 @@ impl Error {
             return self;
         };
         let data = json!({ "field": field, "expected": expected });
-        Self::Wrong(format!("{method}.{field}: expected {expected}"), data)
+        Self::Wrong(format!("{method}.{message}"), data)
     }
 
     /// What says that a parameter is wrong, as a plain refusal.
