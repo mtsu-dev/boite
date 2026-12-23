@@ -48,6 +48,8 @@ pub enum For {
     Council(CouncilId),
     /// The core, for a mochi.
     Pass,
+    /// Somebody else, on another machine.
+    Job,
 }
 
 /// What it will have, once somebody made sure that it can.
@@ -168,13 +170,14 @@ pub fn born(
         ..threads::blank(tx.now, &account, cwd)
     };
     threads::open_new(tx, &child)?;
+    let is_job = matches!(answers, For::Job);
     let (step, council, pass) = match answers {
-        For::Parent | For::Elsewhere => (None, None, false),
+        For::Parent | For::Elsewhere | For::Job => (None, None, false),
         For::Step(step) => (Some(step), None, false),
         For::Council(council) => (None, Some(council), false),
         For::Pass => (None, None, true),
     };
-    let given = Given { task, profile_id: chosen.profile_id, step, council, pass, left: None };
+    let given = Given { task, profile_id: chosen.profile_id, step, council, pass, job: is_job, left: None };
     given.put(tx, id)?;
     if is_here {
         changed(tx, parent.id);

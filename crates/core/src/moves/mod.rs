@@ -26,6 +26,7 @@ pub use guests::hear;
 pub use mochis::leaving_of as leaving;
 pub use nests::{files, hear as hear_mochi};
 pub use offer::{Agent, Answer, Asked};
+pub use work::remote as repository;
 
 use crate::{
     App,

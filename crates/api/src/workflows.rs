@@ -11,6 +11,7 @@ use crate::{
     call::{events, methods},
     context::ContextMode,
     none,
+    shared::{Outcome, Place, ThreadRef},
     team::{OwnFolder, PauseOrigin},
     text::words,
     threads::ThreadParams,
@@ -85,6 +86,20 @@ pub struct Instance {
     pub finished_at: Option<Time>,
     #[serde(default, skip_serializing_if = "none")]
     pub worktree: Option<OwnFolder>,
+    /// The job that it is on the machine of somebody else. It has no conversation here then.
+    #[serde(default, skip_serializing_if = "none")]
+    pub compute: Option<Lent>,
+}
+
+/// What is known here of a step that is done elsewhere.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Lent {
+    pub request_id: String,
+    pub job_id: String,
+    pub host: Place,
+    pub worker: Option<ThreadRef>,
+    pub result: Option<Outcome>,
 }
 
 /// A step of a run.

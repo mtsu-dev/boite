@@ -1,15 +1,7 @@
 //! What looks like a secret: by the name of its file, or by what it says. No answer ever repeats the name or the words.
 
+use api::shared::Secret;
 use std::path::Path;
-
-/// Why something is held back, in a word that says nothing of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Class {
-    Environment,
-    PrivateKey,
-    Credential,
-    Secret,
-}
 
 /// Folders whose every file is one.
 const FOLDERS: [&str; 7] = [".git", ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker"];
@@ -34,38 +26,38 @@ const NAMES: [&str; 13] = [
 ];
 
 /// What the path of a file says of it, whichever way its folders are parted.
-pub fn path(path: &str) -> Option<Class> {
+pub fn path(path: &str) -> Option<Secret> {
     let names: Vec<String> = path.split(['/', '\\']).map(str::to_ascii_lowercase).collect();
     if names.iter().any(|name| FOLDERS.contains(&&**name)) {
-        return Some(Class::Credential);
+        return Some(Secret::Credential);
     }
     names.iter().find_map(|name| of_name(name))
 }
 
-fn of_name(name: &str) -> Option<Class> {
+fn of_name(name: &str) -> Option<Secret> {
     // `.env`, and `.env.local`: the name itself, or the name and an ending.
     let is = |known: &str| name.strip_prefix(known).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
     let ends = |end: &&str| name.len() > end.len() && name.ends_with(end);
     if is(".env") || name == ".envrc" || name == ".dev.vars" {
-        return Some(Class::Environment);
+        return Some(Secret::Environment);
     }
     let of_ssh = name.strip_suffix(".pub").unwrap_or(name).strip_prefix("id_");
     if of_ssh.is_some_and(|kind| ["rsa", "dsa", "ecdsa", "ed25519"].contains(&kind)) || KEYS.iter().any(ends) {
-        return Some(Class::PrivateKey);
+        return Some(Secret::PrivateKey);
     }
     let is_named =
         ["credential", "credentials", "secret", "secrets"].iter().any(|known| is(known) || is(&format!(".{known}")));
-    (is_named || LOGINS.contains(&name) || STORES.iter().any(ends)).then_some(Class::Credential)
+    (is_named || LOGINS.contains(&name) || STORES.iter().any(ends)).then_some(Secret::Credential)
 }
 
 /// What a text says of itself. A second look, for a secret that was copied into a file with a harmless name.
-pub fn text(text: &[u8]) -> Option<Class> {
+pub fn text(text: &[u8]) -> Option<Secret> {
     if says_key(text) {
-        return Some(Class::PrivateKey);
+        return Some(Secret::PrivateKey);
     }
     let gives =
         |(at, byte): (usize, &u8)| matches!(byte, b':' | b'=') && names_one(&text[..at]) && holds(&text[at + 1..]);
-    text.iter().enumerate().any(gives).then_some(Class::Secret)
+    text.iter().enumerate().any(gives).then_some(Secret::Secret)
 }
 
 /// `-----BEGIN RSA PRIVATE KEY-----`, with any words between.
@@ -117,19 +109,19 @@ mod tests {
     #[test]
     fn a_name_says_what_a_file_holds() {
         let known = [
-            (".env", Class::Environment),
-            ("app/.env.local", Class::Environment),
-            (".envrc", Class::Environment),
-            (".dev.vars", Class::Environment),
-            ("deploy/id_ed25519", Class::PrivateKey),
-            ("id_rsa.pub", Class::PrivateKey),
-            ("certs/Site.PEM", Class::PrivateKey),
-            (".git/config", Class::Credential),
-            ("a\\.aws\\config", Class::Credential),
-            ("credentials.json", Class::Credential),
-            (".secret", Class::Credential),
-            (".npmrc", Class::Credential),
-            ("prod.tfvars", Class::Credential),
+            (".env", Secret::Environment),
+            ("app/.env.local", Secret::Environment),
+            (".envrc", Secret::Environment),
+            (".dev.vars", Secret::Environment),
+            ("deploy/id_ed25519", Secret::PrivateKey),
+            ("id_rsa.pub", Secret::PrivateKey),
+            ("certs/Site.PEM", Secret::PrivateKey),
+            (".git/config", Secret::Credential),
+            ("a\\.aws\\config", Secret::Credential),
+            ("credentials.json", Secret::Credential),
+            (".secret", Secret::Credential),
+            (".npmrc", Secret::Credential),
+            ("prod.tfvars", Secret::Credential),
         ];
         for (name, class) in known {
             assert_eq!(path(name), Some(class), "{name}");
@@ -151,7 +143,7 @@ mod tests {
             "line\n  private-key :\n value",
         ];
         for said in secret {
-            assert_eq!(text(said.as_bytes()), Some(Class::Secret), "{said}");
+            assert_eq!(text(said.as_bytes()), Some(Secret::Secret), "{said}");
         }
         let key = [
             "-----BEGIN PRIVATE KEY-----",
@@ -159,7 +151,7 @@ mod tests {
             "-----BEGIN OPENSSH PRIVATE KEY-----",
         ];
         for said in key {
-            assert_eq!(text(said.as_bytes()), Some(Class::PrivateKey), "{said}");
+            assert_eq!(text(said.as_bytes()), Some(Secret::PrivateKey), "{said}");
         }
         let harmless = [
             "tokens = 5",

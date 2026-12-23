@@ -77,8 +77,20 @@ impl Row for Turn {
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<scheduler::Get>(|view, _| schedule(view));
-    routes.write_after::<Start>(|app, asked| settle(app, &mut asked.attachments, &asked.attachment_ids), start);
-    routes.write_after::<Steer>(|app, asked| settle(app, &mut asked.attachments, &[]), steer);
+    routes.write_after::<Start>(
+        |app, asked| {
+            settle(app, &mut asked.attachments, &asked.attachment_ids)?;
+            contacts::check_files(app, asked.thread_id, &asked.attachments)
+        },
+        start,
+    );
+    routes.write_after::<Steer>(
+        |app, asked| {
+            settle(app, &mut asked.attachments, &[])?;
+            contacts::check_files(app, asked.thread_id, &asked.attachments)
+        },
+        steer,
+    );
     routes.write::<Stop>(stop_one);
     routes.write::<Compact>(compact::compact);
     routes.write::<Recover>(resume::recover);
@@ -172,6 +184,7 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
         refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
     }
     contacts::refuse_turn(db, thread)?;
+    contacts::refuse_work(db, thread.id)?;
     db.app.providers.get(&thread.provider_id)?.runnable().map(drop)
 }
 

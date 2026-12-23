@@ -180,7 +180,7 @@ pub fn ready(tx: &Tx, reader: &Thread) -> Result<Vec<Letter>> {
     let mut ready = vec![];
     for letter in all(tx, queued, [reader.id])? {
         let is_ready =
-            if is_family(&letter) { !held } else { letter.expires_at > tx.now && talk::is_open(tx, &letter)? };
+            if is_family(&letter) { !held } else { letter.expires_at > tx.now && talk::is_open(tx, tx.app, &letter)? };
         if is_ready {
             ready.push(letter);
         }

@@ -12,16 +12,18 @@ mod publish;
 mod room;
 mod secret;
 
+pub use commit::no_filters;
+pub use copy::plain;
 pub use door::{answer, is_here};
 
 use crate::{
-    App, accounts, desktop,
+    App, accounts, contacts, desktop,
     error::{Error, Result, refuse},
     store::{Db, Document, Tx},
     turns,
 };
 use agents::{Protected, Protocol, Server, protected::SERVER};
-use api::{ThreadId, Time, accounts::Account, threads::Thread};
+use api::{ThreadId, Time, accounts::Account, shared::Secret, threads::Thread};
 use parking_lot::Mutex;
 use room::Room;
 use serde::{Deserialize, Serialize};
@@ -29,7 +31,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     env,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
@@ -53,6 +55,7 @@ pub struct Bound {
     pub checkout: PathBuf,
     /// The branch its work is committed on, for one that has a branch of its own.
     pub branch: Option<String>,
+    /// What is lent to it at this moment.
     #[serde(default)]
     pub reads: Vec<Read>,
 }
@@ -65,11 +68,7 @@ impl Document for Option<Bound> {
 impl Bound {
     /// What a conversation is held to at this moment, if it is.
     pub fn of(db: &Db, thread: ThreadId) -> Result<Option<Self>> {
-        let now = Time::now();
-        Ok(<Option<Self>>::of(db, thread)?.map(|mut bound| {
-            bound.reads.retain(|read| read.until > now);
-            bound
-        }))
+        contacts::bound(db, thread, <Option<Self>>::of(db, thread)?)
     }
 
     /// Another word for each thing it can be held to.
@@ -83,6 +82,25 @@ pub fn is_bound(db: &Db, thread: ThreadId) -> Result<bool> {
     Ok(Bound::of(db, thread)?.is_some())
 }
 
+/// What kind of secret words look like, if they do.
+pub fn secret_in(text: &[u8]) -> Option<Secret> {
+    secret::text(text)
+}
+
+/// The same of the name of a file.
+pub fn secret_named(path: &str) -> Option<Secret> {
+    secret::path(path)
+}
+
+/// What tells a file in a project from any other, if there is one right there and no link leads to it.
+pub fn identity(root: &Path, path: &str) -> Option<String> {
+    let is_plain = Path::new(path).components().all(|part| matches!(part, Component::Normal(_)));
+    let real = root.join(path);
+    let is_it = is_plain && !path.contains('\\') && plain(&real).is_some_and(|found| found == real);
+    let look = is_it.then(|| host::look(&real).ok()).flatten().filter(|look| look.is_file())?;
+    Some(copy::identity(&real, &look))
+}
+
 /// The rooms of the conversations whose agent runs.
 #[derive(Default)]
 pub struct Rooms(Mutex<HashMap<ThreadId, Arc<Seat>>>);
@@ -91,6 +109,8 @@ pub struct Rooms(Mutex<HashMap<ThreadId, Arc<Seat>>>);
 #[derive(Default)]
 struct Seat {
     room: Arc<tokio::sync::Mutex<Option<Room>>>,
+    /// What was lent to it.
+    reads: Mutex<Vec<Read>>,
     /// Said once nothing more may run in it.
     over: watch::Sender<bool>,
 }
@@ -106,6 +126,21 @@ impl Rooms {
             seat.over.send_replace(true);
         }
     }
+}
+
+/// The owner lends more, or less: a room with a file in it that is no longer lent is closed, whatever it does.
+pub fn check_lent(tx: &mut Tx) {
+    tx.then(|app| {
+        let seats: Vec<_> = app.protected.0.lock().iter().map(|(id, seat)| (*id, seat.clone())).collect();
+        for (thread, seat) in seats {
+            let had = seat.reads.lock().clone();
+            let now = app.read(|view| Ok(Bound::of(view, thread)?.map(|bound| bound.reads).unwrap_or_default()));
+            let now = now.unwrap_or_default();
+            if had.iter().any(|read| !now.contains(read)) {
+                app.protected.close(thread);
+            }
+        }
+    });
 }
 
 /// The folder the rooms are made in. No room outlives its core.
@@ -155,6 +190,7 @@ async fn enter(app: &'static App, thread: ThreadId, bound: &Bound) -> Result<Tak
         let secrets = app.read(|view| secrets(app, view, thread, bound))?;
         let place = host::place(&folder(app))?;
         *room = Some(Room::open(bound, edition.clone(), secrets, &place).await?);
+        seat.reads.lock().clone_from(&bound.reads);
         if let Some(until) = bound.reads.iter().map(|read| read.until).min() {
             // What was lent does not stay in a room that nobody uses.
             tokio::spawn(async move {
@@ -175,7 +211,7 @@ fn secrets(app: &App, db: &Db, thread: ThreadId, bound: &Bound) -> Result<Vec<Pa
     let thread = db.get::<Thread>(thread)?;
     let account = db.get::<Account>(thread.account_id)?;
     let provider = app.providers.get(&thread.provider_id)?;
-    let data = copy::plain(&app.dir).unwrap_or_else(|| app.dir.clone());
+    let data = plain(&app.dir).unwrap_or_else(|| app.dir.clone());
     // A project in the folder of the core has a room of its own there. The rest of that folder stays out all the same.
     let own = match bound.checkout.starts_with(&data) && bound.checkout != data {
         true => ["boite.db", "core.json", "keys.json"].map(|name| data.join(name)).to_vec(),
@@ -189,7 +225,7 @@ fn secrets(app: &App, db: &Db, thread: ThreadId, bound: &Bound) -> Result<Vec<Pa
     let named = named.map(|(_, to)| PathBuf::from(to)).collect::<Vec<_>>();
     let homes = accounts::share::homes(&provider);
     let all = [own, usual.to_vec(), named, homes, account.isolation_dir.map(PathBuf::from).into_iter().collect()];
-    Ok(all.concat().into_iter().map(|path| copy::plain(&path).unwrap_or(path)).collect())
+    Ok(all.concat().into_iter().map(|path| plain(&path).unwrap_or(path)).collect())
 }
 
 /// All that is set for this core, as far as it is text.
@@ -206,6 +242,14 @@ fn names_secret(name: &str) -> bool {
     known.contains(&&*name)
         || name.contains("credential")
         || ["auth", "token", "secret", "apikey", "api_key"].iter().any(|word| after(word))
+}
+
+/// Whether the agent of a conversation could work in a closed room, here and with what it is let do.
+pub fn can_hold(app: &App, thread: &Thread) -> Result<bool> {
+    let Some(protocol) = app.providers.get(&thread.provider_id)?.protocol else { return Ok(false) };
+    let has_walls = host::sandbox::Sandbox::is_there();
+    Ok(agents::protected::refusal(protocol, &thread.provider_id, has_walls).is_none()
+        && agents::protected::keeps(protocol, &thread.provider_id, thread.permission_mode))
 }
 
 /// What the agent of a bound conversation is [started with](agents::Session::protected). An agent that nothing holds is

@@ -18,7 +18,7 @@ const DEFAULTS: Limits = Limits { max_concurrent: 3, max_steps: 24 };
 const MOST: Limits = Limits { max_concurrent: 8, max_steps: 64 };
 pub const NAME: usize = 80;
 
-const FIELDS: [&str; 14] = [
+const FIELDS: [&str; 15] = [
     "id",
     "task",
     "title",
@@ -33,8 +33,9 @@ const FIELDS: [&str; 14] = [
     "profile",
     "context",
     "worktree",
+    "compute",
 ];
-const ELSEWHERE: [&str; 3] = ["machine", "project", "compute"];
+const ELSEWHERE: [&str; 2] = ["machine", "project"];
 
 macro_rules! wrong {
     ($($text:tt)+) => { return Err(format!($($text)+)) };

@@ -20,7 +20,6 @@ const ANSWERS: &[(&str, &str)] = &[
     ("devices.sessions", r#"{"sessions":[],"control":{}}"#),
     ("plugins.list", "[]"),
     ("plugins.ui", "[]"),
-    ("sharedProjects.list", "[]"),
     // It has nowhere to send anything to, and says so.
     ("telemetry.configure", TELEMETRY),
     ("telemetry.state", TELEMETRY),

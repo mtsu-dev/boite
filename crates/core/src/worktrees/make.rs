@@ -2,7 +2,7 @@
 //! folder gone.
 
 use crate::{
-    App,
+    App, contacts,
     error::{Error, Result, refuse},
     files,
     git::Git,
@@ -293,7 +293,13 @@ async fn back(app: &'static App, project: Option<&Project>, thread: &Thread) -> 
     if exists {
         args.extend([&*thread.cwd, branch]);
     } else if let Some(from) = app.read(|view| base(view, project, thread))? {
-        let Some(head) = head(app, project, &from).await? else { return Ok(None) };
+        let asked = app.read(|view| contacts::base(view, thread.id))?;
+        let Some(head) = (match asked {
+            Some(commit) => Some(commit),
+            None => head(app, project, &from).await?,
+        }) else {
+            return Ok(None);
+        };
         let head = start.insert(head);
         args.extend(["--no-track", "-b", branch, &thread.cwd, head]);
     } else if thread.worktree_removed.as_ref().is_some_and(|removed| removed.branch_deleted) {

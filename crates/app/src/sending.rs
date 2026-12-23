@@ -56,7 +56,7 @@ pub struct Upload {
 impl Upload {
     fn begin(link: &Link, place: Place, file: Attachment, bytes: Vec<u8>) {
         let (name, mime_type) = (file.name.clone().unwrap_or_default(), file.mime_type.clone());
-        let params = BeginParams { name, mime_type, bytes: bytes.len() as u64 };
+        let params = BeginParams { thread_id: None, name, mime_type, bytes: bytes.len() as u64 };
         link.try_ask::<Begin>(params, move |answer| match answer {
             Ok(sent) => Heard::Piece(Box::new(Self { place, file, bytes, id: sent.id, at: 0 })).into(),
             Err(problem) => Heard::NoFile(place, problem.message).into(),

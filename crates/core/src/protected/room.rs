@@ -79,13 +79,12 @@ impl Drop for Room {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::{env, fs};
 
     /// A room around a project with these files, unless this machine closes none. It says so then: nothing was tried.
-    #[cfg(unix)]
     async fn room(files: &[(&str, &str)]) -> Option<(PathBuf, Room)> {
         let base = env::temp_dir().join(format!("boite-protected-{}", RequestId::new()));
         fs::create_dir_all(base.join("project")).unwrap();
@@ -106,14 +105,12 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     async fn sh(room: &mut Room, script: &str) -> (Ended, Result<Vec<String>>) {
         let limit = Duration::from_secs(20);
         let ended = room.run("/bin/sh", &["-c".into(), script.into()], None, limit).await.unwrap();
         (ended, room.copy.publish())
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn what_was_made_in_it_reaches_the_project_and_nothing_else_does() {
         let files = [("src/a.txt", "one"), ("old.txt", "old"), (".env", "KEY=hidden"), (".git/HEAD", "ref")];

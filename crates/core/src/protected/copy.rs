@@ -6,7 +6,7 @@
 
 use super::{Read, secret};
 use crate::error::{Result, refuse};
-use api::Time;
+use api::{Time, shared::Secret};
 use host::Look;
 use sha2::{Digest, Sha256};
 use std::{
@@ -39,10 +39,12 @@ pub struct Copy {
     pub files: BTreeMap<String, Kept>,
     /// The folders that were copied, by what tells each from another in its place.
     pub folders: BTreeMap<String, [u64; 2]>,
+    /// The kind of the secret that kept all in the last time, and whether the name of the file gave it away.
+    pub caught: Option<(Secret, bool)>,
 }
 
-/// The bytes of a file that was copied. `None` for one that says a secret.
-type Bytes = Option<([u8; 32], Look)>;
+/// The bytes of a file that was copied, or what kind of secret it says.
+type Bytes = std::result::Result<([u8; 32], Look), Secret>;
 
 impl Copy {
     /// Copies a project into a folder that is not there yet.
@@ -58,7 +60,7 @@ impl Copy {
         let root = scratch.join("checkout");
         host::private_folder(&root)?;
         let (files, folders) = (BTreeMap::new(), BTreeMap::new());
-        let mut copy = Self { from: from.into(), scratch, root, secrets, reads, files, folders };
+        let mut copy = Self { from: from.into(), scratch, root, secrets, reads, files, folders, caught: None };
         copy.take("").and_then(|()| copy.still_lent()).inspect_err(|_| wipe(&copy.scratch))?;
         Ok(copy)
     }
@@ -96,7 +98,7 @@ impl Copy {
             } else if look.is_file() {
                 let fixed = self.is_lent(&own, &from, &look);
                 if ((secret::path(&own).is_none() && look.links == 1) || fixed)
-                    && let Some((digest, look)) = copy_file(&from, &to, fixed)?
+                    && let Ok((digest, look)) = copy_file(&from, &to, fixed)?
                 {
                     self.files.insert(own, Kept { look, digest, fixed });
                 }
@@ -167,14 +169,14 @@ pub fn copy_file(from: &Path, to: &Path, lent: bool) -> Result<Bytes> {
     }
     let mut copy = host::make_file(to, &look)?;
     let (mut digest, mut piece, mut kept) = (Sha256::new(), vec![0; OVERLAP + (64 << 10)], 0);
-    let mut is_secret = false;
+    let mut found = None;
     loop {
         let read = source.read(&mut piece[kept..])?;
         if read == 0 {
             break;
         }
         let end = kept + read;
-        is_secret = is_secret || !lent && secret::text(&piece[..end]).is_some();
+        found = found.or_else(|| secret::text(&piece[..end]).filter(|_| !lent));
         digest.update(&piece[kept..end]);
         copy.write_all(&piece[kept..end])?;
         let rest = end.saturating_sub(OVERLAP);
@@ -184,12 +186,12 @@ pub fn copy_file(from: &Path, to: &Path, lent: bool) -> Result<Bytes> {
     if host::look_at(&source)? != look {
         refuse!("execution.file: source changed during capture");
     }
-    if is_secret {
+    if let Some(kind) = found {
         drop(copy);
         fs::remove_file(to)?;
-        return Ok(None);
+        return Ok(Err(kind));
     }
-    Ok(Some((digest.finalize().into(), look)))
+    Ok(Ok((digest.finalize().into(), look)))
 }
 
 /// What the bytes of an open file are, from its start.

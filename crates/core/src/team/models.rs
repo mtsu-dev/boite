@@ -165,6 +165,13 @@ pub fn choose_among(config: &Config, parent: &Thread, wanted: &Wanted, known: &M
     Ok(chosen)
 }
 
+/// The route that a conversation offers its children under this name.
+pub fn profile(db: &Db, parent: &Thread, id: &str) -> Result<Chosen> {
+    let nothing = Models { any_model: false, choices: vec![], older: vec![], unavailable: vec![] };
+    let wanted = Wanted { profile_id: Some(id.into()), ..Wanted::default() };
+    route(&Config::of(db, parent.id)?, parent, &wanted, &nothing)
+}
+
 /// The route of a request, before the effort and the speed it names.
 pub fn route(config: &Config, parent: &Thread, wanted: &Wanted, known: &Models) -> Result<Chosen> {
     if let Some(model) = &wanted.model {

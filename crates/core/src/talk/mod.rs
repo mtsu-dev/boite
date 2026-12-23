@@ -13,7 +13,7 @@ mod send;
 mod wait;
 
 pub use directory::last_completed;
-pub use letter::prompt;
+pub use letter::{agent, prompt};
 pub use send::{FRESH, post, send};
 pub use wait::{Waiting, is_awaited};
 
@@ -183,11 +183,11 @@ fn reach(db: &Db) -> Result<Reach> {
 }
 
 /// Whether an agent may read a letter now. One it may not read waits, until it goes stale.
-pub fn is_open(db: &Db, letter: &Letter) -> Result<bool> {
+pub fn is_open(db: &Db, app: &App, letter: &Letter) -> Result<bool> {
     let Some(to) = letter.to.thread_id.thread() else { return Ok(false) };
     let (config, to) = (config(db, to)?, db.get::<Thread>(to)?);
     if contacts::is_outside(letter) {
-        return Ok(!config.paused && config.mode != Mode::Off && contacts::is_open(db, letter, &to)?);
+        return Ok(!config.paused && config.mode != Mode::Off && contacts::is_open(db, app, letter, &to)?);
     }
     let from = letter.from.thread_id.thread();
     // The start of a conversation was allowed, and its answer is no new contact.

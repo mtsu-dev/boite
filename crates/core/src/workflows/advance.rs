@@ -10,7 +10,7 @@ use super::{
 use api::{
     ThreadId, Time,
     team::PauseOrigin,
-    workflows::{Instance, Node, Run, RunStatus, Step, StepStatus},
+    workflows::{Instance, Lent, Node, Run, RunStatus, Step, StepStatus},
 };
 use serde_json::{Map, Value};
 
@@ -33,6 +33,8 @@ pub enum Act {
         label: String,
     },
     Stop(ThreadId),
+    /// The same for what the machine of somebody else does for it.
+    GiveUp(Box<Lent>),
     /// There is something to tell the conversation it belongs to.
     Tell,
 }
@@ -196,8 +198,15 @@ pub fn is_untouched(node: &Node) -> bool {
     node.status == StepStatus::Waiting && node.instances.is_empty()
 }
 
+/// Whether what a step has at work takes nothing of this machine, and its plan names no limit for all.
+fn is_beside(run: &Run, n: usize) -> bool {
+    let named = run.plan.limits.as_ref().and_then(|limits| limits.get("maxConcurrent"));
+    run.plan.steps[n].compute.is_some() && named.is_none()
+}
+
 fn free(run: &Run) -> usize {
-    let running = executions(run).filter(|one| one.status == StepStatus::Running).count();
+    let here = run.nodes.iter().enumerate().filter(|(n, _)| !is_beside(run, *n));
+    let running = here.flat_map(|(_, node)| &node.instances).filter(|one| one.status == StepStatus::Running).count();
     if run.status == RunStatus::Running { run.limits.max_concurrent.saturating_sub(running) } else { 0 }
 }
 
@@ -205,7 +214,13 @@ fn free(run: &Run) -> usize {
 pub fn due(run: &Run) -> Vec<(usize, usize)> {
     let place = |(n, node): (usize, &Node)| (0..node.instances.len()).map(|i| (n, i)).collect::<Vec<_>>();
     let waits = |(n, i): &(usize, usize)| run.nodes[*n].instances[*i].status == StepStatus::Waiting;
-    run.nodes.iter().enumerate().flat_map(place).filter(waits).take(free(run)).collect()
+    let mut free = free(run);
+    let mut may_begin = |(n, _): &(usize, usize)| {
+        let is_free = free > 0 || run.status == RunStatus::Running && is_beside(run, *n);
+        free = free.saturating_sub(usize::from(!is_beside(run, *n)));
+        is_free
+    };
+    run.nodes.iter().enumerate().flat_map(place).filter(waits).filter(|place| may_begin(place)).collect()
 }
 
 /// Whether one of those that may begin now has no conversation yet: that takes a moment.
@@ -268,7 +283,7 @@ pub fn ended(run: &mut Run, (n, i): (usize, usize), end: End, now: Time) {
             instance.result = (!answer.trim().is_empty()).then(|| clip(&answer, RESULT));
             let missing = shape.as_ref().filter(|_| instance.output.is_none());
             match missing.map(|shape| (shape, shaped(&answer, shape))) {
-                Some((shape, Err(wrong))) if instance.attempts < ATTEMPTS => {
+                Some((shape, Err(wrong))) if instance.attempts < ATTEMPTS && instance.compute.is_none() => {
                     instance.attempts += 1;
                     instance.status = StepStatus::Waiting;
                     instance.output_correction = Some(notices::correction(&wrong, shape));
@@ -356,7 +371,8 @@ pub fn go_on(run: &mut Run) {
 /// The core went away under it: what was at work waits for somebody to have the run go on.
 pub fn interrupt(run: &mut Run, now: Time) {
     pause(run, PauseOrigin::Restart, now, Some("The core restarted. Resume to continue.".into()));
-    for one in executions_mut(run).filter(|one| one.status == StepStatus::Running) {
+    // What another machine does goes on there.
+    for one in executions_mut(run).filter(|one| one.status == StepStatus::Running && one.compute.is_none()) {
         (one.status, one.error) = (StepStatus::Waiting, Some(INTERRUPTED.into()));
     }
 }
@@ -368,6 +384,7 @@ pub fn stop(run: &mut Run, reason: &str, now: Time) -> Vec<Act> {
         for one in &mut node.instances {
             if matches!(one.status, StepStatus::Waiting | StepStatus::Running) {
                 acts.extend(one.thread_id.map(Act::Stop));
+                acts.extend(one.compute.clone().map(Box::new).map(Act::GiveUp));
                 (one.status, one.error, one.finished_at) = (StepStatus::Stopped, Some(reason.into()), Some(now));
                 one.output_correction = None;
             }

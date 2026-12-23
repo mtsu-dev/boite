@@ -1,7 +1,7 @@
 //! What a contact is told as soon as it is linked, and then whenever there is something new: first who this side is,
 //! then what waits for it, in order.
 
-use super::{answers, ask, find, mail, messages, operations::Sync, sync};
+use super::{answers, ask, find, mail, messages, operations::Sync, shared, sync};
 use crate::{
     App,
     error::{Error, Result, log},
@@ -20,6 +20,7 @@ pub fn news(app: &App, id: &str) {
 /// Tells it, for as long as this runs. It never ends by itself.
 pub async fn follow(app: &'static App, id: &str) {
     let news = app.contacts.peers.lock().entry(id.into()).or_default().news.clone();
+    shared::linked(app, id);
     loop {
         let again = tell(app, id).await.unwrap_or_else(|error| {
             log!("contacts: {id} could not be told: {error:?}");
@@ -47,6 +48,10 @@ async fn tell(app: &'static App, id: &str) -> Result<Option<Duration>> {
     let soon = messages::send(app, id).await?;
     // What puts two conversations in touch goes before what they write.
     if !answers::tell(app, &known).await? {
+        return Ok(Some(AGAIN));
+    }
+    // A letter goes by an association that the other side has to know first.
+    if !shared::flush(app, id).await? {
         return Ok(Some(AGAIN));
     }
     let next = mail::hand_over(app, &known).await?;

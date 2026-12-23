@@ -42,7 +42,7 @@ methods! {
 
 events! {
     /// Something in an association is not what it was. Only the clients that asked hear it.
-    Changed = "sharedProjects.changed", |_| Everyone, OWNER;
+    Changed = "sharedProjects.changed", |_| Everyone, DEVICE | AGENT;
 }
 
 /// A conversation of one of the two projects, with the address that letters to it have.

@@ -1,6 +1,6 @@
 //! An execution gets a conversation, which takes a moment: what it runs on has to be chosen, and its folder placed.
 
-use super::{StepOf, advance, change, notices};
+use super::{StepOf, advance, change, lent, notices};
 use crate::{
     App,
     error::{Result, log},
@@ -38,7 +38,7 @@ pub async fn launch(app: &'static App, run: RunId, key: String) {
 }
 
 /// The run and the place in it of an execution that may begin now.
-fn due(db: &Db, run: RunId, key: &str) -> Result<Option<(Run, (usize, usize))>> {
+pub fn due(db: &Db, run: RunId, key: &str) -> Result<Option<(Run, (usize, usize))>> {
     let Some(run) = db.find::<Run>(run)? else { return Ok(None) };
     let place = advance::due(&run).into_iter().find(|(n, i)| {
         let one = &run.nodes[*n].instances[*i];
@@ -53,8 +53,11 @@ async fn begin(app: &'static App, id: RunId, key: &str) -> Result<()> {
         let root = db.get::<Thread>(run.root_thread_id)?;
         Ok(Some((run, root, place)))
     };
-    let Some((run, root, (n, _))) = app.read(|view| read(view))? else { return Ok(()) };
+    let Some((run, root, (n, i))) = app.read(|view| read(view))? else { return Ok(()) };
     let step = &run.plan.steps[n];
+    if let Some(at) = &step.compute {
+        return lent::begin(app, &run, (n, i), at).await;
+    }
     let ready = team::prepare(app, &root, wanted(step, step.worktree)).await?;
     app.write(|tx| {
         let Some((mut run, root, (n, i))) = read(tx)? else { return Ok(()) };

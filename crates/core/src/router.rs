@@ -232,10 +232,8 @@ impl App {
         if named(params) != Some(own) {
             refuse!("An agent speaks for its own conversation only.");
         }
-        self.read(|view| {
-            mochis::refuse_call(view, own, method)?;
-            contacts::refuse_tool(view, own, method)
-        })
+        self.read(|view| mochis::refuse_call(view, own, method))?;
+        contacts::refuse_tool(self, own, method)
     }
 
     /// Answers one request of a client.

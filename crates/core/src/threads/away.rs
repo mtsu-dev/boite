@@ -210,6 +210,7 @@ fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     checkpoints::forget(tx, thread)?;
     moves::forget(tx, thread)?;
     protected::erase(tx, thread);
+    contacts::team_changed(tx, thread)?;
     messages::remove_all(tx, thread)?;
     attachments::forget_thread(tx, thread)?;
     tx.execute("DELETE FROM drafts WHERE id LIKE '%/' || ?1", [thread])?;

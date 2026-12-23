@@ -35,6 +35,7 @@ impl Copy {
 
     fn bring(&mut self, aside: &Path) -> Result<Vec<String>> {
         let mut made = Made::new();
+        self.caught = None;
         self.look_through("", aside, &mut made)?;
         let is_new = |(path, (digest, _)): &(&String, &([u8; 32], Look))| {
             self.files.get(*path).is_none_or(|kept| kept.digest != *digest)
@@ -67,16 +68,17 @@ impl Copy {
     }
 
     /// Reads the whole room, each file into a second copy that nothing in the room reaches.
-    fn look_through(&self, path: &str, aside: &Path, made: &mut Made) -> Result<()> {
+    fn look_through(&mut self, path: &str, aside: &Path, made: &mut Made) -> Result<()> {
         for entry in fs::read_dir(self.root.join(path))? {
             let entry = entry?;
             let Ok(name) = entry.file_name().into_string() else { refuse!("{NOT_PUBLISHABLE}") };
             let (own, look) = (under(path, &name), host::look(&entry.path())?);
-            let before = self.files.get(&own);
-            let is_fixed = before.is_some_and(|kept| kept.fixed);
+            let is_fixed = self.files.get(&own).is_some_and(|kept| kept.fixed);
             let may_be_secret = if look.is_folder() { self.leads_to_lent(&own) } else { is_fixed };
             let is_plain = look.is_folder() || look.is_file() && look.links == 1;
-            if !is_plain || self.is_barred(&name, &own) || secret::path(&own).is_some() && !may_be_secret {
+            let named = secret::path(&own).filter(|_| !may_be_secret);
+            if !is_plain || self.is_barred(&name, &own) || named.is_some() {
+                self.caught = named.map(|kind| (kind, true));
                 refuse!("{NOT_PUBLISHABLE}");
             }
             if look.is_folder() {
@@ -84,10 +86,14 @@ impl Copy {
                 self.look_through(&own, aside, made)?;
                 continue;
             }
-            let Some((digest, look)) = copy_file(&entry.path(), &aside.join(&own), is_fixed)? else {
-                refuse!("execution.result: credential-like output is not publishable");
+            let (digest, look) = match copy_file(&entry.path(), &aside.join(&own), is_fixed)? {
+                Ok(copied) => copied,
+                Err(kind) => {
+                    self.caught = Some((kind, false));
+                    refuse!("execution.result: credential-like output is not publishable");
+                }
             };
-            if before.is_some_and(|kept| kept.fixed && kept.digest != digest) {
+            if self.files.get(&own).is_some_and(|kept| kept.fixed && kept.digest != digest) {
                 refuse!("execution.readOverrides: read exceptions cannot modify the authorized file");
             }
             made.insert(own, (digest, look));

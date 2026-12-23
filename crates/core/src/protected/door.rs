@@ -2,8 +2,8 @@
 
 use super::{Bound, LONGEST, Taken, at_work, commit, enter, may_use_tools};
 use crate::{
-    App, asks,
-    error::{Result, refuse},
+    App, asks, contacts,
+    error::{Result, log, refuse},
     mcp::door::{fault, version},
     mcp::link::Answer,
 };
@@ -87,7 +87,13 @@ async fn run(app: &'static App, thread: ThreadId, given: Value) -> Result<(Strin
     // Whoever hangs up now does not leave half of it in the project.
     tokio::task::spawn_blocking(move || {
         let Some(room) = room.as_mut() else { return Ok(()) };
-        let brought = room.copy.publish()?;
+        let brought = room.copy.publish().inspect_err(|_| {
+            if let Some((kind, by_name)) = room.copy.caught.take()
+                && let Err(error) = contacts::caught(app, thread, kind, by_name)
+            {
+                log!("{thread}: what was to leave its room is not said: {error:?}");
+            }
+        })?;
         commit::note(app, thread, &room.copy.from, &brought)
     })
     .await??;

@@ -1,7 +1,7 @@
 //! All that a contact may ask of this machine, and this one of it. Nothing that the machines of one owner ask of each
 //! other is here: whoever asks is somebody else.
 
-use super::{Known, answers, mail, messages, relations, remote, sync};
+use super::{Known, answers, mail, messages, relations, remote, shared, sync};
 use crate::{
     App,
     error::{Error, Result},
@@ -15,7 +15,10 @@ use api::{
     letters::Letter,
     talk::{Contact, Match, Transcript},
 };
-use serde_json::value::{RawValue, to_raw_value};
+use serde_json::{
+    Value,
+    value::{RawValue, to_raw_value},
+};
 
 operations! {
     Known, unknown;
@@ -47,6 +50,9 @@ operations! {
     Cancel = "contact.cancel", answers::Named => answers::Over, answers::cancelled;
     /// Two conversations are not in touch any more.
     Relation = "contact.relation", relations::Told => sync::Heard, relations::ended;
+
+    /// About a project here and one there that belong together.
+    Project = "contact.project", api::shared::Asked => Value, shared::hear;
 }
 
 fn unknown(operation: &str) -> Error {
@@ -55,7 +61,7 @@ fn unknown(operation: &str) -> Error {
     }
     Error::Refused(
         "operation: expected directory, deliver, receipt, search, read, contact.sync, contact.message, contact.chat, \
-         contact.ask, contact.answer, contact.relation, contact.cancel or contact.move"
+         contact.ask, contact.answer, contact.relation, contact.cancel, contact.project or contact.move"
             .into(),
     )
 }

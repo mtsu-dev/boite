@@ -1,0 +1,152 @@
+//! What one side tells the other of an association, each thing once and in order, and what it asks about one.
+
+use super::{Asking, Kept, actor, find, get, known};
+use crate::{
+    App,
+    contacts::{ask::ask as ask_contact, call, operations},
+    error::{Error, Result, log},
+    store::{Tx, View},
+    words,
+};
+use api::{
+    RequestId,
+    shared::{Actor, Asked, Route, State},
+};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+/// The start of what is asked about one.
+pub fn asked(kept: &Kept, method: &str) -> Asked {
+    Asked {
+        method: method.into(),
+        request_id: RequestId::new().to_string(),
+        project: None,
+        shared_project_id: Some(kept.shared.id.clone()),
+        accept: None,
+        grant_revision: None,
+        source: None,
+        params: None,
+        route: Some(Route { source: kept.local().clone(), target: kept.remote().clone() }),
+    }
+}
+
+/// What the owner here says of its own side.
+pub fn said(kept: &Kept, method: &str, params: Value) -> Asked {
+    let source = Some(Actor::Human { project: kept.local().clone() });
+    Asked { grant_revision: Some(kept.had().revision), source, params: Some(params), ..asked(kept, method) }
+}
+
+/// The other side is to hear this, after all that it did not hear yet.
+pub fn add(tx: &mut Tx, kept: &Kept, asked: &Asked) -> Result<()> {
+    let sql = "INSERT INTO shared_queue (contact, data) VALUES (?1, ?2)";
+    tx.execute(sql, (&kept.contact, serde_json::to_string(asked)?))?;
+    call(tx, &kept.contact)
+}
+
+/// What it may do here changed.
+pub fn add_access(tx: &mut Tx, kept: &Kept) -> Result<()> {
+    add(tx, kept, &said(kept, "access", json!({ "access": kept.given() })))
+}
+
+fn next(view: &View, contact: &str) -> Result<Option<(i64, Asked)>> {
+    let sql = "SELECT seq, data FROM shared_queue WHERE contact = ?1 ORDER BY seq LIMIT 1";
+    let found = view.all(sql, [contact], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
+    let Some((seq, data)) = found.into_iter().next() else { return Ok(None) };
+    Ok(Some((seq, serde_json::from_str(&data)?)))
+}
+
+/// Tells a contact all that waits for it. Whether it heard the last of it.
+pub async fn flush(app: &'static App, contact: &str) -> Result<bool> {
+    while let Some((seq, asked)) = app.read(|view| next(view, contact))? {
+        let Some(known) = app.read(|view| find(view, contact))? else { return Ok(true) };
+        let refusal = match ask_contact::<operations::Project>(app, &known, &asked).await {
+            Ok(_) => None,
+            Err(Error::Refused(why)) => Some(why),
+            Err(Error::Unavailable(_)) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        app.write(|tx| {
+            if let Some(why) = refusal {
+                log!("contacts: {} does not take what an association became: {why}", known.name);
+                declined(tx, &asked)?;
+            }
+            tx.execute("DELETE FROM shared_queue WHERE seq = ?1", [seq]).map(drop)
+        })?;
+    }
+    Ok(true)
+}
+
+/// The other side does not take what would have made it: there is none then.
+fn declined(tx: &mut Tx, asked: &Asked) -> Result<()> {
+    let id = asked.project.as_ref().map(|project| &project.id).or(asked.shared_project_id.as_ref());
+    let Some(mut kept) = id.map(|id| tx.find::<Kept>(id.clone())).transpose()?.flatten() else { return Ok(()) };
+    if matches!(&*asked.method, "offer" | "decide") && kept.state != State::Revoked {
+        kept.state = State::Declined;
+        kept.save(tx)?;
+        super::watch::changed(tx, &kept, &super::EVERYTHING);
+    }
+    Ok(())
+}
+
+/// Asks the other side about an association. What it takes to ask has to be there still when the answer is.
+pub async fn ask<T: DeserializeOwned>(
+    app: &'static App,
+    asking: &Asking,
+    method: &str,
+    params: &impl Serialize,
+) -> Result<T> {
+    ask_as(app, asking, method, params, &RequestId::new().to_string()).await
+}
+
+/// The same, under a name that the other side knows it by when it is asked again.
+pub async fn ask_as<T: DeserializeOwned>(
+    app: &'static App,
+    asking: &Asking,
+    method: &str,
+    params: &impl Serialize,
+    request: &str,
+) -> Result<T> {
+    let Asking { kept, who } = asking;
+    let known = app.read(|view| {
+        kept.check_same(view)?;
+        known(view, kept)
+    })?;
+    let source = Some(who.clone());
+    let asked = Asked { source, request_id: request.into(), ..said(kept, method, serde_json::to_value(params)?) };
+    let answer = ask_contact::<operations::Project>(app, &known, &asked).await?;
+    app.read(|view| {
+        kept.check_same(view)?;
+        if let Actor::Agent { thread_id, .. } = who
+            && let Some(thread) = thread_id.thread()
+        {
+            actor(view, app, true, thread, &get(view, &kept.shared.id)?)?;
+        }
+        Ok(())
+    })?;
+    let unread = |_| Error::Refused(format!("{} gave no {method} that this version can read", known.name));
+    serde_json::from_value(answer).map_err(unread)
+}
+
+/// Does what was asked under a name, unless it was done already: then what came of it.
+pub fn once(
+    tx: &mut Tx,
+    actor: &str,
+    request: &str,
+    what: &impl Serialize,
+    make: impl FnOnce(&mut Tx) -> Result<String>,
+) -> Result<String> {
+    let request = words::text("requestId", request, 100, true)?;
+    let hash = Sha256::digest(serde_json::to_vec(what)?).to_vec();
+    let sql = "SELECT hash, answer FROM shared_receipts WHERE actor = ?1 AND request = ?2";
+    let done = tx.all(sql, (actor, &request), |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get(1)?)))?;
+    match done.into_iter().next() {
+        Some((before, answer)) if before == hash => Ok(answer),
+        Some(_) => Err(Error::Invalid("requestId: already used with different content".into())),
+        None => {
+            let answer = make(tx)?;
+            tx.execute("INSERT INTO shared_receipts VALUES (?1, ?2, ?3, ?4)", (actor, request, hash, &answer))?;
+            Ok(answer)
+        }
+    }
+}

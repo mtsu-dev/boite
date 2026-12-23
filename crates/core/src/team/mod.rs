@@ -20,12 +20,13 @@ mod view;
 pub use asking::{asked, closed, count, permission, permission_waits, send};
 pub use ends::{ask_final, ended, recover, settle, work_ended};
 pub use guide::guide;
-pub use models::{Chosen, choose_for, known};
+pub use models::{Chosen, choose_for, known, profile};
 pub use pause::{let_read, stopped, unpause, wrote_since};
-pub use spawn::{For, OFF, Ready, Wanted, born, prepare};
+pub use spawn::{For, OFF, Ready, Wanted, born, prepare, ready};
 pub use view::{Used, answer, folder, settlement, used};
 
 use crate::{
+    contacts,
     error::{Result, refuse},
     letters,
     router::Routes,
@@ -87,6 +88,9 @@ pub struct Given {
     /// Whether it is a pass of a mochi, whose core waits for it.
     #[serde(default)]
     pass: bool,
+    /// Whether it works for [somebody else](crate::contacts), who hears of it another way.
+    #[serde(default)]
+    job: bool,
     /// What its worktree had that was new, when it last ended.
     left: Option<Left>,
 }
@@ -146,7 +150,7 @@ pub fn profiles(db: &Db, root: ThreadId) -> Result<Vec<String>> {
 fn put_config(tx: &mut Tx, root: ThreadId, config: &Config) -> Result<()> {
     config.put(tx, root)?;
     changed(tx, root);
-    Ok(())
+    contacts::team_changed(tx, root)
 }
 
 /// Takes over what a conversation of the core before this one has as a parent, and as a child.
@@ -210,7 +214,12 @@ pub fn awaits_its_work(child: &Thread) -> bool {
 /// Whether children other than those that wrote these letters will write soon.
 pub fn others_work(db: &Db, root: ThreadId, letters: &[Letter]) -> Result<bool> {
     let wrote: HashSet<_> = letters.iter().filter_map(|letter| letter.from.thread_id.thread()).collect();
-    Ok(children(db, root)?.iter().any(|child| is_at_work(child) && !wrote.contains(&child.id)))
+    for child in children(db, root)?.iter().filter(|child| is_at_work(child) && !wrote.contains(&child.id)) {
+        if !Given::of(db, child.id)?.job {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether an agent is not to be woken by its team.

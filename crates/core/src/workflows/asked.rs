@@ -2,7 +2,7 @@
 
 use super::{StepOf, advance, at_work, change, control, find, graph, launch, plan, values};
 use crate::{
-    App,
+    App, contacts,
     error::{Error, Result, refuse},
     requests::Request,
     router::Ctx,
@@ -106,6 +106,10 @@ pub async fn check(ctx: Ctx, asked: CheckParams) -> Result<Checked> {
 /// Refuses a step that names something this machine cannot run it on, before anything starts.
 async fn can_run(app: &'static App, root: &Thread, steps: &[Step], field: &str) -> Result<()> {
     for (i, step) in steps.iter().enumerate() {
+        if let Some(at) = &step.compute {
+            app.read(|view| contacts::check_offer(view, app, root.id, &step.id, at))?;
+            continue;
+        }
         let is_plain = step.model.is_none() && step.effort.is_none() && step.context.is_none();
         if !is_plain && let Err(error) = team::prepare(app, root, launch::wanted(step, false)).await {
             let at = if field == "step" { field.into() } else { format!("{field}[{i}]") };

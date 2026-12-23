@@ -109,6 +109,12 @@ pub fn check_loops(steps: &[(Step, Vec<String>)], others: usize, graph: &[Link],
                      checkout; drop worktree"
                 );
             }
+            if inner.compute.is_some() {
+                wrong!(
+                    "{here}.compute: {id} runs again in the loop of {to} and reuses its conversation in this \
+                     checkout; drop compute"
+                );
+            }
         }
     }
     let loops = graph.iter().filter_map(|link| Some((link.id, body(graph, link.from?, link.id)))).collect::<Vec<_>>();

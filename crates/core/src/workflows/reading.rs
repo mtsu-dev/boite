@@ -6,7 +6,7 @@ use super::{
 };
 use api::{
     team::CONVERSATION,
-    workflows::{Condition, Repeat, Shape, Step},
+    workflows::{Condition, Elsewhere, Repeat, Shape, Step},
 };
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
@@ -101,6 +101,12 @@ impl Reading<'_> {
         let Ok(context) = context else {
             wrong!("{at}.context: expected a preset name or {{ preset, keep, drop, tools, rules }}")
         };
+        let compute = step.get("compute").map(|compute| elsewhere(compute, at)).transpose()?;
+        if compute.is_some()
+            && (worktree || ["model", "profile", "effort", "context"].iter().any(|it| optional(it).is_some()))
+        {
+            wrong!("{at}.compute: the host owns model, effort, permissions, context and checkout");
+        }
         let profile = profile.filter(|name| name != CONVERSATION || profiles.contains(name));
         let id = self.id.to_string();
         let step = Step {
@@ -118,6 +124,7 @@ impl Reading<'_> {
             repeat,
             checkpoint,
             worktree,
+            compute,
         };
         Ok((step, self.after))
     }
@@ -174,6 +181,26 @@ impl Reading<'_> {
         };
         Ok(Repeat { from: from.into(), until, max })
     }
+}
+
+/// The machine of somebody else that a step is for.
+fn elsewhere(value: &Value, at: &str) -> Checked<Elsewhere> {
+    let is_hex = |word: &str, long: &[usize]| {
+        long.contains(&word.len()) && word.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    let is_sound = |it: &Elsewhere| {
+        let ids = [&it.host.owner_core_id, &it.host.core_id];
+        ids.iter().all(|id| is_hex(id, &[64])) && is_hex(&it.base_commit, &[40, 64])
+    };
+    let Some(found) = serde_json::from_value::<Elsewhere>(value.clone()).ok().filter(is_sound) else {
+        wrong!("{at}.compute: expected a shared-project endpoint and full base commit")
+    };
+    let names = [("sharedProjectId", 100), ("profileId", 128), ("host.projectId", 128)];
+    for (name, most) in names {
+        let given = name.split('.').try_fold(value, |value, part| value.get(part));
+        words(given, &format!("{at}.compute.{name}"), most)?;
+    }
+    Ok(found)
 }
 
 fn condition(value: &Value, field: &str) -> Checked<Condition> {

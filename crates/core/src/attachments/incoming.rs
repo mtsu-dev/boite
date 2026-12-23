@@ -2,7 +2,7 @@
 
 use super::{in_background, keep::keep, limits};
 use crate::{
-    App,
+    App, contacts,
     error::{Error, Result, refuse},
     hub::ClientId,
     router::Ctx,
@@ -51,7 +51,8 @@ pub fn draft(app: &App) -> Result<PathBuf> {
 }
 
 pub async fn begin(ctx: Ctx, asked: BeginParams) -> Result<Sent> {
-    let BeginParams { name, mime_type, bytes } = asked;
+    let BeginParams { name, mime_type, bytes, thread_id } = asked;
+    thread_id.map_or(Ok(()), |thread| contacts::refuse_pieces(ctx.app, thread))?;
     if name.is_empty() || bytes == 0 {
         return Err(Error::Invalid("attachments.begin: expected a file name and a size above 0".into()));
     }

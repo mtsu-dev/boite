@@ -2,7 +2,7 @@
 //! command that destroys something, or is written to turn an agent away from its owner waits until the owner says so.
 //! What is looked for is a list: no model reads the letter.
 
-use super::{face, relations};
+use super::{face, find, relations};
 use crate::{
     error::{Result, refuse},
     group, letters,
@@ -194,6 +194,27 @@ pub fn check(tx: &mut Tx, letter: &Letter, contact: &Outside) -> Result<()> {
         letter_id: Some(letter.id.clone()),
         thread_id: Some(letter.to.thread_id.clone()),
         relation_id: relation.map(|relation| relation.id),
+        at: tx.now,
+        status: Verdict::Open,
+    });
+    keep(tx, flags)
+}
+
+/// A shared project refused something to somebody of a contact, or doubts it. One of each kind is open at a time: many
+/// of them are one thing to decide.
+pub fn raise(tx: &mut Tx, contact: &str, kind: Danger, why: String) -> Result<()> {
+    let mut flags = all(tx)?;
+    let is_open = |flag: &Flag| is_open(flag) && flag.core_id == contact && flag.kind == kind;
+    let Some(known) = find(tx, contact)?.filter(|_| !flags.iter().any(is_open)) else { return Ok(()) };
+    flags.push(Flag {
+        id: token::id::<24>("cflag_"),
+        core_id: contact.into(),
+        contact: known.shown.name,
+        kind,
+        reason: why.chars().take(500).collect(),
+        letter_id: None,
+        thread_id: None,
+        relation_id: None,
         at: tx.now,
         status: Verdict::Open,
     });

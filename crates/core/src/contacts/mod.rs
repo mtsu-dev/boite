@@ -7,7 +7,7 @@
 //!
 //! What a contact [reaches](reach) is a project that was opened to it, or a conversation that one of its own was put in
 //! [touch](relations) with. The rest it [asks](requests) for. Its [letters](mail) wait for the owner, and what an agent
-//! read of them [holds](held) the tools of the owner back.
+//! read of them [holds](held) the tools of the owner back. Two of their projects can also [belong together](shared).
 
 mod answers;
 mod ask;
@@ -27,6 +27,7 @@ mod relations;
 mod remote;
 mod repository;
 mod requests;
+mod shared;
 mod sync;
 mod tell;
 mod tier;
@@ -42,11 +43,15 @@ pub use reach::closed;
 pub use relations::left;
 pub use remote::{directory, look, search};
 pub use requests::{late, of_thread as requests};
+pub use shared::{
+    base, bound, caught, check_files, check_offer, drop_job, end_job, ended as work_ended, job, refuse_pieces,
+    refuse_turn as refuse_work, take_job, team_changed,
+};
 
 use crate::{
     App,
     devices::tailscale,
-    error::{Error, Result},
+    error::{Error, Result, log},
     group, policy,
     router::{Ctx, Routes},
     settings::settings,
@@ -129,6 +134,7 @@ pub struct Live {
     peers: Mutex<HashMap<String, Peer>>,
     /// Those this machine is going to: each has its place among the contacts already.
     joining: Mutex<HashSet<String>>,
+    shared: shared::Live,
     /// The name of this machine in its tailnet, and when that was asked.
     name: tokio::sync::Mutex<Option<(Instant, Option<String>)>>,
 }
@@ -177,12 +183,14 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<TrustContactHistory>(held::trust);
     routes.read::<People>(people);
     routes.call::<Ask, _>(requests::ask);
+    shared::routes(routes);
 }
 
 /// The core starts: the contacts are called again.
 pub fn start(app: &'static App) -> Result<()> {
     app.write(|tx| {
         due(tx)?;
+        shared::start(tx)?;
         tx.then(link::settle);
         Ok(())
     })
@@ -233,6 +241,13 @@ pub fn knows(db: &Db, id: &str) -> Result<bool> {
     Ok(find(db, id)?.is_some())
 }
 
+/// A conversation is not what it was, for the contacts that look at its project.
+pub fn thread_changed(tx: &mut Tx, thread: &Thread) {
+    if let Err(error) = shared::thread_changed(tx, thread) {
+        log!("contacts: a change of {} is not told: {error:?}", thread.id);
+    }
+}
+
 /// There is something new to see of the contacts.
 pub fn changed(tx: &mut Tx) {
     tx.emit(&Updated {});
@@ -249,7 +264,7 @@ fn keep(tx: &mut Tx, list: &[Known]) -> Result<()> {
     tx.put_document(DOCUMENT, &list)?;
     changed(tx);
     tx.then(link::settle);
-    Ok(())
+    shared::settle(tx)
 }
 
 fn change(tx: &mut Tx, id: &str, change: impl FnOnce(&mut Known) -> Result<()>) -> Result<Known> {
@@ -462,6 +477,7 @@ fn remove(tx: &mut Tx, ContactParams { core_id: id }: ContactParams) -> Result<D
     reach::forget(tx, &id, |_, _| Ok(true))?;
     reach::shut(tx, &id, GONE)?;
     mail::forget(tx, &id)?;
+    shared::forget(tx, &id)?;
     tx.then(move |app| link::close(app, &id));
     Ok(DONE)
 }

@@ -4,7 +4,8 @@
 //! is followed by [`advance`](advance::advance), and what that asks for is done in the same transaction. So there is
 //! nothing else to remember, and nothing to put right after a crash: the next core has every run [advance](recover).
 //!
-//! A step at work is a [child](crate::team) of the conversation, whose end comes [here](ended) rather than in a letter.
+//! A step at work is a [child](crate::team) of the conversation, whose end comes [here](ended) rather than in a letter, or
+//! [a job](lent) of the conversation on the machine of somebody else.
 //! The conversation hears of a run [once it is at rest](news), and the row says what it was told.
 
 mod advance;
@@ -12,6 +13,7 @@ mod asked;
 mod control;
 mod graph;
 mod launch;
+mod lent;
 mod notices;
 mod open;
 mod plan;
@@ -19,9 +21,11 @@ mod reading;
 mod templates;
 mod values;
 
+pub use lent::heard as job_changed;
 pub use notices::GUIDE;
 
 use crate::{
+    contacts,
     error::{Error, Result},
     messages,
     router::Routes,
@@ -110,6 +114,7 @@ fn perform(tx: &mut Tx, mut run: Run, acts: Vec<Act>) -> Result<()> {
             }
             Act::Ask { thread, text, label } => turns::go_on(tx, thread, Operation::Delegation, text, &label)?,
             Act::Stop(thread) => turns::stop_all(tx, thread)?,
+            Act::GiveUp(job) => contacts::drop_job(tx, &job.job_id, format!("stop-{}", job.request_id))?,
             Act::Tell => turns::read_letters(tx, run.root_thread_id)?,
         }
     }
