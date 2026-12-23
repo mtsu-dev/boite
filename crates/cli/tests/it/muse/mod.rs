@@ -15,12 +15,16 @@ use api::{
     turns::TurnStatus,
 };
 use serde_json::json;
-use std::{env::consts::EXE_SUFFIX, fs};
+use std::{env::consts::EXE_SUFFIX, fs, path::PathBuf};
+
+/// Where Muse puts its programs.
+fn bin(folder: &Folder) -> PathBuf {
+    folder.path().join(if cfg!(windows) { "home/AppData/Local/Programs/muse" } else { "home/.local/bin" })
+}
 
 /// Puts a release of Muse in the home of the test, beside a launcher that is not to be started.
 fn install(folder: &Folder, release: &str, text: &str) {
-    let there = if cfg!(windows) { "home/AppData/Local/Programs/muse" } else { "home/.local/bin" };
-    let bin = folder.path().join(there);
+    let bin = bin(folder);
     let launcher = script(&bin.join("muse"), "exit 1");
     if cfg!(windows) {
         fs::rename(launcher, bin.join("muse.cmd")).unwrap();
@@ -29,7 +33,7 @@ fn install(folder: &Folder, release: &str, text: &str) {
     fs::write(bin.join(".muse-version"), format!("{release}\n")).unwrap();
 }
 
-/// `muse serve`, for one conversation. A prompt with `write` asks first, and one with `wait` waits to be stopped.
+/// `muse serve`, for one conversation. A prompt that ends in `write` asks first, one in `wait` waits to be stopped.
 const HOST: &str = r#"
 if [ "$1" = login ]; then
     echo "Open https://muse.example/device?code=AB-12"
@@ -58,7 +62,7 @@ while read -r line; do
             answer "{\"turnId\":\"$turn\",\"disposition\":\"started\"}"
             note turn/started '"startedAtMs":1'
             case "$line" in
-                *write*)
+                *'write"'*)
                     speak 1 "I ask."
                     note approval/requested '"approvalId":"a","currentRequirementId":{"sourceIndex":0},
                         "availableChoices":[{"choiceId":"yes","decision":"approved","scope":"once"}],
@@ -151,7 +155,9 @@ async fn the_whole_way_with_a_muse_of_this_test() {
 
     // Another release takes the place of the one that was found, while the core runs.
     let mut core = Core::start(&folder).await;
-    fs::remove_file(folder.path().join(format!("home/.local/bin/muse-bin-1.4.14-R1{EXE_SUFFIX}"))).unwrap();
+    // What runs on Windows can have another name, and cannot go.
+    let old = bin(&folder).join(format!("muse-bin-1.4.14-R1{EXE_SUFFIX}"));
+    fs::rename(old, folder.path().join("old")).unwrap();
     install(&folder, "1.4.15-R1", HOST);
     core.subscribe(thread.id).await;
     let turn = core.prompt(thread.id, "go on").await;
