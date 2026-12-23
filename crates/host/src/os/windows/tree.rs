@@ -1,6 +1,6 @@
 //! What changes in a folder and in all that are in it.
 
-use super::{checked, wide};
+use super::checked;
 use crate::os::Enters;
 use std::{
     fs::{self, File, OpenOptions},
