@@ -115,7 +115,9 @@ async fn who_works_for_a_contact_still_has_no_tools_of_the_owner() {
     let folder = Folder::new();
     let before = Before::in_place(&folder);
     let [own, asked, started, older, plain] = [1, 2, 3, 4, 5].map(|number| before.thread(number, 900 - number));
-    a_mochi(&before, own);
+    let id = a_mochi(&before, own);
+    // Nothing wakes it before it is asked.
+    before.db.execute("DELETE FROM settings WHERE key = ?1", [format!("agents:pending:{id}")]).unwrap();
     let builtin = "UPDATE agent_entities SET data = json_set(data, '$.builtin', 'contacts') WHERE kind = 'profile'";
     before.db.execute(builtin, []).unwrap();
     let gone = "thr_00000000000000000066";

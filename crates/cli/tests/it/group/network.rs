@@ -49,7 +49,8 @@ async fn a_group_opens_the_network_of_the_home_for_as_long_as_it_lasts() {
     let env = [("BOITE_POLICY_FILE", policy.to_str().unwrap().to_string())];
     let core = Core::start_as(&folder, &["--host", "0.0.0.0"], env).await;
     core.call::<Create>(NameParams { name: "Home".into() }).await;
-    let guest = Core::start(&Folder::new()).await;
+    let other = Folder::new();
+    let guest = Core::start(&other).await;
     let invite = core.call::<Invite>(Empty {}).await.invite;
     let group = guest.call::<Join>(JoinParams { invite }).await;
     let there = group.cores.iter().find(|machine| machine.core_id != group.own).unwrap();
