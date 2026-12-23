@@ -4,7 +4,7 @@
 
 use super::{Mochi, called, told, wakes, words::text};
 use crate::{
-    Caller,
+    Caller, background,
     error::{Result, refuse},
     store::{Db, Document, Tx},
     threads, turns,
@@ -106,7 +106,9 @@ pub fn apply(tx: &mut Tx, mochi: &Mochi) -> Result<()> {
     let notice = note.as_ref().map_or(json!({ "by": by }), |note| json!({ "by": by, "note": note }));
     let more = [("newConversation".to_string(), notice)].into_iter().collect();
     wakes::remark(tx, thread_id, Text { text: SAID.into(), more, ..Text::default() })?;
-    turns::lose_session(tx, thread_id)?;
+    turns::begin_anew(tx, thread_id)?;
+    // What the one before left running and lost is no work of this one.
+    background::forget_loss(tx, thread_id)?;
     turns::review(tx, thread_id);
     told::begin_again(tx, thread_id, handoff(by, note.as_deref()))?;
     Sessions { began: Some((by, now)), ..Sessions::default() }.put(tx, thread_id)

@@ -1,15 +1,15 @@
 //! What a mochi may not go past: how much it is told, where its files are, what may wake it.
 
 use crate::{
-    core::Folder,
-    mochis::{born, born_beside, count},
+    core::{Folder, soon, words},
+    mochis::{born, born_beside, count, routine, snapshot, until},
     team::alone,
 };
 use api::{
-    code,
-    mochis::{Ensure, GetBrain, Profile, SetLimits, Tell},
+    accounts, code,
+    mochis::{Configure, Ensure, GetBrain, NewSession, PassStatus, Profile, Save, SetLimits, Snapshot, Tell},
     notebooks::{Read, Write},
-    projects, triggers,
+    projects, routines, triggers,
 };
 use serde_json::{Value, json};
 
@@ -90,7 +90,7 @@ async fn the_mochi_that_comes_with_boite_watches_no_project() {
     let project = core.ask::<projects::Add>(json!({ "path": folder.path().join("project") })).await.id;
     let sources = [
         json!({ "kind": "file", "projectId": project, "patterns": ["*.md"], "debounceMs": 500 }),
-        json!({ "kind": "pr", "projectId": project, "events": ["opened"] }),
+        json!({ "kind": "pr", "projectId": project, "events": ["merged"] }),
         json!({ "kind": "incidents", "projectId": project }),
     ];
     let save = |agent: Value, source: &Value| {
@@ -103,5 +103,94 @@ async fn the_mochi_that_comes_with_boite_watches_no_project() {
         core.ask::<triggers::Save>(save(json!(id), source)).await;
     }
     core.ask::<triggers::Save>(save(json!(own.id), &json!({ "kind": "webhook" }))).await;
+    core.stop().await;
+}
+
+/// Its agent begins anew with the note alone, whichever account goes on with it.
+#[tokio::test]
+async fn a_new_conversation_knows_nothing_of_the_one_before() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, thread) = born(&mut core, &folder, "Pixel").await;
+    let first = core.row(thread).await.account_id;
+    let new = json!({ "providerId": "echo", "label": "Second", "useDefaultLocation": true });
+    let second = core.ask::<accounts::Add>(new).await.id;
+    let both = |config: &mut Value| {
+        let mut other = config["allowedRoutes"][0].clone();
+        (other["id"], other["accountId"]) = (json!("other"), json!(second));
+        config["allowedRoutes"].as_array_mut().unwrap().push(other);
+    };
+    let asked = core.settings(id, both).await;
+    core.ask::<Configure>(asked).await;
+    core.turn(thread, "blue widgets").await;
+    core.change(thread, json!({ "accountId": second })).await;
+    let told = core.answer(thread, "red ones").await;
+    assert!(told.contains("User: blue widgets"), "another account is told what was said: {told}");
+
+    // Work that its agent lost is told in the next prompt, but for one that begins anew.
+    core.turn(thread, "/leave 60000 the build\n/quit\n/fail No.").await;
+    soon("it says so", async || core.last_words(thread).await.contains("did not finish")).await;
+
+    core.ask::<NewSession>(json!({ "agentId": id, "note": "the toner is on its way" })).await;
+    let told = core.answer(thread, "green ones").await;
+    assert!(told.contains("the toner is on its way") && told.trim().ends_with("green ones"), "{told}");
+    for old in ["blue widgets", "red ones", "<conversation-history>", "the build"] {
+        assert!(!told.contains(old), "it was told to begin anew, not {old:?}: {told}");
+    }
+
+    // The first account has a session of before that, and must not go on in it.
+    core.change(thread, json!({ "accountId": first })).await;
+    let told = core.answer(thread, "back").await;
+    assert!(told.contains("User: green ones"), "{told}");
+    assert!(!told.contains("blue widgets") && !told.contains("red ones"), "{told}");
+    core.stop().await;
+}
+
+/// A pause is for what happens around it. Its person goes on writing to it, and it goes on learning from them.
+#[tokio::test]
+async fn one_that_is_paused_learns_from_who_writes_to_it() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, thread) = born(&mut core, &folder, "Pixel").await;
+    let last = |shown: &Snapshot| shown.status[0].memory.clone().filter(|last| last.status != PassStatus::Running);
+    let before = last(&until(&mut core, |shown| last(shown).is_some()).await).unwrap().thread_id;
+    let revision = snapshot(&core).await.profiles.iter().find(|own| own.id == id).map(|own| own.revision);
+    core.ask::<Save>(json!({ "id": id, "expectedRevision": revision, "value": { "status": "paused" } })).await;
+    core.ask::<SetLimits>(json!({ "paused": true })).await;
+
+    core.turn(thread, "The ink is black.").await;
+    let shown = until(&mut core, |shown| last(shown).is_some_and(|last| last.thread_id != before)).await;
+    let read = core.messages(last(&shown).unwrap().thread_id).await;
+    assert!(words(&read[0].parts).contains("The ink is black."), "{read:?}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_routine_that_ran_counts_again_once_it_has_another_date() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, _) = born(&mut core, &folder, "Pixel").await;
+    let once = |at: i64| json!({ "kind": "once", "at": at });
+    let ran = routine(&core, id, once(4_102_444_800_000), "Look at the tray.").await;
+    let over = "UPDATE routines SET data = json_set(data, '$.lastScheduledAt', 1, '$.nextAt', null) WHERE id = ?1";
+    assert_eq!(folder.journal().execute(over, [ran.id.to_string()]), Ok(1));
+    let value = json!({ "agentId": id, "name": "Look", "prompt": "Look.", "enabled": true,
+        "schedule": { "kind": "interval", "everyMinutes": 60 } });
+    let mut last = None;
+    let full = loop {
+        match core.attempt::<routines::Save>(json!({ "value": value })).await {
+            Ok(routine) => last = Some(routine.id),
+            Err(why) => break why.message,
+        }
+    };
+    assert!(full.contains("already has 50 routines"), "{full}");
+
+    let change = |revision: u64, value: Value| json!({ "id": ran.id, "expectedRevision": revision, "value": value });
+    let named = core.ask::<routines::Save>(change(ran.revision, json!({ "name": "Done" }))).await;
+    let again = change(named.revision, json!({ "schedule": once(4_102_444_860_000) }));
+    let why = core.refused::<routines::Save>(again.clone()).await;
+    assert_eq!(why.message, full);
+    core.ask::<routines::Remove>(json!({ "routineId": last })).await;
+    assert!(core.ask::<routines::Save>(again).await.next_at.is_some());
     core.stop().await;
 }
