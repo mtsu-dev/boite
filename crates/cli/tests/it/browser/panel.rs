@@ -147,7 +147,12 @@ async fn a_person_watches_a_tab_and_acts_in_it() {
     let (first, again) = (asked(None), asked(None));
     let (one, early) =
         tokio::join!(core.client.call::<browser::Frame>(&first), core.client.call::<browser::Frame>(&again));
-    let (Ok(browser::FrameAnswer::New(one)), Err(early)) = (one, early) else { panic!("a picture, then none") };
+    let one = match one {
+        Ok(browser::FrameAnswer::New(one)) => one,
+        Ok(browser::FrameAnswer::Same { .. }) => panic!("the first picture is new"),
+        Err(problem) => panic!("who asks first has a picture: {}", problem.message),
+    };
+    let Err(early) = early else { panic!("who asks again at once waits") };
     assert!(early.message.contains("wait before requesting"), "{}", early.message);
     sleep(Duration::from_millis(130)).await;
     let same = core.call::<browser::Frame>(asked(Some(&one.page.id))).await;
