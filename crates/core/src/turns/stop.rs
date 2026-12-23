@@ -7,7 +7,7 @@ use super::{
     pause, pump, resume, tell, warm,
 };
 use crate::{
-    drafts,
+    agent, drafts,
     error::Result,
     goals, mochis, pulls,
     store::{Db, Document, Tx},
@@ -25,6 +25,7 @@ pub fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopPar
     let turns = active(tx, thread_id)?;
     if let Some(turn) = turns.iter().find(|turn| expected_turn_id.is_none_or(|expected| expected == turn.id)) {
         wakes::forget(tx, thread_id)?;
+        agent::stays(tx, thread_id)?;
         team::stopped(tx, thread_id)?;
         talk::stopped(tx, thread_id)?;
         pulls::stop(tx, thread_id)?;
@@ -34,6 +35,7 @@ pub fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopPar
     let team = turns.is_empty() && team::stopped(tx, thread_id)?;
     let is_all = turns.is_empty() && expected_turn_id.is_none();
     if is_all {
+        agent::stays(tx, thread_id)?;
         talk::stopped(tx, thread_id)?;
     }
     let rest = is_all && stop_rest(tx, thread_id)?;

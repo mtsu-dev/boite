@@ -220,6 +220,15 @@ async fn what_an_agent_asked_for_is_not_wanted_after_another_choice_or_a_failure
     let left = core.ask::<questions::List>(json!({ "threadId": id })).await;
     assert_eq!((left.len(), &row(&core, id).await["effort"]), (0, &json!("low")));
 
+    // Nor is it once its owner said something more to that turn.
+    let turn = core.prompt(id, &format!("{}/ask ready?", level("high"))).await;
+    let question = core.hear::<Asked>(|_| true).await.0;
+    core.steer(&turn, "Stay where you are").await;
+    core.reply(&question, "yes").await;
+    core.finished(turn.id).await;
+    let left = core.ask::<questions::List>(json!({ "threadId": id })).await;
+    assert_eq!((left.len(), &row(&core, id).await["effort"]), (0, &json!("low")));
+
     said(&mut core, id, &level("high")).await;
     let card = core.hear::<Asked>(|_| true).await.0;
     decide(&core, &card, "allow").await;
@@ -287,7 +296,7 @@ async fn an_agent_goes_on_with_the_model_of_another_agent() {
     holds(
         &card.text,
         &[
-            &format!(" to payer/large (default effort) on account \"Two\" ({second}) from the next turn?"),
+            &format!(" to payer/large (default effort) on account “Two” ({second}) from the next turn?"),
             "A new session starts on that account",
             "That account is billed per token.",
         ],

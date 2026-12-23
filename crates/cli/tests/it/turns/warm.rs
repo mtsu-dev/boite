@@ -155,13 +155,12 @@ async fn a_result_takes_the_place_of_a_ping() {
 /// What an agent asked for waits for a ping, and so does the answer of its owner. One that is cut takes both away.
 #[tokio::test]
 async fn a_change_of_model_waits_for_a_ping() {
-    let mut scene = Scene::new(CACHED, json!({})).await;
-    let thread = scene.thread;
-    let before = scene.core.row(thread).await.effort;
     let asks = format!("{}{CACHED}", commands(["thread model --effort low"]));
     for is_cut in [true, false] {
+        let mut scene = Scene::new(CACHED, json!({})).await;
+        let thread = scene.thread;
+        let before = scene.core.row(thread).await.effort;
         scene.core.prompt(thread, &asks).await;
-        // It is asked again after the ping that was cut, though the answer was for good.
         let card = scene.core.hear::<Asked>(|_| true).await.0;
         scene.core.rests(thread).await;
         scene.ages();
@@ -176,12 +175,15 @@ async fn a_change_of_model_waits_for_a_ping() {
         if is_cut {
             scene.core.stop_turn(&ping).await;
             assert_eq!(scene.core.row(thread).await.effort, before);
+            // Its owner is asked again, though the answer was for good.
+            scene.core.prompt(thread, &asks).await;
+            scene.core.hear::<Asked>(|_| true).await;
         } else {
             scene.core.finished(ping.id).await;
             assert_eq!(scene.core.row(thread).await.effort.as_deref(), Some("low"));
         }
+        scene.core.stop().await;
     }
-    scene.core.stop().await;
 }
 
 #[tokio::test]

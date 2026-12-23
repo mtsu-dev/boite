@@ -22,6 +22,11 @@ pub fn is_warm(tx: &Tx, thread: &Thread) -> bool {
     thread.context.as_ref().is_some_and(|context| context.tokens > DEAR && tx.now - context.at < WARM)
 }
 
+/// Whether the model wanted has no speed like the one a conversation runs at.
+pub fn slows(thread: &Thread, pick: &Pick) -> bool {
+    thread.speed.is_some() && pick.speed.is_none()
+}
+
 /// The level at which the model of a conversation starts when nobody chose one.
 fn usual(db: &Tx, thread: &Thread) -> Result<Option<String>> {
     let provider = db.app.providers.get(&thread.provider_id)?;
@@ -39,9 +44,10 @@ pub fn draw(
     runs: bool,
 ) -> Result<QuestionId> {
     let (pick, before, moves) = (&change.pick, picked(to), account.id != to.account_id);
-    let (warm, slower) = (is_warm(tx, to), to.speed != pick.speed);
+    let slower = slows(to, pick);
+    let named = |name: &str, id: String| if name.is_empty() { id } else { format!("“{name}” ({id})") };
     let (place, when) = (
-        if from.id == to.id { "this conversation".into() } else { format!("\"{}\" ({})", to.title, to.id) },
+        if from.id == to.id { "this conversation".into() } else { named(&to.title, to.id.to_string()) },
         match (change.now, runs) {
             (true, true) if turns::is_stopping(tx, to.id)? => "once its stopping turn ends",
             (true, true) => "now, stopping its running turn and continuing it on the new model",
@@ -65,7 +71,8 @@ pub fn draw(
             }
         }
     } else {
-        let on = if moves { format!(" on account \"{}\" ({})", account.label, account.id) } else { String::new() };
+        let on =
+            if moves { format!(" on account {}", named(&account.label, account.id.to_string())) } else { "".into() };
         let (old, new) = (label(&to.provider_id, &before), label(&account.provider_id, pick));
         format!("Switch {place} from {old} to {new}{on} {when}?")
     };
@@ -80,7 +87,7 @@ pub fn draw(
             text.push_str(" That account is billed per token.");
         }
     }
-    if warm {
+    if change.warned {
         text.push_str(" The next turn may resend the entire conversation without its prompt cache.");
     }
     if slower {
@@ -92,7 +99,7 @@ pub fn draw(
         description: about.map(Into::into),
     };
     let mut options = vec![option("refuse", "Keep current settings", None), option("once", "Approve once", None)];
-    if (from.id == to.id || to.parent_thread_id == Some(from.id)) && !warm && !slower && !moves {
+    if (from.id == to.id || to.parent_thread_id == Some(from.id)) && !change.warned && !slower && !moves {
         let about = "Only for this agent and target, until you pick again or Boite restarts.";
         options.push(option("allow", "Allow future model and effort changes", Some(about)));
     }

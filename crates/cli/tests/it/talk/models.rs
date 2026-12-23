@@ -2,7 +2,7 @@
 
 use super::{decide, row, said};
 use crate::{
-    core::{Core, Folder, commands, holds, words},
+    core::{Core, Folder, commands, holds, soon, words},
     team::spawn,
 };
 use api::{
@@ -17,14 +17,14 @@ use serde_json::json;
 
 /// A core with an agent that has two models.
 async fn with_two_models(folder: &Folder, id: &str) -> Core {
-    lists_two(folder, id);
+    lists(folder, id, "small large");
     Core::start(folder).await
 }
 
-fn lists_two(folder: &Folder, id: &str) {
+fn lists(folder: &Folder, id: &str, models: &str) {
     let profile = json!({ std::env::consts::OS: {
         "executable": [{ "kind": "file", "value": env!("CARGO_BIN_EXE_boite") }],
-        "env": { "BOITE_ECHO_MODELS": "small large" },
+        "env": { "BOITE_ECHO_MODELS": models },
     } });
     crate::providers::describe(folder, id, json!([]), json!({ "profiles": profile }));
 }
@@ -87,6 +87,53 @@ async fn a_subagent_that_was_stopped_goes_on_once_its_owner_says_on_what() {
 }
 
 #[tokio::test]
+async fn a_subagent_told_to_go_on_waits_for_no_end_of_a_turn() {
+    let folder = Folder::new();
+    let mut core = with_two_models(&folder, "lister").await;
+    let id = core.thread_with(&folder, "lister").await.id;
+    let child = spawn(&core, id, "/pause 60000").await;
+    core.hear::<Started>(|event| event.0.thread_id == child).await;
+    core.ask::<team::StopTeam>(json!({ "threadId": id, "agentId": child })).await;
+    // Its parent hears of it.
+    core.hear::<Finished>(|event| event.0.thread_id == id).await;
+
+    let lines = [format!("thread model lister/large --thread {child}"), format!("delegate resume {child}")];
+    let turn = core.prompt(id, &commands(lines)).await.id;
+    let card = card(&mut core, id).await;
+    holds(&card.text, &[" to lister/large (default effort) now?"]);
+    core.finished(turn).await;
+    holds(&core.last_words(id).await, &[&format!("continued: {child}")]);
+    assert_eq!(last(&folder, child).status, TurnStatus::Stopped, "it waits for the answer");
+    decide(&core, &card, "once").await;
+    let turn = core.hear::<Finished>(|event| event.0.thread_id == child).await.0;
+    assert_eq!((turn.execution.model.as_deref(), turn.status), (Some("large"), TurnStatus::Done));
+    holds(&core.last_words(child).await, &["Continue your task from where your last turn stopped (it ended stopped)"]);
+    core.stop().await;
+}
+
+/// Its owner said yes to a change that reads little again.
+#[tokio::test]
+async fn a_subagent_that_got_long_meanwhile_stays_where_it_is() {
+    let folder = Folder::new();
+    let mut core = with_two_models(&folder, "lister").await;
+    let id = core.thread_with(&folder, "lister").await.id;
+    let child = spawn(&core, id, "/ask how long?\n/context 110000\n/pause 60000").await;
+    let question = core.hear::<Asked>(|asked| asked.0.thread_id == child).await.0;
+    // Its parent hears of the question first.
+    core.hear::<Finished>(|event| event.0.thread_id == id).await;
+    let card = at_once(&mut core, id, &format!("thread model lister/large --thread {child} --now")).await;
+    assert!(!card.text.contains("without its prompt cache"), "{}", card.text);
+    core.reply(&question, "very").await;
+    soon("it got long", async || row(&core, child).await["context"]["tokens"] == 110_000).await;
+    decide(&core, &card, "once").await;
+    core.hear::<Finished>(|event| event.0.thread_id == child && event.0.status == TurnStatus::Done).await;
+    let told = "stopped your last turn to switch your model, but the switch did not happen: you still run on lister/";
+    holds(&core.last_words(child).await, &[told, "Continue your task from where it stopped"]);
+    assert_ne!(row(&core, child).await["model"], "large");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_switch_at_once_leaves_a_subagent_at_rest_where_it_is() {
     let folder = Folder::new();
     let mut core = with_two_models(&folder, "lister").await;
@@ -118,43 +165,59 @@ async fn a_switch_at_once_leaves_a_subagent_at_rest_where_it_is() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_subagent_stopped_for_a_switch_goes_on_whatever_becomes_of_it() {
-    use crate::{core::soon, team::spawn_with};
     let folder = Folder::new();
-    let mut core = with_two_models(&folder, "lister").await;
+    lists(&folder, "lister", "small large huge");
+    let mut core = Core::start(&folder).await;
     let id = core.thread_with(&folder, "lister").await.id;
     let gate = |name: &str| folder.path().join(name);
-    let waits = |name: &str| format!("/shell while [ ! -e '{}' ]; do sleep 0.05; done\n", gate(name).display());
     // It stands still, so it hears that it is stopped only once it may go. It has some seconds before it is killed.
     let holds_on = format!(
         "/shell kill -STOP $PPID; touch '{}'; while [ ! -e '{}' ]; do sleep 0.05; done; kill -CONT $PPID\n",
         gate("held").display(),
         gate("go").display()
     );
-    for (number, by_owner) in [(1, true), (2, false)] {
-        let named = json!({ "requestId": format!("round {number}") });
-        let child = spawn_with(&core, id, &holds_on, named).await;
+    let child = spawn(&core, id, &holds_on).await;
+    let (made, not_made) = ("switched your model to", "but the switch did not happen: you still run on");
+    // What its parent wants at once, what it wants next in the same turn and hears of that, and what the child hears.
+    let rounds = [
+        ("large", None, not_made, "small"),
+        ("large", Some(("small", "target: another model request is pending")), made, "large"),
+        // It was trusted with these.
+        ("small", Some(("huge", "it continues on the new model")), made, "huge"),
+        ("small", Some(("huge", "unchanged")), not_made, "huge"),
+    ];
+    for (wanted, next, told, model) in rounds {
+        if next.is_some() {
+            core.prompt(child, &holds_on).await;
+        }
         soon("the subagent stands still", async || gate("held").exists()).await;
-        let wish = |model: &str| commands([&format!("thread model lister/{model} --thread {child}")]);
-        let more = if by_owner { String::new() } else { waits("decided") + &wish("small") };
-        let turn = core.prompt(id, &(wish("large --now") + &more)).await.id;
-        let asked = card(&mut core, id).await;
-        decide(&core, &asked, "allow").await;
-        std::fs::write(gate("decided"), "").unwrap();
-        let told = if by_owner {
-            core.change(child, json!({ "model": "small" })).await;
-            "stopped your last turn to switch your model, but the switch did not happen: you still run on lister/small"
-        } else {
-            "switched your model to lister/small (default effort) and stopped your last turn for it"
-        };
+        let at_once = format!("thread model lister/{wanted} --thread {child} --now");
+        let next_one = next.map(|(model, _)| format!("thread model lister/{model} --thread {child}"));
+        let turn = core.prompt(id, &commands([at_once].into_iter().chain(next_one))).await.id;
+        let asked = if wanted == "large" { Some(card(&mut core, id).await) } else { None };
         core.finished(turn).await;
+        holds(&core.last_words(id).await, &[next.map_or("", |(_, says)| says)]);
+        if let Some(asked) = asked {
+            decide(&core, &asked, "allow").await;
+        }
+        if next.is_none() {
+            // Its owner picks another one after saying yes.
+            core.change(child, json!({ "model": model })).await;
+        }
         std::fs::write(gate("go"), "").unwrap();
         core.hear::<Finished>(|event| event.0.thread_id == child && event.0.status == TurnStatus::Done).await;
-        holds(&core.last_words(child).await, &[told, "Continue your task from where it stopped"]);
-        assert_eq!(row(&core, child).await["model"], "small");
-        for name in ["held", "go", "decided"] {
+        let told = format!("{told} lister/{model} (default effort)");
+        holds(&core.last_words(child).await, &[&told, "Continue your task from where it stopped"]);
+        assert_eq!(row(&core, child).await["model"], model);
+        // Its parent hears its result, and it is put away unless its owner has it stay.
+        core.hear::<Finished>(|event| event.0.thread_id == id).await;
+        if next.is_none() {
+            soon("it is put away", async || row(&core, child).await["archived"] == true).await;
+            core.ask::<Archive>(json!({ "threadId": child, "archived": false })).await;
+        }
+        for name in ["held", "go"] {
             std::fs::remove_file(gate(name)).unwrap();
         }
-        core.hear::<Finished>(|event| event.0.thread_id == id).await;
     }
     core.stop().await;
 }
@@ -162,7 +225,7 @@ async fn a_subagent_stopped_for_a_switch_goes_on_whatever_becomes_of_it() {
 #[tokio::test]
 async fn a_provider_that_is_turned_off_is_nobodys_choice() {
     let folder = Folder::new();
-    lists_two(&folder, "lister");
+    lists(&folder, "lister", "small large");
     let mut core = with_two_models(&folder, "other").await;
     let id = core.thread_with(&folder, "lister").await.id;
     let switch = |on| SetEnabledParams { provider_id: "other".into(), enabled: on };

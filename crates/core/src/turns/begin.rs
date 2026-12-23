@@ -171,7 +171,7 @@ pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
     if !is_ping(&turn) {
         resume::begun(tx, &turn)?;
         tasks::suggest(tx, turn.thread_id, None)?;
-        agent::moved(tx, turn.thread_id)?;
+        agent::moved(tx, turn.thread_id, true)?;
     }
     letters::begun(tx, turn.id)?;
     mochis::began(tx, turn.thread_id)?;

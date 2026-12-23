@@ -57,7 +57,7 @@ pub use stop::{drop_queued, is_stopping, make_way, stop, stop_all, stop_backgrou
 pub use warm::{due as ping, is_ping};
 
 use crate::{
-    accounts,
+    accounts, agent,
     attachments::{for_agent, settle},
     contacts,
     error::{Error, Result, refuse},
@@ -370,7 +370,8 @@ pub fn say_in_as(
     let mut parts = messages::sent(prompt, attachments);
     origin::sign(tx, &mut parts, from);
     let message = say(tx, turn, Role::User, &parts)?;
-    add(tx, turn.thread_id, message)
+    agent::moved(tx, thread.id, false)?;
+    add(tx, thread.id, message)
 }
 
 /// Has the agent hear in its turn what a person says in this message.
