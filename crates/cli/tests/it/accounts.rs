@@ -1,5 +1,8 @@
 //! Who pays: accounts with a folder of their own, and sign-ins played by scripts. No test signs in anywhere.
 
+mod known;
+mod share;
+
 use crate::{
     core::{Core, Folder, script, sh},
     providers::{alone, describe},
@@ -36,7 +39,7 @@ fn agent(folder: &Folder, id: &str, more: Value) {
     describe(folder, id, json!([]), file);
 }
 
-async fn add(core: &Core, provider: &str, own: bool) -> Account {
+pub async fn add(core: &Core, provider: &str, own: bool) -> Account {
     let label = " Work ".into();
     let params = accounts::AddParams { provider_id: provider.into(), label, use_default_location: !own };
     core.call::<accounts::Add>(params).await
@@ -59,15 +62,15 @@ async fn an_account_of_its_own_has_what_the_person_has() {
     let folder = Folder::new();
     let person = folder.path().join("home").join(".hermes");
     fs::create_dir_all(person.join("skills/one")).unwrap();
-    let hooks =
-        |home: &Path| format!("hooks = {}\n# {0:?} or {}", home.join("hooks").display(), sh(&home.join("hooks")));
-    fs::write(person.join("config"), hooks(&person)).unwrap();
+    let config =
+        |home: &Path| format!("skills = {}\n# {0:?} or {}", home.join("skills").display(), sh(&home.join("skills")));
+    fs::write(person.join("config"), config(&person)).unwrap();
     fs::write(folder.path().join("home/.hermes.json"), r#"{"servers":{"a":1},"secret":"mine"}"#).unwrap();
     agent(
         &folder,
         "sharer",
         json!({
-            "shared": [{ "variable": "HERMES_HOME", "paths": ["config", "skills", "absent"], "retarget": { "config": ["hooks"] } }],
+            "shared": [{ "variable": "HERMES_HOME", "paths": ["config", "skills", "absent"], "retarget": { "config": ["skills"] } }],
             "sharedKeys": [{ "variable": "HERMES_HOME", "path": "state.json", "home": "~/.hermes.json", "keys": ["servers"] }],
             "seedFiles": { "settings/first": "seed" },
         }),
@@ -78,7 +81,7 @@ async fn an_account_of_its_own_has_what_the_person_has() {
     let account = add(&core, "sharer", true).await;
     assert_eq!((&*account.label, account.status), ("Work", AccountStatus::Unauthenticated));
     let own = Path::new(account.isolation_dir.as_ref().unwrap()).to_path_buf();
-    assert_eq!(read(own.join("config")), hooks(&own));
+    assert_eq!(read(own.join("config")), config(&own));
     assert_eq!(read(own.join("settings/first")), "seed");
     assert!(own.join("skills/one").exists() && !own.join("absent").exists());
     let state = || serde_json::from_str::<Value>(&read(own.join("state.json"))).unwrap();
@@ -132,10 +135,10 @@ async fn the_hooks_of_a_person_are_counted_where_the_agent_reads_them() {
         { "variable": "HERMES_HOME", "path": "plugins", "format": "modules" },
         { "path": "~/.claude/settings.json", "format": "events" },
     ]);
-    let shared = json!([{ "variable": "HERMES_HOME", "paths": ["hooks", "plugins", "rules"] }]);
+    let shared = json!([{ "variable": "HERMES_HOME", "paths": ["hooks", "plugins"] }]);
     agent(&folder, "hooked", json!({ "capabilities": can, "hookSources": from, "shared": shared }));
     let core = alone(&folder).await;
-    let own = add(&core, "hooked", true).await.isolation_dir.unwrap();
+    add(&core, "hooked", true).await;
     let read = async || {
         let all = core.call::<api::hooks::Read>(Empty {}).await.providers;
         all.into_iter().find(|one| one.provider_id == "hooked").unwrap()
@@ -147,13 +150,10 @@ async fn the_hooks_of_a_person_are_counted_where_the_agent_reads_them() {
     let [account] = &told.accounts[..] else { panic!("{told:?}") };
     assert_eq!((&*account.label, &account.problems[..]), ("Work", &[][..]));
 
-    // The account wrote rules before its person had some, and a hook is no longer what it was.
-    fs::write(Path::new(&own).join("rules"), "its own").unwrap();
-    fs::write(person.join("rules"), "of the person").unwrap();
+    // A hook is no longer what it was.
     fs::write(person.join("hooks/b.json"), "{ not").unwrap();
     let told = read().await;
-    let missed: Vec<_> = told.accounts[0].problems.iter().map(|missed| &*missed.path).collect();
-    assert_eq!((&missed[..], &*told.sources[0].path), (&["rules"][..], "~/.hermes/hooks/b.json"));
+    assert_eq!((told.accounts[0].problems.len(), &*told.sources[0].path), (0, "~/.hermes/hooks/b.json"));
     assert!(told.sources[0].error.as_ref().unwrap().contains("not valid JSON"), "{told:?}");
     core.stop().await;
 }
@@ -223,7 +223,7 @@ async fn an_agent_that_draws_its_sign_in_does_so_in_a_terminal() {
     let account = add(&core, "drawer", true).await;
     let (id, own) = (account.id, account.isolation_dir.unwrap());
     let refused = core.client.call::<accounts::SignIn>(&of(id)).await.unwrap_err();
-    assert!(refused.message.contains("from a terminal"), "{}", refused.message);
+    assert!(refused.message.contains("no login command"), "{}", refused.message);
 
     for (code, status) in [("wrong", AccountStatus::Unauthenticated), ("right", AccountStatus::Ok)] {
         let size = accounts::SignInTerminalParams { account_id: id, cols: 200, rows: 24 };
@@ -276,6 +276,9 @@ async fn an_agent_signs_someone_in_itself() {
         r#"
         read hello; echo '{"id":1,"result":{}}'
         read initialized; read start
+        case "$start" in
+            *account/read*) echo '{"id":2,"result":{"account":{"email":"me@example.com"}}}'; read nothing; exit;;
+        esac
         echo '{"id":2,"result":{"loginId":"a","verificationUrl":"https://agent.example/device","userCode":"AB-12"}}'
         echo '{}' > "$HERMES_HOME/auth.json"
         echo '{"method":"account/login/completed","params":{"loginId":"a","success":true,"error":null}}'
@@ -347,7 +350,7 @@ async fn an_agent_says_how_its_account_is_doing() {
     assert_eq!(core.call::<accounts::Threads>(of(thread.account_id)).await.count, 1);
     let turn = core.prompt(thread.id, "/slow 300\none two three").await;
     let refused = core.client.call::<accounts::Remove>(&of(thread.account_id)).await.unwrap_err();
-    assert!(refused.message.contains("at work"), "{}", refused.message);
+    assert!(refused.message.contains("is running a turn"), "{}", refused.message);
     core.finished(turn.id).await;
 
     let turn = core.prompt(thread.id, "/signout").await;

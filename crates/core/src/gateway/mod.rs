@@ -16,7 +16,7 @@ use crate::{
     App,
     accounts::{self, share},
     disk::write_whole,
-    error::{Error, Result, refuse},
+    error::{Error, Result, log, refuse},
     limits::Haste,
     policy,
     providers::Provider,
@@ -27,6 +27,7 @@ use crate::{
 };
 use agents::{Env, Session};
 use api::{
+    Method,
     gateway::{Configure, ConfigureParams, Move, MovePlan, Quotas, SetEnabled, SetEnabledParams},
     policy::Rule,
     settings::{ProxyKind, ProxyMode, Settings, SubscriptionProxy},
@@ -95,14 +96,17 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Configure>(configure);
     routes.write::<SetEnabled>(|tx, SetEnabledParams { enabled }| {
         let Some(proxy) = settings(tx)?.subscription_proxy else {
-            refuse!("no subscription proxy is configured: set one up in Settings > Providers");
+            refuse!(
+                { "field": "subscriptionProxy" },
+                "no subscription proxy is configured: the owner sets one up in Settings > Providers > Subscription proxy"
+            );
         };
         save(tx, &SubscriptionProxy { enabled, ..proxy })
     });
     routes.call::<MovePlan, _>(|ctx, asked| async move { hand::plan(ctx, asked) });
     routes.call::<Move, _>(hand::hand);
     routes.call::<Quotas, _>(|Ctx { app, caller, .. }, asked| async move {
-        let haste = if asked.refresh && !caller.is_guest() { Haste::Again } else { Haste::Look };
+        let haste = Haste::of(caller, Quotas::NAME, asked.refresh)?;
         quotas::read(app, haste).await?;
         app.read(|view| quotas::kept(view))
     });
@@ -140,7 +144,8 @@ fn save(tx: &mut Tx, proxy: &SubscriptionProxy) -> Result<Settings> {
 /// The gateway is another one: those it served or serves now may be signed in no more, or at last, and have other
 /// models.
 pub fn changed(tx: &mut Tx, before: Option<&SubscriptionProxy>, now: Option<&SubscriptionProxy>) -> Result<()> {
-    accounts::review(tx, |provider| way(before, provider).is_some() || way(now, provider).is_some())
+    accounts::review(tx, |provider| way(before, provider).is_some() || way(now, provider).is_some())?;
+    quotas::tell(tx).map(drop)
 }
 
 /// The gateway that serves an agent now, if one does.
@@ -198,7 +203,15 @@ impl Address {
 
     /// What to do when it does not take the key.
     pub fn refused(&self) -> String {
-        format!("{} requires a valid client API key (HTTP 401). Set it in Settings > Providers.", self.name())
+        match self.kind {
+            ProxyKind::Douane => "Douane requires a valid client API key (HTTP 401). Set it in the subscription proxy \
+                                  settings. In local mode, remove the saved key to let Boite create one."
+                .into(),
+            ProxyKind::CliProxyApi => {
+                "CLIProxyAPI does not accept the key Boite has for it. Give it another one in Settings > Providers."
+                    .into()
+            }
+        }
     }
 
     fn key(&self) -> String {
@@ -319,7 +332,9 @@ impl Gateway {
         if !settings.exists() {
             write_whole(&settings, r#"{"auth":{"type":"gateway"}}"#)?;
         }
-        share::prepare(provider, home)?;
+        for missed in share::prepare(provider, home) {
+            log!("the home of {} for the gateway does not have {}: {}", provider.name, missed.path, missed.message);
+        }
         Ok(vec![
             ("GEMINI_HOME", home.to_string_lossy().into_owned()),
             ("AGY_LLM_GATEWAY_URL", self.root().into()),

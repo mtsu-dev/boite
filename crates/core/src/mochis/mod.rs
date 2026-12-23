@@ -53,7 +53,7 @@ pub use desk::{answered, asked, began, pull_moved, silence, wants_permission};
 pub use facts::Fact;
 pub use pass::{GUIDE as PASS, ended as pass_ended, late, refuse_call};
 pub use pictures::put as put_picture;
-pub use profile::{check_pick, may_run, set_limits};
+pub use profile::{check_pick, may_run, revoke, set_limits, uses};
 pub use routines::due;
 pub use settings::outcome;
 pub use tidy::night;

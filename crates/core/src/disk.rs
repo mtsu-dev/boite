@@ -38,6 +38,14 @@ pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
     fs::rename(part, path)
 }
 
+/// The same for a file that may be there: whoever could read it still can, and nobody else.
+pub fn write_like(path: &Path, content: &[u8]) -> io::Result<()> {
+    let rights = fs::metadata(path).map(|now| now.permissions());
+    fs::create_dir_all(path.parent().unwrap_or(path))?;
+    write_private(path, content)?;
+    rights.map_or(Ok(()), |rights| fs::set_permissions(path, rights))
+}
+
 /// Who may read and write a file. Git writes one anew without them: it only knows who may run it.
 pub struct Rights(Option<Permissions>);
 

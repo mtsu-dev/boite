@@ -10,7 +10,7 @@ use crate::{
     team, threads, turns,
 };
 use api::{
-    MochiId, MochiSessionId, ThreadId,
+    AccountId, MochiId, MochiSessionId, ThreadId,
     accounts::Account,
     mochis::{
         Config, ConfigureParams, Draft, Grant, GrantsParams, Limits, Notify, Opened, Profile, Rights, SaveParams,
@@ -289,6 +289,27 @@ pub fn allows(db: &Db, mochi: &Mochi, config: &Config, to: &Selection) -> Result
         route.provider_id == to.provider_id && route.account_id == to.account_id && route.model == model
     };
     Ok(is_granted(db, mochi.profile.id, to)? && config.allowed_routes.iter().any(same))
+}
+
+/// Whether a mochi runs on an account, or is allowed to.
+pub fn uses(db: &Db, account: AccountId) -> Result<bool> {
+    let all = db.rows::<Mochi>("", [])?;
+    Ok(all.iter().any(|mochi| {
+        let routes =
+            mochi.config.iter().flat_map(|config| config.allowed_routes.iter().chain(&config.subagents.profiles));
+        mochi.profile.own.selection.account_id == account || routes.into_iter().any(|route| route.account_id == account)
+    }))
+}
+
+/// An account is no more, so it is granted to nobody.
+pub fn revoke(tx: &mut Tx, account: AccountId) -> Result<()> {
+    let mut household = household(tx)?;
+    let before = household.grants.len();
+    household.grants.retain(|grant| grant.account_id != account);
+    if household.grants.len() != before {
+        put_household(tx, &household)?;
+    }
+    Ok(())
 }
 
 pub fn is_granted(db: &Db, mochi: MochiId, to: &Selection) -> Result<bool> {
