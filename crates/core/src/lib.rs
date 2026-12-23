@@ -174,6 +174,7 @@ pub struct App {
     /// The state of a repository and the files of a project, for as long as somebody asks.
     statuses: Shared<PathBuf, GitStatus>,
     names: Shared<PathBuf, Arc<Names>>,
+    disks: projects::Disks,
     /// What GitHub said last.
     pulls: pulls::Kept,
     /// Whoever writes to a repository takes its turn.
@@ -261,6 +262,7 @@ impl App {
             previews: Mutex::default(),
             statuses: Shared::default(),
             names: Shared::default(),
+            disks: projects::Disks::default(),
             pulls: pulls::Kept::default(),
             repositories: Turnstile::default(),
             heavy: Mutex::default(),

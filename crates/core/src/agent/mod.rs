@@ -34,7 +34,7 @@ use std::{
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<Where>(place);
-    routes.read::<Projects>(projects::list);
+    routes.open::<Projects>(|app, _, _| crate::projects::look_at(app, None), projects::list);
     routes.call::<AddProject, _>(projects::add);
     routes.write::<Categories>(projects::categories);
     routes.read::<State>(state);

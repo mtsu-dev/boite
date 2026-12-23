@@ -1,4 +1,4 @@
-//! Files the core writes for others to read.
+//! Files the core writes for others to read, and what a path is known by.
 
 use std::{
     fs::{self, File},
@@ -27,4 +27,9 @@ pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
 
 fn part(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{}.part", path.file_name().unwrap_or_default().to_string_lossy()))
+}
+
+/// What all the spellings of a path have in common, for a disk that does not tell small letters from capitals.
+pub fn key(path: &str) -> String {
+    if cfg!(windows) { path.to_lowercase() } else { path.into() }
 }

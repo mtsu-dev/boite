@@ -17,7 +17,7 @@ use crate::{
     transcripts, turns, usage, windows, workflows, worktrees,
 };
 use api::{
-    DONE, Done, Empty, Json, ThreadId, Time, merge,
+    DONE, Done, Empty, Json, ProjectId, ThreadId, Time, merge,
     projects::Project,
     threads::{ArchiveParams, Removed, Thread, ThreadParams},
     trash::{DeletedThread, DeletionsUpdated},
@@ -106,9 +106,43 @@ pub fn remove(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<D
 }
 
 fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
-    let now = tx.now;
     let Thread { incognito, cwd, .. } = tx.get(root)?;
     let all = family(tx, root)?.into_iter().map(|id| tx.get::<Thread>(id)).collect::<Result<Vec<_>>>()?;
+    let at = tx.now;
+    hide(tx, all, incognito, (&root.to_string(), at))?;
+    if incognito {
+        tx.then(move |app| incognito::erase(app, cwd));
+        return Ok(());
+    }
+    transcripts::deleted(tx)
+}
+
+/// The conversations of a project leave with it, and only it brings them back: none is forgotten in the meantime.
+pub fn leave_with(tx: &mut Tx, project: ProjectId) -> Result<()> {
+    let of = |tx: &Tx, incognito: bool| {
+        tx.rows::<Thread>("WHERE project = ?1 AND coalesce(data ->> 'incognito', 0) = ?2", (project, incognito))
+    };
+    of(tx, false)?.iter().chain(&of(tx, true)?).try_for_each(moves::refuse_leaving)?;
+    for thread in of(tx, true)?.into_iter().filter(|thread| thread.parent_thread_id.is_none()) {
+        delete(tx, thread.id)?;
+    }
+    let all = of(tx, false)?;
+    hide(tx, all, false, (&project.to_string(), Time(i64::MAX)))
+}
+
+/// They are back, but for those of `open`, which only wait to be opened.
+pub fn return_with(tx: &mut Tx, project: ProjectId, open: Vec<ThreadId>) -> Result<()> {
+    bring_back(tx, &project.to_string())?;
+    for thread_id in open {
+        if tx.find::<Thread>(thread_id)?.is_some() {
+            archive(tx, ArchiveParams { thread_id, archived: Some(false), only_if_idle: false })?;
+        }
+    }
+    Ok(())
+}
+
+/// Takes conversations off every list, their work ended. They wait in the trash under `root`, or are erased.
+fn hide(tx: &mut Tx, all: Vec<Thread>, erased: bool, (root, at): (&str, Time)) -> Result<()> {
     for thread in &all {
         tx.edit(thread.id, |thread: &mut Thread| thread.archived = true)?;
     }
@@ -122,22 +156,19 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
         // Or it would leave again the moment it comes back.
         let thread = Thread { archived, done_at: None, snoozed_until: None, ..tx.get(id)? };
         far::removed(tx, id)?;
-        if incognito {
+        if erased {
             erase(tx, id)?;
         } else {
             let sql = "INSERT INTO trash (id, data, root, at) VALUES (?1, ?2, ?3, ?4)";
-            tx.execute(sql, (id, serde_json::to_string(&thread)?, root, now))?;
+            tx.execute(sql, (id, serde_json::to_string(&thread)?, root, at))?;
         }
         tx.remove::<Thread>(id)?;
         tx.then(move |app| drop(app.asides.lock().remove(&id)));
         counted(tx, &thread);
-        tx.emit(&Removed { thread_id: id, undoable: Some(!incognito) });
+        tx.emit(&Removed { thread_id: id, undoable: Some(!erased) });
     }
-    if incognito {
-        tx.then(move |app| incognito::erase(app, cwd));
-    } else {
+    if !erased {
         tx.emit(&DeletionsUpdated {});
-        transcripts::deleted(tx)?;
     }
     Ok(())
 }
@@ -156,21 +187,29 @@ pub fn deleted(view: &View, _: Empty) -> Result<Json<Vec<DeletedThread>>> {
 }
 
 pub fn restore(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Json<Thread>> {
-    let rows =
-        tx.all("SELECT data FROM trash WHERE root = ?1 ORDER BY rowid", [thread_id], |row| row.get::<_, String>(0))?;
-    let threads = rows.iter().map(|row| serde_json::from_str(row)).collect::<serde_json::Result<Vec<Thread>>>()?;
+    let threads = bring_back(tx, &thread_id.to_string())?;
     let Some(root) = threads.first() else { return Err(Error::missing("deleted conversation", thread_id)) };
     if let Some(project) = root.project_id {
         tx.get::<Project>(project)?;
     }
-    tx.execute("DELETE FROM trash WHERE root = ?1", [thread_id])?;
+    row(tx, root)
+}
+
+/// Those that wait in the trash under that root, back on the list.
+fn bring_back(tx: &mut Tx, root: &str) -> Result<Vec<Thread>> {
+    let rows =
+        tx.all("SELECT data FROM trash WHERE root = ?1 ORDER BY rowid", [root], |row| row.get::<_, String>(0))?;
+    let threads = rows.iter().map(|row| serde_json::from_str(row)).collect::<serde_json::Result<Vec<Thread>>>()?;
+    if tx.execute("DELETE FROM trash WHERE root = ?1", [root])? == 0 {
+        return Ok(threads);
+    }
     for thread in &threads {
         tx.put(thread)?;
         counted(tx, thread);
         created(tx, thread)?;
     }
     tx.emit(&DeletionsUpdated {});
-    row(tx, root)
+    Ok(threads)
 }
 
 /// Deletes what has been done for long, forgets what has been deleted for long, and says when to look again. The
@@ -187,7 +226,7 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
             "SELECT id, done AS at FROM threads WHERE done > 0 AND parent IS NULL",
             delete,
         ),
-        (forgets, "SELECT id, at FROM trash", forget),
+        (forgets, "SELECT id, at FROM trash WHERE root GLOB 'thr_*'", forget),
     ];
     let mut next: Option<Time> = None;
     for (days, kind, leave) in kinds.into_iter().filter(|(days, ..)| *days > 0) {
