@@ -207,6 +207,7 @@ pub async fn open(
         incognito: false,
         context,
         client_request_id: None,
+        preparation_id: None,
         subscribe: false,
     };
     let thread = threads::create(Ctx { app, caller: Caller::Core, client: NOBODY }, new, None, |tx, id| {

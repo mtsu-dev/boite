@@ -4,6 +4,7 @@ use super::{Body, Server, relay, reply, strangers::Knock, too_many};
 use crate::{
     attachments,
     devices::Known,
+    drafts,
     error::{Error, Result},
     group,
     hub::{Frame, Outgoing, To},
@@ -106,25 +107,27 @@ async fn converse(
 ) {
     let (near, began) = (knock.is_none(), Instant::now());
     let greeting = timeout(HELLO, from.next()).await.ok().flatten();
-    let (id, Known { caller, key, token, device }, program) = match greeting.as_ref().map(|it| greet(server, it)) {
-        Some(Ok(greeted)) => greeted,
-        refused => {
-            if let Some(knock) = &knock {
-                knock.refused().await;
+    let (id, Known { caller, key, token, device }, program, accepts) =
+        match greeting.as_ref().map(|it| greet(server, it)) {
+            Some(Ok(greeted)) => greeted,
+            refused => {
+                if let Some(knock) = &knock {
+                    knock.refused().await;
+                }
+                let (code, answer) = refused.and_then(Result::err).unwrap_or((close::UNAUTHORIZED, None));
+                let why = answer.as_ref().map(|(_, error)| error.problem().message);
+                story::turned_away(&called(greeting.as_ref()), near, why.as_deref().unwrap_or("it said no hello"));
+                if let Some((id, error)) = answer {
+                    tell(&mut to, Frame::answer(&id, &Err::<(), _>(error))).await;
+                }
+                return end(&mut to, code, "The first message has to be a hello this core accepts.").await;
             }
-            let (code, answer) = refused.and_then(Result::err).unwrap_or((close::UNAUTHORIZED, None));
-            let why = answer.as_ref().map(|(_, error)| error.problem().message);
-            story::turned_away(&called(greeting.as_ref()), near, why.as_deref().unwrap_or("it said no hello"));
-            if let Some((id, error)) = answer {
-                tell(&mut to, Frame::answer(&id, &Err::<(), _>(error))).await;
-            }
-            return end(&mut to, code, "The first message has to be a hello this core accepts.").await;
-        }
-    };
+        };
     drop(knock);
     let (client, outgoing, answer) = {
         let mut hub = server.app.hub.lock();
         let (client, outgoing) = hub.join(caller, key.clone(), is_sealed);
+        hub.accepts(client, accepts);
         match &*program.name {
             "shell" => hub.is_desktop(client, near),
             "plugin" if caller == Caller::Owner => hub.is_plugin(client),
@@ -188,6 +191,7 @@ async fn converse(
     turns::show(server.app, client, None, turns::Unsent::default());
     group::presence(server.app, caller);
     attachments::forget(server.app, client);
+    drafts::forget(server.app, client);
     server.app.news.notify_one();
 }
 
@@ -201,9 +205,10 @@ fn called(greeting: Option<&WebFrame>) -> String {
     said.and_then(|said| Some(said.pointer("/params/client/name")?.as_str()?.to_owned())).unwrap_or_default()
 }
 
-/// Who a client is, from the first thing it says. Also gives the id its answer carries, and the name of its program.
+/// Who a client is, from the first thing it says. Also gives the id its answer carries, the name of its program, and the
+/// newer events it understands.
 /// One that is refused is told why before the connection closes: a device decides from it whether to try again.
-fn greet(server: &Server, frame: &WebFrame) -> Result<(Box<RawValue>, Known, Named), Refusal> {
+fn greet(server: &Server, frame: &WebFrame) -> Result<(Box<RawValue>, Known, Named, Vec<String>), Refusal> {
     let unknown = (close::UNAUTHORIZED, None);
     let hello = Some(frame.payload()).filter(|hello| hello.len() <= LARGEST_HELLO);
     let call = hello.and_then(|hello| serde_json::from_slice::<Call>(hello).ok());
@@ -232,7 +237,7 @@ fn greet(server: &Server, frame: &WebFrame) -> Result<(Box<RawValue>, Known, Nam
     }
     match server.whose(&hello) {
         Ok(_) if is_apart => apart(),
-        Ok(known) => Ok((id.clone(), known, hello.client)),
+        Ok(known) => Ok((id.clone(), known, hello.client, hello.accepts)),
         Err(error) => refused(close::UNAUTHORIZED, error),
     }
 }

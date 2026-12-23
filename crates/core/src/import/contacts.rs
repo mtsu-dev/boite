@@ -17,6 +17,10 @@ const MESSAGES: &str = "
 const ANSWERS: &str = "
     SELECT json_array(mailbox, data -> '$.wire') FROM contact_route_letters WHERE direction = 'in'";
 
+/// What a finding of the reviewer closed, whatever another machine of the group still says of it.
+const BARRED: &str = "
+    SELECT substr(key, 24) FROM settings WHERE key LIKE 'contact-policy-revoked:%' AND value = 'true'";
+
 /// The cards that wait for the owner, by the name of their question.
 const CARDS: &str = "SELECT json_array(one.key, json(one.value)) FROM settings, json_each(settings.value) AS one
     WHERE settings.key = 'contacts:cards'";
@@ -43,6 +47,13 @@ const FOR_CONTACT: &str = "
         WHERE started.key = 'spawns:' || (settings.value -> 'origin' ->> 'threadId')
           AND one.value ->> 'threadId' = ?1 AND one.value ->> 'requestId' LIKE 'contacts-%'))";
 
+/// Whose card of a board the goal of a conversation was, or that of the one it works for.
+const BOARDS: &str = "
+    SELECT json_quote(coalesce(scope ->> '$.actor.project.ownerCoreId', 'unknown')) FROM (
+      SELECT (SELECT value FROM settings WHERE key = 'shared-file-board:' || ?1) AS scope
+        FROM settings WHERE key = 'activity:shared:' || ?1
+      UNION ALL SELECT value -> '$.scope' FROM settings WHERE key = 'shared-file-descendant:' || ?1)";
+
 impl Old {
     pub(super) fn contacts(&self) -> Result<()> {
         let former = contacts::Former {
@@ -57,6 +68,7 @@ impl Old {
             funnel: self.setting("contacts:funnel")?,
             messages: self.beside("a message of a contact", MESSAGES, [])?,
             copies: self.each("contacts:relayed")?,
+            barred: self.beside("what was closed to a contact", BARRED, [])?,
             held: self.each("contacts:held")?,
             mailboxes: self.each("contacts:mailboxes")?,
             answers: self.beside("an answer of a contact", ANSWERS, [])?,
@@ -104,6 +116,7 @@ impl Old {
             None => contacts::Heard::unseen(self.beside(name, READ, [id])?),
         };
         heard.is_for_one = !self.beside::<bool>(format!("whom {id} works for"), FOR_CONTACT, [id])?.is_empty();
+        heard.boards = self.beside(format!("the board of {id}"), BOARDS, [id])?;
         Ok(heard)
     }
 }

@@ -8,7 +8,7 @@ use crate::{
 };
 use api::{ThreadId, Time, TurnId, messages::Attachment};
 use rusqlite::types::{FromSql, ToSql};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{fmt::Display, time::Duration};
 
 /// How long a client may repeat a request whose answer it lost: a phone may be put away for days.
@@ -40,10 +40,14 @@ pub fn reused(why: &str) -> Error {
     Error::Because(why.into(), json!({ "field": REQUEST_ID, "expected": "a new id for something else" }))
 }
 
-/// What stands for a prompt with its files.
-pub fn content(prompt: &str, attachments: &[Attachment]) -> String {
+/// What stands for a prompt with its files and what it points at.
+pub fn content(prompt: &str, attachments: &[Attachment], references: &[Value]) -> String {
     let files = attachments.iter().map(|file| (file.kind, &file.name, &file.mime_type, &file.data)).collect::<Vec<_>>();
-    if files.is_empty() { token::hash(prompt) } else { token::hash(json!([prompt, files]).to_string()) }
+    match (files.is_empty(), references.is_empty()) {
+        (true, true) => token::hash(prompt),
+        (_, true) => token::hash(json!([prompt, files]).to_string()),
+        _ => token::hash(json!([prompt, files, references]).to_string()),
+    }
 }
 
 /// Refuses a name that a client gave a request, unless it is one.

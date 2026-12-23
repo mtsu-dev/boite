@@ -7,7 +7,7 @@ use super::{EVERYTHING, Kept, deeds, find, get, watch};
 use crate::{
     App,
     ask::{self, Question},
-    contacts::{flags, reach},
+    contacts::{copies, flags, reach},
     error::{Error, Result, log, refuse},
     protected,
     store::{Db, Tx},
@@ -256,6 +256,7 @@ fn settle(tx: &mut Tx, batch: &Batch, mut said: Said) -> Result<()> {
     batch.end(tx, said, if is_over { Consequence::Revoked } else { Consequence::None })?;
     if is_over {
         let (core_id, project_id) = (kept.contact.clone(), kept.project.clone());
+        copies::bar(tx, &core_id, &project_id)?;
         reach::close(tx, RevokeParams { core_id, project_id, machine: None })?;
     }
     // Nothing is held back for it: the owner reads the doubt.

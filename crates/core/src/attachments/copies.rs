@@ -10,15 +10,17 @@ use crate::{
     tickets::{self, Given},
 };
 use api::{
+    ThreadId,
     artifacts::{CopyParams, SIZES},
     attachments::{Bytes, LARGEST, ReadParams},
     messages::{File, Image, Part},
+    threads::Thread,
 };
 use image::{DynamicImage, ImageDecoder, ImageFormat, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use parking_lot::Mutex;
 use std::{
-    fs,
-    io::Cursor,
+    fs::{self, File as Opened},
+    io::{Cursor, Read},
     path::{Path, PathBuf},
 };
 
@@ -29,6 +31,7 @@ const THUMB: u32 = 320;
 pub async fn read(ctx: Ctx, ReadParams { part, copy, display, thumb }: ReadParams) -> Result<Bytes> {
     in_background(move || {
         let app = ctx.app;
+        let thread = part.thread_id;
         let (file, part) = app.read(|view| {
             let (place, part) = messages::find(view, part)?;
             Ok((held(view, place)?, part))
@@ -41,7 +44,8 @@ pub async fn read(ctx: Ctx, ReadParams { part, copy, display, thumb }: ReadParam
         let Some(file) = file else { return Ok(Bytes { data, ..Bytes::default() }) };
         let plain = if thumb == Some(true) { THUMB } else { SCREEN };
         let most = copy.preview_max.or((display == Some(true)).then_some(plain));
-        let given = given(app, &file, mime, name.unwrap_or_default(), CopyParams { preview_max: most, ..copy })?;
+        let asked = CopyParams { preview_max: most, ..copy };
+        let given = given(app, thread, &file, (mime, name.unwrap_or_default()), asked)?;
         let bytes = fs::metadata(&given.path).map_or(0, |found| found.len());
         let mut answer = Bytes { mime_type: Some(given.mime.clone()), bytes: Some(bytes), ..Bytes::default() };
         if copy.ticket == Some(true) {
@@ -86,10 +90,17 @@ static MAKING: Mutex<()> = Mutex::new(());
 /// A picture lighter than this needs no copy to be shown at its own size.
 const LIGHT: u64 = 256 << 10;
 
-/// A file, or the copy of a picture whose longest side fits. One that already does and is light, that moves or that we
-/// cannot draw is its own copy.
-pub fn given(app: &App, file: &Stored, mime: String, name: String, asked: CopyParams) -> Result<Given> {
-    let whole = Given { path: file.path(app), mime, name };
+/// A file of a conversation, or the copy of a picture whose longest side fits. One that already does and is light, that
+/// moves or that we cannot draw is its own copy.
+pub fn given(
+    app: &'static App,
+    thread: ThreadId,
+    file: &Stored,
+    (mime, name): (String, String),
+    asked: CopyParams,
+) -> Result<Given> {
+    let Thread { incognito, incognito_parent, .. } = app.read(|view| view.get(thread))?;
+    let whole = Given { path: file.path(app), mime, name, is_kept: !(incognito || incognito_parent) };
     let Some(most) = asked.preview_max else { return Ok(whole) };
     if !SIZES.contains(&most) {
         return Err(Error::Invalid(format!(
@@ -99,7 +110,7 @@ pub fn given(app: &App, file: &Stored, mime: String, name: String, asked: CopyPa
     }
     let side = file.outline.width.max(file.outline.height);
     let fits = side.is_none_or(|side| side <= most);
-    if fits && file.bytes() <= LIGHT || side.is_none() || whole.mime == "image/gif" {
+    if fits && file.bytes() <= LIGHT || side.is_none() || moves(&whole.path)? {
         return Ok(whole);
     }
     let _one = MAKING.lock();
@@ -108,6 +119,7 @@ pub fn given(app: &App, file: &Stored, mime: String, name: String, asked: CopyPa
         path: whole.path.with_file_name(format!("{most}.{kind}")),
         mime: mime.into(),
         name: whole.name.clone(),
+        is_kept: whole.is_kept,
     };
     if let Some(made) = kinds.map(copy).into_iter().find(|copy| copy.path.is_file()) {
         return Ok(made);
@@ -128,6 +140,14 @@ pub fn given(app: &App, file: &Stored, mime: String, name: String, asked: CopyPa
     };
     disk::write_whole(&made.path, bytes.into_inner())?;
     Ok(made)
+}
+
+/// Whether a picture may have more than one frame, of which a copy would show the first.
+fn moves(path: &Path) -> Result<bool> {
+    let mut start = vec![];
+    Opened::open(path)?.take(21).read_to_end(&mut start)?;
+    let is_film = |flags: &u8| start[8..].starts_with(b"WEBPVP8X") && flags & 2 != 0;
+    Ok(start.starts_with(b"GIF8") || start.get(20).is_some_and(is_film))
 }
 
 #[cfg(test)]

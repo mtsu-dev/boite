@@ -101,7 +101,6 @@ use api::{
     routines::{self as routine, Routine},
     team,
     threads::Thread,
-    triggers::Trigger,
     turns::Turn,
 };
 use serde::{Deserialize, Serialize};
@@ -370,7 +369,7 @@ pub struct Former {
     /// Who may use which account there.
     pub grants: Vec<Grant>,
     pub remotes: Vec<remote::Former>,
-    pub triggers: Vec<(Trigger, Option<String>)>,
+    pub triggers: Vec<triggers::Former>,
     pub mailboxes: Vec<mail::Former>,
     /// What it was yet to be told.
     pub facts: Vec<Fact>,

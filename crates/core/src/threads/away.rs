@@ -11,7 +11,9 @@ use crate::{
     error::{Error, Result, refuse},
     goals, import, incognito, letters, messages, mobiles,
     mochis::{self, afar},
-    moves, plugins, protected, pulls, secrets,
+    moves, plugins, protected, pulls,
+    router::Ctx,
+    secrets,
     settings::settings,
     store::{Tx, View},
     team::{self, far},
@@ -62,6 +64,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
         mochis::bring_back(tx, thread_id)?;
     }
     if archived && before.incognito {
+        incognito::refuse_shared(tx, &before, &all)?;
         delete(tx, thread_id)?;
         return row(tx, &Thread { archived, archived_at: Some(now), ..before });
     }
@@ -194,7 +197,16 @@ fn counted(tx: &mut Tx, thread: &Thread) {
 }
 
 /// Hides a conversation and those it started, whose work ends here.
-pub fn remove(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Done> {
+pub async fn remove(ctx: Ctx, asked: ThreadParams) -> Result<Done> {
+    incognito::folder_first(ctx, asked.thread_id, |tx| hide(tx, asked)).await
+}
+
+/// Puts one away. The folder of an incognito one is gone before anybody hears that it is.
+pub async fn put_away(ctx: Ctx, asked: ArchiveParams) -> Result<Json<Thread>> {
+    incognito::folder_first(ctx, asked.thread_id, |tx| archive(tx, asked)).await
+}
+
+fn hide(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Done> {
     let thread = tx.get::<Thread>(thread_id)?;
     if thread.parent_thread_id.is_some() {
         refuse!({ "threadId": thread_id }, "This conversation belongs to another one. Delete that one instead.");
@@ -203,6 +215,9 @@ pub fn remove(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<D
         refuse!("A mochi's thread goes when the mochi is archived.");
     }
     moves::refuse_leaving(&thread)?;
+    if thread.incognito {
+        incognito::refuse_shared(tx, &thread, &family(tx, thread_id)?)?;
+    }
     delete(tx, thread_id)?;
     tidy(tx)?;
     Ok(DONE)
@@ -223,7 +238,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
         if incognito {
             erase(tx, id)?;
         } else {
-            put_away(tx, &thread, root, now)?;
+            to_trash(tx, &thread, root, now)?;
         }
         tx.take_change(id);
         counted(tx, &thread);
@@ -239,7 +254,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
 }
 
 /// Puts a conversation in the trash, with the one it was deleted with.
-fn put_away(tx: &mut Tx, thread: &Thread, root: ThreadId, at: Time) -> Result<()> {
+fn to_trash(tx: &mut Tx, thread: &Thread, root: ThreadId, at: Time) -> Result<()> {
     let sql = "INSERT INTO trash (id, data, root, at) VALUES (?1, ?2, ?3, ?4)";
     tx.execute(sql, (thread.id, serde_json::to_string(thread)?, root, at)).map(drop)
 }
@@ -281,7 +296,7 @@ pub fn take_over_deleted(tx: &mut Tx, thread: &Thread, root: ThreadId, at: Time)
         delete(tx, thread.id)?;
     }
     tx.execute("DELETE FROM trash WHERE id = ?1", [thread.id])?;
-    put_away(tx, thread, root, at)
+    to_trash(tx, thread, root, at)
 }
 
 /// Every incognito conversation leaves with its core.
@@ -372,6 +387,7 @@ fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     messages::remove_all(tx, thread)?;
     attachments::forget_thread(tx, thread)?;
     tx.execute("DELETE FROM drafts WHERE id LIKE '%/' || ?1", [thread])?;
+    tx.execute("DELETE FROM private WHERE id LIKE '%/' || ?1", [thread])?;
     tx.execute("DELETE FROM documents WHERE id LIKE '%/' || ?1", [thread])?;
     tx.execute("DELETE FROM workflows WHERE thread = ?1", [thread])?;
     tx.execute("DELETE FROM posts WHERE council IN (SELECT id FROM councils WHERE thread = ?1)", [thread])?;

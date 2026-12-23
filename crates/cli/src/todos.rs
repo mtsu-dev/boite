@@ -3,6 +3,7 @@
 use crate::boite::{Boite, Said};
 use anyhow::{Result, anyhow};
 use api::{
+    Json,
     activity::{Change, ChangeParams, TasksChange, TasksGet, TasksParams, TasksSet},
     code,
     threads::{Task, TaskStatus, ThreadParams},
@@ -26,7 +27,7 @@ pub async fn add(boite: Boite) -> Result<Said> {
 pub async fn claim(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
     let (thread_id, todo_id) = (boite.thread()?, boite.word(0, "a todo id")?.into());
-    let asked = UpdateParams { thread_id, todo_id, status: Some(TodoStatus::Claimed), text: None };
+    let asked = UpdateParams { thread_id, todo_id, status: Some(Json::new(&TodoStatus::Claimed)), text: None };
     let todo = boite.call::<Update>(asked).await?;
     Said::new([card(&todo)], &todo)
 }

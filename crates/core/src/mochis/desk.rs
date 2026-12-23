@@ -160,20 +160,21 @@ pub struct Follow {
     since: Time,
     objective: Option<String>,
     lasting: bool,
+    quiet: u32,
     /// The pull requests as it was told of them.
     pulls: Vec<WatchedPull>,
 }
 
 /// Says whether the conversation is still there to be followed, and by whom.
 pub fn take_over(tx: &mut Tx, mochi: MochiId, former: Follow) -> Result<bool> {
-    let Follow { thread, origin: own, since, objective, lasting, pulls } = former;
+    let Follow { thread, origin: own, since, objective, lasting, quiet, pulls } = former;
     if tx.find::<Thread>(thread)?.is_none() || tx.find::<Mochi>(mochi)?.is_none() {
         return Ok(false);
     }
     let origin = if objective.is_some() { own.max(Origin::Entrusted) } else { own };
     let before = Some(own).filter(|own| *own != origin);
     let pull = Some(pulls::told_of(&pulls)?);
-    put(tx, mochi, &Place { thread, origin, since, objective, before, pull, quiet: 0, lasting })?;
+    put(tx, mochi, &Place { thread, origin, since, objective, before, pull, quiet, lasting })?;
     Ok(true)
 }
 

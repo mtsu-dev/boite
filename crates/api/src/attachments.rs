@@ -39,7 +39,7 @@ methods! {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BeginParams {
-    /// The conversation it is for, if there is one already.
+    /// The conversation it is for, if there is one already. Some take nothing but what comes inside a message.
     #[serde(default, skip_serializing_if = "none")]
     pub thread_id: Option<ThreadId>,
     pub name: String,
@@ -120,6 +120,13 @@ pub struct ImagesParams {
     pub provider_id: String,
     pub account_id: AccountId,
     pub model: Option<String>,
+    /// The conversation whose next prompt it is, on a model that is picked for it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub thread_id: Option<ThreadId>,
+    #[serde(default)]
+    pub worktree: bool,
+    #[serde(default)]
+    pub incognito: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
