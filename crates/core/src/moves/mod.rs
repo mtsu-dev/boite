@@ -171,7 +171,7 @@ pub fn begun(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let Some(notice) = tx.get::<Thread>(turn.thread_id)?.move_note else { return Ok(()) };
     let message = messages::opening(tx, turn.id)?;
     // A command of the agent has to come first: the next prompt says it.
-    if messages::said(tx, message)?.0.starts_with('/') {
+    if messages::is_command(&messages::said(tx, message)?.0) {
         return Ok(());
     }
     let notice = serde_json::to_value(notice)?;

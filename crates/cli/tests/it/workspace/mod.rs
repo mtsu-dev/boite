@@ -4,7 +4,7 @@ mod copies;
 
 use crate::core::{Core, Folder, git, repository, write};
 use api::{
-    Problem, ThreadId, accounts,
+    Problem, ThreadId, accounts, code,
     files::{self, Content, FileContent},
     git::{self, GitChangeStatus},
     projects::{self, Project},
@@ -210,7 +210,9 @@ async fn a_worktree_comes_back_for_the_next_turn_or_a_person_chooses() {
     git(&path, &["branch", "-D", "mine"]);
     let again = json!({ "threadId": thread.id, "prompt": "and again" });
     let refused = core.refused::<turns::Start>(again).await;
-    assert_eq!(refused.data.unwrap()["reason"], "cwd-gone");
+    let gone = json!({ "threadId": thread.id, "cwd": thread.cwd, "reason": "cwd-gone", "field": "cwd",
+        "expected": "an existing folder" });
+    assert_eq!((refused.code, refused.data), (code::REFUSED, Some(gone)));
     let row = core.hear::<threads::Updated>(|row| row.0.read().unwrap().folder_gone.is_some()).await.0.read().unwrap();
     let gone = row.folder_gone.unwrap();
     assert_eq!((gone.path, gone.turn_id, gone.worktree), (thread.cwd.clone(), None, true));

@@ -146,7 +146,10 @@ pub fn leave(tx: &mut Tx, thread: ThreadId, which: impl Fn(&str) -> bool) -> Res
         return Ok(false);
     }
     pulls.put(tx, thread)?;
-    tx.edit(thread, |thread: &mut Thread| thread.pull_request_watches.retain(|watch| !which(&watch.url)))?;
+    tx.edit(thread, |thread: &mut Thread| {
+        thread.pull_request_watches.retain(|watch| !which(&watch.url));
+        turns::rest(thread);
+    })?;
     Ok(true)
 }
 
@@ -253,6 +256,7 @@ fn take(tx: &mut Tx, thread: Thread, url: &str, found: &Answer<Reading>) -> Resu
                 }
                 open || watch.url != url
             });
+            turns::rest(thread);
         })?;
     }
     if let Ok(reading) = found {

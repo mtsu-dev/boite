@@ -26,6 +26,7 @@ use crate::{
     incognito, logs, mcp,
     mochis::{self, triggers::webhook},
     policy,
+    providers::updates,
     router::Routes,
     settings, speech,
     store::Tx,
@@ -41,7 +42,7 @@ use api::{
 use hyper::{
     Method, Request, Response, StatusCode,
     body::Incoming,
-    header::{ACCESS_CONTROL_ALLOW_ORIGIN, HeaderMap, ORIGIN, RETRY_AFTER},
+    header::{ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, HeaderValue, ORIGIN, RETRY_AFTER},
     server::conn::http1,
     service::service_fn,
 };
@@ -87,6 +88,9 @@ pub enum Ending {
     /// The same, and this process has to become [the one that brings the next](update::change).
     Update,
 }
+
+/// Ends the core only if no agent works.
+const IF_IDLE: &str = "/shutdown-if-idle";
 
 pub fn routes(routes: &mut Routes) {
     routes.write::<Shutdown>(|tx, _| Ok(end(tx, Ending::All)));
@@ -275,10 +279,12 @@ impl Server {
                 StatusCode::OK,
                 &json!({ "ok": true, "version": self.info.version, "pid": self.info.pid, "bundleHash": null }),
             ),
-            (&Method::POST, path @ ("/shutdown" | "/shutdown-for-update" | "/shutdown-if-idle")) => {
-                let near = self.origin(request.headers(), from).is_none();
-                self.end(path, request.headers(), near)
+            (method, "/shutdown" | "/shutdown-for-update" | IF_IDLE) if method != Method::POST => {
+                let mut answer = reply(StatusCode::METHOD_NOT_ALLOWED, &json!({ "error": "This path takes a POST." }));
+                answer.headers_mut().insert(ALLOW, HeaderValue::from_static("POST"));
+                answer
             }
+            (_, "/shutdown" | "/shutdown-for-update" | IF_IDLE) => self.end(&request, from),
             (&Method::POST, group::ASK | group::JOIN) => self.machine(request, from).await,
             (&Method::POST, contacts::JOIN) | (&Method::GET, contacts::LINK) => self.contact(request, from, door).await,
             (&Method::GET, mcp::signin::ROUTE) => mcp::signin::come_back(self.app, request.uri()).await,
@@ -381,19 +387,36 @@ impl Server {
         }
     }
 
-    fn end(&self, path: &str, headers: &HeaderMap, near: bool) -> Response<Body> {
-        if !near || !bearer(headers).is_some_and(|token| self.is_owner(token)) {
-            return reply(
-                StatusCode::UNAUTHORIZED,
-                &json!({ "error": "Only the owner can end the core, and only from this machine." }),
-            );
+    /// Ends the core for its owner, who speaks from this machine and names the process that is to end: another one may
+    /// have taken its place since they looked.
+    fn end(&self, request: &Request<Incoming>, from: IpAddr) -> Response<Body> {
+        let no = |status, why| reply(status, &json!({ "error": why }));
+        if self.origin(request.headers(), from).is_some() {
+            return no(StatusCode::FORBIDDEN, "The core only ends from its own machine.");
         }
-        let busy = || self.app.read(|view| turns::schedule(view)).is_ok_and(|schedule| !schedule.running.is_empty());
-        if path == "/shutdown-if-idle" && busy() {
-            return reply(StatusCode::CONFLICT, &json!({ "error": "An agent is running." }));
+        if !bearer(request.headers()).is_some_and(|token| self.is_owner(token)) {
+            return no(StatusCode::UNAUTHORIZED, "Only the owner can end the core.");
         }
-        self.app.ending.send_replace(Some(if path == "/shutdown" { Ending::All } else { Ending::Core }));
+        let (path, ending) = (request.uri().path(), *self.app.ending.borrow());
+        let is_now = path == "/shutdown";
+        let pid = request.uri().query().and_then(|query| query.split('&').find_map(|pair| pair.strip_prefix("pid=")));
+        if !is_now && pid != Some(&self.info.pid.to_string()) {
+            return no(StatusCode::PRECONDITION_FAILED, "pid must name the process of this core.");
+        }
+        if path == IF_IDLE && (ending == Some(Ending::All) || ending.is_none() && self.is_busy()) {
+            return no(StatusCode::CONFLICT, "Agents are at work. Try again once they are done.");
+        }
+        if !is_now && !updates::are_done(self.app) {
+            return no(StatusCode::CONFLICT, "An agent is being updated. Try again once it is.");
+        }
+        self.app.ending.send_replace(Some(if is_now { Ending::All } else { ending.unwrap_or(Ending::Core) }));
         reply(StatusCode::ACCEPTED, &json!({ "ok": true, "pid": self.info.pid }))
+    }
+
+    /// Whether a turn runs or waits to, or something that an agent left running does.
+    fn is_busy(&self) -> bool {
+        let is_quiet = self.app.read(|view| Ok(turns::is_quiet(view)? && turns::schedule(view)?.queued.is_empty()));
+        !is_quiet.unwrap_or(false)
     }
 }
 

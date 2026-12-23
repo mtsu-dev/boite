@@ -69,7 +69,7 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
         let run = serde_json::from_str::<Run>(&data).ok();
         let idle = run.as_ref().is_some_and(|run| run.turn.is_none() && run.background.is_empty());
         let recent = run.as_ref().is_some_and(|run| run.seen + ABSENCE > Time::now());
-        let again = if recent && !closed { Again::Alone } else { Again::IfAsked };
+        let again = if recent && !closed { Again::AfterCrash } else { Again::IfAsked };
         match run.and_then(|run| Some((survivors.remove(&run.child)?, run))) {
             Some((status, run)) => {
                 app.sessions.lock().insert(thread, follow(app, thread, Some((run, status))));
@@ -104,7 +104,7 @@ pub fn came_in(tx: &mut Tx, thread: ThreadId, Arrival { is_recent, is_closed, re
     }
     goals::go_on(tx, thread, is_recent, is_closed, tx.now - ABSENCE)?;
     workflows::came_in(tx, thread, is_recent && !is_closed)?;
-    lost(tx, thread, UPDATED, if is_recent && !is_closed { Again::Alone } else { Again::IfAsked })?;
+    lost(tx, thread, UPDATED, if is_recent && !is_closed { Again::AfterCrash } else { Again::IfAsked })?;
     if let Some(retry) = retry.filter(|_| !is_closed)
         && let Some(turn) = last(tx, thread)?.filter(|turn| turn.id == retry.turn_id)
     {

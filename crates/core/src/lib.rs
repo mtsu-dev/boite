@@ -182,6 +182,8 @@ pub struct App {
     pools: gateway::quotas::Asking,
     desktop: Mutex<Desktop>,
     sessions: Mutex<Sessions>,
+    /// The conversations on a screen, whose agents are [ready](turns::show).
+    ahead: Mutex<turns::Ahead>,
     tickets: Mutex<Tickets>,
     designs: designs::Designs,
     panel_apps: panel_apps::Live,
@@ -282,6 +284,7 @@ impl App {
             missed: Mutex::default(),
             desktop: Mutex::default(),
             sessions: Mutex::default(),
+            ahead: Mutex::default(),
             tickets: Mutex::default(),
             hooks: hooks::Ledger::default(),
             limits: limits::Asking::default(),

@@ -27,8 +27,7 @@ const ANSWERS: &[(&str, &str)] = &[
 const TELEMETRY: &str = r#"{"mode":"off","configured":false,"pendingDeletion":false}"#;
 
 /// What a client expects of a conversation's row and this core does not keep yet.
-pub const THREAD: &str =
-    concat!(r#"{"promptCache":null"#, r#","requestSince":null"#, r#","waited":null"#, r#","pendingAnswers":[]"#, "}");
+pub const THREAD: &str = r#"{"pendingAnswers":[]}"#;
 
 /// The same, of one that it opens.
 pub const SNAPSHOT: &str = r#"{"memoryEvents":[]}"#;

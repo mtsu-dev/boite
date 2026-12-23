@@ -200,9 +200,9 @@ async fn a_check_wakes_it_only_for_what_is_new() {
 async fn a_wake_that_fails_is_told_again_later() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;
-    let (id, _) = born(&mut core, &folder, "Pixel").await;
+    let (id, thread) = born(&mut core, &folder, "Pixel").await;
     // It says nothing before it fails: one that began to answer was told.
-    let silent = "/say Never said.\n/fail No paper.";
+    let silent = "/fail No paper.\n/say Never said.";
     let due = routine(&core, id, json!({ "kind": "interval", "everyMinutes": 60 }), silent).await;
     let of = |snapshot: &Snapshot| snapshot.routines.iter().find(|routine| routine.id == due.id).cloned().unwrap();
     let mut core = back_later(core, &folder, &missed(&due)).await;
@@ -210,6 +210,8 @@ async fn a_wake_that_fails_is_told_again_later() {
     let waits = "SELECT count(*) FROM facts JOIN timers ON what LIKE '%Facts%' WHERE turn IS NULL AND tries = 1";
     assert_eq!(count(&folder, waits), 1);
 
+    // It would go on by itself first.
+    assert!(core.ask::<api::turns::CancelRetry>(json!({ "threadId": thread })).await.cancelled);
     let mut core =
         back_later(core, &folder, "UPDATE facts SET at = 0; UPDATE timers SET at = 0 WHERE what LIKE '%Facts%'").await;
     until(&mut core, |snapshot| snapshot.status[0].today.wakes == 2).await;

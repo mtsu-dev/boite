@@ -10,12 +10,14 @@ use api::{AccountId, ThreadId};
 use rusqlite::Params;
 use std::collections::{HashMap, HashSet};
 
-/// Which sessions a conversation names, in the trash or not: its own, and those its turns had before its account
-/// changed or it began anew.
+/// Which sessions a conversation names, in the trash or not: its own, those its turns had before its account changed or
+/// it began anew, and those it can come back to.
 const NAMED: &str = "SELECT id AS thread, data ->> 'accountId' AS account, data ->> 'sessionId' AS session FROM threads
     UNION SELECT id, data ->> 'accountId', data ->> 'sessionId' FROM trash
     UNION SELECT thread, data ->> '$.execution.accountId', data ->> '$.execution.sessionId' FROM turns
-    UNION SELECT thread, data ->> '$.execution.accountId', data ->> '$.checkpoint.sessionId' FROM turns";
+    UNION SELECT thread, data ->> '$.execution.accountId', data ->> '$.checkpoint.sessionId' FROM turns
+    UNION SELECT substr(documents.id, 6), saved.key, saved.value ->> 'session'
+        FROM documents, json_each(documents.data, '$.saved') AS saved WHERE documents.id GLOB 'left/*'";
 
 pub fn named(db: &Db, which: &str, params: impl Params) -> Result<Vec<Owned>> {
     let sql = format!("SELECT DISTINCT account, session FROM ({NAMED}) WHERE session IS NOT NULL AND {which}");

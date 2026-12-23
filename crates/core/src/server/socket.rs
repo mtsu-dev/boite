@@ -7,7 +7,7 @@ use crate::{
     error::{Error, Result},
     group,
     hub::{Frame, Outgoing, To},
-    origin,
+    origin, turns,
 };
 use api::{
     PROTOCOL, Request as Call, close,
@@ -155,6 +155,7 @@ async fn converse(
         }
     }
     server.app.hub.lock().leave(client);
+    turns::show(server.app, client, None, false);
     group::presence(server.app, caller);
     attachments::forget(server.app, client);
     server.app.news.notify_one();

@@ -76,7 +76,7 @@ pub async fn reset(ctx: Ctx, ResetQuotaParams { account_id, confirmed }: ResetQu
     let account = app.read(|view| view.get::<Account>(account_id))?;
     let source = check(app, &account)?;
     let home = accounts::home(app, &account)?;
-    let folder = fs::canonicalize(&home).unwrap_or(home);
+    let folder = host::real(&home).unwrap_or(home);
     let login = token::hash(folder.to_string_lossy().as_bytes());
     let spend = async {
         let attempt = app.write(|tx| {

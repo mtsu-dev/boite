@@ -1,7 +1,7 @@
 //! The plans whose provider is asked with the login that another agent keeps.
 
 use super::{Machine, look, of, used, write};
-use crate::{accounts::add, providers::script};
+use crate::{accounts::add, core::script};
 use api::{accounts::QuotaStatus, gateway, installs};
 use rusqlite::Connection;
 use serde_json::{Value, json};

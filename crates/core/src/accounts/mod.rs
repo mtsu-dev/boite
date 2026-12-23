@@ -25,6 +25,7 @@ use api::{
     threads::Thread,
 };
 use rusqlite::{Connection, OpenFlags};
+use serde_json::json;
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -284,6 +285,20 @@ fn look(tx: &mut Tx, id: AccountId, anew: bool) -> Result<Account> {
     tx.get(id)
 }
 
+/// Refuses work for an account that is signed out. Somebody may have signed in with the agent itself since the last look.
+pub fn check_login(tx: &mut Tx, id: AccountId) -> Result<()> {
+    if tx.get::<Account>(id)?.status != AccountStatus::Unauthenticated {
+        return Ok(());
+    }
+    let Account { label, provider_id, status, .. } = look(tx, id, false)?;
+    if status != AccountStatus::Unauthenticated {
+        return Ok(());
+    }
+    let name = tx.app.providers.get(&provider_id)?.name.clone();
+    let data = json!({ "accountId": id, "providerId": provider_id, "providerName": name });
+    Err(Error::Away(format!("the account {label} is not logged in"), data))
+}
+
 /// What is known now of the login of an account.
 pub fn set_status(tx: &mut Tx, id: AccountId, status: AccountStatus) -> Result<()> {
     if let Some(account) = tx.find::<Account>(id)?.filter(|account| account.status != status) {
@@ -361,7 +376,7 @@ async fn remove(ctx: Ctx, Named { account_id: id }: Named) -> Result<Done> {
         }
         forget(tx, &account)?;
         // An idle agent still has the login.
-        turns::let_go(tx, &account.provider_id)
+        turns::let_go(tx, "providerId", &account.provider_id)
     })?;
     // Never what the row says: a folder of ours, or none. The folders it shares are links, which go alone.
     let folder = folder(app, id);

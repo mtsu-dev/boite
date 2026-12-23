@@ -166,11 +166,13 @@ async fn carried(mut near: Core, mut far: Core, folders: &[Folder; 2]) {
         assert_eq!(heard.iter().filter(is_it).count(), 1);
     }
     // It goes, and with it the way.
-    (there.abort(), back.abort());
+    there.abort();
+    back.abort();
     let _ = (there.await, back.await);
     let refused = near.refused::<Read>(page).await;
     assert!(refused.message.contains("did not answer"), "{}", refused.message);
-    (near.stop().await, far.stop().await);
+    near.stop().await;
+    far.stop().await;
 }
 
 #[tokio::test]

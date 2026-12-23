@@ -328,6 +328,7 @@ async fn a_letter_waits_for_a_machine_that_is_off() {
     // Whoever does not reach the machine of a file fetches it through the other one.
     let film = [&b"0123456789"[..], &[0; api::attachments::LARGEST as usize]].concat();
     std::fs::write(folders[1].path().join("project/film.mp4"), film).unwrap();
+    guest.rests(far.thread).await;
     guest.turn(far.thread, "/run boite attach film.mp4").await;
     let messages = guest.first_messages(far.thread).await;
     let letters = messages.iter().filter(|message| message.head.role == api::messages::Role::System).count();

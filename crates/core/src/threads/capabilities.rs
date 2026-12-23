@@ -20,6 +20,7 @@ pub fn of(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Capab
         Some(provider) if provider.runnable().is_ok() => {
             view.find::<Account>(thread.account_id)?.is_none().then_some(Reason::AccountUnavailable)
         }
+        Some(provider) if !provider.enabled => Some(Reason::ProviderDisabled),
         _ => Some(Reason::ProviderUnavailable),
     };
     let archived = thread.archived.then_some(Reason::Archived);
@@ -60,8 +61,7 @@ pub fn of(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Capab
         approvals: capability(can("approvals"), request("permissions")?),
         questions: capability(known, request("questions")?),
         btw: capability(protocol.is_some_and(Protocol::answers_bare), ready),
-        // Nothing in this core does this yet.
-        session_preparation: capability(false, None),
+        session_preparation: capability(protocol.is_some_and(Protocol::starts_ahead), idle),
         fork: Ways { native: capability(goes_back, fork.or(lost)), seeded: capability(known, fork) },
         rewind: Ways { native: capability(goes_back, rewind.or(lost)), seeded: capability(known, rewind) },
         background_observations: capability(known, None),
