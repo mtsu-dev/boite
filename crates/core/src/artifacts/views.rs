@@ -8,7 +8,7 @@ mod check;
 mod document;
 mod page;
 
-use super::{artifact, say_now};
+use super::{artifact, in_use, say_now};
 use crate::{
     App, attachments,
     error::{Error, Result, refuse},
@@ -96,6 +96,7 @@ pub async fn check(ctx: Ctx, CheckParams { thread_id, path, script, scheme }: Ch
 
 /// Reads a page of the folder and makes it whole, or says all that keeps it from being shown.
 async fn ready(app: &'static App, thread: ThreadId, path: String, method: &'static str) -> Result<Ready> {
+    app.read(|view| in_use(view, thread))?;
     let cwd = files::folder(app, thread).await?;
     spawn_blocking(move || {
         let (found, metadata) = files::existing(&cwd, &path)?;

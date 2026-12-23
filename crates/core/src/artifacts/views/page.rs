@@ -22,6 +22,13 @@ const LOADING: [&str; 13] = [
 const ADDRESSES: [&str; 5] = ["src", "href", "xlink:href", "poster", "data"];
 const STYLES: [&str; 10] =
     ["style", "fill", "stroke", "mask", "clip-path", "filter", "marker-start", "marker-mid", "marker-end", "cursor"];
+/// What has a color, a drawing's own attribute among it, and the names of the common ones.
+const COLORED: [&str; 9] =
+    ["", "fill", "stroke", "color", "stop-color", "background", "background-color", "border", "border-color"];
+const NAMES: [&str; 21] = [
+    "black", "white", "red", "green", "blue", "yellow", "orange", "purple", "pink", "gray", "grey", "brown", "cyan",
+    "magenta", "navy", "teal", "lime", "gold", "silver", "maroon", "olive",
+];
 
 #[derive(Default)]
 pub struct Built {
@@ -160,8 +167,9 @@ impl Page<'_> {
     fn style(&mut self, css: &str, folder: &Path, at: usize, attribute: bool) -> String {
         let inline = self.source[at..].starts_with(css);
         let line = |found: usize| if inline { at + found } else { at };
-        let plain = without_comments(css).to_ascii_lowercase();
+        let plain = without_comments(css);
         self.look(&plain, attribute);
+        let plain = plain.to_ascii_lowercase();
         for (import, _) in plain.match_indices("@import") {
             self.problem(line(import), "@import is not followed: name the stylesheet with <link rel=\"stylesheet\">.");
         }
@@ -186,8 +194,8 @@ impl Page<'_> {
     /// Notes the colors and the fonts of a style that are not the app's.
     fn look(&mut self, css: &str, attribute: bool) {
         let declarations = css.split(['{', '}', ';']).filter_map(|rule| match rule.split_once(':') {
-            Some((name, value)) => Some((name.trim(), value)),
-            None => attribute.then_some(("", rule)),
+            Some((name, value)) => Some((name.trim().to_ascii_lowercase(), value)),
+            None => attribute.then_some((String::new(), rule)),
         });
         for (name, value) in declarations {
             let value = value.trim();
@@ -197,13 +205,16 @@ impl Page<'_> {
                     self.fonts.push(value.into());
                 }
             }
-            for word in value.split([' ', ',']) {
+            for word in values(value) {
                 let hex = word.strip_prefix('#').is_some_and(|hex| {
                     matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|letter| letter.is_ascii_hexdigit())
                 });
-                let function = ["rgb(", "rgba(", "hsl(", "hsla("].iter().any(|start| word.starts_with(start));
-                if (hex || function) && !self.colors.iter().any(|color| color == word) {
-                    self.colors.push(word.into());
+                let function = ["rgb(", "rgba(", "hsl(", "hsla("].iter().any(|start| {
+                    word.strip_prefix(start).is_some_and(|rest| rest.starts_with(|first: char| first.is_ascii_digit()))
+                });
+                let named = COLORED.contains(&&*name) && NAMES.contains(&&*word);
+                if (hex || function || named) && !self.colors.contains(&word) {
+                    self.colors.push(word);
                 }
             }
         }
@@ -213,10 +224,12 @@ impl Page<'_> {
         let mut advice = vec![];
         if !self.colors.is_empty() {
             let shown = self.colors.iter().take(4).cloned().collect::<Vec<_>>().join(", ");
+            let (number, more) = (self.colors.len(), if self.colors.len() > 4 { ", and more" } else { "" });
+            let plural = if number == 1 { "" } else { "s" };
             advice.push(format!(
-                "{} fixed colors ({shown}) will not follow the user's theme or accent: use the variables \
-                 (var(--color-foreground), var(--color-accent), var(--series-1)) or the classes of boite view help.",
-                self.colors.len()
+                "{number} fixed color{plural} ({shown}{more}) will not follow the user's theme or accent: use the \
+                 variables (var(--color-foreground), var(--color-accent), var(--series-1)) or the classes of boite \
+                 view help."
             ));
         }
         if let Some(font) = self.fonts.first() {
@@ -230,6 +243,24 @@ impl Page<'_> {
         }
         advice
     }
+}
+
+/// The words of a value in small letters, with each function whole and without its spaces.
+fn values(value: &str) -> Vec<String> {
+    let (mut words, mut depth) = (vec![String::new()], 0_usize);
+    for letter in value.chars().map(|letter| letter.to_ascii_lowercase()) {
+        match letter {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth == 0 && (letter == ',' || letter.is_whitespace()) {
+            words.push(String::new());
+        } else if !letter.is_whitespace() {
+            words.last_mut().expect("there is one").push(letter);
+        }
+    }
+    words
 }
 
 /// The path of an address, without what a server would read.
@@ -333,10 +364,15 @@ mod tests {
         for (source, told) in [
             ("<style>#fed{color:var(--color-accent);font:600 13px/1.4 var(--font-sans)}</style>", vec![]),
             (
-                "<style>p{color:#ff0000;border:1px solid rgb(0 0 0)}</style><path fill=\"#ff0000\"/>",
-                vec!["2 fixed colors (#ff0000, rgb(0)"],
+                "<style>p{COLOR:#FF0000;border:1px solid rgb(0, 0, 0)}</style><path fill=\"red\"/><p title=\"red\">",
+                vec!["3 fixed colors (#ff0000, rgb(0,0,0), red) will"],
             ),
-            ("<style>p{font-family:Arial,sans-serif}</style>", vec!["a font of its own (arial,sans-serif)"]),
+            ("<p style=\"color: teal; animation: red 1s\">", vec!["1 fixed color (teal) will"]),
+            (
+                "<style>a{color:#111}b{color:#222}c{color:#333}d{color:#444}e{color:rgb(var(--x) 1)}f{color:#555}</style>",
+                vec!["5 fixed colors (#111, #222, #333, #444, and more) will"],
+            ),
+            ("<style>p{font-family:Arial, sans-serif}</style>", vec!["a font of its own (Arial, sans-serif)"]),
             ("<style>:root{color-scheme:dark}</style>", vec!["Remove the page's color-scheme"]),
         ] {
             let advice = built(source).advice;
