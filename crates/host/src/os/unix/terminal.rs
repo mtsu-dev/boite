@@ -16,7 +16,9 @@ use rustix::{
     termios::{Winsize, tcsetwinsize},
 };
 use std::{
-    env, io,
+    env,
+    ffi::OsStr,
+    io,
     os::{
         fd::{BorrowedFd, OwnedFd},
         unix::process::CommandExt,
@@ -70,6 +72,11 @@ pub fn shell() -> (PathBuf, Vec<String>) {
     let bash = || Some(PathBuf::from("/bin/bash")).filter(|shell| is_program(shell));
     let args = if cfg!(target_os = "macos") { vec!["-l".into()] } else { vec![] };
     (named.or_else(bash).unwrap_or_else(|| "/bin/sh".into()), args)
+}
+
+/// Every shell starts in a sandbox here.
+pub fn sandbox_path(_path: &OsStr) -> Option<String> {
+    None
 }
 
 /// ConPTY has a build number, which a terminal emulator needs to know. No other system has one.

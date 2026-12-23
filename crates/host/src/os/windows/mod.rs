@@ -12,6 +12,7 @@ mod keeper;
 pub mod machine;
 mod processes;
 mod screen;
+mod shell;
 mod sound;
 mod tree;
 pub mod view;
@@ -25,10 +26,11 @@ pub use keeper::Keeper;
 pub use machine::room;
 pub use processes::{FOLLOWS, end_process};
 pub use screen::{Screen, conpty, open};
+pub use shell::{sandbox_path, shell};
 pub use tree::Tree;
 
 use super::{Driven, short_name};
-use crate::{command::locate, frame::Exit};
+use crate::frame::Exit;
 use anyhow::{Context, Result};
 use std::{
     env, fs,
@@ -335,14 +337,6 @@ fn copy(program: &Path, folder: &Path) -> io::Result<PathBuf> {
         fs::rename(half, &copy)?;
     }
     Ok(copy)
-}
-
-/// The shell of this user, and what it is started with.
-pub fn shell() -> (PathBuf, Vec<String>) {
-    match locate("pwsh").or_else(|| locate("powershell")) {
-        Some(shell) => (shell, vec!["-NoLogo".into()]),
-        None => (env::var_os("ComSpec").map_or_else(|| "cmd.exe".into(), PathBuf::from), vec![]),
-    }
 }
 
 /// The files a program of that name can be.

@@ -12,7 +12,7 @@ mod terminal;
 pub use family::Table;
 pub use files::*;
 pub use system::{desktop, view};
-pub use terminal::{Screen, conpty, open, shell};
+pub use terminal::{Screen, conpty, open, sandbox_path, shell};
 
 use super::{Driven, Moved, Process, Usage, short_name};
 use crate::{

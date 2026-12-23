@@ -28,12 +28,12 @@ use anyhow::anyhow;
 use api::{
     ThreadId,
     accounts::Account,
-    threads::{BackgroundEnd, Thread},
+    threads::{BackgroundEnd, PermissionMode, Thread},
     turns::TurnStatus,
 };
 use futures_util::FutureExt;
 use host::Status;
-use std::{collections::HashMap, panic::AssertUnwindSafe, sync::Arc, time::Duration};
+use std::{collections::HashMap, env::var_os, panic::AssertUnwindSafe, sync::Arc, time::Duration};
 use tokio::{sync::Notify, task::AbortHandle, time::sleep_until};
 
 /// What an agent writes within this is one change: a screen shows no more.
@@ -182,7 +182,13 @@ fn wanted(app: &'static App, db: &Db, thread: ThreadId) -> Result<(Protocol, Ses
         servers,
         ..Session::default()
     };
-    accounts::outfit(app, db, &account, session)
+    let (protocol, session, mut env) = accounts::outfit(app, db, &account, session)?;
+    if protocol == Protocol::Codex && session.permission_mode == PermissionMode::Plan {
+        let set = env.iter().rev().find(|(name, _)| name == "PATH").and_then(|(_, path)| path.clone().map(Into::into));
+        let path = set.or_else(|| var_os("PATH")).unwrap_or_default();
+        env.extend(host::sandbox_path(&path).map(|path| ("PATH".into(), Some(path))));
+    }
+    Ok((protocol, session, env))
 }
 
 /// What the last agent of an incognito conversation knew left with it. The prompt that waits for the next one, the
