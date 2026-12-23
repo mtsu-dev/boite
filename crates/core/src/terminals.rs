@@ -1,9 +1,11 @@
 //! The shells a person opens beside a conversation. Each is a child of the host, so it outlives this core, and a task
 //! here that passes on what it prints.
 
+mod print;
 mod run;
 mod shell;
 
+use print::{print, text};
 pub use run::spec as command;
 
 use crate::{
@@ -15,13 +17,12 @@ use crate::{
     router::{Ctx, Routes},
     secrets::mask::Mask,
     store::{Db, Row, Tx, View},
-    words,
 };
 use api::{
     Audience, DONE, Done, ThreadId,
     accounts::SignInTerminalParams,
     terminals::{
-        Close, Exited, History, HistoryAnswer, List, Open, OpenParams, Printed, Resize, Shell, Terminal, TerminalId,
+        Close, Exited, History, HistoryAnswer, List, Open, OpenParams, Resize, Shell, Terminal, TerminalId,
         TerminalParams, TerminalState, WindowsPty, Write,
     },
     threads::{Thread, ThreadParams},
@@ -30,7 +31,7 @@ use host::{Child, ChildId, Host, Output, Size, Spec, Status};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::{collections::HashMap, mem, path::Path, time::Duration};
+use std::{collections::HashMap, path::Path, time::Duration};
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     time::{Instant, sleep_until, timeout},
@@ -42,9 +43,6 @@ const KEPT: usize = 256 << 10;
 const PACE: Duration = Duration::from_millis(16);
 /// What may be the start of a key is kept back for as long as this.
 const LULL: Duration = Duration::from_millis(100);
-/// A shell says where its history is when it starts, or never.
-const SOON: u64 = 64 << 10;
-
 pub fn routes(routes: &mut Routes) {
     routes.read::<List>(list);
     routes.open::<Open>(open, |view, asked| state(view, named(&asked)?));
@@ -312,38 +310,6 @@ async fn serve(app: &'static App, id: TerminalId, mut child: Child, asks: &mut U
     }
 }
 
-/// What is whole of `bytes`. A character of which only the start came waits for the rest.
-fn text(bytes: &mut Vec<u8>) -> String {
-    let started = |last: &[u8]| str::from_utf8(last).is_err_and(|error| error.error_len().is_none());
-    let last = bytes.utf8_chunks().last().map_or(&[][..], |chunk| chunk.invalid());
-    let rest = bytes.split_off(bytes.len() - if started(last) { last.len() } else { 0 });
-    String::from_utf8_lossy(&mem::replace(bytes, rest)).into_owned()
-}
-
-fn print(app: &'static App, id: TerminalId, data: &str, end: u64) {
-    let mut shells = app.terminals.shells.lock();
-    let Some(shell) = shells.get_mut(&id).filter(|_| !data.is_empty()) else { return };
-    shell.screen += data;
-    // Every piece moves it, so that a client tells the new ones from those it has.
-    shell.printed = end.max(shell.printed + 1);
-    if !shell.placed
-        && shell.printed <= SOON
-        && let Some(file) = shell::history_file(&shell.screen).map(String::from)
-    {
-        shell.placed = true;
-        let saved = app.write(|tx| tx.edit(id, |saved: &mut Saved| saved.history = Some(file)));
-        if let Err(error) = saved {
-            crate::error::log!("{id}: its history has no place: {error:?}");
-        }
-    }
-    if shell.screen.len() > 2 * KEPT {
-        words::keep_end(&mut shell.screen, KEPT);
-        let line = shell.screen.find('\n').map_or(0, |end| end + 1);
-        shell.screen.drain(..line);
-    }
-    app.hub.lock().emit(&Printed { id, data: data.into(), sequence: shell.printed });
-}
-
 async fn close(Ctx { app, client, .. }: Ctx, TerminalParams { id }: TerminalParams) -> Result<Done> {
     // Whoever closes it has seen enough of what it prints.
     app.hub.lock().unwatch(client, Audience::Terminal(id));
@@ -387,17 +353,4 @@ async fn history(Ctx { app, .. }: Ctx, TerminalParams { id }: TerminalParams) ->
     let saved = app.read(|view| view.get::<Saved>(id))?;
     let file = saved.history.map(Into::into).or_else(|| shell::usual_history(&saved.shell));
     Ok(HistoryAnswer { commands: file.map(|file| shell::history(&file, saved.shell.kind)).unwrap_or_default() })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_character_in_two_pieces_is_shown_once_it_is_whole() {
-        let mut bytes = b"a\xffb\xc3".to_vec();
-        assert_eq!((text(&mut bytes), bytes.len()), ("a\u{fffd}b".into(), 1));
-        bytes.push(0xa9);
-        assert_eq!((text(&mut bytes), bytes.len()), ("\u{e9}".into(), 0));
-    }
 }

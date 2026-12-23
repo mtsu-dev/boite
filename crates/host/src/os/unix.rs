@@ -7,31 +7,30 @@ use super::macos as system;
 
 pub(super) mod family;
 mod files;
+mod terminal;
 
 pub use family::Table;
 pub use files::*;
 pub use system::{desktop, view};
+pub use terminal::{Screen, conpty, open, shell};
 
-use super::{Driven, Moved, Process, Started, Usage, short_name};
+use super::{Driven, Moved, Process, Usage, short_name};
 use crate::{
     command::locate,
-    frame::{Bounds, Exit, News, Size},
+    frame::{Bounds, Exit, News},
 };
 use anyhow::{Context, Result};
 use family::{Family, lead};
 use rustix::{
-    fs::{Mode, OFlags},
-    io::{FdFlags, dup2, fcntl_dupfd_cloexec, fcntl_setfd, ioctl_fionbio},
-    process::{Pid, Signal, getuid, ioctl_tiocsctty, kill_process},
-    pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
-    termios::{Winsize, tcsetwinsize},
+    io::{dup2, fcntl_dupfd_cloexec, ioctl_fionbio},
+    process::{Pid, Signal, getuid, kill_process},
 };
 use std::{
     env, fs,
     io::{self, Write as _},
     mem::ManuallyDrop,
     os::{
-        fd::{BorrowedFd, FromRawFd, OwnedFd},
+        fd::{FromRawFd, OwnedFd},
         unix::{
             fs::PermissionsExt,
             process::{CommandExt, ExitStatusExt},
@@ -299,35 +298,6 @@ impl Awake {
     }
 }
 
-/// Starts a child in a terminal of its own.
-pub fn open(mut command: Command, size: Size) -> io::Result<Started> {
-    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
-    fcntl_setfd(&master, FdFlags::CLOEXEC)?;
-    ioctl_fionbio(&master, true)?;
-    grantpt(&master)?;
-    unlockpt(&master)?;
-    let name = ptsname(&master, vec![])?;
-    // It becomes the terminal of the child, never of this process.
-    let slave = rustix::fs::open(&*name, OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC, Mode::empty())?;
-    // A Mac gives a terminal no size before somebody opened it.
-    let screen = Screen(master.try_clone()?);
-    screen.resize(size)?;
-    command.stdin(slave.try_clone()?).stdout(slave.try_clone()?).stderr(slave);
-    // SAFETY: between fork and exec a child may only make system calls, and this is one. Its input is open.
-    unsafe { lead(command.as_std_mut()).pre_exec(|| Ok(ioctl_tiocsctty(BorrowedFd::borrow_raw(0))?)) };
-    let (mut child, family) = Family::spawn(&mut command)?;
-    Ok(Started {
-        pid: child.id().unwrap_or_default(),
-        // A shell at its prompt does not mind being told to end. It does when its terminal goes.
-        group: Group { family, polite: Signal::HUP },
-        input: Box::new(pipe::Sender::from_owned_fd_unchecked(master.try_clone()?)?),
-        output: Box::new(pipe::Receiver::from_owned_fd_unchecked(master)?),
-        errors: None,
-        screen: Some(screen),
-        exit: Box::pin(async move { child.wait().await.map(exit).unwrap_or_default() }),
-    })
-}
-
 /// What a launcher says of itself, on descriptor 3 of its own.
 pub struct Report(io::PipeReader);
 
@@ -374,29 +344,6 @@ pub fn drive(mut command: Command) -> io::Result<Driven> {
 /// The browsers this system may have, the one that updates itself first. The rest of the `PATH` comes after.
 pub fn browsers() -> Vec<PathBuf> {
     system::BROWSERS.iter().map(PathBuf::from).collect()
-}
-
-/// The terminal of a child, for as long as this is kept.
-pub struct Screen(OwnedFd);
-
-impl Screen {
-    pub fn resize(&self, Size { cols, rows }: Size) -> io::Result<()> {
-        Ok(tcsetwinsize(&self.0, Winsize { ws_col: cols, ws_row: rows, ws_xpixel: 0, ws_ypixel: 0 })?)
-    }
-}
-
-/// The shell of this user, and what it is started with. On macOS it is a login shell, as in every terminal there:
-/// only such a one reads the files where the package managers put their `PATH`.
-pub fn shell() -> (PathBuf, Vec<String>) {
-    let named = env::var_os("SHELL").map(PathBuf::from).filter(|shell| is_program(shell));
-    let bash = || Some(PathBuf::from("/bin/bash")).filter(|shell| is_program(shell));
-    let args = if cfg!(target_os = "macos") { vec!["-l".into()] } else { vec![] };
-    (named.or_else(bash).unwrap_or_else(|| "/bin/sh".into()), args)
-}
-
-/// ConPTY has a build number, which a terminal emulator needs to know. No other system has one.
-pub fn conpty() -> Option<u32> {
-    None
 }
 
 /// The files a program of that name can be.
