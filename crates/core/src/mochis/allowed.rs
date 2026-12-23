@@ -24,9 +24,16 @@ pub fn allows(db: &Db, mochi: &Mochi, config: &Config, to: &Selection) -> Result
 }
 
 pub fn is_granted(db: &Db, mochi: MochiId, account: AccountId) -> Result<bool> {
+    Ok(granted(db, mochi)?(account))
+}
+
+/// Says of each account whether a mochi may use it. One that nobody spoke of is for all.
+pub fn granted(db: &Db, mochi: MochiId) -> Result<impl Fn(AccountId) -> bool + use<>> {
     let grants = household(db)?.grants;
-    let of_account = grants.into_iter().find(|grant| grant.account_id == account);
-    Ok(of_account.and_then(|grant| grant.agent_ids).is_none_or(|ids| ids.contains(&mochi)))
+    Ok(move |account| {
+        let of_account = grants.iter().find(|grant| grant.account_id == account);
+        of_account.and_then(|grant| grant.agent_ids.as_ref()).is_none_or(|ids| ids.contains(&mochi))
+    })
 }
 
 /// A person picks another model in the conversation of a mochi: only one that its settings list.
