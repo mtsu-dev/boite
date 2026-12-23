@@ -115,7 +115,7 @@ async fn tell(app: &'static App, member: &Member) -> Result<()> {
     let moved = moves::confirm(app, member).await;
     mirror::tell(app, member).await?;
     let mut asked = mail::hand_over(app, member).await?;
-    asked.extend(contacts::hand_through(app, id).await?);
+    asked.extend(contacts::hand_over(app, member).await?);
     far::news::hand_over(app, member).await?;
     moved?;
     app.write(|tx| match again(tx, id, &asked)? {
@@ -132,8 +132,8 @@ fn again(tx: &Tx, id: &str, asked: &HashSet<String>) -> Result<Option<Time>> {
         return Ok(Some(tx.now));
     }
     let news = far::news::again(tx, tx.now, id)?;
-    let through = contacts::again_through(tx, id, asked)?;
-    Ok([mail::again(tx, id, asked)?, news, through].into_iter().flatten().min())
+    let contacts = contacts::again(tx, id, asked)?;
+    Ok([mail::again(tx, id, asked)?, news, contacts].into_iter().flatten().min())
 }
 
 /// Adds what another machine knows. Gives the list as it is then, or none if it takes this machine out.

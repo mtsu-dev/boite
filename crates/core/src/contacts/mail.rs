@@ -3,8 +3,8 @@
 //! says who writes, never what it may reach, nor who it is to the owner of this machine.
 
 use super::{
-    Known, UNKNOWN, ask, changed, copies, flags, held, operations::Deliver, own_face, reach, relay, requests,
-    tell::AGAIN, tier,
+    Known, UNKNOWN, ask, changed, copies, flags, held, mailboxes, operations::Deliver, own_face, reach, relay,
+    requests, tell::AGAIN, tier,
 };
 use crate::{
     App,
@@ -26,8 +26,8 @@ use std::{collections::HashSet, time::Duration};
 const LONG: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// How far ahead the clock of a contact may be.
 const AHEAD: Duration = Duration::from_secs(60);
-/// What another Boite calls a place that its group answers at for a while.
-const PLACE: &str = "cmb_";
+/// What a [mailbox](super::mailboxes) is called.
+pub const PLACE: &str = "cmb_";
 const HUMAN: &str = "humanLetters";
 
 /// Whether a letter has somebody else's words, or is about them.
@@ -54,10 +54,11 @@ pub fn letter(tx: &mut Tx, from: &Thread, to: Address, text: String, origin: Ori
     reach::wrote(tx, from.id, &to.core_id)?;
     changed(tx);
     let is_long = match &known.through {
-        Some(through) => {
+        Some(through) if through.since.is_none() => {
             let home = group::roster(tx)?.and_then(|roster| roster.bots_home);
             home.is_some_and(|home| home.0 == through.machine)
         }
+        Some(_) => false,
         None => known.group.is_some() && !to.thread_id.as_str().starts_with(PLACE),
     };
     let expires_at = tx.now + if is_long { LONG } else { talk::FRESH };
@@ -85,7 +86,7 @@ pub fn by_hand(tx: &mut Tx, asked: SendHumanParams) -> Result<Letter> {
 
 const NO_HUMAN: &str = "to.coreId: expected a contact with negotiated humanLetters version 1";
 
-fn outside(known: &Known) -> Outside {
+pub fn outside(known: &Known) -> Outside {
     Outside { core_id: known.core_id.clone(), name: known.name.clone() }
 }
 
@@ -183,10 +184,13 @@ pub async fn receive(app: &'static App, from: Known, letter: Letter) -> Result<m
     if is_long || ids.into_iter().flatten().any(|id| id.is_empty() || id.len() > 100) {
         return Err(Error::Invalid(format!("letter.text: expected 1 to {LONGEST} characters")));
     }
-    if from.through.is_none()
-        && let Some(receipt) = relay::deliver(app, &from, &letter).await?
-    {
-        return Ok(receipt);
+    if from.through.is_none() {
+        if let Some(receipt) = mailboxes::receive(app, &from, &letter).await? {
+            return Ok(receipt);
+        }
+        if let Some(receipt) = relay::deliver(app, &from, &letter).await? {
+            return Ok(receipt);
+        }
     }
     app.write(|tx| {
         let known = copies::again(tx, &from)?;
@@ -204,17 +208,10 @@ pub async fn receive(app: &'static App, from: Known, letter: Letter) -> Result<m
         }
         let kept = believed(tx, &known, &to, letter.clone())?;
         if let Some(before) = letters::find(tx, &letter.id)? {
-            let said =
-                |it: &Letter| (it.from.core_id.clone(), it.from.thread_id.clone(), it.to.thread_id.clone(), it.origin);
-            if said(&before) != said(&kept) || before.text != kept.text || before.reply_to != kept.reply_to {
-                refuse!("message id already used for different content");
-            }
+            check_same(&before, &kept)?;
             return Ok(mail::receipt(app, before));
         }
-        let Letter { created_at, expires_at, .. } = letter;
-        if created_at > tx.now + AHEAD || expires_at <= tx.now || expires_at > created_at + LONG {
-            refuse!("message expired or timestamps invalid");
-        }
+        check_times(tx.now, &letter, LONG)?;
         flags::check(tx, &kept, &outside(&known))?;
         talk::post(tx, kept.clone())?;
         changed(tx);
@@ -222,22 +219,45 @@ pub async fn receive(app: &'static App, from: Known, letter: Letter) -> Result<m
     })
 }
 
-/// A letter as this machine keeps it: what its sender says, as far as a contact is believed.
-fn believed(tx: &Tx, known: &Known, to: &Thread, letter: Letter) -> Result<Letter> {
-    let from = checked(&known.core_id, &known.name, letter.from)?;
-    let from = match letter.origin {
+/// Refuses another letter under the name of one that came.
+pub fn check_same(before: &Letter, now: &Letter) -> Result<()> {
+    let said = |it: &Letter| (it.from.core_id.clone(), it.from.thread_id.clone(), it.to.thread_id.clone(), it.origin);
+    if said(before) != said(now) || before.text != now.text || before.reply_to != now.reply_to {
+        refuse!("message id already used for different content");
+    }
+    Ok(())
+}
+
+/// Refuses one that is too old, or that waits for longer than it may.
+pub fn check_times(now: Time, letter: &Letter, longest: Duration) -> Result<()> {
+    let Letter { created_at, expires_at, .. } = *letter;
+    if created_at > now + AHEAD || expires_at <= now || expires_at > created_at + longest {
+        refuse!("message expired or timestamps invalid");
+    }
+    Ok(())
+}
+
+/// Who writes a letter, as far as a contact is believed.
+pub fn writer(db: &Db, known: &Known, letter: &Letter) -> Result<Correspondent> {
+    let from = checked(&known.core_id, &known.name, letter.from.clone())?;
+    Ok(match letter.origin {
         Origin::ContactHuman if !speaks_human(known) => {
             refuse!("letter.origin: contact-human requires negotiated humanLetters support")
         }
         Origin::ContactHuman => Correspondent { agent: None, ..from },
         Origin::Agent => {
-            tier::check_heard(tx, known, from.agent.as_deref())?;
+            tier::check_heard(db, known, from.agent.as_deref())?;
             from
         }
         Origin::User | Origin::Result | Origin::Question | Origin::Contact => {
             refuse!("letter.origin: expected contact agent or attested contact-human")
         }
-    };
+    })
+}
+
+/// A letter as this machine keeps it.
+fn believed(tx: &Tx, known: &Known, to: &Thread, letter: Letter) -> Result<Letter> {
+    let from = writer(tx, known, &letter)?;
     let project = projects::of(tx, to)?;
     Ok(Letter {
         checkpoint: None,
@@ -259,7 +279,10 @@ fn believed(tx: &Tx, known: &Known, to: &Thread, letter: Letter) -> Result<Lette
 /// How a letter stands, for a contact that asks about it by its name.
 pub async fn stands(app: &'static App, from: Known, asked: mail::Sent) -> Result<mail::Receipt> {
     match mail::standing(app, &from.core_id, &asked) {
-        Err(Error::Refused(_)) if from.through.is_none() => relay::stands(app, &from, &asked).await,
+        Err(Error::Refused(_)) if from.through.is_none() => match mailboxes::stands(app, &from, &asked).await? {
+            Some(receipt) => Ok(receipt),
+            None => relay::stands(app, &from, &asked).await,
+        },
         said => said,
     }
 }

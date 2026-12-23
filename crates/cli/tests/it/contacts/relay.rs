@@ -15,17 +15,17 @@ async fn open(ada: &Desk, barn: &Desk, bob: &Desk, reads: bool) -> Value {
     ada.core().ask::<AsItIs<OpenProject>>(asked).await
 }
 
-async fn send(from: &Desk, to: &Value, text: &str) -> Value {
+pub async fn send(from: &Desk, to: &Value, text: &str) -> Value {
     let asked = json!({ "threadId": from.thread, "to": to, "text": text, "replyTo": null, "requestId": text });
     from.core().ask::<AsItIs<talk::Send>>(asked).await
 }
 
-async fn list(of: &Desk) -> Value {
+pub async fn list(of: &Desk) -> Value {
     of.core().call::<AsItIs<ListContacts>>(of.at()).await
 }
 
 /// What is known of the contacts of one that has none itself.
-async fn hears_of(barn: &mut Desk, bob: &Desk) {
+pub async fn hears_of(barn: &mut Desk, bob: &Desk) {
     let to = json!({ "coreId": bob.id, "threadId": bob.thread });
     loop {
         let found = list(barn).await;

@@ -13,6 +13,10 @@ const MESSAGES: &str = "
     SELECT json_array(seq, peer, id, direction, text, at, status, json(iif(unread, 'true', 'false')), chat)
     FROM contact_messages ORDER BY seq";
 
+/// What contacts answered to conversations of other machines.
+const ANSWERS: &str = "
+    SELECT json_array(mailbox, data -> '$.wire') FROM contact_route_letters WHERE direction = 'in'";
+
 /// Whom a conversation read, where that Boite wrote nothing down of it.
 const READ: &str = "
     SELECT DISTINCT json_quote(data ->> '$.contact.coreId') FROM coordination_letters
@@ -34,6 +38,8 @@ impl Old {
             messages: self.beside("a message of a contact", MESSAGES, [])?,
             copies: self.each("contacts:relayed")?,
             held: self.each("contacts:held")?,
+            mailboxes: self.each("contacts:mailboxes")?,
+            answers: self.beside("an answer of a contact", ANSWERS, [])?,
         };
         self.app.write(|tx| if is_new(tx, "contacts")? { contacts::take_over(tx, former) } else { Ok(()) })?;
         // In its own folder the key is where it was.

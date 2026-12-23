@@ -6,7 +6,7 @@ use rusqlite::Connection;
 use std::collections::HashSet;
 
 /// The tables of the old journal that are read, with the columns that not every journal has and what stands in for each.
-const LATER: [(&str, &[(&str, &str)]); 25] = [
+const LATER: [(&str, &[(&str, &str)]); 26] = [
     ("events", &[("id", "NULL"), ("ts", "NULL")]),
     ("projects", &[("archived", "0"), ("worktree_default", "0"), ("removed_at", "NULL")]),
     (
@@ -77,6 +77,7 @@ const LATER: [(&str, &[(&str, &str)]); 25] = [
             ("chat", "NULL"),
         ],
     ),
+    ("contact_route_letters", &[("mailbox", "NULL"), ("direction", "NULL"), ("data", "NULL")]),
     ("workflow_runs", &[("root_id", "NULL"), ("data", "NULL")]),
     ("workflow_steps", &[("thread_id", "NULL"), ("run_id", "NULL"), ("step_key", "NULL")]),
     ("workflow_templates", &[("project_id", "NULL"), ("data", "NULL")]),

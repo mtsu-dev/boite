@@ -6,7 +6,8 @@
 //! the machines of a group. Whoever comes in had an [invitation](invite), and [spent](join) it.
 //!
 //! One that a machine of a [group] is linked to is the contact of all of them: the others [know](copies) what of theirs
-//! is open to it, and it [reaches](relay) that, and they [it](through), by the one that is linked.
+//! is open to it, and it [reaches](relay) that, and they [it](through), by the one that is linked. An agent of one that
+//! has nothing for it [writes](route) to it all the same, and hears back in a [mailbox](mailboxes).
 //!
 //! What a contact [reaches](reach) is a project that was opened to it, or a conversation that one of its own was put in
 //! [touch](relations) with. The rest it [asks](requests) for. Its [letters](mail) wait for the owner, and what an agent
@@ -15,6 +16,7 @@
 mod answers;
 mod ask;
 mod call;
+mod carry;
 pub mod copies;
 mod decide;
 mod edit;
@@ -30,6 +32,7 @@ mod join;
 mod lan;
 mod link;
 mod mail;
+mod mailboxes;
 mod messages;
 pub mod mirror;
 mod notice;
@@ -41,6 +44,7 @@ pub mod relay;
 mod remote;
 mod repository;
 mod requests;
+pub mod route;
 mod rules;
 mod shares;
 mod state;
@@ -57,7 +61,7 @@ pub use invite::{due, is_awaited};
 pub use join::{ROUTE as JOIN, welcome};
 pub use lan::{doors, is_awaited as is_awaited_near, lets_in};
 pub use link::ROUTE as LINK;
-pub use mail::{again_through, hand_through, is_open, is_outside, kept_out, letter};
+pub use mail::{is_open, is_outside, kept_out, letter};
 pub use reach::closed;
 pub use relations::left;
 pub use remote::{directory, look, search};
@@ -69,13 +73,15 @@ use crate::{
     App,
     devices::tailscale,
     error::{Error, Result, log},
-    group, policy,
+    group::{self, Member},
+    policy,
     router::{Ctx, Routes},
     settings::settings,
     store::{Db, Tx},
     words,
 };
 use api::{
+    Time,
     contacts::{
         CancelInvites, CancelMessage, CancelRequest, CloseProject, Configure, Contact, CutRelation, Decide, DecideMail,
         Get, History, Invite, Join, MarkRead, OpenProject, Remove, Role, Say, SendHuman, SettingsParams, TailscaleKey,
@@ -216,6 +222,20 @@ pub fn start(app: &'static App) -> Result<()> {
     })
 }
 
+/// Gives another machine of the group all that waits for its agents and for the contacts it is linked to. Gives the
+/// names of those letters.
+pub async fn hand_over(app: &'static App, machine: &Member) -> Result<HashSet<String>> {
+    let mut asked = mail::hand_through(app, &machine.card.core_id).await?;
+    asked.extend(mailboxes::hand_over(app, machine).await?);
+    Ok(asked)
+}
+
+/// When to go to it again for those.
+pub fn again(tx: &Tx, machine: &str, asked: &HashSet<String>) -> Result<Option<Time>> {
+    let ends = [mail::again_through(tx, machine, asked)?, mailboxes::again(tx, machine, asked)?];
+    Ok(ends.into_iter().flatten().min())
+}
+
 /// The settings, the rules or the network changed: what is open may have to close, and the reverse.
 pub fn switched(app: &'static App) {
     link::settle(app);
@@ -233,7 +253,7 @@ fn is_on(db: &Db) -> bool {
 
 /// Whether there is anybody to write to.
 pub fn has_some(db: &Db) -> Result<bool> {
-    Ok(is_on(db) && (!copies::everybody(db)?.is_empty() || elsewhere::has_some(db)?))
+    Ok(is_on(db) && !copies::everybody(db)?.is_empty())
 }
 
 /// Whether the administrator lets the network carry it that a contact came by.
@@ -263,6 +283,11 @@ pub fn is_one(app: &'static App, id: &str) -> bool {
     app.read(|view| Ok(find(view, id)?.is_some())).unwrap_or_default()
 }
 
+/// Whether this is a contact of this machine, or one that something here is open to.
+pub fn is_close(db: &Db, id: &str) -> Result<bool> {
+    Ok(copies::close(db)?.iter().any(|known| known.core_id == id))
+}
+
 /// Whether this is the core of a contact, whichever machine is linked to it.
 pub fn knows(db: &Db, id: &str) -> Result<bool> {
     Ok(copies::met(db, id)?.is_some())
@@ -288,7 +313,7 @@ fn keep(tx: &mut Tx, list: &[Known]) -> Result<()> {
     tx.put_document(DOCUMENT, &list)?;
     changed(tx);
     tx.then(link::settle);
-    Ok(())
+    mailboxes::settle(tx)
 }
 
 fn change(tx: &mut Tx, id: &str, change: impl FnOnce(&mut Known) -> Result<()>) -> Result<Known> {

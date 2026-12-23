@@ -225,7 +225,7 @@ pub fn reached(view: &View, thread: ThreadId) -> Result<Vec<Known>> {
         return Ok(vec![]);
     }
     let thread = view.get::<Thread>(thread)?;
-    let mut all = copies::everybody(view)?;
+    let mut all = copies::everybody(view)?.into_iter().map(|known| known.asked_by(thread.id)).collect::<Vec<_>>();
     let mut why = Ok(());
     all.retain(|known| match abroad::held(view, &thread, &known.core_id) {
         Ok(held) => held.is_none(),
@@ -356,7 +356,8 @@ pub async fn search(app: &'static App, thread: ThreadId, words: &[String]) -> Re
 pub async fn look(app: &'static App, thread: ThreadId, core_id: &str, asked: read::Query) -> Result<Transcript> {
     let known = app.read(|view| {
         super::check(view)?;
-        copies::met(view, core_id)?.ok_or_else(|| Error::Invalid(UNKNOWN.into()))
+        let known = copies::met(view, core_id)?.ok_or_else(|| Error::Invalid(UNKNOWN.into()))?;
+        Ok(known.asked_by(thread))
     })?;
     let wanted = asked.thread_id.clone();
     let found = ask::<Read>(app, &known, &asked).await.map_err(|error| match error {

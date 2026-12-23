@@ -1,17 +1,21 @@
-//! Whom the other machines of the group are linked to, by name. Nothing of them has to be open to anybody here: an
-//! agent of this machine asks for one all the same, and the machine that has it carries that.
+//! Whom the other machines of the group are linked to, by name. Nothing here has to be open to them: an agent of this
+//! machine [writes](super::route) to one all the same, and the machine that has it carries that.
 
-use super::{Known, MOST, changed, copies, list, shown};
+use super::{
+    Known, MOST, changed,
+    copies::{self, Through},
+    list, shown, tier,
+};
 use crate::{
     App,
     error::{Error, Result},
-    group::{self, readers::admission},
+    group::{self, links, readers::admission},
     store::{Db, Tx},
     words::{start, text},
 };
 use api::{
     Time,
-    contacts::{Capabilities, Contact, Link},
+    contacts::{Capabilities, Contact, Link, Offer},
     none,
 };
 use serde::{Deserialize, Serialize};
@@ -88,13 +92,25 @@ pub fn hear(tx: &mut Tx, via: &str, held: Vec<Held>) -> Result<()> {
     let mut after = all(tx)?;
     after.retain(|kept| kept.via != via);
     after.extend(held.into_iter().map(|held| Kept { held, via: via.into(), admission: admission.clone() }));
+    // Of two machines that have the same one, it is always the same that carries for the agents here.
+    after.sort_by(|one, other| one.via.cmp(&other.via));
     keep(tx, &after)
 }
 
 fn keep(tx: &mut Tx, after: &[Kept]) -> Result<()> {
-    if all(tx)? != after {
-        tx.put_document(DOCUMENT, &after)?;
-        changed(tx);
+    let before = all(tx)?;
+    if before == after {
+        return Ok(());
+    }
+    tx.put_document(DOCUMENT, &after)?;
+    changed(tx);
+    let links = |all: &[Kept]| all.iter().map(|one| (one.held.core_id.clone(), one.held.link)).collect::<Vec<_>>();
+    copies::came_back(tx, &links(&before), &links(after))?;
+    let is_same = |one: &Kept, other: &Kept| {
+        (&one.via, &one.held.core_id, one.held.added_at) == (&other.via, &other.held.core_id, other.held.added_at)
+    };
+    for old in before.iter().filter(|old| !after.iter().any(|new| is_same(old, new))) {
+        copies::ended(tx, &old.held.core_id)?;
     }
     Ok(())
 }
@@ -105,26 +121,50 @@ pub fn settle(tx: &mut Tx) -> Result<()> {
     keep(tx, &after)
 }
 
-/// Whether the other machines have any.
-pub fn has_some(db: &Db) -> Result<bool> {
-    Ok(!all(db)?.is_empty())
-}
-
-/// Those that this machine knows by name alone, each once.
-pub fn others(db: &Db, app: &App) -> Result<Vec<Kept>> {
-    let (known, machines) = (copies::everybody(db)?, group::others(db, app)?);
+/// Those that this machine knows by name alone, beside the ones it is close to. Each is here once.
+pub fn others(db: &Db, close: &[Known]) -> Result<Vec<Kept>> {
     let mut others = vec![];
     for kept in all(db)? {
         let id = &kept.held.core_id;
-        let is_known = known.iter().any(|known| known.core_id == *id)
+        let is_known = close.iter().any(|known| known.core_id == *id)
             || others.iter().any(|other: &Kept| other.held.core_id == *id)
-            || machines.iter().any(|machine| machine.card.core_id == *id)
-            || app.keys.id == *id;
+            || links::machine(db, id).is_ok();
         if !is_known {
             others.push(kept);
         }
     }
     Ok(others)
+}
+
+/// One of them, as whoever writes to it needs it.
+pub fn known(db: &Db, Kept { held, via, .. }: Kept) -> Result<Known> {
+    let offer = |name| Offer { project_id: String::new(), name, shared_project: None };
+    let shown = Contact {
+        core_id: held.core_id,
+        machine: held.name.clone(),
+        name: held.name,
+        link: held.link,
+        offers: held.offers.into_iter().map(offer).collect(),
+        capabilities: Some(held.capabilities),
+        added_at: held.added_at,
+        ..Contact::default()
+    };
+    let through = Through { machine: via, min_tier: tier::least(db, None)?, since: Some(held.added_at), asks: None };
+    Ok(Known {
+        shown,
+        public_key: String::new(),
+        sealed: String::new(),
+        sync_pending: 0,
+        announced: None,
+        through: Some(through),
+        joined: vec![],
+    })
+}
+
+/// The contact that `machine` is linked to since then, whatever else this one knows of it.
+pub fn of(db: &Db, machine: &str, id: &str, since: Time) -> Result<Option<Known>> {
+    let is_it = |kept: &Kept| (&*kept.via, &*kept.held.core_id, kept.held.added_at) == (machine, id, since);
+    all(db)?.into_iter().find(is_it).map(|kept| known(db, kept)).transpose()
 }
 
 /// What the owner sees of the contacts of the other machines, on the one where the mochis are.
@@ -134,13 +174,14 @@ pub fn for_owner(db: &Db, app: &App) -> Result<Vec<Contact>> {
         return Ok(vec![]);
     }
     let mut contacts = vec![];
-    for known in copies::everybody(db)? {
+    let close = copies::close(db)?;
+    for known in &close {
         let Some(machine) = known.through.as_ref().map(|through| through.machine.clone()) else { continue };
         let mut contact = known.shown.clone();
         contact.grants.iter_mut().for_each(|grant| grant.machine = Some(machine.clone()));
         contacts.push(Contact { held_by: Some(machine), ..contact });
     }
-    contacts.extend(others(db, app)?.into_iter().map(|Kept { held, via, .. }| Contact {
+    contacts.extend(others(db, &close)?.into_iter().map(|Kept { held, via, .. }| Contact {
         core_id: held.core_id,
         machine: held.name.clone(),
         name: held.name,

@@ -21,7 +21,7 @@ use std::{collections::BTreeMap, time::Duration};
 /// When each conversation wrote to each contact last, by both.
 pub const RECENT: &str = "contacts:recent";
 /// How long it hears back.
-const HEARS: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+pub const HEARS: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 pub type Recent = BTreeMap<String, BTreeMap<String, Time>>;
 

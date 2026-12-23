@@ -8,7 +8,7 @@ pub use super::sync::Heard;
 use super::{
     Known, MOST,
     ask::why_off,
-    changed, elsewhere, list, mail, mirror, operations,
+    changed, elsewhere, list, mail, mailboxes, mirror, operations,
     operations::{Deliver, Stands},
     reach, relay,
     relay::RELAYED,
@@ -88,6 +88,20 @@ pub struct Kept {
 pub struct Through {
     pub machine: String,
     pub min_tier: u8,
+    /// Nothing here is open to it, and it is the contact that came in there [then](super::route).
+    pub since: Option<Time>,
+    /// The conversation here that asks something of it.
+    pub asks: Option<ThreadId>,
+}
+
+impl Known {
+    /// The same, for what a conversation here asks of it.
+    pub fn asked_by(mut self, thread: ThreadId) -> Self {
+        if let Some(through) = &mut self.through {
+            through.asks = Some(thread);
+        }
+        self
+    }
 }
 
 impl Copied {
@@ -143,7 +157,7 @@ impl From<Kept> for Known {
             sealed: String::new(),
             sync_pending: 0,
             announced: None,
-            through: Some(Through { machine: via, min_tier }),
+            through: Some(Through { machine: via, min_tier, since: None, asks: None }),
             joined: relations,
         }
     }
@@ -153,18 +167,27 @@ fn all(db: &Db) -> Result<Vec<Kept>> {
     db.document(DOCUMENT)
 }
 
-/// Everybody that a conversation of this machine can write to: the contacts it is linked to, and those that another
-/// machine of the group is. Each is here once, with all that is open to it here, whoever opened it.
-pub fn everybody(db: &Db) -> Result<Vec<Known>> {
-    let mut everybody = list(db)?;
+/// Those that something here is open to, and those that this machine is linked to. Each is here once, with all that is
+/// open to it here, whoever opened it.
+pub fn close(db: &Db) -> Result<Vec<Known>> {
+    let mut close = list(db)?;
     for copy in all(db)?.into_iter().map(Known::from) {
-        match everybody.iter_mut().find(|known| known.core_id == copy.core_id) {
+        match close.iter_mut().find(|known| known.core_id == copy.core_id) {
             Some(known) => {
                 known.shown.grants.extend(copy.shown.grants);
                 known.joined.extend(copy.joined);
             }
-            None => everybody.push(copy),
+            None => close.push(copy),
         }
+    }
+    Ok(close)
+}
+
+/// Everybody that a conversation of this machine can write to: any contact of any machine of the group.
+pub fn everybody(db: &Db) -> Result<Vec<Known>> {
+    let mut everybody = close(db)?;
+    for other in elsewhere::others(db, &everybody)? {
+        everybody.push(elsewhere::known(db, other)?);
     }
     Ok(everybody)
 }
@@ -219,18 +242,21 @@ fn put(tx: &mut Tx, before: &[Kept], after: &[Kept]) -> Result<()> {
     }
     tx.put_document(DOCUMENT, &after)?;
     changed(tx);
-    // What waits for one that is there again goes now.
-    let was_there = |new: &Kept| {
-        before.iter().any(|old| old.copied.core_id == new.copied.core_id && old.copied.link == Link::Connected)
-    };
-    for new in after.iter().filter(|new| new.copied.link == Link::Connected && !was_there(new)) {
-        if !letters::waiting(tx, &new.copied.core_id)?.is_empty() {
-            super::call(tx, &new.copied.core_id)?;
-        }
-    }
+    let links = |all: &[Kept]| all.iter().map(|one| (one.copied.core_id.clone(), one.copied.link)).collect::<Vec<_>>();
+    came_back(tx, &links(before), &links(after))?;
     for old in before {
         let is_same = |new: &&Kept| new.via == old.via && new.copied.core_id == old.copied.core_id;
         narrowed(tx, &old.copied, after.iter().find(is_same).map(|new| &new.copied))?;
+    }
+    Ok(())
+}
+
+/// What waits for one that is there again goes now.
+pub fn came_back(tx: &mut Tx, before: &[(String, Link)], after: &[(String, Link)]) -> Result<()> {
+    for now in after.iter().filter(|now| now.1 == Link::Connected && !before.contains(now)) {
+        if !letters::waiting(tx, &now.0)?.is_empty() {
+            super::call(tx, &now.0)?;
+        }
     }
     Ok(())
 }
@@ -242,7 +268,15 @@ fn narrowed(tx: &mut Tx, old: &Copied, now: Option<&Copied>) -> Result<()> {
         let is_left = |project: &str| now.grants.iter().any(|grant| grant.project_id == project);
         let is_gone = |project: &str| old.grants.iter().any(|grant| grant.project_id == project) && !is_left(project);
         reach::leave(tx, id, is_gone)?;
-    } else if met(tx, id)?.is_none() {
+    } else {
+        return ended(tx, id);
+    }
+    reach::shut(tx, id, CLOSED)
+}
+
+/// Another machine is linked to a contact no longer, or has nothing here for it.
+pub fn ended(tx: &mut Tx, id: &str) -> Result<()> {
+    if met(tx, id)?.is_none() {
         reach::forget(tx, id, |_, _| Ok(true))?;
         mail::forget(tx, id)?;
     }
@@ -255,7 +289,8 @@ pub fn settle(tx: &mut Tx) -> Result<()> {
     let mut after = before.clone();
     after.retain(|kept| admission(tx, tx.app, &kept.via).is_ok_and(|now| now == kept.admission));
     put(tx, &before, &after)?;
-    elsewhere::settle(tx)
+    elsewhere::settle(tx)?;
+    mailboxes::settle(tx)
 }
 
 // What the machine that is linked to a contact asks of this one.

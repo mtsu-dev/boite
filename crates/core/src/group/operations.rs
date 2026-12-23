@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     App,
-    contacts::{copies, mirror, relay, through},
+    contacts::{copies, mirror, relay, route, through},
     error::{Error, Result},
     moves::{self, parcel},
     settings::there,
@@ -111,6 +111,8 @@ operations! {
     In = "relay.in", relay::In => Box<RawValue>, copies::asked;
     /// What an agent here asks of one that the other machine is linked to.
     Out = "relay.out", through::Out => Box<RawValue>, through::out;
+    /// The same of one that nothing here is open to, and what it answers.
+    Route = "contact.route", route::Asked => Box<RawValue>, route::hear;
 
     /// How a setting stands there that an agent asks about.
     SettingRead = "setting.read", there::Which => there::Stand, there::read;

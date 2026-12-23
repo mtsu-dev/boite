@@ -41,7 +41,7 @@ use tokio::time::timeout;
 /// All that goes through another machine.
 pub const RELAYED: [&str; 5] = [Directory::NAME, Search::NAME, Read::NAME, Deliver::NAME, Stands::NAME];
 /// How long a machine has to answer: the contact waits for this one meanwhile.
-const LIMIT: Duration = Duration::from_millis(3500);
+pub const LIMIT: Duration = Duration::from_millis(3500);
 const MARK: char = '~';
 /// How much of the id of a machine is told.
 const START: usize = 16;

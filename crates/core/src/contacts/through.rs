@@ -9,6 +9,7 @@ use super::{
     operations::{Deliver, Stands},
     own_face,
     relay::{RELAYED, alias, joined},
+    route,
 };
 use crate::{
     App,
@@ -36,12 +37,27 @@ pub async fn ask(
     operation: &str,
     payload: Box<RawValue>,
 ) -> Result<Box<RawValue>> {
-    let member = app.read(|view| group::member(view, &through.machine))?;
-    let asked = Out { contact: known.core_id.clone(), operation: operation.into(), payload };
-    ask::ask::<ask::Out>(app, &member, &asked).await.map_err(|error| match error {
-        Error::Refused(why) if is_off_there(&why) => Error::Unavailable(format!("{}: {why}", member.card.name)),
+    let said = match through.since {
+        Some(since) => route::ask(app, known, through, since, operation, payload).await,
+        None => carried(app, known, through, operation, payload).await,
+    };
+    said.map_err(|error| match error {
+        Error::Refused(why) if is_off_there(&why) => Error::Unavailable(format!("{}: {why}", known.name)),
         error => error,
     })
+}
+
+/// One that something here is open to.
+async fn carried(
+    app: &'static App,
+    known: &Known,
+    through: &Through,
+    operation: &str,
+    payload: Box<RawValue>,
+) -> Result<Box<RawValue>> {
+    let member = app.read(|view| group::member(view, &through.machine))?;
+    let asked = Out { contact: known.core_id.clone(), operation: operation.into(), payload };
+    ask::ask::<ask::Out>(app, &member, &asked).await
 }
 
 /// Asks the contact for the machine `from`, whose conversations it knows by the ids they have here.

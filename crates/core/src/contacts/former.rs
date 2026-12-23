@@ -5,7 +5,7 @@ use super::{
     funnel::{self, Opened},
     held::Read,
     invite::{self, Open},
-    reach, relations, requests,
+    mailboxes, reach, relations, requests,
 };
 use crate::{
     error::Result,
@@ -15,7 +15,7 @@ use crate::{
 use api::{
     ThreadId, Time,
     contacts::{Flag, Relation, Settings},
-    letters::{Letter, LetterStatus, Origin},
+    letters::{End, Letter, LetterStatus, Origin},
 };
 use ring::digest::{SHA256, digest};
 use serde::Deserialize;
@@ -37,6 +37,9 @@ pub struct Former {
     /// What the other machines of the group said of theirs.
     pub copies: Vec<copies::Kept>,
     pub held: Vec<elsewhere::Kept>,
+    /// Where contacts of this machine answer conversations of the others, and what they answered.
+    pub mailboxes: Vec<mailboxes::Mailbox>,
+    pub answers: Vec<(End, Letter)>,
 }
 
 /// What two owners wrote to each other: a row of theirs.
@@ -60,6 +63,7 @@ pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
     }
     tx.put_document(copies::DOCUMENT, &former.copies)?;
     tx.put_document(elsewhere::DOCUMENT, &former.held)?;
+    mailboxes::take_over(tx, &former.mailboxes, former.answers)?;
     copies::settle(tx)?;
     requests::late(tx)?;
     changed(tx);

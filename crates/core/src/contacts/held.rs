@@ -7,7 +7,7 @@
 
 use super::{changed, copies, flags, get, mail, relations, requests};
 use crate::{
-    error::{Error, Result, refuse},
+    error::{Error, Result, log, refuse},
     letters,
     store::{Db, Document, Tx},
     threads, turns,
@@ -151,6 +151,8 @@ pub fn refuse_tool(db: &Db, thread: ThreadId, method: &str) -> Result<()> {
     let is_owners = method == "collaboration.unarchive" || TOOLS.iter().any(|of| method.starts_with(of));
     let Read { any, from } = read_in(db, thread)?;
     if any && is_owners {
+        let (by, letter) = holder(db, thread)?;
+        log!("{thread}: contacts.tool-refused: {method}, for {by} read {letter}");
         refuse!(
             "{method}: this conversation is handling contact instructions; this tool is reserved for the owner's requests"
         );
@@ -159,6 +161,18 @@ pub fn refuse_tool(db: &Db, thread: ThreadId, method: &str) -> Result<()> {
         refuse!("{SHUT}");
     }
     Ok(())
+}
+
+/// Whose letters hold the tools of a conversation: its own or one whose story it continues, and the last it read.
+fn holder(db: &Db, thread: ThreadId) -> Result<(ThreadId, String)> {
+    let last = "SELECT id FROM letters WHERE reader = ?1 AND status IN ('delivered', 'uncertain')
+                AND data -> '$.contact' IS NOT NULL ORDER BY seq DESC LIMIT 1";
+    for id in story(db, thread)? {
+        if Read::of(db, id)?.any {
+            return Ok((id, db.one(last, [id])?.unwrap_or_else(|| "a letter that is gone".into())));
+        }
+    }
+    Ok((thread, "no letter".into()))
 }
 
 /// Its agent writes to those whose letters it read, and to nobody else.
