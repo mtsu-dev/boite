@@ -254,19 +254,22 @@ async fn a_refused_key_says_where_to_change_it() {
     let refusal = "Invalid client API key";
     // Claude would try again for more than a minute before it says so.
     let Some(set) = Set::codex([vec![Say::Fail(401, refusal)]]).await else { return };
-    set.gateway.give("/v1/models", 401, json!({ "error": "bad key-one" }));
+    set.gateway.give("/v1/models", 200, listed());
     let mut core = set.core().await;
     set.lead(&core, "key-one").await;
     let own = core.account("codex").await.unwrap();
-    let params = json!({ "providerId": "codex", "accountId": own.id });
+    let params = json!({ "providerId": "codex", "accountId": own.id, "refresh": true });
+    core.ask::<providers::Probe>(params.clone()).await;
+    let thread = core.thread_with(&set.folder, "codex").await;
+    core.change(thread.id, json!({ "model": "gpt-stage" })).await;
+
+    set.gateway.give("/v1/models", 401, json!({ "error": "bad key-one" }));
     let problem = core.refused::<providers::Probe>(params).await;
     assert!(
         problem.message.contains("Set it in the subscription proxy settings") && !problem.message.contains("key-one"),
         "{problem:?}"
     );
 
-    let thread = core.thread_with(&set.folder, "codex").await;
-    core.change(thread.id, json!({ "model": "gpt-stage" })).await;
     let error = core.turn(thread.id, "Hello").await.error.unwrap();
     assert!(error.contains("Douane requires a valid client API key (HTTP 401)"), "{error}");
     assert_eq!(core.account("codex").await.unwrap().status, AccountStatus::Ok);
