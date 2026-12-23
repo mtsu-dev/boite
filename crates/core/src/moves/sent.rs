@@ -104,7 +104,7 @@ fn choose(tx: &mut Tx, asked: ToMachineParams) -> Result<()> {
         refuse!("Send or clear the queued messages before moving this thread");
     }
     let state = State::Waiting { target: to };
-    put(tx, &Move { thread: id, request: String::new(), state, mochi: None, at: tx.now })?;
+    put(tx, &Move { thread: id, request: String::new(), state, mochi: None, at: tx.now, again: None })?;
     rested(tx, id)
 }
 
@@ -119,7 +119,7 @@ pub fn propose(tx: &mut Tx, ProposeParams { thread_id: id, reason }: ProposePara
         refuse!("The owner already chose a destination");
     }
     let state = State::Proposed { reason };
-    put(tx, &Move { thread: id, request: String::new(), state, mochi: None, at: tx.now })?;
+    put(tx, &Move { thread: id, request: String::new(), state, mochi: None, at: tx.now, again: None })?;
     Ok(DONE)
 }
 

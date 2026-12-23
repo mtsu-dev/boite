@@ -78,7 +78,7 @@ pub use routines::due;
 pub use settings::outcome;
 pub use tidy::night;
 pub use told::{before_prompt, compacted};
-pub use wakes::{consider, consider_all};
+pub use wakes::{consider, consider_all, remark};
 
 use household::{Household, household, put_household, root};
 

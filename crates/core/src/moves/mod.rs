@@ -37,13 +37,14 @@ use crate::{
     goals,
     group::{self, Member},
     messages::{self, Place},
+    mochis::remark,
     router::Routes,
     store::{Db, Row, Tx},
     threads, token, turns,
 };
 use api::{
     MochiId, ThreadId, Time,
-    messages::Part,
+    messages::{Part, Text},
     moves::{Cancel, Machines, Notice, Propose, ToMachine},
     threads::{Thread, ThreadParams},
     turns::Turn,
@@ -56,6 +57,8 @@ use tokio::fs;
 
 /// How long another machine has for work on a whole repository.
 const WORK: Duration = Duration::from_secs(110);
+/// How long a mochi waits before it tries once more to go to a machine that did not take it.
+const LATER: Duration = Duration::from_secs(30);
 const DOOR_CLOSED: &str = "groupThreads is off on this machine";
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -69,6 +72,9 @@ struct Move {
     mochi: Option<MochiId>,
     #[serde(default)]
     at: Time,
+    /// When it tries again, once its person was told that the other machine does not answer.
+    #[serde(default)]
+    again: Option<Time>,
 }
 
 impl Row for Move {
@@ -285,18 +291,33 @@ async fn send(app: &'static App, now: Move, looks_on: bool) {
         (Some(to), None) => sent::hand_over(app, now.thread, &now.request, to, &folder).await,
     };
     let _ = fs::remove_dir_all(&folder).await;
-    let (thread, request) = (now.thread, now.request);
+    let (thread, request, goes_alone) = (now.thread, now.request, now.mochi.is_some() && !looks_on);
     let told = app.write(|tx| {
         // What began here since then is not over there.
         let event = match sent.and_then(|()| settled(tx, thread)) {
             Ok(()) => Event::Held,
             // The memory of a mochi may learn more once its last turn is over. It goes after that.
-            Err(_) if now.mochi.is_some() && !looks_on && at_work(tx, thread)?.is_some() => Event::Restarted,
+            Err(_) if goes_alone && at_work(tx, thread)?.is_some() => Event::Restarted,
+            Err(Error::Unavailable(why)) if goes_alone => return put_off(tx, thread, &request, &why),
             Err(error) => Event::Failed(error.problem().message),
         };
         tell(tx, thread, &request, event)
     });
     told.unwrap_or_else(|error| log!("{thread}: {error:?}"));
+}
+
+/// The machine of a mochi that goes by itself is off. It waits for that one, and says so once.
+fn put_off(tx: &mut Tx, thread: ThreadId, request: &str, why: &str) -> Result<()> {
+    tell(tx, thread, request, Event::Restarted)?;
+    let Some(now) = tx.find::<Move>(thread)? else { return Ok(()) };
+    let State::Waiting { target } = &now.state else { return Ok(()) };
+    group::soon(tx, &target.core_id, LATER)?;
+    if now.again.is_none() {
+        let machine = &target.machine;
+        let text = format!("Not moved yet: {why}. It goes once {machine} answers, unless the move is cancelled.");
+        remark(tx, thread, Text { text, ..Text::default() })?;
+    }
+    tx.put(&Move { again: Some(tx.now + LATER), ..now })
 }
 
 /// Those that wait for the word of a machine.
@@ -306,6 +327,17 @@ fn confirming(db: &Db, core: &str) -> Result<Vec<Move>> {
 
 pub fn waits(db: &Db, core: &str) -> Result<bool> {
     Ok(!confirming(db, core)?.is_empty())
+}
+
+/// Those that could not go to a machine when they were to.
+fn late(db: &Db, core: &str) -> Result<Vec<Move>> {
+    let waiting = db.rows::<Move>("WHERE core = ?1 AND state = 'waiting'", [core])?;
+    Ok(waiting.into_iter().filter(|now| now.again.is_some()).collect())
+}
+
+/// When the next of them tries again. One whose time has passed goes at the end of its turn.
+pub fn again(tx: &Tx, core: &str) -> Result<Option<Time>> {
+    Ok(late(tx, core)?.into_iter().filter_map(|now| now.again).filter(|at| *at > tx.now).min())
 }
 
 /// Asks a machine to publish what it was given, or whether it has already. What it refuses or publishes is the end of
@@ -329,6 +361,7 @@ pub async fn confirm(app: &'static App, member: &Member) -> Result<()> {
         }
         app.write(|tx| tell(tx, now.thread, &now.request, event))?;
     }
+    app.write(|tx| late(tx, core)?.into_iter().try_for_each(|now| rested(tx, now.thread)))?;
     silent.map_or(Ok(()), |why| Err(Error::Unavailable(why)))
 }
 
