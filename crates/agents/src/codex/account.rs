@@ -152,7 +152,7 @@ fn resets(said: &Value) -> impl Iterator<Item = &Value> {
 
 /// Whether it tells of every reset it counts. Without all of them nobody knows which is the first to be lost.
 pub fn is_whole(said: &Value) -> bool {
-    let count: Option<u32> = said["rateLimitResetCredits"]["availableCount"].as_u64();
+    let count = said["rateLimitResetCredits"]["availableCount"].as_u64();
     let known: BTreeSet<_> = resets(said).map(|reset| text(&reset["id"])).collect();
     count.is_some_and(|count| count == 0 || count == known.len() as u64)
 }
