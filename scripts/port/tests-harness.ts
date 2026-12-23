@@ -6,12 +6,12 @@ import * as bun from 'bun:test';
 import { appendFileSync, mkdirSync, mkdtempSync, openSync, readFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { OPEN_AGENT_DEFAULTS } from '../../packages/contracts/src/index.ts';
+import { OPEN_AGENT_DEFAULTS, type RpcMethodName, type RpcMethods } from '../../packages/contracts/src/index.ts';
 import { connect, type CoreClient } from '../../packages/core/src/client.ts';
 import * as drivers from '../../packages/core/src/drivers/index.ts';
 import * as real from '../../packages/core/test/harness.ts';
 import type { TestCore, TestCoreOptions } from '../../packages/core/test/harness.ts';
-import { Inside, coreOf, type Far } from './tests-answers.ts';
+import { Inside, coreOf, shownInPart, type Far } from './tests-answers.ts';
 import { isPlayed, kept, play, setDriver } from './tests-driver.ts';
 import { askNow } from './tests-socket.ts';
 
@@ -66,7 +66,9 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
   const forget = process.env.BOITE_TEST_PLAYS === undefined ? undefined : play(dataDir, PROGRAM, (id) => {
     const thread = isStopped ? null : core.journal.getThread(id);
     const turn = core.journal.lastTurn(id);
-    return thread === null || turn === null ? undefined : { thread, turn };
+    if (thread === null || turn === null) return undefined;
+    const prompt = Array.from(core.journal.walkTurnMessages(id, turn.id)).filter((message) => message.role === 'user');
+    return { thread, turn, hasFiles: prompt.some(({ parts }) => parts.some(({ type }) => type !== 'text')) };
   });
   const log = join(dataDir, 'core.log');
   const program = Bun.spawn([PROGRAM, 'core', '--port', String(options.port ?? 0)], {
@@ -91,6 +93,17 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
   const open = async (): Promise<CoreClient> => {
     const client = await connect(url, token);
     clients.push(client);
+    if (forget === undefined) return client;
+    // The TypeScript core has asked the driver when it answers, this one starts the agent meanwhile.
+    const call = client.call.bind(client);
+    client.call = (async (method: RpcMethodName, params: never) => {
+      const result = await call(method, params);
+      const thread = method === 'delegation.spawn' ? (result as RpcMethods['delegation.spawn']['result']).thread.id
+        : ['turns.start', 'threads.compact'].includes(method) ? (params as { threadId: string }).threadId : undefined;
+      const isAwaited = (id: string): boolean => !isPlayed(id) && ['queued', 'running'].includes(core.journal.lastTurn(id)?.status ?? '');
+      for (const until = Date.now() + 1000; thread !== undefined && Date.now() < until && isAwaited(thread);) await Bun.sleep(5);
+      return result;
+    }) as typeof client.call;
     return client;
   };
   let isStopped = false;
@@ -203,6 +216,12 @@ const setSystemTime = (time?: Date | number): typeof bun.jest => {
   if (time !== undefined) throw new Inside('setSystemTime()');
   return bun.jest;
 };
+
+const { structuredClone } = globalThis;
+globalThis.structuredClone = ((value: unknown, options?: StructuredSerializeOptions) => {
+  if (typeof value === 'object' && value !== null && shownInPart.has(value)) throw new Inside('a copy of a record of the core');
+  return structuredClone(value, options);
+}) as typeof structuredClone;
 
 const stands = async (path: string, module: object): Promise<void> => { await bun.mock.module(path, () => module); };
 const tests = join(import.meta.dir, '../../packages/core');

@@ -15,8 +15,9 @@
  * - `fail`: the core answers something else, or too late. A bug of the core, or a sentence that changed.
  * - `missing`: the core says that it has no such method.
  * - `inside`: the test looks at something of the TypeScript core that the contract does not tell (`tests-answers.ts`
- *   has what it does), puts something in its place, or starts no core. It says nothing of the other core. So is a
- *   wait that is too long in a file that shortens some of them in the TypeScript core (`CAPACITY_RETRY.delaysMs = `).
+ *   has what it does), puts something in its place, or starts no core. It says nothing of the other core.
+ *   `inside: perhaps`: it failed, and may do so because it shortens a wait of the TypeScript core
+ *   (`CAPACITY_RETRY.delaysMs = `), or has a driver that the other core takes another way (`tests-driver.ts`).
  * - `skipped`: the test skips itself here.
  * A file that is stopped at its limit, or falls, has a line `(the file)` with `fail`. The tests after that did not run.
  */
@@ -143,16 +144,18 @@ function read(file: string, output: string): Result[] {
   const results: Result[] = [];
   const changed = isTypeScript ? [] : changedIn(file);
   let said: string[] = [];
-  for (const line of output.split('\n')) {
+  // After many tests bun repeats the names of those that failed.
+  for (const line of output.split(/^\d+ tests failed:$/m)[0]?.split('\n') ?? []) {
     const [, end, name] = /^\((pass|fail|skip|todo)\) (.*?)(?: \[[\d.]+m?s\])?$/.exec(line) ?? [];
     if (end !== undefined && name !== undefined) {
       const told = why(said);
       // One that passes without what it asked for proves nothing.
       const verdict = end === 'fail' || (end === 'pass' && told === 'inside') ? told : end === 'pass' ? 'pass' : 'skipped';
       const reason = verdict === 'pass' || verdict === 'skipped' ? '' : reasonOf(said, verdict);
-      if (verdict === 'fail' && changed.length > 0 && reason.includes('timed out')) {
-        results.push({ file, test: name, verdict: 'inside', reason: `inside: ${changed.join(', ')} = and ${reason}`.slice(0, 200) });
-      } else results.push({ file, test: name, verdict, reason });
+      const perhaps = verdict !== 'fail' ? undefined
+        : changed.length > 0 && reason.includes('timed out') ? `${changed.join(', ')} =`
+        : PERHAPS.exec(said.join('\n'))?.[1];
+      results.push({ file, test: name, ...(perhaps === undefined ? { verdict, reason } : { verdict: 'inside', reason: `inside: perhaps, ${perhaps}: ${reason}`.slice(0, 200) }) });
       said = [];
     } else if (/^ {2}\^ this test timed out/.test(line)) {
       const last = results.at(-1);
@@ -169,18 +172,20 @@ function changedIn(file: string): string[] {
   return names.filter((name) => new RegExp(`\\b${name}\\.\\w+ = |Object\\.assign\\(${name}\\b`).test(text));
 }
 
+/** What a driver of the test does that this core may take another way. */
+const PERHAPS = /^perhaps inside: (.*)$/m;
 const MISSING = /This version of Boite has no [\w.]+\./;
 
 function why(said: string[]): Verdict {
   // What stands behind a number is a line of the test, which bun shows.
   const told = said.filter((line) => !/^\s*\d+ \| /.test(line));
-  if (told.some((line) => line.includes('inside: '))) return 'inside';
+  if (told.some((line) => line.includes('inside: ') && !PERHAPS.test(line))) return 'inside';
   return told.some((line) => MISSING.test(line)) ? 'missing' : 'fail';
 }
 
 function reasonOf(said: string[], verdict: Verdict = 'fail'): string {
   const told = said.filter((line) => !/^\s*\d+ \| /.test(line));
-  const named = { inside: /inside: /, missing: MISSING }[verdict as string];
+  const named = { inside: /^(?!perhaps ).*inside: /, missing: MISSING }[verdict as string];
   const from = told.findIndex((line) => (named ?? /^(\w*[eE]rror|\w+): /).test(line));
   const after = told.slice(from + 1);
   // What was expected and what came say more than the name of the comparison.

@@ -5,7 +5,7 @@
 import { Database } from 'bun:sqlite';
 import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import type { Attachment, Message, ProcessRecord, RpcMethodName, RpcMethods, ThreadSummary, Turn } from '../../packages/contracts/src/index.ts';
+import type { Attachment, Message, MessagePart, ProcessRecord, RpcMethodName, RpcMethods, ThreadSummary, Turn } from '../../packages/contracts/src/index.ts';
 import type { CoreClient } from '../../packages/core/src/client.ts';
 
 /** A core as the bridge has it. */
@@ -57,6 +57,12 @@ function answers(far: Far): Answers {
   const thread = (id: string): ThreadSummary | null => threads().find((one) => one.id === id) ?? null;
   const turns = (id: string): Turn[] => rows('SELECT data FROM turns WHERE thread = ? ORDER BY rowid', id);
   const running = (id: string): Turn | undefined => turns(id).find((turn) => turn.status === 'running');
+  /** The journal has the data of a file where a client is given it apart. */
+  const whole = (threadId: string, messageId: string, part: MessagePart, partIndex: number): MessagePart => {
+    if ((part.type !== 'file' && part.type !== 'image') || part.dataDeferred !== true) return part;
+    const { dataDeferred: _, bytes: __, ...own } = part;
+    return { ...own, data: now('messages.attachment', { threadId, messageId, partIndex }).data };
+  };
   const messages = (threadId: string): Message[] => {
     const all: Message[] = [];
     for (let before: string | null | undefined; before !== null;) {
@@ -64,7 +70,7 @@ function answers(far: Far): Answers {
       all.unshift(...page.messages);
       before = page.before;
     }
-    return all;
+    return all.map((message) => ({ ...message, parts: message.parts.map((part, index) => whole(threadId, message.id, part, index)) }));
   };
   const accounts = () => now('accounts.list', {});
   const projects = () => now('projects.list', {});
@@ -283,14 +289,19 @@ function none(more: unknown[], path: string): object {
 /** A record that the contract tells in part only: the rest of it is inside. */
 function shown<T extends object>(record: T | undefined, path: string): T | undefined {
   const asked = (key: string | symbol): string => `${path}.${String(key)}`;
-  return record && new Proxy(record, {
+  const stand = record && new Proxy(record, {
     get: (it, key) => {
       if (typeof key === 'string' && !(key in it) && key !== 'then' && key !== 'toJSON') throw new Inside(asked(key));
       return Reflect.get(it, key) as unknown;
     },
     set: (_, key) => { throw new Inside(`${asked(key)} =`); },
   });
+  if (stand !== undefined) shownInPart.add(stand);
+  return stand;
 }
+
+/** The records that are told in part. A test that copies one gives it to the TypeScript core. */
+export const shownInPart = new WeakSet<object>();
 
 /** What a test may change without a word: it only spares the TypeScript core a look at the network. */
 const IGNORED = ['contacts.selfUrl', 'plugins.updateSources'];
@@ -306,6 +317,7 @@ export function coreOf(far: Far): unknown {
       const next = path === '' ? key : `${path}.${key}`;
       if (next in known) return known[next];
       if (next === 'dataDir') return far.dataDir;
+      if (next === 'version') return far.info.version;
       if (path === '' || isPart(next)) return part(next);
       throw new Inside(`core.${next}`);
     },
