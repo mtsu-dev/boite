@@ -12,7 +12,7 @@ use crate::{
     projects, references,
     router::Ctx,
     store::Tx,
-    threads, turns,
+    threads, turns, worktrees,
 };
 use api::{
     ProjectId, ThreadId,
@@ -108,13 +108,27 @@ fn hand_over(tx: &mut Tx, draft: Key, sent: &str, thread: ThreadId) -> Result<()
     leave(tx, thread)
 }
 
+/// The folder of a conversation went, and may come back from its branch. What waits there goes then, or stays and says
+/// why.
+pub(super) fn find_folder(tx: &mut Tx, thread: ThreadId) {
+    tx.then(move |app| {
+        tokio::spawn(async move {
+            let found = worktrees::ready(app, thread, None).await;
+            let told = app.write(|tx| match &found {
+                Ok(_) if turns::is_free(tx, thread)? => leave(tx, thread),
+                Ok(_) => Ok(()),
+                Err(why) => hold(tx, key_of(thread), &why.problem().message),
+            });
+            if let Err(error) = told {
+                log!("what waits in {thread}: {error:?}");
+            }
+        });
+    });
+}
+
 /// A project is archived no more: what waited in it goes.
 pub fn back(tx: &mut Tx, project: ProjectId) -> Result<()> {
-    let threads = "SELECT threads.id FROM threads JOIN drafts ON drafts.id = 'inputs/' || threads.id
-                   WHERE project = ?1 AND NOT archived";
-    for thread in tx.all(threads, [project], |row| row.get(0))? {
-        turns::pump(tx, thread)?;
-    }
+    go_on(tx, Some(project))?;
     let drafts = "SELECT data FROM drafts WHERE id < 'inputs/' AND data -> 'value' -> 'draft' ->> 'projectId' = ?1";
     for draft in tx.all(drafts, [project], |row| row.get::<_, String>(0))? {
         let draft = serde_json::from_str::<Record>(&draft)?;
@@ -125,8 +139,18 @@ pub fn back(tx: &mut Tx, project: ProjectId) -> Result<()> {
     Ok(())
 }
 
-/// Goes on with the drafts that were sent just before the last core stopped.
+/// Has the prompts leave that wait in a project, or in any.
+fn go_on(tx: &mut Tx, project: Option<ProjectId>) -> Result<()> {
+    let threads = "SELECT threads.id FROM threads JOIN drafts ON drafts.id = 'inputs/' || threads.id
+                   WHERE (?1 IS NULL OR project = ?1) AND NOT archived
+                   AND json_array_length(drafts.data, '$.value.input.queued') > 0";
+    tx.all(threads, [project], |row| row.get(0))?.into_iter().try_for_each(|thread| turns::pump(tx, thread))
+}
+
+/// Goes on with the drafts that were sent just before the last core stopped, and with what waited in a conversation that
+/// was free by then.
 pub fn start(app: &'static App) -> Result<()> {
+    app.write(|tx| go_on(tx, None))?;
     let drafts =
         app.read(|view| view.all("SELECT data FROM drafts WHERE id < 'inputs/'", [], |row| row.get::<_, String>(0)))?;
     for draft in drafts {
