@@ -205,7 +205,10 @@ fn settle(tx: &mut Tx, asked: &Thread, room: Room) -> Result<()> {
         (Room::Open, First::Room) => back(tx, &thread, &turn),
         (Room::Spent(Some(reset)), _) => wait_again(tx, &turn, reset),
         (_, First::Room) => rest(tx, &thread, &turn, NO_QUOTA),
-        (_, First::Reset) => stay(tx, turn.id),
+        (_, First::Reset) => match room::first_back(tx, tx.app, &thread)? {
+            Some(reset) => wait_again(tx, &turn, reset),
+            None => stay(tx, turn.id),
+        },
     }
 }
 
