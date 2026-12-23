@@ -1,10 +1,11 @@
 //! The folder of rules and skills of a person. Its home, and every profile a link could go to, is the test's own.
 
-use crate::core::{Core, Folder, git};
+use crate::core::{Core, Folder, git, soon};
 use api::{
-    Empty, ThreadId,
+    Empty, Method, ThreadId,
     brain::{
-        AutoPull, Commands, Config, Configure, Get, Harness, LinkSkills, LinkSkillsParams, LinkState, Status, Sync,
+        AutoPull, Commands, Config, Configure, Get, Harness, Link, LinkSkills, LinkSkillsParams, LinkState, Remedy,
+        Status, Sync,
     },
     code,
 };
@@ -63,6 +64,13 @@ async fn a_folder_that_will_not_do_is_refused_in_words_the_interface_knows() {
         assert_eq!(refusal.code, code::INVALID_PARAMS);
         assert!(refusal.message.starts_with("brain.path"), "{}", refusal.message);
         assert_eq!(refusal.message.contains("absolute"), is_relative, "{}", refusal.message);
+    }
+    for minutes in [json!(-1), json!(0.5), json!(1441)] {
+        let pull = json!({ "onStartup": true, "intervalMinutes": minutes });
+        let config = json!({ "path": null, "enabled": false, "autoPull": pull });
+        let refusal = core.client.ask(Configure::NAME, &config).await.unwrap_err();
+        assert_eq!(refusal.code, code::INVALID_PARAMS);
+        assert!(refusal.message.contains("intervalMinutes"), "{}", refusal.message);
     }
 }
 
@@ -128,13 +136,22 @@ async fn a_folder_tells_every_agent_its_rules_and_its_skills() {
 async fn profiles_lead_to_the_folder_and_get_their_files_back() {
     let folder = Folder::new();
     let (root, home) = (make(&folder), folder.path().join("home"));
-    write(&home, &[(".claude/CLAUDE.md", "Mine.\n"), (".codex/AGENTS.override.md", "First.\n"), (".pi/agent/x", "")]);
+    write(&home, &[(".claude/CLAUDE.md", "Mine.\n"), (".codex/AGENTS.override.md", "First.\n")]);
+    write(&home, &[(".pi/agent/skills", "a file where the folder goes")]);
+    // Its name is a command to the shell of Windows.
+    write(&root, &[("skills/tests & docs/SKILL.md", SKILL)]);
     fs::create_dir_all(home.join(".claude/skills/release")).unwrap();
     let core = Core::start(&folder).await;
     let of = |status: &Status, name: &str| status.links.iter().find(|link| link.name == name).cloned().unwrap();
     let file = home.join(".claude/CLAUDE.md");
 
+    let opencode = json!({ "harness": "opencode" });
+    let refusal = core.refused::<LinkSkills>(opencode.clone()).await;
+    assert!(refusal.message.contains("connect a brain folder first"), "{}", refusal.message);
     core.call::<Configure>(config(&root)).await;
+    let refusal = core.refused::<LinkSkills>(opencode).await;
+    assert!(refusal.message.ends_with("and OpenCode is not installed on this machine"), "{}", refusal.message);
+    assert_eq!((refusal.code, refusal.data), (code::REFUSED, Some(json!({ "field": "harness" }))));
     assert_eq!(fs::read_to_string(&file).unwrap(), "Mine.\n", "nothing goes there unasked");
     let everywhere = Config { global_instructions: Some(true), ..config(&root) };
     let status = core.call::<Configure>(everywhere.clone()).await;
@@ -157,18 +174,72 @@ async fn profiles_lead_to_the_folder_and_get_their_files_back() {
     // The skills are a click of their own, for the agents that are here.
     let claude =
         |status: &Status| status.skills.iter().flatten().find(|it| it.harness == Harness::Claude).cloned().unwrap();
-    assert_eq!(claude(&status).missing, ["tidy"]);
+    assert_eq!(claude(&status).missing, ["tests & docs", "tidy"]);
     let status = core.call::<LinkSkills>(LinkSkillsParams { harness: Harness::Claude }).await;
-    assert_eq!((claude(&status).present, claude(&status).total), (2, 2));
+    assert_eq!((claude(&status).present, claude(&status).total, claude(&status).error), (3, 3, None));
     assert!(home.join(".claude/skills/tidy/SKILL.md").exists());
+    assert!(home.join(".claude/skills/tests & docs/SKILL.md").exists());
     assert!(!home.join(".claude/skills/release/SKILL.md").exists(), "what was there stays");
+    let status = core.call::<LinkSkills>(LinkSkillsParams { harness: Harness::Pi }).await;
+    let pi = status.skills.iter().flatten().find(|it| it.harness == Harness::Pi).unwrap();
+    let there = home.join(".pi").join("agent").join("skills").to_string_lossy().into_owned();
+    assert_eq!(pi.path, there);
+    assert!(pi.error.as_deref().unwrap().starts_with(&there), "{pi:?}");
 
     let status = core.call::<Configure>(Config { global_instructions: Some(false), ..config(&root) }).await;
     assert_eq!(fs::read_to_string(&file).unwrap(), "Mine.\n");
     assert_eq!(fs::read_to_string(&grok).unwrap(), "Theirs.\n");
+    let grok = home.join(".grok").join("AGENTS.md");
     assert_eq!(status.links.iter().map(|link| &*link.path).collect::<Vec<_>>(), [grok.to_string_lossy()]);
     assert!(!home.join(".config/opencode/AGENTS.md").exists());
     core.stop().await;
+}
+
+#[tokio::test]
+async fn what_stands_where_a_link_goes_is_left_or_comes_back() {
+    let folder = Folder::new();
+    let (root, home) = (make(&folder), folder.path().join("home"));
+    let (second, codex) = (folder.path().join("second"), folder.path().join("codex"));
+    write(&second, &[("AGENTS.md", "Second.\n")]);
+    write(&home, &[(".pi/agent/AGENTS.override.md", "First.\n"), (".claude/CLAUDE.md/kept", "x")]);
+    write(&home, &[(".grok/AGENTS.md", "Mine.\n"), (".vibe/none", "")]);
+    host::link_file(Path::new("nowhere.md"), &home.join(".vibe/AGENTS.md")).unwrap();
+    write(&home, &[(".config/muse/none", "")]);
+    host::link_file(&root.join("AGENTS.md"), &home.join(".config/muse/AGENTS.md")).unwrap();
+    let core = Core::start_with(&folder, [("CODEX_HOME", codex.to_string_lossy().into())]).await;
+    let everywhere = |root: &Path| Config { global_instructions: Some(true), ..config(root) };
+
+    fs::rename(root.join("AGENTS.md"), root.join("later.md")).unwrap();
+    let links = core.call::<Configure>(everywhere(&root)).await.links;
+    let is_wanting = |link: &Link| (link.state, link.remedy) == (LinkState::Blocked, Some(Remedy::BrainAgentsMd));
+    assert!(links.len() == 8 && links.iter().all(is_wanting), "{links:?}");
+    assert!(!codex.exists());
+
+    fs::rename(root.join("later.md"), root.join("AGENTS.md")).unwrap();
+    let links = core.call::<Configure>(everywhere(&root)).await.links;
+    let blocked = links.iter().filter(|link| link.state == LinkState::Blocked).map(|link| &*link.name);
+    assert_eq!(blocked.collect::<Vec<_>>(), ["Claude Code", "pi"], "{links:?}");
+    let muse = links.iter().find(|link| link.name == "Muse").unwrap();
+    assert_eq!(muse.state, LinkState::Existing, "its person made this one");
+    assert!(home.join(".claude/CLAUDE.md/kept").exists());
+    assert_eq!(fs::read_to_string(codex.join("AGENTS.md")).unwrap(), "Always say please.\n");
+    // What another folder replaces is a link of Boite's: the first file still waits.
+    core.call::<Configure>(everywhere(&second)).await;
+    let grok = home.join(".grok/AGENTS.md");
+    assert_eq!(fs::read_to_string(&grok).unwrap(), "Second.\n");
+    let links = core.call::<Configure>(Config::default()).await.links;
+    assert!(links.is_empty(), "{links:?}");
+    assert_eq!(fs::read_to_string(&grok).unwrap(), "Mine.\n");
+    assert_eq!(fs::read_link(home.join(".vibe/AGENTS.md")).unwrap(), Path::new("nowhere.md"));
+    assert!(!codex.join("AGENTS.md").exists());
+    assert!(home.join(".config/muse/AGENTS.md").exists());
+
+    // Rules that are really in another place are no rules of the folder.
+    fs::remove_file(second.join("AGENTS.md")).unwrap();
+    host::link_file(&root.join("AGENTS.md"), &second.join("AGENTS.md")).unwrap();
+    let links = core.call::<Configure>(everywhere(&second)).await.links;
+    assert!(links.iter().all(|link| link.state == LinkState::Blocked), "{links:?}");
+    assert_eq!(fs::read_to_string(&grok).unwrap(), "Mine.\n");
 }
 
 #[tokio::test]
@@ -214,13 +285,31 @@ async fn git_keeps_the_folder_the_same_on_two_machines() {
     let auto_pull = Some(AutoPull { on_startup: true, interval_minutes: 5 });
     core.call::<Configure>(Config { auto_pull, ..config(&here) }).await;
     core.stop().await;
+    core = Core::start(&folder).await;
+    let problems = async |core: &Core| core.call::<Get>(Empty {}).await.problems;
+    soon("the page says why", async || problems(&core).await.iter().any(|why| why.contains("local file changes")))
+        .await;
+    core.stop().await;
     fs::remove_file(here.join("draft.md")).unwrap();
     commit(&there, "later.md");
     git(&there, &["push"]);
     core = Core::start(&folder).await;
     core.hear::<Config>(|_| true).await;
-    assert!(here.join("later.md").exists());
+    assert!(here.join("later.md").exists() && problems(&core).await.is_empty());
     let due = "SELECT at FROM timers WHERE what = '\"Brain\"'";
-    assert!(folder.journal().query_row(due, [], |row| row.get::<_, i64>(0)).is_ok(), "it is pulled again");
+    let due = || folder.journal().query_row(due, [], |row| row.get::<_, i64>(0)).is_ok();
+    assert!(due(), "it is pulled again");
+    core.stop().await;
+
+    commit(&here, "mine.md");
+    core = Core::start(&folder).await;
+    core.hear::<Config>(|_| true).await;
+    let status = json!(core.call::<Get>(Empty {}).await.git);
+    assert_eq!(status["ahead"], 1, "only a person sends what is here");
+    let auto_pull = Some(AutoPull { on_startup: true, interval_minutes: 0 });
+    core.call::<Configure>(Config { auto_pull, ..config(&here) }).await;
+    assert!(!due());
+    git(&here, &["branch", "--unset-upstream"]);
+    assert!(core.client.call::<Sync>(&Empty {}).await.unwrap_err().message.contains("a configured Git upstream"));
     core.stop().await;
 }

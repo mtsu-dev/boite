@@ -1,8 +1,8 @@
 //! The brain: one folder of rules and skills that a person shares with all their agents.
 //!
 //! Each new session is told its instructions and which skills there are ([`folder`]). The profiles of the agents can lead
-//! to it as well, for what runs outside Boite ([`links`]), and git keeps it the same on several machines ([`sync`]). The
-//! folder is read whenever somebody needs it, so an edit counts from the next prompt on.
+//! to it as well, for what runs outside Boite ([`links`]), and git keeps it the same on several machines ([`sync`]). An
+//! edit counts from the next prompt on: whoever needs the folder asks the system first whether it changed.
 
 mod folder;
 mod links;
@@ -25,11 +25,13 @@ use api::{
 };
 use folder::Folder;
 use links::{Failure, Ours};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 pub use sync::due;
 use tokio::task::spawn_blocking;
@@ -38,6 +40,14 @@ pub const KEPT: &str = "brain";
 const KNOWN: &str = "brain-state";
 /// The longest pause between two pulls: a day, in minutes.
 const RAREST: u32 = 24 * 60;
+
+#[derive(Default)]
+pub struct Brain {
+    /// One change at a time of the folder and of what leads to it.
+    alone: tokio::sync::Mutex<()>,
+    /// As it was read last.
+    folder: Mutex<Option<Arc<Folder>>>,
+}
 
 /// What Boite did with the folder.
 #[derive(Default, Serialize, Deserialize)]
@@ -59,10 +69,10 @@ pub fn routes(routes: &mut Routes) {
         status(ctx.app).await
     });
     routes.call::<LinkSkills, _>(|ctx, LinkSkillsParams { harness }| async move {
-        let _alone = ctx.app.brain.lock().await;
+        let _alone = ctx.app.brain.alone.lock().await;
         spawn_blocking(move || {
             let Some(folder) = folder(ctx.app)? else {
-                refuse!("Connect a brain folder first: its skills are linked.")
+                refuse!("brain.linkSkills: connect a brain folder first; its skills are what gets linked")
             };
             links::give_skills(ctx.app, &folder, harness)
         })
@@ -94,15 +104,28 @@ pub fn guides(db: &Db) -> Result<bool> {
     Ok(config(db)?.boite_guide != Some(false))
 }
 
+impl Brain {
+    /// The folder as it is now. A prompt asks this while nobody else can write, so all that has not changed is known.
+    fn read(&self, path: &str) -> Result<Arc<Folder>> {
+        let mut known = self.folder.lock();
+        if let Some(folder) = known.as_ref().filter(|folder| folder.root == Path::new(path) && folder.is_current()) {
+            return Ok(folder.clone());
+        }
+        // One that cannot be read any more is not kept in its old state.
+        *known = None;
+        Ok(known.insert(Folder::read(path)?.into()).clone())
+    }
+}
+
 /// The folder as it is now, if one is connected.
-fn folder(app: &'static App) -> Result<Option<Folder>> {
-    app.read(|view| config(view))?.path.map(|path| Folder::read(&path)).transpose()
+fn folder(app: &'static App) -> Result<Option<Arc<Folder>>> {
+    app.read(|view| config(view))?.path.map(|path| app.brain.read(&path)).transpose()
 }
 
 /// What the agent of a conversation is told of the folder.
 pub fn instructions(app: &App, db: &Db, thread: &Thread) -> Result<String> {
     let Config { path: Some(path), enabled: true, .. } = config(db)? else { return Ok(String::new()) };
-    Folder::read(&path)?.told(&thread.provider_id, &listed(app, db, thread)?)
+    app.brain.read(&path)?.told(&thread.provider_id, &listed(app, db, thread)?)
 }
 
 /// The skills that Claude Code lists to its model by itself, unless its conversation has no tool for them.
@@ -132,14 +155,14 @@ fn commands(app: &'static App) -> Result<Vec<Command>> {
 }
 
 /// Puts what a skill says in the place of the `/name` that calls it, unless the agent has a command of that name.
-pub fn expand(db: &Db, thread: ThreadId, prompt: String) -> Result<String> {
+pub fn expand(app: &App, db: &Db, thread: ThreadId, prompt: String) -> Result<String> {
     let Some(called) = prompt.strip_prefix('/') else { return Ok(prompt) };
     let name = called.split(char::is_whitespace).next().unwrap_or_default();
     let own = threads::commands(db, thread)?;
     let Some(path) = config(db)?.path.filter(|_| !own.iter().any(|command| command.name == name)) else {
         return Ok(prompt);
     };
-    let Ok(folder) = Folder::read(&path) else { return Ok(prompt) };
+    let Ok(folder) = app.brain.read(&path) else { return Ok(prompt) };
     let skill = folder.called().find(|(entry, body)| entry.name == name && !body.trim().is_empty());
     Ok(skill.map_or_else(|| prompt.clone(), |(_, body)| body.clone() + &called[name.len()..]))
 }
@@ -160,7 +183,7 @@ async fn configure(ctx: Ctx, wanted: Config) -> Result<Status> {
     if wanted.auto_pull.is_some_and(|pull| pull.interval_minutes > RAREST) {
         return Err(Error::Invalid(format!("brain.autoPull.intervalMinutes: expected 0 to {RAREST}, 0 for never")));
     }
-    let alone = ctx.app.brain.lock().await;
+    let alone = ctx.app.brain.alone.lock().await;
     ctx.app.write(|tx| {
         let before = config(tx)?;
         let config = Config {
@@ -193,8 +216,8 @@ async fn relink(app: &'static App) -> Result<()> {
     spawn_blocking(move || {
         let config = app.read(|view| config(view))?;
         let is_global = is_global(&config);
-        let folder = config.path.filter(|_| is_global).map(|path| Folder::read(&path)).transpose()?;
-        links::apply(app, folder.as_ref())
+        let folder = config.path.filter(|_| is_global).map(|path| app.brain.read(&path)).transpose()?;
+        links::apply(app, folder.as_deref())
     })
     .await?
 }
@@ -217,20 +240,20 @@ async fn status(app: &'static App) -> Result<Status> {
 fn look(app: &'static App) -> Result<Status> {
     let (config, known) = app.read(|view| Ok((config(view)?, view.document::<Known>(KNOWN)?)))?;
     let mut status = Status { last_sync: known.last_sync, ..Status::default() };
-    let folder = config.path.as_ref().map(|path| Folder::read(path)).transpose();
+    let folder = config.path.as_ref().map(|path| app.brain.read(path)).transpose();
     let folder = folder.unwrap_or_else(|error| {
         status.problems.push(error.problem().message);
         None
     });
-    status.links = links::all(folder.as_ref().filter(|_| is_global(&config)), &known);
+    status.links = links::all(folder.as_deref().filter(|_| is_global(&config)), &known);
     if let Some(folder) = folder {
         status.skills = Some(links::coverage(&folder, &known));
         // What would end every turn is said here first.
         let told = ["claude", "antigravity"].map(|agent| folder.told(agent, &HashSet::new()));
-        status.problems = folder.problems;
+        status.problems = folder.problems.clone();
         let wrong = told.into_iter().find_map(Result::err).filter(|_| config.enabled);
         status.problems.extend(wrong.map(|error| error.problem().message));
-        status.entries = folder.all.into_iter().map(|(entry, _)| entry).collect();
+        status.entries = folder.all.iter().map(|(entry, _)| entry.clone()).collect();
     }
     status.problems.extend(known.pull_error);
     Ok(Status { config, ..status })

@@ -58,7 +58,8 @@ const PROFILES: [Profile; 8] = [
 impl Profile {
     fn folder(&self) -> PathBuf {
         let (variable, inside) = self.place;
-        usual(variable).unwrap_or_default().join(inside)
+        // The person reads it, and Windows writes only one kind of slash.
+        usual(variable).unwrap_or_default().join(inside).components().collect()
     }
 
     /// Whether the person has this agent.
@@ -155,7 +156,8 @@ fn lead(app: &'static App, known: &mut Known, file: &Path, source: &Path) -> any
     keep(app, known).map_err(|error| error.into_anyhow())?;
     let made = backup.as_ref().map_or(Ok(()), |backup| fs::rename(file, backup)).and_then(|()| {
         host::link_file(source, file).inspect_err(|_| {
-            backup.as_ref().map(|backup| fs::rename(backup, file));
+            // Somebody else may have put another file there meanwhile. That one stays, and this one waits.
+            backup.as_ref().filter(|_| !is_there(file)).map(|backup| fs::rename(backup, file));
         })
     });
     if made.is_err() && !backup.is_some_and(|backup| is_there(&backup)) {
@@ -262,7 +264,12 @@ pub fn give_skills(app: &'static App, folder: &Folder, harness: Harness) -> Resu
     let is_it = |profile: &&Profile| profile.skills.is_some_and(|(its, _)| its == harness);
     let profile = PROFILES.iter().find(is_it).expect("each has a profile");
     if !profile.is_here() {
-        refuse!("{} is not on this machine.", profile.name);
+        refuse!(
+            { "field": "harness" },
+            "brain.linkSkills: {} does not exist and {} is not installed on this machine",
+            profile.folder().display(),
+            profile.name
+        );
     }
     let own = profile.folder().join("skills");
     let give = |(name, folder): (String, PathBuf)| {
@@ -272,7 +279,7 @@ pub fn give_skills(app: &'static App, folder: &Folder, harness: Harness) -> Resu
     };
     let failures: Vec<_> = match fs::create_dir_all(&own) {
         Ok(()) => folder.skills().into_iter().filter_map(give).collect(),
-        Err(error) => vec![error.to_string()],
+        Err(error) => vec![format!("{}: {error}", own.display())],
     };
     let mut known: Known = app.read(|view| view.document(KNOWN))?;
     known.failed.remove(&shown(&own));
