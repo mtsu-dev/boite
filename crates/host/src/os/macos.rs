@@ -3,9 +3,9 @@
 pub mod desktop;
 pub mod view;
 
-use super::{Process, Usage};
+use super::{Enters, Process, Usage};
 use rustix::process::{Pid, Signal, kill_process_group};
-use std::{future::pending, io, path::Path};
+use std::{future::pending, io, os::unix::fs::MetadataExt, path::Path};
 use tokio::process::{Child, Command};
 
 /// How the core hears of the processes of an agent, in the words of the contract and in ours.
@@ -41,6 +41,24 @@ impl Changes {
     pub fn wait(&self) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }
+}
+
+/// What changes in a folder and in all that are in it: nobody tells yet.
+pub struct Tree;
+
+impl Tree {
+    pub fn open(_root: &Path, _enters: Enters, _most: usize) -> io::Result<Self> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    pub async fn next(&mut self) -> io::Result<Vec<String>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// What tells a folder from another that takes its place.
+pub fn identity(folder: &Path) -> io::Result<[u64; 2]> {
+    std::fs::metadata(folder).map(|found| [found.dev(), found.ino()])
 }
 
 pub struct Table;

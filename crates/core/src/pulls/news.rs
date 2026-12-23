@@ -2,8 +2,12 @@
 //! words it is told in.
 
 use super::remarks::Remark;
-use api::pulls::{BaseFailure, Checks, LinkedPullRequest, PullState, Queue, Seen};
+use api::{
+    pulls::{BaseFailure, Checks, LinkedPullRequest, PullState, Queue, Seen},
+    triggers::Moment,
+};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 /// Lines of a list.
 const LISTED: usize = 10;
@@ -19,6 +23,10 @@ pub struct Reading {
     pub required: Vec<String>,
     /// What fails on the base itself.
     pub base: Option<BaseRun>,
+    pub base_head: String,
+    /// The reviews that somebody asked for, and those that ask for changes.
+    pub asked: Vec<String>,
+    pub refused: Vec<String>,
     /// None while GitHub works it out.
     pub conflicting: Option<bool>,
     pub behind: Option<bool>,
@@ -80,6 +88,9 @@ pub struct Memory {
     through: String,
     remarks: Vec<String>,
     pub stamp: String,
+    /// None in what an older Boite kept: it did not look.
+    asked: Option<Vec<String>>,
+    refused: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -167,6 +178,8 @@ pub fn news(memory: &Memory, reading: &Reading) -> (Vec<Change>, Memory) {
     next.conflicting = reading.conflicting.unwrap_or(memory.conflicting);
     next.behind = reading.behind.unwrap_or(memory.behind);
     next.queued = reading.queue.is_some();
+    next.asked = Some(reading.asked.clone());
+    next.refused = Some(reading.refused.clone());
     let new = [
         (Kind::Conflict, next.conflicting && !memory.conflicting),
         (Kind::Dequeued, memory.queued && !next.queued),
@@ -175,6 +188,35 @@ pub fn news(memory: &Memory, reading: &Reading) -> (Vec<Change>, Memory) {
     ];
     told.extend(new.iter().filter(|new| new.1).map(|new| Change::new(new.0, &reading.link.base, vec![])));
     (told, next)
+}
+
+/// What of it may wake a mochi, each with what tells it from the same thing at another time.
+pub fn moments(new: &[Change], memory: &Memory, reading: &Reading) -> Vec<(Moment, String)> {
+    let mut found = vec![];
+    for change in new {
+        let failed = change.items.iter().map(|item| &item.0);
+        match change.kind {
+            Kind::Failed => {
+                let runs = failed.filter_map(|name| reading.runs.iter().find(|run| run.name == *name));
+                found.extend(runs.map(|run| (Moment::CiFailed, format!("{}\n{}", reading.head, run.key()))));
+            }
+            Kind::Base => found.extend(failed.map(|key| (Moment::CiFailed, key.clone()))),
+            Kind::Conflict => {
+                let key = json!([reading.head, reading.base_head, reading.link.base]);
+                found.push((Moment::Conflict, key.to_string()));
+            }
+            Kind::Passed | Kind::Remarks | Kind::Dequeued | Kind::Behind | Kind::Merged | Kind::Closed => {}
+        }
+    }
+    let lists = [
+        (Moment::ReviewRequested, &memory.asked, &reading.asked),
+        (Moment::ChangesRequested, &memory.refused, &reading.refused),
+    ];
+    for (moment, known, now) in lists {
+        let Some(known) = known else { continue };
+        found.extend(now.iter().filter(|id| !known.contains(id)).map(|id| (moment, id.clone())));
+    }
+    found
 }
 
 /// The first check that fails on a commit is told at once. The others wait until nothing runs and go together, as does

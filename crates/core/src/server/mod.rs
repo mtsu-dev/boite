@@ -18,7 +18,9 @@ use crate::{
     error::{Error, log},
     group,
     import::Import,
-    incognito, logs, mcp, mochis, policy,
+    incognito, logs, mcp,
+    mochis::{self, triggers::webhook},
+    policy,
     router::Routes,
     settings,
     store::Tx,
@@ -34,7 +36,7 @@ use api::{
 use hyper::{
     Method, Request, Response, StatusCode,
     body::Incoming,
-    header::{ACCESS_CONTROL_ALLOW_ORIGIN, HeaderMap, ORIGIN},
+    header::{ACCESS_CONTROL_ALLOW_ORIGIN, HeaderMap, ORIGIN, RETRY_AFTER},
     server::conn::http1,
     service::service_fn,
 };
@@ -270,6 +272,7 @@ impl Server {
             (&Method::POST, group::ASK | group::JOIN) => self.machine(request, from).await,
             (&Method::GET, mcp::signin::ROUTE) => mcp::signin::come_back(self.app, request.uri()).await,
             (_, path) if path.starts_with(mochis::remote::ROUTE) => mochis::remote::answer(self.app, request).await,
+            (_, path) if path.starts_with(webhook::ROUTE) => self.webhook(request, from).await,
             (_, path) if mcp::door::is_here(path) => self.mcp(request, from).await,
             (&Method::GET, path) if path.starts_with(tickets::ROUTE) => {
                 let headers = request.headers();
@@ -288,6 +291,23 @@ impl Server {
             (&Method::GET | &Method::HEAD, _) => assets::answer(&self.ui, &request).await,
             _ => reply(StatusCode::METHOD_NOT_ALLOWED, &json!({ "error": "This path has no such method." })),
         }
+    }
+
+    /// A service outside says what happened. One that is wrong too often is heard no more, from however many addresses
+    /// of its network it comes.
+    async fn webhook(&'static self, request: Request<Incoming>, from: IpAddr) -> Response<Body> {
+        let distant = self.origin(request.headers(), from);
+        if distant.is_some_and(|distant| self.strangers.knock(distant).is_none()) {
+            return too_many();
+        }
+        let answer = webhook::answer(self.app, request, distant.unwrap_or(from)).await;
+        // To come too soon, or twice, is no mistake.
+        let is_wrong = matches!(answer.status().as_u16(), 400 | 401 | 404 | 405 | 408 | 413)
+            || answer.status() == StatusCode::TOO_MANY_REQUESTS && !answer.headers().contains_key(RETRY_AFTER);
+        if let Some(knock) = distant.filter(|_| is_wrong).and_then(|distant| self.strangers.knock(distant)) {
+            knock.refused().await;
+        }
+        answer
     }
 
     /// Another machine of the group speaks, or one that comes with an invitation.
