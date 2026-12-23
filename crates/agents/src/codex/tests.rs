@@ -5,7 +5,7 @@ mod live;
 mod opens;
 
 use super::*;
-use crate::{About, Ask, Background, Failure, PartEvent, Reply};
+use crate::{About, Ask, Background, Failure, PartEvent, Reply, Server};
 use api::{
     hooks::{Outcome as Came, Ran},
     messages::{Part, Tool, ToolStatus},

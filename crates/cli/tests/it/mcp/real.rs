@@ -1,6 +1,6 @@
 //! The real agents call a tool.
 
-use super::{KEY, log, notes};
+use super::{KEY, PROGRAM, log, notes};
 use crate::{
     acp,
     claude::{self, Scene},
@@ -9,8 +9,8 @@ use crate::{
     stage::{Say, Stage},
 };
 use api::{ThreadId, turns::TurnStatus};
-
 use serde_json::json;
+use std::fs;
 
 /// A real agent called the tool of the notes, and its model read what the tool said.
 async fn has_read(core: &mut Core, folder: &Folder, stage: &Stage, thread: ThreadId) {
@@ -32,6 +32,23 @@ async fn claude_code_calls_a_tool() {
     has_read(&mut core, &folder, &stage, thread.id).await;
 }
 
+/// The program of the notes is in the person's own file of Claude: it goes through this core too, and starts when it is
+/// called.
+#[tokio::test]
+async fn claude_code_calls_a_tool_of_its_own_file() {
+    let read = Say::Call("mcp__my_notes__read_note", json!({ "title": "one" }));
+    let look = Say::Call("ToolSearch", json!({ "query": "select:mcp__my_notes__read_note", "max_results": 1 }));
+    let script = [vec![Say::Text("Hello.")], vec![look], vec![read], vec![Say::Text("It says 1789.")]];
+    let Some(Scene { folder, stage, mut core, thread }) = claude::scene(script).await else { return };
+    let program = folder.path().join("notes.sh");
+    fs::write(&program, PROGRAM).unwrap();
+    let env = json!({ "LOG": folder.path().join("notes.log"), "KEY": KEY });
+    let own = json!({ "mcpServers": { "my notes": { "command": "sh", "args": [program], "env": env } } });
+    fs::write(folder.path().join("home/.claude/.claude.json"), own.to_string()).unwrap();
+    core.turn(thread.id, "Hello").await;
+    has_read(&mut core, &folder, &stage, thread.id).await;
+}
+
 #[tokio::test]
 async fn codex_calls_a_tool() {
     let read = Say::Call("mcp__boite_managed_notes/read_note", json!({ "title": "one" }));
@@ -42,14 +59,24 @@ async fn codex_calls_a_tool() {
     has_read(&mut core, &set.folder, &set.stage, thread).await;
 }
 
-#[tokio::test]
-async fn opencode_calls_a_tool() {
+/// The program that is installed under a name calls a tool.
+async fn an_opencode_calls_a_tool(program: &str) {
     // A version that only runs tools from a program of the model's does so with this call too.
     let read = Say::Call("boite-managed-notes_read_note", json!({ "title": "one" }));
     let script = [vec![read], vec![Say::Text("It says 1789.")]];
-    let Some(scene) = acp::Scene::open("opencode", script).await else { return };
+    let Some(scene) = acp::Scene::open(program, script).await else { return };
     let mut core = scene.core().await;
     notes(&core, &scene.folder).await;
     let thread = scene.thread(&core).await;
     has_read(&mut core, &scene.folder, &scene.stage, thread).await;
+}
+
+#[tokio::test]
+async fn opencode_calls_a_tool() {
+    an_opencode_calls_a_tool("opencode").await;
+}
+
+#[tokio::test]
+async fn opencode_2_calls_a_tool() {
+    an_opencode_calls_a_tool("opencode2").await;
 }

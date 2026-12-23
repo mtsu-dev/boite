@@ -1,11 +1,13 @@
 //! The files of the folder a conversation works in: listed, read and saved, and never one outside of it.
 
+mod guest;
 mod kinds;
 pub mod place;
 mod sides;
 
+pub use guest::{Reader, refuse_project};
 pub use kinds::mime;
-pub use place::{allowed, existing, folder, gone, holds_logins, inside};
+pub use place::{existing, folder, gone, inside, outside};
 pub use sides::{COMPARED, Side, compare, side};
 
 use crate::{
@@ -42,26 +44,26 @@ const PDF: u64 = 8 << 20;
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<List, _>(|ctx, ListParams { thread_id, path }| {
-        looking(ctx, thread_id, move |cwd| list(ctx, cwd, &path))
+        looking(ctx, thread_id, move |cwd, reader| list(reader, cwd, &path))
     });
     routes.call::<Read, _>(|ctx, FileParams { thread_id, path }| {
-        looking(ctx, thread_id, move |cwd| read(ctx, cwd, &path))
+        looking(ctx, thread_id, move |cwd, reader| read(ctx, reader, cwd, &path))
     });
     routes.call::<Write, _>(|ctx, WriteParams { thread_id, path, text }| {
-        looking(ctx, thread_id, move |cwd| {
+        looking(ctx, thread_id, move |cwd, _| {
             let written = write(cwd, &path, &text)?;
             designs::look(ctx.app, thread_id);
             Ok(written)
         })
     });
     routes.call::<Locate, _>(|ctx, FileParams { thread_id, path }| {
-        looking(ctx, thread_id, move |cwd| Ok(find::locate(cwd, &path)))
+        looking(ctx, thread_id, move |cwd, _| Ok(find::locate(cwd, &path)))
     });
     routes.call::<ListChanged, _>(|ctx, params| {
-        looking(ctx, params.thread_id, move |cwd| edits::changes(ctx.app, params.thread_id, cwd))
+        looking(ctx, params.thread_id, move |cwd, _| edits::changes(ctx.app, params.thread_id, cwd))
     });
     routes.call::<ChangeDiff, _>(|ctx, FileParams { thread_id, path }| {
-        looking(ctx, thread_id, move |cwd| edits::diff(ctx, thread_id, cwd, &path))
+        looking(ctx, thread_id, move |cwd, reader| edits::diff(ctx.app, reader, thread_id, cwd, &path))
     });
 }
 
@@ -69,10 +71,10 @@ pub fn routes(routes: &mut Routes) {
 async fn looking<T: Send + 'static>(
     ctx: Ctx,
     thread: ThreadId,
-    look: impl FnOnce(&Path) -> Result<T> + Send + 'static,
+    look: impl FnOnce(&Path, &Reader) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     let cwd = folder(ctx.app, thread).await?;
-    spawn_blocking(move || look(&cwd)).await?
+    spawn_blocking(move || look(&cwd, &Reader::of(ctx, thread, &cwd)?)).await?
 }
 
 pub fn modified(metadata: &Metadata) -> Time {
@@ -81,12 +83,12 @@ pub fn modified(metadata: &Metadata) -> Time {
 }
 
 /// One folder, its folders first. A link is listed as a file: it is followed when somebody opens it.
-fn list(ctx: Ctx, cwd: &Path, path: &str) -> Result<Vec<FileEntry>> {
+fn list(reader: &Reader, cwd: &Path, path: &str) -> Result<Vec<FileEntry>> {
+    reader.may(&inside(cwd, path)?.absolute)?;
     let (found, metadata) = existing(cwd, path)?;
     if !metadata.is_dir() {
         refuse!("{path} is not a folder.");
     }
-    allowed(ctx, &found.absolute)?;
     let mut entries: Vec<_> = fs::read_dir(&found.absolute)?
         .flatten()
         .map(|entry| {
@@ -109,12 +111,12 @@ fn list(ctx: Ctx, cwd: &Path, path: &str) -> Result<Vec<FileEntry>> {
     Ok(listed.collect())
 }
 
-fn read(ctx: Ctx, cwd: &Path, path: &str) -> Result<FileContent> {
+fn read(ctx: Ctx, reader: &Reader, cwd: &Path, path: &str) -> Result<FileContent> {
+    reader.may(&inside(cwd, path)?.absolute)?;
     let (found, metadata) = existing(cwd, path)?;
     if !metadata.is_file() {
         refuse!("{path} is not a file.");
     }
-    allowed(ctx, &found.absolute)?;
     let bytes = metadata.len();
     let extension = found.relative.rsplit_once('.').map_or("", |(_, extension)| extension).to_lowercase();
     let mime = mime(&extension);

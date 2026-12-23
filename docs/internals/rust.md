@@ -109,12 +109,12 @@ Windows asks nobody to stop when there is none.
 ## What goes out
 
 `web.rs` alone opens a connection to somewhere else. The tests stand in for all
-of the internet there (`BOITE_WEB`). Nothing goes out for the use of Boite to be
-counted. What is sent, and how a person turns it off, is in
-[network flows](network.md).
+of the internet there (`BOITE_WEB`). What is sent, and how a person turns it off,
+is in [network flows](network.md).
 
 | What | When | Rule that closes it |
 |---|---|---|
+| What is counted of the use of Boite (`telemetry/`) | once the owner said how much, at most every five minutes | `analytics` |
 | The next version (`update/`) | every six hours, and at a click | `updates.server` |
 | Versions of the agents (`providers/updates`) | every six hours, and at a click | `updates.agents` |
 | An agent to install (`providers/installs`) | at a click | `providers.allow`, `providers.deny` |
@@ -128,7 +128,7 @@ counted. What is sent, and how a person turns it off, is in
 | The API of Tailscale (`contacts/shares.rs`) | with a key of the owner: at an invitation, and while somebody looks at contacts | `network.contacts` |
 | The servers of names of `ts.net`, and who says where they are (`contacts/public.rs`) | while an invitation through the internet waits to be reachable, and when the system does not know a contact's name | `network.contacts` |
 | `agent-desktop`, once (`desktop/tool.rs`) | when an agent first drives its desktop | `agentDesktop` |
-| MCP servers at an address, and their sign-in (`mcp/`) | when an agent calls one, or at a click | `mcp` |
+| MCP servers at an address, and their sign-in (`mcp/`) | when an agent calls one, at a click, and before a token ends | `mcp` |
 | Notice of a mochi to an agent outside (`mochis/remote.rs`) | when an answer is ready | `mochiRemoteAccess` |
 | The mail of a mochi (`mochis/mail/`) | every 15 seconds while a trigger reads a mailbox | `mailTriggers`, `mcp` |
 | A plugin, its versions and its repository (`plugins/{download,source}.rs`) | at a click, and once a day for the versions of those that are there | `plugins.install`, `plugins.recommended` |
@@ -269,15 +269,21 @@ all that a server says is masked before anybody reads it.
   own token. `mcp::reaches` decides at every call, so what a person turns off is
   refused in the middle of a turn. An agent that cannot search for a tool has
   one entry with `search` and `call` instead (`search.rs`).
-- `link.rs` is one server at work: a program for each folder, or a session at an
-  address, however many agents there are. A program ends after ten minutes
-  without a question.
+- `session.rs` is what one agent and one program have open with each other: the
+  program starts at the first question that `kept.rs` cannot answer, and ends
+  with the agent. Either side may ask the other. `pass.rs` hands the bytes on
+  when the server is at an address, which keeps the sessions itself.
 - The document `mcp/<id>` keeps what a server said of itself and what it lists,
   so an agent that starts wakes no program. Its `edition` changes with each
   edit, and what was started with another one is started again.
-- `discover.rs` finds where to sign in, `oauth.rs` has a function for each step of
-  it, `signin.rs` the page that is open and `tokens.rs` what came of it. A token
-  that ends is renewed once however many calls wait for it.
+- The servers of a person's own `.claude.json` that are programs come through
+  the core as well (`own.rs`): nothing of them is kept, and the file stays theirs.
+- `discover.rs` finds where to sign in, `page.rs` chooses the client and writes
+  the page, `landing.rs` is the address where it comes back, `signin.rs` holds
+  what goes on and `tokens.rs` what came of it. A token that ends is renewed once
+  however many calls wait for it, and five minutes ahead when nobody calls.
+- `boite mcp` is a server itself (`crates/cli/src/mcp.rs`): its tools are methods
+  of the core in the name of the conversation that started it.
 
 The other way, an agent outside Boite reaches one mochi (`mochis/remote`). It
 has a token and an address of its own, `/mcp/mochi/<id>`. What it sends is a
@@ -784,8 +790,9 @@ signature of the archive makes any of it true (`sign.rs`).
   and `Changes` of the host says when the person edits it. What makes no sense in
   it is told and left there.
 - `brain/` reads the folder of rules and skills a person shares with every agent
-  ([brain](brain.md)). It is read again for each prompt, so an edit counts from
-  the next one. An agent whose protocol has no place for instructions reads them
+  ([brain](brain.md)). Each prompt asks the disk for the date and the length of
+  what was read, and reads it again when one differs, so an edit counts from the
+  next one. An agent whose protocol has no place for instructions reads them
   ahead of its first prompt, and again when they change (`guide.rs`).
 - What is written into the profiles of the agents, for what runs outside Boite,
   waits for the person to turn it on. A file that was there is moved beside

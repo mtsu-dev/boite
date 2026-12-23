@@ -14,7 +14,7 @@ use std::{path::Path, time::Duration};
 
 /// Pulls, and pushes when somebody asked for both.
 pub async fn run(app: &'static App, push: bool) -> Result<()> {
-    let _alone = app.brain.lock().await;
+    let _alone = app.brain.alone.lock().await;
     let config = app.read(|view| config(view))?;
     let Some(path) = config.path.as_ref().map(Path::new).filter(|path| path.join(".git").exists()) else {
         refuse!("The brain has to be the root of a Git checkout to synchronize.");

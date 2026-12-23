@@ -328,6 +328,9 @@ async fn an_agent_reaches_whom_the_owner_lets_it() {
     core.ask::<settings::Set>(json!({ "coordinationReach": "machine" })).await;
     holds(&said(&mut core, one, &write(far)).await, &["message: ", "status: "]);
     core.hear::<Finished>(|event| event.0.thread_id == far).await;
+    let abroad = commands([&format!("send {}/{far} hello", "f".repeat(64))]);
+    let told = said(&mut core, one, &abroad).await;
+    holds(&told, &["error: the setting coordinationReach is \"machine\" on this machine", "coordinationReach group"]);
 
     let allow = |thread: ThreadId, mode: &str, paused: bool| json!({ "threadId": thread, "config": { "mode": mode, "resources": "", "remote": true, "paused": paused } });
     core.ask::<talk::Configure>(allow(near, "off", false)).await;

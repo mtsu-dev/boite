@@ -117,6 +117,7 @@ impl Chrome {
                 }
                 true
             });
+            tab.read_title();
             chrome.told.send(Told::Opened { by, tab }).ok();
         });
     }

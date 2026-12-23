@@ -217,12 +217,13 @@ async fn switch(app: &'static App, thread: ThreadId, held: Held, wanted: &str, r
     }
     app.lull(thread, tab.clone());
     app.tabs_changed(thread, false);
+    // It is the same page. The new tab is named by its address until it has loaded.
+    let (url, title) = (tab.page().url.clone(), held.tab.page().title.clone());
     tokio::spawn(async move {
         app.keep_sign_ins(&held.profile).await;
         held.tab.close().await;
     });
-    let page = tab.page();
-    Ok(Reply { url: Some(page.url.clone()), title: Some(page.title.clone()), ..same })
+    Ok(Reply { url: Some(url), title: Some(title), ..same })
 }
 
 /// Refuses what an agent would do in a page that a person uses now: it would take their keyboard away.
