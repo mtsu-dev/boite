@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { accessRefusal, AGENT_PICTURE_MAX_BYTES, agentMorningRoutine, PLUGIN_PERMISSION_NAMES, RpcErrorCode, type AgentCreated, type AgentProfile, type AgentSettingAsk, type MessagePart, type ModelInfo } from '@boite/contracts';
@@ -407,9 +407,17 @@ test('a mochi asks to run on another provider; applying the card moves it there 
 
   // The reading names every model by its provider, its own first, beyond the one route its settings allow.
   expect(h.core.workforce.resident.config(agent.id).allowedRoutes.map(route => route.model)).toEqual(['echo']);
+  const installed = spyOn(h.core.providers, 'available');
   const read = await run(['settings', 'bot', 'model'], self);
   expect(read.out).toContain('model "echo/echo"');
   expect(read.out).toContain('choices: Echo (echo/echo), Twin Large (twin/twin-large), Twin Echo (twin/echo/echo)');
+  // What is installed is read from the disk: once per reading, never once per model, of which a server lists hundreds.
+  expect(installed).toHaveBeenCalledTimes(1);
+  installed.mockRestore();
+  // An account the owner keeps for other mochis offers none of its models.
+  await owner.call('agents.accounts.set', { grants: [{ accountId: twinAccount, agentIds: [] }] });
+  expect((await run(['settings', 'bot', 'model'], self)).out).toEndWith('choices: Echo (echo/echo)\n');
+  await owner.call('agents.accounts.set', { grants: [] });
   expect((await run(['settings', 'bot', 'request', 'model', 'twin/nothing', '--why', 'Try it.'], self)).err).toContain('the provider does not offer this model');
   expect((await run(['settings', 'bot', 'request', 'model', 'echo', '--why', 'Stay.'], self)).err).toContain('model is already "echo/echo"');
 
