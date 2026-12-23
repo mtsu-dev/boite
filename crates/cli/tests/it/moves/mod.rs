@@ -41,22 +41,16 @@ pub struct Machine {
 impl Machine {
     pub async fn start(is_shipped: bool) -> Option<Self> {
         let folder = Folder::new();
-        let bin = folder.path().join("bin");
-        fs::create_dir_all(&bin).unwrap();
-        fs::write(bin.join("git"), GIT).unwrap();
-        fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+        let git = folder.path().join("bin/git");
+        fs::write(&git, GIT).unwrap();
+        fs::set_permissions(git, fs::Permissions::from_mode(0o755)).unwrap();
         let core = Self::run(&folder, is_shipped).await?;
         core.ask::<settings::Set>(json!({ "groupThreads": true })).await;
         Some(Self { folder, core, is_shipped, id: String::new() })
     }
 
     async fn run(folder: &Folder, is_shipped: bool) -> Option<Core> {
-        let path = format!("{}:/usr/bin:/bin", folder.path().join("bin").display());
-        if is_shipped {
-            Core::shipped_with(folder, [("PATH", path)]).await
-        } else {
-            Some(Core::start_with(folder, [("PATH", path)]).await)
-        }
+        if is_shipped { Core::shipped(folder).await } else { Some(Core::start(folder).await) }
     }
 
     fn project(&self) -> PathBuf {

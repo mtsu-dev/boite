@@ -190,11 +190,10 @@ async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
 #[tokio::test]
 async fn the_machine_stays_awake_while_an_agent_works_and_not_while_it_waits() {
     let folder = Folder::new();
-    let inhibitor = folder.path().join("systemd-inhibit");
+    let inhibitor = folder.path().join("bin/systemd-inhibit");
     std::fs::write(&inhibitor, "#!/bin/sh\nexec cat\n").unwrap();
     std::fs::set_permissions(&inhibitor, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let path = format!("{}:{}", folder.path().display(), std::env::var("PATH").unwrap());
-    let mut core = Core::start_with(&folder, [("PATH", path), ("BOITE_KEEP_AWAKE", "1".into())]).await;
+    let mut core = Core::start_with(&folder, [("BOITE_KEEP_AWAKE", "1".into())]).await;
     let vigil = async |core: &Core| core.call::<trace::KeepAwake>(api::Empty {}).await;
     assert_eq!(vigil(&core).await, trace::Vigil { held: false, available: true });
 

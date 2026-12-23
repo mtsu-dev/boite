@@ -30,8 +30,9 @@ pub struct Scene {
 
 /// `None` where there is no Claude Code to test.
 pub async fn scene(script: impl IntoIterator<Item = Line>) -> Option<Scene> {
-    installed("claude")?;
+    let claude = installed("claude")?;
     let (folder, stage) = (Folder::new(), Stage::open(script).await);
+    folder.brings(&claude);
     let settings = json!({ "env": {
         "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-made-up",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
