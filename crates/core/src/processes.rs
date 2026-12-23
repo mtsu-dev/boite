@@ -1,6 +1,7 @@
 //! What the agents have running: every process one starts, for as long as somebody looks at its conversation.
 //!
-//! The [round of the agents](crate::resources::start) looks inside those somebody watches, and what it sees is written
+//! The agent itself is written down as it [starts](begin) and as it [ends](end), looked at or not. The
+//! [round of the agents](crate::resources::start) looks inside those somebody watches, and what it sees is written
 //! down only when something started or ended. A conversation keeps its last [`MOST`] processes, which are gone with it.
 //! Where the system tells nothing (see [`host::FOLLOWS`]), one that lived between two looks was never seen.
 
@@ -35,7 +36,9 @@ pub fn routes(routes: &mut Routes) {
             Ok(view.find::<Run>(thread)?.map(|run| run.child))
         })?;
         let measures = app.host.measure(child.into_iter().collect()).await;
-        let known = match measures.iter().find(|measure| Some(measure.child) == child) {
+        // Where the system does not say what is inside, an agent that runs has nothing in it, not even itself.
+        let mut looks = measures.iter().filter(|measure| !measure.inside.is_empty());
+        let known = match looks.find(|measure| Some(measure.child) == child) {
             Some(measure) => follow(app, thread, measure)?,
             None => None,
         };
@@ -52,6 +55,29 @@ pub struct Trace(Vec<ProcessRecord>);
 impl Document for Trace {
     const NAME: &'static str = "trace";
     type Id = ThreadId;
+}
+
+/// Writes down the agent itself, which can be over before anybody looks. `line` is all it was started with.
+pub fn begin(tx: &mut Tx, thread: ThreadId, pid: u32, program: String, line: String) -> Result<()> {
+    let process = Process { pid, program, line: Some(line), since: tx.now.0.cast_unsigned(), ..Process::default() };
+    // No look has seen it yet: what it uses is not known.
+    let record = ProcessRecord { cpu_ms: None, ..record(&tx.app.secrets.known, thread, &process) };
+    let mut trace = Trace::of(tx, thread)?;
+    trace.0.insert(0, record.clone());
+    trace.0.truncate(MOST);
+    trace.put(tx, thread)?;
+    tx.emit(&Started(record));
+    Ok(())
+}
+
+/// Keeps the code the agent itself ended with, for the [note] that says it is gone.
+pub fn end(tx: &mut Tx, thread: ThreadId, pid: u32, code: Option<i32>) -> Result<()> {
+    let mut trace = Trace::of(tx, thread)?;
+    if let Some(record) = trace.0.iter_mut().find(|record| record.pid == pid && record.exited_at.is_none()) {
+        record.exit_code = code;
+        trace.put(tx, thread)?;
+    }
+    Ok(())
 }
 
 /// [Notes](note) what a look at an agent shows, unless it is gone since.
@@ -86,7 +112,7 @@ impl Trace {
     ) -> (Vec<ProcessRecord>, Vec<ProcessRecord>) {
         let (mut started, mut exited) = (vec![], vec![]);
         for old in &mut self.0 {
-            let was = (old.exited_at.is_some(), old.exe.clone());
+            let (was, is_new) = ((old.exited_at.is_some(), old.exe.clone()), old.cpu_ms.is_none());
             match seen.iter().find(|process| is_same(old, process)) {
                 Some(process) => *old = ProcessRecord { started_at: old.started_at, ..record(known, thread, process) },
                 None => old.exited_at = old.exited_at.or(Some(now)),
@@ -94,6 +120,8 @@ impl Trace {
             match (old.exited_at.is_some(), old.exe.clone()) {
                 now if now == was => {}
                 (true, _) => exited.push(old.clone()),
+                // The first look at an agent says which file the name it was started with is.
+                (false, _) if is_new => {}
                 // It runs another program now, or a slower look had missed it.
                 (false, _) => started.push(old.clone()),
             }

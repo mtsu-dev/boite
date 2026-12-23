@@ -156,7 +156,7 @@ impl Core {
         (client, events)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     pub fn pid(&self) -> u32 {
         self.process.as_ref().and_then(Child::id).expect("it runs")
     }

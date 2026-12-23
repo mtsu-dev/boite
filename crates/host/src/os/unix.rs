@@ -37,7 +37,7 @@ use std::{
     time::Duration,
 };
 use system::Family;
-pub use system::{Changes, FOLLOWS, Orphans, Table, Tree, graphics, identity, machine, share_memory};
+pub use system::{Changes, FOLLOWS, Orphans, Table, Tree, graphics, identity, machine, share_memory, start_key};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream, unix::pipe},
