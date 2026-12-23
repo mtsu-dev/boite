@@ -47,14 +47,14 @@ pub struct Given {
     pub mime: String,
     /// What it is called once it is saved.
     pub name: String,
-    /// It leaves with its conversation: no browser keeps it.
-    pub is_private: bool,
+    /// A browser may keep it: it never changes, and its conversation is not one that leaves nothing behind.
+    pub is_kept: bool,
 }
 
 /// The address of a file. It is new each time: a browser would show what the file was at the last one.
 pub fn open(app: &'static App, path: PathBuf, mime: &str) -> String {
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let file = Given { path, mime: mime.into(), name, is_private: false };
+    let file = Given { path, mime: mime.into(), name, is_kept: false };
     issue(&mut app.tickets.lock(), file)
 }
 
@@ -104,9 +104,9 @@ pub fn given(app: &App, id: &str) -> Option<Given> {
 
 /// The file of a ticket, or the bytes of it a player asks for.
 pub async fn answer(app: &'static App, id: &str, headers: &HeaderMap) -> Option<Response<Body>> {
-    let Given { path, mime, name, is_private } = given(app, id)?;
+    let Given { path, mime, name, is_kept } = given(app, id)?;
     let saved = format!("attachment; filename*=UTF-8''{}", words::escaped(&name));
-    let kept = if is_private { "no-store" } else { "private, max-age=600" };
+    let kept = if is_kept { "private, max-age=31536000, immutable" } else { "no-store" };
     let own = [(CONTENT_DISPOSITION, &*saved), (CACHE_CONTROL, kept), (VARY, "Origin")];
     send(&path, &mime, headers, &own).await
 }

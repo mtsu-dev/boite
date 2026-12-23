@@ -76,7 +76,7 @@ pub fn given(
     asked: CopyParams,
 ) -> Result<Given> {
     let Thread { incognito, incognito_parent, .. } = app.read(|view| view.get(thread))?;
-    let whole = Given { path: file.path(app), mime, name, is_private: incognito || incognito_parent };
+    let whole = Given { path: file.path(app), mime, name, is_kept: !(incognito || incognito_parent) };
     let Some(most) = asked.preview_max else { return Ok(whole) };
     if !SIZES.contains(&most) {
         return Err(Error::Invalid(format!(
@@ -97,7 +97,7 @@ pub fn given(
         path: whole.path.with_file_name(format!("{most}.{kind}")),
         mime: mime.into(),
         name: whole.name.clone(),
-        is_private: whole.is_private,
+        is_kept: whole.is_kept,
     };
     if let Some(made) = kinds.map(copy).into_iter().find(|copy| copy.path.is_file()) {
         return Ok(made);

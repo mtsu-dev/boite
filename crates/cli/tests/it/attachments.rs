@@ -1,6 +1,7 @@
 //! Files that go with a prompt: how they come, who has them, and when they leave.
 
 mod answers;
+mod copies;
 mod refused;
 
 use crate::core::{Core, Folder, PIXEL, soon};
