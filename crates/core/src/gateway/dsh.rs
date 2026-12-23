@@ -7,7 +7,7 @@
 use super::{Address, Way};
 use crate::{
     App, attachments,
-    error::{Error, Result, log, refuse},
+    error::{Result, log, refuse},
     providers::Provider,
     server::{Body, whole},
     store::Db,

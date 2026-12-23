@@ -118,7 +118,7 @@ pub use plugins::{NAMED as COMMAND_NAMED, is_name as is_command_name};
 pub use settings::experiments::has as has_experiment;
 
 use accounts::logins::Logins;
-use api::{AccountId, RequestId, ThreadId, announcements::Section, git::GitStatus, messages::Decision};
+use api::{RequestId, ThreadId, announcements::Section, git::GitStatus, messages::Decision};
 use awake::Wake;
 use devices::Door;
 use error::{Error, Result};
