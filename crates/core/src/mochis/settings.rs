@@ -5,7 +5,7 @@
 //! mochi before its card is drawn, so that nobody is asked for what cannot be.
 
 use super::{
-    Mochi, all, alone, meant, profile, route_named, routines, schedule,
+    Mochi, all, alone, of_thread, pass, pictures, profile, route_named, routines, schedule,
     words::{start, text},
 };
 use crate::{
@@ -33,6 +33,36 @@ struct State {
     morning: Option<String>,
 }
 
+/// The mochi that an agent names, or its own: the one whose conversation this is, or that it works for.
+pub fn meant(db: &Db, thread: ThreadId, named: Option<&str>) -> Result<Mochi> {
+    let mut live = all(db)?;
+    live.retain(|mochi| mochi.profile.own.status != Standing::Archived);
+    let names = |none: &str| {
+        let names: Vec<_> = live.iter().map(Mochi::name).collect();
+        if names.is_empty() { none.to_string() } else { names.join(", ") }
+    };
+    let Some(wanted) = named.map(str::trim).filter(|name| !name.is_empty()) else {
+        let root = db.get::<Thread>(thread)?.parent_thread_id.unwrap_or(thread);
+        let Some(own) = of_thread(db, pass::reader(db, root)?)? else {
+            let names = names("there are no mochis yet");
+            refuse!("agent: this thread is no mochi's conversation; name one: {names}");
+        };
+        return Ok(own);
+    };
+    if let Some(mochi) = live.iter().find(|mochi| mochi.profile.id.to_string() == wanted) {
+        return Ok(mochi.clone());
+    }
+    let is_named = |mochi: &&Mochi| mochi.name().to_lowercase() == wanted.to_lowercase();
+    match live.iter().filter(is_named).collect::<Vec<_>>()[..] {
+        [mochi] => Ok(mochi.clone()),
+        [] => refuse!("agent: no mochi {wanted:?}; the mochis are {}", names("none yet")),
+        ref several => {
+            let ids: Vec<_> = several.iter().map(|mochi| mochi.profile.id.to_string()).collect();
+            refuse!("agent: {} mochis are named {wanted:?}; name it by id: {}", ids.len(), ids.join(", "))
+        }
+    }
+}
+
 pub async fn read(ctx: Ctx, asked: ReadParams) -> Result<Reading> {
     let (state, thread) = ctx.app.read(|view| {
         let state = State::of(view, meant(view, asked.thread_id, asked.agent.as_deref())?)?;
@@ -40,16 +70,15 @@ pub async fn read(ctx: Ctx, asked: ReadParams) -> Result<Reading> {
         Ok((state, thread))
     })?;
     let models = team::known(ctx.app, &thread, |known| !known.choices.is_empty()).await?;
+    let levels = ctx.app.read(|view| team::levels(view, &thread))?;
     let choice = |id: &str, label: &str| Choice { id: id.into(), label: label.into() };
     let choices = |key| match key {
         Key::Status => Some(["active", "paused", "archived"].map(|status| choice(status, status)).into()),
         Key::Model => Some(
             models.choices.iter().map(|it| choice(&format!("{}/{}", it.provider_id, it.model), &it.name)).collect(),
         ),
-        Key::Effort => {
-            let own = models.all().find(|model| model.current)?;
-            Some(own.efforts.iter().map(|level| choice(level, level)).collect())
-        }
+        Key::Effort => Some(levels.iter().map(|level| choice(&level.id, &level.label)).collect())
+            .filter(|all: &Vec<_>| !all.is_empty()),
         _ => None,
     };
     let settings = Key::ALL.map(|key| Setting { key, value: state.value(key), choices: choices(key) }).into();
@@ -93,7 +122,7 @@ impl State {
             Key::Name => Draft { name: self.free_name(tx, read_as(key, wanted)?)?, ..own },
             Key::Domain => Draft { domain: read_as(key, wanted)?, ..own },
             Key::Instructions => Draft { instructions: read_as(key, wanted)?, ..own },
-            Key::Avatar => Draft { avatar: read_as(key, wanted)?, ..own },
+            Key::Avatar => Draft { avatar: pictures::checked(tx.app, &read_as::<String>(key, wanted)?, &own)?, ..own },
             Key::Status => Draft { status: read_as(key, wanted)?, ..own },
             Key::Notify => Draft { notify: read_as(key, wanted)?, ..own },
             Key::Watch => Draft { watch_minutes: read_as(key, wanted)?, ..own },
@@ -168,7 +197,21 @@ fn word(key: Key) -> String {
 }
 
 fn read_as<T: DeserializeOwned>(key: Key, wanted: Value) -> Result<T> {
-    serde_json::from_value(wanted).map_err(|error| Error::Invalid(format!("{}: {error}", word(key))))
+    let expected = match key {
+        Key::AutoMemory | Key::NightlyTidy | Key::AddProjects | Key::Subagents => "true or false",
+        Key::Status => "active, paused, archived",
+        Key::Notify => "when-needed, each-step, morning-only",
+        Key::Effort => "a reasoning level or null",
+        Key::Model => "a model id",
+        Key::Avatar => pictures::EXPECTED,
+        Key::DailyBudget => "dollars a day from 0.01 to 10000, or null for no cap",
+        Key::Watch => {
+            "minutes from 5 to 1440 between two runs of its watching routines, or null to let each keep its own"
+        }
+        Key::Name | Key::Domain | Key::Instructions | Key::Alone => "a text",
+        Key::MorningBrief | Key::Projects | Key::EventWakes => "another value",
+    };
+    serde_json::from_value(wanted).map_err(|_| Error::Invalid(format!("{}: expected {expected}", word(key))))
 }
 
 fn brief_time(wanted: &Value) -> Result<Option<String>> {

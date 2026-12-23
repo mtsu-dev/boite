@@ -13,8 +13,8 @@ use api::{
     messages::{Part, PartChanged},
     mochi_settings::{Apply, ApplyParams, Key, Read, Request},
     mochis::{
-        Configure, Entrust, GetBrain, GetConfig, MochiParams, Notify, PutOnDesk, SetGrants, SetLimits, SetRoot, Tell,
-        Who,
+        Configure, Entrust, GetBrain, GetConfig, MochiParams, Notify, PutOnDesk, SetAvatar, SetGrants, SetLimits,
+        SetRoot, Tell, Who,
     },
     panel::Requested,
     questions::{Answer, Asked, OpenPage, Question},
@@ -268,6 +268,21 @@ async fn its_person_gives_it_work_accounts_a_folder_and_a_face() {
     let said = core.answer(thread, &commands([wear(&text), wear(&face)])).await;
     assert!(said.contains("is not a PNG, JPEG, WebP or GIF image") && said.contains("now wears img:"), "{said}");
     assert!(snapshot(&core).await.profiles[0].own.avatar.starts_with("img:"));
+    for (avatar, is_worn) in [("abc", false), ("bot:e.1.2.3.4", false), ("bot:d.1.2.3.4.1.1.0", true), ("AB", true)] {
+        let asked = json!({ "threadId": thread, "avatar": avatar });
+        if is_worn {
+            assert_eq!(core.ask::<SetAvatar>(asked).await.own.avatar, avatar);
+        } else {
+            let why = core.refused::<SetAvatar>(asked).await.message;
+            assert!(
+                why.starts_with("avatar: expected one or two characters (an emoji, letters), a robot code"),
+                "{why}"
+            );
+        }
+    }
+    let other = json!({ "threadId": core.thread(&folder).await.id });
+    let why = core.refused::<Read>(other).await.message;
+    assert_eq!(why, "agent: this thread is no mochi's conversation; name one: Pixel");
     core.stop().await;
 }
 

@@ -11,6 +11,7 @@ use crate::{
 use api::{
     AccountId,
     accounts::{Account, AccountStatus},
+    providers::Choice,
     team::{CONVERSATION, Config, ModelChoice, Models, ModelsParams, Profile, Unavailable},
     threads::Thread,
 };
@@ -113,6 +114,14 @@ async fn read_unread(app: &'static App, parent: &Thread, all: bool) -> Result<()
         }
     }
     Ok(())
+}
+
+/// How hard the model of a conversation can think, as its agent calls that.
+pub fn levels(view: &View, thread: &Thread) -> Result<Vec<Choice>> {
+    let provider = view.app.providers.get(&thread.provider_id)?;
+    let listed = models::offered(view, &provider, thread.account_id)?.unwrap_or_default();
+    let own = listed.into_iter().find(|model| thread.model.as_ref() == Some(&model.id));
+    Ok(own.and_then(|model| model.effort).map(|effort| effort.levels).unwrap_or_default())
 }
 
 pub fn label(choice: &ModelChoice) -> String {
