@@ -150,7 +150,7 @@ async fn read(ctx: Ctx, asked: ReadParams) -> Result<Fetched> {
         let app = ctx.app;
         let (file, Artifact { name, mime_type, view, .. }) = app.read(|view| find(view, &asked))?;
         let bytes = file.bytes();
-        let given = attachments::given(app, &file, mime_type, name.clone(), asked.copy)?;
+        let given = attachments::given(app, asked.thread_id, &file, (mime_type, name.clone()), asked.copy)?;
         let mime_type = given.mime.clone();
         let url = if asked.copy.ticket == Some(false) {
             let Given { path, mime, .. } = given;

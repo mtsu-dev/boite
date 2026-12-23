@@ -4,11 +4,13 @@ use super::{append, begin, given, inside, text};
 use crate::{
     core::{Core, Folder},
     providers::describe,
+    workspace::head,
 };
 use api::{
     accounts::{self, AddParams},
-    attachments::{Begin, BeginParams, Media, Upload, UploadParams},
+    attachments::{Begin, BeginParams, Media, Read, Upload, UploadParams},
     code,
+    messages::Role,
     threads::{self, ThreadParams},
     turns,
 };
@@ -62,6 +64,11 @@ async fn an_incognito_conversation_takes_what_is_in_its_messages() {
     core.attach(secret, vec![text("plan.txt", "the plan")], vec![]).await;
     let path = given(&core.last_words(secret).await);
     assert_eq!(fs::read_to_string(&path).unwrap(), "the plan");
+    // Nor does a browser keep what it was shown.
+    let said = core.said_by(Role::User, secret).await[0];
+    let ask = json!({ "threadId": secret, "messageId": said, "partIndex": 1, "ticket": true });
+    let url = core.ask::<Read>(ask).await.url.unwrap();
+    assert_eq!(head(&core.url, &url, "cache-control"), "no-store");
     core.call::<threads::Remove>(ThreadParams { thread_id: secret }).await;
     core.stop().await;
 }
