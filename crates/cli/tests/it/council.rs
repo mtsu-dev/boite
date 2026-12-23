@@ -319,8 +319,8 @@ async fn a_council_is_what_was_asked_for_or_there_is_none() {
         (&["lister/small"][..], "models: expected 2 to 6 members, got 1"),
         (
             &["lister/small", "lister/huge"],
-            "models[1]: lister does not offer lister/huge; it has lister/small, lister/large. A council member is \
-             never replaced.",
+            "models[1]: lister does not offer lister/huge; it has lister/default, lister/small, lister/large. A council \
+             member is never replaced.",
         ),
         (
             &["lister/small", "Lister/SMALL"],

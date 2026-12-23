@@ -151,7 +151,7 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }
-    assert_eq!(said.matches("/.env is outside the folder of this conversation.\n").count(), 2, "{said}");
+    assert_eq!(said.matches("/.env is outside the conversation's folder\n").count(), 2, "{said}");
     let quoted = KEY.replace('\\', "\\\\").replace('"', "\\\"");
     assert_eq!(fs::read_to_string(project.join(".env")).unwrap(), format!("API_KEY=\"{quoted}\"\n"));
     assert!(core.call::<Held>(AboutParams::default()).await.held.is_empty(), "the turn is over");
