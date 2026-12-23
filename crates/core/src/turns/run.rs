@@ -3,12 +3,14 @@
 //! A [`Run`] is an agent process at work in a conversation, and how far the journal has followed it. Its row is saved
 //! in the same change as what it wrote, so the next core goes on from the very byte where this one stopped.
 
+mod memory;
 mod writing;
 
 use super::{
     alone,
     ends::{End, end, give_back},
-    last_begun,
+    last_begun, left,
+    resume::lose_session,
 };
 use crate::{
     asks, background,
@@ -20,9 +22,9 @@ use crate::{
     threads::{self, Slash},
     token,
 };
-use agents::{Codec, Env, Event, Out, Outcome, Protocol, Session};
+use agents::{Cached, Codec, Env, Event, Failure, Out, Outcome, Protocol, Session};
 use api::{
-    ThreadId, Time, TurnId,
+    AccountId, ThreadId, Time, TurnId,
     accounts::Account,
     branches::Checkpoint,
     close,
@@ -33,6 +35,7 @@ use api::{
 use host::ChildId;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::mem::take;
 use writing::Writing;
 
 #[derive(Serialize, Deserialize)]
@@ -45,6 +48,9 @@ pub struct Run {
     #[serde(default)]
     pub token: String,
     pub protocol: Protocol,
+    /// The one it speaks for: that of its turn, or before any the one its conversation is on.
+    #[serde(default)]
+    pub account: Option<AccountId>,
     /// What it was started with, except for the conversation it resumed. A prompt that wants the same can use it.
     pub session: Session,
     /// The hash of the variables it was started with, which can hold a key.
@@ -61,7 +67,13 @@ pub struct Run {
     pub seen: Time,
     /// The turn it works on.
     pub turn: Option<TurnId>,
+    /// The number of what its person had chosen when that turn began. What is chosen after it can reach the turn.
+    #[serde(default)]
+    pub chosen: u64,
     pub interrupted: bool,
+    /// It was, so that it goes on with the same turn under other permissions.
+    #[serde(default)]
+    pub starts_over: bool,
     /// What it left running, which keeps it open.
     #[serde(default)]
     pub background: Vec<BackgroundRecord>,
@@ -70,13 +82,27 @@ pub struct Run {
     context: Option<Context>,
     /// The context its conversation shows.
     context_shown: u64,
+    /// When its provider last read or wrote its prompt cache in this turn, and for how long that keeps it, if it said so.
+    #[serde(default)]
+    cached: Option<(Time, Option<Cached>)>,
     /// What it is busy with, and since when.
     phase: Option<(Phase, Option<String>, Time)>,
     resume_at: Option<String>,
+    /// What it said of itself before anybody asked it something.
+    #[serde(default)]
+    early: Early,
     /// The last call that ended while no other ran, as the clients name it: this is when an agent takes what is added to
     /// its turn. The next call can have begun since.
     #[serde(skip)]
     pub between: Option<String>,
+}
+
+/// The conversation an agent opened [ahead](super::ahead) of its first prompt, and what it runs on. Neither is worth
+/// keeping if no prompt comes.
+#[derive(Default, Serialize, Deserialize)]
+struct Early {
+    session: Option<String>,
+    model: Option<String>,
 }
 
 fn hash(env: &Env) -> String {
@@ -96,19 +122,19 @@ impl Row for Run {
 impl Run {
     pub fn new(
         thread: &Thread,
+        generation: u64,
         child: ChildId,
         token: String,
-        protocol: Protocol,
-        session: Session,
-        env: &Env,
+        (protocol, session, env): (Protocol, Session, &Env),
         codec: Value,
     ) -> Self {
         Self {
             thread: thread.id,
             child,
-            generation: thread.session_generation,
+            generation,
             token,
             protocol,
+            account: Some(thread.account_id),
             session: Session { resume: None, resume_at: None, ..session },
             env: hash(env),
             codec,
@@ -117,15 +143,19 @@ impl Run {
             unsure: String::new(),
             seen: Time::now(),
             turn: None,
+            chosen: 0,
             between: None,
             interrupted: false,
+            starts_over: false,
             background: vec![],
             writing: None,
             usage: None,
             context: None,
             context_shown: 0,
+            cached: None,
             phase: None,
             resume_at: None,
+            early: Early::default(),
         }
     }
 
@@ -149,7 +179,15 @@ impl Run {
     pub fn apply(&mut self, tx: &mut Tx, event: Event) -> Result<()> {
         let thread_id = self.thread;
         match (event, self.turn) {
+            (Event::Session { id, .. }, None) if tx.get::<Thread>(thread_id)?.session_id.is_none() => {
+                self.early.session = Some(id);
+                Ok(())
+            }
             (Event::Session { id, resume_at }, _) => self.name(tx, id, resume_at),
+            (Event::Model(model), None) => {
+                self.early.model = Some(model);
+                Ok(())
+            }
             (Event::Commands(commands), _) => {
                 let slash = Slash(commands);
                 slash.put(tx, thread_id)?;
@@ -175,6 +213,14 @@ impl Run {
                 last.map_or(Ok(()), |turn| tasks::suggest(tx, thread_id, Some((turn.id, text))))
             }
             (Event::Hook(ran), _) => hooks::ran(tx, thread_id, ran),
+            (Event::Models(offered), _) => {
+                let account = self.account.map_or(Ok(None), |account| tx.find::<Account>(account))?;
+                account.map_or(Ok(()), |account| models::heard(tx, &account, offered, self.session.model.as_deref()))
+            }
+            (Event::Limits(used), _) => {
+                let account = self.account.map_or(Ok(None), |account| tx.find::<Account>(account))?;
+                account.map_or(Ok(()), |account| limits::heard(tx, account.id, used))
+            }
             // Between two turns there is no message to say the rest in.
             (_, None) => Ok(()),
             (Event::Text(text), _) => {
@@ -196,7 +242,7 @@ impl Run {
                 self.output(&tx.app.secrets.known, tool_id, text);
                 Ok(())
             }
-            (Event::Part(part), _) => self.part(tx, &part.0),
+            (Event::Part(part), _) => self.part(tx, part.0),
             (Event::Ask(ask), Some(turn)) => self.ask(tx, turn, *ask),
             (Event::Withdraw(ask), _) => {
                 asks::withdraw(tx, thread_id, Some(&ask))?;
@@ -219,27 +265,33 @@ impl Run {
                 let moved = tokens.abs_diff(self.context_shown) > window.unwrap_or(200_000) / 100;
                 if moved { self.show_context(tx) } else { Ok(()) }
             }
+            (Event::Cached(life), _) => {
+                let known = self.cached.take().and_then(|(_, known)| known);
+                self.cached = Some((tx.now, life.or(known)));
+                Ok(())
+            }
             (Event::Model(model), Some(turn)) => {
                 tx.edit(turn, |turn: &mut Turn| turn.execution.effective_model = Some(model)).map(drop)
             }
-            (Event::Models(offered), Some(turn)) => {
-                let execution = tx.get::<Turn>(turn)?.execution;
-                let account = tx.get::<Account>(execution.account_id)?;
-                models::heard(tx, &account, offered, execution.model.as_deref())
-            }
-            (Event::Limits(used), Some(turn)) => {
-                let account = tx.get::<Turn>(turn)?.execution.account_id;
-                limits::heard(tx, account, used)
-            }
             (Event::Done(outcome), Some(turn)) => self.end(tx, turn, End::Said(outcome)),
         }
+    }
+
+    /// It has a prompt to work on.
+    pub fn takes_up(&mut self, tx: &mut Tx, turn: Option<&Turn>) -> Result<()> {
+        self.turn = turn.map(|turn| turn.id);
+        self.chosen = tx.get::<Thread>(self.thread)?.selection_version;
+        self.account = turn.map(|turn| turn.execution.account_id).or(self.account);
+        let Early { session, model } = take(&mut self.early);
+        let session = session.map(|id| Event::Session { id, resume_at: None });
+        session.into_iter().chain(model.map(Event::Model)).try_for_each(|event| self.apply(tx, event))
     }
 
     /// The agent says which conversation of its own this is.
     fn name(&mut self, tx: &mut Tx, id: String, resume_at: Option<String>) -> Result<()> {
         let thread = tx.get::<Thread>(self.thread)?;
         if thread.session_generation != self.generation {
-            return Ok(());
+            return left::named(tx, self.thread, self.generation, id);
         }
         self.resume_at = resume_at;
         if thread.session_id.as_ref() != Some(&id) || thread.session_resume_at.is_some() {
@@ -265,32 +317,41 @@ impl Run {
         }
     }
 
-    fn show_context(&mut self, tx: &mut Tx) -> Result<()> {
-        if let Some(context) = self.context.clone().filter(|context| context.tokens != self.context_shown) {
-            self.context_shown = context.tokens;
-            tx.edit(self.thread, |thread: &mut Thread| thread.context = Some(context))?;
-        }
-        Ok(())
-    }
-
     /// The process has nothing more to say in this turn, whether it said so or not.
     pub fn end(&mut self, tx: &mut Tx, turn: TurnId, how: End) -> Result<()> {
         self.leave_calls(tx)?;
         self.writing = None;
         self.show_context(tx)?;
-        if let Some((entry, session_id)) = self.resume_at.take().zip(tx.get::<Thread>(self.thread)?.session_id) {
+        self.keep_cache(tx)?;
+        let thread = tx.get::<Thread>(self.thread)?;
+        let is_here = thread.session_generation == self.generation;
+        let session = thread.session_id.filter(|_| is_here);
+        if let Some((entry, session_id)) = self.resume_at.take().zip(session) {
             tx.edit(turn, |turn: &mut Turn| turn.checkpoint = Some(Checkpoint { session_id, entry }))?;
         }
+        self.background.iter_mut().for_each(|left| left.checkpoint_turn_id = Some(turn));
         // Whoever hears of this end asks what is left running.
         tx.put(&*self)?;
-        if tx.get::<Thread>(self.thread)?.archived {
+        if thread.archived {
             background::cancel(tx, self.thread, &mut self.background)?;
         }
         // However an agent takes it, one that was told to stop has stopped. It may not have heard of it yet.
         let untold = "SELECT 1 FROM commands WHERE thread = ?1 AND data = '\"Interrupt\"'";
-        let stops = self.interrupted || tx.one::<i64>(untold, [self.thread])?.is_some();
+        let is_asked = tx.one::<i64>(untold, [self.thread])?.is_some();
+        let starts_over = take(&mut self.starts_over) && !is_asked;
+        if (self.interrupted || is_asked)
+            && !starts_over
+            && is_here
+            && let End::Said(Outcome::Failed { why: Failure::Lost, .. }) = how
+        {
+            lose_session(tx, self.thread)?;
+        }
         let how = match how {
-            End::Said(Outcome::Failed { .. }) | End::Cut { .. } if stops => End::Said(Outcome::Stopped),
+            End::Said(Outcome::Done) => how,
+            _ if starts_over => End::StartsOver,
+            End::Said(Outcome::Failed { .. }) | End::Cut { .. } if self.interrupted || is_asked => {
+                End::Said(Outcome::Stopped)
+            }
             how => how,
         };
         (self.turn, self.phase, self.interrupted) = (None, None, false);

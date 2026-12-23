@@ -28,13 +28,14 @@ use crate::{
     store::{Db, Document, Tx},
     turns, wakes,
 };
+pub use api::talk::Config;
 use api::{
     ThreadId, Time,
     letters::{Address, HERE, Letter, LetterStatus, Mode, Origin},
     settings::Reach,
     talk::{
-        Changed, Config, Configure, ConfigureParams, Get, ListArchived, ListContacts, MergeBack, Read, Relation,
-        Search, Seen, Send, Talk, Unarchive, Wait,
+        Changed, Configure, ConfigureParams, Get, ListArchived, ListContacts, MergeBack, Read, Relation, Search, Seen,
+        Send, Talk, Unarchive, Wait,
     },
     threads::{Thread, ThreadParams},
 };
@@ -79,6 +80,11 @@ fn keep(tx: &mut Tx, thread: ThreadId, kept: &Kept) -> Result<()> {
     Ok(())
 }
 
+/// Takes over what a conversation allowed in the core before this one.
+pub fn take_over(tx: &mut Tx, thread: ThreadId, config: Config, stopped: bool) -> Result<()> {
+    Kept { stopped: stopped && config.paused, config }.put(tx, thread)
+}
+
 pub fn config(db: &Db, thread: ThreadId) -> Result<Config> {
     Ok(Kept::of(db, thread)?.config)
 }
@@ -116,10 +122,10 @@ fn close(tx: &mut Tx, thread: ThreadId, why: &str) -> Result<()> {
     let mut open = letters::all(tx, open, [thread])?;
     open.retain(|letter| !letters::is_family(letter));
     for letter in open {
-        let reader = letter.to.thread_id.thread();
-        let is_out = match reader.map(|reader| tx.find::<Thread>(reader)).transpose()?.flatten() {
-            Some(to) if letter.to.core_id == HERE => kept_out(tx, &letter, &to)?.is_some(),
-            _ => true,
+        let reader = letter.to.thread_id.thread().filter(|_| letter.to.core_id == HERE);
+        let is_out = match reader.map(|id| tx.find::<Thread>(id)).transpose()?.flatten() {
+            Some(to) => kept_out(tx, &letter, &to)?.is_some(),
+            None => true,
         };
         if !is_out {
             continue;

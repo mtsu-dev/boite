@@ -1,7 +1,7 @@
 //! A council starts: what was asked for, then the salon, the members and their first round in one change.
 
 use super::{
-    advance, perform,
+    begin,
     seats::{Seats, seats},
 };
 use crate::{
@@ -57,7 +57,7 @@ impl Asked {
         if let Some(expected) = expected {
             data["expected"] = expected.join(", ").into();
         }
-        Error::Unfit(format!("{}: {why}", self.what(at)), data)
+        Error::Wrong(format!("{}: {why}", self.what(at)), data)
     }
 }
 
@@ -169,6 +169,7 @@ fn open(tx: &mut Tx, parent: &Thread, asked: Asked, seats: Seats) -> Result<Coun
         effort: parent.effort.clone(),
         permission_mode: PermissionMode::Plan,
         incognito_parent: parent.incognito,
+        parent_is_bot: parent.agent_session_id.is_some(),
         ..threads::blank(now, &account, parent.cwd.clone())
     };
     threads::open_new(tx, &salon)?;
@@ -179,7 +180,7 @@ fn open(tx: &mut Tx, parent: &Thread, asked: Asked, seats: Seats) -> Result<Coun
         members.push(Member { thread_id: Some(child.id), ..member });
     }
     card(tx, parent, id, &asked.request)?;
-    let mut council = Council {
+    let council = Council {
         id,
         request: asked.request,
         parent_thread_id: parent.id,
@@ -198,8 +199,7 @@ fn open(tx: &mut Tx, parent: &Thread, asked: Asked, seats: Seats) -> Result<Coun
         finished_at: None,
         version: 0,
     };
-    let acts = advance::begin(&mut council, now);
-    perform(tx, &mut council, acts, None)
+    begin(tx, council, None)
 }
 
 /// Shows a council where it was started.

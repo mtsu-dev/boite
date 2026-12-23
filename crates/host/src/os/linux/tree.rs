@@ -10,15 +10,9 @@ use std::{
     collections::HashMap,
     fs, io,
     mem::MaybeUninit,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 use tokio::io::{Interest, unix::AsyncFd};
-
-/// What tells a folder from another that takes its place.
-pub fn identity(folder: &Path) -> io::Result<[u64; 2]> {
-    fs::metadata(folder).map(|found| [found.dev(), found.ino()])
-}
 
 /// Tells which files of a folder change, by their paths in it. Linux watches one folder at a time.
 pub struct Tree {

@@ -6,11 +6,12 @@ use crate::{
     store::Tx,
     team,
     timers::{self, Timer},
+    turns::MARGIN,
 };
 use api::{
     Time,
     letters::{Letter, NEVER, Origin},
-    threads::Thread,
+    threads::{PromptCache, Thread},
 };
 use std::time::Duration;
 
@@ -23,7 +24,7 @@ const WHY: &str = "Held until the other subagents finish, 5 min at most";
 /// turn. It is told of them at the latest once the first has waited long enough.
 pub fn wait(tx: &mut Tx, reader: &Thread, waiting: &[Letter]) -> Result<bool> {
     let Some(first) = waiting.first() else { return Ok(false) };
-    let until: Time = first.created_at + TOGETHER;
+    let until = latest(first.created_at, reader.prompt_cache.as_ref());
     let results = waiting.iter().all(|letter| letter.origin == Origin::Result);
     if !results || tx.now >= until || is_left_over(tx, reader, first)? || !team::others_work(tx, reader.id, waiting)? {
         return Ok(false);
@@ -38,6 +39,14 @@ pub fn wait(tx: &mut Tx, reader: &Thread, waiting: &[Letter]) -> Result<bool> {
         team::changed(tx, reader.id);
     }
     Ok(true)
+}
+
+/// Until when results wait, the first of which came at `first`: not past the moment when the provider forgets the
+/// conversation of their reader, if it still knew it then.
+fn latest(first: Time, cache: Option<&PromptCache>) -> Time {
+    let lapse = cache.map(|cache| cache.at + Duration::from_secs(cache.ttl_seconds.into()));
+    let before = lapse.filter(|lapse| *lapse > first).map(|lapse| lapse - MARGIN);
+    before.map_or(first + TOGETHER, |before| before.min(first + TOGETHER))
 }
 
 /// Whether a letter after this one went first, because a turn had no room for more: it has waited enough.
@@ -63,4 +72,30 @@ pub fn batch(letters: Vec<Letter>) -> Vec<Letter> {
     order.truncate(AT_ONCE);
     let is_taken = |at: usize| order.contains(&at);
     letters.into_iter().enumerate().filter(|(at, _)| is_taken(*at)).map(|(_, letter)| letter).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::{AccountId, threads::CacheSource};
+
+    #[test]
+    fn results_do_not_wait_for_the_provider_to_forget_their_reader() {
+        let (first, account_id) = (Time(1_000_000), AccountId::new());
+        let known = |at: i64, ttl_seconds| PromptCache {
+            at: Time(at),
+            ttl_seconds,
+            max_seconds: None,
+            source: CacheSource::Reported,
+            read_tokens: 0,
+            model: None,
+            account_id,
+        };
+        let whole = first + TOGETHER;
+        assert_eq!(latest(first, None), whole);
+        assert_eq!(latest(first, Some(&known(1_000_000, 3600))), whole);
+        assert_eq!(latest(first, Some(&known(800_000, 300))), Time(1_040_000));
+        // What is forgotten already is no reason to hurry.
+        assert_eq!(latest(first, Some(&known(600_000, 300))), whole);
+    }
 }

@@ -1,0 +1,99 @@
+//! What a browser leaves behind: recipes of an agent, videos of a tab. And what a machine without one says.
+
+use super::{Typed, pages::serve, start};
+use crate::core::{Core, Folder};
+use api::{browser::Status, threads::ThreadParams};
+use serde_json::Value;
+
+const STOCK: &str = "await page.open(args[0] + '/' + args[1])\nconst said = await page.get('text', 'h1')\n\
+                     if (said !== 'Second') throw new Error('no stock line: ' + said)\nreturn said";
+
+#[tokio::test]
+async fn a_recipe_is_kept_once_it_has_worked() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let (site, typed) = (serve(), Typed { folder: &folder, thread: core.thread(&folder).await.id });
+    let recipe = async |words: &[&str], script: &str| typed.run(&[&["recipe"], words].concat(), script).await;
+    let save = ["save", "stock", "-", "--about", "Whether an item is in stock", "--usage", "<site> <item>"];
+    let none = "no recipe on this machine yet";
+    assert!(recipe(&["list"], "").await.unwrap().contains(none));
+    let refused = recipe(&["save", "stock", "-", "hat"], STOCK).await.unwrap_err();
+    assert!(refused.contains("needs --about"), "{refused}");
+    let refused = recipe(&["save", "Stock", "-", "--about", "x"], STOCK).await.unwrap_err();
+    assert!(refused.contains("a recipe name is 1 to 48 lowercase letters"), "{refused}");
+
+    // One that fails its own run is not kept.
+    let failed = recipe(&[&save[..], &[&site, "form"]].concat(), STOCK).await.unwrap_err();
+    assert!(failed.contains("recipe stock not saved: its run stopped at stock.js line 3"), "{failed}");
+    assert!(recipe(&["list"], "").await.unwrap().contains(none));
+
+    recipe(&[&save[..], &[&site, "second"]].concat(), STOCK).await.unwrap();
+    let listed = recipe(&["list"], "").await.unwrap();
+    let about = "stock  Whether an item is in stock\n  boite browser recipe run stock <site> <item>\n  127.0.0.1";
+    assert!(listed.starts_with(about) && listed.contains("; 1 run, last passed "), "{listed}");
+
+    // The site changed: the run names its step, shows the page, and says how to repair the recipe.
+    let broken = recipe(&["run", "stock", &site, "form"], "").await.unwrap_err();
+    let page = format!("✗ stock.js line 3: no stock line: Sign up\npage now: Form  {site}/form\n");
+    assert!(broken.contains(&page) && broken.contains("recipe stock needs a repair"), "{broken}");
+    let listed = recipe(&["list"], "").await.unwrap();
+    assert!(listed.contains(": stock.js line 3: no stock line: Sign up; repair it before relying on it"), "{listed}");
+
+    // Who repairs it need not repeat what it does.
+    let repaired = STOCK.replace("said !== 'Second'", "!['Second', 'Sign up'].includes(said)");
+    recipe(&["save", "stock", "-", &site, "form"], &repaired).await.unwrap();
+    let shown = recipe(&["show", "stock"], "").await.unwrap();
+    assert!(
+        shown.starts_with(about) && shown.contains("; 3 runs, last passed ") && shown.ends_with(&repaired),
+        "{shown}"
+    );
+    assert!(recipe(&["run", "stock", &site, "form"], "").await.unwrap().ends_with("Sign up"));
+    assert!(recipe(&["delete", "stock"], "").await.unwrap().contains("✓ Deleted recipe stock"));
+    let gone = recipe(&["run", "stock"], "").await.unwrap_err();
+    assert!(gone.contains("no recipe stock on this machine"), "{gone}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_video_of_a_tab_is_saved_where_the_agent_works() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let (site, typed) = (serve(), Typed { folder: &folder, thread: core.thread(&folder).await.id });
+    typed.say(&["open", "-q", &format!("{site}/form")]).await;
+    let none = typed.run(&["recording-stop"], "").await.unwrap_err();
+    assert!(none.contains("no browser recording has started in this tab"), "{none}");
+    typed.say(&["recording-start"]).await;
+    let twice = typed.run(&["recording-start"], "").await.unwrap_err();
+    assert!(twice.contains("a browser recording is already running in this tab"), "{twice}");
+    typed.say(&["fill", "-q", "#name", "Ada"]).await;
+    typed.say(&["scroll", "-q", "down"]).await;
+    typed.say(&["wait", "600"]).await;
+    let saved: Value = serde_json::from_str(&typed.say(&["recording-stop", "--json"]).await).unwrap();
+    let path = std::path::PathBuf::from(saved["path"].as_str().unwrap());
+    let video = std::fs::read(&path).unwrap();
+    // A Chromium without the codecs of a licence gives the other kind.
+    let is = if path.extension().unwrap() == "mp4" {
+        &video[4..8] == b"ftyp"
+    } else {
+        video.starts_with(b"\x1a\x45\xdf\xa3")
+    };
+    assert!(is && video.len() as u64 == saved["bytes"], "{saved}");
+    assert_eq!(host::real(path.parent().unwrap()).unwrap(), host::real(folder.path()).unwrap());
+    // The core keeps nothing of it.
+    let again = typed.run(&["recording-stop"], "").await.unwrap_err();
+    assert!(again.contains("no browser recording has started in this tab"), "{again}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_machine_without_a_browser_says_so() {
+    let folder = Folder::new();
+    let core = Core::start_with(&folder, vec![("BOITE_BROWSER", "/nonexistent/chrome".to_string())]).await;
+    let thread_id = core.thread(&folder).await.id;
+    let status = core.call::<Status>(ThreadParams { thread_id }).await;
+    assert!(!status.available && status.reason.is_some_and(|reason| reason.contains("/nonexistent/chrome")));
+    let typed = Typed { folder: &folder, thread: thread_id };
+    let refused = typed.run(&["open", "http://127.0.0.1:9/"], "").await.unwrap_err();
+    assert!(refused.contains("the agent browser cannot start on "), "{refused}");
+    core.stop().await;
+}

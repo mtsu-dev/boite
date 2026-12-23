@@ -22,6 +22,7 @@ use api::{
     CouncilId, ProjectId, ThreadId,
     accounts::Account,
     context::{Asked, ContextMode},
+    mochis::Selection,
     projects::{Project, ProjectKind},
     team::{CONVERSATION, Child, Config, SpawnParams},
     threads::{PermissionMode, Thread, TitleSource},
@@ -73,21 +74,10 @@ pub struct Ready {
 }
 
 impl Ready {
-    /// A child on the account and in the folder of its parent, on this model and effort.
-    pub fn beside(
-        parent: &Thread,
-        (model, effort): (Option<String>, Option<String>),
-        context_mode: Option<ContextMode>,
-        mode: PermissionMode,
-    ) -> Self {
-        let chosen = Chosen {
-            profile_id: CONVERSATION.into(),
-            provider_id: parent.provider_id.clone(),
-            account_id: parent.account_id,
-            model,
-            effort,
-            speed: None,
-        };
+    /// A child in the folder of its parent, on what the core chose.
+    pub fn beside(to: Selection, context_mode: Option<ContextMode>) -> Self {
+        let Selection { provider_id, account_id, model, effort, permission_mode: mode } = to;
+        let chosen = Chosen { profile_id: CONVERSATION.into(), provider_id, account_id, model, effort, speed: None };
         Self { id: ThreadId::new(), chosen, context_mode, mode, own: None, place: None }
     }
 }
@@ -198,6 +188,7 @@ pub fn born(
         speed: chosen.speed,
         permission_mode: mode,
         incognito_parent: parent.incognito,
+        parent_is_bot: is_here && parent.agent_session_id.is_some(),
         branch,
         context_mode,
         ..threads::blank(tx.now, &account, cwd)

@@ -12,7 +12,7 @@ use super::{
     send::FRESH,
 };
 use crate::{
-    App,
+    App, contacts,
     error::{Result, refuse},
     group::{self, Member, ask, links},
     letters, projects,
@@ -75,7 +75,7 @@ pub fn letter(tx: &Tx, from: &Thread, to: Address, text: String) -> Result<Lette
     Ok(Letter { to, to_title, to_machine: machine, status: LetterStatus::Queued, ..letter })
 }
 
-/// Everything that waits for a machine or a contact, or for a reader there, the oldest first.
+/// Everything that waits for a machine or for a reader there, or for a contact, the oldest first.
 pub fn waiting(db: &Db, machine: &str) -> Result<Vec<Letter>> {
     let open = "WHERE status IN ('queued', 'received', 'uncertain') AND data ->> '$.to.coreId' = ?1 ORDER BY seq";
     let mut all = letters::all(db, open, [machine])?;
@@ -188,7 +188,7 @@ pub fn settle(tx: &mut Tx) -> Result<()> {
     let open = "WHERE status IN ('queued', 'received', 'uncertain') ORDER BY seq";
     let is_out = |tx: &Tx, letter: &Letter| {
         let mut ends = [&letter.from.core_id, &letter.to.core_id].into_iter().filter(|id| *id != HERE);
-        letter.contact.is_none() && ends.any(|id| links::machine(tx, id).is_err())
+        !contacts::is_outside(letter) && ends.any(|id| links::machine(tx, id).is_err())
     };
     for letter in letters::all(tx, open, [])? {
         if letter.from.core_id != HERE

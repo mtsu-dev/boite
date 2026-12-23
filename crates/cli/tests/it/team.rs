@@ -130,9 +130,13 @@ async fn children_run_on_what_the_owner_allows() {
 #[tokio::test]
 async fn a_model_that_is_gone_goes_on_in_what_a_conversation_starts() {
     let folder = Folder::new();
-    let core = alone(&folder).await;
-    let parent = core.thread(&folder).await;
+    folder.offers("pair", &["former", "latter"]);
+    let core = Core::start(&folder).await;
+    let parent = core.thread_with(&folder, "pair").await;
     core.change(parent.id, json!({ "model": "former", "effort": "high", "speed": "fast" })).await;
+    core.stop().await;
+    folder.offers("pair", &["latter"]);
+    let core = Core::start(&folder).await;
     let child = json!({ "threadId": parent.id, "task": "x", "requestId": "child" });
     let other = json!({ "threadId": parent.id, "project": parent.project_id, "prompt": "x", "requestId": "other" });
     let made =
@@ -143,7 +147,7 @@ async fn a_model_that_is_gone_goes_on_in_what_a_conversation_starts() {
         assert_eq!((model.as_deref(), effort.as_deref(), own.as_deref()), (Some("former"), Some("high"), speed));
     }
     let named = |mut asked: Value| {
-        (asked["model"], asked["requestId"]) = ("echo/former".into(), "named".into());
+        (asked["model"], asked["requestId"]) = ("pair/former".into(), "named".into());
         asked
     };
     let refusals = [
@@ -151,7 +155,7 @@ async fn a_model_that_is_gone_goes_on_in_what_a_conversation_starts() {
         core.refused::<SpawnThread>(named(other)).await.message,
     ];
     for why in refusals {
-        assert!(why.starts_with("model: no installed model matches \"echo/former\""), "{why}");
+        assert!(why.starts_with("model: no installed model matches \"pair/former\""), "{why}");
     }
 }
 
@@ -291,6 +295,8 @@ async fn an_agent_leads_its_team_from_a_terminal() {
         "delegate wait x",
         "delegate spawn conversation as before",
     ];
+    // The question of its child, which it is told of once it is done.
+    core.hear::<Finished>(|event| event.0.thread_id == parent).await;
     let said = core.answer(parent, &alone(&lines)).await;
     for expected in [
         "\nIt goes on with that answer.\nstate: result_available\ntimed out: no\n",

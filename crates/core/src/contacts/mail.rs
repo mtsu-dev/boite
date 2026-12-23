@@ -59,6 +59,7 @@ pub fn letter(tx: &mut Tx, from: &Thread, to: Address, text: String, origin: Ori
         to_title: to.thread_id.to_string(),
         to_machine: known.name.clone(),
         contact: Some(outside(&known)),
+        status: LetterStatus::Queued,
         to,
         expires_at,
         ..letter
@@ -119,8 +120,9 @@ pub fn card(db: &Db, app: &App, thread: &Thread) -> Result<Correspondent> {
 
 /// The contact is gone: nothing goes to it any more.
 pub fn forget(tx: &mut Tx, contact: &str) -> Result<()> {
-    let waiting = mail::waiting(tx, contact)?;
-    waiting.iter().try_for_each(|letter| letters::reject(tx, letter, super::GONE))
+    let mut unread = mail::waiting(tx, contact)?;
+    unread.retain(|letter| letter.status != LetterStatus::Uncertain);
+    unread.iter().try_for_each(|letter| letters::reject(tx, letter, super::GONE))
 }
 
 /// Who a contact says is there, under the name this owner gave it, and with no more words than a card has.

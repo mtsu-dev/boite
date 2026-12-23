@@ -1,7 +1,7 @@
 //! The process of the test agent: it does what its prompts say, one step after the other.
 
 use super::{
-    BARE, Input, Output, SESSION, TOLD,
+    BARE, Input, LEFT, Output, SESSION, TOLD,
     prompt::{Step, aside, passed, spoken, steps},
     shapes::{call, commands, shown, tasks},
     speech::{PACE, Said},
@@ -11,6 +11,7 @@ use api::{
     messages::{Tool, ToolStatus},
     providers::Model,
     questions::QuestionOption,
+    threads::BackgroundState,
 };
 use serde_json::{Value, json};
 use std::{
@@ -55,6 +56,7 @@ pub fn run() {
         answers: VecDeque::new(),
         crowded: 0,
         leave: None,
+        quits: false,
         linger: Duration::ZERO,
     };
     let bare = env::var_os(BARE).is_some();
@@ -83,12 +85,20 @@ pub fn run() {
             Input::Add { message, .. } => message.into_iter().for_each(|message| say(&Output::Untold(message))),
             Input::Answer(_) | Input::Interrupt => {}
         }
-        if let Some((time, text, wakes)) = agent.leave.take() {
+        if agent.quits {
+            return;
+        }
+        if let Some((time, left)) = agent.leave.take() {
             sleep(time);
+            let text = match left {
+                Left::Says(text) => text,
+                Left::Ends(state) => {
+                    say(&Output::Over { id: LEFT.into(), state });
+                    say(&Output::Left(None));
+                    continue;
+                }
+            };
             say(&Output::Left(None));
-            if !wakes {
-                continue;
-            }
             // It takes a moment to look at what that gave, and is gone if its input was closed meanwhile.
             match agent.inputs.recv_timeout(LOOKS) {
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -100,6 +110,14 @@ pub fn run() {
         }
     }
     sleep(agent.linger);
+}
+
+/// What comes of what it left running.
+enum Left {
+    /// It says so in a turn of its own.
+    Says(String),
+    /// Nothing is said of it, however it ended.
+    Ends(BackgroundState),
 }
 
 pub struct Agent {
@@ -118,8 +136,10 @@ pub struct Agent {
     answers: VecDeque<Option<String>>,
     /// How many of its turns there was no room for.
     crowded: u32,
-    /// What it does once it has answered.
-    leave: Option<(Duration, String, bool)>,
+    /// What it leaves running once it has answered, for how long, and what comes of it.
+    leave: Option<(Duration, Left)>,
+    /// It ends once it has answered.
+    quits: bool,
     linger: Duration,
 }
 
@@ -179,12 +199,17 @@ impl Agent {
             "/slow" => self.pace = Some(millis(100)),
             "/pause" => self.pause(millis(0))?,
             "/linger" => self.linger = millis(100),
-            "/leave" | "/drop" => {
+            "/leave" | "/drop" | "/forget" => {
                 let (time, text) = rest.split_once(' ').unwrap_or((rest, ""));
                 say(&Output::Left(Some(text.into())));
-                let time = Duration::from_millis(time.parse().unwrap_or(100));
-                self.leave = Some((time, text.into(), directive == "/leave"));
+                let left = match directive {
+                    "/leave" => Left::Says(text.into()),
+                    "/drop" => Left::Ends(BackgroundState::Error),
+                    _ => Left::Ends(BackgroundState::Completed),
+                };
+                self.leave = Some((Duration::from_millis(time.parse().unwrap_or(100)), left));
             }
+            "/quit" => self.quits = true,
             "/fail" => return Err(Output::Failed(rest.into())),
             "/busy" => return Err(Output::Busy(rest.into())),
             "/crowded" if self.crowded < rest.parse().unwrap_or(1) => {
@@ -192,10 +217,11 @@ impl Agent {
                 return Err(Output::Busy("Selected model is at capacity. Please try a different model.".into()));
             }
             "/limit" => return Err(Output::Limit(Time::now().0 + rest.parse::<i64>().unwrap_or(0))),
-            "/lose" if number == 0 => return Err(Output::Lost),
+            "/lose" if number == 0 || env::var_os(SESSION).is_some() => return Err(Output::Lost),
             "/signout" => return Err(Output::SignedOut),
             "/notice" => say(&Output::Notice(rest.into())),
             "/suggest" => say(&Output::Suggest(rest.into())),
+            "/cached" => say(&Output::Cached(rest.parse().unwrap_or(0))),
             "/context" => self.fills(rest.parse().unwrap_or(0)),
             "/compact" => {
                 let (before, after) = COMPACTED;

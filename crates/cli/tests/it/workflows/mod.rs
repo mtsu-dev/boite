@@ -279,7 +279,7 @@ async fn a_step_whose_work_ended_without_waking_it_is_asked_for_its_result() {
     let mut core = start(&folder).await;
     let thread = core.thread(&folder).await.id;
     let steps = json!([
-        { "id": "build", "task": "/drop 50 the build\nit is on its way" }, { "id": "ship", "task": "{{build}}" },
+        { "id": "build", "task": "/forget 50 the build\nit is on its way" }, { "id": "ship", "task": "{{build}}" },
     ]);
     let run = run(&core, thread, steps).await;
     let is_over =

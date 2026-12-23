@@ -8,6 +8,7 @@
 //! share [`rpc`].
 
 pub mod acp;
+mod cache;
 pub mod claude;
 pub mod codex;
 mod command;
@@ -24,7 +25,7 @@ mod writing;
 
 pub use command::{Attachment, Command, Prompt, Reply};
 pub use deeds::describe;
-pub use event::{About, Ask, Background, Event, Failure, Out, Outcome, PartEvent};
+pub use event::{About, Ask, Background, Cached, Event, Failure, Out, Outcome, PartEvent};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use session::{Env, Launch, Server, Session, TOKEN};
@@ -41,6 +42,13 @@ pub trait Codec: Send {
     fn adapt(&mut self, from: &Session, to: &Session, out: &mut Out) -> bool {
         let _ = (from, to, out);
         false
+    }
+
+    /// The same in the middle of a turn, for its effort, its speed and its permissions. Gives what the rest of the turn is
+    /// on: `from`, with as much of `to` as the agent takes on the way.
+    fn adapt_now(&mut self, from: &Session, to: &Session, out: &mut Out) -> Session {
+        let _ = (to, out);
+        from.clone()
     }
 
     /// Whether the agent hears a [`Command::Interrupt`] now. One that does not is ended instead.
@@ -87,6 +95,14 @@ impl Protocol {
             Self::Claude | Self::Codex | Self::Echo => true,
             // Nothing in it takes the tools from an agent.
             Self::Acp | Self::Muse => false,
+        }
+    }
+
+    /// Whether it opens a conversation before anybody asks something in it.
+    pub fn starts_ahead(self) -> bool {
+        match self {
+            Self::Acp | Self::Claude | Self::Codex | Self::Muse => true,
+            Self::Echo => false,
         }
     }
 

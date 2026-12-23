@@ -3,10 +3,12 @@
 mod background;
 mod opened;
 mod row;
+mod shape;
 
 pub use background::*;
 pub use opened::*;
 pub use row::*;
+pub use shape::*;
 
 use crate::{
     AccountId,
@@ -14,8 +16,9 @@ use crate::{
     DEVICE, Done, Json, OWNER, ProjectId, ThreadId, Time,
     call::{events, methods},
     context::Asked,
+    messages::Channels,
     none,
-    rules::given,
+    rules::{SomeId, given, here},
     turns::Turn,
 };
 use serde::{Deserialize, Serialize};
@@ -67,7 +70,9 @@ methods! {
     Stats = "threads.stats" (ThreadParams) -> StatsAnswer, DEVICE;
     /// A conversation and its first prompt, for a command line that knows a project and little else.
     CreateFromPrompt = "threads.createFromPrompt" (FromPromptParams) -> FromPrompt, OWNER;
-    Subscribe = "threads.subscribe" (ThreadParams) -> Done, DEVICE;
+    /// The instructions and the tools that its agent was last asked with.
+    GetShape = "threads.agentShape" (ThreadParams) -> AgentShape, OWNER;
+    Subscribe = "threads.subscribe" (SubscribeParams) -> Done, DEVICE;
     Unsubscribe = "threads.unsubscribe" (ThreadParams) -> Done, DEVICE;
     /// What its agent read of other people is fine: it goes on, with all the tools it had.
     TrustContactHistory = "threads.trustContactHistory" (ThreadParams) -> Done, OWNER;
@@ -77,6 +82,15 @@ methods! {
 #[serde(rename_all = "camelCase")]
 pub struct ThreadParams {
     pub thread_id: ThreadId,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscribeParams {
+    pub thread_id: ThreadId,
+    /// What the client hears of the messages that are written there. Without it, everything.
+    #[serde(default, skip_serializing_if = "none")]
+    pub channels: Option<Channels>,
 }
 
 /// Of one conversation, or of all.
@@ -98,7 +112,7 @@ pub struct ListParams {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ChangesParams {
-    #[serde(default, skip_serializing_if = "none")]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "here")]
     pub since: Option<Cursor>,
     /// For a client that reads a long list in pages.
     #[serde(default, skip_serializing_if = "none")]
@@ -117,7 +131,7 @@ pub enum ListPage {
 /// A place in the history of the list. It is worth something only with the journal that gave it: `run` names that one.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Cursor {
-    pub run: String,
+    pub run: SomeId,
     pub seq: u64,
 }
 
@@ -168,6 +182,9 @@ pub struct CreateParams {
     pub incognito: bool,
     #[serde(default, skip_serializing_if = "none")]
     pub context: Option<Asked>,
+    /// A client that lost the answer asks again under the same id, and gets the conversation that it made.
+    #[serde(default, skip_serializing_if = "none")]
+    pub client_request_id: Option<String>,
     /// The caller hears its events at once, without opening it.
     #[serde(default)]
     pub subscribe: bool,
@@ -200,6 +217,9 @@ pub struct UpdateParams {
     pub speed: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "none")]
     pub permission_mode: Option<PermissionMode>,
+    /// Refuses to move to an account that would have to be told the whole conversation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub require_saved_session: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -250,6 +270,11 @@ pub struct FromPromptParams {
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub speed: Option<String>,
+    /// In a new worktree of the project.
+    #[serde(default, skip_serializing_if = "none")]
+    pub worktree: Option<bool>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub context: Option<Asked>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -272,6 +297,7 @@ pub struct PinParams {
 #[serde(rename_all = "camelCase")]
 pub struct SnoozeParams {
     pub thread_id: ThreadId,
+    /// `null` brings it back now.
     pub until: Option<Time>,
 }
 

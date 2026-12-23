@@ -57,6 +57,11 @@ pub fn is_stopping(db: &Db, thread: ThreadId) -> Result<bool> {
     Ok(db.one::<i64>(told, [thread])?.is_some())
 }
 
+/// Ends what the agent of a conversation left running.
+pub fn stop_background(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    if tx.get::<Thread>(thread)?.background_work.is_some() { tell(tx, thread, &Command::Interrupt) } else { Ok(()) }
+}
+
 /// A turn that waits to begin does not.
 pub fn drop_queued(tx: &mut Tx, turn: TurnId) -> Result<()> {
     end(tx, turn, End::Said(Outcome::Stopped), None)

@@ -22,7 +22,7 @@ use crate::{
     letters, messages,
     requests::Request,
     router::Routes,
-    store::{Db, Row, Tx, View},
+    store::{Db, Document, Row, Tx, View},
     team,
     timers::{self, Timer},
     turns,
@@ -39,6 +39,7 @@ use api::{
     turns::{Operation, Turn, TurnStatus},
 };
 use salon::{blank, post, posts};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// What the name of a letter that ends a round starts with.
@@ -71,6 +72,16 @@ pub fn routes(routes: &mut Routes) {
         let by = if tx.caller.is_agent() { "the agent that started it" } else { "the user" };
         stop(tx, council, &format!("Stopped by {by}."))
     });
+}
+
+/// By salon: whether its last round was asked for between two turns of the conversation that started it. The time this one
+/// rested is no part of what the round took.
+#[derive(Default, Serialize, Deserialize)]
+struct AtRest(bool);
+
+impl Document for AtRest {
+    const NAME: &'static str = "council";
+    type Id = ThreadId;
 }
 
 impl Row for Council {
@@ -297,17 +308,24 @@ fn stop(tx: &mut Tx, mut council: Council, why: &str) -> Result<Council> {
     perform(tx, &mut council, acts, None)
 }
 
-/// Takes over a council of the core before this one, with its own among `said`. No round of it goes on here.
-pub fn take_over(tx: &mut Tx, mut council: Council, said: &[Post], why: &str) -> Result<()> {
+/// Takes over a council of the core before this one, with its own among `said`. If there is a reason `why`, no round of it
+/// goes on here. Whoever has not heard of one that ended before `old` never will.
+pub fn take_over(tx: &mut Tx, mut council: Council, said: &[Post], why: Option<&str>, old: Time) -> Result<()> {
     tx.execute("DELETE FROM posts WHERE council = ?1", [council.id])?;
     for one in said.iter().filter(|one| one.council_id == council.id) {
         post(tx, one.clone())?;
     }
-    if council.status == Status::Running {
-        advance::stop(&mut council, why, tx.now);
-        post(tx, blank(tx, &council, SYSTEM, why.into()))?;
+    let is_open = council.status == Status::Running;
+    match (why, council.round_deadline) {
+        _ if !is_open => {}
+        (Some(why), _) => {
+            advance::stop(&mut council, why, tx.now);
+            post(tx, blank(tx, &council, SYSTEM, why.into()))?;
+        }
+        (None, Some(at)) => timers::set(tx, &Timer::Round(council.id), at)?,
+        (None, None) => {}
     }
-    council.delivered = true;
+    council.delivered |= why.is_some() || !is_open && council.updated_at < old;
     tx.put(&council)
 }
 
@@ -372,6 +390,20 @@ fn again(tx: &mut Tx, asked: AgainParams) -> Result<Council> {
     if let Some(changes) = &changes {
         post(tx, Post { round: round + 1, ..blank(tx, &council, AUTHOR, changes.clone()) })?;
     }
+    begin(tx, council, changes.as_deref().filter(|_| asked.send_changes))
+}
+
+/// Has every member review, with what changed since the last round.
+fn begin(tx: &mut Tx, mut council: Council, changes: Option<&str>) -> Result<Council> {
+    AtRest(turns::is_free(tx, council.parent_thread_id)?).put(tx, council.salon_thread_id)?;
     let acts = advance::begin(&mut council, tx.now);
-    perform(tx, &mut council, acts, changes.as_deref().filter(|_| asked.send_changes))
+    perform(tx, &mut council, acts, changes)
+}
+
+/// Whether a letter is the report of a round that was asked for while its conversation had nothing to do.
+pub fn answers_anew(db: &Db, letter: &Letter) -> Result<bool> {
+    match letter.from.thread_id.thread() {
+        Some(salon) if letter.id.starts_with(LETTER) => Ok(AtRest::of(db, salon)?.0),
+        _ => Ok(false),
+    }
 }

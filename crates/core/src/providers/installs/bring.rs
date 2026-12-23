@@ -30,7 +30,7 @@ pub fn check_room(name: &str, install: &Install, part: &Path) -> Result<()> {
     let unpacked: u64 = install.files.iter().map(|file| file.bytes).sum();
     let needed = (install.archive_bytes + unpacked + MARGIN).saturating_sub(there);
     match part.parent().and_then(host::room) {
-        Some(room) if room < needed => refuse!(
+        Some((room, _)) if room < needed => refuse!(
             "{name} needs {} MB on this disk, and {} are free. Make some room, then try again.",
             needed / 1_000_000,
             room / 1_000_000

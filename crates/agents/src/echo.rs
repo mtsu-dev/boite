@@ -5,19 +5,20 @@
 //! `/ask <question>` waits for an answer, `/allow <command>` for a permission, `/slow <ms>` goes word by word with that
 //! pause between two, `/think <text>` thinks aloud, `/tasks <one>; <two>` lists what is to be done, the first of it
 //! done, `/suggest <text>` says what could be asked next, `/context <tokens>` how full its window is, `/used <percent>`
-//! how much of its plan is used, `/wake <seconds> <prompt>` asks to be woken, `/told <text>` says what it was started
-//! with before the text, `/run <command>` says what that command prints, and `/shell <line>` what a shell makes of that
-//! line. With `/say <text>` the rest is not repeated: the last such text is the answer. A prompt that begins with
-//! `/shout ` is said in capitals.
+//! how much of its plan is used, `/cached <seconds>` for how long its provider keeps the turn, `/wake <seconds>
+//! <prompt>` asks to be woken, `/told <text>` says what it was started with before the text, `/run <command>` says what
+//! that command prints, and `/shell <line>` what a shell makes of that line. With `/say <text>` the rest is not
+//! repeated: the last such text is the answer. A prompt that begins with `/shout ` is said in capitals.
 //!
 //! It takes what is added to its turn, and repeats it once it is done with what it does. `/hear` waits for that. With
-//! `/deaf` it takes it too, and gives it back. With `/alone` it takes nothing.
+//! `/deaf` it takes it too, and gives it back. With `/alone` it takes nothing, nor other
+//! permissions, before its turn ends.
 //!
 //! It fails with `/fail <message>`, `/busy <message>`, `/limit <ms until the reset>` or `/signout`, and with `/lose`
 //! for want of the conversation, unless it is told what was said in it before. After its answer, `/leave <ms> <text>`
-//! keeps something running for that long, then says the text in a turn of its own, `/drop <ms> <text>` does and then
-//! says nothing of it, and `/linger <ms>` takes that long to leave once its input is closed. It offers the models of `BOITE_ECHO_MODELS`, and pauses for `BOITE_ECHO_PACE`
-//! between words when nobody says `/slow`.
+//! keeps something running for that long, then says the text in a turn of its own. With `/drop <ms> <text>` that fails
+//! and it says nothing, with `/forget <ms> <text>` that ends well and it says nothing either, `/quit` ends it, and `/linger <ms>` takes that long to leave once its input is closed. It offers
+//! the models of `BOITE_ECHO_MODELS`, and pauses for `BOITE_ECHO_PACE` between words when nobody says `/slow`.
 //!
 //! A prompt that quotes `"/pass <text>"` as JSON, as those of a pass over the memory of a mochi quote what was said, is
 //! answered with that text. A `~` in it is left out of the answer, which may so quote words that nobody said.
@@ -36,7 +37,10 @@ mod speech;
 
 pub use agent::run;
 
-use crate::{About, Ask, Attachment, Background, Codec, Command, Event, Failure, Launch, Out, Outcome, Reply, Session};
+use crate::{
+    About, Ask, Attachment, Background, Cached, Codec, Command, Event, Failure, Launch, Out, Outcome, Reply, Session,
+    cache,
+};
 use api::{
     accounts::{Limits, Window},
     messages::{Part, Tool, Trigger},
@@ -53,6 +57,8 @@ use std::path::Path;
 const BARE: &str = "BOITE_ECHO_BARE";
 /// The instructions it is started with.
 const TOLD: &str = "BOITE_ECHO_TOLD";
+/// The one thing it can leave running.
+const LEFT: &str = "echo-left";
 /// The name of the conversation it goes on with.
 const SESSION: &str = "BOITE_ECHO_SESSION";
 /// Set for a mochi, whose first prompts are long: it says a text in fewer pieces.
@@ -150,6 +156,8 @@ enum Output {
     Lost,
     SignedOut,
     Stopped,
+    /// How long its cache lives after this turn, in seconds.
+    Cached(u32),
     Done {
         words: u64,
     },
@@ -190,6 +198,9 @@ pub struct Echo {
     /// It does what it wants without asking.
     #[serde(default)]
     trusted: bool,
+    /// How long the cache of this turn lives, when its prompt says it.
+    #[serde(default)]
+    cached: Option<u32>,
 }
 
 const WINDOW: Option<u64> = Some(2000);
@@ -234,6 +245,10 @@ impl Codec for Echo {
             }
             Output::Tasks(tasks) => Event::Tasks(tasks),
             Output::Suggest(text) => Event::Suggestion(text),
+            Output::Cached(seconds) => {
+                self.cached = Some(seconds);
+                return;
+            }
             Output::Context(tokens) => Event::Context { tokens, window: WINDOW },
             Output::Used(used_percent) => {
                 let window = Window {
@@ -257,7 +272,7 @@ impl Codec for Echo {
             Output::Left(work) => Event::Background(
                 work.into_iter()
                     .map(|description| Background {
-                        id: "echo-left".into(),
+                        id: LEFT.into(),
                         kind: BackgroundKind::Shell,
                         description,
                         tool_id: None,
@@ -291,6 +306,8 @@ impl Codec for Echo {
                 if !self.counted {
                     out.event(self.usage(words));
                 }
+                let seconds = self.cached.take().unwrap_or(cache::ANTHROPIC.seconds);
+                out.event(Event::Cached(Some(Cached { seconds, ..cache::ANTHROPIC })));
                 Event::Done(Outcome::Done)
             }
         };
@@ -343,6 +360,14 @@ impl Codec for Echo {
         Session { permission_mode, effort, speed, ..from.clone() } == *to
     }
 
+    fn adapt_now(&mut self, from: &Session, to: &Session, _: &mut Out) -> Session {
+        if !self.hears {
+            return from.clone();
+        }
+        self.trusted = trusts(to);
+        to.clone()
+    }
+
     fn steers(&self) -> bool {
         self.hears
     }
@@ -382,7 +407,8 @@ mod tests {
         echo.line(r#"{"done":{"words":2}}"#, &mut out);
         let usage = Usage { input_tokens: 2, output_tokens: 2, ..Usage::default() };
         let point = Event::Session { id: String::new(), resume_at: Some("turn-1".into()) };
-        let said = [Event::Text("one ".into()), point, Event::Usage(usage), Event::Done(Outcome::Done)];
+        let cached = Event::Cached(Some(cache::ANTHROPIC));
+        let said = [Event::Text("one ".into()), point, Event::Usage(usage), cached, Event::Done(Outcome::Done)];
         assert_eq!(out.events, said);
     }
 }

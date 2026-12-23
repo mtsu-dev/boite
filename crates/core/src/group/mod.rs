@@ -31,7 +31,7 @@ pub use join::{ROUTE as JOIN, unknown, welcome};
 pub use notify::{away, forward, subscribed};
 pub use roster::{Member, Roster};
 pub use tickets::enter;
-pub use visits::{call, visit};
+pub use visits::{call, has_answered, visit};
 
 use crate::{
     App, Caller, contacts, devices,

@@ -58,9 +58,7 @@ async fn letters_that_wait_together_are_read_four_at_a_time_in_their_order() {
     assert_eq!((&last["status"], &last["to"]["threadId"]), (&json!("received"), &json!(child)));
     assert_eq!((&last["from"]["project"], &last["toProject"]), (&json!("project"), &json!("project")));
     core.allow(asked.id).await;
-    for _ in 0..3 {
-        core.hear::<Finished>(|event| event.0.thread_id == child).await;
-    }
+    soon("all are read", async || batches(&core, child).await.len() == 2).await;
     let texts: Vec<Vec<_>> = batches(&core, child).await.iter().map(|batch| batch.iter().map(text).collect()).collect();
     assert_eq!(texts, [&said[..4], &said[4..]]);
 }
@@ -76,10 +74,10 @@ async fn a_letter_whose_turn_failed_is_not_told_again() {
     let parent = core.thread(&folder).await.id;
     let child = spawn(&core, parent, "/allow rest\nthe port is 8080").await;
     let asked = core.hear::<Requested>(|_| true).await.0;
-    core.turn(parent, "/fail out of credit").await;
+    core.turn(parent, "go on\n/fail out of credit").await;
     core.allow(asked.id).await;
     core.hear::<Finished>(|event| event.0.thread_id == child).await;
-    core.turn(parent, "/fail still out of credit").await;
+    core.turn(parent, "go on\n/fail still out of credit").await;
     let unsure = letters(&core, parent).await.remove(0);
     assert_eq!(unsure.status, LetterStatus::Uncertain, "its agent may have read it");
     assert!(unsure.error.is_some());
@@ -184,7 +182,8 @@ async fn letters_wait_again_when_the_turn_they_were_for_never_begins() {
     let off = (LetterStatus::Rejected, Some("Coordination disabled".to_string()));
     assert_eq!((states(&core).await, queued(&core).await), (vec![off; 2], 0));
     fs::write(folder.path().join("go"), "").unwrap();
-    assert!(core.messages(reader).await.is_empty(), "nothing of it was told");
+    let said = core.messages(reader).await;
+    assert!(said.is_empty(), "nothing of it was told: {said:?}");
 }
 
 #[tokio::test]

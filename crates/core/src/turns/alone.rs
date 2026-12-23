@@ -2,12 +2,12 @@
 //! to be [woken](wake), or because a goal or a loop [is not over](go_on_alone).
 
 use super::{
-    active, asked, check, check_images, has_running, new_turn, pump, review, run::Run, running, say, shown_last,
+    active, asked, check, check_images, clock, has_running, new_turn, pump, review, run::Run, running, say, shown_last,
     started, stop,
 };
 use crate::{
     error::Result,
-    goals,
+    goals, import,
     letters::{self, Mail},
     messages, moves,
     store::Tx,
@@ -17,9 +17,9 @@ use crate::{
 };
 use agents::{Command, Prompt};
 use api::{
-    ThreadId, Time, TurnId,
+    MessageId, ThreadId, Time, TurnId,
     activity::ActivityTurn,
-    messages::{Attachment, Part, Role, Text},
+    messages::{Attachment, Head, MessageState, Part, Role, Text},
     threads::{Thread, Wake},
     turns::{Operation, Turn, TurnStatus},
 };
@@ -29,7 +29,7 @@ use std::time::Duration;
 /// The call an agent makes to be woken.
 pub const WAKE: &str = "ScheduleWakeup";
 /// How long an agent that still runs has to wake by itself, or to go on once what it left running is over.
-pub const GRACE: Duration = Duration::from_secs(30);
+const GRACE: Duration = Duration::from_secs(30);
 
 /// Writes a turn whose first words are not a person's.
 pub fn add(tx: &mut Tx, thread: ThreadId, operation: Operation, text: String, label: &str) -> Result<Turn> {
@@ -53,10 +53,12 @@ pub fn begin_with(tx: &mut Tx, thread: &Thread, brief: Text) -> Result<()> {
     pump(tx, thread.id)
 }
 
-/// A line of the core in a conversation, under what was last said in it.
-pub fn note(tx: &mut Tx, thread: ThreadId, line: Part) -> Result<()> {
-    let Some(turn) = shown_last(tx, thread)? else { return Ok(()) };
-    say(tx, &turn, Role::System, &[line]).map(drop)
+/// A line of the core in a conversation, under what was last said in it. Before anything was, it is under no turn that
+/// there is.
+pub fn note(tx: &mut Tx, thread_id: ThreadId, line: Part) -> Result<()> {
+    let turn_id = shown_last(tx, thread_id)?.map_or_else(TurnId::new, |turn| turn.id);
+    let (role, state, created_at) = (Role::System, MessageState::Complete, tx.now);
+    messages::add(tx, Head { id: MessageId::new(), thread_id, turn_id, role, state, created_at }, &[line]).map(drop)
 }
 
 /// Has an agent go on when nothing else runs.
@@ -104,7 +106,7 @@ pub fn stop_own(tx: &mut Tx, thread: ThreadId, own: ActivityTurn) -> Result<()> 
 /// turn of its own once it is free. What a workflow has to say comes first, in a turn that names it, then the
 /// [jobs](wakes) that ended.
 pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    if moves::is_held(tx, thread)? && !has_running(tx, thread)? {
+    if moves::is_held(tx, thread)? && !has_running(tx, thread)? || import::holds(tx, thread)? {
         return Ok(());
     }
     if active(tx, thread)?.is_empty()
@@ -122,12 +124,14 @@ pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     }
     let reader = tx.get::<Thread>(thread)?;
     // One that waits to try again will read them after that.
+    let is_new = clock::is_new(tx, &reader)?;
     if reader.retry.is_none()
         && let Some(Mail { said, letters }) = letters::take(tx, &reader, true)?
     {
         let is_family = letters.iter().any(letters::is_family);
-        let turn =
-            new_turn(&reader, tx.now, Some(if is_family { Operation::Delegation } else { Operation::Coordination }));
+        let operation = if is_family { Operation::Delegation } else { Operation::Coordination };
+        let mut turn = new_turn(&reader, tx.now, Some(operation));
+        turn.execution.opens_request = is_new.then_some(true);
         let message = say(tx, &turn, Role::System, &[Part::Text(said)])?;
         tx.put(&turn)?;
         letters::give(tx, &reader, &letters, message)?;

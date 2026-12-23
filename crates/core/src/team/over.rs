@@ -26,7 +26,7 @@ pub fn look(tx: &mut Tx, id: ThreadId) -> Result<()> {
     let is_there = |child: &Thread| child.parent_thread_id.is_some() && !child.archived;
     let Some(child) = tx.find::<Thread>(id)?.filter(is_there) else { return Ok(()) };
     say_aloud(tx, &child)?;
-    if is_over(tx, &child)? { threads::put_away(tx, &child) } else { Ok(()) }
+    if is_over(tx, &child)? { threads::finish(tx, &child) } else { Ok(()) }
 }
 
 fn is_over(db: &Db, child: &Thread) -> Result<bool> {
@@ -39,7 +39,7 @@ fn is_over(db: &Db, child: &Thread) -> Result<bool> {
         return Ok(false);
     }
     let Given { step, council, pass, kept, .. } = Given::of(db, child.id)?;
-    let last = turns::last_of_task(db, child.id)?;
+    let last = turns::last_work(db, child.id)?;
     let is_kept = kept.is_some() && kept >= last.as_ref().and_then(|turn| turn.finished_at);
     // A letter that it has yet to read is more work.
     if pass || is_kept || letters::is_awaited(db, "reader", child.id)? {

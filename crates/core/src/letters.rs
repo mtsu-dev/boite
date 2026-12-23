@@ -121,10 +121,10 @@ pub fn take_over(tx: &mut Tx, letter: &Letter) -> Result<()> {
 
 /// The first of them says when the next is old enough to go.
 fn keep_tidy(tx: &mut Tx, letter: &Letter) -> Result<()> {
-    if is_family(letter) || timers::is_set(tx, &Timer::Mail)? {
+    if is_family(letter) || timers::is_set(tx, &Timer::OldLetters)? {
         return Ok(());
     }
-    timers::set(tx, &Timer::Mail, letter.created_at + KEPT)
+    timers::set(tx, &Timer::OldLetters, letter.created_at + KEPT)
 }
 
 /// Forgets the letters that were done with long ago. Those of a family stay: they say what a parent was told.
@@ -136,7 +136,7 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
     let Some(oldest) = tx.one::<Option<Time>>(next, [NEVER])?.flatten() else { return Ok(()) };
     // One that still waits is no reason to look at every moment.
     let soon = tx.now + Duration::from_secs(24 * 60 * 60);
-    timers::set(tx, &Timer::Mail, soon.max(oldest + KEPT))
+    timers::set(tx, &Timer::OldLetters, soon.max(oldest + KEPT))
 }
 
 /// What a conversation wrote to one of another machine that has yet to hear of it, the oldest first.

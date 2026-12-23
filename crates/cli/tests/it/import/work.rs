@@ -103,10 +103,11 @@ async fn a_child_on_another_machine_and_its_parent_still_know_each_other() {
     let more = json!({ "threadId": guest, "task": "more", "requestId": "3" });
     let why = core.refused::<team::Spawn>(more).await;
     assert!(why.message.contains("one level"), "{}", why.message);
+    core.stop().await;
 }
 
 /// A run of one step, which `child` works on.
-fn started_a_run(before: &Before, parent: ThreadId, child: ThreadId) {
+pub(super) fn started_a_run(before: &Before, parent: ThreadId, child: ThreadId) {
     let run = "wfr_00000000000000000001";
     let step = json!({ "id": "build", "task": "build it" });
     let one = json!({ "key": "build", "index": null, "label": "", "threadId": child, "providerId": null, "model": null,
@@ -288,4 +289,5 @@ async fn a_conversation_that_left_leads_where_it_went() {
     assert_eq!(row(gone)["machineMove"], left);
     assert_eq!(row(going)["machineMove"]["status"], "failed");
     assert_eq!(row(came)["moveNote"], note);
+    core.stop().await;
 }

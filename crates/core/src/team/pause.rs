@@ -1,6 +1,6 @@
 //! Stopping a team and letting it go on. A pause says who made it, and so who may lift it.
 
-use super::{ask_final, changed, child, children, far, is_at_work, is_child, near, put_config};
+use super::{changed, child, children, far, is_at_work, is_child, near, put_config};
 use crate::{
     Caller, council,
     error::{Result, refuse},
@@ -87,7 +87,7 @@ pub fn let_read(tx: &mut Tx, root: ThreadId) -> Result<()> {
     for child in near(tx, root)? {
         turns::read_letters(tx, child.id)?;
         if matches!(child.background_wait, Some(BackgroundWait::Waiting { until: Some(at), .. }) if at <= tx.now) {
-            ask_final(tx, child.id)?;
+            turns::not_woken(tx, child.id)?;
         }
     }
     Ok(())

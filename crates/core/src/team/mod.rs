@@ -23,7 +23,7 @@ mod view;
 
 pub use asking::{asked, closed, count, permission, permission_waits, send};
 pub use chosen::{Chosen, choose_for};
-pub use ends::{ask_final, ended, recover, settle, work_ended};
+pub use ends::{ended, not_woken, recover, settle, wakes_by, work_ended};
 pub use guide::guide;
 pub use models::known;
 pub use over::{back, keep, look, sweep};

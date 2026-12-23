@@ -87,6 +87,11 @@ fn agrees(db: &Db, app: &App, id: &str) -> Result<bool> {
     Ok(app.group.peers.lock().get(id).is_some_and(|peer| peer.has.is_some() && peer.has == mine))
 }
 
+/// Whether a machine answered since this core started.
+pub fn has_answered(app: &App, id: &str) -> bool {
+    app.group.peers.lock().get(id).is_some_and(|peer| peer.address.is_some())
+}
+
 async fn tell(app: &'static App, member: &Member) -> Result<()> {
     let id = &member.card.core_id;
     if member.is_linked() {

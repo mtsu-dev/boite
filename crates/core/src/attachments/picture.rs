@@ -4,7 +4,11 @@ use crate::error::Result;
 use api::messages::Outline;
 use base64::prelude::{BASE64_STANDARD, Engine};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
-use std::{fs, io::Cursor, path::Path};
+use std::{
+    fs,
+    io::{Cursor, Read},
+    path::Path,
+};
 
 /// The longer side of the copy of an image that stands in its place until it is there.
 const BLUR: u32 = 16;
@@ -32,9 +36,30 @@ pub(super) fn opened(path: &Path) -> Option<(impl ImageDecoder, Orientation)> {
     Some((decoder, turn))
 }
 
+/// The size of a picture that is given as text.
+pub fn measure(data: &str) -> Option<(u32, u32)> {
+    // The start of a file says it. Only a photo may have a long description of itself first.
+    let start = |letters: usize| BASE64_STANDARD.decode(&data.as_bytes()[..data.len().min(letters)]).ok();
+    let read = |bytes: Vec<u8>| {
+        ImageReader::new(Cursor::new(&bytes)).with_guessed_format().ok()?.into_dimensions().ok().or_else(|| png(&bytes))
+    };
+    start(64 << 10).and_then(read).or_else(|| start(data.len()).and_then(read))
+}
+
+/// What the first field of a PNG says of its size, whatever is wrong with the rest.
+fn png(bytes: &[u8]) -> Option<(u32, u32)> {
+    let sizes = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")?;
+    let number = |at: usize| Some(u32::from_be_bytes(sizes.get(at..at + 4)?.try_into().ok()?));
+    Some((number(0)?, number(4)?)).filter(|(width, height)| *width > 0 && *height > 0)
+}
+
 /// The size an image is drawn at, and a blur of it.
 fn picture(path: &Path) -> Option<(u32, u32, Option<String>)> {
-    let (decoder, turn) = opened(path)?;
+    let Some((decoder, turn)) = opened(path) else {
+        let mut start = vec![];
+        fs::File::open(path).ok()?.take(24).read_to_end(&mut start).ok()?;
+        return png(&start).map(|(width, height)| (width, height, None));
+    };
     let (width, height) = decoder.dimensions();
     let blur = DynamicImage::from_decoder(decoder).ok().and_then(|image| {
         let (mut blur, mut png) = (image.thumbnail(BLUR, BLUR), Cursor::new(vec![]));

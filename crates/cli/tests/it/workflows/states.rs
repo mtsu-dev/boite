@@ -1,10 +1,10 @@
 //! A run that waits for somebody, or has done all it may, and what can be done to it and around it then.
 
 use super::{control, run, start, states, when};
-use crate::core::{Folder, commands, git, holds, repository, shown, soon};
+use crate::core::{Folder, commands, holds, shown, soon};
 use api::{
     threads::{BackgroundWait, Updated},
-    turns::{self, Finished},
+    turns,
     workflows::{RunStatus, StepStatus},
 };
 use serde_json::json;
@@ -19,8 +19,8 @@ async fn an_agent_is_not_done_while_its_run_is_at_work() {
         { "id": "build", "after": ["look"], "task": "build" },
     ]);
     let run = run(&core, thread, steps).await;
-    when(&mut core, &run, |run| !run.checkpoints_noticed.is_empty()).await;
-    core.hear::<Finished>(|event| event.0.thread_id == thread).await;
+    // Whoever started it by hand sees in the panel that it waits for them, so its agent is not told.
+    when(&mut core, &run, |run| run.nodes[0].status == StepStatus::Done).await;
 
     core.turn(thread, &commands(["thread done --now"])).await;
     assert!(!core.row(thread).await.archived);
@@ -61,11 +61,10 @@ async fn a_loop_that_ran_out_of_rounds_has_one_more_for_each_retry() {
 #[tokio::test]
 async fn what_a_step_left_running_ends_with_whoever_stops_it() {
     let folder = Folder::new();
-    let path = repository(&folder);
     let mut core = start(&folder).await;
     let thread = core.thread(&folder).await.id;
     let steps = json!([
-        { "id": "watch", "task": "/leave 600000 it passed\nit is on its way", "worktree": true },
+        { "id": "watch", "task": "/leave 600000 it passed\nit is on its way" },
         { "id": "end", "after": ["watch"], "task": "end" },
     ]);
     let run = run(&core, thread, steps).await;
@@ -82,7 +81,6 @@ async fn what_a_step_left_running_ends_with_whoever_stops_it() {
         assert_eq!(states(&over), [("watch", StepStatus::Stopped, 0), ("end", StepStatus::Waiting, 0)]);
         assert_eq!(over.status, if whole { RunStatus::Stopped } else { RunStatus::Failed });
         soon("its agent is gone", async || core.row(step).await.background_work.is_none()).await;
-        soon("its worktree is gone", async || !git(&path, &["branch"]).contains("sub-")).await;
         if !whole {
             control(&core, &run, "retry", None).await;
         }

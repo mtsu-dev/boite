@@ -1,10 +1,10 @@
 //! Agents kept up to date: by the npm that installed them, by their own updater, or by Boite.
 
 use crate::{
-    core::{Core, Folder, soon},
-    installs::{installed, listed, offer, program, releases, sha256},
+    core::{Core, Folder, script, sh, soon},
+    installs::{RUN, installed, listed, offer, program, releases, sha256},
     internet::Internet,
-    providers::{describe, script},
+    providers::describe,
 };
 use api::{
     Empty, Refresh, ThreadId, Time,
@@ -17,27 +17,32 @@ use api::{
     turns::{Stop, StopParams, TurnStatus},
 };
 use serde_json::json;
-use std::{fs, path::Path};
+use std::{env::consts::EXE_SUFFIX, fs, path::Path};
 
-/// An agent that says it is of a version, and works as the test agent does.
-fn agent(version: &str) -> String {
+/// An agent that says it is of the version in the file beside it, and works as the test agent does. Its version 3 is
+/// broken.
+fn agent(place: &Path) {
     let boite = env!("CARGO_BIN_EXE_boite");
-    format!("[ \"$1\" = --version ] && echo theirs {version} && exit\nexec '{boite}' \"$@\"")
+    let text = format!(
+        "read -r version < \"$0.version\"\n\
+         [ $version != 3.0.0 ] || exit 1\n\
+         [ \"$1\" = --version ] && echo theirs $version && exit\n\
+         exec '{boite}' \"$@\""
+    );
+    script(place, &text);
+    fs::write(place.with_extension("version"), "1.0.0\n").unwrap();
 }
 
-/// An npm that notes what it is told, waits for the file `go`, and installs `@some/agent`. Its version 3 is broken.
+/// An npm that notes what it is told, waits for the file `go`, and installs `@some/agent`.
 fn npm(folder: &Path) {
-    let folder = folder.display();
+    let folder = sh(folder);
     let text = format!(
         "echo \"$@\" >> '{folder}/npm.log'\n\
          while [ ! -e '{folder}/go' ]; do /bin/sleep 0.02; done\n\
          echo unpacking\n\
          at=\"$npm_config_prefix/lib/node_modules/@some/agent/run\"\n\
-         case \"$4\" in\n\
-         @some/agent@3.0.0) echo 'exit 1' > \"$at\";;\n\
-         *) printf '#!/bin/sh\\n%s\\n' \"{}\" > \"$at\";;\n\
-         esac",
-        agent("${4##*@}").replace('"', "\\\"").replace("$1", "\\$1").replace("$@", "\\$@")
+         echo \"${{4##*@}}\" > \"$at.version\"\n\
+         /usr/bin/touch \"$at{EXE_SUFFIX}\""
     );
     script(Path::new(&format!("{folder}/bin/npm")), &text);
 }
@@ -55,10 +60,10 @@ pub async fn start(folder: &Folder, internet: &Internet) -> Core {
 
 /// A core whose agent `theirs` is being updated until there is a file `go`: its turns wait.
 pub async fn busy_with_an_update(folder: &Folder, internet: &Internet) -> Core {
-    script(&folder.path().join("npm/lib/node_modules/@some/agent/run"), &agent("1.0.0"));
+    agent(&folder.path().join("npm/lib/node_modules/@some/agent/run"));
     npm(folder.path());
     let profile = json!({
-        "executable": [{ "kind": "file", "value": "{npmRoot}/@some/agent/run" }],
+        "executable": [{ "kind": "file", "value": format!("{{npmRoot}}/@some/agent/run{EXE_SUFFIX}") }],
         "update": { "args": ["update"], "latestNpm": "@some/agent" },
     });
     describe(folder, "theirs", json!([]), json!({ "profiles": { std::env::consts::OS: profile } }));
@@ -92,10 +97,10 @@ async fn an_agent_of_the_person_is_updated_while_its_prompts_wait() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
     let run = folder.path().join("npm/lib/node_modules/@some/agent/run");
     let log = || fs::read_to_string(folder.path().join("npm.log")).unwrap_or_default();
-    script(&run, &agent("1.0.0"));
+    agent(&run);
     npm(folder.path());
     let profile = json!({
-        "executable": [{ "kind": "file", "value": "{npmRoot}/@some/agent/run" }],
+        "executable": [{ "kind": "file", "value": format!("{{npmRoot}}/@some/agent/run{EXE_SUFFIX}") }],
         "update": { "args": ["update"], "latestNpm": "@some/agent" },
     });
     describe(&folder, "theirs", json!([]), json!({ "profiles": { std::env::consts::OS: profile } }));
@@ -163,7 +168,7 @@ async fn an_agent_of_the_person_is_updated_while_its_prompts_wait() {
 #[tokio::test]
 async fn an_agent_updates_itself_and_its_reasons_are_told() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
-    let at = folder.path().display();
+    let at = sh(folder.path());
     // It keeps its version in a file, which it changes once it is allowed to.
     fs::write(folder.path().join("version"), "1.0.0").unwrap();
     let solo = format!(
@@ -212,7 +217,7 @@ async fn notes(core: &Core, thread: ThreadId) -> Vec<String> {
 #[tokio::test]
 async fn a_turn_stands_still_while_its_agent_is_updated() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
-    let at = folder.path().display();
+    let at = sh(folder.path());
     fs::write(folder.path().join("version"), "1.0.0").unwrap();
     let solo = format!(
         "case \"$1\" in\n\
@@ -278,7 +283,7 @@ async fn a_release_of_boite_follows_its_publisher() {
     assert!(matches!(&done, InstallState::Installed { version, .. } if version == "1.0.0"), "{done:?}");
     assert_eq!(row(&refresh(&core).await, "kept").failed_phase, Some(Phase::Check));
 
-    let entry = json!({ "binary": "tool/run", "checksum": sha256(&new), "size": new.len() });
+    let entry = json!({ "binary": RUN, "checksum": sha256(&new), "size": new.len() });
     let manifest = json!({ "version": "1.1.0", "platforms": { "here": entry } });
     internet.put("dl.test/latest", "1.1.0\n");
     internet.put("dl.test/1.1.0/manifest.json", manifest.to_string());

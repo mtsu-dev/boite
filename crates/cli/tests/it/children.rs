@@ -9,7 +9,6 @@ use api::{
     letters::LetterStatus,
     messages::Role,
     permissions::Requested,
-    questions::Asked,
     talk,
     team::{self, Settlement, Team},
     threads::{self, ThreadStatus, Updated},
@@ -218,11 +217,10 @@ async fn what_its_owner_asks_a_member_outlives_the_council() {
     core.hear::<Finished>(|event| event.0.thread_id == parent).await;
     let member = council.members[0].thread_id.unwrap();
     core.subscribe(member).await;
-    let turn = core.prompt(member, "/ask why so?").await;
-    let question = core.hear::<Asked>(|_| true).await.0;
+    let turn = core.prompt(member, "/hear").await;
     let closed = core.ask::<council::Stop>(json!({ "councilId": council.id })).await;
     assert_eq!(closed.status, council::Status::Done);
-    core.reply(&question, "it is late").await;
+    core.steer(&turn, "it is late").await;
     core.done(turn.id).await;
 }
 

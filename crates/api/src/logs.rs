@@ -3,7 +3,7 @@
 use crate::{
     AGENT,
     Audience::Everyone,
-    DEVICE, Empty, OWNER, ThreadId, Time, TurnId,
+    DEVICE, OWNER, ThreadId, Time, TurnId,
     call::{events, methods},
     none,
     threads::ThreadStatus,
@@ -20,7 +20,7 @@ methods! {
     Summarize = "diagnostics.summary" (SummaryParams) -> Summary, AGENT;
     /// One text a developer can solve a problem from.
     Export = "diagnostics.export" (ExportParams) -> Exported, AGENT;
-    ExportFile = "diagnostics.exportFile" (Empty) -> ExportedFile, OWNER;
+    ExportFile = "diagnostics.exportFile" (NoChoice) -> ExportedFile, OWNER;
     /// An issue about Boite, as a draft or for real.
     Issue = "diagnostics.issue" (IssueParams) -> Drafted, AGENT;
     /// What a client has to say of itself.
@@ -30,6 +30,11 @@ methods! {
 events! {
     Line = "core.log", |_| Everyone, OWNER;
 }
+
+/// Nothing, and nothing else either: a path would be one that the caller believes is used.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NoChoice {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

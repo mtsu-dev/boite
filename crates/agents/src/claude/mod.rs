@@ -291,6 +291,16 @@ impl Codec for Claude {
         true
     }
 
+    /// Its next request to the model has the new level. The word that asks for `ultrathink` is in a prompt it read already,
+    /// and it takes the fast mode only as a turn begins.
+    fn adapt_now(&mut self, from: &Session, to: &Session, out: &mut Out) -> Session {
+        let effort = if to.effort.as_deref() == Some(ULTRATHINK) { &from.effort } else { &to.effort };
+        let speed = if fast(to) { &from.speed } else { &to.speed };
+        let now = Session { effort: effort.clone(), speed: speed.clone(), ..to.clone() };
+        self.adapt(from, &now, out);
+        now
+    }
+
     fn save(&self) -> Value {
         serde_json::to_value(self).expect("the state serialises")
     }

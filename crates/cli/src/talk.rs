@@ -260,7 +260,7 @@ fn contact(contact: &Contact) -> String {
     line
 }
 
-fn ago(at: Time) -> String {
+pub fn ago(at: Time) -> String {
     let seconds = (Time::now().0 - at.0).max(0) / 1000;
     match seconds {
         0..60 => format!("{seconds}s ago"),

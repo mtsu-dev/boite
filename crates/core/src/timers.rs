@@ -12,7 +12,7 @@ use crate::{
     store::{Db, Tx},
     team, threads, transcripts, turns, update, worktrees,
 };
-use api::{CouncilId, MochiId, RemoteId, RequestId, RoutineId, ThreadId, Time, TurnId};
+use api::{CouncilId, MailboxId, MochiId, RemoteId, RequestId, RoutineId, ThreadId, Time, TurnId};
 use serde::{Deserialize, Serialize};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -25,6 +25,8 @@ const LOOK: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Timer {
+    /// A mailbox that triggers read may have new mail.
+    Mail(MailboxId),
     /// Some requests are too old for a client to repeat.
     Requests,
     /// A conversation has been done, or deleted, for long enough.
@@ -44,12 +46,12 @@ pub enum Timer {
     /// Letters have waited long enough for others to be read with them.
     Letters(ThreadId),
     /// Some letters were done with long ago.
-    Mail,
+    OldLetters,
     /// Nobody read a letter in time.
     Stale(String),
     /// A turn of a subagent is over, and its parent does not know how it went yet.
     Result(TurnId),
-    /// What a subagent left running ended, and may not have woken it.
+    /// What an agent left running ended, and may not have woken it.
     Woken(ThreadId),
     /// A subagent still waits for the permission it asked for.
     Permission(RequestId),
@@ -100,6 +102,7 @@ pub enum Timer {
 impl Timer {
     fn fire(self, tx: &mut Tx) -> Result<()> {
         match self {
+            Self::Mail(mailbox) => mochis::mail::due(tx, mailbox),
             Self::Requests => turns::forget_requests(tx),
             Self::Tidy => threads::tidy(tx),
             Self::Retry(thread) => turns::due(tx, thread),
@@ -108,10 +111,10 @@ impl Timer {
             Self::Wake(thread) => turns::wake(tx, thread),
             Self::Activity(thread) => goals::due(tx, thread),
             Self::Letters(thread) => turns::read_letters(tx, thread),
-            Self::Mail => letters::tidy(tx),
+            Self::OldLetters => letters::tidy(tx),
             Self::Stale(letter) => letters::expire(tx, &letter),
             Self::Result(turn) => team::settle(tx, turn),
-            Self::Woken(thread) => team::ask_final(tx, thread),
+            Self::Woken(thread) => turns::not_woken(tx, thread),
             Self::Permission(id) => team::permission_waits(tx, id),
             Self::Round(id) => council::due(tx, id),
             Self::Worktree(thread) => {
@@ -155,6 +158,11 @@ pub fn set(tx: &mut Tx, timer: &Timer, at: Time) -> Result<()> {
 
 pub fn is_set(db: &Db, timer: &Timer) -> Result<bool> {
     Ok(db.one::<i64>("SELECT 1 FROM timers WHERE what = ?1", [serde_json::to_string(timer)?])?.is_some())
+}
+
+/// Sets one that is not set.
+pub fn set_first(tx: &mut Tx, timer: &Timer, at: Time) -> Result<()> {
+    if is_set(tx, timer)? { Ok(()) } else { set(tx, timer, at) }
 }
 
 /// What a timer was for is done.

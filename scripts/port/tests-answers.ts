@@ -275,6 +275,7 @@ function answers(far: Far): Answers {
     'journal.runningTurn': (id) => running(id) ?? null,
     'journal.setSetting': (key, value) => { setting(key).write(value); },
     'journal.walkTurnMessages': (threadId, turnId) => messages(threadId).filter((one) => one.turnId === turnId),
+    'mcp.list': () => now('mcp.list', {}),
     'plugins.state': (id) => need(now('plugins.list', {}).find((one) => one.id === id), 'id', id),
     'procs.liveCount': (threadId) => processes(threadId).length,
     'procs.liveOf': processes,

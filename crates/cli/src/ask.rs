@@ -14,7 +14,7 @@ use api::{
 
 pub async fn ask(boite: Boite) -> Result<Said> {
     let (thread_id, text) = (boite.thread()?, boite.word(0, "a question")?.to_string());
-    let (options, multiple) = (boite.args.words[1..].to_vec(), boite.args.has("--multiple"));
+    let (options, multiple) = (boite.args.words[1..].to_vec(), boite.args.has("--multiple").into());
     let open = boite.args.text("--open").map(Into::into);
     let (options, decision) = match decision(&boite.args, &options)? {
         Some(decision) => (vec![], Some(decision)),
@@ -39,7 +39,7 @@ fn decision(args: &Args, lines: &[String]) -> Result<Option<DecisionAsk>> {
         return Ok(None);
     }
     let not_done = not_done.context("--decide needs --not-done: what you leave undone")?.into();
-    Ok(Some(DecisionAsk { lines: lines.to_vec(), not_done, review: review.map(reviewed).transpose()? }))
+    Ok(Some(DecisionAsk { lines: lines.to_vec(), not_done, review: review.map(reviewed).transpose()?, mail: None }))
 }
 
 fn reviewed(what: &str) -> Result<Surface> {

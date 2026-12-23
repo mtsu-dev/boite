@@ -1,12 +1,11 @@
 //! A step that runs once for each item of a list, and what its conversations are to the run afterwards.
 
 use super::{answer, block, run, start, states, told, when};
-use crate::core::{Core, Folder, holds};
+use crate::core::{Core, Folder, holds, soon};
 use api::{
     ThreadId,
     letters::Origin,
     team,
-    turns::Finished,
     workflows::{self, RunStatus, StepStatus},
 };
 use serde_json::json;
@@ -55,9 +54,8 @@ async fn an_item_that_fails_holds_up_no_other() {
     for (at, (to, text)) in [(first, "what was wrong?"), (two, "and the next?")].into_iter().enumerate() {
         let params = json!({ "threadId": thread, "toThreadId": to, "text": text, "requestId": text });
         core.ask::<team::Send>(params).await;
-        core.hear::<Finished>(|event| event.0.thread_id == thread).await;
+        soon("its result", async || results(&core, thread).await.len() == at + 1).await;
         let told = results(&core, thread).await;
-        assert_eq!(told.len(), at + 1);
         assert!(told.iter().any(|said| said.contains(text)), "{told:?}");
     }
     let still = when(&mut core, &run, |_| true).await;
