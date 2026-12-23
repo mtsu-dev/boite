@@ -9,6 +9,7 @@
 //! conversation that started the council, and is on no list of its own.
 
 mod advance;
+mod seats;
 mod start;
 mod words;
 
@@ -18,22 +19,22 @@ use crate::{
     Caller,
     error::{Error, Result, refuse},
     letters, messages,
+    requests::Request,
     router::Routes,
     store::{Db, Row, Tx, View},
     team,
     timers::{self, Timer},
-    turns,
-    workflows::Request,
+    token, turns,
 };
 use advance::Act;
 use api::{
     CouncilId, ThreadId,
     council::{
-        AUTHOR, Again, AgainParams, Changed, CloseRound, Council, CouncilParams, Councils, Get, List, ListParams,
-        Member, OWNER, OwnParams, Post, SYSTEM, Scores, Start, Status, Stop, Table, Whole, Write, WriteParams,
+        AUTHOR, Again, AgainParams, Changed, CloseRound, Council, CouncilParams, Councils, Get, List, Member, OWNER,
+        OwnParams, Post, SYSTEM, Scores, Start, Status, Stop, Table, Whole, Write, WriteParams,
     },
     letters::{Letter, Origin},
-    threads::{BackgroundWait, Thread},
+    threads::{AboutParams, Thread},
     turns::{Operation, Turn, TurnStatus},
 };
 use serde_json::{Value, json};
@@ -67,7 +68,7 @@ pub fn routes(routes: &mut Routes) {
     });
     routes.write::<Stop>(|tx, OwnParams { council_id, .. }| {
         let council = own(tx, tx.caller, &council_id)?;
-        let by = if matches!(tx.caller, Caller::Agent(_)) { "the agent that started it" } else { "the user" };
+        let by = if tx.caller.is_agent() { "the agent that started it" } else { "the user" };
         stop(tx, council, &format!("Stopped by {by}."))
     });
 }
@@ -165,7 +166,7 @@ pub fn has_answered(db: &Db, turn: &Turn) -> Result<bool> {
 
 /// A turn of a member is over. What it does outside of a round is for nobody.
 pub fn ended(tx: &mut Tx, id: CouncilId, turn: &Turn, member: &Thread) -> Result<()> {
-    if matches!(member.background_wait, Some(BackgroundWait::Waiting { .. })) {
+    if team::awaits_its_work(member) {
         return Ok(());
     }
     let why = match turn.status {
@@ -289,7 +290,7 @@ fn own(db: &Db, caller: Caller, id: &str) -> Result<Council> {
     Ok(council)
 }
 
-fn list(view: &View, ListParams { thread_id }: ListParams) -> Result<Councils> {
+fn list(view: &View, AboutParams { thread_id }: AboutParams) -> Result<Councils> {
     let thread = if let Caller::Agent(own) = view.caller { Some(own) } else { thread_id };
     // Those of a deleted conversation come back with it.
     let latest = "WHERE (?1 IS NULL OR thread = ?1) AND thread IN (SELECT id FROM threads)
@@ -364,7 +365,7 @@ fn write(tx: &mut Tx, asked: WriteParams) -> Result<Post> {
 
 fn blank(tx: &Tx, council: &Council, author: &str, text: String) -> Post {
     Post {
-        id: String::from_utf8_lossy(&api::random::<24>("cpo_")).into(),
+        id: token::id::<24>("cpo_"),
         council_id: council.id,
         seq: 0,
         round: council.round,

@@ -8,13 +8,17 @@ use crate::{
     order::State,
     sheet::{Look, Setter, press},
     state,
+    texts::Text,
     theme::{Face, RADIUS_LG, RADIUS_SM, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
 };
+use api::projects::Project;
 use egui::{
-    Align2, Color32, FontId, Frame, Id, Key, Margin, Modal, Modifiers, Rect, RichText, ScrollArea, Sense, StrokeKind,
-    TextEdit, Ui, pos2, vec2,
+    Align2, Color32, FontId, Frame, Galley, Id, Key, Margin, Modal, Modifiers, Rect, RichText, ScrollArea, Sense,
+    StrokeKind, TextEdit, TextFormat, Ui, pos2, text::LayoutJob, vec2,
 };
+use std::sync::Arc;
 
+const NOTHING: Text = Text("Nothing matches.", "Rien ne correspond.");
 const WIDE: f32 = 558.0;
 const HEAD: f32 = 52.0;
 const TALL: f32 = 428.0;
@@ -31,18 +35,39 @@ pub struct Palette {
 pub struct Line<'a> {
     /// What it is one of. Lines of the same group follow each other under its name.
     pub group: &'a str,
-    /// The project whose tile it has, or none for what adds one.
-    pub project: Option<&'a str>,
+    /// The project whose tile it has, or none for what has a mark.
+    pub project: Option<&'a Project>,
+    pub mark: char,
     pub title: &'a str,
     /// After the title, as long as there is room.
     pub beside: &'a str,
     /// Under the title.
     pub about: String,
     pub end: &'a str,
+    /// When it was last spoken in, or the keys that do the same.
+    pub last: String,
     pub state: State,
     /// It is what the person has now.
     pub on: bool,
     pub order: Order,
+}
+
+impl Default for Line<'_> {
+    fn default() -> Self {
+        Self {
+            group: "",
+            project: None,
+            mark: icon::FOLDER_PLUS,
+            title: "",
+            beside: "",
+            about: String::new(),
+            end: "",
+            last: String::new(),
+            state: State::Rests,
+            on: false,
+            order: Order::Back,
+        }
+    }
 }
 
 impl Line<'_> {
@@ -111,6 +136,12 @@ impl Palette {
         let mut pressed = None;
         ScrollArea::vertical().max_height(TALL).show(ui, |ui| {
             Frame::NONE.inner_margin(Margin::symmetric(6, 4)).show(ui, |ui| {
+                if lines.is_empty() && !self.written.trim().is_empty() {
+                    let place = ui.allocate_response(vec2(WIDE - 12.0, 48.0), Sense::hover()).rect;
+                    let said = Theme::text(Face::Text, TEXT_BODY, set.theme.muted);
+                    let said = set.line(set.words.say(NOTHING), said, place.width());
+                    ui.painter().galley(place.center() - said.size() / 2.0, said, set.theme.muted);
+                }
                 let mut group = "";
                 for (number, line) in lines.iter().enumerate() {
                     if line.group != group {
@@ -146,7 +177,7 @@ impl Palette {
         match line.project {
             Some(project) => tile(ui, set, project, pos2(left + 20.0, middle)),
             None => {
-                let mark = set.icon(icon::FOLDER_PLUS, 14.0, theme.muted);
+                let mark = set.icon(line.mark, 14.0, theme.muted);
                 ui.painter().galley(pos2(left + 20.0, middle) - mark.size() / 2.0, mark, theme.muted);
             }
         }
@@ -156,9 +187,15 @@ impl Palette {
             ui.painter().galley(end - check.size() / 2.0, check, theme.accent_text);
         }
         state::mark(ui, set, line.state, end);
-        let last = set.line(line.end, Theme::text(Face::Text, TEXT_META, theme.muted), 160.0);
-        let right = end.x - 14.0 - last.size().x;
-        ui.painter().galley(pos2(right, middle - last.size().y / 2.0), last, theme.muted);
+        let marked = line.on || !matches!(line.state, State::Rests | State::New);
+        let mut right = if marked { end.x - 14.0 } else { end.x + 6.0 };
+        for said in [&*line.last, line.end].into_iter().filter(|said| !said.is_empty()) {
+            let said = set.line(said, Theme::text(Face::Text, TEXT_META, theme.muted), 160.0);
+            right -= said.size().x;
+            ui.painter().galley(pos2(right, middle - said.size().y / 2.0), said, theme.muted);
+            right -= 8.0;
+        }
+        right += 8.0;
         let above = if line.about.is_empty() { middle } else { middle - 9.5 };
         let mut from = left + 38.0;
         for (said, face, size, ink, middle) in [
@@ -166,7 +203,7 @@ impl Palette {
             (line.beside, Face::Text, TEXT_META, theme.muted, above),
             (&line.about, Face::Text, TEXT_META, theme.muted, middle + 9.5),
         ] {
-            let said = set.line(said, Theme::text(face, size, ink), f32::INFINITY);
+            let said = found(set, said, &self.written, (Theme::text(face, size, ink), theme.accent_soft));
             let from_here = if middle == above { from } else { left + 38.0 };
             let half = said.size().y / 2.0;
             from = from_here + said.size().x + 10.0;
@@ -177,6 +214,24 @@ impl Palette {
         }
         pressed.clicked()
     }
+}
+
+/// A line whose parts that were looked for have a ground of their own.
+fn found(set: &Setter, text: &str, written: &str, (format, ground): (TextFormat, Color32)) -> Arc<Galley> {
+    let mut job = LayoutJob::default();
+    let words: Vec<_> = written.split_whitespace().map(str::to_lowercase).collect();
+    let (low, mut at) = (text.to_lowercase(), 0);
+    // A letter whose small one has another length would move the places.
+    while at < text.len() && low.len() == text.len() {
+        let next = words.iter().filter_map(|word| Some((at + low.get(at..)?.find(&**word)?, word.len())));
+        let Some((from, long)) = next.min_by_key(|(from, long)| (*from, std::cmp::Reverse(*long))) else { break };
+        let (Some(before), Some(word)) = (text.get(at..from), text.get(from..from + long)) else { break };
+        job.append(before, 0.0, format.clone());
+        job.append(word, 0.0, TextFormat { background: ground, ..format.clone() });
+        at = from + long;
+    }
+    job.append(text.get(at..).unwrap_or_default(), 0.0, format);
+    set.job(job)
 }
 
 /// The keys that work here.

@@ -1,11 +1,13 @@
 //! The shells a person opens beside a conversation, and the commands they run from its composer.
 
 use crate::{
-    AccountId, Audience, Done, MessageId, OWNER, ThreadId,
+    AccountId, Audience, Done, MessageId, OWNER, Stopped, ThreadId,
     call::{events, methods},
     none,
+    text::texts,
+    threads::ThreadParams,
 };
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
+use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
 /// The most shells a conversation has at once.
@@ -70,17 +72,7 @@ impl FromStr for TerminalId {
     }
 }
 
-impl Serialize for TerminalId {
-    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
-        to.collect_str(self)
-    }
-}
-
-impl<'de> Deserialize<'de> for TerminalId {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        String::deserialize(from)?.parse().map_err(D::Error::custom)
-    }
-}
+texts!(TerminalId);
 
 /// A shell that runs.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -134,7 +126,7 @@ pub enum ShellKind {
 }
 
 methods! {
-    List = "terminals.list" (ListParams) -> Vec<Terminal>, OWNER;
+    List = "terminals.list" (ThreadParams) -> Vec<Terminal>, OWNER;
     /// Attaches to a shell, and starts it when it does not run.
     Open = "terminals.open" (OpenParams) -> TerminalState, OWNER;
     Write = "terminals.write" (WriteParams) -> Done, OWNER;
@@ -145,13 +137,7 @@ methods! {
     History = "terminals.history" (TerminalParams) -> HistoryAnswer, OWNER;
     /// Runs one command for the person. What it printed becomes a message.
     Run = "terminals.run" (RunParams) -> RunAnswer, OWNER;
-    RunStop = "terminals.runStop" (RunStopParams) -> RunStopAnswer, OWNER;
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ListParams {
-    pub thread_id: ThreadId,
+    RunStop = "terminals.runStop" (RunStopParams) -> Stopped, OWNER;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -209,12 +195,6 @@ pub struct RunStopParams {
     pub run_id: String,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct RunStopAnswer {
-    /// `false` when it had already ended.
-    pub stopped: bool,
-}
-
 events! {
     Printed = "terminal.output", |event| Audience::Terminal(event.id), OWNER;
     Exited = "terminal.exited", |event| Audience::Terminal(event.id), OWNER;
@@ -233,3 +213,6 @@ pub struct Exited {
     pub id: TerminalId,
     pub exit_code: Option<i32>,
 }
+
+// For the callers that have not moved yet.
+pub type ListParams = ThreadParams;

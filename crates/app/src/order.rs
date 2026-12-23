@@ -21,6 +21,8 @@ pub struct Display {
     pub group_idle: bool,
     /// The conversations that are done are shown too.
     pub done: bool,
+    /// The projects stand as the person ordered them, not by what goes on in them.
+    pub own_order: bool,
 }
 
 /// How a conversation stands.
@@ -218,6 +220,13 @@ impl Listing {
         let is_idle = |card: &Card| card.rows.iter().all(|row| matches!(row.state, State::Rests));
         let (idle, cards) = cards.partition(|card| display.group_idle && is_idle(card));
         Self { cards, idle, crews }
+    }
+
+    /// The projects in this order. One that is not in it comes last.
+    pub fn sort(&mut self, order: &[ProjectId]) {
+        let place = |card: &Card| order.iter().position(|id| Some(*id) == card.project).unwrap_or(order.len());
+        self.cards.sort_by_key(place);
+        self.idle.sort_by_key(place);
     }
 
     /// The same news in the places of `before`: a row does not move from under the pointer. What is new comes last.

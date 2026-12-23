@@ -1,6 +1,8 @@
 //! What the agents spent: tokens, and what these cost at the public prices.
 
-use crate::{DEVICE, ProjectId, ThreadId, Time, TurnId, call::methods, none, threads::given, turns::Usage};
+use crate::{
+    DEVICE, ProjectId, ThreadId, Time, TurnId, call::methods, none, rules::given, threads::AboutParams, turns::Usage,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -11,18 +13,11 @@ pub const MOST_EDGES: usize = 367;
 
 methods! {
     /// Since ever, at what the agents said that it cost.
-    Get = "usage.get" (GetParams) -> Totals, DEVICE;
+    Get = "usage.get" (AboutParams) -> Totals, DEVICE;
     /// The turns that ended in some days, by day and by model.
     History = "usage.history" (HistoryParams) -> Past, DEVICE;
     /// The turns of one conversation.
     OfThread = "usage.thread" (ThreadParams) -> Detail, DEVICE;
-}
-
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GetParams {
-    #[serde(default, skip_serializing_if = "none")]
-    pub thread_id: Option<ThreadId>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -40,7 +35,7 @@ pub struct HistoryParams {
     #[serde(default, skip_serializing_if = "none")]
     pub provider_id: Option<String>,
     /// `null` is for the conversations that belong to no project.
-    #[serde(default, skip_serializing_if = "none", with = "given")]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "given")]
     pub project_id: Option<Option<ProjectId>>,
 }
 
@@ -165,3 +160,6 @@ pub struct Spent {
     pub usage: Option<Usage>,
     pub price: Option<Price>,
 }
+
+// For the callers that have not moved yet.
+pub type GetParams = AboutParams;

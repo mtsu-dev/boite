@@ -25,7 +25,7 @@ bun bench/cores.ts <core> <core>   # two cores at the same work, side by side
 
 | Crate | What it holds |
 | --- | --- |
-| `api` | What crosses the wire: ids, records, methods and events, one file a domain |
+| `api` | What crosses the wire: ids, records, methods and events, one file a domain, with a folder beside it for the records of a large one |
 | `agents` | One codec for each agent protocol: lines in, events out. No process, no file, no clock |
 | `host` | The process that owns the agents, so that they outlive the core, and the client that talks to it |
 | `browser` | A Chrome of its own: finds it, starts it, acts in its tabs and shows them. It knows nothing of Boite |
@@ -121,6 +121,7 @@ counted. What is sent, and how a person turns it off, is in
 | `agent-desktop`, once (`desktop/tool.rs`) | when an agent first drives its desktop | `agentDesktop` |
 | MCP servers at an address, and their sign-in (`mcp/`) | when an agent calls one, or at a click | `mcp` |
 | Notice of a mochi to an agent outside (`mochis/remote.rs`) | when an answer is ready | `mochiRemoteAccess` |
+| Dictation by a service (`speech/cloud.rs`) | when a person dictates and chose it, or as the way out of the local one | `dictation` |
 
 Programs go out by themselves: the agents to their models, `gh` for pull requests
 (`pullRequests`) and for a report (`issueReports`), `git` to the remotes of a
@@ -146,21 +147,23 @@ each keeps the list of machines and devices, and `roster::merge` makes one list
 of two in any order. What goes between them is shared with the Boite that this
 one takes over from, so its words and its signed texts change in neither.
 
-- What one machine asks of another is a line of the table in `group/ask.rs`: a
-  name, what is asked, what is answered and who answers. `ask` signs and seals it
-  and tries every address with the same nonce, so it is done once at most. An
-  answer can get lost, so an operation has to bear being asked again.
-- What waits for a machine leaves by `Timer::Visit`, one row a machine, set by
-  `group::call` in the change that makes something wait. A visit tells the list,
-  then what waits (`tell`), and takes the row away when nothing is left. A machine
-  that does not answer is visited less and less, and at once when it says
-  something. A group that agrees has no row and does nothing.
+- What one machine asks of another is a line of the table in
+  `group/operations.rs`: a name, what is asked, what is answered and who answers.
+  `group/ask.rs` signs and seals it and tries every address with the same nonce,
+  so it is done once at most. An answer can get lost, so an operation has to bear
+  being asked again.
+- What waits for a machine leaves by `Timer::Visit` (`group/visits.rs`), one row
+  a machine, set by `group::call` in the change that makes something wait. A
+  visit tells the list, then what waits (`tell`), and takes the row away when
+  nothing is left. A machine that does not answer is visited less and less, and
+  at once when it says something. A group that agrees has no row and does
+  nothing.
 - A device with a key is in the list and signs in anywhere. One with a token gets
   a ticket from its machine for another one, good once and for a minute.
 - `server/relay.rs` takes a client to a machine it does not reach: it reads the
   `hello`, then only carries bytes, no faster than the slower side reads them.
 - A letter for another machine is a row of `letters` like any other
-  (`talk/abroad.rs`). To give it again is to ask how it stands, until it was read
+  (`talk/mail.rs`). To give it again is to ask how it stands, until it was read
   or is too old. The agents of a machine read conversations here only once a
   person allowed it (`group/readers.rs`).
 - A child on another machine (`team/far/`) is an ordinary conversation there,
@@ -185,19 +188,20 @@ moment one machine at most may run it, whatever is cut.
 
 - `state::next` alone says what follows from what happened. The step is written
   before it is taken, so a core that starts again goes on from the row.
-- The source gives a conversation up as it starts to send it (`Sending`), and
+- The source gives a conversation up as it starts to send it (`Moving`), and
   takes it back if that fails. Once it has asked the other one to publish it
   (`Confirming`), only a signed answer ends it: an answer that is lost, or a
   machine that is off, leaves it read-only here until `Timer::Visit` hears more.
-- The destination keeps what it answered for good (`arrivals`), so the same
-  question gets the same answer. What comes is checked before a byte is written,
-  and what a move that ended there left goes away by `Timer::Arrival`.
+- The destination has one course for all that arrives (`arrivals.rs`), and keeps
+  what it answered for good, so the same question gets the same answer. What
+  comes is checked before a byte is written, and what a move that ended there
+  left goes away by `Timer::Arrival`.
 - `offer.rs`, `parcel.rs` and `brain.rs` say what crosses. The Boite before this
   one speaks the same, so none of it changes.
-- The files of a conversation go as a bundle of git and three trees (`work.rs`).
-  Those of a mochi go by their prints (`nests.rs`), its folder takes its place in
-  one rename, and it leaves only once the receipt names the print of what is here
-  at that moment (`mochis.rs`).
+- A conversation (`sent.rs`, then `guests.rs` over there) has its files in a
+  bundle of git and three trees (`work.rs`). Those of a mochi (`mochis.rs`, then
+  `nests.rs`) go by their prints, its folder takes its place in one rename, and
+  it leaves only once the receipt names the print of what is here at that moment.
 - A move to another project of the same machine is `project.rs`, and has no row:
   `Thread.pendingMove` waits for the turn to end.
 
@@ -231,9 +235,9 @@ all that a server says is masked before anybody reads it.
 - The document `mcp/<id>` keeps what a server said of itself and what it lists,
   so an agent that starts wakes no program. Its `edition` changes with each
   edit, and what was started with another one is started again.
-- `oauth.rs` has a function for each step of a sign-in, `signin.rs` the page
-  that is open and the tokens. One that ends is renewed once however many calls
-  wait for it.
+- `discover.rs` finds where to sign in, `oauth.rs` has a function for each step of
+  it, `signin.rs` the page that is open and `tokens.rs` what came of it. A token
+  that ends is renewed once however many calls wait for it.
 
 The other way, an agent outside Boite reaches one mochi (`mochis/remote`). It
 has a token and an address of its own, `/mcp/mochi/<id>`. What it sends is a
@@ -348,6 +352,9 @@ write: the host keeps it until the journal has it.
 - What a person adds to a turn goes to its agent (`Command::Steer`) when the
   agent takes it (`Codec::steers`). If not, or if it gives it back
   (`Event::Untold`), it becomes the next turn: nothing a person said is lost.
+- A person who presses stop waits for it: an agent has four seconds to end its
+  turn before its process is ended, and one that still starts is ended at once
+  (`Codec::hears`, `turns/session/due.rs`). The next prompt resumes its session.
 - What is added to a turn stands where it came: the answer goes on in another
   message after it (`Run::turn_the_page`).
 - A prompt keeps the app it was written in (`origin.rs`), and its agent is told
@@ -387,6 +394,10 @@ hands them over. `talk/` decides who may write to whom, and marks a letter stale
 after 15 minutes (`Timer::Stale`); those between a parent and its child never
 are. What an agent asks for its own conversation (`agent/`) waits for the end of
 its turn in a document: `done/<id>`, `model/<id>`, `started/<id>`.
+
+An agent that lost an answer asks again with the same request id, and gets what
+the first one made (`requests.rs`). A command that waits for an answer, a letter
+or a result looks again at each `ring` of `stirred.rs`, and at nothing else.
 
 A council is one row that `council::perform` alone writes, and `council/advance.rs`
 says what comes next without reading anything. Its members are children made like
@@ -592,6 +603,10 @@ the last request.
   what looks like one, and `logs.rs` says which line may hold what.
 - What leaves the owner (an agent that reads the log, an export, an issue) also
   goes through the `Veil`: names, paths and addresses become placeholders.
+- The hooks of a person run in the agent. Claude Code and Codex tell what came of
+  each (`Event::Hook`), which `hooks.rs` counts in memory for the settings. One
+  that ended the turn is also a line of the conversation (`Part::Hook`): the agent
+  writes nothing else of it.
 
 ## What runs
 
@@ -654,7 +669,8 @@ programs of the person. `boite desktop` gives a conversation a screen of its own
 
 ## Adding something
 
-- **A method**: declare it in `api/src/<domain>.rs`, write its function in
+- **A method**: declare it in `api/src/<domain>.rs`, never in the folder beside
+  it, which the test of the contract does not read. Write its function in
   `core/src/<domain>.rs`, register it in the `routes` of that file. Remove its
   line from `stub.rs`. Say who may call it, as `packages/contracts/src/access.ts`
   does.

@@ -87,7 +87,7 @@ pub fn answer(out: &mut Out, id: &Value, result: impl Serialize) {
     out.send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
 }
 
-pub fn refuse(out: &mut Out, id: &Value, code: i64, message: &str) {
+pub fn refuse(out: &mut Out, id: &Value, code: i32, message: &str) {
     out.send(&json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }));
 }
 

@@ -1,6 +1,7 @@
 use super::*;
 use crate::{About, Ask, Background, Failure, PartEvent, Reply};
 use api::{
+    hooks::{Outcome as Came, Ran},
     messages::{Part, Tool, ToolStatus},
     threads::BackgroundKind,
     turns::Usage,
@@ -14,7 +15,7 @@ impl Talk {
     fn open(session: Session) -> Self {
         let mut talk = Self(Codex::open(&session, &mut Out::default()));
         talk.hear([answer(1, json!({})), answer(2, json!({ "config": {} })), answer(3, json!({ "data": [] }))]);
-        talk.hear([answer(4, json!({ "data": [] })), answer(5, json!({ "thread": { "id": "t" } }))]);
+        talk.hear([answer(4, json!({ "data": [] })), answer(6, json!({ "thread": { "id": "t" } }))]);
         talk
     }
 
@@ -78,13 +79,13 @@ fn what_comes_too_early_waits() {
     assert_eq!(talk.tell(prompt("/hello you")), (vec![], vec![]));
     let (_, asked) = talk.hear([answer(1, json!({}))]);
     let methods = asked.iter().map(|asked| asked["method"].as_str().unwrap()).collect::<Vec<_>>();
-    assert_eq!(methods, ["initialized", "config/read", "model/list", "skills/list"]);
+    assert_eq!(methods, ["initialized", "config/read", "model/list", "skills/list", "hooks/list"]);
     let (_, asked) = talk.hear([answer(2, json!({ "config": {} }))]);
     assert_eq!(
         (&asked[0]["method"], &asked[0]["params"]["sandbox"]),
         (&json!("thread/start"), &json!("workspace-write"))
     );
-    let (events, asked) = talk.hear([answer(5, json!({ "thread": { "id": "t" } }))]);
+    let (events, asked) = talk.hear([answer(6, json!({ "thread": { "id": "t" } }))]);
     assert_eq!(events, [Event::Session { id: "t".into(), resume_at: None }]);
     assert!(asked.is_empty(), "it may name a skill");
     let skill = |name: &str, enabled: bool| json!({ "name": name, "enabled": enabled, "description": "Says it." });
@@ -95,7 +96,7 @@ fn what_comes_too_early_waits() {
     assert_eq!(asked[0]["params"]["input"][0]["text"], "$hello you");
     // Stopped before the turn has a name.
     assert_eq!(talk.tell(Command::Interrupt), (vec![], vec![]));
-    let (_, asked) = talk.hear([answer(6, json!({ "turn": { "id": "u" } }))]);
+    let (_, asked) = talk.hear([answer(7, json!({ "turn": { "id": "u" } }))]);
     assert_eq!((&asked[0]["method"], &asked[0]["params"]["turnId"]), (&json!("turn/interrupt"), &json!("u")));
     let end = [over("interrupted", Value::Null), over("interrupted", Value::Null)];
     assert_eq!(talk.hear(end).0, [Event::Done(Outcome::Stopped)], "once");
@@ -118,8 +119,34 @@ fn what_codex_does_not_take_is_given_back() {
     let mut talk = Talk::open(Session::default());
     talk.tell(prompt("go"));
     assert_eq!(talk.tell(more()), (vec![], vec![]), "the turn has no name yet");
-    let events = talk.hear([refusal(&json!(6), "no")]).0;
+    let events = talk.hear([refusal(&json!(7), "no")]).0;
     assert_eq!((&events[0], failure(&events[1])), (&Event::Untold(7), Failure::Other));
+}
+
+#[test]
+fn a_hook_is_told_and_shown_when_it_ends_the_turn() {
+    let mut talk = Talk::running(Session::default());
+    let hook = |status: &str, event: &str| {
+        let said = json!([{ "kind": "context", "text": "for the agent" }, { "kind": "stop", "text": " not now " }]);
+        let run = json!({ "eventName": event, "sourcePath": "/h.json", "status": status, "entries": said });
+        notice("hook/completed", json!({ "threadId": "t", "turnId": "u", "run": run }))
+    };
+    let ran = |outcome, event: &str, message: Option<&str>| {
+        let message = message.map(String::from);
+        Event::Hook(Ran { event: event.into(), name: "/h.json".into(), outcome, message })
+    };
+    let (events, _) = talk.hear([hook("running", "stop"), hook("completed", "stop"), hook("blocked", "preToolUse")]);
+    let told = [ran(Came::Ok, "stop", None), ran(Came::Blocked, "preToolUse", Some("not now"))];
+    assert_eq!(events, told, "a call that was refused shows it itself");
+    let (events, _) = talk.hear([hook("blocked", "userPromptSubmit")]);
+    let line = crate::hooks::ended("userPromptSubmit", Came::Blocked, "not now");
+    assert_eq!(events, [line, ran(Came::Blocked, "userPromptSubmit", Some("not now"))]);
+
+    let hook = |trust: &str, enabled: bool| json!({ "eventName": "stop", "sourcePath": "/h.json", "enabled": enabled, "trustStatus": trust });
+    let hooks = [hook("trusted", true), hook("untrusted", false), hook("modified", true)];
+    let (events, _) = talk.hear([answer(5, json!({ "data": [{ "hooks": hooks }] }))]);
+    let [Event::Hook(skipped)] = &events[..] else { panic!("{events:?}") };
+    assert_eq!((skipped.outcome, &*skipped.event), (Came::Skipped, "stop"));
 }
 
 #[test]

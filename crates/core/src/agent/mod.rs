@@ -1,13 +1,14 @@
 //! An agent as a caller: what its process starts with to speak for its conversation, what it asks about itself, and what
 //! it does with the conversation it is in.
 
+mod change;
 mod done;
 mod model;
 mod projects;
 mod start;
 
+pub use change::{answered, moved, rested};
 pub use done::{ended, goes_on, read};
-pub use model::{answered, moved, rested};
 pub use start::{PROMPT, TITLE, answer, begin, note, note_letter, spawned, started_by};
 
 use crate::{
@@ -20,11 +21,10 @@ use agents::Env;
 use api::{
     ThreadId,
     agent::{
-        AddProject, Categories, Finish, InboxRow, OwnParams, Place, Projects, Reading, SetModel, SpawnThread, State,
-        StateParams, Version, Where, env,
+        AddProject, Categories, Finish, InboxRow, Place, Projects, Reading, SetModel, SpawnThread, State, StateParams,
+        Version, Where, env,
     },
-    projects::Project,
-    threads::{Thread, ThreadStatus},
+    threads::{Thread, ThreadParams, ThreadStatus},
 };
 use std::env::{consts, join_paths, split_paths, var_os};
 
@@ -54,9 +54,9 @@ pub fn env(app: &App, thread: ThreadId, token: &str, mut own: Env) -> Result<Env
     Ok(own)
 }
 
-fn place(view: &View, OwnParams { thread_id }: OwnParams) -> Result<Place> {
+fn place(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Place> {
     let thread = view.get::<Thread>(thread_id)?;
-    let project = thread.project_id.map(|project| view.get::<Project>(project)).transpose()?;
+    let project = crate::projects::of(view, &thread)?;
     Ok(Place {
         thread_id,
         title: thread.title,
@@ -103,7 +103,7 @@ fn inbox(view: &View) -> Result<Vec<InboxRow>> {
         } else {
             continue;
         };
-        let project = thread.project_id.map(|project| view.get::<Project>(project)).transpose()?;
+        let project = crate::projects::of(view, &thread)?;
         rows.push(InboxRow {
             thread_id: thread.id,
             title: thread.title,

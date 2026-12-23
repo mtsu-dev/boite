@@ -57,7 +57,7 @@ async fn installed(app: &'static App) -> Result<PathBuf> {
         return Err(Error::Refused(format!("{NAME} {VERSION} has no release for {OS} on {ARCH}.")));
     };
     let home = app.dir.join("tools").join(NAME);
-    let _alone = app.desktops.starts.lock(home.clone()).await;
+    let _alone = app.repositories.lock(home.clone()).await;
     let shelf = Shelf::at(home);
     let folder = shelf.folder(VERSION).join("package").join("bin");
     let program = folder.join(files.last().map_or(NAME, |file| file.2));

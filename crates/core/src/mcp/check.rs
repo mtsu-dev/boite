@@ -3,6 +3,7 @@
 use crate::{
     error::{Error, Result},
     search,
+    words::line,
 };
 use api::{
     ProjectId,
@@ -167,10 +168,9 @@ fn text(field: &str, text: &str, most: usize) -> Result<String> {
 }
 
 fn sign_in(OAuth { client_id, scope }: OAuth) -> Result<OAuth> {
-    let words = |scope: String| scope.split_whitespace().collect::<Vec<_>>().join(" ");
     Ok(OAuth {
         client_id: client_id.map(|id| text("oauth.clientId", &id, 512)).transpose()?,
-        scope: scope.map(|scope| text("oauth.scope", &scope, 1024).map(words)).transpose()?,
+        scope: scope.map(|scope| text("oauth.scope", &scope, 1024).map(|scope| line(&scope))).transpose()?,
     })
 }
 

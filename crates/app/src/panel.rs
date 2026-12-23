@@ -11,7 +11,7 @@ mod files;
 mod frame;
 mod letters;
 mod page;
-mod tasks;
+pub mod tasks;
 mod trace;
 mod window;
 
@@ -166,7 +166,7 @@ impl Asks<'_> {
         then: impl FnOnce(&mut P, T, &Asks) + Send + 'static,
     ) {
         let heard = self.heard(then);
-        self.link.ask::<M>(params, move |answer| heard(read(answer.map_err(|problem| problem.message))));
+        self.link.try_ask::<M>(params, move |answer| heard(read(answer.map_err(|problem| problem.message))));
     }
 
     /// Does what takes a while on this machine.

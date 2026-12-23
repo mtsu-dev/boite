@@ -6,7 +6,7 @@ use crate::{
     error::{Result, refuse},
     files,
     router::Ctx,
-    tickets,
+    tickets, words,
 };
 use api::designs::{Document, PAGE, ROOT};
 use std::{
@@ -134,7 +134,7 @@ impl Folder {
         for name in folder.flatten().map(|file| format!("assets/{}", file.file_name().to_string_lossy())) {
             let Ok((found, metadata)) = files::existing(&self.cwd, &self.of(&name)) else { continue };
             if metadata.is_file() && files::allowed(self.ctx, &found.absolute).is_ok() {
-                let extension = name.rsplit('.').next().unwrap_or_default().to_lowercase();
+                let extension = words::extension(&name);
                 urls.insert(name, tickets::open(self.ctx.app, found.absolute, files::mime(&extension)));
             }
         }

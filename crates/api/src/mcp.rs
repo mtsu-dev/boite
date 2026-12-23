@@ -2,8 +2,9 @@
 
 use crate::{
     Audience::Everyone,
-    Empty, MochiId, OWNER, ProjectId, Time,
+    ById, Empty, MochiId, OWNER, ProjectId, Removed, Time,
     call::{events, methods},
+    mochis::MochiParams,
     none,
 };
 use serde::{Deserialize, Serialize};
@@ -14,18 +15,18 @@ methods! {
     /// Adds a server, or changes one.
     Save = "mcp.save" (SaveParams) -> Server, OWNER;
     Toggle = "mcp.toggle" (ToggleParams) -> Server, OWNER;
-    Remove = "mcp.remove" (ServerParams) -> Removed, OWNER;
+    Remove = "mcp.remove" (ById) -> Removed, OWNER;
     /// Starts it, or reaches it, and asks what it can do.
-    Test = "mcp.test" (ServerParams) -> Probe, OWNER;
+    Test = "mcp.test" (ById) -> Probe, OWNER;
     /// Every server, as one mochi has it.
-    Connectors = "mcp.agent.list" (ConnectorsParams) -> ConnectorsAnswer, OWNER;
+    Connectors = "mcp.agent.list" (MochiParams) -> ConnectorsAnswer, OWNER;
     Connect = "mcp.agent.toggle" (ConnectParams) -> Connector, OWNER;
-    Standing = "mcp.oauth.status" (ServerParams) -> SignIn, OWNER;
+    Standing = "mcp.oauth.status" (ById) -> SignIn, OWNER;
     /// Opens a page where the person signs in.
     Start = "mcp.oauth.start" (StartParams) -> SignIn, OWNER;
     /// The address that page ended on, from another device.
     Complete = "mcp.oauth.complete" (CompleteParams) -> SignIn, OWNER;
-    Disconnect = "mcp.oauth.disconnect" (ServerParams) -> SignIn, OWNER;
+    Disconnect = "mcp.oauth.disconnect" (ById) -> SignIn, OWNER;
 }
 
 events! {
@@ -129,19 +130,9 @@ pub struct SaveParams {
 pub type Patch = BTreeMap<String, Option<String>>;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ServerParams {
-    pub id: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ToggleParams {
     pub id: String,
     pub enabled: bool,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct Removed {
-    pub removed: bool,
 }
 
 /// A server that many have, with what is left to fill in.
@@ -218,12 +209,6 @@ pub enum Failure {
     SignIn,
     Unreachable,
     HttpStatus,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ConnectorsParams {
-    pub agent_id: MochiId,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -304,3 +289,7 @@ pub struct CompleteParams {
     pub id: String,
     pub callback: String,
 }
+
+// For the callers that have not moved yet.
+pub type ServerParams = ById;
+pub type ConnectorsParams = MochiParams;

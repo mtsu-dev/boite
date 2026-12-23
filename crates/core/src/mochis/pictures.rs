@@ -7,6 +7,7 @@ use crate::{
     router::Ctx,
     store::Tx,
     token::hash,
+    words,
 };
 use api::mochis::{Picture, PictureData, Profile, PutPictureParams, SetAvatarParams};
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -56,7 +57,7 @@ pub async fn get(ctx: Ctx, asked: Picture) -> Result<PictureData> {
 
 pub fn data_url(app: &App, avatar: &str) -> Option<String> {
     let (kind, path) = find(app, avatar)?;
-    Some(format!("data:{kind};base64,{}", BASE64_STANDARD.encode(fs::read(path).ok()?)))
+    Some(words::data_url(kind, &fs::read(path).ok()?))
 }
 
 pub fn has(app: &App, avatar: &str) -> bool {

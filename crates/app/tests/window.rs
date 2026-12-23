@@ -5,7 +5,7 @@
 
 use api::{
     ThreadId, accounts, projects,
-    threads::{self, CreateParams},
+    threads::{self, CreateParams, Thread},
     turns::{self, StartParams},
 };
 use app::{App, Words};
@@ -26,8 +26,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "window/commands.rs"]
+mod commands;
 #[path = "window/composer.rs"]
 mod composer;
+#[cfg(unix)]
+#[path = "window/links.rs"]
+mod links;
 #[path = "window/mochis.rs"]
 mod mochis;
 #[path = "window/panel.rs"]
@@ -35,6 +40,8 @@ mod panel;
 #[cfg(unix)]
 #[path = "window/settings.rs"]
 mod settings;
+#[path = "window/speed.rs"]
+mod speed;
 #[cfg(unix)]
 #[path = "window/terminal.rs"]
 mod terminal;
@@ -135,6 +142,12 @@ impl Core {
             self.client.call::<turns::Start>(&params).await.unwrap();
             thread
         })
+    }
+
+    /// Every conversation, as the core has them.
+    fn threads(&self) -> Vec<Thread> {
+        let all = self.runtime.block_on(self.client.call::<threads::List>(&threads::ListParams::default())).unwrap();
+        all.read().unwrap()
     }
 
     fn window(&self) -> Window<'_> {
@@ -380,10 +393,11 @@ fn a_person_finds_a_conversation_by_what_was_said() {
     window.harness.step();
     window.harness.step();
     window.harness.get_by_role(Role::TextInput).type_text("pamplemousse");
-    // The search is as long as the list before it finds something.
+    // The other one is in the list and in the title only. This one has a line for its prompt, and one for its answer once it
+    // is written.
     window.until("only that conversation", |window| {
         let shown = |name| window.query_all_by_role_and_label(Role::Button, name).count();
-        (shown("Rewrite the parser"), shown("Another one")) == (2, 2)
+        shown("Rewrite the parser") > 1 && shown("Another one") == 2
     });
     window.harness.key_press(Key::Enter);
     window.harness.step();

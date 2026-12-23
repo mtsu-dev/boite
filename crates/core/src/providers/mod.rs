@@ -16,23 +16,25 @@ use crate::{
     error::{Error, Result, log, refuse},
     policy,
     router::{Ctx, Routes},
-    shared::Shared,
+    shared::{Shared, Turnstile},
     store::{Db, Tx},
 };
 use agents::{Env, Protocol};
 use api::{
     AccountId, Json,
     installs::{Cancel, Install, Skip, Uninstall, Update, Updates},
-    merge, providers,
+    merge,
+    policy::Fault,
+    providers,
 };
-pub use file::{AuthKind, Format, Install as Archive, InstallFile, Login};
+pub use file::{AuthKind, Format, HookSource, Install as Archive, InstallFile, Login};
 use file::{File, Kind, Profile};
 pub use find::behind;
 use find::{Found, Places, Program, Search, Unsure, Versions};
 use installs::Release;
 pub use installs::{Shelf, bring};
 use parking_lot::Mutex;
-use providers::{Listing, Rejected};
+use providers::Listing;
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -67,7 +69,7 @@ pub struct Providers {
     /// Held while the files are read: of two readings, the last to start is the last to count.
     reading: Mutex<()>,
     /// Held by whoever asks an account's agent for its models.
-    asking: Mutex<HashMap<AccountId, Arc<tokio::sync::Mutex<()>>>>,
+    asking: Turnstile<AccountId>,
     attempts: installs::Attempts,
     checks: Shared<(), ()>,
     /// What is being done about the updates of an agent, by its id.
@@ -79,7 +81,7 @@ pub struct Providers {
 #[derive(Default)]
 struct Loaded {
     all: Vec<Arc<Provider>>,
-    rejected: Vec<Rejected>,
+    rejected: Vec<Fault>,
 }
 
 /// One agent. What its file says is within reach of it.
@@ -227,7 +229,7 @@ impl Loaded {
                 if loaded.all.iter().any(|provider| provider.id == file.id) {
                     let message = format!("There already is an agent with the id {}.", file.id);
                     let expected = "an id no other agent uses".into();
-                    return Err(Rejected { file: name, field: "id".into(), expected, message });
+                    return Err(Fault { file: name, field: "id".into(), expected, message });
                 }
                 Ok(file)
             });
@@ -328,7 +330,7 @@ impl Provider {
     /// The version of its program, once it is known.
     pub fn version(&self) -> Option<&str> {
         let release = self.release.as_ref().map(|release| &*release.version);
-        release.or_else(|| self.found.version.as_ref()?.text.as_deref())
+        release.or_else(|| self.found.says())
     }
 
     /// What has to be started to learn its version.

@@ -225,7 +225,7 @@ fn one(rows: &mut Rows, view: &View, here: &Here, watch: &Watch) {
         under: under.into_iter().flatten().collect::<Vec<_>>().join(", "),
         end: words.ago(watch.last_activity_at),
         order: Some(Order::Show(Shown::Thread(watch.thread_id))),
-        tools: vec![(icon::CLOSE, words.fill(DROP, &watch.title), Act::Does(Order::call::<PutOnDesk>(drop)))],
+        tools: vec![(icon::CLOSE, words.fill(DROP, &watch.title), Act::Does(Order::tell::<PutOnDesk>(drop)))],
         tip: [Some(watch.title.clone()), project, Some(words.say(origin).into())]
             .into_iter()
             .flatten()
@@ -239,15 +239,16 @@ fn one(rows: &mut Rows, view: &View, here: &Here, watch: &Watch) {
     }
 }
 
-/// What can be answered from here to a question of one choice.
+/// What can be answered from here to a question of one choice. A card with an approval is answered where all of it is.
 fn answers(rows: &mut Rows, view: &View, asked: &Question) {
-    for option in asked.options.iter().filter(|_| !asked.multiple) {
+    let is_card = asked.setting.is_some() || asked.agent_setting.is_some();
+    for option in asked.options.iter().filter(|_| !asked.multiple && !is_card) {
         let answer = QuestionAnswer { option_ids: vec![option.id.clone()], text: None, value: None };
         let answer = AnswerParams { thread_id: asked.thread_id, question_id: asked.id, answer };
         rows.row(Row {
             mark: Some(Mark::Icon(icon::CHEVRON_RIGHT, view.set.theme.live)),
             title: option.label.clone(),
-            order: Some(Order::call::<Answer>(answer)),
+            order: Some(Order::tell::<Answer>(answer)),
             depth: 1,
             ..Row::default()
         });

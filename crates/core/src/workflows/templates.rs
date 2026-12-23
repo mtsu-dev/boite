@@ -1,17 +1,15 @@
 //! Plans that were kept for a project, to be run again by their name.
 
-use super::{plan, root_of};
+use super::{asked::root_of, plan};
 use crate::{
-    Caller,
     error::{Error, Result, refuse},
     store::{Db, Tx, View},
+    token,
 };
 use api::{
-    ProjectId, ThreadId,
-    threads::Thread,
-    workflows::{
-        ListParams, Plan, RemoveTemplateParams, RemovedTemplate, SaveTemplateParams, Template, TemplatesChanged,
-    },
+    ProjectId, Removed, ThreadId,
+    threads::{Thread, ThreadParams},
+    workflows::{Plan, RemoveTemplateParams, SaveTemplateParams, Template, TemplatesChanged},
 };
 
 /// The project whose plans a conversation sees. That of a step sees those of the one it works for.
@@ -23,7 +21,7 @@ fn document(project: Option<ProjectId>) -> String {
     format!("templates/{}", project.map(|id| id.to_string()).unwrap_or_default())
 }
 
-pub fn list(view: &View, ListParams { thread_id }: ListParams) -> Result<Vec<Template>> {
+pub fn list(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Template>> {
     view.document(&document(project(view, thread_id)?))
 }
 
@@ -47,7 +45,7 @@ pub fn save(tx: &mut Tx, asked: SaveTemplateParams) -> Result<Template> {
             return Err(Error::Invalid(format!("templateId: no template {id} in this project")));
         }
         // A person runs one by its name, and has seen the plan it had.
-        (Some(_), _) if matches!(tx.caller, Caller::Agent(_)) => {
+        (Some(_), _) if tx.caller.is_agent() => {
             refuse!("a template named {name:?} already exists in this project; save the plan under a new name")
         }
         _ => {}
@@ -68,10 +66,10 @@ pub fn save(tx: &mut Tx, asked: SaveTemplateParams) -> Result<Template> {
 }
 
 fn new_id() -> String {
-    String::from_utf8_lossy(&api::random::<24>("wft_")).into()
+    token::id::<24>("wft_")
 }
 
-pub fn remove(tx: &mut Tx, asked: RemoveTemplateParams) -> Result<RemovedTemplate> {
+pub fn remove(tx: &mut Tx, asked: RemoveTemplateParams) -> Result<Removed> {
     let project = project(tx, asked.thread_id)?;
     let mut all: Vec<Template> = tx.document(&document(project))?;
     let count = all.len();
@@ -80,7 +78,7 @@ pub fn remove(tx: &mut Tx, asked: RemoveTemplateParams) -> Result<RemovedTemplat
     if removed {
         put(tx, asked.thread_id, project, &all)?;
     }
-    Ok(RemovedTemplate { removed })
+    Ok(Removed { removed })
 }
 
 fn put(tx: &mut Tx, thread_id: ThreadId, project: Option<ProjectId>, all: &[Template]) -> Result<()> {

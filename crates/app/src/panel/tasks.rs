@@ -10,6 +10,7 @@ use crate::{
     sheet::{Act, Sign},
     store::Doing,
     theme::icon,
+    words::Words,
 };
 use api::{
     ThreadId,
@@ -94,7 +95,7 @@ impl Pane for Tasks {
         let place = Rect::from_center_size(foot.center(), foot.size() - vec2(20.0, 16.0));
         if page::field(ui, view.set, place, (icon::PLUS, view.set.words.add_task()), &mut self.written) {
             let text = std::mem::take(&mut self.written);
-            orders.push(Order::call::<todos::Add>(todos::AddParams { thread_id, text }));
+            orders.push(Order::tell::<todos::Add>(todos::AddParams { thread_id, text }));
         }
     }
 }
@@ -111,15 +112,11 @@ fn goals(rows: &mut Rows, view: &View, thread_id: ThreadId, doing: &Doing) {
     let goal = goal.as_ref().map(|goal| (ActivityKind::Goal, &goal.objective, &goal.course, None));
     let again = again.as_ref().map(|again| (ActivityKind::Loop, &again.prompt, &again.course, again.next_run_at));
     for (kind, text, course, next) in goal.into_iter().chain(again) {
-        let control = |mark, name: &str, action| {
-            let params = ControlParams { thread_id, kind, action };
-            (mark, name.to_string(), Act::Does(Order::call::<ControlActivity>(params)))
-        };
         let Course { status, iterations, error, .. } = course.clone();
-        let (state, pause) = match status {
-            CourseStatus::Active => (None, Some(control(icon::MOON, words.pause(), Control::Pause))),
-            CourseStatus::Paused => (Some(words.paused()), Some(control(icon::PLAY, words.go_on(), Control::Resume))),
-            CourseStatus::Complete => (Some(words.done), None),
+        let state = match status {
+            CourseStatus::Active => None,
+            CourseStatus::Paused => Some(words.paused()),
+            CourseStatus::Complete => Some(words.done),
         };
         let next = next.map(|at| words.goes_on(at));
         let count = (iterations > 0).then(|| words.iterations(iterations));
@@ -129,11 +126,30 @@ fn goals(rows: &mut Rows, view: &View, thread_id: ThreadId, doing: &Doing) {
             mark: Some(Mark::Icon(mark, theme.accent_text)),
             title: text.clone(),
             under: under.into_iter().flatten().collect::<Vec<_>>().join(", "),
-            tools: pause.into_iter().chain([control(icon::TRASH, words.remove(), Control::Remove)]).collect(),
+            tools: controls(words, thread_id, kind, status),
             tip: text.clone(),
             ..Row::default()
         });
     }
+}
+
+/// What a person can have a goal or a loop do.
+pub fn controls(
+    words: &Words,
+    thread_id: ThreadId,
+    kind: ActivityKind,
+    status: CourseStatus,
+) -> Vec<(char, String, Act)> {
+    let control = |mark, name: &str, action| {
+        let params = ControlParams { thread_id, kind, action };
+        (mark, name.to_string(), Act::Does(Order::tell::<ControlActivity>(params)))
+    };
+    let first = match status {
+        CourseStatus::Active => Some(control(icon::MOON, words.pause(), Control::Pause)),
+        CourseStatus::Paused => Some(control(icon::PLAY, words.go_on(), Control::Resume)),
+        CourseStatus::Complete => None,
+    };
+    first.into_iter().chain([control(icon::TRASH, words.remove(), Control::Remove)]).collect()
 }
 
 fn background(rows: &mut Rows, view: &View, thread_id: ThreadId, outputs: &HashMap<String, String>) {
@@ -179,7 +195,7 @@ fn background(rows: &mut Rows, view: &View, thread_id: ThreadId, outputs: &HashM
         rows.row(Row {
             mark: Some(Mark::Icon(icon::SQUARE, theme.muted)),
             title: words.stop_processes().into(),
-            order: Some(Order::call::<KillTree>(KillTreeParams { thread_id })),
+            order: Some(Order::tell::<KillTree>(KillTreeParams { thread_id })),
             quiet: true,
             ..Row::default()
         });
@@ -192,10 +208,10 @@ fn watched(rows: &mut Rows, view: &View, thread_id: ThreadId, watch: &PullReques
     let failing = checks.as_ref().is_some_and(|checks| checks.failed > 0);
     let conflict = watch.seen.as_ref().filter(|seen| seen.conflicting).map(|seen| words.conflict(&seen.base));
     let checks = checks.map(|checks| words.checks_of(checks.total, checks.running, checks.failed));
-    let (mark, ink) = if failing { (icon::PULL_FAILING, theme.danger) } else { (icon::PULL_OPEN, theme.pull_open) };
-    let stop = Order::call::<Unwatch>(WatchParams { thread_id, url: Some(watch.url.clone()) });
+    let mark = if failing { icon::PULL_FAILING } else { icon::PULL_OPEN };
+    let stop = Order::tell::<Unwatch>(WatchParams { thread_id, url: Some(watch.url.clone()) });
     rows.row(Row {
-        mark: Some(Mark::Icon(mark, ink)),
+        mark: Some(Mark::Icon(mark, theme.pull_open)),
         title: format!("{} #{}", watch.repository, watch.number),
         under: [conflict, checks].into_iter().flatten().collect::<Vec<_>>().join(", "),
         order: Some(Order::Visit(watch.url.clone())),
@@ -225,14 +241,14 @@ fn project(rows: &mut Rows, view: &View, thread_id: ThreadId, todo: &Todo) {
     let (words, theme) = (view.set.words, view.set.theme);
     let put = |status| {
         let params = todos::UpdateParams { thread_id, todo_id: todo.id.clone(), status: Some(status), text: None };
-        Order::call::<todos::Update>(params)
+        Order::tell::<todos::Update>(params)
     };
     let (mark, ink, name, next) = match todo.status {
         TodoStatus::Open => (icon::CIRCLE, theme.muted, words.confirm_done(), TodoStatus::Done),
         TodoStatus::Claimed => (icon::CIRCLE, theme.live, words.confirm_done(), TodoStatus::Done),
         TodoStatus::Done => (icon::CIRCLE_CHECK, theme.success, words.to_do_again(), TodoStatus::Open),
     };
-    let remove = Order::call::<todos::Remove>(todos::RemoveParams { thread_id, todo_id: todo.id.clone() });
+    let remove = Order::tell::<todos::Remove>(todos::RemoveParams { thread_id, todo_id: todo.id.clone() });
     let claimed = todo.status == TodoStatus::Claimed;
     rows.row(Row {
         mark: Some(Mark::Tick(mark, ink, format!("{name}: {}", todo.text), put(next))),

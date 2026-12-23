@@ -3,10 +3,10 @@
 
 use crate::{app::Shown, files::File, waiting::Wish};
 use api::{
-    MessageId,
+    MessageId, ThreadId,
     composer::{Choice, Draft, Input, Key, Named, PutAnswer, PutParams, Queued, Record, Section, Value},
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// How long after the last letter it is written down, in seconds.
 const PAUSE: f64 = 0.6;
@@ -20,9 +20,13 @@ pub struct Drafts {
 #[derive(Default)]
 pub struct Written {
     pub text: String,
+    /// What the person put aside, to write something else first.
+    pub stashed: String,
     pub files: Vec<File>,
     /// What a conversation that does not exist yet will run on, once the person chose.
     pub choice: Option<Choice>,
+    /// Whether it begins in a worktree of its own, once that is known.
+    pub worktree: Option<bool>,
     /// What waits for the conversation to be free, as the core has it.
     pub queued: Vec<Queued>,
     /// Sent, and not in what the core has yet.
@@ -63,6 +67,12 @@ impl Drafts {
 
     pub fn get(&self, shown: Shown) -> Option<&Written> {
         self.boxes.get(&shown)
+    }
+
+    /// The conversations where something is written and not sent.
+    pub fn unsent(&self) -> HashSet<ThreadId> {
+        let written = self.boxes.iter().filter(|(_, written)| !written.is_empty());
+        written.filter_map(|(shown, _)| if let Shown::Thread(id) = shown { Some(*id) } else { None }).collect()
     }
 
     /// Takes what was written before there was a project to the first one there is.
@@ -165,6 +175,11 @@ impl Written {
         self.due = Some(0.0);
     }
 
+    pub fn isolate(&mut self, on: bool) {
+        self.worktree = Some(on);
+        self.due = Some(0.0);
+    }
+
     pub fn choose(&mut self, choice: Choice) {
         self.choice = Some(choice);
         self.due = Some(0.0);
@@ -238,6 +253,19 @@ impl Written {
         value.draft.as_ref().and(value.choice.clone()).flatten()
     }
 
+    fn isolated(record: Option<&Record>) -> Option<bool> {
+        Some(record?.value.as_ref()?.draft.as_ref()?.worktree)
+    }
+
+    /// Nothing of it is worth keeping.
+    fn is_bare(&self) -> bool {
+        let waits = self.queued.len() + self.leaving.len();
+        self.text.is_empty()
+            && waits == 0
+            && self.choice.is_none()
+            && self.files.iter().all(|file| file.named().is_none())
+    }
+
     /// Whether the box is not what the core has.
     fn changed(&self) -> bool {
         let none = Input::default();
@@ -245,6 +273,7 @@ impl Written {
         self.now.is_some()
             || self.text != kept.text
             || self.choice != Self::chosen(self.base.as_ref())
+            || !self.is_bare() && self.worktree != Self::isolated(self.base.as_ref()) && self.worktree.is_some()
             || !self.leaving.is_empty()
             || ids(&self.queued) != ids(&kept.queued)
             || failed(&self.queued) != failed(&kept.queued)
@@ -288,6 +317,9 @@ impl Written {
         if self.choice == Self::chosen(self.base.as_ref()) {
             self.choice = Self::chosen(Some(&record));
         }
+        if self.base.is_none() || self.worktree == Self::isolated(self.base.as_ref()) {
+            self.worktree = Self::isolated(Some(&record)).or(self.worktree);
+        }
         (self.text, self.queued) = (text, queued);
         self.base = Some(record);
     }
@@ -308,7 +340,7 @@ impl Written {
         let kept = self.base.as_ref().and_then(|record| record.value.clone());
         let attachments: Vec<_> = self.files.iter().filter_map(File::named).collect();
         let queued: Vec<_> = self.queued.iter().chain(&self.leaving).cloned().collect();
-        if self.text.is_empty() && attachments.is_empty() && queued.is_empty() && self.choice.is_none() {
+        if self.is_bare() {
             return None;
         }
         let mut value = kept.unwrap_or_else(|| Value {
@@ -320,7 +352,7 @@ impl Written {
         if let Shown::Draft(project) = shown {
             let new =
                 || Draft { project_id: Some(project), worktree: false, incognito: None, more: Default::default() };
-            value.draft.get_or_insert_with(new);
+            value.draft.get_or_insert_with(new).worktree = self.worktree.unwrap_or_default();
             value.choice = Some(self.choice.clone());
         }
         let paused = value.input.paused && self.leaving.is_empty() && queued.iter().any(|item| failure(item).is_some());

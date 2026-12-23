@@ -96,7 +96,7 @@ pub fn review(tx: &mut Tx, moved: impl Fn(&Provider) -> bool) -> Result<()> {
         if moved(&provider) {
             let status = standing(tx, &provider, account.isolation_dir.as_deref())?;
             set_status(tx, account.id, status)?;
-            tx.execute("DELETE FROM documents WHERE id = ?1", [models::document(account.id)])?;
+            models::forget(tx, account.id)?;
         }
     }
     seed(tx)
@@ -253,7 +253,7 @@ async fn remove(ctx: Ctx, Named { account_id }: Named) -> Result<Done> {
             }
             tx.remove::<Account>(account_id)?;
             limits::forget(tx, account_id, true)?;
-            tx.execute("DELETE FROM documents WHERE id = ?1", [models::document(account_id)])?;
+            models::forget(tx, account_id)?;
             tx.emit(&Removed { account_id });
             Ok(())
         })?;

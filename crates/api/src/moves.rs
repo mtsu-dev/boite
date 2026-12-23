@@ -1,7 +1,7 @@
 //! Conversations that go elsewhere: to another machine of the group.
 
 use crate::{
-    AGENT, DEVICE, Done, Json, MochiId, OWNER, ProjectId, ThreadId, Time,
+    AGENT, Cancelled, DEVICE, Done, Json, MochiId, OWNER, ProjectId, ThreadId, Time,
     call::methods,
     mochis::MochiParams,
     none,
@@ -208,11 +208,6 @@ pub struct Leaving {
     pub machine: String,
     pub request_id: String,
     pub at: Time,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct Cancelled {
-    pub cancelled: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

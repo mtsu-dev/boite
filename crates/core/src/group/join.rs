@@ -188,8 +188,7 @@ fn bring(app: &App, mut roster: Roster, before: Option<Roster>) -> Roster {
     let devices = before.device_keys.values().filter(|device| before.device(&device.id).is_some());
     let new: Vec<_> = devices.filter(|device| !roster.device_keys.contains_key(&device.id)).take(room).collect();
     for device in new {
-        let sig = app.keys.sign(&list::admits_device(&roster.id, &device.id, device.role));
-        let admit = Admission { by: MachineId(app.keys.id.clone()), sig };
+        let admit = Admission::new(&app.keys, &list::admits_device(&roster.id, &device.id, device.role));
         roster.device_keys.insert(device.id.clone(), Device { admit, rev, ..device.clone() });
     }
     roster
@@ -282,8 +281,7 @@ fn admit(tx: &mut Tx, invite: &str, Plea { group, core, .. }: Plea) -> Result<Ro
     }
     let own = &tx.app.keys;
     let epoch = known.map_or(0, |known| known.epoch) + 1;
-    let sig = own.sign(&list::admits_machine(&roster.id, &id, epoch));
-    let admit = Admission { by: MachineId(own.id.clone()), sig };
+    let admit = Admission::new(own, &list::admits_machine(&roster.id, &id, epoch));
     let member = Member { card: core, epoch, admit, rev: roster.next(), removed: false };
     roster.cores.insert(id.clone(), member);
     keep(tx, Some(&roster))?;

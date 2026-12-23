@@ -5,13 +5,14 @@ use super::kinds::classify;
 use crate::{
     App,
     error::{Result, log, refuse},
+    token,
 };
 use ::browser::{Begun, Chrome, Progress};
 use api::{
     ThreadId, Time,
     browser::{Action, Download, DownloadState},
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::prelude::{BASE64_STANDARD, Engine};
 use ring::digest::{Context, SHA256};
 use serde_json::{Value, json};
 use std::{
@@ -47,9 +48,14 @@ struct Kept {
 }
 
 impl App {
-    /// Where every Chrome writes what it downloads. What an earlier core left there is nobody's.
+    /// Where every Chrome writes what it downloads.
+    fn downloads(&self) -> PathBuf {
+        self.dir.join("browser").join("downloads")
+    }
+
+    /// The same, there to be written in. What an earlier core left there is nobody's.
     pub(super) fn downloads_folder(&self) -> Result<PathBuf> {
-        let folder = self.dir.join("browser").join("downloads");
+        let folder = self.downloads();
         if self.browsers.downloads.0.borrow().is_empty() {
             let _ = fs::remove_dir_all(&folder);
         }
@@ -105,7 +111,7 @@ impl App {
             self.download_stopped(&guid, "the page or the browser cancelled it");
         } else if state == "completed" {
             tokio::task::spawn_blocking(move || {
-                let read = read_whole(&self.dir.join("browser").join("downloads").join(&guid));
+                let read = read_whole(&self.downloads().join(&guid));
                 self.download_ended(&guid, |shown| match read {
                     Ok((_, _, start)) if holds_a_secret(&start) => {
                         let why = "it holds the secret of a Google client, which no agent reads; the person downloads it in a browser of their own";
@@ -177,7 +183,7 @@ impl App {
     }
 
     fn delete(&self, guid: &str) {
-        let file = self.dir.join("browser").join("downloads").join(guid);
+        let file = self.downloads().join(guid);
         if let Err(error) = fs::remove_file(&file)
             && error.kind() != std::io::ErrorKind::NotFound
         {
@@ -219,12 +225,12 @@ pub async fn run(app: &'static App, thread: ThreadId, action: Action) -> Result<
             if shown.state != DownloadState::Done {
                 refuse!("Download {download_id} is not done; boite browser downloads says how it is.");
             }
-            let (file, most) = (app.downloads_folder()?.join(guid), max_bytes.unwrap_or(CHUNK).min(CHUNK));
+            let (file, most) = (app.downloads().join(guid), max_bytes.unwrap_or(CHUNK).min(CHUNK));
             let read = tokio::task::spawn_blocking(move || read_part(&file, offset, most)).await;
             let part = read.map_err(anyhow::Error::from)??;
             let next = offset + part.len() as u64;
             json!({
-                "base64": STANDARD.encode(part), "nextOffset": next, "done": next >= shown.bytes,
+                "base64": BASE64_STANDARD.encode(part), "nextOffset": next, "done": next >= shown.bytes,
                 "bytes": shown.bytes, "sha256": shown.sha256,
             })
         }
@@ -250,7 +256,7 @@ fn read_whole(path: &Path) -> anyhow::Result<(u64, String, Vec<u8>)> {
         sum.update(&buffer[..read]);
         bytes += read as u64;
     }
-    let sum = sum.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
+    let sum = token::hex(sum.finish());
     Ok((bytes, sum, start))
 }
 

@@ -6,12 +6,13 @@ use crate::{
     Audience::Watchers,
     DEVICE, ThreadId, Time, TurnId,
     call::{events, methods},
+    is_false,
     messages::Attachment,
     none,
-    threads::{Task, ThreadParams, given},
+    rules::given,
+    threads::{Task, ThreadParams},
 };
 use serde::{Deserialize, Serialize};
-use std::ops::Not;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -53,10 +54,10 @@ pub struct Goal {
     #[serde(flatten)]
     pub course: Course,
     /// It was reached before the person asked for something else.
-    #[serde(default, skip_serializing_if = "Not::not")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub dismissed: bool,
     /// Its agent waits for the person, whose next prompt sets it going again.
-    #[serde(default, skip_serializing_if = "Not::not")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub blocked: bool,
 }
 
@@ -145,9 +146,9 @@ methods! {
 #[serde(rename_all = "camelCase")]
 pub struct SetActivityParams {
     pub thread_id: ThreadId,
-    #[serde(default, skip_serializing_if = "none", with = "given")]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "given")]
     pub goal: Option<Option<NewGoal>>,
-    #[serde(default, skip_serializing_if = "none", with = "given")]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "given")]
     pub r#loop: Option<Option<NewLoop>>,
     /// Told with the first turn.
     #[serde(default)]

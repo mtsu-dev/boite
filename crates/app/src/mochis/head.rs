@@ -20,7 +20,7 @@ use api::{
     MochiId, Time,
     mochis::{NewSession, NewSessionParams, Save, SaveParams, Standing, Who},
 };
-use egui::{FontId, Id, Rect, Ui, containers::menu::SubMenu, pos2, vec2};
+use egui::{FontId, Id, Rect, Role, Sense, Ui, WidgetInfo, containers::menu::SubMenu, pos2, vec2};
 use serde_json::{Map, Value, json};
 
 const MIDDLE: f32 = TITLEBAR / 2.0;
@@ -108,6 +108,8 @@ fn who(ui: &mut Ui, view: &View, here: &Here, (left, end): (f32, f32), orders: &
         state::mark(ui, set, stands, pos2(from - 10.0, MIDDLE));
     }
     let line = Rect::from_center_size(pos2(from + wide / 2.0, MIDDLE), vec2(wide, live.size().y));
+    let said = ui.interact(line, Id::unique("mochi stands"), Sense::hover());
+    said.widget_info(|| WidgetInfo::labeled(Role::Label, true, live.text()));
     cut::line(ui, live, line, theme.frame);
     if let Some(time) = time {
         ui.painter().galley(pos2(from + wide + 6.0, MIDDLE - time.size().y / 2.0), time, theme.subtle);
@@ -165,7 +167,7 @@ fn doors(
             ui.painter().rect_filled(place, RADIUS_MD, theme.active);
         }
         let door = press(ui, Id::unique(("door", nth)), place, &name, Look::Bare, theme).on_hover_text(&name);
-        door.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &name));
+        door.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &name));
         let mark = set.icon(mark, 17.0, if on { theme.foreground } else { theme.muted });
         ui.painter().galley(place.center() - mark.size() / 2.0, mark, theme.muted);
         if door.clicked() {
@@ -179,7 +181,7 @@ fn doors(
 fn choices(ui: &mut Ui, view: &View, here: &Here, orders: &mut Vec<Order>) {
     let (set, words, profile) = (view.set, view.set.words, here.profile);
     let name = set.line(&profile.own.name, Theme::text(Face::Title, TEXT_META, set.theme.muted), 260.0);
-    let place = ui.allocate_response(vec2(212.0, 26.0), egui::Sense::hover()).rect;
+    let place = ui.allocate_response(vec2(212.0, 26.0), Sense::hover()).rect;
     ui.painter().galley(place.left_center() + vec2(12.0, -name.size().y / 2.0), name, set.theme.muted);
     if menu::item(ui, set, icon::GEAR, words.say(SETTINGS)) {
         orders.push(Order::Mochi(Some(What::Settings(profile.id))));
@@ -219,7 +221,7 @@ fn afresh(ui: &mut Ui, view: &View, here: &Here, orders: &mut Vec<Order>) {
     let session = menu::more(ui, set, icon::PLUS, words.say(NEW_SESSION));
     SubMenu::new().show(ui, &session, |ui| {
         let said = set.text(words.say(SESSION), Theme::text(Face::Text, TEXT_META, set.theme.muted), 260.0);
-        let place = ui.allocate_response(said.size() + vec2(24.0, 16.0), egui::Sense::hover()).rect;
+        let place = ui.allocate_response(said.size() + vec2(24.0, 16.0), Sense::hover()).rect;
         ui.painter().galley(place.min + vec2(12.0, 8.0), said, set.theme.muted);
         if menu::item(ui, set, icon::PLUS, words.say(NEW_SESSION)) {
             let who = Who { agent_id: Some(here.profile.id), thread_id: None };

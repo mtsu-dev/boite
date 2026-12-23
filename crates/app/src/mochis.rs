@@ -13,12 +13,12 @@ use crate::{
     portraits::{Portrait, ROUND, Stand},
     sheet::{Look, Setter, press},
     state,
-    store::Store,
+    store::{News, Store},
     theme::{Face, RADIUS_LG, TEXT_META, Theme, icon},
 };
 use api::{
     MochiId, ThreadId,
-    mochis::{Get, NextWake, Profile, Snapshot, Standing, State as Stands, Status},
+    mochis::{Get, MochiParams, NextWake, Open, Profile, Snapshot, Standing, State as Stands, Status},
 };
 use egui::{Id, Rect, Sense, Ui, Vec2, pos2, vec2};
 
@@ -156,8 +156,13 @@ fn one(ui: &Ui, view: &View, mochi: &Mochi, tile: Rect, orders: &mut Vec<Order>)
     let line = Rect::from_center_size(pos2(middle.x, tile.bottom() - 14.0), vec2(wide, name.size().y));
     cut::line(ui, name, line, if on { theme.active } else { theme.frame });
     if pressed.clicked() {
-        orders.push(mochi.thread.map_or(Order::Meet(mochi.id), |thread| Order::Show(Shown::Thread(thread))));
+        orders.push(mochi.thread.map_or(meet(mochi.id), |thread| Order::Show(Shown::Thread(thread))));
     }
+}
+
+/// Goes to its conversation, which the core finds or makes.
+pub fn meet(agent_id: MochiId) -> Order {
+    Order::ask::<Open>(MochiParams { agent_id }, |opened| News::Met(opened.thread_id))
 }
 
 /// Its name, how it stands, what it does or asks, when it wakes, and what it said that nobody read.

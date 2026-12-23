@@ -127,7 +127,7 @@ fn plan(view: &View, id: MochiId, routine: &Routine) -> Row {
         .map(|(mark, name, order)| (mark, name.to_string(), Act::Does(order)))
         .collect();
     let edit = Order::Mochi(Some(What::Routine(id, Some(routine.id))));
-    let remove = Order::call::<Remove>(RoutineParams { routine_id: routine.id, thread_id: None });
+    let remove = Order::tell::<Remove>(RoutineParams { routine_id: routine.id, thread_id: None });
     tools.push((icon::PENCIL, words.say(routines::EDIT).into(), Act::Does(edit)));
     // It asks once more, as a menu does.
     tools.push((icon::TRASH, words.say(REMOVE).into(), Act::Offers(vec![(icon::TRASH, words.say(REMOVE), remove)])));

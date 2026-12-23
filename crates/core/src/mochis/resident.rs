@@ -17,20 +17,19 @@ use crate::{
 };
 use api::{
     Done,
-    agent::OwnParams,
     messages::Text,
     mochis::{Origin, Who},
     projects::Project,
     pulls::Badge,
     questions::QuestionAnswer,
     residents::{ActParams, Acted, Action, AnswerParams, Detail, ListParams, ReadParams, Row, Viewed, Ward},
-    threads::{ArchiveParams, Thread},
+    threads::{ArchiveParams, Thread, ThreadParams},
     turns::{StopParams, Turn},
     worktrees::{FolderAction, RecoverParams},
 };
 use serde_json::json;
 
-pub fn view(view: &View, asked: OwnParams) -> Result<Viewed> {
+pub fn view(view: &View, asked: ThreadParams) -> Result<Viewed> {
     let Some(Mochi { profile, .. }) = of_thread(view, pass::reader(view, asked.thread_id)?)? else {
         return Ok(Viewed { agent_id: None, name: None, projects: vec![] });
     };
@@ -126,7 +125,7 @@ fn led(db: &Db, asked: &ReadParams) -> Result<(Mochi, Thread)> {
 pub fn read(view: &View, asked: ReadParams) -> Result<Detail> {
     const LONGEST: usize = 4_000;
     let (_, thread) = led(view, &asked)?;
-    let last = "WHERE thread = ?1 AND data ->> 'finishedAt' IS NOT NULL ORDER BY rowid DESC LIMIT 1";
+    let last = "WHERE thread = ?1 AND data ->> 'finishedAt' IS NOT NULL ORDER BY queued DESC, rowid DESC LIMIT 1";
     let last = view.rows::<Turn>(last, [thread.id])?.pop();
     let answer = last.map(|turn| messages::answer(view, turn.id)).transpose()?.flatten();
     Ok(Detail {

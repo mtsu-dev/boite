@@ -16,7 +16,7 @@ use crate::{
 };
 use api::{
     AccountId, Time,
-    accounts::{Quota, QuotaStatus, Quotas, Window},
+    accounts::{Quota, QuotaStatus, Quotas, QuotasParams, Window},
 };
 use chrono::Datelike;
 use egui::{Color32, Id, Rect, Response, Sense, Ui, UiBuilder, pos2, vec2};
@@ -154,7 +154,7 @@ fn popup(view: &View, button: &Response, shown: &[&Quota], used: Option<&str>, o
         mark: icon::GAUGE,
         title: words.say(TITLE),
         wide: WIDE,
-        again: Some((words.say(AGAIN), Order::Quotas)),
+        again: Some((words.say(AGAIN), Order::learn::<Quotas>(QuotasParams { refresh: true, request_id: None }))),
         foot: Some((words.say(PAGE), Order::Setting(Page::Limits, None))),
     };
     popover.show(button, set, orders, |ui, orders| {

@@ -1,5 +1,6 @@
 //! What a downloaded file is, from its name and its first bytes, and what to beware of.
 
+use crate::words;
 use api::browser::DownloadKind;
 
 const NAMES: [(DownloadKind, &str); 7] = [
@@ -60,7 +61,7 @@ const BYTES: [(DownloadKind, usize, &[u8]); 34] = [
 
 /// The worse of what its name and its bytes say, and what to know before using it.
 pub fn classify(name: &str, head: &[u8]) -> (DownloadKind, Option<String>) {
-    let end = name.rsplit_once('.').map(|(_, end)| end.to_lowercase()).unwrap_or_default();
+    let end = words::extension(name);
     let by_name = NAMES.iter().find(|(_, ends)| ends.split(' ').any(|known| known == end)).map(|(kind, _)| *kind);
     let begins =
         |(_, at, bytes): &&(DownloadKind, usize, &[u8])| head.get(*at..).is_some_and(|head| head.starts_with(bytes));

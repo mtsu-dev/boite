@@ -117,8 +117,17 @@ impl Glyphs {
             let frames = ('\u{2500}'..='\u{259f}').contains(&cell.sign);
             let under = if cell.ground == Color32::TRANSPARENT { colours::ground(theme) } else { cell.ground };
             let ink = if frames { cell.ink } else { colours::readable(cell.ink, under) };
-            let drawn = self.letter(ctx, &mut mesh, cell, place, ink);
-            drawn.filter(|_| frames).into_iter().for_each(|(at, uv)| self.reach(&mut mesh, place, at, uv, ink));
+            if let Some((at, uv, colored)) = self.letter(ctx, cell, place) {
+                match frames {
+                    true => self.reach(&mut mesh, place, at, uv, ink),
+                    false => mesh.add_rect_with_uv(at, uv, if colored { Color32::WHITE } else { ink }),
+                }
+                if cell.flags.contains(Flags::ITALIC) && !frames {
+                    // The font has no slanted letters.
+                    let first = mesh.vertices.len() - 4;
+                    mesh.vertices[first..first + 2].iter_mut().for_each(|corner| corner.pos.x += at.height() * 0.2);
+                }
+            }
             self.rules(&mut mesh, cell, place);
         }
         let mut row = like.clone();
@@ -133,15 +142,8 @@ impl Glyphs {
         Rect::from_x_y_ranges(from as f32 * self.cell.x..=to as f32 * self.cell.x, 0.0..=self.cell.y)
     }
 
-    /// Draws a letter. Gives where, and from where in the atlas.
-    fn letter(
-        &mut self,
-        ctx: &Context,
-        mesh: &mut Mesh,
-        cell: &Cell,
-        place: Rect,
-        ink: Color32,
-    ) -> Option<(Rect, Rect)> {
+    /// Where a letter goes, where it is in the atlas, and whether it has its own colours.
+    fn letter(&mut self, ctx: &Context, cell: &Cell, place: Rect) -> Option<(Rect, Rect, bool)> {
         let bold = cell.flags.contains(Flags::BOLD);
         let letter = (*self.letters.entry((cell.sign, bold)).or_insert_with(|| find(ctx, cell.sign, bold)))?;
         // A letter of another font has a width of its own.
@@ -150,40 +152,31 @@ impl Glyphs {
         let snap = |value: f32| (value / self.pixel).round() * self.pixel;
         let at = pos2(snap(place.left() + aside + letter.at.x), snap(self.above + letter.at.y));
         let uv = |at: [u16; 2]| pos2(at[0].into(), at[1].into());
-        let first = mesh.vertices.len();
-        let ink = if letter.colored { Color32::WHITE } else { ink };
         let uv = Rect::from_min_max(uv(letter.uv.min), uv(letter.uv.max));
-        let at = Rect::from_min_size(at, letter.uv.size);
-        mesh.add_rect_with_uv(at, uv, ink);
-        if cell.flags.contains(Flags::ITALIC) {
-            // The font has no slanted letters.
-            mesh.vertices[first..first + 2].iter_mut().for_each(|corner| corner.pos.x += letter.uv.size.y * 0.2);
-        }
-        Some((at, uv))
+        Some((Rect::from_min_size(at, letter.uv.size), uv, letter.colored))
     }
 
-    /// Has a line go on to the edges of its cell, which the letter covers in part: over the last pixel goes what the
-    /// one before it shows.
-    fn reach(&self, mesh: &mut Mesh, place: Rect, at: Rect, uv: Rect, ink: Color32) {
-        let (pixel, inside) = (self.pixel, uv.shrink(1.5));
-        let sides = [
-            (at.left() - place.left(), at.with_max_x(place.left() + pixel), uv.with_max_x(inside.left())),
-            (place.right() - at.right(), at.with_min_x(place.right() - pixel), uv.with_min_x(inside.right())),
-            (at.top() - place.top(), at.with_max_y(place.top() + pixel), uv.with_max_y(inside.top())),
-            (place.bottom() - at.bottom(), at.with_min_y(place.bottom() - pixel), uv.with_min_y(inside.bottom())),
-        ];
-        for (nth, (missing, mut at, mut uv)) in sides.into_iter().enumerate() {
-            if missing >= 1.5 * pixel {
+    /// Draws what frames or fills, on to the edges of its cell. The letter covers its last pixel in part, or goes over
+    /// the edge: that end is cut, and shows what the pixel before it does. No pixel is drawn twice, or it would be darker.
+    fn reach(&self, mesh: &mut Mesh, place: Rect, mut at: Rect, mut uv: Rect, ink: Color32) {
+        for (axis, far) in [(0, false), (0, true), (1, false), (1, true)] {
+            let (edge, end, inward) =
+                if far { (place.max[axis], at.max[axis], -1.0) } else { (place.min[axis], at.min[axis], 1.0) };
+            let missing = (end - edge) * inward;
+            if missing >= 1.5 * self.pixel {
                 continue;
             }
-            match nth {
-                0 => (at.min.x, uv.min.x) = (place.left(), uv.max.x),
-                1 => (at.max.x, uv.max.x) = (place.right(), uv.min.x),
-                2 => (at.min.y, uv.min.y) = (place.top(), uv.max.y),
-                _ => (at.max.y, uv.max.y) = (place.bottom(), uv.min.y),
-            }
-            mesh.add_rect_with_uv(at, uv, ink);
+            let cut = edge + inward * (missing.max(0.0) + self.pixel);
+            let before = inward * ((uv.max[axis] - uv.min[axis]) / 2.0).min(1.5);
+            let (mut tip, mut from) = (at, uv);
+            (tip.min[axis], tip.max[axis]) = (edge.min(cut), edge.max(cut));
+            let seen = if far { uv.max[axis] } else { uv.min[axis] } + before;
+            (from.min[axis], from.max[axis]) = (seen, seen);
+            mesh.add_rect_with_uv(tip, from, ink);
+            let (rest, source) = if far { (&mut at.max, &mut uv.max) } else { (&mut at.min, &mut uv.min) };
+            (rest[axis], source[axis]) = (cut, source[axis] + (cut - end) / self.pixel);
         }
+        mesh.add_rect_with_uv(at, uv, ink);
     }
 
     /// What underlines a cell or crosses it.

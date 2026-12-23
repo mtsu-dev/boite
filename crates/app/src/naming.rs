@@ -6,7 +6,11 @@ use crate::{
     sheet::Setter,
     theme::{RADIUS_SM, Theme},
 };
-use api::{MochiId, ProjectId, ThreadId, projects::RenameParams, threads::UpdateParams};
+use api::{
+    MochiId, ProjectId, ThreadId,
+    projects::{Rename, RenameParams},
+    threads::{Update, UpdateParams},
+};
 use egui::{
     FontId, Frame, Id, Key, Margin, Rect, StrokeKind, TextEdit, Ui, text::CCursorRange, text_edit::TextEditState, vec2,
 };
@@ -64,9 +68,9 @@ impl Named {
     fn called(self, name: String) -> Order {
         match self {
             Self::Row(thread_id) | Self::Title(thread_id) => {
-                Order::Change(UpdateParams { title: Some(name), ..same(thread_id) })
+                Order::tell::<Update>(UpdateParams { title: Some(name), ..same(thread_id) })
             }
-            Self::Project(project_id) => Order::RenameProject(RenameParams { project_id, name }),
+            Self::Project(project_id) => Order::tell::<Rename>(RenameParams { project_id, name }),
             Self::Mochi(id, revision) => head::change(id, revision, json!({ "name": name })),
         }
     }

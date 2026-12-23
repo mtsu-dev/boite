@@ -7,7 +7,7 @@ use crate::{
     theme::{Face, LEADING_READING, RADIUS_MD, RADIUS_SM, TEXT_META, TEXT_READING, Theme, icon},
 };
 use egui::{
-    Align2, Color32, Galley, Margin, Rect, Vec2, pos2,
+    Align2, Color32, Galley, Margin, Pos2, Rect, Vec2, pos2,
     text::{CCursor, LayoutJob, TextWrapping},
     vec2,
 };
@@ -39,8 +39,11 @@ pub fn prose(set: &Setter, text: &str, width: f32, ink: Color32, known: &mut Vec
         let source = &text[range];
         if known.get(number).is_none_or(|block| block.source != source || block.ink != ink) {
             let events = Parser::new_ext(source, options()).peekable();
-            let block =
-                Block { source: source.into(), ink, sheet: Rc::new(Reader { set, ink, events }.blocks(width, 0)) };
+            let block = Block {
+                source: source.into(),
+                ink,
+                sheet: Rc::new(Reader { set, ink, events, ticked: None }.blocks(width, 0)),
+            };
             known.truncate(number);
             known.push(block);
         }
@@ -83,6 +86,8 @@ struct Reader<'a, 'b, I: Iterator<Item = Event<'a>>> {
     set: &'b Setter<'b>,
     ink: Color32,
     events: Peekable<I>,
+    /// The box that the item being read begins with, and whether it is ticked.
+    ticked: Option<bool>,
 }
 
 impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
@@ -196,10 +201,12 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
                     text.as_ref()
                 }
                 Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => text.as_ref(),
-                Event::SoftBreak => " ",
-                Event::HardBreak => "\n",
-                Event::TaskListMarker(true) => "\u{2611} ",
-                Event::TaskListMarker(false) => "\u{2610} ",
+                // An agent that ends a line means it: what a program printed is read line by line.
+                Event::SoftBreak | Event::HardBreak => "\n",
+                Event::TaskListMarker(done) => {
+                    self.ticked = Some(*done);
+                    continue;
+                }
                 _ => continue,
             };
             let ink = if open.is_some() { theme.accent } else { self.ink };
@@ -256,7 +263,9 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
             let item = self.blocks(width - INDENT, lists + 1);
             let top = if sheet.size.y == 0.0 { 0.0 } else { sheet.size.y + ITEM_GAP };
             let middle = top + LEADING_READING / 2.0;
-            if let Some(number) = &mut number {
+            if let Some(done) = self.ticked.take() {
+                self.tick(&mut sheet, pos2(INDENT - 14.0, middle), done);
+            } else if let Some(number) = &mut number {
                 let format = Theme::text(Face::Text, TEXT_READING, self.ink);
                 let mark = self.set.text(format!("{number}."), format, f32::INFINITY);
                 sheet.mark(Align2::RIGHT_CENTER, pos2(INDENT - 4.5, middle), mark);
@@ -270,6 +279,15 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
         }
         self.events.next();
         sheet
+    }
+
+    fn tick(&self, sheet: &mut Sheet, at: Pos2, done: bool) {
+        let theme = self.set.theme;
+        let (fill, edge) = if done { (theme.accent, theme.accent) } else { (Color32::TRANSPARENT, theme.edge) };
+        sheet.fill(Rect::from_center_size(at, Vec2::splat(14.0)), 4, fill, edge);
+        if done {
+            sheet.mark(Align2::CENTER_CENTER, at, self.set.icon(icon::CHECK, 11.0, theme.accent_ink));
+        }
     }
 
     fn quote(&mut self, width: f32) -> Sheet {

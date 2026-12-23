@@ -6,10 +6,11 @@ use crate::{
     error::{Error, Result, refuse},
     hub::ClientId,
     router::Ctx,
+    token,
 };
 use api::{
-    DONE, Done,
-    attachments::{AppendParams, Appended, BeginParams, CancelParams, MOST, PIECE, Sent},
+    ById, DONE, Done,
+    attachments::{AppendParams, Appended, BeginParams, MOST, PIECE, Sent},
     messages::{Attachment, Kind},
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
@@ -46,7 +47,7 @@ pub fn folder(app: &App) -> PathBuf {
 /// Where a file is written until it is complete.
 pub fn draft(app: &App) -> Result<PathBuf> {
     fs::create_dir_all(folder(app))?;
-    Ok(folder(app).join(String::from_utf8_lossy(&api::random::<24>("")).as_ref()))
+    Ok(folder(app).join(token::id::<24>("")))
 }
 
 pub async fn begin(ctx: Ctx, asked: BeginParams) -> Result<Sent> {
@@ -114,7 +115,7 @@ pub async fn append(ctx: Ctx, asked: AppendParams) -> Result<Appended> {
 }
 
 /// One that is complete stays a while, as any that no prompt names.
-pub async fn cancel(ctx: Ctx, CancelParams { id }: CancelParams) -> Result<Done> {
+pub async fn cancel(ctx: Ctx, ById { id }: ById) -> Result<Done> {
     let mut incoming = ctx.app.incoming.lock();
     if incoming.get(&id).is_some_and(|item| item.client == ctx.client) {
         incoming.remove(&id);

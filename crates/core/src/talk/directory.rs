@@ -4,17 +4,16 @@
 use super::{letter::agent, may_reach, reach, refusal};
 use crate::{
     error::{Result, refuse},
-    messages,
+    messages, projects,
     store::{Db, Tx, View},
-    threads,
+    threads, words,
 };
 use api::{
     ThreadId, Time,
     letters::{HERE, Mode},
     messages::{Part, Text},
-    projects::Project,
-    talk::{Archived, Config, Contact, Match, Named, Of, UnarchiveParams},
-    threads::{ArchiveParams, Thread},
+    talk::{Archived, Config, Contact, Match, Named, UnarchiveParams},
+    threads::{ArchiveParams, Thread, ThreadParams},
 };
 use std::collections::HashMap;
 
@@ -46,7 +45,7 @@ pub fn reachable(db: &Db, id: ThreadId) -> Result<Vec<Contact>> {
 }
 
 pub fn contact(db: &Db, thread: &Thread, config: Config) -> Result<Contact> {
-    let project = thread.project_id.map(|project| db.find::<Project>(project)).transpose()?.flatten();
+    let project = projects::of(db, thread)?;
     Ok(Contact {
         core_id: HERE.into(),
         thread_id: thread.id,
@@ -78,14 +77,14 @@ fn may_reopen(db: &Db, own: &Thread, target: &Thread) -> Result<bool> {
     Ok(kept && open && may_reach(own, &config, target, &theirs, reach(db)?).is_none())
 }
 
-pub fn archived(view: &View, Of { thread_id }: Of) -> Result<Vec<Archived>> {
+pub fn archived(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Archived>> {
     let own = view.get::<Thread>(thread_id)?;
     let mut found = vec![];
     for thread in view.rows::<Thread>("WHERE archived AND parent IS NULL ORDER BY updated DESC", [])? {
         if !may_reopen(view, &own, &thread)? {
             continue;
         }
-        let project = thread.project_id.map(|project| view.find::<Project>(project)).transpose()?.flatten();
+        let project = projects::of(view, &thread)?;
         found.push(Archived {
             id: thread.id,
             title: thread.title,
@@ -195,7 +194,7 @@ fn where_said(db: &Db, word: &str) -> Result<HashMap<ThreadId, i64>> {
 
 /// The words of a text around one of them.
 fn around(text: &str, word: &str) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = words::line(text);
     let at =
         line.to_lowercase().find(word).map_or(0, |at| line.char_indices().filter(|(index, _)| *index < at).count());
     let start = at.saturating_sub(EXCERPT / 2);

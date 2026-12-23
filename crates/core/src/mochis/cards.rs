@@ -14,14 +14,14 @@ use crate::{
 };
 use api::{
     ThreadId,
-    mochis::{AskedCreation, Bearings, CardParams, CreateParams, Created, Draft, Selection, Standing},
+    mochis::{Bearings, CardParams, CreateParams, Created, Draft, Selection, Standing},
     questions::QuestionOption,
-    settings::SettingAsk,
+    settings::{Requested, SettingAsk},
     threads::{PermissionMode, Thread},
     turns::Operation,
 };
 
-pub async fn create(ctx: Ctx, asked: CreateParams) -> Result<AskedCreation> {
+pub async fn create(ctx: Ctx, asked: CreateParams) -> Result<Requested> {
     let parent = ctx.app.read(|view| view.get::<Thread>(asked.thread_id))?;
     if parent.archived {
         refuse!("an archived thread cannot create a mochi");
@@ -50,7 +50,7 @@ pub async fn create(ctx: Ctx, asked: CreateParams) -> Result<AskedCreation> {
     ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| propose(tx, asked.thread_id, bot, model))
 }
 
-fn propose(tx: &mut Tx, thread: ThreadId, bot: Bearings, model: String) -> Result<AskedCreation> {
+fn propose(tx: &mut Tx, thread: ThreadId, bot: Bearings, model: String) -> Result<Requested> {
     let name = &bot.name;
     let open = "SELECT 1 FROM questions WHERE thread = ?1 AND data ->> '$.setting.bot.name' = ?2";
     if tx.one::<i64>(open, (thread, name))?.is_some() {
@@ -60,7 +60,7 @@ fn propose(tx: &mut Tx, thread: ThreadId, bot: Bearings, model: String) -> Resul
     let text = format!("Create the mochi \"{name}\", which runs with full access to this machine");
     let setting = SettingAsk::Bot { bot: Box::new(bot), projects: vec![], model };
     let card = Draw { text, options: vec![refuse], setting: Some(setting.clone()), ..Draw::default() };
-    Ok(AskedCreation { question_id: asks::draw(tx, thread, card)?, setting })
+    Ok(Requested { question_id: asks::draw(tx, thread, card)?, setting })
 }
 
 pub fn approve(tx: &mut Tx, asked: CardParams) -> Result<Created> {

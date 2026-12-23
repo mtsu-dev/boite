@@ -84,13 +84,13 @@ impl Picture {
         };
         if let Some(artifact_id) = artifact.cloned() {
             let asked = artifacts::ReadParams { thread_id, message_id, artifact_id, view: false, renew: None, copy };
-            return link.ask::<artifacts::Read>(asked, move |answer| self.came(answer.map(|file| file.url)));
+            return link.try_ask::<artifacts::Read>(asked, move |answer| self.came(answer.map(|file| file.url)));
         }
         match part {
             Some(Part::Image(_)) => {
                 let part = PartParams { thread_id, message_id, part_index };
                 let asked = attachments::ReadParams { copy, ..part.into() };
-                link.ask::<attachments::Read>(asked, move |answer| self.came(answer.map(|bytes| bytes.data)));
+                link.try_ask::<attachments::Read>(asked, move |answer| self.came(answer.map(|bytes| bytes.data)));
             }
             Some(Part::WindowCapture(Taken { thumbnail: Some(small), .. })) => {
                 let data = small.data.clone();
@@ -98,7 +98,7 @@ impl Picture {
             }
             Some(Part::Tool(call)) => {
                 let asked = ToolParams { thread_id, message_id, tool_id: call.tool_id.clone() };
-                link.ask::<ToolPart>(asked, move |answer| {
+                link.try_ask::<ToolPart>(asked, move |answer| {
                     let documents = match answer.map(|answer| answer.part.read()) {
                         Ok(Ok(Part::Tool(call))) => call.documents,
                         _ => Vec::new(),

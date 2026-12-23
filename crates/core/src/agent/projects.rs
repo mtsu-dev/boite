@@ -12,17 +12,17 @@ use crate::{
 };
 use api::{
     ThreadId,
-    agent::{AddProjectParams, AddedProject, CategoriesParams, Change, Grouped, Known, OwnParams},
+    agent::{AddProjectParams, AddedProject, CategoriesParams, Change, Grouped, Known},
     messages::{Part, Text},
     projects::{
         AddCategoryParams, AddParams, Category, CategoryParams, OrderParams, Project, ProjectKind,
         RenameCategoryParams, SetCategoryParams,
     },
-    threads::Thread,
+    threads::{Thread, ThreadParams},
 };
 use tokio::task::spawn_blocking;
 
-pub fn list(view: &View, OwnParams { thread_id }: OwnParams) -> Result<Vec<Known>> {
+pub fn list(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Known>> {
     let own = view.get::<Thread>(thread_id)?;
     let kept = view.rows::<Project>("WHERE NOT coalesce(data ->> 'archived', 0) ORDER BY rowid", [])?;
     kept.into_iter().map(|project| known(view, &own, project)).collect()

@@ -25,6 +25,7 @@ use api::{
         RemoveCategory, Rename, RenameCategory, RenameParams, SetAutoArchiveMergedPr, SetAutoRemoveWorktrees,
         SetCategory, SetWorktreeDefault, SwitchParams, Updated,
     },
+    threads::Thread,
 };
 use folders::{browse, look_again, look_at_all};
 use listed::remove;
@@ -126,7 +127,7 @@ fn put_away(db: &Db, one: Option<ProjectId>) -> Result<HashMap<ProjectId, PutAwa
 pub fn names(db: &Db) -> Result<Vec<(ProjectId, String, bool)>> {
     let all = "SELECT id, data ->> 'name', 0 FROM projects
                UNION ALL SELECT data ->> '$.project.id', data ->> '$.project.name', 1 FROM documents
-                WHERE id LIKE 'removed/%'";
+                WHERE id GLOB 'removed/*'";
     db.all(all, [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
 }
 
@@ -155,6 +156,11 @@ fn list(db: &Db) -> Result<Vec<Project>> {
 pub fn one(db: &Db, id: ProjectId) -> Result<Option<Project>> {
     let away = put_away(db, Some(id))?.remove(&id).unwrap_or_default();
     Ok(db.find::<Project>(id)?.map(|project| shown(project, away)))
+}
+
+/// The project of a conversation, if it has one that is still on the list.
+pub fn of(db: &Db, thread: &Thread) -> Result<Option<Project>> {
+    Ok(thread.project_id.map(|id| db.find::<Project>(id)).transpose()?.flatten())
 }
 
 pub fn updated(db: &Db, id: ProjectId) -> Result<Option<Updated>> {

@@ -8,6 +8,7 @@ pub use open::{Conversation, Doing, Message};
 
 use crate::{
     choices,
+    chords::Chords,
     facts::{Fact, Facts},
     mochis::{self, Mochi},
     order::spoken,
@@ -17,6 +18,8 @@ use api::{
     Json, ProjectId, QuestionId, RequestId, ThreadId, Time,
     accounts::{Account, AccountStatus, Login},
     composer::Choice,
+    keybindings,
+    mcp::SignIn,
     messages::{self, Part},
     permissions::Permission,
     projects::Project,
@@ -47,6 +50,10 @@ pub struct Store {
     pub providers: Vec<Provider>,
     /// The agents whose models were asked for: those of the list are only what they are known for.
     pub asked: HashSet<String>,
+    /// The keys of its commands.
+    pub chords: Chords,
+    /// The conversations in whose box something waits to be sent.
+    pub unsent: HashSet<ThreadId>,
     /// The terminals that this window shows.
     pub shells: Shells,
     /// The settings by their names, and those of this window as `window`.
@@ -55,6 +62,8 @@ pub struct Store {
     pub facts: Facts,
     /// The sign-ins that run, and how the last ones ended.
     pub logins: Vec<Login>,
+    /// Where the sign-in of each MCP server stands.
+    pub signs: Vec<SignIn>,
     /// The models marked with a star, in their order.
     pub favorites: Vec<ModelFavorite>,
     pub mochis: Vec<Mochi>,
@@ -145,6 +154,10 @@ impl Store {
                 self.asked.clear();
             }
             News::Lost => self.connected = false,
+            News::Keys(chosen) => {
+                self.chords = Chords::of(Some(&chosen));
+                self.facts.keep(Fact::of::<keybindings::Get>(Ok(chosen)));
+            }
             News::Projects(projects) => (self.projects, self.listed) = (projects, true),
             News::Project(project) | News::Begun(project) => put(&mut self.projects, project, |project| project.id),
             News::ProjectGone(id) => self.projects.retain(|project| project.id != id),
@@ -166,6 +179,7 @@ impl Store {
             News::Joined(account) => put(&mut self.accounts, account, |account| account.id),
             News::AccountGone(id) => self.accounts.retain(|account| account.id != id),
             News::Login(login) => return put(&mut self.logins, login, |login| login.account_id),
+            News::Sign(sign, _) => return put(&mut self.signs, sign, |sign| sign.id.clone()),
             News::Installing(agent, state) => {
                 let known = self.providers.iter_mut().find(|known| known.id == agent);
                 known.into_iter().for_each(|known| known.install = Some(state.clone()));
@@ -248,6 +262,7 @@ impl Store {
             News::Browsed(_)
             | News::Found(_)
             | News::Box(_)
+            | News::Aside(_)
             | News::MochisChanged
             | News::Stale
             | News::Met(_)

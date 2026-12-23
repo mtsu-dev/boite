@@ -103,7 +103,7 @@ impl Window {
         let (set, theme, middle) = (view.set, view.set.theme, bar.height() / 2.0);
         let mut sheet = Sheet::default();
         let mut right = bar.width() - 10.0;
-        let closes = self.thread.map(|thread_id| Order::call::<Close>(ThreadParams { thread_id }));
+        let closes = self.thread.map(|thread_id| Order::tell::<Close>(ThreadParams { thread_id }));
         let hides = self.seen.then(|| flip("hide"));
         for (name, order) in [(CLOSE, closes), (HIDE, hides)] {
             let Some(order) = order else { continue };
@@ -113,10 +113,10 @@ impl Window {
         let name = Theme::text(Face::Title, TEXT_BODY, theme.foreground);
         let name = set.line(&watch.process, name, (right - 40.0).max(0.0));
         let left = 38.0 + name.size().x + 10.0;
-        sheet.mark(Align2::LEFT_CENTER, pos2(38.0, middle), name);
+        sheet.text(pos2(38.0, middle - name.size().y / 2.0), name);
         if let Some(title) = &watch.title {
             let title = set.line(title, Theme::text(Face::Text, TEXT_META, theme.muted), (right - left).max(0.0));
-            sheet.mark(Align2::LEFT_CENTER, pos2(left, middle), title);
+            sheet.text(pos2(left, middle - title.size().y / 2.0), title);
         }
         sheet.draw(ui, Id::unique("window head"), bar.min, orders);
     }
@@ -133,11 +133,8 @@ impl Window {
             (&watch.process, Face::Text, theme.muted, 56.0),
             (words.say(COVERED), Face::Text, theme.muted, 78.0),
         ] {
-            sheet.mark(
-                Align2::CENTER_CENTER,
-                pos2(middle, top),
-                set.line(text, Theme::text(face, TEXT_BODY, ink), wide),
-            );
+            let line = set.line(text, Theme::text(face, TEXT_BODY, ink), wide);
+            sheet.text(pos2(middle, top) - line.size() / 2.0, line);
         }
         let name = words.say(SHOW);
         let wide = crate::form::button_wide(set, name);
@@ -217,7 +214,9 @@ impl Pane for Window {
             None => (words.say(ONLY), view.set.theme.muted),
         };
         let said = view.set.line(said, Theme::text(Face::Text, TEXT_META, ink), whole.width() - 24.0);
-        ui.painter().galley(pos2(whole.left() + 12.0, room.bottom() + 7.0), said, ink);
+        let mut foot = Sheet::default();
+        foot.text(pos2(12.0, 7.0), said);
+        foot.draw(ui, Id::unique("window foot"), room.left_bottom(), orders);
     }
 }
 

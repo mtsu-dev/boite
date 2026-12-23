@@ -3,6 +3,7 @@
 use super::{Page, accounts, quotas};
 use crate::{
     app::Order,
+    chords,
     form::{Field, Form},
     popover::meter,
     sheet::Look,
@@ -14,10 +15,8 @@ use crate::{
 use api::{
     Method, Time,
     brain::{self, Config},
-    group, installs,
-    keybindings::{self, Key, Keys},
+    installs, keybindings,
     logs::{self, Level},
-    mcp::{self, Way},
     resources,
     update::{self, Phase, StatusParams},
     usage::{self, HistoryParams},
@@ -27,6 +26,7 @@ use std::collections::BTreeMap;
 
 const DAY: i64 = 86_400_000;
 const OPEN: Text = Text("Open", "Ouvrir");
+const ONE_READY: Text = Text("{} ready", "{} prêt");
 const READY: Text = Text("{} ready", "{} prêts");
 const SPENT: Text = Text("Last 30 days", "30 derniers jours");
 const NO_TURN: Text = Text("No turn finished in the last 30 days.", "Aucun tour terminé sur les 30 derniers jours.");
@@ -36,8 +36,6 @@ const AT_RATES: Text = Text(
     "The amounts are what these tokens would cost at each model's public API rates. Not an invoice.",
     "Les montants sont ce que ces jetons coûteraient au tarif API public de chaque modèle. Pas une facture.",
 );
-const NO_SERVER: Text = Text("No servers installed.", "Aucun serveur installé.");
-const REMOVE: Text = Text("Remove", "Supprimer");
 const FOLDER: Text = Text("Brain folder", "Dossier du cerveau");
 const FOLDER_HINT: Text = Text("Folder path", "Chemin du dossier");
 const SHARE: Text = Text("Share instructions automatically", "Partager les instructions automatiquement");
@@ -54,7 +52,6 @@ const BLOCKED: Text = Text(
     "This version cannot read the data of the newer one yet.",
     "Cette version ne sait pas encore lire les données de la nouvelle.",
 );
-const ALONE: Text = Text("This machine is in no group.", "Cette machine n'est dans aucun groupe.");
 const LIVE: Text = Text("Running now", "En cours");
 const IDLE: Text = Text("Nothing is running right now.", "Rien ne tourne en ce moment.");
 const MEMORY: Text = Text("Memory", "Mémoire");
@@ -72,16 +69,12 @@ pub fn above(form: &mut Form, page: Page) {
         Page::Accounts => accounts::show(form),
         Page::Limits => quotas(form),
         Page::Usage => learned::<usage::History>(form, SPENT, spent),
-        Page::Mcp => learned::<mcp::List>(form, page.name(), servers),
         Page::Brain => learned::<brain::Get>(form, page.name(), brain),
         Page::Keyboard => learned::<keybindings::Get>(form, page.name(), keys),
         Page::Resources => learned::<resources::Machine>(form, MEMORY, memory),
-        Page::Machines => {
-            learned::<update::Get>(form, updates::TITLE, boite);
-            learned::<group::Get>(form, page.name(), machines);
-        }
+        Page::Machines => learned::<update::Get>(form, updates::TITLE, boite),
         Page::Diagnostics => learned::<logs::Logs>(form, LOG, |form, all| log(form, all)),
-        Page::General | Page::Appearance | Page::Advanced | Page::Experiments => {}
+        Page::General | Page::Mcp | Page::Appearance | Page::Advanced | Page::Experiments => {}
     }
 }
 
@@ -118,7 +111,7 @@ fn home(form: &mut Form) {
     let limits = left.collect::<Vec<_>>().join(" · ");
     form.card("", |form| {
         for (page, under) in [
-            (Page::Accounts, words.fill(READY, ready)),
+            (Page::Accounts, words.fill(if ready < 2 { ONE_READY } else { READY }, ready)),
             (Page::Limits, limits),
             (Page::Machines, version(store).unwrap_or_default()),
         ] {
@@ -163,27 +156,6 @@ fn spent(form: &mut Form, past: &usage::Past) {
     form.note(words.say(AT_RATES), form.view.set.theme.subtle);
 }
 
-fn servers(form: &mut Form, all: &mcp::Listed) {
-    let words = form.view.set.words;
-    if all.servers.is_empty() {
-        form.note(words.say(NO_SERVER), form.view.set.theme.muted);
-    }
-    for server in &all.servers {
-        let way = match &server.way {
-            Way::Stdio { command, .. } => command,
-            Way::Http { url, .. } => url,
-        };
-        // The arguments and the headers may hold a secret, so they are said nowhere.
-        if form.switch(&server.name, way, server.enabled) {
-            let params = mcp::ToggleParams { id: server.id.clone(), enabled: !server.enabled };
-            form.orders.push(Order::change::<mcp::Toggle>(params));
-        }
-        if form.sure(way, words.say(REMOVE)) {
-            form.orders.push(Order::change::<mcp::Remove>(mcp::ServerParams { id: server.id.clone() }));
-        }
-    }
-}
-
 fn brain(form: &mut Form, status: &brain::Status) {
     let (words, now) = (form.view.set.words, &status.config);
     let field = Field { wide: 420.0, hint: words.say(FOLDER_HINT), ..Field::default() };
@@ -199,30 +171,15 @@ fn brain(form: &mut Form, status: &brain::Status) {
     });
 }
 
-/// The keys of this window, then those a person chose for the others.
+/// The commands of the window and their keys, then what the file of a person says that makes no sense.
 fn keys(form: &mut Form, chosen: &keybindings::Keybindings) {
     let words = form.view.set.words;
-    for (name, keys) in [
-        (words.search, "Ctrl K"),
-        (words.new_conversation, "Ctrl N"),
-        (words.sidebar, "Ctrl S"),
-        (words.back, "Alt ←"),
-        (words.forward, "Alt →"),
-        (words.say(Text("Previous conversation", "Conversation précédente")), "Alt ↑"),
-        (words.say(Text("Next conversation", "Conversation suivante")), "Alt ↓"),
-    ] {
-        form.fact(name, keys);
+    for command in chords::ALL {
+        let keys = form.view.store.chords.label(command.id, words.french);
+        form.fact(words.say(command.name), keys.as_deref().unwrap_or("-"));
     }
-    for (command, keys) in &chosen.bindings {
-        let one = |key: &Key| match key {
-            Key::Anywhere(key) | Key::Somewhere { key, .. } => key.clone(),
-        };
-        let said = match keys {
-            None => "-".into(),
-            Some(Keys::One(key)) => key.clone(),
-            Some(Keys::Several(keys)) => keys.iter().map(one).collect::<Vec<_>>().join(", "),
-        };
-        form.fact(command, &said);
+    for (name, keys) in [(words.back, "Alt \u{2190}"), (words.forward, "Alt \u{2192}")] {
+        form.fact(name, keys);
     }
     chosen.errors.iter().for_each(|error| form.note(error, form.view.set.theme.danger));
 }
@@ -244,15 +201,6 @@ fn boite(form: &mut Form, status: &update::Status) {
         form.note(words.say(BLOCKED), form.view.set.theme.muted);
     }
     status.error.iter().for_each(|problem| form.note(problem, form.view.set.theme.danger));
-}
-
-fn machines(form: &mut Form, group: &Option<group::Group>) {
-    let words = form.view.set.words;
-    let Some(group) = group else { return form.note(words.say(ALONE), form.view.set.theme.muted) };
-    for machine in &group.cores {
-        let seen = machine.last_seen_at.map(|at| words.moment(at)).unwrap_or_default();
-        form.fact(&machine.name, if machine.core_id == group.own { words.say(super::OURS) } else { &seen });
-    }
 }
 
 fn memory(form: &mut Form, machine: &resources::MachineSnapshot) {

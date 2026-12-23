@@ -1,6 +1,6 @@
 //! How an agent outside Boite reaches one mochi, over MCP, and how Boite tells it that a reply is there.
 
-use crate::{AGENT, MochiId, OWNER, RemoteId, ThreadId, Time, call::methods, none, rules::given};
+use crate::{AGENT, MochiId, OWNER, RemoteId, Removed, ThreadId, Time, call::methods, none, rules::given};
 use serde::{Deserialize, Serialize};
 
 /// The way of one outside agent to one mochi. What opens it is in none of these records.
@@ -114,11 +114,6 @@ pub struct AccessParams {
 pub struct Rotated {
     pub access: Access,
     pub token: String,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct Removed {
-    pub removed: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

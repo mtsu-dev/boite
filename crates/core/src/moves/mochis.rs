@@ -8,9 +8,9 @@ use super::{
     Move, WORK, brain,
     brain::Packed,
     confirm, history, locked, parcel,
-    parcel::{Answer, Files, From, Held, Parcel, Piece, Receipt, Tree},
-    put, rested, scratch, send,
-    state::{Event, State, next},
+    parcel::{Answer, Files, From, Held, Parcel, Piece, Tree},
+    put, rested, send,
+    state::{Event, State, next, target},
     tell,
 };
 use crate::{
@@ -20,14 +20,14 @@ use crate::{
     mochis::{self, Mochi, away},
     router::{Ctx, Routes},
     store::{Db, Tx},
-    threads, turns,
+    threads, token, turns,
 };
 use api::{
-    MochiId, ThreadId,
+    Cancelled, MochiId, ThreadId,
     mochis::{MochiParams, Standing},
     moves::{
-        CancelMochi, Cancelled, Leaving, Link, MochiMoveParams, MochiMoved, MoveMochi, Preview, PreviewMochi,
-        PreviewParams, QueueMochi, Target,
+        CancelMochi, Leaving, Link, MochiMoveParams, MochiMoved, MoveMochi, Preview, PreviewMochi, PreviewParams,
+        QueueMochi, Target,
     },
     threads::Thread,
 };
@@ -36,8 +36,9 @@ use serde_json::json;
 use std::collections::HashSet;
 use tokio::task::spawn_blocking;
 
-/// How often what changed on the way is sent after it, and how many answers in a row may take nothing.
-const ROUNDS: usize = 3;
+/// How often it is asked at a time, with the files that lacked or what changed on the way, and how many answers in a
+/// row may take nothing.
+const ROUNDS: usize = 6;
 /// What a core says that knows no moves of mochis.
 const TOO_OLD: &str = "operation: expected";
 
@@ -50,7 +51,7 @@ pub fn routes(routes: &mut Routes) {
     });
     routes.write::<CancelMochi>(|tx, MochiParams { agent_id }| {
         let thread = tx.get::<Mochi>(agent_id)?.thread();
-        let waits = tx.find::<Move>(thread)?.filter(|now| now.state == State::Waiting);
+        let waits = tx.find::<Move>(thread)?.filter(|now| matches!(now.state, State::Waiting { .. }));
         if let Some(now) = &waits {
             tell(tx, thread, &now.request, Event::Dropped)?;
         }
@@ -74,8 +75,8 @@ fn named(db: &Db, app: &App, typed: &str) -> Result<Member> {
 
 /// What a mochi does while it waits to leave, or for the word of the other machine.
 fn leaving(now: &Move) -> Option<Leaving> {
-    let is_leaving = matches!(now.state, State::Waiting | State::Sending | State::Confirming { .. });
-    let (agent_id, to) = (now.mochi?, now.to.as_ref()?);
+    let is_leaving = matches!(now.state, State::Waiting { .. } | State::Moving { .. } | State::Confirming { .. });
+    let (agent_id, to) = (now.mochi?, target(&now.state)?);
     let (machine, request_id) = (to.core_id.clone(), now.request.clone());
     is_leaving.then_some(Leaving { agent_id, machine, request_id, at: now.at })
 }
@@ -118,67 +119,63 @@ fn wish(tx: &mut Tx, asked: MochiMoveParams) -> Result<Move> {
     let before = tx.find::<Move>(thread.id)?;
     let core_id = member.card.core_id;
     if let Some(why) = locked(&thread) {
-        let is_same = |to: &Target| to.core_id == core_id;
         return match before {
-            Some(now) if now.to.as_ref().is_some_and(is_same) => Ok(now),
+            Some(now) if target(&now.state).is_some_and(|to| to.core_id == core_id) => Ok(now),
             _ => refuse!("{why}"),
         };
     }
-    let target = Target { core_id, machine: member.card.name, project_id: String::new(), project: String::new() };
-    let request = asked.request_id.unwrap_or_else(|| String::from_utf8_lossy(&api::random::<24>("mov_")).into());
+    let to = Target { core_id, machine: member.card.name, project_id: String::new(), project: String::new() };
+    let request = asked.request_id.unwrap_or_else(|| token::id::<24>("mov_"));
     if request.trim().is_empty() || request.chars().count() > 160 {
         return Err(Error::Invalid("requestId: expected 1 to 160 characters".into()));
     }
     let (thread, mochi) = (thread.id, Some(asked.agent_id));
-    let now = Move { thread, to: Some(target), request, state: State::Waiting, mochi, at: tx.now };
+    let now = Move { thread, request, state: State::Waiting { target: to }, mochi, at: tx.now };
     put(tx, &now)?;
     Ok(now)
 }
 
 /// Moves a mochi while its person looks on. Whatever becomes of that, the move goes on from its row.
 async fn go(Ctx { app, .. }: Ctx, asked: MochiMoveParams) -> Result<MochiMoved> {
-    if let Some(done) = app.read(|view| done(view, &asked))? {
-        return Ok(done);
+    // Asked for once more, after it was done.
+    let done = "WHERE state = 'moved' AND data ->> 'mochi' = ?1 AND data ->> 'request' = ?2";
+    let done = app.read(|view| view.rows::<Move>(done, (asked.agent_id, &asked.request_id)))?.pop();
+    if let Some(done) = done {
+        return outcome(done);
     }
-    let agent_id = asked.agent_id;
     let now = app.write(|tx| {
         let mut now = wish(tx, asked)?;
-        if now.state == State::Waiting {
+        if matches!(now.state, State::Waiting { .. }) {
             refuse_at_work(tx, now.thread)?;
             now.state = next(now.state, Event::Rested).0;
             put(tx, &now)?;
         }
         Ok(now)
     })?;
-    let Some(to) = now.to.clone() else { refuse!("The mochi goes nowhere") };
-    if now.state == State::Sending {
-        send(app, now.clone(), to.clone()).await;
+    if matches!(now.state, State::Moving { .. }) {
+        send(app, now.clone()).await;
     }
-    let member = app.read(|view| group::member(view, &to.core_id))?;
-    let _ = confirm(app, &member).await;
-    match app.read(|view| view.get::<Move>(now.thread))?.state {
-        State::Moved { thread } => Ok(moved(agent_id, to.core_id, thread.thread_id)),
-        State::Failed { reason } => Err(Error::Refused(reason)),
-        State::Confirming { reason } => Err(Error::Unavailable(format!(
+    if let Some(to) = target(&now.state) {
+        let member = app.read(|view| group::member(view, &to.core_id))?;
+        let _ = confirm(app, &member).await;
+    }
+    outcome(app.read(|view| view.get::<Move>(now.thread))?)
+}
+
+/// What became of a move, for whoever asked for it.
+fn outcome(now: Move) -> Result<MochiMoved> {
+    let Some(agent_id) = now.mochi else { refuse!("This conversation is not that of a mochi") };
+    match now.state {
+        State::Moved { target: Target { core_id: machine, .. }, thread: Link { thread_id, .. } } => {
+            Ok(MochiMoved { agent_id, machine, thread_id, project_ids: vec![], group_projects: vec![] })
+        }
+        State::Failed { reason, .. } => Err(Error::Refused(reason)),
+        State::Confirming { target, reason } => Err(Error::Unavailable(format!(
             "{} did not say that it has the mochi ({reason}); it is asked again until it does, and the mochi waits here",
-            to.machine
+            target.machine
         ))),
         _ => refuse!("The mochi has not moved"),
     }
-}
-
-fn moved(agent_id: MochiId, machine: String, thread_id: String) -> MochiMoved {
-    MochiMoved { agent_id, machine, thread_id, project_ids: vec![], group_projects: vec![] }
-}
-
-/// What came of a move that is asked for once more after it was done.
-fn done(db: &Db, asked: &MochiMoveParams) -> Result<Option<MochiMoved>> {
-    let Some(request) = &asked.request_id else { return Ok(None) };
-    let found = db.rows::<Move>("WHERE state = 'moved' AND data ->> 'request' = ?1", [request])?.pop();
-    Ok(found.and_then(|found| match (found.state, found.mochi, found.to) {
-        (State::Moved { thread }, Some(id), Some(to)) => Some(moved(id, to.core_id, thread.thread_id)),
-        _ => None,
-    }))
 }
 
 async fn preview(Ctx { app, .. }: Ctx, asked: PreviewParams) -> Result<Preview> {
@@ -212,8 +209,7 @@ async fn pack(mochi: &Mochi, os: Option<&str>) -> Result<(Packed, usize)> {
 }
 
 /// Everything that crosses for a mochi as it is now.
-async fn parcel(app: &'static App, now: &Move, member: &Member) -> Result<(Parcel, Packed)> {
-    let Some(id) = now.mochi else { refuse!("This conversation is not that of a mochi") };
+async fn parcel(app: &'static App, now: &Move, id: MochiId, member: &Member) -> Result<(Parcel, Packed)> {
     let mochi = app.read(|view| view.get::<Mochi>(id))?;
     let (packed, _) = pack(&mochi, member.card.os.as_deref()).await?;
     let files = &packed.manifest;
@@ -226,7 +222,7 @@ async fn parcel(app: &'static App, now: &Move, member: &Member) -> Result<(Parce
             v: 2,
             request_id: now.request.clone(),
             from: From { core_id: app.keys.id.clone(), name: group::own_name() },
-            profile: away::profile(app, &mochi.profile.own, id),
+            profile: away::profile(app, &mochi),
             settings: away::settings(&mochi),
             brain: Default::default(),
             tree: Some(tree),
@@ -247,10 +243,9 @@ async fn parcel(app: &'static App, now: &Move, member: &Member) -> Result<(Parce
 }
 
 /// Sends the files of a mochi, which make nothing there yet.
-pub async fn hand_over(app: &'static App, now: &Move, to: &Target) -> Result<()> {
-    let member = app.read(|view| group::member(view, &to.core_id))?;
-    let (_, packed) = parcel(app, now, &member).await?;
-    upload(app, &member, &now.request, &packed, packed.blobs.keys().cloned().collect()).await
+pub async fn hand_over(app: &'static App, now: &Move, id: MochiId, member: &Member) -> Result<()> {
+    let (_, packed) = parcel(app, now, id, member).await?;
+    upload(app, member, &now.request, &packed, packed.blobs.keys().cloned().collect()).await
 }
 
 async fn files(app: &'static App, member: &Member, asked: Files) -> Result<Held> {
@@ -306,81 +301,49 @@ fn pieces(packed: &Packed, missing: &HashSet<String>, there: &Held) -> Vec<Piece
     pieces
 }
 
-/// Has a machine take the mochi, with what it lacks of it.
-async fn deliver(app: &'static App, member: &Member, parcel: &Parcel, packed: &Packed) -> Result<Receipt> {
+/// Asks a machine to have a mochi live there, and leaves this one once that one has all of it as it is here.
+pub async fn publish(app: &'static App, now: &Move, id: MochiId, member: &Member) -> Result<Event> {
     for _ in 0..ROUNDS {
-        let answer = ask::ask_within::<ask::MoveMochi>(app, member, parcel, WORK).await;
-        match answer.map_err(|error| too_old(error, member))? {
-            Answer::Here(receipt) => return Ok(receipt),
-            // What it refuses of the files says nothing of the mochi, which may be there.
-            Answer::Missing { missing } => upload(app, member, &parcel.request_id, packed, missing)
-                .await
-                .map_err(|error| Error::Unavailable(error.problem().message))?,
-        }
-    }
-    Err(Error::Unavailable(format!("{} still lacks files of the mochi", member.card.name)))
-}
-
-/// Has the move of a mochi end, and says why if it does not. One question at a time: the next one may be needless.
-pub async fn ask(app: &'static App, member: &Member, now: &Move) -> Result<Option<String>> {
-    let _alone = app.repositories.lock(scratch(app, &now.request)).await;
-    let found = app.read(|view| view.find::<Move>(now.thread))?;
-    let is_open = |it: &Move| it.request == now.request && matches!(it.state, State::Confirming { .. });
-    if !found.as_ref().is_some_and(is_open) {
-        return Ok(None);
-    }
-    let Some(event) = settle(app, member, now).await else { return Ok(None) };
-    let why = if let Event::Silent(why) = &event { Some(why.clone()) } else { None };
-    app.write(|tx| tell(tx, now.thread, &now.request, event))?;
-    Ok(why)
-}
-
-/// Asks a machine to have a mochi live there, and leaves this one once it has all of it as it is here. Otherwise says
-/// what became of that.
-async fn settle(app: &'static App, member: &Member, now: &Move) -> Option<Event> {
-    match try_settle(app, member, now).await {
-        Ok(why) => why.map(Event::Silent),
-        // Out of the group, a machine is refused before it is heard.
-        Err(Error::Refused(why)) if why != ask::OUT => Some(Event::Refused(why)),
-        Err(error) => Some(Event::Silent(error.problem().message)),
-    }
-}
-
-/// Why nobody knows yet, unless it left.
-async fn try_settle(app: &'static App, member: &Member, now: &Move) -> Result<Option<String>> {
-    // What keeps it from being packed is found here, and refuses nothing over there.
-    let ours = |error: Error| Error::Unavailable(error.problem().message);
-    for _ in 0..ROUNDS {
-        let (parcel, packed) = parcel(app, now, member).await.map_err(ours)?;
-        let receipt = deliver(app, member, &parcel, &packed).await?;
+        let (parcel, packed) = parcel(app, now, id, member).await?;
+        let answer = ask::ask_within::<ask::MoveMochi>(app, member, &parcel, WORK).await;
+        let receipt = match answer.map_err(|error| too_old(error, member)) {
+            Ok(Answer::Here(receipt)) => receipt,
+            Ok(Answer::Missing { missing }) => {
+                upload(app, member, &now.request, &packed, missing).await?;
+                continue;
+            }
+            // Out of the group, a machine is refused before it is heard.
+            Err(Error::Refused(why)) if why != ask::OUT => return Ok(Event::Refused(why)),
+            Err(error) => return Err(error),
+        };
         let is_gone = receipt.gone == Some(true);
-        if receipt.agent_id != parcel.profile.id || (!is_gone && receipt.refused.is_some()) {
-            let why = receipt.refused.unwrap_or_else(|| "it answered for another mochi".into());
-            return Ok(Some(why));
+        if receipt.agent_id != id {
+            return Ok(Event::Silent("it answered for another mochi".into()));
         }
-        if !is_gone && receipt.brain.as_ref() != Some(&packed.print) {
-            return Ok(Some("it does not have the whole folder of the mochi".into()));
+        if !is_gone && (receipt.refused.is_some() || receipt.brain.as_ref() != Some(&packed.print)) {
+            let why = receipt.refused.unwrap_or_else(|| "it does not have the whole folder of the mochi".into());
+            return Ok(Event::Silent(why));
         }
-        let mochi = app.read(|view| view.get::<Mochi>(parcel.profile.id)).map_err(ours)?;
-        let (again, _) = pack(&mochi, member.card.os.as_deref()).await.map_err(ours)?;
-        let link = Link {
+        let mochi = app.read(|view| view.get::<Mochi>(id))?;
+        let (again, _) = pack(&mochi, member.card.os.as_deref()).await?;
+        let there = Event::Published(Link {
             thread_id: receipt.thread_id,
             title: mochi.name().into(),
             project_id: String::new(),
             project: String::new(),
             machine: Some(member.card.name.clone()),
-        };
+        });
         // Compared where it leaves: nothing changes between the two.
-        let left = app.write(|tx| {
+        let has_left = app.write(|tx| {
             let is_same = is_gone || (again.print == packed.print && away::is_same(tx, &parcel)?);
             if is_same {
-                tell(tx, now.thread, &now.request, Event::Published(link))?;
+                tell(tx, now.thread, &now.request, there.clone())?;
             }
             Ok(is_same)
-        });
-        if left.map_err(ours)? {
-            return Ok(None);
+        })?;
+        if has_left {
+            return Ok(there);
         }
     }
-    Ok(Some("the mochi kept changing while it moved".into()))
+    Ok(Event::Silent("the mochi kept changing while it moved".into()))
 }

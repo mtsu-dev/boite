@@ -32,6 +32,15 @@ pub struct Place {
 }
 
 impl Place {
+    /// A panel over the page leaves the box under this, for the person to go on writing.
+    pub fn leave(&mut self, box_top: f32) {
+        if let Some((ground, _)) =
+            self.panel.as_mut().filter(|(ground, _)| self.over && ground.width() < self.page.width())
+        {
+            ground.max.y = ground.max.y.min(box_top - FRAME_GAP);
+        }
+    }
+
     /// Whether nothing of the conversation can be seen.
     pub fn covers(&self) -> bool {
         self.panel.is_some_and(|(ground, _)| ground.contains_rect(self.page))

@@ -21,10 +21,10 @@ use api::{
     Audience, DONE, Done, ThreadId,
     accounts::SignInTerminalParams,
     terminals::{
-        Close, Exited, History, HistoryAnswer, List, ListParams, Open, OpenParams, Printed, Resize, Shell, Terminal,
-        TerminalId, TerminalParams, TerminalState, WindowsPty, Write,
+        Close, Exited, History, HistoryAnswer, List, Open, OpenParams, Printed, Resize, Shell, Terminal, TerminalId,
+        TerminalParams, TerminalState, WindowsPty, Write,
     },
-    threads::Thread,
+    threads::{Thread, ThreadParams},
 };
 use host::{Child, ChildId, Host, Output, Size, Spec, Status};
 use parking_lot::Mutex;
@@ -95,7 +95,7 @@ enum Ask {
 struct Saved {
     #[serde(flatten)]
     terminal: Terminal,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "api::none")]
     thread_id: Option<ThreadId>,
     child: ChildId,
     shell: Shell,
@@ -124,7 +124,7 @@ impl Terminals {
     }
 }
 
-fn list(view: &View, ListParams { thread_id }: ListParams) -> Result<Vec<Terminal>> {
+fn list(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Terminal>> {
     let saved = view.rows::<Saved>("WHERE thread = ?1 ORDER BY rowid", [thread_id])?;
     Ok(saved.into_iter().map(|saved| saved.terminal).collect())
 }

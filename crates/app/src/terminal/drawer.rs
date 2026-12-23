@@ -178,10 +178,7 @@ impl Drawer {
             StrokeKind::Inside,
         );
         if !std::mem::replace(&mut self.asked, true) {
-            orders.push(Order::link(move |link| {
-                let said = move |list| News::Shells(thread, list);
-                link.ask::<List>(ListParams { thread_id: thread }, move |answer| News::or_refused(answer, said));
-            }));
+            orders.push(Order::ask::<List>(ListParams { thread_id: thread }, move |list| News::Shells(thread, list)));
         }
         let changed = edge(ui, view, ground, &mut decks.tall);
         if self.running.is_none() {
@@ -280,7 +277,7 @@ pub const NAMED: Text = Text("Terminal {}", "Terminal {}");
 
 /// Has the drawer do it, and the core too when a shell closes.
 pub fn does(wish: Wish, id: TerminalId) -> impl Iterator<Item = Order> {
-    let closes = matches!(wish, Wish::Close(_)).then(|| Order::call::<Close>(TerminalParams { id }));
+    let closes = matches!(wish, Wish::Close(_)).then(|| Order::tell::<Close>(TerminalParams { id }));
     closes.into_iter().chain([Order::Terminal(wish)])
 }
 

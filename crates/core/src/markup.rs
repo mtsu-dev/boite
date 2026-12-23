@@ -1,6 +1,7 @@
 //! The tags and the styles of a page, read the way a browser does: enough to find what a page names, and to change that
 //! without touching the rest.
 
+use crate::words;
 use std::ops::Range;
 
 /// What is inside these is text, whatever it looks like.
@@ -86,7 +87,7 @@ fn tag(page: &str, open: usize) -> Option<Tag> {
 /// The title a page gives itself.
 pub fn title(page: &str) -> Option<String> {
     let title = tags(page).into_iter().find(|tag| tag.name == "title")?;
-    let words = page[title.body].split_whitespace().collect::<Vec<_>>().join(" ");
+    let words = words::line(&page[title.body]);
     Some(words).filter(|title| !title.is_empty())
 }
 

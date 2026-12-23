@@ -2,19 +2,20 @@
 
 use crate::{
     Audience::Everyone,
-    DEVICE, OWNER, Time,
+    DEVICE, OWNER, Refresh, Time,
     accounts::Window,
     call::{events, methods},
     none,
+    rules::given,
     settings::{Settings, SubscriptionProxy},
 };
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 methods! {
     Configure = "subscriptionProxy.configure" (ConfigureParams) -> Settings, OWNER;
     /// Turns the one the owner has set up on or off, and nothing else.
     SetEnabled = "subscriptionProxy.setEnabled" (SetEnabledParams) -> Settings, DEVICE;
-    Quotas = "subscriptionProxy.quotas" (QuotasParams) -> Pools, DEVICE;
+    Quotas = "subscriptionProxy.quotas" (Refresh) -> Pools, DEVICE;
 }
 
 events! {
@@ -27,23 +28,13 @@ events! {
 pub struct ConfigureParams {
     pub subscription_proxy: SubscriptionProxy,
     /// `null` forgets the key, and none at all keeps it.
-    #[serde(default, deserialize_with = "said", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "none")]
     pub key: Option<Option<String>>,
-}
-
-fn said<'de, D: Deserializer<'de>>(key: D) -> Result<Option<Option<String>>, D::Error> {
-    Deserialize::deserialize(key).map(Some)
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct SetEnabledParams {
     pub enabled: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct QuotasParams {
-    pub refresh: bool,
 }
 
 /// The accounts of the gateway by provider, and how much of its plan each has used.
@@ -130,3 +121,6 @@ pub struct PoolCredit {
     #[serde(default, skip_serializing_if = "none")]
     pub resets_at: Option<Time>,
 }
+
+// For the callers that have not moved yet.
+pub type QuotasParams = Refresh;

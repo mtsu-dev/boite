@@ -7,10 +7,12 @@ use crate::{
     DEVICE, Done, OWNER, ProjectId, RequestId, ThreadId, Time,
     call::{events, methods},
     none,
+    projects::ProjectParams,
     rules::{Name, Program},
+    text::texts,
     threads::ThreadParams,
 };
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use serde::{Deserialize, Serialize};
 use std::{fmt, path::PathBuf, str::FromStr, time::Duration};
 
 /// How long a capture waits for a person to answer its card.
@@ -47,7 +49,7 @@ methods! {
     Close = "windows.close" (ThreadParams) -> Closed, DEVICE | AGENT;
     /// What a person answers on a card.
     Consent = "windows.consent" (ConsentParams) -> Done, DEVICE;
-    Allowlist = "windows.allowlist" (AllowlistParams) -> Allowed, OWNER;
+    Allowlist = "windows.allowlist" (ProjectParams) -> Allowed, OWNER;
     Revoke = "windows.revoke" (RevokeParams) -> Allowed, OWNER;
 }
 
@@ -73,17 +75,7 @@ impl FromStr for WindowId {
     }
 }
 
-impl Serialize for WindowId {
-    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
-        to.collect_str(self)
-    }
-}
-
-impl<'de> Deserialize<'de> for WindowId {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        String::deserialize(from)?.parse().map_err(de::Error::custom)
-    }
-}
+texts!(WindowId);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Window {
@@ -356,12 +348,6 @@ pub struct Allowed {
     pub apps: Vec<AllowedApp>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AllowlistParams {
-    pub project_id: ProjectId,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RevokeParams {
@@ -375,3 +361,6 @@ pub struct Changed {
     pub thread_id: ThreadId,
     pub watch: Option<Watched>,
 }
+
+// For the callers that have not moved yet.
+pub type AllowlistParams = ProjectParams;

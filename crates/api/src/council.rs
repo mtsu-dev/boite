@@ -5,7 +5,9 @@ use crate::{
     Audience::Everyone,
     CouncilId, DEVICE, ThreadId, Time,
     call::{events, methods},
-    none,
+    is_false, none,
+    text::words,
+    threads::AboutParams,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -26,29 +28,17 @@ pub const AUTHOR: &str = "author";
 /// The salon itself.
 pub const SYSTEM: &str = "system";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Status {
-    /// A round is under way.
-    Running,
-    /// The round is over, and the members stay for the next one.
-    Waiting,
-    /// Closed between two rounds.
-    Done,
-    /// Cut during a round.
-    Stopped,
-    Failed,
-}
-
-impl Status {
-    pub fn word(self) -> &'static str {
-        match self {
-            Self::Running => "running",
-            Self::Waiting => "waiting",
-            Self::Done => "done",
-            Self::Stopped => "stopped",
-            Self::Failed => "failed",
-        }
+words! {
+    Status {
+        /// A round is under way.
+        Running = "running",
+        /// The round is over, and the members stay for the next one.
+        Waiting = "waiting",
+        /// Closed between two rounds.
+        Done = "done",
+        /// Cut during a round.
+        Stopped = "stopped",
+        Failed = "failed",
     }
 }
 
@@ -194,7 +184,7 @@ methods! {
     /// The same members review again, from zero.
     Again = "council.again" (AgainParams) -> Council, AGENT;
     /// Those of one conversation, or all of them, the newest first.
-    List = "council.list" (ListParams) -> Councils, DEVICE | AGENT;
+    List = "council.list" (AboutParams) -> Councils, DEVICE | AGENT;
     Get = "council.get" (CouncilParams) -> Whole, DEVICE;
     Table = "council.table" (OwnParams) -> Scores, AGENT;
     /// The owner writes in the salon, for the next round.
@@ -234,20 +224,13 @@ pub struct AgainParams {
     #[serde(default, skip_serializing_if = "none")]
     pub request: Option<String>,
     /// The members read what changed too.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub send_changes: bool,
     /// The conversation that asks.
     #[serde(default, skip_serializing_if = "none")]
     pub thread_id: Option<ThreadId>,
     #[serde(default, skip_serializing_if = "none")]
     pub request_id: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ListParams {
-    #[serde(default, skip_serializing_if = "none")]
-    pub thread_id: Option<ThreadId>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -306,3 +289,6 @@ pub struct Changed {
     pub salon_thread_id: ThreadId,
     pub version: u64,
 }
+
+// For the callers that have not moved yet.
+pub type ListParams = AboutParams;

@@ -16,11 +16,12 @@ use crate::{
     home,
     kept::{Kept, Language, Tone},
     link::Link,
-    mochis::{Here, Sheet},
+    mochis::{self, Here, Sheet},
     pages::{Page, Pages},
     panel::{self, Panel},
     pictures::{self, Picture},
     portraits,
+    rail::WIDE,
     search::Search,
     sheet::{Setter, icon_button},
     sidebar::Sidebar,
@@ -33,16 +34,19 @@ use crate::{
 use api::{
     ProjectId, ThreadId,
     accounts::{Named, SignIn},
+    mcp::{self, SignInState},
     questions::Question,
 };
-use egui::{Context, Rect, StrokeKind, Ui, UiBuilder, pos2, vec2};
+use egui::{
+    Context, Id, Rect, Sense, StrokeKind, Ui, UiBuilder, WidgetInfo,
+    accesskit::{Live, Role},
+    pos2, vec2,
+};
 use std::path::PathBuf;
 
 /// How many messages a page has.
 const PAGE: usize = 40;
 const PAGE_BYTES: usize = 128 << 10;
-/// How many messages a search gives.
-const FOUND: usize = 20;
 
 /// What stands beside the list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -106,6 +110,10 @@ pub struct App {
     /// A picture shown large, and its name.
     looked: Option<(Picture, String)>,
     pages: Pages,
+    /// The conversation being created is not the one to go to.
+    stays: bool,
+    /// Whether the last frame left the keyboard in a field that is not the box.
+    writes: bool,
 }
 
 impl App {
@@ -130,6 +138,8 @@ impl App {
             search: None,
             looked: None,
             pages: Pages::default(),
+            stays: false,
+            writes: false,
             given: words,
             folder,
         };
@@ -149,11 +159,18 @@ impl App {
 
     /// What is kept beside the store: the box, a panel, a picture. Gives the rest back.
     fn aside(&mut self, ctx: &Context, news: News) -> Option<News> {
+        let projects = match &news {
+            News::Projects(all) => &all[..],
+            News::Project(one) => std::slice::from_ref(one),
+            _ => &[],
+        };
+        projects.iter().for_each(|project| portraits::fetch_logo(ctx, &self.link, project));
         match news {
             News::Box(heard) => {
                 let problem = self.composer.hear(ctx, &self.link, *heard);
                 self.store.problem = problem.or(self.store.problem.take());
             }
+            News::Aside(heard) => self.composer.aside.iter_mut().for_each(|aside| aside.hear(heard.clone())),
             News::Picture(picture, image) => image.into_iter().for_each(|image| picture.keep(ctx, image)),
             News::Portrait(name, image) => portraits::keep(ctx, name, image),
             News::Shells(thread, list) => self.drawer.listed(&mut self.sidebar.kept.shells, thread, list),
@@ -186,7 +203,9 @@ impl App {
             }
             News::Created(thread, prompt) => {
                 let shown = Shown::Thread(thread.id);
-                self.visit(shown);
+                if !std::mem::take(&mut self.stays) {
+                    self.visit(shown);
+                }
                 if let Some(prompt) = prompt {
                     self.composer.drafts.of(shown).send(prompt.clone(), false);
                 }
@@ -222,7 +241,13 @@ impl App {
             {
                 return;
             }
-            News::Made(agent_id) => drop(self.obey(ctx, Order::Meet(*agent_id))),
+            News::Made(agent_id) => drop(self.obey(ctx, mochis::meet(*agent_id))),
+            News::Learned(fact) => fact.read::<mcp::List>().into_iter().for_each(|all| self.signs(all)),
+            // The page of a sign-in opens where the person began it.
+            News::Sign(sign, true) => {
+                let page = sign.url.iter().filter(|url| sign.state == SignInState::Pending && url.starts_with("http"));
+                page.for_each(|url| ctx.open_url(egui::OpenUrl::new_tab(url)));
+            }
             // Something the page shows changed, and no event says what.
             News::Stale => self.ask_page(),
             News::Joined(account) => self.tell::<SignIn>(Named { account_id: account.id }),
@@ -264,6 +289,7 @@ impl App {
             self.open(thread, previous);
         }
         self.shown = to;
+        self.composer.aside.take().into_iter().for_each(|aside| aside.leave(&self.link));
         self.sheet = None;
         self.store.facts.drop_pages();
         self.ask_page();
@@ -319,6 +345,7 @@ impl App {
 
     /// The bar, and what is beside the page.
     fn column(&mut self, ui: &mut Ui, set: &Setter, page: Rect, orders: &mut Vec<Order>) {
+        self.store.unsent = self.composer.drafts.unsent();
         let view = View { set, store: &self.store, shown: self.shown, wave: self.wave() };
         let before = self.sidebar.kept.clone();
         if !before.hidden {
@@ -376,7 +403,8 @@ impl App {
             score.show(ui, set, team, foot, orders);
             page = above;
         }
-        let width = (page.width() - 40.0).min(COLUMN);
+        // The rail of the prompts has its room beside it, however narrow the page is.
+        let width = (page.width() - 2.0 * WIDE - 2.0).min(COLUMN);
         let foot = Rect::from_min_max(
             pos2(page.center().x - width / 2.0, page.top()),
             pos2(page.center().x + width / 2.0, page.bottom() - 17.0),
@@ -410,6 +438,9 @@ impl App {
         let galley = set.line(said, Theme::text(Face::Text, TEXT_META, set.theme.foreground), page.width() - 120.0);
         let size = galley.size() + vec2(58.0, 16.0);
         let rect = Rect::from_center_size(pos2(page.center().x, page.top() + 30.0), size);
+        let told = ui.interact(rect, Id::unique("problem"), Sense::hover());
+        told.widget_info(|| WidgetInfo::labeled(Role::Label, true, said));
+        ui.ctx().accesskit_node_builder(told.id, |node| node.set_live(Live::Assertive));
         ui.painter().rect(rect, RADIUS_LG, set.theme.surface_2, Theme::hairline(set.theme.edge), StrokeKind::Inside);
         ui.painter().galley(rect.min + vec2(16.0, 8.0), galley, set.theme.foreground);
         if self.store.problem.is_some() {
@@ -459,6 +490,7 @@ impl eframe::App for App {
                     ui.set_clip_rect(page);
                     self.conversation(ui, &set, place.laid, &mut orders);
                 });
+                place.leave(self.composer.top);
             }
             Shown::Activity => {
                 let rows = self.sidebar.listed(ui, &self.store);

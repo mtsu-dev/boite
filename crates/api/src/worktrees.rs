@@ -1,6 +1,9 @@
 //! Folders of their own for conversations: a worktree of the project, on a branch.
 
-use crate::{DEVICE, Empty, Json, OWNER, ProjectId, ThreadId, Time, TurnId, call::methods, none, threads::Thread};
+use crate::{
+    DEVICE, Empty, Json, OWNER, ProjectId, ThreadId, Time, TurnId, call::methods, none, projects::ProjectParams,
+    threads::Thread,
+};
 use serde::{Deserialize, Serialize};
 
 /// What removing a worktree would lose, and who works in it.
@@ -50,7 +53,7 @@ pub struct WorktreeRemoved {
     pub branch: Option<String>,
     pub branch_deleted: bool,
     pub reason: RemovedBecause,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "none")]
     pub pull_request: Option<MergedIn>,
     pub removed_at: Time,
 }
@@ -84,18 +87,12 @@ pub struct FolderGone {
 }
 
 methods! {
-    List = "worktrees.list" (ListParams) -> Vec<Worktree>, OWNER;
+    List = "worktrees.list" (ProjectParams) -> Vec<Worktree>, OWNER;
     Remove = "worktrees.remove" (RemoveParams) -> Removed, OWNER;
     Recoveries = "worktrees.recoveries" (Empty) -> Vec<Recovery>, OWNER;
     /// What the automatic cleanup would do to each worktree, done only when asked to.
     Cleanup = "storage.cleanup" (CleanupParams) -> Report, OWNER;
     RecoverFolder = "threads.recoverFolder" (RecoverParams) -> Json<Thread>, DEVICE;
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ListParams {
-    pub project_id: ProjectId,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

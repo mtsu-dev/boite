@@ -15,13 +15,14 @@ use crate::{
     policy,
     router::{Ctx, Routes},
     shared::Turnstile,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
+    token,
 };
 use api::{
-    ThreadId, Time,
+    Stopped, ThreadId, Time,
     desktop::{
         Backend, DesktopSupport, Kind, LONGEST, MARK, Ran, Run, RunParams, SIDES, Session, Start, StartParams, Started,
-        Status, StatusAnswer, Stop, Stopped, Tool, USUAL, WORDS,
+        Status, StatusAnswer, Stop, Tool, USUAL, WORDS,
     },
     policy::Rule,
     threads::{Thread, ThreadParams},
@@ -44,7 +45,7 @@ const GRACE: Duration = Duration::from_secs(2);
 #[derive(Default)]
 pub struct Desktops {
     /// One start at a time for each conversation.
-    starts: Turnstile,
+    starts: Turnstile<ThreadId>,
     /// What follows each program until it ends.
     followed: Mutex<HashMap<ChildId, JoinHandle<()>>>,
 }
@@ -87,21 +88,22 @@ fn folder(app: &App, id: &str) -> PathBuf {
     app.dir.join("desktops").join(id)
 }
 
-fn key(thread: ThreadId) -> String {
-    format!("desktop/{thread}")
-}
+/// That of a conversation, if it has one.
+type Its = Option<Desktop>;
 
-fn of(db: &Db, thread: ThreadId) -> Result<Option<Desktop>> {
-    db.document(&key(thread))
+impl Document for Its {
+    const NAME: &'static str = "desktop";
+    type Id = ThreadId;
 }
 
 /// Changes a desktop, unless it is gone or another one by now.
 fn edit(app: &'static App, thread: ThreadId, id: &str, change: impl FnOnce(&mut Desktop)) -> Result<Option<Desktop>> {
     app.write(|tx| {
-        let Some(mut desktop) = of(tx, thread)?.filter(|desktop| desktop.id == id) else { return Ok(None) };
+        let Some(mut desktop) = Its::of(tx, thread)?.filter(|desktop| desktop.id == id) else { return Ok(None) };
         change(&mut desktop);
-        tx.put_document(&key(thread), &desktop)?;
-        Ok(Some(desktop))
+        let its = Some(desktop);
+        its.put(tx, thread)?;
+        Ok(its)
     })
 }
 
@@ -152,7 +154,7 @@ fn needed() -> Result<(Kind, Vec<PathBuf>)> {
 async fn status(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<StatusAnswer> {
     let desktop = app.read(|view| {
         view.get::<Thread>(thread_id)?;
-        of(view, thread_id)
+        Its::of(view, thread_id)
     })?;
     Ok(StatusAnswer {
         support: support().0,
@@ -171,17 +173,17 @@ async fn start(Ctx { app, .. }: Ctx, asked: StartParams) -> Result<Started> {
 
 /// The desktop of a conversation, which is made when it has none.
 async fn open(app: &'static App, thread: ThreadId, size: (u32, u32)) -> Result<Desktop> {
-    let _alone = app.desktops.starts.lock(app.dir.join(key(thread))).await;
+    let _alone = app.desktops.starts.lock(thread).await;
     let known = app.read(|view| {
         active(view, thread)?;
-        of(view, thread)
+        Its::of(view, thread)
     })?;
     if let Some(desktop) = known {
         return Ok(desktop);
     }
     let (kind, tools) = needed()?;
     // Such as `k3v9q2m7x1`: it is in the name of a socket, which is short.
-    let id = String::from_utf8_lossy(&api::random::<10>("")).into_owned();
+    let id = token::id::<10>("");
     let folder = folder(app, &id);
     host::private_folder(&folder)?;
     let mut parts = vec![];
@@ -200,7 +202,7 @@ async fn open(app: &'static App, thread: ThreadId, size: (u32, u32)) -> Result<D
             app.write(|tx| {
                 // It may have been put away meanwhile, and nobody would end this.
                 active(tx, thread)?;
-                tx.put_document(&key(thread), &desktop)
+                Some(desktop.clone()).put(tx, thread)
             })?;
             Ok(desktop)
         });
@@ -267,8 +269,8 @@ pub fn close_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 
 /// Nobody finds it from here on, and its programs end. Whether there was one that `is_it`.
 fn close(tx: &mut Tx, thread: ThreadId, is_it: impl FnOnce(&Desktop) -> bool) -> Result<bool> {
-    let Some(desktop) = of(tx, thread)?.filter(is_it) else { return Ok(false) };
-    tx.execute("DELETE FROM documents WHERE id = ?1", [key(thread)])?;
+    let Some(desktop) = Its::of(tx, thread)?.filter(is_it) else { return Ok(false) };
+    Its::forget(tx, thread)?;
     tx.then(move |app| drop(tokio::spawn(end(app, desktop))));
     Ok(true)
 }
@@ -300,14 +302,13 @@ pub fn recover(app: &'static App, survivors: Vec<host::Status>) -> Result<Vec<ho
     let mut left: HashMap<_, _> = survivors.into_iter().map(|status| (status.child, status)).collect();
     let mut kept = vec![];
     app.write(|tx| {
-        let threads = "SELECT substr(id, 9) FROM documents WHERE id LIKE 'desktop/%'";
-        for thread in tx.all::<ThreadId>(threads, [], |row| row.get(0))? {
-            let Some(desktop) = of(tx, thread)? else { continue };
+        for thread in Its::ids(tx)? {
+            let Some(desktop) = Its::of(tx, thread)? else { continue };
             let is_whole = desktop.parts.iter().all(|part| left.get(part).is_some_and(|part| part.exit.is_none()));
             if is_whole {
                 kept.push((thread, desktop))
             } else {
-                tx.execute("DELETE FROM documents WHERE id = ?1", [key(thread)])?;
+                Its::forget(tx, thread)?;
             }
         }
         Ok(())

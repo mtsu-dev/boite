@@ -9,6 +9,7 @@ use crate::{
     store::{Db, Tx},
     talk, team,
     timers::{self, Timer},
+    token,
 };
 use api::{
     ThreadId,
@@ -47,7 +48,7 @@ pub fn is_family(letter: &Letter) -> bool {
 }
 
 pub fn name() -> String {
-    String::from_utf8_lossy(&api::random::<24>("ltr_")).into()
+    token::id::<24>("ltr_")
 }
 
 /// A letter from one conversation to another. Whoever sends it can still change what it says of itself.
@@ -162,19 +163,15 @@ pub fn ready(tx: &Tx, reader: &Thread) -> Result<Vec<Letter>> {
     let held = team::is_held(tx, reader)?;
     // Those of a conversation to itself have [a turn of their own](crate::wakes).
     let queued = "WHERE reader = ?1 AND sender <> reader AND status = 'queued' ORDER BY seq";
-    let mut letters = all(tx, queued, [reader.id])?;
-    let mut failed = Ok(());
-    letters.retain(|letter| {
-        if is_family(letter) {
-            return !held;
+    let mut ready = vec![];
+    for letter in all(tx, queued, [reader.id])? {
+        let is_ready =
+            if is_family(&letter) { !held } else { letter.expires_at > tx.now && talk::is_open(tx, &letter)? };
+        if is_ready {
+            ready.push(letter);
         }
-        letter.expires_at > tx.now
-            && talk::is_open(tx, letter).unwrap_or_else(|error| {
-                failed = Err(error);
-                false
-            })
-    });
-    failed.map(|()| letters)
+    }
+    Ok(ready)
 }
 
 /// The agent they are for has these letters.

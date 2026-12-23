@@ -190,7 +190,8 @@ CREATE TABLE letters (
 );
 CREATE UNIQUE INDEX letters_id ON letters (id);
 CREATE INDEX letters_sender ON letters (sender);
-CREATE INDEX letters_reader ON letters (reader);
+CREATE INDEX letters_reader ON letters (reader, status);
+CREATE INDEX letters_queued ON letters (status) WHERE status = 'queued';
 
 -- The children that work on another machine, where their parent is, and where they work: `team/far/mod.rs`.
 CREATE TABLE away (
@@ -374,8 +375,8 @@ CREATE INDEX whips_at ON whips (at);
 CREATE TABLE moves (
   id    TEXT PRIMARY KEY,
   data  TEXT NOT NULL,
-  core  TEXT AS (data ->> '$.to.coreId'),
-  state TEXT AS (data ->> '$.state.is')
+  core  TEXT AS (data ->> '$.state.target.coreId'),
+  state TEXT AS (data ->> '$.state.status')
 );
 
 -- Those that another machine sent here. What was decided of one is kept for good, for whoever asks once more:

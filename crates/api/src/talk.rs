@@ -5,9 +5,10 @@ use crate::{
     Audience::Watchers,
     DEVICE, Done, Empty, OWNER, ThreadId, Time,
     call::{events, methods},
+    group::MachineParams,
     letters::{Address, Letter, Mode},
     none,
-    threads::ThreadStatus,
+    threads::{ThreadParams, ThreadStatus},
 };
 use serde::{Deserialize, Serialize};
 
@@ -39,11 +40,11 @@ impl Default for Config {
 }
 
 methods! {
-    Get = "collaboration.get" (Of) -> Talk, DEVICE | AGENT;
+    Get = "collaboration.get" (ThreadParams) -> Talk, DEVICE | AGENT;
     Configure = "collaboration.configure" (ConfigureParams) -> Talk, OWNER;
     /// The conversations the agent of this one may write to.
-    ListContacts = "collaboration.directory" (Of) -> Directory, DEVICE | AGENT;
-    ListArchived = "collaboration.archived" (Of) -> Vec<Archived>, AGENT;
+    ListContacts = "collaboration.directory" (ThreadParams) -> Directory, DEVICE | AGENT;
+    ListArchived = "collaboration.archived" (ThreadParams) -> Vec<Archived>, AGENT;
     Unarchive = "collaboration.unarchive" (UnarchiveParams) -> Named, AGENT;
     /// Those that have every word of the question, in what they are called or in what was said.
     Search = "collaboration.search" (SearchParams) -> Matches, AGENT;
@@ -58,9 +59,9 @@ methods! {
     /// Allows the agents of one to read the conversations of this one, or no longer.
     Trust = "collaboration.trust" (TrustParams) -> Peer, OWNER;
     /// They read them no longer. The machine stays in the group.
-    Untrust = "collaboration.untrust" (PeerParams) -> Done, OWNER;
+    Untrust = "collaboration.untrust" (MachineParams) -> Done, OWNER;
     /// Whether one of them answers now.
-    Check = "collaboration.check" (PeerParams) -> Done, OWNER;
+    Check = "collaboration.check" (MachineParams) -> Done, OWNER;
     /// The agent of a fork tells that of the conversation it came from what it found.
     MergeBack = "threads.mergeBack" (MergeBackParams) -> Letter, DEVICE | AGENT;
 }
@@ -88,21 +89,9 @@ pub struct TrustParams {
     pub peer: Peer,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PeerParams {
-    pub core_id: String,
-}
-
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Changed {
-    pub thread_id: ThreadId,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Of {
     pub thread_id: ThreadId,
 }
 
@@ -317,3 +306,7 @@ pub struct MergeBackParams {
     pub summary: String,
     pub request_id: String,
 }
+
+// For the callers that have not moved yet.
+pub type Of = ThreadParams;
+pub type PeerParams = MachineParams;

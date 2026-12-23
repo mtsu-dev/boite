@@ -8,9 +8,9 @@ use super::{
 use crate::{drafts, error::Result, goals, mochis, pulls, store::Tx, talk, team, wakes};
 use agents::{Command, Outcome};
 use api::{
-    ThreadId,
+    Stopped, ThreadId,
     threads::{Thread, ThreadParams, ThreadStatus},
-    turns::{StopParams, Stopped, Turn, TurnStatus},
+    turns::{StopParams, Turn, TurnStatus},
 };
 
 pub fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopParams) -> Result<Stopped> {

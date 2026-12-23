@@ -8,6 +8,7 @@ use crate::{
     error::{Result, refuse},
     files,
     markup::{self, Tag},
+    words,
 };
 use api::designs::{Control, Device, Document, Frame, ImportSource, Number, Origin, Tweak};
 use image::ImageReader;
@@ -84,7 +85,7 @@ pub fn read(cwd: &Path, source: ImportSource, title: Option<String>) -> Result<M
 
 /// The page of a file, and the file itself when the page only shows it.
 fn page(cwd: &Path, path: &str) -> Result<(String, Option<Asset>)> {
-    let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension).to_lowercase();
+    let extension = words::extension(path);
     match extension.as_str() {
         "html" | "htm" => return Ok((folder::text(cwd, path)?, None)),
         "svg" | "png" | "jpg" | "jpeg" | "gif" | "webp" => {}
@@ -215,14 +216,10 @@ fn styles(page: &str) -> Vec<&str> {
 fn lay(boards: &[Board]) -> Vec<Frame> {
     let (mut x, mut y, mut tallest) = (0.0, 0.0, 0.0_f64);
     let place = |(index, board): (usize, &Board)| {
-        let id: String = document::slug(&board.title).chars().take(40).collect();
+        let id = words::start(&document::slug(&board.title), 40);
         let [width, height] = board.sides.map(Number);
-        let frame = document::frame(
-            format!("{id}-{}", index + 1),
-            board.title.chars().take(document::TITLE).collect(),
-            width,
-            height,
-        );
+        let frame =
+            document::frame(format!("{id}-{}", index + 1), words::start(&board.title, document::TITLE), width, height);
         if x > 0.0 && x + frame.width.0 > ROW {
             (x, y, tallest) = (0.0, y + tallest + GAP, 0.0);
         }
@@ -271,7 +268,7 @@ fn tweak(variable: &str, value: &str) -> Option<Tweak> {
     let label = short.unwrap_or(name).replace(['-', '_'], " ");
     let label = label.chars().take(1).flat_map(char::to_uppercase).chain(label.chars().skip(1)).take(60).collect();
     Some(Tweak {
-        id: format!("tw_{name}").chars().take(48).collect(),
+        id: words::start(&format!("tw_{name}"), 48),
         label,
         variable: variable.into(),
         kind,

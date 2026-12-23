@@ -2,14 +2,22 @@
 
 use super::{App, Order, Shown, View};
 use crate::{
-    composer,
+    chip, composer,
+    naming::Named,
+    order::state,
+    pages::Page,
     panel::{Surface, Wish},
     search::Sought,
     sheet::Setter,
     terminal::{self, Drawer},
     theme::Theme,
 };
+use api::{
+    ThreadId,
+    threads::{Archive, ArchiveParams, Pin, PinParams, Retitle, ThreadParams},
+};
 use egui::{Context, Event, Key, Modifiers, Popup, Ui};
+use std::collections::HashSet;
 
 impl App {
     pub(super) fn keys(&mut self, ui: &Ui, set: &Setter, orders: &mut Vec<Order>) {
@@ -18,73 +26,136 @@ impl App {
             let view = View { set, store: &self.store, shown: self.shown, wave: false };
             Drawer::keys(ui, &view, shell, orders);
         }
-        self.panels(ui, orders);
-        let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
-        if self.thread().is_some() && pressed(Modifiers::COMMAND, Key::J) {
-            orders.push(Order::Terminal(terminal::Wish::Toggle));
+        // The one of a shell that has the keyboard comes before those of the window.
+        if let Some(id) = self.store.chords.pressed(ui, held.is_some()) {
+            orders.push(Order::Run(id.into()));
         }
         if held.is_some() {
             return terminal::catch(ui.ctx());
         }
-        if pressed(Modifiers::ALT, Key::ArrowUp) {
-            self.step(ui.ctx(), -1);
-        }
-        if pressed(Modifiers::ALT, Key::ArrowDown) {
-            self.step(ui.ctx(), 1);
-        }
-        if pressed(Modifiers::ALT, Key::ArrowLeft) {
+        if ui.input_mut(|input| input.consume_key(Modifiers::ALT, Key::ArrowLeft)) {
             self.back();
         }
-        if pressed(Modifiers::ALT, Key::ArrowRight) {
+        if ui.input_mut(|input| input.consume_key(Modifiers::ALT, Key::ArrowRight)) {
             self.forward();
         }
-        if pressed(Modifiers::COMMAND, Key::S) {
-            self.sidebar.kept.hidden = !self.sidebar.kept.hidden;
-        }
-        if pressed(Modifiers::COMMAND, Key::K) {
-            orders.push(Order::Seek(Sought::Conversation));
-        }
-        let view = View { set, store: &self.store, shown: self.shown, wave: false };
-        if pressed(Modifiers::COMMAND, Key::N) {
-            orders.extend(view.next().map(Order::Show));
-        }
-        // What is written elsewhere has its own keys.
-        if ui.memory(|memory| memory.focused().is_some_and(|focused| focused != composer::field())) {
+        // What is written elsewhere has its own keys. Escape takes the focus off before anything is drawn.
+        let writes = ui.memory(|memory| memory.focused().is_some_and(|focused| focused != composer::field()));
+        if std::mem::replace(&mut self.writes, writes) || writes {
             return;
         }
+        let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
         self.digit(ui, orders);
         let running = self.store.open.as_ref().is_some_and(|open| open.running().is_some());
-        let covered = self.looked.is_some() || Popup::is_any_open(ui.ctx());
+        let covered = self.looked.is_some() || self.search.is_some() || self.folders.is_some();
+        let covered = covered || self.sheet.is_some() || Popup::is_any_open(ui.ctx());
         if self.panel.over && !covered && pressed(Modifiers::NONE, Key::Escape) {
             orders.push(Order::Panel(Wish::Toggle));
+        }
+        let page = matches!(self.shown, Shown::Settings(_) | Shown::Activity);
+        if page && !covered && pressed(Modifiers::NONE, Key::Escape) {
+            orders.push(Order::Back);
         }
         if running && !covered && pressed(Modifiers::NONE, Key::Escape) {
             orders.push(Order::Stop);
         }
     }
 
-    /// The keys of the panel and of what it shows.
-    fn panels(&self, ui: &Ui, orders: &mut Vec<Order>) {
-        let Some(thread) = self.thread() else { return };
-        let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
-        let both = Modifiers::COMMAND | Modifiers::SHIFT;
-        let keys = [
-            (Modifiers::COMMAND | Modifiers::ALT, Key::B, Wish::Toggle),
-            (both, Key::J, Wish::Key(Surface::Browser)),
-            (both, Key::F, Wish::Key(Surface::Files)),
-            (both, Key::K, Wish::Key(Surface::Tasks)),
-            (both, Key::C, Wish::Key(Surface::Changes)),
-        ];
-        let wished = keys.into_iter().filter(|(with, key, _)| pressed(*with, *key));
-        orders.extend(wished.map(|(.., wish)| Order::Panel(wish)));
-        // The system says a copy in the place of that last key.
-        let copies = ui.input(|input| input.modifiers.shift && input.events.contains(&Event::Copy));
-        orders.extend(copies.then_some(Order::Panel(Wish::Key(Surface::Changes))));
-        // It is a key of the shell that has the keyboard.
-        let ours = terminal::held(ui.ctx()).is_none() && self.sidebar.kept.panel.is_open(thread);
-        if ours && pressed(Modifiers::COMMAND, Key::W) {
-            orders.push(Order::Panel(Wish::Shut));
+    /// Does what one of the commands is for, by its name.
+    pub(super) fn run(&mut self, ctx: &Context, id: &str) -> Option<()> {
+        let set = Setter { ctx, theme: Theme::of(ctx), words: self.words };
+        let view = View { set: &set, store: &self.store, shown: self.shown, wave: false };
+        let panel = |surface| Order::Panel(Wish::Key(surface));
+        let theme = |name: &str| Order::Set("window.look.theme", name.into());
+        let order = match id {
+            "new-thread" => Order::Show(view.next()?),
+            "palette" => Order::Seek(Sought::Conversation),
+            "add-project" => Order::Browse(None),
+            "settings" => Order::Setting(Page::Home, None),
+            "appearance" => Order::Setting(Page::Appearance, None),
+            "providers" => Order::Setting(Page::Accounts, None),
+            "theme-dark" => theme("dark"),
+            "theme-light" => theme("light"),
+            "theme-system" => theme("system"),
+            "composer-attach" => Order::Files { folder: false },
+            "sidebar" => {
+                self.sidebar.kept.hidden = !self.sidebar.kept.hidden;
+                self.remember();
+                return Some(());
+            }
+            "send-and-draft" => return self.send_and_go(ctx),
+            "stash" | "composer-model" | "composer-effort" | "composer-mode" | "focus-composer" => {
+                self.in_the_box(ctx, id);
+                return Some(());
+            }
+            "reopen-thread" => {
+                let away = self.store.threads.iter().filter(|thread| thread.archived);
+                let last = away.max_by_key(|thread| thread.done_at.or(thread.archived_at))?.id;
+                self.obey(ctx, Order::tell::<Archive>(restored(last)));
+                Order::Show(Shown::Thread(last))
+            }
+            _ if id.ends_with("-previous") || id.ends_with("-next") => return self.step(ctx, id),
+            _ if id.starts_with("thread-") => {
+                let nth = id.strip_prefix("thread-")?.parse::<usize>().ok()?;
+                Order::Show(Shown::Thread(*self.sidebar.rows(&view).get(nth.checked_sub(1)?)?))
+            }
+            "changes" => panel(Surface::Changes),
+            "files" => panel(Surface::Files),
+            "browser" => panel(Surface::Browser),
+            "tasks" => panel(Surface::Tasks),
+            "trace" => panel(Surface::Trace),
+            "panel" => Order::Panel(Wish::Toggle),
+            "close-surface" => Order::Panel(Wish::Shut),
+            "terminal" => Order::Terminal(terminal::Wish::Toggle),
+            id => self.of_thread(id)?,
+        };
+        // What is about a conversation is nothing where there is none.
+        let here = matches!(order, Order::Panel(_) | Order::Terminal(_));
+        (!here || self.thread().is_some()).then(|| self.obey(ctx, order)).flatten()
+    }
+
+    /// The same for what is in the box.
+    fn in_the_box(&mut self, ctx: &Context, id: &str) {
+        match id {
+            "stash" => self.composer.set_aside(ctx, self.shown),
+            "composer-model" => chip::open(ctx, self.words.model),
+            "composer-effort" => chip::open(ctx, self.words.effort),
+            "composer-mode" => chip::open(ctx, self.words.permission),
+            _ => ctx.memory_mut(|memory| memory.request_focus(composer::field())),
         }
+    }
+
+    /// The same for what changes the conversation on screen.
+    fn of_thread(&self, id: &str) -> Option<Order> {
+        let thread = self.store.thread(self.thread()?)?;
+        let thread_id = thread.id;
+        Some(match id {
+            "find" => Order::Seek(Sought::Here),
+            "pin" => Order::tell::<Pin>(PinParams { thread_id, pinned: Some(!thread.pinned) }),
+            "rename" => Order::Name(Named::Title(thread_id), thread.title.clone()),
+            "retitle" => Order::tell::<Retitle>(ThreadParams { thread_id }),
+            "archive" => Order::tell::<Archive>(ArchiveParams { thread_id, archived: Some(true), only_if_idle: false }),
+            "copy-answer" => Order::Copy(self.store.open.as_ref()?.answer()?),
+            _ => return None,
+        })
+    }
+
+    /// Sends what is written, and begins another conversation in the same project.
+    fn send_and_go(&mut self, ctx: &Context) -> Option<()> {
+        let written = self.composer.drafts.of(self.shown);
+        if !written.is_ready() {
+            return None;
+        }
+        let (prompt, from) = (written.leave(), self.shown);
+        let project = match from {
+            Shown::Draft(project) => project,
+            Shown::Thread(thread) => self.store.thread(thread)?.project_id?,
+            _ => return None,
+        };
+        self.stays = matches!(from, Shown::Draft(_));
+        self.obey(ctx, Order::Send(from, prompt.into(), false));
+        self.visit(Shown::Draft(project));
+        Some(())
     }
 
     /// A digit is the option it stands for, as long as nothing is written. Its key is not looked at, since many
@@ -101,14 +172,36 @@ impl App {
         orders.push(Order::Pick(option.id.clone()));
     }
 
-    /// The conversation `by` places further in the list.
-    fn step(&mut self, ctx: &Context, by: isize) {
+    /// The conversation before this one or after it: in the list, among those that wait for the person, or that of
+    /// another project.
+    fn step(&mut self, ctx: &Context, id: &str) -> Option<()> {
+        let (among, way) = id.rsplit_once('-')?;
         let set = &Setter { ctx, theme: Theme::of(ctx), words: self.words };
-        let threads = self.sidebar.rows(&View { set, store: &self.store, shown: self.shown, wave: self.wave() });
-        let here = threads.iter().position(|thread| Shown::Thread(*thread) == self.shown);
-        let to = here.map_or(0, |here| (here as isize + by).rem_euclid(threads.len() as isize) as usize);
-        if let Some(thread) = threads.get(to) {
-            self.visit(Shown::Thread(*thread));
+        let mut threads = self.sidebar.rows(&View { set, store: &self.store, shown: self.shown, wave: self.wave() });
+        let from = self.thread();
+        let of = |id: ThreadId| self.store.thread(id).and_then(|thread| thread.project_id);
+        let needs = |id: ThreadId| {
+            let stands = self.store.thread(id).is_some_and(|thread| state(thread).0.needs());
+            stands || self.store.request(id).is_some()
+        };
+        let mut seen = HashSet::new();
+        match among {
+            "waiting" => threads.retain(|id| Some(*id) == from || needs(*id)),
+            // The one on screen stands for its project, the first of the list for each of the others.
+            "project" => threads.retain(|id| match from.map(of) {
+                Some(here) if here == of(*id) => Some(*id) == from,
+                _ => seen.insert(of(*id)),
+            }),
+            _ => {}
         }
+        let by = if way == "next" { 1 } else { -1 };
+        let here = threads.iter().position(|thread| Some(*thread) == from);
+        let to = here.map_or(0, |here| (here as isize + by).rem_euclid(threads.len() as isize) as usize);
+        self.visit(Shown::Thread(*threads.get(to)?));
+        Some(())
     }
+}
+
+const fn restored(thread_id: ThreadId) -> ArchiveParams {
+    ArchiveParams { thread_id, archived: Some(false), only_if_idle: false }
 }

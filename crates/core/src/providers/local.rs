@@ -7,8 +7,12 @@ use crate::{
     disk::write_whole,
     error::{Error, Result, refuse},
     router::Ctx,
+    token, words,
 };
-use api::providers::{Added, Listing, LocalAgent, RemoveLocalParams};
+use api::{
+    installs::ProviderParams,
+    providers::{Added, Listing, LocalAgent},
+};
 use serde_json::json;
 use std::{
     env, fs,
@@ -48,14 +52,14 @@ pub async fn add(ctx: Ctx, asked: LocalAgent) -> Result<Added> {
 }
 
 /// The file goes, and its agent with it. Its accounts and its conversations stay, for the day it comes back.
-pub async fn remove(ctx: Ctx, asked: RemoveLocalParams) -> Result<Listing> {
+pub async fn remove(ctx: Ctx, asked: ProviderParams) -> Result<Listing> {
     spawn_blocking(move || {
         let provider = ctx.app.providers.get(&asked.provider_id)?;
         let Some(path) = &provider.own else {
             refuse!("{} comes with Boite and cannot be removed. Turn it off instead.", provider.name);
         };
         let busy = "SELECT 1 FROM turns WHERE (status = 'queued' OR status = 'running')
-                    AND data ->> '$.execution.providerId' = ?1 LIMIT 1";
+                    AND provider = ?1 LIMIT 1";
         if ctx.app.read(|view| view.one::<i64>(busy, [&provider.id]))?.is_some() {
             refuse!("{} is still at work. Stop it first.", provider.name);
         }
@@ -100,9 +104,9 @@ fn checked(asked: LocalAgent) -> Result<LocalAgent> {
 /// The letters and digits of a name, or a random id for a name that has none.
 fn id(name: &str) -> String {
     let words = name.split(|letter: char| !letter.is_ascii_alphanumeric()).filter(|word| !word.is_empty());
-    let id: String = words.collect::<Vec<_>>().join("-").to_lowercase().chars().take(40).collect();
+    let id = words::start(&words.collect::<Vec<_>>().join("-").to_lowercase(), 40);
     let id = id.trim_end_matches('-');
-    if file::is_slug(id) { id.into() } else { String::from_utf8_lossy(&api::random::<12>("local-")).into_owned() }
+    if file::is_slug(id) { id.into() } else { token::id::<12>("local-") }
 }
 
 fn describe(id: &str, agent: &LocalAgent) -> String {

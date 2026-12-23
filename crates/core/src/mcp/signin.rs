@@ -1,11 +1,11 @@
-//! The servers where a person signs in: the page that is open, the tokens that came of it, and their renewal, which
-//! happens once however many ask at that moment.
+//! The servers where a person signs in: the page that is open, and what came of it.
 
 use super::{
+    discover::{Found, discover},
     end,
-    link::Trouble,
-    oauth::{self, Client, Found, Method, Source, Tokens},
+    oauth::{self, Client, Method, Source},
     safe::{Grant, Safe},
+    tokens::forget,
 };
 use crate::{
     App,
@@ -18,10 +18,9 @@ use crate::{
     token,
 };
 use api::{
-    Time,
+    ById, Time,
     mcp::{
-        Changed, Complete, CompleteParams, Disconnect, Failure, Server, ServerParams, SignIn, SignInState, Standing,
-        Start, StartParams, Way,
+        Changed, Complete, CompleteParams, Disconnect, Server, SignIn, SignInState, Standing, Start, StartParams, Way,
     },
     policy::Rule,
 };
@@ -36,8 +35,6 @@ use tokio::time::sleep;
 pub const ROUTE: &str = "/callback";
 /// How long a person has to sign in.
 const PATIENCE: Duration = Duration::from_secs(600);
-/// A token is renewed when it has less than this left, in milliseconds.
-const EARLY: i64 = 60_000;
 /// Mail can be read through Boite, whatever a server or a person asks for.
 const GMAIL: (&str, &str) =
     ("https://gmailmcp.googleapis.com/mcp/v1", "https://www.googleapis.com/auth/gmail.readonly");
@@ -65,14 +62,14 @@ struct Open {
 }
 
 pub fn routes(routes: &mut Routes) {
-    routes.read::<Standing>(|view, ServerParams { id }| standing(view, &id));
+    routes.read::<Standing>(|view, ById { id }| standing(view, &id));
     routes.call::<Start, _>(start);
     routes.call::<Complete, _>(complete);
     routes.call::<Disconnect, _>(disconnect);
 }
 
 /// A sign-in moved, and the clients look at the servers again.
-fn say(app: &'static App) -> Result<()> {
+pub fn say(app: &'static App) -> Result<()> {
     app.write(|tx| {
         tx.emit(&Changed {});
         Ok(())
@@ -128,7 +125,7 @@ async fn start(Ctx { app, client, .. }: Ctx, StartParams { id, client: given }: 
     app.mcp.attempts.lock().remove(&id);
     let redirect = redirect(app);
     let mine = app.mcp.safe.of(&id).grant.filter(|grant| grant.url == url).unwrap_or_default();
-    let found = oauth::discover(&url).await;
+    let found = discover(&url).await;
     let ready = async {
         let found = found?;
         let known = mine.clients.get(&found.desk.issuer);
@@ -313,7 +310,7 @@ async fn finish(app: &'static App, address: &str) -> Option<bool> {
 }
 
 /// Gives up a sign-in that is open, else signs out. The clients stay: they are good for the next sign-in.
-async fn disconnect(Ctx { app, .. }: Ctx, ServerParams { id }: ServerParams) -> Result<SignIn> {
+async fn disconnect(Ctx { app, .. }: Ctx, ById { id }: ById) -> Result<SignIn> {
     app.read(|view| view.get::<Server>(id.clone()).map(drop))?;
     let left = app.mcp.attempts.lock().remove(&id);
     if left.is_none_or(|left| left.open.is_none()) {
@@ -329,90 +326,4 @@ async fn disconnect(Ctx { app, .. }: Ctx, ServerParams { id }: ServerParams) -> 
     }
     say(app)?;
     app.read(|view| standing(view, &id))
-}
-
-/// Its tokens are good for nothing from now on, there as here.
-pub fn forget(grant: &mut Grant) {
-    (grant.lost, grant.wanted_scope) = (false, None);
-    let Some(tokens) = grant.tokens.take() else { return };
-    let client = grant.clients.get(&grant.issuer);
-    let (Some(address), Some(client)) = (&grant.revocation_endpoint, client) else { return };
-    if !policy::forbids(Rule::Mcp) {
-        let token = tokens.refresh_token.unwrap_or(tokens.access_token);
-        tokio::spawn(oauth::revoke(address.clone(), client.clone(), token));
-    }
-}
-
-fn signed_out() -> Trouble {
-    Trouble::new(
-        Failure::SignIn,
-        "Nobody is signed in there any more: the user signs in again in Settings, MCP Servers.",
-    )
-}
-
-/// The token for a server where one signs in. One that ends soon, or that the server just `refused`, is renewed first.
-pub async fn token(app: &'static App, server: &Server, refused: Option<&str>) -> std::result::Result<String, Trouble> {
-    let now = || app.mcp.safe.of(&server.id).grant.filter(|grant| grant.is_good(server)).and_then(|grant| grant.tokens);
-    let is_good = |tokens: &Tokens| {
-        refused != Some(&*tokens.access_token) && tokens.expires_at.is_none_or(|end| end - EARLY > Time::now().0)
-    };
-    let tokens = now().ok_or_else(signed_out)?;
-    if is_good(&tokens) {
-        return Ok(tokens.access_token);
-    }
-    let renewed = app.mcp.renewals.get(server.id.clone(), async {
-        // Somebody else may have just done it.
-        match now() {
-            Some(tokens) if is_good(&tokens) => Ok(Some(tokens)),
-            Some(tokens) => renew(app, server, tokens).await,
-            None => Ok(None),
-        }
-    });
-    renewed.await?.map(|tokens| tokens.access_token).ok_or_else(signed_out)
-}
-
-/// Renews the token of a server. `None` once the person has to sign in again.
-async fn renew(app: &'static App, server: &Server, before: Tokens) -> Result<Option<Tokens>> {
-    let Some(grant) = app.mcp.safe.of(&server.id).grant else { return Ok(None) };
-    let renewed = match (&before.refresh_token, grant.clients.get(&grant.issuer)) {
-        (Some(with), Some(client)) => {
-            let mut asked = vec![("grant_type", "refresh_token"), ("refresh_token", with)];
-            asked.push(("resource", &grant.resource));
-            match oauth::tokens(&grant.token_endpoint, client, &asked, Time::now().0).await? {
-                Ok(tokens) => Some(tokens),
-                Err(why) if why.is_final() => None,
-                Err(why) => refuse!("{} does not renew the token: {}.", grant.issuer, why.0),
-            }
-        }
-        _ => None,
-    };
-    // A server that keeps its token does not say it again.
-    let renewed =
-        renewed.map(|tokens| Tokens { refresh_token: tokens.refresh_token.or(before.refresh_token), ..tokens });
-    Safe::change(app, |held| {
-        let grant = held.servers.get_mut(&server.id).and_then(|own| own.grant.as_mut());
-        if let Some(grant) =
-            grant.filter(|now| now.tokens.as_ref().is_some_and(|now| now.access_token == before.access_token))
-        {
-            grant.lost = renewed.is_none();
-            grant.tokens = renewed.clone();
-        }
-    })?;
-    if renewed.is_none() {
-        say(app)?;
-    }
-    Ok(renewed)
-}
-
-/// A server wants more than it was asked for. The next sign-in asks for it.
-pub fn wants(app: &'static App, id: &str, scope: &str) {
-    let kept = Safe::change(app, |held| {
-        if let Some(grant) = held.servers.get_mut(id).and_then(|own| own.grant.as_mut()) {
-            let before = grant.wanted_scope.take().unwrap_or_default();
-            grant.wanted_scope = Some(format!("{before} {scope}").trim().into());
-        }
-    });
-    if let Err(error) = kept.and_then(|()| say(app)) {
-        log!("mcp: {error:?}");
-    }
 }

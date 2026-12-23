@@ -6,8 +6,8 @@
 //! remember.
 
 use super::{Body, Server, reply, socket, strangers::Knock};
-use crate::{Caller, artifacts::views, browser, error::Error, group, hub::Frame, tickets, web};
-use api::{PROTOCOL, close, core::Hello};
+use crate::{Caller, artifacts::views, error::Error, group, hub::Frame, tickets, web};
+use api::{PROTOCOL, browser, close, core::Hello};
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use http_body_util::BodyExt;
 use hyper::{
@@ -70,7 +70,7 @@ pub async fn answer(
     let Some((machine, path)) = whole[ROUTE.len()..].split_once('/') else { return not_found() };
     let Ok(Some(addresses)) = server.app.read(|view| group::way(view, machine)) else { return not_found() };
     let way = Way { machine: machine.into(), addresses, path: format!("/{path}") };
-    if way.path == RPC || way.path.starts_with(browser::ROUTE) {
+    if way.path == RPC || way.path.starts_with(browser::STREAM) {
         return socket::upgrade(server, request, from, door, Some(way));
     }
     if ![tickets::ROUTE, views::ROUTE].iter().any(|route| way.path.starts_with(route)) {

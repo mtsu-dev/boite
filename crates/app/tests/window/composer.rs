@@ -88,7 +88,8 @@ fn a_person_sends_files_and_a_command() {
     let written = window.harness.get_by_role(Role::MultilineTextInput).value();
     assert_eq!(written.as_deref(), Some("/shout "));
     window.until("the file with the core", |window| {
-        window.get_by_role_and_label(Role::Button, "Send").click();
+        // Its place is that of "Stop" as soon as one click was enough.
+        window.query_all_by_role_and_label(Role::Button, "Send").for_each(|send| send.click());
         window.query_by_label("Remove large.bin").is_none()
     });
     window.see("large.bin");

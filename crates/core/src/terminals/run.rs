@@ -11,9 +11,9 @@ use crate::{
     turns, words,
 };
 use api::{
-    MessageId, ThreadId, Time,
+    MessageId, Stopped, ThreadId, Time,
     messages::{Completed, Head, MessageState, Part, Role, Tool, ToolStatus, UserRun},
-    terminals::{Run, RunAnswer, RunParams, RunStop, RunStopAnswer, RunStopParams, ShellKind},
+    terminals::{Run, RunAnswer, RunParams, RunStop, RunStopParams, ShellKind},
 };
 use host::{Child, Host, Output, Spec};
 use parking_lot::Mutex;
@@ -55,7 +55,7 @@ pub fn routes(routes: &mut Routes) {
         let runs = tx.app.terminals.runs.0.lock();
         let run = runs.get(&run_id).filter(|(thread, _)| *thread == thread_id);
         run.inspect(|(_, stop)| stop.notify_one());
-        Ok(RunStopAnswer { stopped: run.is_some() })
+        Ok(Stopped { stopped: run.is_some() })
     });
 }
 

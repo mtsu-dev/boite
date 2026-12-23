@@ -60,7 +60,8 @@ impl Words {
         let (english, french) = match status {
             TurnStatus::Queued | TurnStatus::Running | TurnStatus::Done => ("done", "fini à"),
             TurnStatus::Error => ("failed", "échec à"),
-            TurnStatus::Stopped => ("stopped", "arrêté à"),
+            // The words before it say that it was stopped.
+            TurnStatus::Stopped => return self.moment(at),
         };
         format!("{} {}", if self.french { french } else { english }, self.moment(at))
     }

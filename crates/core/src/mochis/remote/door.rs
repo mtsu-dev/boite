@@ -12,7 +12,7 @@ use crate::{
     token, update,
 };
 use api::{
-    RemoteId, Time,
+    RemoteId, Time, code,
     remote::{Outcome, Went},
 };
 use hyper::{
@@ -86,7 +86,7 @@ async fn enter(app: &'static App, request: Request<Incoming>) -> Result<Response
     let spoken = request.headers().get("mcp-protocol-version");
     if spoken.is_some_and(|spoken| VERSIONS.iter().all(|version| spoken != version)) {
         let why = format!("Expected one of these in MCP-Protocol-Version: {}", VERSIONS.join(", "));
-        return Ok(refused(StatusCode::BAD_REQUEST, -32600, &why));
+        return Ok(refused(StatusCode::BAD_REQUEST, code::INVALID_REQUEST, &why));
     }
     let message = message(request, LARGEST).await;
     // The body took its time, and the person may have closed the door meanwhile.
@@ -95,7 +95,9 @@ async fn enter(app: &'static App, request: Request<Incoming>) -> Result<Response
     }
     let message = match message {
         Ok(message) if message["jsonrpc"] == "2.0" => message,
-        Ok(_) => return Ok(refused(StatusCode::BAD_REQUEST, -32600, "Expected one JSON-RPC 2.0 message.")),
+        Ok(_) => {
+            return Ok(refused(StatusCode::BAD_REQUEST, code::INVALID_REQUEST, "Expected one JSON-RPC 2.0 message."));
+        }
         Err((status, code, why)) => return Ok(refused(status, code, why)),
     };
     called(Went::Ok, None)?;
@@ -118,7 +120,7 @@ fn hear(app: &'static App, access: RemoteId, message: &Value) -> Result<Response
         return Ok(Response::builder().status(StatusCode::ACCEPTED).body(whole(""))?);
     };
     if !(id.is_string() || id.is_number()) {
-        return Ok(refused(StatusCode::BAD_REQUEST, -32600, "Expected a string or a number as the id."));
+        return Ok(refused(StatusCode::BAD_REQUEST, code::INVALID_REQUEST, "Expected a string or a number as the id."));
     }
     let params = &message["params"];
     let result = match method {
@@ -128,22 +130,22 @@ fn hear(app: &'static App, access: RemoteId, message: &Value) -> Result<Response
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools() })),
         "tools/call" => call(app, access, params["name"].as_str().unwrap_or_default(), &params["arguments"]),
-        _ => Err((-32601, format!("There is no {method}."))),
+        _ => Err((code::UNKNOWN_METHOD, format!("There is no {method}."))),
     };
     let said = match result {
         Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
-        Err((code, why)) => failure(id, code, &why),
+        Err((code, why)) => failure(id, code.into(), &why),
     };
     Ok(reply(StatusCode::OK, &said))
 }
 
 /// What a tool answers, or the code and the words of what is wrong with the call.
-fn call(app: &'static App, id: RemoteId, tool: &str, given: &Value) -> Result<Value, (i64, String)> {
+fn call(app: &'static App, id: RemoteId, tool: &str, given: &Value) -> Result<Value, (i32, String)> {
     let run = match tool {
         "mochi_status" => talk::status,
         "send_to_mochi" => talk::send,
         "read_mochi_replies" => talk::read,
-        _ => return Err((-32602, "There is no such tool.".into())),
+        _ => return Err((code::INVALID_PARAMS, "There is no such tool.".into())),
     };
     let done = app.write(|tx| {
         let Some((access, mochi)) = live(tx, id)? else { refuse!("The mochi is gone.") };

@@ -7,6 +7,7 @@
 pub mod abroad;
 mod directory;
 mod letter;
+pub mod mail;
 pub mod read;
 mod send;
 mod wait;
@@ -23,7 +24,7 @@ use crate::{
     letters, mochis,
     router::Routes,
     settings::settings,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     wakes,
 };
 use api::{
@@ -31,19 +32,20 @@ use api::{
     letters::{Address, HERE, Letter, Mode},
     settings::Reach,
     talk::{
-        Changed, Config, Configure, ConfigureParams, Get, ListArchived, ListContacts, MergeBack, Of, Read, Relation,
+        Changed, Config, Configure, ConfigureParams, Get, ListArchived, ListContacts, MergeBack, Read, Relation,
         Search, Seen, Send, Talk, Unarchive, Wait,
     },
-    threads::Thread,
+    threads::{Thread, ThreadParams},
 };
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
-const HOUR: i64 = 3_600_000;
+const HOUR: Duration = Duration::from_secs(60 * 60);
 /// How many letters a person sees.
 const SHOWN: u32 = 100;
 
 pub fn routes(routes: &mut Routes) {
-    routes.read::<Get>(|view, Of { thread_id }| Ok(told(view.app, view.caller, talk(view, thread_id)?)));
+    routes.read::<Get>(|view, ThreadParams { thread_id }| Ok(told(view.app, view.caller, talk(view, thread_id)?)));
     routes.write::<Configure>(configure);
     routes.call::<ListContacts, _>(abroad::directory);
     routes.read::<ListArchived>(directory::archived);
@@ -63,24 +65,25 @@ struct Kept {
     stopped: bool,
 }
 
-fn kept(db: &Db, thread: ThreadId) -> Result<Kept> {
-    db.document(&format!("talk/{thread}"))
+impl Document for Kept {
+    const NAME: &str = "talk";
+    type Id = ThreadId;
 }
 
 fn keep(tx: &mut Tx, thread: ThreadId, kept: &Kept) -> Result<()> {
-    tx.put_document(&format!("talk/{thread}"), kept)?;
+    kept.put(tx, thread)?;
     changed(tx, thread);
     Ok(())
 }
 
 pub fn config(db: &Db, thread: ThreadId) -> Result<Config> {
-    Ok(kept(db, thread)?.config)
+    Ok(Kept::of(db, thread)?.config)
 }
 
 /// Tells whoever looks at the letters of a conversation, or waits for one, to look again.
 pub fn changed(tx: &mut Tx, thread: ThreadId) {
     tx.emit(&Changed { thread_id: thread });
-    tx.then(|app| app.stirred.notify_waiters());
+    tx.then(|app| app.stirred.ring());
 }
 
 fn configure(tx: &mut Tx, ConfigureParams { thread_id, config }: ConfigureParams) -> Result<Talk> {
@@ -108,7 +111,7 @@ fn configure(tx: &mut Tx, ConfigureParams { thread_id, config }: ConfigureParams
 
 /// A person stopped its agent: letters do not wake it before that person writes again.
 pub fn stopped(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    let Kept { config, .. } = kept(tx, thread)?;
+    let Kept { config, .. } = Kept::of(tx, thread)?;
     if config.paused {
         return Ok(());
     }
@@ -118,13 +121,13 @@ pub fn stopped(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 
 /// Whether a person paused its agent, or stopped it and has not written since.
 pub fn is_held(db: &Db, thread: ThreadId) -> Result<bool> {
-    let Kept { config, stopped } = kept(db, thread)?;
+    let Kept { config, stopped } = Kept::of(db, thread)?;
     Ok(config.paused || stopped)
 }
 
 /// A person writes in a conversation: a pause that was not that person's choice is over.
 pub fn resumed(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    let Kept { config, stopped: true } = kept(tx, thread)? else { return Ok(()) };
+    let Kept { config, stopped: true } = Kept::of(tx, thread)? else { return Ok(()) };
     keep(tx, thread, &Kept { config: Config { paused: false, ..config }, stopped: false })
 }
 
@@ -210,11 +213,11 @@ fn seen(db: &Db, own: &Thread, letter: Letter) -> Result<Seen> {
 }
 
 fn talk(db: &Db, id: ThreadId) -> Result<Talk> {
-    let (thread, Kept { config, stopped }) = (db.get::<Thread>(id)?, kept(db, id)?);
+    let (thread, Kept { config, stopped }) = (db.get::<Thread>(id)?, Kept::of(db, id)?);
     let shown = "WHERE (sender = ?1 OR reader = ?1) AND data ->> 'expiresAt' < ?2 ORDER BY seq DESC LIMIT ?3";
     let mut letters = letters::all(db, shown, (id, api::letters::NEVER, SHOWN))?;
     letters.reverse();
-    let hour = Time(Time::now().0 - HOUR);
+    let hour = Time::now() - HOUR;
     let count = |end: &str| {
         let sql = format!(
             "SELECT count(*) FROM letters WHERE {end} = ?1 AND data ->> 'createdAt' > ?2 AND data ->> 'expiresAt' < ?3"
@@ -241,7 +244,7 @@ fn told(app: &App, caller: Caller, mut talk: Talk) -> Talk {
 
 /// An app has several machines and knows each by its id. An agent has one, which it reads as [`HERE`].
 fn name_us<'a>(app: &App, caller: Caller, ids: impl Iterator<Item = &'a mut String>) {
-    if !matches!(caller, Caller::Agent(_)) {
+    if !caller.is_agent() {
         ids.filter(|id| *id == HERE).for_each(|id| id.clone_from(&app.keys.id));
     }
 }
