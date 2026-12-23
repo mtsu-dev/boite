@@ -225,7 +225,9 @@ fn secrets(app: &App, db: &Db, thread: ThreadId, bound: &Bound) -> Result<Vec<Pa
     let named = named.map(|(_, to)| PathBuf::from(to)).collect::<Vec<_>>();
     let logins = accounts::share::logins(&provider).folders;
     let all = [own, usual.to_vec(), named, logins, account.isolation_dir.map(PathBuf::from).into_iter().collect()];
-    Ok(all.concat().into_iter().map(|path| plain(&path).unwrap_or(path)).collect())
+    // Pi may keep its own in the folder it works in.
+    let all = all.concat().into_iter().map(|path| bound.checkout.join(path));
+    Ok(all.map(|path| plain(&path).unwrap_or(path)).collect())
 }
 
 /// All that is set for this core, as far as it is text.

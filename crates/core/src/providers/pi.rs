@@ -3,9 +3,10 @@
 
 mod start;
 
-use super::{Provider, models, origin::read_by_pi};
+use super::{Provider, models};
 use crate::{
     App,
+    accounts::share::{PI, read_by_pi},
     disk::write_private,
     error::Result,
     files::modified,
@@ -105,12 +106,11 @@ pub fn changed(own: &Env, cwd: &str, then: Time) -> bool {
 
 /// Where pi has the settings of an account.
 fn agent_folder(own: &Env, cwd: &Path) -> PathBuf {
-    const VARIABLE: &str = "PI_CODING_AGENT_DIR";
-    let set = own.iter().rev().find(|(name, _)| name == VARIABLE).map(|(_, value)| value.clone());
-    let set = set.unwrap_or_else(|| env::var(VARIABLE).ok()).filter(|folder| !folder.is_empty());
+    let set = own.iter().rev().find(|(name, _)| name == PI).map(|(_, value)| value.clone());
+    let set = set.unwrap_or_else(|| env::var(PI).ok()).filter(|folder| !folder.is_empty());
     match set {
         None => env::home_dir().unwrap_or_default().join(".pi").join("agent"),
-        Some(folder) => cwd.join(read_by_pi(folder.into())),
+        Some(folder) => cwd.join(read_by_pi(&folder)),
     }
 }
 
@@ -194,7 +194,7 @@ mod tests {
     fn a_list_is_no_longer_that_of_a_file_that_changed() {
         let folder = env::temp_dir().join(format!("boite-pi-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
-        let own = |at: &str| vec![("PI_CODING_AGENT_DIR".to_string(), Some(at.to_string()))];
+        let own = |at: &str| vec![(PI.to_string(), Some(at.to_string()))];
         let at = |then: i64| changed(&own(folder.to_str().unwrap()), "/", Time(then));
         assert!(!at(0), "it has no file");
         fs::write(folder.join(MODELS), "{}").unwrap();
