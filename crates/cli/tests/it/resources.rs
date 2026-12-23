@@ -174,7 +174,16 @@ async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
         "sleep 4; { head -c 300000000 /dev/zero; while printf x; do sleep 1; done; } | tail -n 1",
     );
     // It has said something by then, so that the note has a place in its answer.
-    let turn = core.prompt(thread.id, &format!("/tool Ready\n{line}")).await;
+    let turn = core
+        .prompt(
+            thread.id,
+            &format!(
+                "/alone
+/tool Ready
+{line}"
+            ),
+        )
+        .await;
 
     let stopped = core.hear::<trace::MemoryEvent>(|it| it.what != trace::MemoryNews::Pressure).await;
     let limit = trace::MemoryNews::Killed { reason: trace::Limit::ThreadQuota, limit_bytes: 100 << 20 };
@@ -188,7 +197,7 @@ async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
     let status = core.call::<resources::Memory>(api::Empty {}).await;
     assert_eq!(status.limits.thread_memory_cap_mb, 100);
     core.finished(turn.id).await;
-    // The echo hears nothing while it works, so its next prompt begins with it.
+    // The echo was told to hear nothing while it works, so its next prompt begins with it.
     core.turn(thread.id, "and now?").await;
     let said = core.last_words(thread.id).await;
     assert!(said.contains("[Boite memory guard] Boite stopped") && said.trim().ends_with("and now?"), "{said}");
