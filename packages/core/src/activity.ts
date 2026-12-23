@@ -2,7 +2,7 @@ import { withLoad } from './threads/records.ts';
 import { activityControls, threadActive } from '@boite/contracts';
 import type { ActivityIteration, ActivityTurn, AgentTask, Attachment, ComposerChoice, MessagePart, RpcParams, ThreadActivity, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from './core.ts';
-import { invalidParams, messageOf, refused } from './errors.ts';
+import { invalidParams, journalLocked, messageOf, refused } from './errors.ts';
 import { isAgentHeld } from './agents/runtime.ts';
 import { activityResult, loopCommand } from './activity-prompt.ts';
 import { checkAttachmentArray, checkAttachments } from './threads/inputs.ts';
@@ -410,39 +410,44 @@ export class ActivityStore {
           this.#readingTurnModels.delete(threadId);
           // Validate this attempt once, even when the target read has no effort
           // metadata. A changed activity still discovers its own selection.
-          this.#run(threadId, attempt);
+          this.#core.journal.unattended.run('goals and loops', () => this.#run(threadId, attempt));
         }, error => {
           this.#readingTurnModels.delete(threadId);
-          if (this.#closed || !this.#core.journal.getThread(threadId)) return;
-          if (generation === (this.#generations.get(`${threadId}:${kind}`) ?? 0) && this.#states.get(threadId)?.[kind]?.status === 'active') this.#stop(threadId, messageOf(error));
-          else this.#schedule(threadId, 0);
+          this.#core.journal.unattended.run('goals and loops', () => {
+            if (this.#closed || !this.#core.journal.getThread(threadId)) return;
+            if (generation === (this.#generations.get(`${threadId}:${kind}`) ?? 0) && this.#states.get(threadId)?.[kind]?.status === 'active') this.#stop(threadId, messageOf(error));
+            else this.#schedule(threadId, 0);
+          });
         });
         return;
       }
       const turnActivity: ActivityTurn = { kind, iteration };
       const followUp = this.composerFollowUp(threadId);
       const requestId = followUp?.kind === kind ? followUp.requestId : undefined;
-      const turn = this.#core.threads.startTurn(threadId, { prompt, attachments: pending[kind] ?? [] }, { kind: 'goal', activity: turnActivity, requestId }, {
-        choice,
-        ...(requestId ? { persistAdmission: () => {
-          this.#core.journal.deleteSetting(composerFollowUpKey(threadId));
-          return () => {};
-        } } : {}),
-      });
-      delete pending[kind];
-      this.#saveAttachments(threadId, pending);
-      this.#ownTurns.set(turn.id, { kind, generation: this.#generations.get(`${threadId}:${kind}`) ?? 0, iteration });
-      // Drivers may synchronously report tasks while startTurn runs.
-      const current = this.#states.get(threadId)!;
-      current[kind]!.iterations++;
-      if (kind === 'loop') {
-        current.loop!.nextRunAt = null;
-        current.loop!.history = [...(current.loop!.history ?? []), { iteration, turnId: turn.id, status: 'running' as const, summary: '', startedAt: Date.now(), finishedAt: null }].slice(-50);
-      }
-      this.#save(threadId);
+      // Counted in the commit that queues its turn: a write that fails leaves neither, so no iteration stops the loop or runs twice.
+      this.#core.threads.startTurn(threadId, { prompt, attachments: pending[kind] ?? [] }, { kind: 'goal', activity: turnActivity, requestId }, { choice, persistAdmission: turn => {
+        if (requestId) this.#core.journal.deleteSetting(composerFollowUpKey(threadId));
+        delete pending[kind];
+        this.#saveAttachments(threadId, pending);
+        const next = this.get(threadId);
+        next[kind]!.iterations = iteration;
+        if (kind === 'loop') {
+          next.loop!.nextRunAt = null;
+          next.loop!.history = [...(next.loop!.history ?? []), { iteration, turnId: turn.id, status: 'running' as const, summary: '', startedAt: Date.now(), finishedAt: null }].slice(-50);
+        }
+        this.#core.journal.setSetting(`activity:${threadId}`, next);
+        // Before the driver starts: it may report tasks at once.
+        return () => {
+          this.#ownTurns.set(turn.id, { kind, generation, iteration });
+          this.#install(threadId, next);
+          this.#publish(threadId, next);
+        };
+      } });
     } catch (error) {
       // A persistent agent that is paused or out of budget: the goal waits for it rather than ending.
       if (isAgentHeld(error)) { this.#core.agentRuntime.whenAdmitted(threadId, 'goal', () => this.#run(threadId)); return; }
+      // A held journal lock says nothing against the goal or loop: it goes on once the lock is free.
+      if (journalLocked(error)) { this.#schedule(threadId, 1_000); return; }
       this.#stop(threadId, error instanceof Error ? error.message : String(error));
     }
   }
@@ -452,7 +457,7 @@ export class ActivityStore {
     if (this.#closed) return;
     const state = this.#states.get(threadId);
     if (state?.goal?.status !== 'active' && state?.loop?.status !== 'active') return;
-    this.#timers.set(threadId, setTimeout(() => { this.#timers.delete(threadId); this.#run(threadId); }, delay));
+    this.#timers.set(threadId, setTimeout(() => { this.#timers.delete(threadId); this.#core.journal.unattended.run('goals and loops', () => this.#run(threadId)); }, delay));
   }
 
   #clearTimer(threadId: string): void { const timer = this.#timers.get(threadId); if (timer) clearTimeout(timer); this.#timers.delete(threadId); }

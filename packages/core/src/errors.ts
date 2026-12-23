@@ -23,6 +23,12 @@ export function diskFull(error: unknown): boolean {
   return error instanceof Error && (error as { code?: unknown }).code === 'SQLITE_FULL';
 }
 
+/** Another connection kept the journal's write lock for as long as a write waits for it (`journal/write-lock.ts`). */
+export function journalLocked(error: unknown): boolean {
+  const code = error instanceof Error ? (error as { code?: unknown }).code : undefined;
+  return typeof code === 'string' && code.startsWith('SQLITE_BUSY');
+}
+
 export function invalidParams(message: string, data?: unknown): RpcFailure {
   return new RpcFailure(RpcErrorCode.InvalidParams, message, data);
 }

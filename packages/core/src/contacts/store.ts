@@ -834,9 +834,9 @@ export class ContactStore implements LinkedContacts {
 
   arm(): void {
     if (this.#closed || !this.#started || this.timer !== null) return;
-    this.timer = setInterval(() => this.#tick(), TICK_MS);
+    this.timer = setInterval(() => this.#core.journal.unattended.once('contacts', () => this.#tick()), TICK_MS);
     this.timer.unref?.();
-    queueMicrotask(() => this.#tick());
+    queueMicrotask(() => this.#core.journal.unattended.once('contacts', () => this.#tick()));
   }
 
   #tick(): void {

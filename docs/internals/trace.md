@@ -31,7 +31,8 @@ copying it into the operational event journal. Boite's own Git reads
 and stops apply to them, but write no row and emit no `process.*` event: the
 conversation's Processes lists what the agent ran. On a full disk a row is skipped
 instead of stopping the core: the process runs untraced, and a `trace.disk-full`
-warning is logged at most once a minute (`trace-writes.ts`). A thread keeps its newest 2,000
+warning is logged at most once a minute (`trace-writes.ts`). While another connection
+holds the journal's lock, the rows wait in memory and are written in order. A thread keeps its newest 2,000
 rows, every live row and the rows a process agent card reads (the agent CLI and
 its parent, `native-agents.ts`). Older rows are deleted when a finished turn's
 sweep runs, when the registry forgets an idle thread, and every 500 exits of a
