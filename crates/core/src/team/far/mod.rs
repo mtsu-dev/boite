@@ -7,10 +7,12 @@
 //! What one side asks and the other has to answer now goes [there]. What can wait stays in the rows, and goes on a
 //! [visit](crate::group::visit) with the [news]. The other machine is believed only about the children that it has.
 
+pub mod folders;
 pub mod former;
 pub mod here;
 mod machines;
 pub mod news;
+pub mod steps;
 pub mod there;
 pub mod threads;
 pub mod wire;
@@ -25,10 +27,12 @@ use crate::{
     settings::settings,
     store::{Db, Row, Tx, View},
     threads as conversations,
+    timers::{self, Timer},
+    workflows,
 };
 use api::{
-    Json, ThreadId, Time,
-    team::{Child, Machine, Need, ResultRef},
+    Json, ThreadId, Time, TurnId,
+    team::{Child, FolderState, Machine, Need, ResultRef},
     threads::{Asking, Thread, ThreadStatus, Working},
     turns::TurnStatus,
 };
@@ -46,7 +50,7 @@ pub struct Away {
     /// Its parent, and the request that asked for it.
     id: String,
     pub parent: ThreadId,
-    request: String,
+    pub request: String,
     /// What was asked in short: the same request again asks for the same.
     print: String,
     /// The core of its machine, and the name of that.
@@ -65,6 +69,9 @@ pub struct Away {
     seq: i64,
     /// A stop that its machine does not know of yet.
     stop: Option<Halt>,
+    /// The step of a workflow that it does: its run hears of it, and its parent only what it says by itself.
+    #[serde(flatten)]
+    pub work: Option<steps::Work>,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -106,6 +113,11 @@ pub struct Guest {
     told: i64,
     /// It was deleted, which is the last thing to say.
     gone: bool,
+    /// It does a step of a workflow there, and the last stop of that with the turn it ended.
+    #[serde(default)]
+    workflow: bool,
+    #[serde(default)]
+    ended: Option<(i64, TurnId)>,
 }
 
 impl Row for Guest {
@@ -128,10 +140,12 @@ pub fn of(db: &Db, root: ThreadId, child: ThreadId) -> Result<Option<Away>> {
     Ok(db.rows::<Away>("WHERE parent = ?1 AND child = ?2", (root, child))?.pop())
 }
 
-/// All those of `root` that their machines said something of, as conversations like the others.
+/// All those of `root` that their machines said something of, as conversations like the others. The steps of a workflow
+/// are seen in its run.
 pub fn children(db: &Db, root: ThreadId) -> Result<Vec<Thread>> {
     let known = db.rows::<Away>("WHERE parent = ?1 AND child IS NOT NULL ORDER BY rowid", [root])?;
-    let threads = known.iter().filter_map(Away::thread).collect::<Result<Vec<_>>>()?;
+    let known = known.iter().filter(|away| away.work.is_none());
+    let threads = known.filter_map(Away::thread).collect::<Result<Vec<_>>>()?;
     Ok(threads.into_iter().filter(|thread| !thread.archived).collect())
 }
 
@@ -188,6 +202,9 @@ pub fn summed(db: &Db, root: ThreadId) -> Result<(Option<Working>, Vec<Asking>)>
         if needs.iter().any(|need| matches!(need, Need::Question { .. })) {
             asking.push(Asking { thread_id: thread.id, title: thread.title.clone(), machine: Some(away.at()) });
         }
+        if away.work.is_some() {
+            continue;
+        }
         let works = super::is_at_work(&thread);
         let since = if works { thread.running_since } else { None };
         sum.count += u32::from(works);
@@ -235,10 +252,11 @@ pub fn stop(tx: &mut Tx, away: Away, silent: bool) -> Result<()> {
     halt(tx, away, silent, false)
 }
 
-/// Stops all those of a parent, and says how many were at work as far as anybody knows here.
+/// Stops all those of a parent, and says how many were at work as far as anybody knows here. The steps of a workflow go
+/// with its run.
 pub fn stop_all(tx: &mut Tx, root: ThreadId) -> Result<u32> {
     let mut stopped = 0;
-    for away in tx.rows::<Away>("WHERE parent = ?1", [root])? {
+    for away in tx.rows::<Away>("WHERE parent = ?1", [root])?.into_iter().filter(|away| away.work.is_none()) {
         let works = away.thread().transpose()?.is_some_and(|thread| super::is_at_work(&thread));
         stopped += u32::from(works);
         stop(tx, away, true)?;
@@ -273,6 +291,9 @@ fn hear(tx: &mut Tx, from: &Member, away: Away, child: ThreadId, at: i64, state:
     };
     let away = Away { child: Some(child), name: name.clone(), state, at, ..away };
     tx.put(&away)?;
+    if away.work.is_some() {
+        workflows::there::heard(tx, &away)?;
+    }
     Ok(away)
 }
 
@@ -305,7 +326,9 @@ pub fn settle(tx: &mut Tx) -> Result<()> {
             let root = away.parent;
             let why = format!("{} left the group while it worked.", away.name);
             let state = away.state.clone().map(|state| cut(tx.now, state, &why)).transpose()?;
-            tx.put(&Away { state, stop: None, ..away })?;
+            let away = Away { state, stop: None, ..away };
+            tx.put(&away)?;
+            workflows::there::lost(tx, &away, &why)?;
             moved(tx, root)?;
         }
     }
@@ -341,9 +364,29 @@ fn admit(db: &Db, from: &Member) -> Result<()> {
 }
 
 /// How a child here stands, as its parent elsewhere is to see it.
-fn state(view: &View, thread: ThreadId) -> Result<State> {
-    let thread = view.get::<Thread>(thread)?;
-    let Child { thread: row, last_turn, result, needs_input, worktree, .. } = super::view::member(view, &thread)?;
+fn state(view: &View, guest: &Guest) -> Result<State> {
+    let thread = view.get::<Thread>(guest.id)?;
+    let Child { thread: row, last_turn, result, needs_input, mut worktree, .. } = super::view::member(view, &thread)?;
     let project = projects::of(view, &thread)?.map(|project| project.name);
-    Ok(State { thread: row, last_turn, result, needs_input, worktree, project, reports_watch_changes: true })
+    if let (Some(own), Some(turn)) = (&mut worktree, &last_turn)
+        && own.state == FolderState::Kept
+        && timers::waits(view, &Timer::Result(turn.id))?
+    {
+        // Nobody looked yet at what the turn left there.
+        own.state = FolderState::Active;
+    }
+    let restarting = thread.retry.is_some() && last_turn.as_ref().is_some_and(|turn| turn.finished_at.is_some());
+    let workflow_stop = steps::ended(view, guest)?;
+    let reports_watch_changes = true;
+    Ok(State {
+        thread: row,
+        last_turn,
+        result,
+        needs_input,
+        worktree,
+        project,
+        reports_watch_changes,
+        restarting,
+        workflow_stop,
+    })
 }

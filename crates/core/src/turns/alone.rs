@@ -50,9 +50,12 @@ pub fn begin_with(tx: &mut Tx, thread: &Thread, brief: Text) -> Result<()> {
     pump(tx, thread.id)
 }
 
-/// A line of the core in a conversation, under what was last said in it.
+/// A line of the core in a conversation, under what was last said in it, if anything was.
 pub fn note(tx: &mut Tx, thread: ThreadId, line: Part) -> Result<()> {
-    let Some(turn) = shown_last(tx, thread)? else { return Ok(()) };
+    let turn = match shown_last(tx, thread)? {
+        Some(turn) => turn,
+        None => new_turn(&tx.get(thread)?, tx.now, None),
+    };
     say(tx, &turn, Role::System, &[line]).map(drop)
 }
 

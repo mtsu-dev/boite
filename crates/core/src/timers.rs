@@ -9,7 +9,7 @@ use crate::{
     goals, group, letters, limits, mochis, moves,
     providers::updates,
     pulls, secrets, snooze,
-    store::Tx,
+    store::{Db, Tx},
     team, threads, transcripts, turns, update, worktrees,
 };
 use api::{CouncilId, MochiId, RemoteId, RequestId, RoutineId, ThreadId, Time, TurnId};
@@ -142,6 +142,11 @@ pub fn set(tx: &mut Tx, timer: &Timer, at: Time) -> Result<()> {
     tx.execute(sql, (serde_json::to_string(timer)?, at))?;
     tx.then(|app| app.timers.notify_one());
     Ok(())
+}
+
+/// Whether one is set.
+pub fn waits(db: &Db, timer: &Timer) -> Result<bool> {
+    Ok(db.one::<i64>("SELECT 1 FROM timers WHERE what = ?1", [serde_json::to_string(timer)?])?.is_some())
 }
 
 /// What a timer was for is done.

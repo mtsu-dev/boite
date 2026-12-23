@@ -40,7 +40,7 @@ macro_rules! commands {
 const COMMANDS: &[Command] = commands! {
     "where" "" [] place::here, "this thread: project, folder, branch, agent";
     "projects" "" [] projects::list, "the projects of the user";
-    "projects add" "<folder> [--name <n>]" ["--name"] projects::add, "make a folder a project";
+    "projects add" "<folder> [--name <n>] [--machine <m>]" ["--name" "--machine"] projects::add, "make a folder a project, here or on another machine";
     "projects categories" "" [] projects::categories, "how the user groups the projects";
     "projects category add" "<name>" [] projects::add_category, "make a category";
     "projects category rename" "<category> <name>" [] projects::rename_category, "give one another name";

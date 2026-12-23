@@ -52,6 +52,8 @@ pub struct Trouble {
     /// The last reset it went on after. A plan that is still used up then is not waited for again.
     pub reset: Option<Time>,
     pub first: First,
+    /// How often the machine of its parent did not answer whether it is to go on.
+    pub unheard: usize,
 }
 
 /// What has to be known before a conversation goes on after a limit.
@@ -164,8 +166,8 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let Some(thread) = tx.find::<Thread>(thread)? else { return Ok(()) };
     let Some(retry) = thread.retry.clone() else { return Ok(()) };
     let turn = tx.get::<Turn>(retry.turn_id)?;
-    if retry.kind == RetryKind::UsageLimit && limited::still_waits(tx, &thread, &turn)? {
-        return Ok(());
+    if retry.kind == RetryKind::UsageLimit {
+        return if limited::still_waits(tx, &thread, &turn)? { Ok(()) } else { limited::back(tx, &thread, &turn) };
     }
     give_up(tx, thread.id)?;
     let (lead, label) = match retry.kind {
@@ -179,14 +181,7 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
             };
             return tell(tx, thread.id, &command);
         }
-        RetryKind::UsageLimit => {
-            note(tx, thread.id, |trouble| trouble.reset = retry.resets_at)?;
-            (
-                "The subscription limit reset. Continue the current task from where it stopped.",
-                "Resumed after the usage limit reset",
-            )
-        }
-        RetryKind::AutoContinue => (
+        RetryKind::UsageLimit | RetryKind::AutoContinue => (
             "Boite stopped unexpectedly and restarted. Verify interrupted commands and resume where you stopped.",
             "Resumed after a crash",
         ),
@@ -272,16 +267,23 @@ pub fn recover(tx: &mut Tx, asked: RecoverParams) -> Result<Turn> {
 /// A person gives up what was planned.
 pub fn cancel(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Cancelled> {
     let Some(retry) = tx.get::<Thread>(thread_id)?.retry else { return Ok(Cancelled { cancelled: false }) };
-    give_up(tx, thread_id)?;
     if retry.kind != RetryKind::Capacity {
-        let turn = tx.get(retry.turn_id)?;
-        team::ended(tx, &turn)?;
-        read_letters(tx, thread_id)?;
-        pump(tx, thread_id)?;
+        stay(tx, retry.turn_id)?;
     } else {
+        give_up(tx, thread_id)?;
         let message = Trouble::of(tx, thread_id)?.refusal;
         ends::end(tx, retry.turn_id, End::Said(Outcome::Failed { why: Failure::Other, message }), None)?;
+        goals::stopped(tx, thread_id)?;
     }
-    goals::stopped(tx, thread_id)?;
     Ok(Cancelled { cancelled: true })
+}
+
+/// Nothing goes on after a turn that was to be tried again: whoever waited for that hears how it ended.
+pub fn stay(tx: &mut Tx, turn: TurnId) -> Result<()> {
+    let turn = tx.get::<Turn>(turn)?;
+    give_up(tx, turn.thread_id)?;
+    team::ended(tx, &turn)?;
+    read_letters(tx, turn.thread_id)?;
+    pump(tx, turn.thread_id)?;
+    goals::stopped(tx, turn.thread_id)
 }

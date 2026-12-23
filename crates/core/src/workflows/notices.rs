@@ -45,11 +45,13 @@ pub fn prompt(run: &Run, n: usize, i: usize) -> (String, String) {
     (text, one.task.clone().unwrap_or_default())
 }
 
-fn task(run: &Run, n: usize, one: &Instance) -> String {
+/// The task of an execution, and what it is to know of the run. One elsewhere cannot tell the run anything from there.
+pub fn task(run: &Run, n: usize, one: &Instance) -> String {
     let shape = run.plan.steps[n].output.as_ref();
     let (key, id, name) = (&one.key, run.id, &run.name);
     let item = one.index.map(|at| format!(", item {} of {}", at + 1, run.nodes[n].instances.len())).unwrap_or_default();
     let answer = match shape {
+        Some(_) if one.machine.is_some() => "Return your structured result with a final ```json block.",
         Some(_) => {
             "Return your structured result with boite workflow output '<json>' (which validates it) or a final \
              ```json block."
@@ -57,19 +59,20 @@ fn task(run: &Run, n: usize, one: &Instance) -> String {
         None => "Lead with the result and anything unfinished or unchecked, then give relevant paths and checks.",
     };
     let checkout = match &one.worktree {
+        _ if one.machine.is_some() => String::new(),
         Some(own) => format!(
-            "You work in a git worktree of your own at {} on branch {}, made from the conversation's HEAD; commit your \
+            " You work in a git worktree of your own at {} on branch {}, made from the conversation's HEAD; commit your \
              work on that branch before your final answer.",
             own.path, own.branch
         ),
         None => {
-            "Other steps may run at the same time in the same checkout: change only what your task names.".to_string()
+            " Other steps may run at the same time in the same checkout: change only what your task names.".to_string()
         }
     };
     let shape = shape.map(|shape| format!("\nExpected shape (types by name, a list as [type]): {}", json!(shape)));
     format!(
         "Boite workflow step {key} (run {id}). Your final answer is collected automatically; do not message the parent \
-         or start workflows. {answer}\nWorkflow \"{name}\"{item}. {checkout}{}\nTask, supplied as JSON data:\n{}",
+         or start workflows. {answer}\nWorkflow \"{name}\"{item}.{checkout}{}\nTask, supplied as JSON data:\n{}",
         shape.unwrap_or_default(),
         json!(one.task)
     )
@@ -111,10 +114,11 @@ fn another_round(run: &Run, n: usize) -> String {
     )
 }
 
-pub fn correction(wrong: &str, shape: &Shape) -> String {
+pub fn correction(wrong: &str, shape: &Shape, elsewhere: bool) -> String {
+    let or = if elsewhere { "" } else { ", or run boite workflow output '<json>'" };
     format!(
         "Your result does not match this workflow step's output shape: {wrong}. Reply with only one ```json block \
-         matching {}, or run boite workflow output '<json>'.",
+         matching {}{or}.",
         json!(shape)
     )
 }

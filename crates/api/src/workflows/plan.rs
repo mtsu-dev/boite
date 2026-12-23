@@ -67,6 +67,11 @@ pub struct Step {
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub context: Option<Asked>,
+    /// The machine of the group that it runs on, if that is another one, and the project there.
+    #[serde(default, skip_serializing_if = "none")]
+    pub machine: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub project: Option<String>,
     /// What its agent is asked, with a hole for each `{{path}}`.
     pub task: String,
     /// The steps it waits for, beside those that it reads.

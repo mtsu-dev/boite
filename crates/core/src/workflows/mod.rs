@@ -17,6 +17,7 @@ mod open;
 mod plan;
 mod reading;
 mod templates;
+pub mod there;
 mod values;
 
 pub use notices::GUIDE;
@@ -26,7 +27,8 @@ use crate::{
     messages,
     router::Routes,
     store::{Db, Row, Tx},
-    team, turns,
+    team::{self, far},
+    turns,
 };
 use advance::{Act, End, executions};
 use api::{
@@ -108,6 +110,7 @@ fn perform(tx: &mut Tx, mut run: Run, acts: Vec<Act>) -> Result<()> {
                 let id = run.id;
                 tx.then(move |app| drop(tokio::spawn(launch::launch(app, id, key))));
             }
+            Act::StopThere(request) => far::steps::stop(tx, run.root_thread_id, &request)?,
             Act::Ask { thread, text, label } => turns::go_on(tx, thread, Operation::Delegation, text, &label)?,
             Act::Stop(thread) => turns::stop_all(tx, thread)?,
             Act::Tell => turns::read_letters(tx, run.root_thread_id)?,
@@ -179,6 +182,7 @@ pub fn recover(tx: &mut Tx, closed: bool, old: Time) -> Result<()> {
         if closed || !is_recent {
             advance::interrupt(&mut run, tx.now);
         }
+        there::recover(tx, &run);
         change(tx, run)?;
     }
     Ok(())

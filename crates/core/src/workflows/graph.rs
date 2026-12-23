@@ -103,10 +103,11 @@ pub fn check_loops(steps: &[(Step, Vec<String>)], others: usize, graph: &[Link],
                      once the loop is over"
                 );
             }
-            if inner.worktree {
+            let away = [(inner.worktree, "worktree"), (inner.machine.is_some(), "machine")];
+            if let Some((_, away)) = away.iter().find(|(is_away, _)| *is_away) {
                 wrong!(
-                    "{here}.worktree: {id} runs again in the loop of {to} and reuses its conversation in this \
-                     checkout; drop worktree"
+                    "{here}.{away}: {id} runs again in the loop of {to} and reuses its conversation in this \
+                     checkout; drop {away}"
                 );
             }
         }

@@ -1,6 +1,6 @@
 //! How a child ends, and how its parent hears of it: once, whatever happens to the core in between.
 
-use super::{Given, Left, Parent, awaits_its_work, is_held, post, view};
+use super::{Given, Left, Parent, awaits_its_work, far, is_held, post, view};
 use crate::{
     App, asks, background, council,
     error::{Result, log},
@@ -115,7 +115,9 @@ async fn look(app: &'static App, turn: TurnId) -> Result<()> {
         let left = left.unwrap_or_else(|error| Left { error: Some(error.problem().message), ..Left::default() });
         let given = Given { left: Some(left), ..Given::of(tx, thread.id)? };
         given.put(tx, thread.id)?;
-        tell(tx, &turn, &thread)
+        tell(tx, &turn, &thread)?;
+        // A machine that has its parent waits to hear what became of the worktree.
+        far::stir(tx, thread.id)
     })
 }
 
@@ -181,15 +183,16 @@ pub fn work_ended(tx: &mut Tx, id: ThreadId, gone: &[BackgroundRecord], why: Opt
     let (Some(BackgroundWait::Waiting { .. }), Some(parent)) = (&child.background_wait, Parent::of(tx, &child)?) else {
         return Ok(());
     };
-    let (reason, words) = match why {
+    let reason = match why {
         Some(BackgroundEnd::NoLongerReported) => {
             let at = tx.now + GRACE;
             return timers::set(tx, &Timer::Woken(id), at);
         }
-        None => (Interruption::Cancelled, "the task was cancelled"),
-        Some(BackgroundEnd::SessionEnded) => (Interruption::SessionEnded, "its agent process was ended"),
-        Some(BackgroundEnd::CoreRestarted) => (Interruption::CoreRestarted, "Boite or the PC restarted"),
+        None => Interruption::Cancelled,
+        Some(BackgroundEnd::SessionEnded) => Interruption::SessionEnded,
+        Some(BackgroundEnd::CoreRestarted) => Interruption::CoreRestarted,
     };
+    let words = reason.words();
     let names = gone.iter().map(name).collect::<Vec<_>>().join(", ");
     let wait = BackgroundWait::Interrupted { r#for: names.clone(), reason, at: tx.now };
     let child = tx.edit(id, |thread: &mut Thread| thread.background_wait = Some(wait))?;

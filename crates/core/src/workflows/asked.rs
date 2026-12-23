@@ -7,7 +7,7 @@ use crate::{
     requests::Request,
     router::Ctx,
     store::{Db, Tx, View},
-    team,
+    team::{self, far},
 };
 use api::{
     RunId, ThreadId, Time,
@@ -58,9 +58,12 @@ fn with_usage(db: &Db, mut run: Run) -> Result<Run> {
     let known = |used: &&team::Used| used.known > 0;
     let total = |all: Vec<&team::Used>| all.into_iter().map(|used| used.usage).reduce(|sum, more| sum + more);
     run.usage = total(used.values().filter(known).collect()).unwrap_or_default();
+    let elsewhere = advance::executions(&run).filter(|one| one.machine.is_some()).filter_map(|one| one.usage);
+    run.usage = elsewhere.fold(run.usage, |sum, more| sum + more);
     for node in &mut run.nodes {
         for one in &mut node.instances {
-            one.usage = used.get(&one.key).filter(known).map(|used| used.usage);
+            let own = one.usage.filter(|_| one.machine.is_some());
+            one.usage = own.or_else(|| used.get(&one.key).filter(known).map(|used| used.usage));
         }
         if node.round.is_some() {
             let own = |used: &&team::Used| used.by.split('#').next() == Some(&node.id);
@@ -106,9 +109,17 @@ pub async fn check(ctx: Ctx, asked: CheckParams) -> Result<Checked> {
 /// Refuses a step that names something this machine cannot run it on, before anything starts.
 async fn can_run(app: &'static App, root: &Thread, steps: &[Step], field: &str) -> Result<()> {
     for (i, step) in steps.iter().enumerate() {
+        let at = if field == "step" { field.into() } else { format!("{field}[{i}]") };
+        if let Some(machine) = &step.machine {
+            app.read(|view| far::named(view, machine, &at))?;
+            // What it works for has no project of its own.
+            if root.agent_session_id.is_some() && step.project.is_none() {
+                return Err(Error::Invalid(format!("{at}.project: a mochi must name the project on {machine}")));
+            }
+            continue;
+        }
         let is_plain = step.model.is_none() && step.effort.is_none() && step.context.is_none();
         if !is_plain && let Err(error) = team::prepare(app, root, launch::wanted(step, false)).await {
-            let at = if field == "step" { field.into() } else { format!("{field}[{i}]") };
             return Err(Error::Invalid(format!("{at} ({}): {}", step.id, error.problem().message)));
         }
     }

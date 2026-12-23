@@ -119,7 +119,8 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         tx.live(move |live| live.clear(thread));
         let id = turn.id;
         tx.then(move |app| drop(tokio::spawn(checkpoints::after(app, id))));
-        if status == TurnStatus::Done {
+        // A child's answer is read by its parent, which has no use for its pictures.
+        if status == TurnStatus::Done && !team::is_child(tx, &tx.get(thread)?)? {
             tx.then(move |app| answers::ended(app, id));
         }
     }

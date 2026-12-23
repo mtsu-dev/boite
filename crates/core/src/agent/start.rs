@@ -48,9 +48,25 @@ impl Document for Option<Started> {
     type Id = ThreadId;
 }
 
-/// The conversation whose agent started this one.
-pub fn started_by(db: &Db, thread: ThreadId) -> Result<Option<ThreadId>> {
-    Ok(Option::<Started>::of(db, thread)?.map(|started| started.by.thread_id))
+/// The conversation whose agent started this one, which may be on another machine as this one may.
+pub fn started_by(db: &Db, thread: ThreadId) -> Result<Option<Address>> {
+    let started = Option::<Started>::of(db, thread)?;
+    Ok(started.map(|Started { by, machine, .. }| Address {
+        core_id: machine.unwrap_or_else(|| HERE.into()),
+        thread_id: by.thread_id,
+    }))
+}
+
+/// Remembers which conversation had another machine start that one there.
+pub fn started_there(tx: &mut Tx, id: ThreadId, by: &Thread, prompt: String) -> Result<()> {
+    let by = ThreadLink {
+        thread_id: by.id,
+        title: by.title.clone(),
+        project_id: by.project_id,
+        project: None,
+        machine: None,
+    };
+    Some(Started { by, prompt, machine: None }).put(tx, id)
 }
 
 pub async fn start(ctx: Ctx, asked: SpawnThreadParams) -> Result<Spawned> {

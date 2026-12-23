@@ -22,7 +22,7 @@ use api::{
 };
 
 /// No connection has this number: nobody here asked for it.
-const NOBODY: u64 = 0;
+pub const NOBODY: u64 = 0;
 
 /// Has `from` start a conversation on `machine`. The same request again gets the same one.
 pub async fn spawn(ctx: Ctx, from: Thread, asked: SpawnThreadParams, title: String, machine: &str) -> Result<Spawned> {
@@ -81,6 +81,7 @@ pub async fn spawn(ctx: Ctx, from: Thread, asked: SpawnThreadParams, title: Stri
         if tx.get::<Thread>(source)?.archived {
             refuse!("an archived thread cannot start threads; {id} already started on {name}");
         }
+        agent::started_there(tx, id, &from, brief.prompt.clone())?;
         let project = spawned.project.clone();
         let text = format!("Started thread \"{}\" ({id}) in project {project} on {name}.", thread.title);
         let link = ThreadLink {

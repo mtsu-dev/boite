@@ -13,6 +13,7 @@ use super::{
 };
 use crate::{
     App,
+    agent::note_letter,
     error::{Result, refuse},
     group::{self, Member, ask},
     letters, projects,
@@ -113,6 +114,8 @@ pub fn again(tx: &Tx, machine: &str, asked: &HashSet<String>) -> Result<Option<T
 fn leaving(tx: &mut Tx, letter: &Letter) -> Result<Option<Letter>> {
     let from = tx.find::<Thread>(letter.from.thread_id)?;
     let why = match &from {
+        // Its machine was allowed to start this conversation, and the answer is no new contact.
+        Some(from) if letter.id == note_letter(from.id) => refusal(tx, from, &letter.to.core_id)?,
         Some(from) => held(tx, from, &letter.to.core_id)?,
         None => Some("Thread archived or removed"),
     };

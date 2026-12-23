@@ -8,6 +8,10 @@ use crate::{
     projects,
     router::Ctx,
     store::{Db, Tx, View},
+    team::{
+        self,
+        far::{self, wire::Folder},
+    },
     threads, turns,
 };
 use api::{
@@ -29,6 +33,11 @@ pub fn list(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec
 }
 
 fn known(db: &Db, own: &Thread, project: Project) -> Result<Known> {
+    let current = Some(project.id) == own.project_id;
+    told(db, project, current)
+}
+
+pub fn told(db: &Db, project: Project, current: bool) -> Result<Known> {
     let Project { id, name, path, repository, kind, category, .. } = project;
     let categories: Vec<Category> = db.document(projects::CATEGORIES)?;
     Ok(Known {
@@ -37,7 +46,7 @@ fn known(db: &Db, own: &Thread, project: Project) -> Result<Known> {
         path,
         repository,
         drafts: kind == Some(ProjectKind::Drafts),
-        current: Some(id) == own.project_id,
+        current,
         category: categories.into_iter().find(|one| Some(&one.id) == category.as_ref()).map(|one| one.name),
     })
 }
@@ -45,7 +54,7 @@ fn known(db: &Db, own: &Thread, project: Project) -> Result<Known> {
 /// Only an agent that a person speaks to changes the list. Its mochi, when it is one.
 fn caller(db: &Db, id: ThreadId, what: &str) -> Result<(Thread, Option<Mochi>)> {
     let thread = db.get::<Thread>(id)?;
-    if thread.parent_thread_id.is_some() {
+    if team::is_child(db, &thread)? {
         refuse!("a delegated agent or workflow step cannot {what}; ask its parent");
     }
     if thread.archived {
@@ -82,8 +91,15 @@ fn may_add(db: &Db, id: ThreadId) -> Result<()> {
 
 pub async fn add(ctx: Ctx, asked: AddProjectParams) -> Result<AddedProject> {
     let AddProjectParams { thread_id, path, name, machine } = asked;
-    if machine.is_some() {
-        refuse!("This version of Boite knows no other machine: leave it out.");
+    if let Some(machine) = machine {
+        // The path is one of that machine, which is the one to look at it.
+        ctx.app.read(|view| {
+            if caller(view, thread_id, "add projects")?.1.is_some() {
+                refuse!({ "field": "machine" }, "a mochi adds projects on its own machine only");
+            }
+            may_add(view, thread_id)
+        })?;
+        return far::folders::add(ctx, thread_id, Folder { path, name }, &machine).await;
     }
     spawn_blocking(move || {
         let folder = projects::folder(&path)?.to_string_lossy().into_owned();
@@ -92,7 +108,7 @@ pub async fn add(ctx: Ctx, asked: AddProjectParams) -> Result<AddedProject> {
             let (thread, mochi) = caller(view, thread_id, "add projects")?;
             let Some(project) = projects::at(view, &folder)? else { return Ok(None) };
             refuse_closed(mochi.as_ref(), &project)?;
-            Ok(Some(AddedProject { project: known(view, &thread, project)?, added: false }))
+            Ok(Some(AddedProject { project: known(view, &thread, project)?, added: false, machine: None }))
         })?;
         if let Some(found) = found {
             return Ok(found);
@@ -105,7 +121,7 @@ pub async fn add(ctx: Ctx, asked: AddProjectParams) -> Result<AddedProject> {
         })?;
         ctx.app.read(|view| {
             let thread = view.get::<Thread>(thread_id)?;
-            Ok(AddedProject { project: known(view, &thread, project)?, added: true })
+            Ok(AddedProject { project: known(view, &thread, project)?, added: true, machine: None })
         })
     })
     .await?

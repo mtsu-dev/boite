@@ -162,7 +162,7 @@ pub fn born(
         effort: chosen.effort,
         speed: chosen.speed,
         permission_mode: mode,
-        incognito_parent: parent.incognito,
+        incognito_parent: parent.is_private(),
         branch,
         context_mode,
         ..threads::blank(tx.now, &account, cwd)

@@ -160,15 +160,27 @@ fn may_reach(from: &Thread, own: &Config, to: &Thread, theirs: &Config, reach: R
     } else if !own.remote || !theirs.remote {
         Some("both threads must enable coordination across projects")
     } else if reach == Reach::Project {
-        Some(OUT_OF_REACH)
+        Some(out_of_reach!("project", "another project of this machine", "machine"))
     } else {
         None
     }
 }
 
-const OUT_OF_REACH: &str = "the setting coordinationReach is \"project\" on this machine, which keeps this thread from \
-    another project of this machine; ask the owner to open it with: boite settings request coordinationReach machine \
-    --why \"<reason>\"";
+/// What the owner of this machine keeps it from, and how to ask for that.
+macro_rules! out_of_reach {
+    ($now:literal, $what:literal, $wanted:literal) => {
+        concat!(
+            "the setting coordinationReach is \"",
+            $now,
+            "\" on this machine, which keeps this thread from ",
+            $what,
+            "; ask the owner to open it with: boite settings request coordinationReach ",
+            $wanted,
+            " --why \"<reason>\""
+        )
+    };
+}
+use out_of_reach;
 
 fn reach(db: &Db) -> Result<Reach> {
     Ok(settings(db)?.coordination_reach)
@@ -186,14 +198,13 @@ pub fn is_open(db: &Db, letter: &Letter) -> Result<bool> {
 
 /// What the other end of a letter is to a conversation.
 fn relation(db: &Db, own: &Thread, core: &str, other: ThreadId) -> Result<Relation> {
-    if core != HERE {
-        return Ok(Relation::Machine);
-    }
     let peer = db.find::<Thread>(other)?;
-    Ok(if started_by(db, own.id)? == Some(other) {
+    Ok(if started_by(db, own.id)? == Some(Address { core_id: core.into(), thread_id: other }) {
         Relation::Starter
-    } else if started_by(db, other)? == Some(own.id) {
+    } else if started_by(db, other)? == Some(Address { core_id: HERE.into(), thread_id: own.id }) {
         Relation::Started
+    } else if core != HERE {
+        Relation::Machine
     } else if own.parent_thread_id == Some(other) {
         Relation::Parent
     } else if peer.as_ref().is_some_and(|peer| peer.parent_thread_id == Some(own.id)) {

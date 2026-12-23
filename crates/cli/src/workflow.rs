@@ -64,6 +64,10 @@ Fields of a step:
             run's end, until you continue; you are woken with its result
   worktree  optional: true runs the step in a git worktree of its own,
             branched from your HEAD; the summary names its branch to merge
+  machine   optional: another machine of the group (as delegate spawn --machine);
+            the step runs there in the project named like yours, model and
+            effort from that machine's list; it returns output as a json block
+  project   optional: a local project, or one on the named machine
 A path reads a step's output (or its answer when it has none). On a fanned-out
 step, "review.bugs" collects the bugs of every item into one list.
 
@@ -86,8 +90,8 @@ A fix and review loop: the reviewer closes it, the fixer reads its verdict.
   { "id": "review", "after": ["fix"], "output": { "verdict": "string", "notes": "string" },
     "task": "Review the diff. verdict is APPROVE or CHANGES.",
     "repeat": { "from": "fix", "until": { "path": "review.verdict", "equals": "APPROVE" }, "max": 4 } }
-Steps after a loop read it through its closing step; worktree steps do not run
-in a loop.
+Steps after a loop read it through its closing step; worktree and machine
+steps do not run in a loop.
 
 Change the plan on the way. A step with "checkpoint": true wakes you with its
 result once it ends; the steps after it wait. Then, on any step that has not

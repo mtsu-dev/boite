@@ -11,11 +11,11 @@ use crate::{
     moves::{self, parcel},
     settings::there,
     talk::{abroad, mail, read::Query},
-    team::far::{here, news, threads, wire},
+    team::far::{folders, here, news, threads, wire},
 };
 use api::{
     Empty,
-    agent::Spawned,
+    agent::{AddedProject, Spawned},
     letters::Letter,
     talk::{Contact, Match, Transcript},
     team::{Models, ResultPage},
@@ -85,12 +85,13 @@ operations! {
     /// Children there are to stop.
     Stop = "delegation.stop", wire::Stops => wire::Stopped, here::stop;
     /// Whether a child here that waited for its plan still is to go on.
-    #[expect(dead_code, reason = "a core before this one asks it")]
     Resume = "delegation.resume", wire::GoesOn => wire::Allowed, here::goes_on;
     /// The models that a child could run on there.
     Catalog = "delegation.catalog", wire::Of => Models, here::catalog;
     /// An ordinary conversation is to start there.
     StartThread = "thread.start", wire::Brief => Spawned, threads::start;
+    /// A folder there is to be a project.
+    AddProject = "project.add", wire::Folder => AddedProject, folders::hear;
     /// One step of a conversation on its way there.
     MoveThread = "thread.move", moves::Asked => moves::Answer, moves::hear;
     /// A mochi, all of it but its files.

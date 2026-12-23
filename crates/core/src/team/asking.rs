@@ -143,11 +143,17 @@ pub fn made(db: &Db, key: &str, text: &str, to: ThreadId) -> Result<Option<Lette
     }
 }
 
-/// Refuses what the agents of a team may not write now.
-pub fn may_write(tx: &Tx, root: ThreadId) -> Result<()> {
+/// Refuses what the agents of a team may not write while its owner has turned it off.
+pub fn is_open(tx: &Tx, root: ThreadId) -> Result<()> {
     if !Config::of(tx, root)?.enabled {
         refuse!("{}", super::spawn::OFF);
     }
+    Ok(())
+}
+
+/// The same between conversations of this machine, which may not write to each other without end.
+fn may_write(tx: &Tx, root: ThreadId) -> Result<()> {
+    is_open(tx, root)?;
     let hour = tx.now - Duration::from_secs(60 * 60);
     let sql = "SELECT count(*) FROM letters WHERE (sender = ?1 OR reader = ?1) AND data ->> 'createdAt' > ?2
                 AND data ->> 'origin' IN ('user', 'agent')";
@@ -170,7 +176,6 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
         if from.archived {
             refuse!("delegation messages require unarchived threads");
         }
-        may_write(tx, from.id)?;
         let letter = parent.letter(tx, letters::name(), origin, &from, text);
         turns::remember(tx, Some(&key), &letter.id)?;
         post(tx, &letter)?;

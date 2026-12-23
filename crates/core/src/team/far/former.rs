@@ -64,6 +64,7 @@ pub fn take_over(tx: &mut Tx, id: ThreadId, children: Vec<Child>, parent: Option
             made: it.created_at,
             seq: 0,
             stop: None,
+            work: None,
         })?;
     }
     let Some(it) = parent else { return crate::team::count(tx, id) };
@@ -83,5 +84,7 @@ pub fn take_over(tx: &mut Tx, id: ThreadId, children: Vec<Child>, parent: Option
         at: next(tx.now, it.at),
         told: it.at,
         gone: false,
+        workflow: false,
+        ended: None,
     })
 }

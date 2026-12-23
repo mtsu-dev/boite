@@ -84,6 +84,9 @@ pub struct AddedProject {
     pub project: Known,
     /// Not when it was one already: nothing changed then.
     pub added: bool,
+    /// The machine it is on, by the name to use, when it is another one.
+    #[serde(default, skip_serializing_if = "none")]
+    pub machine: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -45,8 +45,13 @@ async fn kept(boite: &Boite) -> Result<Vec<Project>> {
 }
 
 pub async fn add(boite: Boite) -> Result<Said> {
-    let path = path::absolute(boite.rest(0, "a folder")?)?.to_string_lossy().into_owned();
-    let name = boite.args.text("--name").map(Into::into);
+    let (typed, name) = (boite.rest(0, "a folder")?, boite.args.text("--name").map(Into::into));
+    let machine = boite.args.text("--machine").map(str::to_owned);
+    if machine.is_some() && boite.agent.is_none() {
+        bail!("projects add --machine is for an agent in a thread; from a terminal, reach that machine with --core");
+    }
+    // A folder elsewhere goes as it was typed: only that machine can tell what it is there.
+    let path = if machine.is_some() { typed } else { path::absolute(typed)?.to_string_lossy().into_owned() };
     let lines = |id: String, name: &str, path: &str, repository: bool| {
         let git = if repository { "yes" } else { "no" };
         vec![format!("project: {id}"), format!("name: {name}"), format!("path: {path}"), format!("git: {git}")]
@@ -55,12 +60,17 @@ pub async fn add(boite: Boite) -> Result<Said> {
         let project = boite.call::<projects::Add>(AddParams { path, name }).await?;
         return Said::new(lines(project.id.to_string(), &project.name, &project.path, project.repository), &project);
     };
-    let answer = boite.call::<agent::AddProject>(AddProjectParams { thread_id, path, name, machine: None }).await?;
-    let AddedProject { project: Known { id, name, path, repository, .. }, added } = &answer;
+    let answer = boite.call::<agent::AddProject>(AddProjectParams { thread_id, path, name, machine }).await?;
+    let AddedProject { project: Known { id, name, path, repository, .. }, added, machine } = &answer;
     let mut said = lines(id.to_string(), name, path, *repository);
-    said.push(match added {
-        true => "Added. boite thread new accepts it by name, id or folder.".into(),
-        false => "Already a project; nothing changed.".into(),
+    said.extend(machine.iter().map(|name| format!("machine: {name}")));
+    said.push(match (added, machine) {
+        (true, None) => "Added. boite thread new accepts it by name, id or folder.".into(),
+        (true, Some(on)) => {
+            format!("Added on {on}. boite thread new --machine {on} accepts it by name, id or folder.")
+        }
+        (false, None) => "Already a project; nothing changed.".into(),
+        (false, Some(on)) => format!("Already a project on {on}; nothing changed."),
     });
     Said::new(said, &answer)
 }

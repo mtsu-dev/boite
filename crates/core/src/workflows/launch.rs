@@ -1,6 +1,6 @@
 //! An execution gets a conversation, which takes a moment: what it runs on has to be chosen, and its folder placed.
 
-use super::{StepOf, advance, change, notices};
+use super::{StepOf, advance, change, notices, there};
 use crate::{
     App,
     error::{Result, log},
@@ -23,6 +23,11 @@ pub fn wanted(step: &Step, worktree: bool) -> Wanted {
 
 /// Starts an execution that waited for its turn, or says in the run why it cannot. Asked twice, it starts once.
 pub async fn launch(app: &'static App, run: RunId, key: String) {
+    let is_elsewhere =
+        app.read(|view| Ok(due(view, run, &key)?.is_some_and(|(run, (n, _))| run.plan.steps[n].machine.is_some())));
+    if is_elsewhere.unwrap_or_default() {
+        return there::launch(app, StepOf { run, key }, false).await;
+    }
     let Err(error) = begin(app, run, &key).await else { return };
     let why = error.problem().message;
     let told = app.write(|tx| {
@@ -38,7 +43,7 @@ pub async fn launch(app: &'static App, run: RunId, key: String) {
 }
 
 /// The run and the place in it of an execution that may begin now.
-fn due(db: &Db, run: RunId, key: &str) -> Result<Option<(Run, (usize, usize))>> {
+pub fn due(db: &Db, run: RunId, key: &str) -> Result<Option<(Run, (usize, usize))>> {
     let Some(run) = db.find::<Run>(run)? else { return Ok(None) };
     let place = advance::due(&run).into_iter().find(|(n, i)| {
         let one = &run.nodes[*n].instances[*i];

@@ -7,7 +7,7 @@ use super::{find, key_of, save};
 use crate::{
     attachments::by_id,
     error::{Error, Result, refuse},
-    goals, origin,
+    goals, moves, origin,
     store::{Db, Tx},
     threads, turns,
 };
@@ -78,7 +78,7 @@ fn say(tx: &mut Tx, asked: EnqueueParams, sent: Option<String>) -> Result<Enqueu
 
 /// Puts a prompt last in the queue, unless it is there already.
 fn wait(tx: &mut Tx, asked: EnqueueParams, id: String, mut record: Record) -> Result<Enqueued> {
-    let EnqueueParams { prompt, client_request_id: request_id, .. } = asked;
+    let EnqueueParams { thread_id, prompt, client_request_id: request_id } = asked;
     let before = record.value.clone();
     let value = record.value.get_or_insert(Value {
         input: Input::default(),
@@ -101,6 +101,7 @@ fn wait(tx: &mut Tx, asked: EnqueueParams, id: String, mut record: Record) -> Re
                 more: Default::default(),
             });
             origin::mark(tx, before.as_ref(), value);
+            moves::queued(tx, thread_id)?;
         }
     }
     let status = if value.input.paused { Standing::Held } else { Standing::Queued };

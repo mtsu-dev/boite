@@ -159,7 +159,7 @@ fn open(tx: &mut Tx, parent: &Thread, asked: Asked, seats: Seats) -> Result<Coun
         model: parent.model.clone(),
         effort: parent.effort.clone(),
         permission_mode: PermissionMode::Plan,
-        incognito_parent: parent.incognito,
+        incognito_parent: parent.is_private(),
         ..threads::blank(now, &account, parent.cwd.clone())
     };
     threads::open_new(tx, &salon)?;

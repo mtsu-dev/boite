@@ -10,7 +10,7 @@ use super::{
 use crate::{
     App,
     error::{Error, Result, log, refuse},
-    group::{self, Member},
+    group::{self, Member, ask as operations},
     letters, projects,
     store::{Db, Document, Tx, View},
     team::{
@@ -57,7 +57,9 @@ pub async fn start(app: &'static App, from: Member, asked: Asked) -> Result<Opti
         let project = project(view, start, &here)?;
         let mut stand_in = stand_in(view, &start.route.provider_id, projects::folder_of(&project)?)?;
         (stand_in.id, stand_in.project_id) = (parent, Some(project.id));
-        (stand_in.model, stand_in.incognito) = (start.route.model.clone(), start.parent.incognito == Some(true));
+        stand_in.model = start.route.model.clone();
+        // A machine that does not say so may have a parent that nobody else is to hear of.
+        stand_in.incognito_parent = start.parent.incognito != Some(false);
         Ok((stand_in, project))
     })?;
     let chosen = route(app, &stand_in, &start.route, &here).await?;
@@ -86,6 +88,8 @@ pub async fn start(app: &'static App, from: Member, asked: Asked) -> Result<Opti
             at: next(tx.now, 0),
             told: 0,
             gone: false,
+            workflow: start.workflow.unwrap_or_else(|| is_step(request)),
+            ended: None,
         })?;
         let name = &from.card.name;
         let by =
@@ -104,16 +108,20 @@ fn started(app: &'static App, child_id: ThreadId) -> Result<Started> {
         if guest.gone {
             refuse!("delegation.start: this subagent was deleted on {}", group::own_name());
         }
-        Ok(Started { child_id, at: guest.at, state: state(view, child_id)? })
+        Ok(Started { child_id, at: guest.at, state: state(view, &guest)? })
     })
+}
+
+/// The name of a request that only the run of a workflow gives, from a machine that does not say so.
+fn is_step(request: &str) -> bool {
+    let hash = request.strip_prefix("wf-").filter(|hash| hash.len() == 64);
+    hash.is_some_and(|hash| hash.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')))
 }
 
 /// What a machine sends is no longer than what an agent of this one may say.
 fn check(start: &Start) -> Result<()> {
-    if start.workflow == Some(true) || start.mochi == Some(true) {
-        refuse!(
-            "delegation.start: this version of Boite runs no workflow step and no work of a mochi for another machine"
-        );
+    if start.mochi == Some(true) {
+        refuse!("delegation.start: this version of Boite does no work of a mochi for another machine");
     }
     let parent = &start.parent;
     for (what, text, most) in [
@@ -236,14 +244,16 @@ fn own(db: &Db, from: &Member, parent: ThreadId, child: ThreadId, method: &str) 
 }
 
 /// Stops a child, unless its parent already asked something later of it. Says whether it had something to do.
-fn halt(tx: &mut Tx, child: ThreadId, seq: i64, silent: bool) -> Result<bool> {
+fn halt(tx: &mut Tx, child: ThreadId, seq: i64, silent: bool, step: bool) -> Result<bool> {
     let guest = tx.get::<Guest>(child)?;
     if seq <= guest.stop {
         return Ok(false);
     }
     let works = is_at_work(&tx.get(child)?) || !turns::active(tx, child)?.is_empty();
     let silent = if silent { Some(tx.now) } else { guest.silent };
-    tx.put(&Guest { stop: seq, silent, ..guest })?;
+    let last = if step { turns::last(tx, child)? } else { None };
+    let ended = last.map(|turn| (seq, turn.id)).or(guest.ended);
+    tx.put(&Guest { stop: seq, silent, ended, ..guest })?;
     turns::stop_all(tx, child)?;
     Ok(works)
 }
@@ -255,14 +265,14 @@ pub async fn stop(app: &'static App, from: Member, Stops { stops }: Stops) -> Re
             let read = serde_json::from_str::<Stop>(stop.get()).map_err(|error| Error::Invalid(error.to_string()));
             let known = read.and_then(|it| own(tx, &from, it.parent_id, it.child_id, "delegation.stop").map(|_| it));
             // One that nobody has here is nobody to stop.
-            let Stop { key, seq, child_id, retire, silent, .. } = match known {
+            let Stop { key, seq, child_id, retire, silent, workflow, .. } = match known {
                 Ok(stop) => stop,
                 Err(error) => {
                     log!("stop from {}: {}", from.card.name, error.problem().message);
                     continue;
                 }
             };
-            done.stopped += u32::from(halt(tx, child_id, seq, silent)?);
+            done.stopped += u32::from(halt(tx, child_id, seq, silent, workflow)?);
             if retire && !tx.get::<Thread>(child_id)?.archived {
                 threads::archive(tx, ArchiveParams { thread_id: child_id, archived: None, only_if_idle: false })?;
             }
@@ -280,7 +290,7 @@ pub async fn letter(app: &'static App, from: Member, words: Words) -> Result<Rec
         own(tx, &from, parent, child, "delegation.letter")?;
         for before in earlier_stops.into_iter().chain([last]) {
             if let Some(seq) = before.stop {
-                halt(tx, child, seq, before.silent_stop == Some(true))?;
+                halt(tx, child, seq, before.silent_stop == Some(true), before.workflow_stop == Some(true))?;
             }
         }
         let is_words =
@@ -334,12 +344,33 @@ pub async fn read(app: &'static App, from: Member, asked: Page) -> Result<Result
     })
 }
 
+/// Whether the parent of a child wants it to go on, now that its plan is back. `None` where its machine is away.
+pub async fn is_wanted(app: &'static App, child: ThreadId) -> Option<bool> {
+    let asked = async {
+        let (to, asked) = app.read(|view| {
+            let guest = view.get::<Guest>(child)?;
+            let to = group::member(view, &guest.machine)?;
+            admit(view, &to)?;
+            Ok((to, GoesOn { parent_id: guest.parent, child_id: child, stop: guest.stop }))
+        })?;
+        operations::ask::<operations::Resume>(app, &to, &asked).await
+    };
+    match asked.await {
+        Ok(answer) => Some(answer.allowed),
+        Err(Error::Unavailable(_)) => None,
+        Err(error) => {
+            log!("subagent {child} after its limit: {}", error.problem().message);
+            Some(false)
+        }
+    }
+}
+
 /// Asked where the parent is, by a child that waited for its plan: whether it still is to go on.
 pub async fn goes_on(app: &'static App, from: Member, asked: GoesOn) -> Result<Allowed> {
     let GoesOn { parent_id: root, child_id, stop } = asked;
     app.read(|view| {
         let is_its_own = |away: &Away| away.machine == from.card.core_id && away.stop.is_none_or(|it| it.seq <= stop);
-        let is_there = super::of(view, root, child_id)?.is_some_and(|away| is_its_own(&away));
+        let is_there = super::of(view, root, child_id)?.is_some_and(|away| away.work.is_none() && is_its_own(&away));
         let is_open = view.find::<Thread>(root)?.is_some_and(|parent| !parent.archived);
         let config = Config::of(view, root)?;
         Ok(Allowed { allowed: is_there && is_open && config.enabled && !config.paused })
