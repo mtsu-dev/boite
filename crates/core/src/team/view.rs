@@ -103,7 +103,9 @@ pub fn member(view: &View, thread: &Thread) -> Result<Child> {
     let worktree = folder(thread, &given);
     let last_turn = turns::last(view, thread.id)?;
     let ended = last_turn.as_ref().filter(|turn| turn.finished_at.is_some());
-    let result = ended.map(|turn| result_of(view, turn)).transpose()?.flatten();
+    // The attempt that comes has the result.
+    let result = ended.filter(|_| thread.archived || thread.retry.is_none());
+    let result = result.map(|turn| result_of(view, turn)).transpose()?.flatten();
     let questions = asks::questions(view, Some(thread.id))?;
     let permissions = asks::permissions(view, Some(thread.id))?;
     let permissions = permissions.into_iter().map(|asked| {

@@ -16,6 +16,7 @@ mod notices;
 mod open;
 mod plan;
 mod reading;
+mod summary;
 mod templates;
 mod values;
 

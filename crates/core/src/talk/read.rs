@@ -15,6 +15,8 @@ use api::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+/// How many entries a page has at most.
+const MOST: usize = 100;
 /// How many names of tools an entry has.
 const TOOLS: usize = 50;
 /// What a page may weigh, as an agent takes it in one answer of a tool.
@@ -31,8 +33,8 @@ pub struct Query {
 
 /// Refuses what cannot be asked. Only a conversation itself sees what its tools gave.
 pub fn check(Page { limit, entry, offset, tool, .. }: &Page, is_own: bool) -> Result<()> {
-    if limit.is_some_and(|limit| !(1..=100).contains(&limit)) {
-        refuse!("limit: expected 1 to 100");
+    if limit.is_some_and(|limit| !(1..=MOST as u32).contains(&limit)) {
+        refuse!("limit: expected 1 to {MOST}");
     }
     if entry.is_none() && (offset.is_some() || tool.is_some()) {
         refuse!("offset: expected a nonnegative integer beside entry");
@@ -57,12 +59,68 @@ pub fn transcript(db: &Db, contact: Contact, asked: &Page, veil: fn(String) -> S
         return Ok(Transcript { contact, entries: vec![found], more: false });
     }
     let (entries, more) = page(db, target, limit.unwrap_or(ENTRIES) as usize, *before, veil)?;
-    let mut page = Transcript { contact, entries, more };
-    while page.entries.len() > 1 && serde_json::to_string(&page)?.encode_utf16().count() > PAGE {
+    fit(Transcript { contact, entries, more })
+}
+
+/// What another machine answered, checked and no longer than a page of this one: it may have another version of Boite.
+pub fn given(contact: Contact, found: Transcript, asked: &Page) -> Result<Transcript> {
+    let Transcript { mut entries, more, .. } = found;
+    if let Some(wanted) = &asked.entry {
+        let offset = asked.offset.unwrap_or(0);
+        let is_it = matches!(&entries[..], [one] if one.id == *wanted && one.offset == Some(offset));
+        if !is_it || entries[0].text.encode_utf16().count() > ENTRY_PAGE {
+            refuse!(
+                "transcript: expected entry {wanted} from offset {offset}; that machine may run an older Boite that \
+                 reads pages only"
+            );
+        }
+        return Ok(Transcript { contact, entries, more: false });
+    }
+    entries.drain(..entries.len().saturating_sub(MOST));
+    for entry in &mut entries {
+        let (text, end) = stretch(&entry.text, 0, ENTRY);
+        let length = entry.text.encode_utf16().count();
+        if end < length {
+            (entry.text, entry.length, entry.next) = (text, entry.length.or(Some(length)), Some(end));
+        }
+        newest(&mut entry.tools, TOOLS);
+    }
+    fit(Transcript { contact, entries, more })
+}
+
+/// Takes the oldest entries away until the page has its weight, then the oldest names of the only one that is left.
+fn fit(mut page: Transcript) -> Result<Transcript> {
+    while page.entries.len() > 1 && is_too_long(&page)? {
         page.entries.remove(0);
         page.more = true;
     }
+    while let [one] = &page.entries[..]
+        && let named = one.tools.len() - usize::from(earlier(&one.tools).is_some())
+        && named > 0
+        && is_too_long(&page)?
+    {
+        newest(&mut page.entries[0].tools, named - 1);
+    }
     Ok(page)
+}
+
+fn is_too_long(page: &Transcript) -> Result<bool> {
+    Ok(serde_json::to_string(page)?.encode_utf16().count() > PAGE)
+}
+
+/// How many names were left out before these.
+fn earlier(tools: &[String]) -> Option<usize> {
+    tools.first()?.strip_prefix('+')?.strip_suffix(" earlier")?.parse().ok()
+}
+
+/// Leaves the last names, after how many there were before them.
+fn newest(tools: &mut Vec<String>, most: usize) {
+    let before = earlier(tools);
+    let out = (tools.len() - usize::from(before.is_some())).saturating_sub(most);
+    if out > 0 {
+        let all = out + before.unwrap_or(0);
+        tools.splice(..out + usize::from(before.is_some()), [format!("+{all} earlier")]);
+    }
 }
 
 /// The last messages before a moment that say something, the oldest first, and whether there are others.
@@ -74,25 +132,30 @@ fn page(
     veil: fn(String) -> String,
 ) -> Result<(Vec<Entry>, bool)> {
     let sql = "SELECT seq, data FROM messages WHERE thread = ?1 AND (?2 IS NULL OR data ->> 'createdAt' < ?2)
-                ORDER BY seq DESC LIMIT ?3";
-    // Some say nothing that shows.
-    let rows =
-        db.all(sql, (thread, before, 4 * limit as i64 + 1), |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?;
-    let (mut entries, read) = (vec![], rows.len());
-    for (at, (message, head)) in rows.into_iter().enumerate() {
-        let (text, tools) = said(db, message, veil)?;
-        if text.is_empty() && tools.is_empty() {
-            continue;
+                AND seq < ?3 ORDER BY seq DESC LIMIT ?4";
+    let (mut entries, mut last) = (vec![], i64::MAX);
+    // Some say nothing that shows, so that it can take more than one look.
+    let more = loop {
+        let values = (thread, before, last, limit as i64 + 1);
+        let rows = db.all(sql, values, |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
+        let is_end = rows.len() <= limit;
+        for (message, head) in rows {
+            if entries.len() == limit {
+                entries.reverse();
+                return Ok((entries, true));
+            }
+            last = message;
+            let (text, tools) = said(db, message, veil)?;
+            if !text.is_empty() || !tools.is_empty() {
+                entries.push(cut(&serde_json::from_str(&head)?, &text, tools, None, ENTRY)?);
+            }
         }
-        let head = serde_json::from_str::<Head>(&head)?;
-        entries.push(cut(&head, &text, tools, None, ENTRY)?);
-        if entries.len() == limit {
-            entries.reverse();
-            return Ok((entries, at + 1 < read));
+        if is_end {
+            break false;
         }
-    }
+    };
     entries.reverse();
-    Ok((entries, read > 4 * limit))
+    Ok((entries, more))
 }
 
 fn one(
@@ -129,10 +192,7 @@ fn said(db: &Db, message: i64, veil: fn(String) -> String) -> Result<(String, Ve
             _ => {}
         }
     }
-    let early = tools.len().saturating_sub(TOOLS);
-    if early > 0 {
-        tools.splice(..early, [format!("+{early} earlier")]);
-    }
+    newest(&mut tools, TOOLS);
     Ok((veil(texts.join("\n").trim().into()), tools))
 }
 
@@ -143,15 +203,7 @@ fn cut(head: &Head, text: &str, tools: Vec<String>, offset: Option<usize>, room:
     if start > length {
         refuse!("offset: expected 0 to {length}, the length of entry {}", head.id);
     }
-    let (mut at, mut shown) = (0, String::new());
-    for letter in text.chars() {
-        if at >= start && at + letter.len_utf16() <= start + room {
-            shown.push(letter);
-        } else if at >= start {
-            break;
-        }
-        at += letter.len_utf16();
-    }
+    let (shown, at) = stretch(text, start, room);
     let partial = offset.is_some() || at < length;
     Ok(Entry {
         id: head.id.to_string(),
@@ -165,12 +217,26 @@ fn cut(head: &Head, text: &str, tools: Vec<String>, offset: Option<usize>, room:
     })
 }
 
+/// What fits of a text from a place on, and where that ends.
+fn stretch(text: &str, start: usize, room: usize) -> (String, usize) {
+    let (mut at, mut shown) = (0, String::new());
+    for letter in text.chars() {
+        if at >= start && at + letter.len_utf16() <= start + room {
+            shown.push(letter);
+        } else if at >= start {
+            break;
+        }
+        at += letter.len_utf16();
+    }
+    (shown, at)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::cut;
+    use super::*;
     use api::{
-        MessageId, ThreadId, Time, TurnId,
-        messages::{Head, MessageState, Role},
+        MessageId, TurnId,
+        messages::{MessageState, Role},
     };
 
     #[test]
@@ -195,5 +261,60 @@ mod tests {
             assert_eq!((&*entry.text, entry.length, entry.next), (shown, length, next), "{text} from {offset:?}");
         }
         assert!(cut(&head, "abc", vec![], Some(4), 4).is_err());
+    }
+
+    fn entry(id: &str, text: String, tools: Vec<String>, offset: Option<usize>) -> Entry {
+        Entry { id: id.into(), role: "assistant".into(), at: Time(1), text, tools, length: None, offset, next: None }
+    }
+
+    fn contact() -> Contact {
+        let contact = json!({
+            "coreId": "core_far", "threadId": "thr_far", "title": "far", "machine": "far", "resources": "",
+            "status": "idle", "mode": "brief", "agent": "echo", "activeAt": 1,
+        });
+        serde_json::from_value(contact).unwrap()
+    }
+
+    fn from_far(entries: Vec<Entry>, asked: &Page) -> Result<Transcript> {
+        given(contact(), Transcript { contact: contact(), entries, more: false }, asked)
+    }
+
+    #[test]
+    fn a_page_of_another_machine_is_no_longer_than_ours() {
+        let names = |count: usize| (0..count).map(|i| format!("tool-{i}")).collect::<Vec<_>>();
+        let page = from_far(vec![entry("one", "a".repeat(3000), names(80), None)], &Page::default()).unwrap();
+        let one = &page.entries[0];
+        assert_eq!((one.text.len(), one.length, one.next), (ENTRY, Some(3000), Some(ENTRY)));
+        assert_eq!((one.tools.len(), &*one.tools[0], &*one.tools[1]), (51, "+30 earlier", "tool-30"));
+        let again = from_far(page.entries.clone(), &Page::default()).unwrap();
+        assert_eq!(again.entries[0].tools, one.tools, "what is counted already stays as it is");
+        assert_eq!((again.entries[0].length, again.entries[0].next), (Some(3000), Some(ENTRY)));
+
+        let many = (0..150).map(|i| entry(&i.to_string(), "a".repeat(400), vec![], None)).collect();
+        let page = from_far(many, &Page::default()).unwrap();
+        assert!(page.more && page.entries.len() > 20 && serde_json::to_string(&page).unwrap().len() <= PAGE);
+        assert_eq!(page.entries.last().unwrap().id, "149");
+
+        // Names that double once they are written make even one entry too long.
+        let quoted = (0..50).map(|i| format!("{i}{}", "\"".repeat(198))).collect();
+        let page = from_far(vec![entry("one", String::new(), quoted, None)], &Page::default()).unwrap();
+        let tools = &page.entries[0].tools;
+        assert!(serde_json::to_string(&page).unwrap().len() <= PAGE && tools.last().unwrap().starts_with("49\""));
+        assert_eq!(earlier(tools), Some(51 - tools.len()));
+    }
+
+    #[test]
+    fn one_entry_of_another_machine_is_the_one_that_was_asked() {
+        let asked = Page { entry: Some("one".into()), offset: Some(5), ..Page::default() };
+        assert!(from_far(vec![entry("one", "rest".into(), vec![], Some(5))], &asked).is_ok());
+        for wrong in [
+            vec![entry("one", "start".into(), vec![], None)],
+            vec![entry("two", "rest".into(), vec![], Some(5))],
+            vec![entry("one", "a".repeat(ENTRY_PAGE + 1), vec![], Some(5))],
+            vec![],
+        ] {
+            let error = from_far(wrong, &asked).unwrap_err();
+            assert!(format!("{error:?}").contains("older Boite"), "{error:?}");
+        }
     }
 }

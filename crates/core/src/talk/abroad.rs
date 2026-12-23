@@ -188,7 +188,7 @@ pub async fn read(Ctx { app, .. }: Ctx, asked: ReadParams) -> Result<Transcript>
         error => error,
     })?;
     app.read(|view| allowed(view))?;
-    Ok(Transcript { contact: theirs(&machine, found.contact), ..found })
+    read::given(theirs(&machine, found.contact.clone()), found, &asked.page)
 }
 
 /// The conversations here that the other machines reach.
