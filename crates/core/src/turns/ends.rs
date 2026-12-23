@@ -41,6 +41,8 @@ pub enum End {
     Said(Outcome),
     /// It stopped to go on with the same turn, [under other permissions](live::follow).
     StartsOver,
+    /// It stopped to go on with the same turn, in a [compacted copy](copies::step) of its conversation.
+    Swaps,
     /// It was to stop for a message that waits, and failed instead. That message comes next, whatever the reason.
     GaveWay {
         why: String,
@@ -101,6 +103,10 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
         End::StartsOver => {
             leave_open(tx, &turn)?;
             live::go_on(tx, &turn)
+        }
+        End::Swaps => {
+            leave_open(tx, &turn)?;
+            copies::go_on(tx, &turn)
         }
         End::Said(Outcome::Failed { why, message }) => match why {
             Failure::Busy if resume::wait_for_room(tx, &turn, &message)? => leave_open(tx, &turn),

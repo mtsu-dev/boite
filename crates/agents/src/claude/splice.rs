@@ -1,8 +1,9 @@
 //! What was said in a conversation after a copy of it was taken, for the end of that copy once it is compacted.
 //!
 //! Both are [files](super::past). The records after the one where the copy was taken go with it as they are, calls and
-//! results whole, and Claude Code reads them as its own. What is not as expected goes nowhere: a record that does not
-//! lead to the last one, a call without its result.
+//! results whole, and Claude Code reads them as its own. Only what their requests read counts no more: that was with all
+//! there was before, and the program would take the copy for as full and compact it at once. What is not as expected goes
+//! nowhere: a record that does not lead to the last one, a call without its result.
 
 use crate::read::{list, words};
 use serde_json::Value;
@@ -24,6 +25,9 @@ pub fn since(source: &str, entry: &str, into: &str, id: &str) -> Option<String> 
     for record in &mut tail {
         (record["parentUuid"], record["sessionId"]) = (parent, id.into());
         parent = record["uuid"].clone();
+        if let Some(usage) = record.pointer_mut("/message/usage") {
+            nothing(usage);
+        }
         added += &format!("{record}\n");
     }
     Some(added)
@@ -41,8 +45,26 @@ fn after(source: &str, entry: &str) -> Option<Vec<Value>> {
         at = *places.get(words(&records[at]["parentUuid"])).filter(|_| path.len() < records.len())?;
     }
     let tail = path.into_iter().rev().map(|at| records[at].clone());
-    // A hook that ended the turn there said so to the one that goes on without it.
-    Some(tail.filter(|record| record["attachment"]["type"] != "hook_stopped_continuation").collect())
+    // What ended the turn there, a hook or Boite, said so to the one that goes on without it.
+    let mut tail =
+        tail.filter(|record| record["attachment"]["type"] != "hook_stopped_continuation").collect::<Vec<_>>();
+    tail.pop_if(|last| said(last).starts_with("[Request interrupted by user"));
+    Some(tail)
+}
+
+/// Every number of it becomes 0.
+fn nothing(usage: &mut Value) {
+    match usage {
+        Value::Number(count) => *count = 0.into(),
+        Value::Array(all) => all.iter_mut().for_each(nothing),
+        Value::Object(all) => all.values_mut().for_each(nothing),
+        _ => {}
+    }
+}
+
+fn said(record: &Value) -> &str {
+    let content = &record["message"]["content"];
+    content.as_str().unwrap_or(words(&content[0]["text"]))
 }
 
 /// Whether it belongs to the conversation, and not to an agent that works for it.
@@ -102,6 +124,12 @@ mod tests {
             beside,
             result("r2", "a2", "two"),
             entry("stop", Some("r2"), "attachment", json!({ "attachment": { "type": "hook_stopped_continuation" } })),
+            entry(
+                "cut",
+                Some("stop"),
+                "user",
+                said("user", json!([{ "type": "text", "text": "[Request interrupted by user]" }])),
+            ),
         ]
     }
 
@@ -131,6 +159,20 @@ mod tests {
         let open = since(&file(&source()), "r1", copy.trim_end(), "copy").unwrap();
         assert_eq!(open, format!("\n{added}"));
         assert_eq!(since(&file(&source()[..4]), "r1", &copy, "copy").as_deref(), Some(""), "nothing came");
+    }
+
+    #[test]
+    fn what_came_after_a_copy_does_not_fill_it_as_before() {
+        let mut source = source();
+        let usage = json!({ "input_tokens": 9, "cache_read_input_tokens": 81_000, "service_tier": "standard",
+            "cache_creation": { "ephemeral_5m_input_tokens": 7 }, "iterations": [{ "input_tokens": 9 }] });
+        source[6]["message"]["usage"] = usage;
+        let added = since(&file(&source), "r1", &file(&copy()), "copy").unwrap();
+        let record: Value = serde_json::from_str(added.lines().nth(1).unwrap()).unwrap();
+        let none = json!({ "input_tokens": 0, "cache_read_input_tokens": 0, "service_tier": "standard",
+            "cache_creation": { "ephemeral_5m_input_tokens": 0 }, "iterations": [{ "input_tokens": 0 }] });
+        assert_eq!(record["message"]["usage"], none);
+        assert!(!added.lines().any(|line| line.contains(r#""message":null"#)), "nothing else changes: {added}");
     }
 
     #[test]

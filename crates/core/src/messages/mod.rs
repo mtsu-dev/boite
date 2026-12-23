@@ -12,7 +12,7 @@ mod shown;
 mod stopped;
 mod told;
 
-pub use history::{excerpt, fits, so_far};
+pub use history::{Since, excerpt, fits, so_far, tell_the_rest};
 pub use moves::{copy_through, move_from, remove_all, remove_former};
 pub use shown::{live, show, written};
 pub use stopped::is_command;

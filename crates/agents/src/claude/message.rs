@@ -3,7 +3,12 @@
 //! It comes twice: in pieces as the model writes it (`stream_event`), then whole, a block at a time (`assistant`). The
 //! pieces are what is shown, and the whole gives the input of the calls. A gateway may send the whole alone.
 
-use super::{Claude, failure::Refused, stream::caches};
+use super::{
+    Claude,
+    failure::Refused,
+    size::{By, Size},
+    stream::caches,
+};
 use crate::{
     Event, Out,
     read::{list, string, words},
@@ -17,7 +22,8 @@ use std::collections::BTreeMap;
 const NOBODY: &str = "<synthetic>";
 
 /// The answer to one request, as it comes.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Message {
     id: String,
     model: String,
@@ -25,10 +31,17 @@ pub struct Message {
     is_open: bool,
     /// What comes without a name is of this one, until the results of its calls came.
     takes_unnamed: bool,
-    /// How full the window was is known from it.
-    is_measured: bool,
+    /// How full the window was for it, and is by now.
+    pub size: Size,
     /// The calls it writes, by the index of their block.
     calls: BTreeMap<u64, String>,
+    /// Its calls that ended, and what its session keeps of the last one.
+    answered: Vec<String>,
+    pub entry: Option<String>,
+    /// Those that ended before they came whole.
+    done: Vec<Tool>,
+    /// The one before, which had no name. This one has, and may be the rest of it.
+    before: Option<Box<Self>>,
     /// What came of its text and of its thoughts in pieces.
     text: String,
     thoughts: String,
@@ -42,6 +55,25 @@ impl Message {
         let is_named = !id.is_empty() && !self.id.is_empty();
         let is_call = self.calls.values().any(|call| block["id"] == call.as_str());
         is_call || if is_named { self.id == id } else { self.takes_unnamed }
+    }
+
+    fn calls(&self, id: &str) -> bool {
+        self.calls.values().any(|call| call == id)
+    }
+
+    /// The one that made a call: this one, or the one that this may be the rest of. It is another one once a call of
+    /// neither ended.
+    fn that_called(&mut self, id: &str) -> &mut Self {
+        self.before.take_if(|before| !before.calls(id));
+        match self.before {
+            Some(ref mut before) => before,
+            None => self,
+        }
+    }
+
+    /// Whether all these calls ended, and none of its own runs.
+    pub fn has_heard(&self, calls: &[String]) -> bool {
+        calls.iter().chain(self.calls.values()).all(|call| self.answered.contains(call))
     }
 
     fn next_block(&mut self, says: bool) {
@@ -65,7 +97,7 @@ impl Claude {
             "message_start" => {
                 self.begin(&event["message"], out);
                 self.message.is_open = true;
-                self.measure(&event["message"]["usage"], out);
+                self.measure(&event["message"]["usage"], By::Pass, out);
             }
             "content_block_start" => {
                 let block = &event["content_block"];
@@ -99,9 +131,7 @@ impl Claude {
             },
             "message_delta" => {
                 // It counts all the passes of a request that a server ran tools for. The last one is what the window holds.
-                if event["usage"]["iterations"].is_array() {
-                    self.measure(&event["usage"], out);
-                }
+                self.measure(&event["usage"], By::End, out);
                 if let Some(turn) =
                     self.turn.as_mut().filter(|_| self.message.is_open && delta["stop_reason"] == "refusal")
                 {
@@ -122,20 +152,23 @@ impl Claude {
             self.model = Some(model.into());
             out.event(Event::Model(model.into()));
         }
-        self.message = Message { id: id.clone(), model: model.into(), takes_unnamed: true, ..Message::default() };
+        let size = self.message.size.next();
+        self.message = Message { id: id.clone(), model: model.into(), takes_unnamed: true, size, ..Message::default() };
         self.is_cut = false;
         out.event(Event::Request(id));
     }
 
     /// How full the window was for a request, if the program counted it.
-    fn measure(&mut self, usage: &Value, out: &mut Out) {
-        let last = list(&usage["iterations"]).rfind(|pass| pass["type"] == "message").unwrap_or(usage);
-        let read = ["cache_read_input_tokens", "cache_creation_input_tokens"].map(|field| last[field].as_u64());
-        if let Some(input) = last["input_tokens"].as_u64() {
-            self.message.is_measured = true;
-            self.fills(input + read.into_iter().flatten().sum::<u64>(), out);
+    fn measure(&mut self, usage: &Value, by: By, out: &mut Out) {
+        if let Some(read) = self.message.size.counts(usage, by) {
+            self.fills(read, out);
             caches(usage, out);
         }
+    }
+
+    /// The conversation is this long from here on, or nobody knows how long.
+    pub(super) fn starts_anew(&mut self, tokens: Option<u64>) {
+        self.message = Message { size: Size::of(tokens), ..Message::default() };
     }
 
     fn new_thought(&mut self, out: &mut Out) {
@@ -164,17 +197,24 @@ impl Claude {
             // The turn ends with the result, which tells an account that is signed out from one that may not do this.
             if let Some(turn) = &mut self.turn {
                 turn.refused = Some(refused);
+                turn.keeps(line);
             }
             return;
         }
         let message = &line["message"];
         for block in list(&message["content"]) {
-            if !self.message.has(words(&message["id"]), block) {
+            let id = words(&message["id"]);
+            self.goes_back(words(&block["id"]), out);
+            if !self.message.has(id, block) {
+                let ended = !id.is_empty() && self.message.id.is_empty() && self.message.entry.is_some();
+                let before = ended.then(|| Box::new(self.message.clone()));
                 self.begin(message, out);
+                self.message.before = before;
+            } else if self.message.id.is_empty() {
+                self.message.id = id.into();
             }
-            if !self.message.is_measured {
-                self.measure(&message["usage"], out);
-            }
+            self.measure(&message["usage"], By::Pass, out);
+            self.message.size.writes(block);
             match words(&block["type"]) {
                 "text" => {
                     let text = words(&block["text"]);
@@ -192,15 +232,37 @@ impl Claude {
                 }
                 "tool_use" => {
                     let (tool_id, name) = (words(&block["id"]).to_string(), words(&block["name"]).to_string());
-                    if !self.message.calls.values().any(|call| *call == tool_id) {
+                    if !self.message.calls(&tool_id) {
                         self.before_a_call(out);
                     }
                     let input = block["input"].clone();
-                    let documents = diffs(&name, &input);
-                    self.call(Tool { tool_id, name, input, documents, ..Tool::default() }, out);
+                    let mut documents = diffs(&name, &input);
+                    let done = self.message.done.iter().position(|tool| tool.tool_id == tool_id);
+                    if let Some(done) = done.map(|at| self.message.done.remove(at)) {
+                        documents.extend(done.documents);
+                        out.event(Event::Tool(Box::new(Tool { input, documents, input_text: None, ..done })));
+                    } else if !self.message.answered.contains(&tool_id) {
+                        self.call(Tool { tool_id, name, input, documents, ..Tool::default() }, out);
+                    }
                 }
                 _ => {}
             }
+        }
+        // What comes once a call of it ended was there before.
+        if let Some(turn) = self.turn.as_mut().filter(|_| self.message.entry.is_none()) {
+            turn.keeps(line);
+        }
+    }
+
+    /// A call that the message before made says that this is the rest of that one.
+    fn goes_back(&mut self, call: &str, out: &mut Out) {
+        let Some(before) = self.message.before.take_if(|before| before.calls(call)) else { return };
+        self.message = *before;
+        if let Some(turn) = &mut self.turn {
+            turn.last.clone_from(&self.message.entry);
+        }
+        if let Some(read) = self.message.size.read() {
+            self.fills(read, out);
         }
     }
 
@@ -214,12 +276,22 @@ impl Claude {
     pub(super) fn results(&mut self, line: &Value, out: &mut Out) {
         let Some(turn) = &mut self.turn else { return };
         self.message.takes_unnamed &= self.message.is_open;
-        for block in list(&line["message"]["content"]) {
-            let Some(mut tool) = turn.calls.remove(words(&block["tool_use_id"])) else { continue };
+        for block in list(&line["message"]["content"]).filter(|block| block["type"] == "tool_result") {
+            let (id, mut pictures) = (words(&block["tool_use_id"]), vec![]);
+            let said = output(&block["content"], &mut pictures);
+            let message = self.message.that_called(id);
+            message.size.hears(&said, pictures.len());
+            message.answered.push(id.into());
+            message.entry = string(&line["uuid"]).or(message.entry.take());
+            let Some(mut tool) = turn.calls.remove(id) else { continue };
             tool.status = if block["is_error"] == true { ToolStatus::Error } else { ToolStatus::Done };
-            tool.output = Some(output(&block["content"], &mut tool.documents));
+            tool.output = Some(said);
+            tool.documents.extend(pictures);
             if tool.name == "ScheduleWakeup" && tool.status == ToolStatus::Done {
                 self.wakes.extend(string(&tool.input["prompt"]));
+            }
+            if tool.input_text.is_some() {
+                message.done.push(tool.clone());
             }
             out.event(Event::Tool(Box::new(tool)));
         }
@@ -229,6 +301,9 @@ impl Claude {
     pub(super) fn again(&mut self, out: &mut Out) {
         if self.message.is_open {
             self.message.is_open = false;
+            if let Some(turn) = &mut self.turn {
+                turn.calls.retain(|id, _| !self.message.calls(id));
+            }
             out.event(Event::TakeBack(self.message.id.clone()));
         }
     }

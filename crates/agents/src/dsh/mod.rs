@@ -38,6 +38,9 @@ const SERVER: &str = "deepseek-harness-sdk-runtime";
 pub struct Dsh {
     session: Session,
     rpc: Rpc<Asked>,
+    /// It said something of the turn since the core last asked.
+    #[serde(skip)]
+    is_heard: bool,
     state: State,
     /// Its name for the conversation. dsh knows it from the first prompt on.
     id: Option<String>,
@@ -352,6 +355,10 @@ impl Codec for Dsh {
         let effort = to.effort.clone();
         self.session.effort = effort.clone();
         self.order(Asked::Tuned(effort), json!({ "selection": selection(to) }), out);
+    }
+
+    fn is_heard(&mut self) -> bool {
+        take(&mut self.is_heard)
     }
 
     fn is_spent(&self) -> bool {

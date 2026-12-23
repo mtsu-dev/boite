@@ -28,8 +28,8 @@ impl Claude {
     pub(super) fn asked(&mut self, line: &Value, out: &mut Out) {
         let (Some(id), request) = (line["request_id"].as_str(), &line["request"]) else { return };
         if request["subtype"] == "hook_callback" {
-            let answer = self.hooked(words(&request["callback_id"]), &request["input"], out);
-            return decide(id, &answer, out);
+            let answer = self.hooked(id, words(&request["callback_id"]), &request["input"], out);
+            return answer.map_or((), |answer| decide(id, &answer, out));
         }
         if request["subtype"] != "can_use_tool" {
             let error = json!({ "subtype": "error", "request_id": id, "error": "Boite does not do this" });
@@ -89,6 +89,9 @@ impl Claude {
     pub(super) fn withdrawn(&mut self, id: &str, out: &mut Out) {
         if let Some(asked) = self.asks.remove(id) {
             out.event(Event::Withdraw(asked.name(id)));
+        }
+        if let Some(turn) = &mut self.turn {
+            turn.held.take_if(|held| held.is(id));
         }
     }
 }
@@ -169,7 +172,7 @@ fn deny(id: &str, message: &str, out: &mut Out) {
     decide(id, &json!({ "behavior": "deny", "message": message }), out);
 }
 
-fn decide(id: &str, decision: &Value, out: &mut Out) {
+pub(super) fn decide(id: &str, decision: &Value, out: &mut Out) {
     let response = json!({ "subtype": "success", "request_id": id, "response": decision });
     out.send(&json!({ "type": "control_response", "response": response }));
 }

@@ -6,7 +6,7 @@
 //! pause between two, `/think <text>` thinks aloud, `/tasks <one>; <two>` lists what is to be done, the first of it
 //! done, `/suggest <text>` says what could be asked next, `/context <tokens>` how full its window is, `/used <percent>`
 //! how much of its plan is used, `/cached <seconds> <tokens>` for how long its provider keeps the turn, and what it had
-//! at hand from here on of every turn, `/wake <seconds> <prompt>` asks to be woken, `/told <text>` says what it was started with before the text, `/run <command>` says what
+//! at hand from here on of every turn, `/alive` gives a sign of life and nothing else, `/wake <seconds> <prompt>` asks to be woken, `/told <text>` says what it was started with before the text, `/run <command>` says what
 //! that command prints, and `/shell <line>` what a shell makes of that line. With `/say <text>` the rest is not
 //! repeated: the last such text is the answer. A prompt that begins with `/shout ` is said in capitals.
 //!
@@ -52,7 +52,7 @@ use api::{
 use lines::{Input, Output};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{env, path::Path};
+use std::{env, mem::take, path::Path};
 
 /// Set for a session that only answers.
 const BARE: &str = "BOITE_ECHO_BARE";
@@ -106,6 +106,9 @@ pub struct Echo {
     /// It does what it wants without asking.
     #[serde(default)]
     trusted: bool,
+    /// It said that it is there since the core last asked.
+    #[serde(skip)]
+    is_alive: bool,
     /// How long the cache of this turn lives, when its prompt says it.
     #[serde(default)]
     cached: Option<u32>,
@@ -197,6 +200,10 @@ impl Codec for Echo {
                 self.counted = true;
                 Event::Usage(usage)
             }
+            Output::Alive => {
+                self.is_alive = true;
+                return;
+            }
             Output::Hears => {
                 self.hears = true;
                 return;
@@ -224,6 +231,10 @@ impl Codec for Echo {
             (self.hears, self.counted) = (false, false);
         }
         out.event(event);
+    }
+
+    fn is_heard(&mut self) -> bool {
+        take(&mut self.is_alive)
     }
 
     fn command(&mut self, command: Command, out: &mut Out) {

@@ -70,6 +70,10 @@ impl Limit {
         }))
     }
 
+    pub fn tokens(&self) -> u64 {
+        self.tokens
+    }
+
     /// The same process goes on with another model.
     pub fn moves(&mut self, session: &Session) {
         self.which = which(session);

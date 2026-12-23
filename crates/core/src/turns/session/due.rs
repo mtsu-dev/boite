@@ -70,7 +70,7 @@ impl Agent {
             self.kill_at = None;
             let is_shown = self.app.ahead.lock().shows(self.run.thread);
             self.is_ahead = self.is_ahead || is_shown;
-            let is_left = !self.run.background.is_empty() || !self.run.jobs.is_empty();
+            let is_left = !(self.run.background.is_empty() && self.run.jobs.is_empty()) || self.codec.may_wake();
             self.lingers = self.lingers || is_left;
             if is_shown || is_left || is_unsure {
                 self.close_at = None;
