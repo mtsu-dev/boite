@@ -54,6 +54,9 @@ pub fn routes(routes: &mut Routes) {
         if patch.is_empty() { settings(tx) } else { set(tx, patch) }
     });
     routes.write::<Instruct>(|tx, InstructParams { id, text }| {
+        if !check::is_editable(&id) {
+            return Err(Error::Invalid("id: expected a block of the guide that can be edited".into()));
+        }
         let mut blocks = settings(tx)?.boite_instructions;
         blocks.remove(&id);
         blocks.extend(text.map(|text| (id, text)));

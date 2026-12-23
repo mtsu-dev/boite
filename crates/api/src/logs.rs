@@ -3,7 +3,7 @@
 use crate::{
     AGENT,
     Audience::Everyone,
-    DEVICE, Empty, OWNER, ThreadId, Time, TurnId,
+    DEVICE, OWNER, ThreadId, Time, TurnId,
     call::{events, methods},
     none,
     threads::ThreadStatus,
@@ -20,7 +20,7 @@ methods! {
     Summarize = "diagnostics.summary" (SummaryParams) -> Summary, AGENT;
     /// One text a developer can solve a problem from.
     Export = "diagnostics.export" (ExportParams) -> Exported, AGENT;
-    ExportFile = "diagnostics.exportFile" (Empty) -> ExportedFile, OWNER;
+    ExportFile = "diagnostics.exportFile" (ExportFileParams) -> ExportedFile, OWNER;
     /// An issue about Boite, as a draft or for real.
     Issue = "diagnostics.issue" (IssueParams) -> Drafted, AGENT;
     /// What a client has to say of itself.
@@ -357,6 +357,11 @@ pub struct Exported {
     pub text: String,
     pub summary: Summary,
 }
+
+/// Nobody chooses where the report goes, and whoever tries hears so.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExportFileParams {}
 
 /// The same, to be fetched.
 #[derive(Clone, Debug, Serialize, Deserialize)]

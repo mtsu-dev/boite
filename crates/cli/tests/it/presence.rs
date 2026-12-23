@@ -4,7 +4,7 @@ use crate::core::{Core, Folder};
 use api::presence::{Set, SetParams, Status};
 use client::Client;
 use serde_json::{Value, json};
-use std::fs;
+use std::{fs, path::PathBuf};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream},
@@ -31,10 +31,12 @@ fn doing(details: &str) -> SetParams {
 #[tokio::test]
 async fn a_chat_app_shows_the_work_until_the_desktop_app_leaves() {
     let folder = Folder::new();
-    let place = folder.path().join("run/app/com.discordapp.Discord");
-    fs::create_dir_all(&place).unwrap();
-    let listener = UnixListener::bind(place.join("discord-ipc-0")).unwrap();
-    let run = folder.path().join("run").to_string_lossy().into_owned();
+    fs::create_dir_all(folder.path().join("run/app/com.discordapp.Discord")).unwrap();
+    // The folder of a test on macOS has a longer path than a socket may have.
+    let link = PathBuf::from(format!("/tmp/boite-chat-{}", std::process::id()));
+    std::os::unix::fs::symlink(folder.path().join("run"), &link).unwrap();
+    let listener = UnixListener::bind(link.join("app/com.discordapp.Discord/discord-ipc-0")).unwrap();
+    let run = link.to_string_lossy().into_owned();
     let mut core = Core::start_with(&folder, [("XDG_RUNTIME_DIR", run)]).await;
     let refused = core.client.call::<Set>(&doing("2 agents")).await.unwrap_err();
     assert!(refused.message.contains("desktop app"), "{}", refused.message);
@@ -64,4 +66,5 @@ async fn a_chat_app_shows_the_work_until_the_desktop_app_leaves() {
     assert!(hear(&mut app).await.is_none());
     assert!(!core.hear::<Status>(|status| status.targets.is_empty()).await.active);
     core.stop().await;
+    fs::remove_file(link).unwrap();
 }

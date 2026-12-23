@@ -184,8 +184,9 @@ async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
     let limit = trace::MemoryNews::Killed { reason: trace::Limit::ThreadQuota, limit_bytes: 100 << 20 };
     assert_eq!((stopped.what, stopped.thread_id), (limit, Some(thread.id)));
     assert!(stopped.bytes > Some(50 << 20) && stopped.exe.is_some(), "{stopped:?}");
-    let line = core.hear::<api::logs::Line>(|line| line.event == "memory.killed").await;
-    assert_eq!((line.thread_id, &*line.source), (Some(thread.id), "memory-guard"), "{line:?}");
+    let lines = core.ask::<api::logs::Read>(serde_json::json!({ "threadId": thread.id })).await;
+    let line = lines.iter().find(|it| it.line.event == "memory.killed").expect("the log says so too");
+    assert_eq!(line.line.source, "memory-guard");
     let status = core.call::<resources::Memory>(api::Empty {}).await;
     assert_eq!(status.limits.thread_memory_cap_mb, 100);
     core.finished(turn.id).await;

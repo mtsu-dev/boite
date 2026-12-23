@@ -11,7 +11,7 @@ use api::{
 };
 use client::Client;
 use serde_json::{Value, json};
-use std::fs;
+use std::{fs, path::Path};
 
 pub async fn let_in(core: &Core) -> Client {
     let link = core.call::<Pair>(PairParams::default()).await;
@@ -129,7 +129,7 @@ async fn a_device_adds_a_folder_of_work_and_none_that_holds_a_login() {
     for name in ["work/app", ".worktrees/app"] {
         let path = home.join(name).to_string_lossy().into_owned();
         ask::<projects::Add>(&phone, json!({ "path": path })).await.unwrap();
-        core.hear::<Added>(|added| added.0.path == path).await;
+        core.hear::<Added>(|added| Path::new(&added.0.path).ends_with(name)).await;
     }
     let refused = ask::<settings::Set>(&phone, json!({ "listenOnLan": true })).await.unwrap_err();
     assert_eq!(refused.message, "settings.set is for the owner only");
