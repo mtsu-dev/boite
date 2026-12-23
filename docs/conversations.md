@@ -201,6 +201,10 @@ A conversation with a pull request keeps its last badge on this device. When you
 reopen Boite, the badge can appear as soon as the conversation is listed, and Boite
 updates it when it checks again.
 
+The Conversations tab on a phone shows how many conversations are at work across
+your machines. When subagents are at work too, a second, lighter number beside it
+counts them.
+
 On a desktop, the sidebar's foot shows what is at work across your machines,
 after Contacts: a ring for the conversations at work, mochis at work included,
 then a bot for their subagents. They show only while something runs; point at
