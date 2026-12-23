@@ -54,7 +54,7 @@ while read -r line; do
                 *) speak "Fine."; answer '{"stopReason":"end_turn"}' ;;
             esac ;;
         session/cancel)
-            case "$asked" in *'holds'*) read -r _ < "$0.step" ;; esac
+            case "$asked" in *'holds a slow step"'*) read -r _ < "$0.step" ;; esac
             line=$asked; answer '{"stopReason":"cancelled"}' ;;
     esac
 done

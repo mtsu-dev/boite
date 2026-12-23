@@ -55,8 +55,8 @@ async fn the_server_of_antigravity_unpacks_in_a_folder_that_goes_with_it() {
     assert_eq!(fails("oauth-personal").await, why);
     fs::remove_file(home.join("broken")).unwrap();
     core.call::<accounts::SignIn>(of()).await;
-    core.hear::<Login>(|login| login.state == LoginState::Done).await;
     core.hear::<accounts::Updated>(|event| event.0.status == AccountStatus::Ok).await;
+    core.hear::<Login>(|login| login.state == LoginState::Done).await;
 
     let thread = core.thread_with(&folder, "antigravity").await.id;
     core.turn(thread, "hello").await;

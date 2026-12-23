@@ -211,14 +211,13 @@ async fn words_reach_opencode_2_while_it_works_and_its_window_is_followed() {
     scene.counts(3000, 100);
     scene.meter(Some(3100)).await;
 
-    // How large the window is, it said itself: the next prompt starts it again with the limit of the person.
-    assert_eq!(scene.buffers(), [Value::Null]);
-    let turn = scene.prompts("go on").await;
+    // How large the window is, it said itself: it was started again with the limit of the person before the first words.
     assert_eq!(scene.buffers(), [Value::Null, json!(800_000)]);
+    let turn = scene.prompts("go on").await;
     // Another limit is for the prompt after.
     scene.core.set(limit(1_000_000)).await;
     scene.ends(&turn).await;
-    assert_eq!(scene.buffers().len(), 2);
+    assert_eq!(scene.buffers().len(), 2, "it stays from one prompt to the next");
     let turn = scene.prompts("and on").await;
     assert_eq!(scene.buffers()[2..], [Value::Null], "a limit that nothing reaches is none");
     scene.ends(&turn).await;
@@ -248,6 +247,7 @@ async fn work_that_opencode_2_left_running_is_named_when_it_crashes() {
     scene.ends(&turn).await;
     soon("it is shown", async || scene.core.row(scene.thread).await.background_work.is_some()).await;
 
+    // It lives as long as the bridge does, although nobody writes to it.
     let pid = fs::read_to_string(scene.folder.path().join("bin/opencode2.pid")).unwrap();
     assert!(Command::new("kill").args(["-9", pid.trim()]).status().unwrap().success());
     let told = scene.words().await;

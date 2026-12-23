@@ -65,19 +65,24 @@ pub async fn follow(
         }
     };
     let Some(mut process) = child else { return };
+    // To wait for a process closes its input, and this one leaves once it is closed.
+    let input = process.stdin.take();
     let ended = tokio::select! {
         ended = events.tell(number, news) => { ended.map(|()| None) }
         status = process.wait() => {
             let _ = timeout(LEAVE, events.tell(number, news)).await;
             Ok(status.ok())
         }
-        _ = &mut stopped => return leave(Some(process)).await,
+        _ = &mut stopped => {
+            drop(input);
+            return leave(Some(process)).await;
+        }
     };
+    drop(input);
     let status = match ended {
         Ok(Some(status)) => Some(status),
         Ok(None) => {
             eprintln!("OpenCode event stream closed");
-            drop(process.stdin.take());
             timeout(LEAVE, process.wait()).await.ok().and_then(Result::ok)
         }
         Err(error) => {
