@@ -29,6 +29,8 @@ mod designs;
 mod desktop;
 mod devices;
 mod drafts;
+#[cfg(target_os = "linux")]
+mod dsh;
 mod echo;
 mod far;
 mod gateway;
@@ -66,6 +68,8 @@ mod outside;
 mod panel_apps;
 #[cfg(unix)]
 mod permissions;
+#[cfg(unix)]
+mod pi;
 mod plugins;
 mod policy;
 mod presence;

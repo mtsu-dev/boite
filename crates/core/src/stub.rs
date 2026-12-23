@@ -12,7 +12,7 @@ use crate::error::{Error, Result, log};
 use serde_json::value::RawValue;
 
 const ANSWERS: &[(&str, &str)] =
-    &[("drafts.media", "{}"), ("devices.sessions", r#"{"sessions":[],"control":{}}"#), ("sharedProjects.list", "[]")];
+    &[("devices.sessions", r#"{"sessions":[],"control":{}}"#), ("sharedProjects.list", "[]")];
 
 /// What a client expects of a conversation's row and this core does not keep yet.
 pub const THREAD: &str = r#"{"pendingAnswers":[]}"#;

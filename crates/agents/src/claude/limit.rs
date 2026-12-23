@@ -4,7 +4,7 @@
 //! large that part is depends on its version. The window is made for the part known so far, and the program says as it
 //! starts where it would sum up. When that is not the limit, another one starts with what this one taught.
 
-use super::{Claude, name};
+use super::{Claude, choices::name};
 use crate::{
     Session,
     read::{string, words},
@@ -61,7 +61,7 @@ pub struct Limit {
 impl Limit {
     /// How to have it sum up at the limit of the person, or what the log says when it cannot. `None` without a limit.
     pub fn of(session: &Session) -> Option<Result<Self, String>> {
-        let tokens = session.compact_at?;
+        let tokens = session.limit()?;
         let which = which(session);
         let free = known().get(&which).map_or(Ok(FREE), |known| match known.limits.get(&tokens) {
             Some(next) => next.clone(),

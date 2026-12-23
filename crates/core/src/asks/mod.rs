@@ -76,7 +76,7 @@ pub fn routes(routes: &mut Routes) {
     routes.read::<questions::List>(|view, asked| questions(view, asked.thread_id));
     routes.write::<permissions::Answer>(|tx, given| {
         if given.always && given.decision == Decision::Deny {
-            return Err(Error::Invalid("always goes with allow: a deny is never remembered".into()));
+            refuse!("always goes with allow: a deny is never remembered");
         }
         let held = tx.get::<Held<Permission>>(given.request_id)?;
         if given.always && held.is_root {
@@ -275,6 +275,14 @@ pub fn settle_by_mode(tx: &mut Tx, thread: ThreadId, mode: PermissionMode) -> Re
     threads::count_asks(tx, thread)
 }
 
+/// An agent asks and works on: it hears the answer in its turn, or as the next prompt.
+pub fn mention(tx: &mut Tx, thread: ThreadId, text: String, options: Vec<QuestionOption>) -> Result<()> {
+    if !team::is_unattended(tx, thread)? {
+        draw(tx, thread, Draw { text, options, allow_text: true, ..Draw::default() })?;
+    }
+    Ok(())
+}
+
 fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) -> Result<()> {
     let &Permission { id: request_id, thread_id, .. } = &held.asked;
     tx.remove::<Held<Permission>>(request_id)?;
@@ -287,7 +295,7 @@ fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) ->
             *unanswered = alone.then_some(true);
         }
     })?;
-    tx.emit(&Resolved { request_id, thread_id, decision: given });
+    tx.emit(&Resolved { request_id, thread_id, decision: given, unanswered: alone.then_some(true) });
     Ok(())
 }
 
@@ -323,8 +331,12 @@ fn told(
             mochis::said_go(tx, thread_id)?;
         }
         let prompt = format!("> {}\n\n{words}", held.asked.text);
-        let asked = serde_json::from_value(json!({ "threadId": thread_id, "prompt": prompt }))?;
-        turns::start_with(tx, asked, &typed, None)?;
+        if let Some(turn) = turns::running(tx, thread_id)? {
+            turns::say_in_as(tx, &turn, prompt, &typed, vec![], None)?;
+        } else {
+            let asked = serde_json::from_value(json!({ "threadId": thread_id, "prompt": prompt }))?;
+            turns::start_with(tx, asked, &typed, None)?;
+        }
     }
     threads::count_asks(tx, held.asked.thread_id)?;
     Ok(DONE)

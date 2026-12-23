@@ -3,11 +3,13 @@
 mod changes;
 pub mod desktop;
 mod events;
+mod fence;
 pub mod machine;
 mod processes;
 pub mod view;
 
 pub use changes::{Changes, Tree};
+pub use fence::fence;
 pub use processes::*;
 
 use std::{future::pending, io, path::PathBuf};

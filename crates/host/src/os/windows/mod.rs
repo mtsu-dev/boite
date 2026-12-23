@@ -101,6 +101,11 @@ pub fn start_key() -> Option<String> {
     None
 }
 
+/// Nothing of this system keeps a program that runs others from the files of whoever started it.
+pub fn fence(_fence: &super::Fence) -> Result<super::Fenced, String> {
+    Err("dsh requires an OS boundary for credential isolation on this machine".into())
+}
+
 /// A folder nobody but this user can look into, as every folder of a profile is.
 pub fn private_folder(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)

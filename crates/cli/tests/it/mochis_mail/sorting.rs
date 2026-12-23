@@ -123,7 +123,8 @@ async fn a_mochi_sorts_with_the_models_it_may_use() {
     };
     let all = names(core.ask::<Models>(json!({ "agentId": mochi })).await);
     let named = |model: &str, small| (model.to_string(), model.to_uppercase(), small);
-    assert_eq!(all, [named("echo-haiku", true), named("echo", false), named("big-opus", false)]);
+    let own = ("default".to_string(), "Default".to_string(), false);
+    assert_eq!(all, [named("echo-haiku", true), own, named("echo", false), named("big-opus", false)]);
 
     let plan = |model: &str| {
         json!({ "threadId": thread, "name": "Inbox", "prompt": "Look.", "filter": "all",

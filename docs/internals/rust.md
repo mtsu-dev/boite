@@ -502,14 +502,18 @@ write: the host keeps it until the journal has it.
   `Codec::adapt`, or a new process resumes its session.
 - A turn that ends badly says what that calls for (`Failure`, `turns/ends.rs`).
   The core waits for an agent that has no room, tells a conversation again to
-  one that lost it, and leaves the rest to `turns/resume.rs` or to a person.
+  one that lost it, starts one again that could not open its own database
+  (`Protocol::starts_again`), and leaves the rest to `turns/resume.rs` or to a
+  person.
 - What a person adds to a turn goes to its agent (`Command::Steer`) when the
   agent takes it (`Codec::steers`). If not, or if it gives it back
   (`Event::Untold`), it becomes the next turn: nothing a person said is lost.
 - What a person chooses while a turn runs is for the next one, but for what its
-  agent takes on the way (`Codec::adapt_now`): an effort, a speed, permissions.
-  Other permissions never wait: an agent that cannot change them stops, and goes
-  on with the same turn under the new ones (`turns/live.rs`).
+  agent takes on the way. An effort and a speed are asked of it (`Codec::retune`),
+  and it says what it has from then on. Other permissions never wait
+  (`Codec::allow`): an agent that cannot change them stops, and goes on with the
+  same turn under the new ones. They answer the card that waits, if they can
+  (`turns/live.rs`).
 - A conversation can move to another account at any moment. The turn that runs
   stays with its own, and the session that is left waits there for the
   conversation to come back. It is told only what was said since, unless that is
@@ -729,10 +733,47 @@ merges.
   particular (`providers/models.rs`). Claude Code still runs a model that its list
   dropped, and describes it only when it starts on it: `models::hold` reads the
   one that a conversation is on, which stays as an older one through later lists.
+  A provider file that names models adds to that list; it is the whole of it only
+  for an agent that lists nothing itself.
+- A model says which sounds it listens to (`Model::media`), and `drafts.media`
+  answers for the one that a draft is about to go to. Without it a sound is a file.
+- What the context of a conversation is made of (`Context::breakdown`) is kept from
+  an agent that says so: the app warns from it before a prompt that a cold cache
+  makes dear.
+- A list that an agent gives again while it runs (the skills of Codex) counts by
+  the order it was asked in: an older answer is dropped, and a prompt that calls a
+  skill waits for the last one.
 - What Boite sets in Codex goes with each conversation, over what the person set
   (`codex/settings.rs`): the keys that its command line takes are frozen. A Codex
   does not open a conversation with a key it cannot read, so a new one waits for
   the release that `initialize` says it is.
+- Muse Code says the efforts of its models only in a catalog of its own folder
+  (`muse/catalog.rs`). Words added to one of its turns that it did not read before
+  the end start another turn by themselves: for Boite, the turn goes on.
+- pi keeps a conversation in a file that Boite names, so the core finds where to
+  go on from and copies one up to there (`core/src/providers/pi.rs`). An order of
+  pi comes back with its number, and a run is over at `agent_settled`, never
+  before. An extension can take a prompt for itself, and then there is no run.
+  A level that pi chose by itself is not told of as a choice of the person.
+- DeepSeek Harness has one model, which the core asks in its place
+  (`gateway/dsh.rs`): the agent holds no key, and an answer that the plan did not
+  pay for ends its process. It starts only behind a fence of the system
+  (`core/src/providers/dsh.rs`, `host/src/os/*/fence.rs`): Landlock and a filter of
+  system calls on Linux, `sandbox-exec` on macOS. Where there is none, it does not
+  start.
+- What an agent has to answer before its first turn has a time to do so
+  (`Codec::unanswered`), after which it goes on without it (`Codec::late`) or is
+  ended.
+- Codex sends an old count again whenever it likes, and bills the requests that
+  write a summary. `codex/gauge.rs` tells which count is what the window holds,
+  and what a new process has to know of it is kept with the conversation.
+- Codex's computer use is OpenAI's own programs, called one tool at a time and
+  without a model (`agents/src/codex/computer`): on macOS an app server with one
+  MCP server, on Windows a package that a small program in JavaScript holds. Both
+  speak through the same words (`Said`), so whoever starts one reads the other.
+- An agent that an agent starts by its own means is told of by the call that did
+  it (`team/native.rs`), or is a program of its own that its command line gives
+  away (`team/programs.rs`). Boite shows how it does and can do nothing with it.
 - `policy::read` is asked at the door of every start, never kept: an
   administrator's edit counts at once.
 

@@ -42,7 +42,9 @@ use std::{
     process::{ExitStatus, Stdio},
     time::Duration,
 };
-pub use system::{Changes, FOLLOWS, Orphans, Tree, documents, graphics, launcher, machine, share_memory, start_key};
+pub use system::{
+    Changes, FOLLOWS, Orphans, Tree, documents, fence, graphics, launcher, machine, share_memory, start_key,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream, unix::pipe},

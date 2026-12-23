@@ -40,6 +40,10 @@ pub fn routes(routes: &mut Routes) {
 /// The variables of an agent process: `own`, then the way back to this core.
 pub fn env(app: &App, thread: ThreadId, token: &str, mut own: Env) -> Result<Env> {
     let set = own.iter().rev().find(|(name, _)| name == "PATH").map(|(_, value)| value.clone().map(Into::into));
+    // Where an agent wants it in a variable of its own.
+    for value in own.iter_mut().filter_map(|(_, value)| value.as_mut()) {
+        *value = value.replace(agents::TOKEN, token);
+    }
     own.extend(command(app, set.unwrap_or_else(|| var_os("PATH")).unwrap_or_default())?);
     own.extend([
         (env::URL.into(), Some(app.url.clone())),

@@ -176,5 +176,6 @@ pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     moves::begun(tx, turn)?;
     let (said, attachments) = messages::prompt(tx, turn.id)?;
     let text = if messages::is_command(&said) { said } else { guide::before(tx, turn, &said)? };
-    Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx.app, tx, attachments)?, added: None }))
+    let wordless = messages::prompt_of(tx, turn.id)?.0.trim().is_empty();
+    Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx.app, tx, attachments)?, wordless, added: None }))
 }

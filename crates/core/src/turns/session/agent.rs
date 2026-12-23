@@ -1,21 +1,23 @@
 //! An agent process: what it is started with, what it is told, and what is made of its output.
 
-use super::{OPENING, is_waiting, over::note_files, retell, wanted};
+use super::{OPENING, beginning, is_waiting, over::note_files, retell, wanted};
 use crate::{
     App, accounts,
     agent::{self, door},
-    attachments, background, drafts,
+    attachments, background,
+    disk::write_all,
+    drafts,
     error::{Error, Result},
     logs::story,
     memory, moves, plugins, processes,
-    providers::updates,
+    providers::{dsh, updates},
     secrets::mask::Mask,
     settings::settings,
     store::Tx,
     turns::{active, alone::slip_letters, left, live, pause, run::Run},
     words,
 };
-use agents::{Codec, Command, Event, Out, TOKEN};
+use agents::{Codec, Command, Event, Out, Protocol, TOKEN};
 use api::{ThreadId, threads::Thread, turns::ToolCompleted};
 use bytes::{Bytes, BytesMut};
 use host::{Child, Exit, Host, Output, Spec, Status};
@@ -49,10 +51,9 @@ pub struct Agent {
     pub digested: Instant,
     pub show_at: Option<Instant>,
     pub close_at: Option<Instant>,
+    /// What it has yet to answer before its first turn, and until when that is waited for.
+    pub opening: Option<(String, Instant)>,
     pub kill_at: Option<Instant>,
-    /// When it is given up, if it has not begun by then.
-    pub late_at: Option<Instant>,
-    pub is_late: bool,
     /// It had something running since its last answer, of which it may have to tell.
     pub lingers: bool,
     /// It was made ready for whoever has its conversation on a screen.
@@ -84,7 +85,7 @@ impl Agent {
             {
                 retell(tx, thread, first)?;
             }
-            let (protocol, session, env) = wanted(app, tx, thread)?;
+            let (protocol, session, env) = beginning(app, tx, thread, first)?;
             let codec = protocol.open(&session, &mut out);
             let launch = protocol.launch(&session);
             let child = Host::new_child()?;
@@ -97,6 +98,11 @@ impl Agent {
                 memory: memory::quota(&settings(tx)?),
                 ..Spec::default()
             };
+            let spec = match protocol {
+                Protocol::Dsh => dsh::enclose(app, tx, &tx.get(thread)?, &session, spec)?,
+                _ => spec,
+            };
+            write_all(&launch.files, |text| text.contains(TOKEN).then(|| text.replace(TOKEN, &token)))?;
             let codec_now = codec.save();
             let next = active(tx, thread)?.into_iter().next();
             let its = left::session(tx, &about, next.as_ref())?;
@@ -167,9 +173,8 @@ impl Agent {
             digested: Instant::now(),
             show_at: None,
             close_at: None,
+            opening: None,
             kill_at: None,
-            late_at: None,
-            is_late: false,
             lingers: false,
             is_ahead: false,
             closed: false,
@@ -258,11 +263,8 @@ impl Agent {
             {
                 codec.command(letters, &mut out);
             }
-            if let Some(turn) = run.turn.filter(|_| !full && !run.interrupted)
-                && live::follow(tx, run, codec, turn, &mut out)?
-            {
-                codec.command(Command::Interrupt, &mut out);
-                (run.interrupted, run.starts_over) = (true, true);
+            if !full {
+                live::follow(run, codec, tx, &mut out)?;
             }
             // Somebody has the conversation on a screen, and chose something else for it.
             if app.ahead.lock().take(run.thread) && run.turn.is_none() && run.background.is_empty() {

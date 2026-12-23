@@ -41,8 +41,8 @@ pub fn instructions(app: &'static App, db: &Db, thread: &Thread) -> Result<Strin
     Ok(context::instructions(context, guide))
 }
 
-/// What Boite says, and the [brain](crate::brain) of the person. Its place in a team is told whatever they left out, and
-/// a mochi has a brain of its own, on its passes too.
+/// What Boite says, and the [brain](crate::brain) of the person. A child is told its place in a team whatever they left
+/// out, and a mochi has a brain of its own, on its passes too.
 fn guide(app: &'static App, db: &Db, thread: &Thread) -> Result<String> {
     let words = Words::of(db)?;
     let team = team::guide(db, thread, &words)?.unwrap_or_default();
@@ -52,7 +52,9 @@ fn guide(app: &'static App, db: &Db, thread: &Thread) -> Result<String> {
     }
     let shared = if mochis::works_in(db, thread)? { String::new() } else { brain::instructions(app, db, thread)? };
     if !brain::guides(db)? {
-        return Ok(shared + &team);
+        // Then only who works for another, or was asked to have others work, reads of that.
+        let is_told = team::is_child(db, thread)? || team::is_wanted(db, thread.id)?;
+        return Ok(if is_told { shared + &team } else { shared });
     }
     let config = talk::config(db, thread.id)?;
     let talk = talk(&words, &config, config.remote && contacts::has_some(db)?);

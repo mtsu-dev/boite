@@ -1,6 +1,9 @@
 //! What Claude Code starts with: its arguments, its settings and its variables.
 
-use super::{Limit, fast, level, mode, name};
+use super::{
+    Limit,
+    choices::{fast, keeps, level, mode, name},
+};
 use crate::{Launch, Session};
 use api::context::ContextMode;
 use serde_json::{Map, json};
@@ -96,10 +99,5 @@ pub fn launch(session: &Session) -> Launch {
         // In a long turn it would ask the model for a word about where it is.
         env.push(("CLAUDE_CODE_SILENT_TURN_REMINDER".into(), Some("0".into())));
     }
-    Launch { program: session.program.clone(), args, env }
-}
-
-/// Whether the program starts with a part of what the person set up.
-fn keeps(session: &Session, part: fn(&ContextMode) -> bool) -> bool {
-    !session.mochi && session.context.as_ref().is_none_or(part)
+    Launch { program: session.program.clone(), args, env, ..Launch::default() }
 }

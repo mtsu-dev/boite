@@ -4,7 +4,7 @@ use super::items::status;
 use crate::read::text;
 use api::messages::{NativeStatus, NativeUpdate, Tool, ToolStatus};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How much of a task and of an answer is kept, in characters.
 const MOST: usize = 4000;
@@ -60,4 +60,22 @@ pub fn card(item: &Value, is_over: bool) -> Tool {
 
 fn told(id: &str, status: NativeStatus) -> NativeUpdate {
     NativeUpdate { id: id.into(), name: None, task: None, model: None, status, result: None }
+}
+
+/// Keeps those that still work, by what each is for.
+pub fn keep(working: &mut BTreeMap<String, String>, item: &Value) {
+    if !matches!(item["type"].as_str(), Some("collabAgentToolCall" | "subAgentActivity")) {
+        return;
+    }
+    for NativeUpdate { id, name, task, status, .. } in card(item, true).native_agents.into_iter().flatten() {
+        match status {
+            NativeStatus::Running => {
+                let task = task.or(working.remove(&id)).or(name).unwrap_or_else(|| id.clone());
+                working.insert(id, task);
+            }
+            // The call only names it.
+            NativeStatus::Unknown if item["agentsStates"][&*id]["status"] != "notFound" => {}
+            _ => drop(working.remove(&id)),
+        }
+    }
 }

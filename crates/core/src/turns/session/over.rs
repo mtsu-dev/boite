@@ -1,21 +1,22 @@
 //! How the process of an agent ends, and what that says of its turn.
 
-use super::{
-    agent::Agent,
-    due::{BEGINS, PATIENCE},
-};
+use super::{agent::Agent, due::PATIENCE};
 use crate::{
     App, checkpoints,
     error::Result,
     processes,
+    providers::dsh,
     turns::{
         ends::{Again, End},
-        review_loss,
+        resume, review_loss,
         run::Run,
     },
 };
 use agents::Out;
-use api::{TurnId, threads::BackgroundEnd};
+use api::{
+    TurnId,
+    threads::{BackgroundEnd, Thread},
+};
 use bytes::Buf;
 use tokio::time::Instant;
 
@@ -48,23 +49,29 @@ impl Agent {
         }
         let exit = self.exit.unwrap_or_default();
         self.complaint += &self.mask.rest(&self.app.secrets.known);
-        let complaint = self.complaint.trim();
+        let complaint = dsh::explain(self.complaint.trim());
         // Not one that failed: one that nobody can say anything of, because its host went away.
         let vanished = self.run.read > 0 && exit.code.is_none() && exit.signal.is_none();
         let again = if vanished { Again::AfterCrash } else { Again::AfterError };
+        // What a person stops is no loss, nor is what Boite closes.
+        let lost = if self.closed || self.run.interrupted { vec![] } else { self.codec.lost() };
         self.app.write(|tx| {
-            self.run.lose_work(tx, BackgroundEnd::SessionEnded)?;
+            self.run.lose_work(tx, lost, BackgroundEnd::SessionEnded)?;
             if let Some(turn) = self.run.turn {
-                let how = exit.code.map(|code| format!("code {code}"));
-                let why = match how.or_else(|| exit.signal.map(|signal| format!("signal {signal}"))) {
-                    Some(_) if self.is_late => format!("The agent did not start within {} s.", BEGINS.as_secs()),
-                    Some(how) if complaint.is_empty() => {
-                        format!("The agent ended before its answer did, with {how}.")
-                    }
-                    Some(how) => format!("The agent ended with {how}: {complaint}"),
-                    None => format!("The agent could not run: {complaint}"),
+                let how = match (exit.code, exit.signal) {
+                    (Some(code), _) => format!("exited with code {code}"),
+                    (None, Some(signal)) => format!("was ended by signal {signal}"),
+                    (None, None) => "could not run".into(),
                 };
-                self.run.end(tx, turn, End::Cut { why, again })?;
+                let said = if complaint.is_empty() { String::new() } else { format!(": {complaint}") };
+                let why = format!("the {} agent {how}{said}", tx.get::<Thread>(self.run.thread)?.provider_id);
+                let is_unborn = (self.run.read == 0 || self.codec.unanswered().is_some()) && !self.run.interrupted;
+                if !is_unborn
+                    || !self.run.protocol.starts_again(exit.code, complaint)
+                    || !resume::start_again(tx, turn)?
+                {
+                    self.run.end(tx, turn, End::Cut { why, again })?;
+                }
             }
             if let Ok(pid) = self.process {
                 processes::end(tx, self.run.thread, pid, exit.code)?;
@@ -74,6 +81,7 @@ impl Agent {
             if is_idle && !self.closed { review_loss(tx, self.run.thread) } else { Ok(()) }
         })?;
         self.child.forget();
+        dsh::clear(&self.run);
         Ok(())
     }
 }

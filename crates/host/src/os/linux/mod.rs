@@ -2,12 +2,14 @@
 
 mod changes;
 pub mod desktop;
+mod fence;
 pub mod machine;
 mod tree;
 pub mod view;
 pub mod work;
 
 pub use changes::Changes;
+pub use fence::fence;
 pub use tree::Tree;
 
 use super::{Process as Shown, unix::family::Process};

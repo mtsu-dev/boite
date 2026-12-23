@@ -11,8 +11,8 @@
 //! repeated: the last such text is the answer. A prompt that begins with `/shout ` is said in capitals.
 //!
 //! It takes what is added to its turn, and repeats it once it is done with what it does. `/hear` waits for that. With
-//! `/deaf` it takes it too, and gives it back. With `/alone` it takes nothing, nor other
-//! permissions, before its turn ends.
+//! `/deaf` it takes it too, and gives it back. With `/alone` it takes nothing before
+//! its turn ends, nor other permissions.
 //!
 //! It fails with `/fail <message>`, `/busy <message>`, `/limit <ms until the reset>` or `/signout`, and with `/lose`
 //! for want of the conversation, unless it is told what was said in it before. After its answer, `/leave <ms> <text>`
@@ -31,6 +31,7 @@
 
 mod agent;
 mod calls;
+mod lines;
 mod prompt;
 mod shapes;
 mod speech;
@@ -43,12 +44,11 @@ use crate::{
 };
 use api::{
     accounts::{Limits, Window},
-    messages::{Part, Tool, Trigger},
-    providers::Model,
-    questions::QuestionOption,
-    threads::{self, BackgroundKind, BackgroundState, PermissionMode, Task},
+    messages::{Part, Trigger},
+    threads::{BackgroundKind, PermissionMode},
     turns::Usage,
 };
+use lines::{Input, Output};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -63,105 +63,6 @@ const LEFT: &str = "echo-left";
 const SESSION: &str = "BOITE_ECHO_SESSION";
 /// Set for a mochi, whose first prompts are long: it says a text in fewer pieces.
 const MOCHI: &str = "BOITE_ECHO_MOCHI";
-
-/// What the core writes to it.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Input {
-    /// The line it says of the images of the next prompt.
-    See(String),
-    Prompt(String),
-    /// More for the turn that runs, and the message it is from.
-    Add {
-        text: String,
-        message: Option<i64>,
-    },
-    /// Nothing when the question was skipped.
-    Answer(Option<String>),
-    Interrupt,
-    Compact,
-}
-
-/// What it writes back.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Output {
-    Session(String),
-    Models(Vec<Model>),
-    Commands(Vec<threads::Command>),
-    Text(String),
-    Thinking(String),
-    Tool(Box<Tool>),
-    /// More of the input of a call, or of its output.
-    Typed {
-        id: String,
-        text: String,
-    },
-    Printed {
-        id: String,
-        text: String,
-    },
-    Ask {
-        id: String,
-        text: String,
-        options: Vec<QuestionOption>,
-        /// Whether only its options answer it.
-        #[serde(default)]
-        closed: bool,
-        #[serde(default)]
-        multiple: bool,
-    },
-    Allow {
-        id: String,
-        tool: String,
-        input: Value,
-        description: Option<String>,
-    },
-    Tasks(Vec<Task>),
-    Suggest(String),
-    Context(u64),
-    /// How much of its plan is used, in percent.
-    Used(f64),
-    Notice(String),
-    /// Nothing after when it will only know with its next request.
-    Compacted {
-        before: Option<u64>,
-        after: Option<u64>,
-        /// Whether the person asked for it.
-        #[serde(default)]
-        asked: bool,
-    },
-    /// What runs beside its turns.
-    Left(Option<String>),
-    /// The same, each with what it is.
-    Beside(Vec<Background>),
-    /// How one of them ended.
-    Over {
-        id: String,
-        state: BackgroundState,
-    },
-    /// It starts a turn by itself.
-    Begin(String),
-    /// This message came after its turn.
-    Untold(i64),
-    /// The words it said in a turn that does not reach its end.
-    Spent(u64),
-    /// What the turn used, where words do not stand for tokens.
-    Cost(Usage),
-    /// It takes what is added to this turn.
-    Hears,
-    Failed(String),
-    Busy(String),
-    Limit(i64),
-    Lost,
-    SignedOut,
-    Stopped,
-    /// How long its cache lives after this turn, in seconds.
-    Cached(u32),
-    Done {
-        words: u64,
-    },
-}
 
 pub fn launch(session: &Session) -> Launch {
     // From a point in it on, it goes on with a copy, which has a name of its own.
@@ -179,6 +80,7 @@ pub fn launch(session: &Session) -> Launch {
         program: session.program.clone(),
         args: vec!["echo".into()],
         env: set.into_iter().filter(|(_, value)| value.is_some()).map(|(key, value)| (key.into(), value)).collect(),
+        ..Launch::default()
     }
 }
 
@@ -206,13 +108,13 @@ pub struct Echo {
 const WINDOW: Option<u64> = Some(2000);
 
 /// Whether nothing is to be asked in this mode.
-fn trusts(session: &Session) -> bool {
-    matches!(session.permission_mode, PermissionMode::Yolo | PermissionMode::BypassPermissions)
+fn trusts(mode: PermissionMode) -> bool {
+    matches!(mode, PermissionMode::Yolo | PermissionMode::BypassPermissions)
 }
 
 impl Echo {
     pub fn open(session: &Session, _: &mut Out) -> Self {
-        Self { trusted: trusts(session), ..Self::default() }
+        Self { trusted: trusts(session.permission_mode), ..Self::default() }
     }
 
     fn usage(&self, words: u64) -> Event {
@@ -246,11 +148,11 @@ impl Codec for Echo {
             }
             Output::Tasks(tasks) => Event::Tasks(tasks),
             Output::Suggest(text) => Event::Suggestion(text),
+            Output::Context(tokens) => Event::Context { tokens, window: WINDOW, breakdown: None },
             Output::Cached(seconds) => {
                 self.cached = Some(seconds);
                 return;
             }
-            Output::Context(tokens) => Event::Context { tokens, window: WINDOW },
             Output::Used(used_percent) => {
                 let window = Window {
                     id: "session".into(),
@@ -263,12 +165,12 @@ impl Codec for Echo {
                 Event::Limits(Limits { windows: vec![window], ..Limits::default() })
             }
             Output::Notice(message) => Event::part(Part::Error { message }),
-            Output::Compacted { before, after, asked } => {
-                if let Some(tokens) = after {
-                    out.event(Event::Context { tokens, window: WINDOW });
+            Output::Compacted { before: pre_tokens, after: post_tokens, asked } => {
+                if let Some(tokens) = post_tokens {
+                    out.event(Event::Context { tokens, window: WINDOW, breakdown: None });
                 }
                 let trigger = if asked { Trigger::Manual } else { Trigger::Auto };
-                Event::part(Part::Compaction { trigger, pre_tokens: before, post_tokens: after, summary: None })
+                Event::part(Part::Compaction { trigger, pre_tokens, post_tokens, summary: None, background: None })
             }
             Output::Left(work) => Event::Background(
                 work.into_iter()
@@ -356,17 +258,20 @@ impl Codec for Echo {
 
     /// Neither its effort nor its speed changes what it says, and it asks before its calls or not as it is told last.
     fn adapt(&mut self, from: &Session, to: &Session, _: &mut Out) -> bool {
-        self.trusted = trusts(to);
+        self.trusted = trusts(to.permission_mode);
         let Session { permission_mode, effort, speed, .. } = to.clone();
         Session { permission_mode, effort, speed, ..from.clone() } == *to
     }
 
-    fn adapt_now(&mut self, from: &Session, to: &Session, _: &mut Out) -> Session {
-        if !self.hears {
-            return from.clone();
+    fn retune(&mut self, _: &Session, to: &Session, out: &mut Out) {
+        if self.hears {
+            out.events.extend([Event::Effort(to.effort.clone()), Event::Speed(to.speed.clone())]);
         }
-        self.trusted = trusts(to);
-        to.clone()
+    }
+
+    fn allow(&mut self, mode: PermissionMode, _: &mut Out) -> bool {
+        self.trusted = if self.hears { trusts(mode) } else { self.trusted };
+        self.hears
     }
 
     fn steers(&self) -> bool {

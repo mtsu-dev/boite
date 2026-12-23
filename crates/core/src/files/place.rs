@@ -169,6 +169,13 @@ pub fn a_folder<'a>(cwd: &Path, asked: impl Into<Asked<'a>>) -> Result<(Found, M
     if found.1.is_dir() { Ok(found) } else { Err(asked.refused("is not a directory")) }
 }
 
+/// Whether a file that an agent writes is one of the folder, wherever the links of its path lead. A link to nothing leads
+/// nobody knows where, and the folder itself is no file.
+pub fn takes(cwd: &Path, path: &str) -> bool {
+    let is_new = |found: &Found| found.absolute.symlink_metadata().is_err();
+    inside(cwd, path).is_ok_and(|found| !found.relative.is_empty() && (is_new(&found) || existing(cwd, path).is_ok()))
+}
+
 /// Where a path leads, or the path itself when that cannot be told.
 pub fn real(path: &Path) -> PathBuf {
     host::real(path).unwrap_or_else(|_| path.into())

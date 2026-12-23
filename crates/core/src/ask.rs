@@ -6,7 +6,8 @@
 use crate::{
     App, accounts, attachments,
     errand::{Errand, Said},
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
+    gateway,
 };
 use agents::{Codec, Command, Event, Launch, Out, Outcome, Prompt, Protocol, Session};
 use api::{AccountId, accounts::Account};
@@ -30,10 +31,24 @@ pub async fn ask(app: &'static App, asked: Question) -> Result<String> {
     if !provider.runnable()?.0.answers_bare() {
         refuse!("{} cannot answer a question apart from a conversation.", provider.name);
     }
+    if provider.protocol == Some(Protocol::Dsh) {
+        return gateway::dsh::ask(app, &provider, Question { account: account.id, model, effort, prompt, limit }).await;
+    }
     attachments::load(&mut prompt.attachments)?;
-    let mut agent = Apart::start(app, &account, Session { model, effort, bare: true, ..Session::default() })?;
-    agent.tell(Command::Prompt(prompt));
-    match timeout(limit, agent.answer()).await {
+    let mut wanted = Session { model, effort, bare: true, ..Session::default() };
+    let answer = async {
+        loop {
+            let mut agent = Apart::start(app, &account, wanted.clone())?;
+            agent.tell(Command::Prompt(prompt.clone()));
+            match agent.answer().await {
+                Err(why) if agent.lacks_model(&why) => {
+                    (wanted.model, wanted.instead) = (None, Some(why.problem().message));
+                }
+                answer => return answer,
+            }
+        }
+    };
+    match timeout(limit, answer).await {
         Ok(answer) => answer,
         Err(_) => refuse!("{} did not answer within {} s.", provider.name, limit.as_secs()),
     }
@@ -47,7 +62,7 @@ pub fn start(app: &'static App, account: &Account, wanted: Session) -> Result<(P
     let session = Session { cwd: folder.to_string_lossy().into_owned(), ..wanted };
     // A change, although it writes nothing in the journal: two accounts can share the files this prepares.
     let (protocol, session, own) = app.write(|tx| accounts::outfit(app, tx, account, session))?;
-    let Launch { program, args, env } = protocol.launch(&session);
+    let Launch { program, args, env, .. } = protocol.launch(&session);
     let spec = Spec { program, args, env: [env, own].concat(), cwd: session.cwd.clone(), ..Spec::default() };
     Ok((protocol, session, Errand::with(app, account.id, spec)?))
 }
@@ -55,6 +70,8 @@ pub fn start(app: &'static App, account: &Account, wanted: Session) -> Result<(P
 /// An agent the core speaks to for itself. It ends when this is dropped.
 pub struct Apart {
     agent: Errand,
+    protocol: Protocol,
+    session: Session,
     codec: Box<dyn Codec>,
     out: Out,
     said: VecDeque<Event>,
@@ -69,11 +86,15 @@ impl Apart {
         let (protocol, session, agent) = start(app, account, wanted)?;
         let mut out = Out::default();
         let codec = protocol.open(&session, &mut out);
-        Ok(Self { agent, codec, out, said: VecDeque::new(), name, complaint: String::new() })
+        Ok(Self { agent, protocol, session, codec, out, said: VecDeque::new(), name, complaint: String::new() })
     }
 
     fn tell(&mut self, command: Command) {
         self.codec.command(command, &mut self.out);
+    }
+
+    fn lacks_model(&self, why: &Error) -> bool {
+        self.protocol.lacks_model(&self.session, &why.problem().message)
     }
 
     pub async fn next(&mut self) -> Result<Event> {
@@ -83,7 +104,14 @@ impl Apart {
             if let Some(event) = self.said.pop_front() {
                 return Ok(event);
             }
-            match self.agent.next().await {
+            let awaited = self.codec.unanswered();
+            let limit = awaited.as_ref().map_or(Duration::MAX, |(_, limit)| *limit);
+            let said = match timeout(limit, self.agent.next()).await {
+                Ok(said) => said,
+                Err(_) if self.codec.late(&mut self.out) => continue,
+                Err(_) => refuse!("{}.", awaited.map(|(what, _)| what).unwrap_or_default()),
+            };
+            match said {
                 Said::Line(line) => self.codec.line(&line, &mut self.out),
                 Said::Complaint(line) => self.complaint = line,
                 Said::Ended { .. } => refuse!("{} ended before it answered. {}", self.name, self.complaint),

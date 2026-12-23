@@ -2,6 +2,7 @@
 //! the few words a script or an installer needs.
 
 mod about;
+mod agents;
 mod answers;
 mod assets;
 mod lock;
@@ -14,11 +15,12 @@ mod strangers;
 mod who;
 
 use crate::{
-    App, Caller,
+    App,
     artifacts::views,
     browser, contacts,
     disk::write_private,
     error::{Error, log},
+    gateway,
     group::{
         self,
         ask::{PEER, named},
@@ -294,6 +296,7 @@ impl Server {
             (_, path) if path.starts_with(mochis::remote::ROUTE) => self.outsider(request, from).await,
             (_, path) if path.starts_with(webhook::ROUTE) => self.webhook(request, from).await,
             (_, path) if mcp::door::is_here(path) => self.mcp(request, from).await,
+            (&Method::POST, path) if path.starts_with(gateway::dsh::DOOR) => self.dsh(request, from).await,
             (&Method::GET, path) if path.starts_with(tickets::ROUTE) => {
                 let headers = request.headers();
                 let Some(mut answer) = tickets::answer(self.app, &path[tickets::ROUTE.len()..], headers).await else {
@@ -401,16 +404,6 @@ impl Server {
             knock.refused().await;
         }
         answer
-    }
-
-    /// An agent of this machine speaks to its MCP servers.
-    async fn mcp(&self, request: Request<Incoming>, from: IpAddr) -> Response<Body> {
-        let near = self.origin(request.headers(), from).is_none();
-        let token = bearer(request.headers()).filter(|_| near).map(token::hash);
-        match token.and_then(|token| self.holder(&token).ok()?) {
-            Some(Caller::Agent(thread)) => mcp::door::answer(self.app, thread, request).await,
-            _ => reply(StatusCode::UNAUTHORIZED, &json!({ "error": "Only an agent of this machine is let in." })),
-        }
     }
 
     /// Ends the core for its owner, who speaks from this machine and names the process that is to end: another one may

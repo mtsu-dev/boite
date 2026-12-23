@@ -319,7 +319,7 @@ fn left(tx: &mut Tx, reader: &Thread, letters: &[Letter]) -> Result<()> {
 }
 
 /// The letters that a turn was given.
-fn of_turn(db: &Db, turn: TurnId) -> Result<Vec<Letter>> {
+pub fn of_turn(db: &Db, turn: TurnId) -> Result<Vec<Letter>> {
     all(db, "WHERE message IN (SELECT seq FROM messages WHERE turn = ?1) AND status = 'uncertain' ORDER BY seq", [turn])
 }
 

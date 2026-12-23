@@ -117,7 +117,7 @@ impl Claude {
                 let about = &line["compact_metadata"];
                 let trigger = if about["trigger"] == "manual" { Trigger::Manual } else { Trigger::Auto };
                 let (pre_tokens, post_tokens) = (about["pre_tokens"].as_u64(), about["post_tokens"].as_u64());
-                let part = Part::Compaction { trigger, pre_tokens, post_tokens, summary: None };
+                let part = Part::Compaction { trigger, pre_tokens, post_tokens, summary: None, background: None };
                 out.event(Event::part(part));
                 if let Some(tokens) = post_tokens {
                     self.fills(tokens, out);
@@ -167,7 +167,7 @@ impl Claude {
 
     pub(super) fn fills(&mut self, tokens: u64, out: &mut Out) {
         self.tokens = tokens;
-        out.event(Event::Context { tokens, window: self.window });
+        out.event(Event::Context { tokens, window: self.window, breakdown: None });
     }
 
     fn runs_beside(&mut self, tasks: &Value, out: &mut Out) {

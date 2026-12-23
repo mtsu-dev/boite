@@ -4,7 +4,7 @@ use super::*;
 
 /// One of its own for each test, for what is learned of a version outlives a process.
 fn limited(program: &str, tokens: u64) -> Session {
-    Session { program: program.into(), compact_at: Some(tokens), ..Session::default() }
+    Session { program: program.into(), ..super::limited(tokens) }
 }
 
 /// A process that starts: the window it is told, what it is asked about it, and what the log says.
@@ -87,14 +87,14 @@ fn a_limit_is_checked_again_with_another_model() {
     assert_eq!(starts(&one).1, Some(233_000));
 
     // One that no window has may be had with another model.
-    let (mut talk, ..) = starts(&Session { compact_at: Some(990_000), ..one.clone() });
+    let (mut talk, ..) = starts(&Session { compaction: super::limited(990_000).compaction, ..one.clone() });
     let (from, to) = (Session { model: None, ..one.clone() }, one);
     talk.does(|codec, out| assert!(!codec.adapt(&from, &to, out)));
 }
 
 #[test]
 fn a_new_limit_waits_for_what_runs_beside() {
-    let (slow, limited) = (Session::default(), limited("", 200_000));
+    let (slow, limited) = (Session::default(), super::limited(200_000));
     let mut talk = Talk::new(&slow);
     talk.does(|codec, out| assert!(!codec.adapt(&slow, &limited, out) && !codec.adapt(&limited, &slow, out)));
     talk.reads([beside()]);

@@ -2,7 +2,7 @@
 
 mod guest;
 mod kinds;
-mod place;
+pub mod place;
 mod sides;
 
 pub use guest::{Reader, folder_for, refuse_project};

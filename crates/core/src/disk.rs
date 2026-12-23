@@ -54,6 +54,19 @@ pub fn write_like(path: &Path, content: &[u8]) -> io::Result<()> {
     rights.map_or(Ok(()), |rights| fs::set_permissions(path, rights))
 }
 
+/// Writes the files that a process starts with, unless they are there. One that holds a secret is for this user alone.
+pub fn write_all(files: &[(String, String)], secret: impl Fn(&str) -> Option<String>) -> io::Result<()> {
+    for (path, text) in files {
+        let path = Path::new(path);
+        match secret(text) {
+            Some(text) => write_private(path, text.as_bytes())?,
+            None if fs::read_to_string(path).is_ok_and(|known| known == *text) => {}
+            None => write_whole(path, text)?,
+        }
+    }
+    Ok(())
+}
+
 /// Who may read and write a file. Git writes one anew without them: it only knows who may run it.
 pub struct Rights(Option<Permissions>);
 

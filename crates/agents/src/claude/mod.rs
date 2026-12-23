@@ -8,6 +8,7 @@
 //! running answer gets one of its own, so a turn ends with the first result that leaves no prompt waiting.
 
 mod asks;
+mod choices;
 mod failure;
 mod hooks;
 mod launch;
@@ -25,42 +26,19 @@ use api::{
     threads::{PermissionMode, Phase},
     turns::Usage,
 };
+use choices::{fast, level, mode, name};
 pub use launch::launch;
 use limit::{Awaited, Limit};
 pub use models::start;
 pub use past::File;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, mem::take};
-
-/// The efforts it has an option for.
-const LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+use std::{collections::BTreeMap, mem::take, time::Duration};
 
 /// An effort that is a word in the prompt rather than an option.
 const ULTRATHINK: &str = "ultrathink";
-
-/// The model as the program knows it, without the provider in front.
-fn name(model: &str) -> &str {
-    model.strip_prefix("claude/").filter(|name| name.starts_with("claude-") && !name.contains('/')).unwrap_or(model)
-}
-
-fn level(session: &Session) -> Option<&str> {
-    session.effort.as_deref().filter(|effort| LEVELS.contains(effort))
-}
-
-fn fast(session: &Session) -> bool {
-    session.speed.as_deref() == Some("fast")
-}
-
-fn mode(mode: PermissionMode) -> &'static str {
-    match mode {
-        PermissionMode::Default => "default",
-        PermissionMode::AcceptEdits => "acceptEdits",
-        PermissionMode::BypassPermissions | PermissionMode::Yolo => "bypassPermissions",
-        PermissionMode::Plan => "plan",
-        PermissionMode::DontAsk => "dontAsk",
-    }
-}
+/// How long it has to say that it began. It waits a third of that for a server of tools that never answers.
+const BEGINS: Duration = Duration::from_secs(90);
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -161,7 +139,7 @@ impl Claude {
             ultrathink: session.effort.as_deref() == Some(ULTRATHINK),
             asked: session.asked_model().map(String::from),
             is_cut: session.resume_at.is_some(),
-            focus: session.summary_focus.clone(),
+            focus: session.focus().map(String::from),
             pictures_from: session.attaches.then(|| session.cwd.clone()),
             ..Self::default()
         }
@@ -242,22 +220,22 @@ impl Codec for Claude {
     fn adapt(&mut self, from: &Session, to: &Session, out: &mut Out) -> bool {
         // What it left running is worth more than a new limit, which is for the process after that.
         let is_free = self.background.is_empty();
+        let limit = |session: &Session| session.limit().filter(|_| is_free);
         let fixed = |session: &Session| Session {
-            compact_at: session.compact_at.filter(|_| is_free),
+            compaction: None,
             model: None,
             effort: None,
             speed: None,
-            summary_focus: None,
             permission_mode: PermissionMode::Default,
             ..session.clone()
         };
         let moves = from.model != to.model;
         // This model may have the limit that the last one could not.
         let may_have_it = is_free && self.limit.is_none() && matches!(Limit::of(to), Some(Ok(_)));
-        if fixed(from) != fixed(to) || moves && (to.model.is_none() || may_have_it) {
+        if fixed(from) != fixed(to) || limit(from) != limit(to) || moves && (to.model.is_none() || may_have_it) {
             return false;
         }
-        if from.compact_at != to.compact_at {
+        if from.limit() != to.limit() {
             self.is_unfit = true;
             out.event(Event::Warning(limit::WAITS.into()));
         }
@@ -279,10 +257,9 @@ impl Codec for Claude {
         }
         self.ultrathink = to.effort.as_deref() == Some(ULTRATHINK);
         self.asked = to.asked_model().map(String::from);
-        self.focus.clone_from(&to.summary_focus);
+        self.focus = to.focus().map(String::from);
         if from.permission_mode != to.permission_mode {
-            self.mode = to.permission_mode;
-            self.settle_mode(out);
+            self.allow(to.permission_mode, out);
         }
         true
     }
@@ -303,14 +280,31 @@ impl Codec for Claude {
         }
     }
 
-    /// Its next request to the model has the new level. The word that asks for `ultrathink` is in a prompt it read already,
-    /// and it takes the fast mode only as a turn begins.
-    fn adapt_now(&mut self, from: &Session, to: &Session, out: &mut Out) -> Session {
-        let effort = if to.effort.as_deref() == Some(ULTRATHINK) { &from.effort } else { &to.effort };
-        let speed = if fast(to) { &from.speed } else { &to.speed };
-        let now = Session { effort: effort.clone(), speed: speed.clone(), ..to.clone() };
-        self.adapt(from, &now, out);
-        now
+    /// One that sums up its conversation first has begun, however long that takes.
+    fn unanswered(&self) -> Option<(String, Duration)> {
+        let phase = self.turn.as_ref().and_then(|turn| turn.progress.as_ref());
+        let sums_up = matches!(phase, Some((Phase::Compacting, _)));
+        let is_silent = self.is_fit().is_none() || !self.hears();
+        (is_silent && !sums_up).then(|| ("Claude Code did not start".into(), BEGINS))
+    }
+
+    /// It reads its flags before each request. A word of the prompt cannot be taken back, and nothing but a new turn
+    /// makes it fast.
+    fn retune(&mut self, from: &Session, to: &Session, out: &mut Out) {
+        if from.effort != to.effort && to.effort.as_deref() != Some(ULTRATHINK) {
+            request(out, &json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": level(to) } }));
+            out.event(Event::Effort(to.effort.clone()));
+        }
+        if from.speed != to.speed && !fast(to) {
+            request(out, &json!({ "subtype": "apply_flag_settings", "settings": { "fastMode": false } }));
+            out.event(Event::Speed(to.speed.clone()));
+        }
+    }
+
+    fn allow(&mut self, mode: PermissionMode, out: &mut Out) -> bool {
+        self.mode = mode;
+        self.settle_mode(out);
+        true
     }
 
     fn save(&self) -> Value {
