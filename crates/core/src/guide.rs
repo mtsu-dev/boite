@@ -65,7 +65,7 @@ pub fn instructions(app: &App, db: &Db, thread: &Thread) -> Result<String> {
     Ok(context::instructions(context, guide))
 }
 
-/// What Boite says, and the [brain](crate::brain) of the person. Its place in a team is told whatever they left out, and
+/// What Boite says, and the [brain](crate::brain) of the person. A subagent is told its place whatever they left out, and
 /// a mochi has a brain of its own, on its passes too.
 fn guide(app: &App, db: &Db, thread: &Thread) -> Result<String> {
     let team = team::guide(db, thread)?.unwrap_or_default();
@@ -74,7 +74,8 @@ fn guide(app: &App, db: &Db, thread: &Thread) -> Result<String> {
     }
     let shared = if mochis::works_in(db, thread)? { String::new() } else { brain::instructions(app, db, thread)? };
     if !brain::guides(db)? {
-        return Ok(shared + &team);
+        // A subagent still has to know that it is one.
+        return Ok(if thread.parent_thread_id.is_some() { shared + &team } else { shared });
     }
     let incidents = if settings(db)?.incidents { INCIDENTS } else { "" };
     let own = if team::is_child(db, thread)? { "" } else { OWN };
