@@ -4,7 +4,7 @@
 //! [wakes](super::wakes) its mochi, or waits for its next turn.
 
 use super::{
-    Mochi, routines, triggers,
+    Mochi, remote, routines, triggers,
     wakes::{consider, remark},
     words::{cut, text},
 };
@@ -158,13 +158,14 @@ impl Document for Heard {
 }
 
 /// Whether a mochi can hear of one more event this hour. One that takes the place of another costs nothing, and what a
-/// routine or its person asks is no event. A trigger has a pace of its own.
+/// routine or its person asks is no event. A trigger has a pace of its own, and so has an outside agent.
 fn has_room(tx: &mut Tx, id: MochiId, fact: &Fact) -> Result<bool> {
     let known = "SELECT 1 FROM facts WHERE mochi = ?1 AND key = ?2 AND wakes AND turn IS NULL";
     let is_free = fact.waits
         || routines::of_key(&fact.key).is_some()
         || Asked::of_key(&fact.key).is_some()
-        || triggers::is_one(&fact.key);
+        || triggers::is_one(&fact.key)
+        || remote::is_from_one(&fact.key);
     if is_free || tx.one::<i64>(known, (id, &fact.key))?.is_some() {
         return Ok(true);
     }
