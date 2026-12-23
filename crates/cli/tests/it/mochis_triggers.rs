@@ -208,8 +208,10 @@ async fn an_incident_wakes_whoever_did_not_make_it() {
     let source = json!({ "kind": "incidents", "projectId": project, "criticalOnly": true });
     let trigger = made(&core, mochi, source, json!({})).await.trigger;
     let report = ["report A small thing --priority p3", "report The build broke --priority p1"];
-    core.turn(other, &commands(report)).await;
+    core.prompt(other, &commands(report)).await;
+    // It may be woken and done before the turn that reports ends.
     let (prompt, event) = told(&mut core, thread).await;
+    core.rests(other).await;
     let incident = json!({ "id": 2, "change": "created", "status": "open", "priority": "P1", "critical": true });
     assert_eq!(event, json!({ "kind": "incidents", "projectId": project, "incidents": [incident] }));
     assert!(prompt.contains("boite incidents show <id> --project") && !prompt.contains("The build broke"), "{prompt}");
