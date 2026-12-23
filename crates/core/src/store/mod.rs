@@ -41,6 +41,7 @@ const STEPS: &[&str] = &[
     include_str!("contacts.sql"),
     include_str!("letters.sql"),
     include_str!("requests.sql"),
+    include_str!("doors.sql"),
     include_str!("mailboxes.sql"),
 ];
 /// The version of the journal this program reads and writes.
