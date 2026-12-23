@@ -165,8 +165,8 @@ pub fn leave(tx: &mut Tx, id: MochiId, machine: &str) -> Result<()> {
     pass::halt(tx, Some(id))?;
     wakes::remark(tx, thread_id, Text { text: format!("Moved to {machine}"), ..Text::default() })?;
     forget_wakers(tx, id)?;
-    asks::close_all(tx, thread_id)?;
     contacts::operator_leaves(tx, id)?;
+    asks::close_all(tx, thread_id)?;
     tx.execute("DELETE FROM facts WHERE mochi = ?1", [id])?;
     tx.execute("DELETE FROM desk WHERE mochi = ?1", [id])?;
     timers::unset(tx, &Timer::Facts(id))?;

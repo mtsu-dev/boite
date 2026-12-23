@@ -151,7 +151,16 @@ async fn a_spare_operator_serves_who_did_not_move_yet() {
     let why = put_away(&ada).await.unwrap_err().message;
     holds(&why, &["agents.profile.save: Operator still serves Bob (unreachable: "]);
     holds(&why, &["), which did not move to Barn yet; it stays until they do"]);
-    bob.mentions(&mut ada, "Can you look?").await;
+
+    // Her owner has two cards to answer: one of a request, one of the chat.
+    ada.open(&bob, false).await;
+    bob.agent(&["threads ask --contact Ada --new Paint a door"]).await;
+    let door = ada.request(pending("in")).await["id"].as_str().unwrap().to_string();
+    ada.settles(&[&format!("contacts ask-owner {door} start project Paint it blue")]).await;
+    holds(&ada.card().await.text, &["Paint it blue"]);
+    let look = bob.mentions(&mut ada, "Can you look?").await;
+    ada.settles(&[&format!("contacts work {} {look} project Look at the roof", bob.id)]).await;
+    holds(&ada.card().await.text, &["Look at the roof"]);
 
     // Once it is where Bob finds it, he goes there, and the spare is put away.
     let status = barn.person.folder.path().join("tailscale.status");
@@ -173,4 +182,11 @@ async fn a_spare_operator_serves_who_did_not_move_yet() {
     assert_eq!(state["bot"]["threadId"], json!(barn.operator));
     bob.until(|state| has(state, &barn_id)).await;
     bob.mentions(&mut barn, "Can you look there?").await;
+
+    // Nothing that waited for a yes is done: it is asked again, by the Operator that is there.
+    barn.woken(&format!("Request {door} from contact Bob moved here from another machine")).await;
+    let left = barn.request(|one| one["id"] == json!(door)).await;
+    assert_eq!((&left["status"], &left["stage"]), (&json!("pending"), &json!("bot")));
+    assert_eq!((&left["approved"], &left["plan"]), (&json!(false), &Value::Null));
+    barn.woken("\"mention\",\"Can you look?\"]").await;
 }

@@ -3,7 +3,7 @@
 //!
 //! Several that ask in a row wake it once, and one contact so often in an hour: the others wait here for the next time.
 
-use super::{Operator, living};
+use super::{Operator, cards, living};
 use crate::{
     contacts::{Known, check, find, is_on, list, messages},
     error::Result,
@@ -86,9 +86,12 @@ fn untold(db: &Db, operator: Operator, begins: &str) -> Result<Option<(String, i
     Ok(key.and_then(|key| Some((key[begins.len()..].parse().ok()?, key))).map(|(first, key)| (key, first)))
 }
 
-/// A chat goes to another machine, or this Operator does. What it was to read of it is told where the chat is, by the
-/// numbers that the messages have there.
+/// A chat goes to another machine, or this Operator does. What it was to read of it, or its owner to decide, is told
+/// where the chat is, by the numbers that the messages have there.
 pub fn part(tx: &mut Tx, known: &Known) -> Result<()> {
+    for mention in cards::part(tx, &known.core_id)? {
+        tx.execute("INSERT OR IGNORE INTO contact_chat_wakes (seq) VALUES (?1)", [mention])?;
+    }
     let Some(operator) = living(tx)? else { return Ok(()) };
     let Some((key, first)) = untold(tx, operator, &begins(known))? else { return Ok(()) };
     mochis::untell(tx, operator.mochi, &key)?;
