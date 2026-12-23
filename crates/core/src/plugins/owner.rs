@@ -125,7 +125,9 @@ pub fn settings(view: &View, ById { id }: ById) -> Result<Values> {
         && own.id != id
     {
         let whose = format!("id must be {}, not {id}", own.id);
-        return Err(Error::Unauthorized(format!("plugins.settings.get reads only the calling plugin's own settings: {whose}")));
+        return Err(Error::Unauthorized(format!(
+            "plugins.settings.get reads only the calling plugin's own settings: {whose}"
+        )));
     }
     Ok(Choices::of(view, id.clone())?.values(&declared(view.app, &id)?))
 }

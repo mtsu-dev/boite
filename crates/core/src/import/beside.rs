@@ -7,7 +7,7 @@ use crate::{
     error::{Error, Result},
     goals, letters,
     mochis::{self, Former},
-    moves, pulls,
+    moves, panel_apps, pulls,
     store::Tx,
     team::{self, far::former},
     workflows,
@@ -80,6 +80,7 @@ pub struct Beside {
     runs: Vec<Run>,
     councils: Vec<Council>,
     posts: Vec<Post>,
+    apps: Vec<panel_apps::Former>,
 }
 
 impl Old {
@@ -99,6 +100,7 @@ impl Old {
             runs: self.beside(format!("a workflow of {id}"), RUNS, [id])?,
             councils: self.beside(format!("a council of {id}"), COUNCILS, [id])?,
             posts: self.beside(format!("a word of a council of {id}"), POSTS, [id])?,
+            apps: self.panel_apps(id)?,
         })
     }
 
@@ -152,6 +154,7 @@ impl Beside {
         former::take_over(tx, id, self.away, self.parent, LEFT)?;
         self.letters.iter().try_for_each(|letter| letters::take_over(tx, letter))?;
         self.runs.into_iter().try_for_each(|run| workflows::take_over(tx, run, LEFT))?;
-        self.councils.into_iter().try_for_each(|council| council::take_over(tx, council, &self.posts, LEFT))
+        self.councils.into_iter().try_for_each(|council| council::take_over(tx, council, &self.posts, LEFT))?;
+        self.apps.iter().try_for_each(|app| panel_apps::take_over(tx, app))
     }
 }

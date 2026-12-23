@@ -81,6 +81,7 @@ impl Old {
         let unasked = asked.into_iter().filter(|(_, is_on)| !is_on).map(|(id, _)| id).collect::<Vec<_>>();
         let key = self.setting::<Option<String>>("subscription-proxy-key")?;
         let key = key.map_or(Value::Null, |text| json!({ "text": text, "revision": token::new() }));
+        let token = json!(self.setting::<Option<String>>("subscription-proxy-management-token")?);
         let devices = self.beside::<Paired>("a paired device", DEVICES, [])?;
         self.app.write(|tx| {
             if is_new(tx, "settings")? {
@@ -90,6 +91,7 @@ impl Old {
                 under(tx, limits::OFF, json!(unasked))?;
                 under(tx, brain::KEPT, json!(folder))?;
                 under(tx, gateway::KEY, key)?;
+                under(tx, gateway::TOKEN, token)?;
                 if self.lives_on {
                     // Their folders are the same: two nights at once would write the same memory.
                     mochis::set_limits(tx, Limits { paused: true })?;
@@ -133,8 +135,9 @@ impl Old {
             let value = chosen.remove(name).unwrap_or_default();
             held.extend((!value.is_null() && value != json!(false)).then_some(name));
         }
-        // This build runs no gateway of its own.
-        if chosen.get("subscriptionProxy").is_some_and(|proxy| proxy["mode"] == "local") {
+        // The gateway of this machine: two would spend the same logins.
+        let is_here = chosen.get("subscriptionProxy").is_some_and(|proxy| proxy["mode"] == "local");
+        if is_here && self.lives_on {
             chosen.remove("subscriptionProxy");
             held.push("subscriptionProxy");
         }

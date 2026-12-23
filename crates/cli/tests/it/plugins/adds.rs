@@ -68,7 +68,8 @@ async fn a_plugin_adds_a_command_a_skill_a_prompt_and_a_slash_command() {
     let sql = "SELECT data ->> '$.session.instructions' FROM runs WHERE id = ?1";
     let guide: String = folder.journal().query_row(sql, [thread.id.to_string()], |row| row.get(0)).unwrap();
     let skill = folder.data().join("plugins/hello/skills/hello-guide/SKILL.md");
-    let lines = ["`boite hello-threads [--json]`: Lists recent threads.", "From the HELLO plugin: Greet the user once."];
+    let lines =
+        ["`boite hello-threads [--json]`: Lists recent threads.", "From the HELLO plugin: Greet the user once."];
     holds(&guide, &[lines[0], lines[1], &format!("File: {}", skill.display())]);
     assert!(fs::read_to_string(skill).unwrap().contains("Say hello."));
     let said = core.answer(thread.id, &commands(["hello-threads again"])).await;
@@ -115,7 +116,8 @@ async fn a_plugin_reaches_what_it_was_granted_until_it_was_not() {
 
     // Less is granted: the program that already talks is cut off, and so is its key.
     core.ask::<SetGrants>(json!({ "id": "hello", "grants": ["threads.read"] })).await;
-    soon("the socket closes", async || plugin.call::<threads::List>(&threads::ListParams::default()).await.is_err()).await;
+    soon("the socket closes", async || plugin.call::<threads::List>(&threads::ListParams::default()).await.is_err())
+        .await;
     as_plugin(&core, &first).await.err().expect("its key opens nothing");
     let second = run().await.unwrap();
     let (plugin, _events) = as_plugin(&core, &second).await.unwrap();
@@ -129,7 +131,8 @@ async fn a_plugin_reaches_what_it_was_granted_until_it_was_not() {
     assert_eq!(run().await.unwrap(), second, "nothing changed: nor does its key");
 
     // Whoever can write the folder gives it nothing.
-    let mut wider = manifest("hello", greeter(&json!({ "permissions": ["threads.read", "todos.write", "projects.read"] })));
+    let mut wider =
+        manifest("hello", greeter(&json!({ "permissions": ["threads.read", "todos.write", "projects.read"] })));
     write(&place, "boite-plugin.json", wider.to_string());
     run().await.unwrap_err();
     let state = row(&core, "hello").await.unwrap();
@@ -233,7 +236,8 @@ esac
 async fn a_pool_of_logins_changes_the_one_of_this_machine() {
     let folder = Folder::new();
     let mut core = start(&folder).await;
-    let pool = json!({ "schema": 1, "executable": "pool", "provides": { "accountPools": { "providers": ["opencode"] } } });
+    let pool =
+        json!({ "schema": 1, "executable": "pool", "provides": { "accountPools": { "providers": ["opencode"] } } });
     let place = written(&folder, "pool", pool);
     script(&folder, "written/pool/pool", POOL.strip_prefix("#!/bin/sh\n").unwrap());
     core.ask::<Dev>(json!({ "path": place })).await;
@@ -243,14 +247,20 @@ async fn a_pool_of_logins_changes_the_one_of_this_machine() {
         pools[0]["accounts"].as_array().unwrap().iter().map(|one| one["active"].clone()).collect::<Vec<_>>()
     });
     assert_eq!((first.await, second.await), (vec![json!(true), json!(false)], vec![json!(true), json!(false)]));
-    let change = |action: &str, email: Value| json!({ "id": "pool", "provider": "opencode", "action": action, "email": email });
-    for wrong in [change("switch", json!("nobody")), change("switch", Value::Null), change("remove", json!("--all@x"))] {
+    let change =
+        |action: &str, email: Value| json!({ "id": "pool", "provider": "opencode", "action": action, "email": email });
+    for wrong in [change("switch", json!("nobody")), change("switch", Value::Null), change("remove", json!("--all@x"))]
+    {
         assert_eq!(core.refused::<ChangeAccount>(wrong).await.message, "plugin email must be an email address");
     }
     let failed = core.refused::<ChangeAccount>(change("remove", json!("a@b.c"))).await.message;
     assert_eq!(failed, "pool remove -opencode a@b.c failed with exit code 4.");
     let pools = json!(core.ask::<ChangeAccount>(change("switch", json!("d@e.f"))).await);
-    assert_eq!((&pools[0]["accounts"][1]["active"], &pools[0]["provider"]), (&json!(true), &json!("opencode")), "{pools}");
+    assert_eq!(
+        (&pools[0]["accounts"][1]["active"], &pools[0]["provider"]),
+        (&json!(true), &json!("opencode")),
+        "{pools}"
+    );
     let asked = fs::read_to_string(place.join("asked")).unwrap();
     let expected = ["list -opencode -Json", "remove -opencode a@b.c", "switch -opencode d@e.f", "list -opencode -Json"];
     assert_eq!(asked.lines().collect::<Vec<_>>(), expected, "a listing is read once a minute");

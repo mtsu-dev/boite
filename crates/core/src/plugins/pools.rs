@@ -13,12 +13,12 @@ use crate::{
     store::Db,
     turns,
 };
+use anyhow::{Context, anyhow};
 use api::{
     AccountId,
     accounts::{Account, Window},
     plugins::{AccountAction, AccountParams, AccountsParams, Pool, PoolAccount},
 };
-use anyhow::{Context, anyhow};
 use serde_json::Value;
 use std::{pin::pin, sync::Arc, time::Duration};
 use tokio::{
@@ -88,7 +88,14 @@ fn pool(provider: &str, said: &str) -> anyhow::Result<Pool> {
         let email = row.get("email").and_then(Value::as_str).filter(|email| !email.is_empty());
         let window = |(id, label): (&str, &str)| {
             let used_percent = row.get(id)?.as_f64()?.clamp(0.0, 100.0);
-            Some(Window { id: id.into(), label: label.into(), used_percent, resets_at: None, outside_percent: None, primary: None })
+            Some(Window {
+                id: id.into(),
+                label: label.into(),
+                used_percent,
+                resets_at: None,
+                outside_percent: None,
+                primary: None,
+            })
         };
         anyhow::Ok(PoolAccount {
             email: email.context("account.email must be a nonempty string.")?.into(),

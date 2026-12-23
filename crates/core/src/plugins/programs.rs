@@ -19,10 +19,7 @@ use api::{
 };
 use host::{Child, Host, Output, Spec};
 use std::{collections::HashMap, env, time::Duration};
-use tokio::{
-    sync::watch,
-    time::timeout,
-};
+use tokio::{sync::watch, time::timeout};
 
 /// How long it waits before it starts something again. After the last one it leaves it.
 const AGAIN: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(10), Duration::from_secs(30)];
@@ -193,17 +190,19 @@ async fn keep(app: &'static App, id: &str, part: Part, mut stopped: watch::Recei
         if code == Some(0) && ended.why.is_none() {
             return change(app, id, part, |one| one.status = Status::Stopped);
         }
-        let now = Time::now();
-        crashes.retain(|at| *at + WINDOW > now);
-        crashes.push(now);
+        let wait = again(&mut crashes, Time::now());
         let code = code.map_or_else(|| "none".into(), |code| code.to_string());
         let why = ended.why.unwrap_or_else(|| format!("{id} exited with code {code}"));
-        let Some(wait) = AGAIN.get(crashes.len() - 1) else {
+        let Some(wait) = wait else {
             let (times, minutes) = (crashes.len(), WINDOW.as_secs() / 60);
             let error = match part {
-                Part::App => format!("{why} {times} times in {minutes} minutes; start it again from Settings > Plugins."),
+                Part::App => {
+                    format!("{why} {times} times in {minutes} minutes; start it again from Settings > Plugins.")
+                }
                 Part::Gateway => {
-                    format!("{why}; it failed {times} times in {minutes} minutes. Start it again from Settings > Plugins.")
+                    format!(
+                        "{why}; it failed {times} times in {minutes} minutes. Start it again from Settings > Plugins."
+                    )
                 }
             };
             log!("{error}");
@@ -212,12 +211,20 @@ async fn keep(app: &'static App, id: &str, part: Part, mut stopped: watch::Recei
         let error = format!("{why}; starting it again in {} s.", wait.as_secs());
         log!(Info, "{error}");
         change(app, id, part, |one| (one.status, one.error) = (Status::Starting, Some(error)));
-        if timeout(*wait, stopped.wait_for(|stop| *stop)).await.is_ok() {
+        if timeout(wait, stopped.wait_for(|stop| *stop)).await.is_ok() {
             break;
         }
     }
-    let gone = |one: &mut Program| *one = Program { exit_code: one.exit_code, stop: one.stop.take(), ..Program::default() };
+    let gone =
+        |one: &mut Program| *one = Program { exit_code: one.exit_code, stop: one.stop.take(), ..Program::default() };
     change(app, id, part, gone);
+}
+
+/// It failed now: how long to wait before it starts again, or that it has failed too often.
+fn again(crashes: &mut Vec<Time>, now: Time) -> Option<Duration> {
+    crashes.retain(|at| *at + WINDOW > now);
+    crashes.push(now);
+    AGAIN.get(crashes.len() - 1).copied()
 }
 
 /// It is gone, and what comes of that is told in a moment.
@@ -325,4 +332,20 @@ pub async fn act(app: &'static App, id: &str, part: Part, action: Control) -> Re
     }
     shown::tell(app, id);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_that_fails_too_often_stays_down() {
+        let (start, mut crashes) = (Time::now(), vec![]);
+        let mut fails = |minutes: u64| {
+            again(&mut crashes, start + Duration::from_secs(60 * minutes)).map(|wait| wait.as_secs())
+        };
+        assert_eq!([0, 1, 2].map(&mut fails), [Some(2), Some(10), Some(30)]);
+        // The first one is forgotten after five minutes.
+        assert_eq!([5, 6, 6].map(&mut fails), [Some(30), Some(30), None]);
+    }
 }

@@ -221,7 +221,11 @@ impl Copy {
                     let expected = format!("a file of the repository at this commit, at most {most} bytes");
                     let size = size.map_or_else(|| "no file".into(), bytes);
                     let is = Value::String(format!("{size} at {path}"));
-                    return Ok(Place::repository().refuse(&format!("provides.ui.{}", kind.name()), expected, Some(&is)));
+                    return Ok(Place::repository().refuse(
+                        &format!("provides.ui.{}", kind.name()),
+                        expected,
+                        Some(&is),
+                    ));
                 }
             }
         }
@@ -257,8 +261,11 @@ impl Copy {
             command.env_remove(name);
         }
         let ours = |setting: &str| ["-c".to_string(), setting.to_string()];
-        command.args(["protocol.allow=never", "protocol.https.allow=always", "credential.helper="].iter().flat_map(|s| ours(s)));
-        command.args(["core.askPass=", "core.fsmonitor=", "core.longpaths=true"].iter().flat_map(|setting| ours(setting)));
+        command.args(
+            ["protocol.allow=never", "protocol.https.allow=always", "credential.helper="].iter().flat_map(|s| ours(s)),
+        );
+        command
+            .args(["core.askPass=", "core.fsmonitor=", "core.longpaths=true"].iter().flat_map(|setting| ours(setting)));
         // Where the tests have what the internet has: `<folder>/<host>/<path>`.
         if let Some(folder) = env::var_os("BOITE_GIT").filter(|_| cfg!(debug_assertions)) {
             command.args(ours(&format!("url.file://{}/.insteadOf=https://", Path::new(&folder).display())));
@@ -344,7 +351,10 @@ mod tests {
         assert_eq!(is("https://github.com/owner/repo/tree/main", Some("v2")), (hub.into(), "v2".into(), false));
         let lab = "https://gitlab.com/group/sub/repo";
         assert_eq!(is(&format!("{lab}/-/tree/main/docs"), None), (lab.into(), "main/docs".into(), true));
-        assert_eq!(is("codeberg.org/a/b/src/branch/dev", None), ("https://codeberg.org/a/b".into(), "dev".into(), true));
+        assert_eq!(
+            is("codeberg.org/a/b/src/branch/dev", None),
+            ("https://codeberg.org/a/b".into(), "dev".into(), true)
+        );
         for wrong in ["", "http://a.b/c/d", "https://me:secret@a.b/c", "https://a.b", "file:///etc", "ext::sh -c id"] {
             assert!(matches!(asked(wrong, None), Err(Error::Invalid(_))), "{wrong}");
         }

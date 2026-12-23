@@ -46,10 +46,7 @@ async fn receive(id: &str, artifact: &Artifact, to: &Path, heard: impl Fn(f64)) 
     let mut body = answer.into_body();
     loop {
         let bytes = match timeout(SILENCE, body.frame()).await {
-            Err(_) => refuse!(
-                "{id} download stalled: no data for {} seconds after {size} bytes.",
-                SILENCE.as_secs()
-            ),
+            Err(_) => refuse!("{id} download stalled: no data for {} seconds after {size} bytes.", SILENCE.as_secs()),
             Ok(None) => break,
             Ok(Some(Err(error))) => refuse!("{id} download broke after {size} bytes: {error}."),
             Ok(Some(Ok(frame))) => frame.into_data().unwrap_or_default(),

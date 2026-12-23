@@ -70,7 +70,8 @@ fn answer(stream: TcpStream, version: &str) {
             _ => (404, json!({})),
         };
         let said = said.to_string();
-        let head = format!("HTTP/1.1 {status} Said\r\ncontent-type: application/json\r\ncontent-length: {}", said.len());
+        let head =
+            format!("HTTP/1.1 {status} Said\r\ncontent-type: application/json\r\ncontent-length: {}", said.len());
         asked.get_mut().write_all(format!("{head}\r\n\r\n{said}").as_bytes()).unwrap();
     }
 }
@@ -107,7 +108,7 @@ async fn becomes(core: &Core, status: &str) -> Value {
 }
 
 /// Has the list of a core offer it at this version.
-fn listed(folder: &Folder, internet: &Internet, version: &str) -> (&'static str, String) {
+pub fn listed(folder: &Folder, internet: &Internet, version: &str) -> (&'static str, String) {
     let (address, program) = (format!("dl.test/{version}"), program(version));
     internet.put(&address, &*program);
     let mut listed = shipped("douane", version, &address, program.as_bytes());
@@ -206,8 +207,11 @@ async fn the_logins_of_this_machine_move_into_it() {
     let git = ("BOITE_GIT", place("git"));
     let web = ("BOITE_WEB", internet.address.clone());
     let homes = [
-        ("CLAUDE_CONFIG_DIR", place("claude")), ("XDG_DATA_HOME", place("share")), ("XDG_CACHE_HOME", place("cache")),
-        ("CODEX_HOME", place("codex")), ("HOME", place("home")),
+        ("CLAUDE_CONFIG_DIR", place("claude")),
+        ("XDG_DATA_HOME", place("share")),
+        ("XDG_CACHE_HOME", place("cache")),
+        ("CODEX_HOME", place("codex")),
+        ("HOME", place("home")),
     ];
     let core = Core::start_with(&folder, homes.into_iter().chain([git, web, own])).await;
     let nowhere = core.ask::<MovePlan>(json!({ "target": "plugin" })).await;
@@ -232,7 +236,10 @@ async fn the_logins_of_this_machine_move_into_it() {
     let mut keys = shown("opencode");
     keys.sort();
     let expected = [
-        "copilot null", "key:anthropic \"otherSignIn\"", "key:deepseek null", "key:nowhere \"noAddress\"",
+        "copilot null",
+        "key:anthropic \"otherSignIn\"",
+        "key:deepseek null",
+        "key:nowhere \"noAddress\"",
         "key:openai null",
     ];
     assert_eq!(keys, expected);

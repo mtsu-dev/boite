@@ -29,7 +29,10 @@ async fn an_interface_reaches_every_screen_as_it_is_now() {
     core.ask::<Dev>(json!({ "path": place })).await;
     core.hear::<InterfacesChanged>(|_| true).await;
     let first = shown(&core.client).await;
-    assert_eq!((first.len(), &first[0]["script"], &first[0]["settings"]), (1, &json!("export default 1;"), &json!({ "loud": false })));
+    assert_eq!(
+        (first.len(), &first[0]["script"], &first[0]["settings"]),
+        (1, &json!("export default 1;"), &json!({ "loud": false }))
+    );
 
     // The file of the author changed: it is another one, at once.
     write(&place, "ui/index.js", "export default 2;");
@@ -71,7 +74,8 @@ async fn an_interface_is_kept_as_its_repository_had_it() {
     core.ask::<SetEnabled>(json!({ "id": "panel", "enabled": true })).await;
     // What is no longer what was installed is not loaded.
     let ui = folder.data().join("plugins/panel/ui");
-    let script = fs::read_dir(&ui).unwrap().map(|entry| entry.unwrap().path()).find(|path| path.extension().unwrap() == "js");
+    let script =
+        fs::read_dir(&ui).unwrap().map(|entry| entry.unwrap().path()).find(|path| path.extension().unwrap() == "js");
     fs::write(script.unwrap(), "two").unwrap();
     let altered = &shown(&core.client).await[0];
     let why = "The interface files of panel 1.0.0 are missing or altered. Reinstall panel.";

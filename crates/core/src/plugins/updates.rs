@@ -142,7 +142,8 @@ pub async fn check(app: &'static App, id: &str) {
         (looked.is_checking, looked.at) = (false, Some(now));
         match found {
             Ok(found) => {
-                (looked.offered, looked.ignored) = found.map_or_else(|why| (None, Some(why)), |offered| (offered, None));
+                (looked.offered, looked.ignored) =
+                    found.map_or_else(|why| (None, Some(why)), |offered| (offered, None));
                 (looked.error, looked.failures, looked.next) = (None, 0, Some(now + EVERY));
             }
             Err(error) => {

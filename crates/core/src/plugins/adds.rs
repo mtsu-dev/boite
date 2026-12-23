@@ -87,7 +87,8 @@ fn write(file: &Path, Skill { name, description, body }: &Skill) -> std::io::Res
 
 /// What they add to the menu of the composer.
 pub fn slash_commands(app: &'static App, db: &Db) -> Result<Vec<Command>> {
-    let all = active(app, db)?.into_iter().flat_map(|plugin| plugin.manifest.provides.slash_commands.unwrap_or_default());
+    let all =
+        active(app, db)?.into_iter().flat_map(|plugin| plugin.manifest.provides.slash_commands.unwrap_or_default());
     Ok(all.map(|own| Command { name: own.name, description: Some(own.description), hint: own.hint }).collect())
 }
 
@@ -98,7 +99,8 @@ pub fn expand(app: &'static App, db: &Db, thread: ThreadId, prompt: String) -> R
     if threads::commands(db, thread)?.iter().any(|command| command.name == name) {
         return Ok(prompt);
     }
-    let all = active(app, db)?.into_iter().flat_map(|plugin| plugin.manifest.provides.slash_commands.unwrap_or_default());
+    let all =
+        active(app, db)?.into_iter().flat_map(|plugin| plugin.manifest.provides.slash_commands.unwrap_or_default());
     let own = all.into_iter().find(|own| own.name == name);
     Ok(own.map(|own| own.prompt + &rest[name.len()..]).unwrap_or(prompt))
 }

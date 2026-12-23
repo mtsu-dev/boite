@@ -32,20 +32,36 @@ use crate::{
     App,
     error::{Result, log},
     router::Routes,
-    store::{Db, Document},
+    store::{Db, Document, Tx},
 };
 use api::plugins::{
     Accounts, Add, App as Program, Autostart, Cancel, ChangeAccount, CheckUpdates, Dev, Gateway, GetSettings, Inspect,
     Install, Interfaces, List, Run, SetEnabled, SetGrants, SetSettings, Uninstall,
 };
 use parking_lot::{Mutex, MutexGuard};
-use std::{collections::BTreeMap, collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use tokio::sync::Notify;
 
 pub use access::{actor, check, holder};
+pub use choices::{Choices, Runs};
 pub use adds::{expand, guide, slash_commands};
 pub use gateway::recover;
+pub use manifest::is_id;
 pub use pools::is_held;
+
+/// Where the data folder holds something of a plugin: what is installed, what it keeps, and what its gateway keeps.
+pub fn folders(id: &str) -> [PathBuf; 3] {
+    [Path::new("plugins").join(id), Path::new("plugin-data").join(id), gateway::place(id)]
+}
+
+/// The choices of the Boite before this one, unless the owner made some here.
+pub fn take_over(tx: &mut Tx, id: &str, chosen: Choices) -> Result<()> {
+    if Choices::ids(tx)?.iter().any(|known| known == id) { Ok(()) } else { chosen.put(tx, id.into()) }
+}
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<List, _>(owner::list);
@@ -110,7 +126,7 @@ impl Plugins {
 
 /// The port where the Douane of this machine listens, or will.
 pub fn douane_port(db: &Db) -> Result<u16> {
-    Ok(gateway::port(&choices::Choices::of(db, gateway::DOUANE.into())?))
+    Ok(gateway::port(&Choices::of(db, gateway::DOUANE.into())?))
 }
 
 /// Whether it answers.

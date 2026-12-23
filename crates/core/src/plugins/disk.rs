@@ -116,7 +116,8 @@ pub fn look(app: &'static App, id: &str) -> OnDisk {
         Ok(Ok(plugin)) => match plugin.program().filter(|program| !program.exists()) {
             None => OnDisk::Installed(Box::new(plugin)),
             Some(program) => {
-                let again = if plugin.dev.is_some() { "Build it, then run boite plugin dev again for" } else { "Reinstall" };
+                let again =
+                    if plugin.dev.is_some() { "Build it, then run boite plugin dev again for" } else { "Reinstall" };
                 OnDisk::Broken(format!("{} is missing. {again} {id}.", program.display()))
             }
         },
@@ -152,7 +153,13 @@ fn read(id: &str, file: &str, folder: PathBuf, record: Record<Value>) -> Checked
         }
         manifest = now;
     }
-    Ok(Ok(Installed { manifest, source: record.source, dev: record.dev_path, folder, pages: record.ui.unwrap_or_default() }))
+    Ok(Ok(Installed {
+        manifest,
+        source: record.source,
+        dev: record.dev_path,
+        folder,
+        pages: record.ui.unwrap_or_default(),
+    }))
 }
 
 /// The manifest of a folder that its author works in, as it is now, and where it is.

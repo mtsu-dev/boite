@@ -1,6 +1,7 @@
 //! Taking over from the Boite before this one.
 
 mod person;
+mod plugins;
 mod work;
 
 use crate::core::{Core, Folder, PIXEL, words};

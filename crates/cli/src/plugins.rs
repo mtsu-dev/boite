@@ -4,9 +4,9 @@
 use crate::boite::{Boite, Said, word};
 use crate::settings::{self, NEXT};
 use anyhow::{Context, Result, anyhow, bail};
+use api::ById;
 use api::plugins::{AppKind, BUILT_IN, Dev, DevParams, InspectParams, Plugin, Run, RunParams, Uninstall};
 use api::settings::{Request, RequestParams, SettingAsk};
-use api::ById;
 use client::Client;
 use std::env;
 

@@ -119,9 +119,9 @@ fn problem(setting: &Setting, value: &Value) -> Option<String> {
     let (is_right, expected) = match setting.kind {
         SettingKind::Switch => (value.is_boolean(), "true or false".into()),
         SettingKind::Text => (
-            value.as_str().is_some_and(|text| {
-                text.chars().count() <= LONGEST && !text.contains(|c: char| c.is_ascii_control())
-            }),
+            value
+                .as_str()
+                .is_some_and(|text| text.chars().count() <= LONGEST && !text.contains(|c: char| c.is_ascii_control())),
             format!("a string of at most {LONGEST} characters on one line"),
         ),
         SettingKind::Select => {
@@ -210,7 +210,10 @@ mod tests {
             said(change(&kept, json!({ "how": "b", "every": 4 }))),
             "hello setting every must be a number, at least 1, at most 9, a multiple of 2 from 1, got 4"
         );
-        assert_eq!(said(change(&kept, json!({ "what": 1 }))), "hello declares no setting what; expected one of every, how");
+        assert_eq!(
+            said(change(&kept, json!({ "what": 1 }))),
+            "hello declares no setting what; expected one of every, how"
+        );
         let old = json!({ "every": 100, "gone": true });
         assert_eq!(values(&declared, old.as_object().unwrap())["every"], 5, "one from before a stricter version");
     }

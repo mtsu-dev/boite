@@ -62,7 +62,8 @@ fn whose(app: &'static App, name: &str) -> Result<String> {
     }
     let known: Vec<_> = all.iter().flat_map(commands).collect();
     let known = if known.is_empty() { "none".into() } else { known.join(", ") };
-    let text = format!("boite {name} is no boite command and no installed plugin provides it; plugin commands: {known}");
+    let text =
+        format!("boite {name} is no boite command and no installed plugin provides it; plugin commands: {known}");
     Err(Error::Invalid(text))
 }
 

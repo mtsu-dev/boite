@@ -5,8 +5,8 @@ use crate::{
     args::Args,
     ask,
     boite::{Boite, Said},
-    browser, council, delegate, design, desktop, logs, mochi, panel_apps, place, plugins, projects, pulls, report, resident, secrets,
-    settings, show, talk, threads, todos, view, window, workflow,
+    browser, council, delegate, design, desktop, logs, mochi, panel_apps, place, plugins, projects, pulls, report,
+    resident, secrets, settings, show, talk, threads, todos, view, window, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{ThreadId, agent::env as names};

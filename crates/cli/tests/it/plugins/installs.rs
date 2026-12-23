@@ -52,7 +52,11 @@ async fn a_repository_is_shown_then_added_as_it_was_shown() {
     published(&folder, "owner/tell", &[("boite-plugin.json", "{}")]);
     core.ask::<Add>(json!({ "previewId": shown.preview_id })).await;
     let added = settled(&core, "tell").await;
-    assert_eq!((&added["status"], &added["origin"], &added["version"]), (&json!("installed"), &json!("url"), &json!("1.0.0")), "{added}");
+    assert_eq!(
+        (&added["status"], &added["origin"], &added["version"]),
+        (&json!("installed"), &json!("url"), &json!("1.0.0")),
+        "{added}"
+    );
     assert!(boite(&folder, &["tell-tell"]).unwrap().starts_with("args tell-tell\n"));
     let again = core.refused::<Add>(json!({ "previewId": shown.preview_id })).await.message;
     assert_eq!(again, "plugin preview is unknown or expired; inspect the URL again");

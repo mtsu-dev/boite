@@ -62,7 +62,11 @@ pub fn state(app: &'static App, id: &str) -> Result<Plugin> {
     let (progress, failure, coming) = {
         let state = app.plugins.lock();
         let progress = state.jobs.get(id).map(|job| job.progress);
-        (progress, state.failures.get(id).cloned(), state.coming.get(id).map(|new| (new.manifest.clone(), new.source.clone())))
+        (
+            progress,
+            state.failures.get(id).cloned(),
+            state.coming.get(id).map(|new| (new.manifest.clone(), new.source.clone())),
+        )
     };
     let (coming, coming_from) = coming.unzip();
     let entry = recommended::of(id);

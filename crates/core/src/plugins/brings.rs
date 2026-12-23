@@ -116,10 +116,8 @@ pub fn command_lines(manifest: &Manifest) -> Vec<String> {
         let what = if names.is_empty() { "no permission".into() } else { names.join(", ") };
         (format!("<{}'s token: {what}>", manifest.id), " BOITE_PLUGIN_DATA=<its data directory>")
     };
-    let environment = format!(
-        "environment: BOITE_CORE_URL=<this core> BOITE_TOKEN={token} BOITE_PLUGIN_ID={}{data}",
-        manifest.id
-    );
+    let environment =
+        format!("environment: BOITE_CORE_URL=<this core> BOITE_TOKEN={token} BOITE_PLUGIN_ID={}{data}", manifest.id);
     let mut lines = vec![];
     if has_app(manifest) {
         lines.extend([program.clone(), environment.clone()]);

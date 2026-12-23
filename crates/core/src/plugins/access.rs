@@ -151,7 +151,12 @@ fn is_of_agents(name: &str) -> bool {
 }
 
 /// How its programs find the core and what they are. One of the first schema was written for the token of the owner.
-pub fn variables(app: &'static App, plugin: &Installed, chosen: &Choices, asked_by: Option<ThreadId>) -> Result<Variables> {
+pub fn variables(
+    app: &'static App,
+    plugin: &Installed,
+    chosen: &Choices,
+    asked_by: Option<ThreadId>,
+) -> Result<Variables> {
     let (id, manifest) = (&plugin.manifest.id, &plugin.manifest);
     if chosen.is_off {
         refuse!("{id} is turned off. Turn it on in Settings > Plugins first.");

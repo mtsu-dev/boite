@@ -18,7 +18,12 @@ fn runs(folder: &Folder) -> Vec<(i32, String)> {
 }
 
 fn is_alive(pid: i32) -> bool {
-    std::process::Command::new("kill").args(["-0", &pid.to_string()]).stderr(std::process::Stdio::null()).status().unwrap().success()
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success()
 }
 
 async fn state(core: &Core) -> Value {
@@ -42,12 +47,20 @@ async fn a_service_runs_as_long_as_its_plugin_does() {
     let folder = Folder::new();
     let core = start(&folder).await;
     let provides = json!({ "service": {} });
-    let place = written(&folder, "clock", json!({ "runtime": "bun", "executable": "clock", "permissions": ["threads.read"], "provides": provides }));
+    let place = written(
+        &folder,
+        "clock",
+        json!({ "runtime": "bun", "executable": "clock", "permissions": ["threads.read"], "provides": provides }),
+    );
     write(&place, "clock.js", SERVICE);
     core.ask::<Dev>(json!({ "path": place })).await;
     let (first, key) = started(&folder, 1).await;
     let app = state(&core).await;
-    assert_eq!((&app["kind"], &app["status"], app["pid"].is_number()), (&json!("service"), &json!("running"), true), "{app}");
+    assert_eq!(
+        (&app["kind"], &app["status"], app["pid"].is_number()),
+        (&json!("service"), &json!("running"), true),
+        "{app}"
+    );
     as_plugin(&core, &key).await.unwrap();
 
     // It falls, and comes back.

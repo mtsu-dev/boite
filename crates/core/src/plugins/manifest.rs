@@ -1,7 +1,12 @@
 //! Reads a `boite-plugin.json`. Whatever it does not know or cannot use is refused with the file, the field and what
 //! was expected there, and never passed over: what a person agrees to is all that there is.
 
+mod words;
+
+pub use words::{bytes, https, is_id, is_name};
+
 use super::settings;
+use words::{described, is_inside, is_program, is_version};
 use api::plugins::{BUILT_IN, Manifest, Rejected, permissions::Permission};
 use serde_json::{Map, Value, json};
 
@@ -34,17 +39,8 @@ const FIELDS: [&str; 12] = [
     "permissions",
     "settings",
 ];
-const FEATURES: [&str; 9] = [
-    "accountPools",
-    "desktopApp",
-    "gateway",
-    "service",
-    "commands",
-    "skills",
-    "prompt",
-    "slashCommands",
-    "ui",
-];
+const FEATURES: [&str; 9] =
+    ["accountPools", "desktopApp", "gateway", "service", "commands", "skills", "prompt", "slashCommands", "ui"];
 /// What needs a program.
 const RUNNING: [&str; 5] = ["accountPools", "desktopApp", "gateway", "service", "commands"];
 
@@ -168,11 +164,7 @@ impl<'a> Place<'a> {
                 "commands" => self.named(value, field, &["name", "description", "usage"], |command, at| {
                     let name = command.get("name");
                     if BUILT_IN.iter().any(|own| name.is_some_and(|name| name == own)) {
-                        return self.refuse(
-                            &format!("{at}.name"),
-                            "a name no built-in boite command takes",
-                            name,
-                        );
+                        return self.refuse(&format!("{at}.name"), "a name no built-in boite command takes", name);
                     }
                     self.described(command, at, "usage", 200)
                 })?,
@@ -265,7 +257,8 @@ impl<'a> Place<'a> {
             let artifact = self.object(Some(value), &field, "an object with url and sha256")?;
             self.keys(artifact, &format!("{field}."), &["url", "sha256"])?;
             self.https(artifact.get("url"), &format!("{field}.url"))?;
-            let is_digest = |text: &str| text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+            let is_digest =
+                |text: &str| text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
             let expected = "64 lowercase hexadecimal characters";
             self.fitting(artifact.get("sha256"), &format!("{field}.sha256"), expected, is_digest)?;
         }
@@ -274,10 +267,8 @@ impl<'a> Place<'a> {
 
     fn permissions(self, value: &'a Value) -> Checked<Vec<&'static str>> {
         let names: Vec<_> = Permission::ALL.iter().map(|one| one.name()).collect();
-        let expected = format!(
-            "an array of distinct permissions among {} (or {OLD_TODOS}, their older names)",
-            names.join(", ")
-        );
+        let expected =
+            format!("an array of distinct permissions among {} (or {OLD_TODOS}, their older names)", names.join(", "));
         let Some(asked) = value.as_array() else { return self.refuse("permissions", expected, Some(value)) };
         let mut all = vec![];
         for (index, one) in asked.iter().enumerate() {
@@ -338,7 +329,8 @@ impl<'a> Place<'a> {
             if !self.is_dev || fields.contains_key("artifacts") {
                 self.artifacts(fields.get("artifacts"), is_script)?;
             }
-        } else if let Some(field) = ["executable", "artifacts", "runtime"].iter().find(|key| fields.contains_key(**key)) {
+        } else if let Some(field) = ["executable", "artifacts", "runtime"].iter().find(|key| fields.contains_key(**key))
+        {
             let expected = format!(
                 "absent: a plugin that provides only skills, a prompt, slash commands or an interface runs no \
                  executable (one of {} needs {field})",
@@ -354,7 +346,8 @@ impl<'a> Place<'a> {
 
     /// The manifest of a file.
     pub fn read(self, text: &str) -> Checked<Manifest> {
-        let sized = |most: usize, of: &str| self.refusal("(file)", format!("at most {most} bytes{of}"), &bytes(text.len()));
+        let sized =
+            |most: usize, of: &str| self.refusal("(file)", format!("at most {most} bytes{of}"), &bytes(text.len()));
         if text.len() > LARGEST {
             return Err(sized(LARGEST, ""));
         }
@@ -366,79 +359,4 @@ impl<'a> Place<'a> {
         }
         Ok(manifest)
     }
-}
-
-pub fn bytes(count: usize) -> String {
-    format!("{count} bytes")
-}
-
-/// What is there, in a few words.
-fn described(value: Option<&Value>) -> String {
-    match value {
-        None => "nothing".into(),
-        Some(Value::Null) => "null".into(),
-        Some(Value::Array(_)) => "an array".into(),
-        Some(Value::Object(_)) => "an object".into(),
-        Some(Value::String(text)) if text.chars().count() > 60 => {
-            json!(format!("{}...", text.chars().take(60).collect::<String>())).to_string()
-        }
-        Some(text @ Value::String(_)) => text.to_string(),
-        Some(Value::Bool(value)) => format!("boolean {value}"),
-        Some(Value::Number(value)) => format!("number {value}"),
-    }
-}
-
-/// Why something is not the address of a page that a plugin may name.
-pub fn https(text: &str) -> Result<(), String> {
-    let uri = text.parse::<hyper::Uri>().map_err(|_| "not a URL".to_string())?;
-    match (uri.scheme_str(), uri.authority()) {
-        (Some("https"), Some(place)) if place.as_str().contains('@') => Err("a URL carrying credentials".into()),
-        (Some("https"), Some(place)) if place.host().is_empty() => Err("a URL with no host".into()),
-        (Some("https"), Some(_)) => Ok(()),
-        (Some(scheme), _) => Err(format!("a {scheme} URL")),
-        _ => Err("not a URL".into()),
-    }
-}
-
-pub fn is_id(text: &str) -> bool {
-    text.len() <= 64
-        && text.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-'))
-        && !text.is_empty()
-        && !text.starts_with('-')
-        && !text.ends_with('-')
-}
-
-/// Words joined by hyphens.
-pub fn is_name(text: &str) -> bool {
-    text.starts_with(|c: char| c.is_ascii_lowercase())
-        && text.split('-').all(|word| {
-            !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        })
-}
-
-fn is_version(text: &str) -> bool {
-    let (numbers, rest) = match text.find(['-', '+']) {
-        Some(at) => (&text[..at], Some(&text[at + 1..])),
-        None => (text, None),
-    };
-    let numbers: Vec<_> = numbers.split('.').collect();
-    numbers.len() == 3
-        && numbers.iter().all(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
-        && rest.is_none_or(|rest| {
-            !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
-        })
-}
-
-fn is_program(text: &str) -> bool {
-    (1..=64).contains(&text.len())
-        && text.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-}
-
-/// Whether a path stays inside its folder.
-fn is_inside(path: &str) -> bool {
-    path.len() <= 200
-        && path.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
-        && path.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'))
-        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }

@@ -7,8 +7,7 @@
 use crate::{
     App,
     error::{Error, Result, refuse},
-    policy,
-    projects, veil, web,
+    policy, projects, veil, web,
 };
 use api::{
     ThreadId,
@@ -52,14 +51,28 @@ pub fn check(spec: SourceSpec) -> Result<SourceSpec> {
 
 /// Whether a path is read the same way by every system, and names nothing that is usually secret.
 fn is_plain(path: &str) -> bool {
-    path.len() <= LONGEST && !path.contains(|c: char| c.is_control() || "\\:*?\"<>|".contains(c)) && path.split('/').all(is_open)
+    path.len() <= LONGEST
+        && !path.contains(|c: char| c.is_control() || "\\:*?\"<>|".contains(c))
+        && path.split('/').all(is_open)
 }
 
 fn is_open(name: &str) -> bool {
     const DEVICES: [&str; 4] = ["con", "prn", "aux", "nul"];
     const PRIVATE: [&str; 14] = [
-        "auth", "token", "tokens", "password", "passwords", "service-account", "service_account", "serviceaccount",
-        "private-key", "private_key", "privatekey", "_netrc", "credential", "secret",
+        "auth",
+        "token",
+        "tokens",
+        "password",
+        "passwords",
+        "service-account",
+        "service_account",
+        "serviceaccount",
+        "private-key",
+        "private_key",
+        "privatekey",
+        "_netrc",
+        "credential",
+        "secret",
     ];
     const KEYS: [&str; 11] =
         ["pem", "key", "p12", "pfx", "jks", "keystore", "tfvars", "tfstate", "backup", "kdbx", "env"];
@@ -67,7 +80,8 @@ fn is_open(name: &str) -> bool {
     let (stem, ending) = (lower.split('.').next().unwrap_or_default(), lower.rsplit_once('.').map(|(_, end)| end));
     let is_port = |name: &str| {
         let number = name.strip_prefix("com").or_else(|| name.strip_prefix("lpt"));
-        number.is_some_and(|number| number.chars().count() == 1 && number.contains(|c: char| c.is_numeric() && c != '0'))
+        number
+            .is_some_and(|number| number.chars().count() == 1 && number.contains(|c: char| c.is_numeric() && c != '0'))
     };
     let is_short = lower.split('~').skip(1).any(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
     !name.is_empty()
@@ -181,13 +195,17 @@ async fn remote(url: &str) -> Option<Vec<u8>> {
         policy::check(Rule::PreviewsRemoteResources)?;
         Ok::<_, Error>(web::open_at(request, Some(at)).await?)
     };
-    let answer = web::whole(async { asked().await.map_err(|error| anyhow::anyhow!("{error:?}")) }, LIMIT, LARGEST).await;
+    let answer =
+        web::whole(async { asked().await.map_err(|error| anyhow::anyhow!("{error:?}")) }, LIMIT, LARGEST).await;
     let answer = answer.ok()?;
     let said = |name| answer.headers().get(name).and_then(|value| value.to_str().ok()).unwrap_or_default();
     let kind = said(CONTENT_TYPE).split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
     let is_json = kind == "application/json" || kind.starts_with("application/") && kind.ends_with("+json");
     let is_plain = matches!(said(CONTENT_ENCODING), "" | "identity");
-    let is_fine = answer.status() == StatusCode::OK && is_json && is_plain && policy::check(Rule::PreviewsRemoteResources).is_ok();
+    let is_fine = answer.status() == StatusCode::OK
+        && is_json
+        && is_plain
+        && policy::check(Rule::PreviewsRemoteResources).is_ok();
     is_fine.then(|| answer.into_body().to_vec())
 }
 
@@ -225,9 +243,31 @@ mod tests {
     fn a_name_that_could_hide_something_is_no_source() {
         let path = |path: &str| check(SourceSpec::File { path: path.into() }).is_ok();
         for bad in [
-            "", "/x", "a//b", "./x", "a/../x", "file/", "C:/x", "a\\b", "a\0b", "x:stream", "NUL.txt", "x./a",
-            "GIT~1/config", ".git/config", ".boite/state", "a/.ENV.dev", "a/.ssh/config", "credentials.json",
-            "keys/id_rsa", "foo.pfx", "secret/file", "auth.json", "tokens/session", "prod.env", "com1.txt",
+            "",
+            "/x",
+            "a//b",
+            "./x",
+            "a/../x",
+            "file/",
+            "C:/x",
+            "a\\b",
+            "a\0b",
+            "x:stream",
+            "NUL.txt",
+            "x./a",
+            "GIT~1/config",
+            ".git/config",
+            ".boite/state",
+            "a/.ENV.dev",
+            "a/.ssh/config",
+            "credentials.json",
+            "keys/id_rsa",
+            "foo.pfx",
+            "secret/file",
+            "auth.json",
+            "tokens/session",
+            "prod.env",
+            "com1.txt",
         ] {
             assert!(!path(bad), "{bad}");
         }
@@ -237,12 +277,30 @@ mod tests {
     #[test]
     fn an_address_is_public_and_says_nothing_of_whoever_asks() {
         for bad in [
-            "http://example.org", "https://u:private@example.org", "https://@example.org",
-            "https://example.org/?private", "https://example.org?", "https://example.org#", "https://example.org\\x",
-            "https://localhost", "https://dev.localhost", "https://host.local", "https://host.internal",
-            "https://localhost.", "https://0", "https://127.1", "https://0x7f000001", "https://0177.0.0.1",
-            "https://10.0.0.1", "https://100.127.255.255", "https://169.254.169.254", "https://192.168.0.1",
-            "https://224.0.0.1", "https://[::1]", "https://[::ffff:127.0.0.1]", "https://[2001:db8::1]",
+            "http://example.org",
+            "https://u:private@example.org",
+            "https://@example.org",
+            "https://example.org/?private",
+            "https://example.org?",
+            "https://example.org#",
+            "https://example.org\\x",
+            "https://localhost",
+            "https://dev.localhost",
+            "https://host.local",
+            "https://host.internal",
+            "https://localhost.",
+            "https://0",
+            "https://127.1",
+            "https://0x7f000001",
+            "https://0177.0.0.1",
+            "https://10.0.0.1",
+            "https://100.127.255.255",
+            "https://169.254.169.254",
+            "https://192.168.0.1",
+            "https://224.0.0.1",
+            "https://[::1]",
+            "https://[::ffff:127.0.0.1]",
+            "https://[2001:db8::1]",
         ] {
             assert_eq!(address(bad), None, "{bad}");
         }

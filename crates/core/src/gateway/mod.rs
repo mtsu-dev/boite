@@ -89,6 +89,8 @@ impl Deref for Gateway {
     }
 }
 
+pub use hand::TOKEN;
+
 pub fn routes(routes: &mut Routes) {
     routes.write::<Configure>(configure);
     routes.write::<SetEnabled>(|tx, SetEnabledParams { enabled }| {

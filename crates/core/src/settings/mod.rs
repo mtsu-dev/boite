@@ -7,8 +7,7 @@ pub mod there;
 
 use crate::{
     error::{Error, Result, refuse},
-    gateway,
-    plugins,
+    gateway, plugins,
     policy::{self, Rules},
     router::Routes,
     store::{Db, Tx},

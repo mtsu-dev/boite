@@ -76,7 +76,12 @@ pub fn is_only_name(file: &fs::File, path: &Path) -> bool {
     let of = |file: &fs::File| {
         let mut found = BY_HANDLE_FILE_INFORMATION::default();
         let is_known = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut found) } != 0;
-        is_known.then_some((found.nNumberOfLinks, found.dwVolumeSerialNumber, found.nFileIndexHigh, found.nFileIndexLow))
+        is_known.then_some((
+            found.nNumberOfLinks,
+            found.dwVolumeSerialNumber,
+            found.nFileIndexHigh,
+            found.nFileIndexLow,
+        ))
     };
     of(file).is_some_and(|open| open.0 == 1 && named.is_ok_and(|named| of(&named) == Some(open)))
 }

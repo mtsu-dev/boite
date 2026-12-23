@@ -3,9 +3,10 @@
 
 use crate::{
     error::{Error, Result, refuse},
+    plugins,
     router::Routes,
     store::{Db, Document, Tx},
-    plugins, token,
+    token,
 };
 use api::{
     DONE, Done, ProjectId, ThreadId,

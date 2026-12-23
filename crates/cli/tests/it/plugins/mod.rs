@@ -1,7 +1,7 @@
 //! Plugins: what they add, what they reach, and where they come from.
 
 mod adds;
-mod gateway;
+pub mod gateway;
 mod installs;
 mod pages;
 mod programs;
@@ -82,7 +82,7 @@ fn published(folder: &Folder, path: &str, files: &[(&str, &str)]) -> PathBuf {
     place
 }
 
-async fn row(core: &Core, id: &str) -> Option<Value> {
+pub async fn row(core: &Core, id: &str) -> Option<Value> {
     let all = core.call::<plugins::List>(Empty {}).await;
     all.iter().find(|plugin| plugin.id == id).map(|plugin| serde_json::to_value(plugin).unwrap())
 }

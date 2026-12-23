@@ -7,7 +7,9 @@ use crate::{
 };
 use api::{
     Empty,
-    panel_apps::{Allow, Ask, Change, Changed, Create, List, Open, PanelApp, Pin, Read, Remove, Restore, Revoke, Save, Update},
+    panel_apps::{
+        Allow, Ask, Change, Changed, Create, List, Open, PanelApp, Pin, Read, Remove, Restore, Revoke, Save, Update,
+    },
     threads::{Archive, Thread},
 };
 use serde_json::{Value, json};
@@ -53,7 +55,9 @@ async fn whoever_writes_from_an_older_version_is_refused() {
     assert!(core.refused::<Update>(next).await.message.starts_with("version: "));
     let third = core.ask::<Restore>(with(json!({ "version": 2, "restore": 1 }))).await;
     assert_eq!((third.summary.version, &*third.html, &third.state), (3, "<b>12</b>", &json!({ "hours": 5 })));
-    assert!(core.refused::<Restore>(with(json!({ "version": 3, "restore": 3 }))).await.message.starts_with("restore: "));
+    assert!(
+        core.refused::<Restore>(with(json!({ "version": 3, "restore": 3 }))).await.message.starts_with("restore: ")
+    );
 
     // The other conversations see it once it is pinned, and while its own is there.
     let there = |more: Value| of(&other, &app, more);
@@ -104,15 +108,18 @@ async fn a_source_shows_only_once_allowed_and_stays_true() {
     assert_eq!(value(&core, 1).await, Some(json!({ "items": [1] })));
     soon("it comes from the internet", async || core.ask::<Read>(with(json!({}))).await.sources[2] != all[2]).await;
     let far = &core.ask::<Read>(with(json!({}))).await.sources[2];
-    assert_eq!((&far.value, &far.error), (&Some(json!({ "ok": true })), &None), "{:?}", internet.asked("8.8.8.8/items"));
+    assert_eq!(
+        (&far.value, &far.error),
+        (&Some(json!({ "ok": true })), &None),
+        "{:?}",
+        internet.asked("8.8.8.8/items")
+    );
 
     // It follows what happens, over the end of the core too.
     core.answer(own.id, "hello").await;
     let row = core.row(own.id).await;
-    soon("it follows its conversation", async || {
-        value(&core, 0).await.unwrap()["updatedAt"] == json!(row.updated_at)
-    })
-    .await;
+    soon("it follows its conversation", async || value(&core, 0).await.unwrap()["updatedAt"] == json!(row.updated_at))
+        .await;
     core.stop().await;
     write(project.as_ref(), "items.json", r#"{"items":[2]}"#);
     let mut core = start(&folder, &internet).await;
@@ -141,7 +148,8 @@ async fn an_agent_keeps_its_apps_with_the_command_line() {
     holds(&help, &["boite app create", "window.boiteApp.save(state)", "Only the owner can approve"]);
     let own = core.thread(&folder).await;
     write(own.cwd.as_ref(), "first.html", "<p>First</p>");
-    let said = core.answer(own.id, &commands(["app create Board first.html --mission Tasks --state [1]", "app list"])).await;
+    let said =
+        core.answer(own.id, &commands(["app create Board first.html --mission Tasks --state [1]", "app list"])).await;
     holds(&said, &[" Board (version 1, stateVersion 1)"]);
     let app = core.ask::<List>(json!({ "threadId": own.id })).await.remove(0);
     let id = app.id;
@@ -157,9 +165,14 @@ async fn an_agent_keeps_its_apps_with_the_command_line() {
     ];
     let said = core.answer(own.id, &commands(lines.iter().map(String::as_str))).await;
     let expected = [
-        "Board (version 1, stateVersion 2)", "Items (version 2, stateVersion 2)", "--version needs a positive integer",
-        "Items (version 3, stateVersion 2)", "Items (version 3, stateVersion 2, pinned)", "awaiting owner approval",
-        "Only the owner can approve a source in the panel", "\"html\": \"<p>First</p>\"",
+        "Board (version 1, stateVersion 2)",
+        "Items (version 2, stateVersion 2)",
+        "--version needs a positive integer",
+        "Items (version 3, stateVersion 2)",
+        "Items (version 3, stateVersion 2, pinned)",
+        "awaiting owner approval",
+        "Only the owner can approve a source in the panel",
+        "\"html\": \"<p>First</p>\"",
     ];
     holds(&said, &expected);
 

@@ -26,7 +26,7 @@ use serde_json::Value;
 use std::{
     env, fs,
     net::{Ipv4Addr, TcpListener},
-    path::PathBuf,
+    path::{Path, PathBuf},
     pin::pin,
     time::Duration,
 };
@@ -58,7 +58,12 @@ pub fn port(chosen: &Choices) -> u16 {
 }
 
 pub fn folder(app: &'static App, id: &str) -> PathBuf {
-    if id == DOUANE { app.dir.join(id) } else { app.dir.join("gateways").join(id) }
+    app.dir.join(place(id))
+}
+
+/// Where that is in the data folder.
+pub fn place(id: &str) -> PathBuf {
+    if id == DOUANE { id.into() } else { Path::new("gateways").join(id) }
 }
 
 pub fn state(app: &'static App, id: &str, one: &Program, chosen: &Choices) -> GatewayState {
@@ -102,7 +107,8 @@ pub async fn run(app: &'static App, id: &str, stopped: &mut watch::Receiver<bool
     let port = port(&choices::of(app, id)?);
     let said = Mutex::new(Said::default());
     let (end, mut told) = watch::channel(false);
-    let mut following = pin!(follow(app, (id, Part::Gateway), child, &mut told, |bytes, _| said.lock().hear(id, bytes)));
+    let mut following =
+        pin!(follow(app, (id, Part::Gateway), child, &mut told, |bytes, _| said.lock().hear(id, bytes)));
     let mut answer = pin!(answers(id, port));
     let (mut is_up, mut is_stopping, mut why) = (false, false, None);
     let code = loop {
@@ -192,7 +198,7 @@ fn choose_port(app: &'static App, id: &str) -> Result<u16> {
 }
 
 /// Says where it listens. The rest of the file is its own, which it writes too.
-fn configure(file: &std::path::Path, port: u16) -> Result<()> {
+fn configure(file: &Path, port: u16) -> Result<()> {
     let listen = format!("listen = \"127.0.0.1:{port}\"");
     let Ok(text) = fs::read_to_string(file) else {
         let text = format!("{FIRST}[server]\n{listen}\nauth_dir = \"auth\"\ndatabase = \"douane.sqlite\"\n");
@@ -230,9 +236,7 @@ async fn answers(id: &str, port: u16) -> Result<String, String> {
             sleep(PACE).await;
         }
     };
-    timeout(PATIENCE, up)
-        .await
-        .map_err(|_| format!("{id} did not answer /health within {} s", PATIENCE.as_secs()))
+    timeout(PATIENCE, up).await.map_err(|_| format!("{id} did not answer /health within {} s", PATIENCE.as_secs()))
 }
 
 /// What it printed that was not whole yet, and the last line that told of an error.

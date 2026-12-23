@@ -11,6 +11,7 @@ mod beside;
 mod machine;
 mod messages;
 mod mochi;
+mod plugins;
 mod rows;
 mod servers;
 
@@ -94,6 +95,7 @@ impl Old {
         let mut old = Self { app, folder: folder.into(), db, accounts, projects, lives_on, logged, said, unread };
         (old.accounts, old.projects) = (old.accounts()?, old.projects()?);
         old.machine()?;
+        old.plugins()?;
         if identity {
             old.group()?;
         }

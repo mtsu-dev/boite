@@ -1,6 +1,11 @@
 //! What people add to Boite: where a plugin comes from, what it brings and may do, and how it is doing.
 
+mod manifest;
 pub mod permissions;
+mod runs;
+
+pub use manifest::*;
+pub use runs::*;
 
 use crate::{
     AGENT,
@@ -13,7 +18,6 @@ use crate::{
 use permissions::Permission;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
 
 methods! {
     /// The recommended ones, then those of an address and of a folder, also when their manifest is refused.
@@ -190,146 +194,6 @@ pub struct InterfacesChanged {
     pub digest: String,
 }
 
-/// What a plugin says of itself in the `boite-plugin.json` at the root of its repository.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Manifest {
-    pub schema: u8,
-    pub id: String,
-    pub name: String,
-    pub version: String,
-    pub description: String,
-    pub homepage: String,
-    #[serde(default, skip_serializing_if = "none")]
-    pub runtime: Option<Runtime>,
-    /// The name of its program, without an extension.
-    #[serde(default, skip_serializing_if = "none")]
-    pub executable: Option<String>,
-    /// By platform, or under `any` for a script.
-    #[serde(default, skip_serializing_if = "none")]
-    pub artifacts: Option<BTreeMap<String, Artifact>>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub permissions: Option<Vec<Permission>>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub settings: Option<Vec<Setting>>,
-    pub provides: Provides,
-}
-
-/// How its program runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Runtime {
-    Native,
-    /// One script for every machine, that Boite runs with Bun.
-    Bun,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Artifact {
-    pub url: String,
-    pub sha256: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Provides {
-    #[serde(default, skip_serializing_if = "none")]
-    pub account_pools: Option<Pools>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub desktop_app: Option<Empty>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub gateway: Option<Empty>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub service: Option<Empty>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub commands: Option<Vec<Command>>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub skills: Option<Vec<Skill>>,
-    /// Lines for every agent.
-    #[serde(default, skip_serializing_if = "none")]
-    pub prompt: Option<String>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub slash_commands: Option<Vec<SlashCommand>>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub ui: Option<InterfaceFiles>,
-}
-
-/// The providers whose logins its program keeps.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Pools {
-    pub providers: Vec<String>,
-}
-
-/// A `boite <name>` for agents.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Command {
-    pub name: String,
-    pub description: String,
-    #[serde(default, skip_serializing_if = "none")]
-    pub usage: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Skill {
-    pub name: String,
-    pub description: String,
-    pub body: String,
-}
-
-/// A `/name` of the composer, that stands for a longer prompt.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SlashCommand {
-    pub name: String,
-    pub description: String,
-    #[serde(default, skip_serializing_if = "none")]
-    pub hint: Option<String>,
-    pub prompt: String,
-}
-
-/// Paths in the repository of what the window of the app loads.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InterfaceFiles {
-    #[serde(default, skip_serializing_if = "none")]
-    pub script: Option<String>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub style: Option<String>,
-}
-
-/// A setting that Boite draws for a plugin.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Setting {
-    pub key: String,
-    #[serde(rename = "type")]
-    pub kind: SettingKind,
-    pub label: String,
-    #[serde(default, skip_serializing_if = "none")]
-    pub description: Option<String>,
-    pub default: Value,
-    #[serde(default, skip_serializing_if = "none")]
-    pub min: Option<f64>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub max: Option<f64>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub step: Option<f64>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub options: Option<Vec<Choice>>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum SettingKind {
-    Switch,
-    Number,
-    Slider,
-    Text,
-    Select,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Choice {
-    pub value: String,
-    pub label: String,
-}
-
 /// Where a manifest was read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
@@ -438,70 +302,6 @@ pub struct Adds {
     pub ui: bool,
 }
 
-/// How its app or its service is doing.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AppState {
-    pub kind: AppKind,
-    pub enabled: bool,
-    pub autostart: bool,
-    pub status: AppStatus,
-    pub pid: Option<u32>,
-    pub exit_code: Option<i32>,
-    pub error: Option<String>,
-    pub started_at: Option<Time>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum AppKind {
-    /// Needs a screen.
-    Desktop,
-    Service,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum AppStatus {
-    #[default]
-    Stopped,
-    Starting,
-    Running,
-    /// It failed too often to be started again by itself.
-    Crashed,
-    /// This machine has no screen for it.
-    Unavailable,
-}
-
-/// How the gateway it brings is doing.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GatewayState {
-    pub enabled: bool,
-    pub autostart: bool,
-    pub status: GatewayStatus,
-    pub port: u16,
-    pub version: Option<String>,
-    pub pid: Option<u32>,
-    pub exit_code: Option<i32>,
-    pub error: Option<String>,
-    pub started_at: Option<Time>,
-    /// Where it keeps its logins.
-    pub data_dir: String,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum GatewayStatus {
-    #[default]
-    Stopped,
-    Starting,
-    Running,
-    /// A newer version waits for the requests under way.
-    Updating,
-    Crashed,
-}
-
 /// Where newer versions of a recommended plugin are read, and what was found there last.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -571,12 +371,3 @@ pub struct Actor {
     pub plugin_id: String,
     pub plugin_name: String,
 }
-
-/// The first words of `boite ...` that no plugin may take.
-pub const BUILT_IN: &[&str] = &[
-    "help", "mcp", "app", "ask", "attach", "bot", "browse", "browser", "contacts", "delegate", "design", "desktop",
-    "device", "diff", "issue", "journal-check", "logs", "open", "pr", "preview", "preview-close", "projects", "proof",
-    "secret", "send", "server", "settings", "show", "state", "status", "task", "thread", "threads", "todo", "report",
-    "incidents", "transcripts", "view", "where", "window", "workflow", "plugin", "questions", "answer", "permissions",
-    "allow", "deny", "mochi", "agent", "agents", "core", "change", "install", "host",
-];
