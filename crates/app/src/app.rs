@@ -95,6 +95,8 @@ pub struct App {
     past: Vec<Shown>,
     future: Vec<Shown>,
     sidebar: Sidebar,
+    /// What it keeps for the next time, as it was last written down.
+    written: Kept,
     timeline: Timeline,
     composer: Composer,
     panel: Panel,
@@ -125,6 +127,7 @@ impl App {
             past: Vec::new(),
             future: Vec::new(),
             sidebar: Sidebar::new(Kept::read(&folder)),
+            written: Kept::default(),
             timeline: Timeline::default(),
             composer: Composer::default(),
             panel: Panel::default(),
@@ -141,6 +144,7 @@ impl App {
         };
         app.store.shells = app.link.shells.clone();
         app.wear(ctx);
+        app.remember();
         app.try_out();
         Ok(app)
     }
@@ -204,6 +208,7 @@ impl App {
 
     /// Writes down how the window is, for the next time.
     fn remember(&mut self) {
+        self.written.clone_from(&self.sidebar.kept);
         self.store.settings.insert("window".into(), serde_json::to_value(&self.sidebar.kept).unwrap_or_default());
         if let Err(error) = self.sidebar.kept.write(&self.folder) {
             self.store.problem = Some(error.to_string());
@@ -225,6 +230,5 @@ impl App {
         });
         Theme::wear(ctx, look.accent);
         ctx.set_zoom_factor(f32::from(look.zoom) / 100.0);
-        self.remember();
     }
 }

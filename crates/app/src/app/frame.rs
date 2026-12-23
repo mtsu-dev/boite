@@ -34,9 +34,7 @@ impl eframe::App for App {
         self.keys(ui, &set, &mut orders);
         self.store.unsent = self.composer.drafts.unsent();
         let done = self.sidebar.kept.display.done;
-        if self.draw(ui, &set, &mut orders) {
-            self.remember();
-        }
+        self.draw(ui, &set, &mut orders);
         if self.sidebar.kept.display.done != done {
             self.list();
         }
@@ -46,6 +44,10 @@ impl eframe::App for App {
             ctx.request_repaint();
         }
         self.composer.keep(&ctx, &self.link, self.shown);
+        // An edge that is pulled is written down where it is left.
+        if self.sidebar.kept != self.written && !ctx.input(|input| input.pointer.any_down()) {
+            self.remember();
+        }
         pictures::sweep(&ctx);
     }
 }
@@ -56,8 +58,7 @@ impl App {
         View { set, store: &self.store, shown: self.shown }
     }
 
-    /// Says whether something was changed that is kept for the next time.
-    fn draw(&mut self, ui: &mut Ui, set: &Setter, orders: &mut Vec<Order>) -> bool {
+    fn draw(&mut self, ui: &mut Ui, set: &Setter, orders: &mut Vec<Order>) {
         // Made of the parts it reads: each surface changes one of the others.
         let view = &View { set, store: &self.store, shown: self.shown };
         let kept = &self.sidebar.kept;
@@ -73,8 +74,7 @@ impl App {
         ui.painter().rect_filled(page, RADIUS_LG, set.theme.background);
         ui.painter().rect_stroke(page, RADIUS_LG, Theme::hairline(set.theme.frame_edge), StrokeKind::Inside);
 
-        let before = kept.clone();
-        if !before.hidden {
+        if !kept.hidden {
             let ways = (!self.past.is_empty(), !self.future.is_empty());
             titlebar::tools(ui, view, &mut self.sidebar, ways, orders);
             let column = Rect::from_min_max(pos2(FRAME_GAP, TITLEBAR), pos2(SIDEBAR, all.bottom() - FRAME_GAP));
@@ -84,7 +84,6 @@ impl App {
             }
         }
         titlebar::place(ui, view, &mut self.sidebar, page, orders);
-        let mut changed = self.sidebar.kept != before;
         match view.shown {
             _ if let Some(sheet) = &mut self.sheet => sheet.show(ui, view, page, orders),
             // Whether there is a project is not known yet.
@@ -103,15 +102,16 @@ impl App {
             Shown::Settings(on) => self.pages.show(ui, view, page, on, orders),
         }
         let kept = &mut self.sidebar.kept;
-        changed |= drawer.is_some_and(|drawer| self.drawer.show(ui, view, &mut kept.shells, drawer, orders));
-        changed |= self.panel.show(ui, view, &self.link, &mut kept.panel, &place, orders);
+        if let Some(drawer) = drawer {
+            self.drawer.show(ui, view, &mut kept.shells, drawer, orders);
+        }
+        self.panel.show(ui, view, &self.link, &mut kept.panel, &place, orders);
 
         // What covers all of the window.
         self.folders.take_if(|folders| !folders.show(ui, set, orders));
         self.search.take_if(|search| !search.show(ui, view, orders));
         self.looked.take_if(|(picture, name)| !look(ui, *picture, name, orders));
         problem(ui, view, page, orders);
-        changed
     }
 }
 

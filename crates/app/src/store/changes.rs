@@ -74,11 +74,11 @@ impl Store {
                 self.mochis = mochis::of(&known);
                 self.facts.keep(Fact::of::<api::mochis::Get>(Ok(*known)));
             }
-            Change::Threads(threads) => self.threads = threads,
+            Change::Threads(threads) => self.threads = threads.into(),
             Change::PutAway(threads) => {
                 let known: HashSet<_> = threads.iter().map(|thread| thread.id).collect();
                 self.threads.retain(|thread| !known.contains(&thread.id));
-                self.threads.extend(threads);
+                threads.into_iter().for_each(|thread| self.threads.put(thread));
             }
             Change::Thread(thread) => self.keep(*thread),
             Change::ThreadGone(id) => {
@@ -86,8 +86,9 @@ impl Store {
                 self.open.take_if(|open| open.thread == id);
             }
             Change::Progress(changed) => {
-                let known = self.threads.iter_mut().find(|thread| thread.id == changed.thread_id);
-                known.into_iter().for_each(|thread| thread.progress = Some(changed.progress.clone()));
+                if let Some(thread) = self.threads.get_mut(changed.thread_id) {
+                    thread.progress = Some(changed.progress);
+                }
             }
             Change::Permissions(all) => {
                 self.requests.retain(|asked| !matches!(asked, Request::Permission(_)));
@@ -132,7 +133,7 @@ impl Store {
         if thread.status != ThreadStatus::Waiting && self.open.as_ref().is_none_or(|open| open.thread != thread.id) {
             self.looked(thread.id);
         }
-        put(&mut self.threads, thread, |thread| thread.id);
+        self.threads.put(thread);
     }
 
     /// The core took what was chosen for a conversation, or said why not.

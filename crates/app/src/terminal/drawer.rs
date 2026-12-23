@@ -174,9 +174,9 @@ impl Drawer {
         decks: &mut Decks,
         (ground, tall): Place,
         orders: &mut Vec<Order>,
-    ) -> bool {
+    ) {
         let (Some(thread), theme) = (self.thread, view.set.theme) else {
-            return false;
+            return;
         };
         ui.painter().rect(
             ground,
@@ -188,22 +188,21 @@ impl Drawer {
         if !std::mem::replace(&mut self.asked, true) {
             orders.push(Order::ask::<List>(ListParams { thread_id: thread }, move |list| News::Shells(thread, list)));
         }
-        let changed = edge(ui, view, ground, &mut decks.tall);
+        edge(ui, view, ground, &mut decks.tall);
         if self.running.is_none() {
-            return changed;
+            return;
         }
         let deck = decks.at(thread);
-        let before = deck.clone();
+        let was_open = deck.open;
         ui.scope_builder(UiBuilder::new().max_rect(ground).id_salt("drawer"), |ui| {
             ui.set_clip_rect(ui.clip_rect().intersect(ground));
             self.head(ui, view, thread, deck, ground.with_max_y(ground.top() + HEAD), orders);
             let room = Rect::from_min_size(ground.min + vec2(1.0, HEAD), vec2(ground.width() - 2.0, tall - HEAD - 6.0));
             self.panes(ui, view, thread, deck, room, orders);
         });
-        if !deck.open && before.open {
+        if was_open && !deck.open {
             ui.memory_mut(|memory| memory.request_focus(composer::field()));
         }
-        changed || *deck != before
     }
 
     /// The tab in front: its shells, and the lines between them.
@@ -296,15 +295,14 @@ pub fn does(wish: Wish, id: TerminalId) -> impl Iterator<Item = Order> {
 }
 
 /// The top of the drawer, which makes it taller by the pointer or by the arrows. Says whether it did.
-fn edge(ui: &Ui, view: &View, ground: Rect, tall: &mut f32) -> bool {
+fn edge(ui: &Ui, view: &View, ground: Rect, tall: &mut f32) {
     let grip =
         Rect::from_center_size(ground.center_top() - vec2(0.0, FRAME_GAP / 2.0), vec2(ground.width(), FRAME_GAP));
     let name = view.set.words.say(Text("Resize the terminal", "Redimensionner le terminal"));
-    let Pull { by, back, done } = pull(ui, view.set.theme, Id::unique("drawer edge"), grip, name);
+    let Pull { by, back } = pull(ui, view.set.theme, Id::unique("drawer edge"), grip, name);
     if back {
         *tall = TALL;
     } else if by != 0.0 {
         *tall = (ground.height() + by).max(LEAST);
     }
-    done
 }

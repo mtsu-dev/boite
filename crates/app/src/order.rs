@@ -259,10 +259,9 @@ impl Listing {
 
 /// The subagents of each conversation: those of what the person last asked for, and those still at work.
 fn crews(store: &Store) -> HashMap<ThreadId, Vec<Row>> {
-    let known: HashMap<_, _> = store.threads.iter().map(|thread| (thread.id, thread)).collect();
     let mut crews = HashMap::<ThreadId, Vec<Row>>::new();
     for thread in store.threads.iter().filter(|thread| !thread.archived) {
-        let Some(parent) = thread.parent_thread_id.and_then(|parent| known.get(&parent)) else {
+        let Some(parent) = thread.parent_thread_id.and_then(|parent| store.thread(parent)) else {
             continue;
         };
         let row = Row::of(thread, &[]);

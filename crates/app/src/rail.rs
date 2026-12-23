@@ -9,7 +9,10 @@ use crate::{
     texts::Text,
     theme::{Face, RADIUS_BUBBLE, TEXT_BODY, TEXT_META, Theme, icon},
 };
-use api::messages::{Part, Role};
+use api::{
+    MessageId,
+    messages::{Part, Role},
+};
 use egui::{
     Color32, CornerRadius, Id, LayerId, Order as Layer, Pos2, Rect, ScrollArea, StrokeKind, Ui, Vec2, pos2,
     text::TextWrapping, vec2,
@@ -37,6 +40,9 @@ pub struct Rail {
     /// Open, around where the pointer came in: the bars then stay, so that none goes away from it.
     open: bool,
     anchor: f32,
+    /// What each prompt says, and which ones they are: their first, their last and how many.
+    said: Vec<String>,
+    of: Option<(MessageId, MessageId, usize)>,
 }
 
 /// A prompt, or all those from one to another.
@@ -63,8 +69,13 @@ impl Rail {
     ) -> Option<usize> {
         let prompts = open.messages.iter().enumerate().filter(|(_, message)| message.head.role == Role::User);
         let prompts: Vec<(usize, &Message)> = prompts.collect();
-        if prompts.len() < 2 && open.before.is_none() || prompts.is_empty() {
+        let (first_one, last_one) = (prompts.first()?.1.head.id, prompts.last()?.1.head.id);
+        if prompts.len() < 2 && open.before.is_none() {
             return None;
+        }
+        let of = Some((first_one, last_one, prompts.len()));
+        if self.of != of {
+            (self.of, self.said) = (of, prompts.iter().map(|(_, message)| said(set, message)).collect());
         }
         let read = prompts.iter().rposition(|(item, _)| *item <= first).unwrap_or_default();
         let spans = spans(prompts.len(), self.pan.unwrap_or(read));
@@ -99,24 +110,24 @@ impl Rail {
             let size = vec2(ground.width(), CLOSED + (OPEN - CLOSED) * around);
             let place = Rect::from_min_size(middle - vec2(0.0, size.y / 2.0), size);
             let near = point.map_or(0.0, |at| (-((top + at - middle.y) / (OPEN * 1.4)).powi(2) / 2.0).exp()) * around;
-            let (number, text) = (span.0 + 1, said(set, prompts[span.0].1));
+            let (number, text) = (span.0 + 1, &self.said[span.0]);
             let many = span.1 > span.0;
             let name = if many {
                 set.words.fill(MESSAGES_BETWEEN, span.1 - span.0 + 1)
             } else {
-                set.words.go_to_message(number, &text)
+                set.words.go_to_message(number, text)
             };
             let pressed = press(ui, id.with(span.0), place, &name, Look::Drawn, set.theme);
             let hot = pressed.hovered() || pressed.has_focus();
             let here = (span.0..=span.1).contains(&read) && !many;
             bar(ui, set.theme, middle + vec2(6.0, 0.0), near, (hot, here, many));
             if many {
-                menu::under(&pressed, |ui| to = to.or(group(ui, set, &prompts, *span)));
+                menu::under(&pressed, |ui| to = to.or(group(ui, set, (&prompts, &self.said), *span)));
             } else if pressed.clicked() {
                 to = Some(prompts[span.0].0);
                 pressed.surrender_focus();
             } else if hot {
-                preview(ui, set, pos2(ground.right() + 8.0, middle.y), number, &text);
+                preview(ui, set, pos2(ground.right() + 8.0, middle.y), number, text);
             }
         }
         to
@@ -203,12 +214,12 @@ fn bar(ui: &Ui, theme: &Theme, from: Pos2, near: f32, (hot, here, many): (bool, 
 }
 
 /// The prompts of a group, to choose from.
-fn group(ui: &mut Ui, set: &Setter, prompts: &[(usize, &Message)], span: Span) -> Option<usize> {
+fn group(ui: &mut Ui, set: &Setter, (prompts, said): (&[(usize, &Message)], &[String]), span: Span) -> Option<usize> {
     let mut to = None;
     ScrollArea::vertical().max_height(264.0).show(ui, |ui| {
-        for (number, (item, message)) in prompts.iter().enumerate().take(span.1 + 1).skip(span.0) {
-            if menu::numbered(ui, set, number + 1, &said(set, message)) {
-                to = Some(*item);
+        for number in span.0..=span.1 {
+            if menu::numbered(ui, set, number + 1, &said[number]) {
+                to = Some(prompts[number].0);
             }
         }
     });

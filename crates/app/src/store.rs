@@ -5,10 +5,12 @@ mod events;
 mod news;
 mod open;
 mod requests;
+mod threads;
 
 pub use news::{Change, News, Said};
 pub use open::{Conversation, Doing, Message};
 pub use requests::{Request, Which};
+pub use threads::Threads;
 
 use crate::{chords::Chords, facts::Facts, mochis::Mochi, order::spoken, terminal::Shells};
 use api::{
@@ -58,7 +60,7 @@ pub struct Store {
     /// The models marked with a star, in their order.
     pub favorites: Vec<ModelFavorite>,
     pub mochis: Vec<Mochi>,
-    pub threads: Vec<Thread>,
+    pub threads: Threads,
     /// What the person chose last for a conversation, and how many choices the core did not answer yet. What it says
     /// meanwhile is about an older one.
     pub choosing: HashMap<ThreadId, (usize, Choice)>,
@@ -92,7 +94,7 @@ impl Store {
     }
 
     pub fn thread(&self, id: ThreadId) -> Option<&Thread> {
-        self.threads.iter().find(|thread| thread.id == id)
+        self.threads.get(id)
     }
 
     /// The conversation a subagent works for, or the conversation itself.

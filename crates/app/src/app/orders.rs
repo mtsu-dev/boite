@@ -172,10 +172,7 @@ impl App {
                 let answer = self.composer.pick(&asked, option)?;
                 self.obey(ctx, answer)?;
             }
-            Order::Shift(project, up) => {
-                self.sidebar.shift(project, up);
-                self.remember();
-            }
+            Order::Shift(project, up) => self.sidebar.shift(project, up),
             Order::Mention(path) => self.composer.mention(ctx, self.shown, &path),
             Order::PutAway(project) => self.put_away(project),
             Order::Browse(path) => {
@@ -245,7 +242,10 @@ impl App {
     fn set(&mut self, ctx: &Context, key: &str, value: Value) -> Option<()> {
         let mut parts = key.split('.');
         let top = parts.next()?;
-        let mut whole = self.store.settings.get(top).cloned().unwrap_or_default();
+        let mut whole = match top {
+            "window" => serde_json::to_value(&self.sidebar.kept).ok()?,
+            _ => self.store.settings.get(top).cloned().unwrap_or_default(),
+        };
         *parts.fold(&mut whole, |at, part| &mut at[part]) = value;
         if top != "window" {
             let params = [(top.to_string(), whole)].into_iter().collect();
@@ -272,14 +272,12 @@ impl App {
     fn grant(&mut self, wish: panel::Wish) -> Option<()> {
         let thread = self.shown.thread()?;
         self.panel.grant(wish, &mut self.sidebar.kept.panel, (&self.link, &self.store), thread);
-        self.remember();
         Some(())
     }
 
     fn terminal(&mut self, ctx: &Context, wish: terminal::Wish) {
         let problem = self.drawer.grant(ctx, wish, &mut self.sidebar.kept.shells, &self.store.shells);
         self.store.problem = problem.map(|text| self.words.fill(text, MOST)).or(self.store.problem.take());
-        self.remember();
     }
 
     /// What the next prompt runs on: of the conversation in view, or of the one that begins here.
@@ -287,7 +285,7 @@ impl App {
         let Shown::Thread(id) = self.shown else {
             return self.composer.drafts.of(self.shown).choose(choice);
         };
-        let Some(thread) = self.store.threads.iter_mut().find(|thread| thread.id == id) else {
+        let Some(thread) = self.store.threads.get_mut(id) else {
             return;
         };
         let was = choices::of(thread);

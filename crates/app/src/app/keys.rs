@@ -83,7 +83,6 @@ impl App {
             "composer-attach" => Order::Files { folder: false },
             "sidebar" => {
                 self.sidebar.kept.hidden = !self.sidebar.kept.hidden;
-                self.remember();
                 return Some(());
             }
             "send-and-draft" => return self.send_and_go(ctx),

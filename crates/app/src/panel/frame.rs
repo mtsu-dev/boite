@@ -87,7 +87,7 @@ impl Panel {
         Place { page: card, laid, panel: Some((ground, wide)), over }
     }
 
-    /// Draws it, once the page is. Says whether its width was changed.
+    /// Draws it, once the page is.
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -96,9 +96,9 @@ impl Panel {
         layout: &mut Layout,
         place: &Place,
         orders: &mut Vec<Order>,
-    ) -> bool {
+    ) {
         let (Some((ground, wide)), Some(thread)) = (place.panel, self.thread) else {
-            return false;
+            return;
         };
         let mut inside = |ui: &mut Ui| {
             let theme = view.set.theme;
@@ -108,10 +108,13 @@ impl Panel {
             ui.painter().rect_filled(ground, RADIUS_LG, theme.background);
             ui.painter().rect_stroke(ground, RADIUS_LG, Theme::hairline(theme.frame_edge), StrokeKind::Inside);
             let called = std::mem::take(&mut self.called);
-            let changed = !self.grown && handle(ui, view, ground, layout, place);
-            let tabs = layout.tabs(thread).cloned().unwrap_or_default();
+            if !self.grown {
+                handle(ui, view, ground, layout, place);
+            }
+            let none = Tabs::default();
+            let tabs = layout.tabs(thread).unwrap_or(&none);
             let still = Rect::from_min_size(ground.min, vec2(wide, ground.height()));
-            strip(ui, view, still.with_max_y(ground.top() + STRIP), (&tabs, self.grown), orders);
+            strip(ui, view, still.with_max_y(ground.top() + STRIP), (tabs, self.grown), orders);
             let body = Rect::from_min_max(ground.min + vec2(1.0, STRIP), still.max - vec2(1.0, 1.0));
             let salt = tabs.front().map(|front| front.card(view.set.words).1);
             ui.scope_builder(UiBuilder::new().max_rect(body).id_salt(salt), |ui| {
@@ -121,17 +124,15 @@ impl Panel {
                     None => launcher(ui, view, called, orders),
                 }
             });
-            changed
         };
         if !place.over {
             return inside(ui);
         }
         let area = Area::new(Id::unique("panel over")).order(egui::Order::Middle).constrain(false).fade_in(false);
-        let shown = area.fixed_pos(ground.min).show(ui.ctx(), |ui| {
+        area.fixed_pos(ground.min).show(ui.ctx(), |ui| {
             ui.set_min_size(ground.size());
-            inside(ui)
+            inside(ui);
         });
-        shown.inner
     }
 
     fn surface(
@@ -157,11 +158,11 @@ impl Panel {
 }
 
 /// The edge that makes the panel wider, by the pointer or by the arrows.
-fn handle(ui: &Ui, view: &View, ground: Rect, layout: &mut Layout, place: &Place) -> bool {
+fn handle(ui: &Ui, view: &View, ground: Rect, layout: &mut Layout, place: &Place) {
     let grip =
         Rect::from_center_size(ground.left_center() - vec2(FRAME_GAP / 2.0, 0.0), vec2(FRAME_GAP, ground.height()));
     let name = view.set.words.say(RESIZE_PANEL);
-    let Pull { by, back, done } = pull(ui, view.set.theme, Id::unique("panel edge"), grip, name);
+    let Pull { by, back } = pull(ui, view.set.theme, Id::unique("panel edge"), grip, name);
     if back {
         layout.wide = WIDE;
     } else if by != 0.0 {
@@ -169,7 +170,6 @@ fn handle(ui: &Ui, view: &View, ground: Rect, layout: &mut Layout, place: &Place
         let most = if place.over { place.page.width() } else { ground.width() + place.page.width() - BESIDE };
         layout.wide = (ground.width() + by).min(most).max(LEAST);
     }
-    done
 }
 
 /// The tabs, then what opens one more, gives the panel all of the page and puts it away.
