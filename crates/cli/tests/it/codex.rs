@@ -10,6 +10,7 @@ use crate::{
 };
 use api::{
     branches::Memory,
+    composer,
     messages::{self, Decision, Part, Role, ToolStatus},
     permissions, providers, questions, routines,
     threads::{self, PermissionMode, Thread},
@@ -223,9 +224,9 @@ async fn codex_can_be_stopped_and_steered() {
     core.stop().await;
 }
 
-/// Codex takes nothing while it makes room.
+/// Nobody adds to a compaction: a client has it wait, and it is said next.
 #[tokio::test]
-async fn what_codex_did_not_take_is_the_next_turn() {
+async fn words_for_a_compaction_are_the_next_turn() {
     let script = [vec![Say::Text("Fine.")], vec![Say::Text("Hurried.")]];
     let Some(set) = Set::open(script).await else { return };
     let mut core = set.core().await;
@@ -234,7 +235,10 @@ async fn what_codex_did_not_take_is_the_next_turn() {
     core.done(turn.id).await;
     let compact = threads::CompactParams { thread_id: thread.id, expected_selection_version: None };
     let turn = core.call::<threads::Compact>(compact).await;
-    core.steer(&turn, "hurry").await;
+    let hurry = json!({ "threadId": thread.id, "prompt": "hurry", "clientRequestId": "hurry" });
+    let into = api::merge(&hurry.to_string(), &json!({ "turnId": turn.id }).to_string());
+    assert!(!core.ask::<turns::Steer>(serde_json::from_str(&into).unwrap()).await.accepted);
+    core.ask::<composer::Enqueue>(hurry).await;
     core.done(turn.id).await;
     let next = core.hear::<turns::Started>(|turns::Started(next)| next.id != turn.id).await.0;
     core.done(next.id).await;
