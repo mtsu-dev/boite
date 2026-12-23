@@ -7,6 +7,7 @@
 //! running answer gets one of its own, so a turn ends with the first result that leaves no prompt waiting.
 
 mod asks;
+mod choices;
 mod failure;
 mod hooks;
 mod message;
@@ -23,6 +24,7 @@ use api::{
     threads::{PermissionMode, Phase},
     turns::Usage,
 };
+use choices::{fast, keeps, level, mode, name, window};
 pub use models::start;
 pub use past::File;
 use serde::{Deserialize, Serialize};
@@ -31,9 +33,6 @@ use std::{collections::BTreeMap, env, mem::take, time::Duration};
 
 /// Boite has its own way to do what these do, or no screen for it.
 const FORBIDDEN: &str = "Agent,Task,Workflow,ReportFindings,SendMessage,DesignSync,EnterWorktree,PushNotification";
-
-/// The efforts it has an option for.
-const LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// An effort that is a word in the prompt rather than an option.
 const ULTRATHINK: &str = "ultrathink";
@@ -128,41 +127,6 @@ pub fn launch(session: &Session) -> Launch {
         env.push(("CLAUDE_CODE_SILENT_TURN_REMINDER".into(), Some("0".into())));
     }
     Launch { program: session.program.clone(), args, env, ..Launch::default() }
-}
-
-/// Whether the program starts with a part of what the person set up.
-fn keeps(session: &Session, part: fn(&ContextMode) -> bool) -> bool {
-    !session.mochi && session.context.as_ref().is_none_or(part)
-}
-
-/// The model as the program knows it, without the provider in front.
-fn name(model: &str) -> &str {
-    model.strip_prefix("claude/").filter(|name| name.starts_with("claude-") && !name.contains('/')).unwrap_or(model)
-}
-
-fn level(session: &Session) -> Option<&str> {
-    session.effort.as_deref().filter(|effort| LEVELS.contains(effort))
-}
-
-fn fast(session: &Session) -> bool {
-    session.speed.as_deref() == Some("fast")
-}
-
-/// The window it has to believe in to sum up at the limit of the person. It goes by no limit of its own words, and keeps
-/// this much of a window free for the summary, whichever the model (2.1.355).
-fn window(session: &Session) -> Option<u64> {
-    const FREE: u64 = 33_000;
-    session.limit().map(|limit| limit + FREE).filter(|window| (100_000..=1_000_000).contains(window))
-}
-
-fn mode(mode: PermissionMode) -> &'static str {
-    match mode {
-        PermissionMode::Default => "default",
-        PermissionMode::AcceptEdits => "acceptEdits",
-        PermissionMode::BypassPermissions | PermissionMode::Yolo => "bypassPermissions",
-        PermissionMode::Plan => "plan",
-        PermissionMode::DontAsk => "dontAsk",
-    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
