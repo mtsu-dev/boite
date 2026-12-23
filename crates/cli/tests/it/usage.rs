@@ -1,10 +1,12 @@
 use crate::{
     core::{Core, Folder, soon},
+    devices::paired,
     internet::Internet,
 };
 use api::{
     Empty, Time,
     logs::{Query, Read},
+    projects,
     threads::{AboutParams, Remove, ThreadParams},
     trash,
     turns::Usage,
@@ -140,6 +142,55 @@ async fn prices_come_from_where_the_machine_says_or_from_nowhere() {
 }
 
 #[tokio::test]
+async fn prices_that_did_not_change_are_not_sent_again() {
+    let folder = Folder::new();
+    folder.offers("maker", &["brand-new-1"]);
+    let source = "https://prices.test/list";
+    let mut table: Value = serde_json::from_str(include_str!("../../../core/src/prices.json")).unwrap();
+    let old = table["at"].as_i64().unwrap() + 1;
+    (table["at"], table["source"], table["tag"]) = (json!(old), json!(source), json!("\"first\""));
+    table["models"]["brand-new-1"] = json!([1000.0, 2000.0, null, null]);
+    let kept = folder.data().join("prices.json");
+    std::fs::create_dir_all(folder.data()).unwrap();
+    std::fs::write(&kept, table.to_string()).unwrap();
+    let (internet, rules) = (TcpListener::bind("127.0.0.1:0").await.unwrap(), folder.path().join("policy.json"));
+    std::fs::write(&rules, r#"{ "modelPrices": false }"#).unwrap();
+    let env = || {
+        let web = ("BOITE_WEB", internet.local_addr().unwrap().to_string());
+        [web, ("BOITE_MODEL_PRICES_URL", source.into()), ("BOITE_POLICY_FILE", rules.to_string_lossy().into_owned())]
+    };
+
+    // The administrator forbids the question. What is known still counts.
+    let mut core = Core::start_with(&folder, env()).await;
+    let id = core.thread_with(&folder, "maker").await.id;
+    core.change(id, json!({ "model": "brand-new-1" })).await;
+    core.turn(id, "one").await;
+    let known = past(&core).await;
+    assert_eq!((known.pricing.origin, known.pricing.updated_at), (Origin::Live, Time(old)));
+    assert_eq!(known.rows[0].price.as_ref().map(|price| price.rates.input), Some(1000.0));
+    core.stop().await;
+    assert!(timeout(Duration::from_millis(200), internet.accept()).await.is_err(), "nobody was asked");
+
+    std::fs::remove_file(&rules).unwrap();
+    let core = Core::start_with(&folder, env()).await;
+    past(&core).await;
+    let (mut stream, _) = timeout(Duration::from_secs(20), internet.accept()).await.expect("it is asked").unwrap();
+    let mut asked = vec![];
+    while !asked.ends_with(b"\r\n\r\n") {
+        stream.read_buf(&mut asked).await.unwrap();
+    }
+    let asked = String::from_utf8(asked).unwrap().to_lowercase();
+    assert!(asked.contains("if-none-match: \"first\""), "{asked}");
+    stream.write_all(b"HTTP/1.1 304 Not Modified\r\n\r\n").await.unwrap();
+    soon("they are of today", async || past(&core).await.pricing.updated_at > Time(old)).await;
+    let now = past(&core).await;
+    assert_eq!((&now.rows[0].price, now.pricing.models), (&known.rows[0].price, known.pricing.models));
+    core.stop().await;
+    let table: Value = serde_json::from_slice(&std::fs::read(kept).unwrap()).unwrap();
+    assert_eq!((&table["tag"], table["at"].as_i64() > Some(old)), (&json!("\"first\""), true));
+}
+
+#[tokio::test]
 async fn turns_of_an_older_boite_are_told_apart() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
@@ -154,5 +205,39 @@ async fn turns_of_an_older_boite_are_told_apart() {
     let core = Core::start(&folder).await;
     let rows = past(&core).await.rows;
     assert_eq!((rows.len(), rows[0].reported, rows[0].estimated, rows[0].usage.input_tokens), (1, 2, 1, 3));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_is_put_away_still_counts_and_what_was_private_never_did() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let secret = core.incognito("echo").await.id;
+    core.turn(secret, "nobody may know").await;
+    assert_eq!(past(&core).await.incognito.input_tokens, 3);
+    core.call::<Remove>(ThreadParams { thread_id: secret }).await;
+    assert!(past(&core).await.rows.is_empty());
+
+    let thread = core.thread(&folder).await;
+    core.turn(thread.id, "one two").await;
+    let phone = paired(&core).await;
+    let edges = || vec![Time(0), Time(Time::now().0 + 86_400_000)];
+    let asked = |project_id| HistoryParams { edges: edges(), provider_id: None, project_id };
+    let before = phone.call::<History>(&asked(None)).await.unwrap();
+    assert_eq!((before.threads.len(), before.projects.len()), (1, 1));
+
+    // The owner puts the project away: it still counts, for them by its name, and for a phone in the sum alone.
+    core.ask::<projects::Remove>(json!({ "projectId": thread.project_id })).await;
+    let owner = past(&core).await;
+    assert_eq!((owner.projects[0].removed, owner.projects[0].turns, owner.threads.len()), (true, 1, 1));
+    let hidden = phone.call::<History>(&asked(None)).await.unwrap();
+    assert_eq!((json!(hidden.rows), hidden.threads.len(), hidden.projects.len()), (json!(before.rows), 0, 0));
+    assert!(phone.call::<History>(&asked(Some(thread.project_id))).await.unwrap().rows.is_empty());
+    let of = api::usage::ThreadParams { thread_id: thread.id, edges: edges(), provider_id: None };
+    assert!(phone.call::<OfThread>(&of).await.is_err(), "it does not see that conversation");
+
+    core.ask::<projects::Add>(json!({ "path": thread.cwd })).await;
+    let back = phone.call::<History>(&asked(None)).await.unwrap();
+    assert_eq!((json!(back.rows), back.threads.len(), back.projects.len()), (json!(before.rows), 1, 1));
     core.stop().await;
 }
