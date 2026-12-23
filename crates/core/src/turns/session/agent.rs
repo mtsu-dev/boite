@@ -14,7 +14,7 @@ use crate::{
         active,
         alone::slip_letters,
         ends::{Again, End},
-        live, pause, review_loss,
+        left, live, pause, review_loss,
         run::Run,
     },
     words,
@@ -99,7 +99,10 @@ impl Agent {
                 ..Spec::default()
             };
             let codec_now = codec.save();
-            let run = Run::new(&tx.get(thread)?, child, token::hash(&token), protocol, session, &env, codec_now);
+            let next = active(tx, thread)?.into_iter().next();
+            let its = left::session(tx, &about, next.as_ref())?;
+            let run =
+                Run::new(&about, its.generation, child, token::hash(&token), (protocol, session, &env), codec_now);
             // The journal knows the process before there is one, so no core can lose sight of it.
             tx.put(&run)?;
             Ok(Some((run, codec, spec)))
@@ -164,8 +167,14 @@ impl Agent {
             let mut out = Out::default();
             let thread = tx.get::<Thread>(run.thread)?;
             // Put away, without its folder, or gone back to before what this one knows.
-            let moved = thread.session_generation != run.generation;
+            let next = active(tx, run.thread)?.into_iter().next();
+            let its = left::session(tx, &thread, next.as_ref())?;
+            let moved = run.turn.is_none() && its.generation != run.generation;
             full = full || thread.archived || moves::is_locked(&thread) || thread.worktree_removed.is_some() || moved;
+            if moved && run.account != Some(thread.account_id) {
+                // Nobody would hear how it went.
+                background::cancel(tx, run.thread, &mut run.background)?;
+            }
             let rests = run.turn.is_none() && run.background.is_empty();
             // The update waits for a turn that began before it.
             full = full || rests && updates::is_held(tx.app, &thread.provider_id) && !is_waiting(tx, run.thread)?;

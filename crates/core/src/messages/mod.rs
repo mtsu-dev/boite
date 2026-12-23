@@ -7,15 +7,17 @@ mod light;
 mod moves;
 pub mod pages;
 mod stopped;
+mod told;
 
-pub use history::{excerpt, so_far};
+pub use history::{excerpt, fits, so_far};
 pub use moves::{copy_through, move_from, remove_all};
 pub use stopped::is_command;
+pub use told::{handover, prompt, request};
 
 use crate::{
-    attachments, brain,
+    attachments,
     error::{Error, Result},
-    goals, letters, origin,
+    letters,
     router::Routes,
     steps,
     store::{Db, Tx, View},
@@ -28,8 +30,7 @@ use api::{
         PartParams, Role, Started, Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput, ToolOutputAnswer,
         ToolParams, ToolPart,
     },
-    threads::Thread,
-    turns::{Handover, Operation, Turn},
+    turns::{Operation, Turn},
 };
 use rusqlite::{Params, ToSql};
 use serde::de::DeserializeOwned;
@@ -299,37 +300,6 @@ pub fn sent(text: String, attachments: Vec<Attachment>) -> Vec<Part> {
         Kind::File => Part::File(File { mime_type, data, name, source: None, outline: outline() }),
     });
     std::iter::once(Part::from(text)).chain(attached).collect()
-}
-
-/// What an agent is told for a turn: the prompt, after what was said before when it knows nothing of it.
-pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
-    let message = opening(tx, turn)?;
-    let ((mut text, mut attachments), head) = (said(tx, message)?, head(tx, message)?);
-    if let Some(own) = activity_of(tx, turn)?.filter(|_| head.role == Role::User) {
-        text = goals::told(own, &text);
-    }
-    let is_new = tx.get::<Thread>(head.thread_id)?.session_id.is_none();
-    text = brain::expand(tx, head.thread_id, text)?;
-    let is_command = is_command(&text);
-    if !is_command {
-        text = crate::moves::note(tx, message)? + &origin::note(tx, message, is_new)? + &text;
-    }
-    if is_new {
-        text = history::tell(tx, head.thread_id, message, text)?;
-    } else if !is_command {
-        (text, attachments) = stopped::recall(tx, head.thread_id, message, text, attachments)?;
-    }
-    Ok((text, attachments))
-}
-
-/// What a turn has an agent told that knows nothing of its conversation.
-pub fn handover(tx: &Tx, turn: TurnId) -> Result<Option<Handover>> {
-    let message = opening(tx, turn)?;
-    let thread = head(tx, message)?.thread_id;
-    if tx.get::<Thread>(thread)?.session_id.is_some() {
-        return Ok(None);
-    }
-    Ok(so_far(tx, thread, message)?.map(|(_, handover)| handover))
 }
 
 /// The message a turn begins with.

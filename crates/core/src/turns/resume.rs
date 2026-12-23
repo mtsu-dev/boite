@@ -10,7 +10,7 @@ use super::{
     begin::can_run,
     check,
     ends::{self, Again, End, can_resume},
-    last, limited, made, new_turn, opening, pump, remember, run, say, tell,
+    last, left, limited, made, new_turn, opening, pump, remember, run, say, switched, tell,
 };
 use crate::{
     accounts, background,
@@ -131,6 +131,9 @@ pub fn wait_for_room(tx: &mut Tx, turn: &Turn, refusal: &str) -> Result<bool> {
 pub fn tell_again(tx: &mut Tx, turn: &Turn) -> Result<bool> {
     let thread = turn.thread_id;
     log!("{thread}: its agent no longer has the conversation");
+    if left::session(tx, &tx.get(thread)?, Some(turn))?.elsewhere {
+        return Ok(false);
+    }
     let was_told = Trouble::of(tx, thread)?.told_again;
     note(tx, thread, |trouble| trouble.told_again = true)?;
     lose_session(tx, thread)?;
@@ -142,6 +145,10 @@ pub fn tell_again(tx: &mut Tx, turn: &Turn) -> Result<bool> {
     let command = opening(tx, turn)?;
     tell(tx, thread, &command)?;
     messages::added(tx, turn.id)?.into_iter().try_for_each(|message| add(tx, thread, message))?;
+    if turn.switched.is_some() {
+        // It was to go on where its account left, and is told all of it now.
+        switched::say_again(tx, turn.id, None)?;
+    }
     Ok(true)
 }
 
@@ -221,7 +228,7 @@ pub fn take_up(tx: &mut Tx, thread: &Thread, cut: &Turn, lead: &str, label: &str
     let mut parts = vec![Part::Text(Text { activity, ..labelled(lead.into(), label) })];
     // The agent of a turn that never answered may not have heard what it was for.
     if !messages::answered(tx, cut.id)? {
-        let (mut text, mut attachments) = messages::prompt(tx, cut.id)?;
+        let (mut text, mut attachments) = messages::request(tx, cut.id)?;
         for message in messages::added(tx, cut.id)? {
             let (more, files) = messages::said(tx, message)?;
             text += &format!("\n\n{more}");

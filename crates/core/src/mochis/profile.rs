@@ -253,6 +253,7 @@ pub fn rewrite(tx: &mut Tx, mut mochi: Mochi, own: Draft, config: Option<Config>
             effort: moves.as_ref().map(|to| to.effort.clone()),
             speed: None,
             permission_mode: moves.as_ref().map(|to| to.permission_mode),
+            require_saved_session: false,
         };
         threads::update(tx, change)?;
     }

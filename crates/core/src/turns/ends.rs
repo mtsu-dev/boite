@@ -11,7 +11,7 @@ use super::{
     active, add,
     after::{Cause, go_on_after},
     alone::read_letters,
-    compact, has_running, limited, live, new_turn, pause, pump, resume,
+    compact, has_running, left, limited, live, new_turn, pause, pump, resume,
 };
 use crate::{
     accounts::{set_status, signed_out},
@@ -133,6 +133,7 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
     secrets::turn_over(tx, &turn)?;
     pause::forget(tx, turn.id)?;
     live::forget(tx, turn.id)?;
+    left::answered(tx, &turn, status)?;
     background::turn_over(tx, &turn, status == TurnStatus::Done)?;
     if turn.started_at.is_some() {
         asks::withdraw(tx, thread, None)?;

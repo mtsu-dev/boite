@@ -9,6 +9,7 @@ mod alone;
 mod begin;
 mod compact;
 mod ends;
+mod left;
 mod limited;
 mod live;
 mod now;
@@ -27,6 +28,7 @@ pub use ahead::{Ahead, changed, show};
 pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
 pub use begin::{begin_waiting, let_go, pump};
 pub use compact::due as compact_if_full;
+pub use left::{can_come_back, kept, moves, session as session_of};
 pub use limited::{forget_limits, freed, moved};
 pub use live::chosen;
 pub use now::{
@@ -306,7 +308,9 @@ fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
     let thread = tx.get::<Thread>(asked.thread_id)?;
     check(tx, &thread, asked.expected_selection_version)?;
     let turn = tx.get::<Turn>(asked.turn_id)?;
-    if turn.status != TurnStatus::Running {
+    // What a person chose since is for the next one, and so is what they say.
+    let is_for_it = turn.execution.selection_version == thread.selection_version;
+    if turn.status != TurnStatus::Running || !is_for_it {
         return Ok(Steered { accepted: false });
     }
     let from = origin::here(tx);

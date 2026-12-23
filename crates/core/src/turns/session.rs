@@ -10,7 +10,7 @@ mod due;
 use super::{
     Turn, active,
     ends::{Again, End, end},
-    execution, opening, pause,
+    execution, left, opening, pause,
     resume::lose_session,
     run::Run,
     running, stop_all, work_lost,
@@ -161,6 +161,7 @@ fn is_waiting(db: &Db, thread: ThreadId) -> Result<bool> {
 fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, Env)> {
     let thread = db.get::<Thread>(thread)?;
     let turn = active(db, thread.id)?.into_iter().next();
+    let its = left::session(db, &thread, turn.as_ref())?;
     let execution = turn.map_or_else(|| execution(&thread), |turn| turn.execution);
     let account = db.get::<Account>(execution.account_id)?;
     let (private, instructions) = (thread.is_private(), guide::instructions(app, db, &thread)?);
@@ -171,8 +172,8 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
         effort: execution.effort,
         speed: execution.speed,
         permission_mode: execution.permission_mode,
-        resume: thread.session_id,
-        resume_at: thread.session_resume_at,
+        resume: its.session,
+        resume_at: its.resume_at,
         instructions,
         private,
         context: thread.context_mode,

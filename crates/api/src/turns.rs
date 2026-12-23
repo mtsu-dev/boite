@@ -76,6 +76,8 @@ pub enum Given {
     /// A new session, which knew nothing.
     #[default]
     Fresh,
+    /// The one its account left, which knew all but this.
+    Resumed,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

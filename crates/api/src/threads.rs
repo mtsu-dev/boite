@@ -198,6 +198,9 @@ pub struct UpdateParams {
     pub speed: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "none")]
     pub permission_mode: Option<PermissionMode>,
+    /// Refuses to move to an account that would have to be told the whole conversation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub require_saved_session: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

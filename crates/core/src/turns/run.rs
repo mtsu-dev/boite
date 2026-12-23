@@ -3,12 +3,14 @@
 //! A [`Run`] is an agent process at work in a conversation, and how far the journal has followed it. Its row is saved
 //! in the same change as what it wrote, so the next core goes on from the very byte where this one stopped.
 
+mod memory;
 mod writing;
 
 use super::{
     alone,
     ends::{End, end, give_back},
-    last_begun,
+    last_begun, left,
+    resume::lose_session,
 };
 use crate::{
     asks, background,
@@ -20,16 +22,14 @@ use crate::{
     threads::{self, Slash},
     token,
 };
-use agents::{Cached, Codec, Env, Event, Out, Outcome, Protocol, Session};
+use agents::{Cached, Codec, Env, Event, Failure, Out, Outcome, Protocol, Session};
 use api::{
     AccountId, ThreadId, Time, TurnId,
     accounts::Account,
     branches::Checkpoint,
     close,
     messages::ToolStatus,
-    threads::{
-        BackgroundRecord, CacheSource, CommandsChanged, Context, Phase, Progress, ProgressChanged, PromptCache, Thread,
-    },
+    threads::{BackgroundRecord, CommandsChanged, Context, Phase, Progress, ProgressChanged, Thread},
     turns::{Turn, Usage},
 };
 use host::ChildId;
@@ -50,7 +50,7 @@ pub struct Run {
     pub protocol: Protocol,
     /// The one it speaks for: that of its turn, or before any the one its conversation is on.
     #[serde(default)]
-    account: Option<AccountId>,
+    pub account: Option<AccountId>,
     /// What it was started with, except for the conversation it resumed. A prompt that wants the same can use it.
     pub session: Session,
     /// The hash of the variables it was started with, which can hold a key.
@@ -119,17 +119,16 @@ impl Row for Run {
 impl Run {
     pub fn new(
         thread: &Thread,
+        generation: u64,
         child: ChildId,
         token: String,
-        protocol: Protocol,
-        session: Session,
-        env: &Env,
+        (protocol, session, env): (Protocol, Session, &Env),
         codec: Value,
     ) -> Self {
         Self {
             thread: thread.id,
             child,
-            generation: thread.session_generation,
+            generation,
             token,
             protocol,
             account: Some(thread.account_id),
@@ -288,7 +287,7 @@ impl Run {
     fn name(&mut self, tx: &mut Tx, id: String, resume_at: Option<String>) -> Result<()> {
         let thread = tx.get::<Thread>(self.thread)?;
         if thread.session_generation != self.generation {
-            return Ok(());
+            return left::named(tx, self.thread, self.generation, id);
         }
         self.resume_at = resume_at;
         if thread.session_id.as_ref() != Some(&id) || thread.session_resume_at.is_some() {
@@ -314,58 +313,33 @@ impl Run {
         }
     }
 
-    fn show_context(&mut self, tx: &mut Tx) -> Result<()> {
-        if let Some(context) = self.context.clone().filter(|context| context.tokens != self.context_shown) {
-            self.context_shown = context.tokens;
-            tx.edit(self.thread, |thread: &mut Thread| thread.context = Some(context))?;
-        }
-        Ok(())
-    }
-
-    /// How long the provider keeps the conversation from here, for whoever wonders whether to go on now or later.
-    fn keep_cache(&mut self, tx: &mut Tx) -> Result<()> {
-        let Some((at, life)) = self.cached.take() else { return Ok(()) };
-        let thread = tx.get::<Thread>(self.thread)?;
-        if thread.session_generation != self.generation {
-            return Ok(());
-        }
-        let read_tokens = self.usage.as_ref().map_or(0, |usage| usage.cache_read_tokens);
-        let known = thread.prompt_cache.filter(|it| it.model == thread.model && it.account_id == thread.account_id);
-        let cache = match (life, known) {
-            (Some(life), _) => PromptCache {
-                at,
-                ttl_seconds: life.seconds,
-                max_seconds: life.most,
-                source: if life.reported { CacheSource::Reported } else { CacheSource::Documented },
-                read_tokens,
-                model: thread.model,
-                account_id: thread.account_id,
-            },
-            // What was only read is kept for as long again as when it was written.
-            (None, Some(known)) => PromptCache { at, read_tokens, ..known },
-            (None, None) => return Ok(()),
-        };
-        tx.edit(self.thread, |thread: &mut Thread| thread.prompt_cache = Some(cache)).map(drop)
-    }
-
     /// The process has nothing more to say in this turn, whether it said so or not.
     pub fn end(&mut self, tx: &mut Tx, turn: TurnId, how: End) -> Result<()> {
         self.leave_calls(tx)?;
         self.writing = None;
         self.show_context(tx)?;
         self.keep_cache(tx)?;
-        if let Some((entry, session_id)) = self.resume_at.take().zip(tx.get::<Thread>(self.thread)?.session_id) {
+        let thread = tx.get::<Thread>(self.thread)?;
+        let is_here = thread.session_generation == self.generation;
+        let session = thread.session_id.filter(|_| is_here);
+        if let Some((entry, session_id)) = self.resume_at.take().zip(session) {
             tx.edit(turn, |turn: &mut Turn| turn.checkpoint = Some(Checkpoint { session_id, entry }))?;
         }
         self.background.iter_mut().for_each(|left| left.checkpoint_turn_id = Some(turn));
         // Whoever hears of this end asks what is left running.
         tx.put(&*self)?;
-        if tx.get::<Thread>(self.thread)?.archived {
+        if thread.archived {
             background::cancel(tx, self.thread, &mut self.background)?;
         }
         // However an agent takes it, one that was told to stop has stopped. It may not have heard of it yet.
         let untold = "SELECT 1 FROM commands WHERE thread = ?1 AND data = '\"Interrupt\"'";
         let stops = self.interrupted || tx.one::<i64>(untold, [self.thread])?.is_some();
+        if stops
+            && is_here
+            && let End::Said(Outcome::Failed { why: Failure::Lost, .. }) = how
+        {
+            lose_session(tx, self.thread)?;
+        }
         let how = match how {
             End::Said(Outcome::Failed { .. }) | End::Cut { .. } if stops => End::Said(Outcome::Stopped),
             how => how,
