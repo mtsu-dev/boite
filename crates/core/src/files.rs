@@ -63,7 +63,7 @@ pub fn routes(routes: &mut Routes) {
         })
     });
     routes.call::<ListChanged, _>(|ctx, params| {
-        looking(ctx, params.thread_id, move |cwd, _| edits::changes(ctx.app, params.thread_id, cwd))
+        looking(ctx, params.thread_id, move |cwd, reader| edits::changes(ctx.app, reader, params.thread_id, cwd))
     });
     routes.call::<ChangeDiff, _>(|ctx, FileParams { thread_id, path }| {
         looking(ctx, thread_id, move |cwd, reader| edits::diff(ctx.app, reader, thread_id, cwd, &path))

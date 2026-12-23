@@ -158,7 +158,8 @@ async fn codex_edits_asks_and_changes_its_ways() {
     core.done(turn.id).await;
     let [edit] = &tools(core.parts(thread.id).await)[..] else { panic!("one card") };
     assert_eq!((&*edit.name, edit.status), ("ApplyPatch", ToolStatus::Done));
-    assert_eq!(edit.input["changes"][0]["diff"], "one\n");
+    let changed = core.ask::<api::files::ListChanged>(json!({ "threadId": thread.id })).await.changes;
+    assert_eq!(changed.iter().map(|it| (&*it.path, it.additions)).collect::<Vec<_>>(), [("a.txt", Some(1))]);
     assert_eq!(fs::read_to_string(set.folder.path().join("project/a.txt")).unwrap(), "one\n");
 
     let process = set.folder.agent();

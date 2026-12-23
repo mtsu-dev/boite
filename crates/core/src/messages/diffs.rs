@@ -22,7 +22,7 @@ pub fn only(mut call: Tool) -> Tool {
 
 /// The edit that the input of a call is, when it says it in words of its own. A command that happens to name a file is
 /// none.
-fn edited(input: &Value) -> Option<Document> {
+pub fn edited(input: &Value) -> Option<Document> {
     let text = |name: &str| input.get(name)?.as_str().map(String::from);
     if input.get("command").or(input.get("cmd")).is_some() {
         return None;

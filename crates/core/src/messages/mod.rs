@@ -12,6 +12,7 @@ mod shown;
 mod stopped;
 mod told;
 
+pub use diffs::edited;
 pub use history::{excerpt, fits, so_far};
 pub use moves::{copy_through, move_from, remove_all, remove_former};
 pub use shown::{live, show, written};
