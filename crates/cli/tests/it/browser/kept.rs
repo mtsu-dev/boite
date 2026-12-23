@@ -115,7 +115,7 @@ async fn a_screenshot_of_a_sharp_screen_is_as_large_as_the_page_and_true() {
     let Some(core) = start_with(&folder, [("BOITE_BROWSER", sharp.display().to_string())]).await else { return };
     let typed = Typed { folder: &folder, thread: core.thread(&folder).await.id };
     typed.say(&["open", "-q", &format!("{}/glass", serve())]).await;
-    typed.say(&["resize", "300", "200"]).await;
+    typed.say(&["resize", "300", "240"]).await;
     typed.say(&["screenshot", "page.png"]).await;
     let taken = BASE64_STANDARD.encode(std::fs::read(folder.path().join("page.png")).unwrap());
     let read = format!(
@@ -126,6 +126,6 @@ async fn a_screenshot_of_a_sharp_screen_is_as_large_as_the_page_and_true() {
            return [devicePixelRatio, taken.width, taken.height, red < 50, green > 200].join();
          }})"
     );
-    assert_eq!(typed.say(&["eval", &read]).await, "2,300,200,true,true");
+    assert_eq!(typed.say(&["eval", &read]).await, "2,300,240,true,true");
     core.stop().await;
 }
