@@ -153,7 +153,8 @@ async fn each_command_is_a_tool_and_a_person_allows_each_program() {
     core.finished(turn.id).await;
     holds(&core.last_words(thread).await, &["Codex Computer Use click failed: the owner declined the approval card"]);
 
-    let why = core.refused::<ComputerUse>(asks(thread, "scroll", json!({ "app": "A", "direction": "sideways" }))).await;
+    let sideways = json!({ "app": "A", "element_index": "1", "direction": "sideways" });
+    let why = core.refused::<ComputerUse>(asks(thread, "scroll", sideways)).await;
     assert_eq!(why.code, code::INVALID_PARAMS);
     assert!(why.message.contains("arguments.direction"), "{}", why.message);
     assert_eq!(acting(&core, thread).await.unwrap().calls, 7);

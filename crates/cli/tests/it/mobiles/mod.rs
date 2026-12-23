@@ -203,9 +203,10 @@ async fn an_agent_starts_an_emulator_and_a_person_watches_it() {
     holds(&ran(&mut core, thread, "tap 12 34").await, &["ok: tap on Pixel_8\n"]);
     ran(&mut core, thread, "swipe 50 200 50 40 Pixel_8").await;
     ran(&mut core, thread, "key left").await;
-    ran(&mut core, thread, "type \"it's me\"").await;
+    ran(&mut core, thread, "type ok").await;
+    core.ask::<Input>(act(thread, EMULATOR, json!({ "kind": "text", "text": "it's me" }))).await;
     holds(&ran(&mut core, thread, "key menu").await, &["device key must be one of back, home, recents, enter,"]);
-    for call in ["tap 12 34", "swipe 50 200 50 40 300", "keyevent 21", r"text 'it'\''s%sme'"] {
+    for call in ["tap 12 34", "swipe 50 200 50 40 300", "keyevent 21", "text 'ok'", r"text 'it'\''s%sme'"] {
         let call = format!("adb -s emulator-5554 shell input {call}");
         assert!(sdk.was_called(&call), "{call} is not in {:#?}", sdk.calls());
     }
