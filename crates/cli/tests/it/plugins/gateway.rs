@@ -116,8 +116,11 @@ async fn becomes(core: &Core, status: &str) -> Value {
     state().await
 }
 
-/// Has the list of a core offer it at this version.
+/// Has the list of a core offer it at this version. The port of Douane is taken, be it by the one of whoever runs this:
+/// a gateway of one test would have it otherwise, and another as soon as that one ends.
 pub fn listed(folder: &Folder, internet: &Internet, version: &str) -> (&'static str, String) {
+    static TAKEN: LazyLock<Option<TcpListener>> = LazyLock::new(|| TcpListener::bind("127.0.0.1:8787").ok());
+    LazyLock::force(&TAKEN);
     let (address, program) = (format!("dl.test/{version}"), gateway(version));
     internet.put(&address, &*program);
     let mut listed = shipped("douane", version, &address, &program);
@@ -126,15 +129,8 @@ pub fn listed(folder: &Folder, internet: &Internet, version: &str) -> (&'static 
     ("BOITE_RECOMMENDED", folder.path().join("list.json").to_str().unwrap().to_string())
 }
 
-/// Has the port of Douane be taken for as long as any test here runs, be it by the one of whoever runs them.
-fn take_port() {
-    static TAKEN: LazyLock<Option<TcpListener>> = LazyLock::new(|| TcpListener::bind("127.0.0.1:8787").ok());
-    LazyLock::force(&TAKEN);
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_gateway_serves_the_agents_of_this_machine() {
-    take_port();
     let (folder, internet) = (Folder::new(), Internet::new().await);
     let list = |version: &str| listed(&folder, &internet, version);
     let own = list("1.0.0");
@@ -202,7 +198,6 @@ async fn a_gateway_serves_the_agents_of_this_machine() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_logins_of_this_machine_move_into_it() {
-    take_port();
     let (folder, internet) = (Folder::new(), Internet::new().await);
     let own = listed(&folder, &internet, "1.0.0");
     let place = |name: &str| folder.path().join(name).to_str().unwrap().to_string();
