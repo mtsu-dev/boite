@@ -3,14 +3,15 @@
 //! It is told nothing but what every agent is told as it begins, and [answered](Begun::hear) until it only waits for a
 //! prompt. No conversation has it yet: a core that is cut off leaves it to the next one, which ends it.
 
-use super::{agent::token_of, outfit};
+use super::outfit;
 use crate::{
-    App, agent,
+    App,
+    agent::{self, door},
     error::{Result, log},
     memory, processes,
     providers::updates,
     settings::settings,
-    store::Db,
+    store::Tx,
     turns::execution,
 };
 use agents::{Codec, Env, Out, Protocol, Session, TOKEN};
@@ -37,6 +38,8 @@ type Wanted = (Protocol, Session, Env);
 /// An agent as it begins.
 pub struct Begun {
     pub id: ChildId,
+    /// What it speaks to this core with.
+    pub token: String,
     /// Its process, or what to start.
     pub child: Result<Child, Spec>,
     /// Its program, and all it is started with.
@@ -54,23 +57,24 @@ pub struct Begun {
 }
 
 impl Begun {
-    pub fn new(app: &App, db: &Db, thread: ThreadId, (protocol, session, env): &Wanted) -> Result<Self> {
+    pub fn new(app: &App, tx: &mut Tx, thread: ThreadId, (protocol, session, env): &Wanted) -> Result<Self> {
         let mut out = Out::default();
         let codec = protocol.open(session, &mut out);
         let launch = protocol.launch(session);
-        let id = Host::new_child()?;
+        let (id, token) = (Host::new_child()?, door::open(tx, thread)?);
         let spec = Spec {
             program: launch.program,
             args: launch.args,
-            env: agent::env(app, thread, &token_of(app, id), [launch.env, env.clone()].concat())?,
+            env: agent::env(app, thread, &token, [launch.env, env.clone()].concat())?,
             cwd: session.cwd.clone(),
-            memory: memory::quota(&settings(db)?),
+            memory: memory::quota(&settings(tx)?),
             ..Spec::default()
         };
         let line = [std::slice::from_ref(&spec.program), &spec.args].concat().join(" ");
         let program = (spec.program.clone(), line);
         Ok(Self {
             id,
+            token,
             child: Err(spec),
             program,
             codec,
@@ -93,15 +97,15 @@ impl Begun {
             self.codec.line(&app.secrets.known.over(&String::from_utf8_lossy(line)), &mut self.out);
         }
         self.read += lines.len() as u64;
-        self.tell(app);
+        self.tell();
     }
 
-    fn tell(&mut self, app: &App) {
+    fn tell(&mut self) {
         let words = take(&mut self.out.stdin);
         if let Ok(child) = &mut self.child
             && !words.is_empty()
         {
-            child.write(words.replace(TOKEN, &token_of(app, self.id)));
+            child.write(words.replace(TOKEN, &self.token));
             self.told += &words;
         }
     }
@@ -179,22 +183,22 @@ fn is_over(output: &Output) -> bool {
 
 /// Starts the agent of a conversation that is not there yet, if it can do without this core for now.
 pub fn start(app: &'static App, thread: &Thread) -> Result<()> {
-    let begun = app.read(|view| {
+    let begun = app.write(|tx| {
         let runs = app.providers.get(&thread.provider_id)?.runnable().is_ok();
         if !runs || updates::is_held(app, &thread.provider_id) {
             return Ok(None);
         }
-        let wanted = outfit(app, view, thread.clone(), execution(thread), (None, None))?;
+        let wanted = outfit(app, tx, thread.clone(), execution(thread), (None, None))?;
         // It would ask this core for its tools at once, which knows no such agent.
         if !wanted.1.servers.is_empty() {
             return Ok(None);
         }
-        Ok(Some((Begun::new(app, view, thread.id, &wanted)?, wanted)))
+        Ok(Some((Begun::new(app, tx, thread.id, &wanted)?, wanted)))
     })?;
     let Some((mut begun, wanted)) = begun else { return Ok(()) };
     if let Err(spec) = begun.child {
         begun.child = Ok(app.host.spawn(begun.id, spec));
-        begun.tell(app);
+        begun.tell();
     }
     let mut warm = app.warm.lock();
     warm.insert(thread.id, Warm { wanted, begun, _ear: Ear::new(app, thread.id) });
@@ -220,7 +224,14 @@ pub async fn discard(app: &'static App, thread: ThreadId) {
     let Some(warm) = take_one(app, thread) else { return };
     let pid = warm.begun.pid();
     warm.discard().await;
-    if let Some(Err(error)) = pid.map(|pid| app.write(|tx| processes::gone(tx, thread, pid))) {
+    let gone = app.write(|tx| {
+        // Without its conversation, nobody has a token to speak with.
+        if tx.find::<Thread>(thread)?.is_none() {
+            door::close(tx, thread)?;
+        }
+        pid.map_or(Ok(()), |pid| processes::gone(tx, thread, pid))
+    });
+    if let Err(error) = gone {
         log!("{thread}: {error:?}");
     }
 }

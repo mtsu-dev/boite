@@ -3,6 +3,7 @@
 
 use crate::{
     App,
+    agent::door,
     error::{Error, Result, log, refuse},
     incognito, projects,
     store::{Db, Document, Tx},
@@ -119,9 +120,10 @@ impl Place {
 
 /// What a core that stopped had made for conversations that never came to be.
 pub fn sweep(app: &'static App) -> Result<()> {
-    let left = app.read(|view| {
-        let ids = Option::<Place>::ids(view)?;
-        ids.into_iter().map(|id| Option::<Place>::of(view, id)).collect::<Result<Vec<_>>>()
+    let left = app.write(|tx| {
+        door::sweep(tx)?;
+        let ids = Option::<Place>::ids(tx)?;
+        ids.into_iter().map(|id| Option::<Place>::of(tx, id)).collect::<Result<Vec<_>>>()
     })?;
     tokio::spawn(async move {
         for place in left.into_iter().flatten() {

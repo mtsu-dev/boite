@@ -28,7 +28,6 @@ use api::{
     AccountId, ThreadId, Time, TurnId,
     accounts::Account,
     branches::Checkpoint,
-    close,
     messages::{Artifact, ToolStatus},
     threads::{BackgroundRecord, CommandsChanged, Context, Phase, Progress, ProgressChanged, Thread},
     turns::{Turn, Usage},
@@ -45,9 +44,6 @@ pub struct Run {
     pub child: ChildId,
     /// Of its conversation as it started. One that went back since has nothing more to hear from it.
     pub generation: u64,
-    /// The hash of the token it speaks to this core with.
-    #[serde(default)]
-    pub token: String,
     pub protocol: Protocol,
     /// The one it speaks for: that of its turn, or before any the one its conversation is on.
     #[serde(default)]
@@ -131,7 +127,6 @@ impl Run {
         thread: &Thread,
         generation: u64,
         child: ChildId,
-        token: String,
         (protocol, session, env): (Protocol, Session, &Env),
         codec: Value,
     ) -> Self {
@@ -139,7 +134,6 @@ impl Run {
             thread: thread.id,
             child,
             generation,
-            token,
             protocol,
             account: Some(thread.account_id),
             session: Session { resume: None, resume_at: None, ..session },
@@ -371,15 +365,12 @@ impl Run {
         end(tx, turn, how, self.usage.take())
     }
 
-    /// The process is over: nobody speaks with its token any more.
+    /// The process is over.
     pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-        if let Some(key) = tx.one::<String>("SELECT coalesce(token, '') FROM runs WHERE id = ?1", [thread])? {
+        if tx.one::<i64>("SELECT 1 FROM runs WHERE id = ?1", [thread])?.is_some() {
             tx.remove::<Self>(thread)?;
             processes::note(tx, thread, &[])?;
-            tx.then(move |app| {
-                app.hub.lock().dismiss(&key, close::UNAUTHORIZED, "The agent that had this token is gone.");
-                app.providers.ended.notify_waiters();
-            });
+            tx.then(|app| app.providers.ended.notify_waiters());
         }
         Ok(())
     }

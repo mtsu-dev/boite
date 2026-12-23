@@ -131,6 +131,8 @@ async fn an_agent_starts_while_its_first_message_is_written() {
     core.ask::<Release>(json!({ "preparationId": "with-a-third" })).await;
     assert!(at_work(&third).is_empty() && !third.exists(), "gone by the time it is said");
     assert_eq!(running(&core, hidden).await, 0);
+    let doors = folder.journal().query_row("SELECT count(*) FROM doors", [], |row| row.get(0));
+    assert_eq!(doors, Ok(2), "nobody speaks for a conversation that never came to be");
     core.stop().await;
 }
 

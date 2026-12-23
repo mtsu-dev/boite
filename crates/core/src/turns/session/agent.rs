@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     App, accounts,
+    agent::door,
     artifacts::answers,
     attachments, background, drafts,
     error::{Error, Result},
@@ -15,14 +16,13 @@ use crate::{
     providers::updates,
     secrets::mask::Mask,
     store::Tx,
-    token,
     turns::{active, alone::slip_letters, left, live, pause, run::Run},
     words,
 };
 use agents::{Codec, Command, Event, Out, TOKEN};
 use api::{ThreadId, threads::Thread, turns::ToolCompleted};
 use bytes::{Bytes, BytesMut};
-use host::{Child, ChildId, Exit, Output, Status};
+use host::{Child, Exit, Output, Status};
 use std::mem::{replace, take};
 use tokio::time::Instant;
 
@@ -34,6 +34,8 @@ pub struct Agent {
     pub app: &'static App,
     pub run: Run,
     pub child: Child,
+    /// What it speaks to this core with.
+    token: String,
     /// Its process, once there is one, and until then the program and all it is started with.
     pub(super) process: Result<u32, (String, String)>,
     pub(super) codec: Box<dyn Codec>,
@@ -88,10 +90,10 @@ impl Agent {
                 Some(warm) => warm.begun,
                 None => Begun::new(app, tx, thread, &wanted)?,
             };
-            let ((protocol, session, env), token) = (wanted, token::hash(token_of(app, begun.id)));
+            let (protocol, session, env) = wanted;
             let (about, next) = (tx.get(thread)?, active(tx, thread)?.into_iter().next());
             let generation = left::session(tx, &about, next.as_ref())?.generation;
-            let mut run = Run::new(&about, generation, begun.id, token, (protocol, session, &env), begun.codec.save());
+            let mut run = Run::new(&about, generation, begun.id, (protocol, session, &env), begun.codec.save());
             (run.written, run.unsure, run.read) = (begun.told.len() as u64, begun.told.clone(), begun.read);
             // It will not say again what it said before it had a conversation.
             take(&mut begun.out.events).into_iter().try_for_each(|event| run.apply(tx, event))?;
@@ -104,7 +106,7 @@ impl Agent {
         }
         let Some((run, begun)) = started? else { return Ok(None) };
         let child = begun.child.unwrap_or_else(|spec| app.host.spawn(run.child, spec));
-        let mut agent = Self::new(app, run, child, Err(begun.program), begun.codec);
+        let mut agent = Self::new(app, run, child, begun.token, Err(begun.program), begun.codec);
         (agent.unread, agent.line) = (begun.said, begun.line);
         agent.commit(|_, _, _| Ok(begun.out))?;
         Ok(Some(agent))
@@ -113,12 +115,15 @@ impl Agent {
     /// Takes back a process the last core started.
     pub fn adopt(app: &'static App, mut run: Run, status: Status) -> Result<Self> {
         let codec = run.protocol.resume(take(&mut run.codec))?;
-        app.write(|tx| run.recall(tx))?;
+        let token = app.write(|tx| {
+            run.recall(tx)?;
+            door::open(tx, run.thread)
+        })?;
         let mut child = app.host.adopt(run.child, run.read, status.received);
         let missing = run.written.saturating_sub(status.received) as usize;
         let unsaid = &run.unsure[run.unsure.len().saturating_sub(missing)..];
-        child.write(unsaid.replace(TOKEN, &token_of(app, run.child)));
-        let mut agent = Self::new(app, run, child, Ok(status.pid), codec);
+        child.write(unsaid.replace(TOKEN, &token));
+        let mut agent = Self::new(app, run, child, token, Ok(status.pid), codec);
         agent.acked = agent.run.read;
         if status.closed {
             agent.close();
@@ -130,6 +135,7 @@ impl Agent {
         app: &'static App,
         run: Run,
         child: Child,
+        token: String,
         process: Result<u32, (String, String)>,
         codec: Box<dyn Codec>,
     ) -> Self {
@@ -137,6 +143,7 @@ impl Agent {
             app,
             run,
             child,
+            token,
             process,
             codec,
             unread: vec![],
@@ -339,7 +346,7 @@ impl Agent {
             Ok((save, stdin))
         })?;
         if !stdin.is_empty() {
-            self.child.write(stdin.replace(TOKEN, &token_of(app, self.run.child)));
+            self.child.write(stdin.replace(TOKEN, &self.token));
         }
         if saved {
             self.acked = self.run.read;
@@ -347,9 +354,4 @@ impl Agent {
         }
         self.settle()
     }
-}
-
-/// The token of an agent, which any core of this folder finds again without having kept it.
-pub fn token_of(app: &App, child: ChildId) -> String {
-    token::hash(app.keys.sign(&format!("agent {child}")))
 }
