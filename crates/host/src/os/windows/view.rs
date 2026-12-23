@@ -310,6 +310,10 @@ mod tests {
             assert_eq!(picture.pixels.len(), (picture.width * picture.height * 3) as usize);
 
             let mut view = View::open(window.id).unwrap();
+            // The system refuses to follow what no screen shows, so the window draws itself.
+            assert!(view.frames.is_none());
+            let drawn = view.picture().unwrap();
+            assert_eq!((drawn.width, drawn.height, drawn.is_black()), (window.width, window.height, false));
             // SAFETY: the same.
             unsafe { ShowWindow(id, SW_SHOWMINNOACTIVE) };
             assert_eq!(view.picture().err(), Some(Trouble::Minimized));

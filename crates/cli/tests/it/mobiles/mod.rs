@@ -2,6 +2,7 @@
 //! runs on the device.
 
 mod films;
+mod real;
 #[cfg(target_os = "macos")]
 mod simulators;
 

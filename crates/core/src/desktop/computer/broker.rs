@@ -16,7 +16,7 @@ use host::{
     computer::{Found, Parts},
 };
 use serde_json::{Map, Value, json};
-use std::{collections::VecDeque, fs, path::PathBuf, time::Duration};
+use std::{collections::VecDeque, fs, mem::take, path::PathBuf, time::Duration};
 use tokio::time::{Instant, timeout, timeout_at};
 
 /// How long it has to be ready, to do what it was told, cards and all, and to give the mouse back.
@@ -68,6 +68,8 @@ pub struct Broker {
     folder: PathBuf,
     speaks: Box<dyn Speaks>,
     said: BytesMut,
+    /// How much of it has no end of a line: a picture comes in many pieces.
+    searched: usize,
     complaint: String,
     /// It has the mouse and the keyboard.
     is_used: bool,
@@ -96,8 +98,21 @@ impl Broker {
         let mut child = app.host.spawn(Host::new_child()?, spec);
         child.write(out);
         let (started_at, calls, end) = (Time::now(), 0, None);
-        let (is_ready, said, complaint, is_used, unrested) = Default::default();
-        Ok(Self { started_at, calls, end, is_ready, child, folder, speaks, said, complaint, is_used, unrested })
+        let (is_ready, said, searched, complaint, is_used, unrested) = Default::default();
+        Ok(Self {
+            started_at,
+            calls,
+            end,
+            is_ready,
+            child,
+            folder,
+            speaks,
+            said,
+            searched,
+            complaint,
+            is_used,
+            unrested,
+        })
     }
 
     pub async fn ready(&mut self) -> Result<(), String> {
@@ -127,8 +142,8 @@ impl Broker {
 
     async fn hear(&mut self) -> Result<Heard, String> {
         loop {
-            if let Some(end) = self.said.iter().position(|byte| *byte == b'\n') {
-                let line = self.said.split_to(end + 1);
+            if let Some(end) = self.said[self.searched..].iter().position(|byte| *byte == b'\n') {
+                let line = self.said.split_to(take(&mut self.searched) + end + 1);
                 let (line, mut out) = (String::from_utf8_lossy(&line), String::new());
                 let heard = if line.trim().is_empty() { Ok(None) } else { self.speaks.hear(&mut out, line.trim()) };
                 self.tell(out);
@@ -137,6 +152,7 @@ impl Broker {
                     None => continue,
                 }
             }
+            self.searched = self.said.len();
             self.read().await?;
         }
     }

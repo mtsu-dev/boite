@@ -269,12 +269,27 @@ async fn a_film_ends_with_what_shows_it() {
 }
 
 #[tokio::test]
+async fn a_film_that_begins_later_than_one_question_waits_is_not_given_up() {
+    let folder = Folder::new();
+    let (sdk, core, thread) = begun(&folder).await;
+    for _ in 0..2 {
+        assert_eq!(core.ask::<Stream>(film(thread, json!({}))).await.state, Playing::Starting);
+    }
+    let mut phone = Scrcpy::connect(&sdk, 1).await;
+    phone.begin().await;
+    until(&core, thread, Playing::Live).await;
+    assert_eq!(sdk.calls().iter().filter(|call| call.contains(" tcp:")).count(), 1, "it is the first one");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_phone_that_cannot_film_says_why_and_is_touched_through_adb() {
     let folder = Folder::new();
     let (sdk, core, thread) = begun(&folder).await;
     sdk.write("broken", "[server] ERROR: Could not create video encoder\n");
     let failed = until(&core, thread, Playing::Failed).await;
-    assert!(failed.reason.unwrap().contains("Could not create video encoder"));
+    let why = "the scrcpy server exited with code 1: [server] ERROR: Could not create video encoder";
+    assert_eq!(failed.reason.as_deref(), Some(why));
     soon("nothing leads here", async || sdk.calls().iter().any(|call| call.contains("reverse --remove"))).await;
     let tap = act(thread, PHONE, json!({ "kind": "tap", "x": 3, "y": 4 }));
     assert_eq!(core.ask::<Input>(tap).await.via, Via::Adb);

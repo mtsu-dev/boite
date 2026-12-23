@@ -8,15 +8,15 @@ use api::{
         Backend, ComputerUse, Stop,
         computer::{Did, System},
     },
-    messages::Decision,
-    permissions::Requested,
+    messages::{Decision, Part},
+    permissions::{Answer, Requested},
     threads::ThreadParams,
 };
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
 
 /// It writes down all it is told. It is slow to begin while there is a file `slow`, and `fails` says how often it does
-/// not end a turn.
+/// not end a turn. What it sees is one long line, which comes in pieces.
 const CODEX: &str = r#"
 printf '%s\n' "args $*" "home $CODEX_HOME" >> "$here/told"
 cp "$CODEX_HOME/config.toml" "$here/settings"
@@ -38,7 +38,7 @@ while IFS= read -r line; do
         *) say "{\"id\":$id,\"result\":{\"exitCode\":0}}" ;;
       esac ;;
     *'"list_apps"'*) text 'TextEdit\nCalculator' ;;
-    *'"get_app_state"'*) text '3 button Seven' ",{\"type\":\"image\",\"data\":\"$picture\",\"mimeType\":\"image/png\"}" ;;
+    *'"get_app_state"'*) printf '%200000s' ''; text '3 button Seven' ",{\"type\":\"image\",\"data\":\"$picture\",\"mimeType\":\"image/png\"}" ;;
     *'"press_key"'*) say '{"method":"turn/started","params":{}}' ;;
     *'"click"'*)
       asked=$id
@@ -188,6 +188,31 @@ async fn the_mouse_is_given_back_before_anything_else_acts() {
         assert_eq!(acts.get(3).is_some_and(|act| act.0 == "mcpServer/tool/call"), fails == "1");
         core.stop().await;
     }
+}
+
+#[tokio::test]
+async fn what_a_person_always_allows_is_asked_once() {
+    let folder = Folder::new();
+    let mac = Mac::new(&folder);
+    let (mut core, thread) = begun(&folder, mac.env(json!({}))).await;
+    let click = "/run boite desktop click --app TextEdit @3";
+    let turn = core.prompt(thread, click).await;
+    let card = core.hear::<Requested>(|_| true).await.0;
+    core.ask::<Answer>(json!({ "requestId": card.id, "decision": "allow", "always": true })).await;
+    core.finished(turn.id).await;
+    let before = core.last_words(thread).await;
+    core.turn(thread, click).await;
+    assert_eq!((core.last_words(thread).await, before.contains("clicked")), (before, true));
+    let all = core.messages(thread).await.into_iter().flat_map(|message| message.parts);
+    let cards = all.filter(|part| matches!(part.read(), Ok(Part::Permission { .. }))).count();
+    assert_eq!(cards, 1, "the first click had one");
+
+    // Another mode is another answer to what may run.
+    core.change(thread, json!({ "permissionMode": "acceptEdits" })).await;
+    let turn = core.prompt(thread, click).await;
+    core.decide(Decision::Allow).await;
+    core.finished(turn.id).await;
+    core.stop().await;
 }
 
 #[tokio::test]

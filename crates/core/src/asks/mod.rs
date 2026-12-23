@@ -235,7 +235,7 @@ fn rule(asked: &Permission, scope: Option<Scope>) -> Result<Grant> {
 /// From here on, and for what waits already.
 fn for_good(tx: &mut Tx, thread: ThreadId, rule: Grant) -> Result<()> {
     for held in tx.rows::<Held<Permission>>("WHERE thread = ?1", [thread])? {
-        if !held.is_root && !own::is_own(&held) && rule.covers(&held.asked, held.path.as_deref()) {
+        if !held.is_root && rule.covers(&held.asked, held.path.as_deref()) {
             grant(tx, &held, Decision::Allow)?;
         }
     }

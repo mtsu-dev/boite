@@ -1,7 +1,7 @@
 //! What Boite itself asks a person to allow, for something that it does for an agent. The mode of the conversation says
 //! nothing about it: a person answers, or nobody does.
 
-use super::{Held, decide, request};
+use super::{Held, always, decide, request};
 use crate::{
     App,
     error::{Result, log},
@@ -13,6 +13,7 @@ use api::{
     RequestId, ThreadId,
     messages::{Decision, Part},
     permissions::Permission,
+    threads::Thread,
 };
 use serde_json::Value;
 use std::time::Duration;
@@ -41,7 +42,8 @@ pub enum Said {
 }
 
 impl Own {
-    /// Shows a card in the turn that runs. There is none where no turn does, or where nobody would see it.
+    /// Shows a card in the turn that runs, unless the person allowed the very same for good. There is none where no turn
+    /// does, or where nobody would see it.
     pub fn ask(
         app: &'static App,
         thread_id: ThreadId,
@@ -57,20 +59,23 @@ impl Own {
             if team::is_unattended(tx, thread_id)? {
                 return Ok(false);
             }
-            let (tool_name, now) = (tool.to_string(), tx.now);
+            let (tool_name, now, turn_id) = (tool.to_string(), tx.now, turn.id);
+            let description = Some(about.into());
+            let asked =
+                Permission { id, thread_id, turn_id, tool_name, input, description, created_at: now, folder: None };
+            if always::covers(tx, &tx.get::<Thread>(thread_id)?, &asked, None)? {
+                let _ = tell.send(Decision::Allow);
+                return Ok(true);
+            }
             let part = Part::Permission {
                 request_id: id,
-                tool_name: tool_name.clone(),
+                tool_name: asked.tool_name.clone(),
                 decision: None,
                 unanswered: None,
                 started_at: Some(now),
                 finished_at: None,
             };
-            let place = messages::card(tx, thread_id, turn.id, part)?;
-            let description = Some(about.into());
-            let turn_id = turn.id;
-            let asked =
-                Permission { id, thread_id, turn_id, tool_name, input, description, created_at: now, folder: None };
+            let place = messages::card(tx, thread_id, turn_id, part)?;
             request(tx, Held { asked, ask: format!("{MARK}{id}"), place, path: None, is_root: false })?;
             threads::count_asks(tx, thread_id)?;
             app.approvals.lock().insert(id, tell);

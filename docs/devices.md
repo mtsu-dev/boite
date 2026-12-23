@@ -118,7 +118,8 @@ sudo apt install xvfb dbus-daemon at-spi2-core openbox
 ```
 
 Windows and macOS need nothing installed. The desktop stops when the agent
-stops it, when you archive the conversation, or when Boite stops.
+stops it or when you archive the conversation. An update or a restart of Boite
+leaves it open.
 
 ### Codex Computer Use
 

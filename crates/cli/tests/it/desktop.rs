@@ -11,10 +11,12 @@ use api::{
     threads::{Archive, ArchiveParams, Thread, ThreadParams},
 };
 use std::{
+    env,
     fs::{self, File},
     os::unix::fs::PermissionsExt as _,
     path::Path,
 };
+use tokio::join;
 
 /// Whether this machine can make a desktop. A test that cannot run says so.
 pub fn is_here(more: &[&str]) -> bool {
@@ -252,5 +254,61 @@ async fn what_is_missing_is_said_with_what_brings_it() {
     let refused = core.client.call::<Run>(&asked(&thread, &["xmessage", "It is there"])).await.unwrap_err();
     assert!(refused.message.contains(&why), "{}", refused.message);
     assert!(!core.call::<Stop>(its).await.stopped && desktops(&folder) == 0);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_desktop_that_still_starts_is_stopped_as_another_is() {
+    if !is_here(&[]) {
+        return;
+    }
+    let folder = Folder::new();
+    let [bin, began, go] = ["bin", "began", "go"].map(|name| folder.path().join(name));
+    let real = host::locate("Xvfb").unwrap();
+    let late = format!(
+        "#!/bin/sh\necho $$ >> {}\nuntil [ -e {} ]; do sleep 0.02; done\nexec {} \"$@\"\n",
+        began.display(),
+        go.display(),
+        real.display()
+    );
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("Xvfb"), late).unwrap();
+    fs::set_permissions(bin.join("Xvfb"), fs::Permissions::from_mode(0o700)).unwrap();
+    let path = format!("{}:{}", bin.display(), env::var("PATH").unwrap());
+    let core = Core::start_with(&folder, [("PATH", path)]).await;
+    let thread = core.thread(&folder).await;
+    let (its, start) =
+        (ThreadParams { thread_id: thread.id }, StartParams { thread_id: thread.id, width: None, height: None });
+    let begins = async |times: usize| {
+        soon("the screen begins", async || fs::read_to_string(&began).is_ok_and(|all| all.lines().count() == times))
+            .await;
+    };
+    let goes = async || {
+        // Whoever stopped it was heard before this is answered.
+        core.call::<Status>(its).await;
+        fs::write(&go, "").unwrap();
+    };
+
+    let (started, (stopped, ())) = join!(core.client.call::<Start>(&start), async {
+        begins(1).await;
+        join!(core.call::<Stop>(its), goes())
+    });
+    assert!(started.is_ok() && stopped.stopped, "{started:?} {stopped:?}");
+    assert!(session(&core, thread.id).await.is_none() && desktops(&folder) == 0);
+
+    fs::remove_file(&go).unwrap();
+    let archive = ArchiveParams { thread_id: thread.id, archived: Some(true), only_if_idle: false };
+    let (started, _) = join!(core.client.call::<Start>(&start), async {
+        begins(2).await;
+        core.call::<Archive>(archive).await;
+        fs::write(&go, "").unwrap();
+    });
+    let refused = started.unwrap_err().message;
+    assert!(refused.contains("archived"), "{refused}");
+    soon("nothing of it is left", async || {
+        let all = fs::read_to_string(&began).unwrap();
+        desktops(&folder) == 0 && !all.lines().any(|pid| runs(pid.parse().unwrap()))
+    })
+    .await;
     core.stop().await;
 }

@@ -217,7 +217,8 @@ fn close(adb: PathBuf, serial: String, socket: String) {
 fn ended(ran: &Ran) -> String {
     let said: Vec<_> = ran.why.lines().rev().take(3).collect();
     let said = said.into_iter().rev().collect::<Vec<_>>().join(" ");
-    format!("the scrcpy server ended{}{said}", if said.is_empty() { "" } else { ": " })
+    let code = ran.code.map_or("ended".into(), |code| format!("exited with code {code}"));
+    format!("the scrcpy server {code}{}{said}", if said.is_empty() { "" } else { ": " })
 }
 
 /// What runs on the device, where `adb` can read it.

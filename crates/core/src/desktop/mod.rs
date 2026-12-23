@@ -172,10 +172,14 @@ async fn status(Ctx { app, caller, .. }: Ctx, ThreadParams { thread_id }: Thread
 }
 
 async fn stop(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<Stopped> {
-    let is_desktop = app.write(|tx| {
-        tx.get::<Thread>(thread_id)?;
-        close(tx, thread_id, |_| true)
-    })?;
+    let is_desktop = {
+        // One that still starts is no desktop yet, and would come up once this has answered.
+        let _alone = app.desktops.starts.lock(thread_id).await;
+        app.write(|tx| {
+            tx.get::<Thread>(thread_id)?;
+            close(tx, thread_id, |_| true)
+        })?
+    };
     // Nothing of it runs any more once this says so, whoever stopped it first.
     let mut ending = app.desktops.ending.subscribe();
     let is_ending = ending.borrow().contains(&thread_id);
@@ -250,7 +254,8 @@ async fn open(app: &'static App, thread: ThreadId, size: (u32, u32)) -> Result<D
         Err(_) => {
             children.into_iter().for_each(|child| app.host.discard(child));
             drop(parts);
-            fs::remove_dir_all(folder)?;
+            // On Windows a part that still ends holds it. It then goes with the next start of the core.
+            let _ = fs::remove_dir_all(folder);
         }
     }
     saved

@@ -50,7 +50,7 @@ pub struct Film {
     /// What scrcpy is told.
     tells: mpsc::UnboundedSender<Vec<u8>>,
     waits: Mutex<Waits>,
-    /// When somebody last asked for more.
+    /// Until when somebody waits for more, or did.
     asked: Mutex<Instant>,
 }
 
@@ -180,7 +180,6 @@ impl Film {
 
     /// Waits for something that is not told yet.
     async fn wait(&self, after: Option<&After>) {
-        *self.asked.lock() = Instant::now();
         let mut reel = self.reel.subscribe();
         let is_playing = reel.borrow().picture().is_some();
         let is_new = |reel: &Reel| match after {
@@ -189,8 +188,11 @@ impl Film {
             _ => reel.picture().is_some(),
         };
         let limit = if is_playing { NEWS } else { OPENING };
+        {
+            let mut asked = self.asked.lock();
+            *asked = (*asked).max(Instant::now() + limit);
+        }
         drop(timeout(limit, async { drop(reel.wait_for(is_new).await) }).await);
-        *self.asked.lock() = Instant::now();
     }
 
     fn hear(&self, said: Said) {
