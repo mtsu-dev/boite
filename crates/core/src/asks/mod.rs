@@ -79,10 +79,8 @@ pub fn routes(routes: &mut Routes) {
         if decision.is_some() && !(is_one && text.as_deref().is_none_or(str::is_empty)) {
             refuse!("A decision is answered with Go or Not yet, and nothing beside.");
         }
-        if !is_one {
-            if setting.is_some() || agent_setting.is_some() {
-                refuse!("What becomes of a setting is not said here: change it, or refuse to.");
-            }
+        if !is_one && (setting.is_some() || agent_setting.is_some()) {
+            refuse!("What becomes of a setting is not said here: change it, or refuse to.");
         }
         answer(tx, given.question_id, Some(given.answer))
     });
