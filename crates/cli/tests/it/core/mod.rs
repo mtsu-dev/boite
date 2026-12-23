@@ -111,7 +111,7 @@ impl Core {
     }
 
     async fn run(mut command: Command, folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {
-        let home = folder.path().join("home");
+        let home = folder.home();
         // Windows finds its folder for the data of programs in there, and Chrome starts for nobody who has none.
         fs::create_dir_all(home.join(if cfg!(windows) { "AppData/Local" } else { "" })).unwrap();
         for name in PROFILES {

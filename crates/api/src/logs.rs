@@ -8,7 +8,7 @@ use crate::{
     none,
     threads::ThreadStatus,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, fmt};
 
@@ -73,9 +73,9 @@ pub struct Line {
     pub source: String,
     pub event: String,
     pub message: String,
-    #[serde(default, skip_serializing_if = "none")]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "right")]
     pub thread_id: Option<ThreadId>,
-    #[serde(default, skip_serializing_if = "none")]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "right")]
     pub turn_id: Option<TurnId>,
     #[serde(default, skip_serializing_if = "none")]
     pub duration_ms: Option<f64>,
@@ -103,6 +103,29 @@ pub struct Record {
     pub parent_thread_id: Option<ThreadId>,
 }
 
+/// A line about a conversation with a name that cannot be one still tells what happened.
+fn right<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<Option<T>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(from)?).ok())
+}
+
+/// How long something took, for a person.
+pub fn lasted(ms: f64) -> String {
+    let seconds = (ms / 1000.0).round() as u64;
+    match ms {
+        ..1000.0 => format!("{} ms", ms.round()),
+        ..60_000.0 => format!("{:.1} s", ms / 1000.0),
+        _ => format!("{} min {} s", seconds / 60, seconds % 60),
+    }
+}
+
+/// A fact as it is written after its name: quoted only when it could be taken for more than one.
+fn plain(fact: &Value) -> String {
+    match fact.as_str() {
+        Some(text) if !text.contains(|c: char| c.is_whitespace() || ",{}=".contains(c)) => text.into(),
+        _ => fact.to_string(),
+    }
+}
+
 /// One line of text, which `grep` finds by any id in it.
 impl fmt::Display for Record {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -117,9 +140,13 @@ impl fmt::Display for Record {
             turn_id.iter().try_for_each(|turn| write!(f, " turn={turn}"))?;
             write!(f, "]")?;
         }
-        duration_ms.iter().try_for_each(|took| write!(f, " ({:.1} s)", took / 1000.0))?;
+        duration_ms.iter().try_for_each(|took| write!(f, " ({})", lasted(*took)))?;
         write!(f, " {}", message.replace(['\r', '\n'], " "))?;
-        data.iter().try_for_each(|data| write!(f, " {}", Value::Object(data.clone())))
+        let mut data: Vec<_> = data.iter().flatten().collect();
+        // How it ended is what is looked for first.
+        data.sort_by_key(|(name, _)| *name != "status");
+        let facts: Vec<String> = data.iter().map(|(name, fact)| format!("{name}={}", plain(fact))).collect();
+        if facts.is_empty() { Ok(()) } else { write!(f, " {{{}}}", facts.join(", ")) }
     }
 }
 

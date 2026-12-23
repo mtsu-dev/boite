@@ -1,7 +1,7 @@
 //! The conversations of the other machines, of the group or linked: who is found there, and what an agent reads of them. The
 //! letters that go between are in [`mail`](super::mail).
 
-use super::{config, directory, name_us, reach, read};
+use super::{config, directory, name_us, out_of_reach, reach, read};
 use crate::{
     App, contacts,
     error::{Error, Result, refuse},
@@ -55,13 +55,11 @@ pub fn refusal(db: &Db, thread: &Thread, machine: &str) -> Result<Option<&'stati
 
 /// The same for what goes from here, which the owner of this machine allows or not.
 pub fn held(db: &Db, thread: &Thread, machine: &str) -> Result<Option<&'static str>> {
-    if reach(db)? != Reach::Group {
-        return Ok(Some(
-            "the setting coordinationReach keeps the threads of this machine from those of the others; ask the owner \
-             to open it with: boite settings request coordinationReach group --why \"<reason>\"",
-        ));
+    match reach(db)? {
+        Reach::Project => Ok(Some(out_of_reach!("project", "another machine", "group"))),
+        Reach::Machine => Ok(Some(out_of_reach!("machine", "another machine", "group"))),
+        Reach::Group => refusal(db, thread, machine),
     }
-    refusal(db, thread, machine)
 }
 
 /// The machines that a conversation reaches.

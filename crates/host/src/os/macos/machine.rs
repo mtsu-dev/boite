@@ -16,6 +16,10 @@ pub fn label() -> Option<String> {
     Some(said(c"kern.osproductversion").map_or_else(|| "macOS".into(), |version| format!("macOS {version}")))
 }
 
+pub fn release() -> Option<String> {
+    label()
+}
+
 pub fn policy() -> PathBuf {
     "/Library/Application Support/Boite/policy.json".into()
 }

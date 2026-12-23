@@ -30,7 +30,7 @@ pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_let
 pub use begin::{begin_waiting, let_go, pump};
 pub use clock::{rest, stand};
 pub use compact::{MARGIN, due as compact_if_full};
-pub use ends::Again;
+pub use ends::{Again, End};
 pub use left::{can_come_back, moves, session as session_of};
 pub use limited::{forget_limits, freed, moved};
 pub use live::chosen;
@@ -53,7 +53,9 @@ use crate::{
     attachments::{for_agent, settle},
     contacts,
     error::{Error, Result, refuse},
-    goals, messages, moves, origin,
+    goals,
+    logs::story,
+    messages, moves, origin,
     providers::models,
     router::Routes,
     secrets::pastes,
@@ -182,6 +184,8 @@ fn say_as(
     moves::said(tx, &thread)?;
     say(tx, &turn, Role::User, &parts)?;
     tx.put(&turn)?;
+    let waits = turn.clone();
+    tx.then(move |_| story::queued(&waits));
     remember_saying(tx, request.as_deref(), turn.id, Some(&said))?;
     pump(tx, thread.id)?;
     tx.get(turn.id)

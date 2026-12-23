@@ -15,6 +15,7 @@ use crate::{
     error::{Error, Result, log, refuse},
     providers::{self, Provider, behind, models},
     router::{Ctx, Routes},
+    store::View,
     terminals,
 };
 use agents::Env;
@@ -24,7 +25,7 @@ use api::{
     terminals::TerminalId,
 };
 use attempt::Attempt;
-use host::Spec;
+use host::{ChildId, Spec};
 use serde_json::json;
 use std::{collections::HashMap, env, iter, sync::Arc};
 use talk::Talk;
@@ -37,6 +38,7 @@ pub struct Followed {
     /// The last thing it said.
     news: Login,
     orders: mpsc::UnboundedSender<Order>,
+    child: ChildId,
 }
 
 enum Order {
@@ -59,6 +61,11 @@ pub fn routes(routes: &mut Routes) {
     routes.open::<accounts::SignInTerminal>(terminals::sign_in, |view, asked| {
         terminals::state(view, TerminalId::SignIn(asked.account_id))
     });
+}
+
+/// The programs that sign an account in now.
+pub fn signing_in(view: &View) -> Vec<(ChildId, AccountId)> {
+    view.app.logins.lock().iter().map(|(account, login)| (login.child, *account)).collect()
 }
 
 /// Ends the sign-in of an account, if one runs, and waits until it is over.
@@ -192,7 +199,7 @@ fn start(app: &'static App, id: AccountId) -> Result<Done> {
         return Err(running(&account));
     }
     let mut errand = Errand::start(app, Spec { program: path, args, env, cwd: folder, ..Spec::default() })?;
-    logins.insert(id, Followed { news: news.clone(), orders });
+    logins.insert(id, Followed { news: news.clone(), orders, child: errand.id() });
     drop(logins);
     app.hub.lock().emit(&news);
     log!(Info, "Login started for account {id} of {}", provider.id);

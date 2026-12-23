@@ -6,6 +6,7 @@ use crate::{
     agent::{self, door},
     attachments, background, drafts,
     error::{Error, Result},
+    logs::story,
     memory, moves, plugins, processes,
     providers::updates,
     secrets::mask::Mask,
@@ -200,6 +201,9 @@ impl Agent {
                             break;
                         }
                         let turn = active(tx, run.thread)?.into_iter().next();
+                        if let Some(turn) = &turn {
+                            story::attempted(turn, &thread, serde_json::to_value(run.protocol)?);
+                        }
                         run.takes_up(tx, turn.as_ref())?;
                     }
                     Command::Interrupt if run.turn.is_none() => {

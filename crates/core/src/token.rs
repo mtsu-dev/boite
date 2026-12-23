@@ -8,9 +8,9 @@ pub fn id<const N: usize>(prefix: &str) -> String {
     String::from_utf8_lossy(&api::random::<N>(prefix)).into()
 }
 
-/// 260 bits.
+/// 320 bits, in as many letters as those of the Boite before this one.
 pub fn new() -> String {
-    id::<52>("")
+    id::<64>("")
 }
 
 /// What stands for a token wherever it is kept or compared. How long a comparison of hashes takes says nothing of the

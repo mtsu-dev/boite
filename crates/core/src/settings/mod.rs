@@ -8,7 +8,9 @@ pub mod there;
 use crate::{
     browser, contacts,
     error::{Error, Result, refuse},
-    gateway, plugins,
+    gateway,
+    logs::story,
+    plugins,
     policy::{self, Rules},
     router::Routes,
     store::{Db, Tx},
@@ -16,6 +18,7 @@ use crate::{
 };
 use agents::Protocol;
 use api::{
+    policy::Rule,
     rules::SyncKey,
     settings::{Follow, FollowParams, Get, Instruct, InstructParams, ProxyMode, Set, Settings, Updated},
 };
@@ -54,6 +57,9 @@ pub fn routes(routes: &mut Routes) {
         if patch.is_empty() { settings(tx) } else { set(tx, patch) }
     });
     routes.write::<Instruct>(|tx, InstructParams { id, text }| {
+        if !check::is_editable(&id) {
+            return Err(Error::Invalid("id: expected a block of the guide that can be edited".into()));
+        }
         let mut blocks = settings(tx)?.boite_instructions;
         blocks.remove(&id);
         blocks.extend(text.map(|text| (id, text)));
@@ -134,7 +140,11 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
         let is_on = |value: &Value| *value == true || value["enabled"] == true;
         // What a client gives back of it is not what the person chose.
         if change.remove(name).is_some_and(|asked| is_on(&asked) != is_on(&value)) {
-            return Err(rules.refusal(rule));
+            return Err(match (&value, rule) {
+                (Value::Bool(is_on), _) => rules.refusal_about(rule, &format!("{name} stays {is_on}")),
+                (_, Rule::Gateway) => rules.refusal(rule),
+                (gateway, _) => rules.refusal_about(rule, gateway["baseUrl"].as_str().unwrap_or_default()),
+            });
         }
     }
     for name in change.into_iter().map(|(name, _)| name) {
@@ -164,6 +174,9 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
         gateway::changed(tx, before.subscription_proxy.as_ref(), settings.subscription_proxy.as_ref())?;
     }
     tx.emit(&Updated(settings.clone()));
+    if let (Value::Object(before), Value::Object(now)) = (json!(before), json!(settings)) {
+        tx.then(move |_| story::settings_changed(&before, &now));
+    }
     tx.then(|app| app.reach.asked.notify_one());
     if settings.contacts != before.contacts {
         tx.then(contacts::switched);

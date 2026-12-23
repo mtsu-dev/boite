@@ -204,9 +204,23 @@ fn may_reach(from: &Thread, own: &Config, to: &Thread, theirs: &Config, reach: R
 }
 
 const NOWHERE: &str = "recipient is unavailable or coordination is disabled";
-const OUT_OF_REACH: &str = "the setting coordinationReach is \"project\" on this machine, which keeps this thread from \
-    another project of this machine; ask the owner to open it with: boite settings request coordinationReach machine \
-    --why \"<reason>\"";
+
+/// Why the setting keeps a conversation from another one, and what the agent may ask the owner for.
+macro_rules! out_of_reach {
+    ($now:literal, $from:literal, $wanted:literal) => {
+        concat!(
+            "the setting coordinationReach is \"",
+            $now,
+            "\" on this machine, which keeps this thread from ",
+            $from,
+            "; ask the owner to open it with: boite settings request coordinationReach ",
+            $wanted,
+            " --why \"<reason>\""
+        )
+    };
+}
+pub(crate) use out_of_reach;
+const OUT_OF_REACH: &str = out_of_reach!("project", "another project of this machine", "machine");
 
 fn reach(db: &Db) -> Result<Reach> {
     Ok(settings(db)?.coordination_reach)

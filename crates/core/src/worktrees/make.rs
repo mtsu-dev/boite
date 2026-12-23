@@ -21,6 +21,8 @@ use super::CHECKOUT;
 
 /// A conversation starts within this, whatever its remote does.
 pub(super) const REMOTE: Duration = Duration::from_millis(2500);
+/// What Boite keeps in the folder of a project.
+const OWN: &str = ".boite";
 /// The longest branch name a person may choose.
 const LONGEST: usize = 48;
 
@@ -83,7 +85,7 @@ async fn make(app: &'static App, project: &Project, New { branch, title, start }
 
 /// Where the worktree of a branch goes.
 pub async fn place(app: &'static App, project: &Project, branch: &str) -> Result<PathBuf> {
-    let mut path = storage(app, project).await?.join(slug(branch));
+    let mut path = stored(app, project).await?.join(slug(branch));
     if fs::try_exists(&path).await? {
         path.set_file_name(format!("{}-{}", slug(branch), random()));
     }
@@ -148,18 +150,22 @@ fn slug(text: &str) -> String {
 }
 
 /// The folder that has the worktrees of a project, as the settings say.
-async fn storage(app: &'static App, project: &Project) -> Result<PathBuf> {
-    if let WorktreeStorage::Shared { directory } = app.read(|view| settings(view))?.worktree_storage {
-        let name = Path::new(&project.path).file_name().unwrap_or_default().to_string_lossy();
-        let folder = Path::new(&directory.0).join(format!("{}-{}", slug(&name), project.id));
-        fs::create_dir_all(&folder).await?;
-        return Ok(folder);
+pub fn storage(storage: &WorktreeStorage, project: &Project) -> PathBuf {
+    let path = Path::new(&project.path);
+    if let WorktreeStorage::Shared { directory } = storage {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        return Path::new(&directory.0).join(format!("{}-{}", slug(&name), project.id));
     }
-    let own = Path::new(&project.path).join(".boite");
-    let folder = own.join("worktrees");
+    path.join(OWN).join("worktrees")
+}
+
+/// The same, made if it was not there.
+async fn stored(app: &'static App, project: &Project) -> Result<PathBuf> {
+    let folder = storage(&app.read(|view| settings(view))?.worktree_storage, project);
     fs::create_dir_all(&folder).await?;
+    let own = Path::new(&project.path).join(OWN);
     // Nothing under it shows in the status of the project.
-    if !fs::try_exists(own.join(".gitignore")).await? {
+    if folder.starts_with(&own) && !fs::try_exists(own.join(".gitignore")).await? {
         fs::write(own.join(".gitignore"), "*\n").await?;
     }
     Ok(folder)

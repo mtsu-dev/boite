@@ -109,12 +109,12 @@ Windows asks nobody to stop when there is none.
 ## What goes out
 
 `web.rs` alone opens a connection to somewhere else. The tests stand in for all
-of the internet there (`BOITE_WEB`). Nothing goes out for the use of Boite to be
-counted. What is sent, and how a person turns it off, is in
-[network flows](network.md).
+of the internet there (`BOITE_WEB`). What is sent, and how a person turns it off,
+is in [network flows](network.md).
 
 | What | When | Rule that closes it |
 |---|---|---|
+| What is counted of the use of Boite (`telemetry/`) | once the owner said how much, at most every five minutes | `analytics` |
 | The next version (`update/`) | every six hours, and at a click | `updates.server` |
 | Versions of the agents (`providers/updates`) | every six hours, and at a click | `updates.agents` |
 | An agent to install (`providers/installs`) | at a click | `providers.allow`, `providers.deny` |

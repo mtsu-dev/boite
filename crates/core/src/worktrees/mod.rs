@@ -5,7 +5,7 @@
 mod make;
 mod recover;
 
-pub use make::{Made, New, add, head, name_branch, place};
+pub use make::{Made, New, add, head, name_branch, place, storage};
 pub use recover::{present, ready, recover};
 
 use crate::{

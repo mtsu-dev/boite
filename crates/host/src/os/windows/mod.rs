@@ -77,6 +77,9 @@ pub const NO_BROWSER: &str = r#"'C:\Windows\System32\cmd.exe' /d /c exit 0 '"%s"
 /// The system does that well by itself.
 pub fn share_memory() {}
 
+/// Programs here do not read one.
+pub fn name_locale() {}
+
 /// A library, with those beside it that it needs: without the flag Windows takes the ones of its own folder first, and
 /// it has an older ONNX Runtime there.
 ///
