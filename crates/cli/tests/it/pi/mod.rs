@@ -1,6 +1,7 @@
 //! pi: a small one of ours that keeps its conversations as the real one does, and the real one with a model of ours
 //! behind it.
 
+mod pictures;
 mod real;
 
 pub use real::Set;

@@ -857,6 +857,10 @@ merges.
   for an agent that lists nothing itself.
 - A model says which sounds it listens to (`Model::media`), and `drafts.media`
   answers for the one that a draft is about to go to. Without it a sound is a file.
+- A prompt with pictures is refused before it is sent when its model sees none
+  (`providers/models/blind.rs`). Where nobody chose the model, pi takes one from its
+  own files, so the core reads them the way pi does (`providers/pi/start.rs`), and
+  refuses nothing when an extension or a script could change what they say.
 - What the context of a conversation is made of (`Context::breakdown`) is kept from
   an agent that says so: the app warns from it before a prompt that a cold cache
   makes dear.
