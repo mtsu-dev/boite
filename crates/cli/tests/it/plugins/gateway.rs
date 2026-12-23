@@ -94,7 +94,11 @@ fn accounts(head: &str, body: &[u8]) -> (u16, Value) {
         return (200, json!({ "accounts": [], "errors": [{ "error": format!("{content} is no key") }] }));
     }
     let named = |field: &str| content[field].as_str().unwrap_or_default();
-    let provider = if content["type"].is_null() { "claude" } else { named("type") };
+    let provider = match named("type") {
+        "" if content["github-copilot"].is_object() => "copilot",
+        "" => "claude",
+        kind => kind,
+    };
     let id = format!("{provider} {}", named("route"));
     let one = json!({ "id": id, "provider": provider, "route": content["route"], "base_url": content["base_url"] });
     all.push(one.clone());
