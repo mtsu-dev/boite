@@ -8,7 +8,7 @@ use crate::{
 };
 use api::{
     ThreadId,
-    letters::{Address, Letter, Origin},
+    letters::{Address, Letter, LetterStatus, Origin},
     threads::Thread,
 };
 
@@ -40,6 +40,7 @@ impl Parent {
                 to: Address { core_id: guest.machine.clone(), thread_id: guest.parent },
                 to_title: guest.title.clone(),
                 to_machine: guest.name.clone(),
+                status: LetterStatus::Queued,
                 ..letters::new(tx, id, origin, child, child, text)
             },
         }

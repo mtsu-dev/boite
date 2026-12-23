@@ -50,9 +50,14 @@ pub enum Origin {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LetterStatus {
+    /// It waits for the machine of its reader.
     Queued,
+    /// It waits for its reader.
+    Received,
     /// Its reader has it.
     Delivered,
+    /// A turn began with it, and nobody can say whether it was read until that turn is done. It is not told again.
+    Uncertain,
     /// It no longer means anything.
     Expired,
     Rejected,

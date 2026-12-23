@@ -51,8 +51,7 @@ const AWAY: &str = "
 /// arrive over there.
 const LETTERS: &str = "
     SELECT json_set(data, '$.error', iif(status IN ('queued', 'received'), ?2, data ->> 'error'),
-      '$.status', CASE status WHEN 'uncertain' THEN 'delivered' WHEN 'queued' THEN 'expired'
-        WHEN 'received' THEN 'expired' ELSE status END)
+      '$.status', CASE status WHEN 'queued' THEN 'expired' WHEN 'received' THEN 'expired' ELSE status END)
     FROM delegation_messages WHERE root_id = ?1 ORDER BY created_at, rowid";
 
 const RUNS: &str = "SELECT data FROM workflow_runs WHERE root_id = ?1 ORDER BY rowid";

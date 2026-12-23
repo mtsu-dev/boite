@@ -31,7 +31,7 @@ pub use restart::{abandon, recover};
 pub use resume::{due, forget_session, lose_session, take_up};
 pub use run::Run;
 pub use session::{Sessions, cut, review};
-pub use stop::{make_way, stop, stop_all, stop_one};
+pub use stop::{drop_queued, make_way, stop, stop_all, stop_one};
 
 use crate::{
     attachments::{for_agent, settle},

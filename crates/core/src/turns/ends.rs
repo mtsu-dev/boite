@@ -13,7 +13,7 @@ use crate::{
     artifacts::answers,
     asks, background, checkpoints,
     error::Result,
-    gateway, goals, logs, messages, mochis, moves, pulls, push, secrets,
+    gateway, goals, letters, logs, messages, mochis, moves, pulls, push, secrets,
     store::Tx,
     team, titles,
 };
@@ -129,6 +129,7 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         turn.error = error;
         turn.queue_hold = None;
     })?;
+    letters::ended(tx, &turn)?;
     let is_news = mochis::ended(tx, &mut turn)?;
     if is_news {
         push::finished(tx, &turn)?;

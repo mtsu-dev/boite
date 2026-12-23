@@ -10,7 +10,7 @@ use crate::{
     attachments::for_agent,
     background, checkpoints, drafts,
     error::{Result, log},
-    guide, messages, mochis, moves,
+    guide, letters, messages, mochis, moves,
     providers::updates,
     secrets::pastes,
     store::Tx,
@@ -113,6 +113,7 @@ pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
         workflows::taken_up(tx, &turn)?;
     }
     resume::begun(tx, &turn)?;
+    letters::begun(tx, turn.id)?;
     agent::moved(tx, turn.thread_id)?;
     tasks::suggest(tx, turn.thread_id, None)?;
     mochis::began(tx, turn.thread_id)?;

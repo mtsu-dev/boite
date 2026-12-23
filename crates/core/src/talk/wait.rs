@@ -82,6 +82,7 @@ fn claim(app: &'static App, reader: ThreadId, from: Option<ThreadId>) -> Result<
         let reader = tx.get::<Thread>(reader)?;
         let mut letters = letters::ready(tx, &reader)?;
         letters.retain(|letter| !letters::is_family(letter) && from.is_none_or(|from| from == letter.from.thread_id));
+        letters.truncate(letters::AT_ONCE);
         letters::deliver(tx, &reader, &letters)?;
         let read = |letter| seen(tx, &reader, Letter { status: LetterStatus::Delivered, ..letter });
         letters.into_iter().map(read).collect()
