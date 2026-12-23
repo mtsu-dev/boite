@@ -10,6 +10,7 @@ use crate::{
     incidents::Scope,
     none,
     text::texts,
+    threads::AboutParams,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
 use std::{collections::BTreeMap, fmt, path::PathBuf, str::FromStr};

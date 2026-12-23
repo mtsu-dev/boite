@@ -41,6 +41,8 @@ mod mochis_cards;
 #[cfg(unix)]
 mod mochis_passes;
 #[cfg(unix)]
+mod mochis_triggers;
+#[cfg(unix)]
 mod moves;
 mod moves_mochis;
 #[cfg(unix)]

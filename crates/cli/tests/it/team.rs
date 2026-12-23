@@ -30,13 +30,17 @@ pub async fn spawn_with(core: &Core, parent: ThreadId, task: &str, more: Value) 
 /// A core that finds no agent but `echo`: a test never asks the ones of this machine for their models.
 pub async fn alone(folder: &Folder) -> Core {
     let core = Core::start(folder).await;
+    only_echo(&core).await;
+    core
+}
+
+pub async fn only_echo(core: &Core) {
     for provider in core.call::<providers::List>(Empty {}).await.loaded {
         let provider_id = provider.read().unwrap().id;
         if provider_id != "echo" {
             core.call::<providers::SetEnabled>(SetEnabledParams { provider_id, enabled: false }).await;
         }
     }
-    core
 }
 
 async fn wait(core: &Core, parent: ThreadId) -> (Settlement, Vec<Child>) {
