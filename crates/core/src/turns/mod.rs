@@ -120,6 +120,7 @@ fn start_now(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
     if tx.app.ending.borrow().is_some() {
         refuse!("the core is stopping; reconnect before sending another prompt");
     }
+    team::back(tx, thread_id)?;
     let thread = tx.get::<Thread>(thread_id)?;
     check(tx, &thread, asked.expected_selection_version)?;
     if !is_free(tx, thread_id)? {
@@ -213,7 +214,7 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
         refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to write in it.");
     }
     if thread.council_id.is_some() {
-        refuse!("a council's salon runs no agent; post to it through council.post");
+        refuse!({ "threadId": thread.id }, "a council's salon runs no agent; post to it through council.post");
     }
     if seen.is_some_and(|seen| seen != thread.selection_version) {
         refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
