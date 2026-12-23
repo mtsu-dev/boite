@@ -1039,8 +1039,8 @@ Android Studio and Xcode. A device paired with Boite is another thing:
   has that name is told `unchanged`. Two who look within the same moment share one.
 - The live stream (`film.rs`) is scrcpy, whose server is the file pinned in
   `scrcpy.rs`. One film serves all who watch a device: `film/reel.rs` keeps what
-  is needed to join it, from the last whole picture on. It ends 3 seconds after
-  the last question, with the last panel that shows it, or with its setting.
+  is needed to join it, from the last whole picture on. It ends a few seconds
+  after the last question, with the last panel that shows it, or with its setting.
 - An input goes through the film when there is one, and through `adb` otherwise.
   The answer says which, and a phone that did not confirm a copied text never
   counts as having it.
