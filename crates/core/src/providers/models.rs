@@ -100,7 +100,10 @@ pub fn check(db: &Tx, thread: &Thread, model: Option<&str>, effort: Option<&str>
     }
     let levels = found.and_then(|found| found.effort.as_ref()).map(|efforts| &efforts.levels);
     let is_known = |effort: &str| levels.is_some_and(|levels| levels.iter().any(|level| level.id == effort));
-    if found.is_some() && effort.is_some_and(|effort| !is_known(effort)) {
+    if let (Some(found), Some(effort)) = (found, effort)
+        && !is_known(effort)
+        && !Kept::of(db, thread.account_id)?.may_have(&provider, found)
+    {
         refuse!("the model does not offer this reasoning effort");
     }
     Ok(())
