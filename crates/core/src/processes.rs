@@ -1,9 +1,10 @@
-//! What the agents have running: every process one starts, for as long as somebody looks at its conversation.
+//! What the agents have running: every process one starts, for as long as somebody looks at its conversation, and
+//! always where the system tells of each (see [`host::FOLLOWS`]).
 //!
 //! The agent itself is written down as it [starts](begin) and as it [ends](end), looked at or not. The
-//! [round of the agents](crate::resources::start) looks inside those somebody watches, and what it sees is written
-//! down only when something started or ended. A conversation keeps its last [`MOST`] processes, which are gone with it.
-//! Where the system tells nothing (see [`host::FOLLOWS`]), one that lived between two looks was never seen.
+//! [round of the agents](crate::resources::start) looks inside the others, and what it sees is written down only when
+//! something started or ended. A conversation keeps its last [`MOST`] processes, which are gone with it. Where the
+//! system tells nothing, one that lived between two looks was never seen.
 
 use crate::{
     App,
