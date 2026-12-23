@@ -605,6 +605,11 @@ merges.
   particular (`providers/models.rs`). Claude Code still runs a model that its list
   dropped, and describes it only when it starts on it: `models::hold` reads the
   one that a conversation is on, which stays as an older one through later lists.
+  A provider file that names models adds to that list; it is the whole of it only
+  for an agent that lists nothing itself.
+- A list that an agent gives again while it runs (the skills of Codex) counts by
+  the order it was asked in: an older answer is dropped, and a prompt that calls a
+  skill waits for the last one.
 - What Boite sets in Codex goes with each conversation, over what the person set
   (`codex/settings.rs`): the keys that its command line takes are frozen. A Codex
   does not open a conversation with a key it cannot read, so a new one waits for
