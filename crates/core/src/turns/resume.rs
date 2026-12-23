@@ -17,7 +17,7 @@ use crate::{
     error::{Error, Result, log, refuse},
     goals, messages,
     providers::models,
-    store::{Document, Tx},
+    store::{Db, Document, Tx},
     team,
     timers::{self, Timer},
 };
@@ -226,10 +226,16 @@ pub fn take_up(tx: &mut Tx, thread: &Thread, cut: &Turn, lead: &str, label: &str
     let turn = new_turn(thread, tx.now, Some(Operation::Resume));
     let activity = messages::activity_of(tx, cut.id)?;
     let mut parts = vec![Part::Text(Text { activity, ..labelled(lead.into(), label) })];
-    // The agent of a turn that never answered may not have heard what it was for.
-    if !messages::answered(tx, cut.id)? {
-        let (mut text, mut attachments) = messages::request(tx, cut.id)?;
-        for message in messages::added(tx, cut.id)? {
+    // The agent of a turn that never answered may not have heard what it was for. One that fails again is told anew.
+    let again = cut.execution.operation == Some(Operation::Resume);
+    if again || !messages::answered(tx, cut.id)? {
+        let asked = if again { stated(tx, cut)? } else { cut.id };
+        let (mut text, mut attachments) = messages::request(tx, asked)?;
+        let mut added = messages::added(tx, asked)?;
+        if asked != cut.id {
+            added.extend(messages::added(tx, cut.id)?);
+        }
+        for message in added {
             let (more, files) = messages::said(tx, message)?;
             text += &format!("\n\n{more}");
             attachments.extend(files);
@@ -251,6 +257,13 @@ pub fn take_up(tx: &mut Tx, thread: &Thread, cut: &Turn, lead: &str, label: &str
     })?;
     pump(tx, thread.id)?;
     tx.get(turn.id)
+}
+
+/// The turn whose request a resumed one goes on with.
+fn stated(db: &Db, resumed: &Turn) -> Result<TurnId> {
+    let sql = "SELECT id FROM turns WHERE thread = ?1 AND queued <= ?2
+        AND data ->> '$.execution.operation' IS NOT 'resume' ORDER BY queued DESC, rowid DESC LIMIT 1";
+    Ok(db.one(sql, (resumed.thread_id, resumed.queued_at))?.unwrap_or(resumed.id))
 }
 
 /// A person goes on with the last turn, whatever was planned for it.
