@@ -148,3 +148,21 @@ async fn a_turn_stays_with_the_account_it_was_asked_for() {
     assert_eq!((turns(&core, thread).await.len(), said(&core, thread).await.len()), (3, 6));
     core.stop().await;
 }
+
+/// Somebody who chose another account by mistake, and takes it back, as the agent works.
+#[tokio::test]
+async fn a_turn_stays_in_the_session_that_its_conversation_comes_back_to() {
+    let folder = Folder::new();
+    let (mut core, thread, first, second) = begin(&folder).await;
+    core.turn(thread, "blue widgets\n/context 1200").await;
+    let turn = core.prompt(thread, "/ask Which one?\n/context 2400").await;
+    let Asked(asked) = core.hear::<Asked>(|_| true).await;
+    core.change(thread, json!({ "accountId": second })).await;
+    let back = core.change(thread, json!({ "accountId": first, "requireSavedSession": true })).await;
+    assert_eq!(back.context.unwrap().tokens, 1200);
+    core.reply(&asked, "this one").await;
+    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+    assert_eq!(core.row(thread).await.context.unwrap().tokens, 2400);
+    assert_eq!(core.answer(thread, "go on").await, "go on", "it was there");
+    core.stop().await;
+}
