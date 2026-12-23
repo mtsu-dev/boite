@@ -9,7 +9,7 @@ mod status;
 pub use status::status;
 
 use crate::{
-    error::{Error, Result, log},
+    error::{Error, Result, log, refuse},
     files,
     router::Routes,
 };
@@ -110,7 +110,7 @@ impl Git {
 
     /// Runs it, whatever it says.
     pub async fn finish<A: AsRef<OsStr>>(&self, args: impl IntoIterator<Item = A>, input: &[u8]) -> Result<Output> {
-        let mut command = Command::new("git");
+        let mut command = Command::new(host::git());
         command.current_dir(&self.cwd).args(["--no-optional-locks", "--literal-pathspecs"]);
         // Git reads this name on every system. Long paths are a matter of Windows only.
         let apart = ["core.hooksPath=/dev/null", "core.fsmonitor="].into_iter().filter(|_| !self.as_person);
@@ -142,9 +142,13 @@ impl Git {
         let _room = if self.limit <= LIMIT { Some(ROOM.acquire().await?) } else { None };
         let began = Instant::now();
         let ended = host::run(command, input, self.limit).await;
-        self.tell(&subcommand(&args), ended.as_ref().ok(), began.elapsed());
+        let took = began.elapsed();
+        self.tell(&subcommand(&args), ended.as_ref().ok(), took);
         match ended {
             Ok(output) => Ok(output),
+            Err(_) if took >= self.limit => {
+                refuse!("git {} did not answer within {} s", subcommand(&args), self.limit.as_secs())
+            }
             Err(error) if self.cwd.is_dir() => Err(error.into()),
             // A program that starts in a folder that is gone fails as one that is not installed.
             Err(_) => {
@@ -159,9 +163,12 @@ impl Git {
     /// Says in the log what went wrong or took long, never what it was given.
     fn tell(&self, what: &str, output: Option<&Output>, took: Duration) {
         let of = self.thread.map_or_else(String::new, |thread| format!("{thread}: "));
+        let is_late = took >= self.limit;
         let took = took.as_secs_f32();
         match output {
-            None => log!("{of}git {what} did not end within {} s", self.limit.as_secs()),
+            None if is_late => log!("{of}git {what} did not end within {} s", self.limit.as_secs()),
+            // Who asked for it hears why.
+            None => log!(Debug, "{of}git {what} did not start"),
             Some(output) if !output.status.success() => {
                 let said = String::from_utf8_lossy(&output.stderr);
                 let code = output.status.code().unwrap_or(-1);
@@ -282,4 +289,16 @@ pub fn routes(routes: &mut Routes) {
         status::of(ctx.app, thread_id, &cwd).await
     });
     routes.call::<Diff, _>(diff::diff);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_git_that_does_not_answer_is_named() {
+        let git = Git::at(std::env::temp_dir()).within(Duration::from_secs(1));
+        let refused = git.run(["-c", "alias.wait=!sleep 60", "wait"]).await.unwrap_err();
+        assert_eq!(refused.problem().message, "git wait did not answer within 1 s");
+    }
 }

@@ -18,7 +18,7 @@ use std::{
     env, fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
-    sync::{Arc, atomic::AtomicBool, mpsc},
+    sync::{Arc, LazyLock, atomic::AtomicBool, mpsc},
     time::Duration,
 };
 use tokio::task::spawn_blocking;
@@ -195,9 +195,13 @@ pub(super) fn browse(path: Option<String>) -> Result<Browsed> {
     Ok(Browsed { path: folder.to_string_lossy().into(), parent, directories })
 }
 
+/// Windows takes milliseconds to say it, and every row of a project asks.
+static DOCUMENTS: LazyLock<Option<PathBuf>> =
+    LazyLock::new(|| host::documents().or_else(|| Some(env::home_dir()?.join("Documents"))));
+
 pub(super) fn drafts_folder() -> Option<PathBuf> {
     let chosen = env::var_os("BOITE_DRAFTS_DIR").filter(|chosen| !chosen.is_empty()).map(PathBuf::from);
-    let folder = chosen.or_else(|| Some(env::home_dir()?.join("Documents").join("Boite")))?;
+    let folder = chosen.or_else(|| Some(DOCUMENTS.as_ref()?.join("Boite")))?;
     plain(&folder).ok()
 }
 

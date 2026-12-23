@@ -5,7 +5,12 @@ pub mod view;
 
 use super::{Enters, Process, Usage};
 use rustix::process::{Pid, Signal, kill_process_group};
-use std::{future::pending, io, os::unix::fs::MetadataExt, path::Path};
+use std::{
+    future::pending,
+    io,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
 use tokio::process::{Child, Command};
 
 /// How the core hears of the processes of an agent, in the words of the contract and in ours.
@@ -19,6 +24,11 @@ pub fn share_memory() {}
 
 /// The system says when a process started, which is enough to know it again.
 pub fn start_key() -> Option<String> {
+    None
+}
+
+/// The folder of a person's documents, where the system says that it is elsewhere than in `~/Documents`: it never does.
+pub fn documents() -> Option<PathBuf> {
     None
 }
 

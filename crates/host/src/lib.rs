@@ -30,8 +30,8 @@ pub use frame::{ChildId, Ended, Exit, Load, Measure, Process, Size, Spec, Status
 /// What `BROWSER` is set to for an agent whose links Boite shows itself: it takes one, and opens nothing.
 pub use os::NO_BROWSER;
 pub use os::{
-    Awake, Changes, Driven, FOLLOWS, Firewall, Tree, browsers, can_write, chat_apps, conpty, dial, drive, graphics,
-    identity, identity_of, link_file, link_folder, make_program, new_file, open_file, path_of, private_file,
-    private_folder, room, share_memory, shell, start_key, trade, turn_into,
+    Awake, Changes, Driven, FOLLOWS, Firewall, Tree, browsers, can_write, chat_apps, conpty, dial, documents, drive,
+    git, graphics, identity, identity_of, link_file, link_folder, make_program, new_file, open_file, path_of,
+    private_file, private_folder, room, share_memory, shell, start_key, trade, turn_into,
 };
 pub use server::AHEAD;

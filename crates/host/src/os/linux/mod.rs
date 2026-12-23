@@ -12,7 +12,9 @@ pub use tree::{Tree, identity};
 use super::{Process as Shown, Usage};
 use rustix::process::{Pid, Signal, WaitOptions, getpid, kill_process, set_child_subreaper, waitpid};
 use std::{
-    fs, io, process,
+    env, fs, io,
+    path::{Path, PathBuf},
+    process,
     sync::{
         OnceLock,
         atomic::{AtomicU64, Ordering::Relaxed},
@@ -50,6 +52,24 @@ pub fn share_memory() {
         // SAFETY: it takes two numbers and changes how later requests are served, never memory already given.
         unsafe { mallopt(M_ARENA_MAX, 2) };
     }
+}
+
+/// The folder of a person's documents, where the desktop says that it is elsewhere than in `~/Documents`.
+pub fn documents() -> Option<PathBuf> {
+    let home = env::home_dir()?;
+    let told = env::var_os("XDG_CONFIG_HOME").filter(|told| !told.is_empty());
+    let settings = told.map_or_else(|| home.join(".config"), PathBuf::from);
+    documents_in(&fs::read_to_string(settings.join("user-dirs.dirs")).ok()?, &home)
+}
+
+fn documents_in(settings: &str, home: &Path) -> Option<PathBuf> {
+    let value = settings.lines().find_map(|line| line.strip_prefix("XDG_DOCUMENTS_DIR=\"")?.split_once('"'))?.0;
+    let folder = match value.strip_prefix("$HOME") {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+        _ => value.into(),
+    };
+    // The home folder itself: the desktop has no such folder.
+    (folder.is_absolute() && folder != home).then_some(folder)
 }
 
 pub const BROWSERS: &[&str] =
@@ -268,5 +288,22 @@ mod tests {
         let stat = "42 (a) S (b) Z 7 40 40 0 -1 4194304 121 0 0 0 3 4 5 6 20 0 1 0 24279939 4153344 531";
         let found = parse(Pid::from_raw(42).unwrap(), stat).unwrap();
         assert_eq!((found.parent, found.group, found.busy, found.born, found.dead), (7, 40, 18, 24_279_939, true));
+    }
+
+    #[test]
+    fn the_desktop_says_where_documents_are() {
+        let home = Path::new("/home/one");
+        for (value, folder) in [
+            ("$HOME/Dokumente", Some("/home/one/Dokumente")),
+            ("/data/papers", Some("/data/papers")),
+            ("$HOME", None),
+            ("$HOME/", None),
+            ("$HOMELAND/a", None),
+            ("papers", None),
+        ] {
+            let settings = format!("# written by the desktop\nXDG_MUSIC_DIR=\"/m\"\nXDG_DOCUMENTS_DIR=\"{value}\"\n");
+            assert_eq!(documents_in(&settings, home).as_deref(), folder.map(Path::new), "{value}");
+        }
+        assert_eq!(documents_in("#XDG_DOCUMENTS_DIR=\"/a\"", home), None);
     }
 }

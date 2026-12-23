@@ -41,7 +41,9 @@ use std::{
     time::Duration,
 };
 use system::Family;
-pub use system::{Changes, FOLLOWS, Orphans, Table, Tree, graphics, identity, machine, share_memory, start_key};
+pub use system::{
+    Changes, FOLLOWS, Orphans, Table, Tree, documents, graphics, identity, machine, share_memory, start_key,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream, unix::pipe},
@@ -51,6 +53,11 @@ use tokio::{
 pub type Stream = UnixStream;
 
 pub const NO_BROWSER: &str = "true";
+
+/// The program to start for `git`.
+pub fn git() -> PathBuf {
+    "git".into()
+}
 
 /// A library, with those beside it that it needs: where it looks for them is written in it.
 ///
