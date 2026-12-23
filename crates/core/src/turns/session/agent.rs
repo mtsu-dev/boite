@@ -40,8 +40,6 @@ pub struct Agent {
     pub(super) line: BytesMut,
     /// How much of `line` is known to have no newline.
     scanned: usize,
-    /// The end of what it said on its error stream.
-    pub(super) complaint: String,
     pub(super) mask: Mask,
     /// How much of its output the host may forget.
     acked: u64,
@@ -173,7 +171,6 @@ impl Agent {
             codec,
             line: BytesMut::new(),
             scanned: 0,
-            complaint: String::new(),
             mask: Mask::default(),
             acked: 0,
             exit: None,
@@ -323,12 +320,12 @@ impl Agent {
                 }
             }
             Output::Errors(bytes) => {
-                self.complaint += &self.mask.over(&self.app.secrets.known, String::from_utf8_lossy(&bytes));
-                words::keep_end(&mut self.complaint, 2048);
+                self.run.complaint += &self.mask.over(&self.app.secrets.known, String::from_utf8_lossy(&bytes));
+                words::keep_end(&mut self.run.complaint, 2048);
             }
             Output::Exited(exit) => self.exit = Some(exit),
             Output::Lost(why) => {
-                self.complaint = why;
+                self.run.complaint = why;
                 self.exit = Some(Exit::default());
             }
         }

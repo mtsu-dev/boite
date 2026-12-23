@@ -3,7 +3,8 @@
 use super::{Agent, MOUTHFUL};
 use crate::{
     drafts,
-    error::{Error, Result, log},
+    error::{Error, Result},
+    logs::story,
     store::Tx,
     turns::{
         pause,
@@ -13,8 +14,9 @@ use crate::{
     words,
 };
 use agents::{Codec, Command, Event, Out, TOKEN};
-use api::turns::ToolCompleted;
+use api::{logs::Level, turns::ToolCompleted};
 use bytes::Bytes;
+use serde_json::Value;
 use std::mem::take;
 use tokio::time::Instant;
 
@@ -51,7 +53,8 @@ impl Agent {
             if !line.trim_start().starts_with(['{', '"']) {
                 // A person looks there for what the agent wanted them to read, such as the link of a sign-in.
                 let (who, said) = (format!("{:?}", self.run.protocol).to_lowercase(), words::start(&line, 2000));
-                log!("{}: {who} agent: {said}", self.run.thread);
+                let what = (&*who, story::PRINTED);
+                story::news(self.run.thread, Level::Warn, what, format!("{who} agent: {said}"), Value::Null);
             }
             self.codec.line(&line, &mut out);
         }

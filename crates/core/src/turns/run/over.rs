@@ -4,6 +4,7 @@ use super::Run;
 use crate::{
     background,
     error::Result,
+    logs::story,
     processes,
     store::Tx,
     turns::{
@@ -63,6 +64,7 @@ impl Run {
         let how = if yielded { self.gives_way(tx, turn, how)? } else { how };
         (self.turn, self.phase, self.interrupted, self.tuned) = (None, None, false, None);
         self.last = Some(turn);
+        story::complained(turn, &take(&mut self.complaint));
         end(tx, turn, how, self.usage.take())
     }
 

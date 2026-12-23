@@ -4,7 +4,7 @@
 //!
 //! They hold no word of a person or an agent, and of a refusal only what the client was told.
 
-use super::{clean, keep};
+use super::{FACT, clean, keep};
 use crate::{error::Error, hub::ClientId, router::Caller, turns::End, words};
 use agents::{Failure, Outcome};
 use api::{
@@ -59,8 +59,32 @@ const HELD: [&str; 31] = [
     "workflows.wait",
 ];
 
-/// How often each turn that runs was given to an agent, and when the last time was.
-static ATTEMPTS: Mutex<Option<HashMap<TurnId, (u32, Instant)>>> = Mutex::new(None);
+/// A line of an agent that is none of its protocol. Its message is theirs, not of the core.
+pub const PRINTED: &str = "provider.output";
+
+/// The turns that run.
+static ATTEMPTS: Mutex<Option<HashMap<TurnId, Attempt>>> = Mutex::new(None);
+
+/// A turn that an agent has.
+struct Attempt {
+    /// How often it was given to one, and when the last time was.
+    count: u32,
+    began: Instant,
+    /// What that one said on its error stream. It can repeat what a person wrote, and is kept apart for that.
+    complaint: String,
+}
+
+impl Attempt {
+    fn new() -> Self {
+        Self { count: 0, began: Instant::now(), complaint: String::new() }
+    }
+
+    /// Why it failed, without that.
+    fn technical<'a>(&self, why: &'a str) -> &'a str {
+        let before = why.strip_suffix(&*self.complaint).filter(|_| !self.complaint.is_empty());
+        before.map_or(why, |before| before.trim_end_matches([':', ' ']))
+    }
+}
 
 /// One line: its source and its name, what it says, and what else is known.
 struct Said<'a> {
@@ -130,9 +154,9 @@ pub fn started(turn: &Turn) {
 pub fn attempted(turn: &Turn, thread: &Thread, protocol: Value) {
     let count = {
         let mut attempts = ATTEMPTS.lock();
-        let (count, at) = attempts.get_or_insert_default().entry(turn.id).or_insert((0, Instant::now()));
-        (*count, *at) = (*count + 1, Instant::now());
-        *count
+        let attempt = attempts.get_or_insert_default().entry(turn.id).or_insert_with(Attempt::new);
+        (attempt.count, attempt.began) = (attempt.count + 1, Instant::now());
+        attempt.count
     };
     let run = &turn.execution;
     let why = if count == 1 { "first attempt" } else { "once more" };
@@ -150,20 +174,29 @@ pub fn attempted(turn: &Turn, thread: &Thread, protocol: Value) {
     Said::new(Level::Info, "turns", "turn.attempt.started", message).of(turn).with(data).write();
 }
 
+/// What the agent of a turn that ends said on its error stream meanwhile.
+pub fn complained(turn: TurnId, complaint: &str) {
+    if let Some(attempt) = ATTEMPTS.lock().as_mut().and_then(|attempts| attempts.get_mut(&turn)) {
+        attempt.complaint = complaint.trim().into();
+    }
+}
+
 /// How that went. The turn may go on with another one.
 pub fn attempt_ended(turn: &Turn, how: &End) {
-    let last = ATTEMPTS.lock().as_ref().and_then(|attempts| attempts.get(&turn.id).copied());
+    let attempts = ATTEMPTS.lock();
     // One that no agent was given.
-    let Some((attempt, began)) = last else { return };
+    let Some(last) = attempts.as_ref().and_then(|attempts| attempts.get(&turn.id)) else { return };
     let (status, is_lost, cause) = match how {
         End::Said(Outcome::Done) => ("done", false, None),
         End::Said(Outcome::Stopped) | End::StartsOver => ("stopped", false, None),
         End::Said(Outcome::Failed { why, message }) => ("error", matches!(why, Failure::Lost), Some(message)),
         End::GaveWay { why } | End::Cut { why, .. } => ("error", false, Some(why)),
     };
-    let (level, took) = (if cause.is_some() { Level::Warn } else { Level::Info }, began.elapsed());
+    let (level, took, attempt) =
+        (if cause.is_some() { Level::Warn } else { Level::Info }, last.began.elapsed(), last.count);
     let lost = if is_lost { ", the agent lost its session" } else { "" };
-    let cause = cause.map(|cause| format!(": {cause}")).unwrap_or_default();
+    let cause = cause.map(|cause| format!(": {}", last.technical(cause))).unwrap_or_default();
+    drop(attempts);
     let message = format!("Attempt {attempt} ended {status} after {}{lost}{cause}", seconds(took));
     let data = json!({
         "attempt": attempt, "status": status, "sessionLost": is_lost,
@@ -174,9 +207,7 @@ pub fn attempt_ended(turn: &Turn, how: &End) {
 }
 
 pub fn finished(turn: &Turn) {
-    if let Some(attempts) = &mut *ATTEMPTS.lock() {
-        attempts.remove(&turn.id);
-    }
+    let attempt = ATTEMPTS.lock().as_mut().and_then(|attempts| attempts.remove(&turn.id));
     let status = json!(turn.status);
     let level = match turn.status {
         TurnStatus::Error => Level::Error,
@@ -197,11 +228,37 @@ pub fn finished(turn: &Turn) {
     let took = turn.finished_at.zip(turn.started_at).map(|(end, began)| end - began);
     Said { took, ..said }.write();
     if turn.status == TurnStatus::Error {
-        let why = turn.error.as_deref().unwrap_or("unknown error");
-        let message = format!("turn {} failed: {why}", turn.id);
-        let said = Said::new(Level::Error, &run.provider_id, "turn.failed", message).of(turn);
-        Said { is_news: true, ..said }.write();
+        failed(turn, &attempt.unwrap_or_else(Attempt::new));
     }
+}
+
+/// The last words of its agent are often the only cause. They have a line of their own, for the owner.
+fn failed(turn: &Turn, attempt: &Attempt) {
+    let (id, agent) = (turn.id, &turn.execution.provider_id);
+    let why = attempt.technical(turn.error.as_deref().unwrap_or("unknown error"));
+    let said = Said::new(Level::Error, agent, "turn.failed", format!("turn {id} failed: {why}")).of(turn);
+    Said { is_news: true, ..said }.write();
+    if let Some(words) = tail(&attempt.complaint) {
+        let message = format!(
+            "The agent's last {} characters on stderr before turn {id} failed are in data.stderrTail and stay on this machine",
+            words.chars().count()
+        );
+        let data = json!({ "stderrTail": words });
+        Said::new(Level::Warn, agent, "turn.failed.stderr", message).of(turn).with(data).write();
+    }
+}
+
+/// No turn tells of an agent that ended between two of them, and that nobody ended.
+pub fn crashed(thread: ThreadId, agent: &str, how: &str, complaint: &str) {
+    let message = format!("the {agent} agent {how} between two turns");
+    about(thread, Level::Warn, (agent, "driver.process.crashed"), message, json!({ "stderrTail": tail(complaint) }));
+}
+
+/// The end of what an agent said on its error stream, on one line.
+fn tail(complaint: &str) -> Option<String> {
+    let mut words = complaint.lines().map(str::trim).collect::<Vec<_>>().join(" | ");
+    words::keep_end(&mut words, FACT);
+    Some(words).filter(|words| !words.is_empty())
 }
 
 /// A call that was answered: one that failed, that was refused, or that took long.
