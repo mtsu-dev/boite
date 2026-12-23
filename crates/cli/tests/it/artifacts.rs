@@ -11,10 +11,12 @@ use api::{
     panel::{self, Requested, Revealed, Surface},
     turns::TurnStatus,
 };
+use flate2::read::GzDecoder;
 use image::DynamicImage;
 use serde_json::{Value, json};
 use std::{
     fs,
+    io::{Read, Write},
     net::{TcpListener, TcpStream},
     path::Path,
 };
@@ -199,6 +201,7 @@ async fn an_agent_draws_a_page_in_its_answer() {
     assert!(whole.contains("var(--foreground)") && !whole.contains("app.css"), "its style came with it");
     let policy = head(&core.url, &shown.url, "content-security-policy");
     assert!(policy.starts_with("sandbox allow-scripts; default-src 'none'; "), "{policy}");
+    assert_eq!(packed(&core.url, &shown.url), whole);
 
     let block = core.call::<artifacts::Block>(params(json!({ "html": "<p>Drawn here</p>" }))).await;
     let again = core.call::<artifacts::Block>(params(json!({ "html": "<p>Drawn here</p>" }))).await;
@@ -206,6 +209,44 @@ async fn an_agent_draws_a_page_in_its_answer() {
     assert!(fetch(&core.url, &block.url, "").1.contains("<p>Drawn here</p>"));
     assert_eq!(fetch(&core.url, "/view/none", "").0, "404");
     core.stop().await;
+}
+
+/// What a browser that reads gzip is given, once it is read.
+fn packed(core: &str, path: &str) -> String {
+    let host = core.trim_start_matches("http://");
+    let mut stream = TcpStream::connect(host).unwrap();
+    let asked =
+        format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nAccept-Encoding: gzip, br\r\n\r\n");
+    stream.write_all(asked.as_bytes()).unwrap();
+    let mut answer = vec![];
+    stream.read_to_end(&mut answer).unwrap();
+    let body = answer.windows(4).position(|end| end == b"\r\n\r\n").unwrap() + 4;
+    let head = String::from_utf8_lossy(&answer[..body]);
+    assert!(head.contains("content-encoding: gzip") && head.contains("vary: accept-encoding"), "{head}");
+    let mut whole = String::new();
+    GzDecoder::new(&answer[body..]).read_to_string(&mut whole).unwrap();
+    whole
+}
+
+#[tokio::test]
+async fn a_page_that_is_cut_is_told_what_sticks_out() {
+    let folder = Folder::new();
+    let boxes = "<div class=\"flow  wide\" style=\"display:flex\">
+        <div style=\"flex:none;width:200px\">a</div><div style=\"flex:none;width:200px\">b</div></div>
+        <div style=\"overflow-x:auto\"><div style=\"width:2000px\">scrolls</div></div>";
+    fs::write(folder.path().join("project/wide.html"), boxes).unwrap();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    core.turn(thread, "/run boite view wide.html").await;
+    let said: String = core.messages(thread).await.iter().skip(1).map(|message| words(&message.parts)).collect();
+    core.stop().await;
+    // It is shown untried where there is no browser.
+    if said.contains("checked: no, this machine has no browser") {
+        return eprintln!("skipped: no browser on this machine");
+    }
+    for expected in ["at 330px wide the page is cut on the right", "<div> inside <div class=\"flow wide\"> ends "] {
+        assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
+    }
 }
 
 /// What it tries is seen by the browser that checks a page, where there is one.

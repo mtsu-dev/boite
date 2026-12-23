@@ -23,13 +23,15 @@ use api::{
     messages::{Artifact, InlineView, Part},
 };
 use bytes::Bytes;
+use flate2::{Compression, write::GzEncoder};
 use hyper::{
     Response,
     header::{
-        CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderValue, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS,
+        CACHE_CONTROL, CONTENT_ENCODING, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderValue, REFERRER_POLICY, VARY,
+        X_CONTENT_TYPE_OPTIONS,
     },
 };
-use std::{fs, path::Path};
+use std::{fs, io, io::Write, path::Path};
 use tokio::task::spawn_blocking;
 
 /// Where a view opens as a page.
@@ -145,8 +147,9 @@ pub fn block(ctx: Ctx, html: &str) -> Result<Address> {
     Ok(Address { url })
 }
 
-/// The page at an address. Whoever opens it by itself has it under the same policy as in its frame.
-pub async fn answer(app: &'static App, id: &str) -> Option<Response<Body>> {
+/// The page at an address. Whoever opens it by itself has it under the same policy as in its frame. It is mostly text:
+/// packed, a phone waits for a fifth of it.
+pub async fn answer(app: &'static App, id: &str, is_packed: bool) -> Option<Response<Body>> {
     let held = app.blocks.lock().iter().find(|(held, _)| held == id).map(|(_, page)| page.clone());
     let page = match held {
         Some(page) => page,
@@ -155,11 +158,16 @@ pub async fn answer(app: &'static App, id: &str) -> Option<Response<Body>> {
             tokio::fs::read(file.path).await.ok()?.into()
         }
     };
+    let page = if is_packed { spawn_blocking(move || packed(&page)).await.ok()?.ok()? } else { page };
     let mut response = Response::new(whole(page));
+    if is_packed {
+        response.headers_mut().insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    }
     let policy = format!("sandbox allow-scripts; {}", document::POLICY);
     for (name, value) in [
         (CONTENT_TYPE, "text/html; charset=utf-8"),
         (CACHE_CONTROL, "no-store"),
+        (VARY, "accept-encoding"),
         (X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (REFERRER_POLICY, "no-referrer"),
         (CONTENT_SECURITY_POLICY, &policy),
@@ -167,4 +175,10 @@ pub async fn answer(app: &'static App, id: &str) -> Option<Response<Body>> {
         response.headers_mut().insert(name, HeaderValue::from_str(value).expect("ASCII"));
     }
     Some(response)
+}
+
+fn packed(page: &[u8]) -> io::Result<Bytes> {
+    let mut packed = GzEncoder::new(Vec::new(), Compression::default());
+    packed.write_all(page)?;
+    Ok(packed.finish()?.into())
 }

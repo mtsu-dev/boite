@@ -67,14 +67,7 @@ impl File {
         if !inside.components().all(|part| matches!(part, Component::Normal(_))) {
             return None;
         }
-        let accepted = headers.get(ACCEPT_ENCODING).and_then(|accepted| accepted.to_str().ok()).unwrap_or_default();
-        let reads = |encoding: &str| {
-            accepted.split(',').any(|given| {
-                let (name, quality) = given.split_once(';').unwrap_or((given, ""));
-                name.trim() == encoding && quality.replace(' ', "").trim_start_matches("q=").parse() != Ok(0.0)
-            })
-        };
-        let forms = [("br", ".br"), ("gzip", ".gz")].into_iter().filter(|(encoding, _)| reads(encoding));
+        let forms = [("br", ".br"), ("gzip", ".gz")].into_iter().filter(|(encoding, _)| reads(headers, encoding));
         for (encoding, suffix) in forms.map(|(encoding, suffix)| (Some(encoding), suffix)).chain([(None, "")]) {
             let mut file = folder.join(&inside).into_os_string();
             file.push(suffix);
@@ -87,6 +80,15 @@ impl File {
         }
         None
     }
+}
+
+/// Whether a browser takes what is packed so.
+pub fn reads(headers: &HeaderMap, encoding: &str) -> bool {
+    let accepted = headers.get(ACCEPT_ENCODING).and_then(|accepted| accepted.to_str().ok()).unwrap_or_default();
+    accepted.split(',').any(|given| {
+        let (name, quality) = given.split_once(';').unwrap_or((given, ""));
+        name.trim() == encoding && quality.replace(' ', "").trim_start_matches("q=").parse() != Ok(0.0)
+    })
 }
 
 /// How long a browser may go without asking again. The names of the built files change with what they hold.

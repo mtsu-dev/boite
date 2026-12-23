@@ -305,7 +305,8 @@ impl Server {
                 answer
             }
             (&Method::GET, path) if path.starts_with(views::ROUTE) => {
-                views::answer(self.app, &path[views::ROUTE.len()..]).await.unwrap_or_else(too_old)
+                let is_packed = assets::reads(request.headers(), "gzip");
+                views::answer(self.app, &path[views::ROUTE.len()..], is_packed).await.unwrap_or_else(too_old)
             }
             (&Method::GET | &Method::HEAD, _) => assets::answer(&self.ui, &request).await,
             _ => reply(StatusCode::METHOD_NOT_ALLOWED, &json!({ "error": "This path has no such method." })),
