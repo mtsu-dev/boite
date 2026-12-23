@@ -1,6 +1,6 @@
 //! What agents cost, and that nothing of them stays.
 
-use crate::core::{self, Core, Folder, PATIENCE};
+use crate::core::{self, Core, Folder, PATIENCE, soon};
 use api::{
     resources,
     threads::{LoadChanged, ThreadParams},
@@ -323,20 +323,17 @@ async fn the_machine_stays_awake_while_an_agent_works_and_not_while_it_waits() {
     let thread = core.thread(&folder).await;
     let waiting = core.prompt(thread.id, "/ask forever?").await;
     core.hear::<api::questions::Asked>(|_| true).await;
-    let lets_go = async || while vigil(&core).await.held {};
-    tokio::time::timeout(PATIENCE, lets_go()).await.expect("nobody answers: it may sleep");
+    soon("nobody answers: it may sleep", async || !vigil(&core).await.held).await;
     let other = core.thread(&folder).await;
     let working = core.prompt(other.id, "/slow 1000\nA long answer.").await;
-    let holds = async { while !vigil(&core).await.held {} };
-    tokio::time::timeout(PATIENCE, holds).await.expect("it is held while one works");
+    soon("it is held while one works", async || vigil(&core).await.held).await;
     for (thread, turn) in [(thread, waiting), (other, working)] {
         // A turn runs a moment before its agent does, and until then there is nothing to end.
         let kill = async || core.call::<resources::KillTree>(ThreadParams { thread_id: thread.id }).await.killed;
-        tokio::time::timeout(PATIENCE, async { while kill().await == 0 {} }).await.expect("its agent starts");
+        soon("its agent starts", async || kill().await > 0).await;
         core.finished(turn.id).await;
     }
-    let lets_go = async { while vigil(&core).await.held {} };
-    tokio::time::timeout(PATIENCE, lets_go).await.expect("it is given back once nothing works");
+    soon("it is given back once nothing works", async || !vigil(&core).await.held).await;
     core.stop().await;
 }
 
@@ -354,8 +351,7 @@ async fn a_machine_that_refused_to_stay_awake_is_asked_again() {
     let thread = core.thread(&folder).await;
     let turn = core.prompt(thread.id, "/run sleep 60").await;
     let refused = trace::Vigil { held: false, available: false };
-    let refuses = async { while core.call::<trace::KeepAwake>(api::Empty {}).await != refused {} };
-    tokio::time::timeout(PATIENCE, refuses).await.expect("the machine refused");
+    soon("the machine refused", async || core.call::<trace::KeepAwake>(api::Empty {}).await == refused).await;
     std::fs::write(allows, "").unwrap();
     let allowed = async {
         for keep_awake in [false, true].into_iter().cycle() {
