@@ -14,7 +14,7 @@ use crate::{
     context::Asked,
     letters::Letter,
     none,
-    providers::Choice,
+    providers::{Alias, Choice},
     threads::ThreadParams,
     turns::Usage,
 };
@@ -198,6 +198,9 @@ pub struct ModelChoice {
     pub default_effort: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub speeds: Vec<Choice>,
+    /// The other names it answers to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<Alias>,
     /// The one of the conversation that asks.
     pub current: bool,
 }

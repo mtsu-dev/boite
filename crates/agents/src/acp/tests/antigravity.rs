@@ -1,7 +1,7 @@
 //! Antigravity, whose failures are its answer, and whose files say what the protocol does not.
 
 use super::*;
-use crate::{Look, Step};
+use crate::{Attachment, Look, Step};
 use api::team::NativeStatus;
 
 const PROGRAM: &str = "/agents/agy_acp_server.par";
@@ -53,6 +53,23 @@ fn its_calls_and_its_questions_are_those_of_any_agent() {
     let answer = QuestionAnswer { option_ids: vec!["a".into()], ..QuestionAnswer::default() };
     let (_, sent) = talk.command(Command::Answer { ask: "7".into(), reply: Reply::Answered(answer) });
     assert_eq!(sent[0]["result"]["outcome"]["optionId"], "a");
+}
+
+#[test]
+fn an_image_it_takes_no_block_of_goes_as_a_file() {
+    let mut talk = open();
+    let image = |kind: &str| Attachment::Image {
+        mime_type: format!("image/{kind}"),
+        path: format!("/files/{kind}"),
+        data: "R0lG".into(),
+        name: Some(format!("clip.{kind}")),
+    };
+    let attachments = vec![image("png"), image("gif")];
+    let (_, sent) = talk.command(Command::Prompt(Prompt { text: "look".into(), attachments, added: None }));
+    let blocks = sent[0]["params"]["prompt"].as_array().unwrap();
+    assert_eq!((blocks.len(), &blocks[1]["mimeType"]), (2, &json!("image/png")));
+    let file = json!({ "name": "clip.gif", "path": "/files/gif", "mimeType": "image/gif", "bytes": 3 });
+    assert!(blocks[0]["text"].as_str().unwrap().ends_with(&file.to_string()), "{blocks:?}");
 }
 
 #[test]

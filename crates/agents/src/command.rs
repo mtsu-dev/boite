@@ -39,6 +39,8 @@ pub enum Attachment {
         /// Its bytes in base64, read when the agent is about to have them. Until then there are none to write down.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         data: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
     File {
         mime_type: String,

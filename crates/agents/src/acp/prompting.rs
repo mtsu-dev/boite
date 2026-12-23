@@ -1,6 +1,6 @@
 //! How a prompt goes to the agent, and how its turn ends.
 
-use super::{Acp, Agent, Asked, State, agent::blocks, antigravity::output::Output, opening::is_gone};
+use super::{Acp, Agent, Asked, State, agent::blocks, antigravity, antigravity::output::Output, opening::is_gone};
 use crate::{Attachment, Event, Failure, Look, Out, Outcome, Seen, Step as LastStep, cache, rpc::Fault};
 use api::threads::Phase;
 use serde::{Deserialize, Serialize};
@@ -68,6 +68,10 @@ impl Acp {
     }
 
     pub(super) fn send(&mut self, out: &mut Out) {
+        if self.agent == Agent::Antigravity {
+            let files = self.waiting.iter_mut().flat_map(|prompt| &mut prompt.attachments);
+            files.for_each(antigravity::as_it_takes);
+        }
         let is_image = |attachment: &Attachment| matches!(attachment, Attachment::Image { .. });
         let has_images = self.waiting.iter().any(|prompt| prompt.attachments.iter().any(is_image));
         if has_images && !self.can("/promptCapabilities/image") {

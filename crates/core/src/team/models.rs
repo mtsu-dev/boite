@@ -11,6 +11,7 @@ use crate::{
 use api::{
     AccountId,
     accounts::{Account, AccountStatus},
+    providers::{Alias, resolve},
     team::{CONVERSATION, Config, ModelChoice, Models, ModelsParams, Profile, Unavailable},
     threads::Thread,
 };
@@ -50,8 +51,10 @@ fn catalog(view: &View, parent: &Thread) -> Result<Models> {
             known.unavailable.push(Unavailable { provider_id: provider.id.clone(), reason: reason.into() });
             continue;
         };
+        let own = parent.model.as_ref().filter(|_| parent.provider_id == provider.id);
+        let own = own.and_then(|model| resolve(&listed, model)).map(|(model, _)| model.id.clone());
         for model in listed {
-            let current = parent.provider_id == provider.id && parent.model.as_ref() == Some(&model.id);
+            let current = own.as_ref() == Some(&model.id);
             let group = if model.legacy { &mut known.older } else { &mut known.choices };
             let (efforts, default_effort) =
                 model.effort.map(|effort| (effort.levels, effort.default)).unwrap_or_default();
@@ -64,6 +67,7 @@ fn catalog(view: &View, parent: &Thread) -> Result<Models> {
                 efforts: efforts.into_iter().map(|level| level.id).collect(),
                 default_effort,
                 speeds: model.speeds,
+                aliases: model.aliases,
                 current,
             });
         }
@@ -147,15 +151,20 @@ async fn choose_within(app: &'static App, config: &Config, parent: &Thread, want
 pub fn choose_among(config: &Config, parent: &Thread, wanted: &Wanted, known: &Models) -> Result<Chosen> {
     let mut chosen = route(config, parent, wanted, known)?;
     let model = chosen.model.clone();
-    let choice =
-        known.all().find(|choice| choice.provider_id == chosen.provider_id && Some(&choice.model) == model.as_ref());
+    let (choice, level) = model.as_ref().and_then(|model| under(known, &chosen.provider_id, model)).unzip();
+    // The name of the parent's own model may say its level, which the owner allowed with it.
+    let level = level.flatten().and_then(|alias| alias.effort.clone());
+    let mut allows = true;
     if let Some(effort) = &wanted.effort {
-        chosen.effort = Some(effort_of(choice, model.as_deref(), effort.trim())?);
+        let effort = Some(effort_of(choice, model.as_deref(), effort.trim())?);
+        allows = level.is_none() || chosen.effort.take().or(level) == effort;
+        chosen.effort = effort;
     }
     if let Some(speed) = &wanted.speed {
         chosen.speed = Some(speed_of(choice, &chosen, speed.trim())?);
     }
-    if wanted.model.is_some() && config.any_model == Some(false) && !is_allowed(config, parent, &chosen) {
+    allows = if wanted.model.is_some() { is_allowed(config, parent, &chosen, known) } else { allows };
+    if config.any_model == Some(false) && !allows {
         let ids = config.profiles.iter().map(|profile| &*profile.id).collect::<Vec<_>>().join(", ");
         refuse!(
             "the owner limited subagents to this conversation's model and the profiles ({ids}); use an allowed model \
@@ -168,14 +177,17 @@ pub fn choose_among(config: &Config, parent: &Thread, wanted: &Wanted, known: &M
 /// The route of a request, before the effort and the speed it names.
 pub fn route(config: &Config, parent: &Thread, wanted: &Wanted, known: &Models) -> Result<Chosen> {
     if let Some(model) = &wanted.model {
-        let choice = pick(known, &parent.provider_id, model)?;
-        let own = parent.effort.clone().filter(|effort| choice.current && choice.efforts.contains(effort));
+        let (choice, alias) = pick(known, &parent.provider_id, model)?;
+        let before = parent.model.as_deref().and_then(|model| called(choice, model));
+        let before = parent.effort.as_ref().or(before.and_then(|alias| alias.effort.as_ref()));
+        let own = before.filter(|effort| choice.current && choice.efforts.contains(effort));
+        let effort = alias.and_then(|alias| alias.effort.as_ref()).or(own).or(choice.default_effort.as_ref());
         return Ok(Chosen {
             profile_id: label(choice),
             provider_id: choice.provider_id.clone(),
             account_id: choice.account_id,
             model: Some(choice.model.clone()),
-            effort: own.or_else(|| choice.default_effort.clone()),
+            effort: effort.cloned(),
             speed: None,
         });
     }
@@ -205,14 +217,33 @@ pub fn route(config: &Config, parent: &Thread, wanted: &Wanted, known: &Models) 
     })
 }
 
-/// `provider/model`, then the name of a model, then a part of one that only one has. An older model has it only when no
-/// other does.
-fn pick<'a>(known: &'a Models, own: &str, wanted: &str) -> Result<&'a ModelChoice> {
+/// The other name of a model.
+fn called<'a>(choice: &'a ModelChoice, name: &str) -> Option<&'a Alias> {
+    choice.aliases.iter().find(|alias| alias.id.eq_ignore_ascii_case(name))
+}
+
+/// The model that an agent has under this very name, or else the one that it calls so too.
+fn under<'a>(known: &'a Models, provider: &str, name: &str) -> Option<(&'a ModelChoice, Option<&'a Alias>)> {
+    let its = || known.all().filter(|choice| choice.provider_id == provider);
+    let exact = its().find(|choice| choice.model == name).map(|choice| (choice, None));
+    exact.or_else(|| its().find_map(|choice| Some((choice, Some(called(choice, name)?)))))
+}
+
+/// `provider/model`, then the name of a model, then another name of one, which may say its level, then a part of one
+/// that only one has. An older model has it only when no other does.
+fn pick<'a>(known: &'a Models, own: &str, wanted: &str) -> Result<(&'a ModelChoice, Option<&'a Alias>)> {
     let query = wanted.trim().to_lowercase();
     if let Some(choice) = known.all().find(|choice| label(choice).to_lowercase() == query) {
-        return Ok(choice);
+        return Ok((choice, None));
     }
-    let exact: Vec<_> = known.all().filter(|choice| choice.model.to_lowercase() == query).collect();
+    let mut exact: Vec<_> = known.all().filter(|choice| choice.model.to_lowercase() == query).collect();
+    let alias = |choice: &'a ModelChoice| {
+        let its = query.strip_prefix(&choice.provider_id.to_lowercase()).and_then(|rest| rest.strip_prefix('/'));
+        its.and_then(|name| called(choice, name)).or_else(|| called(choice, &query))
+    };
+    if exact.is_empty() {
+        exact = known.all().filter(|choice| alias(choice).is_some()).collect();
+    }
     let named = !exact.is_empty();
     let has = |text: &str| text.to_lowercase().contains(&query);
     let close = |choice: &&ModelChoice| has(&choice.name) || has(&label(choice));
@@ -222,8 +253,8 @@ fn pick<'a>(known: &'a Models, own: &str, wanted: &str) -> Result<&'a ModelChoic
     let mut same = found.iter().filter(|choice| choice.provider_id == own);
     match (&found[..], same.next(), same.next()) {
         ([], ..) => refuse!("model: no installed model matches \"{wanted}\"; run boite delegate models"),
-        ([one], ..) => Ok(one),
-        (_, Some(one), None) if named => Ok(one),
+        ([one], ..) => Ok((one, alias(one).filter(|_| one.model.to_lowercase() != query))),
+        (_, Some(one), None) if named => Ok((one, alias(one).filter(|_| one.model.to_lowercase() != query))),
         _ => {
             let labels = found.iter().take(8).map(|choice| label(choice)).collect::<Vec<_>>().join(", ");
             refuse!("model: \"{wanted}\" matches {} models; name one of {labels}", found.len());
@@ -270,24 +301,29 @@ fn speed_of(choice: Option<&ModelChoice>, chosen: &Chosen, wanted: &str) -> Resu
     Ok(tier.id.clone())
 }
 
-fn is_allowed(config: &Config, parent: &Thread, chosen: &Chosen) -> bool {
-    let model = chosen.model.as_ref();
-    let own =
-        parent.provider_id == chosen.provider_id && parent.model.as_ref() == model && parent.effort == chosen.effort;
-    own || config.profiles.iter().any(|profile| {
-        profile.provider_id == chosen.provider_id && Some(&profile.model) == model && profile.effort == chosen.effort
+fn is_allowed(config: &Config, parent: &Thread, chosen: &Chosen, known: &Models) -> bool {
+    let own = (&parent.provider_id, parent.model.as_ref(), &parent.effort);
+    let saved = config.profiles.iter().map(|profile| (&profile.provider_id, Some(&profile.model), &profile.effort));
+    [own].into_iter().chain(saved).any(|(provider, model, effort)| {
+        // One saved under an older name says a level by it.
+        let found = model.and_then(|model| under(known, provider, model));
+        let level = found.and_then(|(_, alias)| alias?.effort.as_ref());
+        let model = found.map(|(choice, _)| &choice.model).or(model);
+        *provider == chosen.provider_id
+            && model == chosen.model.as_ref()
+            && effort.as_ref().or(level) == chosen.effort.as_ref()
     })
 }
 
 /// Refuses a model or an effort that an agent is known not to have.
 pub fn check(db: &Db, provider: &Provider, profile: &Profile) -> Result<()> {
     let Some(listed) = models::offered(db, provider, profile.account_id)? else { return Ok(()) };
-    let Some(model) = listed.into_iter().find(|model| model.id == profile.model) else {
+    let Some((model, _)) = resolve(&listed, &profile.model) else {
         refuse!("{} has no model {}.", provider.name, profile.model);
     };
-    let levels = model.effort.map(|effort| effort.levels).unwrap_or_default();
+    let mut levels = model.effort.iter().flat_map(|effort| &effort.levels);
     if let Some(effort) = &profile.effort
-        && !levels.iter().any(|level| level.id == *effort)
+        && !levels.any(|level| level.id == *effort)
     {
         refuse!("{} has no reasoning level {effort}.", model.name);
     }
@@ -299,6 +335,7 @@ mod tests {
     use super::pick;
     use api::{
         AccountId,
+        providers::Alias,
         team::{ModelChoice, Models},
     };
 
@@ -313,12 +350,15 @@ mod tests {
             efforts: vec![],
             default_effort: None,
             speeds: vec![],
+            aliases: vec![],
             current: false,
         };
+        let named = |id: &str| Alias { id: id.into(), effort: Some("low".into()) };
+        let gpt = ModelChoice { aliases: vec![named("gpt-low")], ..choice("codex", "gpt-6", "GPT 6") };
         let choices = vec![
             choice("claude", "opus", "Opus 5"),
             choice("claude", "sonnet", "Sonnet 5"),
-            choice("codex", "gpt-6", "GPT 6"),
+            gpt,
             choice("other", "sonnet", "Sonnet elsewhere"),
         ];
         let older = vec![choice("claude", "opus-4", "Opus 4"), choice("claude", "haiku-4", "Haiku 4")];
@@ -328,6 +368,9 @@ mod tests {
             // Two have it: that of the parent wins.
             ("sonnet", Ok("claude/sonnet")),
             ("gpt", Ok("codex/gpt-6")),
+            // A name it had, which says how hard it thinks.
+            ("codex/GPT-low", Ok("codex/gpt-6 low")),
+            ("gpt-low", Ok("codex/gpt-6 low")),
             ("5", Err("matches 2 models; name one of claude/opus, claude/sonnet")),
             // An older one, by its name or because nothing else has it.
             ("opus-4", Ok("claude/opus-4")),
@@ -335,12 +378,15 @@ mod tests {
             ("haiku", Ok("claude/haiku-4")),
             ("llama", Err("no installed model matches \"llama\"")),
         ] {
-            match (pick(&known, "claude", wanted), expected) {
-                (Ok(found), Ok(expected)) => assert_eq!(super::label(found), expected),
-                (Err(error), Err(expected)) => assert!(error.problem().message.contains(expected), "{wanted}"),
-                (found, _) => {
-                    panic!("{wanted}: {:?}", found.map(super::label).map_err(|error| error.problem().message))
-                }
+            let found = pick(&known, "claude", wanted).map_err(|error| error.problem().message);
+            let found = found.map(|(choice, alias)| match alias.and_then(|alias| alias.effort.as_ref()) {
+                Some(effort) => format!("{} {effort}", super::label(choice)),
+                None => super::label(choice),
+            });
+            match (found, expected) {
+                (Ok(found), Ok(expected)) => assert_eq!(found, expected),
+                (Err(why), Err(expected)) => assert!(why.contains(expected), "{wanted}: {why}"),
+                (found, _) => panic!("{wanted}: {found:?}"),
             }
         }
     }

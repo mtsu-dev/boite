@@ -8,15 +8,28 @@ pub mod payload;
 #[cfg(test)]
 mod tests;
 
-use crate::{Session, read::words};
+use crate::{Attachment, Session, read::words};
 use api::{
     messages::{Tool, ToolStatus},
     team::{Native, NativeStatus},
 };
 use serde_json::{Value, json};
+use std::mem::take;
 
 /// Boite has subagents of its own, and the workflow tool writes a file into the project.
 const OFF: [&str; 2] = ["run_workflow", "invoke_subagent"];
+
+/// The images that its server takes in a prompt. It opens any other, a GIF for one, as it does a file.
+const IMAGES: [&str; 3] = ["image/png", "image/jpeg", "image/webp"];
+
+pub fn as_it_takes(file: &mut Attachment) {
+    if let Attachment::Image { mime_type, path, data, name } = file
+        && !IMAGES.contains(&mime_type.as_str())
+    {
+        let bytes = data.len() as u64 / 4 * 3;
+        *file = Attachment::File { mime_type: take(mime_type), path: take(path), name: take(name), bytes };
+    }
+}
 
 /// What it is told with the folder, which only the versions since 1.4.2 read.
 pub fn meta(about: &Value, session: &Session) -> Result<Option<Value>, String> {

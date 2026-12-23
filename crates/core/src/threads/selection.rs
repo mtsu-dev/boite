@@ -85,7 +85,7 @@ impl Offer<'_> {
             let message = match &*levels {
                 [] => format!("effort: {} has no level of reasoning.", model.name),
                 levels => format!(
-                    "effort: {} does not offer this reasoning effort, {effort}. It has {}.",
+                    "effort: the model does not offer this reasoning effort, {effort}. {} has {}.",
                     model.name,
                     levels.join(", ")
                 ),

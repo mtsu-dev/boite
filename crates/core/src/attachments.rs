@@ -205,7 +205,7 @@ pub fn for_agent(app: &App, db: &Db, files: Vec<Attachment>) -> Result<Vec<agent
         let file = Stored::named(db, &data)?;
         let path = file.path(app).to_string_lossy().into_owned();
         Ok(match kind {
-            Kind::Image => agents::Attachment::Image { mime_type, path, data: String::new() },
+            Kind::Image => agents::Attachment::Image { mime_type, path, data: String::new(), name },
             Kind::File => agents::Attachment::File { mime_type, path, name, bytes: file.bytes() },
         })
     };
