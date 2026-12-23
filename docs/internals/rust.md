@@ -605,16 +605,23 @@ signature of the archive makes any of it true (`sign.rs`).
   seconds at most, and brings the newest. The one that was offered stands when the
   channel says nothing better. Two releases in a row would stop Boite twice.
 - The archive is unpacked in `.<folder>-next`, beside the folder in use, and both
-  trade places in one step. The old one stays there until the new one does.
+  trade places. That is one step where the disk can exchange two names, as those of
+  Linux do. On another (NFS) it is one rename after the other, as the TypeScript core
+  does everywhere, and a power cut in between leaves no folder. The old one stays
+  there until the new one does.
 - The core writes `update.json` in the data folder, leaves its port and becomes
   `boite-core change`, which has the new program try the journal and becomes it. The
   process stays the same one all along, so systemd sees a service that never ended.
-- The new core removes the note in `update::settle`. Before that it gives the host no
-  order and moves nothing from the log into the journal's file. So a core that ends
-  or hangs before it is undone by trading the folders back and, if the journal
-  changed, deleting its log. Nothing is copied, however large the journal, so there
-  is no backup to keep either.
+- The new core removes the note in `update::settle`, the last thing that can fail as it
+  starts. Before that it gives the host no order and moves nothing from the log into
+  the journal's file. So a core that ends or hangs before it is undone by deleting
+  the log of the journal, if that changed, then trading the folders back. In that
+  order, a power cut leaves a core that reads the journal it finds. Nothing is copied,
+  however large the journal, so there is no backup to keep either.
 - What comes before `settle` in `server::run` must keep to that.
+- The backup that a TypeScript core made to become this one stays while that update is
+  under way (`.boite-update-<id>`): it goes back to it when this core does not answer.
+  Each look for a release removes those that are over.
 - An update waits for the programs of agents being installed or updated, and for
   nothing else. The update of an agent that has not begun goes on with the next
   core (`Known::waits`), before anything of that agent starts. The host goes on

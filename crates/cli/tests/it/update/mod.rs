@@ -52,15 +52,21 @@ impl Installed {
         let folder = Folder::new();
         let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(folder.path().file_name().unwrap());
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("server/ui")).unwrap();
+
         let place = Self { root: root.join("server"), folder, web: Internet::new().await, key: key(7) };
-        fs::hard_link(env!("CARGO_BIN_EXE_boite"), place.root.join("boite-core")).unwrap();
+        place.lay(version);
+        place
+    }
+
+    /// Puts the files of a server in its folder.
+    fn lay(&self, version: &str) {
+        fs::create_dir_all(self.root.join("ui")).unwrap();
+        fs::hard_link(env!("CARGO_BIN_EXE_boite"), self.root.join("boite-core")).unwrap();
         for (name, text) in
             [("ui/index.html", version), ("boite", "#!/bin/sh\n"), ("server-release.json", &about(version))]
         {
-            fs::write(place.root.join(name), text).unwrap();
+            fs::write(self.root.join(name), text).unwrap();
         }
-        place
     }
 
     /// As its service does. It looks for a release only when it is asked to.
@@ -185,7 +191,13 @@ async fn a_turn_runs_through_an_update() {
         fs::write(backup.join("backup.json"), json!({ "installation": of }).to_string()).unwrap();
         backup
     };
-    let (ours, other) = (backup("1", &place.root.to_string_lossy()), backup("2", "/elsewhere"));
+    let here = place.root.to_string_lossy();
+    let (ours, other, watched) = (backup("1", &here), backup("2", "/elsewhere"), backup("3", &here));
+    // The Boite before this one is still at that update, and was done with this other one.
+    let (work, done) = (place.root.with_file_name(".boite-update-3"), place.root.with_file_name(".boite-update-1"));
+    fs::create_dir(&work).unwrap();
+    fs::create_dir(&done).unwrap();
+    fs::write(done.join("finished"), "").unwrap();
     install(&core, NEW).await;
     let (url, was, pid) = (core.url.clone(), core.token.clone(), core.pid());
     core.follow(folder).await;
@@ -195,10 +207,15 @@ async fn a_turn_runs_through_an_update() {
     let record: Value = serde_json::from_slice(&fs::read(folder.data().join("core.json")).unwrap()).unwrap();
     assert_eq!(record["pid"], pid, "its service looks after the same process");
     assert_eq!(fs::read_to_string(place.root.join("ui/index.html")).unwrap(), NEW);
+    assert_eq!(status(&core, true).await.phase, Phase::Current);
     soon("nothing is left of the old one", async || !ours.exists()).await;
-    let beside: Vec<_> =
+    let mut beside: Vec<_> =
         fs::read_dir(place.root.parent().unwrap()).unwrap().map(|entry| entry.unwrap().path()).collect();
-    assert!(beside.len() == 2 && beside.contains(&other), "{beside:?}");
+    beside.sort();
+    assert_eq!(beside, [&other, &watched, &done, &work, &place.root].map(Clone::clone));
+    fs::remove_dir(work).unwrap();
+    status(&core, true).await;
+    soon("the one before it is done", async || !watched.exists()).await;
 
     core.subscribe(thread.id).await;
     assert_eq!(core.prompt_as("once", thread.id, "and then this").await.id, next.id);

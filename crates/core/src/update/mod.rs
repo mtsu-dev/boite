@@ -186,6 +186,9 @@ pub fn due(tx: &mut Tx) -> Result<()> {
 }
 
 fn look(tx: &mut Tx) -> Result<()> {
+    if let Place::Folder(folder) = &tx.app.update.place {
+        folder.drop_copies();
+    }
     if tx.app.update.looks() { step(tx, Event::Look).map(drop) } else { Ok(()) }
 }
 

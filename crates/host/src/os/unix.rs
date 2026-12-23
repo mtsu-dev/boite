@@ -88,7 +88,7 @@ pub fn link_file(from: &Path, to: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(from, to)
 }
 
-/// Two folders beside one another change places. On Linux nobody ever finds one missing.
+/// Two folders beside one another change places. Nobody ever finds one missing, but on a disk that knows no exchange.
 pub fn trade(one: &Path, other: &Path) -> io::Result<()> {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
@@ -97,7 +97,7 @@ pub fn trade(one: &Path, other: &Path) -> io::Result<()> {
             return Ok(());
         }
     }
-    // Some disks know no exchange.
+
     let aside = other.with_extension("aside");
     fs::rename(one, &aside)?;
     fs::rename(other, one).inspect_err(|_| drop(fs::rename(&aside, one)))?;
