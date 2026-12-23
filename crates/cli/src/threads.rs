@@ -13,7 +13,7 @@ use crate::{
 use anyhow::{Context, Result};
 use api::{
     Empty, ProjectId, ThreadId, agent,
-    messages::{Message, Part, Role},
+    messages::{Light, Message, Part, Role},
     mochis::{self, Watch, WatchState},
     permissions,
     projects::List as Projects,
@@ -227,7 +227,8 @@ async fn shown(boite: &Boite, id: ThreadId) -> Result<Said> {
 }
 
 async fn said(boite: &Boite, thread_id: ThreadId, limit: usize) -> Result<Vec<Message>> {
-    let params = GetParams { thread_id, around: None, limit: Some(limit), max_bytes: None, open: None };
+    let light = Light { full_text: true, ..Light::default() };
+    let params = GetParams { limit: Some(limit), light, ..GetParams::page(thread_id) };
     let page = boite.call::<Get>(params).await?.read()?.shown;
     Ok(page.messages.iter().map(|message| message.read()).collect::<Result<_, _>>()?)
 }

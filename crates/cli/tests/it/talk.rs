@@ -164,6 +164,11 @@ async fn an_agent_changes_its_model_and_that_of_its_subagent() {
     core.finished(turn).await;
     let told = core.messages(id).await.iter().map(|message| words(&message.parts)).collect::<String>();
     holds(&told, &["Waiting for the owner's approval in this conversation; then its running turn stops"]);
+    // Nobody answers or skips it in the name of another conversation.
+    let elsewhere = json!({ "threadId": child, "questionId": card.id, "optionIds": ["once"], "text": null });
+    let answered = core.refused::<questions::Answer>(elsewhere.clone()).await.message;
+    let skipped = core.refused::<questions::Skip>(elsewhere).await.message;
+    assert_eq!([answered, skipped], ["the question belongs to another thread"; 2].map(String::from));
     decide(&core, &card, "once").await;
     let turn = core.hear::<Finished>(|event| event.0.thread_id == child && event.0.status == TurnStatus::Done).await.0;
     assert_eq!(turn.execution.model.as_deref(), Some("large"));

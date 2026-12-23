@@ -26,7 +26,8 @@ pub async fn ask(boite: Boite) -> Result<Said> {
     } else {
         "Keep working. The answer arrives as a message quoting the question; without one, go on with a sensible default."
     };
-    let asked = boite.call::<Ask>(AskParams { thread_id, text, options, multiple, open, decision }).await?;
+    let asked =
+        boite.call::<Ask>(AskParams { thread_id, text, options, multiple: multiple.into(), open, decision }).await?;
     Said::new([format!("asked: {}", asked.question_id), next.into()], &asked)
 }
 

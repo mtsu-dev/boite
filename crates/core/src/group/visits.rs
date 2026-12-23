@@ -165,11 +165,6 @@ pub fn absorb(tx: &mut Tx, from: &str, theirs: &Roster) -> Result<Option<Roster>
     Ok(Some(merged))
 }
 
-/// Whether a machine said anything since this core started.
-pub fn answered(app: &App, id: &str) -> bool {
-    app.group.peers.lock().get(id).is_some_and(|peer| peer.noted.is_some())
-}
-
 /// A machine said something, so it is there: what waits for it goes now.
 pub fn heard(app: &'static App, id: &str) -> Result<()> {
     let now = Time::now();

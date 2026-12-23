@@ -20,10 +20,12 @@ use std::{
     process::ExitCode,
 };
 
+type Run = fn(Boite) -> BoxFuture<'static, Result<Said>>;
+
 struct Command {
     /// The words that call it. `a|b` is either.
     words: &'static str,
-    run: fn(Boite) -> BoxFuture<'static, Result<Said>>,
+    run: Run,
 }
 
 macro_rules! commands {
@@ -323,7 +325,7 @@ fn answer(mut args: Args) -> Result<Said> {
     if args.words.is_empty() {
         return Err(wrong(""));
     }
-    let (run, length): (fn(Boite) -> BoxFuture<'static, Result<Said>>, _) = match is_plugins(&args.words[0]) {
+    let (run, length): (Run, _) = match is_plugins(&args.words[0]) {
         true => (|boite| Box::pin(plugins::run(boite)), 1),
         false => find(&args.words).map(|(command, length)| (command.run, length))?,
     };

@@ -1,7 +1,6 @@
 //! An agent as a caller: what its process starts with to speak for its conversation, what it asks about itself, and what
 //! it does with the conversation it is in.
 
-mod activity;
 mod change;
 mod done;
 mod model;

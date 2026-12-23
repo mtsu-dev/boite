@@ -176,7 +176,7 @@ pub async fn answer(boite: Boite) -> Result<Said> {
     let (skip, note) = (boite.args.has("--skip"), boite.args.own("--text"));
     let answer = match (skip, boite.args.words.get(2..).unwrap_or_default()) {
         (true, _) if note.is_some() => usage!("answer --skip takes no --text"),
-        (true, _) => QuestionAnswer { option_ids: vec![], text: None, value: None },
+        (true, _) => QuestionAnswer::default(),
         (false, []) if note.is_none() => usage!("answer needs option ids, labels or text after the question id"),
         (false, words) => chosen(question, words, note)?,
     };
@@ -189,8 +189,8 @@ pub async fn answer(boite: Boite) -> Result<Said> {
     } else if skip {
         boite.call::<Skip>(SkipParams { thread_id, question_id }).await?;
     } else {
-        let answer = answer.clone();
-        boite.call::<questions::Answer>(questions::AnswerParams { thread_id, question_id, answer }).await?;
+        let given = questions::AnswerParams::new(thread_id, question_id, answer.clone());
+        boite.call::<questions::Answer>(given).await?;
     }
     if skip {
         return Said::new([format!("skipped: {id}")], &json!({ "ok": true }));
@@ -217,7 +217,7 @@ fn chosen(question: &Question, words: &[String], note: Option<String>) -> Result
             usage!("question {id} takes one option");
         }
         if let Some(option_ids) = each.or_else(|| find(&whole).map(|id| vec![id])) {
-            return Ok(QuestionAnswer { option_ids, text: note, value: None });
+            return Ok(QuestionAnswer { option_ids, text: note, ..QuestionAnswer::default() });
         }
         if !takes_text {
             let known: Vec<_> = question.options.iter().map(|option| option.id.as_str()).collect();
@@ -227,5 +227,5 @@ fn chosen(question: &Question, words: &[String], note: Option<String>) -> Result
     if note.is_some() && !words.is_empty() {
         usage!("answer --text expects only option ids or labels before the note");
     }
-    Ok(QuestionAnswer { option_ids: vec![], text: Some(note.unwrap_or(whole)), value: None })
+    Ok(QuestionAnswer { text: Some(note.unwrap_or(whole)), ..QuestionAnswer::default() })
 }

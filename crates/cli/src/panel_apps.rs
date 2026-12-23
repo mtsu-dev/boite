@@ -109,8 +109,8 @@ pub async fn restore(boite: Boite) -> Result<Said> {
 }
 
 pub async fn save(boite: Boite) -> Result<Said> {
-    let (at, version) = (at(&boite, 1)?, version(&boite, "--version")?);
-    let state_version = version(&boite, "--state-version")?;
+    let (at, state_version) = (at(&boite, 1)?, version(&boite, "--state-version")?);
+    let version = version(&boite, "--version")?;
     let state = state(&boite)?.context("save needs --state <json>")?;
     said(&boite.call::<Save>(SaveParams { at, version, state_version, state }).await?)
 }

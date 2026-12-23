@@ -12,7 +12,7 @@ use crate::{
     thread::{self, Target},
     usage,
 };
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use api::{
     Problem, ThreadId, code,
     residents::View,
@@ -93,10 +93,12 @@ async fn answer(boite: &Boite, id: &str, text: String) -> Result<Said> {
     }
     let thread_id = boite.thread()?;
     let mail = boite.call::<Get>(ThreadParams { thread_id }).await?.messages;
-    let Some(letter) = mail.iter().find(|letter| letter.id == id && letter.to.thread_id == thread_id) else {
+    let Some(letter) = mail.iter().find(|letter| letter.id == id && letter.to.thread_id.thread() == Some(thread_id))
+    else {
         usage!("send {id}: no message with this id came to this thread; boite threads inbox lists them");
     };
-    let params = SendParams { thread_id, to_thread_id: letter.from.thread_id, text, request_id: boite.request_id() };
+    let to_thread_id = letter.from.thread_id.thread().context("nobody of this machine wrote it")?;
+    let params = SendParams { thread_id, to_thread_id, text, request_id: boite.request_id() };
     let sent = boite.call::<Send>(params).await?;
     Said::new(receipt(&sent), &sent)
 }

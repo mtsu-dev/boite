@@ -66,7 +66,7 @@ pub fn recipient(one: &Contact, own: &str) -> String {
     contact(one, own) + &warning
 }
 
-fn ago(at: Time) -> String {
+pub fn ago(at: Time) -> String {
     let seconds = ((Time::now().0 - at.0).max(0) + 500) / 1000;
     let (count, unit) = match seconds {
         0..60 => (seconds, 's'),

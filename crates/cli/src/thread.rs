@@ -282,7 +282,7 @@ pub async fn write(boite: &Boite, Target { id, machine }: Target, text: String) 
         }
         None => {
             let own = boite.call::<Talk>(ThreadParams { thread_id }).await?.own;
-            let to = Address { core_id: own.core_id, thread_id: id };
+            let to = Address { core_id: own.core_id, thread_id: id.into() };
             json!(boite.call::<Send>(SendParams { thread_id, to, text, reply_to: None, request_id }).await?)
         }
     };
