@@ -8,6 +8,7 @@ mod group;
 pub mod machine;
 mod processes;
 mod screen;
+mod tree;
 pub mod view;
 
 pub use awake::Awake;
@@ -17,6 +18,7 @@ pub use group::{Group, Orphans, Table};
 pub use machine::room;
 pub use processes::{FOLLOWS, end_process};
 pub use screen::{Screen, conpty, open};
+pub use tree::{Tree, identity};
 
 use super::{Driven, short_name};
 use crate::{command::locate, frame::Exit};
