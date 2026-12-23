@@ -18,7 +18,7 @@ import { nativeImage, prepareAttachments, prepareHistoryImages, FileReferences }
 import { continuationInput, switchBackInput, tailInput, type HistoryInput, type PartPlace } from '../continuation.ts';
 import { recordHandover } from './switch-notice.ts';
 import type { Core } from '../core.ts';
-import type { EmitSink, NativeMedia, PermissionTicket, ToolPatch, QuestionAsk, QuestionTicket, SessionContext, StepBoundary, StepDecision, TurnContext } from '../drivers/types.ts';
+import { REQUEST_MARK, type EmitSink, type NativeMedia, type PermissionTicket, type ToolPatch, type QuestionAsk, type QuestionTicket, type SessionContext, type StepBoundary, type StepDecision, type TurnContext } from '../drivers/types.ts';
 import { newId } from '../ids.ts';
 import { mochiTurn } from '../agents/own-prompt.ts';
 import type { SpawnedChild, SpawnOptions } from '../procs.ts';
@@ -617,7 +617,7 @@ export class TurnContexts {
         const role = delegationGuide.trim();
         const roleInBody = role && input.prompt.startsWith(role) && body.includes(role);
         // Boite's notice, not the user's words: it stays above the delimiter.
-        return prefix + (backgroundLoss?.text ?? '') + (prefix ? 'User request:\n' : '') + said + deferred + body + apps + coordinationGuide + (roleInBody ? '' : delegationGuide) + reminder + carried.letters + this.#threads.cards.askInstructions({ ...thread, sessionId }, provider, turn, body);
+        return prefix + (backgroundLoss?.text ?? '') + (prefix ? REQUEST_MARK : '') + said + deferred + body + apps + coordinationGuide + (roleInBody ? '' : delegationGuide) + reminder + carried.letters + this.#threads.cards.askInstructions({ ...thread, sessionId }, provider, turn, body);
       };
       let prompt = livePrompt ? undefined : compose(preparedPrompt, thread.sessionId);
       let received: TurnId | undefined;

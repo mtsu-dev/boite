@@ -580,9 +580,12 @@ core has a fresh data directory and port. Full per-file output and nonzero
 exit failures are retained. A file still running after five minutes, its event
 loop blocked where no test timeout can fire, is ended and reported with what it
 printed (`BOITE_TEST_FILE_DEADLINE_MS`). The echo agent types 16 characters
-every 5 ms, except in a mochi's own thread, where a text comes in at most 100
-pieces: its first prompt, echoed whole, took 4 s in every test that creates one
-on the echo agent (2026-12-22).
+every 5 ms, with two exceptions. What Boite writes before the request comes 512
+characters at a time: with the guide in 16s, a new session's first turn took
+2.2 s alone on a Windows runner and more than 5 s in one run of the suite, and
+takes 0.8 s alone since (2026-12-23). In a mochi's own thread a text comes in
+at most 100 pieces: its first prompt, echoed whole, took 4 s in every test that
+creates one on the echo agent (2026-12-22).
 
 ### Core and UI shards
 
