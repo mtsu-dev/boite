@@ -11,7 +11,7 @@ mod says;
 use crate::{
     App,
     error::{Result, log},
-    providers,
+    mcp, providers,
     router::{Ctx, Routes},
     settings,
 };
@@ -86,6 +86,9 @@ fn look(app: &'static App) -> Result<Policy> {
             tx.emit(&Changed(now.told()));
             settings::ruled(tx, &before, &now)
         })?;
+        if before.forbids(Rule::Mcp) != now.forbids(Rule::Mcp) {
+            mcp::ruled(app);
+        }
     }
     Ok(now.told())
 }

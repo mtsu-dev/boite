@@ -100,10 +100,19 @@ impl Agent {
         let Some((run, codec, spec)) = started else { return Ok(None) };
         let line = [std::slice::from_ref(&spec.program), &spec.args].concat().join(" ");
         let process = Err((spec.program.clone(), line));
+        // Its servers are there before it asks for them.
+        app.mcp.begin(run.thread, spec.env.clone());
         let child = app.host.spawn(run.child, spec);
         let mut agent = Self::new(app, run, child, process, codec);
         agent.commit(|_, _, _| Ok(out))?;
         Ok(Some(agent))
+    }
+
+    /// The servers of a process that the last core started. It may ask one before anybody follows it again.
+    pub fn has_servers(app: &'static App, run: &Run) -> Result<()> {
+        let own = run.protocol.launch(&run.session).env;
+        app.mcp.begin(run.thread, agent::env(app, run.thread, &token_of(app, run.child), own)?);
+        Ok(())
     }
 
     /// Takes back a process the last core started.

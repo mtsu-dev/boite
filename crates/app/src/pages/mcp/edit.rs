@@ -14,7 +14,7 @@ use crate::{
 };
 use api::{
     ProjectId,
-    mcp::{self, Listed, OAuth, Preset, Save, SaveParams, Scope, Server, Target, Values, Way},
+    mcp::{self, Listed, OAuth, Preset, Save, SaveParams, Scope, Server, Target, Transport, Values, Way},
 };
 
 const ADD_ONE: Text = Text("Add {}", "Ajouter {}");
@@ -272,27 +272,26 @@ impl Edit {
         if let Some(name) = self.lacks(words) {
             return Err(words.fill(FILL_IN, name));
         }
-        let way = if self.is_http {
-            let url = self.url.trim();
-            if !url.starts_with("http://") && !url.starts_with("https://") {
-                return Err(words.fill(NO_ADDRESS, words.say(URL)));
-            }
-            Way::Http { url: url.into(), oauth: self.oauth.clone() }
-        } else {
-            let args = self.args.lines().chain(self.added.lines()).filter(|line| !line.trim().is_empty());
-            Way::Stdio { command: self.command.trim().into(), args: args.map(Into::into).collect() }
-        };
+        let (is_http, url) = (self.is_http, self.url.trim());
+        if is_http && !url.starts_with("http://") && !url.starts_with("https://") {
+            return Err(words.fill(NO_ADDRESS, words.say(URL)));
+        }
+        let args = self.args.lines().chain(self.added.lines()).filter(|line| !line.trim().is_empty());
         let (env, headers): (&[_], &[_]) = if self.is_http { (&[], &self.headers) } else { (&self.env, &[]) };
         let (env, secret_env) = entry::values(env, &self.saved.0, !cfg!(windows)).map_err(|why| words.say(why))?;
         let (headers, secret_headers) = entry::values(headers, &self.saved.1, false).map_err(|why| words.say(why))?;
         Ok(SaveParams {
             id: self.id.clone(),
             name: self.name.trim().into(),
-            way,
+            transport: if is_http { Transport::Http } else { Transport::Stdio },
+            command: (!is_http).then(|| self.command.trim().into()),
+            args: (!is_http).then(|| args.map(Into::into).collect()),
+            url: is_http.then(|| url.into()),
+            oauth: self.oauth.clone().filter(|_| is_http),
             // One that is there stays as it is.
             enabled: self.id.is_none().then_some(true),
             scope: if self.projects.is_some() { Scope::Projects } else { Scope::Global },
-            project_ids: self.projects.clone().unwrap_or_default(),
+            project_ids: self.projects.iter().flatten().map(ToString::to_string).collect(),
             env,
             headers,
             secret_env,

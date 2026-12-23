@@ -4,6 +4,7 @@ use crate::os::Group;
 use anyhow::{Context, Result, bail};
 use std::{
     env,
+    ffi::OsStr,
     future::Ready,
     io,
     path::{Path, PathBuf},
@@ -32,8 +33,12 @@ impl Finished {
 
 /// The program a name stands for: the first one `PATH` leads to.
 pub fn locate(name: &str) -> Option<PathBuf> {
-    let folders = env::var_os("PATH")?;
-    env::split_paths(&folders)
+    locate_on(name, &env::var_os("PATH")?)
+}
+
+/// The same, on a `PATH` of its own.
+pub fn locate_on(name: &str, path: &OsStr) -> Option<PathBuf> {
+    env::split_paths(path)
         .flat_map(|folder| crate::os::names(name).map(move |name| folder.join(name)))
         .find(|path| crate::os::is_program(path))
 }

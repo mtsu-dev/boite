@@ -249,7 +249,6 @@ impl Server {
                 self.end(path, request.headers(), near)
             }
             (&Method::POST, group::ASK | group::JOIN) => self.machine(request, from).await,
-            (&Method::GET, mcp::signin::ROUTE) => mcp::signin::come_back(self.app, request.uri()).await,
             (_, path) if path.starts_with(mochis::remote::ROUTE) => mochis::remote::answer(self.app, request).await,
             (_, path) if path.starts_with(webhook::ROUTE) => self.webhook(request, from).await,
             (_, path) if mcp::door::is_here(path) => self.mcp(request, from).await,
