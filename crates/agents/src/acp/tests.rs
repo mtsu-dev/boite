@@ -37,7 +37,8 @@ impl Talk {
     fn answering(session: &Session, info: Value, told: Value) -> (Self, Vec<Value>) {
         let mut talk = Self::open(session).0;
         talk.command(prompt("hello"));
-        talk.answers(json!({ "agentInfo": info, "agentCapabilities": { "loadSession": true } }));
+        let can = json!({ "loadSession": true, "promptCapabilities": { "image": true } });
+        talk.answers(json!({ "agentInfo": info, "agentCapabilities": can }));
         let (_, sent) = talk.answers(told);
         (talk, sent)
     }

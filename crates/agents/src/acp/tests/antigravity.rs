@@ -65,6 +65,7 @@ fn an_image_it_takes_no_block_of_goes_as_a_file() {
         name: Some(format!("clip.{kind}")),
     };
     let attachments = vec![image("png"), image("gif")];
+    talk.answers(json!({ "stopReason": "end_turn" }));
     let (_, sent) = talk.command(Command::Prompt(Prompt { text: "look".into(), attachments, added: None }));
     let blocks = sent[0]["params"]["prompt"].as_array().unwrap();
     assert_eq!((blocks.len(), &blocks[1]["mimeType"]), (2, &json!("image/png")));
