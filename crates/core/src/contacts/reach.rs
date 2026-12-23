@@ -8,6 +8,7 @@ use crate::{
     group, letters,
     router::Ctx,
     store::{Db, Tx},
+    words::start,
 };
 use api::{
     ProjectId, ThreadId, Time,
@@ -138,13 +139,13 @@ pub fn offers(db: &Db, own: &str, known: &Known) -> Result<Vec<Offer>> {
             project_id: grant.project_id.clone(),
         };
         if let Some(machine) = &grant.machine {
-            let name = grant.name.clone().unwrap_or_else(|| "project".into());
+            let name = grant.name.as_ref().map_or_else(|| "project".into(), |name| start(name, 200));
             offers.push(Offer { project_id: grant.project_id.clone(), name, shared_project: Some(shared(machine)) });
             continue;
         }
         let project = grant.project_id.parse().ok().map(|id: ProjectId| db.find::<Project>(id)).transpose()?.flatten();
         let Some(project) = project.filter(|project| project.archived != Some(true)) else { continue };
-        let name = crate::words::start(&project.name, 200);
+        let name = start(&project.name, 200);
         offers.push(Offer { project_id: grant.project_id.clone(), name, shared_project: Some(shared(own)) });
     }
     Ok(offers)
