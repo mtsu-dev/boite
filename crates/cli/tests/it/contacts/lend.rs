@@ -217,8 +217,8 @@ async fn a_machine_that_was_off_hears_what_became_of_it() {
     let ended = async { drop(loan.ada.core().ask::<AsItIs<Revoke>>(end).await) };
     loan.bob.person = loan.bob.person.away(ended).await;
     loan.bob.one("revoked").await;
-    let kept = loan.bob.core().ask::<AsItIs<GetJob>>(loan.scope(json!({ "jobId": job["id"] }))).await;
-    assert_eq!(kept["result"], done["result"]);
+    let problem = loan.bob.core().refused::<AsItIs<GetJob>>(loan.scope(json!({ "jobId": job["id"] }))).await;
+    assert!(problem.message.contains("not active"), "{problem:?}");
 }
 
 /// The worker commits what it made in its closed room, on a branch of its own.

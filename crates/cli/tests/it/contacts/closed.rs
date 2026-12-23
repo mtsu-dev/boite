@@ -75,6 +75,7 @@ async fn what_reads_a_letter_of_somebody_else_works_in_a_closed_room() {
     let (mut ada, bob, id, project) = neighbours(Person::new("Ada").await).await;
     bob.send(&ada, "Which blue is it?").await;
     ada.hears("Which blue is it?").await;
+    ada.core().rests(ada.thread).await;
     let agent = Agent::new(&mut ada.person.core, ada.thread).await;
     let tools = agent.ask(SERVER, "tools/list", json!({})).await;
     let names = tools["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].clone());
