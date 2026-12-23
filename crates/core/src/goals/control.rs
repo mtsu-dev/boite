@@ -47,7 +47,10 @@ pub fn set(tx: &mut Tx, asked: SetActivityParams) -> Result<Activity> {
     activity(tx, id)
 }
 
-fn new_goal(NewGoal { objective, only_if_missing }: NewGoal, has_one: bool) -> Result<Goal> {
+fn new_goal(NewGoal { objective, only_if_missing, review }: NewGoal, has_one: bool) -> Result<Goal> {
+    if review {
+        refuse!({ "field": "goal.review", "expected": "absent or false" }, "Reviewed goals were removed. Start a plain /goal instead.");
+    }
     if only_if_missing && has_one {
         refuse!("This conversation already has a goal. Open it to review the goal.");
     }

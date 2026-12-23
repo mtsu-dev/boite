@@ -65,7 +65,7 @@ pub fn entrust(tx: &mut Tx, asked: EntrustParams) -> Result<Option<Entrusted>> {
     }
     let objective = text("objective", asked.objective.as_deref().unwrap_or_default(), 4_000, false)?;
     let objective = if objective.is_empty() { OBJECTIVE.into() } else { objective };
-    let goal = Some(Some(NewGoal { objective: objective.clone(), only_if_missing: false }));
+    let goal = Some(Some(NewGoal { objective: objective.clone(), ..NewGoal::default() }));
     goals::set(tx, SetActivityParams { thread_id, goal, r#loop: None, attachments: vec![] })?;
     for before in of(tx, Some(thread_id))?.iter().filter(|before| before.agent_id != agent_id) {
         desk::release(tx, before.agent_id, thread_id)?;
