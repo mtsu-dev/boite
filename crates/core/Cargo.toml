@@ -25,6 +25,7 @@ jiff.workspace = true
 parking_lot.workspace = true
 percent-encoding.workspace = true
 pulldown-cmark.workspace = true
+regex.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
 rustls-native-certs.workspace = true

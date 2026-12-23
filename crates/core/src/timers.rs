@@ -91,6 +91,8 @@ pub enum Timer {
     Arrival(String),
     /// An invitation for a contact is too old.
     Invitations,
+    /// A contact of several machines did not hear a request in time.
+    Asks,
 }
 
 impl Timer {
@@ -135,6 +137,7 @@ impl Timer {
                 Ok(())
             }
             Self::Invitations => contacts::due(tx),
+            Self::Asks => contacts::late(tx),
         }
     }
 }

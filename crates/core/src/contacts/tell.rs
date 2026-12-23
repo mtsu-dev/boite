@@ -1,7 +1,7 @@
 //! What a contact is told as soon as it is linked, and then whenever there is something new: first who this side is,
 //! then what waits for it, in order.
 
-use super::{ask, find, messages, operations::Sync, sync};
+use super::{answers, ask, find, mail, messages, operations::Sync, sync};
 use crate::{
     App,
     error::{Error, Result, log},
@@ -44,5 +44,11 @@ async fn tell(app: &'static App, id: &str) -> Result<Option<Duration>> {
         }
         sync::told(app, &known)?;
     }
-    messages::send(app, id).await
+    let soon = messages::send(app, id).await?;
+    // What puts two conversations in touch goes before what they write.
+    if !answers::tell(app, &known).await? {
+        return Ok(Some(AGAIN));
+    }
+    let next = mail::hand_over(app, &known).await?;
+    Ok([soon, next].into_iter().flatten().min())
 }

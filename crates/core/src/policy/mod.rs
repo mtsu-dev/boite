@@ -24,13 +24,18 @@ use tokio::{
 
 pub use rules::{Rules, read};
 
-const CLOSED: [(&str, Rule); 25] = [
+const CLOSED: [(&str, Rule); 30] = [
     ("browser.command", Rule::AgentBrowser),
     ("browser.remoteFrame", Rule::AgentBrowser),
     ("browser.remoteInput", Rule::AgentBrowser),
     ("browser.remoteSelection", Rule::AgentBrowser),
     ("browser.remoteStream", Rule::AgentBrowser),
     ("browser.remoteWatch", Rule::AgentBrowser),
+    ("contacts.grant", Rule::NetworkContacts),
+    ("contacts.invite", Rule::NetworkContacts),
+    ("contacts.join", Rule::NetworkContacts),
+    ("contacts.message", Rule::NetworkContacts),
+    ("contacts.sendHuman", Rule::NetworkContacts),
     ("desktop.run", Rule::AgentDesktop),
     ("desktop.start", Rule::AgentDesktop),
     ("desktop.tool", Rule::AgentDesktop),

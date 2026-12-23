@@ -5,8 +5,9 @@ use crate::{
     Audience::Watchers,
     DEVICE, Done, Empty, OWNER, ThreadId, Time,
     call::{events, methods},
+    contacts::{AskParams, Listed, Request},
     group::MachineParams,
-    letters::{Address, Letter, Mode},
+    letters::{Address, End, Letter, Mode},
     none,
     threads::{ThreadParams, ThreadStatus},
 };
@@ -60,6 +61,10 @@ methods! {
     Trust = "collaboration.trust" (TrustParams) -> Peer, OWNER;
     /// They read them no longer. The machine stays in the group.
     Untrust = "collaboration.untrust" (MachineParams) -> Done, OWNER;
+    /// The other people that the agent of a conversation may write to.
+    People = "collaboration.contacts" (ThreadParams) -> Vec<Listed>, AGENT;
+    /// Asks one of them for a conversation, a new one or a project.
+    Ask = "collaboration.ask" (AskParams) -> Request, AGENT;
     /// Whether one of them answers now.
     Check = "collaboration.check" (MachineParams) -> Done, OWNER;
     /// The agent of a fork tells that of the conversation it came from what it found.
@@ -116,6 +121,9 @@ pub struct Talk {
     pub send_limit: Option<u32>,
     pub wakes: u32,
     pub wake_limit: Option<u32>,
+    /// What it asked of contacts, the oldest first.
+    #[serde(default)]
+    pub requests: Vec<Request>,
 }
 
 /// A letter, and what its other end is to the conversation that looks at it.
@@ -146,7 +154,7 @@ pub enum Relation {
 #[serde(rename_all = "camelCase")]
 pub struct Contact {
     pub core_id: String,
-    pub thread_id: ThreadId,
+    pub thread_id: End,
     pub title: String,
     pub machine: String,
     pub resources: String,

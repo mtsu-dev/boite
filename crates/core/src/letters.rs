@@ -4,7 +4,7 @@
 //! for, in the change that has the journal say so: no stop of the core loses one, or has it read twice.
 
 use crate::{
-    council,
+    contacts, council,
     error::Result,
     store::{Db, Tx},
     talk, team,
@@ -13,7 +13,7 @@ use crate::{
 };
 use api::{
     ThreadId,
-    letters::{Address, Correspondent, HERE, Letter, LetterStatus, Mode, NEVER, Origin},
+    letters::{Address, Correspondent, End, HERE, Letter, LetterStatus, Mode, NEVER, Origin},
     messages::Text,
     none,
     threads::Thread,
@@ -60,7 +60,7 @@ pub fn new(db: &Tx, id: String, origin: Origin, from: &Thread, to: &Thread, text
         checkpoint: None,
         from: Correspondent {
             core_id: core_id.clone(),
-            thread_id: from.id,
+            thread_id: from.id.into(),
             title: from.title.clone(),
             machine: machine.clone(),
             resources: String::new(),
@@ -70,7 +70,7 @@ pub fn new(db: &Tx, id: String, origin: Origin, from: &Thread, to: &Thread, text
             agent: None,
             branch: None,
         },
-        to: Address { core_id, thread_id: to.id },
+        to: Address { core_id, thread_id: to.id.into() },
         to_title: to.title.clone(),
         to_project: None,
         to_machine: machine,
@@ -81,6 +81,8 @@ pub fn new(db: &Tx, id: String, origin: Origin, from: &Thread, to: &Thread, text
         status: LetterStatus::Queued,
         error: None,
         answered: None,
+        contact: None,
+        is_let_in: false,
     }
 }
 
@@ -146,12 +148,22 @@ pub fn reject(tx: &mut Tx, letter: &Letter, why: &str) -> Result<()> {
 
 /// Tells both ends of a letter that it is not what it was.
 fn told(tx: &mut Tx, letter: &Letter) {
-    if is_family(letter) {
-        let parent = tx.find::<Thread>(letter.to.thread_id).ok().flatten().and_then(|reader| reader.parent_thread_id);
-        team::changed(tx, parent.unwrap_or(letter.to.thread_id));
-    } else {
-        talk::changed(tx, letter.from.thread_id);
-        talk::changed(tx, letter.to.thread_id);
+    if !is_family(letter) {
+        return stirred(tx, letter);
+    }
+    let Some(reader) = letter.to.thread_id.thread() else { return };
+    let parent = tx.find::<Thread>(reader).ok().flatten().and_then(|reader| reader.parent_thread_id);
+    team::changed(tx, parent.unwrap_or(reader));
+}
+
+/// The same of one that is between conversations of their own. The owner sees those of others apart.
+pub fn stirred(tx: &mut Tx, letter: &Letter) {
+    [&letter.from.thread_id, &letter.to.thread_id]
+        .into_iter()
+        .filter_map(End::thread)
+        .for_each(|end| talk::changed(tx, end));
+    if letter.contact.is_some() {
+        contacts::changed(tx);
     }
 }
 
@@ -185,10 +197,10 @@ pub fn deliver(tx: &mut Tx, reader: &Thread, letters: &[Letter]) -> Result<()> {
         if is_family(letter) {
             roots.insert(reader.parent_thread_id.unwrap_or(reader.id));
         } else {
-            talk::changed(tx, letter.from.thread_id);
-            talk::changed(tx, reader.id);
+            stirred(tx, letter);
         }
     }
+    contacts::read(tx, reader, letters)?;
     roots.into_iter().for_each(|root| team::changed(tx, root));
     talk::restore_project(tx, reader)
 }
@@ -233,7 +245,7 @@ struct Shown<'a> {
     origin: Origin,
     #[serde(skip_serializing_if = "none")]
     checkpoint: Option<bool>,
-    from: ThreadId,
+    from: &'a End,
     name: &'a str,
     #[serde(skip_serializing_if = "none")]
     relation: Option<String>,
@@ -244,13 +256,13 @@ impl<'a> Shown<'a> {
     fn new(letter: &'a Letter, reader: &Thread, is_guest: bool) -> Self {
         let Letter { id, origin, checkpoint, from, text, .. } = letter;
         let relation = match reader.parent_thread_id {
-            Some(parent) if parent == from.thread_id => "your parent",
+            Some(parent) if from.thread_id == parent => "your parent",
             _ if id.starts_with(council::LETTER) => "your council",
             _ if is_guest => "your parent",
             _ => "your subagent",
         };
         let there = if from.core_id == HERE { String::new() } else { format!(" on {}", from.machine) };
         let relation = Some(format!("{relation}{there}"));
-        Self { id, origin: *origin, checkpoint: *checkpoint, from: from.thread_id, name: &from.title, relation, text }
+        Self { id, origin: *origin, checkpoint: *checkpoint, from: &from.thread_id, name: &from.title, relation, text }
     }
 }

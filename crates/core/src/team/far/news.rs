@@ -237,7 +237,7 @@ fn post(tx: &mut Tx, away: &Away, child: ThreadId, said: Said) -> Result<()> {
     let from = Correspondent {
         core_id: away.machine.clone(),
         machine: away.name.clone(),
-        thread_id: child,
+        thread_id: child.into(),
         title: thread.as_ref().map_or_else(|| away.title.clone(), |thread| thread.title.clone()),
         status: thread.map_or(ThreadStatus::Idle, |thread| thread.status),
         project: away.state.as_ref().and_then(|state| state.project.clone()),

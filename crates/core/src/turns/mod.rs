@@ -35,6 +35,7 @@ pub use stop::{make_way, stop, stop_all, stop_one};
 
 use crate::{
     attachments::{for_agent, settle},
+    contacts,
     error::{Result, refuse},
     goals, messages, moves, origin,
     providers::models,
@@ -170,6 +171,7 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
     if seen.is_some_and(|seen| seen != thread.selection_version) {
         refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
     }
+    contacts::refuse_turn(db, thread)?;
     db.app.providers.get(&thread.provider_id)?.runnable().map(drop)
 }
 

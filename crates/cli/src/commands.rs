@@ -5,8 +5,8 @@ use crate::{
     args::Args,
     ask,
     boite::{Boite, Said},
-    browser, council, delegate, design, desktop, logs, mochi, place, projects, pulls, report, resident, secrets,
-    settings, show, talk, threads, todos, view, window, workflow,
+    browser, contacts, council, delegate, design, desktop, logs, mochi, place, projects, pulls, report, resident,
+    secrets, settings, show, talk, threads, todos, view, window, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{ThreadId, agent::env as names};
@@ -52,6 +52,8 @@ const COMMANDS: &[Command] = commands! {
     "threads find|search" "<words> [--machine <m>]" ["--machine"] talk::find, "the threads that have these words in their title, their project or what was said";
     "threads log" "<id>" [] talk::log, "what you and that thread wrote to each other";
     "threads wait" "[id] [--timeout <seconds>]" ["--timeout"] talk::wait, "the next message, from that thread or from any";
+    "threads contacts" "" [] contacts::list, "the contacts of the user: other people's Boites, what they opened to you and the threads there you are in touch with";
+    "threads ask" "<text> [--contact <name>] [--to <contact>/<thread-id>] [--new|--share] [--wait [--timeout <seconds>]]" ["--contact" "--to" "--new" "--share" "--wait" "--timeout"] contacts::ask, "ask a contact for a thread to work with, a new one, or a project";
     "threads job-wake" "<thread-id> <job-id>" [] threads::job_wake, "tell a thread that a BoiteOS job it started ended, with what it says on standard input (owner only)";
     "thread new" "<project> <prompt> [--title <t>] [--worktree] [--machine <name>] [--request-id <id>] [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>]"
         ["--title" "--worktree" "--machine" "--request-id" "--model" "--effort" "--speed" "--context" "--keep" "--drop" "--tools" "--rules" "--rules-file"]

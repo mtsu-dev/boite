@@ -10,7 +10,7 @@
 //! The first two are quick by contract, for the other requests of the client wait behind them.
 
 use crate::{
-    App,
+    App, contacts,
     error::{Error, Result, log},
     hub::{ClientId, Frame, To},
     mochis, policy,
@@ -209,7 +209,10 @@ impl App {
         if named(params) != Some(own) {
             return Err(Error::Unauthorized("An agent speaks for its own conversation only.".into()));
         }
-        self.read(|view| mochis::refuse_call(view, own, method))
+        self.read(|view| {
+            mochis::refuse_call(view, own, method)?;
+            contacts::refuse_tool(view, own, method)
+        })
     }
 
     /// Answers one request of a client.
