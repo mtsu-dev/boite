@@ -52,12 +52,12 @@ async fn a_subagent_that_was_stopped_goes_on_once_its_owner_says_on_what() {
     let folder = Folder::new();
     let mut core = with_two_models(&folder, "lister").await;
     let id = core.thread_with(&folder, "lister").await.id;
-    let child = spawn(&core, id, "/pause 60000\nthe shed").await;
-    core.hear::<Started>(|event| event.0.thread_id == child).await;
-    let member = json!({ "threadId": id, "agentId": child });
 
     // Two times: it is allowed what its parent wants for it, then stopped again before the owner answers.
     for (model, goes_on) in [("large", true), ("small", false)] {
+        let child = spawn(&core, id, "/pause 60000\nthe shed").await;
+        core.hear::<Started>(|event| event.0.thread_id == child).await;
+        let member = json!({ "threadId": id, "agentId": child });
         said(&mut core, id, &commands([&format!("thread model lister/{model} --thread {child}")])).await;
         assert!(row(&core, child).await["status"] != "idle", "it works on until it is stopped");
         core.ask::<team::StopTeam>(member.clone()).await;
@@ -75,6 +75,8 @@ async fn a_subagent_that_was_stopped_goes_on_once_its_owner_says_on_what() {
             assert_eq!(turn.execution.model.as_deref(), Some("large"));
             let told = core.messages(child).await.iter().map(|message| words(&message.parts)).collect::<String>();
             holds(&told, &["Continue your task from where your last turn stopped"]);
+            // Its result starts a turn of its parent.
+            core.hear::<Finished>(|event| event.0.thread_id == id).await;
         } else {
             assert_eq!(last(&folder, child).status, TurnStatus::Stopped, "stopped for good");
         }
@@ -112,25 +114,30 @@ async fn a_subagent_stopped_for_a_switch_goes_on_whatever_becomes_of_it() {
     let folder = Folder::new();
     let mut core = with_two_models(&folder, "lister").await;
     let id = core.thread_with(&folder, "lister").await.id;
-    let gate = folder.path().join("go");
-    let busy = format!("/shell while [ ! -e '{}' ]; do sleep 0.05; done", gate.display());
+    let gate = |name: &str| folder.path().join(name);
+    let waits = |name: &str| format!("/shell while [ ! -e '{}' ]; do sleep 0.05; done\n", gate(name).display());
     for (number, by_owner) in [(1, true), (2, false)] {
-        let child = spawn(&core, id, &format!("{busy}\ntask {number}")).await;
+        let child = spawn(&core, id, &format!("{}task {number}", waits("go"))).await;
         core.hear::<Started>(|event| event.0.thread_id == child).await;
-        let asked = at_once(&mut core, id, &format!("thread model lister/large --thread {child} --now")).await;
+        // Its second wish is said by the turn of the first: a stopped turn has only seconds before it is killed.
+        let wish = |model: &str| commands([&format!("thread model lister/{model} --thread {child}")]);
+        let more = if by_owner { String::new() } else { waits("decided") + &wish("small") };
+        let turn = core.prompt(id, &(wish("large --now") + &more)).await.id;
+        let asked = card(&mut core, id).await;
         decide(&core, &asked, "allow").await;
+        std::fs::write(gate("decided"), "").unwrap();
         let told = if by_owner {
             core.change(child, json!({ "model": "small" })).await;
             "stopped your last turn to switch your model, but the switch did not happen: you still run on lister/small"
         } else {
-            said(&mut core, id, &commands([&format!("thread model lister/small --thread {child}")])).await;
             "switched your model to lister/small (default effort) and stopped your last turn for it"
         };
-        std::fs::write(&gate, "").unwrap();
+        core.finished(turn).await;
+        std::fs::write(gate("go"), "").unwrap();
         core.hear::<Finished>(|event| event.0.thread_id == child && event.0.status == TurnStatus::Done).await;
         holds(&core.last_words(child).await, &[told, "Continue your task from where it stopped"]);
         assert_eq!(row(&core, child).await["model"], "small");
-        std::fs::remove_file(&gate).unwrap();
+        ["go", "decided"].map(|name| std::fs::remove_file(gate(name)).unwrap());
         core.hear::<Finished>(|event| event.0.thread_id == id).await;
     }
     core.stop().await;

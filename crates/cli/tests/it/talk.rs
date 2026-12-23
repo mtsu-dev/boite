@@ -186,7 +186,7 @@ async fn what_an_agent_asked_for_is_not_wanted_after_another_choice_or_a_failure
     let level = |level: &str| commands([&format!("thread model --effort {level}")]);
     said(&mut core, id, &level("low")).await;
     let card = core.hear::<Asked>(|_| true).await.0;
-    assert_eq!(card.text, "Change effort from default to low in this conversation from the next turn?");
+    assert_eq!(card.text, "Change effort from high to low in this conversation from the next turn?");
     decide(&core, &card, "allow").await;
     said(&mut core, id, &level("high")).await;
     assert_eq!(row(&core, id).await["effort"], "high", "it was trusted with it");
