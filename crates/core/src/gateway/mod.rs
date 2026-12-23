@@ -5,16 +5,17 @@
 //! keeps the way it was started with: what it starts with is compared before each turn, and another way is another
 //! process.
 
+mod lead;
 mod models;
 mod offer;
 mod opencode;
 pub mod quotas;
 
+pub use models::check;
+
 use crate::{
-    App,
-    accounts::{self, share},
-    disk::write_whole,
-    error::{Error, Result, log, refuse},
+    App, accounts,
+    error::{Error, Result, refuse},
     limits::Haste,
     policy,
     providers::Provider,
@@ -23,17 +24,21 @@ use crate::{
     store::{Db, Tx},
     token, web,
 };
-use agents::{Env, Session};
+use anyhow::ensure;
 use api::{
     Method,
     gateway::{Configure, ConfigureParams, Quotas, SetEnabled, SetEnabledParams},
     policy::Rule,
     settings::{ProxyKind, Settings, SubscriptionProxy},
 };
-use hyper::{Request, StatusCode, header::AUTHORIZATION};
+use bytes::Bytes;
+use hyper::{
+    Method as Verb, Request, Response,
+    header::{ACCEPT, AUTHORIZATION},
+};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
-use std::{ops::Deref, path::Path};
+use serde_json::{Map, json};
+use std::{ops::Deref, time::Duration};
 
 /// The key is here alone: the settings, which every client reads, say nothing of it.
 pub const KEY: &str = "gateway.key";
@@ -41,6 +46,11 @@ pub const KEY: &str = "gateway.key";
 const NO_KEY: &str = "boite-subscription-proxy";
 /// The variable that agents read the key from, where their configuration names one. A command line would show it.
 const KEY_VARIABLE: &str = "BOITE_SUBSCRIPTION_PROXY_KEY";
+const MUSE: &str = "muse";
+/// It has no login of its own, and runs through a gateway or not at all.
+const DEEPSEEK: &str = "dsh";
+/// What an agent of the gateway finds in its environment, and everything it starts with it.
+pub const VARIABLES: [&str; 2] = ["BOITE_SUBSCRIPTION_PROXY_URL", KEY_VARIABLE];
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -59,10 +69,9 @@ enum Way {
     OpenCode2,
     Grok,
     Antigravity,
+    Muse,
+    DeepSeek,
 }
-
-/// What to set for an agent.
-type Variables = Vec<(&'static str, String)>;
 
 /// Where the gateway of the settings is, and what it is asked with.
 pub struct Address {
@@ -142,7 +151,22 @@ pub fn changed(tx: &mut Tx, before: Option<&SubscriptionProxy>, now: Option<&Sub
 /// The gateway that serves an agent now, if one does.
 pub fn of(db: &Db, provider: &Provider) -> Result<Option<Gateway>> {
     let way = way(settings(db)?.subscription_proxy.as_ref(), provider);
+    // Meta's plan pays for Muse alone, and not every gateway has it.
+    let way = if way == Some(Way::Muse) && !quotas::has_muse(db)? { None } else { way };
     Ok(address(db)?.zip(way).map(|(to, way)| Gateway { to, way }))
+}
+
+/// The same before an agent says what it can: a gateway that was never asked may have a plan for Muse.
+pub async fn find(app: &'static App, provider: &Provider) -> Result<Option<Gateway>> {
+    if provider.id == MUSE {
+        quotas::read(app, Haste::Look).await?;
+    }
+    app.read(|view| of(view, provider))
+}
+
+/// Whether an agent runs through a gateway alone.
+pub fn is_needed(provider: &Provider) -> bool {
+    provider.id == DEEPSEEK
 }
 
 /// The gateway of the settings, if it is on.
@@ -162,6 +186,8 @@ fn way(proxy: Option<&SubscriptionProxy>, provider: &Provider) -> Option<Way> {
         // Only Douane lists models as Grok reads them, and speaks the API of Gemini.
         (_, "grok") if kind == ProxyKind::Douane => Some(Way::Grok),
         (_, "antigravity") if kind == ProxyKind::Douane => Some(Way::Antigravity),
+        (_, MUSE) if kind == ProxyKind::Douane => Some(Way::Muse),
+        (_, DEEPSEEK) if kind == ProxyKind::Douane => Some(Way::DeepSeek),
         _ => None,
     }
 }
@@ -194,7 +220,8 @@ impl Address {
                                   settings. In local mode, remove the saved key to let Boite create one."
                 .into(),
             ProxyKind::CliProxyApi => {
-                "CLIProxyAPI does not accept the key Boite has for it. Give it another one in Settings > Providers."
+                "CLIProxyAPI does not accept the key Boite has for it (HTTP 401). Give it another one in Settings > \
+                 Providers."
                     .into()
             }
         }
@@ -204,24 +231,24 @@ impl Address {
         self.key.text.clone().unwrap_or_else(|| NO_KEY.into())
     }
 
-    /// Asks it for a page, which gives nothing when it has none. `what` is what the page would do.
-    async fn get(&self, page: &str, what: &str) -> Result<Option<Value>> {
-        let name = self.name();
-        let request = Request::get(format!("{}/{page}", self.api))
+    /// Asks it for a page. Nothing of what it answers may go in an error: it can repeat the key.
+    async fn ask(
+        &self,
+        method: Verb,
+        address: String,
+        patience: Duration,
+        largest: usize,
+    ) -> anyhow::Result<Response<Bytes>> {
+        let request = Request::builder()
+            .method(method)
+            .uri(address)
             .header(AUTHORIZATION, format!("Bearer {}", self.key()))
+            .header(ACCEPT, "application/json")
             .body(vec![])?;
-        // Nothing of what it answers goes in an error: it can repeat the key.
-        let Ok(answer) = web::send(request).await else {
-            return Err(Error::Unavailable(format!("{name} does not answer at the address in Settings > Providers.")));
-        };
-        match answer.status() {
-            StatusCode::UNAUTHORIZED => Err(Error::Unavailable(self.refused())),
-            StatusCode::NOT_FOUND => Ok(None),
-            status => match serde_json::from_slice(answer.body()) {
-                Ok(said) if status.is_success() => Ok(Some(said)),
-                _ => Err(Error::Unavailable(format!("{name} did not {what} (HTTP {}).", status.as_u16()))),
-            },
-        }
+        let answer = web::whole(web::open(request), patience, largest).await?;
+        // The key goes nowhere but where its owner sent it.
+        ensure!(!answer.status().is_redirection(), "it sends elsewhere");
+        Ok(answer)
     }
 
     fn root(&self) -> &str {
@@ -233,94 +260,5 @@ impl Gateway {
     /// Whether its accounts pay for all that the agent does. OpenCode still has models of its own.
     pub fn pays(&self) -> bool {
         !matches!(self.way, Way::OpenCode | Way::OpenCode2)
-    }
-
-    /// Adds to what an agent starts with whatever sends it here. The last value of a variable counts.
-    pub fn lead(&self, app: &App, db: &Db, provider: &Provider, session: &mut Session, env: &mut Env) -> Result<()> {
-        let folder = app.dir.join("gateway");
-        let set = match self.way {
-            Way::Claude => self.lead_claude(),
-            Way::Codex => {
-                session.args.extend(self.codex().into_iter().flat_map(|value| ["--config".into(), value]));
-                vec![(KEY_VARIABLE, self.key())]
-            }
-            Way::OpenCode | Way::OpenCode2 => {
-                self.configure(&folder, self.offers(db)?, session, env)?;
-                vec![(KEY_VARIABLE, self.key())]
-            }
-            Way::Grok => self.lead_grok(&folder),
-            Way::Antigravity => self.lead_antigravity(&folder.join("antigravity"), provider)?,
-        };
-        env.extend(set.into_iter().map(|(name, value)| (name.into(), Some(value))));
-        Ok(())
-    }
-
-    fn lead_claude(&self) -> Variables {
-        let mut set = vec![
-            ("ANTHROPIC_BASE_URL", self.root().into()),
-            ("ANTHROPIC_AUTH_TOKEN", self.key()),
-            ("ANTHROPIC_API_KEY", String::new()),
-            // At another address than its own, Claude Code gives up its search of tools, the short names of its models
-            // and an hour of cache. The gateway relays to that same API, on a subscription.
-            ("_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL", "1".into()),
-            ("CLAUDE_CODE_PROMPT_CACHE_TTL", "1h".into()),
-            // It would check that with a sign-in, which the gateway has instead.
-            ("CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK", "1".into()),
-        ];
-        if self.kind == ProxyKind::Douane {
-            set.push(("ANTHROPIC_CUSTOM_HEADERS", "x-douane-model-catalog: claude".into()));
-        }
-        set
-    }
-
-    fn codex(&self) -> Vec<String> {
-        let provider = "model_providers.boite_subscription_proxy";
-        let mut config = vec![
-            "model_provider=\"boite_subscription_proxy\"".to_string(),
-            format!("{provider}.name=\"Subscription proxy\""),
-            format!("{provider}.base_url={}", json!(self.api)),
-            format!("{provider}.wire_api=\"responses\""),
-            format!("{provider}.supports_websockets=true"),
-            format!("{provider}.requires_openai_auth=false"),
-            format!("{provider}.env_key=\"{KEY_VARIABLE}\""),
-        ];
-        if self.kind == ProxyKind::Douane {
-            let models = json!(format!("{}/codex/models", self.api));
-            config.push(format!("{provider}.model_catalog_url={models}"));
-            config.push(format!("{provider}.http_headers={{\"x-douane-model-catalog\"=\"codex\"}}"));
-        }
-        config
-    }
-
-    fn lead_grok(&self, folder: &Path) -> Variables {
-        let api = &self.api;
-        vec![
-            ("XAI_API_KEY", self.key()),
-            ("GROK_MODELS_BASE_URL", api.clone()),
-            // Its models under the names and in the order of xAI, whatever else the gateway has.
-            ("GROK_MODELS_LIST_URL", format!("{api}/models?provider=xai&ids=upstream")),
-            ("GROK_XAI_API_BASE_URL", api.clone()),
-            ("GROK_CLI_CHAT_PROXY_BASE_URL", api.clone()),
-            // It prefers a sign-in to a key, and would give that one to the gateway: it finds none here.
-            ("GROK_AUTH_PATH", folder.join("grok-auth.json").to_string_lossy().into_owned()),
-            ("GROK_CONFIG", json!({ "models": { "extra_headers": { "x-douane-provider": "xai" } } }).to_string()),
-        ]
-    }
-
-    /// The way to sign in is a setting of its folder: it has one for the gateway, and that of the account stays as it
-    /// is.
-    fn lead_antigravity(&self, home: &Path, provider: &Provider) -> Result<Variables> {
-        let settings = home.join("antigravity-acp/settings.json");
-        if !settings.exists() {
-            write_whole(&settings, r#"{"auth":{"type":"gateway"}}"#)?;
-        }
-        for missed in share::prepare(provider, home) {
-            log!("the home of {} for the gateway does not have {}: {}", provider.name, missed.path, missed.message);
-        }
-        Ok(vec![
-            ("GEMINI_HOME", home.to_string_lossy().into_owned()),
-            ("AGY_LLM_GATEWAY_URL", self.root().into()),
-            ("AGY_LLM_GATEWAY_API_KEY", self.key()),
-        ])
     }
 }

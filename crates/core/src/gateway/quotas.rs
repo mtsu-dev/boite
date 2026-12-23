@@ -3,9 +3,9 @@
 mod ask;
 mod said;
 
-use super::{Address, address};
+use super::{Address, MUSE, address};
 use crate::{
-    App,
+    App, accounts,
     error::Result,
     limits::{self, FRESH, Haste},
     shared::{Shared, Turnstile},
@@ -53,6 +53,11 @@ pub fn kept(db: &Db) -> Result<Pools> {
         Some(_) => Pools { status: PoolStatus::Unsupported, ..Pools::default() },
         None => Pools::default(),
     })
+}
+
+/// Whether it said that a plan of Meta pays for Muse there.
+pub(super) fn has_muse(db: &Db) -> Result<bool> {
+    Ok(kept(db)?.native_muse == Some(true))
 }
 
 /// Asks again if its last answer is old enough, or if whoever asks wants a new one. Gives nothing when no gateway can
@@ -109,7 +114,11 @@ fn keep(tx: &mut Tx, to: &Address, found: Result<Option<(Value, bool)>>) -> Resu
         Ok(None) => Pools { status: PoolStatus::Unsupported, ..Pools::default() },
         Err(error) => Pools { status: PoolStatus::Unavailable, error: Some(error.problem().message), ..kept.pools },
     };
+    let had_muse = kept.pools.native_muse == Some(true);
     tx.put_document(DOCUMENT, &Kept { route: kept.route, asked: Some(tx.now), pools })?;
+    if has_muse(tx)? != had_muse {
+        accounts::review(tx, |provider| provider.id == MUSE)?;
+    }
     tell(tx)
 }
 
