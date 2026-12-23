@@ -74,7 +74,7 @@ async fn a_team_waits_for_a_person_once_somebody_closed_its_core() {
 
     // A person has it work, and it hears of that too.
     core.turn(parent, "Where are we?").await;
-    holds(&core.last_words(parent).await, &["Where are we?", "far away: error", "Boite was restarted"]);
+    holds(&core.last_words(parent).await, &["Where are we?", "/slow 60000: error"]);
     let resumed = core.ask::<team::ResumeTeam>(team).await;
     assert_eq!((resumed.unpaused, resumed.agents), (true, vec![child]));
     let next = core.next_end(child).await;

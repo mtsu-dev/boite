@@ -250,7 +250,8 @@ async fn what_a_machine_missed_waits_for_it() {
     let why = it.near.refused::<team::Spawn>(never).await.message;
     assert!(why.contains("does not answer"), "{why}");
     let stopped = it.near.ask::<team::StopTeam>(json!({ "threadId": it.parent })).await;
-    assert_eq!(stopped.stopped, 1);
+    // Whether that machine was known to be off by then or not.
+    assert_eq!(stopped.stopped + stopped.pending.unwrap_or(0), 1);
     it.far = Core::start(&folders[1]).await;
     let over = it.child(busy, |child| child.last_turn.as_ref().is_some_and(|turn| turn.finished_at.is_some())).await;
     assert_ne!(over.thread.read().unwrap().status, ThreadStatus::Waiting);

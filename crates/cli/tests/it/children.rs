@@ -121,7 +121,7 @@ async fn a_result_waits_for_the_others_five_minutes_at_most() {
     let why = team.messages[0].error.as_deref();
     assert_eq!(why, Some("Held until the other subagents finish, 5 min at most"));
     assert!(core.messages(parent).await.is_empty());
-    core.stop().await;
+    core.crash().await;
 
     let journal = folder.journal();
     journal
@@ -199,7 +199,7 @@ async fn a_child_that_is_stopped_does_not_go_on_for_what_it_did_not_read() {
     let mut core = alone(&folder).await;
     let parent = core.thread(&folder).await.id;
     for is_owner in [false, true] {
-        let child = spawn(&core, parent, "/alone\n/allow rest").await;
+        let child = spawn(&core, parent, &format!("/alone\n/allow rest {is_owner}")).await;
         core.hear::<Requested>(|event| event.0.thread_id == child).await;
         let more = json!({ "threadId": parent, "toThreadId": child, "text": "and the tests?",
                            "requestId": format!("more {is_owner}") });
