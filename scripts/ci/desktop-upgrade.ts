@@ -102,7 +102,7 @@ async function picture(): Promise<Uint8Array> {
   return Buffer.from(drawn, 'base64');
 }
 
-/** What a person sees until the app is there and three seconds longer: a picture each time that it changed. */
+/** What a person sees until the core answers and five seconds longer, for the first window takes three: a picture each time that it changed. */
 function watch(): () => Promise<void> {
   const folder = values.captures, since = performance.now();
   if (folder === undefined || process.platform === 'darwin') return async () => undefined;
@@ -118,7 +118,7 @@ function watch(): () => Promise<void> {
       await Bun.sleep(200);
     }
   })();
-  return () => { until = performance.now() + 3000; return watching; };
+  return () => { until = performance.now() + 5000; return watching; };
 }
 
 /** What `stop_for_update` asks: the turns are handed to the next core, and this one ends. */
