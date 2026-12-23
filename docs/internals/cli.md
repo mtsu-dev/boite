@@ -1511,6 +1511,12 @@ An agent finds the program of its own core first on its `PATH`, whatever other
 where a package keeps the command elsewhere. `BOITE_CORE_EXECUTABLE` names the
 program itself.
 
+Git Bash gives a program of Windows each word that looks like a folder of its
+own as a folder of Windows: `/home/ada` arrives as
+`C:/Program Files/Git/home/ada`. That is right for a folder of this machine.
+With `--machine` or `--core` the folder is another machine's, so `boite` takes
+it back to what was typed (`msys.rs`).
+
 The `panel.open` request becomes a `panel.requested` event on every client
 subscribed to the thread, except a url, which opens a browser tab and sends no
 event; [panel.md](panel.md) says what the UI does with it.

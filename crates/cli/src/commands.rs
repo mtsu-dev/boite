@@ -5,7 +5,7 @@ use crate::{
     args::{Args, Usage, wrong},
     ask,
     boite::{Boite, Said},
-    browser, council, delegate, design, desktop, help, logs, mcp, mochi, pending, place, projects, pulls,
+    browser, council, delegate, design, desktop, help, logs, mcp, mochi, msys, pending, place, projects, pulls,
     reach::{Reach, reach},
     report, route, secrets, send, server, settings, show, state, talk, thread, threads, todos, view, window, workflow,
 };
@@ -247,7 +247,7 @@ const MOCHI: &str = "mochi expects memory, remember, recall, open, tidy, routine
 const OTHERS: &[&str] = &["help", "bot", "agent", "agents", "app", "contacts", "device", "plugin", "transcripts"];
 
 pub fn run(typed: Vec<String>) -> ExitCode {
-    let (args, read) = Args::read(typed);
+    let (args, read) = Args::read(msys::undone(typed));
     let (words, is_json) = (args.words.clone(), args.has("--json"));
     let read =
         read.map_err(|error| if words.first().is_some_and(|word| word == "design") { plain(error) } else { error });

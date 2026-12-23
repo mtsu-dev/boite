@@ -14,6 +14,7 @@ mod help;
 mod logs;
 mod mcp;
 mod mochi;
+mod msys;
 mod pending;
 mod place;
 mod projects;

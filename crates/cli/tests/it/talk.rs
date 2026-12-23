@@ -266,7 +266,7 @@ async fn an_agent_asks_another_and_gets_one_answer() {
     };
     core.hear::<Finished>(is_last).await;
     let told = core.last_words(one).await;
-    holds(&told, &["status: ", &format!("in reply to {} (", question.id), "): blue as the sky\n"]);
+    holds(&told, &["status: ", &format!("<- from {other} "), "\n    blue as the sky\n"]);
     // The command had it, so no turn repeats it.
     let kept = letters(&core, one).await;
     assert_eq!(kept.iter().map(|seen| seen.letter.status).collect::<Vec<_>>(), [LetterStatus::Delivered; 2]);
@@ -300,7 +300,10 @@ async fn an_agent_reaches_whom_the_owner_lets_it() {
     let mut core = alone(&folder).await;
     let far = stranger(&core, &folder).await;
     let [one, near] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
-    let write = |to: ThreadId| commands([&format!("send {to} hello"), &format!("threads read {to}")]);
+    // With `@` it is one of this machine, whatever is listed: the core says why it cannot be reached.
+    let write = |to: ThreadId| commands([&format!("send @{to} hello"), &format!("threads read @{to}")]);
+    let told = said(&mut core, one, &commands([&format!("send {far} hello")])).await;
+    holds(&told, &["no reachable thread has this address"]);
     let told = said(&mut core, one, &write(far)).await;
     holds(&told, &["error: the setting coordinationReach is \"project\" on this machine"]);
     core.ask::<settings::Set>(json!({ "coordinationReach": "machine" })).await;

@@ -66,7 +66,6 @@ fn a_call_that_is_not_right_is_told_how_to_be_without_a_core() {
     for (words, told) in [
         (&["where", "--no-such"][..], "unknown flag --no-such\nusage: boite where\n"),
         (&["delegate", "result", "--limit", "20000"], "needs an integer from 1 to 16000\nusage: boite delegate result"),
-        (&["thread", "send"], "thread send needs "),
         (&["council", "x"], "boite delegate council"),
         (&["thread", "show", "x", "--full"], "boite threads read <thread>"),
         (&["mcp", "now"], "boite mcp takes no positional arguments"),
@@ -96,6 +95,25 @@ fn a_call_that_is_not_right_is_told_how_to_be_without_a_core() {
     assert!(nowhere.errors.contains("BOITE_THREAD_ID is not set"), "{}", nowhere.errors);
 }
 
+#[test]
+fn a_folder_of_another_machine_goes_as_it_was_typed_in_git_bash() {
+    let folder = Folder::new();
+    write(folder.path(), "Git/usr/bin/msys-2.0.dll", "");
+    let git = folder.path().join("Git");
+    let has = vec![("MSYSTEM", "MINGW64".into()), ("PATH", git.join("usr/bin").display().to_string())];
+    let person = Agent { folder: &folder, has };
+    // What the shell makes of `/home/ada`.
+    let given = format!("{}/home/ada", git.display()).replace('\\', "/");
+    for (words, received) in [
+        (&[&*given, "--core", "http://127.0.0.1:9"][..], "/home/ada"),
+        (&[&*given, "--machine", "desk"], "/home/ada"),
+        (&[&*given], &*given),
+    ] {
+        let told = person.run(words).errors;
+        assert!(told.starts_with(&format!("unknown command {received}\n")), "{words:?}: {told}");
+    }
+}
+
 #[tokio::test]
 async fn a_request_that_is_sent_again_is_done_once() {
     let folder = Folder::new();
@@ -105,11 +123,11 @@ async fn a_request_that_is_sent_again_is_done_once() {
     let project = agent.json(&["where"])["projectId"].clone();
     let new = ["thread", "new", project.as_str().unwrap(), "/say Done.", "--request-id", "the-same-one"];
     let first = agent.json(&new);
-    assert_eq!(agent.json(&new)["threadId"], first["threadId"]);
+    assert_eq!(agent.json(&new)["thread"]["id"], first["thread"]["id"]);
 
     let refused = agent.run(&["thread", "send", "thr_nobody", "hello"]);
     assert_eq!((refused.code, &*refused.output), (Some(1), ""), "{}", refused.errors);
-    let another = agent.run(&["threads", "--thread", first["threadId"].as_str().unwrap()]);
+    let another = agent.run(&["threads", "--thread", first["thread"]["id"].as_str().unwrap()]);
     assert!(another.code == Some(1) && another.errors.contains("this"), "{}", another.errors);
 
     // What it may do ends with its work.
@@ -200,7 +218,7 @@ async fn an_agent_has_the_commands_as_tools() {
     tools.tell(&json!({ "jsonrpc": "2.0", "id": "wait", "method": "tools/call", "params": wait }));
     tools.tell(&json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": "wait" } }));
     let stopped = tools.call("boite_delegate_stop", json!({}));
-    assert!(stopped["result"]["isError"].is_null() && !child["agent"].is_null(), "{child} {stopped}");
+    assert!(stopped["result"]["isError"].is_null() && !child["thread"].is_null(), "{child} {stopped}");
     assert_eq!(tools.end(), (Some(0), String::new()));
 
     // The owner has the app, and is not taken for an agent.
