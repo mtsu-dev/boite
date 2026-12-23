@@ -14,7 +14,7 @@ const MAIN = join(ROOT, 'packages', 'core', 'src', 'main.ts');
 /** The default: the end to end suite proves the sources, a bench may point elsewhere. */
 export const CORE_SOURCE_COMMAND: readonly string[] = ['bun', 'run', MAIN];
 /** The Rust core, when the suite is to prove that one: `BOITE_E2E_CORE=target/debug/boite` (`scripts/port/suite.ts`). */
-const RUST_CORE = process.env.BOITE_E2E_CORE;
+export const RUST_CORE = process.env.BOITE_E2E_CORE;
 const SUITE_COMMAND = RUST_CORE === undefined ? CORE_SOURCE_COMMAND : [RUST_CORE, 'core'];
 /** What a core says it is when no build is named: the number stamped on its sources. */
 export const STAMPED_CORE_VERSION: string = RUST_CORE === undefined ? corePackage.version : cargoVersion();
