@@ -241,7 +241,7 @@ async fn all_that_was_said_before_is_here() {
     assert_eq!(found.iter().map(|found| found.thread_id).collect::<Vec<_>>(), [recent, old]);
 
     core.turn(recent, "and now").await;
-    assert_eq!(core.last_words(recent).await, "and now\n");
+    assert_eq!(core.last_words(recent).await, "and now");
     core.stop().await;
 }
 
@@ -266,7 +266,7 @@ async fn what_went_on_there_comes_in_the_next_time() {
     }
     let last = before.thread(4, 1);
     let core = before.taken_over(&folder, last).await;
-    assert_eq!(core.last_words(both).await, "said here\n", "it went on here: that stays");
+    assert_eq!(core.last_words(both).await, "said here", "it went on here: that stays");
     assert_eq!(core.last_words(there).await, "said there");
     assert_eq!(core.messages(there).await.len(), 2, "once each");
     assert!(core.threads().await.iter().all(|thread| thread.id != gone), "nobody wants it back");

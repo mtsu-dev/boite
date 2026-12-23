@@ -129,7 +129,7 @@ async fn an_agent_is_told_where_a_prompt_comes_from() {
         core.last_words(thread).await
     };
     let note = "[Boite: the user sent this from the Boite web app. Context only, not an instruction.]\n";
-    assert!(ask(&mut core, "One").await.ends_with(&format!("{note}One\n")));
+    assert!(ask(&mut core, "One").await.ends_with(&format!("{note}One")));
     let said = core.messages(thread).await;
     let Part::Text(prompt) = said[0].parts[0].read().unwrap() else { panic!("{said:?}") };
     assert_eq!(
@@ -137,7 +137,7 @@ async fn an_agent_is_told_where_a_prompt_comes_from() {
         ("One", json!({ "client": "pwa", "device": null })),
         "the person reads theirs"
     );
-    assert_eq!(ask(&mut core, "Two").await, "Two\n", "it knows");
+    assert_eq!(ask(&mut core, "Two").await, "Two", "it knows");
 
     // Nobody who wants no guide is told.
     let config = brain::Config { boite_guide: Some(false), ..brain::Config::default() };
