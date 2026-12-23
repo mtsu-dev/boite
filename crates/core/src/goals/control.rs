@@ -18,7 +18,7 @@ use api::{
 };
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
-const RETIRED: &str = "Reviewed goals were removed. Remove this goal or start a new /goal.";
+pub(super) const RETIRED: &str = "Reviewed goals were removed. Remove this goal or start a new /goal.";
 
 pub fn set(tx: &mut Tx, asked: SetActivityParams) -> Result<Activity> {
     let SetActivityParams { thread_id: id, goal, r#loop: repeated, attachments } = asked;

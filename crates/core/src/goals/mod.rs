@@ -36,7 +36,7 @@ use api::{
     threads::{BackgroundKind, Thread},
     turns::{Turn, TurnStatus},
 };
-use control::is_over;
+use control::{RETIRED, is_over};
 use next::{Next, next};
 use serde::Deserialize;
 use std::time::Duration;
@@ -195,6 +195,10 @@ pub fn take_over(tx: &mut Tx, id: ThreadId, mut there: Activity, with: &Files, w
         if let Some(it) = &mut there.r#loop {
             settle(it, IterationStatus::Stopped, String::new(), tx.now);
         }
+    }
+    // It was never to go on without those who reviewed it.
+    if let Some(goal) = there.goal.as_mut().filter(|it| it.retired && it.course.status != CourseStatus::Complete) {
+        (goal.course.status, goal.course.error) = (CourseStatus::Paused, Some(RETIRED.into()));
     }
     save(tx, id, there).map(drop)
 }

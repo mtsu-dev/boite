@@ -191,7 +191,7 @@ impl Old {
             asked: self.beside(format!("a question of {id}"), ASKED, [id])?,
             started: self.kept("spawn-origin", id)?,
             requests: self.beside(format!("a request of {id}"), REQUESTS, (id, Time::now() - turns::REPEATED))?,
-            activity: self.kept("activity", id)?,
+            activity: self.activity(id)?,
             files: self.activity_files(id)?,
             config: self.kept("delegation", id)?,
             given: self.given(id)?,
@@ -211,6 +211,17 @@ impl Old {
     pub(super) fn talk(&self, id: ThreadId) -> Result<Option<(talk::Config, bool)>> {
         let is_paused = self.kept::<Value>("coordination-autopause", id)?;
         Ok(self.kept::<Option<talk::Config>>("coordination", id)?.map(|config| (config, !is_paused.is_null())))
+    }
+
+    /// Its goal, its loop and its tasks. A goal that other agents were to review is known by what it keeps of that.
+    fn activity(&self, id: ThreadId) -> Result<Option<Activity>> {
+        let mut kept = self.kept::<Value>("activity", id)?;
+        if let Some(goal) = kept.get_mut("goal").and_then(Value::as_object_mut)
+            && ["review", "checklist", "auto"].iter().any(|sign| goal.contains_key(*sign))
+        {
+            goal.insert("retired".into(), true.into());
+        }
+        Ok(serde_json::from_value(kept)?)
     }
 
     /// Those that wait for the first turn of a goal or a loop.
