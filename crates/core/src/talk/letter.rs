@@ -105,7 +105,7 @@ fn lead_of(letter: &Letter) -> &'static str {
         Origin::Contact => ANSWERS,
         Origin::ContactHuman => HUMANS,
         _ if letter.contact.is_some() => CONTACTS,
-        Origin::User | Origin::Agent | Origin::Result | Origin::Question | Origin::Resident => OURS,
+        Origin::User | Origin::Agent | Origin::Result | Origin::Question => OURS,
     }
 }
 
