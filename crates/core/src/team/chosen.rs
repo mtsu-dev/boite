@@ -228,6 +228,7 @@ mod tests {
     use super::{label, named_by};
     use api::{
         AccountId,
+        providers::Alias,
         team::{ModelChoice, Models},
     };
 
@@ -246,10 +247,11 @@ mod tests {
             media: vec![],
             current: false,
         };
+        let low = Alias { id: "gpt-low".into(), effort: Some("low".into()) };
         let choices = vec![
             choice("claude", "opus", "Opus 5"),
             choice("claude", "sonnet", "Sonnet 5"),
-            choice("codex", "gpt-6", "GPT 6"),
+            ModelChoice { aliases: vec![low], ..choice("codex", "gpt-6", "GPT 6") },
             choice("other", "sonnet", "Sonnet elsewhere"),
         ];
         let older = vec![choice("claude", "opus-4", "Opus 4"), choice("claude", "haiku-4", "Haiku 4")];
@@ -259,6 +261,9 @@ mod tests {
             // Two have it: that of the parent wins.
             ("sonnet", Ok("claude/sonnet")),
             ("gpt", Ok("codex/gpt-6")),
+            // A name it had, which says how hard it thinks.
+            ("codex/GPT-low", Ok("codex/gpt-6 low")),
+            ("gpt-low", Ok("codex/gpt-6 low")),
             ("5", Err("matches 2 models; name one of claude/opus, claude/sonnet")),
             // An older one, by its name or because nothing else has it.
             ("opus-4", Ok("claude/opus-4")),
@@ -266,12 +271,15 @@ mod tests {
             ("haiku", Ok("claude/haiku-4")),
             ("llama", Err("no installed model matches \"llama\"")),
         ] {
-            match (named_by(&known, "claude", wanted), expected) {
-                (Ok(found), Ok(expected)) => assert_eq!(label(found.0), expected),
-                (Err(error), Err(expected)) => assert!(error.problem().message.contains(expected), "{wanted}"),
-                (found, _) => {
-                    panic!("{wanted}: {:?}", found.map(|found| label(found.0)).map_err(|error| error.problem().message))
-                }
+            let found = named_by(&known, "claude", wanted).map_err(|error| error.problem().message);
+            let found = found.map(|(choice, level)| match level {
+                Some(level) => format!("{} {level}", label(choice)),
+                None => label(choice),
+            });
+            match (found, expected) {
+                (Ok(found), Ok(expected)) => assert_eq!(found, expected),
+                (Err(why), Err(expected)) => assert!(why.contains(expected), "{wanted}: {why}"),
+                (found, _) => panic!("{wanted}: {found:?}"),
             }
         }
     }
