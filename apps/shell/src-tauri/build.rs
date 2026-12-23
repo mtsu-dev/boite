@@ -17,12 +17,14 @@ fn journal_schema() {
         println!("cargo:rerun-if-changed={}", path.display());
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
     };
-    let version = if read("package.json").contains("\"boite\": { \"core\": \"rust\" }") {
-        rust_journal(&read("crates/core/src/store/mod.rs"))
-    } else {
-        read("packages/core/src/journal/schema.ts").lines()
+    // A nightly writes its version into that file, and all of it in another form.
+    let package: serde_json::Value = serde_json::from_str(&read("package.json")).unwrap_or_else(|e| panic!("package.json: {e}"));
+    let version = match package["boite"]["core"].as_str() {
+        Some("rust") => rust_journal(&read("crates/core/src/store/mod.rs")),
+        Some("ts") => read("packages/core/src/journal/schema.ts").lines()
             .find_map(|line| line.strip_prefix("export const SCHEMA_VERSION = ")?.strip_suffix(';')?.parse::<u64>().ok())
-            .expect("packages/core/src/journal/schema.ts: expected `export const SCHEMA_VERSION = <number>;`")
+            .expect("packages/core/src/journal/schema.ts: expected `export const SCHEMA_VERSION = <number>;`"),
+        core => panic!("package.json: boite.core is rust or ts, not {core:?}"),
     };
     println!("cargo:rustc-env=BOITE_JOURNAL_SCHEMA={version}");
 }
