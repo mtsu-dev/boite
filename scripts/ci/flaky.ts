@@ -9,7 +9,8 @@ import { deadlineFor, inspectedTestCommand, inspectorAddress, sampleEveryMinute,
 // cannot name, or a count that disagrees with the named failures fails at once.
 // In the merge queue (BOITE_TEST_RETRY=failed) every failure bun names gets that
 // one retry, listed or not, unless more than RETRY_LIMIT failed: a test that then
-// passes leaves a "Flaky test passed on retry" warning on the run.
+// passes leaves a "Flaky test passed on retry" warning on the run. A failed
+// beforeAll or afterAll has no name to select: its whole file runs again.
 //
 // With --job-started (epoch ms) and --job-minutes (the job's timeout-minutes),
 // a run still going near the job's limit is stopped with a report in
@@ -34,6 +35,9 @@ export const QUARANTINE: Quarantined[] = JSON.parse(readFileSync(resolve(import.
 
 const FAILED = /^\(fail\) (.+?)(?: \[[\d.]+m?s\])?$/;
 const PASSED = /^\(pass\) (.+?)(?: \[[\d.]+m?s\])?$/;
+/** What bun names a failed beforeAll or afterAll, alone or after its groups: `group > (unnamed)`. */
+const HOOK = '(unnamed)';
+const isHook = ({ test }: { test: string }) => test === HOOK || test.endsWith(` > ${HOOK}`);
 const repoPath = (file: string, from = ROOT) => relative(ROOT, resolve(from, file)).replaceAll('\\', '/');
 
 /** bun test output without colors, or the failures it lists again under "N tests failed:" before the counts of several files. */
@@ -77,13 +81,15 @@ function namedIn(output: string, marker: RegExp, files: string[], cwd: string): 
 /**
  * Whether a retry that exited 0 ran every test it was for: bun exits 0 when
  * its pattern selects only some of them, so a test it could not select again
- * would pass unseen. bun names no passing test to an agent: its count then
- * stands in.
+ * would pass unseen. A failed hook ran again when a test of its group, or of
+ * its file outside any, passed. bun names no passing test to an agent: its
+ * count then stands in.
  */
 export function ranAgain(output: string, entries: Retry[], files: string[], cwd = process.cwd()): boolean {
   const passed = namedIn(output, PASSED, files, cwd);
   if (!passed.length) return lines(output).reduce((sum, line) => sum + Number(line.match(/^\s*(\d+) pass$/)?.[1] ?? 0), 0) >= entries.length;
-  return entries.every(entry => passed.some(({ file, test }) => test === entry.test && (file === undefined || file === entry.file)));
+  return entries.every(entry => passed.some(({ file, test }) => (file === undefined || file === entry.file)
+    && (isHook(entry) ? test.startsWith(entry.test.slice(0, -HOOK.length)) : test === entry.test)));
 }
 
 /** The entries that cover every failed test of these files (absolute or repo-relative), or undefined when one is not quarantined. */
@@ -117,6 +123,11 @@ export function namePattern(entries: { test: string }[]): string {
   return `^(?:${entries.map(entry => entry.test.split(' > ').map(escape).join('(?: > | )')).join('|')})$`;
 }
 
+/** The `bun test` arguments that run these entries again: no pattern selects a failed hook, so its file runs whole. */
+export function selection(entries: { test: string }[]): string[] {
+  return entries.some(isHook) ? [] : ['-t', namePattern(entries)];
+}
+
 /** Before the retry: the quarantined tests it runs again, with their reason. */
 export function announce(entries: Retry[]): void {
   for (const entry of entries) if (entry.reason !== undefined) console.log(`::warning file=${entry.file},title=Quarantined test retried::${entry.test} (${entry.reason})`);
@@ -124,7 +135,10 @@ export function announce(entries: Retry[]): void {
 
 /** After a retry that passed: the tests no list excused, which are flaky until fixed or quarantined. */
 export function announceFlaky(entries: Retry[]): void {
-  for (const entry of entries) if (entry.reason === undefined) console.log(`::warning file=${entry.file},title=${FLAKY_TITLE}::${entry.test} failed, then passed alone: fix it or list it in scripts/ci/quarantine.json`);
+  for (const entry of entries) {
+    const fix = isHook(entry) ? 'fix this beforeAll or afterAll' : 'fix it or list it in scripts/ci/quarantine.json';
+    if (entry.reason === undefined) console.log(`::warning file=${entry.file},title=${FLAKY_TITLE}::${entry.test} failed, then passed alone: ${fix}`);
+  }
 }
 
 interface Tests {
@@ -235,8 +249,9 @@ if (import.meta.main) {
   } else if (retry) {
     announce(retry);
     const again = [...new Set(retry.map(entry => entry.file))];
-    console.log(`\nRetrying ${retry.length} failed test(s) once in ${again.join(', ')}`);
-    const second = await run([process.execPath, 'test', ...again.map(file => resolve(ROOT, file)), '-t', namePattern(retry)], deadline);
+    const select = selection(retry);
+    console.log(`\nRetrying ${retry.length} failed test(s) once in ${again.join(', ')}${select.length ? '' : ', every test: a failed beforeAll or afterAll has no name to select'}`);
+    const second = await run([process.execPath, 'test', ...again.map(file => resolve(ROOT, file)), ...select], deadline);
     const ran = second.code !== 0 || ranAgain(second.output, retry, again);
     if (second.stopped !== undefined) fail(second.stopped);
     else if (second.code === 0 && ran) {
