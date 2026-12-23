@@ -4,7 +4,7 @@ mod folder;
 mod script;
 mod talk;
 
-pub use folder::{Folder, git, repository, write};
+pub use folder::{Folder, git, install, repository, write};
 pub use script::{program, script, sh};
 pub use talk::{PIXEL, commands, holds, shown, tools, words};
 

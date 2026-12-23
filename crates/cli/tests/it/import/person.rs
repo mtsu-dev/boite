@@ -2,7 +2,7 @@
 
 use super::{ACCOUNT, Before, kept::a_mochi, logged};
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, install, write},
     devices::Phone,
 };
 use api::{
@@ -49,12 +49,8 @@ async fn a_phone_and_what_a_person_chose_come_too() {
     before.keep("provider-removed:gone.json", &json!(true));
 
     // What it installed, and an update that nobody wants.
-    let release = before.folder.join("agents/mine/releases/1.0.0");
-    std::fs::create_dir_all(release.join("bin")).unwrap();
-    std::fs::write(release.join("bin/mine"), "a program").unwrap();
-    let whole = r#"{ "version": "1.0.0", "files": ["bin/mine"], "installedAt": 7 }"#;
-    std::fs::write(release.join(".install-complete.json"), whole).unwrap();
-    host::link_folder(&release, &before.folder.join("agents/mine/current")).unwrap();
+    write(&before.folder, "agents/mine/releases/1.0.0/bin/mine", "a program");
+    install(&before.folder, "mine", &["bin/mine"]);
     std::fs::write(before.folder.join("harness-updates.json"), r#"{ "skipped": { "mine": "1.1.0" } }"#).unwrap();
 
     // Somebody had a look at this core first: it has an account of its own.
@@ -83,7 +79,8 @@ async fn a_phone_and_what_a_person_chose_come_too() {
     assert_eq!(is_here, [true, true, false]);
     let mine = folder.data().join("agents/mine");
     assert_eq!(std::fs::read(mine.join("current/bin/mine")).unwrap(), b"a program");
-    assert!(mine.join("releases/1.0.0/.install-complete.json").exists() && release.join("bin/mine").exists());
+    assert!(mine.join("releases/1.0.0/.install-complete.json").exists());
+    assert!(before.folder.join("agents/mine/releases/1.0.0/bin/mine").exists());
     assert_eq!(serde_json::from_str::<Value>(&kept("updates")).unwrap()["mine"]["skipped"], "1.1.0");
     let brain = core.call::<api::brain::Get>(Empty {}).await;
     assert_eq!(json!(brain.config), json!({ "path": shared, "enabled": true }), "its links wait for a person");

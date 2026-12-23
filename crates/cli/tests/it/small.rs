@@ -58,10 +58,11 @@ async fn an_announcement_is_read_once() {
         { "id": "wrong", "at": "one day", "text": { "en": { "title": "a", "body": "b" } } },
     ]});
     let address = "raw.githubusercontent.com/mtsu-dev/boite/announcements/announcements.json";
-    internet.put(address, file.to_string());
+    internet.hold(address);
     let mut core = internet.core(&folder).await;
 
     assert!(core.call::<announcements::List>(Empty {}).await.items.is_empty(), "nobody waits for the internet");
+    internet.put(address, file.to_string());
     let told = core.hear::<announcements::State>(|_| true).await;
     let seen = |state: &announcements::State| {
         state.items.iter().map(|listed| (listed.item.id.clone(), listed.read)).collect::<Vec<_>>()

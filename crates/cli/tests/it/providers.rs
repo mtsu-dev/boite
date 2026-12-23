@@ -1,6 +1,6 @@
 //! What this machine can run: agents of every kind, played by scripts in a folder of the test.
 
-use crate::core::{Core, Folder, script, sh, write};
+use crate::core::{Core, Folder, install, script, sh, write};
 use api::{
     AccountId, Empty, code, messages,
     providers::{self, Listing, Model, Probed, Provider},
@@ -54,11 +54,8 @@ async fn an_agent_is_found_wherever_its_file_says() {
     script(&at("bin/named"), "");
     script(&at("bin/node"), "");
     script(&at("home/tools/placed"), "");
-    let kept = at("data/agents/kept/releases/1.0.0");
-    script(&kept.join("kept"), "");
-    let whole = json!({ "version": "1.0.0", "files": [format!("kept{EXE_SUFFIX}")], "installedAt": 1 });
-    fs::write(kept.join(".install-complete.json"), whole.to_string()).unwrap();
-    host::link_folder(&kept, &at("data/agents/kept/current")).unwrap();
+    script(&at("data/agents/kept/releases/1.0.0/kept"), "");
+    install(&folder.data(), "kept", &[&format!("kept{EXE_SUFFIX}")]);
     fs::create_dir_all(at("npm/lib/node_modules/@some/packed")).unwrap();
     fs::write(at("npm/lib/node_modules/@some/packed/run.js"), "").unwrap();
     host::make_program(&at("npm/lib/node_modules/@some/packed/run.js")).unwrap();

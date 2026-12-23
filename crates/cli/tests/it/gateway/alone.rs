@@ -91,12 +91,9 @@ fn home(folder: &Folder, agent: &str) -> PathBuf {
 async fn antigravity_keeps_a_home_of_its_own_for_each_gateway() {
     let (folder, gateway) = (Folder::new(), Stage::open([]).await);
     let said = folder.path().join("said");
-    let at = folder.data().join("agents/antigravity");
-    let release = at.join("releases/1.0.0");
-    crate::core::script(&release.join("agy_acp_server.par"), &format!("export -p > {}\nexit 1", said.display()));
-    let whole = r#"{ "version": "1.0.0", "files": ["agy_acp_server.par"], "installedAt": 1 }"#;
-    fs::write(release.join(".install-complete.json"), whole).unwrap();
-    host::link_folder(&release, &at.join("current")).unwrap();
+    let server = folder.data().join("agents/antigravity/releases/1.0.0/agy_acp_server.par");
+    crate::core::script(&server, &format!("export -p > {}\nexit 1", said.display()));
+    crate::core::install(&folder.data(), "antigravity", &["agy_acp_server.par"]);
     let core = start(&folder, &gateway).await;
     lead(&core, &gateway, "douane").await;
     let own = add(&core, "antigravity").await;

@@ -1,7 +1,7 @@
 //! The server of Antigravity unpacks itself each time it starts, and works in a folder of its own account. Its program
 //! is a script.
 
-use crate::core::{Core, Folder, script, soon, write};
+use crate::core::{Core, Folder, install, script, soon, write};
 use api::accounts::{self, AccountStatus, Login, LoginState, Named};
 use std::fs;
 
@@ -27,8 +27,8 @@ done"#;
 #[tokio::test]
 async fn the_server_of_antigravity_unpacks_in_a_folder_that_goes_with_it() {
     let folder = Folder::new();
-    script(&folder.data().join("agents/antigravity/1.0.0/agy_acp_server.par"), SERVER);
-    write(&folder.data(), "agents/antigravity/.in-use", r#"{ "version": "1.0.0", "installedAt": 1 }"#);
+    script(&folder.data().join("agents/antigravity/releases/1.0.0/agy_acp_server.par"), SERVER);
+    install(&folder.data(), "antigravity", &["agy_acp_server.par"]);
     let certificates = folder.path().join("trusted.crt").to_string_lossy().into_owned();
     write(folder.path(), "trusted.crt", "");
     // What the machine names already stays.

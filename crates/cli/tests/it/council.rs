@@ -194,15 +194,13 @@ async fn a_default_member_that_is_no_longer_listed_leaves_its_seat() {
     let folder = Folder::new();
     let at = |inside: &str| folder.path().join(inside);
     // Agents that are there and signed in. What they list is written for them, and none of them answers.
-    let release = at("data/agents/antigravity/releases/1.0.0");
     let antigravity = if cfg!(windows) { "agy_acp_server" } else { "agy_acp_server.par" };
-    for program in [at("bin/claude"), at("bin/codex"), release.join(antigravity)] {
+    let server = at("data/agents/antigravity/releases/1.0.0").join(antigravity);
+    for program in [at("bin/claude"), at("bin/codex"), server] {
         crate::core::script(&program, "");
     }
-    let files = [format!("{antigravity}{}", std::env::consts::EXE_SUFFIX)];
-    let whole = json!({ "version": "1.0.0", "files": files, "installedAt": 1 });
-    fs::write(release.join(".install-complete.json"), whole.to_string()).unwrap();
-    host::link_folder(&release, &at("data/agents/antigravity/current")).unwrap();
+    let server = format!("{antigravity}{}", std::env::consts::EXE_SUFFIX);
+    crate::core::install(&folder.data(), "antigravity", &[&server]);
     let sign_in = |login: &Path| {
         fs::create_dir_all(login.parent().unwrap()).unwrap();
         fs::write(login, "{}").unwrap();

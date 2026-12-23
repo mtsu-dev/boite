@@ -106,8 +106,9 @@ async fn a_source_shows_only_once_allowed_and_stays_true() {
     soon("they are read", async || value(&core, 0).await.is_some() && value(&core, 1).await.is_some()).await;
     assert_eq!(value(&core, 0).await.unwrap()["status"], "idle");
     assert_eq!(value(&core, 1).await, Some(json!({ "items": [1] })));
-    soon("it comes from the internet", async || core.ask::<Read>(with(json!({}))).await.sources[2] != all[2]).await;
-    let far = &core.ask::<Read>(with(json!({}))).await.sources[2];
+    let far = async || core.ask::<Read>(with(json!({}))).await.sources[2].clone();
+    soon("it comes from the internet", async || far().await.value.is_some() || far().await.error.is_some()).await;
+    let far = far().await;
     assert_eq!(
         (&far.value, &far.error),
         (&Some(json!({ "ok": true })), &None),

@@ -155,6 +155,14 @@ pub fn write(folder: &Path, name: &str, text: impl AsRef<[u8]>) {
     fs::write(folder.join(name), text).unwrap();
 }
 
+/// Has the core find a release of an agent as it installs one. The files it is made of are there already.
+pub fn install(data: &Path, agent: &str, files: &[&str]) {
+    let release = data.join(format!("agents/{agent}/releases/1.0.0"));
+    let whole = json!({ "version": "1.0.0", "files": files, "installedAt": 1 });
+    write(&release, ".install-complete.json", whole.to_string());
+    host::link_folder(&release, &data.join(format!("agents/{agent}/current"))).unwrap();
+}
+
 /// The project of a test, with a first commit.
 pub fn repository(folder: &Folder) -> PathBuf {
     let project = folder.path().join("project");
