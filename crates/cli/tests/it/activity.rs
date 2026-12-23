@@ -48,7 +48,7 @@ async fn work_lost_with_its_agent_is_said_once() {
     let lost = "Background work did not finish before the agent process exited: \"the build\".";
     assert_eq!(core.last_words(thread.id).await, lost);
     assert_eq!(core.open(thread.id).await["backgroundHistory"][0]["reason"], "core-restarted");
-    for (prompt, answer) in [("first", format!("{lost}\n\nfirst\n")), ("second", "second\n".into())] {
+    for (prompt, answer) in [("first", format!("{lost}\n\nfirst")), ("second", "second".into())] {
         core.turn(thread.id, prompt).await;
         assert_eq!(core.last_words(thread.id).await, answer);
     }
@@ -59,7 +59,7 @@ async fn work_lost_with_its_agent_is_said_once() {
     core.heard();
     assert!(core.call::<Stop>(StopParams { thread_id: thread.id, expected_turn_id: None }).await.stopped);
     core.hear::<Updated>(|updated| shown(updated).background_work.is_none()).await;
-    assert_eq!(core.last_words(thread.id).await, "started\n");
+    assert_eq!(core.last_words(thread.id).await, "started");
     core.stop().await;
 }
 

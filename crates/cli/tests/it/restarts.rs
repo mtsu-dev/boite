@@ -19,7 +19,7 @@ async fn an_agent_outlives_its_core() {
     let mut core = Core::start(&folder).await;
     core.subscribe(thread.id).await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
-    assert_eq!(core.last_words(thread.id).await, format!("{words}\n"), "every word, once");
+    assert_eq!(core.last_words(thread.id).await, words, "every word, once");
     core.stop().await;
 }
 
@@ -107,7 +107,7 @@ async fn what_waited_when_boite_closed_is_answered_when_it_opens() {
     let mut core = Core::start(&folder).await;
     core.subscribe(thread.id).await;
     assert_eq!(core.finished(waiting.id).await.status, TurnStatus::Done);
-    assert_eq!(core.last_words(thread.id).await, "I waited\n");
+    assert_eq!(core.last_words(thread.id).await, "I waited");
     core.stop().await;
 }
 
