@@ -366,7 +366,7 @@ impl Agent {
                 let why = format!("the {} agent {how}{said}", tx.get::<Thread>(self.run.thread)?.provider_id);
                 let is_unborn = (self.run.read == 0 || self.codec.unanswered().is_some()) && !self.run.interrupted;
                 if !is_unborn
-                    || !self.run.protocol.starts_again(exit.code, &complaint)
+                    || !self.run.protocol.starts_again(exit.code, complaint)
                     || !resume::start_again(tx, turn)?
                 {
                     self.run.end(tx, turn, End::Cut { why, again })?;
