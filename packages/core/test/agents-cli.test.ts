@@ -98,29 +98,25 @@ test('threads read of an @ address asks the core for this machine\'s thread with
   expect(printed.join('\n')).toContain("boite threads read '@thr_0123456789ab' --entry e1 --offset 4");
 });
 
-test('an address is looked for on the machine it names, and a bare id on this one before the others', async () => {
+test('a read, a send and a reply give the core the address they look for, never the whole directory', async () => {
   const core = 'a'.repeat(64), far = 'b'.repeat(64);
-  const local: AgentContact = { ...contact, coreId: core, threadId: 'thr_near' };
   const remote: AgentContact = { ...contact, coreId: far, threadId: 'thr_far', machine: 'Build box' };
-  let asked: unknown[] = [];
-  const client = { call: async (method: string, params: { machine?: string; target?: unknown }) => {
-    if (method === 'collaboration.get') return { self: { coreId: core, threadId: 'thr_reader' }, messages: [] };
-    if (method !== 'collaboration.directory') return { contact: remote, more: false, entries: [], read: params.target };
-    asked.push(params.machine);
-    return { agents: params.machine === undefined || params.machine === 'build-box' ? [local, remote] : [local], unavailable: params.machine === 'laptop' ? ['Laptop'] : [] };
+  const letter = { id: 'm1', from: remote, to: { coreId: core, threadId: 'thr_reader' } };
+  const asked: unknown[] = [];
+  const client = { call: async (method: string, params: { address?: string }) => {
+    if (method === 'collaboration.get') return { self: { coreId: core, threadId: 'thr_reader' }, messages: [letter] };
+    if (method === 'collaboration.send') return { id: 'm2', status: 'delivered' };
+    if (method !== 'collaboration.directory') return { contact: remote, more: false, entries: [] };
+    asked.push(params.address);
+    return params.address === 'laptop/thr_far' ? { agents: [], unavailable: ['Laptop'] } : { agents: [remote], unavailable: [] };
   } } as unknown as CoreClient;
-  const lookups = async (address: string) => {
-    asked = [];
-    let read: unknown;
-    await agentsCommand(client, 'thr_reader', ['read', address], { wait: false }, (_lines, value) => { read = (value as { read: unknown }).read; });
-    return { asked, read };
-  };
-  expect(await lookups('build-box/thr_far')).toEqual({ asked: ['build-box'], read: { coreId: far, threadId: 'thr_far' } });
-  expect(await lookups('thr_near')).toEqual({ asked: ['here'], read: { coreId: core, threadId: 'thr_near' } });
-  expect(await lookups('thr_far')).toEqual({ asked: ['here', undefined], read: { coreId: far, threadId: 'thr_far' } });
-  // One that does not answer is named, and the others are left alone.
-  expect(await lookups('laptop/thr_far').then(() => '', (error: Error) => error.message)).toContain('unavailable, so not searched: Laptop');
-  expect(asked).toEqual(['laptop']);
+  const run = (...words: string[]) => agentsCommand(client, 'thr_reader', words, { wait: false }, () => {});
+  await run('read', 'build-box/thr_far');
+  await run('send', 'thr_far', 'Hello');
+  await run('reply', 'm1', 'Hello');
+  expect(asked).toEqual(['build-box/thr_far', 'thr_far', `${far}/thr_far`]);
+  // A machine that did not answer is named in the error.
+  expect(await run('read', 'laptop/thr_far').then(() => '', (error: Error) => error.message)).toContain('unavailable, so not searched: Laptop');
 });
 
 test('a mention is read with its @ address quoted: PowerShell drops a bare @word, so the guide and the usage say to quote it', async () => {

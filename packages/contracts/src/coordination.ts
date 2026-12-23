@@ -674,8 +674,8 @@ export interface CoordinationView {
 export interface CoordinationRpcMethods {
   'collaboration.get': { params: { threadId: ThreadId }; result: CoordinationView };
   'collaboration.configure': { params: { threadId: ThreadId; config: CoordinationConfig }; result: CoordinationView };
-  /** `machine`: the one an address names, by name or core id prefix, or `here`. Only it is asked, beside this core's own threads; a name no linked machine has asks them all. */
-  'collaboration.directory': { params: { threadId: ThreadId; machine?: string }; result: { agents: AgentContact[]; unavailable: string[] } };
+  /** `address`: the one thread looked for, `<thread-id>` or `<machine>/<thread-id>`. The machine it names is asked alone, or this one for a bare id; the others only when it has no such thread. */
+  'collaboration.directory': { params: { threadId: ThreadId; address?: string }; result: { agents: AgentContact[]; unavailable: string[] } };
   'collaboration.archived': { params: { threadId: ThreadId }; result: ArchivedContact[] };
   'collaboration.unarchive': { params: { threadId: ThreadId; target: ThreadId }; result: { id: ThreadId } };
   'collaboration.send': { params: { threadId: ThreadId; to: AgentAddress; text: string; replyTo?: string; requestId: string }; result: AgentLetter };

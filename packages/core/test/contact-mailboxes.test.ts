@@ -338,26 +338,37 @@ test('a contact cannot use the group route, and removing it withdraws a reply al
   expect(a.core.coordination.get(source).wakes).toBe(0);
 }, 30000);
 
-test('an address that names a machine asks that machine alone, and one of this machine asks nobody', async () => {
-  const { a, b, bi, ci, ac, source, recipient } = await routed();
+test('an address asks the machine it names alone, this one for a bare id, and every machine only when the thread is not there', async () => {
+  const { a, b, ai, bi, ac, source, recipient } = await routed();
   const near = (await echoThread(a, ac, 'Neighbour')).threadId;
-  const gateway = a.core.group.peers().find(peer => peer.coreId === bi)!.name;
+  const far = (await echoThread(b, await b.connect(), 'On the gateway')).threadId;
   const own = spyOn(b.core.coordination as unknown as { localDirectory(): unknown }, 'localDirectory');
   const behind = spyOn(b.core.coordination.mailboxes, 'handle');
-  const asked = async (machine?: string) => {
+  const name = spyOn(a.core, 'info').mockReturnValue({ ...a.core.info(), hostname: 'Desk one' });
+  // How often the member is asked for its own threads, and whether it is asked for its contacts'.
+  const asked = async (address?: string) => {
     own.mockClear(); behind.mockClear();
-    const { agents } = await a.core.coordination.directory(source, machine);
-    return { near: agents.some(agent => agent.threadId === near), far: agents.some(agent => agent.coreId === ci && agent.threadId === recipient), own: own.mock.calls.length, behind: behind.mock.calls.length > 0 };
+    const { agents, unavailable } = await a.core.coordination.directory(source, address);
+    return { found: [near, far, recipient].filter(id => agents.some(agent => agent.threadId === id)), unavailable, own: own.mock.calls.length, behind: behind.mock.calls.length > 0 };
   };
   try {
-    expect(await asked()).toEqual({ near: true, far: true, own: 1, behind: true });
-    expect(await asked(gateway.toUpperCase())).toEqual({ near: true, far: false, own: 1, behind: false });
-    expect(await asked(bi.slice(0, 8))).toEqual({ near: true, far: false, own: 1, behind: false });
-    expect(await asked('here')).toEqual({ near: true, far: false, own: 0, behind: false });
-    // A name no linked machine has may be a contact's, which only the members carry: everything is asked.
-    expect(await asked('someone-else')).toEqual({ near: true, far: true, own: 1, behind: true });
-  } finally { own.mockRestore(); behind.mockRestore(); }
-  expect(await thrown(ac.call('collaboration.directory', { threadId: source, machine: 7 as never }))).toThrow('machine: expected');
+    const all = { found: [near, far, recipient], unavailable: [], own: 1, behind: true };
+    expect(await asked()).toEqual(all);
+    const there = { found: [near, far], unavailable: [], own: 1, behind: false };
+    const gateway = a.core.group.peers().find(peer => peer.coreId === bi)!.name;
+    expect(await asked(`${gateway.toUpperCase().replace(/\s+/g, '-')}/${far}`)).toEqual(there);
+    expect(await asked(`${bi.slice(0, 8)}/${far}`)).toEqual(there);
+    const here = { found: [near], unavailable: [], own: 0, behind: false };
+    for (const address of [near, `here/${near}`, `desk-one/${near}`, `${ai}/${near}`]) expect(await asked(address)).toEqual(here);
+    // A contact may go by a machine's name, and a bare id be another machine's: everything is asked then, once for a name no machine has.
+    expect(await asked(`${gateway}/${recipient}`)).toEqual({ ...all, own: 2 });
+    expect(await asked(recipient)).toEqual(all);
+    expect(await asked(`someone-else/${recipient}`)).toEqual(all);
+    // The machine it names does not answer: that is the answer, and the others are left alone.
+    own.mockImplementation(() => { throw new Error('offline'); });
+    expect(await asked(`${gateway}/${far}`)).toEqual({ found: [near], unavailable: [gateway], own: 1, behind: false });
+  } finally { own.mockRestore(); behind.mockRestore(); name.mockRestore(); }
+  expect(await thrown(ac.call('collaboration.directory', { threadId: source, address: 7 as never }))).toThrow('address: expected');
 }, 30000);
 
 test('a remembered gateway gives way once it stops offering the contact and another member still does', async () => {

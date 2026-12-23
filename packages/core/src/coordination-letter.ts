@@ -19,7 +19,7 @@ export function address(value: AgentAddress, field: string): AgentAddress {
 export function same(a: AgentAddress, b: AgentAddress): boolean { return a.coreId === b.coreId && a.threadId === b.threadId; }
 /** Whether the machine typed in `<machine>/<thread-id>` is this one: its name, in any case and with dashes for spaces, or the start of its core id. */
 export function namesMachine(typed: string, name: string, coreId: string): boolean {
-  const fold = (value: string): string => value.trim().replace(/\s+/g, '-').toLowerCase();
+  const fold = (value: string): string => value.replace(/\s+/g, '-').toLowerCase();
   return fold(name) === fold(typed) || (/^[0-9a-f]{6,}$/.test(typed) && coreId.startsWith(typed));
 }
 

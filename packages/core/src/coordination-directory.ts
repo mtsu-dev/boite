@@ -66,25 +66,40 @@ export class CoordinationLookups {
     return other !== null && other !== undefined && other.projectId !== this.core.journal.getThread(threadId)?.projectId;
   }
   private peers(threadId: string): CoordinationPeer[] { const hide = this.hidden(threadId), scope = this.side.config(threadId); return this.side.trusted().filter(peer => !hide(peer.coreId) && scope.machine(peer.coreId)); }
+  /** The linked machines that go by the name an address gives, none when only this one does; undefined when no machine does. */
+  private named(threadId: string, machine: string): CoordinationPeer[] | undefined {
+    const peers = this.peers(threadId).filter(peer => namesMachine(machine, peer.name, peer.coreId));
+    const here = machine === '' || machine === 'here' || namesMachine(machine, this.core.info().hostname ?? 'Boite', this.side.selfId());
+    return here || peers.length > 0 ? peers : undefined;
+  }
   /**
-   * `machine`: the one an address names. A linked machine of that name is asked alone, and `here` asks none:
-   * a whole directory costs a request per machine, and per contact behind the members.
+   * `address`: the one thread looked for. A whole directory costs a request per machine, and per contact behind the
+   * members: only the machine named is asked, and the others when it answered without listing the thread, since a
+   * contact may go by the same name.
    */
-  async directory(threadId: string, machine?: string): Promise<{ agents: AgentContact[]; unavailable: string[] }> {
+  async directory(threadId: string, address?: string): Promise<{ agents: AgentContact[]; unavailable: string[] }> {
+    const cut = address?.lastIndexOf('/') ?? -1;
+    const named = address === undefined ? undefined : this.named(threadId, address.slice(0, Math.max(cut, 0)));
+    if (named) {
+      const near = await this.list(threadId, named);
+      if (near.unavailable.length > 0 || near.agents.some(agent => agent.threadId === address!.slice(cut + 1))) return near;
+    }
+    return this.list(threadId);
+  }
+  /** `only`: these machines alone, without the contacts behind the group. */
+  private async list(threadId: string, only?: CoordinationPeer[]): Promise<{ agents: AgentContact[]; unavailable: string[] }> {
     const thread = this.core.threads.require(threadId);
     const config = this.side.config(threadId);
     if (thread.archived || config.mode === 'off') return { agents: [], unavailable: [] };
     const agents = this.side.localReach(threadId).filter(a => a.threadId !== threadId);
     const unavailable: string[] = [];
-    if (config.remote && machine !== 'here') {
-      const peers = this.peers(threadId);
-      const named = machine === undefined ? [] : peers.filter(peer => namesMachine(machine, peer.name, peer.coreId));
-      const found = await Promise.all((named.length > 0 ? named : peers).map(async peer => {
+    if (config.remote && only?.length !== 0) {
+      const found = await Promise.all((only ?? this.peers(threadId)).map(async peer => {
         try { return { peer, answer: await projectCoordination(this.core, threadId, peer, 'directory', { partial: PARTIAL }) }; } catch { return { peer, answer: null }; }
       }));
       const hide = this.hidden(threadId);
       // Contacts reached through the group are other machines: only the widest reach lists them.
-      const routed = config.reach === 'group' && named.length === 0 ? await this.side.mailboxes.directory(threadId) : { entries: [], unavailable: [] };
+      const routed = config.reach === 'group' && only === undefined ? await this.side.mailboxes.directory(threadId) : { entries: [], unavailable: [] };
       routed.entries = routed.entries.filter(entry => !hide(entry.coreId));
       // Trust and associations are read after the last await: a peer revoked while another lookup was pending is named, not listed.
       const trusted = new Set(this.side.trusted().map(peer => peer.coreId));

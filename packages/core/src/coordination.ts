@@ -309,7 +309,7 @@ export class Coordination {
       });
     }
   }
-  directory(threadId: string, machine?: string): Promise<{ agents: AgentContact[]; unavailable: string[] }> { return this.#lookups.directory(threadId, machine); }
+  directory(threadId: string, address?: string): Promise<{ agents: AgentContact[]; unavailable: string[] }> { return this.#lookups.directory(threadId, address); }
   /** Contacts here and on trusted machines whose fields or chat contain every word of the query. */
   search(threadId: string, query: string, signal?: AbortSignal): Promise<{ matches: AgentMatch[]; unavailable: string[] }> { return this.#lookups.search(threadId, query, signal); }
   /** Another reachable contact's conversation, text and tool names only. */
