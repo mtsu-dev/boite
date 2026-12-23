@@ -26,7 +26,7 @@ const WORDS: usize = 8;
 
 /// Those of this machine that a conversation may write to.
 pub fn reachable(db: &Db, id: ThreadId) -> Result<Vec<Contact>> {
-    let (own, config, reach) = (db.get::<Thread>(id)?, super::config(db, id)?, reach(db)?);
+    let (own, config, reach) = (db.get::<Thread>(id)?, super::config(db, id)?, reach(db, id)?);
     if own.archived || config.mode == Mode::Off {
         return Ok(vec![]);
     }
@@ -74,7 +74,7 @@ fn may_reopen(db: &Db, own: &Thread, target: &Thread) -> Result<bool> {
     let (config, theirs) = (super::config(db, own.id)?, super::config(db, target.id)?);
     let kept = target.archived && target.parent_thread_id.is_none() && !target.incognito && own.id != target.id;
     let open = !own.archived && config.mode != Mode::Off && theirs.mode != Mode::Off;
-    Ok(kept && open && may_reach(own, &config, target, &theirs, reach(db)?).is_none())
+    Ok(kept && open && may_reach(own, &config, target, &theirs, reach(db, own.id)?).is_none())
 }
 
 pub fn archived(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Archived>> {

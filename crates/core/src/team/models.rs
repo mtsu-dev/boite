@@ -119,7 +119,7 @@ async fn read(app: &'static App, parent: &Thread, which: Which<'_>) -> Result<Ve
     let asked = app.read(|view| {
         let mut asked = vec![];
         for (provider, account) in providers(view, parent)? {
-            let Some(account) = account.filter(|_| !models::are_named(&provider)) else { continue };
+            let Some(account) = account.filter(|_| !models::are_fixed(&provider)) else { continue };
             let kept = models::kept(view, account.id)?;
             let is_asked = match which {
                 Which::Unread => kept.is_none(),

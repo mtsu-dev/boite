@@ -5,7 +5,7 @@ use crate::{
     App,
     error::Result,
     gateway, opencode,
-    providers::{Provider, behind, models},
+    providers::{Provider, behind, models, pi},
     store::{Db, Tx},
     token,
 };
@@ -19,8 +19,7 @@ use std::{
 /// The agents that count what a conversation costs from zero again when another process goes on with it.
 const COUNTS_ANEW: &str = "accounts.countsAnew";
 
-/// Of a session, its program, its arguments and its folder are
-/// said here.
+/// Of a session, its program, its arguments and its folder are said here.
 pub fn outfit(app: &App, db: &Db, account: &Account, session: Session) -> Result<(Protocol, Session, Env)> {
     let provider = app.providers.get(&account.provider_id)?;
     let (protocol, program) = provider.runnable()?;
@@ -29,19 +28,19 @@ pub fn outfit(app: &App, db: &Db, account: &Account, session: Session) -> Result
         program: behind(program),
         args: provider.args.clone(),
         home: account.isolation_dir.clone(),
-        name: provider.name.clone(),
+        called: provider.name.clone(),
         quirks: provider.quirks.clone(),
         ..session
     };
     if protocol == Protocol::Acp {
         session.known = models::offers(db, account)?;
-        session.stamp = stamp(&provider, &session);
+        session.edition = Some(stamp(&provider, &session));
         session.added = gateway::of(db, &provider)?.map(|gateway| gateway.prefix());
         if db.document::<Vec<String>>(COUNTS_ANEW)?.contains(&provider.id) {
             session.spent = None;
         }
     } else {
-        (session.spent, session.compacts_beside) = (None, false);
+        session.spent = None;
     }
     let mut env = provider.env(account.isolation_dir.as_deref());
     // An agent that is led through another gateway than that of Boite says so itself.
@@ -49,6 +48,9 @@ pub fn outfit(app: &App, db: &Db, account: &Account, session: Session) -> Result
     session.added = session.added.or(led);
     if let Some(gateway) = gateway::of(db, &provider)? {
         gateway.lead(app, db, &provider, &mut session, &mut env)?;
+    }
+    if protocol == Protocol::Pi {
+        pi::know(db, &provider, account, &mut session, &env)?;
     }
     let is_second = provider.id == "opencode-v2";
     if let Some(context) = session.context.as_ref().filter(|_| is_second || provider.id == "opencode") {

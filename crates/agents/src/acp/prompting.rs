@@ -32,6 +32,8 @@ pub enum Ending {
         is_first: bool,
         at_work: BTreeSet<String>,
     },
+    /// The process is gone. These worked when it was last seen, and are looked for once more.
+    Gone { at_work: BTreeSet<String>, looks: bool },
 }
 
 impl Ending {
@@ -47,6 +49,23 @@ impl Ending {
         if let Self::Holds { looks, .. } = self {
             *looks = true;
         }
+    }
+
+    pub fn dies(&mut self) {
+        let at_work = match take(self) {
+            Self::Holds { at_work, .. } | Self::Gone { at_work, .. } => at_work,
+            Self::None | Self::Before(_) | Self::Runs(_) | Self::After { .. } => BTreeSet::new(),
+        };
+        *self = Self::Gone { at_work, looks: true };
+    }
+
+    /// The agents that a prompt left, by their names.
+    pub fn at_work(&self) -> impl Iterator<Item = &str> {
+        let names = match self {
+            Self::Holds { at_work, .. } | Self::Gone { at_work, .. } => Some(at_work),
+            Self::None | Self::Before(_) | Self::Runs(_) | Self::After { .. } => None,
+        };
+        names.into_iter().flatten().map(|name| &**name)
     }
 
     /// The agent said something.
@@ -75,7 +94,7 @@ impl Acp {
         let is_image = |attachment: &Attachment| matches!(attachment, Attachment::Image { .. });
         let has_images = self.waiting.iter().any(|prompt| prompt.attachments.iter().any(is_image));
         if has_images && !self.can("/promptCapabilities/image") {
-            return self.fail(format!("{} takes no images", self.session.name), out);
+            return self.fail(format!("{} takes no images", self.session.called), out);
         }
         let blocks: Vec<_> = take(&mut self.waiting).iter().flat_map(blocks).collect();
         if let Some(model) =
@@ -130,10 +149,10 @@ impl Acp {
         match &self.ending {
             Ending::Before(_) => Some(Look::LastStep { conversation, after: None }),
             Ending::After { from, .. } => Some(Look::LastStep { conversation, after: Some(*from) }),
-            Ending::Holds { looks: true, .. } => {
+            Ending::Holds { looks: true, .. } | Ending::Gone { looks: true, .. } => {
                 Some(Look::Children { conversation, calls: self.cards.ids().cloned().collect() })
             }
-            Ending::Holds { .. } | Ending::Runs(_) | Ending::None => None,
+            Ending::Holds { .. } | Ending::Gone { .. } | Ending::Runs(_) | Ending::None => None,
         }
     }
 
@@ -169,6 +188,14 @@ impl Acp {
                     return self.look_back(told, from, out);
                 }
                 self.ending = Ending::Holds { told, from, calls, quiet, looks: false, is_first: false, at_work };
+            }
+            (Ending::Gone { at_work: known, .. }, seen) => {
+                let at_work = match seen {
+                    Seen::Children { launched: 1.., at_work, .. } => at_work,
+                    // What cannot be read says nothing against what was read before.
+                    Seen::Children { .. } | Seen::LastStep(_) | Seen::Nothing => known,
+                };
+                self.ending = Ending::Gone { at_work, looks: false };
             }
             (ending @ (Ending::Runs(_) | Ending::None), _) => self.ending = ending,
         }
@@ -224,6 +251,7 @@ impl Acp {
         self.work.leave(self.agent, out);
         take(&mut self.waiting).iter().for_each(|prompt| out.untold(prompt));
         self.asks.clear();
+        (self.changing, self.moving) = (None, false);
         self.name(out);
         out.event(Event::Done(outcome));
     }

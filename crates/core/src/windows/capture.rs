@@ -109,9 +109,10 @@ impl Capture {
 
 /// What a window shows now.
 pub fn look(view: &mut View, window: &Window) -> Result<RgbImage> {
-    let host::windows::Picture { width, height, pixels } = view.picture().map_err(told)?;
-    match RgbImage::from_raw(width, height, pixels) {
-        Some(picture) if !picture::is_black(&picture) => Ok(picture),
+    let picture = view.picture().map_err(told)?;
+    let is_black = picture.is_black();
+    match RgbImage::from_raw(picture.width, picture.height, picture.pixels) {
+        Some(picture) if !is_black => Ok(picture),
         _ => refuse!(
             "The picture of {} is black: a game that has the whole screen and a protected film cannot be captured.",
             process(window)

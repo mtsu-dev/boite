@@ -120,7 +120,7 @@ fn the_window_holds_the_last_pass_of_a_request() {
     let usage =
         json!({ "input_tokens": 90, "iterations": [pass("message", 40), pass("message", 50), pass("advisor", 9)] });
     let end = stream(json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": usage }));
-    let context = |tokens, window| Event::Context { tokens, window };
+    let context = |tokens, window| Event::Context { tokens, window, breakdown: None };
     assert_eq!(talk.reads([begins("m1", MODEL), end]), [asked("m1"), context(55, None)]);
 
     // Of several models, the one that answers says how large it is.

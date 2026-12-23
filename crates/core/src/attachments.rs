@@ -25,14 +25,18 @@ use crate::{
     App,
     error::{Error, Result, refuse},
     messages::Place,
-    providers::models,
+    providers::{Provider, models},
     router::Routes,
-    store::Db,
+    store::{Db, View},
 };
+use agents::Protocol;
 use api::{
-    DONE,
+    AccountId, DONE,
     accounts::Account,
-    attachments::{Append, Begin, Cancel, Images, ImagesParams, LARGEST, Read, Release, Sent, Supported, Upload},
+    attachments::{
+        Append, Begin, Cancel, Heard, Hears, HearsParams, Images, ImagesParams, LARGEST, Read, Release, Sent,
+        Supported, Upload,
+    },
     composer::Named,
     messages::{Attachment, File, Image, Kind, Outline, Part},
     projects::Project,
@@ -42,6 +46,7 @@ use serde_json::json;
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use tokio::task::spawn_blocking;
 
@@ -59,14 +64,28 @@ pub fn routes(routes: &mut Routes) {
     routes.read::<Release>(|_, _| Ok(DONE));
     routes.call::<Read, _>(copies::read);
     routes.read::<Images>(|view, ImagesParams { project_id, provider_id, account_id, model }| {
-        view.get::<Project>(project_id)?;
-        let provider = view.app.providers.get(&provider_id)?;
-        if view.get::<Account>(account_id)?.provider_id != provider.id {
-            let data = json!({ "field": "accountId", "expected": provider.id });
-            return Err(Error::Wrong(format!("accountId: expected an account of {}", provider.name), data));
-        }
-        Ok(Supported { supported: models::blind(view, &provider, account_id, model.as_deref())?.is_none() })
+        let project = view.get::<Project>(project_id)?;
+        let (provider, account) = chosen(view, &provider_id, account_id)?;
+        let on = (model.as_deref(), &*project.path);
+        Ok(Supported { supported: models::blind(view, &provider, &account, on)?.is_none() })
     });
+    routes.read::<Hears>(|view, HearsParams { provider_id, account_id, model }| {
+        let (provider, account) = chosen(view, &provider_id, account_id)?;
+        let listed = models::known(view, &provider, account.id)?;
+        let hears =
+            listed.iter().any(|one| Some(&one.id) == model.as_ref() && one.media.iter().any(|takes| takes == "audio"));
+        let sounds = provider.protocol.filter(|_| hears).map_or(&[][..], Protocol::sounds);
+        Ok(Heard { audio: sounds.iter().map(|sound| sound.to_string()).collect() })
+    });
+}
+
+fn chosen(view: &View, provider: &str, account: AccountId) -> Result<(Arc<Provider>, Account)> {
+    let (provider, account) = (view.app.providers.get(provider)?, view.get::<Account>(account)?);
+    if account.provider_id != provider.id {
+        let data = json!({ "field": "accountId", "expected": provider.id });
+        return Err(Error::Wrong(format!("accountId: expected an account of {}", provider.name), data));
+    }
+    Ok((provider, account))
 }
 
 /// The disk has its own threads.

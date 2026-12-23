@@ -36,6 +36,9 @@ use std::time::Duration;
 /// How long to leave a provider that has no room, one try after the other.
 const NO_ROOM: [Duration; 3] = [Duration::from_secs(30), Duration::from_secs(120), Duration::from_secs(300)];
 
+/// The same for one that did not even start.
+const START: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(1)];
+
 pub const CARRY_ON: &str = "Continue the current task from where it stopped. Verify interrupted work and give your final \
                         answer if finished.";
 
@@ -52,6 +55,8 @@ pub struct Trouble {
     /// How often in a row it was cut, and by what the last time.
     pub cut: usize,
     pub cause: Option<Cause>,
+    /// How often its agent went away before it said a word.
+    unborn: usize,
     /// The turn that looks at what its agent had left running as it ended.
     pub review: Option<TurnId>,
     /// Its agent had lost the conversation, and another was told it.
@@ -127,6 +132,21 @@ pub fn wait_for_room(tx: &mut Tx, turn: &Turn, refusal: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// The agent could not start, for a reason that goes away by itself: the turn starts another, unless it did often enough
+/// or a person stopped it.
+pub fn start_again(tx: &mut Tx, turn: TurnId) -> Result<bool> {
+    let turn = tx.get::<Turn>(turn)?;
+    let is_stopped = r#"SELECT 1 FROM commands WHERE thread = ?1 AND data = '"Interrupt"'"#;
+    if tx.one::<i64>(is_stopped, [turn.thread_id])?.is_some() {
+        return Ok(false);
+    }
+    let attempt = note(tx, turn.thread_id, |trouble| trouble.unborn += 1)?.unborn;
+    let Some(delay) = START.get(attempt - 1) else { return Ok(false) };
+    let (kind, at, attempts) = (RetryKind::Capacity, tx.now + *delay, START.len());
+    plan(tx, &turn, Retry { kind, turn_id: turn.id, at, attempt, attempts, resets_at: None })?;
+    Ok(true)
+}
+
 /// The agent no longer has the conversation: another is told what was said in it, and goes on with the turn. It is done
 /// once, for an agent that loses that one too would do so for ever.
 pub fn tell_again(tx: &mut Tx, turn: &Turn) -> Result<bool> {
@@ -141,7 +161,13 @@ pub fn tell_again(tx: &mut Tx, turn: &Turn) -> Result<bool> {
     if was_told || !can_resume(turn) {
         return Ok(false);
     }
-    // What was added since was maybe told to the one that is gone.
+    open_again(tx, turn)?;
+    Ok(true)
+}
+
+/// Tells another agent what the turn is for, with what was added since: that was maybe told to the one that is gone.
+fn open_again(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    let thread = turn.thread_id;
     tx.execute("DELETE FROM commands WHERE thread = ?1", [thread])?;
     let command = opening(tx, turn)?;
     tell(tx, thread, &command)?;
@@ -150,7 +176,7 @@ pub fn tell_again(tx: &mut Tx, turn: &Turn) -> Result<bool> {
         // It was to go on where its account left, and is told all of it now.
         switched::say_again(tx, turn.id, None)?;
     }
-    Ok(true)
+    Ok(())
 }
 
 /// No agent has the conversation any more: the next one is told what was said.
@@ -196,7 +222,11 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
                 return ends::end(tx, turn.id, End::Cut { why: error.problem().message, again: Again::IfAsked }, None);
             }
             run::progress(tx, thread.id, turn.id, Phase::Starting, None, tx.now);
-            let command = if messages::answered(tx, turn.id)? {
+            let answered = messages::answered(tx, turn.id)?;
+            if !answered && tx.one::<i64>("SELECT 1 FROM runs WHERE id = ?1", [thread.id])?.is_none() {
+                return open_again(tx, &turn);
+            }
+            let command = if answered {
                 let text = "Model capacity interrupted the last attempt. Continue from where you stopped.".into();
                 Command::Prompt(Prompt { text, ..Prompt::default() })
             } else {

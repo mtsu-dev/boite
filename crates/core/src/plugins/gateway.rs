@@ -169,10 +169,7 @@ async fn start(app: &'static App, plugin: &Installed) -> Result<Child> {
         chosen.left = Some(Left { child, version: plugin.manifest.version.clone() });
         Ok(())
     })?;
-    Ok(app.host.spawn(
-        child,
-        Spec { program, args, env: access::without_core(), cwd, terminal: None, memory: None, scratch: None },
-    ))
+    Ok(app.host.spawn(child, Spec { program, args, env: access::without_core(), cwd, ..Spec::default() }))
 }
 
 fn config(manifest: &Manifest) -> String {

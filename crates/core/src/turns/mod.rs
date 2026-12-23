@@ -7,6 +7,7 @@ mod after;
 mod ahead;
 mod alone;
 mod begin;
+mod check;
 mod clock;
 mod compact;
 mod ends;
@@ -30,8 +31,9 @@ use after::{review_loss, work_lost};
 pub use ahead::{Ahead, changed, show};
 pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, take_up_rest, wake};
 pub use begin::{begin_waiting, let_go, pump, says_loss};
+pub use check::{check, refusal};
 pub use clock::{rest, stand};
-pub use compact::{MARGIN, due as compact_if_full};
+pub use compact::{MARGIN, due as compact_if_full, in_words};
 pub use ends::{Again, End};
 pub use left::{can_come_back, moves, session as session_of};
 pub use limited::{forget_limits, freed, moved};
@@ -47,18 +49,16 @@ pub use requests::{
 pub use restart::{ABSENCE, Arrival, UPDATED, abandon, came_in, recover};
 pub use resume::{due, forget_session, lose_session, resume as resume_failed, take_up};
 pub use run::Run;
-pub use session::{Sessions, cut, lost, review};
+pub use session::{Sessions, cut, expel, lost, review};
 pub use stop::{drop_queued, is_stopping, make_way, stop, stop_all, stop_background, stop_one};
 
 use crate::{
     accounts,
     attachments::{for_agent, settle},
-    contacts,
     error::{Error, Result, refuse},
     goals,
     logs::story,
-    messages, mochis, moves, origin,
-    providers::{self, models},
+    messages, moves, origin, providers,
     router::Routes,
     secrets::pastes,
     snooze,
@@ -71,7 +71,7 @@ use agents::{Command, Prompt};
 use api::{
     MessageId, ThreadId, Time, TurnId,
     composer::Choice,
-    messages::{Attachment, Head, Kind, MessageState, Part, Role, SentFrom},
+    messages::{Attachment, Head, MessageState, Part, Role, SentFrom},
     scheduler,
     threads::{Compact, Thread, ThreadStatus, TitleSource, TitleState},
     turns::{
@@ -80,6 +80,7 @@ use api::{
     },
 };
 use begin::{opening, prepare, started};
+use check::check_images;
 use serde_json::json;
 
 impl Row for Turn {
@@ -177,7 +178,8 @@ fn say_as(
     }
     check(tx, &thread, asked.expected_selection_version)?;
     check_images(tx, &thread, &asked.attachments)?;
-    let turn = new_turn(&thread, tx.now, None);
+    let mut turn = new_turn(&thread, tx.now, None);
+    turn.execution.frozen_selection = choice.map(|_| true);
     threads::forget_rewound(tx, thread.id)?;
     self::asked(tx, thread.id, &asked.prompt)?;
     goals::prompted(tx, thread.id, &asked.prompt)?;
@@ -190,8 +192,10 @@ fn say_as(
     let waits = turn.clone();
     tx.then(move |_| story::queued(&waits));
     remember_saying(tx, request.as_deref(), turn.id, Some(&said))?;
+    // As it was sent: an event says that it began.
+    let sent = tx.get(turn.id)?;
     pump(tx, thread.id)?;
-    tx.get(turn.id)
+    Ok(sent)
 }
 
 /// A person asks for something. A conversation is called by the first of it until it has a name.
@@ -211,48 +215,6 @@ fn asked(tx: &mut Tx, thread: ThreadId, said: &str) -> Result<()> {
         }
     };
     tx.edit(thread, change).map(drop)
-}
-
-/// Refuses a turn that could not run.
-pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
-    // One that left is archived too, and nobody writes in it here if it is brought back.
-    moves::refuse_locked(thread)?;
-    if thread.archived {
-        refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to write in it.");
-    }
-    if thread.council_id.is_some() {
-        refuse!({ "threadId": thread.id }, "a council's salon runs no agent; post to it through council.post");
-    }
-    mochis::check_route(db, thread)?;
-    if seen.is_some_and(|seen| seen != thread.selection_version) {
-        refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
-    }
-    threads::refuse_accountless(db, thread)?;
-    contacts::refuse_turn(db, thread)?;
-    db.app.providers.get(&thread.provider_id)?.runnable().map(drop)
-}
-
-/// Why a prompt that waits could not be said, if it could not.
-pub fn refusal(db: &Tx, thread: ThreadId, choice: Option<&Choice>, files: &[Attachment]) -> Result<Option<String>> {
-    let mut thread = db.get::<Thread>(thread)?;
-    if let Some(choice) = choice.filter(|choice| choice.account_id == thread.account_id) {
-        thread.model.clone_from(&choice.model);
-    }
-    match check(db, &thread, None).and_then(|()| check_images(db, &thread, files)) {
-        Ok(()) => Ok(None),
-        Err(Error::Internal(error)) => Err(Error::Internal(error)),
-        Err(error) => Ok(Some(error.problem().message)),
-    }
-}
-
-fn check_images(db: &Tx, thread: &Thread, sent: &[Attachment]) -> Result<()> {
-    if sent.iter().any(|attachment| attachment.kind == Kind::Image)
-        && let provider = db.app.providers.get(&thread.provider_id)?
-        && let Some(blind) = models::blind(db, &provider, thread.account_id, thread.model.as_deref())?
-    {
-        refuse!("{blind} takes no images: send the prompt without them");
-    }
-    Ok(())
 }
 
 fn new_turn(thread: &Thread, now: Time, operation: Option<Operation>) -> Turn {
@@ -286,6 +248,8 @@ pub fn execution(thread: &Thread) -> Execution {
         session_id: thread.session_id.clone(),
         session_generation: thread.session_generation,
         selection_version: thread.selection_version,
+        frozen_selection: None,
+        started_on: None,
         effective_model: None,
         operation: None,
         automatic: None,
@@ -294,7 +258,6 @@ pub fn execution(thread: &Thread) -> Execution {
         background_recovery: None,
         queued_input_session: None,
         queued_input_interrupted: None,
-        started_on: None,
     }
 }
 
@@ -363,9 +326,22 @@ pub fn say_in(
     attachments: Vec<Attachment>,
     from: Option<SentFrom>,
 ) -> Result<()> {
+    let typed = prompt.clone();
+    say_in_as(tx, turn, prompt, &typed, attachments, from)
+}
+
+/// The same for what a person only `typed` a part of.
+pub fn say_in_as(
+    tx: &mut Tx,
+    turn: &Turn,
+    prompt: String,
+    typed: &str,
+    attachments: Vec<Attachment>,
+    from: Option<SentFrom>,
+) -> Result<()> {
     let thread = tx.get(turn.thread_id)?;
     check_images(tx, &thread, &attachments)?;
-    pastes::send(tx, &thread, turn.id, &prompt)?;
+    pastes::send(tx, &thread, turn.id, typed)?;
     pastes::lend(tx, thread.id, turn.id)?;
     let mut parts = messages::sent(prompt, attachments);
     origin::sign(tx, &mut parts, from);
@@ -377,7 +353,7 @@ pub fn say_in(
 fn add(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
     let (text, attachments) = messages::said(tx, message)?;
     let attachments = for_agent(tx.app, tx, attachments)?;
-    tell(tx, thread, &Command::Steer(Prompt { text, attachments, added: Some(message) }))
+    tell(tx, thread, &Command::Steer(Prompt { text, attachments, added: Some(message), ..Prompt::default() }))
 }
 
 /// Leaves something for the agent of a conversation. It is told as soon as this is true, however often the core stops.

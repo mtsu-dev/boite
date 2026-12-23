@@ -6,7 +6,7 @@ use crate::{
     DEVICE, Empty, Json, OWNER, Time,
     call::{events, methods},
     installs::ProviderParams,
-    none,
+    is_false, none,
     policy::Fault,
 };
 use serde::{Deserialize, Serialize};
@@ -125,7 +125,7 @@ pub struct Model {
     #[serde(default)]
     pub default: bool,
     /// Kept for the conversations that use it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub legacy: bool,
     #[serde(default, skip_serializing_if = "none")]
     pub effort: Option<Efforts>,
@@ -140,6 +140,9 @@ pub struct Model {
     /// What it hears or watches, beside what it reads: `audio`, `video`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub media: Vec<String>,
+    /// One that hands each request to another model, which is not known before.
+    #[serde(default, rename = "virtual", skip_serializing_if = "none")]
+    pub routes: Option<bool>,
 }
 
 /// The model of a name, and the alias when it is one. An id comes before an alias.

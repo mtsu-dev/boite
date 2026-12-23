@@ -70,14 +70,14 @@ impl Acp {
     }
 
     fn warn(&self, what: &str, out: &mut Out) {
-        out.event(Event::Log(Level::Warn, format!("acp: {} {what}", self.session.name)));
+        out.event(Event::Log(Level::Warn, format!("acp: {} {what}", self.session.called)));
     }
 
     fn lost(&self, reason: &str) -> Outcome {
         let message = format!(
             "{} no longer has this conversation ({reason}). Send the message again: Boite starts a new session that \
              carries the conversation so far.",
-            self.session.name
+            self.session.called
         );
         Outcome::Failed { why: Failure::Lost, message }
     }
@@ -99,7 +99,7 @@ impl Acp {
                     _ if is_gone(&fault) => return self.stays_closed(self.lost(&reason), out),
                     _ => Failure::Unsure,
                 };
-                let name = &self.session.name;
+                let name = &self.session.called;
                 let message = format!(
                     "{name} could not open this conversation ({reason}). The session is kept: send the message again to \
                      retry."
@@ -249,11 +249,9 @@ impl Acp {
             sums_up: false,
             attaches: false,
             is_brief: false,
-            compact_at: None,
-            compacts_beside: false,
-            summary_focus: None,
+            compaction: None,
             // An agent that it started may still be there, unseen, and would go with this process.
-            stamp: if self.launches.is_empty() { session.stamp.clone() } else { String::new() },
+            edition: session.edition.clone().filter(|_| self.launches.is_empty()),
             ..session.clone()
         }
     }

@@ -20,6 +20,7 @@ use api::{
     },
     threads::{Thread, ThreadParams},
 };
+use serde_json::json;
 use tokio::task::spawn_blocking;
 
 pub fn list(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Known>> {
@@ -88,7 +89,7 @@ pub async fn add(ctx: Ctx, asked: AddProjectParams) -> Result<AddedProject> {
         refuse!("This version of Boite knows no other machine: leave it out.");
     }
     spawn_blocking(move || {
-        let folder = projects::folder(&path)?.to_string_lossy().into_owned();
+        let folder = projects::folder(&path, |_| Ok(()))?.to_string_lossy().into_owned();
         // What is there already is told whatever this agent may do, and stays as it is.
         let found = ctx.app.read(|view| {
             let (thread, mochi) = caller(view, thread_id, "add projects")?;
@@ -124,9 +125,10 @@ pub fn categories(tx: &mut Tx, CategoriesParams { thread_id, action }: Categorie
     let all: Vec<Category> = tx.document(projects::CATEGORIES)?;
     let named = |name: &str| match all.iter().find(|one| one.id == name).or_else(|| projects::same(&all, name.trim())) {
         Some(category) => Ok(category.id.clone()),
-        None => Err(Error::NotFound(format!(
-            "agent.projectCategories: no category is named {name:?}; boite projects categories lists them"
-        ))),
+        None => Err(Error::Gone(
+            format!("agent.projectCategories: no category is named {name:?}; boite projects categories lists them"),
+            json!({ "field": "category", "expected": "a category name or id" }),
+        )),
     };
     let mochi = match action {
         Change::List => None,

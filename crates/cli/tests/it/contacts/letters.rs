@@ -1,13 +1,11 @@
 //! What the agents of two people do together: letters, questions to an owner, and what waits for one.
 
 use super::{Person, meet};
-use crate::{
-    core::{Core, words},
-    group::AsItIs,
-};
+use crate::{core::Core, group::AsItIs};
 use api::{
     Empty, ThreadId,
     contacts::{CancelRequest, CloseProject, Configure, Decide, DecideMail, Get, OpenProject, SendHuman, Updated},
+    messages,
     talk::{self, Ask, Changed, ListContacts, People, Read, Search},
     threads::ThreadParams,
 };
@@ -65,6 +63,8 @@ impl Desk {
     /// A letter that this one wrote, once it is no longer on its way.
     pub async fn became(&mut self, letter: &Value) -> Value {
         let at = self.at();
+        // Its machine may have started again since, and tells only those who look.
+        self.person.core.subscribe(self.thread).await;
         loop {
             let talk = self.person.core.call::<AsItIs<talk::Get>>(at).await;
             let found = talk["messages"].as_array().unwrap().iter().find(|it| it["id"] == letter["id"]).unwrap();
@@ -78,9 +78,20 @@ impl Desk {
 
     /// Everything its agent was told, once `wanted` is in it.
     pub async fn hears(&mut self, wanted: &str) -> String {
+        self.told(self.thread, wanted).await
+    }
+
+    /// What a message of a conversation here says, once one has `wanted` in it.
+    pub async fn told(&mut self, thread: ThreadId, wanted: &str) -> String {
+        let asked = json!({ "threadId": thread, "from": 0, "limit": 100 });
         loop {
-            let all = self.person.core.first_messages(self.thread).await;
-            if let Some(found) = all.iter().map(|one| words(&one.parts)).find(|text| text.contains(wanted)) {
+            // As it is: a Boite that did not change yet says less of a turn that waits.
+            let page = self.person.core.ask::<AsItIs<messages::List>>(asked.clone()).await;
+            let said = page["messages"].as_array().unwrap().iter().map(|one| {
+                let parts = one["parts"].as_array().unwrap().iter();
+                parts.filter(|part| part["type"] == "text").filter_map(|part| part["text"].as_str()).collect::<String>()
+            });
+            if let Some(found) = said.into_iter().find(|text| text.contains(wanted)) {
                 return found;
             }
             self.person.core.hear::<api::turns::Finished>(|_| true).await;

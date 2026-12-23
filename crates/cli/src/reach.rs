@@ -43,6 +43,8 @@ const OF_A_CONVERSATION: &[&str] = &[
     "design",
     "browser",
     "desktop",
+    "device",
+    "window",
     "pr",
     "secret",
     "task",

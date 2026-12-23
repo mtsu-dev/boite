@@ -1,7 +1,16 @@
 //! What has to happen to an agent at some moment, if nothing else does before.
 
 use super::agent::Agent;
-use crate::{App, background, error::Result, settings::settings, turns::ahead::GRACE};
+use crate::{
+    App, background,
+    error::Result,
+    settings::settings,
+    turns::{
+        ahead::GRACE,
+        ends::{Again, End},
+    },
+};
+use agents::{Out, Protocol};
 use api::{ThreadId, threads::Thread};
 use std::time::Duration;
 use tokio::time::Instant;
@@ -14,8 +23,6 @@ pub const PATIENCE: Duration = Duration::from_secs(10);
 const STOPS: Duration = Duration::from_secs(4);
 /// How long an agent that alone knows its conversation is kept for the next prompt, in minutes.
 const ONLY_COPY: u32 = 60;
-/// How long it has to say that it began. It waits a third of that for a server of tools that never answers.
-pub const BEGINS: Duration = Duration::from_secs(90);
 /// How long it has to tell of what it left running, once that ended.
 const LINGERS: Duration = background::GRACE;
 
@@ -28,7 +35,7 @@ pub enum Due {
     Show,
     /// It worked, nobody asked for more, and it has been kept ready long enough.
     Close,
-    /// It never began.
+    /// It never got ready for its turn.
     GiveUp,
     /// It did not do as it was told.
     Kill,
@@ -45,15 +52,19 @@ impl Agent {
             return Ok(());
         }
         self.wake_at = self.codec.waits().map(|wait| self.wake_at.unwrap_or(now + wait));
-        // One that sums up its conversation first has begun, however long that takes.
-        let begins = self.run.turn.is_some() && !self.codec.hears() && !self.run.is_compacting();
-        self.late_at = begins.then(|| self.late_at.unwrap_or(now + BEGINS));
+        // A prompt waits for its word, or has a turn already.
+        let is_unsure = self.codec.is_fit().is_none();
+        let step = if is_unsure || self.run.turn.is_some() { self.codec.unanswered() } else { None };
+        if self.opening.as_ref().map(|(step, _)| step) != step.as_ref().map(|(step, _)| step) {
+            self.opening = step.map(|(step, limit)| (step, now + limit));
+        }
         if self.run.turn.is_some() {
-            (self.close_at, self.lingers) = (None, false);
+            (self.close_at, self.lingers, self.has_worked) = (None, false, true);
             if self.run.interrupted {
                 self.kill_at.get_or_insert(if self.codec.hears() { now + STOPS } else { now });
             }
-        } else if self.codec.is_worn() {
+        } else if self.run.protocol == Protocol::Acp && self.codec.is_spent() {
+            // Nothing else ends what it left running.
             self.close();
         } else {
             self.kill_at = None;
@@ -61,8 +72,10 @@ impl Agent {
             self.is_ahead = self.is_ahead || is_shown;
             let is_left = !self.run.background.is_empty() || !self.run.jobs.is_empty();
             self.lingers = self.lingers || is_left;
-            if is_shown || is_left {
+            if is_shown || is_left || is_unsure {
                 self.close_at = None;
+            } else if self.codec.is_spent() {
+                self.close_at = Some(now);
             } else if self.close_at.is_none() {
                 let minutes = self.app.read(|view| {
                     let thread = view.get::<Thread>(self.run.thread)?;
@@ -77,7 +90,8 @@ impl Agent {
                 let least = [(is_kept, GRACE), (self.lingers, LINGERS)].map(|(is_it, least)| is_it.then_some(least));
                 let least = least.into_iter().flatten().max();
                 let warm = Duration::from_secs(60 * u64::from(minutes));
-                if warm.is_zero() && least.is_none() && !self.is_new {
+                if warm.is_zero() && least.is_none() && self.has_worked {
+                    // The next prompt is for another process, even one that comes right now.
                     self.close();
                     return Ok(());
                 }
@@ -88,10 +102,11 @@ impl Agent {
     }
 
     pub fn next_due(&self) -> (Instant, Due) {
+        let gives_up = self.opening.as_ref().map(|(_, at)| *at);
         let dues = [
             (self.show_at, Due::Show),
             (self.close_at, Due::Close),
-            (self.late_at, Due::GiveUp),
+            (gives_up, Due::GiveUp),
             (self.kill_at, Due::Kill),
             (self.wake_at, Due::Wake),
         ];
@@ -123,9 +138,27 @@ impl Agent {
                 }
             }
             Due::GiveUp => {
-                (self.late_at, self.is_late) = (None, true);
-                self.closed = true;
-                self.child.kill(Duration::ZERO);
+                let mut goes_on = false;
+                self.commit(|_, codec, _| {
+                    let mut out = Out::default();
+                    goes_on = codec.late(&mut out);
+                    Ok(out)
+                })?;
+                if !goes_on {
+                    if self.run.turn.is_none() {
+                        // What waited for its word has its turn with it, which says how it went.
+                        self.give(true)?;
+                    }
+                    if let Some((step, limit)) = self.codec.unanswered()
+                        && let Some(turn) = self.run.turn
+                    {
+                        let why = format!("{step} within {} s", limit.as_secs());
+                        self.app.write(|tx| self.run.end(tx, turn, End::Cut { why, again: Again::AfterError }))?;
+                    }
+                    self.close();
+                    self.opening = None;
+                    self.child.kill(PATIENCE / 5);
+                }
             }
             Due::Kill => {
                 self.kill_at = None;

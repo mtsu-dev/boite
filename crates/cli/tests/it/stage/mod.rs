@@ -50,6 +50,10 @@ pub enum Say {
     Wait(Duration),
     /// Says nothing until the test [lets it go on](Stage::go_on).
     Hold,
+    /// It is not the subscription that pays, which only Douane tells.
+    Unpaid,
+    /// The conversation takes that many tokens, whatever its length. Only `chat` counts so.
+    Fills(u32),
     /// Instead of all the rest: the API refuses, with this status and this message.
     Fail(u16, &'static str),
 }
@@ -109,7 +113,8 @@ fn dialect(path: &str) -> Option<Dialect> {
             Some(Dialect { answer: responses::answer, refusal: responses::refusal, limit: &[], aside })
         }
         "/v1/chat/completions" => {
-            Some(Dialect { answer: chat::answer, refusal: chat::refusal, limit: &[], aside: None })
+            let aside = Some(chat::aside as fn(&Value) -> Value);
+            Some(Dialect { answer: chat::answer, refusal: chat::refusal, limit: &[], aside })
         }
         _ => None,
     }
@@ -221,7 +226,7 @@ async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Re
         .as_array()
         .and_then(|said| said.last())
         .is_some_and(|last| last["content"].to_string().contains("[SUGGESTION MODE:"));
-    let acts = |tools: &Vec<Value>| tools.iter().any(|tool| tool["name"] != "message_user");
+    let acts = |tools: &Vec<Value>| tools.iter().any(|tool| tool["name"] != "message_user") && !sums_up(&request);
     let held = play.lock().unwrap().open.subscribe();
     let mut number = 0;
     let line = if request["tools"].as_array().is_some_and(acts) && !suggests {
@@ -255,6 +260,12 @@ async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Re
     });
     let body = Either::Right(StreamBody::new(Box::pin(pieces) as BoxStream<_>));
     Ok(Response::builder().header(CONTENT_TYPE, "text/event-stream").body(body).unwrap())
+}
+
+/// Whether dsh wants the summary of a conversation, with the tools it always brings.
+fn sums_up(request: &Value) -> bool {
+    let last = request["messages"].as_array().and_then(|messages| messages.last());
+    last.is_some_and(|last| last.to_string().contains("CONTEXT CHECKPOINT"))
 }
 
 fn offered(request: &Value, names: &'static str) -> &'static str {

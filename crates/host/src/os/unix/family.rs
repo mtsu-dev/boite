@@ -15,7 +15,7 @@ use std::{
 use tokio::process::{Child, Command};
 
 /// A variable a child hands on to all it starts. It tells whose a process is that left the group and lost its parent.
-const MARK: &str = "BOITE_GROUP";
+pub const MARK: &str = "BOITE_GROUP";
 
 /// Every process there is, at one moment.
 pub struct Table(Vec<Process>);

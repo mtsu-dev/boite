@@ -10,9 +10,9 @@ use api::hooks::{Outcome, Ran};
 use serde_json::{Value, json};
 
 impl Codex {
-    /// Codex runs none that nobody reviewed in it, and says so only when it is asked. A mochi goes without any.
+    /// Codex runs none that nobody reviewed in it, and says so only when it is asked.
     pub(super) fn list_hooks(&mut self, out: &mut Out) {
-        if !self.session.bare && !self.session.mochi {
+        if self.runs_hooks() {
             self.rpc.ask(out, "hooks/list", json!({ "cwds": [self.session.cwd] }), Asked::Hooks);
         }
     }
@@ -21,8 +21,10 @@ impl Codex {
         for hook in list(&listed["data"]).flat_map(|folder| list(&folder["hooks"])) {
             let why = match hook["trustStatus"].as_str() {
                 _ if hook["enabled"] == false => continue,
-                Some("untrusted") => "Codex does not run it until it is reviewed there.",
-                Some("modified") => "It changed, and Codex does not run it until it is reviewed there again.",
+                Some("untrusted") => "not reviewed yet, so Codex skips it until it is reviewed in Codex",
+                Some("modified") => {
+                    "changed since it was reviewed, so Codex skips it until it is reviewed again in Codex"
+                }
                 _ => continue,
             };
             out.event(Event::Hook(ran(hook, Outcome::Skipped, why.into())));

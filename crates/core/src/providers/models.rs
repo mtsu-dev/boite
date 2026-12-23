@@ -1,11 +1,11 @@
-//! The models an account can use: those its provider's file names, or else those the agent itself lists.
+//! The models an account can use: those the agent itself lists, then those its provider's file names.
 //!
 //! An agent lists them as a conversation starts, so one is opened without a prompt and closed again. What it said is
 //! kept: the next start of Boite shows it at once.
 
 mod kept;
 
-use super::Provider;
+use super::{Provider, pi};
 use crate::{
     App,
     ask::Apart,
@@ -21,7 +21,7 @@ use api::{
     accounts::Account,
     installs::CatalogsDropped,
     providers::{Catalog, Model, ProbeParams, Probed},
-    threads::Thread,
+    threads::{PermissionMode, Thread},
 };
 use kept::Kept;
 use serde_json::Value;
@@ -55,18 +55,26 @@ pub fn learned(tx: &mut Tx, account: AccountId, offers: Value) -> Result<()> {
 }
 
 /// What sees no images, when an agent does not or this model of it.
-pub fn blind(db: &Db, provider: &Provider, account: AccountId, model: Option<&str>) -> Result<Option<String>> {
+pub fn blind(db: &Db, provider: &Provider, account: &Account, on: (Option<&str>, &str)) -> Result<Option<String>> {
+    let (model, cwd) = on;
     if !provider.can("images") {
         return Ok(Some(provider.name.clone()));
     }
-    let listed = kept(db, account)?.map_or(Ok(vec![]), |kept| kept.models.read())?;
+    let own = provider.env(account.isolation_dir.as_deref());
+    let is_true = |kept: &Catalog| provider.protocol != Some(Protocol::Pi) || !pi::changed(&own, cwd, kept.probed_at);
+    let listed = kept(db, account.id)?.filter(is_true).map_or(Ok(vec![]), |kept| kept.models.read())?;
     let blind = |found: &&Model| Some(&*found.id) == model && found.images == Some(false);
     Ok(provider.models.iter().chain(&listed).find(blind).map(|model| model.name.clone()))
 }
 
-/// Whether the file of a provider names its models. One that only has a `default` leaves the list to the agent.
-pub fn are_named(provider: &Provider) -> bool {
-    provider.models.iter().any(|model| model.id != "default")
+/// The models that the file of a provider names. A `default` alone leaves all of it to the agent.
+fn named(provider: &Provider) -> impl Iterator<Item = &Model> {
+    provider.models.iter().filter(|model| model.id != "default")
+}
+
+/// Whether the file of a provider is the whole list: that of an agent which lists nothing itself.
+pub fn are_fixed(provider: &Provider) -> bool {
+    matches!(provider.protocol, None | Some(Protocol::Dsh | Protocol::Echo)) && named(provider).next().is_some()
 }
 
 /// Refuses what the account of a conversation does not have, once its agent listed what it has.
@@ -87,10 +95,19 @@ pub fn check(db: &Tx, thread: &Thread, model: Option<&str>, effort: Option<&str>
 
 /// The models of an account, or `None` for as long as its agent has not listed them.
 pub fn offered(db: &Db, provider: &Provider, account: AccountId) -> Result<Option<Vec<Model>>> {
-    if are_named(provider) {
+    if are_fixed(provider) {
         return Ok(Some(provider.models.clone()));
     }
-    Ok(kept(db, account)?.map(|kept| kept.models.read()).transpose()?)
+    let Some(kept) = kept(db, account)? else { return Ok(None) };
+    let mut models = kept.models.read()?;
+    let more: Vec<_> = named(provider).filter(|one| models.iter().all(|model| model.id != one.id)).cloned().collect();
+    models.extend(more);
+    Ok(Some(models))
+}
+
+/// Those of [`offered`], or what its file names while its agent has listed nothing.
+pub fn known(db: &Db, provider: &Provider, account: AccountId) -> Result<Vec<Model>> {
+    Ok(offered(db, provider, account)?.unwrap_or_else(|| named(provider).cloned().collect()))
 }
 
 pub async fn probe(ctx: Ctx, asked: ProbeParams) -> Result<Catalog> {
@@ -105,7 +122,10 @@ pub async fn probe(ctx: Ctx, asked: ProbeParams) -> Result<Catalog> {
         refuse!("The account {} is not one of {}.", account.label, provider.name);
     }
     provider.runnable()?;
-    if are_named(&provider) {
+    if provider.protocol == Some(Protocol::Dsh) {
+        gateway::dsh::check(app, &provider).await?;
+    }
+    if are_fixed(&provider) {
         return Ok(Catalog { models: Json::new(&provider.models), probed_at: Time::now() });
     }
     let about = account.clone();
@@ -169,7 +189,7 @@ pub async fn hold(app: &'static App, account: &Account, model: &str) -> Result<O
     let provider = app.providers.get(&account.provider_id)?;
     let is_its_own = model.starts_with("claude-") && !model.contains('/');
     match provider.protocol {
-        _ if are_named(&provider) => Ok(None),
+        _ if are_fixed(&provider) => Ok(None),
         Some(Protocol::Claude) if is_its_own => hold_older(app, account, model).await,
         Some(Protocol::Acp) => hold_levels(app, account, model).await,
         _ => Ok(None),
@@ -230,7 +250,11 @@ async fn ask_on(app: &'static App, account: &Account, model: &str) -> Result<Vec
 }
 
 async fn ask(app: &'static App, account: &Account, model: Option<String>) -> Result<Vec<Model>> {
-    let mut agent = Apart::start(app, account, Session { model, private: true, look: true, ..Session::default() })?;
+    // To list them, Muse needs neither its files nor a shell, and can be started without.
+    let is_muse = app.providers.get(&account.provider_id)?.protocol == Some(Protocol::Muse);
+    let permission_mode = if is_muse { PermissionMode::Plan } else { PermissionMode::default() };
+    let wanted = Session { model, private: true, look: true, permission_mode, ..Session::default() };
+    let mut agent = Apart::start(app, account, wanted)?;
     loop {
         match agent.next().await? {
             Event::Offers(offers) => app.write(|tx| learned(tx, account.id, offers))?,
@@ -248,7 +272,7 @@ pub fn small(db: &Db, provider: &Provider, protocol: Protocol, account: AccountI
     let (families, otherwise): (&[&str], _) = match protocol {
         Protocol::Claude => (&["haiku"], "haiku"),
         Protocol::Codex => (&["luna", "mini"], "gpt-6-luna"),
-        Protocol::Acp | Protocol::Echo | Protocol::Muse => return Ok(None),
+        Protocol::Acp | Protocol::Dsh | Protocol::Echo | Protocol::Muse | Protocol::Pi => return Ok(None),
     };
     let listed = kept(db, account)?.map(|kept| kept.models.read()).transpose()?;
     let listed = listed.unwrap_or_else(|| provider.models.clone());
@@ -278,6 +302,16 @@ pub fn heard(tx: &mut Tx, account: &Account, models: Vec<Model>, on: Option<&str
     Ok(())
 }
 
+/// A list starts with the model of the person's own settings, for an agent whose file names one.
+fn with_own(provider: &Provider, mut listed: Vec<Model>) -> Vec<Model> {
+    let is_own = |model: &&Model| model.id == "default";
+    if let (Some(own), None) = (provider.models.iter().find(is_own), listed.iter().find(is_own)) {
+        let default = !listed.iter().any(|model| model.default);
+        listed.insert(0, Model { default, ..own.clone() });
+    }
+    listed
+}
+
 /// An agent listed what it offers an account.
 fn keep(tx: &mut Tx, account: &Account, models: Vec<Model>, sign_in: bool) -> Result<Catalog> {
     let provider = tx.app.providers.get(&account.provider_id)?;
@@ -285,6 +319,7 @@ fn keep(tx: &mut Tx, account: &Account, models: Vec<Model>, sign_in: bool) -> Re
         Some(gateway) => gateway.join(tx, models)?,
         None => models,
     };
+    let models = with_own(&provider, models);
     let mut kept = Kept::of(tx, account.id)?;
     kept.asked.extend(models.iter().filter(|model| model.effort.is_some()).map(|model| model.id.clone()));
     let models = kept.with_efforts(&provider, models)?;

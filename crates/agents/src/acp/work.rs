@@ -71,6 +71,11 @@ impl Work {
         }
     }
 
+    /// What runs beside the conversation for a prompt that is not over.
+    pub fn beside(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().filter(|call| call.runs && !call.is_left).filter_map(|call| call.beside.as_deref())
+    }
+
     fn show(&self, out: &mut Out) {
         let task = |call: &Call| Background {
             id: call.id.clone(),

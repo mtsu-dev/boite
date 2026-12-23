@@ -2,14 +2,21 @@
 
 mod alone;
 mod answers;
+mod fits;
+mod starts;
 mod words;
 
 use super::*;
-use crate::{Cached, Failure, Protocol, Reply};
+use crate::{Cached, Compaction, Failure, Launch, Protocol, Reply};
 use api::{
+    context::ContextMode,
     messages::{Document, Part, ToolStatus},
     threads::{BackgroundKind, BackgroundState},
 };
+
+fn limited(tokens: u64) -> Session {
+    Session { compaction: Some(Compaction { tokens: Some(tokens), ..Compaction::default() }), ..Session::default() }
+}
 
 /// A conversation that moves to another core after every line.
 struct Talk(Box<dyn Codec>);
@@ -113,7 +120,7 @@ fn an_edit_is_written_then_done() {
     let call = Tool { tool_id: "t1".into(), name: "Edit".into(), input: json!({}), ..Tool::default() };
     let begun = Tool { input_text: Some(Some(String::new())), ..call.clone() };
     let text = Event::Input { tool_id: "t1".into(), text: "{\"file".into() };
-    let context = |window| Event::Context { tokens: 1230, window };
+    let context = |window| Event::Context { tokens: 1230, window, breakdown: None };
     let begins = Event::Request("m1".into());
     let kept = Event::Cached(Some(Cached { seconds: 3600, most: None, reported: true }));
     let expected = [begins, context(None), kept, Event::Text("I fix.".into()), Event::Tool(Box::new(begun)), text];
@@ -257,17 +264,21 @@ fn a_turn_takes_another_effort_and_other_permissions_on_the_way() {
         (on("low", None, PermissionMode::Default), on("high", Some("fast"), PermissionMode::BypassPermissions));
     let mut talk = Talk::new(&low);
     talk.prompt("one");
-    let mut now = low.clone();
-    let (_, sent) = talk.does(|codec, out| now = codec.adapt_now(&low, &wanted, out));
-    assert_eq!(now, Session { speed: None, ..wanted }, "the fast mode is for the next turn");
+    let (now, sent) = talk.does(|codec, out| {
+        codec.retune(&low, &wanted, out);
+        assert!(codec.allow(wanted.permission_mode, out));
+    });
+    assert_eq!(now, [Event::Effort(wanted.effort.clone())], "the fast mode is for the next turn");
     let asked = sent.iter().map(|sent| sent["request"].clone()).collect::<Vec<_>>();
-    let settings = json!({ "effortLevel": "high", "fastMode": false });
+    let settings = json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": "high" } });
     let mode = json!({ "subtype": "set_permission_mode", "mode": "bypassPermissions" });
-    assert_eq!(asked, [json!({ "subtype": "apply_flag_settings", "settings": settings }), mode]);
+    assert_eq!(asked, [settings, mode]);
 
-    let word = Session { effort: Some("ultrathink".into()), ..now.clone() };
-    let (_, sent) = talk.does(|codec, out| assert_eq!(codec.adapt_now(&now, &word, out), now));
-    assert!(sent.is_empty(), "{sent:?}");
+    let word = Session { effort: Some("ultrathink".into()), ..wanted.clone() };
+    let slow = Session { speed: Some("fast".into()), ..low.clone() };
+    assert_eq!(talk.does(|codec, out| codec.retune(&wanted, &word, out)), (vec![], vec![]));
+    let (now, _) = talk.does(|codec, out| codec.retune(&slow, &low, out));
+    assert_eq!(now, [Event::Speed(None)], "it can only be slower on the way");
 }
 
 #[test]
@@ -332,6 +343,7 @@ fn a_context_leaves_out_what_it_does_not_keep() {
         hooks: false,
         tools: Some(vec!["Bash".into(), "Read".into()]),
         rules: None,
+        partly: vec![],
     };
     let (args, marks) = started(Some(light.clone()));
     assert!(args.contains("--tools Bash,Read --strict-mcp-config --settings"), "{args}");
@@ -343,7 +355,7 @@ fn a_context_leaves_out_what_it_does_not_keep() {
 
     // Its limit is said as the window that has it. One that no window has is left to it.
     for (limit, window) in [(200_000, Some("233000")), (50_000, None), (990_000, None)] {
-        let (args, _) = launched(Session { compact_at: Some(limit), ..Session::default() });
+        let (args, _) = launched(limited(limit));
         let (_, said) = args.split_once("autoCompactWindow\":").unzip();
         assert_eq!(said.and_then(|said| said.split([',', '}']).next()), window, "{args}");
     }

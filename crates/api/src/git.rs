@@ -1,7 +1,8 @@
 //! What git says of the folder a conversation works in.
 
-use crate::{AGENT, DEVICE, ThreadId, call::methods, none, rules::given, threads::ThreadParams};
+use crate::{AGENT, DEVICE, ThreadId, call::methods, none, rules::here, threads::ThreadParams};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct GitStatus {
@@ -62,9 +63,9 @@ pub struct DiffParams {
     pub thread_id: ThreadId,
     pub path: String,
     /// What the files on disk are compared to: `HEAD` unless it says otherwise.
-    #[serde(default, skip_serializing_if = "none")]
-    pub r#ref: Option<String>,
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "here")]
+    pub r#ref: Option<Value>,
     /// The origin the status gave the path, `null` for none. Absent, the core asks git.
-    #[serde(default, skip_serializing_if = "none", deserialize_with = "given")]
-    pub old_path: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "here")]
+    pub old_path: Option<Value>,
 }

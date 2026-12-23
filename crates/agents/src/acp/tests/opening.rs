@@ -199,10 +199,10 @@ fn an_agent_without_a_way_to_compact_is_asked_for_a_summary_that_nobody_sees() {
     };
     let events = summing(&mut talk, " ");
     assert_eq!(failed(&events).1, "The agent wrote no summary, so the conversation was not compacted.");
-    assert!(!talk.codec.is_worn());
+    assert!(!talk.codec.is_spent());
     let events = summing(&mut talk, "All of it. ");
     assert_eq!(events, [Event::Summed("All of it.".into()), Event::Done(Outcome::Done)]);
-    assert!(talk.codec.is_worn(), "another process begins with it");
+    assert!(talk.codec.is_spent(), "another process begins with it");
 }
 
 #[test]

@@ -9,7 +9,7 @@ use api::{
     messages::{NativeStatus, NativeUpdate, Part},
     providers::{AddLocal, Reload, RemoveLocal},
     team::{self, Native, NativeSource},
-    threads::Compact,
+    threads::{Compact, PermissionMode},
     turns::TurnStatus,
 };
 use serde_json::{Value, json};
@@ -34,12 +34,17 @@ while read -r line; do
             answer "{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":$loads}}" ;;
         session/load) answer '{}' ;;
         session/new)
-            answer '{"sessionId":"s"}'
+            modes='"currentModeId":"default","availableModes":[{"id":"default"},{"id":"plan"}]'
+            answer "{\"sessionId\":\"s\",\"modes\":{$modes}}"
             tell '"available_commands_update","availableCommands":[]' ;;
+        session/set_mode)
+            rest=${line#*\"id\":}
+            say "\"id\":${rest%%[,\}]*},\"error\":{\"code\":-32603,\"message\":\"not now\"}" ;;
         session/prompt)
             asked=$line
             case "$line" in
                 *"is compacting this conversation"*) speak "All that was said."; answer '{"stopReason":"end_turn"}' ;;
+                *"set permission mode"*) speak "I go on."; answer '{"stopReason":"end_turn"}' ;;
                 *'slow step"'*)
                     speak "I begin."
                     tell '"tool_call","toolCallId":"t","title":"Step","kind":"execute","status":"in_progress"'
@@ -150,6 +155,33 @@ async fn an_agent_that_cannot_compact_sums_up_and_begins_anew() {
     let last = scene.heard().into_iter().rfind(|line| line.contains("session/prompt")).unwrap();
     assert!(last.contains("<conversation-summary>") && last.contains("All that was said."), "{last}");
     assert!(last.contains("go on") && !last.contains("hello"), "{last}");
+    scene.core.stop().await;
+}
+
+/// A prompt that comes as the turn before it ends does not go to the process of that one.
+#[tokio::test]
+async fn an_agent_that_is_not_kept_starts_for_every_prompt() {
+    let mut scene = Scene::open().await;
+    scene.core.set(json!({ "warmProcessMinutes": 0 })).await;
+    for prompts in 1..5 {
+        assert_eq!(scene.core.answer(scene.thread, "hello").await, "Fine.");
+        assert_eq!(scene.count("session/new"), prompts, "{:?}", scene.heard());
+    }
+    scene.core.stop().await;
+}
+
+/// The turn of an agent that refuses another mode stops, and goes on.
+#[tokio::test]
+async fn a_turn_does_not_go_on_under_a_mode_that_its_agent_refused() {
+    let mut scene = Scene::open().await;
+    let turn = scene.core.prompt(scene.thread, "slow").await;
+    scene.core.writes().await;
+    scene.core.change(scene.thread, json!({ "permissionMode": "plan" })).await;
+    let ended = scene.core.finished(turn.id).await;
+    assert_eq!((ended.status, ended.execution.permission_mode), (TurnStatus::Done, PermissionMode::Plan));
+    assert_eq!(scene.core.last_words(scene.thread).await, "I go on.");
+    let made = ["session/cancel", "session/new", "session/prompt"].map(|method| scene.count(method));
+    assert_eq!(made, [1, 1, 2], "{:?}", scene.heard());
     scene.core.stop().await;
 }
 

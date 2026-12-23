@@ -6,6 +6,7 @@
 mod agent;
 mod antigravity;
 mod calls;
+mod changes;
 mod controls;
 mod meter;
 mod opening;
@@ -23,7 +24,7 @@ use crate::{
 use agent::Agent;
 use antigravity::output::Output;
 pub use antigravity::{failure::moment, models::split as leveled};
-use api::{logs::Level, providers::Model};
+use api::{logs::Level, providers::Model, threads::PermissionMode};
 use calls::{Asking, Cards};
 use controls::{Control, Controls, Set};
 use meter::Meter;
@@ -124,8 +125,10 @@ pub struct Acp {
     output: Output,
     /// How the prompt ended, while what the agent wrote down of it is looked up.
     ending: Ending,
-    /// The effort it was asked for in the middle of a prompt, and did not answer yet.
+    /// The effort that the prompt is to move to while it runs.
     changing: Option<String>,
+    /// It was asked for another mode while the prompt runs, and has not answered.
+    moving: bool,
     /// It refused what it was told in the middle of a prompt.
     deaf: bool,
     worn: bool,
@@ -137,7 +140,7 @@ pub fn client(quirks: &[String]) -> Value {
 }
 
 pub fn launch(session: &Session) -> Launch {
-    Launch { program: session.program.clone(), args: Agent::of(session).args(session), env: vec![] }
+    Launch { program: session.program.clone(), args: Agent::of(session).args(session), ..Launch::default() }
 }
 
 impl Acp {
@@ -174,7 +177,7 @@ impl Acp {
                 match told {
                     Ok(told) => self.learns(&told, out),
                     Err(fault) => {
-                        let (name, why) = (&self.session.name, prompting::reason(&fault));
+                        let (name, why) = (&self.session.called, prompting::reason(&fault));
                         let text = format!("acp: {name} refused the session that reads its own model: {why}");
                         out.event(Event::Log(Level::Warn, text));
                     }
@@ -189,11 +192,13 @@ impl Acp {
             (Asked::Set(set), told) => self.set(set, told, out),
             // Nothing waits for it, and what it refuses is asked again before the next prompt.
             (Asked::Meanwhile(set), told) => {
-                let took = told.is_ok() && set.control == Control::Effort;
+                let (control, took) = (set.control, told.is_ok());
                 self.controls.answered(set, told, &self.session, self.agent);
                 self.controls.tell(out);
-                if took && self.changing.take().is_some() {
-                    out.event(Event::Adapted);
+                match control {
+                    Control::Effort => self.think(out),
+                    Control::Mode => self.moved(took, out),
+                    Control::Model => {}
                 }
             }
             (Asked::Prompt, Ok(told)) => self.prompted(told, out),
@@ -203,7 +208,7 @@ impl Acp {
                 if let Err(fault) = told {
                     // An older Grok has no way to hear it. It is not asked again.
                     self.deaf |= self.agent == Agent::Grok;
-                    let (name, why) = (&self.session.name, prompting::reason(&fault));
+                    let (name, why) = (&self.session.called, prompting::reason(&fault));
                     let text = format!("acp: {name} takes no words before the end of its answer: {why}");
                     out.event(Event::Log(Level::Warn, text));
                 }
@@ -228,19 +233,6 @@ impl Acp {
             }
             self.finish(Outcome::Stopped, out);
         }
-    }
-
-    /// Changes a control while the agent answers. Says whether it can, and whether it is so already.
-    fn sets(&mut self, control: Control, wanted: &Session, out: &mut Out) -> Option<bool> {
-        let set = self.controls.meanwhile(control, wanted, self.agent);
-        self.controls.tell(out);
-        let set = set?;
-        let is_so = set.is_none();
-        if let Some(set) = set {
-            let (method, params) = set.request();
-            self.ask(method, params, Asked::Meanwhile(set), out);
-        }
-        Some(is_so)
     }
 
     fn cancel(&mut self, state: State, out: &mut Out) {
@@ -309,26 +301,12 @@ impl Codec for Acp {
         takes
     }
 
-    /// The effort and the permissions go the way they go before a prompt.
-    fn adapt_now(&mut self, from: &Session, to: &Session, out: &mut Out) -> Session {
-        let mut now = from.clone();
-        if self.state != State::Answering || self.agent == Agent::Grok || from.strict {
-            return now;
-        }
-        let effort = to.effort.clone().filter(|effort| !effort.is_empty() && to.effort != from.effort);
-        // The turn is on it once the agent took it.
-        if effort.is_some() && self.changing != effort {
-            match self.sets(Control::Effort, to, out) {
-                Some(true) => now.effort.clone_from(&effort),
-                Some(false) => self.changing = effort,
-                None => {}
-            }
-        }
-        if to.permission_mode != from.permission_mode && self.sets(Control::Mode, to, out).is_some() {
-            now.permission_mode = to.permission_mode;
-        }
-        self.session = Session { resume: self.session.resume.take(), known: Value::Null, ..now.clone() };
-        now
+    fn retune(&mut self, from: &Session, to: &Session, out: &mut Out) {
+        self.moves(from, to, out);
+    }
+
+    fn allow(&mut self, mode: PermissionMode, out: &mut Out) -> bool {
+        self.allows(mode, out)
     }
 
     fn steers(&self) -> bool {
@@ -350,17 +328,19 @@ impl Codec for Acp {
         }
     }
 
-    fn is_worn(&self) -> bool {
+    fn is_spent(&self) -> bool {
         self.worn
     }
 
     fn waits(&self) -> Option<Duration> {
-        self.again.as_ref().map(|(_, wait)| *wait).or_else(|| self.ending.waits())
+        let moves = self.moving.then_some(changes::PATIENCE);
+        self.again.as_ref().map(|(_, wait)| *wait).or_else(|| self.ending.waits()).or(moves)
     }
 
     fn woken(&mut self, out: &mut Out) {
         match self.again.take() {
             Some((set, _)) => self.request(set, out),
+            None if self.moving && self.ending.waits().is_none() => self.moved(false, out),
             None => self.ending.woken(),
         }
     }
@@ -373,6 +353,16 @@ impl Codec for Acp {
         let from = out.events.len();
         self.saw(seen, out);
         self.gather(from, out);
+    }
+
+    fn dies(&mut self, _: &mut Out) {
+        if self.agent == Agent::Antigravity && self.state == State::Answering {
+            self.ending.dies();
+        }
+    }
+
+    fn lost(&self) -> Vec<String> {
+        self.work.beside().chain(self.ending.at_work()).map(Into::into).collect()
     }
 
     fn save(&self) -> Value {

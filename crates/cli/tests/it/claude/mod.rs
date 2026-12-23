@@ -5,6 +5,7 @@
 
 mod hooks;
 mod sessions;
+mod starts;
 
 use crate::{
     core::{Core, Folder, PIXEL, tools},

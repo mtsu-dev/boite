@@ -223,6 +223,9 @@ impl Host {
         if !spec.cwd.is_empty() {
             command.current_dir(&spec.cwd);
         }
+        if spec.alone {
+            command.env_clear();
+        }
         for (name, value) in &spec.env {
             match value {
                 Some(value) => command.env(name, value),

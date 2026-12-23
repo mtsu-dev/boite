@@ -240,8 +240,7 @@ async fn change(ctx: Ctx, id: ThreadId) -> Result<()> {
         write(tx, &now, wish.by, &target, cwd, own)
     };
     if has_own(&thread, &target) {
-        let new = New { title: Some(thread.title.clone()), ..New::default() };
-        return worktrees::add(ctx, &target, new, |tx, made| go_to(tx, &made.path, Some(made))).await;
+        return worktrees::add(ctx, &target, New::default(), |tx, made| go_to(tx, &made.path, Some(made))).await;
     }
     let cwd = folder_of(&target, &thread.title)?;
     ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| go_to(tx, &cwd, None))

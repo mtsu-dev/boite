@@ -2,7 +2,7 @@
 
 use super::{Db, Row};
 use crate::{
-    App, Caller,
+    App, Caller, contacts,
     error::Result,
     hub::{ClientId, Frame, Live, Piece, To},
     mochis, projects,
@@ -205,6 +205,11 @@ impl Tx<'_> {
         self.projects.insert(id);
     }
 
+    /// The clients hear of it another way.
+    pub(crate) fn project_told(&mut self, id: ProjectId) {
+        self.projects.remove(&id);
+    }
+
     pub(crate) fn schedule_changed(&mut self) {
         self.schedule = true;
     }
@@ -218,6 +223,9 @@ impl Tx<'_> {
         touched.into_iter().try_for_each(|id| team::look(self, id))?;
         for id in self.threads.keys().copied().collect::<Vec<_>>() {
             far::stir(self, id)?;
+        }
+        if self.mochis {
+            contacts::mochi_moved(self)?;
         }
         if !self.threads.is_empty() || !self.projects.is_empty() {
             self.then(|app| app.panel_apps.stir());

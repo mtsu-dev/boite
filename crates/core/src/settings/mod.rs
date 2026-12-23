@@ -7,11 +7,11 @@ pub mod experiments;
 pub mod there;
 
 use crate::{
-    browser, contacts,
+    browser, contacts, desktop,
     error::{Error, Result, refuse},
     gateway, guide,
     logs::story,
-    plugins,
+    mobiles, plugins,
     policy::{self, Rules},
     router::Routes,
     store::{Db, Tx},
@@ -21,7 +21,10 @@ use agents::Protocol;
 use api::{
     policy::Rule,
     rules::SyncKey,
-    settings::{Follow, FollowParams, Get, Instruct, InstructParams, ProxyMode, Set, Settings, Updated},
+    settings::{
+        CompactionPolicy, Follow, FollowParams, Get, Instruct, InstructParams, ProxyMode, Set, Settings, Updated,
+    },
+    threads::Thread,
 };
 use serde_json::{Map, Value, json};
 use std::{path::Path, time::Duration};
@@ -76,6 +79,28 @@ pub fn routes(routes: &mut Routes) {
 /// The settings in force.
 pub fn settings(db: &Db) -> Result<Settings> {
     under(db, &policy::read())
+}
+
+/// The rules for a conversation that is full: those of its kind, or else those of all.
+pub fn compaction(settings: &Settings, thread: &Thread) -> CompactionPolicy {
+    let by_type = &settings.compaction_by_type;
+    let own = match (thread.parent_thread_id, thread.agent_session_id) {
+        (Some(_), _) => &by_type.subagent,
+        (None, Some(_)) => &by_type.bot,
+        (None, None) => &by_type.agent,
+    };
+    let mut rules = own.clone().unwrap_or_else(|| CompactionPolicy {
+        auto_compact: settings.auto_compact.clone(),
+        background_compaction: settings.background_compaction,
+        compaction_summary: settings.compaction_summary.clone(),
+    });
+    rules.compaction_summary = rules.compaction_summary.filter(|focus| !focus.trim().is_empty());
+    rules
+}
+
+/// How many tokens they let a conversation hold.
+pub fn limit(rules: &CompactionPolicy) -> Option<u64> {
+    rules.auto_compact.as_ref()?.tokens.as_ref().map(|tokens| tokens.0.into())
 }
 
 /// The settings in force with these rules. A value that this version refuses waits in the journal for one that takes it.
@@ -183,7 +208,17 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
     }
     tx.then(|app| app.reach.asked.notify_one());
     if settings.contacts != before.contacts {
+        contacts::catch_up(tx)?;
         tx.then(contacts::switched);
+    }
+    if !settings.device_stream {
+        tx.then(mobiles::stop_films);
+    }
+    if !settings.codex_computer_use {
+        tx.then(desktop::computer::end_all);
+    }
+    if !settings.dexter_pointer {
+        tx.then(desktop::pointer::stop_all);
     }
     asked::changed(tx)?;
     there::changed(tx, before, settings)?;

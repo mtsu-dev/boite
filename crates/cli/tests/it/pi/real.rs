@@ -1,0 +1,124 @@
+//! The real pi, with a model of ours behind it.
+
+use super::install;
+use crate::{
+    core::{Core, Folder, PIXEL, tools},
+    stage::{Line, Say, Stage, installed},
+};
+use api::{
+    messages::{Part, PartChanged, ToolStatus},
+    providers::{Probe, ProbeParams},
+    turns::{self, TurnStatus},
+};
+use serde_json::{Value, json};
+use std::fs;
+
+/// The real pi in folders of its own, and the model it asks.
+struct Set {
+    folder: Folder,
+    stage: Stage,
+    path: (&'static str, String),
+}
+
+impl Set {
+    /// Nothing where pi is not installed: its tests have nothing to say there.
+    async fn open(script: impl IntoIterator<Item = Line>) -> Option<Self> {
+        let real = installed("pi")?;
+        let (folder, stage) = (Folder::new(), Stage::open(script).await);
+        let path = install(&folder, &format!("export PI_OFFLINE=1\nexec '{}' \"$@\"", real.display()));
+        let model = |id: &str| {
+            json!({ "id": id, "name": format!("Model {id}"), "reasoning": true, "input": ["text", "image"],
+                "contextWindow": 100_000, "maxTokens": 8000 })
+        };
+        let stage_of = json!({ "baseUrl": format!("{}/v1", stage.url), "api": "openai-completions", "apiKey": "none",
+            "models": [model("one"), model("two")] });
+        let own = folder.path().join("home/.pi/agent");
+        fs::create_dir_all(&own).unwrap();
+        fs::write(own.join("models.json"), json!({ "providers": { "stage": stage_of } }).to_string()).unwrap();
+        let settings = json!({ "defaultProvider": "stage", "defaultModel": "one", "defaultThinkingLevel": "low" });
+        fs::write(own.join("settings.json"), settings.to_string()).unwrap();
+        Some(Self { folder, stage, path })
+    }
+
+    async fn core(&self) -> Core {
+        let core = Core::start_with(&self.folder, [self.path.clone()]).await;
+        core.keep_agents().await;
+        core
+    }
+
+    /// The last request the model had.
+    fn asked(&self) -> Value {
+        self.stage.asked().pop().unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_turn_shows_what_pi_did_and_the_next_process_knows_it() {
+    let script = [
+        vec![Say::Think("Let me look."), Say::Text("I look."), Say::Call("bash", json!({ "command": "echo out" }))],
+        vec![Say::Text("It says out.")],
+        vec![Say::Text("Again.")],
+        vec![Say::Text("Other model.")],
+        vec![Say::Text("Never.")],
+    ];
+    let Some(set) = Set::open(script).await else { return };
+    let mut core = set.core().await;
+    let thread = core.thread_with(&set.folder, "pi").await;
+    let probe = json!({ "providerId": "pi", "accountId": thread.account_id });
+    let models = core.call::<Probe>(serde_json::from_value::<ProbeParams>(probe).unwrap()).await.models.read().unwrap();
+    assert_eq!(models.iter().map(|model| &*model.id).collect::<Vec<_>>(), ["default", "stage/one", "stage/two"]);
+    assert!(models[1].default && models[1].effort.as_ref().unwrap().levels.len() > 2, "{:?}", models[1]);
+
+    let turn = core.prompt(thread.id, "look").await;
+    let used = core.done(turn.id).await.usage.unwrap();
+    assert_eq!((used.input_tokens, used.cache_read_tokens, used.output_tokens), (2000, 400, 100));
+    let shown = core.parts(thread.id).await;
+    let [Part::Thinking(_), Part::Text(first), Part::Tool(call), Part::Text(last)] = &shown[..] else {
+        panic!("{shown:?}")
+    };
+    assert_eq!((&*first.text, &*last.text, call.status), ("I look.", "It says out.", ToolStatus::Done));
+    assert_eq!(tools(shown.clone())[0].output.as_deref(), Some("out\n"));
+    assert_eq!(core.open(thread.id).await["context"]["tokens"], 1250);
+    core.stop().await;
+
+    let mut core = set.core().await;
+    core.subscribe(thread.id).await;
+    assert_eq!(core.answer(thread.id, "once more").await, "Again.");
+    let asked = set.asked();
+    assert!(asked.to_string().contains("It says out."), "{asked}");
+    assert_eq!((&asked["model"], &asked["reasoning_effort"]), (&json!("one"), &json!("low")));
+    core.change(thread.id, json!({ "model": "stage/two", "effort": "high" })).await;
+    assert_eq!(core.answer(thread.id, "and you?").await, "Other model.");
+    let asked = set.asked();
+    assert_eq!((&asked["model"], &asked["reasoning_effort"]), (&json!("two"), &json!("high")));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn pi_can_be_steered_and_stopped() {
+    let script = [
+        vec![Say::Call("bash", json!({ "command": "sleep 1" }))],
+        vec![Say::Text("Both.")],
+        vec![Say::Text("I begin."), Say::Hold],
+        vec![Say::Text("Here again.")],
+    ];
+    let Some(set) = Set::open(script).await else { return };
+    let mut core = set.core().await;
+    let thread = core.thread_with(&set.folder, "pi").await;
+    let turn = core.prompt(thread.id, "work").await;
+    core.hear::<PartChanged>(|part| matches!(part.part.read(), Ok(Part::Tool(_)))).await;
+    core.steer(&turn, "and this").await;
+    core.done(turn.id).await;
+    assert!(set.asked().to_string().contains("and this"), "{}", set.asked());
+
+    let turn = core.prompt(thread.id, "wait").await;
+    core.writes().await;
+    assert_eq!(core.stop_turn(&turn).await.status, TurnStatus::Stopped);
+    assert_eq!(core.answer(thread.id, "still there?").await, "Here again.");
+    let image = json!({ "kind": "image", "mimeType": "image/png", "data": PIXEL, "name": null });
+    let asked = json!({ "threadId": thread.id, "prompt": "see", "attachments": [image] });
+    let turn = core.ask::<turns::Start>(asked).await;
+    core.finished(turn.id).await;
+    assert!(set.asked().to_string().contains("data:image/png;base64,"), "{}", set.asked());
+    core.stop().await;
+}

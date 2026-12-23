@@ -1,0 +1,23 @@
+boite device <command> [args] [--json]
+  list                           iOS Simulators and Android emulators or phones on
+                                 this machine, which platforms it runs, and what
+                                 this conversation's Device panel has open
+  open [device-id] [--platform android|ios]
+                                 boot it if needed and show it live in the user's
+                                 Device panel; waits until it is ready (--timeout <s>,
+                                 default 200) and prints the command that drives it
+  screenshot [device-id] [--output <path>]
+                                 save the screen as a PNG (default: unique name in cwd)
+  tap <x> <y> [device-id]        tap at screen pixels, as in a full-size screenshot
+  swipe <x1> <y1> <x2> <y2> [ms] [device-id]
+  type <text> [device-id]        type text: any Unicode while the live stream is up,
+                                 printable ASCII through adb input otherwise
+  key back|home|recents|enter|backspace|power|rotate|tab|delete|up|down|left|right [device-id]
+  close [device-id] [--shutdown] remove it from the panel; --shutdown powers it off
+Without a device-id, commands use the conversation's only open device.
+tap, swipe, type and key reach Android only; iOS Simulators are view-only in the
+panel: drive them with the xcrun simctl prefix that open prints.
+While the user watches an Android device with the live stream on, tap, swipe,
+type and key go through its scrcpy session (real touches, Unicode text);
+otherwise through adb shell input. screenshot always uses adb screencap.
+Use boite attach <file.png> to show a screenshot in chat.

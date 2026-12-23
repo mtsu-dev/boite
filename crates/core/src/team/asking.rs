@@ -183,7 +183,7 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
     else {
         // `boite` then takes the ordinary way.
         let message = "toThreadId must be this agent's parent or a direct child".into();
-        return Err(Error::Plain(message, Some(json!({ "field": "toThreadId" }))));
+        return Err(Error::Because(message, json!({ "field": "toThreadId" })));
     };
     for one in [&from, &to] {
         if one.council_id.is_some() || super::council(tx, one.id)?.is_some() {

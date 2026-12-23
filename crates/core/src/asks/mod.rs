@@ -3,12 +3,13 @@
 pub mod always;
 mod cards;
 mod given;
+pub mod own;
 pub mod root;
 
 pub use cards::{Draw, agreed, answer_alone, asked, draw, take_back, take_over};
 
 use crate::{
-    agent,
+    agent, contacts,
     error::{Error, Result, refuse},
     messages::{self, Place},
     mochis, push,
@@ -76,7 +77,7 @@ pub fn routes(routes: &mut Routes) {
     routes.read::<questions::List>(|view, asked| questions(view, asked.thread_id));
     routes.write::<permissions::Answer>(|tx, given| {
         if given.always && given.decision == Decision::Deny {
-            return Err(Error::Invalid("always goes with allow: a deny is never remembered".into()));
+            refuse!("always goes with allow: a deny is never remembered");
         }
         let held = tx.get::<Held<Permission>>(given.request_id)?;
         if given.always && held.is_root {
@@ -216,7 +217,7 @@ fn reply(given: Decision) -> Reply {
 fn grant(tx: &mut Tx, held: &Held<Permission>, given: Decision) -> Result<()> {
     if held.is_root {
         crate::root::answer(tx, &held.ask, given == Decision::Allow);
-    } else {
+    } else if !own::is_own(held) {
         turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply: reply(given) })?;
     }
     decide(tx, held, given, false)
@@ -234,7 +235,7 @@ fn rule(asked: &Permission, scope: Option<Scope>) -> Result<Grant> {
 /// From here on, and for what waits already.
 fn for_good(tx: &mut Tx, thread: ThreadId, rule: Grant) -> Result<()> {
     for held in tx.rows::<Held<Permission>>("WHERE thread = ?1", [thread])? {
-        if !held.is_root && rule.covers(&held.asked, held.path.as_deref()) {
+        if !held.is_root && !own::is_own(&held) && rule.covers(&held.asked, held.path.as_deref()) {
             grant(tx, &held, Decision::Allow)?;
         }
     }
@@ -261,7 +262,7 @@ pub fn withdraw(tx: &mut Tx, thread: ThreadId, ask: Option<&str>) -> Result<()> 
 }
 
 /// A conversation has another mode: what waits for a permission that this mode gives or refuses by itself no longer does.
-/// Its questions stay, and so does a command that asks for the rights of the machine's owner.
+/// Its questions stay, and so do what [Boite asks](own) and a command that asks for the rights of the machine's owner.
 pub fn settle_by_mode(tx: &mut Tx, thread: ThreadId, mode: PermissionMode) -> Result<()> {
     let given = match mode {
         PermissionMode::BypassPermissions | PermissionMode::Yolo => Decision::Allow,
@@ -269,10 +270,18 @@ pub fn settle_by_mode(tx: &mut Tx, thread: ThreadId, mode: PermissionMode) -> Re
         PermissionMode::Default | PermissionMode::AcceptEdits => return Ok(()),
     };
     let waiting = tx.rows::<Held<Permission>>("WHERE thread = ?1", [thread])?;
-    for held in waiting.iter().filter(|held| !held.is_root) {
+    for held in waiting.iter().filter(|held| !held.is_root && !own::is_own(held)) {
         grant(tx, held, given)?;
     }
     threads::count_asks(tx, thread)
+}
+
+/// An agent asks and works on: it hears the answer in its turn, or as the next prompt.
+pub fn mention(tx: &mut Tx, thread: ThreadId, text: String, options: Vec<QuestionOption>) -> Result<()> {
+    if !team::is_unattended(tx, thread)? {
+        draw(tx, thread, Draw { text, options, allow_text: true, ..Draw::default() })?;
+    }
+    Ok(())
 }
 
 fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) -> Result<()> {
@@ -287,7 +296,10 @@ fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) ->
             *unanswered = alone.then_some(true);
         }
     })?;
-    tx.emit(&Resolved { request_id, thread_id, decision: given });
+    tx.emit(&Resolved { request_id, thread_id, decision: given, unanswered: alone.then_some(true) });
+    if own::is_own(held) {
+        own::tell(tx, request_id, (!alone).then_some(given));
+    }
     Ok(())
 }
 
@@ -323,8 +335,12 @@ fn told(
             mochis::said_go(tx, thread_id)?;
         }
         let prompt = format!("> {}\n\n{words}", held.asked.text);
-        let asked = serde_json::from_value(json!({ "threadId": thread_id, "prompt": prompt }))?;
-        turns::start_with(tx, asked, &typed, None)?;
+        if let Some(turn) = turns::running(tx, thread_id)? {
+            turns::say_in_as(tx, &turn, prompt, &typed, vec![], None)?;
+        } else {
+            let asked = serde_json::from_value(json!({ "threadId": thread_id, "prompt": prompt }))?;
+            turns::start_with(tx, asked, &typed, None)?;
+        }
     }
     threads::count_asks(tx, held.asked.thread_id)?;
     Ok(DONE)
@@ -348,6 +364,7 @@ fn settle(tx: &mut Tx, held: &Held<Question>, given: Option<QuestionAnswer>) -> 
     tx.remove::<Held<Question>>(question_id)?;
     team::closed(tx, thread_id, question_id)?;
     mochis::answered(tx, &question_id.to_string())?;
+    contacts::card_closed(tx, question_id, given.as_ref())?;
     let now = tx.now;
     messages::edit(tx, held.place, |part| {
         if let Part::Question { answer, started_at, finished_at, .. } = part {

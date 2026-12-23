@@ -22,13 +22,24 @@ tokio = { workspace = true, features = ["io-std"] }
 rustix = { version = "1", features = ["fs", "param", "process", "pty", "termios"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-x11rb = { version = "0.13", default-features = false, features = ["composite", "image", "res"] }
+x11rb = { version = "0.13", default-features = false, features = ["composite", "image", "res", "xfixes", "xtest"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFData", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGDataProvider", "CGImage", "CGWindow"] }
 
 [target.'cfg(windows)'.dependencies]
 base64.workspace = true
+windows = { version = "0.62", features = [
+  "Graphics_Capture",
+  "Graphics_DirectX_Direct3D11",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_System_WinRT_Direct3D11",
+  "Win32_System_WinRT_Graphics_Capture",
+] }
 windows-sys = { version = "0.61", features = [
   "Wdk_System_SystemServices",
   "Wdk_System_Threading",
@@ -38,7 +49,9 @@ windows-sys = { version = "0.61", features = [
   "Win32_Security_Authorization",
   "Win32_Storage_FileSystem",
   "Win32_Storage_Xps",
+  "Win32_System_Com",
   "Win32_System_Console",
+  "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_IO",
   "Win32_System_JobObjects",
   "Win32_System_LibraryLoader",
@@ -52,6 +65,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_Threading",
   "Win32_System_WindowsProgramming",
   "Win32_UI_HiDpi",
+  "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
 

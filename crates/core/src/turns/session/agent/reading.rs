@@ -43,6 +43,7 @@ impl Agent {
     /// Has the codec read some lines, and does what they say.
     pub(in super::super) async fn read(&mut self, lines: &Bytes) -> Result<()> {
         let (mut out, known) = (Out::default(), &self.app.secrets.known);
+        let was_unsure = self.codec.is_fit().is_none();
         for line in lines.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
             // Before anything reads it. What is cut between two lines is masked where the pieces come together.
             let line = String::from_utf8_lossy(line);
@@ -59,7 +60,9 @@ impl Agent {
         if self.codec.looks().is_some() || out.events.iter().any(|event| matches!(event, Event::Done(_))) {
             note_files(self.app, self.run.turn).await;
         }
-        self.commit(|_, _, _| Ok(out))
+        self.commit(|_, _, _| Ok(out))?;
+        // What waited for its word is for it now, or for another one.
+        if was_unsure && self.codec.is_fit().is_some() { self.hand_over() } else { Ok(()) }
     }
 
     /// Makes what the codec answers true, and shows it the files it asks for meanwhile.

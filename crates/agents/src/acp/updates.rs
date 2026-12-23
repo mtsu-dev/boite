@@ -22,7 +22,8 @@ impl Acp {
                 self.meter.costs(&update["cost"]);
                 // Some say none after a prompt that failed or was stopped.
                 if let Some(tokens) = update["used"].as_u64().filter(|tokens| *tokens > 0 && is_open) {
-                    out.event(Event::Context { tokens, window: update["size"].as_u64().filter(|size| *size > 0) });
+                    let window = update["size"].as_u64().filter(|size| *size > 0);
+                    out.event(Event::Context { tokens, window, breakdown: None });
                 }
             }
             // The answer that opens a conversation says its mode after this.

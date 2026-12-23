@@ -3,8 +3,9 @@
 //! A [`Run`] is an agent process at work in a conversation, and how far the journal has followed it. Its row is saved
 //! in the same change as what it wrote, so the next core goes on from the very byte where this one stopped.
 
+mod measured;
 mod memory;
-mod meter;
+mod named;
 mod over;
 mod parts;
 mod phase;
@@ -13,34 +14,34 @@ mod writing;
 
 use super::{
     alone,
-    ends::{End, give_back},
-    last_begun, left, session,
+    ends::{End, count, give_back},
+    last_begun, live, tell,
 };
 use crate::{
     accounts, asks, background,
-    error::Result,
+    error::{Result, log},
+    files::place,
     hooks, limits,
     logs::story,
     providers::models,
-    store::{Document, Row, Tx},
-    tasks,
-    threads::{self, Slash},
-    token,
+    store::{Row, Tx},
+    tasks, threads, token,
 };
-use agents::{Cached, Codec, Env, Event, Out, Protocol, Session};
+use agents::{Ask, Cached, Codec, Command, Env, Event, Out, Protocol, Reply, Session};
 use api::{
     AccountId, ThreadId, Time, TurnId,
     accounts::Account,
     messages::{Part, ToolStatus},
-    threads::{BackgroundRecord, CommandsChanged, Context, Phase, Thread},
+    threads::{BackgroundRecord, Context, Phase, Thread},
     turns::{Turn, Usage},
 };
 use host::ChildId;
+use named::Early;
 pub use phase::progress;
 use requests::Request;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::mem::take;
+use std::{mem::replace, path::Path};
 use writing::Writing;
 
 #[derive(Serialize, Deserialize)]
@@ -69,11 +70,8 @@ pub struct Run {
     pub seen: Time,
     /// The turn it works on.
     pub turn: Option<TurnId>,
-    /// The number of what its person had chosen when that turn began. What is chosen after it can reach the turn.
-    #[serde(default)]
-    pub chosen: u64,
     pub interrupted: bool,
-    /// It was, so that it goes on with the same turn under other permissions.
+    /// It was, so that it goes on with the same turn under another permission mode.
     #[serde(default)]
     pub starts_over: bool,
     /// It was asked to stop where it is, for a message that waits.
@@ -85,6 +83,9 @@ pub struct Run {
     /// The last turn it stopped for one, all of which it was told.
     #[serde(default)]
     pub received: Option<TurnId>,
+    /// The effort and the speed of the conversation when it last looked, in this turn.
+    #[serde(default)]
+    pub tuned: Option<(Option<String>, Option<String>)>,
     /// What it left running, which keeps it open.
     #[serde(default)]
     pub background: Vec<BackgroundRecord>,
@@ -96,10 +97,9 @@ pub struct Run {
     #[serde(default)]
     requests: Vec<Request>,
     usage: Option<Usage>,
+    /// The turn that ended last, which may still be counted.
+    last: Option<TurnId>,
     context: Option<Context>,
-    /// The model that context is of.
-    #[serde(default)]
-    measured_on: Option<String>,
     /// The context its conversation shows.
     context_shown: u64,
     /// When its provider last read or wrote its prompt cache in this turn, and for how long that keeps it, if it said so.
@@ -121,14 +121,6 @@ pub struct Run {
     /// It has started what nobody wants any more, and nothing of that is shown.
     #[serde(skip)]
     pub unwanted: bool,
-}
-
-/// The conversation an agent opened [ahead](super::ahead) of its first prompt, and what it runs on. Neither is worth
-/// keeping if no prompt comes.
-#[derive(Default, Serialize, Deserialize)]
-struct Early {
-    session: Option<String>,
-    model: Option<String>,
 }
 
 fn hash(env: &Env) -> String {
@@ -153,6 +145,7 @@ impl Run {
         (protocol, session, env): (Protocol, Session, &Env),
         codec: Value,
     ) -> Self {
+        let context = thread.context.clone().filter(|_| generation == thread.session_generation);
         Self {
             thread: thread.id,
             child,
@@ -167,7 +160,6 @@ impl Run {
             unsure: String::new(),
             seen: Time::now(),
             turn: None,
-            chosen: 0,
             ended: vec![],
             between: false,
             yields: false,
@@ -175,15 +167,16 @@ impl Run {
             received: None,
             interrupted: false,
             starts_over: false,
+            tuned: None,
             background: vec![],
             jobs: vec![],
             unwanted: false,
             writing: None,
             requests: vec![],
             usage: None,
-            context: None,
-            measured_on: None,
-            context_shown: 0,
+            last: None,
+            context_shown: context.as_ref().map_or(0, |context| context.tokens),
+            context,
             cached: None,
             phase: None,
             resume_at: None,
@@ -200,13 +193,16 @@ impl Run {
         out: &mut Out,
     ) -> bool {
         let mut wanted = session.running();
-        if !self.background.is_empty() {
+        if protocol == Protocol::Acp && !self.background.is_empty() {
             // What it left running would go with it.
-            wanted.stamp.clone_from(&self.session.stamp);
+            wanted.edition.clone_from(&self.session.edition);
         }
         let is_near = protocol == self.protocol && hash(&env) == self.env;
-        let takes = is_near && (wanted == self.session || codec.adapt(&self.session, &wanted, out));
+        let takes =
+            is_near && !codec.is_spent() && (wanted == self.session || codec.adapt(&self.session, &wanted, out));
         if takes {
+            let is_same = wanted.model == self.session.model;
+            self.context.iter_mut().filter(|_| !is_same).for_each(|context| context.window = None);
             self.session = wanted;
         }
         takes
@@ -220,16 +216,12 @@ impl Run {
                 Ok(())
             }
             (Event::Session { id, resume_at }, _) => self.name(tx, id, resume_at),
+            (Event::Wrote(file), _) => self.wrote(tx, &file),
             (Event::Model(model), None) => {
                 self.early.model = Some(model);
                 Ok(())
             }
-            (Event::Commands(commands), _) => {
-                let slash = Slash(commands);
-                slash.put(tx, thread_id)?;
-                tx.emit(&CommandsChanged { thread_id, commands: slash.0 });
-                Ok(())
-            }
+            (Event::Commands(commands), _) => threads::offers(tx, thread_id, commands),
             (Event::Background(tasks), turn) => background::follow(tx, thread_id, turn, &mut self.background, tasks),
             (Event::Over { id, state }, _) => background::over(tx, thread_id, &mut self.background, &id, state),
             (Event::Jobs(jobs), _) => {
@@ -252,28 +244,29 @@ impl Run {
                 last.map_or(Ok(()), |turn| tasks::suggest(tx, thread_id, Some((turn.id, text))))
             }
             (Event::Hook(ran), _) => hooks::ran(tx, thread_id, ran),
-            (Event::Context { tokens, window }, _) => self.measured(tx, tokens, window),
-            (Event::Emptied, _) => self.emptied(tx),
-            (Event::Summed(summary), Some(turn)) => self.summed(tx, turn, summary),
+            (Event::Warning(why), _) => {
+                log!("{thread_id}: {why}");
+                Ok(())
+            }
+            (Event::Late(usage), _) => self.last.map_or(Ok(()), |turn| count(tx, turn, Some(usage)).map(drop)),
+            (Event::Context { tokens, window, breakdown }, _) => self.measured(tx, tokens, window, breakdown),
+            (Event::Billed(sum), _) => self.billed(tx, sum),
+            (Event::Emptied, _) => self.shortened(tx, None, None),
+            (Event::Summed(summary), Some(_)) => self.summed(tx, summary),
             (Event::CountsAnew, _) => accounts::counts_anew(tx, thread_id),
             // It is no part of an answer, and starts nothing.
             (Event::Part(part), None) if matches!(part.0, Part::Notice { .. }) => alone::note(tx, thread_id, part.0),
             (Event::Models(offered), _) => {
-                let account = self.account.map_or(Ok(None), |account| tx.find::<Account>(account))?;
+                let account = self.its_account(tx)?;
                 account.map_or(Ok(()), |account| models::heard(tx, &account, offered, self.session.model.as_deref()))
             }
             (Event::Offers(known), _) => self.account.map_or(Ok(()), |account| models::learned(tx, account, known)),
-            // It answers for the turn once it is asked again.
-            (Event::Adapted, _) => {
-                session::review(tx, thread_id);
-                Ok(())
-            }
             (Event::Log(level, text), _) => {
                 story::about(thread_id, level, ("agents", "agent"), text, Value::Null);
                 Ok(())
             }
             (Event::Limits(used), _) => {
-                let account = self.account.map_or(Ok(None), |account| tx.find::<Account>(account))?;
+                let account = self.its_account(tx)?;
                 account.map_or(Ok(()), |account| limits::heard(tx, account.id, used))
             }
             // Between two turns there is no message to say the rest in.
@@ -304,9 +297,14 @@ impl Run {
             (Event::Aloud, _) => self.aloud(tx),
             (Event::Label { tool_ids, text }, _) => self.label(tx, &tool_ids, &text),
             (Event::Ask(ask), Some(turn)) => self.ask(tx, turn, *ask),
+            (Event::Edit { ask, path }, Some(turn)) => self.edit(tx, turn, *ask, &path),
             (Event::Withdraw(ask), _) => {
                 asks::withdraw(tx, thread_id, Some(&ask))?;
                 threads::count_asks(tx, thread_id)
+            }
+            (Event::StartsOver, _) => {
+                self.starts_over = !replace(&mut self.interrupted, true);
+                Ok(())
             }
             (Event::Progress { phase, detail }, _) => {
                 if phase == Phase::Thinking && self.is_answering() {
@@ -319,16 +317,19 @@ impl Run {
                 self.usage = Some(usage);
                 Ok(())
             }
-            (Event::Cached(life), _) => {
-                let known = self.cached.take().and_then(|(_, known)| known);
-                self.cached = Some((tx.now, life.or(known)));
-                Ok(())
-            }
+            (Event::Effort(effort), Some(turn)) => live::took(self, tx, turn, |session| session.effort = effort),
+            (Event::Speed(speed), Some(turn)) => live::took(self, tx, turn, |session| session.speed = speed),
+            (Event::Question { text, options }, _) => asks::mention(tx, thread_id, text, options),
+            (Event::Cached(life), _) => self.caches(tx.now, life),
             (Event::Model(model), Some(turn)) => {
                 tx.edit(turn, |turn: &mut Turn| turn.execution.effective_model = Some(model)).map(drop)
             }
             (Event::Done(outcome), Some(turn)) => self.end(tx, turn, End::Said(outcome)),
         }
+    }
+
+    fn its_account(&self, tx: &Tx) -> Result<Option<Account>> {
+        self.account.map_or(Ok(None), |account| tx.find(account))
     }
 
     fn untold(&self, tx: &mut Tx, message: i64) -> Result<()> {
@@ -338,29 +339,11 @@ impl Run {
         if is_over { Ok(()) } else { give_back(tx, self.thread, message) }
     }
 
-    /// It has a prompt to work on.
-    pub fn takes_up(&mut self, tx: &mut Tx, turn: Option<&Turn>) -> Result<()> {
-        self.turn = turn.map(|turn| turn.id);
-        (self.yields, self.is_kept) = (false, false);
-        self.chosen = tx.get::<Thread>(self.thread)?.selection_version;
-        self.account = turn.map(|turn| turn.execution.account_id).or(self.account);
-        let Early { session, model } = take(&mut self.early);
-        let session = session.map(|id| Event::Session { id, resume_at: None });
-        session.into_iter().chain(model.map(Event::Model)).try_for_each(|event| self.apply(tx, event))
-    }
-
-    /// The agent says which conversation of its own this is.
-    fn name(&mut self, tx: &mut Tx, id: String, resume_at: Option<String>) -> Result<()> {
-        let thread = tx.get::<Thread>(self.thread)?;
-        if thread.session_generation != self.generation {
-            return left::named(tx, self.thread, self.generation, id);
+    /// It wants to change a file, which it may where the conversation is.
+    fn edit(&mut self, tx: &mut Tx, turn: TurnId, ask: Ask, path: &str) -> Result<()> {
+        if !place::takes(Path::new(&tx.get::<Thread>(self.thread)?.cwd), path) {
+            return self.ask(tx, turn, ask);
         }
-        self.resume_at = resume_at;
-        if thread.session_id.as_ref() != Some(&id) || thread.session_resume_at.is_some() {
-            tx.edit(self.thread, |thread: &mut Thread| {
-                (thread.session_id, thread.session_resume_at) = (Some(id), None);
-            })?;
-        }
-        Ok(())
+        tell(tx, self.thread, &Command::Answer { ask: ask.id, reply: Reply::Allow { always: false } })
     }
 }

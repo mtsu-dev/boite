@@ -99,7 +99,7 @@ impl Offer<'_> {
             };
             let Some(tier) = model.speeds.iter().find(is_it) else {
                 let known = model.speeds.iter().map(|tier| &*tier.id).collect::<Vec<_>>();
-                let message = format!("speed: {} does not run at the speed {asked}.", model.name);
+                let message = String::from("speed: the model does not offer this speed.");
                 return Err(self.refusal(message, "speed", &pick, json!(known)));
             };
             speed = Some(tier.id.clone());
@@ -144,11 +144,15 @@ pub async fn learn(app: &'static App, account: AccountId, pick: &Pick) -> Result
         Ok(provider.runnable().is_ok().then_some((account, provider, listed)))
     })?;
     let Some((account, provider, listed)) = asked else { return Ok(()) };
+    // Its own file may say enough of the choice.
+    let says_enough = |named: &Model| {
+        let says_all = pick.effort.is_none() || named.effort.is_some();
+        named.id == model && says_all && (pick.speed.is_none() || !named.speeds.is_empty())
+    };
     let told = async {
         let listed = match listed {
             Some(listed) => listed,
-            // Its own file says enough of the choice of the agent.
-            None if pick.effort.is_none() && provider.models.iter().any(|named| named.id == model) => return Ok(()),
+            None if provider.models.iter().any(says_enough) => return Ok(()),
             None => models::read(app, account.clone(), false).await?.models.read()?,
         };
         let named = resolve(&listed, model).map(|(model, _)| model);

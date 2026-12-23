@@ -17,6 +17,7 @@ use crate::{
     store::{Db, Row, Tx},
     token, turns,
 };
+use agents::Protocol;
 use api::{
     AccountId, DONE, Done, Time,
     accounts::{
@@ -212,7 +213,12 @@ pub fn session_file(provider: &Provider) -> Option<&str> {
 
 /// Whether an agent can work with a login. Whoever the gateway serves needs none.
 fn standing(db: &Db, provider: &Provider, folder: Option<&str>) -> Result<AccountStatus> {
-    Ok(if gateway::of(db, provider)?.is_some() { AccountStatus::Ok } else { status(provider, folder) })
+    Ok(match gateway::of(db, provider)? {
+        Some(_) => AccountStatus::Ok,
+        // It has no login, and nobody else to pay.
+        None if provider.protocol == Some(Protocol::Dsh) => AccountStatus::Unauthenticated,
+        None => status(provider, folder),
+    })
 }
 
 /// What the files of a login say of it.

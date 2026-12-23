@@ -282,6 +282,7 @@ mod tests {
             hooks: kept,
             tools: tools.map(|tools| tools.iter().map(|tool| tool.to_string()).collect()),
             rules: None,
+            partly: vec![],
         }
     }
 

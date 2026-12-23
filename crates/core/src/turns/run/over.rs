@@ -61,7 +61,8 @@ impl Run {
         };
         let yielded = take(&mut self.yields) && !self.interrupted && !is_asked && !starts_over;
         let how = if yielded { self.gives_way(tx, turn, how)? } else { how };
-        (self.turn, self.phase, self.interrupted) = (None, None, false);
+        (self.turn, self.phase, self.interrupted, self.tuned) = (None, None, false, None);
+        self.last = Some(turn);
         end(tx, turn, how, self.usage.take())
     }
 
@@ -86,9 +87,11 @@ impl Run {
         Ok(End::GaveWay { why })
     }
 
-    /// The process is over, and with it what it left running and what it would have started.
-    pub fn lose_work(&mut self, tx: &mut Tx, why: BackgroundEnd) -> Result<()> {
-        background::lose(tx, self.thread, &mut self.background, &take(&mut self.jobs), why)
+    /// The process is over, and with it what it left running, what [else](agents::Codec::lost) it had, and what it would
+    /// have started.
+    pub fn lose_work(&mut self, tx: &mut Tx, mut more: Vec<String>, why: BackgroundEnd) -> Result<()> {
+        more.extend(take(&mut self.jobs).iter().map(|job| format!("scheduled job: {job}")));
+        background::lose(tx, self.thread, &mut self.background, more, why)
     }
 
     /// The process is over.

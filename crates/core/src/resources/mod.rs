@@ -56,7 +56,8 @@ pub fn routes(routes: &mut Routes) {
         let agent = agents(app, false).await?.into_iter().find(is_asked);
         // The turn it works on ends with it, as when an agent ends by itself.
         agent.as_ref().inspect(|agent| app.host.kill(agent.measure.child, Duration::ZERO));
-        Ok(KillTreeAnswer { killed: agent.map_or(0, |agent| agent.measure.load.processes) })
+        // One that just started was not counted yet, and is there all the same.
+        Ok(KillTreeAnswer { killed: agent.map_or(0, |agent| agent.measure.load.processes.max(1)) })
     });
 }
 

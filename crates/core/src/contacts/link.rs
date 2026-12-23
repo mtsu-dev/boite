@@ -4,7 +4,7 @@
 use super::{
     DOCUMENT, Peer,
     ask::{self, LIMIT, Said},
-    call, is_carried, is_on, list, tell,
+    call, changed, is_carried, is_on, list, mirror, tell,
 };
 use crate::{
     App,
@@ -259,12 +259,12 @@ fn open(app: &'static App, id: &str, out: mpsc::UnboundedSender<Out>, carries: b
         let peer = peers.entry(id.into()).or_default();
         peer.end(1000, "replaced by a newer link");
         peer.link = Some(Way { number, out, carries, waiting: HashMap::new() });
-        tx.emit(&Updated {});
+        changed(tx);
         Ok(number)
     })
 }
 
-fn closed(app: &App, id: &str, number: u64) {
+fn closed(app: &'static App, id: &str, number: u64) {
     {
         let mut peers = app.contacts.peers.lock();
         let Some(peer) = peers.get_mut(id) else { return };
@@ -273,6 +273,7 @@ fn closed(app: &App, id: &str, number: u64) {
         }
     }
     app.hub.lock().emit(&Updated {});
+    mirror::settle(app);
 }
 
 /// Something that the other side said on its link.

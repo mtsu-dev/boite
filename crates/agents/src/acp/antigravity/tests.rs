@@ -101,6 +101,7 @@ fn an_old_version_takes_no_choice_of_tools() {
         hooks: true,
         tools: Some(vec!["view_file".into(), "run_workflow".into()]),
         rules: None,
+        partly: vec![],
     };
     let some = Session { context: Some(some), ..Session::default() };
     let off = json!(["run_workflow", "invoke_subagent"]);

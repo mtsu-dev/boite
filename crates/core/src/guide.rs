@@ -41,22 +41,30 @@ pub fn instructions(app: &'static App, db: &Db, thread: &Thread) -> Result<Strin
     Ok(context::instructions(context, guide))
 }
 
-/// What Boite says, and the [brain](crate::brain) of the person. A subagent is told its place whatever they left out, and
-/// a mochi has a brain of its own, on its passes too.
+/// What Boite says, and the [brain](crate::brain) of the person. A child is told its place in a team whatever they left
+/// out, and a mochi has a brain of its own, on its passes too.
 fn guide(app: &'static App, db: &Db, thread: &Thread) -> Result<String> {
     let words = Words::of(db)?;
     let team = team::guide(db, thread, &words)?.unwrap_or_default();
     let machine = boiteos::guide(app.providers.get(&thread.provider_id)?.protocol);
     if thread.agent_session_id.is_some() {
-        return Ok(mochis::guide(app, db, &words)? + &machine + &team);
+        let is_operator = contacts::is_operator(db, thread.id)?;
+        let own = ["coordination.contactsSelf", "coordination.contactsLimits"].into_iter().filter(|_| is_operator);
+        return Ok([mochis::guide(app, db, &words)?, machine, line(&words.several(own, " ")), team].concat());
     }
     let shared = if mochis::works_in(db, thread)? { String::new() } else { brain::instructions(app, db, thread)? };
     if !brain::guides(db)? {
-        // A subagent still has to know that it is one.
-        return Ok(if thread.parent_thread_id.is_some() { shared + &team } else { shared });
+        // Then only who works for another, or was asked to have others work, reads of that.
+        let is_told = team::is_child(db, thread)? || team::is_wanted(db, thread.id)?;
+        return Ok(if is_told { shared + &team } else { shared });
     }
     let config = talk::config(db, thread.id)?;
-    let talk = talk(&words, &config, config.remote && contacts::has_some(db)?);
+    let contacts = match config.remote && contacts::has_some(db)? {
+        true if contacts::hides(db, thread.id)? => &["coordination.contactsAsk", "coordination.contactsLimits"][..],
+        true => &["coordination.contactsList", "coordination.contactsLimits"],
+        false => &[],
+    };
+    let talk = talk(&words, &config, contacts);
     let incidents = if settings(db)?.incidents { INCIDENTS } else { "" };
     let plugins = plugins::guide(app, db)? + &panel_apps::guide(db, thread)?;
     let reader = if team::council(db, thread.id)?.is_some() { Reader::Member } else { Reader::Thread };
@@ -90,7 +98,7 @@ fn boite(db: &Db, thread: &Thread, words: &Words) -> Result<String> {
 }
 
 /// How it reaches the other conversations, and those of the contacts of the person once it may.
-fn talk(words: &Words, config: &Config, has_contacts: bool) -> String {
+fn talk(words: &Words, config: &Config, contacts: &[&str]) -> String {
     let paused = if config.paused { " (paused by the user)" } else { "" };
     let own = match words.get("coordination.guide") {
         _ if config.mode == Mode::Off => return String::new(),
@@ -98,9 +106,12 @@ fn talk(words: &Words, config: &Config, has_contacts: bool) -> String {
         "" => format!("Boite coordination{paused}. "),
         guide => format!("Boite coordination{paused}: {guide} "),
     };
-    let outside = ["coordination.contactsList", "coordination.contactsLimits"].into_iter().filter(|_| has_contacts);
-    let told = own + &words.several(outside, " ");
-    if told.is_empty() { told } else { format!("{}\n", told.trim_end()) }
+    let told = own + &words.several(contacts.iter().copied(), " ");
+    line(&told)
+}
+
+fn line(told: &str) -> String {
+    if told.is_empty() { String::new() } else { format!("{}\n", told.trim_end()) }
 }
 
 /// Whether Boite says something of its own to the agent of a conversation.

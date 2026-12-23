@@ -1,7 +1,9 @@
 //! The agents Codex runs inside itself.
 
 use super::*;
+use crate::codex::inside::keep;
 use api::messages::{NativeStatus, NativeUpdate};
+use std::collections::BTreeMap;
 
 /// What a call tells of the agents inside.
 fn told(method: &str, item: Value) -> (Tool, Vec<NativeUpdate>) {
@@ -56,4 +58,25 @@ fn what_an_agent_inside_does_is_told_under_its_path() {
         let [one] = &agents[..] else { panic!("{agents:?}") };
         assert_eq!((&*one.id, one.name.as_deref(), one.status), ("one", Some("/root/reader"), status));
     }
+}
+
+#[test]
+fn an_agent_is_kept_while_it_works() {
+    let mut working = BTreeMap::new();
+    let call = |tool: &str, state: &str| {
+        json!({ "type": "collabAgentToolCall", "tool": tool, "prompt": "Review", "receiverThreadIds": ["b"],
+            "agentsStates": { "a": { "status": state } } })
+    };
+    keep(&mut working, &call("spawnAgent", "pendingInit"));
+    let started = json!({ "type": "subAgentActivity", "kind": "started", "agentPath": "/x", "agentThreadId": "a" });
+    keep(&mut working, &started);
+    assert_eq!(working, BTreeMap::from([("a".into(), "Review".into())]));
+    for state in ["completed", "errored", "notFound"] {
+        keep(&mut working, &call("wait", state));
+        assert_eq!(working, BTreeMap::new());
+        keep(&mut working, &started);
+        assert_eq!(working["a"], "/x");
+    }
+    let codex = Codex { agents: working, ..Codex::default() };
+    assert_eq!(codex.lost(), ["subagent: /x"]);
 }

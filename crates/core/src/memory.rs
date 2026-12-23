@@ -327,7 +327,7 @@ fn told(app: &'static App, run: &Run, process: Option<&Process>, bytes: u64, wha
         let works = tx.find::<Run>(thread)?.is_some_and(|now| now.child == run.child && now.turn.is_some());
         noted::note(tx, thread, event, (!works).then(|| text.clone()))?;
         if works {
-            tell(tx, thread, &Command::Steer(Prompt { text, attachments: vec![], added: None }))?;
+            tell(tx, thread, &Command::Steer(Prompt { text, ..Prompt::default() }))?;
         }
         Ok(())
     })

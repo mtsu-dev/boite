@@ -1,18 +1,27 @@
 //! The processes of Linux, as `/proc` shows them.
 
 mod changes;
+pub mod computer;
 pub mod desktop;
+mod fence;
 pub mod machine;
+pub mod mouse;
 mod tree;
 pub mod view;
 pub mod work;
 
 pub use changes::Changes;
+pub use fence::fence;
 pub use tree::Tree;
 
 use super::{Process as Shown, unix::family::Process};
 use rustix::process::{Pid, WaitOptions, getpid, set_child_subreaper, waitpid};
-use std::{env, fs, io, path::Path, sync::OnceLock, time::Duration};
+use std::{
+    env, fs, io,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+    time::Duration,
+};
 use tokio::signal::unix::{SignalKind, signal};
 
 /// How the core hears of the processes of an agent, in the words of the contract and in ours.
@@ -63,6 +72,30 @@ pub fn share_memory() {
         unsafe { mallopt(M_ARENA_MAX, 2) };
     }
 }
+
+/// The folder of a person's documents, where the desktop says that it is elsewhere than in `~/Documents`.
+pub fn documents() -> Option<PathBuf> {
+    let home = env::home_dir()?;
+    let told = env::var_os("XDG_CONFIG_HOME").filter(|told| !told.is_empty());
+    let settings = told.map_or_else(|| home.join(".config"), PathBuf::from);
+    documents_in(&fs::read_to_string(settings.join("user-dirs.dirs")).ok()?, &home)
+}
+
+fn documents_in(settings: &str, home: &Path) -> Option<PathBuf> {
+    let value = settings.lines().find_map(|line| line.strip_prefix("XDG_DOCUMENTS_DIR=\"")?.split_once('"'))?.0;
+    let folder = match value.strip_prefix("$HOME") {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+        _ => value.into(),
+    };
+    // The home folder itself: the desktop has no such folder.
+    (folder.is_absolute() && folder != home).then_some(folder)
+}
+
+/// Only a Mac plays an iPhone.
+pub const SIMULATORS: bool = false;
+
+/// Where Android Studio puts its tools, from the home folder.
+pub const ANDROID_SDK: &str = "Android/Sdk";
 
 pub const BROWSERS: &[&str] =
     &["/opt/google/chrome/chrome", "/opt/google/chrome-beta/chrome", "/opt/google/chrome-unstable/chrome"];
@@ -212,5 +245,22 @@ mod tests {
             (found.parent, found.group, found.busy.as_millis(), found.born, found.dead),
             (7, 40, 180, 24_279_939, true)
         );
+    }
+
+    #[test]
+    fn the_desktop_says_where_documents_are() {
+        let home = Path::new("/home/one");
+        for (value, folder) in [
+            ("$HOME/Dokumente", Some("/home/one/Dokumente")),
+            ("/data/papers", Some("/data/papers")),
+            ("$HOME", None),
+            ("$HOME/", None),
+            ("$HOMELAND/a", None),
+            ("papers", None),
+        ] {
+            let settings = format!("# written by the desktop\nXDG_MUSIC_DIR=\"/m\"\nXDG_DOCUMENTS_DIR=\"{value}\"\n");
+            assert_eq!(documents_in(&settings, home).as_deref(), folder.map(Path::new), "{value}");
+        }
+        assert_eq!(documents_in("#XDG_DOCUMENTS_DIR=\"/a\"", home), None);
     }
 }

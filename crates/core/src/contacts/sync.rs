@@ -1,7 +1,7 @@
 //! What the two sides tell each other whenever it changes: what they call themselves, what their Boite can do, where
 //! this one answers now, and which projects are open.
 
-use super::{DOCUMENT, Known, change, face, funnel, get, invite, lan, list, own, reach};
+use super::{DOCUMENT, Known, change, face, funnel, get, invite, lan, list, operator, own, reach};
 use crate::{
     App,
     error::{Error, Result},
@@ -64,11 +64,12 @@ pub async fn news(app: &'static App, known: &Known) -> Result<News> {
         }),
         Role::Guest => None,
     };
-    let (group, offers) = app.read(|view| Ok((face(view)?, reach::offers(view, &app.keys.id, known)?)))?;
+    let (group, offers, bot) =
+        app.read(|view| Ok((face(view)?, reach::offers(view, &app.keys.id, known)?, operator::shown(view)?)))?;
     Ok(News {
         offers,
         capabilities: ABLE.iter().map(|name| (name.to_string(), 1.into())).collect(),
-        bot: None,
+        bot,
         origin,
         machine: group.is_none().then(group::own_name),
         group,

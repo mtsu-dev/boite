@@ -1,7 +1,7 @@
 //! How capable a model is, as far as somebody else has to put up with it. Read in its name, so that a new one of a
 //! known family needs nothing here. It keeps two owners polite and nobody out: a machine says itself what it runs.
 
-use super::SETTINGS;
+use super::{Known, SETTINGS};
 use crate::{
     error::{Error, Result, refuse},
     store::Db,
@@ -28,14 +28,18 @@ fn tier(agent: &str) -> u8 {
     }
 }
 
-fn least(db: &Db) -> Result<u8> {
-    Ok(db.document::<Settings>(SETTINGS)?.min_tier)
+/// What the owner set on the machine that is linked to the contact.
+pub fn least(db: &Db, contact: Option<&Known>) -> Result<u8> {
+    match contact.and_then(|known| known.through.as_ref()) {
+        Some(through) => Ok(through.min_tier),
+        None => Ok(db.document::<Settings>(SETTINGS)?.min_tier),
+    }
 }
 
 /// The agent of a conversation writes to somebody else's.
-pub fn check_sender(db: &Db, thread: &Thread) -> Result<()> {
+pub fn check_sender(db: &Db, contact: Option<&Known>, thread: &Thread) -> Result<()> {
     let model = thread.model.as_deref();
-    let (own, least) = (tier(&format!("{} {}", thread.provider_id, model.unwrap_or_default())), least(db)?);
+    let (own, least) = (tier(&format!("{} {}", thread.provider_id, model.unwrap_or_default())), least(db, contact)?);
     if own <= least {
         return Ok(());
     }
@@ -50,8 +54,8 @@ pub fn check_sender(db: &Db, thread: &Thread) -> Result<()> {
 }
 
 /// Somebody else's agent writes to one of this machine.
-pub fn check_heard(db: &Db, agent: Option<&str>) -> Result<()> {
-    let (theirs, least) = (tier(agent.unwrap_or_default()), least(db)?);
+pub fn check_heard(db: &Db, contact: Option<&Known>, agent: Option<&str>) -> Result<()> {
+    let (theirs, least) = (tier(agent.unwrap_or_default()), least(db, contact)?);
     if theirs > least {
         let agent = agent.unwrap_or("an unknown model");
         refuse!("from.agent: {agent} is tier {theirs}; this owner takes tier {least} or better from contacts");

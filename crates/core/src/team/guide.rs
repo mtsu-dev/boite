@@ -11,6 +11,7 @@ use crate::{
     store::{Db, Document},
 };
 use api::{
+    ThreadId,
     team::{Config, Profile},
     threads::Thread,
 };
@@ -23,6 +24,42 @@ const JOB: &str = ": one bounded job each, on your model, standard speed without
     instructions or MCP. ";
 const MACHINES: &str = " --machine runs it on another machine of your group (boite delegate models --machine <name> \
     lists its models), in the matching or named project. A mochi must name the remote project with --project.";
+
+/// The words of a request to have others work, in the languages the app speaks.
+const ASKED: [&str; 17] = [
+    "delegat",
+    "delegu",
+    "délégu",
+    "délègu",
+    "delègu",
+    "subagent",
+    "sub-agent",
+    "sous-agent",
+    "parall",
+    "team of agents",
+    "equipe d'agents",
+    "équipe d'agents",
+    "council",
+    "conseil d",
+    "debat",
+    "débat",
+    "workflow",
+];
+
+/// Whether a conversation ever was about having others work.
+pub fn is_wanted(db: &Db, thread: ThreadId) -> Result<bool> {
+    let said = db.all(
+        "SELECT head ->> 'text' FROM messages JOIN parts ON message = messages.seq
+         WHERE thread = ?1 AND data ->> 'role' = 'user' AND head ->> 'type' = 'text'",
+        [thread],
+        |row| row.get::<_, Option<String>>(0),
+    )?;
+    let is_about = |text: &String| {
+        let text = text.to_lowercase();
+        ASKED.iter().any(|word| text.contains(word))
+    };
+    Ok(said.iter().flatten().any(is_about))
+}
 
 /// Nothing for a subagent, which has none and is told so with its task, but for one that sits on a council or looks for
 /// a mochi.

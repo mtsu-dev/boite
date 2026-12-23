@@ -2,6 +2,7 @@
 
 mod agents;
 mod antigravity;
+mod changes;
 mod opening;
 
 use super::*;
@@ -111,8 +112,8 @@ impl Talk {
 
 fn session(program: &str, args: &[&str]) -> Session {
     let args = args.iter().map(ToString::to_string).collect();
-    let name = program.rsplit('/').next().unwrap_or_default().into();
-    Session { program: program.into(), args, name, cwd: "/project".into(), ..Session::default() }
+    let called = program.rsplit('/').next().unwrap_or_default().into();
+    Session { program: program.into(), args, called, cwd: "/project".into(), ..Session::default() }
 }
 
 fn prompt(text: &str) -> Command {
@@ -187,14 +188,18 @@ fn only_what_answers_the_prompt_is_shown_and_counted() {
     assert_eq!(talk.says(window.clone()), []);
     let modes = json!({ "currentModeId": "plan", "availableModes": [{ "id": "plan" }, { "id": "build" }] });
     assert_eq!(only(&talk.answers(json!({ "modes": modes })).1).0, "session/set_mode");
-    assert_eq!(talk.says(window.clone()), [Event::Context { tokens: 9, window: Some(100) }], "it is open");
+    assert_eq!(
+        talk.says(window.clone()),
+        [Event::Context { tokens: 9, window: Some(100), breakdown: None }],
+        "it is open"
+    );
     talk.answers(json!({}));
     talk.command(prompt("hello"));
     let chunk = |id: &str, text: &str| json!({ "sessionUpdate": "agent_message_chunk", "messageId": id, "content": { "type": "text", "text": text } });
     assert_eq!(talk.says(chunk("a", "one ")), [Event::Text("one ".into())]);
     assert_eq!(talk.says(chunk("a", "two")), [Event::Text("two".into())]);
     assert_eq!(talk.says(chunk("b", "three")), [Event::Text("\n\nthree".into())]);
-    assert_eq!(talk.says(window), [Event::Context { tokens: 9, window: Some(100) }]);
+    assert_eq!(talk.says(window), [Event::Context { tokens: 9, window: Some(100), breakdown: None }]);
     let usage = json!({ "inputTokens": 3, "outputTokens": 2, "cachedReadTokens": 1 });
     let (events, _) = talk.answers(json!({ "stopReason": "max_tokens", "usage": usage }));
     let usage = Usage { input_tokens: 3, output_tokens: 2, cache_read_tokens: 1, ..Usage::default() };
@@ -323,46 +328,13 @@ fn what_a_prompt_leaves_running_is_the_conversations() {
         "status": status, "rawInput": { "command": "serve", "run_in_background": true } })
     };
     talk.says(call("in_progress"));
+    assert_eq!(talk.codec.lost(), ["serve"], "it would end with its process");
     let (events, _) = talk.answers(json!({ "stopReason": "end_turn" }));
     let [Event::Background(left), Event::Done(Outcome::Done)] = &events[..] else { panic!("{events:?}") };
     assert_eq!((left[0].id.as_str(), left[0].description.as_str()), ("c", "serve"));
+    assert_eq!(talk.codec.lost(), [] as [&str; 0], "it was told of already");
     let over = Event::Over { id: "c".into(), state: BackgroundState::Completed };
     assert_eq!(talk.says(call("completed")), [over, Event::Background(vec![])]);
-}
-
-/// The mode goes at once, for what it allows must not wait. The turn is on an effort once the agent took it.
-#[test]
-fn a_change_reaches_the_prompt_that_runs() {
-    let option = |id: &str, category: &str, values: &[&str]| {
-        let rows: Vec<_> = values.iter().map(|value| json!({ "value": value })).collect();
-        json!({ "id": id, "category": category, "currentValue": values[0], "options": rows })
-    };
-    let options =
-        json!([option("e", "thought_level", &["low", "high", "max"]), option("m", "mode", &["build", "plan"])]);
-    let from = Session { effort: Some("low".into()), ..session("opencode", &["acp"]) };
-    let told = json!({ "sessionId": "s", "configOptions": options });
-    let (mut talk, _) = Talk::answering(&from, json!({}), told);
-    let adapts = |talk: &mut Talk, from: &Session, to: &Session| {
-        let mut out = Out::default();
-        let now = talk.codec.adapt_now(from, to, &mut out);
-        (now, talk.turn(out).1)
-    };
-    let on = |effort: &str, permission_mode| Session { effort: Some(effort.into()), permission_mode, ..from.clone() };
-    let wanted = on("high", PermissionMode::Plan);
-    let (now, sent) = adapts(&mut talk, &from, &wanted);
-    assert_eq!(now, on("low", PermissionMode::Plan));
-    let values: Vec<_> = sent.iter().map(|sent| sent["params"]["value"].as_str().unwrap()).collect();
-    assert_eq!(values, ["high", "plan"]);
-    assert_eq!(adapts(&mut talk, &now, &wanted), (now.clone(), vec![]), "it was asked already");
-    let took = json!({ "id": sent[0]["id"], "result": {} }).to_string();
-    assert_eq!(talk.line(&took).0, [Event::Adapted]);
-    assert_eq!(adapts(&mut talk, &now, &wanted), (wanted.clone(), vec![]));
-
-    let more = on("max", PermissionMode::Plan);
-    assert_eq!(adapts(&mut talk, &wanted, &more).0, wanted);
-    assert_eq!(talk.refuses(-32603, "not now"), (vec![], vec![]));
-    assert_eq!(talk.logged, ["Warn acp: the agent refused the thought_level max: not now"]);
-    assert_eq!(adapts(&mut talk, &wanted, &more), (wanted, vec![]), "it is not asked twice");
 }
 
 /// Whoever wonders why an agent works another way than it was asked to finds it in the log.

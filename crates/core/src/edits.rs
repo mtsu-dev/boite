@@ -112,11 +112,14 @@ pub fn changes(app: &'static App, thread: ThreadId, cwd: &Path) -> Result<Change
 }
 
 pub fn diff(app: &'static App, reader: &Reader, thread: ThreadId, cwd: &Path, path: &str) -> Result<AgentDiff> {
-    let found = files::inside(cwd, path)?;
+    let found = files::inside(cwd, ("files.changeDiff path", path))?;
     reader.may(&found.absolute)?;
     match edits(app, thread, cwd)?.get(&found.relative) {
         Some(edits) => compared(cwd, &found.relative, edits),
-        None => refuse!({ "field": "path" }, "No call of this conversation changed {path}."),
+        None => refuse!(
+            { "field": "path", "path": path, "expected": "a path files.changes lists" },
+            "files.changeDiff: no call of this thread changed {path}"
+        ),
     }
 }
 

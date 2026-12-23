@@ -1,4 +1,4 @@
-//! Files the core writes for others to read.
+//! Files the core writes for others to read, and what a path is known by.
 
 use std::{
     fs::{self, File, Metadata, Permissions},
@@ -54,6 +54,19 @@ pub fn write_like(path: &Path, content: &[u8]) -> io::Result<()> {
     rights.map_or(Ok(()), |rights| fs::set_permissions(path, rights))
 }
 
+/// Writes the files that a process starts with, unless they are there. One that holds a secret is for this user alone.
+pub fn write_all(files: &[(String, String)], secret: impl Fn(&str) -> Option<String>) -> io::Result<()> {
+    for (path, text) in files {
+        let path = Path::new(path);
+        match secret(text) {
+            Some(text) => write_private(path, text.as_bytes())?,
+            None if fs::read_to_string(path).is_ok_and(|known| known == *text) => {}
+            None => write_whole(path, text)?,
+        }
+    }
+    Ok(())
+}
+
 /// Who may read and write a file. Git writes one anew without them: it only knows who may run it.
 pub struct Rights(Option<Permissions>);
 
@@ -86,6 +99,11 @@ fn but_run_as(before: Permissions, _: &Permissions) -> Permissions {
 
 fn part(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{}.part", path.file_name().unwrap_or_default().to_string_lossy()))
+}
+
+/// What all the spellings of a path have in common, for a disk that does not tell small letters from capitals.
+pub fn key(path: &str) -> String {
+    if cfg!(windows) { path.to_lowercase() } else { path.into() }
 }
 
 /// Copies a folder with all that is below. A link stays one, and leads where it led.

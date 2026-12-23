@@ -101,7 +101,7 @@ fn stays(tx: &mut Tx, id: ThreadId, reason: &str) -> Result<()> {
 }
 
 /// What still goes on in a conversation or in one it started, as a sentence.
-fn held(db: &Tx, thread: &Thread) -> Result<Option<String>> {
+pub fn held(db: &Tx, thread: &Thread) -> Result<Option<String>> {
     if moves::is_locked(thread) {
         return Ok(Some("it is moving to another machine".into()));
     }

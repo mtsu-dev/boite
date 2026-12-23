@@ -1,13 +1,12 @@
 //! What a paired device reads of this machine: the folder of a conversation where Boite keeps its work, and no login or
 //! key in it. A phone that is lost or lent carries none away.
 
-use super::place::real;
+use super::place::{folder, landing, real};
 use crate::{
     App,
     accounts::share,
     error::{Error, Result},
     router::Ctx,
-    settings::settings,
     worktrees,
 };
 use api::{ThreadId, accounts::Account, projects::Project, threads::Thread};
@@ -17,6 +16,7 @@ use std::{
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
+use tokio::task::spawn_blocking;
 
 /// Folders of the home folder that hold the logins of one program each, whatever folder around them is a project.
 const STORES: [&str; 32] = [
@@ -103,37 +103,27 @@ struct Guest {
     kept: Kept,
 }
 
-impl Reader {
-    /// Refuses a device that opens a conversation which works elsewhere than in its project.
-    pub fn of(ctx: Ctx, thread: ThreadId, cwd: &Path) -> Result<Self> {
-        if !ctx.caller.is_guest() {
-            return Ok(Self(None));
-        }
-        let (project, settings) = ctx.app.read(|view| {
-            let project = view.get::<Thread>(thread)?.project_id;
-            Ok((project.map(|id| view.get::<Project>(id)).transpose()?, settings(view)?))
-        })?;
-        let roots = project.map(|project| {
-            let worktrees = worktrees::storage(&settings.worktree_storage, &project);
-            vec![real(Path::new(&project.path)), real(&worktrees)]
-        });
-        let guest =
-            Guest { thread, base: real(cwd), roots: roots.unwrap_or_default(), kept: Kept::of(ctx.app, false)? };
-        if !guest.roots.iter().any(|root| guest.base.starts_with(root)) {
-            let what = "a paired device reads only inside the thread's project or its worktrees, not";
-            return Err(guest.refusal(format!("{what} {}", cwd.display())));
-        }
-        if let Some(login) = guest.kept.login_around(&guest.base) {
-            return Err(guest.has_login(&login, cwd));
-        }
-        Ok(Self(Some(Arc::new(guest))))
-    }
+/// The folder a conversation works in, and what whoever asks may read there. Refuses a device when that conversation
+/// works elsewhere than in its project.
+pub async fn folder_for(ctx: Ctx, thread: ThreadId) -> Result<(PathBuf, Reader)> {
+    let cwd = folder(ctx.app, thread).await?;
+    let guest = if ctx.caller.is_guest() {
+        let cwd = cwd.clone();
+        Some(Arc::new(spawn_blocking(move || Guest::of(ctx.app, thread, &cwd)).await??))
+    } else {
+        None
+    };
+    Ok((cwd, Reader(guest)))
+}
 
+impl Reader {
     /// Refuses what this reader is kept from. What is outside of the folder is for whoever reads it to refuse.
     pub fn may(&self, path: &Path) -> Result<()> {
         let Some(guest) = &self.0 else { return Ok(()) };
-        let target = real(path);
-        if target.starts_with(&guest.base) { guest.check(&target, path) } else { Ok(()) }
+        match landing(path).filter(|target| target.starts_with(&guest.base)) {
+            Some(target) => guest.check(&target, path),
+            None => Ok(()),
+        }
     }
 
     /// The same for a file as the last commit has it. Git goes by the name in there, and not by where a link of today
@@ -142,14 +132,12 @@ impl Reader {
     pub fn may_recall(&self, relative: &str) -> Result<()> {
         let Some(guest) = &self.0 else { return Ok(()) };
         let recorded = guest.base.join(relative);
-        let inside = recorded.ancestors().take_while(|above| **above != guest.base);
         // Where a link to nothing leads, nobody knows.
-        let is_lost = inside.into_iter().any(|above| above.is_symlink() && !above.exists());
-        for target in [recorded.clone(), real(&recorded)] {
-            if is_lost || !target.starts_with(&guest.base) {
+        for target in [Some(recorded.clone()), landing(&recorded)] {
+            let Some(target) = target.filter(|target| target.starts_with(&guest.base)) else {
                 let why = "it is outside the thread's working directory";
                 return Err(guest.refusal(format!("a paired device does not read {relative} at HEAD: {why}")));
-            }
+            };
             guest.check(&target, &recorded)?;
         }
         Ok(())
@@ -157,16 +145,37 @@ impl Reader {
 }
 
 impl Guest {
+    fn of(app: &'static App, thread: ThreadId, cwd: &Path) -> Result<Self> {
+        let roots = app.read(|view| {
+            let project = view.get::<Thread>(thread)?.project_id.map(|id| view.get::<Project>(id)).transpose()?;
+            let Some(project) = project else { return Ok(vec![]) };
+            Ok(vec![real(Path::new(&project.path)), real(&worktrees::root(view, &project)?)])
+        })?;
+        let guest = Self { thread, base: real(cwd), roots, kept: Kept::of(app, false)? };
+        if !guest.roots.iter().any(|root| guest.base.starts_with(root)) {
+            let what = "a paired device reads only inside the thread's project or its worktrees, not";
+            return Err(guest.refusal(format!("{what} {}", cwd.display())));
+        }
+        match guest.kept.login_around(&guest.base) {
+            Some(login) => Err(guest.has_login(&login, cwd)),
+            None => Ok(guest),
+        }
+    }
+
     fn refusal(&self, message: String) -> Error {
         Error::Because(message, json!({ "threadId": self.thread }))
     }
 
     fn has_login(&self, login: &str, path: &Path) -> Error {
         let why = format!("the home folder's {login} holds logins");
-        self.refusal(format!(
-            "a paired device does not read credential files ({why}); open {} on the owner's machine",
-            path.display()
-        ))
+        let expected = format!("a path outside the home folder's {login}");
+        Error::Because(
+            format!(
+                "a paired device does not read credential files ({why}); open {} on the owner's machine",
+                path.display()
+            ),
+            json!({ "threadId": self.thread, "path": path, "expected": expected }),
+        )
     }
 
     /// `target` is where `path` leads, inside the folder of the conversation.
@@ -259,7 +268,7 @@ impl Kept {
 /// Refuses a folder that a device adds as a project, for it would read all of it from then on.
 pub fn refuse_project(app: &'static App, folder: &Path) -> Result<()> {
     let kept = Kept::of(app, true)?;
-    let target = real(folder);
+    let target = landing(folder).unwrap_or_else(|| folder.into());
     let shown = folder.display();
     let refuse = |why: String, expected: String| {
         let data = json!({ "field": "path", "path": folder, "reason": "device-kept", "expected": expected });

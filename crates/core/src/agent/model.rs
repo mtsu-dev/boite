@@ -38,7 +38,10 @@ pub async fn set(ctx: Ctx, asked: SetModelParams) -> Result<ModelSet> {
     let provider = app.providers.get(&account.provider_id)?;
     let mut listed = match app.read(|view| models::offered(view, &provider, account.id))? {
         Some(listed) => listed,
-        None => models::read(app, account.clone(), false).await?.models.read()?,
+        None => {
+            models::read(app, account.clone(), false).await?;
+            app.read(|view| models::known(view, &provider, account.id))?
+        }
     };
     if let (Some(own), Some(_), true) = (&thread.model, &effort, account.id == thread.account_id)
         && let Some(held) = models::hold(app, &account, own).await?

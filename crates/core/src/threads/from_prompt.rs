@@ -3,7 +3,7 @@
 use super::{new::create as add, request::Request};
 use crate::{
     error::{Error, Result, refuse},
-    providers::{Provider, models::offered},
+    providers::{Provider, models::known},
     router::Ctx,
     store::{Db, View},
     turns, words,
@@ -119,7 +119,7 @@ fn account(db: &View, agent: Option<&Provider>, model: Option<&str>, base: Optio
     let ready = db.app.providers.available();
     let has = |provider: &Arc<Provider>, account: &Account| -> Result<bool> {
         let Some(model) = model else { return Ok(true) };
-        Ok(offered(db, provider, account.id)?.is_some_and(|models| models.iter().any(|known| known.id == model)))
+        Ok(known(db, provider, account.id)?.iter().any(|known| known.id == model))
     };
     let mut fit = vec![];
     for account in db.rows::<Account>("ORDER BY rowid", [])? {

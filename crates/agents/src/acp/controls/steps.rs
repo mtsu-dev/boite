@@ -132,7 +132,7 @@ impl Controls {
             Next::Ask(Set { tries: Some(0), ..set })
         } else {
             let offers = values.iter().map(|row| &*row.id).collect::<Vec<_>>().join(", ");
-            Next::Refuse(format!("thread.model: {} offers no model {model}; it offers {offers}", wanted.name))
+            Next::Refuse(format!("thread.model: {} offers no model {model}; it offers {offers}", wanted.called))
         }
     }
 
@@ -178,7 +178,7 @@ impl Controls {
         let Some(choice) = self.levels() else {
             return match effort {
                 Some(level) if strict => {
-                    Next::Refuse(format!("thread.effort: {} offers no thought_level {level}", wanted.name))
+                    Next::Refuse(format!("thread.effort: {} offers no thought_level {level}", wanted.called))
                 }
                 Some(_) | None => Next::Nothing,
             };
@@ -194,7 +194,7 @@ impl Controls {
         let is_there = has(&level);
         if !is_there || self.refused.contains(&level) {
             if strict {
-                return Next::Refuse(format!("thread.effort: {} offers no thought_level {level}", wanted.name));
+                return Next::Refuse(format!("thread.effort: {} offers no thought_level {level}", wanted.called));
             }
             if !is_there && !replace(&mut self.said_level, true) {
                 self.notes.push(format!("the agent offers no thought_level option with the value {level}"));
@@ -282,7 +282,7 @@ impl Controls {
             }
             Err(fault) => words(&fault),
         };
-        let (name, value) = (&wanted.name, &set.value);
+        let (name, value) = (&wanted.called, &set.value);
         match set.control {
             Control::Model if set.effort.is_some() => {
                 let effort = set.effort.as_deref().unwrap_or_default();

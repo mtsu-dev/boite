@@ -23,8 +23,8 @@ use serde_json::Value;
 
 /// How much of a task and of an answer is kept, in characters.
 const MOST: usize = 4000;
-/// What a process ends with when Boite or the group it is in ends it.
-const STOPPED: i32 = 9;
+/// The code of a program that was ended from outside.
+const KILLED: i32 = 9;
 
 pub fn all(db: &Db, thread: ThreadId) -> Result<Vec<Native>> {
     let mut known: Vec<Native> = vec![];
@@ -48,9 +48,7 @@ pub fn all(db: &Db, thread: ThreadId) -> Result<Vec<Native>> {
             one.told.name.get_or_insert(task.description);
         }
     }
-    // What no look saw the end of, in a conversation without an agent, may have ended since.
-    let is_live = db.find::<Run>(thread)?.is_some();
-    known.extend(processes(&Trace::of(db, thread)?.0, is_live));
+    known.extend(processes(&Trace::of(db, thread)?.0, db.find::<Run>(thread)?.is_some()));
     Ok(known)
 }
 
@@ -151,8 +149,9 @@ fn text(value: &Value) -> Option<String> {
     value.as_str().filter(|text| !text.trim().is_empty()).map(|text| words::start(text, MOST))
 }
 
-/// The agents among the processes of a conversation. Its own agent is none of them, nor what one of them starts.
-fn processes(records: &[ProcessRecord], is_live: bool) -> Vec<Native> {
+/// The agents among the processes of a conversation, whose list begins with the last that started. Its own agent is none
+/// of them, nor what one of them starts. `is_there`: its own still runs, and with it whoever sees the others end.
+fn processes(records: &[ProcessRecord], is_there: bool) -> Vec<Native> {
     let told = |record: &ProcessRecord| {
         let program = programs::read(record)?;
         let was_there = |parent: &&ProcessRecord| {
@@ -162,10 +161,10 @@ fn processes(records: &[ProcessRecord], is_live: bool) -> Vec<Native> {
         };
         records.iter().find(was_there).filter(|parent| programs::read(parent).is_none())?;
         let status = match (record.exited_at, record.exit_code) {
-            (None, _) if is_live => NativeStatus::Running,
+            (None, _) if is_there => NativeStatus::Running,
             (None, _) | (Some(_), None) => NativeStatus::Unknown,
             (Some(_), Some(0)) => NativeStatus::Done,
-            (Some(_), Some(STOPPED)) => NativeStatus::Stopped,
+            (Some(_), Some(KILLED)) => NativeStatus::Stopped,
             (Some(_), Some(_)) => NativeStatus::Error,
         };
         let id = format!("process:{}:{}:{}", record.thread_id, record.pid, record.started_at.0);
@@ -179,22 +178,22 @@ fn processes(records: &[ProcessRecord], is_live: bool) -> Vec<Native> {
             finished_at: record.exited_at,
         })
     };
-    // The last that started comes first in the records.
     records.iter().rev().filter_map(told).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use NativeStatus::*;
 
-    fn record(pid: u32, parent: u32, exe: &str, line: &str, started_at: i64) -> ProcessRecord {
+    fn record(pid: u32, parent: u32, line: &str) -> ProcessRecord {
         ProcessRecord {
             pid,
             parent_pid: Some(parent),
             thread_id: ThreadId::new(),
-            exe: exe.into(),
+            exe: line.split(' ').next().unwrap().into(),
             command_line: Some(line.into()),
-            started_at: Time(started_at),
+            started_at: Time(pid.into()),
             exited_at: None,
             exit_code: None,
             cpu_ms: None,
@@ -203,42 +202,28 @@ mod tests {
         }
     }
 
-    /// Those among some records, which are kept with the last one first.
-    fn seen(mut records: Vec<ProcessRecord>, is_live: bool) -> Vec<(String, NativeStatus)> {
-        records.reverse();
-        let pid = |one: &Native| one.told.id.split(':').nth(2).unwrap().to_string();
-        processes(&records, is_live).iter().map(|one| (pid(one), one.told.status)).collect()
-    }
-
     #[test]
-    fn a_process_tells_how_its_agent_ended() {
-        let agent = |pid| record(pid, 1, "claude", "claude --print", 2_000);
-        let over = |pid, exit_code| ProcessRecord { exited_at: Some(Time(9_000)), exit_code, ..agent(pid) };
-        let shell = record(1, 0, "bash", "bash review.sh", 1_000);
-        let all =
-            vec![shell.clone(), agent(2), over(3, Some(0)), over(4, Some(1)), over(5, Some(STOPPED)), over(6, None)];
-        let ends = [NativeStatus::Running, NativeStatus::Done, NativeStatus::Error, NativeStatus::Stopped];
-        let ends = ends.into_iter().chain([NativeStatus::Unknown]);
-        let expected: Vec<_> = (2..).map(|pid: u32| pid.to_string()).zip(ends).collect();
-        assert_eq!(seen(all, true), expected);
-        assert_eq!(seen(vec![shell, agent(2)], false), [("2".into(), NativeStatus::Unknown)], "nobody looks any more");
-    }
-
-    #[test]
-    fn neither_the_agent_itself_nor_what_it_starts_itself_with_is_another() {
-        let work = "claude --print";
-        let shell = record(3, 2, "bash", "bash review.sh", 2_000);
-        let child = record(4, 3, "claude", work, 3_000);
-        let is = [("4".to_string(), NativeStatus::Running)];
-        let root = record(1, 0, "claude", work, 1_000);
-        assert_eq!(seen(vec![root, record(2, 1, "claude", work, 1_000), shell.clone(), child.clone()], true), is);
-        // Its parent was written down by another clock than its own.
-        let rounded = ProcessRecord { started_at: Time(3_900), ..shell.clone() };
-        assert_eq!(seen(vec![rounded, child.clone()], true), is);
-        // The number of its parent was given again, or its parent was gone before it started.
-        let later = ProcessRecord { started_at: Time(6_000), ..shell.clone() };
-        let gone = ProcessRecord { exited_at: Some(Time(2_500)), ..shell };
-        assert_eq!(seen(vec![child.clone(), later], true), []);
-        assert_eq!(seen(vec![gone, child], true), []);
+    fn a_program_ends_as_its_code_says_and_is_known_by_its_parent() {
+        let (line, shell) = ("claude --print", || record(1, 0, "bash review.sh"));
+        let status = |records: &[ProcessRecord], is_there| {
+            processes(records, is_there).iter().map(|one| one.told.status).collect::<Vec<_>>()
+        };
+        let ended = |code| ProcessRecord { exited_at: Some(Time(9)), exit_code: code, ..record(2, 1, line) };
+        for (code, expected) in [(Some(0), Done), (Some(1), Error), (Some(KILLED), Stopped), (None, Unknown)] {
+            assert_eq!(status(&[ended(code), shell()], true), [expected]);
+        }
+        assert_eq!(status(&[record(2, 1, line), shell()], true), [Running]);
+        assert_eq!(status(&[record(2, 1, line), shell()], false), [Unknown], "nobody saw it end");
+        // The first that started comes first.
+        assert_eq!(status(&[record(3, 1, line), ended(Some(0)), shell()], true), [Done, Running]);
+        // The agent of the conversation, what a launcher starts, and one whose parent was gone before it.
+        assert!(status(&[record(1, 0, line)], true).is_empty());
+        assert!(status(&[record(3, 2, line), record(2, 0, line)], true).is_empty());
+        let gone = ProcessRecord { exited_at: Some(Time(1)), ..shell() };
+        assert!(status(&[record(2, 1, line), gone], true).is_empty());
+        // Its parent was written down by another clock than its own, or its number was given again.
+        let late = |by| ProcessRecord { started_at: Time(2 + DRIFT.cast_signed() + by), ..shell() };
+        assert_eq!(status(&[record(2, 1, line), late(0)], true), [Running]);
+        assert!(status(&[record(2, 1, line), late(1)], true).is_empty());
     }
 }

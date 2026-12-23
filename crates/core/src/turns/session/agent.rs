@@ -2,21 +2,22 @@
 
 mod reading;
 
-use super::{OPENING, is_waiting, remind, retell, wanted};
+use super::{OPENING, beginning, is_waiting, remind, retell, wanted};
 use crate::{
     App, accounts,
     agent::{self, door},
     attachments, background,
+    disk::write_all,
     error::Result,
     logs::story,
     memory, moves, plugins, processes,
-    providers::updates,
+    providers::{dsh, updates},
     secrets::mask::Mask,
     settings::settings,
     turns::{active, alone::slip_letters, left, live, run::Run},
     words,
 };
-use agents::{Codec, Command, Out, TOKEN};
+use agents::{Codec, Command, Out, Protocol, TOKEN};
 use api::{ThreadId, threads::Thread};
 use bytes::BytesMut;
 use host::{Child, Exit, Host, Output, Spec, Status};
@@ -50,17 +51,16 @@ pub struct Agent {
     pub digested: Instant,
     pub show_at: Option<Instant>,
     pub close_at: Option<Instant>,
+    /// What it has yet to answer before its first turn, and until when that is waited for.
+    pub opening: Option<(String, Instant)>,
     pub kill_at: Option<Instant>,
     pub wake_at: Option<Instant>,
-    /// When it is given up, if it has not begun by then.
-    pub late_at: Option<Instant>,
-    pub is_late: bool,
     /// It had something running since its last answer, of which it may have to tell.
     pub lingers: bool,
     /// It was made ready for whoever has its conversation on a screen.
     pub is_ahead: bool,
-    /// It was not given yet what it was started for.
-    pub is_new: bool,
+    /// It had a turn.
+    pub has_worked: bool,
     /// Its input is closed: it takes no other prompt.
     pub closed: bool,
 }
@@ -90,7 +90,7 @@ impl Agent {
             } else if let Some(first) = first {
                 remind(tx, thread, first)?;
             }
-            let (protocol, session, env) = wanted(app, tx, thread)?;
+            let (protocol, session, env) = beginning(app, tx, thread, first)?;
             let codec = protocol.open(&session, &mut out);
             let launch = protocol.launch(&session);
             let child = Host::new_child()?;
@@ -104,6 +104,11 @@ impl Agent {
                 scratch: accounts::scratch(&session.quirks, session.home.as_deref()),
                 ..Spec::default()
             };
+            let spec = match protocol {
+                Protocol::Dsh => dsh::enclose(app, tx, &tx.get(thread)?, &session, spec)?,
+                _ => spec,
+            };
+            write_all(&launch.files, |text| text.contains(TOKEN).then(|| text.replace(TOKEN, &token)))?;
             let codec_now = codec.save();
             let next = active(tx, thread)?.into_iter().next();
             let its = left::session(tx, &about, next.as_ref())?;
@@ -118,7 +123,7 @@ impl Agent {
         // Its servers are there before it asks for them.
         app.mcp.begin(run.thread, spec.env.clone());
         let child = app.host.spawn(run.child, spec);
-        let mut agent = Self { is_new: true, ..Self::new(app, run, child, token, process, codec) };
+        let mut agent = Self::new(app, run, child, token, process, codec);
         agent.commit(|_, _, _| Ok(out))?;
         Ok(Some(agent))
     }
@@ -174,21 +179,25 @@ impl Agent {
             digested: Instant::now(),
             show_at: None,
             close_at: None,
+            opening: None,
             kill_at: None,
             wake_at: None,
-            late_at: None,
-            is_late: false,
             lingers: false,
             is_ahead: false,
-            is_new: false,
+            has_worked: false,
             closed: false,
         }
     }
 
     /// Gives the agent what waits for it.
     pub fn hand_over(&mut self) -> Result<()> {
+        self.give(false)
+    }
+
+    /// The same. A prompt goes to an agent that has not said yet whether it is [fit](Codec::is_fit) for it only when
+    /// it says nothing more: its turn then ends as the agent does.
+    pub(super) fn give(&mut self, is_last: bool) -> Result<()> {
         let (app, mut full) = (self.app, self.closed);
-        self.is_new = false;
         self.commit(|run, codec, tx| {
             let mut out = Out::default();
             let thread = tx.get::<Thread>(run.thread)?;
@@ -210,6 +219,12 @@ impl Agent {
             full = full || rests && plugins::is_held(tx, tx.app, thread.account_id)?;
             // Turned off, or of an account that is gone.
             full = full || rests && !accounts::is_usable(tx, &thread)?;
+            if rests && codec.is_fit() == Some(false) {
+                full = true;
+                if app.ahead.lock().shows(run.thread) {
+                    app.ahead.lock().ask(run.thread);
+                }
+            }
             // What a person adds comes after what it is added to.
             let sql = format!("SELECT seq, data FROM ready WHERE thread = ?1 ORDER BY {STEER}, seq");
             let waiting = tx.all(&sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
@@ -217,10 +232,14 @@ impl Agent {
                 let mut command = serde_json::from_str(&data)?;
                 match &command {
                     Command::Prompt(_) | Command::Compact => {
-                        full = full || is_old || codec.is_worn();
+                        full = full || is_old || codec.is_spent();
                         full = full || !run.takes(codec, wanted(app, tx, run.thread)?, &mut out);
                         if full {
                             // Another process will have it.
+                            break;
+                        }
+                        if codec.is_fit().is_none() && !is_last {
+                            // It says soon whether it can have it.
                             break;
                         }
                         let turn = active(tx, run.thread)?.into_iter().next();
@@ -253,11 +272,8 @@ impl Agent {
             {
                 codec.command(letters, &mut out);
             }
-            if let Some(turn) = run.turn.filter(|_| !full && !run.interrupted)
-                && live::follow(tx, run, codec, turn, &mut out)?
-            {
-                codec.command(Command::Interrupt, &mut out);
-                (run.interrupted, run.starts_over) = (true, true);
+            if !full {
+                live::follow(run, codec, tx, &mut out)?;
             }
             // Somebody has the conversation on a screen, and chose something else for it.
             if app.ahead.lock().take(run.thread) && run.turn.is_none() && run.background.is_empty() {

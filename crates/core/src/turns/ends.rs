@@ -17,7 +17,7 @@ use crate::{
     accounts::{set_status, signed_out},
     agent,
     artifacts::answers,
-    asks, background, browser, checkpoints, drafts,
+    asks, background, browser, checkpoints, desktop, drafts,
     error::Result,
     gateway, goals, letters,
     logs::story,
@@ -62,8 +62,9 @@ pub enum Again {
     IfAsked,
 }
 
-pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<()> {
-    let turn = tx.edit(turn, |turn: &mut Turn| {
+/// What the agent used so far in a turn is of that turn.
+pub(super) fn count(tx: &mut Tx, turn: TurnId, usage: Option<Usage>) -> Result<Turn> {
+    tx.edit(turn, |turn: &mut Turn| {
         turn.usage = match (turn.usage.take(), usage) {
             (Some(before), Some(more)) => Some(before + more),
             (before, more) => before.or(more),
@@ -71,7 +72,11 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
         if let Some(usage) = &mut turn.usage {
             usage.buckets = Some(1);
         }
-    })?;
+    })
+}
+
+pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<()> {
+    let turn = count(tx, turn, usage)?;
     let account = turn.execution.account_id;
     story::attempt_ended(&turn, &end);
     match end {
@@ -207,6 +212,9 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
     tx.then(move |app| {
         story::finished(&ended);
         app.providers.ended.notify_waiters();
+        desktop::computer::rest(app, thread);
+        // The agent that asked for it hears no more of it.
+        desktop::pointer::stop(app, thread);
     });
     let (app, ended) = (tx.app, turn.clone());
     tx.live(move |_| _ = app.telemetry.count(&Fact::Turn(&ended)));

@@ -144,8 +144,9 @@ pub fn bare_on(tx: &Tx, to: Selection) -> Result<team::Ready> {
         hooks: false,
         tools: Some(vec![]),
         rules: None,
+        partly: vec![],
     };
-    let has_none = context::check(&provider, &bare).is_ok();
+    let has_none = context::leaves_all(&provider);
     let mode = if has_none { PermissionMode::DontAsk } else { PermissionMode::Plan };
     Ok(team::Ready::beside(Selection { permission_mode: mode, ..to }, has_none.then_some(bare)))
 }

@@ -4,8 +4,8 @@
 
 use crate::{
     App, browser,
-    error::{Error, Result, refuse},
-    files,
+    error::{Error, Result},
+    files, group,
     router::{Ctx, Routes},
 };
 use api::{
@@ -13,6 +13,7 @@ use api::{
     panel::{Delivered, Open, OpenParams, Requested, Reveal, RevealParams, Revealed, Shown, Surface, Target},
     threads::Thread,
 };
+use serde_json::json;
 use std::path::Path;
 use tokio::task::spawn_blocking;
 
@@ -44,24 +45,20 @@ pub fn show(app: &App, thread_id: ThreadId, surface: Surface) -> bool {
 pub fn checked(cwd: &Path, surface: Surface) -> Result<Surface> {
     Ok(match surface {
         Surface::File { path, line } => {
-            let (found, metadata) = files::existing(cwd, &path)?;
-            if !metadata.is_file() {
-                refuse!("{path} is not a file.");
-            }
+            let (found, _) = files::a_file(cwd, ("panel.open file path", &path))?;
             if line == Some(0) {
                 return Err(Error::Invalid("surface.line: expected a line number, from 1".into()));
             }
             Surface::File { path: found.relative, line }
         }
         Surface::Files { path: Some(path) } => {
-            let (found, metadata) = files::existing(cwd, &path)?;
-            if !metadata.is_dir() {
-                refuse!("{path} is not a folder.");
-            }
+            let (found, _) = files::a_folder(cwd, ("panel.open files path", &path))?;
             Surface::Files { path: Some(found.relative) }
         }
         // The file may be one that was removed.
-        Surface::Diff { path: Some(path) } => Surface::Diff { path: Some(files::inside(cwd, &path)?.relative) },
+        Surface::Diff { path: Some(path) } => {
+            Surface::Diff { path: Some(files::inside(cwd, ("panel.open diff path", &path))?.relative) }
+        }
         Surface::Browser { url, .. } => {
             if !is_web(&url) {
                 return Err(Error::Invalid("surface.url: expected an http:// or https:// address".into()));
@@ -93,20 +90,48 @@ fn is_name(name: &str) -> bool {
         && name.chars().all(|letter| letter.is_ascii_alphanumeric() || "_-".contains(letter))
 }
 
-/// Another app of the owner wants something shown in the window of this one.
+/// Another app of the owner wants something shown in the window of this one. What is on another machine is opened there.
 async fn reveal(ctx: Ctx, RevealParams { mut target }: RevealParams) -> Result<Delivered> {
-    if let Target::Thread { core_id, .. } | Target::Agent { core_id, .. } = &mut target
-        && core_id.take().is_some_and(|id| id != ctx.app.keys.id)
-    {
-        return Err(Error::Invalid("target.coreId: expected the id of this machine".into()));
+    let (Target::Thread { core_id, .. } | Target::Agent { core_id, .. }) = &mut target else {
+        return Ok(tell(ctx, target));
+    };
+    let is_away = is_away(ctx, core_id.as_deref())?;
+    if !is_away {
+        *core_id = None;
     }
-    if let Target::Thread { thread_id, .. } = &target {
-        let Ok(id) = thread_id.parse::<ThreadId>() else { return Err(Error::missing("conversation", thread_id)) };
-        ctx.app.read(|view| view.get::<Thread>(id).map(drop))?;
+    if let Target::Thread { thread_id: id, .. } = &target {
+        let refused =
+            |why: String| Err(Error::Wrong(why, json!({ "field": "target.threadId", "expected": "a thread id" })));
+        if is_away && !(1..=200).contains(&id.encode_utf16().count()) {
+            return refused("ui.reveal target.threadId must be 1 to 200 characters".into());
+        }
+        let has = |id| ctx.app.read(|view| view.find::<Thread>(id)).map(|found| found.is_some());
+        if !is_away && !id.parse().is_ok_and(|id| has(id).unwrap_or_default()) {
+            return refused(format!("ui.reveal target.threadId {id} is not a thread of this core"));
+        }
     }
+    Ok(tell(ctx, target))
+}
+
+/// Whether what is to be shown is on another machine, which has to be one we know.
+fn is_away(ctx: Ctx, machine: Option<&str>) -> Result<bool> {
+    let Some(id) = machine.filter(|id| *id != ctx.app.keys.id) else { return Ok(false) };
+    let known = "this core's id, a machine of its group or a machine trusted for coordination";
+    let refused = |why: String| Err(Error::Wrong(why, json!({ "field": "target.coreId", "expected": known })));
+    if id.len() != 64 || !id.bytes().all(|letter| matches!(letter, b'0'..=b'9' | b'a'..=b'f')) {
+        return refused(format!("ui.reveal target.coreId must be {known}, 64 lowercase hex characters"));
+    }
+    let others = ctx.app.read(|view| group::others(view, ctx.app))?;
+    if others.iter().any(|other| other.card.core_id == id) {
+        return Ok(true);
+    }
+    refused(format!("ui.reveal target.coreId {id} is not {known}"))
+}
+
+fn tell(ctx: Ctx, target: Target) -> Delivered {
     let mut hub = ctx.app.hub.lock();
     hub.emit(&Revealed { target });
-    Ok(Delivered { delivered: hub.owners() })
+    Delivered { delivered: hub.owners() }
 }
 
 #[cfg(test)]

@@ -66,7 +66,7 @@ fn an_image_it_takes_no_block_of_goes_as_a_file() {
     };
     let attachments = vec![image("png"), image("gif")];
     talk.answers(json!({ "stopReason": "end_turn" }));
-    let (_, sent) = talk.command(Command::Prompt(Prompt { text: "look".into(), attachments, added: None }));
+    let (_, sent) = talk.command(Command::Prompt(Prompt { text: "look".into(), attachments, ..Prompt::default() }));
     let blocks = sent[0]["params"]["prompt"].as_array().unwrap();
     assert_eq!((blocks.len(), &blocks[1]["mimeType"]), (2, &json!("image/png")));
     let file = json!({ "name": "clip.gif", "path": "/files/gif", "mimeType": "image/gif", "bytes": 3 });
@@ -83,7 +83,7 @@ fn its_last_words_may_be_a_failure() {
     assert_eq!(talk.text(" your current quota for this period."), []);
     let (events, _) = talk.answers(json!({ "stopReason": "end_turn" }));
     assert_eq!(failed(&events).0, Failure::Limit { resets_at: None });
-    assert!(!talk.codec.is_worn());
+    assert!(!talk.codec.is_spent());
 
     talk.command(prompt("again"));
     let note = "Note: browser automation is unavailable this session (chrome-devtools-mcp).\n\n";
@@ -139,7 +139,7 @@ fn the_agents_it_starts_are_told_as_one() {
     let mut talk = open();
     talk.command(prompt("hello"));
     let from = session(PROGRAM, &["--uid="]);
-    let updated = Session { stamp: "another".into(), ..from.clone() };
+    let updated = Session { edition: Some("another".into()), ..from.clone() };
     assert!(!talk.adapt(&from, &updated), "its program changed");
     let started = |events: &[Event]| {
         let [Event::Tool(tool)] = events else { panic!("{events:?}") };
@@ -155,4 +155,35 @@ fn the_agents_it_starts_are_told_as_one() {
     let mut other = call("c", "Running invoke_subagent", "completed");
     other["_meta"] = json!({ "is_mcp_tool_call": true });
     assert_eq!(started(&talk.says(other)), None, "a tool of a server of the person");
+}
+
+/// Those that reported before are not among them. What cannot be read says nothing against what was read.
+#[test]
+fn the_agents_that_end_with_its_process_are_told() {
+    let children = |names: &[&str]| Seen::Children {
+        launched: 2,
+        at_work: names.iter().map(ToString::to_string).collect(),
+        owes_answer: false,
+    };
+    let running = || {
+        let mut talk = open();
+        let call = json!({ "sessionUpdate": "tool_call", "toolCallId": "a", "title": "Running invoke_subagent" });
+        talk.says(call);
+        talk
+    };
+    let mut talk = running();
+    assert_eq!(talk.codec.lost(), [] as [&str; 0]);
+    talk.bare(|codec, out| codec.dies(out));
+    assert_eq!(talk.codec.looks(), Some(Look::Children { conversation: "s".into(), calls: vec!["a".into()] }));
+    talk.sees(children(&["Reader (2)"]));
+    assert_eq!((talk.codec.lost(), talk.codec.looks()), (vec!["Reader (2)".to_string()], None));
+
+    let mut talk = running();
+    let end = json!({ "id": talk.last, "result": { "stopReason": "end_turn" } }).to_string();
+    talk.bare(|codec, out| codec.line(&end, out));
+    talk.sees(children(&["Writer (1)", "Reader (2)"]));
+    assert_eq!(talk.codec.lost(), ["Reader (2)", "Writer (1)"]);
+    talk.bare(|codec, out| codec.dies(out));
+    talk.sees(Seen::Nothing);
+    assert_eq!(talk.codec.lost(), ["Reader (2)", "Writer (1)"]);
 }

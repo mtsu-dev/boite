@@ -1,10 +1,37 @@
 //! How long the provider of an agent keeps its conversation ready.
 
 use super::Run;
-use crate::{error::Result, store::Tx};
-use api::threads::{CacheSource, PromptCache, Thread};
+use crate::{error::Result, store::Tx, turns::left};
+use agents::Cached;
+use api::{
+    Time,
+    threads::{CacheSource, Context, PromptCache, Thread},
+};
 
 impl Run {
+    pub(super) fn show_context(&mut self, tx: &mut Tx) -> Result<()> {
+        if let Some(context) = self.context.clone().filter(|context| context.tokens != self.context_shown) {
+            self.context_shown = context.tokens;
+            self.hold(tx, context)?;
+        }
+        Ok(())
+    }
+
+    /// This is how full its conversation is, or the session that its conversation left.
+    pub(super) fn hold(&self, tx: &mut Tx, context: Context) -> Result<()> {
+        if tx.get::<Thread>(self.thread)?.session_generation != self.generation {
+            return left::holds(tx, self.thread, self.generation, context);
+        }
+        tx.edit(self.thread, |thread: &mut Thread| thread.context = Some(context)).map(drop)
+    }
+
+    /// Its provider read or wrote its cache. One that was only read is kept for as long as was said when it was written.
+    pub(super) fn caches(&mut self, at: Time, life: Option<Cached>) -> Result<()> {
+        let known = self.cached.take().and_then(|(_, known)| known);
+        self.cached = Some((at, life.or(known)));
+        Ok(())
+    }
+
     /// How long the provider keeps the conversation from here, for whoever wonders whether to go on now or later.
     pub(super) fn keep_cache(&mut self, tx: &mut Tx) -> Result<()> {
         let Some((at, life)) = self.cached.take() else { return Ok(()) };

@@ -55,7 +55,8 @@ pub fn configure(env: &mut Env, change: impl FnOnce(&mut Map<String, Value>)) {
 
 /// Has this program stand between Boite and OpenCode, unless nobody could reach its server.
 pub fn lead(session: &mut Session, env: &mut Env, known: &Path) {
-    configure(env, |config| config::compacts_beside(config, session.compacts_beside));
+    let is_beside = session.compaction.as_ref().is_some_and(|rules| rules.background);
+    configure(env, |config| config::compacts_beside(config, is_beside));
     if is_shut_in(Path::new(&session.program), Path::new(SHIM)) {
         log!(
             Info,
@@ -64,7 +65,7 @@ pub fn lead(session: &mut Session, env: &mut Env, known: &Path) {
         );
         return;
     }
-    let limit = session.compact_at.map_or("-".into(), |limit| limit.to_string());
+    let limit = session.limit().map_or("-".into(), |limit| limit.to_string());
     let own = ["opencode".into(), limit, known.to_string_lossy().into(), take(&mut session.program)];
     session.args = own.into_iter().chain(session.args.drain(..).filter(|arg| arg != "acp")).collect();
 }

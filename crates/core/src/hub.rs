@@ -245,7 +245,7 @@ impl State {
 
     /// Whether a person may have it before their eyes.
     pub fn is_watched(&self, what: Audience) -> bool {
-        let person = |client: &&Client| !matches!(client.caller, Caller::Agent(_) | Caller::Plugin(_));
+        let person = |client: &&Client| !client.is_plugin && !matches!(client.caller, Caller::Agent(_));
         self.clients.values().filter(person).any(|client| client.watched.contains(&what))
     }
 

@@ -8,7 +8,7 @@ use api::{
     messages::{Part, Tool},
     providers::Model,
     questions::QuestionOption,
-    threads::{self, BackgroundKind, BackgroundState, Phase},
+    threads::{self, BackgroundKind, BackgroundState, Breakdown, Phase},
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
@@ -59,6 +59,9 @@ pub enum Event {
         id: String,
         resume_at: Option<String>,
     },
+    /// The file the conversation is in now that the turn is over. Its last line says where to [go on
+    /// from](crate::Session::resume_at).
+    Wrote(String),
     /// More of the answer.
     Text(String),
     /// More of the reasoning.
@@ -95,8 +98,22 @@ pub enum Event {
     Hook(Ran),
     /// The agent waits for an answer: [`Command::Answer`](crate::Command::Answer) with the same `id`.
     Ask(Box<Ask>),
+    /// The same for a file it wants to write, which the person allows without being asked as long as it is one of the
+    /// folder. Where its path leads is for the core to see.
+    Edit {
+        ask: Box<Ask>,
+        path: String,
+    },
+    /// It asks and works on: the answer is a prompt.
+    Question {
+        text: String,
+        options: Vec<QuestionOption>,
+    },
     /// It no longer waits for that one.
     Withdraw(String),
+    /// It does not take the permission mode that it was [asked to](crate::Codec::allow) after all. It stops, and its turn
+    /// goes on with the mode of a new prompt.
+    StartsOver,
     /// What it is busy with.
     Progress {
         phase: Phase,
@@ -104,10 +121,13 @@ pub enum Event {
     },
     /// What the turn used so far, in total.
     Usage(Usage),
+    /// What was not in it yet when the turn before this moment ended.
+    Late(Usage),
     /// How full the window is.
     Context {
         tokens: u64,
         window: Option<u64>,
+        breakdown: Option<Breakdown>,
     },
     /// It counts what a conversation costs from zero again when another process goes on with it.
     CountsAnew,
@@ -115,19 +135,24 @@ pub enum Event {
     Emptied,
     /// It summed up the conversation because it was asked to: another one goes on with this in the place of what was said.
     Summed(String),
+    /// What the conversation has used, said while nothing tells how full its window is: the next process knows an old
+    /// count by it.
+    Billed(u64),
     /// A request of the conversation wrote in the prompt cache of its provider, or only read it. A read keeps it for as
     /// long again as what wrote it.
     Cached(Option<Cached>),
     /// The model that answers, when it is not the one asked for.
     Model(String),
+    /// How hard the turn thinks from here on, as it was [asked to](crate::Codec::retune).
+    Effort(Option<String>),
+    /// The same for its speed.
+    Speed(Option<String>),
     Commands(Vec<threads::Command>),
     /// The models it offers this account, when its provider's file does not say.
     Models(Vec<Model>),
     /// What it lets a new conversation of the account choose, for one it goes on with and says nothing of:
     /// [`Session::known`](crate::Session::known). Only its codec reads it.
     Offers(Value),
-    /// It took what [`Codec::adapt_now`](crate::Codec::adapt_now) could not answer for: that is to be asked again.
-    Adapted,
     /// Something went another way than it was asked to, and whoever reads the log has to know.
     Log(Level, String),
     /// How much of the plan is used.
@@ -148,6 +173,8 @@ pub enum Event {
     Suggestion(String),
     /// What this message [added](Prompt::added) to a turn never reached the agent, which takes nothing more in that turn.
     Untold(i64),
+    /// What only the log of this core has to say.
+    Warning(String),
     /// The agent starts a turn by itself, because something it left running ended.
     Begin {
         text: String,

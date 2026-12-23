@@ -3,7 +3,7 @@
 //! A message leaves with the first link there is, in order and one at a time. Once it left, it stays the same message
 //! until the other side has it, however often it is said again.
 
-use super::{Known, ask, check, find, operations, tell};
+use super::{Known, ask, check, find, operations, operator, tell};
 use crate::{
     App,
     error::{Error, Result, refuse},
@@ -115,6 +115,27 @@ pub fn history(view: &View, HistoryParams { core_id: id, before, after, pending 
     Ok(Page { messages, more, updates: after.map(|_| asked.into_iter().map(fate).collect()) })
 }
 
+/// A page back of what the two let their mochis read, as far as the other side has it.
+pub fn shared(db: &Db, id: &str, before: Option<i64>) -> Result<Page> {
+    known(db, id)?;
+    let before = before.map_or(Ok(i64::MAX), number)?;
+    let filter = "AND chat IS NOT NULL AND status = 'delivered' AND seq < ?2 ORDER BY seq DESC LIMIT ?3";
+    let mut messages = read_all(db, filter, (id, before, PAGE as i64 + 1))?;
+    let more = messages.len() > PAGE;
+    messages.truncate(PAGE);
+    messages.reverse();
+    Ok(Page { messages, more, updates: None })
+}
+
+/// The message of a contact that asks for the mochi of this side.
+pub fn mention(db: &Db, id: &str, seq: i64) -> Result<Message> {
+    let filter = "AND seq = ?2 AND direction = 'in' AND chat = 'mention'";
+    let Some(message) = read_all(db, filter, (id, number(seq)?))?.pop() else {
+        refuse!("mention: expected an incoming Operator mention from this contact");
+    };
+    Ok(message)
+}
+
 pub fn latest(db: &Db, id: &str) -> Result<Option<Latest>> {
     let last = read_all(db, "ORDER BY seq DESC LIMIT 1", [id])?.pop();
     let Some(Message { text, at, .. }) = last else { return Ok(None) };
@@ -127,10 +148,15 @@ fn unread(db: &Db, id: &str) -> Result<u32> {
 }
 
 pub fn say(tx: &mut Tx, SayParams { core_id: id, request_id, text, chat }: SayParams) -> Result<Message> {
-    check(tx)?;
     if chat == Some(Chat::Operator) {
         return Err(Error::Invalid("chat: expected human or mention".into()));
     }
+    write(tx, id, &request_id, &text, chat)
+}
+
+/// Writes one of the owner, or one of their mochi.
+pub fn write(tx: &mut Tx, id: String, request_id: &str, text: &str, chat: Option<Chat>) -> Result<Message> {
+    check(tx)?;
     let known = known(tx, &id)?;
     let can = |what: &str| known.capabilities.as_ref().is_some_and(|all| all.contains_key(what));
     if !can("directMessages") {
@@ -142,8 +168,8 @@ pub fn say(tx: &mut Tx, SayParams { core_id: id, request_id, text, chat }: SayPa
     if chat == Some(Chat::Mention) && known.bot.is_none() {
         refuse!("mention: this contact has no Operator");
     }
-    let text = words::text("text", &text, LONGEST, true)?;
-    let message = add(tx, &id, false, name(&request_id)?, &text, chat)?;
+    let text = words::text("text", text, LONGEST, true)?;
+    let message = add(tx, &id, false, name(request_id)?, &text, chat)?;
     tx.then(move |app| tell::news(app, &id));
     Ok(message)
 }
@@ -157,10 +183,14 @@ fn add(tx: &mut Tx, peer: &str, is_theirs: bool, id: &str, text: &str, chat: Opt
     let made = tx.execute(sql, (peer, direction, id, text, tx.now, status, is_theirs, shared.flatten()))?;
     let message = read_all(tx, "AND direction = ?2 AND id = ?3", (peer, direction, id))?.pop();
     let message = message.filter(|message| message.text == text && message.chat == chat);
+    let message = message.ok_or_else(|| Error::Invalid("requestId: already used for a different message".into()))?;
     if made > 0 {
         tx.emit(&Updated {});
+        if is_theirs && chat == Some(Chat::Mention) {
+            operator::mentioned(tx, peer, message.seq)?;
+        }
     }
-    message.ok_or_else(|| Error::Invalid("requestId: already used for a different message".into()))
+    Ok(message)
 }
 
 pub fn read(tx: &mut Tx, ReadParams { core_id: id, through }: ReadParams) -> Result<Done> {

@@ -10,7 +10,7 @@ mod capture;
 mod consent;
 mod output;
 mod panel;
-mod picture;
+pub mod picture;
 
 pub use consent::{recover, waiting};
 
