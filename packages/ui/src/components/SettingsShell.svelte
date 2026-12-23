@@ -45,7 +45,7 @@
   import { untrack } from 'svelte';
   import { focusSettingsControl, revealSettingsCard } from '../lib/settings-flash';
   import { desktopPage, desktopSettings, familyOf, machinePage, movedTo, navOf, ownerOnly, pageScopeOf, phonePage, SETTINGS_FAMILIES } from '../lib/settings-tabs';
-  import { PageScope, providePageScope } from '../lib/page-scope.svelte';
+  import { PageScope, providePageScope, scopeWords } from '../lib/page-scope.svelte';
   import { titleSlot } from '../lib/title-slot.svelte';
   import { moreBelow } from '../lib/scroll-cue';
 
@@ -245,8 +245,7 @@
    */
   const scopes = providePageScope(new PageScope(() => pageScopeOf(tab), () => (scopePicks ? scopePicker : undefined)));
   let scopeKind = $derived(scopes.line ?? (scopePicks && !scopes.hasMachineCard ? 'machine' : null));
-  /** The shortcuts are the machine's file, which the app reads: no agent setting there. */
-  let scopeTemplate = $derived(tab === 'keyboard' ? strings.settings.scopeShortcuts : strings.settings.scopeMachine);
+  let scopeTemplate = $derived(scopeWords(tab));
   let scope = $derived.by((): string | null => {
     if (scopeKind === 'device') return strings.settings.scopeDevice;
     if (scopeKind !== 'machine') return null;
@@ -458,9 +457,6 @@
 
 {#snippet blank()}<span class="crumb" aria-hidden="true"></span>{/snippet}
 
-{#snippet machineBar()}
-  {#if chosen}<SettingsMachineBar machine={chosen} machines={choices} onpick={(id) => { picked = id; }} />{/if}
-{/snippet}
 <!-- A scope phrase with its machine as the picker, "Agent settings apply on [studio v]": it says where they apply and switches it. -->
 {#snippet scopePicker(template: string)}
   {@const scopeWords = template.split('{machine}')}
@@ -496,11 +492,11 @@
 {/snippet}
 <!-- Under a title whose scope line is the picker: only the bar's notes (follows, default machine). -->
 {#snippet machineNotes()}
-  {#if chosen}<SettingsMachineBar machine={chosen} machines={choices} picker={false} onpick={(id) => { picked = id; }} />{/if}
+  {#if chosen}<SettingsMachineBar machine={chosen} />{/if}
 {/snippet}
 
 {#if !desktopSettings(narrow.current)}
-  <MobileSettings {store} {target} bar={bar ? machineBar : undefined} pick={bar && choices.length > 1 ? scopePicker : undefined} notes={machineNotes} search={searchField} found={searching ? searchResults : undefined} {onopenthread} />
+  <MobileSettings {store} {target} pick={scopePicks ? scopePicker : undefined} notes={bar ? machineNotes : undefined} search={searchField} found={searching ? searchResults : undefined} {onopenthread} />
 {:else}
 <div class="settings" data-testid="settings">
   <nav aria-label={strings.settings.heading}>

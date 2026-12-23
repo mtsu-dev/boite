@@ -1,8 +1,3 @@
-<script module lang="ts">
-  /** A phone's Recent filter on the rows at work: how many there are, whether it is on, and its switch. */
-  export type AtWork = { count: number; on: boolean; toggle: () => void };
-</script>
-
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
   import { on } from 'svelte/events';
@@ -39,7 +34,7 @@
    * the project section speaks for, owned by `owner`, which may be another
    * machine's Store.
    */
-  let { popover, anchor, onclose, entries, target, owner, prefix = '', compact = false, atWork, onaddproject }: {
+  let { popover, anchor, onclose, entries, target, owner, prefix = '', onaddproject }: {
     popover: Closing;
     anchor: () => HTMLElement | null;
     onclose: (refocus?: boolean) => void;
@@ -47,10 +42,7 @@
     target: Project | undefined;
     owner: Store;
     prefix?: string;
-    /** A phone's menu: the machine filter and a project's own switches stay on the desktop. */
-    compact?: boolean;
-    atWork?: AtWork;
-    /** Given, the menu ends on Add a project. */
+    /** Given, the menu ends on Add a project: a desktop column too narrow for the head's own button. A phone's New menu has it. */
     onaddproject?: () => void;
   } = $props();
 
@@ -59,14 +51,14 @@
 
   const projects = $derived(workspace.view === 'projects');
   const selected = $derived(projectView.selected(entries));
-  const machines = $derived(compact ? [] : workspace.machinesOr(owner));
+  const machines = $derived(workspace.machinesOr(owner));
   const shownMachine = $derived(machineFilter.shown(machines));
   const filterItems = $derived([
     { id: 'all', label: strings.sidebar.allProjects, active: !selected },
     ...entries.map(entry => ({ id: projectKey(entry), label: projectName(entry.project), hint: workspace.machines.length > 1 ? entry.machine.label : shortPath(entry.project.path), title: entry.project.path, clip: true, active: projectKey(entry) === projectView.filter, projectTile: { project: entry.project, store: entry.machine.store } }))
   ]);
   /** The merged-PR switch is the project's, on cores that know it, for a repository the owner controls. */
-  const merged = $derived(!compact && target && owner.owner && target.autoArchiveMergedPr !== undefined && target.repository !== false && target.kind !== 'drafts' ? target : null);
+  const merged = $derived(target && owner.owner && target.autoArchiveMergedPr !== undefined && target.repository !== false && target.kind !== 'drafts' ? target : null);
   // Both follow the project on screen: the heading names the project a press writes to, and a lost connection disables it.
   const mergedBusy = $derived(merged ? owner.connection !== 'ready' || owner.projectAutoArchiveMergedPrBusy(merged.id) : true);
   /** The worktree removal switch, beside it on cores that know it. */
@@ -228,11 +220,6 @@
   {/if}
   <section class="group">
     <h3 class="ui-label">{strings.sidebar.filterDisplay}</h3>
-    {#if atWork && atWork.count > 0}
-      <button type="button" role="switch" class="row" class:on={atWork.on} aria-checked={atWork.on} data-value="at-work" data-testid={`${prefix}at-work`} title={strings.mobile.atWorkFilter} onclick={atWork.toggle}>
-        <span class="ui-label">{fill(strings.mobile.atWork, { count: String(atWork.count) })}</span><span class="switch" class:on={atWork.on} aria-hidden="true"></span>
-      </button>
-    {/if}
     {@render toggle('working', strings.sidebar.groupWorkingRow, recentPreferences.groupWorking, strings.settings.groupWorkingThreadsHint,
       () => recentPreferences.setGroupWorking(!recentPreferences.groupWorking), false, strings.sidebar.groupWorkingLine)}
     {@render toggle('done', strings.sidebar.showDoneRow, doneFilter.shown, strings.sidebar.showDoneHint, () => doneFilter.set(!doneFilter.shown), false, strings.sidebar.showDoneLine)}

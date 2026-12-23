@@ -36,6 +36,8 @@ const CHANNELS: readonly Channel[] = ['stable', 'dev'];
 
 /** How long a graceful shutdown may take before the process leaves anyway. */
 const SHUTDOWN_TIMEOUT_MS = 10_000;
+/** How long a fatal error waits for its log line to reach the disk. */
+const FATAL_LOG_MS = 1_000;
 
 interface CoreFile {
   port: number;
@@ -582,14 +584,24 @@ export function main(argv: string[]): void {
       else core.requestShutdown();
     });
     // The last line of defence: Bun exits on either anyway. This leaves a log
-    // line, stops the turns and releases the lock on the way out; the process
-    // never carries on after an error nobody expected.
+    // line, ends the agents and releases the lock; the process never carries on
+    // after an error nobody expected. The turns are not drained: a drain records
+    // a stop on purpose, after which nothing resumes. Left running in the
+    // journal, they resume as after a crash, two in a row at most.
+    let failed = false;
     const fatal = (kind: string) => (error: unknown): void => {
-      // A throw here would skip the shutdown and come back to this handler.
-      try { core.log('error', `${kind}: ${messageOf(error)}`, { source: 'core', event: 'core.fatal', data: { kind, ...(error instanceof Error ? { name: error.name, stack: (error.stack ?? '').split('\n').slice(1, 4).map(line => line.trim()).join(' | ') } : {}) } }); } catch { /* Stderr and shutdown below still run. */ }
+      // A throw here would skip the exit and come back to this handler.
+      try { core.log('error', `${kind}: ${messageOf(error)}`, { source: 'core', event: 'core.fatal', data: { kind, ...(error instanceof Error ? { name: error.name, stack: (error.stack ?? '').split('\n').slice(1, 4).map(line => line.trim()).join(' | ') } : {}) } }); } catch { /* Stderr and the exit below still run. */ }
       process.stderr.write(`boite-core ${kind}: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
-      process.exitCode = 1;
-      shutdown();
+      if (failed) return;
+      failed = true;
+      const leave = (): void => {
+        try { core.procs.platform.killTiedGroups?.(); } catch { /* The exit below still runs. */ }
+        unlock();
+        process.exit(1);
+      };
+      setTimeout(leave, FATAL_LOG_MS);
+      core.logs.flush().then(leave, leave);
     };
     process.on('uncaughtException', fatal('uncaught exception'));
     process.on('unhandledRejection', fatal('unhandled rejection'));

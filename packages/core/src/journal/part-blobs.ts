@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite';
-import { TOOL_OUTPUT_INLINE_CHARS, TOOL_OUTPUT_PREVIEW_CHARS } from '@boite/contracts';
-import type { Message, MessagePart } from '@boite/contracts';
+import { documentChars, documentStub, TOOL_DOCUMENTS_INLINE_CHARS, TOOL_OUTPUT_INLINE_CHARS, TOOL_OUTPUT_PREVIEW_CHARS } from '@boite/contracts';
+import type { Message, MessagePart, ToolDocument } from '@boite/contracts';
 import { runWrite } from './statements.ts';
 import { attachmentMetadata, compactAttachment, isAttachment, previewDigests, type AttachmentPreviewOptions } from './attachment-previews.ts';
 
@@ -15,7 +15,9 @@ export { previewDigests } from './attachment-previews.ts';
  * The stored part keeps every small field and names the moved ones under
  * `$blob`; reads put them back, so nothing outside the journal sees the
  * difference. Rows written before this keep their values inline and read as
- * they are. Text and thinking stay inline: SQL readers of answers use them.
+ * they are. Text and thinking stay inline: SQL readers of answers use them. So
+ * do the diffs of a tool's documents, which raw readers of a row use; its
+ * pictures move, each under `documents.<index>`.
  */
 export const BLOB_MIN_CHARS = 32 * 1024;
 /**
@@ -46,6 +48,63 @@ const FIELDS: Partial<Record<MessagePart['type'], readonly string[]>> = {
   file: ['data'],
   image: ['data'],
 };
+
+/** Where the picture of a tool's document lives, by the document's place in `documents`. */
+const PICTURE = 'documents.';
+
+/** The documents of a stored tool part; anything else reads as none. */
+function documentsOf(part: unknown): ToolDocument[] {
+  const { type, documents } = (part ?? {}) as { type?: unknown; documents?: unknown };
+  return type === 'tool' && Array.isArray(documents) ? documents as ToolDocument[] : [];
+}
+
+/** The values of a part that go to `part_blobs`, by the field each is stored under. */
+function movedValues(part: MessagePart | null | undefined): Map<string, string> {
+  const values = new Map<string, string>();
+  if (part === null || part === undefined) return values;
+  for (const field of FIELDS[part.type] ?? []) {
+    const value = (part as unknown as Record<string, unknown>)[field];
+    if (movable(part.type, field, value)) values.set(field, value);
+  }
+  documentsOf(part).forEach((document, index) => {
+    if (document?.kind === 'image' && movable('tool', 'data', document.data)) values.set(`${PICTURE}${index}`, document.data);
+  });
+  return values;
+}
+
+/** Puts one moved value back where `movedValues` took it, on a copy the caller owns. */
+function putBack(part: Record<string, unknown>, field: string, value: string): void {
+  if (!field.startsWith(PICTURE)) { part[field] = value; return; }
+  const documents = [...documentsOf(part)];
+  const index = Number(field.slice(PICTURE.length));
+  if (documents[index]?.kind !== 'image') return;
+  documents[index] = { ...documents[index], data: value };
+  part.documents = documents;
+}
+
+/** The pictures of a part that lie beside its `documents`, by the name each has in `part_blobs`. */
+function strays(part: unknown): string[] {
+  return documentsOf(part).flatMap((document, index) => {
+    const field = `${PICTURE}${index}`;
+    return document?.kind === 'image' && document.data === '' && typeof (part as Record<string, unknown>)[field] === 'string' ? [field] : [];
+  });
+}
+
+/**
+ * The part with its pictures in `documents`. A core older than the ones that
+ * move pictures reads them back beside `documents`, and leaves them there when
+ * it writes the part again: an app that went back a version and came forward.
+ */
+function gatherStrays<P>(part: P): P {
+  const fields = strays(part);
+  if (fields.length === 0) return part;
+  const gathered = { ...part } as Record<string, unknown>;
+  for (const field of fields) {
+    putBack(gathered, field, gathered[field] as string);
+    delete gathered[field];
+  }
+  return gathered as P;
+}
 
 /** The size from which `field` of a part of type `type` moves to `part_blobs`. */
 function minChars(type: MessagePart['type'] | undefined, field: string): number {
@@ -126,10 +185,8 @@ function writeBlob(db: Database, message: Pick<Message, 'id' | 'threadId'>, inde
  * matches the stored one is left as it is, not deleted and written again.
  */
 export function storePart(db: Database, message: Pick<Message, 'id' | 'threadId'>, index: number, part: MessagePart | undefined, packed?: Packed): string {
-  const fields = part === undefined || part === null ? [] : FIELDS[part.type] ?? [];
-  const values = (part ?? {}) as unknown as Record<string, unknown>;
-  const moved = fields.filter(field => movable(part?.type, field, values[field]));
-  if (moved.length === 0) {
+  const values = movedValues(part);
+  if (values.size === 0) {
     db.query('DELETE FROM part_blobs WHERE message_id = ? AND part_index = ?').run(message.id, index);
     return part === undefined || part === null ? 'null' : JSON.stringify(part);
   }
@@ -137,13 +194,12 @@ export function storePart(db: Database, message: Pick<Message, 'id' | 'threadId'
   const kept = new Map((db.query('SELECT field, digest, thread_id AS threadId FROM part_blobs WHERE message_id = ? AND part_index = ?')
     .all(message.id, index) as { field: string; digest: string; threadId: string }[]).map(row => [row.field, `${row.threadId}:${row.digest}`]));
   const remove = db.query('DELETE FROM part_blobs WHERE message_id = ? AND part_index = ? AND field = ?');
-  for (const field of kept.keys()) if (!moved.includes(field)) remove.run(message.id, index, field);
-  const stored: Record<string, unknown> = { ...values, [MARK]: moved };
-  for (const field of moved) {
-    const value = values[field] as string;
+  for (const field of kept.keys()) if (!values.has(field)) remove.run(message.id, index, field);
+  const stored: Record<string, unknown> = { ...part, [MARK]: [...values.keys()] };
+  for (const [field, value] of values) {
     const digest = Bun.hash(value).toString(36);
     if (kept.get(field) !== `${message.threadId}:${digest}`) writeBlob(db, message, index, field, value, digest, packed);
-    stored[field] = '';
+    putBack(stored, field, '');
   }
   return JSON.stringify(stored);
 }
@@ -156,18 +212,21 @@ export function storeParts(db: Database, message: Pick<Message, 'id' | 'threadId
 }
 
 interface BlobRow { partIndex: number; field: string; data: string | Uint8Array | null; digest: string; codec: number; cut: number; meta: string | null; chars: number }
-export interface HydrateOptions extends AttachmentPreviewOptions { toolPreviews?: boolean }
+export interface HydrateOptions extends AttachmentPreviewOptions { toolPreviews?: boolean; compactToolParts?: boolean }
 
 /**
  * Puts the moved values back. With `toolPreviews`, a finished tool's output
  * past `TOOL_OUTPUT_INLINE_CHARS` comes back as the bounded preview
  * `previewToolOutputs` would make, read from its `preview` column or from the
  * start of its text, so a page never loads or decompresses the whole
- * screenshot. A shorter one comes back whole, as it would from the row.
+ * screenshot. A shorter one comes back whole, as it would from the row. With
+ * `compactToolParts`, the documents `previewToolPart` would leave out come back
+ * as its stubs, their pictures unread.
  */
 export function hydrate(db: Database, message: Message, options: HydrateOptions | boolean = false): Message {
   const opts = typeof options === 'boolean' ? { toolPreviews: options } : options;
-  const { toolPreviews, compactFiles, compactImages } = opts;
+  const { toolPreviews, compactFiles, compactImages, compactToolParts } = opts;
+  if (message.parts.some(part => strays(part).length > 0)) message = { ...message, parts: message.parts.map(gatherStrays) };
   const { id, role } = message;
   const compactData = !!(compactFiles || compactImages);
   const hasBlobs = message.parts.some(part => part !== null && typeof part === 'object' && MARK in part);
@@ -175,9 +234,11 @@ export function hydrate(db: Database, message: Message, options: HydrateOptions 
   // `chars` is null on tool outputs from before schema 37, all past the inline size.
   const cut = toolPreviews ? `field = 'output' AND (chars IS NULL OR chars > ${TOOL_OUTPUT_INLINE_CHARS})` : '0';
   const defer = compactData ? "field = 'data' AND preview IS NOT NULL" : '0';
+  // Read one by one below, once the part's status and size say the page shows them.
+  const pictures = compactToolParts ? `field GLOB '${PICTURE}*'` : '0';
   const rows = hasBlobs ? db.query(`SELECT part_index AS partIndex, field, digest, chars,
       CASE WHEN ${defer} THEN preview END AS meta, (${cut}) AS cut,
-      CASE WHEN ${defer} THEN NULL WHEN ${cut}
+      CASE WHEN ${defer} OR ${pictures} THEN NULL WHEN ${cut}
         THEN (CASE codec WHEN ${CODEC_ZSTD} THEN preview ELSE substr(data, 1, ${TOOL_OUTPUT_PREVIEW_CHARS}) END) ELSE data END AS data,
       CASE WHEN ${cut} THEN ${CODEC_TEXT} ELSE codec END AS codec
     FROM part_blobs WHERE message_id = ?`).all(id) as BlobRow[] : [];
@@ -194,7 +255,8 @@ export function hydrate(db: Database, message: Message, options: HydrateOptions 
     }
     const restored: Record<string, unknown> = { ...part };
     delete restored[MARK];
-    for (const field of moved) restored[field] = text(values.get(`${index}:${field}`));
+    for (const field of moved) if (!compactToolParts || !field.startsWith(PICTURE)) putBack(restored, field, text(values.get(`${index}:${field}`)));
+    const deferred = compactToolParts ? restorePictures(db, id, index, restored, moved, field => values.get(`${index}:${field}`)) : null;
     const current = restored as MessagePart;
     if (compactData && isAttachment(current)) {
       const row = values.get(`${index}:data`);
@@ -212,14 +274,37 @@ export function hydrate(db: Database, message: Message, options: HydrateOptions 
     if (toolPreviews && part.type === 'tool' && moved.includes('output') && part.status !== 'running' && output?.cut !== 0) {
       restored.output = (restored.output as string).slice(0, TOOL_OUTPUT_PREVIEW_CHARS);
       restored.outputDeferred = true;
-      previewDigests.set(restored, output?.digest ?? '');
-    } else if (toolPreviews && part.type === 'tool' && moved.includes('output') && output?.cut !== 0) {
+      previewDigests.set(restored, `${output?.digest ?? ''}${deferred ?? ''}`);
+      return restored as MessagePart;
+    }
+    if (deferred !== null) previewDigests.set(restored, deferred);
+    if (toolPreviews && part.type === 'tool' && moved.includes('output') && output?.cut !== 0) {
       // A running tool's page keeps its whole output, as previewToolOutputs does.
       restored.output = readValue(db, message.id, index, 'output');
     }
     return restored as MessagePart;
   });
   return changed ? { ...message, parts } : message;
+}
+
+/**
+ * The pictures of a part a compact page reads: as stubs when `previewToolPart`
+ * would leave the documents out, else read back. Returns the digests of the
+ * pictures left out, for the resume proof, or null.
+ */
+function restorePictures(db: Database, id: string, index: number, part: Record<string, unknown>, moved: string[], row: (field: string) => BlobRow | undefined): string | null {
+  const fields = moved.filter(field => field.startsWith(PICTURE));
+  if (fields.length === 0) return null;
+  const documents = documentsOf(part);
+  const chars = fields.reduce((total, field) => total + (row(field)?.chars ?? 0), documentChars(documents));
+  if (part.status === 'running' || chars <= TOOL_DOCUMENTS_INLINE_CHARS) {
+    for (const field of fields) putBack(part, field, readValue(db, id, index, field));
+    return null;
+  }
+  part.documents = documents.map(documentStub);
+  part.documentsDeferred = true;
+  // The diffs and small pictures the stubs cut are in the row: hashed as they are there.
+  return `${fields.map(field => `:${row(field)?.digest ?? ''}`).join('')}:${Bun.hash(JSON.stringify(documents)).toString(36)}`;
 }
 
 function readMatchingData(db: Database, id: string, index: number, digest: string): string | null {
@@ -235,12 +320,13 @@ function readValue(db: Database, messageId: string, index: number, field: string
 }
 
 /** One stored part with its moved values back, for a reader that took it from `json_each`. */
-export function hydratePart(db: Database, messageId: string, index: number, part: MessagePart): MessagePart {
+export function hydratePart(db: Database, messageId: string, index: number, stored: MessagePart): MessagePart {
+  const part = gatherStrays(stored);
   const moved = (part as Stored)[MARK];
   if (!moved) return part;
   const restored: Record<string, unknown> = { ...part };
   delete restored[MARK];
-  for (const field of moved) restored[field] = readValue(db, messageId, index, field);
+  for (const field of moved) putBack(restored, field, readValue(db, messageId, index, field));
   return restored as MessagePart;
 }
 
@@ -252,31 +338,29 @@ export function copyBlobs(db: Database, sourceId: string, copy: Pick<Message, 'i
 
 type MessageRow = { rowid: number; id: string; threadId: string; parts: string };
 
-/** What one bounded pass did: the last rowid it looked at, null once nothing is left, -1 when an open message holds it. */
+/** What one bounded pass did: the last rowid it looked at, null once nothing is left. */
 export type PassResult = number | null;
 
 /**
- * Moves the large values of one message written before `part_blobs` existed,
- * the first one after `afterRowid` whose row is at least `BLOB_MIN_CHARS`
- * bytes. Returns its rowid, or null once none is left. A message still held
- * open is left for later and its rowid returned as -1.
+ * Moves the large values of one message written before `part_blobs` held
+ * them, the first one after `afterRowid` whose row is at least
+ * `BLOB_MIN_CHARS` bytes. Returns its rowid, or null once none is left. A
+ * message still streaming is passed over: its row was written in the new shape
+ * when it opened (`StreamBuffer.track`), and will be again when it ends.
  */
 export async function moveInlineValues(db: Database, afterRowid: number, isOpen: (messageId: string) => boolean): Promise<PassResult> {
   const row = db.query('SELECT rowid AS rowid, id, thread_id AS threadId, parts FROM messages WHERE rowid > ? AND octet_length(parts) >= ? ORDER BY rowid LIMIT 1')
     .get(afterRowid, BLOB_MIN_CHARS) as MessageRow | null;
   if (row === null) return null;
-  if (isOpen(row.id)) return -1;
+  if (isOpen(row.id)) return row.rowid;
   const [done] = await moveRows(db, [row], isOpen);
   // Written or opened while its values were compressed: the next tick reads it again.
   return done ? row.rowid : afterRowid;
 }
 
-/** The inline values of a stored row that the current thresholds move out. */
-function inlineValues(stored: (Stored | null)[]): string[] {
-  return stored.flatMap(part => part === null || part[MARK] ? [] : (FIELDS[part.type] ?? []).flatMap(field => {
-    const value = (part as unknown as Record<string, unknown>)[field];
-    return movable(part.type, field, value) ? [value] : [];
-  }));
+/** The inline values of a stored part that the current rules move out: pictures beside an output that moved earlier too. */
+function inlineValues(part: Stored | null): string[] {
+  return [...movedValues(gatherStrays(part)).values()];
 }
 
 const STALE = new Error('the row changed while its values were compressed');
@@ -291,7 +375,7 @@ const STALE = new Error('the row changed while its values were compressed');
  */
 async function moveRows(db: Database, rows: MessageRow[], isOpen: (messageId: string) => boolean): Promise<boolean[]> {
   const parsed = rows.map(row => JSON.parse(row.parts) as (Stored | null)[]);
-  const values = parsed.map(inlineValues);
+  const values = parsed.map(parts => parts.flatMap(inlineValues));
   if (values.every(list => list.length === 0)) return rows.map(() => true);
   const packed = await packValues(values.flat());
   let guarded: ReturnType<Database['query']> | undefined;
@@ -302,7 +386,8 @@ async function moveRows(db: Database, rows: MessageRow[], isOpen: (messageId: st
     guarded ??= db.query('UPDATE messages SET parts = ? WHERE rowid = ? AND id = ? AND thread_id = ? AND parts = ?');
     try {
       db.transaction(() => {
-        const texts = parsed[at]!.map((part, index) => part === null || part[MARK] ? JSON.stringify(part) : storePart(db, { id: row.id, threadId: row.threadId }, index, part, packed));
+        const texts = parsed[at]!.map((part, index) => part === null || (part[MARK] && inlineValues(part).length === 0) ? JSON.stringify(part)
+          : storePart(db, { id: row.id, threadId: row.threadId }, index, hydratePart(db, row.id, index, part), packed));
         if (guarded!.run(`[${texts.join(',')}]`, row.rowid, row.id, row.threadId, row.parts).changes !== 1) throw STALE;
       })();
       return true;
@@ -317,23 +402,22 @@ async function moveRows(db: Database, rows: MessageRow[], isOpen: (messageId: st
  * Moves the inline tool outputs of `TOOL_OUTPUT_BLOB_MIN_CHARS` up to
  * `BLOB_MIN_CHARS` out of rows written before schema 37, from the first row
  * after `afterRowid`, reading about `budget` bytes of rows. A message still
- * held open stops the pass with -1, as `moveInlineValues` does.
+ * streaming is passed over, as `moveInlineValues` does.
  */
 export async function moveInlineOutputs(db: Database, afterRowid: number, budget: number, isOpen: (messageId: string) => boolean): Promise<PassResult> {
   const next = db.query(`SELECT rowid AS rowid, id, thread_id AS threadId, parts FROM messages
     WHERE rowid > ? AND octet_length(parts) >= ${TOOL_OUTPUT_BLOB_MIN_CHARS} ORDER BY rowid LIMIT 1`);
   const rows: MessageRow[] = [];
-  let cursor = afterRowid, read = 0, open = false;
+  let cursor = afterRowid, read = 0;
   while (read < budget) {
     const row = next.get(cursor) as MessageRow | null;
     if (row === null) break;
-    if (isOpen(row.id)) { open = true; break; }
     // A cheap test first: most rows have no tool output in that range.
-    if (row.parts.includes('"output":"')) rows.push(row);
+    if (row.parts.includes('"output":"') && !isOpen(row.id)) rows.push(row);
     read += row.parts.length;
     cursor = row.rowid;
   }
-  if (read === 0) return open ? -1 : null;
+  if (read === 0) return null;
   const done = await moveRows(db, rows, isOpen);
   // The cursor stops before the first row that could not be written.
   const stuck = done.indexOf(false);

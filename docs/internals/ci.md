@@ -349,7 +349,9 @@ tests that failed at least three first attempts. A fixed test leaves the list;
 In the merge queue (`BOITE_TEST_RETRY=failed`, set by `ci.yml` on
 `merge_group`), every failed test its runner names gets that one retry, listed
 or not: alone in a fresh process in the core suite and the E2E shards, in
-place in the UI suite (`retry` in `vitest.config.ts`). More than five failures
+place in the UI suite (`retry` in `vitest.config.ts`). bun prints `(unnamed)`
+for a `beforeAll` or `afterAll` that failed, which no `-t` pattern selects: the
+whole file then runs again, every test of it. More than five failures
 in a core file or an E2E shard, a crash or a timed-out file still fail at
 once, and so does a test that fails its retry or that the retry did not run
 again: the job passes only when each one passed there. A test outside the list
@@ -587,9 +589,12 @@ core has a fresh data directory and port. Full per-file output and nonzero
 exit failures are retained. A file still running after five minutes, its event
 loop blocked where no test timeout can fire, is ended and reported with what it
 printed (`BOITE_TEST_FILE_DEADLINE_MS`). The echo agent types 16 characters
-every 5 ms, except in a mochi's own thread, where a text comes in at most 100
-pieces: its first prompt, echoed whole, took 4 s in every test that creates one
-on the echo agent (2026-12-22).
+every 5 ms, with two exceptions. What Boite writes before the request comes 512
+characters at a time: with the guide in 16s, a new session's first turn took
+2.2 s alone on a Windows runner and more than 5 s in one run of the suite, and
+takes 0.8 s alone since (2026-12-23). In a mochi's own thread a text comes in
+at most 100 pieces: its first prompt, echoed whole, took 4 s in every test that
+creates one on the echo agent (2026-12-22).
 
 ### Core and UI shards
 

@@ -17,11 +17,15 @@ Database.MAX_QUERY_CACHE_SIZE = 128;
  * (`bench/results/2026-10-28-journal-cache.md`). Pages cached here stay in the
  * core's memory across the connection's own writes and the Worker's passive
  * checkpoints; 64 MiB is four times what the core read from a 4 GiB journal in
- * three minutes on a loaded machine. A sort keeps up to that much in memory
- * before it spills to a temporary file, where it spilled past about 2 MiB.
+ * three minutes on a loaded machine.
+ *
+ * Sorts and the undo pages of a statement stay in memory too. SQLite opened a
+ * temporary file for a message row whose triggers changed more than 64 KiB, and
+ * on btrfs creating a file waits for the commit another program asked for: 61 s
+ * of 7 minutes, with the event loop stopped, beside agents running builds.
  */
 export function cachePages(db: Database): Database {
-  db.exec(`PRAGMA cache_size = -${64 * 1024}`);
+  db.exec(`PRAGMA cache_size = -${64 * 1024}; PRAGMA temp_store = MEMORY`);
   return db;
 }
 

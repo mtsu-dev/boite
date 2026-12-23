@@ -1,15 +1,9 @@
-<script module lang="ts">
-  /** Where a phone row's title gets its line to itself: at 330 px the state and the time took half of it. */
-  export const NARROW = '(max-width: 380px)';
-</script>
-
 <script lang="ts">
   import { experimentOn } from '../lib/experiments.svelte';
   import { workEntry } from '../lib/work-entry';
   import Deferred from './Deferred.svelte';
-  import { rowAsks, rowSaysState, stateForm } from '../lib/status-order';
-  import { Archive, Ellipsis, GitBranch, Pin, PinOff } from '@lucide/svelte';
-  import { MediaQuery } from 'svelte/reactivity';
+  import { rowAsks, stateForm } from '../lib/status-order';
+  import { Archive, Ellipsis, Pin, PinOff } from '@lucide/svelte';
   import { trackThreadPullRequest } from '../lib/thread-pull-request.svelte';
   import type { Project, ThreadSummary } from '@boite/contracts';
   import type { Machine } from '../lib/workspace.svelte';
@@ -23,6 +17,7 @@
   import ThreadHeadline from './ThreadHeadline.svelte';
   import ThreadBot from './ThreadBot.svelte';
   import ThreadRowDetails from './ThreadRowDetails.svelte';
+  import ThreadRowMeta from './ThreadRowMeta.svelte';
   import ThreadState from './ThreadState.svelte';
   import { wordFit } from '../lib/word-fit';
   import { threadState } from '../lib/thread-state';
@@ -30,7 +25,7 @@
   import { feedAsk } from '../lib/feed-row';
   import { ago, exactTime } from '../lib/format';
   import { snoozeBack } from '../lib/snooze';
-  import { fill, strings as words } from '../lib/strings';
+  import { strings as words } from '../lib/strings';
   import DecisionActions from './DecisionActions.svelte';
   import ActivityKind from './ActivityKind.svelte';
   import ClampText from './ClampText.svelte';
@@ -40,9 +35,9 @@
 
   /**
    * A phone's thread row, the desktop row's grammar at a finger's size (ThreadHeadline.svelte): the title gets the
-   * width, two lines of it before any ellipsis, its mark, its word and its time at the end of its first line, then where it
-   * lives under it when the list says so. A list row's place line also carries its pull request, a link, and its branch, as
-   * before the redraw, outside the row's button; the pin waits under the slide. `compact` is
+   * width, two lines of it before any ellipsis, its state or its time at the end of its first line, then the desktop
+   * row's own line under it (ThreadRowMeta.svelte), laid over the row's button since its pull request is a link; the pin
+   * waits under the slide. `compact` is
    * the flat lists' form (Recent, Activity): the project's tile first, unless the line under the title names the
    * project in words. Activity (the phone's screen) is a card under its kind line, whose glyph is the card's one
    * mark (ActivityKind.svelte): the whole title on the card's width, on the kind word's edge as on the desktop; under
@@ -57,8 +52,6 @@
    * In the lists the row menu has no button of its own: a long press opens it, a slide left shows pin and archive,
    * and its trigger stays for the keyboard, drawn only while focused. An Activity card shows it at its kind line's
    * end, as every Activity card does.
-   * On a narrow phone (`NARROW`) a list row gives the title its whole width: its mark, its word and its time move to
-   * the line under it, before where it lives, and a branch is a mark there that unfolds its name on a line of its own.
    */
   let { machine, thread, project, now, items, hidden = false, compact = false, reason, at, helpers = [], verb = null, kind: feedKind = null, where, placed = false, onopen, onverb = onopen, onaction }: {
     machine: Machine; thread: ThreadSummary; project: Project | undefined; now: number; items: MenuItem[]; hidden?: boolean; compact?: boolean;
@@ -74,16 +67,13 @@
     onopen: () => void | Promise<void>; onverb?: (event?: MouseEvent) => void; onaction: (action: string) => void;
   } = $props();
   const owner = $derived(machine.store);
-  /** A phone this narrow keeps the title's line for the title. */
-  const narrowWidth = new MediaQuery(NARROW);
-  /** A list row on a narrow phone; Activity's cards keep their own lines. */
-  const narrow = $derived(narrowWidth.current && reason === undefined);
-  let branchOpen = $state(false);
   const pin = $derived(items.find(item => item.id === 'pin'));
   const archive = $derived(items.find(item => item.id === 'archive'));
   const kind = $derived(thread.archived ? null : threadState(thread, rowAsks(owner, thread.id)));
   const bot = $derived(agentDirectory(owner).rowAgentOf(thread));
   const place = $derived(placeName(where, bot, thread.projectId !== null));
+  /** The project's mark before the title, in a flat list whose rows do not name their project. */
+  const tile = $derived(compact && where === undefined ? project : undefined);
   /** The mochi under the title, unless the title already names it, as its own conversation's does. */
   const named = $derived(bot && bot.name !== thread.title ? bot : null);
   /** A dot when the user must act or a turn failed, the arc for work, each with its word; "Done" for news; the time alone otherwise (ThreadState draws it then). */
@@ -91,9 +81,8 @@
   const away = $derived(owner.connection !== 'ready');
   const showWork = $derived(reason === undefined && !away && (kind === 'waiting' || form === 'work') && experimentOn('work-details') && workEntry);
   const pr = trackThreadPullRequest(() => ({ owner, thread, hidden: hidden || reason !== undefined }));
-  /** A list row's pull request and branch; Activity's cards keep their own lines. */
+  /** A list row's pull request; Activity's cards keep their own lines. */
   const pullRequest = $derived(reason === undefined ? pr.value : null);
-  const branch = $derived(reason === undefined ? thread.branch : undefined);
   /** Out of reach past its first hello, as the Composer's notice: while the app first connects, the row keeps its height. */
   const out = $derived(machineAway(owner));
   /** "Offline" said once: on the place line, unless the card's head, the place's machine or the row's own state
@@ -101,9 +90,7 @@
   const chip = $derived(out && !placed && !where?.host?.away && form !== 'work');
   /** Under Hidden until later: when the row comes back. */
   const snoozed = $derived(reason === undefined && !thread.archived && thread.snoozedUntil != null ? snoozeBack(thread.snoozedUntil, now) : null);
-  const listLine = $derived(reason === undefined && (narrow || !!named || !!where || chip || !!branch || pullRequest !== null || snoozed !== null));
-  /** The row's time: its last message when the row says a state, else the state draws it (ThreadHeadline.svelte). */
-  const rowAt = $derived(rowSaysState(kind) ? thread.lastUserMessageAt ?? thread.createdAt : undefined);
+  const listLine = $derived(reason === undefined && (!!named || !!where || chip || pullRequest !== null || snoozed !== null));
   /** Activity: what the thread asks, in words, a question whole; nothing when its reason only names the place line's project. */
   const ask = $derived(reason === undefined ? null : feedQuestion(owner, thread.id) ?? feedAsk(owner, thread.id, { reason, place: where?.project }));
   /** Activity: the whole command the thread asks to run, read before Allow. */
@@ -130,32 +117,20 @@
   function swiped(action: string) { closeSwipedRow(); onaction(action); }
 </script>
 
-{#snippet placeLine(since?: number)}
+{#snippet why()}
+  {@const since = verb || !feedKind ? at : undefined}
   <span class="meta" data-testid="mobile-row-meta">
-    {#if narrow}
-      <!-- Narrow: the state and its time open the line under the title, ahead of where the row lives. -->
-      <span class="state-line" data-testid="mobile-row-state-line">
-        {#if rowAt === undefined || rowSaysState(kind)}<ThreadState {thread} {now} subagents={rowAsks(owner, thread.id)} team={owner.subagents(thread.id)} {away} />{/if}
-        {#if rowAt !== undefined}<time class="at ui-label" title={exactTime(rowAt)}>{ago(rowAt, now)}</time>{/if}
-      </span>
-    {/if}
     <span class="where" data-testid="mobile-row-where" title={where?.text}>
       {#if named}<ThreadBot bot={named} attention={kind === 'waiting'} />{/if}
       {#if place}<span class="ui-label" use:wordFit={place}></span>{/if}
       {#if where?.host}<MachinePlace host={where.host} />{/if}
-      <ThreadRowDetails offline={chip} {snoozed} {pullRequest} branch={narrow ? undefined : branch} />
+      <ThreadRowDetails offline={chip} />
     </span>
-    {#if narrow && branch}
-      <button type="button" class="ghost branch-mark" aria-expanded={branchOpen} aria-controls="{thread.id}-branch" data-testid="mobile-row-branch-toggle"
-        aria-label={fill(branchOpen ? words.mobile.hideBranch : words.mobile.showBranch, { branch })} title={branch}
-        onclick={() => { branchOpen = !branchOpen; }}><GitBranch size={13} aria-hidden="true" /></button>
-    {/if}
     {#if since !== undefined}<time class="since ui-label" title={exactTime(since)}>{ago(since, now)}</time>{/if}
   </span>
 {/snippet}
-{#snippet why()}{@render placeLine(verb || !feedKind ? at : undefined)}{/snippet}
 
-<div class="row" out:collapseRow|global={() => !owner.threads.some(entry => entry.id === thread.id)} class:reason={reason !== undefined} class:tiled={compact && project !== undefined && where === undefined} data-row-card={reason !== undefined ? '' : undefined} data-testid="mobile-row" data-thread-id={thread.id} data-machine-id={machine.id}>
+<div class="row" out:collapseRow|global={() => !owner.threads.some(entry => entry.id === thread.id)} class:reason={reason !== undefined} class:tiled={tile !== undefined} class:two-marks={tile !== undefined && bot !== null} data-row-card={reason !== undefined ? '' : undefined} data-testid="mobile-row" data-thread-id={thread.id} data-machine-id={machine.id}>
   <!-- Under the row, for a finger that slides it left; the long press offers the same to everyone else. -->
   {#if pin || archive}
     <div class="swipe-actions" data-swipe-actions aria-hidden="true">
@@ -174,11 +149,9 @@
       {#if reason !== undefined}
         <span class="title-line" data-row-title>{#if !feedKind && form !== null}<span class="lone-mark"><ThreadState {thread} {now} subagents={rowAsks(owner, thread.id)} {away} mark /></span>{/if}<ThreadHeadline {owner} {thread} offline={away} ask={why} /></span>
       {:else}
-        <ThreadHeadline {owner} {thread} now={narrow ? undefined : now} tile={compact && where === undefined ? project : undefined} showProvider={bot !== null} offline={away}
-          at={narrow ? undefined : rowAt} />
+        <ThreadHeadline {owner} {thread} {now} {tile} showProvider={bot !== null} offline={away} />
       {/if}
       {#if listLine}<span class="meta meta-room" aria-hidden="true"><span class="ui-label">&nbsp;</span></span>{/if}
-      {#if narrow && branch && branchOpen}<span class="meta meta-room" aria-hidden="true"><span class="ui-label">&nbsp;</span></span>{/if}
     </button>
     {#if showWork}
       <Deferred part={showWork} quiet>
@@ -187,10 +160,8 @@
         {/snippet}
       </Deferred>
     {/if}
-    <!-- A list row's place line over the room kept for it: the pull request's link cannot sit inside the row's button. -->
-    {#if listLine}<div class="list-meta" class:branch-open={narrow && !!branch && branchOpen}>{@render placeLine()}
-      {#if narrow && branch && branchOpen}<span class="branch-line" id="{thread.id}-branch" data-testid="thread-branch"><GitBranch size={12} aria-hidden="true" /><span class="ui-label">{branch}</span></span>{/if}
-    </div>{/if}
+    <!-- A list row's line over the room kept for it: the pull request's link cannot sit inside the row's button. -->
+    {#if listLine}<div class="list-meta" class:led-by-bot={named !== null}><ThreadRowMeta {thread} {project} bot={named} attention={kind === 'waiting'} {place} {where} named offline={chip} {snoozed} {pullRequest} /></div>{/if}
     {#if reason !== undefined && (ask || operation || helpers.length > 0)}
       <!-- What is decided on, whole up to four lines and behind "Show all" past them (ClampText.svelte), then the
            sub-agents asking the same; outside the row's button, since the fold is a button of its own. -->
@@ -240,7 +211,6 @@
   /* The line under the title, in the list's quiet ink, from the title's edge: where the row lives, or a sub-agent
      that asks the same. */
   .meta, .why { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--text-sm); line-height: 1.4; color: var(--color-muted-foreground); }
-  .tiled .meta { margin-left: 26px; }
   /* Activity's content under the title's button, on its edge. */
   .detail { display: flex; flex-direction: column; gap: 6px; padding: 0 12px 10px 31px; margin-top: -4px; }
   /* Activity's title line, on the kind word's edge (the glyph's 13 px and its 6 px gap, ActivityKind.svelte). */
@@ -261,25 +231,23 @@
   .meta .where > .ui-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   /* The room the list row's place line takes in its button, and the line laid over it inside the button's 1 px border and padding. */
   .meta-room { visibility: hidden; }
-  .list-meta { position: absolute; left: 13px; right: 13px; bottom: var(--list-inset, 10px); pointer-events: none; }
-  /* Narrow: the state, its word and the time first on the line under the title, whole; the place takes what is left. */
-  .state-line { display: flex; flex: none; align-items: center; gap: 6px; white-space: nowrap; }
-  .state-line .at { color: var(--color-subtle); font-variant-numeric: tabular-nums; }
-  .state-line :global(.when) { font-size: var(--text-sm); }
-  /* The branch's mark at the line's end, a finger's target over the line: it unfolds the branch's name under it. */
-  .branch-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 28px; margin: -6px -8px -6px auto;
-    padding: 0; color: var(--color-muted-foreground); pointer-events: auto; }
-  .branch-mark[aria-expanded='true'] { color: var(--color-foreground); }
-  .list-meta.branch-open { display: flex; flex-direction: column; gap: 4px; }
-  .branch-line { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: var(--text-sm); line-height: 1.4; color: var(--color-muted-foreground); }
-  .branch-line .ui-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Under the title's own edge, past what the headline draws before it, as on the desktop: the provider's mark (14 px),
+     the project's tile (16 px), or both, each with the headline's gap; a mochi's pill under the mark. */
+  .row { --mark-gap: 10px; --marks: calc(14px + var(--mark-gap)); }
+  .row.tiled { --marks: calc(16px + var(--mark-gap)); }
+  .row.two-marks { --marks: calc(16px + 14px + 2 * var(--mark-gap)); }
+  .list-meta { position: absolute; left: calc(13px + var(--marks)); right: 13px; bottom: var(--list-inset, 10px); font-size: var(--text-sm); line-height: 1.4; pointer-events: none; }
+  .list-meta.led-by-bot { left: 13px; }
+  /* The pull request's number takes a finger from the title's lower edge (the row's 4 px gap and 1 px border above it)
+     to the row's own: a tap on the title is always the conversation's. */
+  .list-meta :global(.pr-link) { position: relative; }
+  .list-meta :global(.pr-link)::before { content: ''; position: absolute; inset: -5px auto calc(-1 * var(--list-inset, 10px)) 50%; width: max(100%, var(--touch-target)); translate: -50% 0; }
   /* "Offline" when nothing above says it: MachinePlace's state mark, alone. */
   .where > :global(.offline-chip) { font-size: var(--text-xs); line-height: 1.5; }
   /* Activity's since when, last on the place line: the title keeps its line whole. */
   .meta .since { flex: none; color: var(--color-subtle); font-variant-numeric: tabular-nums; }
   .thread :global(.headline > .when) { font-size: var(--text-sm); }
   .thread :global(.headline > .when:not(.state)) { font-weight: 400; }
-  .thread :global(.headline > .at) { font-size: var(--text-sm); }
   /* A sub-agent's line: one line under the content; its thread holds the whole. */
   .why .text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* The pair follows what it answers, right-aligned on the row's edge as on the desktop: the title keeps the row's
@@ -287,7 +255,7 @@
   .verbs { padding: 0 12px 10px; margin-top: -2px; }
   /* The ring every row draws, inside the box: the list's edge would clip one outside it. */
   .thread:focus-visible { outline-offset: -2px; }
-  .thread :global(.headline) { --headline-line: 22px; gap: 10px; align-items: flex-start; }
+  .thread :global(.headline) { --headline-line: 22px; gap: var(--mark-gap); align-items: flex-start; }
   /* A phone reads every title at full ink: the mark says which rows need the user. Two lines of it before the
      ellipsis in the lists; Activity's are whole, since the row is about them. */
   .thread :global(.headline .title) { color: var(--color-foreground); font-weight: 400; }

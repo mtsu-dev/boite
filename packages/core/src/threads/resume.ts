@@ -4,7 +4,7 @@ import { plannedFileReference } from '../attachments.ts';
 import { historyHasImages, switchBackImages } from '../continuation.ts';
 import { childMayRetry } from '../delegation/interruption.ts';
 import { stageComposerResult } from '../delegation/composer-results.ts';
-import { LIMIT_RESUME_REQUEST } from '../delegation/restart-cut.ts';
+import { CARRY_ON_REQUEST, LIMIT_RESUME_REQUEST } from '../delegation/restart-cut.ts';
 import { confirmQuotaResume, PARENT_REFUSED_RESUME, quotaResumeAssignment } from '../delegation/quota-resume.ts';
 import type { ParentLink } from '../delegation/remote-wire.ts';
 import { messageOf, refused } from '../errors.ts';
@@ -783,7 +783,7 @@ function failedRecovery(thread: ThreadSummary, source: Turn | null): ThreadRecov
 }
 
 function requestId(turnId: TurnId, limit: boolean): string {
-  return `${limit ? LIMIT_RESUME_REQUEST : 'auto-continue_'}${turnId}`;
+  return `${limit ? LIMIT_RESUME_REQUEST : CARRY_ON_REQUEST}${turnId}`;
 }
 
 function manualRequestId(turnId: TurnId): string { return `manual-resume_${turnId}`; }

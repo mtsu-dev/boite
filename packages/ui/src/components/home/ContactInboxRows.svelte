@@ -33,7 +33,7 @@
    * unread; the decision pair beside the head or under it all (DecisionActions.svelte):
    * Refuse outlined, Accept or Deliver solid. Identical asks are one request received more than once
    * (lib/contact-inbox.ts): one row titled as one ask ("Chris asks"), its copies folded into one quiet line under
-   * the text ("Sent 2 times: on Builder Sep 5, on studio 3h"), which opens on each copy's line (the contact's thread
+   * the text ("Sent 2 times: Builder · Sep 5, studio · 3h"), which opens on each copy's line (the contact's thread
    * it came from, where and when); Accept and Refuse settle every copy. Only what waits for the owner shows
    * (lib/contacts.svelte.ts `waitsForOwner`), as on the toast that counts it; on a request for a thread the
    * Contacts bot settles, Accept lets the bot put the threads in touch, shares no project and has no project menu.
@@ -64,7 +64,7 @@
   function fold(key: string) { unfolded = unfolded.includes(key) ? unfolded.filter(entry => entry !== key) : [...unfolded, key]; }
   /** The folded copies in one line: where each arrived (among several machines) and when. */
   function copiesLine(same: Row[]): string {
-    const list = same.map(copy => several ? `${fill(strings.connection.onMachine, { name: copy.machine.label })} ${ago(copy.createdAt, minuteClock.now)}` : ago(copy.createdAt, minuteClock.now));
+    const list = same.map(copy => several ? `${copy.machine.label} · ${ago(copy.createdAt, minuteClock.now)}` : ago(copy.createdAt, minuteClock.now));
     return fill(labels.copies, { count: String(same.length), list: list.join(', ') });
   }
 
@@ -132,7 +132,7 @@
         <!-- A letter received more than once says how many times beside who writes; a request says it on its fold line. -->
         {#if same.length > 1 && row.letter}<span class="times" data-testid="activity-contact-count" data-count={same.length}>{fill(labels.sentTimes, { count: String(same.length) })}</span>{/if}
       </p>
-      <p class="place">{#if several}<MachinePlace host={hostMark(row.machine.label)} />{/if}<time class="ui-label" datetime={new Date(row.createdAt).toISOString()}>{ago(row.createdAt, minuteClock.now)}</time></p>
+      <p class="place">{#if several}<MachinePlace host={hostMark(row.machine, 'ready')} />{/if}<time class="ui-label" datetime={new Date(row.createdAt).toISOString()}>{ago(row.createdAt, minuteClock.now)}</time></p>
     </div>
     <div class="content">
       <ClampText {text} testid="activity-contact-text" />
@@ -145,7 +145,7 @@
         <ul class="copies" data-testid="activity-contact-copies">
           {#each same as copy (copy.key)}
             {@const from = copy.request!.from}
-            <li class="copy" data-testid="activity-contact-copy"><span class="from">{from.project ? fill(labels.from, { thread: from.title, project: from.project }) : from.title}</span>{#if several}<MachinePlace host={hostMark(copy.machine.label)} />{/if}<time datetime={new Date(copy.createdAt).toISOString()}>{ago(copy.createdAt, minuteClock.now)}</time></li>
+            <li class="copy" data-testid="activity-contact-copy"><span class="from">{from.project ? fill(labels.from, { thread: from.title, project: from.project }) : from.title}</span>{#if several}<MachinePlace host={hostMark(copy.machine, 'ready')} />{/if}<time datetime={new Date(copy.createdAt).toISOString()}>{ago(copy.createdAt, minuteClock.now)}</time></li>
           {/each}
         </ul>
         {/if}

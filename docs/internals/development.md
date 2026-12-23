@@ -358,15 +358,19 @@ or **retires** it (folder only, the branch keeps every commit and
   when removed, so a process with an open directory handle can still leave a
   file that stops cleanup. Boite restores that checkout, or recovers the
   recorded move on the next open after a crash. Once Git has removed its
-  registration, Boite moves each candidate to a private directory and
-  compares it byte for byte with the content Git checks out from the recorded
-  commit with Git's built-in conversions, including line endings. Paths with
-  a filter attribute keep their captured bytes because external filters can
-  produce different output at the original checkout path. Regular files also
+  registration, Boite moves each candidate to a private directory and hashes
+  it: a file whose bytes are the blob the recorded commit holds at that path is
+  safe. Git first reads every blob of that commit: a file whose blob is missing
+  stays, and a damaged one keeps the whole copy. Any other file is compared byte
+  for byte with the content Git checks out from that commit with Git's built-in
+  conversions, including line endings, in a folder beside `saved`: a Git
+  confined to its repository cannot write to the system's temporary folder.
+  Paths with a filter attribute keep such bytes because external filters can
+  produce different output at the original checkout path. Converted files also
   stay when the original Git config or attribute sources cannot be established
   in the comparison, such as with checkout-specific config, conditional
   includes or a custom attributes file. Boite discards a regular file only
-  while the filesystem excludes writers and the comparison succeeds. A file
+  while the filesystem excludes writers and the file matches. A file
   that stays open for writing can still receive edits after cleanup returns.
   Files with differences, open writers or unverifiable contents remain in
   the sibling directory's `saved` folder. If the original name is already
@@ -549,8 +553,7 @@ It moves running, queued and background work to a collapsed section above Done
 in Recent and behind each project's working counter in Projects. Turning it
 off keeps those conversations in the main list in both views.
 Pins, unsent drafts, failures and requests for
-the user's answer remain visible. Phone search temporarily shows matching
-working conversations in the main list. Keyboard thread shortcuts follow the
+the user's answer remain visible. Keyboard thread shortcuts follow the
 expanded rows in their displayed order. Merged-PR archiving feeds Done through
 the core check below; its PR link, `#428 merged`, appears under the completed title
 and opens the pull request. A done or archived row reads like a thread row
@@ -594,8 +597,7 @@ session; the next launch starts from the table again.
 Group inactive projects, in settings and the Display options panel, can be disabled
 to keep every project but the Working ones as open cards, in their normal order. Both grouping preferences persist on
 the device. Expansion follows the owning project between desktop and phone for
-the current session. Phone search exposes matching
-working conversations even when their counter is closed.
+the current session.
 Recent project order uses the latest user message among live conversations,
 including imported history. Removing or moving the newest conversation lowers
 the project; empty projects follow those with conversations. A selected project

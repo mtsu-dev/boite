@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { OPEN_AGENT_DEFAULTS, testBuildVersion, type RpcEvents, type Settings } from '@boite/contracts';
+import { OPEN_AGENT_DEFAULTS, testBuildVersion, type RpcEvents, type Settings, type Turn } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import type { CoreClient } from '../src/client.ts';
 import { Core, CORE_VERSION, type CoreOptions } from '../src/core.ts';
@@ -183,6 +183,17 @@ export async function echoThread(
   return { threadId: thread.id, accountId: account.id };
 }
 
+/** The turn another agent's letter opens on a thread at rest. */
+export async function letterTurn(harness: TestCore, from: string, to: string, text: string): Promise<Turn> {
+  const { coordination, journal } = harness.core;
+  for (const id of [from, to]) coordination.configure(id, { mode: 'brief', resources: '', remote: false, paused: false });
+  const before = new Set(journal.listTurns(to).map(turn => turn.id));
+  await coordination.send({ threadId: from, to: coordination.get(to).self, text, requestId: crypto.randomUUID() });
+  const opened = () => journal.listTurns(to).find(turn => turn.execution?.operation === 'coordination' && !before.has(turn.id));
+  await waitFor(() => opened() !== undefined);
+  return opened()!;
+}
+
 /** A new client on an echo thread it already follows, the opening of many echo tests. */
 export async function openEchoThread(harness: TestCore): Promise<{ client: CoreClient; threadId: string }> {
   const client = await harness.connect();
@@ -308,21 +319,34 @@ export async function quietAgent(client: { call: Awaited<ReturnType<TestCore['co
  * journal. Returns the SQL seen so far; the wrapper is undone with the core.
  */
 export function fullScans(h: TestCore, table: 'messages' | 'turns'): () => string[] {
+  return recordPlans(h, table, plan => plan.some(step => new RegExp(`^SCAN ${table}\\b`).test(step.detail)));
+}
+
+/** The same for a query that reads every row it matches to sort them, before it gives the first: a `LIMIT` saves nothing there. */
+export function wholeSorts(h: TestCore, table: 'messages' | 'turns'): () => string[] {
+  const read = new RegExp(`^(?:SCAN|SEARCH) ${table}\\b`);
+  return recordPlans(h, table, plan => plan.some(sort => sort.detail.startsWith('USE TEMP B-TREE FOR ORDER BY') && plan.some(step => step.parent === sort.parent && read.test(step.detail))));
+}
+
+interface PlanStep { parent: number; detail: string }
+
+function recordPlans(h: TestCore, table: 'messages' | 'turns', found: (plan: PlanStep[]) => boolean): () => string[] {
   const db = h.core.journal.db;
-  const query = db.query.bind(db);
-  const scans = new Set<string>();
-  db.query = ((sql: string) => {
+  const query = db.query.bind(db), prepare = db.prepare.bind(db);
+  const seen = new Set<string>();
+  const record = (sql: string): void => {
     if (new RegExp(`\\b${table}\\b`).test(sql) && !/^\s*EXPLAIN/i.test(sql)) {
       // `?1` may repeat: it takes one value.
       const numbered = (sql.match(/\?(\d+)/g) ?? []).map(ref => Number(ref.slice(1)));
       const params = Array<string>(numbered.length > 0 ? Math.max(...numbered) : sql.split('?').length - 1).fill('x');
-      let plan: string[] = [];
+      let plan: PlanStep[] = [];
       // Its own statement, finalized at once: a cached one left open fails the caller's savepoint.
-      const explain = db.prepare(`EXPLAIN QUERY PLAN ${sql}`);
-      try { plan = (explain.all(...params) as { detail: string }[]).map(row => row.detail); } catch { /* named parameters: not judged */ } finally { explain.finalize(); }
-      if (plan.some(detail => new RegExp(`^SCAN ${table}\\b`).test(detail))) scans.add(sql.replace(/\s+/g, ' ').trim());
+      const explain = prepare(`EXPLAIN QUERY PLAN ${sql}`);
+      try { plan = explain.all(...params) as PlanStep[]; } catch { /* named parameters: not judged */ } finally { explain.finalize(); }
+      if (found(plan)) seen.add(sql.replace(/\s+/g, ' ').trim());
     }
-    return query(sql);
-  }) as typeof db.query;
-  return () => [...scans];
+  };
+  db.query = ((sql: string) => { record(sql); return query(sql); }) as typeof db.query;
+  db.prepare = ((sql: string, ...rest: []) => { record(sql); return prepare(sql, ...rest); }) as typeof db.prepare;
+  return () => [...seen];
 }

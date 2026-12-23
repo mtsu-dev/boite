@@ -19,10 +19,19 @@ const PERSIST_SHARE = 20;
 const PERSIST_MAX_MS = 5_000;
 /**
  * Between whole-row writes, a streaming message's changed parts go to
- * `streaming_parts`; its row is written whole at least this often, so a raw
- * SQL reader of `messages.parts` lags by at most this much.
+ * `streaming_parts`; its row is written whole this often, so a raw SQL reader
+ * of `messages.parts` lags by about this much.
  */
 const ROW_WRITE_MS = 30_000;
+/**
+ * A whole row costs far more than its bytes: SQLite walks every page of the old
+ * one to free it, on this thread. A row of 16 MiB on a busy disk took 40 s, so
+ * a slow one waits longer: writing it takes at most 1/ROW_WRITE_SHARE of the time.
+ */
+const ROW_WRITE_SHARE = 1_000;
+const ROW_WRITE_MAX_MS = 10 * 60_000;
+/** A commit that spent this long on whole rows leaves the others for the next: after a stall they are all due at once. */
+const ROW_PASS_MS = 50;
 const EMPTY_TEXT = JSON.stringify({ type: 'text', text: '' });
 const UPSERT_SIDE = `INSERT INTO streaming_parts (message_id, part_index, thread_id, json) VALUES (?, ?, ?, ?)
   ON CONFLICT (message_id, part_index) DO UPDATE SET json = excluded.json`;
@@ -69,14 +78,16 @@ interface OpenMessage {
   side: boolean;
   /** When the row was last written whole, from `Date.now()`. */
   rowAt: number;
+  /** How long until it is written whole again, from what the last such write took. */
+  rowEvery: number;
 }
 
 /**
  * The streaming write path: text deltas coalesced for 16 ms, and the parts of
  * each message still streaming held in memory. A timer writes the parts that
  * changed to `streaming_parts`, one row per part, and the message row is
- * written whole when the message is let go, every 30 seconds while it streams,
- * and at close. A long turn's row of hundreds of KiB is no longer rewritten
+ * written whole when the message is let go, every 30 seconds while it streams
+ * (less often for a row slow to write), and at close. A long turn's row of hundreds of KiB is no longer rewritten
  * twice a second to add a few words. Reads overlay held messages onto their
  * selected rows without writing.
  */
@@ -91,14 +102,18 @@ export class StreamBuffer {
   readonly #db: Database;
   readonly #journal: Pick<Journal, 'isClosed' | 'markNativeAgents'> & { readonly checkpoints?: Journal['checkpoints'] };
   readonly #onError: (message: string) => void;
+  /** Told what a pass over the open rows took. */
+  readonly #timed: (label: string, ms: number) => void;
   constructor(
     db: Database,
     journal: Pick<Journal, 'isClosed' | 'markNativeAgents'> & { readonly checkpoints?: Journal['checkpoints'] },
     onError: (message: string) => void,
+    timed: (label: string, ms: number) => void = () => {},
   ) {
     this.#db = db;
     this.#journal = journal;
     this.#onError = onError;
+    this.#timed = timed;
   }
 
   appendDelta(threadId: string, messageId: string, partIndex: number, text: string): void {
@@ -166,12 +181,18 @@ export class StreamBuffer {
     const nested = this.#db.inTransaction;
     const started = performance.now();
     const now = Date.now();
-    const written: [OpenMessage, (string | undefined)[], boolean][] = [];
+    // Each entry with its parts as committed, and what its whole row took when that was written.
+    const written: [OpenMessage, (string | undefined)[], number | null][] = [];
     let committed = null as (() => void) | null;
+    let rowsMs = 0;
     this.#db.transaction(() => {
       for (const entry of dirty) {
-        if (now - entry.rowAt >= ROW_WRITE_MS) {
-          written.push([entry, this.#writeRow(entry), true]);
+        if (now - entry.rowAt >= entry.rowEvery && rowsMs < ROW_PASS_MS) {
+          const at = performance.now();
+          const row = this.#writeRow(entry);
+          const took = performance.now() - at;
+          rowsMs += took;
+          written.push([entry, row, took]);
           continue;
         }
         const json = [...entry.json];
@@ -182,7 +203,7 @@ export class StreamBuffer {
           runWrite(this.#db, UPSERT_SIDE, id, index, threadId, json[index]);
         });
         if (entry.searchDirty) refreshStreamMessageSearch(this.#db, id, searchableMessageText(entry.message));
-        written.push([entry, json, false]);
+        written.push([entry, json, null]);
       }
       if (hook !== null) committed = hook.write();
     })();
@@ -193,14 +214,17 @@ export class StreamBuffer {
     committed?.();
     this.#journal.checkpoints?.noteActivity();
     // Clean only once committed: a rolled-back write stays dirty for the next try.
-    for (const [entry, json, whole] of written) {
+    for (const [entry, json, rowMs] of written) {
       entry.dirty = false;
       entry.searchDirty = false;
       entry.json = json;
-      entry.side = !whole;
-      if (whole) entry.rowAt = now;
+      entry.side = rowMs === null;
+      if (rowMs === null) continue;
+      entry.rowAt = now;
+      entry.rowEvery = Math.min(ROW_WRITE_MAX_MS, Math.max(ROW_WRITE_MS, Math.round(rowMs * ROW_WRITE_SHARE)));
     }
     const elapsed = performance.now() - started;
+    this.#timed('streamed message write', elapsed);
     this.#persistDelay = Math.min(PERSIST_MAX_MS, Math.max(PERSIST_MS, Math.round(elapsed * PERSIST_SHARE)));
   }
 
@@ -223,7 +247,7 @@ export class StreamBuffer {
   track(message: Message): string {
     this.#db.query('DELETE FROM streaming_parts WHERE message_id = ?').run(message.id);
     const json = storeParts(this.#db, message);
-    if (message.state === 'streaming') this.#open.set(message.id, { message: { ...message, parts: [...message.parts] }, dirty: false, json, side: false, rowAt: Date.now() });
+    if (message.state === 'streaming') this.#open.set(message.id, { message: { ...message, parts: [...message.parts] }, dirty: false, json, side: false, rowAt: Date.now(), rowEvery: ROW_WRITE_MS });
     else this.#open.delete(message.id);
     return `[${json.join(',')}]`;
   }

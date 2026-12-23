@@ -3,6 +3,7 @@ import type { StreamCdp } from '../src/browser/frames.ts';
 import {
   motionScale, PushStream, SCREENCAST_ACK_PACE_MS, SCREENCAST_DRIVEN_MS, SCREENCAST_DRIVEN_PACE_MS, SCREENCAST_MOTION_MIN_WIDTH, SCREENCAST_SETTLE_MS, StreamWire, VIEWER_OUTPUT_LIMIT, type Picture,
 } from '../src/browser/push-stream.ts';
+import { RemoteDrive } from '../src/browser/remote-drive.ts';
 import { jpegSize } from '../src/browser/shrink.ts';
 import { thrown } from './settle.ts';
 
@@ -24,8 +25,8 @@ function fakeCdp() {
   };
   return {
     cdp, sent,
-    /** Chromium draws a picture. */
-    draw() { const sessionId = ++frames; for (const listener of listeners) listener({ data: JPEG, sessionId }, 'viewer'); return sessionId; },
+    /** Chromium draws a picture, of `params.data` on the surface `params.metadata` announces when given. */
+    draw(params: Record<string, unknown> = {}) { const sessionId = ++frames; for (const listener of listeners) listener({ data: JPEG, ...params, sessionId }, 'viewer'); return sessionId; },
     of: (method: string) => sent.filter(one => one.method === method),
     get listening() { return listeners.size; },
   };
@@ -273,4 +274,100 @@ test('one picture is on the wire at a time and only the newest waits behind it',
   wire.close();
   expect(acked).toEqual(['b', 'c', 'a', 'd', 'e']);
   expect(written).toEqual(['a', 'd']);
+});
+
+test.each([
+  ['the renderer died with its screencast', 'restart'],
+  ['the page changed and its screencast was started again', 'stale'],
+] as const)('a viewer that holds a frame is not told the page is unchanged by a screencast that drew nothing yet: %s', async (_when, change) => {
+  const chromium = fakeCdp();
+  const tab = { id: 'tab', targetId: 'target', threadId: 'thread', url: 'http://page/', engine: { cdp: chromium.cdp, hosted: false }, viewport: null, sizing: 'free', frame: null, sleep: {} };
+  const drive = new RemoteDrive({
+    require: () => ({ archived: false }), tabOf: () => tab, use: (_tab: unknown, run: () => unknown) => run(),
+    evaluate: async () => ({ width: 800, height: 600, title: 'Page', href: tab.url, origin: 1, dpr: 1 }),
+  } as unknown as ConstructorParameters<typeof RemoteDrive>[0]);
+  const connection = { id: 'viewer', subscriptions: new Set(['thread']) } as unknown as Parameters<RemoteDrive['remoteFrame']>[1];
+  const starts = () => chromium.of('Page.startScreencast').length;
+  /** Asks for a frame, and lets Chromium draw at the start of a screencast it answers. */
+  const pull = async (answered: number, after?: string) => {
+    let done = false;
+    const answer = drive.remoteFrame({ threadId: 'thread', tabId: 'tab', ...(after === undefined ? {} : { after }) }, connection).finally(() => { done = true; });
+    while (starts() < answered && !done) await settle();
+    chromium.draw();
+    return answer;
+  };
+  const first = await pull(1);
+  // Chromium sends nothing for the next screencast, until it is started once more.
+  drive[change](tab as unknown as Parameters<RemoteDrive['restart']>[0]);
+  await Bun.sleep(130);
+  try {
+    const next = await pull(3, first.id);
+    expect(next).not.toHaveProperty('unchanged');
+    expect(next).toMatchObject({ base64: JPEG, width: 800 });
+    expect(next.id).not.toBe(first.id);
+  } finally { drive.dropTab('tab'); }
+}, 20_000);
+
+/** A page fitted to 984 by 1458, whose pictures Chromium announces on that surface whatever their own size. */
+function fittedPage() {
+  const chromium = fakeCdp(), sized: unknown[] = [], viewport = { width: 984, height: 1458 };
+  const tab = {
+    id: 'tab', targetId: 'target', threadId: 'thread', url: 'http://page/', engine: { cdp: chromium.cdp, hosted: false }, viewport, sizing: 'fit', frame: null, sleep: {},
+    page: { send: async (_method: string, params: unknown) => { sized.push(params); } },
+  };
+  const drive = new RemoteDrive({
+    require: () => ({ archived: false }), tabOf: () => tab, use: (_tab: unknown, run: () => unknown) => run(), screen: (_tab: unknown, run: () => unknown) => run(),
+    evaluate: async () => ({ ...viewport, title: 'Page', href: tab.url, origin: 1, dpr: 1 }),
+  } as unknown as ConstructorParameters<typeof RemoteDrive>[0]);
+  const connection = { id: 'viewer', subscriptions: new Set(['thread']) } as unknown as Parameters<RemoteDrive['remoteStream']>[1];
+  const draw = (width: number, height: number) => chromium.draw({
+    data: Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3, 0]).toString('base64'),
+    metadata: { deviceWidth: viewport.width, deviceHeight: viewport.height },
+  });
+  return { chromium, drive, connection, viewport, sized, draw };
+}
+
+const until = async (done: () => boolean) => { for (const end = Date.now() + 3000; !done() && Date.now() < end;) await settle(); };
+
+test('a pulled frame waits past the pictures of another shape than the surface Chromium announces', async () => {
+  const { chromium, drive, connection, viewport, sized, draw } = fittedPage();
+  let answered = false;
+  const answer = drive.remoteFrame({ threadId: 'thread', tabId: 'tab', maxWidth: 492 }, connection).finally(() => { answered = true; });
+  try {
+    await until(() => chromium.of('Page.startScreencast').length === 1);
+    // The browser window's 1280 by 713, once before the page gets its size back and once after.
+    draw(492, 274);
+    await until(() => sized.length === 1);
+    await Bun.sleep(20);
+    draw(492, 274);
+    await Bun.sleep(20);
+    expect(answered).toBe(false);
+    draw(492, 729);
+    const frame = await answer;
+    if (!('base64' in frame)) throw new Error('expected a frame');
+    expect(jpegSize(Buffer.from(frame.base64, 'base64'))).toEqual({ width: 492, height: 729 });
+    expect(sized).toEqual([expect.objectContaining(viewport)]);
+  } finally { drive.dropTab('tab'); }
+});
+
+test('a picture of another shape than the surface Chromium announces is not shown: the page is sized again and a still follows', async () => {
+  const { drive, connection, viewport, sized, draw } = fittedPage(), shown: string[] = [];
+  const answer = drive.remoteStream({ threadId: 'thread', tabId: 'tab', maxWidth: 492 }, connection);
+  if (!('path' in answer)) throw new Error('expected a stream');
+  const socket = drive.openStream(answer.path.split('/').at(-1)!, {
+    text() {}, buffered: () => 0, close() {}, drop() {},
+    binary(bytes) { const size = jpegSize(bytes); shown.push(size ? `${size.width}x${size.height}` : Buffer.from(bytes).toString()); queueMicrotask(() => socket?.message('{"type":"ack"}')); },
+  });
+  try {
+    await until(() => shown.length === 1);
+    draw(492, 729);
+    await until(() => shown.length === 2);
+    expect(shown).toEqual(['still', '492x729']);
+    // Past the still that settles a burst: the one that comes now is the repair's.
+    await Bun.sleep(SCREENCAST_SETTLE_MS + 50);
+    draw(492, 274);
+    await until(() => shown.length === 3);
+    expect(shown).toEqual(['still', '492x729', 'still']);
+    expect(sized).toEqual([expect.objectContaining(viewport)]);
+  } finally { socket?.closed(); }
 });

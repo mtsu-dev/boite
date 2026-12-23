@@ -67,10 +67,10 @@ test('queued prompts keep their thread, and browser project and account actions 
 
     await page.send('Emulation.setDeviceMetricsOverride', { width: 420, height: 860, deviceScaleFactor: 1, mobile: true });
     await mobileAction(page, 'mobile-conversations');
-    // Adding a project sits in the thread list's display menu, the header's one menu beside the search.
-    await page.click(selector('mobile-grouping-options'));
-    await page.waitFor('document.querySelector("[data-testid=mobile-grouping-options-menu] [data-testid=add-project]")');
-    await page.click('[data-testid=mobile-grouping-options-menu] [data-testid=add-project]');
+    // Adding a project sits in the thread list's New menu, under the new thread.
+    await page.click(selector('mobile-new'));
+    await page.waitFor('document.querySelector("[data-testid=mobile-new-project]")');
+    await page.click('[data-testid=mobile-new-project]');
     await page.waitFor('document.querySelector("[data-testid=project-path]")');
     await page.screenshot(join(artifacts, 'phone-add-project.png'));
     const directory = join(core.dataDir, 'second-project');

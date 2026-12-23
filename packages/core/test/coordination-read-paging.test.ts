@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { fitTranscript, TRANSCRIPT_READ_BUDGET, type AgentAddress, type AgentTranscript, type Turn } from '@boite/contracts';
-import { echoThread, startTestCore, type TestCore } from './harness.ts';
+import { echoThread, startTestCore, wholeSorts, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 import { resultPageOf } from '../src/delegation/results.ts';
 import { remoteTranscript } from '../src/coordination-lookup.ts';
@@ -63,6 +63,19 @@ test('a default read carries a 500-character preview of each entry, and every cu
   expect(await thrown(h.core.coordination.read(a, target, undefined, undefined, page.entries[0]!.id, 40_100))).toThrow('offset: expected 0 to');
   expect(await thrown(h.core.coordination.read(a, target, undefined, undefined, 'no-such-entry'))).toThrow('not an entry of this thread');
   expect(await thrown(h.core.coordination.read(a, target, undefined, undefined, undefined, 5))).toThrow('offset: expected a nonnegative integer beside entry');
+});
+
+test('a page reads the newest messages alone, not the thread they end', async () => {
+  const { h, a, b } = await setup();
+  for (let index = 0; index < 40; index += 1) say(h, b, `entry ${index}`, 1000 + index);
+  const target = h.core.coordination.get(b).self;
+  const sorts = wholeSorts(h, 'messages');
+  const newest = await h.core.coordination.read(a, target);
+  expect(newest.entries.map(entry => entry.text)).toEqual(Array.from({ length: 10 }, (_, index) => `entry ${30 + index}`));
+  const first = await h.core.coordination.read(a, target, 30, newest.entries[0]!.at);
+  expect(first.entries.map(entry => entry.text)).toEqual(Array.from({ length: 30 }, (_, index) => `entry ${index}`));
+  expect([newest.more, first.more]).toEqual([true, false]);
+  expect(sorts()).toEqual([]);
 });
 
 test('a page stops at the size budget with its newest entries, and the cursor at the cut reaches the rest', async () => {

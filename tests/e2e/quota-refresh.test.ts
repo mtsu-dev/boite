@@ -43,7 +43,8 @@ test('limits identify the owning machine in the desktop glance and desktop and p
       }
       await workspace.select(remote.store, 't-trace');
     })()`);
-    const scope = '[data-testid="quota-machine-scope"]';
+    // The side panel says whose limits it lists; a settings page's header does, with the picker in it.
+    const scope = width === 1280 ? '[data-testid="quota-machine-scope"]' : '[data-testid="mobile-settings-page-scope"]';
     if (width === 1280) {
       const trigger = '[data-testid=nav-limits]';
       const machines = '[data-testid=machine-status]';
@@ -107,24 +108,23 @@ test('limits identify the owning machine in the desktop glance and desktop and p
       await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
       await page.waitFor(`document.activeElement.matches('${trigger}') && document.activeElement.getAttribute('aria-expanded') === 'false'`);
       await page.click(trigger);
+      await page.waitFor(`document.querySelector('${scope}')?.dataset.remote === 'true'`);
     }
     else {
       // Settings open on this computer whatever machine the open thread runs on; the picker reaches the thread's.
       await openSettings(page);
       await openLimitsTab(page);
-      await page.waitFor(`document.querySelector('${scope}')?.dataset.remote === 'false'`);
-      expect((await page.text(scope)).trim()).toContain('studio');
+      await page.waitFor(`document.querySelector('${scope}')?.textContent.includes('studio')`);
       await page.click('[data-testid=settings-machine]');
       await page.waitFor(`document.querySelector('[data-testid=settings-machine-menu] [data-value="http://builder.test"]')`);
       await page.click('[data-testid=settings-machine-menu] [data-value="http://builder.test"]');
       // From here, every reading belongs to the picked machine.
-      await page.waitFor(`document.querySelector('${scope}')?.dataset.remote === 'true'`);
+      await page.waitFor(`document.querySelector('${scope}')?.textContent.includes('Builder') && !document.querySelector('[data-testid=settings-machine-menu]')`);
       await page.evaluate('globalThis.quotaScopeCalls = []');
     }
-    await page.waitFor(`document.querySelector('${scope}')?.dataset.remote === 'true'`);
     expect((await page.text(scope)).trim()).toBe('Account limits for Builder');
-    // Machine context replaces the heading instead of repeating it below.
-    expect(await page.evaluate(`document.querySelectorAll('${scope}').length === 1 && !!document.querySelector('${scope}')?.closest('h1, h2')?.getClientRects().length`)).toBe(true);
+    // Machine context is said once: in the side panel's heading, or on the line under the page's title.
+    expect(await page.evaluate(`document.querySelectorAll('${scope}').length === 1 && !!document.querySelector('${scope}')?.closest('h1, h2, header')?.getClientRects().length`)).toBe(true);
     const refresh = width === 1280 ? 'limits-glance-refresh' : 'limits-refresh';
     await page.click(`[data-testid="${refresh}"]`);
     await page.waitFor(`document.querySelector('[data-testid="${refresh}"]')?.getAttribute('aria-busy') === 'false'`);
@@ -134,12 +134,10 @@ test('limits identify the owning machine in the desktop glance and desktop and p
       await page.click('[data-testid="limits-glance-page"]');
     }
     await page.waitFor(`document.querySelector('[data-testid="limits-page"]')`);
-    // The desktop header names the machine in its picker. The phone names it in the title.
-    const heading = width === 1280 ? '[data-testid="settings-scope"]' : '[data-testid="mobile-settings-header"] h1';
-    if (width === 1280) {
-      expect((await page.text('[data-testid="settings-crumb"] h1')).trim()).toBe('Limits');
-      expect((await page.text(heading)).trim()).toBe('Agent settings apply on Builder');
-    } else expect((await page.text(heading)).trim()).toBe('Account limits for Builder');
+    // Both headers name the machine in their picker, beside the page's title.
+    const heading = width === 1280 ? '[data-testid="settings-scope"]' : scope;
+    expect((await page.text(width === 1280 ? '[data-testid="settings-crumb"] h1' : '[data-testid="mobile-settings-header"] h1')).trim()).toBe('Limits');
+    expect((await page.text(heading)).trim()).toBe('Account limits for Builder');
     expect(await page.evaluate(`document.querySelector('${heading}')?.getClientRects().length > 0`)).toBe(true);
     expect(await page.evaluate(`document.querySelector('[data-testid=limits-page] h1') === null`)).toBe(true);
     // A renamed machine remains identifiable even on a narrow phone.
@@ -180,7 +178,7 @@ test('a single quota window fills the row in the desktop glance and narrow tray'
     for (const count of [1, 2, 1]) {
       await page.evaluate(`globalThis.quotaWindowCount = ${count}`);
       await page.click(refresh);
-      await page.waitFor(`document.querySelector('${refresh}')?.getAttribute('aria-busy') === 'false' && document.querySelectorAll('${meters} .mini-window').length === ${count}`);
+      await page.waitFor(`document.querySelector('${refresh}')?.getAttribute('aria-busy') === 'false' && document.querySelectorAll('${meters} .window').length === ${count}`);
       if (count === 1) await capture(`quota-single-window-${view}.png`);
       const layout = await page.evaluate<{ available: number; windows: { left: number; right: number; width: number; trackRight: number }[] }>(`(() => {
         const meters = document.querySelector('${meters}');
@@ -236,7 +234,7 @@ test('a limits card keeps room between its window lines, labels and bars, and th
     for (const count of [3, 2, 1]) {
       await page.evaluate(`globalThis.quotaWindowCount = ${count}`);
       await page.click(refresh);
-      await page.waitFor(`document.querySelector('${refresh}')?.getAttribute('aria-busy') === 'false' && document.querySelectorAll('${account} .mini-window').length === ${count}`);
+      await page.waitFor(`document.querySelector('${refresh}')?.getAttribute('aria-busy') === 'false' && document.querySelectorAll('${account} .meters .window').length === ${count}`);
       await capture(`quota-spacing-${view}-${count}.png`);
       // The labels are trimmed to their capitals: measure from letters to letters, as the eye reads them.
       const room = await page.evaluate<{ cap: number; lines: number[]; name: number; reset: number; labels: number[]; overflow: boolean }>(`(() => {
@@ -245,7 +243,7 @@ test('a limits card keeps room between its window lines, labels and bars, and th
           const box = element.getBoundingClientRect(), style = getComputedStyle(element);
           return { top: box.top + parseFloat(style.paddingTop), bottom: box.bottom - parseFloat(style.paddingBottom) };
         };
-        const labels = [...account.querySelectorAll('.mini-label')];
+        const labels = [...account.querySelectorAll('.meters .window-name')];
         const lines = [...new Map(labels.map(label => [Math.round(label.getBoundingClientRect().top), letters(label)])).values()];
         const name = account.querySelector('.name');
         return { cap: lines[0].bottom - lines[0].top, lines: lines.slice(1).map((line, index) => line.top - lines[index].bottom),
@@ -509,8 +507,8 @@ for (const width of [1280, 390]) {
     expect(await page.evaluate('globalThis.resetCalls')).toEqual([{ accountId: 'a-codex', confirmed: true }]);
     await page.evaluate('globalThis.holdReset = false; globalThis.releaseReset()');
     await page.waitFor(`document.querySelector('${codex} [data-testid="quota-reset-status"]')?.textContent.includes('Reset applied')`);
-    expect(await page.evaluate(`document.querySelector('${codex} .window .fill').style.width`)).toBe('100%');
-    expect(await page.evaluate(`document.querySelector('${claude} .window .fill').style.width`)).toBe('0%');
+    expect(await page.evaluate(`document.querySelector('${codex} .others .window .fill').style.width`)).toBe('100%');
+    expect(await page.evaluate(`document.querySelector('${claude} .others .window .fill').style.width`)).toBe('0%');
     expect(await page.evaluate(`document.querySelector('${codex} .reserve').textContent`)).toContain('1 banked reset');
     await capture(`quota-reset-applied-${width}.png`);
     expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
@@ -686,7 +684,7 @@ test('the same popup shares priorities across the app, tray and phone through th
     await page.waitFor(`document.querySelectorAll('${card}').length === 5`);
     expect(await page.evaluate<string[]>(`[...document.querySelectorAll('${card} .name')].map(row => row.textContent)`)).toEqual(names);
     for (const [index, reset] of resets.entries()) {
-      expect(await page.text(`${card}[data-account-id="${accounts[index]!.id}"] .primary-reset`)).toContain(`${reset.label} `);
+      expect(await page.text(`${card}[data-account-id="${accounts[index]!.id}"] [data-testid="usage-limit-primary"] .reset`)).toContain(`${reset.label} `);
     }
     await page.waitFor(`document.querySelector('${card}[data-account-id="${accounts[1]!.id}"] [data-testid="usage-limit-reorder"]')?.disabled === false`);
     // The settings screen slides in; measure once it rests.

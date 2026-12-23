@@ -26,7 +26,6 @@ export const fr: Translation = {
     filter: 'Filtrer',
     filterDisplay: 'Affichage',
     filterClear: 'Retirer le filtre {name}',
-    filterWorking: 'En cours',
     groupingOptions: "Options d'affichage",
     threads: 'Conversations',
     surfaceWorking: '{count} au travail',

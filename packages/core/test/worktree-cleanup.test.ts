@@ -377,12 +377,133 @@ describe('settled worktree cleanup', () => {
     expect(readdirSync(dirname(thread.cwd)).filter(name => name.startsWith('.boite-removing-'))).toEqual([basename(dirname(recovery!.recoveryPath))]);
   });
 
+  test.skipIf(process.platform === 'darwin')('leaves no copy of a clean checkout when Git can write only inside the repository', async () => {
+    const project = await repoProject();
+    writeFileSync(join(project.path, '.gitattributes'), '*.txt text eol=crlf\n');
+    writeFileSync(join(project.path, 'doc.txt'), 'one\ntwo\n');
+    git(project.path, 'add', '.');
+    git(project.path, 'commit', '-qm', 'attributes');
+    const temporary = join(project.path, '.boite', 'worktrees', '.boite-removing-confined');
+    const saved = join(temporary, 'saved');
+    mkdirSync(saved, { recursive: true });
+    for (const [name, text] of [['.gitattributes', '*.txt text eol=crlf\n'], ['README.md', 'hello\n'], ['doc.txt', 'one\r\ntwo\r\n']] as const) writeFileSync(join(saved, name), text);
+    const root = realpathSync.native(project.path);
+    await finishCheckoutRecovery(harness.core, { path: join(root, 'gone'), commit: git(project.path, 'rev-parse', 'HEAD'), recoveryPath: saved }, async (args, index) => {
+      // A sandboxed Git sees the repository and nothing of the system's temporary folder.
+      if (index !== undefined && !index.startsWith(root)) return { code: 128, stdout: '', stderr: `fatal: Unable to create '${index}.lock': Permission denied\n` };
+      return gitResult(project.path, args, index);
+    });
+    expect(existsSync(temporary)).toBe(false);
+    expect(await client.call('worktrees.recoveries', {})).toEqual([]);
+  });
+
+  test.skipIf(process.platform === 'darwin')('finishes a cleanup that stopped during its Git comparison', async () => {
+    const project = await repoProject();
+    writeFileSync(join(project.path, '.gitattributes'), '*.txt text eol=crlf\n');
+    writeFileSync(join(project.path, 'doc.txt'), 'one\ntwo\n');
+    git(project.path, 'add', '.');
+    git(project.path, 'commit', '-qm', 'attributes');
+    const commit = git(project.path, 'rev-parse', 'HEAD');
+    const run = async (args: string[], index?: string) => gitResult(project.path, args, index);
+    const recovery = (name: string) => ({ path: join(project.path, 'gone'), commit, recoveryPath: join(harness.dataDir, name, 'saved') });
+    const stopped = recovery('.boite-removing-stopped');
+    mkdirSync(stopped.recoveryPath, { recursive: true });
+    writeFileSync(join(stopped.recoveryPath, 'doc.txt'), 'one\r\ntwo\r\n');
+    let folder: string | undefined;
+    await finishCheckoutRecovery(harness.core, stopped, async (args, index) => {
+      if (index !== undefined) folder = basename(dirname(index));
+      return run(args, index);
+    });
+    expect(folder).toBeDefined();
+    // What a process killed there leaves: its lock, and the file it was comparing, captured or already gone.
+    for (const captured of [true, false]) {
+      const next = recovery(`.boite-removing-again-${captured}`);
+      const temporary = dirname(next.recoveryPath);
+      mkdirSync(join(temporary, folder!), { recursive: true });
+      writeFileSync(join(temporary, folder!, 'index.lock'), '');
+      const capture = join(next.recoveryPath, '.boite-compacting-stopped');
+      if (captured) {
+        mkdirSync(capture, { recursive: true });
+        for (const path of [join(capture, 'doc.txt'), join(next.recoveryPath, 'doc.txt')]) writeFileSync(path, 'one\r\ntwo\r\n');
+      }
+      await finishCheckoutRecovery(harness.core, next, run);
+      expect(existsSync(temporary) ? readdirSync(temporary).sort() : []).toEqual(captured ? ['recovery.json', 'saved'] : []);
+      if (captured) expect(readdirSync(next.recoveryPath)).toEqual([basename(capture)]);
+    }
+  });
+
+  test.skipIf(process.platform === 'darwin')('finishes a cleanup whose comparison folder another process holds', async () => {
+    const project = await repoProject();
+    writeFileSync(join(project.path, '.gitattributes'), '*.txt text eol=crlf\n');
+    writeFileSync(join(project.path, 'doc.txt'), 'one\ntwo\n');
+    git(project.path, 'add', '.');
+    git(project.path, 'commit', '-qm', 'attributes');
+    const saved = join(harness.dataDir, '.boite-removing-held', 'saved');
+    mkdirSync(saved, { recursive: true });
+    writeFileSync(join(saved, 'doc.txt'), 'one\r\ntwo\r\n');
+    let folder: string | undefined;
+    const remove = promisedFs.rm;
+    const held = spyOn(promisedFs, 'rm').mockImplementation(async (path, options) => {
+      if (folder !== undefined && path === folder) throw Object.assign(new Error('held'), { code: 'EACCES' });
+      return remove(path, options);
+    });
+    try {
+      await finishCheckoutRecovery(harness.core, { path: join(project.path, 'gone'), commit: git(project.path, 'rev-parse', 'HEAD'), recoveryPath: saved }, async (args, index) => {
+        if (index !== undefined) folder = dirname(index);
+        return gitResult(project.path, args, index);
+      });
+    } finally { held.mockRestore(); }
+    expect(readdirSync(dirname(saved))).toEqual([basename(folder!)]);
+    expect(await client.call('worktrees.recoveries', {})).toEqual([]);
+  });
+
+  // A repository missing one object still proves the others. A damaged one proves nothing.
+  test.skipIf(process.platform === 'darwin').each([['lost', ['doc.txt']], ['damaged', ['README.md', 'doc.txt']]] as const)('keeps the last copy of a file whose committed content is %s', async (state, kept) => {
+    const project = await repoProject();
+    writeFileSync(join(project.path, 'doc.txt'), 'the only copy\n');
+    git(project.path, 'add', '.');
+    git(project.path, 'commit', '-qm', 'doc');
+    const blob = git(project.path, 'rev-parse', 'HEAD:doc.txt');
+    const saved = join(harness.dataDir, '.boite-removing-lost', 'saved');
+    mkdirSync(saved, { recursive: true });
+    for (const name of ['README.md', 'doc.txt']) writeFileSync(join(saved, name), readFileSync(join(project.path, name)));
+    const object = join(project.path, '.git', 'objects', blob.slice(0, 2), blob.slice(2));
+    rmSync(object, { force: true });
+    if (state === 'damaged') writeFileSync(object, '');
+    await finishCheckoutRecovery(harness.core, { path: join(project.path, 'gone'), commit: git(project.path, 'rev-parse', 'HEAD'), recoveryPath: saved },
+      async (args, index) => gitResult(project.path, args, index));
+    expect(readdirSync(saved).sort()).toEqual([...kept]);
+    expect(readFileSync(join(saved, 'doc.txt'), 'utf8')).toBe('the only copy\n');
+  });
+
+  test.skipIf(process.platform === 'darwin')('compares an unchanged checkout without a Git process per file', async () => {
+    const project = await repoProject();
+    const temporary = join(harness.dataDir, '.boite-removing-unchanged');
+    const saved = join(temporary, 'saved');
+    for (let i = 0; i < 12; i++) {
+      const name = join('src', `part-${i % 3}`, `file-${i}.ts`);
+      for (const root of [project.path, saved]) {
+        mkdirSync(dirname(join(root, name)), { recursive: true });
+        writeFileSync(join(root, name), `export const value = ${i};\n`);
+      }
+    }
+    git(project.path, 'add', '.');
+    git(project.path, 'commit', '-qm', 'sources');
+    const commands: string[][] = [];
+    await finishCheckoutRecovery(harness.core, { path: join(project.path, 'gone'), commit: git(project.path, 'rev-parse', 'HEAD'), recoveryPath: saved }, async (args, index) => {
+      commands.push(args);
+      return gitResult(project.path, args, index);
+    });
+    expect(existsSync(temporary)).toBe(false);
+    expect(commands.map(args => args[1])).toEqual(['ls-tree', 'rev-list']);
+  });
+
   test.skipIf(process.platform !== 'linux').each(['fixed', 'directory-dependent'])('keeps a late save that the %s Git filter maps to the original blob', async filter => {
     const project = await repoProject();
     writeFileSync(join(project.path, '.gitattributes'), '*.fixture filter=recovery\n');
     git(project.path, 'config', 'filter.recovery.clean', 'tr a-z A-Z');
     git(project.path, 'config', 'filter.recovery.smudge', filter === 'fixed' ? 'tr A-Z a-z'
-      : 'case "$PWD" in */boite-recovery-git-*/checkout) cat >/dev/null; printf "TeXt\\n";; *) tr A-Z a-z;; esac');
+      : 'case "$PWD" in */boite-recovery-git/checkout) cat >/dev/null; printf "TeXt\\n";; *) tr A-Z a-z;; esac');
     writeFileSync(join(project.path, 'doc.fixture'), 'TEXT\n');
     git(project.path, 'add', '.');
     git(project.path, 'commit', '-qm', 'attributes');
@@ -481,6 +602,35 @@ describe('settled worktree cleanup', () => {
     rmSync(saved, { recursive: true });
     expect(await client.call('worktrees.recoveries', {})).toEqual([]);
     expect(harness.core.journal.getSetting('checkout-recoveries') ?? []).toEqual([]);
+  });
+
+  test.skipIf(process.platform === 'darwin')('reopening a checkout whose cleanup stopped leaves what the project has staged', async () => {
+    const project = await repoProject();
+    writeFileSync(join(project.path, '.gitattributes'), '*.txt text eol=crlf\n');
+    writeFileSync(join(project.path, 'doc.txt'), 'one\ntwo\n');
+    git(project.path, 'add', '.');
+    git(project.path, 'commit', '-qm', 'attributes');
+    const thread = await worktreeThread(project, 'Interrupted removal');
+    const path = thread.cwd;
+    const temporary = join(dirname(path), '.boite-removing-interrupted');
+    const staged = join(temporary, 'checkout');
+    const saved = join(temporary, 'saved');
+    const admin = await realKey(git(path, 'rev-parse', '--absolute-git-dir'));
+    const commit = git(path, 'rev-parse', 'HEAD');
+    mkdirSync(saved, { recursive: true });
+    git(project.path, 'worktree', 'move', path, staged);
+    for (const name of ['.gitattributes', 'README.md', 'doc.txt']) renameSync(join(staged, name), join(saved, name));
+    renameSync(join(staged, '.git'), join(temporary, 'git-pointer'));
+    rmdirSync(staged);
+    git(project.path, 'worktree', 'remove', staged);
+    harness.core.journal.setSetting(`checkout-removal:${await realKey(path)}`, { path, staged, admin, commit });
+    writeFileSync(join(project.path, 'README.md'), 'staged\n');
+    git(project.path, 'add', 'README.md');
+    writeFileSync(join(project.path, 'README.md'), 'edited since\n');
+
+    expect(await harness.core.worktrees.recover(thread.id, harness.core.projects.require(project.id), thread.branch!, path)).toBe(true);
+    expect(git(project.path, 'show', ':README.md')).toBe('staged');
+    expect(existsSync(temporary)).toBe(false);
   });
 
   test('inventories a completed interrupted removal after restart without compacting the saved files', async () => {
@@ -949,6 +1099,40 @@ describe('why a settled worktree stays', () => {
     expect(branches(project)).toContain(thread.branch!);
     expect(logs.events().filter((entry) => entry.event === 'worktrees.kept').map((entry) => entry.message)).toEqual([expect.stringContaining('repository')]);
   });
+
+  test('what a removal asks of the journal does not grow with the archive', async () => {
+    const project = await repoProject();
+    writeFileSync(join(project.path, '.gitignore'), 'vendor/\n');
+    git(project.path, 'add', '-A');
+    git(project.path, 'commit', '-qm', 'ignore vendor');
+    // Kept for the repository inside it, after every check a removal makes.
+    const thread = await worktreeThread(project, 'A clone inside');
+    mkdirSync(join(thread.cwd, 'vendor'));
+    git(join(thread.cwd, 'vendor'), 'init', '-q');
+    await client.call('threads.archive', { threadId: thread.id });
+    const { journal } = harness.core;
+    const parent = journal.getThread(thread.id)!;
+    const statements = async (): Promise<number> => {
+      const again = new WorktreeCleanup(harness.core, { graceMs: 0, startDelayMs: 3_600_000 });
+      const query = spyOn(journal.db, 'query');
+      try {
+        expect(await again.run()).toEqual([]);
+        return query.mock.calls.length;
+      } finally {
+        query.mockRestore();
+        await again.close();
+      }
+    };
+
+    const few = await statements();
+    journal.db.transaction(() => {
+      for (let at = 0; at < 200; at += 1) {
+        journal.putThread({ ...parent, id: `thr_retired${at}`, parentThreadId: parent.id, cwd: join(harness.dataDir, 'gone', String(at % 20)), branch: null });
+      }
+    })();
+    expect(await statements() - few).toBeLessThan(20);
+    expect(existsSync(thread.cwd)).toBe(true);
+  }, 30_000);
 
   test('a commit only the worktree\'s reflog holds gets a ref before the folder goes', async () => {
     const project = await repoProject();

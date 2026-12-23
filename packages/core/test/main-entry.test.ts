@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { ThreadId, Turn, TurnStatus } from '@boite/contracts';
 import { startCore } from '../../../tests/e2e/lib/core.ts';
 import { connect } from '../src/client.ts';
 import { removeDir } from '../src/fs-retry.ts';
@@ -246,3 +247,46 @@ test('normal core startup does not load the CLI command graph', async () => {
     await core.stop();
   }
 }, 35_000);
+
+test('a fatal error cuts its turns as a crash does, and the next core resumes them', async () => {
+  const trigger = join(dir, 'fail');
+  const preload = join(dir, 'fail-on-demand.ts');
+  writeFileSync(preload, `import { existsSync } from 'node:fs';
+const timer = setInterval(() => {
+  if (!existsSync(${JSON.stringify(trigger)})) return;
+  clearInterval(timer);
+  throw new Error('an error nobody expected');
+}, 20);`);
+  const cores = [await startCore({ command: [process.execPath, '--preload', preload, entry], dataDir })];
+  const until = async (client: Awaited<ReturnType<typeof connect>>, threadId: ThreadId, statuses: TurnStatus[]): Promise<Turn[]> => {
+    for (const end = Date.now() + 20_000; ;) {
+      const { turns } = await client.call('threads.get', { threadId });
+      const seen = turns.map(turn => turn.status);
+      if (seen.join() === statuses.join()) return turns;
+      if (Date.now() > end) throw new Error(`the turns are ${seen.join()}, not ${statuses.join()}`);
+      await Bun.sleep(50);
+    }
+  };
+  try {
+    const client = await connect(cores[0]!.url, cores[0]!.token);
+    const project = await client.call('projects.add', { path: dir, name: 'Fatal error' });
+    const account = (await client.call('accounts.list', {})).find(a => a.providerId === 'echo')!;
+    const thread = await client.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, title: 'A long job' });
+    const cut = await client.call('turns.start', { threadId: thread.id, prompt: 'work [sleep:60000]' });
+    await until(client, thread.id, ['running']);
+    client.close();
+    writeFileSync(trigger, '');
+    expect(await cores[0]!.exited).toBe(1);
+    expect(cores[0]!.output()).toContain('boite-core uncaught exception: Error: an error nobody expected');
+    expect(existsSync(join(dataDir, 'core.lock'))).toBe(false);
+
+    cores.push(await startCore({ command: [process.execPath, entry], dataDir }));
+    const reader = await connect(cores[1]!.url, cores[1]!.token);
+    try {
+      const turns = await until(reader, thread.id, ['error', 'done']);
+      expect(turns[0]!.id).toBe(cut.id);
+    } finally { reader.close(); }
+  } finally {
+    for (const core of cores) await core.stop({ keepDataDir: true });
+  }
+}, 60_000);
