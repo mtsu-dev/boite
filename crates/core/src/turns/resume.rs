@@ -3,6 +3,8 @@
 //! The row of a conversation says what is planned (`retry`) and what can go on (`recovery`). How often it was tried is
 //! a [`Trouble`], which only the core needs. A turn that begins leaves both behind.
 
+mod choice;
+
 use super::{
     add,
     after::{Cause, go_on_after, look_for_folder},
@@ -17,7 +19,6 @@ use crate::{
     error::{Error, Result, log, refuse},
     messages,
     mochis::{self, Source},
-    providers::models,
     store::{Db, Document, Tx},
     team,
     timers::{self, Timer},
@@ -314,13 +315,7 @@ pub fn stated(db: &Db, resumed: &Turn) -> Result<TurnId> {
 pub fn resume(tx: &mut Tx, asked: ResumeParams) -> Result<Turn> {
     if let Some(turn) = made::<TurnId>(tx, Some(&format!("resume/{}", asked.turn_id)))? {
         let turn = tx.get::<Turn>(turn)?;
-        let ran = &turn.execution;
-        if asked.model.as_ref().is_some_and(|model| *model != ran.model) {
-            refuse!("this turn already resumed on another model");
-        }
-        if asked.effort.as_ref().is_some_and(|effort| *effort != ran.effort) {
-            refuse!("this turn already resumed with another reasoning effort");
-        }
+        choice::check_again(tx, &tx.get(turn.thread_id)?, &turn, &asked)?;
         return Ok(turn);
     }
     let thread = tx.get::<Thread>(asked.thread_id)?;
@@ -332,37 +327,13 @@ pub fn resume(tx: &mut Tx, asked: ResumeParams) -> Result<Turn> {
         return Err(Error::Because("turnId must name the latest interrupted turn of this thread".into(), data));
     };
     let limited = thread.recovery.as_ref().is_some_and(|recovery| recovery.kind == RecoveryKind::UsageLimit);
-    let thread = choose(tx, thread, asked.model, asked.effort, limited)?;
+    let other = choice::choose(tx, &thread, &asked, limited)?;
     let lead = if limited { after_a_limit() } else { CARRY_ON.into() };
-    take_up(tx, &thread, &cut, &lead, "Resumed interrupted work")
-}
-
-/// Another model or effort for a turn that a usage limit stopped, of those that its account has.
-fn choose(
-    tx: &mut Tx,
-    thread: Thread,
-    model: Option<Option<String>>,
-    effort: Option<Option<String>>,
-    limited: bool,
-) -> Result<Thread> {
-    let model = model.unwrap_or_else(|| thread.model.clone());
-    let is_same = model == thread.model;
-    // An effort is one of its model.
-    let effort = effort.unwrap_or_else(|| thread.effort.clone().filter(|_| is_same));
-    if is_same && effort == thread.effort {
-        return Ok(thread);
+    let turn = take_up(tx, other.as_ref().unwrap_or(&thread), &cut, &lead, "Resumed interrupted work")?;
+    if other.is_none() {
+        return Ok(turn);
     }
-    if !limited || thread.agent_session_id.is_some() {
-        refuse!(
-            "the model or reasoning effort can only change when resuming an ordinary conversation after a usage limit"
-        );
-    }
-    models::check(tx, &thread, model.as_deref(), effort.as_deref())?;
-    tx.edit(thread.id, |thread: &mut Thread| {
-        thread.speed = thread.speed.take().filter(|_| is_same);
-        (thread.model, thread.effort) = (model, effort);
-        thread.selection_version += 1;
-    })
+    tx.edit(turn.id, |turn: &mut Turn| turn.execution.frozen_selection = Some(true))
 }
 
 /// A person says what becomes of a prompt that waited through a long absence.

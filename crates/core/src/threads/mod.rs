@@ -11,7 +11,7 @@ mod listed;
 mod new;
 mod opened;
 mod request;
-mod selection;
+pub mod selection;
 mod shelf;
 mod update;
 
