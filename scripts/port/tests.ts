@@ -222,13 +222,15 @@ function save(): void {
 }
 
 for (const kept of [values.keep, values.wire]) if (kept !== undefined) mkdirSync(kept, { recursive: true });
-const folder = mkdtempSync(join(tmpdir(), 'boite-tests-'));
+// Short: Chrome puts a socket in the temporary folder of a file, whose address may have 107 letters.
+const folder = mkdtempSync(join(tmpdir(), 'bt-'));
+let begun = 0;
 const started = Date.now();
 const waiting = chosen();
 const results: Result[] = [];
 await Promise.all(Array.from({ length: Number(values.jobs) }, async () => {
   for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
-    const own = join(folder, next.file);
+    const own = join(folder, String(begun++));
     results.push(...(await run(next, own)));
     rmSync(own, { recursive: true, force: true });
     save();
