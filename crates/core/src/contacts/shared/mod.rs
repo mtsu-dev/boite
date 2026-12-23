@@ -256,8 +256,7 @@ fn actor(db: &Db, is_agent: bool, thread: ThreadId, kept: &Kept) -> Result<Actor
     if !is_of || thread.archived || config.mode == Mode::Off || !config.remote {
         refuse!("{NO_SOURCE}");
     }
-    let sides = held::sides(db, thread.id)?;
-    if !sides.is_empty() && !sides.iter().any(|side| side.shared == kept.shared.id) {
+    if !is_seen_by(&held::sides(db, thread.id)?, kept) {
         refuse!("shared file policy: expected this worker association");
     }
     let project = kept.local().clone();
@@ -267,6 +266,11 @@ fn actor(db: &Db, is_agent: bool, thread: ThreadId, kept: &Kept) -> Result<Actor
     tier::check_sender(db, None, &thread)?;
     let ThreadRef { project, thread_id, address } = ThreadRef::new(project, thread.id.into());
     Ok(Actor::Agent { project, thread_id, address, agent: talk::agent(&thread) })
+}
+
+/// Whether a conversation that is held for some associations works in this one. Any other works in all of its project.
+fn is_seen_by(sides: &[Side], kept: &Kept) -> bool {
+    sides.is_empty() || sides.iter().any(|side| side.shared == kept.shared.id)
 }
 
 pub fn routes(routes: &mut Routes) {
@@ -316,7 +320,8 @@ pub fn team_changed(tx: &mut Tx, root: ThreadId) -> Result<()> {
 
 fn list(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Seen>> {
     let Some(project) = view.get::<Thread>(thread_id)?.project_id else { return Ok(vec![]) };
-    let all = of_project(view, project)?.into_iter().map(|kept| {
+    let sides = held::sides(view, thread_id)?;
+    let all = of_project(view, project)?.into_iter().filter(|kept| is_seen_by(&sides, kept)).map(|kept| {
         actor(view, view.caller.is_agent(), thread_id, &kept)?;
         seen(view, view.app, kept)
     });

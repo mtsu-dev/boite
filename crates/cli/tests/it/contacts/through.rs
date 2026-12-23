@@ -12,7 +12,7 @@ use super::{
 use crate::group::AsItIs;
 use api::{
     contacts::CloseProject,
-    shared::{Configure, Read, Revoke, Search, Threads},
+    shared::{Configure, List, Read, Revoke, Search, Threads},
 };
 use serde_json::{Value, json};
 
@@ -55,7 +55,7 @@ async fn belong_through(before: &[&str], is_barn_first: bool) -> Option<()> {
     let found = barn.core().ask::<AsItIs<Threads>>(here.clone()).await;
     assert_eq!((who(&found).len(), &found["unavailable"]), (2, &json!([])));
     assert!(who(&found).contains(&&json!(bob.thread)), "{found}");
-    assert_eq!(ada.core().call::<AsItIs<api::shared::List>>(ada.at()).await, json!([]));
+    assert_eq!(ada.core().call::<AsItIs<List>>(ada.at()).await, json!([]));
 
     // What was said is read once its owner says so, wherever that is said.
     let target =
@@ -107,8 +107,16 @@ async fn belong_through(before: &[&str], is_barn_first: bool) -> Option<()> {
     barn.one("revoked").await;
     barn.core().refused::<Threads>(here).await;
 
-    // They say it again. It ends with what it stands on, that Ada opened.
+    // They say it again, where nothing was read of the first one: what read of that one sees no other. It ends with
+    // what it stands on, that Ada opened.
+    let read = [barn.at(), bob.at()];
+    barn.starts_anew().await;
+    bob.starts_anew().await;
     let again = agree((place.clone(), &mut barn), (bob.place(), &mut bob), "again").await;
+    for (desk, read) in [&barn, &bob].into_iter().zip(read) {
+        let seen = desk.core().call::<AsItIs<List>>(read).await;
+        assert_eq!((seen.as_array().unwrap().len(), &seen[0]["shared"]["id"]), (1, &json!(id)), "{seen}");
+    }
     let closed = json!({ "coreId": bob.id, "projectId": barn.project, "machine": barn.id });
     ada.core().ask::<AsItIs<CloseProject>>(closed).await;
     barn.finds(|one| one["shared"]["id"] == again && one["shared"]["state"] == "revoked").await;
