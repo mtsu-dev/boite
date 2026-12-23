@@ -28,7 +28,6 @@ use egui::{
 const FOUND: usize = 2000;
 const LISTED: usize = 200;
 const ROW: f32 = 26.0;
-
 pub const FIND: Text = Text("Find in the terminal", "Chercher dans le terminal");
 pub const RECENT: Text = Text("Recent commands", "Commandes récentes");
 const KEYS: Text =

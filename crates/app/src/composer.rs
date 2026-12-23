@@ -1,54 +1,42 @@
 //! The box a person writes in: the text, the files that go with it, and the row under them.
 
+mod buttons;
+mod field;
+
+pub use field::field;
+
 use crate::{
     app::{Order, Shown, View},
     aside::Aside,
-    asks, chip, choices, commands, context,
-    drafts::{Drafts, Written},
-    files::{self, Given},
-    limit, menu,
+    asks, choices, commands, context,
+    drafts::Drafts,
+    files::{self},
+    limit,
     mochis::approval,
     models::Picker,
     ongoing,
-    sheet::{Look, Setter, meta, press},
+    sheet::{Look, press},
     store::{Conversation, Request},
     suggest::Suggest,
-    texts::{ANSWER, COMMANDS, MENTION, STOP, TASKS, Text},
-    theme::{Face, LEADING_READING, RADIUS_BUBBLE, TEXT_READING, Theme, icon},
+    texts::{ANSWER, STOP, TASKS, Text},
+    theme::{LEADING_READING, RADIUS_BUBBLE, Theme, icon},
     waiting::{self, Wish},
 };
 use api::{
     QuestionId,
-    composer::Choice,
     messages::Decision,
     permissions,
     questions::{Answer, AnswerParams, Question, QuestionAnswer},
 };
-use egui::{
-    Color32, Context, Event, FontId, Frame, Id, ImeEvent, Key, KeyboardShortcut, Margin, Modifiers, Pos2, Rect,
-    RichText, ScrollArea, StrokeKind, TextBuffer, TextEdit, Ui, UiBuilder, Vec2, pos2,
-    text::{CCursor, CCursorRange},
-    text_edit::TextEditState,
-    vec2,
-};
+use buttons::{given, more, round, worded};
+use egui::{Context, Event, ImeEvent, Key, Modifiers, Pos2, Rect, StrokeKind, Ui, pos2, vec2};
+use field::{caret, hint, put_caret, reading, write};
 
-const DECLINE: Text = Text("Or decline, tell {} what to do", "Ou refusez, dites à {} quoi faire");
-const REPLY_TO: Text = Text("Reply to {}", "Répondre à {}");
-const MESSAGE_TO: Text = Text("Message {}", "Message à {}");
 const SEND: Text = Text("Send", "Envoyer");
-const TYPE_ANSWER: Text = Text("Type your answer", "Écrivez votre réponse");
-const OR_TYPE_ANSWER: Text = Text("Or type your own answer", "Ou écrivez votre propre réponse");
-const ATTACH: Text = Text("Attach files", "Joindre des fichiers");
-const ATTACH_FOLDER: Text = Text("Attach a folder", "Joindre un dossier");
-const ADD_TO_MESSAGE: Text = Text("Add to the message", "Ajouter au message");
 const DECLINE_SEND: Text = Text("Decline and send", "Refuser et envoyer");
 
 /// Under this width, what is left of the context is only a number.
 const SNUG: f32 = 620.0;
-const WORKTREE: Text = Text("Worktree", "Worktree");
-const WORKTREE_ABOUT: Text =
-    Text("Start in a git worktree on its own branch", "Démarrer dans un worktree git sur sa propre branche");
-
 #[derive(Default)]
 pub struct Composer {
     /// What is written and not sent yet, wherever it was written.
@@ -359,177 +347,7 @@ impl Composer {
     }
 }
 
-/// Where a person writes when they write nowhere else.
-pub fn field() -> Id {
-    Id::unique("composer")
-}
-
 fn answer(asked: &Question, option_ids: Vec<String>, text: Option<String>) -> Order {
     let answer = QuestionAnswer { option_ids, text, value: None };
     Order::tell::<Answer>(AnswerParams { thread_id: asked.thread_id, question_id: asked.id, answer })
-}
-
-/// What the box says while it is empty.
-fn hint(view: &View, asked: Option<&Request>, chosen: Option<&Choice>) -> String {
-    let (store, words) = (view.store, view.set.words);
-    let thread = view.thread();
-    let agent = match (thread, chosen) {
-        (Some(thread), _) => thread.provider_id.clone(),
-        (None, Some(choice)) => choice.provider_id.clone(),
-        (None, None) => choices::first(store).map(|choice| choice.provider_id).unwrap_or_default(),
-    };
-    let mochi =
-        store.mochis.iter().find(|mochi| mochi.thread.is_some() && mochi.thread == thread.map(|thread| thread.id));
-    let agent = mochi.map_or_else(|| store.agent(&agent), |mochi| &mochi.name);
-    match asked {
-        Some(Request::Question(asked)) if asked.options.is_empty() => words.say(TYPE_ANSWER).into(),
-        Some(Request::Question(_)) => words.say(OR_TYPE_ANSWER).into(),
-        Some(Request::Permission(_)) => words.fill(DECLINE, agent),
-        _ if thread.is_some() && store.open.as_ref().and_then(Conversation::running).is_some() => {
-            words.fill(REPLY_TO, agent)
-        }
-        _ => words.fill(MESSAGE_TO, agent),
-    }
-}
-
-/// What can be added to the message. Gives the sign a mention or a command begins with.
-fn more(
-    ui: &Ui,
-    view: &View,
-    written: &mut Written,
-    (center, top): (Pos2, f32),
-    orders: &mut Vec<Order>,
-) -> Option<&'static str> {
-    let (set, words) = (view.set, view.set.words);
-    let place = Rect::from_center_size(center, Vec2::splat(30.0));
-    let button = press(ui, Id::unique("add"), place, words.say(ADD_TO_MESSAGE), Look::Bare, set.theme);
-    let mark = set.icon(icon::PLUS, 16.0, set.theme.muted);
-    ui.painter().galley(center - mark.size() / 2.0, mark, set.theme.muted);
-    let mut sign = None;
-    chip::card(ui, &button, top, 6, |ui| {
-        for (mark, name, folder) in
-            [(icon::PAPERCLIP, words.say(ATTACH), false), (icon::FOLDER_UP, words.say(ATTACH_FOLDER), true)]
-        {
-            if menu::item(ui, set, mark, name) {
-                orders.push(Order::Files { folder });
-            }
-        }
-        for (mark, name, key) in [(icon::AT, words.say(MENTION), "@"), (icon::SLASH, words.say(COMMANDS), "/")] {
-            if menu::keyed(ui, set, mark, name, key) {
-                sign = Some(key);
-            }
-        }
-        // Only a conversation that does not exist yet chooses where it works.
-        let project = if let Shown::Draft(project) = view.shown { view.store.project(project) } else { None };
-        if project.is_some_and(|project| project.repository) {
-            menu::rule(ui, set);
-            let about = Some(words.say(WORKTREE_ABOUT));
-            let on = written.worktree == Some(true);
-            if menu::choice(ui, set, on, words.say(WORKTREE), about) {
-                written.isolate(!on);
-            }
-        }
-    });
-    button.on_hover_text(words.say(ADD_TO_MESSAGE));
-    sign
-}
-
-/// What is dropped on the window or pasted, when it is not text.
-fn given(ui: &Ui, orders: &mut Vec<Order>) {
-    let given: Vec<_> = ui.input(|input| {
-        let dropped = input.raw.dropped_files.iter().map(|file| Given::Path(file.path().into()));
-        let pasted = input.events.iter().filter_map(|event| match event {
-            Event::PasteImage(picture) => Some(Given::Picture(picture.clone())),
-            _ => None,
-        });
-        dropped.chain(pasted).collect()
-    });
-    if !given.is_empty() {
-        orders.push(Order::Attach(given));
-    }
-}
-
-fn reading(ink: Color32) -> egui::TextFormat {
-    egui::TextFormat { line_height: Some(LEADING_READING), ..Theme::text(Face::Text, TEXT_READING, ink) }
-}
-
-/// How many letters are before the caret.
-fn caret(ui: &Ui) -> usize {
-    let state = TextEditState::load(ui.ctx(), field());
-    state.and_then(|state| state.cursor.char_range()).map_or(0, |range| range.primary.index.0)
-}
-
-fn put_caret(ctx: &Context, at: usize) {
-    let mut state = TextEditState::load(ctx, field()).unwrap_or_default();
-    state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at))));
-    state.store(ctx, field());
-}
-
-/// The text itself. Says whether Enter was pressed; with Shift it starts a line.
-fn write(ui: &mut Ui, set: &Setter, place: Rect, text: &mut String, hint: String) -> bool {
-    let id = field();
-    let entered = ui.memory(|memory| memory.has_focus(id))
-        && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
-    let ink = set.theme.foreground;
-    let mut layouter = |ui: &Ui, text: &dyn TextBuffer, width: f32| {
-        Setter { ctx: ui.ctx(), ..*set }.text(text.as_str(), reading(ink), width)
-    };
-    ui.scope_builder(UiBuilder::new().max_rect(place).id_salt("field"), |ui| {
-        ScrollArea::vertical().max_height(place.height()).show(ui, |ui| {
-            let edit = TextEdit::multiline(text)
-                .id(id)
-                .hint_text(
-                    RichText::new(hint)
-                        .color(set.theme.suggestion)
-                        .size(TEXT_READING)
-                        .line_height(Some(LEADING_READING))
-                        .extra_letter_spacing(TEXT_READING * -0.006),
-                )
-                .frame(Frame::NONE)
-                .margin(Margin::ZERO)
-                .font(FontId::proportional(TEXT_READING))
-                .desired_width(place.width())
-                .desired_rows(1)
-                .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
-                .layouter(&mut layouter);
-            ui.add(edit);
-        });
-    });
-    if ui.memory(|memory| memory.focused().is_none()) {
-        ui.memory_mut(|memory| memory.request_focus(id));
-    }
-    entered
-}
-
-/// The button at the end of the box, a disc. `strong` when it sends.
-fn round(ui: &Ui, set: &Setter, right: Pos2, icon: char, name: &str, strong: bool) -> bool {
-    let theme = set.theme;
-    let rect = Rect::from_min_size(pos2(right.x - 32.0, right.y - 16.0), Vec2::splat(32.0));
-    let pressed = press(ui, ui.scope_id().with(name), rect, name, Look::Drawn, theme).on_hover_text(name);
-    let (ground, ink) = match (strong, icon) {
-        (true, _) => (theme.accent, theme.accent_ink),
-        (false, icon::SQUARE) => (theme.active, theme.foreground),
-        (false, _) => (theme.active, theme.faint),
-    };
-    ui.painter().circle_filled(rect.center(), 16.0, ground);
-    let icon = set.icon(icon, 16.0, ink);
-    ui.painter().galley(rect.center() - icon.size() / 2.0, icon, ink);
-    pressed.clicked()
-}
-
-/// The same button when what it does has to be read. Without a look, there is nothing to do yet.
-fn worded(ui: &Ui, set: &Setter, right: Pos2, name: &str, look: Option<Look>) -> bool {
-    let theme = set.theme;
-    let (ground, ink) = match look {
-        Some(Look::Primary) => (theme.accent, theme.accent_ink),
-        Some(_) => (theme.surface_2, theme.foreground),
-        None => (theme.surface_2, theme.suggestion),
-    };
-    let said = meta(set, name, ink);
-    let size = vec2(said.size().x + 30.0, 32.0);
-    let rect = Rect::from_min_size(pos2(right.x - size.x, right.y - 16.0), size);
-    let pressed = press(ui, ui.scope_id().with("answer"), rect, name, Look::Drawn, theme);
-    ui.painter().rect(rect, 16, ground, Theme::hairline(theme.border), StrokeKind::Inside);
-    ui.painter().galley(rect.center() - said.size() / 2.0, said, ink);
-    pressed.clicked()
 }

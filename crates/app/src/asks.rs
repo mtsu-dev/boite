@@ -33,7 +33,7 @@ pub fn call(asked: &Permission) -> String {
 pub fn about(words: &Words, asked: &Request) -> String {
     match asked {
         Request::Question(asked) => words.fill(ANSWER_WHAT, &asked.text),
-        Request::Permission(asked) => words.fill(ALLOW_WHAT, &call(asked)),
+        Request::Permission(asked) => words.fill(ALLOW_WHAT, call(asked)),
         Request::Window(_, asked) => words.fill(ALLOW_WHAT, &asked.process),
     }
 }

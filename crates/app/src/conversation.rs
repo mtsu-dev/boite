@@ -1,28 +1,27 @@
 //! The conversation on screen. Only the messages in view are laid out: of the others it knows a height, measured the last
 //! time or guessed.
 
+mod bar;
+mod place;
+
 use crate::{
     app::Order,
     rail::{Rail, WIDE},
     runs::Fold,
     said::{self, Scene},
     score::Score,
-    sheet::{Look, Setter, Sheet, meta, press},
+    sheet::{Setter, Sheet},
     store::{Conversation, Message, Store},
     strip::{Open, Stage, Strip, Turn},
     team::{State, Team},
-    texts::Text,
-    theme::{COLUMN, FRAME_GAP, Theme, icon},
+    theme::{COLUMN, FRAME_GAP},
     work::Course,
 };
 use api::{MessageId, ThreadId, TurnId, messages::Role, threads::Phase};
-use egui::{Color32, Id, Key, Mesh, Rect, Sense, StrokeKind, Ui, pos2, vec2};
+use egui::{Id, Key, Rect, Ui, pos2};
+use place::{Place, arrange};
 use std::collections::{HashMap, HashSet};
 
-const JUMP: Text = Text("Jump to newest", "Aller au plus récent");
-
-/// A message nobody has seen yet is taken for this high.
-const GUESS: f32 = 160.0;
 const BOTTOM: f32 = 27.0;
 /// Older messages are asked for when the first known one is this near.
 const NEAR: usize = 8;
@@ -48,16 +47,6 @@ pub struct Timeline {
     /// What everything was laid out for: the width, the density, light or dark, and the state of the font atlas.
     ground: (u32, u32, bool, u32),
     atlas: u32,
-}
-
-/// Where a person is in the conversation.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum Place {
-    /// At the end, and staying there as it grows.
-    #[default]
-    End,
-    /// This item has its top there, from the top of the view.
-    At(usize, f32),
 }
 
 #[derive(Default)]
@@ -297,73 +286,6 @@ impl Timeline {
             seen.iter().filter_map(|(item, _)| Some(open.messages.get(*item)?.head.turn_id)).collect();
         self.strips.iter_mut().filter(|(id, _)| !turns.contains(id)).for_each(|(_, strip)| strip.forget());
     }
-
-    fn bar(&mut self, ui: &Ui, view: Rect, open: &Conversation, seen: &[(usize, f32)]) {
-        let known = |message: &Message| self.laid.get(&message.head.id).map_or(GUESS, |laid| laid.height);
-        let heights: Vec<f32> = open.messages.iter().map(known).chain([BOTTOM]).collect();
-        let all: f32 = heights.iter().sum();
-        let Some((first, top)) = seen.first() else {
-            return;
-        };
-        if all <= view.height() {
-            return;
-        }
-        let above = heights[..*first].iter().sum::<f32>() - top;
-        let track =
-            Rect::from_min_max(pos2(view.right() - 9.0, view.top() + 3.0), view.right_bottom() - vec2(3.0, 3.0));
-        let size = (view.height() / all * track.height()).max(28.0);
-        let free = track.height() - size;
-        let thumb = track.top() + (above / (all - view.height())).clamp(0.0, 1.0) * free;
-        let held = ui.interact(track, ui.scope_id().with("bar"), Sense::drag());
-        let color = if held.hovered() || held.dragged() { 0.45 } else { 0.25 };
-        let rect = Rect::from_min_size(pos2(track.left() + 1.0, thumb), vec2(4.0, size));
-        ui.painter().rect_filled(rect, 2, Theme::of(ui.ctx()).foreground.gamma_multiply(color));
-        if let Some(at) = held.interact_pointer_pos().filter(|_| held.dragged()) {
-            let mut to = ((at.y - track.top() - size / 2.0) / free).clamp(0.0, 1.0) * (all - view.height());
-            let item = heights
-                .iter()
-                .position(|height| {
-                    to -= height;
-                    to < 0.0
-                })
-                .unwrap_or(heights.len() - 1);
-            self.place = Place::At(item, -(to + heights[item]));
-            ui.ctx().request_repaint();
-        }
-    }
-
-    fn jump(&mut self, ui: &Ui, set: &Setter, view: Rect) {
-        if self.place == Place::End {
-            return;
-        }
-        // What goes on below fades away under it.
-        let mut band = Mesh::default();
-        for (above, alpha) in [(62.0, 0.0), (44.0, 1.0), (0.0, 1.0)] {
-            for across in [view.left() + 1.0, view.right() - 10.0] {
-                band.colored_vertex(pos2(across, view.bottom() - above), set.theme.background.gamma_multiply(alpha));
-            }
-        }
-        (0..4).for_each(|corner| band.add_triangle(corner, corner + 1, corner + 2));
-        ui.painter().add(band);
-        let name = meta(set, set.words.say(JUMP), set.theme.foreground);
-        let size = vec2(name.size().x + 43.0, 26.0);
-        let rect = Rect::from_center_size(pos2(view.center().x, view.bottom() - 22.0), size);
-        ui.painter().rect(rect, 13, set.theme.surface_2, Theme::hairline(set.theme.edge), StrokeKind::Inside);
-        let arrow = set.icon(icon::ARROW_DOWN, 14.0, set.theme.muted);
-        ui.painter().galley(
-            pos2(rect.left() + 10.0, rect.center().y - arrow.size().y / 2.0),
-            arrow,
-            Color32::PLACEHOLDER,
-        );
-        ui.painter().galley(
-            pos2(rect.left() + 30.0, rect.center().y - name.size().y / 2.0),
-            name,
-            Color32::PLACEHOLDER,
-        );
-        if press(ui, ui.scope_id().with("jump"), rect, set.words.say(JUMP), Look::Link, set.theme).clicked() {
-            self.go_to_end();
-        }
-    }
 }
 
 /// What a frame shows, and what it is laid out from.
@@ -412,101 +334,4 @@ impl<'a> Shown<'a> {
 fn scored(open: &Conversation, team: &Team) -> bool {
     let last = open.messages.last().is_none_or(|last| last.head.turn_id == team.turn);
     last || team.count(State::Done) < team.members.len()
-}
-
-/// Which items are in view, and where their tops are. `place` moves by `moved` and stays within what there is.
-fn arrange(
-    place: &mut Place,
-    moved: f32,
-    count: usize,
-    view: f32,
-    mut height: impl FnMut(usize) -> f32,
-) -> Vec<(usize, f32)> {
-    let last = count - 1;
-    let (mut item, mut top) = match *place {
-        Place::End if moved <= 0.0 => (last, view - height(last)),
-        Place::End => (last, view - height(last) + moved),
-        Place::At(item, top) => (item.min(last), top + moved),
-    };
-    // Twice at most: a place past the end starts again from the end.
-    loop {
-        while top > 0.0 && item > 0 {
-            item -= 1;
-            top -= height(item);
-        }
-        if item == 0 && top > 0.0 {
-            top = 0.0;
-        }
-        let (mut seen, mut next, mut bottom) = (Vec::new(), item, top);
-        while next < count && bottom < view {
-            let size = height(next);
-            if bottom + size > 0.0 {
-                seen.push((next, bottom));
-            }
-            bottom += size;
-            next += 1;
-        }
-        let short = view - bottom;
-        if next == count && short >= 0.0 && !(item == 0 && top >= 0.0) {
-            if short > 0.0 {
-                (item, top) = (last, view - height(last));
-                continue;
-            }
-            *place = Place::End;
-        } else if next == count && short >= 0.0 {
-            // Everything fits: there is no other place than the end.
-            *place = Place::End;
-        } else if let Some((first, top)) = seen.first() {
-            *place = Place::At(*first, *top);
-        }
-        return seen;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn seen(place: &mut Place, moved: f32, heights: &[f32]) -> Vec<(usize, f32)> {
-        arrange(place, moved, heights.len(), 100.0, |item| heights[item])
-    }
-
-    #[test]
-    fn it_stays_at_the_end_as_the_last_message_grows() {
-        let mut place = Place::End;
-        assert_eq!(seen(&mut place, 0.0, &[80.0, 60.0]), [(0, -40.0), (1, 40.0)]);
-        assert_eq!(seen(&mut place, 0.0, &[80.0, 90.0]), [(0, -70.0), (1, 10.0)]);
-        assert_eq!(place, Place::End);
-    }
-
-    #[test]
-    fn a_person_who_scrolled_up_is_not_moved_by_what_comes() {
-        let mut place = Place::End;
-        assert_eq!(seen(&mut place, 30.0, &[80.0, 90.0]), [(0, -40.0), (1, 40.0)]);
-        assert_eq!(seen(&mut place, 0.0, &[80.0, 900.0]), [(0, -40.0), (1, 40.0)], "an answer grew");
-        let Place::At(item, top) = place else { panic!("not at the end") };
-        place = Place::At(item + 2, top);
-        let older = seen(&mut place, 0.0, &[50.0, 50.0, 80.0, 900.0]);
-        assert_eq!(older, [(2, -40.0), (3, 40.0)], "older messages came");
-    }
-
-    #[test]
-    fn it_stops_at_both_ends_and_comes_back_to_the_last() {
-        let mut place = Place::End;
-        assert_eq!(seen(&mut place, 500.0, &[80.0, 90.0])[0], (0, 0.0));
-        assert_eq!(seen(&mut place, -500.0, &[80.0, 90.0]), [(0, -70.0), (1, 10.0)]);
-        assert_eq!(place, Place::End);
-        assert_eq!(seen(&mut place, 5.0, &[20.0, 30.0]), [(0, 0.0), (1, 20.0)], "what fits starts at the top");
-        assert_eq!(place, Place::End);
-    }
-
-    #[test]
-    fn only_what_is_in_view_is_measured() {
-        let mut measured = 0;
-        arrange(&mut Place::End, 0.0, 10_000, 100.0, |_| {
-            measured += 1;
-            50.0
-        });
-        assert!(measured < 10, "{measured}");
-    }
 }

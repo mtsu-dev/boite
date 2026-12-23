@@ -26,7 +26,6 @@ use serde_json::{Map, Value, json};
 const MIDDLE: f32 = TITLEBAR / 2.0;
 const TEXT: f32 = 14.0;
 const FACE: f32 = 11.0;
-
 pub const BRAIN: Text = Text("Brain", "Cerveau");
 const NEW_SESSION: Text = Text("New session", "Nouvelle session");
 const SESSION: Text = Text(

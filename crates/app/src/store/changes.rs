@@ -156,7 +156,7 @@ impl Store {
 
     fn step(&mut self, stepped: Stepped) {
         if let Some(steps) = self.steps.get_mut(&stepped.thread_id) {
-            put(steps, stepped.step.clone(), |step| (step.message_id, step.part_index));
+            put(steps, stepped.step, |step| (step.message_id, step.part_index));
         }
         if let Some(team) = self.open.as_mut().and_then(|open| open.team.as_mut()) {
             team.step(stepped);
