@@ -11,12 +11,12 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use api::{
     ThreadId, Time,
-    council::{AboutParams as CouncilsParams, List as Councils, Status},
+    council::{List as Councils, Status},
     team::{
         CONVERSATION, Get, ListModels, MemberParams, ModelsParams, OWNER_DEFAULT, ReadResult, ResultParams, ResumeTeam,
         Send, SendParams, Settlement, Spawn, StopTeam, Wait, WaitParams,
     },
-    threads::ThreadParams,
+    threads::{AboutParams, ThreadParams},
     workflows::{self, RunStatus},
 };
 use serde_json::{Map, Value, json};
@@ -75,7 +75,7 @@ pub async fn list(boite: Boite) -> Result<Said> {
     let thread_id = boite.thread()?;
     let team = boite.call::<Get>(ThreadParams { thread_id }).await?;
     let runs = boite.call::<workflows::List>(ThreadParams { thread_id }).await?;
-    let councils = boite.call::<Councils>(CouncilsParams { thread_id: Some(thread_id) }).await?.councils;
+    let councils = boite.call::<Councils>(AboutParams { thread_id: Some(thread_id) }).await?.councils;
     let children = rows(&team.agents)?;
     let mut lines = vec![summary(&team, &children, &runs, boite.agent.is_none())];
     lines.extend(children.iter().flat_map(|child| child.lines(detailed)));

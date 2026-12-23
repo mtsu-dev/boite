@@ -185,7 +185,7 @@ async fn a_tool_that_is_not_the_one_we_know_is_not_installed() {
     }
     let (folder, internet) = (Folder::new(), Internet::new().await);
     internet.put("registry.npmjs.org/agent-desktop/-/agent-desktop-1.4.1.tgz", vec![0; 19_206_529]);
-    let core = Core::start_with(&folder, [("BOITE_WEB", internet.address.clone())]).await;
+    let core = internet.core(&folder).await;
     let thread = core.thread(&folder).await;
     let refused = core.client.call::<Tool>(&ThreadParams { thread_id: thread.id }).await.unwrap_err();
     assert!(refused.message.contains("its digest is another one"), "{}", refused.message);
