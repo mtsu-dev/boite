@@ -235,6 +235,21 @@ async fn a_child_goes_on_though_its_stop_is_still_on_its_way() {
 }
 
 #[tokio::test]
+async fn a_team_that_goes_on_takes_a_child_along_that_failed() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    let child = spawn(&core, parent, "/fail out of credit").await;
+    core.hear::<Finished>(|event| event.0.thread_id == parent).await;
+    let team = json!({ "threadId": parent });
+    assert_eq!(core.ask::<team::ResumeTeam>(team.clone()).await.agents, [child]);
+    let next = core.hear::<Finished>(|event| event.0.thread_id == child).await.0;
+    assert_eq!((next.status, next.execution.operation), (TurnStatus::Done, Some(Operation::Resume)));
+    holds(&core.last_words(child).await, &["your last turn stopped (it ended error: out of credit)"]);
+    assert!(core.ask::<team::ResumeTeam>(team).await.agents.is_empty(), "it is done now");
+}
+
+#[tokio::test]
 async fn what_its_owner_asks_a_member_outlives_the_council() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;

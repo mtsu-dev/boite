@@ -218,9 +218,10 @@ pub fn resume(tx: &mut Tx, MemberParams { thread_id: root, agent_id }: MemberPar
         // One that was just stopped may still be on its way to its end.
         let stops = turn.status == TurnStatus::Running && turns::is_stopping(tx, member.id)?;
         let was_paused = turn.status == TurnStatus::Stopped && since.is_some_and(|at| turn.finished_at >= Some(at));
+        let has_failed = turn.status == TurnStatus::Error && !member.archived && !is_at_work(&member);
         let is_cut = matches!(member.background_wait, Some(BackgroundWait::Interrupted { .. }));
-        // All of them are those that the pause stopped. One by its name is whatever became of it.
-        if agent_id.is_none() && !(stops && unpaused || was_paused || is_cut) {
+        // All of them are those that the pause stopped or something else cut. One by its name is whatever became of it.
+        if agent_id.is_none() && !(stops && unpaused || was_paused || has_failed || is_cut) {
             continue;
         }
         let turn = if stops { Turn { status: TurnStatus::Stopped, ..turn } } else { turn };
