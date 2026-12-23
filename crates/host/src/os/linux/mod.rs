@@ -2,11 +2,13 @@
 
 mod changes;
 pub mod desktop;
+mod fence;
 pub mod machine;
 mod tree;
 pub mod view;
 
 pub use changes::Changes;
+pub use fence::fence;
 pub use tree::{Tree, identity};
 
 use super::{Process as Shown, Usage};
