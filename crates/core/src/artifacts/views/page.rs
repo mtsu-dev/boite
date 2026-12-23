@@ -321,7 +321,7 @@ mod tests {
                 "line 1: ../secret.txt is not a file a view can embed (images, fonts, audio, video, .css, .js)",
             ),
             ("<img src=../../a.png>", "line 1: ../../a.png: "),
-            ("<img src=gone.png>", "line 1: gone.png: There is no "),
+            ("<img src=gone.png>", "line 1: gone.png: ui/gone.png does not exist"),
         ] {
             let problems = built(source).problems;
             assert!(problems.len() == 1 && problems[0].starts_with(wanted), "{source}: {problems:?}");

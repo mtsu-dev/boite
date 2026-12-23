@@ -9,9 +9,7 @@
 use super::{active, add, alone::read_letters, compact, has_running, limited, new_turn, pause, pump, resume};
 use crate::{
     accounts::{set_status, signed_out},
-    agent,
-    artifacts::answers,
-    asks, background, checkpoints,
+    agent, asks, background, checkpoints,
     error::Result,
     gateway, goals, logs, messages, mochis, moves, pulls, push, secrets,
     store::Tx,
@@ -119,9 +117,6 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         tx.live(move |live| live.clear(thread));
         let id = turn.id;
         tx.then(move |app| drop(tokio::spawn(checkpoints::after(app, id))));
-        if status == TurnStatus::Done {
-            tx.then(move |app| answers::ended(app, id));
-        }
     }
     let mut turn = tx.edit(turn.id, |turn: &mut Turn| {
         turn.status = status;

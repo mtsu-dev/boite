@@ -314,6 +314,12 @@ impl Run {
         snooze::end(tx, self.thread)
     }
 
+    /// The end of its answer, for as long as the journal does not have it.
+    pub fn grows(&self) -> Option<&str> {
+        let open = self.writing.as_ref()?.open.as_ref()?;
+        (!open.thinking).then_some(&open.text)
+    }
+
     /// Whether its answer is being written, which its next thoughts come after.
     pub(super) fn is_answering(&self) -> bool {
         self.writing.as_ref().and_then(|writing| writing.open.as_ref()).is_some_and(|open| !open.thinking)

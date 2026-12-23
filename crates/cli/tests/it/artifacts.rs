@@ -7,14 +7,16 @@ use crate::{
 use api::{
     ThreadId, artifacts,
     attachments::{self, LARGEST},
-    messages::{Artifact, File, Message, Part, PartParams, Started},
+    messages::{Artifact, File, Message, Part, PartParams},
     panel::{self, Requested, Revealed, Surface},
+    turns::TurnStatus,
 };
 use image::DynamicImage;
 use serde_json::{Value, json};
 use std::{
     fs,
     net::{TcpListener, TcpStream},
+    path::Path,
 };
 
 /// The messages with something published, and what that is.
@@ -54,8 +56,6 @@ async fn what_an_agent_publishes_stays_as_it_was() {
         "![](shots/home.png)",
     ];
     core.turn(thread, &lines.join("\n")).await;
-    let named = |started: &Started| matches!(started.0.parts[0].read(), Ok(Part::Artifact(found)) if found.answer_paths == ["shots/menu 1.png"]);
-    core.hear::<Started>(named).await;
     // It reads the same calls as a proof does.
     core.call::<api::files::ListChanged>(params(json!({ "threadId": thread }))).await;
     fs::remove_dir_all(&project).unwrap();
@@ -66,7 +66,7 @@ async fn what_an_agent_publishes_stays_as_it_was() {
     for expected in [
         "attached: film.mp4\n",
         "place: ![](film.mp4) alone on a line",
-        "secret.txt is outside the folder of this conversation.",
+        "secret.txt leaves the folder of this conversation.",
         "no tool output of this thread has the line \"failed\"",
         "```\necho passed\npassed\n```\n\nthe-rest",
     ] {
@@ -83,6 +83,7 @@ async fn what_an_agent_publishes_stays_as_it_was() {
         panic!("a film, a picture twice, and the one the answer names")
     };
     assert_eq!((data.as_str(), outline.width, menu.outline.width), ("", Some(2000), Some(40)));
+    assert_eq!(menu.answer_paths, ["shots/menu 1.png"]);
     let read = json!({ "threadId": thread, "messageId": film.head.id, "artifactId": id });
     let film = core.call::<artifacts::Read>(params(read.clone())).await;
     assert_eq!((film.bytes, &*film.mime_type, &*film.name), (LARGEST + 1, "video/mp4", "film.mp4"));
@@ -99,6 +100,44 @@ async fn what_an_agent_publishes_stays_as_it_was() {
     let small = core.call::<attachments::Read>(params(small)).await;
     assert_eq!((small.mime_type.as_deref(), &*small.data), (Some("image/jpeg"), ""));
     assert!(small.url.is_some_and(|url| url.starts_with("/file/")) && small.bytes < outline.bytes);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_answer_ends_with_its_pictures() {
+    let folder = Folder::new();
+    let project = folder.path().join("project");
+    let photo = b"\0\0\0\x18ftypmif1\0\0\0\0mif1avif";
+    fs::write(project.join("photo.avif"), photo).unwrap();
+    fs::write(project.join("other.avif"), [b"\0\0\0\x14", &photo[4..]].concat()).unwrap();
+    fs::write(project.join("fake.png"), "words").unwrap();
+    for at in 0..18 {
+        DynamicImage::new_rgb8(2, 2).save(project.join(format!("{at}.png"))).unwrap();
+    }
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let named = |names: &[String]| names.iter().map(|name| format!("![]({name})\n")).collect::<String>();
+    let sources = async |core: &Core| {
+        let shown = published(core, thread).await.into_iter().map(|(_, part)| match part {
+            Part::Artifact(Artifact { source, .. }) => source.unwrap(),
+            other => panic!("{other:?}"),
+        });
+        shown.collect::<Vec<_>>()
+    };
+    let failed = core.prompt(thread, "![](0.png)\n\n/fail").await;
+    assert_eq!(core.finished(failed.id).await.status, TurnStatus::Error);
+    assert_eq!(sources(&core).await, [] as [&str; 0]);
+
+    core.turn(thread, &named(&["other.avif", "fake.png", "photo.avif"].map(String::from))).await;
+    assert_eq!(sources(&core).await, ["photo.avif"]);
+    let many: Vec<_> = (0..18).map(|at| format!("{at}.png")).collect();
+    core.turn(thread, &named(&many)).await;
+    assert_eq!(sources(&core).await[1..], many[..16]);
+
+    let secret = core.incognito("echo").await;
+    fs::copy(project.join("0.png"), Path::new(&secret.cwd).join("0.png")).unwrap();
+    core.turn(secret.id, "![](0.png)").await;
+    assert_eq!(published(&core, secret.id).await.len(), 0);
     core.stop().await;
 }
 
@@ -243,6 +282,18 @@ async fn a_preview_serves_a_page_with_the_files_beside_it() {
     assert!(policy().starts_with("sandbox allow-scripts allow-same-origin; ") && !policy().contains("connect-src"));
     fs::write(folder.path().join("policy.json"), r#"{ "previews": { "remoteResources": false } }"#).unwrap();
     assert!(policy().contains("; default-src 'self' data: blob:; "), "{}", policy());
+
+    // Sixteen are open at once, and the ones somebody looks at stay.
+    let mut others = vec![];
+    for at in 0..16 {
+        fs::write(project.join(format!("site/{at}.html")), "").unwrap();
+        let page = json!({ "threadId": thread, "path": format!("site/{at}.html") });
+        others.push(core.call::<artifacts::Preview>(params(page)).await.url);
+        assert_eq!(core.call::<artifacts::Preview>(params(asked.clone())).await.url, opened.url);
+    }
+    let door = |url: &str| url["http://".len()..].split('/').next().unwrap().to_string();
+    soon("the first one made room", async || TcpStream::connect(door(&others[0])).is_err()).await;
+    TcpStream::connect(door(&others[1])).unwrap();
 
     let put_away = json!({ "threadId": thread });
     core.call::<api::threads::Archive>(params(put_away)).await;

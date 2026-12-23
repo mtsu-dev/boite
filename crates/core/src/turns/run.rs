@@ -11,6 +11,7 @@ use super::{
     last_begun,
 };
 use crate::{
+    artifacts::answers,
     asks, background,
     error::Result,
     hooks, limits, processes,
@@ -26,13 +27,14 @@ use api::{
     accounts::Account,
     branches::Checkpoint,
     close,
-    messages::ToolStatus,
+    messages::{Artifact, ToolStatus},
     threads::{BackgroundRecord, CommandsChanged, Context, Phase, Progress, ProgressChanged, Thread},
     turns::{Turn, Usage},
 };
 use host::ChildId;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::mem::take;
 use writing::Writing;
 
 #[derive(Serialize, Deserialize)]
@@ -77,6 +79,9 @@ pub struct Run {
     /// its turn. The next call can have begun since.
     #[serde(skip)]
     pub between: Option<String>,
+    /// What its answer shows, once it is about to end.
+    #[serde(skip)]
+    pub pictures: Vec<Artifact>,
 }
 
 fn hash(env: &Env) -> String {
@@ -118,6 +123,7 @@ impl Run {
             seen: Time::now(),
             turn: None,
             between: None,
+            pictures: vec![],
             interrupted: false,
             background: vec![],
             writing: None,
@@ -292,6 +298,10 @@ impl Run {
             End::Said(Outcome::Failed { .. }) | End::Cut { .. } if stops => End::Said(Outcome::Stopped),
             how => how,
         };
+        let pictures = take(&mut self.pictures);
+        if let End::Said(Outcome::Done) = how {
+            answers::show(tx, self.thread, turn, pictures)?;
+        }
         (self.turn, self.phase, self.interrupted) = (None, None, false);
         end(tx, turn, how, self.usage.take())
     }

@@ -2,7 +2,9 @@
 
 use super::{OPENING, due::PATIENCE, is_waiting, retell, wanted};
 use crate::{
-    App, agent, attachments, background, drafts,
+    App, agent,
+    artifacts::answers,
+    attachments, background, drafts,
     error::{Error, Result},
     memory, moves, processes,
     providers::updates,
@@ -206,7 +208,7 @@ impl Agent {
         Ok(())
     }
 
-    pub fn hear(&mut self, output: Output) -> Result<()> {
+    pub async fn hear(&mut self, output: Output) -> Result<()> {
         match output {
             Output::Started { pid } => {
                 if let Err((program, line)) = replace(&mut self.process, Ok(pid)) {
@@ -218,7 +220,7 @@ impl Agent {
                 let sure = self.run.unsure.len().saturating_sub(self.run.written.saturating_sub(received) as usize);
                 self.run.unsure.drain(..sure);
                 if self.line.len() > MOUTHFUL {
-                    self.digest()?;
+                    self.digest().await?;
                 }
             }
             Output::Errors(bytes) => {
@@ -235,7 +237,7 @@ impl Agent {
     }
 
     /// Reads every whole line the agent wrote.
-    pub fn digest(&mut self) -> Result<()> {
+    pub async fn digest(&mut self) -> Result<()> {
         self.digested = Instant::now();
         let newline = |byte: &u8| *byte == b'\n';
         loop {
@@ -245,7 +247,7 @@ impl Agent {
             let Some(end) = near.or_else(|| fresh.iter().position(newline)) else { break };
             let lines = self.line.split_to(self.scanned + end + 1).freeze();
             self.scanned = 0;
-            self.read(&lines)?;
+            self.read(&lines).await?;
         }
         self.scanned = self.line.len();
         // The host holds only so much before the agent has to wait, and it would wait for ever.
@@ -256,13 +258,14 @@ impl Agent {
     }
 
     /// Has the codec read some lines, and does what they say.
-    fn read(&mut self, lines: &Bytes) -> Result<()> {
+    async fn read(&mut self, lines: &Bytes) -> Result<()> {
         let (mut out, known) = (Out::default(), &self.app.secrets.known);
         for line in lines.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
             // Before anything reads it. What is cut between two lines is masked where the pieces come together.
             self.codec.line(&known.over(&String::from_utf8_lossy(line)), &mut out);
         }
         self.run.read += lines.len() as u64;
+        self.run.pictures = answers::pictures(self.app, &self.run, &out.events).await;
         self.commit(|_, _, _| Ok(out))
     }
 
@@ -322,10 +325,10 @@ impl Agent {
     }
 
     /// The process is over: so is its turn, if it did not say so itself.
-    pub fn leave(mut self) -> Result<()> {
+    pub async fn leave(mut self) -> Result<()> {
         if !self.line.is_empty() {
             let line = self.line.copy_to_bytes(self.line.len());
-            self.read(&line)?;
+            self.read(&line).await?;
         }
         let exit = self.exit.unwrap_or_default();
         self.complaint += &self.mask.rest(&self.app.secrets.known);
