@@ -1,7 +1,7 @@
 //! What one of Boite's own tools asks before it does something for an agent. The agent waits for the tool and knows
 //! nothing of the question.
 
-use super::{Held, decide, request};
+use super::{Held, always, decide, request};
 use crate::{
     App,
     error::{Result, log},
@@ -13,6 +13,7 @@ use api::{
     RequestId, ThreadId,
     messages::{Decision, Part},
     permissions::Permission,
+    threads::Thread,
 };
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -25,36 +26,49 @@ pub(super) const OURS: &str = "boite";
 /// The tools that wait, by their requests.
 pub type Waiting = Mutex<HashMap<RequestId, oneshot::Sender<bool>>>;
 
-/// Whether the person lets a tool go on. Nobody is asked where nobody looks.
+/// Whether the person lets a tool go on, now or [for good](always). Nobody is asked where nobody looks.
 pub async fn allowed(app: &'static App, thread: ThreadId, tool: &str, input: Value, why: &str) -> Result<bool> {
     let id = RequestId::new();
     let (says, said) = oneshot::channel();
     app.asked.lock().insert(id, says);
     // Also when whoever asked does not wait any more.
     let _over = Over(app, id);
-    let asked = app.write(|tx| ask(tx, id, thread, tool, input, why))?;
-    Ok(asked && said.await.unwrap_or(false))
+    match app.write(|tx| ask(tx, id, thread, tool, input, why))? {
+        Some(decision) => Ok(decision == Decision::Allow),
+        None => Ok(said.await.unwrap_or(false)),
+    }
 }
 
-fn ask(tx: &mut Tx, id: RequestId, thread_id: ThreadId, tool: &str, input: Value, why: &str) -> Result<bool> {
-    let Some(turn) = turns::running(tx, thread_id)? else { return Ok(false) };
-    let (now, is_refused) = (tx.now, team::is_unattended(tx, thread_id)?);
+/// Shows the question. Gives the answer, if nobody has to be asked.
+fn ask(
+    tx: &mut Tx,
+    id: RequestId,
+    thread_id: ThreadId,
+    tool: &str,
+    input: Value,
+    why: &str,
+) -> Result<Option<Decision>> {
+    let Some(turn) = turns::running(tx, thread_id)? else { return Ok(Some(Decision::Deny)) };
+    let (now, thread, is_refused) = (tx.now, tx.get::<Thread>(thread_id)?, team::is_unattended(tx, thread_id)?);
+    let (tool_name, description) = (tool.to_string(), Some(why.into()));
+    let asked =
+        Permission { id, thread_id, turn_id: turn.id, tool_name, input, description, created_at: now, folder: None };
+    let is_allowed = !is_refused && always::covers(tx, &thread, &asked, None)?;
+    let decision = if is_allowed { Some(Decision::Allow) } else { is_refused.then_some(Decision::Deny) };
     let part = Part::Permission {
         request_id: id,
         tool_name: tool.into(),
-        decision: is_refused.then_some(Decision::Deny),
+        decision,
         unanswered: is_refused.then_some(true),
         started_at: Some(now),
-        finished_at: is_refused.then_some(now),
+        finished_at: decision.map(|_| now),
     };
     let place: Place = messages::card(tx, thread_id, turn.id, part)?;
-    if !is_refused {
-        let (tool_name, description) = (tool.into(), Some(why.into()));
-        let asked = Permission { id, thread_id, turn_id: turn.id, tool_name, input, description, created_at: now };
-        request(tx, Held { asked, ask: OURS.into(), place })?;
+    if decision.is_none() {
+        request(tx, Held { asked, ask: OURS.into(), place, path: None, is_root: false })?;
         threads::count_asks(tx, thread_id)?;
     }
-    Ok(!is_refused)
+    Ok(decision)
 }
 
 /// Tells the tool what was decided, if one waits.

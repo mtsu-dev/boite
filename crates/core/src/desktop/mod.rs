@@ -113,7 +113,7 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Run, _>(run);
     routes.write::<Stop>(|tx, ThreadParams { thread_id }| {
         tx.get::<Thread>(thread_id)?;
-        Ok(Stopped { stopped: close(tx, thread_id, |_| true)? })
+        Ok(Stopped { stopped: close(tx, thread_id, |_| true)?, pending: None })
     });
     routes.call::<Tool, _>(tool::tool);
 }

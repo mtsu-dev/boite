@@ -142,7 +142,7 @@ impl Talk {
 pub fn leave(tx: &mut Tx, asked: LeaveParams) -> Result<Left> {
     check_open(tx)?;
     let Some(mochi) = of_thread(tx, asked.thread_id)? else {
-        refuse!("Only a mochi leaves a notice, from its own conversation.");
+        refuse!("agents.remote.notice: only a mochi leaves a notice, from its own conversation");
     };
     let text = text("text", &asked.text, LONGEST_NOTE, true)?;
     let mut own = of(tx, mochi.profile.id)?;
@@ -177,7 +177,7 @@ pub fn leave(tx: &mut Tx, asked: LeaveParams) -> Result<Left> {
 fn held(tx: &Tx, mochi: &Mochi) -> Result<(&'static str, &'static str)> {
     Ok(if !wakes::is_awake(tx, mochi)? {
         ("paused", "The mochi is paused.")
-    } else if wakes::is_spent(tx, mochi, tx.now)? {
+    } else if wakes::is_spent(tx, mochi)? {
         ("over-budget", "The mochi spent its daily budget.")
     } else if threads::is_busy(tx, mochi.thread())? {
         ("working", "The mochi is busy.")

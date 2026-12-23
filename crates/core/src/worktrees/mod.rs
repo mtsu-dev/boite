@@ -4,9 +4,11 @@
 
 mod make;
 mod recover;
+mod repeated;
 
-pub use make::{Made, New, add, head, name_branch, place};
+pub use make::{Made, New, add, head, name_branch, place, storage};
 pub use recover::{present, ready, recover};
+pub use repeated::repeated;
 
 use crate::{
     App,
@@ -265,7 +267,7 @@ pub async fn leave(app: &'static App, thread: &Thread) -> Result<Left> {
         return Ok(Left::default());
     };
     let git = Git::at(&thread.cwd);
-    let dirty = git.is_dirty().await?;
+    let dirty = git.has_own_files().await?;
     let commits = git.line(["rev-list", "--count", &format!("{}..HEAD", start.commit)]).await?;
     let commits = commits.parse().unwrap_or_default();
     let project = app.read(|view| view.get::<Project>(project))?;

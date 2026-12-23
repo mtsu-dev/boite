@@ -112,7 +112,14 @@ async fn an_agent_reads_its_contacts_and_asks_one_from_a_terminal() {
 
     let ask = commands(["threads ask --contact Ada --share May I see the shed?"]);
     let told = said(&mut bob.person.core, thread, &ask).await;
-    holds(&told, &[" for Ada: pending", "Sent to Ada, whose owner opens a project", "The answer comes back to this"]);
+    holds(
+        &told,
+        &[
+            " for Ada: pending",
+            "Sent to Ada's Operator, which asks its owner to open a project",
+            "The answer comes back to this",
+        ],
+    );
     let state = ada.until(|state| state["requests"][0]["status"] == "pending").await;
     assert_eq!(state["requests"][0]["text"], "May I see the shed?");
     let yes = json!({ "id": state["requests"][0]["id"], "accept": true, "projectId": ada.project });

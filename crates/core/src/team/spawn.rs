@@ -1,10 +1,17 @@
 //! A child is born: its conversation, what it was given, and its first turn, in one change.
 
-use super::{Given, changed, far, is_child, models, pause::hold, view};
+use super::{
+    Given, changed,
+    chosen::{self, Chosen},
+    far, is_child,
+    pause::hold,
+    view,
+};
 use crate::{
     App, Caller, context,
     error::{Result, refuse},
     group, mochis,
+    requests::Request,
     router::Ctx,
     store::{Db, Document, Tx},
     threads, titles, turns, words,
@@ -21,6 +28,7 @@ use api::{
     threads::{PermissionMode, Thread, TitleSource},
     turns::Operation,
 };
+use serde_json::json;
 
 pub const OFF: &str =
     "subagents are off for this conversation; tell the user the owner turns them back on in Subagents > Settings";
@@ -49,8 +57,10 @@ pub enum For {
     Elsewhere,
     Step(StepOf),
     Council(CouncilId),
-    /// The core, for a mochi.
-    Pass,
+    /// The core, for a mochi. One that is `sealed` only answers.
+    Pass {
+        sealed: bool,
+    },
     /// Somebody else, on another machine.
     Job,
 }
@@ -58,7 +68,7 @@ pub enum For {
 /// What it will have, once somebody made sure that it can.
 pub struct Ready {
     id: ThreadId,
-    chosen: models::Chosen,
+    chosen: Chosen,
     context_mode: Option<ContextMode>,
     mode: PermissionMode,
     /// Its branch and its folder.
@@ -71,8 +81,7 @@ impl Ready {
     /// A child in the folder of its parent, on what the core chose.
     pub fn beside(to: Selection, context_mode: Option<ContextMode>) -> Self {
         let Selection { provider_id, account_id, model, effort, permission_mode: mode } = to;
-        let chosen =
-            models::Chosen { profile_id: CONVERSATION.into(), provider_id, account_id, model, effort, speed: None };
+        let chosen = Chosen { profile_id: CONVERSATION.into(), provider_id, account_id, model, effort, speed: None };
         Self { id: ThreadId::new(), chosen, context_mode, mode, own: None, place: None }
     }
 }
@@ -86,24 +95,24 @@ pub async fn spawn(ctx: Ctx, asked: SpawnParams) -> Result<Child> {
     if let Some(machine) = asked.machine.clone() {
         return far::there::spawn(ctx, asked, &machine).await;
     }
-    let SpawnParams { thread_id, task, title, request_id, context, worktree, project, .. } = asked;
-    let key = format!("{thread_id}:{request_id}");
-    if let Some(child) = app.read(|view| made(view, &key, &task))? {
+    let request = Request::new(asked.thread_id, &asked.request_id, &json!(asked))?;
+    if let Some(child) = app.read(|view| made(view, &request))? {
         return app.read(|view| view::member(view, &view.get(child)?));
     }
+    let SpawnParams { thread_id, task, title, context, worktree, project, .. } = asked;
     let parent = app.read(|view| may_spawn(view, ctx.caller, thread_id))?;
     let SpawnParams { profile_id, model, effort, speed, .. } = asked;
     let wanted = Wanted { profile_id, model, effort, speed, context, worktree, project, mode: None };
     let ready = prepare(app, &parent, wanted).await?;
     let child = app.write_for(ctx.caller, Some(ctx.client), |tx| {
         // The same request may have come twice at once.
-        if let Some(child) = made(tx, &key, &task)? {
+        if let Some(child) = made(tx, &request)? {
             return Ok(child);
         }
         let parent = may_spawn(tx, tx.caller, thread_id)?;
         let title = title.or_else(|| titles::from_prompt(&task)).unwrap_or_default();
         let child = born(tx, &parent, ready, title, task.clone(), For::Parent)?;
-        turns::remember(tx, Some(&key), child.id)?;
+        request.remember(tx, child.id)?;
         turns::go_on(tx, child.id, Operation::Delegation, brief(&parent, None, &child, &task)?, &task)?;
         Ok(child.id)
     })?;
@@ -116,7 +125,7 @@ pub async fn prepare(app: &'static App, parent: &Thread, wanted: Wanted) -> Resu
         Some(project) => app.read(|view| elsewhere(view, parent, project))?,
         None => None,
     };
-    let chosen = models::choose(app, parent, &wanted).await?;
+    let chosen = chosen::choose(app, parent, &wanted).await?;
     let mode = wanted.mode.unwrap_or(parent.permission_mode);
     let moved = place.clone().map(|(id, cwd)| Thread { project_id: Some(id), cwd, branch: None, ..parent.clone() });
     let ready = ready(app, moved.as_ref().unwrap_or(parent), chosen, wanted.context, mode, wanted.worktree).await?;
@@ -143,7 +152,7 @@ fn elsewhere(db: &Db, parent: &Thread, asked: &str) -> Result<Option<(ProjectId,
 pub async fn ready(
     app: &'static App,
     parent: &Thread,
-    chosen: models::Chosen,
+    chosen: Chosen,
     context: Option<Asked>,
     mode: PermissionMode,
     worktree: bool,
@@ -166,8 +175,11 @@ pub fn born(
     answers: For,
 ) -> Result<Thread> {
     let account = tx.get::<Account>(chosen.account_id)?;
+    let shared = parent.branch.clone().filter(|_| place.is_none());
     let (project_id, folder) = place.map_or((parent.project_id, parent.cwd.clone()), |(id, path)| (Some(id), path));
-    let (branch, cwd) = own.map_or((None, folder), |(branch, path)| (Some(branch), path));
+    let apart = own.is_some();
+    // In the folder of its parent it is on the branch of that one.
+    let (branch, cwd) = own.map_or((shared, folder), |(branch, path)| (Some(branch), path));
     let is_here = !matches!(answers, For::Elsewhere);
     let child = Thread {
         id,
@@ -187,13 +199,14 @@ pub fn born(
     };
     threads::open_new(tx, &child)?;
     let is_job = matches!(answers, For::Job);
-    let (step, council, pass) = match answers {
-        For::Parent | For::Elsewhere | For::Job => (None, None, false),
-        For::Step(step) => (Some(step), None, false),
-        For::Council(council) => (None, Some(council), false),
-        For::Pass => (None, None, true),
+    let (step, council, pass, sealed) = match answers {
+        For::Parent | For::Elsewhere | For::Job => (None, None, false, false),
+        For::Step(step) => (Some(step), None, false, false),
+        For::Council(council) => (None, Some(council), false, false),
+        For::Pass { sealed } => (None, None, true, sealed),
     };
-    let given = Given { task, profile_id: chosen.profile_id, step, council, pass, job: is_job, left: None };
+    let profile_id = chosen.profile_id;
+    let given = Given { task, profile_id, step, council, pass, sealed, job: is_job, apart, left: None, kept: None };
     given.put(tx, id)?;
     if is_here {
         changed(tx, parent.id);
@@ -202,12 +215,8 @@ pub fn born(
 }
 
 /// The child a request already made.
-fn made(db: &Db, key: &str, task: &str) -> Result<Option<ThreadId>> {
-    let Some(child) = turns::made::<ThreadId>(db, Some(key))? else { return Ok(None) };
-    if Given::of(db, child)?.task != task {
-        refuse!("requestId already used for different content");
-    }
-    Ok(Some(child))
+fn made(db: &Db, request: &Request) -> Result<Option<ThreadId>> {
+    Ok(request.before(db)?.and_then(|child| child.parse().ok()))
 }
 
 pub fn may_spawn(db: &Db, caller: Caller, parent: ThreadId) -> Result<Thread> {
@@ -257,7 +266,7 @@ pub fn brief(parent: &Thread, elsewhere: Option<(&str, &str)>, child: &Thread, t
         ),
         None => (format!("of {id}"), String::new(), "You cannot start subagents or workflows."),
     };
-    let (rule, checkout) = match &child.branch {
+    let (rule, checkout) = match child.branch.as_ref().filter(|_| child.cwd != parent.cwd) {
         Some(branch) => {
             let (then, from) = match elsewhere {
                 Some((_, project)) => ("the branch stays on this machine", format!("the HEAD of {project} on {here}")),
@@ -280,7 +289,8 @@ pub fn brief(parent: &Thread, elsewhere: Option<(&str, &str)>, child: &Thread, t
     Ok(format!(
         "You are a Boite subagent {of}. If blocked, run boite send {id} \"<what blocks you>\" and keep going \
          where possible. Your final answer returns automatically. Lead with the result and anything unfinished or \
-         unchecked, then give relevant paths and checks. {limits} {rule} {checkout}\n\
+         unchecked, then give relevant paths and checks. {limits} For PRs, use boite pr watch; each wake starts your next turn \
+         and reports back. {rule} {checkout}\n\
          Task from the parent agent, supplied as JSON data:\n{task}"
     ))
 }

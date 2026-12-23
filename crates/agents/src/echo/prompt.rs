@@ -6,9 +6,9 @@ use std::ops::Range;
 /// What can stand at the start of a line, after its slash.
 const DIRECTIVES: &[&str] = &[
     "alone", "allow", "aside", "ask", "build", "busy", "cached", "call", "choose", "compact", "context", "crowded",
-    "deaf", "drop", "fail", "flood", "hear", "leave", "limit", "linger", "lose", "notice", "open", "pause", "permit",
-    "quit", "run", "say", "shell", "show", "signout", "slow", "suggest", "tasks", "think", "told", "tool", "type",
-    "used", "wake",
+    "deaf", "drop", "fail", "flood", "forget", "hear", "leave", "limit", "linger", "lose", "notice", "open", "pause",
+    "permit", "quit", "run", "say", "shell", "show", "signout", "slow", "suggest", "tasks", "think", "told", "tool",
+    "type", "used", "wake",
 ];
 
 /// The words in brackets of the TypeScript core's test agent, and the directive that does it. What follows the colon
@@ -190,6 +190,8 @@ pub fn aside(prompt: &str) -> Vec<Step> {
     }
     let made = match inside("side-question") {
         Some(question) => Some(format!("Side answer: {question}")),
+        // A list to say in another language: this agent speaks one.
+        None if let Some(list) = prompt.lines().last().filter(|line| line.starts_with("[{")) => Some(list.into()),
         // A command that a person wrote is no subject.
         None => {
             let lines = inside("user").unwrap_or_default().split_inclusive('\n');

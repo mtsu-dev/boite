@@ -67,10 +67,11 @@ async fn set(Ctx { app, client, .. }: Ctx, SetParams { activity }: SetParams) ->
         wanted.send_if_modified(|now| now.take_if(|(owner, _)| *owner == client).is_some());
         return Ok(app.presence.status());
     };
+    let activity = check(activity)?;
     if app.hub.lock().desktop(client) != Some(true) {
-        refuse!("presence.set takes an activity from the desktop app of this machine only");
+        refuse!({ "field": "connection" }, "presence.set takes an activity from the desktop app of this machine only");
     }
-    let before = wanted.send_replace(Some((client, shown(&check(activity)?))));
+    let before = wanted.send_replace(Some((client, shown(&activity))));
     if before.is_none() {
         tokio::spawn(look(app));
     }

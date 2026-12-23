@@ -56,10 +56,12 @@ struct Payload {
     signature: String,
 }
 
-/// The processor this program is for, as an archive of a server is called, and as its line in `latest.json` is.
+/// The processor this program is for, as people and archives call it.
+pub const PROCESSOR: &str = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
+
+/// The same, and the line of `latest.json` for a server on it.
 fn target() -> (&'static str, String) {
-    let name = if env::consts::ARCH == "aarch64" { "arm64" } else { "x64" };
-    (name, format!("linux-{}-server", env::consts::ARCH))
+    (PROCESSOR, format!("linux-{}-server", env::consts::ARCH))
 }
 
 /// What a channel has for this Boite. `None` is nothing, or nothing new.

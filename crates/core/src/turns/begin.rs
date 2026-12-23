@@ -1,7 +1,7 @@
 //! Beginning a turn once its conversation is free, and what its agent is told first.
 
 use super::{
-    Turn, active, clock,
+    Turn, active, alone, clock,
     ends::{Again, End, end},
     resume, review, run, session, switched,
 };
@@ -10,11 +10,15 @@ use crate::{
     attachments::for_agent,
     background, browser, checkpoints, drafts,
     error::{Result, log},
-    guide, import, letters, messages, mochis, moves, plugins, protected,
+    guide, import, letters,
+    logs::story,
+    messages, mochis, moves, plugins, protected,
     providers::updates,
     secrets::pastes,
     store::Tx,
-    tasks, team, workflows, worktrees,
+    tasks, team,
+    telemetry::Fact,
+    workflows, worktrees,
 };
 use agents::{Command, Prompt};
 use api::{
@@ -64,17 +68,27 @@ fn begin(tx: &mut Tx, turn: TurnId) -> Result<()> {
     pastes::lend(tx, turn.thread_id, turn.id)?;
     run::progress(tx, turn.thread_id, turn.id, Phase::Starting, None, tx.now);
     let mut command = opening(tx, &turn)?;
-    if let Command::Prompt(prompt) = &mut command
-        && hears_of_losses(tx, &turn)?
-        && !messages::is_command(&prompt.text)
-        && let Some(lost) = background::say_loss(tx, &turn)?
-    {
-        prompt.text = format!("{lost}\n\n{}", prompt.text);
+    says_loss(tx, &turn, &mut command)?;
+    if let Command::Prompt(prompt) = &mut command {
+        alone::join_letters(tx, &turn, prompt)?;
     }
     let held = "INSERT INTO commands (thread, data, held) VALUES (?1, ?2, ?3)";
     tx.execute(held, (turn.thread_id, serde_json::to_string(&command)?, turn.id))?;
     tx.then(move |app| prepare(app, turn.thread_id, turn.id));
     Ok(())
+}
+
+/// Puts what was lost of the work left running ahead of the prompt of a turn, if that is where it is said.
+pub fn says_loss(tx: &mut Tx, turn: &Turn, command: &mut Command) -> Result<bool> {
+    if let Command::Prompt(prompt) = command
+        && hears_of_losses(tx, turn)?
+        && !messages::is_command(&prompt.text)
+        && let Some(lost) = background::say_loss(tx, turn)?
+    {
+        prompt.text = format!("{lost}\n\n{}", prompt.text);
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 /// Whether the prompt of a turn says what its agent had left running and lost. Letters and wakes are about something else,
@@ -126,7 +140,7 @@ pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
         turn.started_at = Some(now);
         turn.switched = switched;
     })?;
-    tx.edit(turn.thread_id, |thread: &mut Thread| {
+    let thread = tx.edit(turn.thread_id, |thread: &mut Thread| {
         thread.status = ThreadStatus::Running;
         (thread.running_since, thread.request_since) = (Some(now), Some(asked_at));
         (thread.waited, thread.waiting_since) = (Some(0), None);
@@ -146,6 +160,13 @@ pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
     mochis::began(tx, turn.thread_id)?;
     browser::turn_begins(tx, turn.thread_id);
     tx.emit(&Started(turn.clone()));
+    let begun = turn.clone();
+    tx.then(move |_| story::started(&begun));
+    let run = turn.execution.clone();
+    if thread.parent_thread_id.is_some() && !matches!(run.operation, Some(Operation::Compact | Operation::Keepalive)) {
+        let app = tx.app;
+        tx.live(move |_| _ = app.telemetry.count(&Fact::Child(&run)));
+    }
     Ok(turn)
 }
 
@@ -156,7 +177,6 @@ pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     }
     moves::begun(tx, turn)?;
     let (said, attachments) = messages::prompt(tx, turn.id)?;
-    let guide = if messages::is_command(&said) { String::new() } else { guide::before_prompt(tx, turn)? };
-    let text = guide + &mochis::before_prompt(tx, turn)? + &said;
+    let text = if messages::is_command(&said) { said } else { guide::before(tx, turn, &said)? };
     Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx.app, tx, attachments)?, added: None }))
 }

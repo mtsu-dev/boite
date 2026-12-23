@@ -19,16 +19,11 @@ pub fn choice(it: &ModelChoice) -> String {
         [] => " (no reasoning levels)".into(),
         efforts => format!(" effort={}{default}", efforts.join("|")),
     };
-    // The id is what `--speed` stores and a list shows; a label that says something else stands in front of it.
-    let tier = |Choice { id, label, .. }: &Choice| match (id.trim(), label.trim()) {
-        ("", label) => label.to_string(),
-        (id, label) if label.is_empty() || label.eq_ignore_ascii_case(id) => id.into(),
-        (id, label) => format!("{label} ({id})"),
-    };
-    let speeds = it.speeds.iter().map(tier).collect::<Vec<_>>().join("|");
+    let speeds = it.speeds.iter().map(Choice::shown).collect::<Vec<_>>().join("|");
     let speeds = if speeds.is_empty() { speeds } else { format!(" speed={speeds}") };
+    let media = if it.media.is_empty() { String::new() } else { format!(" reads={}", it.media.join("|")) };
     let current = if it.current { " [this conversation]" } else { "" };
-    format!("{}/{} {}{efforts}{speeds}{current}", it.provider_id, it.model, json!(it.name))
+    format!("{}/{} {}{efforts}{speeds}{media}{current}", it.provider_id, it.model, json!(it.name))
 }
 
 pub fn summary(team: &Team, children: &[Row], runs: &[Run], owner: bool) -> String {

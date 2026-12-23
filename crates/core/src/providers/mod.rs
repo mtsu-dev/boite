@@ -14,7 +14,7 @@ pub mod updates;
 use crate::{
     App, accounts,
     error::{Error, Result, log, refuse},
-    policy,
+    mochis, policy,
     router::{Ctx, Routes},
     shared::{Shared, Turnstile},
     store::{Db, Tx},
@@ -25,7 +25,7 @@ use api::{
     AccountId, Json,
     installs::{Cancel, Install, Skip, Uninstall, Update, Updates},
     merge,
-    policy::Fault,
+    policy::{Block, Fault},
     providers,
 };
 pub use file::{AuthKind, Format, HookSource, Install as Archive, InstallFile, Login};
@@ -131,10 +131,8 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<providers::SetEnabled, _>(|ctx, asked| {
         reloaded(ctx, move |tx| {
             let provider = tx.app.providers.get(&asked.provider_id)?;
-            if asked.enabled
-                && let Err(Error::Away(message, data)) = provider.allowed()
-            {
-                return Err(Error::Because(message, data));
+            if asked.enabled {
+                provider.allowed()?;
             }
             let mut switches: BTreeMap<String, bool> = tx.document(SWITCHES)?;
             switches.insert(asked.provider_id, asked.enabled);
@@ -161,6 +159,11 @@ async fn reloaded(ctx: Ctx, change: impl FnOnce(&mut Tx) -> Result<()> + Send + 
     })
     .await??;
     settle(app).await;
+    // Those that run on one that is back go on.
+    app.write(|tx| {
+        tx.mochis_changed();
+        mochis::consider_all(tx)
+    })?;
     app.read(|view| listing(view, app))
 }
 
@@ -420,17 +423,28 @@ impl Provider {
     /// Refuses when the administrator of this machine does not want it here.
     pub fn allowed(&self) -> Result<()> {
         let rules = policy::read();
-        rules.agent(&self.id).map_or(Ok(()), |rule| Err(rules.refusal_of(&self.name, rule)))
+        rules.agent(&self.id).map_or(Ok(()), |rule| Err(rules.refusal_about(rule, &self.id)))
+    }
+
+    /// Whether the person, or who runs this machine, wants nothing of it now.
+    pub fn is_off(&self) -> bool {
+        self.is_on().is_err()
     }
 
     pub fn is_on(&self) -> Result<()> {
-        self.allowed()?;
+        let (name, rules) = (&self.name, policy::read());
+        let mut data = json!({ "providerId": self.id, "disabled": true });
+        if let Some(rule) = rules.agent(&self.id) {
+            let Block { policy, file } = rules.block(rule);
+            (data["policy"], data["file"]) = (json!(policy), json!(file));
+            return Err(Error::Away(format!("{name} is {}", rules.blocked(rule)), data));
+        }
         if self.enabled {
             return Ok(());
         }
         // The interface looks for these words and says them in its own language.
-        let off = format!("{} is turned off on this machine. Turn it on in Settings > Providers to use it", self.name);
-        Err(Error::Away(off, json!({ "providerId": self.id, "disabled": true })))
+        let off = format!("{name} is turned off on this machine. Turn it on in Settings > Providers to use it");
+        Err(Error::Away(off, data))
     }
 
     pub fn installed(&self) -> Result<&Program> {

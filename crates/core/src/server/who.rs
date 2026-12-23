@@ -22,6 +22,18 @@ use std::net::IpAddr;
 /// What this machine calls itself.
 pub(crate) const LOOPBACK: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
 
+/// What a program in front of the core says of whom it passes on.
+const PASSED: [&str; 8] = [
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-forwarded-port",
+    "x-real-ip",
+    "tailscale-funnel-request",
+    relay::LINK,
+];
+
 impl Server {
     /// Takes the same time however much of the token is right.
     pub fn is_owner(&self, token: &str) -> bool {
@@ -34,9 +46,10 @@ impl Server {
     pub fn origin(&self, headers: &HeaderMap, from: IpAddr) -> Option<IpAddr> {
         let host = text(headers, HOST).unwrap_or_default();
         let passed = text(headers, HeaderName::from_static("x-forwarded-for"));
+        let is_passed = PASSED.iter().any(|name| headers.contains_key(*name));
         match from.to_canonical() {
             from if !from.is_loopback() => Some(from),
-            _ if LOOPBACK.contains(&name_of(host)) && passed.is_none() => None,
+            _ if LOOPBACK.contains(&name_of(host)) && !is_passed => None,
             from => Some(passed.and_then(|passed| passed.rsplit(',').next()?.trim().parse().ok()).unwrap_or(from)),
         }
     }
@@ -88,21 +101,24 @@ impl Server {
 
     /// Who says hello, if they can prove it.
     pub fn whose(&self, hello: &Hello) -> Result<Known> {
-        match (&hello.grant, &hello.device, &hello.ticket, &hello.token) {
-            (Some(grant), ..) => devices::admit(self.app, grant, hello),
-            (_, Some(DeviceHello::Proof { id, at, nonce, sig }), ..) => {
+        match (&hello.token, &hello.grant, &hello.ticket, &hello.device) {
+            (None, Some(grant), None, _) => devices::admit(self.app, grant, hello),
+            (None, None, None, Some(DeviceHello::Proof { id, at, nonce, sig })) => {
                 group::sign_in(self.app, id, *at, nonce, sig, &hello.client)
             }
-            (_, _, Some(ticket), _) => group::enter(self.app, ticket, &hello.client),
-            (.., Some(token)) => {
+            (None, None, Some(ticket), _) => group::enter(self.app, ticket, &hello.client),
+            (Some(token), None, None, _) => {
                 let key = token::hash(token);
                 match self.holder(&key)? {
                     Some(Caller::Paired(id, _)) => devices::came(self.app, id),
                     Some(caller) => Ok(Known::new(caller, key)),
-                    None => Err(Error::Unauthorized("This token is not one of this core.".into())),
+                    None => Err(Error::Unauthorized("the token is wrong".into())),
                 }
             }
-            _ => Err(Error::Invalid("hello takes a token, a grant, a ticket or the signature of a device".into())),
+            _ => {
+                let one = "hello takes a token, a grant, a group ticket or a device signature";
+                Err(Error::Unauthorized(one.into()))
+            }
         }
     }
 

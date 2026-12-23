@@ -11,6 +11,7 @@ use crate::{
     letters::Address,
     none,
     threads::{Thread, ThreadParams},
+    worktrees::Start,
 };
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +52,8 @@ pub struct Place {
     pub branch: Option<String>,
     /// Whether `cwd` is not the folder of the project itself.
     pub worktree: bool,
+    #[serde(default, skip_serializing_if = "none")]
+    pub worktree_start: Option<Start>,
     pub provider_id: String,
     pub model: String,
 }
@@ -88,6 +91,9 @@ pub struct AddedProject {
     pub project: Known,
     /// Not when it was one already: nothing changed then.
     pub added: bool,
+    /// The name of the other machine that it is on.
+    #[serde(default, skip_serializing_if = "none")]
+    pub machine: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -248,6 +254,9 @@ pub struct ModelSet {
     /// The owner has to approve it first.
     #[serde(default, skip_serializing_if = "none")]
     pub asked: Option<bool>,
+    /// Its turn was being stopped already.
+    #[serde(default, skip_serializing_if = "none")]
+    pub stopping: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

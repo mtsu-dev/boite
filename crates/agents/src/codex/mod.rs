@@ -6,6 +6,7 @@
 mod account;
 mod asks;
 mod hooks;
+mod inside;
 mod items;
 mod past;
 pub mod protected;

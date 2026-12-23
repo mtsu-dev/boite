@@ -15,18 +15,20 @@ mod mochis;
 mod nests;
 mod offer;
 pub mod parcel;
+mod plain;
 mod project;
 mod sent;
 mod state;
 mod work;
 
 pub use arrivals::expire;
+pub use brain::PLAIN;
 pub use former::{Former, answered, take_over};
 pub use guests::hear;
 pub use mochis::leaving_of as leaving;
 pub use nests::{files, hear as hear_mochi};
 pub use offer::{Agent, Answer, Asked};
-pub use project::relocate;
+pub use project::{relocate, to_project};
 pub use work::remote as repository;
 
 use crate::{

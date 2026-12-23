@@ -5,36 +5,21 @@
 //! - `drafts.prepare` and `drafts.release`: a conversation and its worktree of 2,000 files take 100 ms, so nothing is
 //!   made before it is asked for. No client asks without the feature `draftPreparation`.
 //! - `composer.revision`: a size told ahead of a large box. `composer.updated` always carries the whole box.
-//! - `journal.inspect`: a tool for whoever repairs Boite, and `boite journal-check` with it.
-//! - `announcements.translate`: the news stay in the language they were written in.
 //!
-//! `thread.memory`, `process.muted` and `process.focusPushed` are never told: nothing here stops, mutes or moves the
-//! programs of an agent. Neither is `hooks.changed`: each agent runs its hooks by itself, and says nothing of a run.
+//! `hooks.changed` is never told: each agent runs its hooks by itself, and says nothing of a run.
 
 use crate::error::{Error, Result, log};
 use serde_json::value::RawValue;
 
-const ANSWERS: &[(&str, &str)] = &[
-    ("core.desktopUpdateStatus", "null"),
-    ("drafts.media", "{}"),
-    ("devices.sessions", r#"{"sessions":[],"control":{}}"#),
-    // It has nowhere to send anything to, and says so.
-    ("telemetry.configure", TELEMETRY),
-    ("telemetry.state", TELEMETRY),
-];
-
-const TELEMETRY: &str = r#"{"mode":"off","configured":false,"pendingDeletion":false}"#;
+const ANSWERS: &[(&str, &str)] = &[("drafts.media", "{}"), ("devices.sessions", r#"{"sessions":[],"control":{}}"#)];
 
 /// What a client expects of a conversation's row and this core does not keep yet.
 pub const THREAD: &str = r#"{"pendingAnswers":[]}"#;
 
-/// The same, of one that it opens.
-pub const SNAPSHOT: &str = r#"{"memoryEvents":[]}"#;
-
 pub fn answer(method: &str) -> Result<&'static RawValue> {
     let Some((_, answer)) = ANSWERS.iter().find(|(name, _)| *name == method) else {
         log!("missing: {method}");
-        return Err(Error::Unknown(format!("This version of Boite has no {method}.")));
+        return Err(Error::Unknown(method.into()));
     };
     Ok(serde_json::from_str(answer)?)
 }

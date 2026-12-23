@@ -1,6 +1,5 @@
-//! What was typed after `boite browser`: the options of `boite` itself, those of the command, and its text.
+//! What was typed after `boite browser`: the options of the command, and its text.
 
-use crate::args::common;
 use anyhow::{Context, Result, bail};
 use serde::de::{DeserializeOwned, IntoDeserializer, value::Error as Unknown};
 use std::str::FromStr;
@@ -11,8 +10,9 @@ const TEXTS: [(&str, usize); 7] =
 /// The options of a browser command that a value follows, before its text.
 const VALUED: [&str; 3] = ["--tab", "--about", "--usage"];
 
-/// Whether the text of a command has begun, after these words.
-fn is_text(words: &[String]) -> bool {
+/// Whether the text of a command has begun, after these words: what comes next is a part of it, even when it looks like
+/// an option.
+pub fn is_text(words: &[String]) -> bool {
     let Some((command, rest)) = words.split_first() else { return false };
     let is_plain = |(at, word): &(usize, &String)| {
         (*word == "-" || !word.starts_with('-'))
@@ -30,28 +30,6 @@ fn is_text(words: &[String]) -> bool {
 
 pub fn ends_with_text(command: &str) -> bool {
     TEXTS.iter().any(|(name, _)| *name == command)
-}
-
-/// Puts the options that every command of `boite` takes before the words of this one, which have options of their own.
-pub fn sort(typed: Vec<String>) -> Vec<String> {
-    if typed.first().is_none_or(|word| word != "browser") {
-        return typed;
-    }
-    let (mut ours, mut its, mut typed) = (vec![], vec![], typed.into_iter().skip(1));
-    while let Some(word) = typed.next() {
-        match common(&word) {
-            _ if is_text(&its) => {
-                its.push(word);
-                break;
-            }
-            Some(has_value) => {
-                ours.extend([Some(word), if has_value { typed.next() } else { None }].into_iter().flatten())
-            }
-            None if word == "--" => break,
-            None => its.push(word),
-        }
-    }
-    ["browser".into()].into_iter().chain(ours).chain(["--".into()]).chain(its).chain(typed).collect()
 }
 
 /// Words that are taken one after the other.
@@ -154,28 +132,25 @@ pub fn one<T: DeserializeOwned>(word: &str) -> Option<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::sort;
+    use super::is_text;
 
     #[test]
-    fn the_options_of_every_command_come_first() {
-        for (typed, sorted) in [
-            ("browser get text @e1 --json", "browser --json -- get text @e1"),
-            ("browser fill --json @e1 --json", "browser --json -- fill @e1 --json"),
-            ("browser --thread t fill @e1 a --json", "browser --thread t -- fill @e1 a --json"),
-            ("browser eval f(1) --thread x", "browser -- eval f(1) --thread x"),
-            ("browser run --tab browser:x a.js --json", "browser -- run --tab browser:x a.js --json"),
-            ("browser run - --json", "browser -- run - --json"),
-            ("browser run --json -- a.js --thread", "browser --json -- run a.js --thread"),
-            ("browser profiles add A B --json", "browser --json -- profiles add A B"),
-            (
-                "browser recipe run --json --tab browser:x find --json",
-                "browser --json -- recipe run --tab browser:x find --json",
-            ),
-            ("browser recipe save find --about x - --thread q", "browser -- recipe save find --about x - --thread q"),
-            ("browser recipe show find --json", "browser --json -- recipe show find"),
-            ("ask --json x", "ask --json x"),
+    fn a_text_begins_after_its_target() {
+        for (line, is) in [
+            ("fill", false),
+            ("fill -q --tab browser:x", false),
+            ("fill --tab browser:x @e1", true),
+            ("eval", true),
+            ("run", false),
+            ("run -", true),
+            ("recipe run --tab browser:x find", true),
+            ("recipe save shop --about x", false),
+            ("recipe save shop pay.js", true),
+            ("recipe show find", false),
+            ("profiles add A B", false),
+            ("get text @e1", false),
         ] {
-            assert_eq!(sort(typed.split(' ').map(Into::into).collect()).join(" "), sorted);
+            assert_eq!(is_text(&line.split(' ').map(Into::into).collect::<Vec<_>>()), is, "{line}");
         }
     }
 }

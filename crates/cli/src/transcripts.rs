@@ -4,25 +4,25 @@
 use crate::{
     args::listed,
     boite::{Boite, Said},
+    usage,
 };
-use anyhow::{Result, bail};
+use anyhow::Result;
 use api::{
     Time,
     transcripts::{Failures, FailuresParams, List, ListParams, Open, OpenParams, Packed},
 };
 
 pub async fn list(boite: Boite) -> Result<Said> {
-    if let Some(action) = boite.args.words.first().filter(|word| *word != "list") {
-        bail!("unknown action {action}: transcripts takes list, failures or read");
+    if !boite.args.words.is_empty() {
+        usage!("transcripts list takes flags only");
     }
-    boite.no_more_than(1)?;
     let asked = ListParams {
         thread_id: boite.agent,
         query: boite.args.text("--query").map(Into::into),
         limit: boite.args.value("--limit")?,
     };
     let found = boite.call::<List>(asked).await?;
-    let none = found.is_empty().then(|| "no conversation is packed".to_string());
+    let none = found.is_empty().then(|| "no archived conversation".to_string());
     Said::new(found.iter().map(row).chain(none), &found)
 }
 
@@ -40,7 +40,7 @@ pub async fn failures(boite: Boite) -> Result<Said> {
         let (tool, text) = (tool.unwrap_or_default(), line(&one.text, 200));
         format!("{at}  {} {}:{}  {}{tool}: {text}", one.thread_id, one.session_id, one.line, one.kind)
     });
-    let none = found.is_empty().then(|| "nothing went wrong in what is packed".to_string());
+    let none = found.is_empty().then(|| "no failure matches".to_string());
     Said::new(rows.chain(none), &found)
 }
 
@@ -59,14 +59,14 @@ pub async fn read(boite: Boite) -> Result<Said> {
     };
     let page = boite.call::<Open>(asked).await?;
     let Some(session) = &page.session_id else {
-        return Said::new([format!("nothing is packed of {conversation}")], &page);
+        return Said::new([format!("no archived session for {conversation}")], &page);
     };
     let last = match page.next {
         Some(next) => format!("more: boite transcripts read {conversation} --session {session} --after {next}"),
         None => {
             let others = page.sessions.iter().filter(|other| *other != session);
-            let others = others.map(|other| format!("; --session {other} is another")).collect::<String>();
-            format!("end of session {session}{others}")
+            let others = others.map(|other| format!("--session {other}")).collect::<Vec<_>>().join(", ");
+            format!("end of session {session}{}{others}", if others.is_empty() { "" } else { "; other sessions: " })
         }
     };
     let rows = page.records.iter().map(|record| format!("{}\t{}", record.line, record.record));
@@ -77,15 +77,22 @@ fn row(one: &Packed) -> String {
     let day = |at: Time| at.iso().chars().take(10).collect::<String>();
     let deleted = one.deleted_at.map(|at| format!(" deleted {}", day(at))).unwrap_or_default();
     format!(
-        "{}  {}{deleted}  {} sessions, {} records, {} KB, {} failures  {}",
+        "{}  {}{deleted}  {} sessions, {} records, {}, {} failures  {}",
         one.thread_id,
         one.updated_at.map_or("-".into(), day),
         one.sessions,
         one.records,
-        one.bytes.div_ceil(1024),
+        size(one.bytes),
         one.failures,
         line(&one.title, 80),
     )
+}
+
+fn size(bytes: u64) -> String {
+    match bytes as f64 {
+        bytes if bytes < f64::from(1 << 20) => format!("{} KiB", (bytes / 1024.0).round().max(1.0)),
+        bytes => format!("{:.1} MiB", bytes / f64::from(1 << 20)),
+    }
 }
 
 /// The start of a text, on one line.

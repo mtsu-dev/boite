@@ -22,8 +22,8 @@ use tokio::{
 
 /// Where a tab is before its first page.
 pub const NOWHERE: &str = "about:blank";
-/// A disk that spins, and a first start that fills a profile.
-pub(crate) const STARTS_WITHIN: Duration = Duration::from_secs(30);
+/// A disk that spins, a first start that fills a profile, and a guard that reads the program first.
+pub(crate) const STARTS_WITHIN: Duration = Duration::from_secs(60);
 const ENDS_WITHIN: Duration = Duration::from_secs(5);
 
 /// What happens to a browser that nobody asked for.
@@ -78,8 +78,6 @@ pub struct Chrome {
     /// None when the desktop app shows its tabs.
     pub(crate) driven: Option<tokio::sync::Mutex<Driven>>,
     pub(crate) tabs: watch::Sender<HashMap<String, Arc<Tab>>>,
-    /// The page it opened by itself, for the first tab.
-    spare: Mutex<Option<Arc<Tab>>>,
     pub(crate) told: UnboundedSender<Told>,
     identity: Mutex<Option<Identity>>,
     /// Who waits for a page that is no tab, by what its cookies are apart in.
@@ -150,13 +148,15 @@ impl Chrome {
     }
 
     pub(crate) fn of(root: Session, driven: Option<tokio::sync::Mutex<Driven>>, told: UnboundedSender<Told>) -> Self {
-        let (tabs, spare, identity, rooms) = Default::default();
-        Self { root, driven, tabs, spare, told, identity, rooms }
+        let (tabs, identity, rooms) = Default::default();
+        Self { root, driven, tabs, told, identity, rooms }
     }
 
-    /// Asks to be told of each page, and reads what the browser is in the first.
+    /// Asks to be told of each page, and reads what the browser is in the first. That one stays and is no tab: a Chrome
+    /// whose last page closes forgets each cookie that passes with it, and those are most of the sign-ins.
     async fn meet(&self, folder: &Path, downloads: &Path, rename: impl FnOnce(String) -> String) -> Result<()> {
-        self.root.order("Target.setDiscoverTargets", json!({ "discover": true })).await?;
+        // Its first answer takes as long as it takes to start.
+        self.root.wait::<Value>("Target.setDiscoverTargets", json!({ "discover": true })).await?;
         let pages = json!([{ "type": "page" }]);
         let attach = json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": pages });
         self.root.order("Target.setAutoAttach", attach).await?;
@@ -172,7 +172,6 @@ impl Chrome {
         first.present(&identity);
         first.go(NOWHERE).await?;
         *self.identity.lock() = Some(identity);
-        *self.spare.lock() = Some(first);
         Ok(())
     }
 
@@ -180,9 +179,6 @@ impl Chrome {
     pub async fn open(&self) -> Result<Arc<Tab>> {
         if self.is_hosted() {
             return self.open_view().await;
-        }
-        if let Some(spare) = self.spare.lock().take() {
-            return Ok(spare);
         }
         let made: Named = self.root.ask("Target.createTarget", json!({ "url": NOWHERE })).await?;
         let mut tabs = self.tabs.subscribe();
@@ -338,6 +334,9 @@ impl Chrome {
         );
         self.tabs.send_modify(|tabs| drop(tabs.insert(target.target_id, tab.clone())));
         if let Some(by) = target.opener_id.and_then(|opener| self.tab(&opener)) {
+            // Chrome says no address before the site answers.
+            let leads_to = by.opens.lock().take();
+            tab.page.send_if_modified(|page| page.url.is_empty() && leads_to.map(|url| page.url = url).is_some());
             self.told.send(Told::Opened { by, tab }).ok();
         }
     }

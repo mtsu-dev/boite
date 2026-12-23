@@ -306,7 +306,7 @@ fn in_touch(view: &View, thread: ThreadId) -> Result<Vec<Contact>> {
         project: one.remote.project,
         agent: one.remote.agent.unwrap_or_default(),
         branch: one.remote.branch,
-        active_at: one.created_at,
+        active_at: Some(one.created_at),
         last_completed_at: None,
         project_archived: false,
         paused: false,
@@ -372,7 +372,7 @@ pub async fn look(app: &'static App, thread: ThreadId, core_id: &str, asked: rea
     if found.contact.thread_id != wanted {
         refuse!("{} did not answer the read", known.name);
     }
-    Ok(Transcript { contact: theirs(&known, found.contact)?, ..found })
+    read::given(theirs(&known, found.contact.clone())?, found, &asked.page)
 }
 
 #[cfg(test)]

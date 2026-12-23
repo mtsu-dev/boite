@@ -7,12 +7,13 @@ use crate::{
 use api::{
     Empty, Time, announcements, brain, code, core as door,
     keybindings::{self, Keybindings},
+    logs,
     messages::{self, Part},
     threads, turns, whips,
 };
 use client::Client;
 use serde_json::{Value, json};
-use std::fs;
+use std::{fs, time::Duration};
 
 #[tokio::test]
 async fn keys_follow_their_file_whoever_writes_it() {
@@ -33,7 +34,10 @@ async fn keys_follow_their_file_whoever_writes_it() {
     if cfg!(not(target_os = "macos")) {
         let told = core.hear::<Keybindings>(|told| !told.errors.is_empty()).await;
         assert_eq!(json!(told.bindings), json!({ "palette": null, "find": ["mod+f", "alt+f"] }));
-        assert!(told.errors[0].contains(r#""nope" is not a command Boite has"#), "{:?}", told.errors);
+        let why = r#"keybindings.json: "nope" is not a command Boite has (the Keyboard settings list them)"#;
+        assert_eq!(told.errors, [why]);
+        let lines = core.ask::<logs::Read>(json!({ "level": "warn" })).await;
+        assert!(lines.iter().any(|it| it.line.message == why), "{lines:?}");
     }
     core.call::<keybindings::Reset>(keybindings::ResetParams { command: Some("find".into()) }).await;
     let now = core.call::<keybindings::Reset>(keybindings::ResetParams::default()).await;
@@ -74,6 +78,39 @@ async fn an_announcement_is_read_once() {
     core.stop().await;
 }
 
+/// What was heard stays, and ends when it should, although nothing new is looked for.
+#[tokio::test]
+async fn an_announcement_ends_by_itself_and_the_policy_stops_the_look() {
+    let folder = Folder::new();
+    let internet = Internet::new().await;
+    let end = (Time::now() + Duration::from_secs(4)).iso();
+    let words = json!({ "en": { "title": "Tonight only", "body": "Until it is over." } });
+    let file = json!({ "version": 1, "items": [{ "id": "short", "at": "2026-01-01", "expires": end, "text": words }] });
+    let address = "news.example/announcements.json";
+    internet.put(address, file.to_string());
+    let policy = folder.path().join("policy.json");
+    let env = [
+        ("BOITE_WEB", internet.address.clone()),
+        ("BOITE_ANNOUNCEMENTS_URL", format!("https://{address}")),
+        ("BOITE_POLICY_FILE", policy.to_string_lossy().into_owned()),
+    ];
+    let mut core = Core::start_with(&folder, env).await;
+    core.call::<announcements::List>(Empty {}).await;
+    assert_eq!(core.hear::<announcements::State>(|_| true).await.items.len(), 1);
+
+    fs::write(&policy, r#"{ "updates": { "app": "off" } }"#).unwrap();
+    core.call::<api::policy::Get>(Empty {}).await;
+    let told = core.hear::<announcements::State>(|state| state.blocked.is_some()).await.blocked.unwrap();
+    assert!(
+        told.message.starts_with("the announcements fetch: blocked by your organization's policy"),
+        "{}",
+        told.message
+    );
+    core.hear::<announcements::State>(|state| state.items.is_empty()).await;
+    assert_eq!(internet.asked(address).len(), 1);
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn the_whip_remembers_a_conversation_that_is_gone() {
     let folder = Folder::new();
@@ -86,7 +123,7 @@ async fn the_whip_remembers_a_conversation_that_is_gone() {
         core.call::<whips::Record>(whips::RecordParams { thread_id }).await;
     }
     core.call::<threads::Remove>(threads::ThreadParams { thread_id: thread.id }).await;
-    let (now, day) = (Time::now(), std::time::Duration::from_secs(24 * 60 * 60));
+    let (now, day) = (Time::now(), Duration::from_secs(24 * 60 * 60));
     let edges = vec![Time(now.0 - day.as_millis() as i64), now + day, now + day * 2];
     let tally = json!(core.call::<whips::Stats>(whips::StatsParams { edges }).await);
     assert_eq!(tally["buckets"], json!([4, 0]));

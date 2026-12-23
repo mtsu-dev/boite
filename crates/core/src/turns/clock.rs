@@ -2,6 +2,7 @@
 //! turns, and how long the turn that runs stood on a person.
 
 use crate::{
+    council,
     error::Result,
     letters,
     store::{Db, Tx},
@@ -43,10 +44,13 @@ pub fn asked_at(db: &Db, turn: &Turn, now: Time) -> Result<Time> {
     Ok(known.map_or(now, Time))
 }
 
-/// Whether what an agent is about to read asks something new of it: somebody writes, and nothing of its last request
-/// still goes on.
+/// Whether what an agent is about to read asks something new of it: somebody writes or reports on what was asked between
+/// two turns, and nothing of its last request still goes on.
 pub fn is_new(tx: &Tx, reader: &Thread) -> Result<bool> {
-    let is_written = letters::ready(tx, reader)?.iter().any(|letter| letter.origin != Origin::Result);
+    let mut is_written = false;
+    for letter in letters::ready(tx, reader)? {
+        is_written |= letter.origin != Origin::Result || council::answers_anew(tx, &letter)?;
+    }
     Ok(is_written && !goes_on(reader) && !team::others_work(tx, reader.id, &[])?)
 }
 

@@ -175,7 +175,7 @@ async fn rest(from: &str, at: u64, silence: Duration) -> Result<(String, Respons
 
 /// Where an address leads that a server gave for another one: it may leave out what stays the same. What came over a
 /// line that nobody else reads is not fetched over an open one.
-fn onward(from: Uri, next: Uri) -> Result<Uri> {
+pub fn onward(from: Uri, next: Uri) -> Result<Uri> {
     let (from, mut next) = (from.into_parts(), next.into_parts());
     ensure!(from.scheme != Some(Scheme::HTTPS) || next.scheme != Some(Scheme::HTTP), "the link leads away from https");
     if next.authority.is_none() {

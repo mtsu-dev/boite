@@ -12,6 +12,7 @@ use crate::{
     titles,
 };
 use api::{
+    accounts,
     messages::{Attachment, Decision, Delta, Document, Kind, Part, PartChanged, Tool, ToolStatus},
     permissions, providers, questions,
     threads::{Thread, ThreadStatus},
@@ -87,7 +88,7 @@ impl Scene {
     /// Answers the next permission, and gives what it was for.
     async fn decide(&mut self, decision: Decision, always: bool) -> Value {
         let asked = self.core.hear::<permissions::Requested>(|_| true).await.0;
-        let params = permissions::AnswerParams { request_id: asked.id, decision, always };
+        let params = permissions::AnswerParams { request_id: asked.id, decision, always, scope: None };
         self.core.call::<permissions::Answer>(params).await;
         asked.input
     }
@@ -274,8 +275,8 @@ async fn a_conversation_stays_on_a_model_that_is_no_longer_listed() {
     let change = || bash("boite thread model --effort max");
     let script = [vec![Say::Text("Hello.")], vec![change()], vec![Say::Text("Asked.")], vec![Say::Text("Bye.")]];
     let Some(mut scene) = scene(script).await else { return };
-    let choice = json!({ "model": "claude-stage-4", "effort": "low", "permissionMode": "bypassPermissions" });
-    scene.choose(choice).await;
+    scene.choose(json!({ "permissionMode": "bypassPermissions" })).await;
+    scene.folder.is_on(scene.thread.id, "claude-stage-4", "low");
     assert_eq!(listed(&scene, json!({})).await, []);
     // Its conversation lists it as it starts, which does not mean that it is on offer. Nobody is on the other one.
     scene.said("hello").await;
@@ -295,7 +296,7 @@ async fn a_conversation_stays_on_a_model_that_is_no_longer_listed() {
     assert_eq!(listed(&scene, json!({ "refresh": true })).await, held);
 
     let other = scene.core.thread_with(&scene.folder, "claude").await;
-    scene.core.change(other.id, json!({ "model": "claude-stage-5" })).await;
+    scene.folder.is_on(other.id, "claude-stage-5", "low");
     let both = [held[0].clone(), ("claude-stage-5".to_string(), true)];
     assert_eq!(listed(&scene, json!({ "model": "claude-stage-5" })).await, both);
     scene.core.stop().await;
@@ -333,6 +334,9 @@ async fn a_refusal_ends_the_turn_and_says_why() {
         assert!(turn.status == TurnStatus::Error && error.starts_with(reason), "{error}");
         let parts = scene.parts().await;
         assert!(matches!(&parts[..], [Part::Error { message }] if *message == error), "said once: {parts:?}");
+        // The person signed in again.
+        let account = json!({ "accountId": scene.thread.account_id, "refresh": true });
+        scene.core.ask::<accounts::Check>(account).await;
     }
     // One that has no room is asked again by itself, unless the person gives up.
     let turn = scene.core.prompt(scene.thread.id, "hello").await;

@@ -1,6 +1,6 @@
 //! What Codex does in a turn, as the parts of a message: text, reasoning, cards, tasks.
 
-use super::Codex;
+use super::{Codex, inside};
 use crate::{Background, Event, Out, read::text};
 use api::{
     messages::{Part, Tool, ToolStatus, Trigger},
@@ -112,16 +112,21 @@ pub(super) fn card(item: &Value, is_over: bool) -> Option<Tool> {
         }
         "dynamicToolCall" => (named("tool"), item["arguments"].clone(), shown(&item["contentItems"])),
         "sleep" => ("Sleep".into(), json!({ "durationMs": item["durationMs"] }), None),
+        "collabAgentToolCall" | "subAgentActivity" => return Some(inside::card(item, is_over)),
         _ => return None,
     };
-    let status = match item["status"].as_str() {
+    let status = status(item, is_over);
+    let exit_code = item["exitCode"].as_i64().and_then(|code| code.try_into().ok());
+    Some(Tool { tool_id: text(&item["id"]), name, input, output, status, exit_code, ..Tool::default() })
+}
+
+pub(super) fn status(item: &Value, is_over: bool) -> ToolStatus {
+    match item["status"].as_str() {
         Some("completed") => ToolStatus::Done,
         Some("failed") => ToolStatus::Error,
         Some("declined") => ToolStatus::Denied,
         // A pause has no status.
         None if is_over => ToolStatus::Done,
         _ => ToolStatus::Running,
-    };
-    let exit_code = item["exitCode"].as_i64().and_then(|code| code.try_into().ok());
-    Some(Tool { tool_id: text(&item["id"]), name, input, output, status, exit_code, ..Tool::default() })
+    }
 }

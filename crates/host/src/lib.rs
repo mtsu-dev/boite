@@ -30,7 +30,7 @@ pub mod speech;
 pub mod windows;
 
 pub use client::{Child, Host, Output};
-pub use command::{Captured, Finished, capture, command, locate, locate_program, run};
+pub use command::{Captured, Finished, capture, command, locate, locate_on, locate_program, run};
 pub use frame::{ChildId, Ended, Exit, Load, Measure, Process, Size, Spec, Status, VERSION as PROTOCOL};
 pub use hand::{Handed, Recipient, hand};
 /// What `BROWSER` is set to for an agent whose links Boite shows itself: it takes one, and opens nothing.
@@ -38,8 +38,8 @@ pub use os::NO_BROWSER;
 pub use os::{
     Awake, Changes, Driven, FOLLOWS, Firewall, Kind, Look, Tree, browsers, can_write, chat_apps, conpty, dial, drive,
     graphics, hold, identity, is_at, is_only_name, keepers, launcher, link_file, link_folder, look, look_at, make_file,
-    make_program, open_itself, path_of, place, private_file, private_folder, real, room, share_memory, shell,
-    start_key, trade, turn_into,
+    make_program, name_locale, open_itself, path_of, place, private_file, private_folder, real, room, share_memory,
+    shell, start_key, trade, turn_into,
 };
 pub use removal::remove_folder;
 pub use server::AHEAD;

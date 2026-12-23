@@ -4,12 +4,13 @@
  *
  *     bun scripts/port/tests.ts --core target/debug/boite [--jobs 3] [--limit 60] [--out table.tsv]
  *         [--keep folder] [--wire folder] [pattern]...
- *     bun scripts/port/tests.ts --core ts [pattern]...
+ *     bun scripts/port/tests.ts --core ts [--cli target/debug/boite] [pattern]...
  *
  * A pattern is a part of the name of a file, or of a test. `--core ts` is the true harness on the TypeScript core: a
  * test that is red there too says nothing of the other one. `--limit` is for how many seconds a file may run, on top
  * of what it takes on the TypeScript core. `--keep` leaves in that folder all that each file printed, `--wire` which
- * fields the core's answers and events had, for `keys.ts`.
+ * fields the core's answers and events had, for `keys.ts`. `--cli` runs the files that use the command line, with that
+ * program in its place, on either core.
  *
  * The table has a line for each test: file, test, verdict, reason.
  * - `pass`
@@ -47,6 +48,7 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     core: { type: 'string', default: 'target/debug/boite' },
+    cli: { type: 'string' },
     jobs: { type: 'string', default: '3' },
     limit: { type: 'string', default: '60' },
     out: { type: 'string' },
@@ -69,7 +71,7 @@ interface Run {
 /** Whether a test starts a core, by itself or through a file it shares with others. */
 function startsCore(text: string): boolean {
   if (text.includes('startTestCore')) return true;
-  const shared = [...text.matchAll(/ from '\.\/([\w-]+\.ts)'/g)].filter(([, name]) => name !== 'harness.ts');
+  const shared = [...text.matchAll(/ from '\.\/((?:browser\/)?[\w-]+\.ts)'/g)].filter(([, name]) => name !== 'harness.ts');
   return shared.some(([, name]) => readFileSync(join(CORE, 'test', name!), 'utf8').includes('startTestCore'));
 }
 
@@ -78,7 +80,7 @@ function chosen(): Run[] {
   const runs: Run[] = [];
   for (const file of readdirSync(join(CORE, 'test')).filter((name) => name.endsWith('.test.ts'))) {
     const text = readFileSync(join(CORE, 'test', file), 'utf8');
-    if (!startsCore(text)) continue;
+    if (!startsCore(text) || (values.cli !== undefined && !text.includes('runCli'))) continue;
     if (positionals.length === 0 || positionals.some((pattern) => file.includes(basename(pattern)))) runs.push({ file });
     else {
       const tests = positionals.filter((pattern) => text.includes(pattern));
@@ -102,6 +104,7 @@ function alone(folder: string, plays: boolean): Record<string, string> {
     TMPDIR: join(folder, 'tmp'),
     LANG: 'C.UTF-8',
     ...(isTypeScript ? {} : { BOITE_TEST_CORE: resolve(values.core), BOITE_TEST_PIDS: join(folder, 'pids') }),
+    ...(values.cli === undefined ? {} : { BOITE_TEST_CLI: resolve(values.cli) }),
     ...(values.wire === undefined ? {} : { BOITE_TEST_WIRE: resolve(values.wire) }),
     // The core has an agent of the test's own only where a test asks for it.
     ...(!isTypeScript && plays ? { BOITE_TEST_PLAYS: '1' } : {}),
@@ -113,6 +116,7 @@ async function run({ file, only }: Run, folder: string): Promise<Result[]> {
   const command = [
     process.execPath, 'test', '--timeout', String(TEST_MS),
     ...(isTypeScript ? [] : ['--preload', join(import.meta.dir, 'tests-harness.ts')]),
+    ...(values.cli === undefined ? [] : ['--preload', join(import.meta.dir, 'tests-cli.ts')]),
     ...(values.wire === undefined ? [] : ['--preload', join(import.meta.dir, 'tests-wire.ts')]),
     ...(only === undefined ? [] : ['-t', only]),
     `./test/${file}`,

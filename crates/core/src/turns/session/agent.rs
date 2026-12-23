@@ -6,6 +6,7 @@ use crate::{
     agent::{self, door},
     attachments, background, drafts,
     error::{Error, Result},
+    logs::story,
     memory, moves, plugins, processes, protected,
     providers::updates,
     secrets::mask::Mask,
@@ -49,6 +50,11 @@ pub struct Agent {
     pub show_at: Option<Instant>,
     pub close_at: Option<Instant>,
     pub kill_at: Option<Instant>,
+    /// When it is given up, if it has not begun by then.
+    pub late_at: Option<Instant>,
+    pub is_late: bool,
+    /// It had something running since its last answer, of which it may have to tell.
+    pub lingers: bool,
     /// It was made ready for whoever has its conversation on a screen.
     pub is_ahead: bool,
     /// Its input is closed: it takes no other prompt.
@@ -104,10 +110,20 @@ impl Agent {
         let Some((run, codec, spec, token)) = started else { return Ok(None) };
         let line = [std::slice::from_ref(&spec.program), &spec.args].concat().join(" ");
         let process = Err((spec.program.clone(), line));
+        // Its servers are there before it asks for them.
+        app.mcp.begin(run.thread, spec.env.clone());
         let child = app.host.spawn(run.child, spec);
         let mut agent = Self::new(app, run, child, token, process, codec);
         agent.commit(|_, _, _| Ok(out))?;
         Ok(Some(agent))
+    }
+
+    /// The servers of a process that the last core started. It may ask one before anybody follows it again.
+    pub fn has_servers(app: &'static App, run: &Run) -> Result<()> {
+        let own = run.protocol.launch(&run.session).env;
+        let token = app.write(|tx| door::open(tx, run.thread))?;
+        app.mcp.begin(run.thread, agent::env(app, run.thread, &token, own)?);
+        Ok(())
     }
 
     /// Takes back a process the last core started.
@@ -154,6 +170,9 @@ impl Agent {
             show_at: None,
             close_at: None,
             kill_at: None,
+            late_at: None,
+            is_late: false,
+            lingers: false,
             is_ahead: false,
             closed: false,
         }
@@ -196,6 +215,9 @@ impl Agent {
                             break;
                         }
                         let turn = active(tx, run.thread)?.into_iter().next();
+                        if let Some(turn) = &turn {
+                            story::attempted(turn, &thread, serde_json::to_value(run.protocol)?);
+                        }
                         run.takes_up(tx, turn.as_ref())?;
                     }
                     Command::Interrupt if run.turn.is_none() => {
@@ -203,6 +225,7 @@ impl Agent {
                         full = true;
                         tx.execute("DELETE FROM commands WHERE seq = ?1", [seq])?;
                         background::cancel(tx, run.thread, &mut run.background)?;
+                        run.jobs.clear();
                         continue;
                     }
                     Command::Interrupt => (run.interrupted, run.starts_over) = (true, false),
@@ -306,12 +329,17 @@ impl Agent {
     }
 
     /// Makes what the codec answers true: in the journal, for the clients, then for the agent.
-    fn commit(&mut self, ask: impl FnOnce(&mut Run, &mut dyn Codec, &mut Tx) -> Result<Out>) -> Result<()> {
+    pub(super) fn commit(&mut self, ask: impl FnOnce(&mut Run, &mut dyn Codec, &mut Tx) -> Result<Out>) -> Result<()> {
         let (app, acked) = (self.app, self.acked);
         let Self { run, codec, .. } = self;
         let (saved, stdin) = app.write(|tx| {
             let Out { events, mut stdin } = ask(run, &mut **codec, tx)?;
             events.into_iter().try_for_each(|event| run.apply(tx, event))?;
+            if take(&mut run.unwanted) {
+                let mut out = Out::default();
+                codec.command(Command::Interrupt, &mut out);
+                stdin += &out.stdin;
+            }
             if let Some(boundary) = run.between.take()
                 && let Some(turn_id) = run.turn
             {

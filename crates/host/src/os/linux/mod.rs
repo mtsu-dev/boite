@@ -7,6 +7,7 @@ pub mod machine;
 mod sandbox;
 mod tree;
 pub mod view;
+pub mod work;
 
 pub use changes::Changes;
 pub use sandbox::Walls;
