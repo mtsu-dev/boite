@@ -402,7 +402,9 @@ as it is here.
 - What nobody waits for comes only while more than 5 GB of the disk, and more
   than a twentieth of it, stay free. A conversation that somebody opens, or that
   has something under way, comes all the same, until 200 MB are left. Then all of
-  it waits, whoever asks is told why, and it goes on once there is room.
+  it waits, whoever asks is told why, and it goes on once there is room. The
+  person sees how much is to be freed, or after ten seconds that conversations
+  are still coming, among the announcements of Activity (`notice.rs`).
 - No conversation stays there without a line in the log that says why, and how
   many do (`stays.rs`): the incognito ones, those of the teams of mochis that
   ended long ago, and those whose row or project cannot be read. What was deleted

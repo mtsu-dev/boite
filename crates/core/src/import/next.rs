@@ -11,7 +11,7 @@
 use super::{
     Old,
     marks::{ASLEEP, DONE, OUTLINE, came, mark, moved, without_words},
-    rows,
+    notice, rows,
     trash::{in_trash, is_deleted, is_known},
 };
 use crate::{
@@ -27,7 +27,7 @@ use api::{
 };
 use std::{
     collections::{HashMap, HashSet},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How many of them one change writes.
@@ -126,10 +126,12 @@ impl Old {
     /// Brings in what was said in every conversation that is not in the trash, on a thread of its own. Says how many
     /// came.
     pub(super) fn follow(&self) -> Result<usize> {
-        let coming = &self.app.coming;
+        let (coming, started) = (&self.app.coming, Instant::now());
         let (mut brought, mut has_others, mut is_told) = (0, false, false);
         loop {
-            let has_spare = self.has_spare();
+            let lacks = self.lacks();
+            let has_spare = lacks == 0;
+            notice::tell(self.app, notice::reason(coming.is_empty(), lacks, started.elapsed()));
             if let Some((id, is_asked)) = coming.next(has_spare) {
                 brought += usize::from(self.take(id, is_asked));
                 continue;

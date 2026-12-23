@@ -25,6 +25,7 @@ mod marks;
 mod messages;
 mod mochi;
 mod next;
+mod notice;
 mod older;
 mod plugins;
 mod rows;

@@ -9,7 +9,12 @@ use crate::{
     core::{Core, Folder, PATIENCE, soon, words},
     devices::Phone,
 };
-use api::{Time, group, team, turns::TurnStatus};
+use api::{
+    Time,
+    announcements::{self, State},
+    group, team,
+    turns::TurnStatus,
+};
 use rusqlite::params;
 use serde_json::json;
 use std::fs;
@@ -58,6 +63,31 @@ async fn it_serves_with_the_list_and_what_is_under_way() {
     for (at, thread) in threads.iter().enumerate() {
         is_whole(&core, *thread, at, WORDS as usize).await;
     }
+    core.stop().await;
+}
+
+/// In Activity, where it goes when it is dismissed, or once there is room and all is here.
+#[tokio::test]
+async fn a_person_is_told_that_the_disk_makes_conversations_wait() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    long(&before, 3, 5);
+    before.left();
+    let seen = |state: State| {
+        let items = state.items.into_iter().map(|told| (told.item.text["en"].title.clone(), told.read));
+        items.collect::<Vec<_>>()
+    };
+    let core = Core::start_with(&folder, nearly_full()).await;
+    let news = async || seen(core.ask::<announcements::List>(json!({})).await);
+    soon("it is told", async || !news().await.is_empty()).await;
+    assert_eq!(news().await, [("The disk is nearly full".into(), false)]);
+    let read = core.ask::<announcements::MarkRead>(json!({ "ids": ["local:conversations-need-room"] })).await;
+    assert_eq!(seen(read), [("The disk is nearly full".into(), true)]);
+    core.stop().await;
+
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    assert_eq!(seen(core.ask::<announcements::List>(json!({})).await), []);
     core.stop().await;
 }
 

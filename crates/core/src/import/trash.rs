@@ -9,6 +9,7 @@
 use super::{
     JOURNAL, Mode, Old, journal,
     marks::{ASLEEP, came, mark},
+    notice,
 };
 use crate::{
     App,
@@ -66,6 +67,7 @@ pub(super) fn serve(app: &'static App) {
             while let Some((id, is_asked)) = coming.next(true) {
                 old.take(id, is_asked);
             }
+            notice::tell(app, None);
             app.write(threads::tidy)
         });
         if let Err(error) = done {
