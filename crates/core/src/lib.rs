@@ -302,6 +302,7 @@ impl App {
         let survivors = terminals::recover(self, survivors)?;
         let survivors = desktop::recover(self, survivors)?;
         let survivors = providers::updates::recover(self, survivors)?;
+        asks::always::start(self)?;
         turns::recover(self, survivors)?;
         secrets::recover(self)?;
         windows::recover(self)?;

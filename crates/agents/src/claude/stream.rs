@@ -1,32 +1,20 @@
-//! What Claude Code writes, turned into events.
-//!
-//! The answer comes twice: in pieces as the model writes it (`stream_event`), then whole, a block at a time
-//! (`assistant`). The pieces are what is shown, and the whole gives the input of the calls.
+//! What Claude Code writes, turned into events: all of it but the [answer](super::message).
 
-use super::{Claude, Turn, failure, hooks, models};
+use super::{Claude, Turn, failure, hooks, models, notices};
 use crate::{
-    Background, Event, Out, Outcome,
+    Background, Event, Failure, Out, Outcome,
     read::{list, string, words},
 };
 use api::{
-    messages::{Document, Part, Tool, ToolStatus, Trigger},
+    messages::{Part, Trigger},
     threads::{BackgroundKind, Command, Phase},
     turns::Usage,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::mem::take;
 
 /// How a model's name ends when it has its larger window. The API's name for it does not.
 const LARGE: &str = "[1m]";
-
-/// The answer to one request, while it comes in pieces.
-#[derive(Debug, Default, Serialize, Deserialize)]
-pub struct Message {
-    id: String,
-    /// The calls it writes, by the index of their block.
-    calls: BTreeMap<u64, String>,
-}
 
 impl Claude {
     pub(super) fn read(&mut self, line: &Value, out: &mut Out) {
@@ -60,13 +48,30 @@ impl Claude {
                 }
             }
             "command_lifecycle" => self.taken_up(line, out),
-            "tool_progress" => self.progress(Phase::Tool, string(&line["tool_name"]), out),
-            "rate_limit_event" => {
-                let limit = &line["rate_limit_info"];
-                if let Some(turn) = self.turn.as_mut().filter(|_| limit["status"] == "rejected") {
-                    turn.resets_at = limit["resetsAt"].as_i64().map(|at| at * 1000);
+            "prompt_suggestion" => {
+                let guess = words(&line["suggestion"]).trim();
+                if self.turn.is_none() && !guess.is_empty() {
+                    out.event(Event::Suggestion(guess.into()));
                 }
             }
+            "tool_use_summary" => {
+                let (text, calls) = (words(&line["summary"]).trim(), list(&line["preceding_tool_use_ids"]));
+                if self.turn.is_some() && !text.is_empty() {
+                    out.event(Event::Label { tool_ids: calls.filter_map(string).collect(), text: text.into() });
+                }
+            }
+            "tool_progress" => {
+                let is_retry = !matches!(line["subagent_retry"], Value::Null | Value::Bool(false));
+                let phase = if is_retry { Phase::Retrying } else { Phase::Tool };
+                self.progress(phase, string(&line["tool_name"]), out);
+            }
+            "rate_limit_event" => {
+                if let Some(turn) = &mut self.turn {
+                    turn.limits.note(&line["rate_limit_info"]);
+                }
+            }
+            // The conversation was cleared: nothing fills the window.
+            "conversation_reset" => self.fills(0, out),
             _ => {}
         }
     }
@@ -75,6 +80,9 @@ impl Claude {
         if let Some(mode) = string(&line["permissionMode"]) {
             self.running_mode = mode;
         }
+        if let Some(notice) = notices::read(line) {
+            out.event(Event::part(notice));
+        }
         match words(&line["subtype"]) {
             "init" => self.starts(line, out),
             "status" => {
@@ -82,7 +90,20 @@ impl Claude {
                 self.progress(phase, None, out);
             }
             "thinking_tokens" => self.progress(Phase::Thinking, None, out),
+            "task_progress" => {
+                let detail = ["summary", "last_tool_name", "description"].iter().find_map(|field| string(&line[field]));
+                self.progress(Phase::Tool, detail, out);
+            }
+            "model_refusal_fallback" | "model_refusal_no_fallback" => {
+                self.is_elsewhere |= notices::fell_back(line).is_some();
+                let is_ours = self.is_elsewhere || line["subtype"] == "model_refusal_no_fallback";
+                let declined = self.turn.as_mut().filter(|_| is_ours).map(|turn| take(&mut turn.declined));
+                if line["subtype"] == "model_refusal_fallback" {
+                    declined.into_iter().flatten().rev().for_each(|id| out.event(Event::TakeBack(id)));
+                }
+            }
             "api_retry" => {
+                self.again(out);
                 let attempts = format!("{}/{}", line["attempt"], line["max_retries"]);
                 self.progress(Phase::Retrying, Some(attempts), out);
             }
@@ -120,12 +141,17 @@ impl Claude {
         }
         self.model = string(&line["model"]).map(|model| model.trim_end_matches(LARGE).into());
         if self.turn.is_none() {
-            self.turn = Some(Turn::default());
-            out.event(Event::Begin { text: "Background work finished".into(), label: None });
+            self.begins("Background work finished", false, out);
         }
     }
 
-    fn fills(&mut self, tokens: u64, out: &mut Out) {
+    /// A turn that nobody asked for.
+    fn begins(&mut self, why: &str, is_wake: bool, out: &mut Out) {
+        self.turn = Some(Turn::default());
+        out.event(Event::Begin { text: why.into(), label: Some(why.into()), is_wake });
+    }
+
+    pub(super) fn fills(&mut self, tokens: u64, out: &mut Out) {
         self.tokens = tokens;
         out.event(Event::Context { tokens, window: self.window });
     }
@@ -148,90 +174,13 @@ impl Claude {
         out.event(Event::Background(self.background.clone()));
     }
 
-    fn piece(&mut self, event: &Value, out: &mut Out) {
-        let (index, delta) = (event["index"].as_u64().unwrap_or_default(), &event["delta"]);
-        match words(&event["type"]) {
-            "message_start" => {
-                let message = &event["message"];
-                self.message = Message { id: words(&message["id"]).into(), calls: BTreeMap::new() };
-                let model = string(&message["model"]);
-                // It answers with another one when the one asked for is down, or refuses.
-                if let Some(other) = model.clone().filter(|_| self.model.is_some() && self.model != model) {
-                    self.model = model;
-                    out.event(Event::Model(other));
-                }
-                let usage = &message["usage"];
-                let fields = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"];
-                self.fills(fields.iter().filter_map(|field| usage[field].as_u64()).sum(), out);
-            }
-            "content_block_start" if event["content_block"]["type"] == "tool_use" => {
-                let block = &event["content_block"];
-                let tool_id = words(&block["id"]).to_string();
-                self.message.calls.insert(index, tool_id.clone());
-                let (name, input) = (words(&block["name"]).into(), block["input"].clone());
-                self.call(Tool { tool_id, name, input, input_text: Some(Some(String::new())), ..Tool::default() }, out);
-            }
-            "content_block_delta" => match words(&delta["type"]) {
-                "text_delta" => out.event(Event::Text(words(&delta["text"]).into())),
-                "thinking_delta" => out.event(Event::Thinking(words(&delta["thinking"]).into())),
-                "input_json_delta" => {
-                    if let Some(tool_id) = self.message.calls.get(&index).cloned() {
-                        out.event(Event::Input { tool_id, text: words(&delta["partial_json"]).into() });
-                    }
-                }
-                _ => {}
-            },
-            _ => {}
-        }
-    }
-
-    fn whole(&mut self, line: &Value, out: &mut Out) {
-        let message = &line["message"];
-        if let Some(error) = string(&line["error"]) {
-            // Its text comes back with the result, which ends the turn.
-            if let Some(turn) = &mut self.turn {
-                turn.refused = Some(error);
-            }
-            return;
-        }
-        let streamed = message["id"] == self.message.id.as_str();
-        for block in list(&message["content"]) {
-            match words(&block["type"]) {
-                // What `/cost` and its like answer, which no model wrote.
-                "text" if !streamed => out.event(Event::Text(words(&block["text"]).into())),
-                "tool_use" => {
-                    let (name, input) = (words(&block["name"]).to_string(), block["input"].clone());
-                    let documents = diffs(&name, &input);
-                    self.call(
-                        Tool { tool_id: words(&block["id"]).into(), name, input, documents, ..Tool::default() },
-                        out,
-                    );
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn call(&mut self, tool: Tool, out: &mut Out) {
-        if let Some(turn) = &mut self.turn {
-            turn.calls.insert(tool.tool_id.clone(), tool.clone());
-            out.event(Event::Tool(Box::new(tool)));
-        }
-    }
-
-    fn results(&mut self, line: &Value, out: &mut Out) {
-        let Some(turn) = &mut self.turn else { return };
-        for block in list(&line["message"]["content"]) {
-            let Some(mut tool) = turn.calls.remove(words(&block["tool_use_id"])) else { continue };
-            tool.status = if block["is_error"] == true { ToolStatus::Error } else { ToolStatus::Done };
-            tool.output = Some(output(&block["content"], &mut tool.documents));
-            out.event(Event::Tool(Box::new(tool)));
-        }
-    }
-
     fn taken_up(&mut self, line: &Value, out: &mut Out) {
-        let Some(turn) = &mut self.turn else { return };
         let (id, state) = (words(&line["command_uuid"]), words(&line["state"]));
+        // It had asked to be woken, and its own timer was first.
+        if self.turn.is_none() && state == "started" && line["wakeup_source"] == "loop_wakeup" {
+            self.begins("Scheduled wake", true, out);
+        }
+        let Some(turn) = &mut self.turn else { return };
         if !matches!(state, "started" | "cancelled") || !turn.waiting.iter().any(|waiting| waiting == id) {
             return;
         }
@@ -244,9 +193,7 @@ impl Claude {
     }
 
     fn result(&mut self, line: &Value, out: &mut Out) {
-        let mut models = line["modelUsage"].as_object().into_iter().flatten();
-        let used = models.find(|(name, _)| self.model.as_deref() == Some(name.trim_end_matches(LARGE)));
-        let window = used.and_then(|(_, used)| used["contextWindow"].as_u64());
+        let window = self.window_in(&line["modelUsage"]);
         if window.is_some() && window != self.window {
             self.window = window;
             self.fills(self.tokens, out);
@@ -254,7 +201,11 @@ impl Claude {
         let Some(turn) = &mut self.turn else { return };
         add(&mut turn.usage, line);
         turn.busy = false;
-        if !turn.waiting.is_empty() && line["startup_failure_reason"].is_null() {
+        // It could not go back to where the conversation was cut, and must not go on with what was taken out of it.
+        let is_lost = self.is_cut && line["subtype"] == "error_during_execution";
+        if !turn.waiting.is_empty() && !is_lost && line["startup_failure_reason"].is_null() {
+            // What waits was asked for after what was stopped.
+            turn.interrupted = false;
             return;
         }
         if let Some((id, last)) = self.session.clone().zip(turn.last.take()) {
@@ -262,12 +213,29 @@ impl Claude {
         }
         let outcome = if turn.interrupted {
             Outcome::Stopped
-        } else if line["is_error"] == true {
-            failure::outcome(turn.refused.as_deref(), line, turn.resets_at)
+        } else if is_lost {
+            let said = list(&line["errors"]).filter_map(Value::as_str).collect::<Vec<_>>().join("; ");
+            Outcome::Failed { why: Failure::Lost, message: said }
+        } else if turn.refused.is_some()
+            || line["is_error"] == true
+            || line["subtype"].as_str().is_some_and(|how| how != "success")
+        {
+            failure::outcome(turn.refused.as_ref(), line, &turn.limits, self.asked.as_deref().unwrap_or_default())
         } else {
             Outcome::Done
         };
         self.end(outcome, out);
+    }
+
+    /// How large the window of the model is. An answer can come from several: the others worked for this one.
+    fn window_in(&self, used: &Value) -> Option<u64> {
+        let used = used.as_object()?;
+        let own = self.model.as_deref().and_then(|model| {
+            let is_own = |name: &str| name == model || name.strip_prefix(model).is_some_and(|end| end.starts_with('-'));
+            used.iter().find(|(name, _)| is_own(name.trim_end_matches(LARGE)))
+        });
+        let (_, own) = own.or_else(|| used.iter().next().filter(|_| used.len() == 1))?;
+        own["contextWindow"].as_u64().filter(|window| *window > 0)
     }
 }
 
@@ -311,39 +279,4 @@ fn commands(list: &Value, out: &mut Out) {
         Some(Command { name, description: filled(&command["description"]), hint: filled(&command["argumentHint"]) })
     });
     out.event(Event::Commands(commands.collect()));
-}
-
-/// What an edit changes, readable before it is done.
-pub(super) fn diffs(name: &str, input: &Value) -> Vec<Document> {
-    let path = words(&input["file_path"]);
-    let diff = |old: &Value, new: &Value| Document::Diff {
-        path: path.into(),
-        old_text: words(old).into(),
-        new_text: words(new).into(),
-    };
-    let edit = |edit: &Value| diff(&edit["old_string"], &edit["new_string"]);
-    match name {
-        "Edit" => vec![edit(input)],
-        "Write" => vec![diff(&Value::Null, &input["content"])],
-        "MultiEdit" => list(&input["edits"]).map(edit).collect(),
-        _ => vec![],
-    }
-}
-
-/// The text of a result. Its images go to `documents`.
-pub(super) fn output(content: &Value, documents: &mut Vec<Document>) -> String {
-    let Some(blocks) = content.as_array() else { return words(content).into() };
-    let mut said = vec![];
-    for block in blocks {
-        let source = &block["source"];
-        match words(&block["type"]) {
-            "text" => said.push(words(&block["text"]).to_string()),
-            "image" if source["type"] == "base64" => {
-                let (mime_type, data) = (words(&source["media_type"]).into(), words(&source["data"]).into());
-                documents.push(Document::Image { mime_type, data, alt: None });
-            }
-            _ => said.push(block.to_string()),
-        }
-    }
-    said.join("\n")
 }

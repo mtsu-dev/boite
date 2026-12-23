@@ -3,6 +3,7 @@
 //! A [`Run`] is an agent process at work in a conversation, and how far the journal has followed it. Its row is saved
 //! in the same change as what it wrote, so the next core goes on from the very byte where this one stopped.
 
+mod requests;
 mod writing;
 
 use super::{
@@ -13,26 +14,29 @@ use super::{
 use crate::{
     asks, background,
     error::Result,
-    hooks, limits, processes,
+    guide, hooks, limits, mochis, processes,
     providers::models,
+    snooze,
     store::{Document, Row, Tx},
     tasks,
     threads::{self, Slash},
     token,
 };
-use agents::{Codec, Env, Event, Out, Outcome, Protocol, Session};
+use agents::{Ask, Codec, Env, Event, Out, Outcome, Protocol, Session};
 use api::{
     ThreadId, Time, TurnId,
     accounts::Account,
     branches::Checkpoint,
     close,
-    messages::ToolStatus,
-    threads::{BackgroundRecord, CommandsChanged, Context, Phase, Progress, ProgressChanged, Thread},
+    messages::{Part, ToolStatus},
+    threads::{BackgroundEnd, BackgroundRecord, CommandsChanged, Context, Phase, Progress, ProgressChanged, Thread},
     turns::{Turn, Usage},
 };
 use host::ChildId;
+use requests::Request;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::mem::take;
 use writing::Writing;
 
 #[derive(Serialize, Deserialize)]
@@ -65,7 +69,13 @@ pub struct Run {
     /// What it left running, which keeps it open.
     #[serde(default)]
     pub background: Vec<BackgroundRecord>,
+    /// What it will start by itself, which keeps it open too.
+    #[serde(default)]
+    pub jobs: Vec<String>,
     writing: Option<Writing>,
+    /// What it asked its model last, the oldest first.
+    #[serde(default)]
+    requests: Vec<Request>,
     usage: Option<Usage>,
     context: Option<Context>,
     /// The context its conversation shows.
@@ -77,6 +87,9 @@ pub struct Run {
     /// its turn. The next call can have begun since.
     #[serde(skip)]
     pub between: Option<String>,
+    /// It has started what nobody wants any more, and nothing of that is shown.
+    #[serde(skip)]
+    pub unwanted: bool,
 }
 
 fn hash(env: &Env) -> String {
@@ -109,7 +122,7 @@ impl Run {
             generation: thread.session_generation,
             token,
             protocol,
-            session: Session { resume: None, resume_at: None, ..session },
+            session: session.running(),
             env: hash(env),
             codec,
             read: 0,
@@ -120,7 +133,10 @@ impl Run {
             between: None,
             interrupted: false,
             background: vec![],
+            jobs: vec![],
+            unwanted: false,
             writing: None,
+            requests: vec![],
             usage: None,
             context: None,
             context_shown: 0,
@@ -137,7 +153,7 @@ impl Run {
         (protocol, session, env): (Protocol, Session, Env),
         out: &mut Out,
     ) -> bool {
-        let wanted = Session { resume: None, resume_at: None, ..session };
+        let wanted = session.running();
         let is_near = protocol == self.protocol && hash(&env) == self.env;
         let takes = is_near && (wanted == self.session || codec.adapt(&self.session, &wanted, out));
         if takes {
@@ -157,23 +173,28 @@ impl Run {
                 Ok(())
             }
             (Event::Background(tasks), turn) => background::follow(tx, thread_id, turn, &mut self.background, tasks),
-            (Event::Begin { text, label }, None) => {
+            (Event::Jobs(jobs), _) => {
+                self.jobs = jobs;
+                Ok(())
+            }
+            (Event::Begin { is_wake: true, .. }, None) if tx.get::<Thread>(thread_id)?.wake.is_none() => {
+                self.unwanted = true;
+                Ok(())
+            }
+            (Event::Begin { text, label, .. }, None) => {
                 self.turn = Some(alone::begun(tx, thread_id, text, label)?);
                 Ok(())
             }
             (Event::Begin { .. }, Some(_)) => Ok(()),
             (Event::Tasks(tasks), _) => tasks::set(tx, thread_id, tasks).map(drop),
-            (Event::Untold(message), _) => {
-                let thread = tx.get::<Thread>(thread_id)?;
-                // Nobody is left to say it to, or another agent was told already.
-                let is_over = thread.archived || thread.session_generation != self.generation;
-                if is_over { Ok(()) } else { give_back(tx, thread_id, message) }
-            }
+            (Event::Untold(message), _) => self.untold(tx, message),
             (Event::Suggestion(text), _) => {
                 let last = last_begun(tx, thread_id)?;
                 last.map_or(Ok(()), |turn| tasks::suggest(tx, thread_id, Some((turn.id, text))))
             }
             (Event::Hook(ran), _) => hooks::ran(tx, thread_id, ran),
+            // It is no part of an answer, and starts nothing.
+            (Event::Part(part), None) if matches!(part.0, Part::Notice { .. }) => alone::note(tx, thread_id, part.0),
             // Between two turns there is no message to say the rest in.
             (_, None) => Ok(()),
             (Event::Text(text), _) => {
@@ -196,6 +217,11 @@ impl Run {
                 Ok(())
             }
             (Event::Part(part), _) => self.part(tx, &part.0),
+            (Event::Request(id), _) => self.asks_again(tx, id),
+            (Event::TakeBack(id), _) => self.take_back(tx, &id),
+            (Event::Apart, _) => self.settle(tx, false),
+            (Event::Aloud, _) => self.aloud(tx),
+            (Event::Label { tool_ids, text }, _) => self.label(tx, &tool_ids, &text),
             (Event::Ask(ask), Some(turn)) => self.ask(tx, turn, *ask),
             (Event::Withdraw(ask), _) => {
                 asks::withdraw(tx, thread_id, Some(&ask))?;
@@ -234,6 +260,13 @@ impl Run {
         }
     }
 
+    fn untold(&self, tx: &mut Tx, message: i64) -> Result<()> {
+        let thread = tx.get::<Thread>(self.thread)?;
+        // Nobody is left to say it to, or another agent was told already.
+        let is_over = thread.archived || thread.session_generation != self.generation;
+        if is_over { Ok(()) } else { give_back(tx, self.thread, message) }
+    }
+
     /// The agent says which conversation of its own this is.
     fn name(&mut self, tx: &mut Tx, id: String, resume_at: Option<String>) -> Result<()> {
         let thread = tx.get::<Thread>(self.thread)?;
@@ -247,6 +280,29 @@ impl Run {
             })?;
         }
         Ok(())
+    }
+
+    fn part(&mut self, tx: &mut Tx, part: &Part) -> Result<()> {
+        let place = self.next(tx)?;
+        self.put(tx, place, part)?;
+        if let Part::Compaction { .. } = part {
+            mochis::compacted(tx, self.thread)?;
+            guide::compacted(tx, self.thread)?;
+        }
+        Ok(())
+    }
+
+    fn ask(&mut self, tx: &mut Tx, turn: TurnId, ask: Ask) -> Result<()> {
+        let place = self.next(tx)?;
+        let part = asks::open(tx, self.thread, turn, place, ask)?;
+        self.put(tx, place, &part)?;
+        threads::count_asks(tx, self.thread)?;
+        snooze::end(tx, self.thread)
+    }
+
+    /// It sums up its conversation.
+    pub fn is_compacting(&self) -> bool {
+        matches!(self.phase, Some((Phase::Compacting, ..)))
     }
 
     /// What its words and its tools say it is at, for few agents tell it themselves.
@@ -276,6 +332,7 @@ impl Run {
     pub fn end(&mut self, tx: &mut Tx, turn: TurnId, how: End) -> Result<()> {
         self.leave_calls(tx)?;
         self.writing = None;
+        self.requests.clear();
         self.show_context(tx)?;
         if let Some((entry, session_id)) = self.resume_at.take().zip(tx.get::<Thread>(self.thread)?.session_id) {
             tx.edit(turn, |turn: &mut Turn| turn.checkpoint = Some(Checkpoint { session_id, entry }))?;
@@ -294,6 +351,11 @@ impl Run {
         };
         (self.turn, self.phase, self.interrupted) = (None, None, false);
         end(tx, turn, how, self.usage.take())
+    }
+
+    /// The process is over, and with it what it left running and what it would have started.
+    pub fn lose_work(&mut self, tx: &mut Tx, why: BackgroundEnd) -> Result<()> {
+        background::lose(tx, self.thread, &mut self.background, &take(&mut self.jobs), why)
     }
 
     /// The process is over: nobody speaks with its token any more.

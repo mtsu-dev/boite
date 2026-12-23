@@ -19,8 +19,6 @@ mod reading;
 mod templates;
 mod values;
 
-pub use notices::GUIDE;
-
 use crate::{
     error::{Error, Result},
     messages,

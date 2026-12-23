@@ -6,7 +6,9 @@
 //!
 //! What can go on later is told to [`resume`].
 
-use super::{active, add, alone::read_letters, compact, has_running, limited, new_turn, pause, pump, resume};
+use super::{
+    active, add, alone::read_letters, compact, full, has_running, limited, new_turn, pause, pump, resets, resume,
+};
 use crate::{
     accounts::{set_status, signed_out},
     agent,
@@ -70,7 +72,8 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
             Failure::Busy if resume::wait_for_room(tx, &turn, &message)? => leave_open(tx, &turn),
             Failure::Lost if resume::tell_again(tx, &turn)? => leave_open(tx, &turn),
             Failure::Limit { resets_at } => {
-                limited::after_limit(tx, &turn, resets_at.map(api::Time))?;
+                let resets_at = resets_at.map(api::Time).filter(|at| *at > tx.now);
+                limited::after_limit(tx, &turn, resets_at.or_else(|| resets::read(&message, tx.now)))?;
                 close(tx, turn, TurnStatus::Error, Some(message))
             }
             Failure::SignedOut => {
@@ -83,9 +86,11 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
                 };
                 close(tx, turn, TurnStatus::Error, Some(what))
             }
-            Failure::Busy | Failure::Lost | Failure::Other => {
+            Failure::Busy | Failure::Lost | Failure::Full | Failure::Other => {
                 resume::after_cut(tx, &turn, Again::IfAsked)?;
-                close(tx, turn, TurnStatus::Error, Some(message))
+                let folder = tx.get::<Thread>(turn.thread_id)?.cwd;
+                let full = (why == Failure::Full).then(|| full::why(&folder)).flatten();
+                close(tx, turn, TurnStatus::Error, Some(full.unwrap_or(message)))
             }
         },
         End::Cut { why, again } => {

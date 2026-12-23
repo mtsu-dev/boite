@@ -3,8 +3,10 @@
 //! Nothing here loses work. What is committed nowhere stops a removal, or is kept as a commit when a person insists.
 
 mod make;
+mod repeated;
 
 pub use make::{Made, New, add, head, name_branch, place, ready, recover};
+pub use repeated::repeated;
 
 use crate::{
     App,

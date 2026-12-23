@@ -7,7 +7,7 @@ pub mod there;
 
 use crate::{
     error::{Error, Result, refuse},
-    gateway,
+    gateway, guide,
     policy::{self, Rules},
     router::Routes,
     store::{Db, Tx},
@@ -52,7 +52,10 @@ pub fn routes(routes: &mut Routes) {
         if patch.is_empty() { settings(tx) } else { set(tx, patch) }
     });
     routes.write::<Instruct>(|tx, InstructParams { id, text }| {
-        let mut blocks = settings(tx)?.boite_instructions;
+        if !guide::names().any(|name| name == id) {
+            return Err(Error::Misplaced("id", format!("boiteInstructions.{id} must be {}", check::a_block())));
+        }
+        let mut blocks = settings(tx)?.boite_instructions.unwrap_or_default();
         blocks.remove(&id);
         blocks.extend(text.map(|text| (id, text)));
         set(tx, Map::from_iter([("boiteInstructions".into(), json!(blocks))]))

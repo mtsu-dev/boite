@@ -29,6 +29,7 @@ mod far;
 mod gateway;
 mod goals;
 mod group;
+mod guide;
 mod import;
 mod incidents;
 #[cfg(unix)]
@@ -55,6 +56,7 @@ mod moves_mochis;
 mod muse;
 mod outside;
 #[cfg(unix)]
+mod permissions;
 mod policy;
 #[cfg(unix)]
 mod presence;

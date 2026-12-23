@@ -75,7 +75,7 @@ impl Scene {
     /// Answers the next permission, and gives what it was for.
     async fn decide(&mut self, decision: Decision, always: bool) -> Value {
         let asked = self.core.hear::<permissions::Requested>(|_| true).await.0;
-        let params = permissions::AnswerParams { request_id: asked.id, decision, always };
+        let params = permissions::AnswerParams { request_id: asked.id, decision, always, scope: None };
         self.core.call::<permissions::Answer>(params).await;
         asked.input
     }

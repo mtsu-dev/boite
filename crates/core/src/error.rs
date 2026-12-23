@@ -26,6 +26,8 @@ pub enum Error {
     Ungrouped(Value),
     /// The parameters make no sense. Begins with the field, then says what it should have been: `limit: expected ...`.
     Invalid(String),
+    /// The same, about another parameter than the one its words begin with.
+    Misplaced(&'static str, String),
     /// Not now: something this needs is away.
     Unavailable(String),
     /// Our fault. The log has it whole, the caller is only told that it failed.
@@ -76,13 +78,14 @@ impl Error {
                 let message = "This machine belongs to no group.".into();
                 return Problem { code: code::UNAVAILABLE, message, data: Some(proof.clone()) };
             }
-            Self::Invalid(message) => (code::INVALID_PARAMS, message.as_str()),
+            Self::Invalid(message) | Self::Misplaced(_, message) => (code::INVALID_PARAMS, message.as_str()),
             Self::Unavailable(message) => (code::UNAVAILABLE, message.as_str()),
             Self::Internal(_) => (code::INTERNAL, "Something went wrong. Try again."),
         };
         let data = match self {
             Self::Because(_, data) | Self::Gone(_, data) => Some(data.clone()),
             Self::Refused(message) | Self::Invalid(message) => named(message),
+            Self::Misplaced(field, _) => Some(json!({ "field": field })),
             _ => None,
         };
         Problem { code, message: message.into(), data }

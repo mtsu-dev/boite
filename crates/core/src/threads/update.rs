@@ -2,6 +2,7 @@
 
 use super::{refuse_busy, row};
 use crate::{
+    asks::always,
     context,
     error::{Result, refuse},
     moves,
@@ -32,8 +33,11 @@ pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
         usual = provider.default_model();
         turns::review(tx, thread.id);
     }
-    let seen = thread.selection_version;
+    let (seen, mode) = (thread.selection_version, thread.permission_mode);
     let thread = tx.edit(thread.id, |thread: &mut Thread| choose(thread, asked, account, usual))?;
+    if thread.permission_mode != mode {
+        always::forget(tx, thread.id)?;
+    }
     if thread.selection_version != seen {
         turns::moved(tx, &thread)?;
     }

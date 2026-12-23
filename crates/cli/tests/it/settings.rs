@@ -11,7 +11,11 @@ use api::{
 };
 use client::Client;
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
 
 async fn set(core: &Core, change: Value) -> Result<Settings, String> {
     let change: Map<String, Value> = serde_json::from_value(change).unwrap();
@@ -102,7 +106,9 @@ async fn two_writers_keep_what_each_of_them_wrote() {
     assert_eq!((kept.at, &*kept.items.0[0].model.id.0), (20, "later"));
 
     // From another machine: only what the owner's machines share, without what this one keeps for itself.
-    set(&core, json!({ "syncOverrides": ["shortAnswers", "keybinding:of.tomorrow"] })).await.unwrap();
+    set(&core, json!({ "syncOverrides": ["shortAnswers", "keybinding:of.tomorrow"], "shortAnswers": true }))
+        .await
+        .unwrap();
     let patch = json!({ "shortAnswers": false, "toolSummaries": true, "listenOnLan": true });
     let params = settings::FollowParams { patch: serde_json::from_value(patch).unwrap() };
     let followed = core.call::<Follow>(params).await;
@@ -141,6 +147,7 @@ fn the_settings_are_those_of_the_typescript_contract() {
     let theirs: BTreeSet<_> = lines.filter_map(name).filter(|name| name.chars().all(char::is_alphanumeric)).collect();
     let ours = Settings {
         discord_presence: Some(true),
+        boite_instructions: Some(BTreeMap::new()),
         ..serde_json::from_value(json!({ "transcriptStorage": { "mode": "classic" } })).unwrap()
     };
     let ours: BTreeSet<_> = told(&ours).as_object().unwrap().keys().cloned().collect();
@@ -152,6 +159,7 @@ async fn an_agent_asks_for_a_setting_and_a_person_decides() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
+    core.set(json!({ "shortAnswers": true })).await;
     // Whatever an agent writes, a card never keeps a person from changing a setting.
     let gone = "secret:sec_paste_0123456789abcdefghjk";
     let later = format!("boite settings request warmProcessMinutes 7 --why {gone}");

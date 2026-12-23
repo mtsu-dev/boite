@@ -1,6 +1,10 @@
 //! An agent process: what it is started with, what it is told, and what is made of its output.
 
-use super::{OPENING, due::PATIENCE, is_waiting, retell, wanted};
+use super::{
+    OPENING,
+    due::{BEGINS, PATIENCE},
+    is_waiting, retell, wanted,
+};
 use crate::{
     App, agent, attachments, background, drafts,
     error::{Error, Result},
@@ -56,6 +60,11 @@ pub struct Agent {
     pub show_at: Option<Instant>,
     pub close_at: Option<Instant>,
     pub kill_at: Option<Instant>,
+    /// When it is given up, if it has not begun by then.
+    pub late_at: Option<Instant>,
+    pub is_late: bool,
+    /// It had something running since its last answer, of which it may have to tell.
+    pub lingers: bool,
     /// Its input is closed: it takes no other prompt.
     pub closed: bool,
 }
@@ -145,6 +154,9 @@ impl Agent {
             show_at: None,
             close_at: None,
             kill_at: None,
+            late_at: None,
+            is_late: false,
+            lingers: false,
             closed: false,
         }
     }
@@ -180,6 +192,7 @@ impl Agent {
                         full = true;
                         tx.execute("DELETE FROM commands WHERE seq = ?1", [seq])?;
                         background::cancel(tx, run.thread, &mut run.background)?;
+                        run.jobs.clear();
                         continue;
                     }
                     Command::Interrupt => run.interrupted = true,
@@ -273,6 +286,11 @@ impl Agent {
         let (saved, stdin) = app.write(|tx| {
             let Out { events, mut stdin } = ask(run, &mut **codec, tx)?;
             events.into_iter().try_for_each(|event| run.apply(tx, event))?;
+            if take(&mut run.unwanted) {
+                let mut out = Out::default();
+                codec.command(Command::Interrupt, &mut out);
+                stdin += &out.stdin;
+            }
             if let Some(boundary) = run.between.take()
                 && let Some(turn_id) = run.turn
             {
@@ -327,6 +345,11 @@ impl Agent {
             let line = self.line.copy_to_bytes(self.line.len());
             self.read(&line)?;
         }
+        if self.run.turn.is_some() {
+            let mut out = Out::default();
+            self.codec.dies(&mut out);
+            self.commit(|_, _, _| Ok(out))?;
+        }
         let exit = self.exit.unwrap_or_default();
         self.complaint += &self.mask.rest(&self.app.secrets.known);
         let complaint = self.complaint.trim();
@@ -334,10 +357,11 @@ impl Agent {
         let vanished = self.run.read > 0 && exit.code.is_none() && exit.signal.is_none();
         let again = if vanished { Again::Alone } else { Again::IfAsked };
         self.app.write(|tx| {
-            background::lose(tx, self.run.thread, &mut self.run.background, BackgroundEnd::SessionEnded)?;
+            self.run.lose_work(tx, BackgroundEnd::SessionEnded)?;
             if let Some(turn) = self.run.turn {
                 let how = exit.code.map(|code| format!("code {code}"));
                 let why = match how.or_else(|| exit.signal.map(|signal| format!("signal {signal}"))) {
+                    Some(_) if self.is_late => format!("The agent did not start within {} s.", BEGINS.as_secs()),
                     Some(how) if complaint.is_empty() => {
                         format!("The agent ended before its answer did, with {how}.")
                     }

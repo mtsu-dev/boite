@@ -46,7 +46,7 @@ pub fn routes(routes: &mut Routes) {
 }
 
 /// Where a part is: the place of its message in the journal, then its own in the message.
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct Place {
     pub message: i64,
     pub index: usize,
@@ -296,13 +296,13 @@ pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
     if let Some(own) = activity_of(tx, turn)?.filter(|_| head.role == Role::User) {
         text = goals::told(own, &text);
     }
-    let is_new = tx.get::<Thread>(head.thread_id)?.session_id.is_none();
+    let thread = tx.get::<Thread>(head.thread_id)?;
     text = brain::expand(tx, head.thread_id, text)?;
     // A command of the agent has to come first.
     if !text.starts_with('/') {
-        text = crate::moves::note(tx, message)? + &origin::note(tx, message, is_new)? + &text;
+        text = crate::moves::note(tx, message)? + &origin::note(tx, &thread, message)? + &text;
     }
-    if is_new {
+    if thread.session_id.is_none() {
         text = history::tell(tx, head.thread_id, message, text)?;
     }
     Ok((text, attachments))

@@ -1,5 +1,10 @@
 //! What Boite adds to the instructions of every agent. It names only commands that `boite help` lists.
 
+mod blocks;
+mod boiteos;
+
+pub use blocks::{Words, names};
+
 use crate::{
     App, brain, context,
     error::{Error, Result},
@@ -12,50 +17,20 @@ use agents::Protocol;
 use api::{
     ThreadId, TurnId,
     letters::Mode,
+    settings::Settings,
+    talk::Config,
     threads::Thread,
     turns::{Turn, TurnStatus},
 };
 use serde::{Deserialize, Serialize};
 
-pub const INSTRUCTIONS: &str = "\
-You run in Boite: Markdown chat on desktop and phone. `boite help` lists commands.
-`boite where` shows cwd/project/branch. Stay in the checkout. Use a completion event. Avoid sleep loops. Delete scratch folders you created once done.
-Panel: `boite show <file>[:line]`, `boite diff`, `boite browse <url>`, `boite preview <file.html>`. Copy external screenshots to a gitignored checkout folder. `boite attach <file>` (512 MB), then remove the copy. Paste its `![caption](file)` line alone. `boite proof <output-line> <unchecked> [capture]` shares the last command with that line.
-`boite browser help`: a browser of your own, its actions print the page they leave. Batch with `boite browser run -`.
-`boite desktop help`: a screen of your own for programs with windows. `boite window help`: a picture of a window of the user, once they allow its app.
-A page drawn in your answer explains what words cannot, a flow or a comparison: `boite view <file.html>`, after you read `boite view help`.
-`boite ask` delivers replies asynchronously. Keep working on independent tasks; silence grants no approval. For a sign-in use `--open <url>`: name the site and why, and offer \"Signed in\" and \"Skip\".
-Need a key: `boite secret ask` opens a card and waits; `boite secret run`, `boite secret write` or `boite secret pipe` then uses it by its reference, in memory only. Keep secrets out of chat.
-`boite task` tracks steps. `boite todo` tracks project work; claim asks the user to confirm completion.
-`boite state` reads the UI state. `boite settings` reads the settings; `boite settings request` asks for a change on a card.
-List projects with `boite projects`.
-";
-
-/// The rest of it, once the owner turned the incidents on.
+/// What an agent reads once the owner turned the incidents on.
 pub const INCIDENTS: &str = "\
-Incidents: this project keeps a private incident list. `boite report <title>` files one: a broken tool, a crash or a guard, even one you worked around. Keep working.
-`!123` in a message names incident 123 of this project; `boite incidents` lists them and closes them. Never put a secret in one.
+Incidents: this project keeps a private incident list. `boite report \"<title>\" [--body <text>] [--priority P0..P3] \
+[--tag <t>]` files one; report a broken tool, a crash or a guard, even one you worked around, and keep working. `!123` \
+in a message names incident 123 of this project; `boite incidents [show <n>|take <n>|resolve <n> --why <text>|reopen <n> \
+--why <text>]` reads and closes them. Never put a secret in one.
 ";
-
-/// For an agent that no other one leads.
-pub const OWN: &str = "\
-Run `boite thread done` only when a PR of this thread merged as the last step of the task: in that turn, unasked.
-`boite thread new <project> <brief>` returns an independent thread's first reply. `boite thread model [provider/model] \
-[--effort <level>] [--account <id>] [--thread <id>] [--now]` requests a switch next turn, or mid-turn for your own \
-subagent with `--now`. Honor user picks. Don't wait.
-";
-
-/// For one that others may write to.
-pub const TALK: &str = "\
-`boite threads` lists the threads you can reach. Also `find <words>`, `read <thread>`, `log|wait <thread>`. When \
-sorting, `boite threads --archived` lists Done and archives. `boite thread unarchive <id>` reopens silently. Read \
-mentions or local archives with `boite threads read '@thread-id'`, quoted. `boite send <to> <text> [--wait]` takes a \
-thread id or a message id. Task/shared resources only. 1-3 lines, no greeting, recap or polling. Send paths for long \
-text. Help without asking. Disrupt only with that agent's explicit go.
-";
-
-/// What a mochi reads instead of all that.
-pub const OF_MOCHI: &str = include_str!("mochis/guide.md");
 
 /// All that the agent of a conversation is told beside its task: the rules of the conversation, then the rest unless it
 /// starts without.
@@ -68,18 +43,82 @@ pub fn instructions(app: &App, db: &Db, thread: &Thread) -> Result<String> {
 /// What Boite says, and the [brain](crate::brain) of the person. Its place in a team is told whatever they left out, and
 /// a mochi has a brain of its own, on its passes too.
 fn guide(app: &App, db: &Db, thread: &Thread) -> Result<String> {
-    let team = team::guide(db, thread)?.unwrap_or_default();
+    let words = Words::of(db)?;
+    let team = team::guide(db, thread, &words)?.unwrap_or_default();
+    let machine = boiteos::guide(app.providers.get(&thread.provider_id)?.protocol);
     if thread.agent_session_id.is_some() {
-        return Ok(OF_MOCHI.to_string() + &team);
+        return Ok(of_mochi(&words) + &machine + &team);
     }
     let shared = if mochis::works_in(db, thread)? { String::new() } else { brain::instructions(app, db, thread)? };
     if !brain::guides(db)? {
         return Ok(shared + &team);
     }
+    let talk = talk(&words, &talk::config(db, thread.id)?);
     let incidents = if settings(db)?.incidents { INCIDENTS } else { "" };
-    let own = if team::is_child(db, thread)? { "" } else { OWN };
-    let talk = if talk::config(db, thread.id)?.mode == Mode::Off { "" } else { TALK };
-    Ok([INSTRUCTIONS, own, talk, incidents, &shared, &team].concat())
+    Ok([&boite(db, thread, &words)?, &machine, &talk, incidents, &shared, &team].concat())
+}
+
+/// What Boite is, and what each of its commands is for.
+fn boite(db: &Db, thread: &Thread, words: &Words) -> Result<String> {
+    let Settings { decisions_note, async_questions, .. } = settings(db)?;
+    let blocks = [
+        ("agent.intro", true),
+        ("agent.where", true),
+        ("agent.pr", true),
+        ("agent.done", !team::is_child(db, thread)?),
+        ("agent.panel", true),
+        ("agent.web", true),
+        ("agent.windows", true),
+        ("agent.desktop", cfg!(target_os = "linux")),
+        ("agent.visuals", true),
+        ("agent.view", true),
+        ("agent.decisions", decisions_note),
+        ("agent.ask", async_questions),
+        ("agent.secrets", true),
+        ("agent.state", true),
+        ("agent.tasks", true),
+        ("agent.projects", true),
+    ];
+    let told = blocks.into_iter().filter(|(_, is_told)| *is_told);
+    Ok(words.several(told.map(|(name, _)| name), "\n"))
+}
+
+/// How it reaches the other conversations.
+fn talk(words: &Words, config: &Config) -> String {
+    let paused = if config.paused { " (paused by the user)" } else { "" };
+    match words.get("coordination.guide") {
+        _ if config.mode == Mode::Off => String::new(),
+        "" if !config.paused => String::new(),
+        "" => format!("Boite coordination{paused}.\n"),
+        guide => format!("Boite coordination{paused}: {guide}\n"),
+    }
+}
+
+/// What a mochi reads instead of all that.
+fn of_mochi(words: &Words) -> String {
+    words.several(names().filter(|name| name.starts_with("mochi.")), "\n\n")
+}
+
+/// Whether Boite says something of its own to the agent of a conversation.
+pub fn is_told(db: &Db, thread: &Thread) -> Result<bool> {
+    Ok(thread.context_mode.as_ref().is_none_or(|context| context.guides) && brain::guides(db)?)
+}
+
+/// Whether an agent was told how to have a picture shown, in our own words.
+pub fn tells_of_pictures(db: &Db, thread: &Thread) -> Result<bool> {
+    let is_ours = settings(db)?.boite_instructions.is_none_or(|own| !own.contains_key("agent.panel"));
+    let is_reached = thread.context_mode.as_ref().is_none_or(|context| context.hooks);
+    Ok(is_ours && is_reached && !team::is_unattended(db, thread.id)? && is_told(db, thread)?)
+}
+
+/// How to answer, said at every prompt: a style that was said once fades after a few answers. What Boite asks in the
+/// middle of a session goes without it.
+fn style(db: &Db, thread: &Thread, turn: &Turn) -> Result<String> {
+    let is_ours = turn.execution.operation.is_some() && thread.session_id.is_some();
+    if is_ours || !settings(db)?.short_answers || !is_told(db, thread)? {
+        return Ok(String::new());
+    }
+    Ok(Words::of(db)?.several(["every.shortAnswers"], "\n\n"))
 }
 
 /// The instructions that a session was given with a prompt.
@@ -95,15 +134,28 @@ impl Document for Told {
     type Id = ThreadId;
 }
 
-/// The same ahead of a prompt, for an agent that takes instructions nowhere else. Its session keeps them, so they come
-/// again only once they changed, or when the turn that brought them did not come to its end.
-pub fn before_prompt(tx: &mut Tx, turn: &Turn) -> Result<String> {
+/// A prompt after all that Boite has to say ahead of it.
+pub fn before(tx: &mut Tx, turn: &Turn, prompt: &str) -> Result<String> {
     let thread = tx.get::<Thread>(turn.thread_id)?;
+    let given = given(tx, &thread, turn)?;
+    // What was said once is far away by the time it is of use.
+    let after = if thread.session_id.is_some() && given.is_empty() && turn.execution.operation.is_none() {
+        team::reminder(tx, &thread, prompt)?
+    } else {
+        String::new()
+    };
+    let ahead = given + &mochis::before_prompt(tx, turn)? + &style(tx, &thread, turn)?;
+    Ok(if ahead.is_empty() { format!("{prompt}{after}") } else { format!("{ahead}User request:\n{prompt}{after}") })
+}
+
+/// The instructions, for an agent that takes them nowhere else. Its session keeps them, so they come again only once
+/// they changed, or when the turn that brought them did not come to its end.
+fn given(tx: &mut Tx, thread: &Thread, turn: &Turn) -> Result<String> {
     let protocol = tx.app.providers.get(&thread.provider_id)?.protocol;
     if protocol.is_none_or(Protocol::takes_instructions) {
         return Ok(String::new());
     }
-    let text = instructions(tx.app, tx, &thread)?;
+    let text = instructions(tx.app, tx, thread)?;
     let now = Told { hash: token::hash(&text), generation: thread.session_generation, turn: Some(turn.id) };
     let before = Told::of(tx, thread.id)?;
     let is_same = (&before.hash, before.generation) == (&now.hash, now.generation);
@@ -112,7 +164,7 @@ pub fn before_prompt(tx: &mut Tx, turn: &Turn) -> Result<String> {
         return Ok(String::new());
     }
     now.put(tx, thread.id)?;
-    Ok(format!("{text}\nUser request:\n"))
+    Ok(text + "\n")
 }
 
 /// Its session was made shorter, and may have lost them.

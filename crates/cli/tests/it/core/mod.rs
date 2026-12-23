@@ -9,7 +9,7 @@ pub use talk::{PIXEL, commands, holds, shown, tools, words};
 use api::{Event, Method, Problem, code, settings};
 use client::{Client, Events, Told};
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     fs,
     io::{Read, Write},
@@ -106,6 +106,7 @@ impl Core {
     async fn run(mut command: Command, folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {
         let home = folder.path().join("home");
         fs::create_dir_all(&home).unwrap();
+        let is_new = !folder.data().join("boite.db").exists();
         for name in PROFILES {
             command.env_remove(name);
         }
@@ -120,6 +121,8 @@ impl Core {
             .env("BOITE_KEEP_AWAKE", "0")
             // Nor worth an address that others reach.
             .env("BOITE_TAILNET", "0")
+            // What the machine of a developer tells its agents is not for these.
+            .env("BOITE_BOITEOS_GUIDE", "")
             .envs(env)
             .stdout(Stdio::piped())
             .kill_on_drop(true)
@@ -129,6 +132,12 @@ impl Core {
         let ready = timeout(PATIENCE, lines.next_line()).await.expect("a core starts at once").unwrap();
         assert!(ready.expect("it says it is ready").starts_with("boite-core ready http://"));
         let (url, token) = Self::written(folder);
+        if is_new {
+            // The agent of these tests repeats what it is told, which would begin with how to answer.
+            let (client, ..) = Client::connect(&url, &token, "test").await.unwrap();
+            let change = serde_json::from_value(json!({ "shortAnswers": false })).unwrap();
+            client.call::<settings::Set>(&change).await.unwrap();
+        }
         let (client, _, events) = Client::connect(&url, &token, "test").await.unwrap();
         Self { process: Some(process), said: lines, url, token, client, events }
     }

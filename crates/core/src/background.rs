@@ -6,7 +6,7 @@ use crate::{
     error::Result,
     goals, messages,
     store::{Db, Document, Tx},
-    team,
+    team, words,
 };
 use agents::Background;
 use api::{
@@ -21,6 +21,8 @@ use serde_json::json;
 
 /// How many of those that ended are remembered.
 const KEPT: usize = 100;
+/// How much is told of one that was lost.
+const LONGEST: usize = 1200;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Ended(Vec<BackgroundRecord>);
@@ -84,12 +86,22 @@ pub fn cancel(tx: &mut Tx, thread: ThreadId, known: &mut Vec<BackgroundRecord>) 
     tell(tx, thread, known)
 }
 
-/// Its agent went away under it. The conversation says so, and so does its next prompt.
-pub fn lose(tx: &mut Tx, thread: ThreadId, known: &mut Vec<BackgroundRecord>, why: BackgroundEnd) -> Result<()> {
-    if known.is_empty() {
+/// Its agent went away under it, with what it would have started later. The conversation says so, and so does its next
+/// prompt.
+pub fn lose(
+    tx: &mut Tx,
+    thread: ThreadId,
+    known: &mut Vec<BackgroundRecord>,
+    jobs: &[String],
+    why: BackgroundEnd,
+) -> Result<()> {
+    if known.is_empty() && jobs.is_empty() {
         return Ok(());
     }
-    let names = known.iter().map(|record| format!("\"{}\"", record.task.description)).collect::<Vec<_>>().join(", ");
+    let jobs = jobs.iter().map(|job| format!("scheduled job: {job}"));
+    let names = known.iter().map(|record| record.task.description.clone()).chain(jobs);
+    let names =
+        names.map(|name| format!("\"{}\"", words::cut(&words::line(&name), LONGEST))).collect::<Vec<_>>().join(", ");
     let text = format!("Background work did not finish before the agent process exited: {names}.");
     leave(tx, thread, &text)?;
     if let Some(turn) =

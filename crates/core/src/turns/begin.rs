@@ -60,6 +60,7 @@ fn begin(tx: &mut Tx, turn: TurnId) -> Result<()> {
     run::progress(tx, turn.thread_id, turn.id, Phase::Starting, None, tx.now);
     let mut command = opening(tx, &turn)?;
     if let Command::Prompt(prompt) = &mut command
+        && !is_command(&prompt.text)
         && let Some(lost) = background::take_loss(tx, turn.thread_id)?
     {
         prompt.text = format!("{lost}\n\n{}", prompt.text);
@@ -128,7 +129,13 @@ pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     moves::begun(tx, turn)?;
     let (said, attachments) = messages::prompt(tx, turn.id)?;
     // A command of the agent has to come first.
-    let guide = if said.starts_with('/') { String::new() } else { guide::before_prompt(tx, turn)? };
-    let text = guide + &mochis::before_prompt(tx, turn)? + &said;
+    let text = if is_command(&said) { said } else { guide::before(tx, turn, &said)? };
     Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx.app, tx, attachments)?, added: None }))
+}
+
+/// `/compact now` is one, and the path of a file is not.
+fn is_command(said: &str) -> bool {
+    let word = said.trim_start().strip_prefix('/').and_then(|said| said.split(char::is_whitespace).next());
+    let is_name = |letter: char| letter.is_ascii_alphanumeric() || "_:-".contains(letter);
+    word.is_some_and(|word| !word.is_empty() && word.chars().all(is_name))
 }

@@ -60,6 +60,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     }
     if archived {
         for id in all {
+            asks::always::forget(tx, id)?;
             far::retire(tx, id)?;
             goals::pause(tx, id)?;
             workflows::stop(tx, id, "The thread was archived.")?;

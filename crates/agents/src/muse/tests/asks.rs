@@ -32,6 +32,7 @@ fn an_answer_is_for_the_stage_it_was_shown_for() {
             tool: "Bash".into(),
             input: json!({ "kind": "shell", "command": "a -x && b -x" }),
             description: Some(of.into()),
+            path: None,
         },
     };
     assert_eq!(**ask, shown(0, "Command 1 of 2: a -x"));

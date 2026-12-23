@@ -57,6 +57,22 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     Ok(())
 }
 
+/// When the agent of this conversation sums it up by itself, and what the person wants the summary to hold: its type may
+/// have rules of its own.
+pub fn rules(db: &Db, thread: &Thread) -> Result<(Option<u64>, Option<String>)> {
+    let settings = settings(db)?;
+    let own = settings.compaction_by_type;
+    let own = match (thread.parent_thread_id, thread.agent_session_id) {
+        (Some(_), _) => own.subagent,
+        (None, Some(_)) => own.bot,
+        (None, None) => own.agent,
+    };
+    let (limits, focus) = own
+        .map_or((settings.auto_compact, settings.compaction_summary), |own| (own.auto_compact, own.compaction_summary));
+    let limit = limits.and_then(|limits| limits.tokens).map(|limit| u64::from(limit.0));
+    Ok((limit, focus.filter(|focus| !focus.trim().is_empty())))
+}
+
 fn is_full(db: &Db, thread: &Thread) -> Result<bool> {
     let Some(context) = &thread.context else { return Ok(false) };
     let Some(rule) = settings(db)?.auto_compact else { return Ok(false) };

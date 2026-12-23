@@ -262,6 +262,10 @@ async fn its_memory_learns_from_what_was_said_and_keeps_only_the_words_it_was_to
     let told = shown.status[0].memory.clone().unwrap().summary.unwrap();
     assert!(told.contains("dropped most of MEMORY.md; nothing was written"), "{told}");
     assert_eq!(memory(&path).trim(), long.trim());
+    // A pass reads the answer before, too: that one is not to be what the next one is told to say.
+    core.prompt(thread, "Hello.").await;
+    until(&mut core, state(PassStatus::Running)).await;
+    until(&mut core, state(PassStatus::Error)).await;
     let long = "a".repeat(17_000);
     let more = format!("/pass SUMMARY: More.\n<memory>\n/pass SUMMARY: no change\n{long}\n</memory>");
     fs::write(format!("{path}/MEMORY.md"), more).unwrap();

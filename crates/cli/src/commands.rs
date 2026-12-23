@@ -311,19 +311,21 @@ async fn connect(args: &Args) -> Result<(Client, Option<ThreadId>)> {
 #[cfg(test)]
 mod tests {
     use super::find;
-    use boite_core::guide::{INCIDENTS, INSTRUCTIONS, OF_MOCHI, OWN, TALK};
+    use boite_core::guide::{INCIDENTS, Words, names};
 
     #[test]
     fn an_agent_is_told_only_of_commands_that_exist() {
-        // Those of others are named before they are there.
-        let own = |told: &&str| told.starts_with("mochi ") || told.starts_with("settings mochi ");
-        let named = |guide: &'static str| guide.split('`').filter_map(|told| told.strip_prefix("boite "));
-        let all = [INSTRUCTIONS, INCIDENTS, OWN, TALK].into_iter().flat_map(named);
-        for told in all.chain(named(OF_MOCHI).filter(own)) {
-            // A line may tell of two commands: `mochi watch|unwatch <thread-id>`.
-            let nth = |nth| told.split(' ').map(|word| word.split('|').nth(nth).unwrap_or(word).into()).collect();
-            let two: [Vec<String>; 2] = [nth(0), nth(1)];
-            assert!(told == "help" || two.iter().all(|words| find(words).is_ok()), "boite {told}");
+        let words = Words::default();
+        let told = names().map(|name| words.get(name)).chain([INCIDENTS]).collect::<Vec<_>>().join("\n");
+        for told in told.split('`').filter_map(|told| told.strip_prefix("boite ")) {
+            // A line may tell of three commands: `secret write|run|pipe <ref>`.
+            let nth = |nth: usize| {
+                told.split(' ').map(|word| word.split('|').take(nth + 1).last().unwrap_or(word).into()).collect()
+            };
+            let three: [Vec<String>; 3] = [nth(0), nth(1), nth(2)];
+            // Emulators are told of before they are there.
+            let is_known = told == "help" || told.starts_with(['<', '[']) || told.starts_with("device ");
+            assert!(is_known || three.iter().all(|words| find(words).is_ok()), "boite {told}");
         }
     }
 }

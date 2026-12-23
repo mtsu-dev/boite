@@ -336,6 +336,7 @@ impl Composer {
                     request_id,
                     decision,
                     always: false,
+                    scope: None,
                 }));
                 orders.push(Order::Send(shown, written.leave().into(), true));
             }

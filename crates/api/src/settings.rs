@@ -22,7 +22,7 @@ use crate::{
     team::Machine,
     threads::ThreadParams,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -87,7 +87,8 @@ settings! {
     compaction_summary: Option<String>;
     cache_keepalive: Option<CacheKeepalive>;
     /// What the person writes in place of the blocks of the guide that agents read. An empty text leaves one out.
-    boite_instructions: BTreeMap<String, String>;
+    #[serde(skip_serializing_if = "none")]
+    boite_instructions: Option<BTreeMap<String, String>>;
     model_favorites: ModelFavorites;
     /// The accounts, in the order their limits are shown.
     quota_order: Items<Name, 512>;
@@ -301,7 +302,13 @@ pub struct FollowParams {
 pub struct InstructParams {
     pub id: String,
     /// `null` gives the block its own text again.
+    #[serde(deserialize_with = "text_or_null")]
     pub text: Option<String>,
+}
+
+fn text_or_null<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    Option::deserialize(from)
+        .map_err(|_| D::Error::custom("something else, expected a string, or null to reset the block"))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

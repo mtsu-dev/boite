@@ -13,7 +13,7 @@ mod seats;
 mod start;
 mod words;
 
-pub use words::{GUIDE, MEMBER};
+pub use words::MEMBER;
 
 use crate::{
     Caller,
