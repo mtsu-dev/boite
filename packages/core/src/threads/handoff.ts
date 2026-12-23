@@ -350,6 +350,7 @@ export class RestartHandoff {
     if (record === null || this.#core.stopping || this.#core.journal.isClosed()) return 0;
     if (record.turns.length === 0) { this.#saveInherited(); return 0; }
     let resumed = 0;
+    const again = () => this.#core.journal.unattended.run('restart handoff', () => { this.resume(); });
     for (const entry of [...record.turns]) {
       // Admission events can synchronously stop another inherited thread.
       if (!this.#inherited?.turns.includes(entry) || this.#core.stopping) continue;
@@ -374,9 +375,9 @@ export class RestartHandoff {
             continue;
           }
           const read = this.#core.providers.pendingVersion(thread.providerId);
-          if (waitForVersion(read, this.#versionReads, () => this.resume())) continue;
+          if (waitForVersion(read, this.#versionReads, again)) continue;
           // What it waits for runs this again once it ended.
-          const decision = this.admission.decide(turn, thread, () => this.continuation(turn), () => this.resume());
+          const decision = this.admission.decide(turn, thread, () => this.continuation(turn), again);
           if (decision.kind === 'wait') continue;
           if (decision.kind === 'refuse') {
             // A remote parent's child reports the stop as its result, once, as a cut here does (`resumeRestartCuts`).

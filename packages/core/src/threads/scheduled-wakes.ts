@@ -177,7 +177,7 @@ export class ScheduledWakes {
     // A timer longer than 2^31 - 1 ms fires at once: a far wake is checked again on the way.
     const timer = setTimeout(() => {
       this.#timers.delete(threadId);
-      this.#fire(threadId);
+      this.#core.journal.unattended.run('scheduled wake', () => this.#fire(threadId));
     }, Math.max(0, Math.min(delayMs, 2_000_000_000)));
     timer.unref?.();
     this.#timers.set(threadId, timer);

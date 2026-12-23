@@ -586,7 +586,9 @@ export class CouncilStore {
     if (council.roundDeadline === null || this.#gone) return;
     const timer = setTimeout(() => {
       this.#timers.delete(council.id);
-      try { this.#deadline(council.id); } catch (error) { this.#core.log('warn', `council ${council.id} deadline: ${messageOf(error)}`); }
+      this.#core.journal.unattended.run('council deadline', () => {
+        try { this.#deadline(council.id); } catch (error) { this.#core.log('warn', `council ${council.id} deadline: ${messageOf(error)}`); }
+      });
     }, Math.max(0, council.roundDeadline - Date.now()));
     timer.unref?.();
     this.#timers.set(council.id, timer);
@@ -607,10 +609,10 @@ export class CouncilStore {
 
   /** Looks again once the current call is over: a turn may end inside the start that asked it. */
   #settleSoon(id: string): void {
-    setTimeout(() => {
+    setTimeout(() => this.#core.journal.unattended.run('council round', () => {
       if (this.#gone) return;
       try { this.#closeRound(id, true); } catch (error) { this.#core.log('warn', `council ${id}: ${messageOf(error)}`); }
-    }, 0).unref?.();
+    }), 0).unref?.();
   }
 
   /**
@@ -643,12 +645,12 @@ export class CouncilStore {
     const councilId = this.#children.get(turn.threadId);
     if (!councilId) {
       // The parent finished a turn of its own: answers held for it may go now.
-      if (this.#undelivered.has(turn.threadId)) setTimeout(() => { if (!this.#gone) this.#deliverAll(turn.threadId); }, 0).unref?.();
+      if (this.#undelivered.has(turn.threadId)) setTimeout(() => this.#core.journal.unattended.run('council answers', () => { if (!this.#gone) this.#deliverAll(turn.threadId); }), 0).unref?.();
       return;
     }
     const end = childEnd(this.#core, turn);
     if (end.kind === 'maintenance') return;
-    if (this.#waiting.has(turn.threadId)) setTimeout(() => { if (!this.#gone) this.#wake(turn.threadId); }, 0).unref?.();
+    if (this.#waiting.has(turn.threadId)) setTimeout(() => this.#core.journal.unattended.run('council round', () => { if (!this.#gone) this.#wake(turn.threadId); }), 0).unref?.();
     const council = this.#load(councilId);
     if (!council) return;
     // A restart handoff stopped it on purpose, or left it open for this core's recovery to close: the member is asked again (`resumeAfterRestart`).
@@ -779,7 +781,7 @@ export class CouncilStore {
   }
 
   #deliverSoon(id: string): void {
-    if (!this.#gone) setTimeout(() => { if (!this.#gone) this.#deliver(id); }, 0).unref?.();
+    if (!this.#gone) setTimeout(() => this.#core.journal.unattended.run('council answers', () => { if (!this.#gone) this.#deliver(id); }), 0).unref?.();
   }
   #deliverAll(parentId: string): void {
     for (const council of this.#where(`parent_thread_id = ? AND ${UNDELIVERED}`, parentId)) this.#deliver(council.id);

@@ -584,7 +584,7 @@ export class Workflows {
       });
       if (!recovering || this.#core.boundEndpoint().port !== 0) this.#advance(entry.runId);
     };
-    if (settling) void settling.then(() => { if (!this.#closed) next(); });
+    if (settling) void settling.then(() => this.#core.journal.unattended.run('workflows', () => { if (!this.#closed) next(); }));
     // Admission rereads the durable run after the previous turn becomes idle.
     else if (correction) this.#later(next);
     else next();
@@ -668,7 +668,7 @@ export class Workflows {
   }
 
   #later(run: () => void): void {
-    const timer = setTimeout(() => { if (!this.#closed) run(); }, 0);
+    const timer = setTimeout(() => this.#core.journal.unattended.run('workflows', () => { if (!this.#closed) run(); }), 0);
     timer.unref?.();
   }
 

@@ -76,6 +76,23 @@ test('a standalone turn write waits for the journal lock before reading usage', 
   expect(journal.db.query('SELECT turns, input_tokens, output_tokens FROM usage_slots').all()).toEqual([{ turns: 1, input_tokens: 7, output_tokens: 2 }]);
 });
 
+test('an append whose projection reads first waits for the journal lock', async () => {
+  harness = await startTestCore();
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  const journal = harness.core.journal;
+  const signal = join(harness.dataDir, 'append-entered');
+  const lock = await holdWriteLockUntil(journal.db.filename, signal, 300);
+  expect(lock.held()).toBe(true);
+  writeFileSync(signal, '');
+  // `message.part` writes no event row, so the projection's read comes first.
+  journal.append({ type: 'message.part', threadId, version: 1, payload: {} }, () => {
+    journal.setSetting('seen', journal.getThread(threadId)?.title);
+  });
+  expect(await lock.released).toBe(0);
+  expect(journal.getSetting('seen')).toBe('echo thread');
+});
+
 for (const target of ['project', 'thread'] as const) {
   test(`removing a ${target} waits for the journal lock before reading archive state`, async () => {
     harness = await startTestCore();

@@ -596,7 +596,7 @@ export class Core {
       catch (error) { this.log('warn', `async answer recovery failed: ${String(error)}`); }
       void this.threads.spawns.recoverResults().catch(error => this.log('warn', `thread result recovery failed: ${String(error)}`));
     });
-    queueMicrotask(() => this.composer.start());
+    queueMicrotask(() => this.journal.unattended.run('queued messages', () => this.composer.start()));
     this.brain.start();
     this.mergedPrAsk = new MergedPrAsk(this, this.pullRequests);
     this.mergedPrAsk.start();

@@ -47,7 +47,7 @@ export class AgentDoneRequests {
     assertIdleFamily(this.#core, threadId, 'explicit');
     this.#assertNoInput(threadId);
     this.#waiting.set(threadId, now);
-    setImmediate(() => this.#settle(threadId));
+    setImmediate(() => this.#core.journal.unattended.run('agent Done', () => this.#settle(threadId)));
     return { threadId, when: thread.unread && !now ? 'read' : 'done' };
   }
 
@@ -57,7 +57,7 @@ export class AgentDoneRequests {
    * it drops the request and keeps the thread open with a line saying why.
    */
   read(threadId: ThreadId): void {
-    setImmediate(() => {
+    setImmediate(() => this.#core.journal.unattended.run('agent Done', () => {
       if (this.#core.journal.isClosed()) return;
       const thread = this.#core.journal.getThread(threadId);
       if (!thread || thread.archived || thread.unread || thread.agentDoneAt == null) return;
@@ -65,7 +65,7 @@ export class AgentDoneRequests {
         const held = this.#core.journal.getThread(threadId);
         if (held && !held.archived) saveThread(this.#core, { ...held, agentDoneAt: null }, 'thread.updated');
       });
-    });
+    }));
   }
 
   /**

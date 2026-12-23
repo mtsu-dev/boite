@@ -206,7 +206,7 @@ export class ResumePlanner {
         const waiting = this.#afterStart.get(threadId);
         this.#afterStart.delete(threadId);
         // After the start's own commit and its events.
-        if (waiting !== undefined) setTimeout(() => { for (const wake of waiting.values()) wake(); }, 0).unref?.();
+        if (waiting !== undefined) setTimeout(() => { for (const wake of waiting.values()) this.#core.journal.unattended.run('thread resume', wake); }, 0).unref?.();
       }
     }
   }
@@ -410,7 +410,7 @@ export class ResumePlanner {
     const stepped = step < remaining;
     const timer = setTimeout(() => {
       this.#timers.delete(threadId);
-      this.#fire(threadId, undefined, stepped);
+      this.#core.journal.unattended.run('thread resume', () => this.#fire(threadId, undefined, stepped));
     }, step);
     timer.unref?.();
     this.#timers.set(threadId, timer);
@@ -455,7 +455,7 @@ export class ResumePlanner {
     if (this.awaitStart(threadId, 'plan', again)) return;
     const version = this.#core.providers.pendingVersion(thread.providerId);
     if (version !== undefined) {
-      const retry = again;
+      const retry = () => this.#core.journal.unattended.run('thread resume', again);
       void version.then(retry, retry);
       return;
     }
@@ -573,7 +573,7 @@ export class ResumePlanner {
     const room = await this.threads.limitResumes.roomOn(pinned === undefined ? thread : { ...thread, model: pinned }).catch(() => null);
     if (this.#checkingQuota.get(id) === plan) this.#checkingQuota.delete(id);
     if (this.#closed || this.#core.stopping || this.#load()[id]?.plan !== plan) return;
-    this.#fire(id, plan, false, { ...check, room });
+    this.#core.journal.unattended.run('thread resume', () => this.#fire(id, plan, false, { ...check, room }));
   }
 
   /**
@@ -612,7 +612,7 @@ export class ResumePlanner {
       this.#stale.set(threadId, plan);
       this.#arm(threadId, RESUME_TIMING.limit.maxStepMs);
     } else if (!allowed) this.#refuse(threadId, PARENT_REFUSED_RESUME);
-    else this.#fire(threadId, plan, false, check);
+    else this.#core.journal.unattended.run('thread resume', () => this.#fire(threadId, plan, false, check));
   }
 
   /**

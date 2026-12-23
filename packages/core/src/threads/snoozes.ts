@@ -102,7 +102,7 @@ export class ThreadSnoozes {
     if (!entry) return;
     if (thread.archived) { this.#drop(thread.id); return; }
     // The row that wakes it goes out after the event being delivered, which still carries the snooze.
-    const wake = (reason: string) => { this.#asking.delete(thread.id); queueMicrotask(() => this.#wake(thread.id, reason, false)); };
+    const wake = (reason: string) => { this.#asking.delete(thread.id); queueMicrotask(() => this.#core.journal.unattended.run('snooze', () => this.#wake(thread.id, reason, false))); };
     // Moving to another machine: the copy there starts listed, so the source does too.
     if (thread.machineMove?.status === 'moving' || thread.machineMove?.status === 'confirming') { wake('it moves to another machine'); return; }
     if ((thread.lastUserMessageAt ?? 0) > entry.at) { wake('the user wrote in it'); return; }
@@ -143,7 +143,7 @@ export class ThreadSnoozes {
     if (this.#closed || !this.#started) return;
     const timer = setTimeout(() => {
       this.#timers.delete(threadId);
-      this.#fire(threadId);
+      this.#core.journal.unattended.run('snooze', () => this.#fire(threadId));
     }, Math.max(0, Math.min(delayMs, LONGEST_TIMER_MS)));
     timer.unref?.();
     this.#timers.set(threadId, timer);

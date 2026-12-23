@@ -305,7 +305,12 @@ export class TurnRunner {
     if (next.archived) releaseThread(threadId);
     // Expose the interrupted turn before any asynchronous work can let the user
     // change the selection or stop it. Reading the reset can finish later.
-    if (limit && !child && !next.archived) void this.threads.limitResumes.turnFailed(next, finished, limit);
+    if (limit && !child && !next.archived) {
+      const failed = next;
+      this.#core.journal.unattended.run('usage limit', () => {
+        void this.threads.limitResumes.turnFailed(failed, finished, limit).catch(error => this.#core.log('warn', `thread ${threadId}: its usage limit was not recorded: ${messageOf(error)}`));
+      });
+    }
     this.#core.bus.emit('thread.updated', withLoad(this.#core, next));
     // After committed events, before any wake. A changed picker belongs to the next turn.
     if (this.threads.agentState.models.finished(threadId)) next = this.threads.require(threadId);
@@ -333,16 +338,20 @@ export class TurnRunner {
     // A mochi's new conversation asked during the turn (`agents/new-session.ts`): last of what reads the
     // session this turn ended on, before a wake or held answer starts the next turn on a fresh one.
     this.#core.workforce.newSessions.applyWaiting(threadId, turnId);
-    const woke = this.threads.deferred.pendingWakes.get(threadId);
-    if (woke !== undefined) {
-      this.threads.deferred.pendingWakes.delete(threadId);
-      // First, so the output the agent wrote by itself goes before any held answer.
-      if (!next.archived) setTimeout(() => this.threads.deferred.wake(threadId, woke), 0);
-    }
+    const { pendingWakes } = this.threads.deferred;
+    if (next.archived) pendingWakes.delete(threadId);
+    // First, so the output the agent wrote by itself goes before any held answer. Taken as it starts: a prompt accepted
+    // while a held journal lock puts this off takes that output itself.
+    else if (pendingWakes.has(threadId)) setTimeout(() => this.#core.journal.unattended.run('background wake', () => {
+      const woke = pendingWakes.get(threadId);
+      if (woke === undefined) return;
+      pendingWakes.delete(threadId);
+      this.threads.deferred.wake(threadId, woke);
+    }), 0);
     // Answers that came in while this turn could not take them go out now. A
     // stopped or failed turn keeps them for the next prompt the user sends.
     if (result.status === 'done' && !next.archived && this.threads.deferred.deferredAnswers.has(threadId)) {
-      setTimeout(() => this.threads.deferred.flushDeferred(threadId), 0);
+      setTimeout(() => this.#core.journal.unattended.run('held answers', () => this.threads.deferred.flushDeferred(threadId)), 0);
     }
   }
 

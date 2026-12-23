@@ -410,12 +410,14 @@ export class ActivityStore {
           this.#readingTurnModels.delete(threadId);
           // Validate this attempt once, even when the target read has no effort
           // metadata. A changed activity still discovers its own selection.
-          this.#run(threadId, attempt);
+          this.#core.journal.unattended.run('goals and loops', () => this.#run(threadId, attempt));
         }, error => {
           this.#readingTurnModels.delete(threadId);
-          if (this.#closed || !this.#core.journal.getThread(threadId)) return;
-          if (generation === (this.#generations.get(`${threadId}:${kind}`) ?? 0) && this.#states.get(threadId)?.[kind]?.status === 'active') this.#stop(threadId, messageOf(error));
-          else this.#schedule(threadId, 0);
+          this.#core.journal.unattended.run('goals and loops', () => {
+            if (this.#closed || !this.#core.journal.getThread(threadId)) return;
+            if (generation === (this.#generations.get(`${threadId}:${kind}`) ?? 0) && this.#states.get(threadId)?.[kind]?.status === 'active') this.#stop(threadId, messageOf(error));
+            else this.#schedule(threadId, 0);
+          });
         });
         return;
       }
@@ -452,7 +454,7 @@ export class ActivityStore {
     if (this.#closed) return;
     const state = this.#states.get(threadId);
     if (state?.goal?.status !== 'active' && state?.loop?.status !== 'active') return;
-    this.#timers.set(threadId, setTimeout(() => { this.#timers.delete(threadId); this.#run(threadId); }, delay));
+    this.#timers.set(threadId, setTimeout(() => { this.#timers.delete(threadId); this.#core.journal.unattended.run('goals and loops', () => this.#run(threadId)); }, delay));
   }
 
   #clearTimer(threadId: string): void { const timer = this.#timers.get(threadId); if (timer) clearTimeout(timer); this.#timers.delete(threadId); }

@@ -48,6 +48,7 @@ import {
 } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf, refused, RpcFailure } from '../errors.ts';
+import { journalLocked } from '../journal/write-lock.ts';
 import { newId } from '../ids.ts';
 import { moveHistory, type MoveHistory } from '../threads/move-history.ts';
 import { PeerGone, PeerRefusal } from '../coordination-wire.ts';
@@ -312,7 +313,7 @@ export class BotMoves {
       const session = this.#store.sessionOf(agent.id);
       const thread = session === null ? null : this.#core.journal.getThread(session.threadId);
       if (thread !== null && this.#busy(thread) !== undefined) continue;
-      void this.#leaveNow(agent, queued);
+      void this.#leaveNow(agent, queued).catch(error => this.#core.log('warn', `agents.move: ${agent.name}: ${messageOf(error)}`));
     }
   }
 
@@ -324,6 +325,12 @@ export class BotMoves {
       const reason = error instanceof RpcFailure ? (error.data as { reason?: unknown } | undefined)?.reason : undefined;
       // A turn the owner started on the way: the move waits for that one too, with the same request.
       if (reason === 'turn-in-flight') return;
+      // Nor does a held journal lock say anything against the move: the same request goes again.
+      if (journalLocked(error)) {
+        this.#retryAt.set(agent.id, Date.now() + this.retryMs);
+        this.#core.agentRuntime?.nudge(this.retryMs);
+        return;
+      }
       const message = error instanceof Error ? error.message : String(error);
       if (typeof reason === 'string' && UNFINISHED.has(reason) && this.#queued.get(agent.id)?.requestId === queued.requestId) {
         if (!this.#retryAt.has(agent.id)) this.#core.agentRuntime.line(agent.id, `Not moved yet: ${message}. The move tries again every ${Math.round(this.retryMs / 1000)} seconds until it is cancelled.`);

@@ -57,7 +57,7 @@ export class Delegation {
   /** Permission requests of delegated agents, by id: when their parent hears of one still open. */
   readonly #permissionWakes = new Map<RequestId, { threadId: string; at: number }>();
   readonly #off: () => void;
-  readonly #timer = new DeadlineTimer(() => this.#tick());
+  readonly #timer = new DeadlineTimer(() => this.#core.journal.unattended.run('subagents', () => this.#tick()));
   /** `boite thread model --now` on a running delegate ([model-switch](./delegation/model-switch.ts)). */
   readonly modelSwitches: ModelSwitches;
   readonly #core: Core;

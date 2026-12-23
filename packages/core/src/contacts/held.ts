@@ -62,7 +62,7 @@ export class ContactHeld {
   constructor(core: Core, store: ContactStore) {
     this.#core = core;
     this.#store = store;
-    this.#off = core.bus.onAny(name => { if (name === 'contacts.updated' || name === 'group.updated') queueMicrotask(() => this.tell()); });
+    this.#off = core.bus.onAny(name => { if (name === 'contacts.updated' || name === 'group.updated') queueMicrotask(() => core.journal.unattended.once('held contacts', () => this.tell())); });
   }
 
   /** Called once the contacts start: what changed while this core was off is told now. */
@@ -89,8 +89,9 @@ export class ContactHeld {
     if (members.length === 0) return;
     const told = JSON.stringify([members, this.outgoing()]);
     if (this.#core.journal.getSetting(TOLD) === told) return;
-    this.#core.journal.setSetting(TOLD, told);
+    // Marked first: a write that fails in between leaves the list to tell again, never told and unmarked.
     this.#store.members.mark(members);
+    this.#core.journal.setSetting(TOLD, told);
   }
 
   // -- The other members.

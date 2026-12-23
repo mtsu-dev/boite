@@ -1,21 +1,10 @@
 import { Database } from 'bun:sqlite';
 import { MESSAGE_PAGE_MAX_BYTES } from '@boite/contracts';
-import type {
-  Account,
-  DeletedThreadSummary,
-  Message,
-  MessagePart,
-  PairingRole,
-  Project,
-  ProcessRecord,
-  QuestionRequest,
-  ThreadSummary,
-  Timestamp,
-  Turn,
-} from '@boite/contracts';
+import type { Account, DeletedThreadSummary, Message, MessagePart, PairingRole, Project, ProcessRecord, QuestionRequest, ThreadSummary, Timestamp, Turn } from '@boite/contracts';
 import { isNativeAgentPart } from './journal/native-agent-parts.ts';
 import { eraseThreadApps } from './journal/panel-apps.ts';
 import { TRAIL_ONLY, UNWRITTEN, pruneOldEvents, pruneTrail, rewindTrailCursor, trailOf } from './journal/trail.ts';
+import { UnattendedWork, lockFirst } from './journal/write-lock.ts';
 import { analyze, staleStatistics } from './journal/statistics.ts';
 import { hydrate, hydratePart, type HydrateOptions } from './journal/part-blobs.ts';
 import { migrate } from './journal/schema.ts';
@@ -94,6 +83,8 @@ export class Journal {
   #incognitoSessions: TranscriptTarget[] = [];
   /** Checkpoints the WAL off the event loop; null for a database without a WAL file. */
   readonly checkpoints: WalCheckpoints | null = null;
+  /** Runs the work of a timer, a microtask or a native callback: a held lock puts it off. */
+  readonly unattended = new UnattendedWork(this, message => this.onError(message));
   /** The schema version found on disk and the one after migration, for the startup log. */
   schema = { from: 0, to: 0 };
 
@@ -104,6 +95,7 @@ export class Journal {
     this.processes = new ProcessRows(this.db);
     this.settingsCache = new SettingsCache(this.db);
     try {
+      lockFirst(this.db);
       if ((this.db.query('PRAGMA page_count').get() as { page_count: number }).page_count === 0) this.db.exec('PRAGMA auto_vacuum = INCREMENTAL');
       this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000');
       this.db.exec(`PRAGMA journal_size_limit = ${options.checkpoints?.limitBytes ?? WAL_LIMIT_BYTES}`);

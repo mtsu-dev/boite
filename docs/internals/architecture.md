@@ -157,6 +157,17 @@ written in the transaction of the event that asks or closes it, so its card
 comes back at startup after its events are pruned (schema 45 fills it once from
 the events still kept).
 
+Another connection can hold the write lock: the checkpoint Worker while it
+truncates the WAL, or a tool that opened the file. A transaction takes the lock
+before its first read (`lockFirst` in `journal/write-lock.ts`), because SQLite
+skips `busy_timeout` when a transaction that already read asks to write. A
+throw from a timer, a microtask or a native callback reaches nobody and stops
+the core, so journal work started there goes through `journal.unattended`. It
+tries the lock without waiting. While the lock is held the work has not begun:
+it stays in memory, in order, and is tried again every 200 ms, with one
+`core.log` error once the lock has lasted 5 s. Only a held lock is waited for;
+any other error still stops the core.
+
 The blur a deferred picture is drawn with before its bytes arrive is a
 `media_previews` row, keyed by message and part, and the light WebP copy the
 timeline draws is a `media_displays` row, both with no event: they are made

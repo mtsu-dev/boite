@@ -641,7 +641,7 @@ export class ContactRequests {
     if (own && this.#askedBy(request.id) === undefined) return;
     // Kept until the member heard it: the contacts' timer offers it again (`host-asks.ts`).
     this.#mark(request.id, true);
-    void this.tellMember(request, name, threads);
+    this.#store.background(this.tellMember(request, name, threads));
   }
 
   #askedBy(id: string): string | undefined { return this.list().find(entry => entry.id === id && entry.direction === 'out')?.askedBy; }

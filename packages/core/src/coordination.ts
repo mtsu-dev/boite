@@ -29,6 +29,7 @@ import { trustCoordination, trustedCoordinationPeers } from './coordination-trus
 import { contactsOff } from './contacts/switch.ts';
 import { DeadlineTimer } from './timers.ts';
 import { CoordinationKey } from './coordination-key.ts';
+import { journalLocked } from './journal/write-lock.ts';
 
 const HOUR = 3_600_000;
 /** How long a delivered, expired, rejected or uncertain letter stays in the journal. */
@@ -737,7 +738,8 @@ export class Coordination {
       // A persistent agent that is paused or out of budget: its letters wait in the inbox for it.
       if (isAgentHeld(error)) { this.#core.agentRuntime.whenAdmitted(threadId, 'coordination', () => this.#kick(threadId)); return; }
       if (!this.#closed && !this.#core.journal.isClosed()) {
-        this.pause(threadId, 'failure'); this.#core.log('warn', `coordination ${threadId}: ${messageOf(error)}`);
+        if (journalLocked(error)) this.#schedule(2000); else this.pause(threadId, 'failure'); // A held journal lock is no failure of the thread.
+        this.#core.log('warn', `coordination ${threadId}: ${messageOf(error)}`);
       }
     }
     finally { release(); }
@@ -783,7 +785,7 @@ export class Coordination {
       if (this.#closed) return true;
       // One slow provider must not block delivery to every other local agent.
       if (this.#delivering.size >= 4) break;
-      const job = this.deliver(thread_id);
+      const job = this.deliver(thread_id).catch(error => { if (!this.#closed) this.#core.log('warn', `coordination ${thread_id}: ${messageOf(error)}`); });
       this.#pending.add(job);
       void job.finally(() => this.#pending.delete(job));
     }

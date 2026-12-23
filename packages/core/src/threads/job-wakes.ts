@@ -147,7 +147,7 @@ export class JobWakes {
     if (held !== undefined) clearTimeout(held);
     const timer = setTimeout(() => {
       this.#timers.delete(threadId);
-      this.#deliver(threadId);
+      this.#core.journal.unattended.run('job wake', () => { this.#deliver(threadId); });
     }, delayMs);
     timer.unref?.();
     this.#timers.set(threadId, timer);
