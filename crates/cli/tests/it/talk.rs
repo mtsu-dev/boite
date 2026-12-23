@@ -17,7 +17,7 @@ use api::{
 use serde_json::{Value, json};
 
 /// Everything a turn wrote, in all its messages.
-async fn said(core: &mut Core, thread: ThreadId, prompt: &str) -> String {
+pub async fn said(core: &mut Core, thread: ThreadId, prompt: &str) -> String {
     let turn = core.turn(thread, prompt).await.id;
     let messages = core.messages(thread).await;
     let own = messages.iter().filter(|message| message.head.turn_id == turn && message.head.role != Role::User);
