@@ -115,7 +115,7 @@ pub fn check(design: &Document) -> Result<()> {
     each("frames", 64, &design.frames, |frame| &frame.id, wrong_frame)?;
     let mut files = HashSet::from([design.tokens_file.to_lowercase()]);
     if let Some(twice) = design.frames.iter().find(|frame| !files.insert(frame.file.to_lowercase())) {
-        refuse!("design.frames: {} is the file of two of them", twice.file);
+        refuse!("design.frames: expected a unique file for each, and {} is that of two of them", twice.file);
     }
     let known: HashSet<_> = design.frames.iter().map(|frame| &*frame.id).collect();
     let unknown = |id: &str| (!known.contains(id)).then(|| format!("there is no frame {id}"));
@@ -144,7 +144,7 @@ fn each<T>(
     let mut known = HashSet::new();
     for (at, one) in all.iter().enumerate() {
         if !is_id(id(one)) || !known.insert(id(one)) {
-            refuse!("design.{list}[{at}].id: expected letters, digits, - and _, that no other has");
+            refuse!("design.{list}[{at}].id: expected a unique id of letters, digits, - and _");
         }
         if let Some(wrong) = wrong(one) {
             refuse!("design.{list}[{at}]: {wrong}");
@@ -223,7 +223,7 @@ mod tests {
             ("/slug", json!("../x"), "design.slug"),
             ("/title", json!(" "), "design.title"),
             ("/tokensFile", json!("design.json"), "design.tokensFile"),
-            ("/tokensFile", json!("FRAMES/home.html"), "design.frames: frames/home.html is the file of two"),
+            ("/tokensFile", json!("FRAMES/home.html"), "design.frames: expected a unique file"),
             ("/frames/1/id", json!("home"), "design.frames[1].id"),
             ("/frames/1/file", json!("frames/../design.json"), "design.frames[1]: file"),
             ("/frames/0/width", json!(20), "design.frames[0]: expected a width"),

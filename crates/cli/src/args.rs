@@ -78,6 +78,8 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--script", true),
     ("--scheme", true),
     ("--slug", true),
+    ("--kind", true),
+    ("--token", true),
     ("--frame", true),
     ("--file", true),
     ("--width", true),

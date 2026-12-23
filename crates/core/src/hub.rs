@@ -37,6 +37,8 @@ pub struct State {
     joined: ClientId,
     /// Rung when a client joins and when something live changes, for whoever has work only then.
     pub stirred: Arc<Notify>,
+    /// Rung when a client leaves, or closes a conversation: whoever works for those who look at it may be alone.
+    pub closed: watch::Sender<()>,
 }
 
 struct Client {
@@ -168,6 +170,7 @@ impl State {
 
     pub fn leave(&mut self, client: ClientId) {
         self.clients.remove(&client);
+        self.closed.send_replace(());
     }
 
     /// Whether a client may still ask for something.
@@ -196,12 +199,19 @@ impl State {
     pub fn unwatch(&mut self, client: ClientId, what: Audience) {
         if let Some(client) = self.clients.get_mut(&client) {
             client.watched.remove(&what);
+            self.closed.send_replace(());
         }
     }
 
     /// Whether one client hears of it.
     pub fn watches(&self, client: ClientId, what: Audience) -> bool {
         self.clients.get(&client).is_some_and(|client| client.watched.contains(&what))
+    }
+
+    /// The conversations whose agents are here.
+    pub fn agents(&self) -> HashSet<ThreadId> {
+        let own = |client: &Client| if let Caller::Agent(own) = client.caller { Some(own) } else { None };
+        self.clients.values().filter_map(own).collect()
     }
 
     /// Whether a person may have it before their eyes.

@@ -127,7 +127,7 @@ const COMMANDS: &[Command] = commands! {
     "design frame add" "<slug> <id> [title] [--file <page.html>] [--width <n>] [--height <n>] [--device desktop|tablet|mobile|none]" ["--title" "--file" "--width" "--height" "--device"] design::add_frame, "add a page to the canvas, or change one";
     "design frame link" "<slug> <from> <to> [--label <text>]" ["--label"] design::link, "draw an arrow between two pages";
     "design frame remove" "<slug> <id>" [] design::remove_frame, "take a page away";
-    "design import" "<file> [--slug <s>] [--title <t>]" ["--slug" "--title"] design::import, "make one of an HTML page, an SVG or a picture";
+    "design import" "<file|figma-url> [--slug <s>] [--title <t>] [--kind figma-file|claude-design|figma-api|html] [--token <t>]" ["--slug" "--title" "--kind" "--token"] design::import, "make one of a .fig, a Claude Design .zip, an HTML page, an SVG, a picture, or an address of Figma (FIGMA_TOKEN, or --token)";
     "design extract" "[slug] [--slug <s>]" ["--slug"] design::extract, "read the CSS variables of the project, into a design if you name it";
     "design resolve" "<slug> <pin> [--reopen]" ["--reopen"] design::resolve, "settle what was said of a page";
     "design delete" "<slug>" [] design::delete, "remove one with its files (owner only)";

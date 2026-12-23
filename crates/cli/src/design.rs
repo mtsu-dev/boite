@@ -8,6 +8,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use api::{designs::*, panel::Surface, threads::ThreadParams};
 use serde_json::json;
+use std::env;
 
 const SLUG: &str = "the slug of a design: `boite design list` has them";
 
@@ -178,22 +179,43 @@ pub async fn remove_frame(boite: Boite) -> Result<Said> {
 
 pub async fn import(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
-    let path = boite.word(0, "an HTML page, an SVG or a picture")?;
-    let source = if path.starts_with("https://") {
-        ImportSource::FigmaApi {}
-    } else {
-        ImportSource::Html { path: Some(from_here(path)?), html: None, title: None, width: None, height: None }
-    };
+    let named = boite.word(0, "a .fig, a .zip, an HTML page, an SVG, a picture or an address of Figma")?;
     let text = |option| boite.args.text(option).map(String::from);
+    let kind = boite.args.text("--kind");
+    let host = named.split_once("://").map_or("", |(_, rest)| rest.split('/').next().unwrap_or_default());
+    let is_figma = kind.is_none() && (host == "figma.com" || host.ends_with(".figma.com"));
+    let source = if is_figma || kind == Some("figma-api") {
+        let token = text("--token").or_else(|| env::var("FIGMA_TOKEN").ok());
+        ImportSource::FigmaApi { url: named.into(), token }
+    } else {
+        let path = Some(from_here(named)?);
+        let extension = named.rsplit_once('.').map(|(_, extension)| extension.to_lowercase()).unwrap_or_default();
+        match (kind, &*extension) {
+            (Some("figma-file"), _) | (None, "fig") => {
+                ImportSource::FigmaFile { path, bytes_base64: None, file_name: None }
+            }
+            (Some("claude-design"), _) | (None, "zip" | "html" | "htm") => {
+                ImportSource::ClaudeDesign { path, html: None, zip_base64: None, file_name: None }
+            }
+            (Some("html") | None, _) => ImportSource::Html { path, html: None, title: None, width: None, height: None },
+            (Some(kind), _) => bail!("--kind is figma-file, claude-design, figma-api or html, not {kind}"),
+        }
+    };
     let asked = ImportParams { thread_id: boite.thread()?, source, slug: text("--slug"), title: text("--title") };
     let made = boite.call::<Import>(asked).await?;
     let Imported { document: Document { slug, title, .. }, frames_imported, tokens_extracted, assets_imported, .. } =
         &made;
-    let lines = [
+    let mut lines = vec![
         format!("imported: {slug} ({title})"),
         format!("frames: {frames_imported}, tokens: {tokens_extracted}, assets: {assets_imported}"),
         format!("dir: {ROOT}/{slug}"),
     ];
+    if boite.args.text("--token").is_some() {
+        lines.push(
+            "warning: other programs can read what a command is given: set FIGMA_TOKEN instead of --token".into(),
+        );
+    }
+    lines.extend(made.warnings.iter().map(|warning| format!("warning: {warning}")));
     Said::new(lines, &made)
 }
 

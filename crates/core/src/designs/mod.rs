@@ -31,6 +31,8 @@ use parking_lot::{Mutex, MutexGuard};
 use std::path::PathBuf;
 use tokio::task::spawn_blocking;
 
+const ADDS: &str = "Paired devices can only add to what is said of a design.";
+
 /// What the core knows of the designs that somebody looked at. Whoever changes one holds it until it is written.
 pub type Designs = Mutex<Known>;
 
@@ -52,11 +54,13 @@ pub fn routes(routes: &mut Routes) {
         at_work(ctx, asked.thread_id, move |desk| desk.remove_frame(&asked.slug, &asked.frame_id))
     });
     routes.call::<Annotate, _>(|ctx, asked| at_work(ctx, asked.thread_id, move |desk| desk.annotate(asked)));
-    routes.call::<Import, _>(|ctx, asked| {
+    routes.call::<Import, _>(|ctx, asked| async move {
+        let fetched = import::fetch(&asked.source).await?;
         at_work(ctx, asked.thread_id, move |desk| {
-            let made = import::read(&desk.cwd, asked.source, asked.title)?;
+            let made = import::read(&desk.cwd, asked.source, fetched, asked.title)?;
             desk.import(asked.slug, made)
         })
+        .await
     });
     routes.call::<ExtractSystem, _>(|ctx, asked| {
         at_work(ctx, asked.thread_id, move |desk| desk.extract(asked.slug.as_deref()))
@@ -67,6 +71,7 @@ pub fn routes(routes: &mut Routes) {
 /// Where somebody works on designs: the folder of a conversation.
 struct Desk {
     ctx: Ctx,
+    thread: ThreadId,
     cwd: PathBuf,
 }
 
@@ -76,27 +81,27 @@ async fn at_work<T: Send + 'static>(
     work: impl FnOnce(Desk) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     let cwd = files::folder(ctx.app, thread).await?;
-    spawn_blocking(move || work(Desk { ctx, cwd })).await?
+    spawn_blocking(move || work(Desk { ctx, thread, cwd })).await?
 }
 
 impl Desk {
     fn folder(&self, slug: &str) -> Result<Folder> {
-        Folder::new(self.ctx, &self.cwd, slug)
+        Folder::new(self.ctx, self.thread, &self.cwd, slug)
     }
 
     fn list(&self) -> Result<Vec<Summary>> {
-        let folders = folder::all(self.ctx, &self.cwd)?;
+        let folders = folder::all(self.ctx, self.thread, &self.cwd)?;
         // One that is damaged, or not written yet, is not one.
         let mut list: Vec<_> = folders.iter().filter_map(|folder| folder.read().ok()).map(summary).collect();
         list.sort_by_key(|design| std::cmp::Reverse(design.updated_at));
-        self.ctx.app.designs.lock().changes.follow(&self.cwd);
+        self.ctx.app.designs.lock().changes.follow(self.ctx.app, &self.cwd);
         Ok(list)
     }
 
     fn get(&self, slug: &str) -> Result<Bundle> {
         let folder = self.folder(slug)?;
         let mut known = self.ctx.app.designs.lock();
-        known.changes.follow(&self.cwd);
+        known.changes.follow(self.ctx.app, &self.cwd);
         let mut document = folder.read()?;
         known.believe(&folder, &mut document);
         // The page of a frame may be written after the frame.
@@ -128,6 +133,7 @@ impl Desk {
             pages: vec![page],
             assets: vec![],
             tokens_found: 0,
+            warnings: vec![],
         };
         Ok(self.import(asked.slug, made)?.document)
     }
@@ -139,7 +145,7 @@ impl Desk {
             Some(slug) => {
                 let folder = self.folder(slug.trim())?;
                 if folder.has_design() {
-                    refuse!("The design {} exists already.", folder.slug);
+                    refuse!("The design {} already exists.", folder.slug);
                 }
                 folder
             }
@@ -160,7 +166,7 @@ impl Desk {
             frames_imported: document.frames.len(),
             tokens_extracted: made.tokens_found,
             assets_imported: made.assets.len(),
-            warnings: vec![],
+            warnings: made.warnings,
             document,
         })
     }
@@ -186,7 +192,7 @@ impl Desk {
     }
 
     fn wrote(&self, known: &mut Known, slug: &str, at: Time) -> Result<()> {
-        known.changes.wrote(&self.cwd, slug);
+        known.changes.wrote(self.ctx.app, &self.cwd, slug);
         changes::tell(self.ctx.app, &self.cwd, slug, at, false)
     }
 
@@ -276,7 +282,7 @@ impl Desk {
         if author == Author::Device
             && (asked.annotation.is_none() || asked.remove_id.is_some() || asked.resolve_id.is_some())
         {
-            refuse!("A paired device can only add to what is said of a design.");
+            refuse!("{ADDS}");
         }
         self.change(&asked.slug, |folder, known, document| {
             let said = &mut document.annotations;
@@ -284,7 +290,10 @@ impl Desk {
                 said.retain(|one| one.id != *id);
             }
             if let Some(id) = &asked.resolve_id {
-                let one = said.iter_mut().find(|one| one.id == *id).ok_or_else(|| Error::missing("pin", id))?;
+                let one = said
+                    .iter_mut()
+                    .find(|one| one.id == *id)
+                    .ok_or_else(|| Error::NotFound(format!("pin not found: {id}")))?;
                 one.resolved = Some(asked.resolved.unwrap_or(true));
             }
             let Some(mut one) = asked.annotation else { return Ok(()) };
@@ -296,7 +305,7 @@ impl Desk {
             if author == Author::Device {
                 one.resolved = None;
                 if before.is_some() {
-                    refuse!("A paired device can only add to what is said of a design.");
+                    refuse!("{ADDS}");
                 }
             }
             one.created_at = before.as_ref().map_or_else(Time::now, |before| before.created_at);

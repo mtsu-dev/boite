@@ -8,7 +8,7 @@ mod shelf;
 mod unpack;
 
 pub use shelf::{Release, Shelf};
-pub use unpack::{names, unpack};
+pub use unpack::{names, read as unzip, unpack};
 
 use super::{
     Provider,
