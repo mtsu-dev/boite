@@ -59,7 +59,9 @@ async fn a_plugin_adds_a_command_a_skill_a_prompt_and_a_slash_command() {
     holds(&said, &told);
     assert!(data.is_dir() && token(&said) != core.token, "{said}");
     let unknown = boite(&folder, &["nope-cmd"]).unwrap_err();
-    holds(&unknown, &["boite nope-cmd is no boite command", "plugin commands: hello-threads"]);
+    // What follows its reason comes with the code of a command that was typed wrong.
+    let told = ["boite nope-cmd is no boite command", "plugin commands: hello-threads\nusage: boite <command>"];
+    holds(&unknown, &told);
     assert!(boite(&folder, &["council"]).unwrap_err().contains("it is boite delegate council <request>"));
 
     // An agent is told, and runs it in its own folder and as its own conversation.
