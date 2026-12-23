@@ -127,8 +127,8 @@ fn a_conversation_opens_with_the_settings_its_codex_takes() {
     assert_eq!((&mochi["features.hooks"], &mochi["project_doc_max_bytes"]), (&json!(false), &json!(0)));
     let server = Server { name: "boite-managed-notes".into(), url: "http://127.0.0.1:9/mcp/notes".into(), edition: 1 };
     let served = Talk::settings(&Session { servers: vec![server.clone()], ..plain.clone() }, "boite/0.179.0 (Linux)");
-    let entry = json!({ "url": server.url, "bearer_token_env_var": api::agent::env::TOKEN });
-    assert_eq!(served["mcp_servers.boite-managed-notes"], entry, "the token is in no setting");
+    let entry = json!({ "url": server.url, "bearer_token_env_var": api::agent::env::TOKEN, "enabled": true });
+    assert_eq!(served["mcp_servers"], json!({ server.name: entry }), "the token is in no setting");
     let config = Talk::settings(&bare, "boite/0.179.0 (Linux)");
     assert_eq!((&config["features.shell_tool"], &config["features.hooks"]), (&json!(false), &json!(false)));
     let off = json!({ "own": { "enabled": false } });
