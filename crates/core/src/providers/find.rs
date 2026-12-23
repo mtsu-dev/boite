@@ -291,9 +291,9 @@ pub fn unwrapped(program: &str) -> String {
 /// A script that no package manager put there.
 fn is_wrapper(program: &str) -> bool {
     let mut start = [0; 2];
-    let is_script = || File::open(program).and_then(|mut file| file.read_exact(&mut start)).is_ok() && start == *b"#!";
+    let is_read = File::open(program).and_then(|mut file| file.read_exact(&mut start)).is_ok();
     let is_packed = || real(program).iter().any(|part| part == "node_modules") || is_of_apt(program);
-    cfg!(unix) && is_script() && !is_packed()
+    cfg!(unix) && is_read && start == *b"#!" && !is_packed()
 }
 
 /// Where the links to a program lead.
