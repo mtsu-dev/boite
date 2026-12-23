@@ -114,13 +114,16 @@ async fn a_mochi_goes_on_with_all_that_wakes_it() {
     before.entity("routine", &routine, ink);
     let trigger = |own: &str, prompt: &str, source: Value| {
         let value = json!({ "agentId": id, "name": prompt, "prompt": prompt, "enabled": true,
-            "cooldownSeconds": 1, "source": source, "hasSecret": source["kind"] == "webhook" });
+            "cooldownSeconds": 1, "source": source, "hasSecret": source["kind"] == "webhook", "lastFiredAt": 7 });
         before.entity("trigger", own, value);
     };
     let files = json!({ "kind": "file", "projectId": "prj_00000000000000000001", "patterns": ["*.txt"],
         "debounceMs": 50 });
     trigger(&file, "Read the page.", files);
     trigger(&hook, "Somebody rang.", json!({ "kind": "webhook" }));
+    // The last time of one was a test. A webhook came for the other since, which began no turn.
+    before.keep(&format!("agents:trigger-test-at:{file}"), &json!({ "testAt": 7, "realAt": 3 }));
+    before.keep(&format!("agents:trigger-webhook-at:{hook}"), &json!(9));
     let opens = json!({ hook.as_str(): "a secret of a webhook" }).to_string();
     fs::write(folder.data().join("mochi-trigger-secrets.json"), opens).unwrap();
     let mailbox = json!({ "agentId": id, "provider": "google", "serverId": null, "connector": null, "hasClient": false,
@@ -139,6 +142,9 @@ async fn a_mochi_goes_on_with_all_that_wakes_it() {
     assert!(shown.routines[0].enabled && shown.routines[0].next_at > Some(Time::now()), "{:?}", shown.routines);
     assert!(shown.triggers.iter().all(|trigger| trigger.own.enabled), "{:?}", shown.triggers);
     assert_eq!(shown.mailboxes.len(), 1);
+    let times = "SELECT json_array(data -> 'fired_at', data -> 'tried_at') FROM documents WHERE id = 'trigger/' || ?1";
+    let times = |id: &String| folder.journal().query_row(times, [id], |row| row.get::<_, String>(0)).unwrap();
+    assert_eq!([times(&file), times(&hook)], ["[3,null]", "[7,9]"]);
     fs::write(project.join("page.txt"), "one").unwrap();
     soon("a file wakes it", async || told("Read the page.").await).await;
     let opens = fs::read_to_string(folder.data().join("mcp.json")).unwrap();

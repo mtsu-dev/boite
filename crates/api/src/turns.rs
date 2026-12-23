@@ -12,6 +12,7 @@ use crate::{
     threads::{PermissionMode, ThreadParams},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::ops::Add;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -305,6 +306,9 @@ pub struct StartParams {
     /// Which of them were sent ahead of the prompt, and are empty here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachment_ids: Vec<Option<String>>,
+    /// What the prompt points at in a page or a design, as [`crate::references`] has it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preview_references: Vec<Value>,
     /// The choices the person had on screen. The prompt is refused when they are no longer the current ones.
     #[serde(default, skip_serializing_if = "none")]
     pub expected_selection_version: Option<u64>,
@@ -321,6 +325,8 @@ pub struct SteerParams {
     pub prompt: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preview_references: Vec<Value>,
     pub client_request_id: String,
     #[serde(default, skip_serializing_if = "none")]
     pub expected_selection_version: Option<u64>,

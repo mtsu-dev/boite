@@ -1,8 +1,8 @@
 //! Files that go with a prompt.
 //!
-//! Each is stored once, as `files/<id>/<name>` in the data folder, and its id comes from its bytes. It is out of sight
-//! until it is complete. The journal says which part of a message [holds](hold) it: one that nobody holds any more
-//! [leaves](let_go).
+//! Each is stored as `files/<id>/<name>` in the data folder, out of sight until it is complete. The id of one that came
+//! whole comes from its bytes, so that the same is there once. The journal says which part of a message [holds](hold)
+//! it: one that nobody holds any more [leaves](let_go).
 
 mod copies;
 mod holds;
@@ -14,24 +14,24 @@ mod picture;
 pub use copies::given;
 pub use holds::{all_held, forget_thread, hold, hold_all, hold_too, let_go, name, path, review};
 pub use incoming::{Incoming, forget};
-pub use keep::{copy, share, write};
-pub use limits::weight;
+pub use keep::{copy, place_all, share, write};
+pub use limits::{check, weight};
 pub use picture::measure;
 
 use holds::{erase, held};
 use keep::store;
 
 use crate::{
-    App,
+    App, contacts,
     error::{Error, Result, refuse},
     messages::Place,
-    providers::{Provider, models},
+    providers::models,
     router::Routes,
     store::{Db, View},
 };
 use agents::Protocol;
 use api::{
-    AccountId, DONE,
+    DONE, ThreadId,
     accounts::Account,
     attachments::{
         Append, Begin, Cancel, Heard, Hears, HearsParams, Images, ImagesParams, LARGEST, Read, Release, Sent,
@@ -39,14 +39,14 @@ use api::{
     },
     composer::Named,
     messages::{Attachment, File, Image, Kind, Outline, Part},
-    projects::Project,
+    projects::{Project, ProjectKind},
+    threads::Thread,
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
 use serde_json::json;
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 use tokio::task::spawn_blocking;
 
@@ -56,22 +56,20 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Cancel, _>(incoming::cancel);
     routes.call::<Upload, _>(|ctx, asked| {
         in_background(move || {
-            limits::check(std::slice::from_ref(&asked.attachment))?;
+            check(std::slice::from_ref(&asked.attachment))?;
             Ok(Sent { id: store(ctx.app, &asked.attachment)?.id })
         })
     });
     // Another prompt may be about to name the same file: it leaves with those that nobody named.
     routes.read::<Release>(|_, _| Ok(DONE));
     routes.call::<Read, _>(copies::read);
-    routes.read::<Images>(|view, ImagesParams { project_id, provider_id, account_id, model }| {
-        let project = view.get::<Project>(project_id)?;
-        let (provider, account) = chosen(view, &provider_id, account_id)?;
-        let on = (model.as_deref(), &*project.path);
-        Ok(Supported { supported: models::blind(view, &provider, &account, on)?.is_none() })
-    });
+    routes.read::<Images>(images);
     routes.read::<Hears>(|view, HearsParams { provider_id, account_id, model }| {
-        let (provider, account) = chosen(view, &provider_id, account_id)?;
-        let listed = models::known(view, &provider, account.id)?;
+        if view.get::<Account>(account_id)?.provider_id != provider_id {
+            return Err(Error::Invalid("drafts.media.accountId: expected an account of this provider".into()));
+        }
+        let provider = view.app.providers.get(&provider_id)?;
+        let listed = models::known(view, &provider, account_id)?;
         let hears =
             listed.iter().any(|one| Some(&one.id) == model.as_ref() && one.media.iter().any(|takes| takes == "audio"));
         let sounds = provider.protocol.filter(|_| hears).map_or(&[][..], Protocol::sounds);
@@ -79,13 +77,32 @@ pub fn routes(routes: &mut Routes) {
     });
 }
 
-fn chosen(view: &View, provider: &str, account: AccountId) -> Result<(Arc<Provider>, Account)> {
-    let (provider, account) = (view.app.providers.get(provider)?, view.get::<Account>(account)?);
+/// Whether a prompt may carry images: the first of a conversation, or the next one on a model that is only picked.
+fn images(view: &View, asked: ImagesParams) -> Result<Supported> {
+    let ImagesParams { project_id, provider_id, account_id, model, thread_id, worktree, incognito } = asked;
+    let project = view.get::<Project>(project_id)?;
+    let (provider, account) = (view.app.providers.get(&provider_id)?, view.get::<Account>(account_id)?);
+    let wrong = |field: &str, why: String, expected: &str| {
+        Err(Error::Wrong(format!("drafts.images.{field}: {why}"), json!({ "field": field, "expected": expected })))
+    };
     if account.provider_id != provider.id {
-        let data = json!({ "field": "accountId", "expected": provider.id });
-        return Err(Error::Wrong(format!("accountId: expected an account of {}", provider.name), data));
+        return wrong("accountId", format!("expected an account of {}", provider.name), &provider.id);
     }
-    Ok((provider, account))
+    let thread = thread_id.map(|id| view.get::<Thread>(id)).transpose()?;
+    if let Some(thread) = &thread {
+        if thread.project_id != Some(project.id) {
+            let why = format!("{} is not a thread of {}", thread.id, project.id);
+            return wrong("threadId", why, &project.id.to_string());
+        }
+        if let Some((field, _)) = [("worktree", worktree), ("incognito", incognito)].iter().find(|(_, asked)| *asked) {
+            return wrong(field, format!("{} already runs in {}", thread.id, thread.cwd), "absent with threadId");
+        }
+    }
+    if incognito && project.kind != Some(ProjectKind::Drafts) {
+        return wrong("incognito", format!("{} is not the drafts project", project.id), "the drafts project");
+    }
+    let on = (model.as_deref(), thread.as_ref().map_or(&*project.path, |thread| &*thread.cwd));
+    Ok(Supported { supported: models::blind(view, &provider, &account, on)?.is_none() })
 }
 
 /// The disk has its own threads.
@@ -157,12 +174,13 @@ pub fn settle(app: &'static App, files: &mut [Attachment], sent: &[Option<String
     }
     for (file, id) in files.iter_mut().zip(sent) {
         let Some(id) = id else { continue };
-        let Some(stored) = app.read(|view| Stored::find(view, id))? else {
-            refuse!("This file is no longer on this machine. Attach it again.");
+        let Some(stored) = app.read(|view| Stored::find(view, id))?.filter(|stored| stored.is_whole(app)) else {
+            let why = json!({ "id": id, "reason": "attachment-upload-expired" });
+            return Err(Error::Because("the attachment upload expired: send its bytes again".into(), why));
         };
         file.data = stored.name();
     }
-    limits::check(files)?;
+    check(files)?;
     for file in files.iter_mut() {
         if !is_named(&file.data) {
             file.data = store(app, file)?.name();
@@ -181,7 +199,7 @@ pub fn bytes(app: &'static App, file: &Attachment) -> Result<Vec<u8>> {
 
 /// Has the core keep one file, unless an upload just did, and gives the id for something to name it by.
 pub fn receive(app: &'static App, file: &Attachment) -> Result<String> {
-    limits::check(std::slice::from_ref(file))?;
+    check(std::slice::from_ref(file))?;
     let kept = if is_named(&file.data) { app.read(|view| Stored::named(view, &file.data)) } else { store(app, file) };
     Ok(kept?.id)
 }
@@ -196,7 +214,7 @@ pub fn by_id(app: &App, db: &Db, files: &[Named]) -> Result<Vec<Attachment>> {
         Ok(Attachment { kind: *kind, mime_type: mime_type.clone(), data: file.name(), name: name.clone() })
     };
     let files = files.iter().map(whole).collect::<Result<Vec<_>>>()?;
-    limits::check(&files)?;
+    check(&files)?;
     Ok(files)
 }
 
@@ -223,9 +241,14 @@ pub fn give_back(app: &App, db: &Db, files: Vec<Attachment>) -> Result<Vec<Attac
     files.into_iter().map(whole).collect()
 }
 
-/// The files of a prompt as its agent gets them.
+/// Some conversations take no file but what comes inside a message, where it can be looked at and leaves no trace.
+pub fn refuse_named(app: &'static App, thread: ThreadId, files: &[Attachment]) -> Result<()> {
+    if files.iter().any(|file| is_named(&file.data)) { contacts::refuse_pieces(app, thread) } else { Ok(()) }
+}
+
+/// The files of a prompt as an agent gets them.
 pub fn for_agent(app: &App, db: &Db, files: Vec<Attachment>) -> Result<Vec<agents::Attachment>> {
-    let given = |Attachment { kind, mime_type, data, name }| {
+    let given = |Attachment { kind, mime_type, data, name }: Attachment| {
         let file = Stored::named(db, &data)?;
         let path = file.path(app).to_string_lossy().into_owned();
         Ok(match kind {

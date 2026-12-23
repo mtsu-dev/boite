@@ -54,6 +54,28 @@ impl Lent {
     }
 }
 
+/// One that the Boite before this one lent.
+#[derive(Deserialize)]
+pub struct Former {
+    value: Override,
+    root: PathBuf,
+    identity: String,
+    revision: u64,
+}
+
+impl Former {
+    pub fn take_over(self, tx: &mut Tx) -> Result<()> {
+        let Self { value: shown, root, identity: before, revision } = self;
+        if tx.find::<Kept>(shown.shared_project_id.clone())?.is_none() {
+            return Ok(());
+        }
+        // That Boite wrote the path in front in its own way. What follows it says which file it is.
+        let of = |identity: &str| identity.rsplitn(6, '|').take(5).map(String::from).collect::<Vec<_>>();
+        let now = protected::identity(&root, &shown.path).filter(|now| of(now) == of(&before));
+        tx.put(&Lent { shown, root, identity: now.unwrap_or(before), revision })
+    }
+}
+
 pub fn routes(routes: &mut Routes) {
     routes.read::<Overrides>(|view: &View, OverridesParams { shared_project_id: id }| {
         get(view, &id)?;

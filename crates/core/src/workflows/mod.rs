@@ -241,6 +241,8 @@ pub fn take_over(tx: &mut Tx, mut run: Run, why: Option<&str>, old: Time) -> Res
     let is_open = matches!(run.status, RunStatus::Running | RunStatus::Paused);
     if let Some(why) = why.filter(|_| is_open) {
         advance::stop(&mut run, why, tx.now);
+    } else if is_open {
+        lent::take_over(tx, &mut run, tx.now)?;
     }
     run.delivered |= why.is_some() || !is_open && run.updated_at < old;
     tx.put(&run)

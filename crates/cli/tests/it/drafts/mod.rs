@@ -1,6 +1,8 @@
 //! What a person writes: how it follows them from one device to another, and how it leaves by itself.
 
+mod private;
 mod queue;
+mod ready;
 
 use self::queue::item;
 use crate::core::{Core, Folder, soon};
@@ -118,6 +120,44 @@ async fn what_is_written_on_one_device_goes_on_on_another() {
     assert_eq!((late.accepted, late.record.revision, late.record.value.is_none()), (false, 3, true));
     // What is empty already is not written again.
     assert_eq!(put(&phone, &input, 3, Value::Null).await.revision, 3);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_long_box_is_not_sent_again_for_each_word_that_is_typed_in_it() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let (_older, mut whole) = core.another().await;
+    let hello = json!({ "token": core.token, "protocolVersion": api::PROTOCOL, "client": { "name": "test", "version": "1" },
+        "accepts": ["composer.revision", "something.new"] });
+    let (modern, _, mut hints) = Client::open(&core.url, &serde_json::from_value(hello).unwrap()).await.unwrap();
+    let (draft, long) = (key(Section::Drafts, "long"), "word ".repeat(14_000));
+    let first = put(&core.client, &draft, 0, written(&long, json!([]))).await;
+    let second = put(&core.client, &draft, 1, written(&format!("{long}more"), json!([]))).await;
+    // What waits is told whole: it is the core that changes it.
+    let mut value = written(&long, json!([item("a", "Go")]));
+    value["input"]["paused"] = json!(true);
+    let third = put(&core.client, &draft, 2, value).await;
+
+    let next = async |events: &mut client::Events| loop {
+        let event = events.next().await.unwrap();
+        if event.name.starts_with("composer.") {
+            break (event.name.clone(), serde_json::from_str::<Value>(event.text()).unwrap());
+        }
+    };
+    for record in [&first, &second, &third] {
+        assert_eq!(next(&mut whole).await, ("composer.updated".into(), json!(record)));
+    }
+    assert_eq!(next(&mut hints).await, ("composer.updated".into(), json!(first)));
+    let hint = json!({ "section": "drafts", "id": "long", "revision": 2, "updatedAt": second.updated_at });
+    assert_eq!(next(&mut hints).await, ("composer.revision".into(), hint));
+    assert_eq!(next(&mut hints).await, ("composer.updated".into(), json!(third)));
+    assert_eq!(modern.call::<composer::Get>(&draft).await.unwrap().revision, 3);
+
+    // The one that writes had its answers, and hears of the others only.
+    put(&modern, &key(Section::Drafts, "other"), 0, written("Hello", json!([]))).await;
+    let heard = core.hear::<Updated>(|_| true).await.0;
+    assert_eq!(heard.key.id, "other");
     core.stop().await;
 }
 
@@ -244,7 +284,9 @@ async fn a_draft_that_is_sent_becomes_a_conversation() {
     let began = core.hear::<threads::Updated>(|threads::Updated(row)| row.read().unwrap().id != thread.id).await;
     let began: Thread = began.0.read().unwrap();
     assert_eq!((json!(began.permission_mode), began.project_id), (json!("plan"), thread.project_id));
-    assert_eq!((&*began.title, core.said(began.id).await), ("Begin", vec!["Begin\n\nThen this".to_string()]));
+    core.queue(&key(Section::Inputs, began.id), &[]).await;
+    let said = ["Begin", "Then this"].map(String::from);
+    assert_eq!((&*began.title, core.said(began.id).await), ("Begin", said.to_vec()), "the first makes it, alone");
 
     // One that the core had yet to begin when it stopped.
     core.crash().await;

@@ -1,13 +1,17 @@
 //! Files that go with a prompt: how they come, who has them, and when they leave.
 
+mod answers;
+mod copies;
+mod refused;
+
 use crate::{
     core::{Core, Folder, PIXEL, memory, soon},
     providers::describe,
 };
 use api::{
-    MessageId, ThreadId,
+    ById, MessageId, ThreadId,
     attachments::{
-        Append, AppendParams, Appended, Begin, BeginParams, Hears, HearsParams, Images, ImagesParams, Read, Upload,
+        Append, AppendParams, Appended, Begin, BeginParams, Cancel, Hears, HearsParams, Images, Read, Upload,
         UploadParams,
     },
     branches::{self, ForkParams, PointParams},
@@ -107,7 +111,9 @@ async fn a_large_file_goes_to_the_disk_and_not_to_memory() {
         format!("offset: expected {} and no pending write", (PIECES - 1) * MB)
     );
     let last = AppendParams { id, offset: ((PIECES - 1) * MB) as u64, data: BASE64_STANDARD.encode(piece(PIECES - 1)) };
+    let named = format!("upload:{}:{}", last.id, PIECES * MB);
     let film = core.call::<Append>(last).await.file.expect("it is whole");
+    assert_eq!(film.data, named, "a client knows the name of it from the start");
     let more = most.max(memory(core.pid())) - before;
     // 15 for this one, and 18 for one of 240: what a few pieces weigh on their way, whatever the size.
     assert!(more < 20 * MB, "it took {} MB", more / MB);
@@ -129,7 +135,23 @@ async fn a_large_file_goes_to_the_disk_and_not_to_memory() {
         append(&core.client, &id, 2, b"c").await.unwrap_err(),
         "id: expected an active upload on this connection"
     );
+    let foreign = core.refusal::<Cancel>(ById { id }).await;
+    assert_eq!(foreign, "id: expected an active upload on this connection");
     assert_eq!(inside(&incoming).len(), 1);
+    // One that is whole leaves the disk when its client takes it back, unless something names it.
+    let whole = core.call::<Begin>(begin(1)).await.id;
+    append(&core.client, &whole, 0, b"a").await.unwrap();
+    assert!(files.join(&whole).exists());
+    let denied = other.call::<Cancel>(&ById { id: whole.clone() }).await.unwrap_err();
+    assert_eq!((denied.code, denied.message), (api::code::REFUSED, foreign), "it is not the parameter that is wrong");
+    let named = film.data.split(':').nth(1).unwrap().to_owned();
+    for id in [&whole, &named] {
+        core.call::<Cancel>(ById { id: id.clone() }).await;
+    }
+    soon("it left the disk", async || !files.join(&whole).exists()).await;
+    assert!(files.join(&named).exists(), "a message has this one");
+    let gone = append(&core.client, &whole, 1, b"a").await.unwrap_err();
+    assert_eq!(gone, "id: expected an active upload on this connection");
     drop((other, events));
     emptied(&incoming).await;
     core.stop().await;
@@ -215,13 +237,19 @@ async fn a_file_that_cannot_go_is_refused_in_words() {
     assert_eq!(refused, "This file is no longer on this machine. Attach it again.");
     assert!(core.messages(thread.id).await.is_empty(), "nothing was said");
 
-    let asked = ImagesParams {
-        project_id: thread.project_id.unwrap(),
-        provider_id: "echo".into(),
-        account_id: thread.account_id,
-        model: None,
+    let asked = |more: (&str, Value)| {
+        let mut asked = json!({ "projectId": thread.project_id, "providerId": "echo", "accountId": thread.account_id,
+            "model": null });
+        asked[more.0] = more.1;
+        asked
     };
-    assert!(core.call::<Images>(asked).await.supported);
+    assert!(core.ask::<Images>(asked(("threadId", json!(thread.id)))).await.supported);
+    assert!(core.ask::<Images>(asked(("worktree", json!(true)))).await.supported);
+    let refused = core.refused::<Images>(asked(("incognito", json!(true)))).await;
+    assert!(refused.message.starts_with("drafts.images.incognito: "), "{refused:?}");
+    let elsewhere = core.incognito("echo").await;
+    let refused = core.refused::<Images>(asked(("threadId", json!(elsewhere.id)))).await;
+    assert!(refused.message.starts_with("drafts.images.threadId: "), "{refused:?}");
     core.stop().await;
 }
 
@@ -243,5 +271,8 @@ async fn a_model_that_listens_says_to_which_sounds() {
     };
     assert_eq!(sounds(Some("ear")).await, ["wav", "mp3", "m4a", "webm", "ogg"]);
     assert!(sounds(Some("deaf")).await.is_empty() && sounds(None).await.is_empty());
+    let other = json!({ "providerId": "echo", "accountId": account_id, "model": "ear" });
+    let refused = core.refused::<Hears>(other).await;
+    assert_eq!(refused.message, "drafts.media.accountId: expected an account of this provider");
     core.stop().await;
 }

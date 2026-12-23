@@ -4,24 +4,29 @@
 //! that had not seen the last revision is given that instead, and puts the two together.
 
 mod launch;
+mod private;
 mod queue;
+pub mod ready;
+mod terminal;
 
-pub use launch::start;
+pub use launch::{back, start};
 pub use queue::{is_due, join, next, pause, waits};
 
 use crate::{
-    attachments::{by_id, give_back, hold_all, in_background, receive},
-    error::{Error, Result, refuse},
-    moves, origin,
+    App,
+    attachments::{self, by_id, give_back, hold_all, in_background, receive},
+    error::{Error, Result},
+    hub::{ClientId, To},
+    moves, origin, references,
     router::Routes,
-    store::{Db, Tx, View},
+    store::{Tx, View},
     turns::{self, REPEATED},
 };
 use api::{
-    Json, ThreadId, Time,
+    Event, Json, ThreadId, Time,
     composer::{
-        Asset, AssetGet, AssetPut, Enqueue, Get, Key, List, ListPage, Named, Page, PageParams, Put, PutAnswer,
-        PutParams, Record, Section, Updated, Value,
+        Asset, AssetGet, AssetPut, Enqueue, Get, Key, List, ListPage, Named, Page, PageParams, Prepare, Put, PutAnswer,
+        PutParams, Record, Release, Revised, Section, Updated, Value,
     },
     messages::Attachment,
 };
@@ -30,20 +35,43 @@ use std::collections::HashSet;
 
 /// How much of them travels at once.
 const PAGE: usize = 4 << 20;
+/// A record from this size on is not sent again to every client for each word that is typed in it.
+const LONG: usize = 64 << 10;
 
 pub fn routes(routes: &mut Routes) {
-    routes.read::<List>(|view, _| Ok(Json::list(after(view, "")?)));
-    routes.read::<ListPage>(page);
-    routes.read::<Get>(|view, key| find(view, key));
+    // The private ones are where the journal is written, and nowhere else.
+    routes.write::<List>(|tx, _| Ok(Json::list(private::records(tx, "")?)));
+    routes.write::<ListPage>(page);
+    routes.write::<Get>(|tx, key| {
+        private::refuse_foreign(tx, &key)?;
+        find(tx, key)
+    });
     routes.write::<Put>(put);
-    routes.write::<Enqueue>(queue::add);
+    routes.write::<Enqueue>(terminal::say);
+    routes.call::<Prepare, _>(ready::prepare);
+    routes.call::<Release, _>(ready::release);
     routes.call::<AssetPut, _>(|ctx, asked| {
         in_background(move || {
-            public(asked.incognito)?;
-            Ok(Asset { asset_id: receive(ctx.app, &asked.attachment)? })
+            let file = &asked.attachment;
+            let asset_id = if asked.incognito { private::receive(ctx, file) } else { receive(ctx.app, file) }?;
+            Ok(Asset { asset_id })
         })
     });
-    routes.call::<AssetGet, _>(|ctx, asked| in_background(move || ctx.app.read(|view| file(view, &asked.asset_id))));
+    routes.call::<AssetGet, _>(|ctx, asked| {
+        in_background(move || {
+            let find = |tx: &mut Tx| private_file(tx, &asked.asset_id);
+            match ctx.app.write_for(ctx.caller, Some(ctx.client), find)? {
+                Some(file) => Ok(file),
+                None => ctx.app.read(|view| file(view, &asked.asset_id)),
+            }
+        })
+    });
+}
+
+/// A connection is over: what only it could send goes with it.
+pub fn forget(app: &'static App, client: ClientId) {
+    private::forget(app, client);
+    ready::forget(app, client);
 }
 
 fn name(key: &Key) -> String {
@@ -59,12 +87,8 @@ fn key_of(thread: ThreadId) -> Key {
     Key { section: Section::Inputs, id: thread.to_string() }
 }
 
-fn after(db: &Db, name: &str) -> Result<Vec<String>> {
-    db.all("SELECT data FROM drafts WHERE id > ?1 ORDER BY id", [name], |row| row.get(0))
-}
-
-fn page(view: &View, PageParams { after: from }: PageParams) -> Result<Page> {
-    let mut records = after(view, &from.as_ref().map(name).unwrap_or_default())?;
+fn page(tx: &mut Tx, PageParams { after }: PageParams) -> Result<Page> {
+    let mut records = private::records(tx, &after.as_ref().map(name).unwrap_or_default())?;
     let mut size = 0;
     let fit = records.iter().take_while(|record| {
         size += record.len() + 1;
@@ -79,18 +103,19 @@ fn page(view: &View, PageParams { after: from }: PageParams) -> Result<Page> {
 }
 
 /// The record, which nobody may have written yet.
-fn find(db: &Db, key: Key) -> Result<Record> {
-    let text = db.one::<String>("SELECT data FROM drafts WHERE id = ?1", [name(&key)])?;
-    let new = Record { key, revision: 0, updated_at: Time(0), value: None };
+fn find(tx: &Tx, key: Key) -> Result<Record> {
+    let either = "SELECT data FROM drafts WHERE id = ?1 UNION ALL SELECT data FROM private WHERE id = ?1";
+    let text = tx.one::<String>(either, [name(&key)])?;
+    let new = Record { key, revision: 0, updated_at: Time(0), value: None, private_mode: None };
     text.map_or(Ok(new), |text| Ok(serde_json::from_str(&text)?))
 }
 
 fn put(tx: &mut Tx, asked: PutParams) -> Result<PutAnswer> {
     let PutParams { key, mut value, expected_revision, send_now, send_now_for } = asked;
-    if let Some(value) = &mut value {
-        check(tx, &key, value)?;
-        queue::drop_sent(tx, &key, &mut value.input)?;
+    if value.is_some() {
+        refuse_deleted(tx, &key)?;
     }
+    private::refuse_foreign(tx, &key)?;
     let mut record = find(tx, key.clone())?;
     if record.revision != expected_revision {
         return Ok(PutAnswer { accepted: false, record });
@@ -99,26 +124,37 @@ fn put(tx: &mut Tx, asked: PutParams) -> Result<PutAnswer> {
         return Ok(PutAnswer { accepted: true, record });
     }
     if let Some(value) = &mut value {
+        if record.private_mode.is_none() && private::is_wanted(tx, &key, value)? {
+            if record.revision > 0 {
+                let why = "composer: a persisted composer cannot become incognito; use a new draft";
+                return Err(Error::Invalid(why.into()));
+            }
+            record.private_mode = Some(true);
+        }
+        check(tx, &record, value)?;
+        queue::drop_sent(tx, &key, &mut value.input)?;
         origin::mark(tx, record.value.as_ref(), value);
+        queue::choose(tx, &key, value)?;
+        if queue::is_longer(record.value.as_ref(), value) {
+            stay(tx, &key)?;
+        }
     }
     let now = send_now && value.as_mut().is_some_and(|value| queue::insist(value, send_now_for.as_deref()));
     let before = std::mem::replace(&mut record.value, value);
-    save(tx, &mut record)?;
+    // The one that writes has its answer.
+    let size = keep(tx, &mut record)?;
+    tell(tx, &record, tx.client, size >= LONG && is_only_typed(before.as_ref(), &record))?;
+
     let head = queue::head(record.value.as_ref()).map(|first| &first.id);
     match (key.section, key.id.parse()) {
         (Section::Inputs, Ok(thread)) if head.is_some() => {
-            let ids = |value: &Option<Value>| -> Vec<_> {
-                value.iter().flat_map(|value| &value.input.queued).map(|item| item.id.clone()).collect()
-            };
-            let known = ids(&before);
-            if ids(&record.value).iter().any(|id| !known.contains(id)) {
-                moves::queued(tx, thread)?;
-            }
             if now {
                 turns::make_way(tx, thread)?;
             }
             if turns::is_free(tx, thread)? {
                 queue::leave(tx, thread)?;
+            } else if !now {
+                queue::catch_up(tx, thread)?;
             }
         }
         // One that is on its way already has nothing to be told.
@@ -130,23 +166,41 @@ fn put(tx: &mut Tx, asked: PutParams) -> Result<PutAnswer> {
     Ok(PutAnswer { accepted: true, record: find(tx, key)? })
 }
 
-/// Refuses what could not be kept, or not be sent later.
-fn check(tx: &Tx, key: &Key, value: &Value) -> Result<()> {
-    if key.section == Section::Inputs {
-        let there = "SELECT 1 FROM threads WHERE id = ?1 UNION ALL SELECT 1 FROM trash WHERE id = ?1
-                     UNION ALL SELECT 1 FROM shelved WHERE id = ?1";
-        if tx.one::<i64>(there, [&key.id])?.is_none() {
-            let why = json!({ "field": "composer.id", "reason": "thread-deleted", "threadId": key.id });
-            return Err(Error::Gone("This conversation was deleted.".into(), why));
-        }
+fn refuse_deleted(tx: &Tx, key: &Key) -> Result<()> {
+    let there = "SELECT 1 FROM threads WHERE id = ?1 UNION ALL SELECT 1 FROM trash WHERE id = ?1
+                 UNION ALL SELECT 1 FROM shelved WHERE id = ?1";
+    if key.section == Section::Inputs && tx.one::<i64>(there, [&key.id])?.is_none() {
+        let why = json!({ "field": "composer.id", "reason": "thread-deleted", "threadId": key.id });
+        return Err(Error::Gone("This conversation was deleted.".into(), why));
     }
-    public(value.draft.as_ref().and_then(|draft| draft.incognito).unwrap_or_default())?;
+    Ok(())
+}
+
+/// Somebody asks for more in a conversation: it does not leave for another machine.
+fn stay(tx: &mut Tx, key: &Key) -> Result<()> {
+    match (key.section, key.id.parse()) {
+        (Section::Inputs, Ok(thread)) => moves::queued(tx, thread),
+        _ => Ok(()),
+    }
+}
+
+/// Refuses what could not be kept, or not be sent later.
+fn check(tx: &Tx, record: &Record, value: &Value) -> Result<()> {
     let queued = &value.input.queued;
     if queued.iter().map(|item| &item.id).collect::<HashSet<_>>().len() < queued.len() {
         return Err(Error::Invalid("composer.value.input.queued: expected unique item ids".into()));
     }
+    // They are checked here as well: one that waits is sent with nobody there.
+    let box_ = [(&value.input.more, &value.input.text)];
+    for (more, text) in box_.into_iter().chain(queued.iter().map(|item| (&item.more, &item.text))) {
+        if let Err(why) = references::checked(references::kept(more), text) {
+            return Err(Error::Invalid(format!("composer.value.previewReferences: {why}")));
+        }
+    }
     for files in named(value) {
-        by_id(tx.app, tx, files).map_err(|error| match error {
+        let mut private = files.iter().filter(|file| private::is_file(&file.asset_id));
+        private.try_for_each(|file| private::check_file(tx, record, &file.asset_id))?;
+        attached(tx, files).map_err(|error| match error {
             Error::Refused(why) => Error::Invalid(format!("composer.attachments: {why}")),
             error => error,
         })?;
@@ -154,12 +208,15 @@ fn check(tx: &Tx, key: &Key, value: &Value) -> Result<()> {
     Ok(())
 }
 
-/// What a person wants no trace of cannot be written here.
-fn public(incognito: bool) -> Result<()> {
-    if incognito {
-        refuse!("A private draft stays on the device it is written on.");
-    }
-    Ok(())
+/// The files of a prompt, those that are only in memory whole.
+fn attached(tx: &Tx, files: &[Named]) -> Result<Vec<Attachment>> {
+    let one = |file: &Named| match private::is_file(&file.asset_id) {
+        true => private::file(tx, file),
+        false => Ok(by_id(tx.app, tx, std::slice::from_ref(file))?.remove(0)),
+    };
+    let files = files.iter().map(one).collect::<Result<Vec<_>>>()?;
+    attachments::check(&files)?;
+    Ok(files)
 }
 
 /// The files of the box, then those of each prompt that waits.
@@ -179,28 +236,73 @@ pub fn take_over(tx: &mut Tx, mut record: Record, goes_on: bool) -> Result<()> {
     if let Some(Value { input, .. }) = &mut record.value {
         input.paused |= !goes_on && !input.queued.is_empty();
     }
-    write(tx, &record)
+    write(tx, &record).map(drop)
 }
 
-fn write(tx: &mut Tx, record: &Record) -> Result<()> {
-    let name = name(&record.key);
+fn write(tx: &mut Tx, record: &Record) -> Result<usize> {
+    let (name, text) = (name(&record.key), serde_json::to_string(record)?);
     let sql = "INSERT INTO drafts (id, data) VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET data = ?2";
-    tx.execute(sql, (&name, serde_json::to_string(record)?))?;
+    tx.execute(sql, (&name, &text))?;
     let files = record.value.iter().flat_map(named).flatten().map(|file| &*file.asset_id).collect();
-    hold_all(tx, &name, &files)
+    hold_all(tx, &name, &files)?;
+    Ok(text.len())
 }
 
-/// Writes a record, and tells every device.
+/// Writes a record that nobody asked for right now, and tells every device.
 fn save(tx: &mut Tx, record: &mut Record) -> Result<()> {
+    keep(tx, record)?;
+    tell(tx, record, None, false)
+}
+
+/// Writes a record under its next revision, and says how large it is.
+fn keep(tx: &mut Tx, record: &mut Record) -> Result<usize> {
     (record.revision, record.updated_at) = (record.revision + 1, tx.now);
-    write(tx, record)?;
+    if record.private_mode.is_some() {
+        return private::write(tx, record).map(|()| 0);
+    }
+    let size = write(tx, record)?;
     if record.value.is_none() {
         // Those of the conversations go with them.
         let old = "DELETE FROM drafts WHERE id < 'inputs/' AND data ->> 'value' IS NULL AND data ->> 'updatedAt' <= ?1";
         tx.execute(old, [tx.now - REPEATED])?;
     }
-    tx.emit(&Updated(record.clone()));
+    Ok(size)
+}
+
+/// Tells the clients of a record, `but` the one that knows. A `long` one is not sent to those that can ask for it.
+fn tell(tx: &mut Tx, record: &Record, but: Option<ClientId>, long: bool) -> Result<()> {
+    let updated = Updated(record.clone());
+    if record.private_mode.is_some() {
+        if let Some(owner) = private::owner(tx, &record.key)?.filter(|owner| but != Some(*owner)) {
+            tx.emit_to(To::Client(owner), &updated);
+        }
+        return Ok(());
+    }
+    let to = |accepts| To::Others { but, accepts, hearers: Updated::HEARERS, event: Updated::NAME };
+    if long {
+        let Record { key, revision, updated_at, .. } = record.clone();
+        tx.emit_to(to(Some((Revised::NAME, true))), &Revised { key, revision, updated_at });
+    }
+    tx.emit_to(to(long.then_some((Revised::NAME, false))), &updated);
     Ok(())
+}
+
+/// Whether a person did nothing but write, as `composerRevision` in `packages/contracts/src/composer.ts` has it.
+fn is_only_typed(before: Option<&Value>, record: &Record) -> bool {
+    let (Some(before), Some(value)) = (before, &record.value) else { return false };
+    let rest = |value: &Value| (value.draft.clone(), value.choice.clone(), value.more.get("parked").cloned());
+    before.input.queued.is_empty() && value.input.queued.is_empty() && rest(before) == rest(value)
+}
+
+/// A file that is only in memory, for the client that names it in a record.
+fn private_file(tx: &Tx, id: &str) -> Result<Option<Attachment>> {
+    let record = private::holder(tx, id)?;
+    let Some(value) = record.and_then(|record| record.value) else { return Ok(None) };
+    let named = named(&value).flatten().find(|file| file.asset_id == id).expect("the record names it");
+    match private::is_file(id) {
+        true => Ok(Some(private::file(tx, named)?)),
+        false => Ok(give_back(tx.app, tx, by_id(tx.app, tx, std::slice::from_ref(named))?)?.pop()),
+    }
 }
 
 /// A file as the record that names it does.
@@ -209,7 +311,8 @@ fn file(view: &View, id: &str) -> Result<Attachment> {
     let record = view.one::<String>(holder, [id])?.map(|text| serde_json::from_str::<Record>(&text)).transpose()?;
     let value = record.and_then(|record| record.value);
     let Some(file) = value.iter().flat_map(named).flatten().find(|file| file.asset_id == id) else {
-        return Err(Error::NotFound("There is no such file in what is being written.".into()));
+        let missing = "composer.assetId: expected an attachment referenced by a composer record";
+        return Err(Error::NotFound(missing.into()));
     };
     let whole = give_back(view.app, view, by_id(view.app, view, std::slice::from_ref(file))?)?.pop();
     Ok(whole.expect("one was given"))

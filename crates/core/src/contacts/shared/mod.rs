@@ -6,6 +6,7 @@
 mod agents;
 mod closed;
 mod deeds;
+mod former;
 mod hear;
 mod lent;
 mod look;
@@ -19,9 +20,10 @@ pub use agents::{
     ELSEWHERE, address, admit, belongs, directory, has_one, is_over, parted, read, refuse_plain, search, sender,
 };
 pub use closed::{Side, bound, caught, check_files, may_call, refuse_pieces, strayed};
+pub use former::{Former, take_over};
 pub use hear::hear;
 pub use owner::{forget, settle};
-pub use work::{base, check_offer, drop_job, end_job, ended, job, job_of, refuse_turn, take_job};
+pub use work::{Former as FormerWork, base, check_offer, drop_job, end_job, ended, job, job_of, refuse_turn, take_job};
 
 use super::{Known, call, find, held, tier};
 use crate::{

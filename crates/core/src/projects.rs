@@ -14,6 +14,7 @@ pub use listed::{add, at, drafts, listed, take_over};
 
 use crate::{
     attachments::in_background,
+    drafts as unsent,
     error::{Error, Result, refuse},
     find,
     mochis::triggers,
@@ -204,7 +205,11 @@ fn archive(tx: &mut Tx, ArchiveParams { project_id, archived }: ArchiveParams) -
     if project.archived == archived {
         return shown(tx, project);
     }
-    edit(tx, project_id, |project| project.archived = archived)
+    let row = edit(tx, project_id, |project| project.archived = archived)?;
+    if archived.is_none() {
+        unsent::back(tx, project_id)?;
+    }
+    Ok(row)
 }
 
 fn set_worktree_default(ctx: Ctx, SwitchParams { project_id, enabled }: SwitchParams) -> Result<Project> {
