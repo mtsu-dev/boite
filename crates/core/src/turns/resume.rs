@@ -11,8 +11,9 @@ use super::{
     last, limited, made, new_turn, opening, pump, remember, run, say, tell,
 };
 use crate::{
-    error::{Result, log, refuse},
+    error::{Error, Result, log, refuse},
     goals, messages,
+    providers::models,
     store::{Document, Tx},
     team,
     timers::{self, Timer},
@@ -25,6 +26,7 @@ use api::{
     turns::{Held, Operation, RecoverParams, Recovery, RecoveryKind, ResumeParams, Retry, RetryKind, Turn, TurnStatus},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::time::Duration;
 
 /// How long to leave a provider that has no room, one try after the other.
@@ -139,7 +141,8 @@ pub fn lose_session(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 }
 
 pub fn forget_session(thread: &mut Thread) {
-    (thread.session_id, thread.session_resume_at, thread.context) = (None, None, None);
+    (thread.session_id, thread.session_resume_at) = (None, None);
+    (thread.context, thread.prompt_cache) = (None, None);
     thread.session_generation += 1;
 }
 
@@ -228,29 +231,55 @@ pub fn take_up(tx: &mut Tx, thread: &Thread, cut: &Turn, lead: &str, label: &str
 /// A person goes on with the last turn, whatever was planned for it.
 pub fn resume(tx: &mut Tx, asked: ResumeParams) -> Result<Turn> {
     if let Some(turn) = made::<TurnId>(tx, Some(&format!("resume/{}", asked.turn_id)))? {
-        return tx.get(turn);
+        let turn = tx.get::<Turn>(turn)?;
+        let ran = &turn.execution;
+        if asked.model.as_ref().is_some_and(|model| *model != ran.model) {
+            refuse!("this turn already resumed on another model");
+        }
+        if asked.effort.as_ref().is_some_and(|effort| *effort != ran.effort) {
+            refuse!("this turn already resumed with another reasoning effort");
+        }
+        return Ok(turn);
     }
     let thread = tx.get::<Thread>(asked.thread_id)?;
     check(tx, &thread, asked.expected_selection_version)?;
     let cut = last(tx, thread.id)?.filter(|turn| turn.id == asked.turn_id && turn.status == TurnStatus::Error);
     let Some(cut) = cut.filter(can_resume) else {
-        refuse!("Only the last turn of a conversation can go on, once it was interrupted.");
+        let data = json!({ "field": "turnId", "threadId": thread.id });
+        return Err(Error::Because("turnId must name the latest interrupted turn of this thread".into(), data));
     };
     let limited = thread.recovery.as_ref().is_some_and(|recovery| recovery.kind == RecoveryKind::UsageLimit);
-    let thread = if asked.model.is_some() || asked.effort.is_some() {
-        if !limited {
-            refuse!("The model and the effort can only change here after a usage limit.");
-        }
-        tx.edit(thread.id, |thread: &mut Thread| {
-            thread.model = asked.model.unwrap_or(thread.model.take());
-            thread.effort = asked.effort.unwrap_or(thread.effort.take());
-            thread.selection_version += 1;
-        })?
-    } else {
-        thread
-    };
+    let thread = choose(tx, thread, asked.model, asked.effort, limited)?;
     let lead = if limited { after_a_limit() } else { CARRY_ON.into() };
     take_up(tx, &thread, &cut, &lead, "Resumed interrupted work")
+}
+
+/// Another model or effort for a turn that a usage limit stopped, of those that its account has.
+fn choose(
+    tx: &mut Tx,
+    thread: Thread,
+    model: Option<Option<String>>,
+    effort: Option<Option<String>>,
+    limited: bool,
+) -> Result<Thread> {
+    let model = model.unwrap_or_else(|| thread.model.clone());
+    let is_same = model == thread.model;
+    // An effort is one of its model.
+    let effort = effort.unwrap_or_else(|| thread.effort.clone().filter(|_| is_same));
+    if is_same && effort == thread.effort {
+        return Ok(thread);
+    }
+    if !limited || thread.agent_session_id.is_some() {
+        refuse!(
+            "the model or reasoning effort can only change when resuming an ordinary conversation after a usage limit"
+        );
+    }
+    models::check(tx, &thread, model.as_deref(), effort.as_deref())?;
+    tx.edit(thread.id, |thread: &mut Thread| {
+        thread.speed = thread.speed.take().filter(|_| is_same);
+        (thread.model, thread.effort) = (model, effort);
+        thread.selection_version += 1;
+    })
 }
 
 /// A person says what becomes of a prompt that waited through a long absence.

@@ -1,7 +1,7 @@
 //! Lines Claude Code 2.1 really wrote, cut down to what is read of them.
 
 use super::*;
-use crate::{Failure, Protocol, Reply};
+use crate::{Cached, Failure, Protocol, Reply};
 use api::{
     messages::{Document, ToolStatus},
     threads::BackgroundKind,
@@ -88,7 +88,8 @@ fn an_edit_is_written_then_done() {
     let input = json!({ "file_path": "/a", "old_string": "x", "new_string": "y" });
     let written = [
         json!({ "type": "message_start", "message": { "id": "m1", "model": "claude-sonnet-5-6",
-            "usage": { "input_tokens": 1000, "cache_creation_input_tokens": 30, "cache_read_input_tokens": 200 } } }),
+            "usage": { "input_tokens": 1000, "cache_creation_input_tokens": 30, "cache_read_input_tokens": 200,
+                "cache_creation": { "ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 30 } } } }),
         json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "I fix." } }),
         json!({ "type": "content_block_start", "index": 1,
             "content_block": { "type": "tool_use", "id": "t1", "name": "Edit", "input": {} } }),
@@ -99,7 +100,8 @@ fn an_edit_is_written_then_done() {
     let begun = Tool { input_text: Some(String::new()), ..call.clone() };
     let text = Event::Input { tool_id: "t1".into(), text: "{\"file".into() };
     let context = |window| Event::Context { tokens: 1230, window };
-    let expected = [context(None), Event::Text("I fix.".into()), Event::Tool(Box::new(begun)), text];
+    let kept = Event::Cached(Some(Cached { seconds: 3600, most: None, reported: true }));
+    let expected = [context(None), kept, Event::Text("I fix.".into()), Event::Tool(Box::new(begun)), text];
     assert_eq!(talk.reads(written.map(stream)), expected);
 
     let says = |block: Value, parent: Value| {

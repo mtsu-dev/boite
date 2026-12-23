@@ -8,6 +8,7 @@
 //! share [`rpc`].
 
 pub mod acp;
+mod cache;
 pub mod claude;
 pub mod codex;
 mod command;
@@ -24,7 +25,7 @@ mod writing;
 
 pub use command::{Attachment, Command, Prompt, Reply};
 pub use deeds::describe;
-pub use event::{About, Ask, Background, Event, Failure, Out, Outcome, PartEvent};
+pub use event::{About, Ask, Background, Cached, Event, Failure, Out, Outcome, PartEvent};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use session::{Env, Launch, Server, Session, TOKEN};

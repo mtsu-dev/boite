@@ -11,7 +11,7 @@ use crate::{
     settings::settings,
     store::{Db, Tx},
     team::far,
-    threads, token, words,
+    threads, token, turns, words,
 };
 use api::{
     Json, ThreadId, TurnId,
@@ -332,8 +332,7 @@ pub async fn recover(ctx: Ctx, asked: RecoverParams) -> Result<Json<Thread>> {
             thread.worktree_start = own.map(|made| made.start.clone());
             (thread.folder_gone, thread.worktree_removed) = (None, None);
             // An agent finds its session by the folder it ran in.
-            (thread.session_id, thread.session_resume_at) = (None, None);
-            thread.session_generation += 1;
+            turns::forget_session(thread);
         })
     };
     if action == FolderAction::Worktree {

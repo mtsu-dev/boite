@@ -17,7 +17,8 @@ use crate::{
 use agents::Ask;
 use api::{
     Json, MessageId, Time, TurnId,
-    messages::{Delta, Head, MessageState, Part, PartChanged, Role, Text, Thinking, Tool, ToolStatus},
+    messages::{Delta, Head, MessageState, Part, PartChanged, Role, Text, Thinking, Tool, ToolStatus, Trigger},
+    turns::Turn,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -285,9 +286,16 @@ impl Run {
         Ok(())
     }
 
-    pub(super) fn part(&mut self, tx: &mut Tx, part: &Part) -> Result<()> {
+    pub(super) fn part(&mut self, tx: &mut Tx, mut part: Part) -> Result<()> {
         let place = self.next(tx)?;
-        self.put(tx, place, part)?;
+        let turn = self.turn.map_or(Ok(None), |turn| tx.find::<Turn>(turn))?;
+        // An agent takes one that the core asks for as asked by a person.
+        if let Part::Compaction { trigger, .. } = &mut part
+            && turn.is_some_and(|turn| turn.execution.automatic == Some(true))
+        {
+            *trigger = Trigger::Auto;
+        }
+        self.put(tx, place, &part)?;
         if let Part::Compaction { .. } = part {
             mochis::compacted(tx, self.thread)?;
             guide::compacted(tx, self.thread)?;

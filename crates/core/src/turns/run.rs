@@ -20,14 +20,16 @@ use crate::{
     threads::{self, Slash},
     token,
 };
-use agents::{Codec, Env, Event, Out, Outcome, Protocol, Session};
+use agents::{Cached, Codec, Env, Event, Out, Outcome, Protocol, Session};
 use api::{
     AccountId, ThreadId, Time, TurnId,
     accounts::Account,
     branches::Checkpoint,
     close,
     messages::ToolStatus,
-    threads::{BackgroundRecord, CommandsChanged, Context, Phase, Progress, ProgressChanged, Thread},
+    threads::{
+        BackgroundRecord, CacheSource, CommandsChanged, Context, Phase, Progress, ProgressChanged, PromptCache, Thread,
+    },
     turns::{Turn, Usage},
 };
 use host::ChildId;
@@ -74,6 +76,9 @@ pub struct Run {
     context: Option<Context>,
     /// The context its conversation shows.
     context_shown: u64,
+    /// When its provider last read or wrote its prompt cache in this turn, and for how long that keeps it, if it said so.
+    #[serde(default)]
+    cached: Option<(Time, Option<Cached>)>,
     /// What it is busy with, and since when.
     phase: Option<(Phase, Option<String>, Time)>,
     resume_at: Option<String>,
@@ -140,6 +145,7 @@ impl Run {
             usage: None,
             context: None,
             context_shown: 0,
+            cached: None,
             phase: None,
             resume_at: None,
             early: Early::default(),
@@ -228,7 +234,7 @@ impl Run {
                 self.output(&tx.app.secrets.known, tool_id, text);
                 Ok(())
             }
-            (Event::Part(part), _) => self.part(tx, &part.0),
+            (Event::Part(part), _) => self.part(tx, part.0),
             (Event::Ask(ask), Some(turn)) => self.ask(tx, turn, *ask),
             (Event::Withdraw(ask), _) => {
                 asks::withdraw(tx, thread_id, Some(&ask))?;
@@ -250,6 +256,11 @@ impl Run {
                 // Every answer moves it a little. The row follows by steps that someone could see.
                 let moved = tokens.abs_diff(self.context_shown) > window.unwrap_or(200_000) / 100;
                 if moved { self.show_context(tx) } else { Ok(()) }
+            }
+            (Event::Cached(life), _) => {
+                let known = self.cached.take().and_then(|(_, known)| known);
+                self.cached = Some((tx.now, life.or(known)));
+                Ok(())
             }
             (Event::Model(model), Some(turn)) => {
                 tx.edit(turn, |turn: &mut Turn| turn.execution.effective_model = Some(model)).map(drop)
@@ -305,11 +316,38 @@ impl Run {
         Ok(())
     }
 
+    /// How long the provider keeps the conversation from here, for whoever wonders whether to go on now or later.
+    fn keep_cache(&mut self, tx: &mut Tx) -> Result<()> {
+        let Some((at, life)) = self.cached.take() else { return Ok(()) };
+        let thread = tx.get::<Thread>(self.thread)?;
+        if thread.session_generation != self.generation {
+            return Ok(());
+        }
+        let read_tokens = self.usage.as_ref().map_or(0, |usage| usage.cache_read_tokens);
+        let known = thread.prompt_cache.filter(|it| it.model == thread.model && it.account_id == thread.account_id);
+        let cache = match (life, known) {
+            (Some(life), _) => PromptCache {
+                at,
+                ttl_seconds: life.seconds,
+                max_seconds: life.most,
+                source: if life.reported { CacheSource::Reported } else { CacheSource::Documented },
+                read_tokens,
+                model: thread.model,
+                account_id: thread.account_id,
+            },
+            // What was only read is kept for as long again as when it was written.
+            (None, Some(known)) => PromptCache { at, read_tokens, ..known },
+            (None, None) => return Ok(()),
+        };
+        tx.edit(self.thread, |thread: &mut Thread| thread.prompt_cache = Some(cache)).map(drop)
+    }
+
     /// The process has nothing more to say in this turn, whether it said so or not.
     pub fn end(&mut self, tx: &mut Tx, turn: TurnId, how: End) -> Result<()> {
         self.leave_calls(tx)?;
         self.writing = None;
         self.show_context(tx)?;
+        self.keep_cache(tx)?;
         if let Some((entry, session_id)) = self.resume_at.take().zip(tx.get::<Thread>(self.thread)?.session_id) {
             tx.edit(turn, |turn: &mut Turn| turn.checkpoint = Some(Checkpoint { session_id, entry }))?;
         }

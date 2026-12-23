@@ -58,7 +58,6 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
         End::Said(Outcome::Done) => {
             set_status(tx, account, AccountStatus::Ok)?;
             resume::forget(tx, turn.thread_id)?;
-            compact::consider(tx, &turn)?;
             close(tx, turn, TurnStatus::Done, None)
         }
         End::Said(Outcome::Stopped) if pause::holds(tx, turn.id)? => {
@@ -95,6 +94,12 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
     }
 }
 
+/// Whether a turn that is over left something to read. A stop is the doing of its person, and making room is only
+/// housekeeping.
+fn left_something(turn: &Turn) -> bool {
+    turn.status != TurnStatus::Stopped && turn.execution.operation != Some(Operation::Compact)
+}
+
 /// The agent is done with what it was told, and the turn is not over.
 fn leave_open(tx: &mut Tx, turn: &Turn) -> Result<()> {
     asks::withdraw(tx, turn.thread_id, None)?;
@@ -129,7 +134,7 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         turn.error = error;
         turn.queue_hold = None;
     })?;
-    let is_news = mochis::ended(tx, &mut turn)?;
+    let is_news = mochis::ended(tx, &mut turn)? && left_something(&turn);
     if is_news {
         push::finished(tx, &turn)?;
     }
@@ -154,11 +159,10 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         };
         thread.running_since = None;
         thread.open_questions = 0;
-        if is_news {
-            thread.unread = !seen;
-        }
+        thread.unread |= is_news && !seen;
     })?;
     titles::consider(tx, thread)?;
+    compact::consider(tx, thread)?;
     // Before the next one starts, on what was chosen for it. A turn that only changed its model is not over for anybody.
     if agent::rested(tx, &turn)? {
         return Ok(());

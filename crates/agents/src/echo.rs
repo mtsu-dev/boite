@@ -4,6 +4,7 @@
 //! `/tool <output>` makes a call, `/ask <question>` waits for an answer, `/allow <command>` for a permission,
 //! `/slow <ms>` pauses between words, `/think <text>` thinks aloud, `/tasks <one>; <two>` lists what is to be done,
 //! the first of it done, `/suggest <text>` says what could be asked next, `/context <tokens>` how full its window is,
+//! `/cached <seconds>` for how long its provider keeps the turn,
 //! `/used <percent>` how much of its plan is used, `/wake <seconds> <prompt>` asks to be woken, `/shout <text>` says
 //! it in capitals, `/told <text>` says what it was started with before the text, and `/run <command>` says what that
 //! command prints. With `/say <text>` the rest is not repeated: the last such text is the answer. `/hear` waits for
@@ -31,7 +32,10 @@ mod shapes;
 
 pub use agent::run;
 
-use crate::{About, Ask, Attachment, Background, Codec, Command, Event, Failure, Launch, Out, Outcome, Reply, Session};
+use crate::{
+    About, Ask, Attachment, Background, Cached, Codec, Command, Event, Failure, Launch, Out, Outcome, Reply, Session,
+    cache,
+};
 use api::{
     accounts::{Limits, Window},
     messages::{Part, Tool, Trigger},
@@ -117,6 +121,8 @@ enum Output {
     Lost,
     SignedOut,
     Stopped,
+    /// How long its cache lives after this turn, in seconds.
+    Cached(u32),
     Done {
         words: u64,
     },
@@ -153,6 +159,9 @@ pub struct Echo {
     written: u64,
     #[serde(default)]
     measured: bool,
+    /// How long the cache of this turn lives, when its prompt says it.
+    #[serde(default)]
+    cached: Option<u32>,
 }
 
 const WINDOW: Option<u64> = Some(1000);
@@ -193,6 +202,10 @@ impl Codec for Echo {
             }
             Output::Tasks(tasks) => Event::Tasks(tasks),
             Output::Suggest(text) => Event::Suggestion(text),
+            Output::Cached(seconds) => {
+                self.cached = Some(seconds);
+                return;
+            }
             Output::Context(tokens) => {
                 self.measured = true;
                 Event::Context { tokens, window: WINDOW }
@@ -244,6 +257,8 @@ impl Codec for Echo {
                 }
                 out.event(Event::Session { id: self.session.clone(), resume_at: Some(format!("turn-{}", self.turns)) });
                 out.event(Event::Usage(Usage { input_tokens: self.prompt, output_tokens: words, ..Usage::default() }));
+                let seconds = self.cached.take().unwrap_or(cache::ANTHROPIC.seconds);
+                out.event(Event::Cached(Some(Cached { seconds, ..cache::ANTHROPIC })));
                 Event::Done(Outcome::Done)
             }
         };
@@ -325,7 +340,8 @@ mod tests {
         let usage = Usage { input_tokens: 2, output_tokens: 2, ..Usage::default() };
         let point = Event::Session { id: String::new(), resume_at: Some("turn-1".into()) };
         let full = Event::Context { tokens: 7, window: WINDOW };
-        let said = [Event::Text("one ".into()), full, point, Event::Usage(usage), Event::Done(Outcome::Done)];
+        let cached = Event::Cached(Some(cache::ANTHROPIC));
+        let said = [Event::Text("one ".into()), full, point, Event::Usage(usage), cached, Event::Done(Outcome::Done)];
         assert_eq!(out.events, said);
     }
 }

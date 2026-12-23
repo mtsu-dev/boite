@@ -3,7 +3,7 @@
 //! An agent takes seconds to start, and a person would wait for them after their first prompt. One that is ready has
 //! opened its conversation, and only that: what it says of itself is kept [with that prompt](super::run::Run::takes_up).
 
-use super::{active, session};
+use super::{active, compact, session};
 use crate::{
     App,
     error::{Result, log},
@@ -78,6 +78,9 @@ pub fn show(app: &'static App, client: ClientId, thread: Option<ThreadId>, is_wr
     let Some(thread) = thread else { return };
     if before == Some(thread) && !is_writing {
         return;
+    }
+    if before != Some(thread) {
+        compact::shown(app, thread);
     }
     // One that is there already stays, and is made ready for what was chosen since.
     if session::ring(app, thread) || is_writing {

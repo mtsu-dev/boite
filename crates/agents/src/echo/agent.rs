@@ -158,6 +158,7 @@ impl Agent {
             "/notice" => say(&Output::Notice(rest.into())),
             "/suggest" => say(&Output::Suggest(rest.into())),
             "/context" => say(&Output::Context(rest.parse().unwrap_or(0))),
+            "/cached" => say(&Output::Cached(rest.parse().unwrap_or(0))),
             "/compact" => say(&Output::Compacted { before: Some(1800), after: 300 }),
             "/used" => say(&Output::Used(rest.parse().unwrap_or_default())),
             "/tasks" => say(&Output::Tasks(tasks(rest))),

@@ -112,10 +112,15 @@ pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
     }
 }
 
+/// Whether a conversation goes on by itself, for a goal or a loop.
+pub fn goes_on(db: &Db, id: ThreadId) -> Result<bool> {
+    let mut now = activity(db, id)?;
+    Ok(KINDS.into_iter().any(|kind| now.course(kind).is_some_and(|course| course.status == CourseStatus::Active)))
+}
+
 /// Has [`due`] ask in a moment.
 pub fn look(tx: &mut Tx, id: ThreadId) -> Result<()> {
-    let mut now = activity(tx, id)?;
-    if KINDS.into_iter().any(|kind| now.course(kind).is_some_and(|course| course.status == CourseStatus::Active)) {
+    if goes_on(tx, id)? {
         timers::set(tx, &Timer::Activity(id), tx.now + PAUSE)?;
     }
     Ok(())
