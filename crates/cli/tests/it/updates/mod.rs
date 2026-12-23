@@ -38,14 +38,15 @@ fn agent(place: &Path) {
     fs::write(place.with_extension("version"), "1.0.0\n").unwrap();
 }
 
-/// An npm that notes what it is told, waits for the file `go`, and installs `@some/agent`.
+/// An npm that notes what it is told, waits for the file `go`, and installs `@some/agent`. On Windows a variable that is
+/// set again keeps the capitals it had, and this shell knows it by those alone.
 fn npm(folder: &Path) {
     let folder = sh(folder);
     let text = format!(
         "echo \"$@\" >> '{folder}/npm.log'\n\
          while [ ! -e '{folder}/go' ]; do /bin/sleep 0.02; done\n\
          echo unpacking\n\
-         at=\"$npm_config_prefix/lib/node_modules/@some/agent/run\"\n\
+         at=\"${{npm_config_prefix:-$NPM_CONFIG_PREFIX}}/lib/node_modules/@some/agent/run\"\n\
          echo \"${{4##*@}}\" > \"$at.version\"\n\
          /usr/bin/touch \"$at{EXE_SUFFIX}\""
     );
