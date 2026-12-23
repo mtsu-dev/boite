@@ -18,7 +18,7 @@ use api::{
     messages::Text,
     none,
     threads::Thread,
-    turns::{Turn, TurnStatus},
+    turns::{Operation, Turn, TurnStatus},
 };
 use rusqlite::Params;
 use serde::Serialize;
@@ -52,6 +52,11 @@ pub fn find(db: &Db, id: &str) -> Result<Option<Letter>> {
 /// Between a parent and its child. Such a letter never goes stale, unlike any other.
 pub fn is_family(letter: &Letter) -> bool {
     letter.expires_at == NEVER
+}
+
+/// What a turn does that opens on these: it works with its parent and its children, or hears from others.
+pub fn operation(letters: &[Letter]) -> Operation {
+    if letters.iter().any(is_family) { Operation::Delegation } else { Operation::Coordination }
 }
 
 pub fn name() -> String {
@@ -205,6 +210,21 @@ pub fn give(tx: &mut Tx, reader: &Thread, letters: &[Letter], message: i64) -> R
                 WHERE id = ?1";
     letters.iter().try_for_each(|letter| tx.execute(sql, (&letter.id, ABOUT_TO, message)).map(drop))?;
     left(tx, reader, letters)
+}
+
+/// These letters are what is added to a turn that goes on.
+pub fn slip(tx: &mut Tx, reader: &Thread, letters: &[Letter], message: i64) -> Result<()> {
+    deliver(tx, reader, letters)?;
+    let sql = "UPDATE letters SET message = ?2 WHERE id = ?1";
+    letters.iter().try_for_each(|letter| tx.execute(sql, (&letter.id, message)).map(drop))
+}
+
+/// Their agent gave back what was added to its turn: another one is to begin with these letters. Says what it does.
+pub fn back(tx: &mut Tx, message: i64) -> Result<Operation> {
+    let letters = all(tx, "WHERE message = ?1 ORDER BY seq", [message])?;
+    let operation = operation(&letters);
+    stand(tx, letters, LetterStatus::Uncertain, Some(ABOUT_TO))?;
+    Ok(operation)
 }
 
 /// These letters wait for their reader no more.

@@ -237,7 +237,8 @@ fn carry_over(tx: &mut Tx, thread: ThreadId, how: TurnStatus) -> Result<()> {
         if how == TurnStatus::Stopped && !is_letters {
             continue;
         }
-        let mut next = new_turn(&thread, tx.now, is_letters.then_some(Operation::Delegation));
+        let operation = if is_letters { Some(letters::back(tx, message)?) } else { None };
+        let mut next = new_turn(&thread, tx.now, operation);
         next.queued_at = messages::move_to(tx, message, next.id)?;
         tx.put(&next)?;
     }

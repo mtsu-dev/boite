@@ -123,9 +123,7 @@ pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     if reader.retry.is_none()
         && let Some(Mail { said, letters }) = letters::take(tx, &reader, true)?
     {
-        let is_family = letters.iter().any(letters::is_family);
-        let operation = if is_family { Operation::Delegation } else { Operation::Coordination };
-        let mut turn = new_turn(&reader, tx.now, Some(operation));
+        let mut turn = new_turn(&reader, tx.now, Some(letters::operation(&letters)));
         turn.execution.opens_request = is_new.then_some(true);
         let message = say(tx, &turn, Role::System, &[Part::Text(said)])?;
         tx.put(&turn)?;
@@ -138,10 +136,10 @@ pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 /// The letters that wait for an agent in the middle of a turn, as an addition to it.
 pub fn slip_letters(tx: &mut Tx, thread: &Thread, turn: TurnId) -> Result<Option<Command>> {
     let Some(Mail { said, letters }) = letters::take(tx, thread, false)? else { return Ok(None) };
-    letters::deliver(tx, thread, &letters)?;
     let (text, turn) = (said.text.clone(), tx.get::<Turn>(turn)?);
-    let added = Some(say(tx, &turn, Role::System, &[Part::Text(said)])?);
-    Ok(Some(Command::Steer(Prompt { text, added, ..Prompt::default() })))
+    let added = say(tx, &turn, Role::System, &[Part::Text(said)])?;
+    letters::slip(tx, thread, &letters, added)?;
+    Ok(Some(Command::Steer(Prompt { text, added: Some(added), ..Prompt::default() })))
 }
 
 /// Words of the core, of which a person sees only what they are about.
