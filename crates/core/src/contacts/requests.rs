@@ -3,24 +3,20 @@
 //! here until the owner decided.
 
 use super::{
-    Known, call, changed,
-    copies::{self, Through},
-    find, list,
+    Known, call, changed, find,
     machines::{self, Relay},
     mail,
     notice::tell_asker,
     operator::{self, Operator},
     reach, relations, repository, tier,
+    whom::{self, contact, named, target},
 };
 use crate::{
     App,
     error::{Error, Result, refuse},
-    group,
     router::Ctx,
     store::{Db, Tx},
-    talk,
-    team::far::dashed,
-    timers, token, words,
+    talk, timers, token, words,
 };
 use api::{
     ThreadId, Time,
@@ -202,54 +198,12 @@ pub async fn ask(Ctx { app, .. }: Ctx, asked: AskParams) -> Result<Request> {
     })
 }
 
-/// A contact by its name, whatever its capitals and spaces, or by its id.
-pub fn named(db: &Db, name: &str) -> Result<Option<Known>> {
-    Ok(list(db)?.into_iter().find(|known| is_called(known, name)))
-}
-
-fn is_called(known: &Known, name: &str) -> bool {
-    let (name, own) = (name.trim().to_lowercase(), known.name.to_lowercase());
-    known.core_id == name || own == name || dashed(&own) == name
-}
-
-pub fn contact(db: &Db, name: &str) -> Result<Known> {
-    if let Some(known) = named(db, name)? {
-        return Ok(known);
-    }
-    if let Some((known, through)) = elsewhere(db, name)? {
-        let machine = group::member(db, &through.machine)?.card.name;
-        refuse!(
-            "contact: {} is linked to {machine}, another machine of this group: ask from a thread there. From here a \
-             thread writes to those that boite threads list shows of {0}",
-            known.name
-        );
-    }
-    Err(Error::Invalid(format!("contact: {name} is not one of this core's contacts; see boite threads contacts")))
-}
-
-fn elsewhere(db: &Db, name: &str) -> Result<Option<(Known, Through)>> {
-    let of = |known: Known| known.through.clone().map(|through| (known, through));
-    Ok(copies::everybody(db)?.into_iter().filter(|known| is_called(known, name)).find_map(of))
-}
-
-/// The conversation that `<contact>/<id>` names.
-fn target(db: &Db, asked: &AskParams) -> Result<Option<(Known, Target)>> {
-    let Some(target) = asked.target.as_deref().map(str::trim).filter(|target| !target.is_empty()) else {
-        return Ok(None);
-    };
-    let parts = target.rsplit_once('/').and_then(|(name, id)| Some((name, id.parse().ok()?)));
-    let Some((name, thread_id)) = parts.filter(|(name, _)| !name.is_empty()) else {
-        return Err(Error::Invalid("target: expected <contact>/<thread-id>".into()));
-    };
-    Ok(Some((contact(db, name)?, Target { thread_id, title: None })))
-}
-
 /// The words for a conversation that this one is in touch with are a letter: nobody has to allow them again.
 fn follow_up(tx: &mut Tx, asked: &AskParams, from: &Correspondent) -> Result<Option<Request>> {
     if asked.want.is_some_and(|want| want != Want::Talk) {
         return Ok(None);
     }
-    let Some((known, to)) = target(tx, asked).ok().flatten() else { return Ok(None) };
+    let Some((known, to)) = target(tx, tx.app, asked).ok().flatten() else { return Ok(None) };
     let is_other = |name: &String| !name.is_empty() && !named(tx, name).is_ok_and(|other| other == Some(known.clone()));
     if asked.contact.as_ref().is_some_and(is_other) {
         return Ok(None);
@@ -317,8 +271,9 @@ pub fn new(tx: &Tx, direction: Direction, known: Option<&Known>, from: Correspon
 /// Keeps one under the name that it was given, here or on another machine of the group.
 pub fn file(tx: &mut Tx, asked: AskParams, from: Correspondent, git: Option<String>, id: String) -> Result<Request> {
     let mut text = words::text("text", &asked.text, LONGEST, true)?;
-    let target = target(tx, &asked)?;
-    let mut to = asked.contact.as_deref().filter(|name| !name.is_empty()).map(|name| contact(tx, name)).transpose()?;
+    let target = target(tx, tx.app, &asked)?;
+    let mut to =
+        asked.contact.as_deref().filter(|name| !name.is_empty()).map(|name| contact(tx, tx.app, name)).transpose()?;
     if let (Some((named, _)), Some(to)) = (&target, &to)
         && named.core_id != to.core_id
     {
@@ -327,7 +282,7 @@ pub fn file(tx: &mut Tx, asked: AskParams, from: Correspondent, git: Option<Stri
     to = to.or_else(|| target.as_ref().map(|(known, _)| known.clone()));
     if to.is_none()
         && let Some((first, rest)) = text.split_once(char::is_whitespace)
-        && let Some(known) = named(tx, first)?
+        && let Some(known) = whom::find(tx, tx.app, first)?
     {
         // As it was asked before a contact had an option of its own.
         (to, text) = (Some(known), rest.trim().into());
@@ -338,14 +293,22 @@ pub fn file(tx: &mut Tx, asked: AskParams, from: Correspondent, git: Option<Stri
     let request = Request { id, want: Some(want), target, git_remote: git, ..new };
     let Some(known) = to else { return operator::left(tx, request) };
     refuse_full(tx, &known)?;
-    let (request, mut requests) = (Kept::new(request), all(tx)?);
+    let (relay, mut requests) = (machines::by_holder(tx, tx.app, &known)?, all(tx)?);
+    let request = Kept { pending_send: relay.holder.is_none(), relay, ..Kept::new(request) };
     requests.push(request.clone());
     keep(tx, requests)?;
-    if request.shown.from.core_id == tx.app.keys.id {
-        reach::wrote(tx, asked.thread_id, &known.core_id)?;
-    }
-    say(tx, &known)?;
+    set_out(tx, &known, &request.shown.from)?;
     request.view(tx)
+}
+
+/// What an agent asked is on its way to its contact, or to the machine that is linked to it.
+pub fn set_out(tx: &mut Tx, known: &Known, from: &Correspondent) -> Result<()> {
+    if known.through.is_some() {
+        machines::limit(tx)?;
+    } else if let Some(thread) = from.thread_id.thread().filter(|_| from.core_id == tx.app.keys.id) {
+        reach::wrote(tx, thread, &known.core_id)?;
+    }
+    say(tx, known)
 }
 
 /// Refuses a contact whose Boite would not understand what is asked of it, or that has enough to answer.

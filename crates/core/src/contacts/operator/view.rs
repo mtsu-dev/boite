@@ -2,8 +2,9 @@
 
 use super::check;
 use crate::{
-    contacts::{flags, list, reach, relations, repository, requests, shown},
+    contacts::{elsewhere, flags, list, reach, relations, repository, requests, shown},
     error::Result,
+    group,
     router::Ctx,
     store::View,
 };
@@ -43,6 +44,21 @@ fn look(view: &View) -> Result<Switchboard> {
             bot: bot.is_some(),
             held_by: None,
             held_reason: None,
+        });
+    }
+    // Those that another machine of the group asks for this one.
+    for elsewhere::Kept { held, via, .. } in elsewhere::others(view, &list(view)?)? {
+        let Ok(there) = group::member(view, &via) else { continue };
+        contacts.push(Neighbour {
+            name: held.name,
+            core_id: held.core_id,
+            trusted: held.trusted,
+            link: held.link,
+            offers: held.offers,
+            granted: vec![],
+            bot: held.bot,
+            held_by: Some(there.card.name),
+            held_reason: held.reason,
         });
     }
     Ok(Switchboard {

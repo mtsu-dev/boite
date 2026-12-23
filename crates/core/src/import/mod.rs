@@ -281,7 +281,7 @@ impl Old {
 
     /// The conversations that are to come in, in the order in which they are likely to be wanted.
     fn ids(&self) -> Result<Vec<ThreadId>> {
-        let ids = rows::thread_ids(self.goes_on());
+        let ids = rows::thread_ids(self.mode);
         Ok(self.db.prepare(&ids)?.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?)
     }
 

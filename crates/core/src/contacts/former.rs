@@ -5,7 +5,7 @@ use super::{
     funnel::{self, Opened},
     held::Read,
     invite::{self, Open},
-    mailboxes, reach, relations, requests,
+    mailboxes, operator, reach, relations, requests,
 };
 use crate::{
     error::Result,
@@ -40,6 +40,7 @@ pub struct Former {
     /// Where contacts of this machine answer conversations of the others, and what they answered.
     pub mailboxes: Vec<mailboxes::Mailbox>,
     pub answers: Vec<(End, Letter)>,
+    pub operator: operator::Former,
 }
 
 /// What two owners wrote to each other: a row of theirs.
@@ -64,6 +65,7 @@ pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
     tx.put_document(copies::DOCUMENT, &former.copies)?;
     tx.put_document(elsewhere::DOCUMENT, &former.held)?;
     mailboxes::take_over(tx, &former.mailboxes, former.answers)?;
+    operator::take_over(tx, former.operator)?;
     copies::settle(tx)?;
     requests::late(tx)?;
     changed(tx);

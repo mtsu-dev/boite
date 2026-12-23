@@ -1,5 +1,7 @@
 //! The rows of the old journal, in the shape they have here.
 
+use super::Mode;
+
 pub const ACCOUNTS: &str = "
     SELECT json_object('id', id, 'providerId', provider_id, 'label', label, 'isolationDir', isolation_dir,
       'status', status, 'identity', identity, 'createdAt', created_at)
@@ -34,20 +36,18 @@ pub const GONE: &str = projects!(
       FROM projects WHERE removed_at IS NOT NULL"
 );
 
-/// The conversations that come in. On a trial those that are put away for good stay there. What a private one, a member
-/// of a former team or a mochi of that Boite's own said comes in with neither.
-pub fn thread_ids(goes_on: bool) -> String {
-    let (is_away, stays) = (
-        "(removed_at IS NOT NULL OR threads.id IN (SELECT thread_id FROM thread_deletions))",
-        if goes_on { "0" } else { "1" },
-    );
+/// The conversations that come in. Those that are put away for good stay there unless this core goes on in their folder,
+/// and the Operator stays where the contacts do. What a private one or a member of a former team said never comes.
+pub fn thread_ids(mode: Mode) -> String {
+    let is_away = "(removed_at IS NOT NULL OR threads.id IN (SELECT thread_id FROM thread_deletions))";
+    let (stays, comes) = (i32::from(mode != Mode::Next), i32::from(mode != Mode::Trial));
     format!(
         "SELECT threads.id FROM threads LEFT JOIN projects ON projects.id = project_id
          WHERE NOT ({is_away} AND {stays}) AND team_id IS NULL AND NOT coalesce(incognito, 0)
            AND (agent_session_id IS NULL OR agent_session_id IN (
              SELECT sessions.id FROM agent_entities AS sessions JOIN agent_entities AS profiles
                ON profiles.kind = 'profile' AND profiles.id = sessions.data ->> 'agentId'
-             WHERE sessions.kind = 'session' AND profiles.data ->> 'builtin' IS NULL))
+             WHERE sessions.kind = 'session' AND ({comes} OR profiles.data ->> 'builtin' IS NULL)))
          ORDER BY {is_away}, agent_session_id IS NULL, updated_at DESC"
     )
 }

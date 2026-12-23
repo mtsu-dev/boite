@@ -9,7 +9,7 @@ use crate::{
 };
 use api::{
     DONE, Time,
-    contacts::Want,
+    contacts::{Target, Want},
     letters::{Correspondent, Letter, LetterStatus},
     none,
 };
@@ -47,11 +47,21 @@ pub struct Asked {
     #[serde(skip_serializing_if = "none")]
     pub contact: Option<String>,
     #[serde(skip_serializing_if = "none")]
-    pub target: Option<String>,
+    pub target: Option<Aim>,
     #[serde(skip_serializing_if = "none")]
     pub want: Option<Want>,
     #[serde(skip_serializing_if = "none")]
     pub git_remote: Option<String>,
+}
+
+/// A conversation of the contact.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Aim {
+    /// As an agent names it to the home: `<contact>/<id>`.
+    Named(String),
+    /// As the home names it to the machine that is linked to the contact.
+    Known(Target),
 }
 
 /// The contact is away, and the machine that is linked to it does not wait for it.
@@ -113,9 +123,8 @@ pub async fn hear(app: &'static App, from: Member, asked: Asked) -> Result<Box<R
         // What it says of its contacts has that too.
         "revoke" => Ok(to_raw_value(&DONE)?),
         "host-ask" => Ok(to_raw_value(&machines::filed(app, &from, asked)?)?),
-        "ask" | "held-ask" => {
-            refuse!("route.{}: this machine has no mochi that asks contacts for others", asked.action)
-        }
+        "held-ask" => Ok(to_raw_value(&machines::sent_for(app, &from, asked)?)?),
+        "ask" => refuse!("route.ask: this machine has no mochi that asks contacts for others"),
         _ => refuse!("route.action: expected contacts, lookup, ask, host-ask, held-ask, deliver or return"),
     }
 }

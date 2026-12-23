@@ -216,7 +216,7 @@ pub fn through(db: &Db, machine: &str) -> Result<Vec<Known>> {
 }
 
 /// Takes what `via` says of its contacts: of every one of them, or of the one it asks something for.
-fn take(tx: &mut Tx, via: &str, copies: Vec<Copied>, is_whole: bool) -> Result<()> {
+pub fn take(tx: &mut Tx, via: &str, copies: Vec<Copied>, is_whole: bool) -> Result<()> {
     let admission = admission(tx, tx.app, via)?;
     let before = all(tx)?;
     let mut after = before.clone();

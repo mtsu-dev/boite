@@ -10,7 +10,7 @@ use api::{
 use serde_json::{Value, json};
 
 /// The project of another machine is open to somebody.
-async fn open(ada: &Desk, barn: &Desk, bob: &Desk, reads: bool) -> Value {
+pub async fn open(ada: &Desk, barn: &Desk, bob: &Desk, reads: bool) -> Value {
     let asked = json!({ "coreId": bob.id, "projectId": barn.project, "readThreads": reads, "machine": barn.id });
     ada.core().ask::<AsItIs<OpenProject>>(asked).await
 }

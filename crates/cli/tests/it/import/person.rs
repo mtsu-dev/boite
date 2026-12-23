@@ -1,6 +1,6 @@
 //! What a person chose and set up there comes too.
 
-use super::{ACCOUNT, Before};
+use super::{ACCOUNT, Before, kept::a_mochi};
 use crate::{
     core::{Core, Folder},
     devices::Phone,
@@ -9,7 +9,9 @@ use api::{
     AccountId, Empty, Time, accounts,
     announcements::{List, MarkRead, State, Translate},
     core::Principal,
-    devices, group, mcp, projects, settings, talk,
+    devices, group, mcp,
+    mochis::{self, Standing},
+    projects, settings, talk, threads,
 };
 use client::Client;
 use rusqlite::params;
@@ -119,6 +121,36 @@ async fn the_machine_itself_comes_when_that_is_asked() {
     assert_eq!(links.len(), 1, "{links:?}");
     assert_eq!((&links[0].core_id, links[0].read_threads), (&other.core_id(), Some(true)));
     core.stop().await;
+}
+
+/// It speaks for a machine, so it comes only when that does. Where there is one, there is no second.
+#[tokio::test]
+async fn the_operator_comes_with_the_machine() {
+    let folders = [Folder::new(), Folder::new(), Folder::new()];
+    let before = Before::new(&folders[0]);
+    let (own, last) = (before.thread(1, 900), before.thread(2, 500));
+    let id = a_mochi(&before, own);
+    let sql = "UPDATE agent_entities SET data = json_set(data, '$.builtin', 'contacts') WHERE id = ?1";
+    before.db.execute(sql, [&id]).unwrap();
+    std::fs::write(before.folder.join("coordination-key.pem"), Phone::new().pem()).unwrap();
+    let core = Core::start(&folders[2]).await;
+    core.set(json!({ "contacts": true })).await;
+    core.ask::<mochis::Ensure>(json!({ "kind": "contacts" })).await;
+    core.stop().await;
+
+    let from = before.folder.to_string_lossy().into_owned();
+    let machine = ["--import", &from, "--take-identity"];
+    let cases = [(&machine[..2], None), (&machine, Some(Standing::Active)), (&machine, Some(Standing::Archived))];
+    for (folder, (how, standing)) in folders.iter().zip(cases) {
+        let mut core = Core::start_as(folder, how, []).await;
+        if !core.threads().await.iter().any(|thread| thread.id == last) {
+            core.hear::<threads::Updated>(|updated| updated.0.read().unwrap().id == last).await;
+        }
+        let shown = core.call::<mochis::Get>(mochis::GetParams::default()).await;
+        let found = shown.profiles.iter().find(|profile| profile.id.to_string() == id);
+        assert_eq!(found.map(|profile| profile.own.status), standing, "{how:?}");
+        core.stop().await;
+    }
 }
 
 #[tokio::test]

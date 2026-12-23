@@ -24,8 +24,15 @@ pub fn in_touch(view: &View, thread: ThreadId) -> Result<Vec<Contact>> {
             found.push(met(one.contact, one.remote, one.created_at));
         }
     }
+    let requests = requests::all(view)?.into_iter().map(|one| one.shown).collect::<Vec<_>>();
+    // With one that another machine of the group is linked to, by what the answer said of it.
+    for one in requests.iter().filter_map(|one| one.relation.clone()).filter(|one| one.local.thread_id == thread) {
+        if reached.iter().any(|known| known.joined.iter().any(|joined| joined.id == one.id)) {
+            found.push(met(one.contact, one.remote, one.created_at));
+        }
+    }
     if is_operator {
-        for one in requests::all(view)?.into_iter().map(|one| one.shown) {
+        for one in requests {
             if one.direction == Direction::In && one.status == Outcome::Pending {
                 found.push(met(one.contact, one.from, one.created_at));
             }

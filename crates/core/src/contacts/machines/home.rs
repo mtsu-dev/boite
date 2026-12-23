@@ -1,7 +1,7 @@
 //! Where the [Operator] of a group lives: on the machine that the owner names the home of the mochis. One that is
 //! elsewhere goes there. If the home has its own already, this one is a spare, and is [put away](super::away).
 
-use super::{Hand, Handed, Said, Stand, ask, away, others, relay, stand};
+use super::{Hand, Handed, Said, Stand, Withdrawn, ask, away, others, relay, stand};
 use crate::{
     App, Caller,
     contacts::{
@@ -102,6 +102,13 @@ pub fn settle(tx: &mut Tx) -> Result<()> {
         }
     }
     relay::settle(tx)
+}
+
+/// What the Boite before this one knew of it.
+pub fn take_over(tx: &mut Tx, away: Option<String>, coming: Option<String>, withdrawn: &Vec<Withdrawn>) -> Result<()> {
+    tx.put_document(AWAY, &away)?;
+    tx.put_document(COMING, &coming)?;
+    tx.put_document(relay::WITHDRAWN, withdrawn)
 }
 
 /// The machine that sent one left before it came: the group is not left without.

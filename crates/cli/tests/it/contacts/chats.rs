@@ -7,10 +7,8 @@ use super::{
 use crate::{core::holds, group::AsItIs};
 use api::{
     ThreadId,
-    contacts::{History, Say, Updated},
+    contacts::{History, Say, Update, Updated},
     questions::{Asked, List},
-    threads::ThreadStatus,
-    turns::Finished,
 };
 use serde_json::{Value, json};
 
@@ -156,15 +154,9 @@ async fn an_operator_leads_only_what_it_started() {
         &format!("thread rename {own} Mine"),
     ];
     let told = ada.settles(&lines.map(String::as_str)).await;
-    holds(&told, &["Which blue is it?", "renamed: ", "Look at the roof"]);
+    holds(&told, &["Which blue is it?", &format!("answered: {}", which.id), "\"Look at the roof\""]);
     holds(&told, &[&format!("{own} is not an accessible project conversation")]);
-    loop {
-        let row = ada.core().row(worker).await;
-        if !matches!(row.status, ThreadStatus::Running | ThreadStatus::Queued) {
-            break;
-        }
-        ada.desk.person.core.hear::<Finished>(|event| event.0.thread_id == worker).await;
-    }
+    ada.rests(worker).await;
 
     // What it puts away it brings back.
     let lines = [format!("thread done {started}"), format!("thread unarchive {started}")];
@@ -215,4 +207,36 @@ async fn what_a_contact_asks_too_often_waits() {
     ada.desk.person = ada.desk.person.away(later).await;
     ada.core().subscribe(ada.operator).await;
     ada.woken("\"mention\",\"Are you there at last?\"]").await;
+}
+
+/// Bob gets the new Boite while his Operator has work, and a card that waits for him.
+#[tokio::test]
+async fn an_operator_goes_on_when_its_boite_changes() {
+    let Some(bob) = Person::shipped("Bob").await else { return };
+    let (ada, mut bob) = operated(Person::new("Ada").await, bob).await;
+    bob.open(&ada, false).await;
+    bob.trust(&ada).await;
+    let work = |mention: i64, brief: &str| format!("contacts work {} {mention} project {brief}", ada.id);
+    let cleaned = ada.mentions(&mut bob, "Can you clean it?").await;
+    holds(&bob.settles(&[&work(cleaned, "Clean the roof")]).await, &["Started thread thr_"]);
+    let trust = json!({ "coreId": ada.id, "trusted": false });
+    bob.core().ask::<AsItIs<Update>>(trust).await;
+    let asked = ada.mentions(&mut bob, "Can you look?").await;
+    bob.settles(&[&work(asked, "Look at the roof")]).await;
+    let card = bob.card().await;
+    ada.writes(&bob, "Are you there?", Some("human")).await;
+    let (later, _) = bob.read(&ada, "Are you there?").await;
+
+    // As if this were one that the Operator was not told of.
+    let journal = rusqlite::Connection::open(bob.desk.person.folder.path().join("data/journal.db")).unwrap();
+    journal.execute("INSERT INTO contact_chat_wakes VALUES (?1)", [later]).unwrap();
+    drop(journal);
+    bob.desk.person = bob.desk.person.renewed().await;
+    bob.core().subscribe(bob.operator).await;
+    bob.woken(&format!("(seq {later} through {later})")).await;
+    let told = bob.settles(&[&work(cleaned, "Clean the door"), &work(asked, "Look at the door")]).await;
+    holds(&told, &["mention: already used for a different plan", "mention: a different plan awaits the owner"]);
+    assert_eq!(bob.card().await.id, card.id);
+    bob.answer(&card, "accept").await;
+    bob.woken(&format!("Chat work for {} mention {asked}: started thread ", ada.id)).await;
 }

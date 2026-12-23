@@ -3,7 +3,7 @@
 use super::{
     Known,
     answers::bare,
-    find, machines, operator, relations,
+    copies, find, machines, operator, relations,
     requests::{self, Kept},
 };
 use crate::{
@@ -27,11 +27,16 @@ const FRESH: Duration = Duration::from_secs(6 * 60 * 60);
 /// How many conversations of an opened project the answer names.
 const NAMED: usize = 20;
 
-/// The conversation that asked hears what became of it, in a letter of its own core.
+/// The conversation that asked hears what became of it, in a letter of its own core. So does the machine that had this
+/// one ask.
 pub fn tell_asker(tx: &mut Tx, request: &Kept, threads: &[Contact]) -> Result<()> {
     let shown = &request.shown;
-    if shown.from.core_id != tx.app.keys.id {
-        return machines::tell_asker(tx, request, threads);
+    let is_own = shown.from.core_id == tx.app.keys.id;
+    if !is_own || request.relay.asked_by.is_some() {
+        machines::tell_asker(tx, request, threads)?;
+    }
+    if !is_own {
+        return Ok(());
     }
     let Some(asker) = shown.from.thread_id.thread().map(|id| tx.find::<Thread>(id)).transpose()?.flatten() else {
         return Ok(());
@@ -150,8 +155,14 @@ pub fn told(db: &Db, letter: &Letter) -> Result<bool> {
     Ok(request.is_some_and(|request| letter.contact.is_some() || request.own_end))
 }
 
-/// Whether it put the conversation that the letter is for in touch with another, which it still is.
+/// Whether it put the conversation that the letter is for in touch with another, which it still is, whichever machine of
+/// the group keeps that.
 pub fn made(db: &Db, letter: &Letter) -> Result<bool> {
     let Some(made) = of_letter(db, letter)?.and_then(|request| request.shown.relation) else { return Ok(false) };
-    Ok(relations::all(db)?.iter().any(|one| one.id == made.id && one.local.thread_id == letter.to.thread_id))
+    let to = &letter.to.thread_id;
+    if relations::all(db)?.iter().any(|one| one.id == made.id && one.local.thread_id == *to) {
+        return Ok(true);
+    }
+    let known = copies::met(db, &made.core_id)?;
+    Ok(known.is_some_and(|known| known.joined.iter().any(|one| one.id == made.id && one.thread_id == *to)))
 }
