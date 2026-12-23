@@ -263,7 +263,8 @@ fn a_model_pi_does_not_list_is_refused() {
 #[test]
 fn images_go_only_to_a_model_that_sees_them() {
     let mut talk = Talk::open(&session());
-    let image = Attachment::Image { mime_type: "image/png".into(), path: "a.png".into(), data: "AAAA".into() };
+    let image =
+        Attachment::Image { mime_type: "image/png".into(), path: "a.png".into(), data: "AAAA".into(), name: None };
     let with_image = || Command::Prompt(Prompt { attachments: vec![image.clone()], ..Prompt::default() });
     assert_eq!(talk.tell(with_image()).1, ["get_state"]);
     let (events, _) = talk.does("get_state", state("b", false));

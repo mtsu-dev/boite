@@ -77,6 +77,11 @@ pub fn launcher() -> Option<&'static str> {
     None
 }
 
+/// Every program finds them by itself.
+pub fn certificates() -> Option<String> {
+    None
+}
+
 /// What the launcher of another system says of itself.
 pub struct Report;
 

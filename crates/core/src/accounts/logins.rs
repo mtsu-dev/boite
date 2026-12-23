@@ -9,7 +9,7 @@ mod back;
 mod talk;
 
 use super::{
-    connect, linked, look, prepare,
+    connect, linked, look, prepare, scratch,
     standing::{standing, status},
 };
 use crate::{
@@ -202,6 +202,7 @@ fn start(app: &'static App, id: AccountId) -> Result<Done> {
         }
     };
     let env = env(&provider, login, Some(&folder));
+    let scratch = scratch(&provider.quirks, Some(&folder));
 
     let (orders, hears) = mpsc::unbounded_channel();
     let news = Login { account_id: id, state: Running, output: String::new(), url: None, exit_code: None };
@@ -209,7 +210,7 @@ fn start(app: &'static App, id: AccountId) -> Result<Done> {
     if logins.contains_key(&id) {
         return Err(running(&account));
     }
-    let mut errand = Errand::start(app, Spec { program: path, args, env, cwd: folder, ..Spec::default() })?;
+    let mut errand = Errand::start(app, Spec { program: path, args, env, cwd: folder, scratch, ..Spec::default() })?;
     logins.insert(id, Followed { news: news.clone(), orders, child: errand.id() });
     drop(logins);
     app.hub.lock().emit(&news);

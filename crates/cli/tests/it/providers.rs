@@ -355,3 +355,22 @@ async fn another_release_and_another_shared_file_give_another_list() {
     soon("the other program is asked", async || count() == 3).await;
     core.stop().await;
 }
+
+/// Windows starts many programs with a script, which would take the arguments apart.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_launcher_script_is_no_program_to_add() {
+    let folder = Folder::new();
+    let script = folder.path().join("bin").join("mine.cmd");
+    crate::core::write(folder.path(), "bin/mine.cmd", "@echo off\r\n");
+    let core = Core::start(&folder).await;
+    let asked = |command: &str| json!({ "name": "Mine", "command": command, "args": [], "env": {} });
+    let found = core.refused::<providers::AddLocal>(asked("mine")).await;
+    let why = format!("mine on PATH is the launcher script {}: enter the program it starts", script.display());
+    assert_eq!(found.message.to_lowercase(), why.to_lowercase());
+    assert_eq!(found.data.unwrap()["field"], "command");
+    let named = core.refused::<providers::AddLocal>(asked(&script.display().to_string())).await;
+    let why = format!("{} is a launcher script, which Boite cannot start without a shell", script.display());
+    assert_eq!(named.message, why);
+    core.stop().await;
+}

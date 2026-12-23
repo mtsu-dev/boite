@@ -11,7 +11,7 @@ use crate::{
 use api::{
     Time,
     accounts::{Account, AccountStatus},
-    providers::{Choice, Model},
+    providers::{Choice, resolve},
     team::{Config, ModelChoice, Models, ModelsParams, Profile, Unavailable},
     threads::Thread,
 };
@@ -46,10 +46,8 @@ fn catalog(view: &View, parent: &Thread) -> Result<Models> {
             known.unavailable.push(Unavailable { provider_id: provider.id.clone(), reason: reason.into() });
             continue;
         };
-        let is_current = |model: &Model| Some(&model.id) == parent.model.as_ref();
-        let is_named = |model: &Model| model.aliases.iter().any(|alias| Some(&alias.id) == parent.model.as_ref());
-        let own = listed.iter().find(|model| is_current(model)).or_else(|| listed.iter().find(|model| is_named(model)));
-        let own = own.filter(|_| parent.provider_id == provider.id).map(|model| model.id.clone());
+        let own = parent.model.as_ref().filter(|_| parent.provider_id == provider.id);
+        let own = own.and_then(|model| resolve(&listed, model)).map(|(model, _)| model.id.clone());
         for model in listed {
             let current = Some(&model.id) == own.as_ref();
             let group = if model.legacy { &mut known.older } else { &mut known.choices };
@@ -146,8 +144,8 @@ async fn read(app: &'static App, parent: &Thread, which: Which<'_>) -> Result<Ve
 pub fn levels(view: &View, thread: &Thread) -> Result<Vec<Choice>> {
     let provider = view.app.providers.get(&thread.provider_id)?;
     let listed = models::offered(view, &provider, thread.account_id)?.unwrap_or_default();
-    let own = listed.into_iter().find(|model| thread.model.as_ref() == Some(&model.id));
-    Ok(own.and_then(|model| model.effort).map(|effort| effort.levels).unwrap_or_default())
+    let own = thread.model.as_ref().and_then(|model| resolve(&listed, model));
+    Ok(own.and_then(|(model, _)| model.effort.clone()).map(|effort| effort.levels).unwrap_or_default())
 }
 
 pub fn label(choice: &ModelChoice) -> String {
@@ -157,12 +155,12 @@ pub fn label(choice: &ModelChoice) -> String {
 /// Refuses a model or an effort that an agent is known not to have.
 pub fn check(db: &Db, provider: &Provider, profile: &Profile) -> Result<()> {
     let Some(listed) = models::offered(db, provider, profile.account_id)? else { return Ok(()) };
-    let Some(model) = listed.into_iter().find(|model| model.id == profile.model) else {
+    let Some((model, _)) = resolve(&listed, &profile.model) else {
         refuse!("{} has no model {}.", provider.name, profile.model);
     };
-    let levels = model.effort.map(|effort| effort.levels).unwrap_or_default();
+    let mut levels = model.effort.iter().flat_map(|effort| &effort.levels);
     if let Some(effort) = &profile.effort
-        && !levels.iter().any(|level| level.id == *effort)
+        && !levels.any(|level| level.id == *effort)
     {
         refuse!("{} has no reasoning level {effort}.", model.name);
     }

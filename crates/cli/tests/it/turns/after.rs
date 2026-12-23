@@ -119,6 +119,7 @@ async fn work_that_ended_with_its_agent_is_looked_at_once() {
     core.turn(thread, quits).await;
     let (turn, told, label) = nth(&core, thread, 2).await;
     assert_eq!((turn.execution.operation, &*label), (Some(Operation::Resume), "Background work recovery"));
+    assert_eq!(turn.execution.background_recovery, Some(true));
     assert!(told.starts_with("Review the unfinished background work Boite reports."), "{told}");
     let answer = core.last_words(thread).await;
     let lost = "[Boite: Background work did not finish before the agent process exited: \"the build\". Check the work \

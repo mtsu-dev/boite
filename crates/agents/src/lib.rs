@@ -18,7 +18,9 @@ pub mod dsh;
 pub mod echo;
 mod event;
 mod hooks;
+mod look;
 pub mod muse;
+pub mod opencode;
 pub mod past;
 pub mod pi;
 pub mod protected;
@@ -31,6 +33,7 @@ use api::threads::PermissionMode;
 pub use command::{Attachment, Command, Prompt, Reply};
 pub use deeds::describe;
 pub use event::{About, Ask, Background, Cached, Event, Failure, Out, Outcome, PartEvent};
+pub use look::{Look, Seen, Step};
 pub use protected::Machine;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -89,6 +92,31 @@ pub trait Codec: Send {
     /// The longest side of a picture that it can be given, if there is one. A longer one is made smaller first.
     fn widest(&self) -> Option<u32> {
         None
+    }
+
+    /// How long the codec wants to wait before it is [woken](Codec::woken), for an agent that may answer otherwise later.
+    fn waits(&self) -> Option<Duration> {
+        None
+    }
+
+    fn woken(&mut self, out: &mut Out) {
+        let _ = out;
+    }
+
+    /// What the codec wants to know of the files the agent keeps, before it does anything else.
+    fn looks(&self) -> Option<Look> {
+        None
+    }
+
+    /// What was found there.
+    fn seen(&mut self, seen: Seen, out: &mut Out) {
+        let _ = (seen, out);
+    }
+
+    /// Asks the agent to end its turn here, between two calls, for a message that waits in the composer, unless it is in the
+    /// middle of something. Only for one that does not [steer](Codec::steers).
+    fn yields(&mut self, out: &mut Out) {
+        let _ = out;
     }
 
     /// Whether nothing more comes of the process: another one has the next prompt.

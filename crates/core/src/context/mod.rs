@@ -82,6 +82,19 @@ fn fit(name: &str, ability: &Ability, context: &mut ContextMode, dropped: &[Stri
         Tools::Listed(light) if context.tools.is_some() && !names_tools => {
             context.tools = Some(light.iter().map(ToString::to_string).collect());
         }
+        Tools::Named(names) => {
+            let Some(tools) = &mut context.tools else { return Ok(()) };
+            if !names_tools {
+                *tools = names.light.iter().map(ToString::to_string).collect();
+            } else if let Some(other) = tools.iter().find(|tool| !names.all.contains(&tool.as_str())) {
+                let all = names.all.join(", ");
+                refuse!("context.tools: {other} is not a {name} tool; expected some of {all}");
+            } else if tools.iter().any(|tool| names.together.contains(&tool.as_str())) {
+                let more = names.together.iter().filter(|tool| tools.iter().all(|kept| kept != *tool));
+                let more: Vec<_> = more.map(ToString::to_string).collect();
+                tools.extend(more);
+            }
+        }
         Tools::Optional | Tools::Fixed if names_tools => {
             refuse!("context.tools: {name} cannot start with only some of its tools")
         }
@@ -211,6 +224,67 @@ mod tests {
         ] {
             assert_eq!(of(ability, asked), expected);
         }
+    }
+
+    /// The agents of one protocol can do more or less, each by its own names.
+    #[test]
+    fn what_an_agent_leaves_out_is_its_own() {
+        let of = |id: &str, asked: Value| {
+            let name = match id {
+                "grok" => "Grok",
+                "antigravity" => "Antigravity",
+                _ => "OpenCode",
+            };
+            let (drops, tools) = (asked["drop"].clone(), !asked["tools"].is_null());
+            let mut context = read(from_value(asked).unwrap()).unwrap().unwrap();
+            let dropped: Vec<String> = from_value(drops).unwrap_or_default();
+            match fit(name, &Ability::acp(id, &[id.into()]), &mut context, &dropped, tools) {
+                Ok(()) => {
+                    let kept = [context.instructions, context.guides, context.mcp, context.hooks].map(u8::from);
+                    let tools = context.tools.map_or("-".into(), |tools| tools.join(" "));
+                    format!("{kept:?} {tools} partly {}", context.partly.join(" "))
+                }
+                Err(error) => error.problem().message,
+            }
+        };
+        let light = || json!("light");
+        for (id, asked, expected) in [
+            ("opencode", light(), "[0, 0, 0, 1] bash read edit write apply_patch glob grep partly instructions"),
+            ("opencode-v2", light(), "[0, 0, 0, 1] - partly instructions"),
+            (
+                "antigravity",
+                light(),
+                "[1, 0, 0, 1] run_command view_file create_file edit_file find_file search_directory list_directory \
+                 partly mcp",
+            ),
+            ("antigravity", json!("neutral"), "[1, 0, 0, 1] - partly mcp"),
+            ("grok", light(), "[1, 0, 1, 1] - partly "),
+            (
+                "opencode",
+                json!({ "preset": "neutral", "tools": ["read", "write"] }),
+                "[0, 0, 0, 0] read write edit apply_patch partly instructions",
+            ),
+            (
+                "opencode",
+                json!({ "drop": ["instructions"] }),
+                "context.instructions: OpenCode keeps its AGENTS.md files and the instructions its config names; on it, \
+                 drop only guides, mcp, hooks",
+            ),
+            (
+                "opencode-v2",
+                json!({ "tools": ["read"] }),
+                "context.tools: OpenCode cannot start with only some of its tools",
+            ),
+            (
+                "antigravity",
+                json!({ "drop": ["mcp"] }),
+                "context.mcp: Antigravity keeps the servers of its mcp_config.json; on it, drop only guides",
+            ),
+        ] {
+            assert_eq!(of(id, asked.clone()), expected, "{id} {asked}");
+        }
+        let other = of("antigravity", json!({ "tools": ["view_file", "invoke_subagent"] }));
+        assert!(other.starts_with("context.tools: invoke_subagent is not a Antigravity tool"), "{other}");
     }
 
     #[test]

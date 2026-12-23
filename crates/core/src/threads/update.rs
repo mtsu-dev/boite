@@ -23,14 +23,14 @@ use tokio::runtime::Handle;
 /// Has the agent list its models when one is chosen that nobody could check. It holds the client that chooses, as its
 /// picker would, and so its changes stay in their order.
 pub(super) fn learn(app: &'static App, asked: &mut UpdateParams) -> Result<()> {
-    let own = || app.read(|view| Ok(view.get::<Thread>(asked.thread_id)?.account_id));
-    let account = asked.account_id.map_or_else(own, Ok)?;
-    let pick = Pick {
-        model: asked.model.clone().flatten(),
-        effort: asked.effort.clone().flatten(),
-        speed: asked.speed.clone().flatten(),
-    };
-    Handle::current().block_on(selection::learn(app, account, &pick))
+    let (effort, speed) = (asked.effort.clone().flatten(), asked.speed.clone().flatten());
+    if asked.model.is_none() && effort.is_none() && speed.is_none() {
+        return Ok(());
+    }
+    let own = app.read(|view| view.get::<Thread>(asked.thread_id))?;
+    let account = asked.account_id.unwrap_or(own.account_id);
+    let model = asked.model.clone().unwrap_or_else(|| own.model.filter(|_| account == own.account_id));
+    Handle::current().block_on(selection::learn(app, account, &Pick { model, effort, speed }))
 }
 
 pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {

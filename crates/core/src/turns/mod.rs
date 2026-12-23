@@ -7,6 +7,7 @@ mod after;
 mod ahead;
 mod alone;
 mod begin;
+mod check;
 mod clock;
 mod compact;
 mod copies;
@@ -22,7 +23,7 @@ mod resets;
 mod restart;
 mod resume;
 mod run;
-mod session;
+pub mod session;
 mod stop;
 mod switched;
 mod warm;
@@ -32,8 +33,9 @@ use after::{review_loss, work_lost, work_replaced};
 pub use ahead::{Ahead, changed, show};
 pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, take_up_rest, wake};
 pub use begin::{begin_waiting, let_go, pump, says_loss};
+pub use check::{check, refusal};
 pub use clock::{rest, stand};
-pub use compact::{MARGIN, due as compact_if_full};
+pub use compact::{MARGIN, due as compact_if_full, in_words};
 pub use copies::{Copies, close as close_copies};
 pub use ends::{Again, End};
 pub use left::{can_come_back, moves, session as session_of};
@@ -61,8 +63,7 @@ use crate::{
     error::{Error, Result, refuse},
     goals,
     logs::story,
-    messages, mochis, moves, origin,
-    providers::models,
+    messages, moves, origin, providers,
     router::Routes,
     secrets::pastes,
     snooze,
@@ -75,7 +76,7 @@ use agents::{Command, Prompt};
 use api::{
     MessageId, ThreadId, Time, TurnId,
     composer::Choice,
-    messages::{Attachment, Head, Kind, MessageState, Part, Role, SentFrom},
+    messages::{Attachment, Head, MessageState, Part, Role, SentFrom},
     scheduler,
     threads::{Compact, Thread, ThreadStatus, TitleSource, TitleState},
     turns::{
@@ -84,6 +85,7 @@ use api::{
     },
 };
 use begin::{opening, prepare, started};
+use check::check_images;
 use serde_json::json;
 
 impl Row for Turn {
@@ -103,6 +105,7 @@ impl Row for Turn {
 pub fn routes(routes: &mut Routes) {
     routes.read::<scheduler::Get>(|view, _| schedule(view));
     let ready = |app, asked: &mut StartParams| {
+        providers::known(app, asked.thread_id)?;
         worktrees::present(app, asked.thread_id)?;
         settle(app, &mut asked.attachments, &asked.attachment_ids)?;
         contacts::check_files(app, asked.thread_id, &asked.attachments)
@@ -226,37 +229,6 @@ fn asked(tx: &mut Tx, thread: ThreadId, said: &str) -> Result<()> {
     tx.edit(thread, change).map(drop)
 }
 
-/// Refuses a turn that could not run.
-pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
-    // One that left is archived too, and nobody writes in it here if it is brought back.
-    moves::refuse_locked(thread)?;
-    if thread.archived {
-        refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to write in it.");
-    }
-    if thread.council_id.is_some() {
-        refuse!({ "threadId": thread.id }, "a council's salon runs no agent; post to it through council.post");
-    }
-    mochis::check_route(db, thread)?;
-    if seen.is_some_and(|seen| seen != thread.selection_version) {
-        refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
-    }
-    threads::refuse_accountless(db, thread)?;
-    contacts::refuse_turn(db, thread)?;
-    contacts::refuse_work(db, thread.id)?;
-    db.app.providers.get(&thread.provider_id)?.runnable().map(drop)
-}
-
-fn check_images(db: &Tx, thread: &Thread, sent: &[Attachment]) -> Result<()> {
-    if sent.iter().any(|attachment| attachment.kind == Kind::Image)
-        && let provider = db.app.providers.get(&thread.provider_id)?
-        && let account = db.get(thread.account_id)?
-        && let Some(blind) = models::blind(db, &provider, &account, (thread.model.as_deref(), &thread.cwd))?
-    {
-        refuse!("{blind} takes no images: send the prompt without them");
-    }
-    Ok(())
-}
-
 fn new_turn(thread: &Thread, now: Time, operation: Option<Operation>) -> Turn {
     Turn {
         id: TurnId::new(),
@@ -295,6 +267,9 @@ pub fn execution(thread: &Thread) -> Execution {
         automatic: None,
         defer_notification: None,
         opens_request: None,
+        background_recovery: None,
+        queued_input_session: None,
+        queued_input_interrupted: None,
     }
 }
 

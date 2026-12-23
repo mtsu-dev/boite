@@ -7,7 +7,7 @@ use super::{find, key_of, save};
 use crate::{
     attachments::by_id,
     error::{Error, Result, refuse},
-    goals, moves, origin,
+    files, goals, moves, origin,
     store::{Db, Tx},
     team, turns,
 };
@@ -20,7 +20,7 @@ use api::{
     threads::{Thread, ThreadStatus},
     turns::{Execution, RecoveryKind, RetryKind, StartParams, Turn, TurnStatus},
 };
-use std::fmt::Display;
+use std::{fmt::Display, path::PathBuf};
 
 /// In the words of `COMPACTION_FAILED` in `packages/contracts/src/composer.ts`, which the clients look for.
 const COMPACTION_FAILED: &str = "The compaction before this message failed; send it as is or compact again.";
@@ -273,6 +273,24 @@ pub fn join(tx: &mut Tx, turn: TurnId) -> Result<()> {
     remember(tx, turn.thread_id, &input.queued[..count], &turn.id.to_string())?;
     input.queued.drain(..count);
     save(tx, &mut record)
+}
+
+/// Whether the first prompts wait for the end of a turn, and could be told once it is over. One that could not says so
+/// at once, and the turn goes on.
+pub fn is_due(tx: &mut Tx, turn: TurnId) -> Result<bool> {
+    let turn = tx.get::<Turn>(turn)?;
+    let mut record = find(tx, key_of(turn.thread_id))?;
+    let is_asked = tx.get::<Thread>(turn.thread_id)?.status != ThreadStatus::Running;
+    let Some(first) = head(record.value.as_ref()).filter(|_| !is_asked) else { return Ok(false) };
+    let mut why = turns::refusal(tx, turn.thread_id, choice(first), &by_id(tx.app, tx, &first.attachments)?)?;
+    let cwd = PathBuf::from(tx.get::<Thread>(turn.thread_id)?.cwd);
+    if why.is_none() && !cwd.is_dir() {
+        why = Some(files::gone(turn.thread_id, &cwd).problem().message);
+    }
+    let (Some(why), Some(value)) = (why, &mut record.value) else { return Ok(true) };
+    blame(&mut value.input, &why, tx.now);
+    save(tx, &mut record)?;
+    Ok(false)
 }
 
 /// Sets a goal or a loop, which makes its own turns. Gives the conversation that has it.

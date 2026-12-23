@@ -46,9 +46,10 @@ pub fn needed(db: &Db, provider: &Provider) -> Result<String> {
     }
 }
 
-/// It would replace itself while it works.
+/// It would replace itself while it works, and looks for certificates as the server does.
 pub fn env() -> Env {
-    [("AGY_CLI_DISABLE_AUTO_UPDATE".into(), Some("true".into()))].into_iter().collect()
+    let trusts = host::certificates().map(|file| ("SSL_CERT_FILE".into(), Some(file)));
+    trusts.into_iter().chain([("AGY_CLI_DISABLE_AUTO_UPDATE".into(), Some("true".into()))]).collect()
 }
 
 /// Finds the program that a person wants to link. Only they do: it may be signed in as somebody else than they are.

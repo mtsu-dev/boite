@@ -11,6 +11,7 @@ use crate::{
     router::{Ctx, Routes},
     secrets::mask::Known,
     store::{Document, Tx},
+    team::{self, programs},
     turns::Run,
     veil::clean,
 };
@@ -25,8 +26,9 @@ use serde::{Deserialize, Serialize};
 
 /// How much of its command line a process keeps: enough to tell two of them apart.
 const LINE: usize = 400;
-/// How far apart, in milliseconds, two readings of one start may be: the clock of the machine was set in between.
-const DRIFT: u64 = 2000;
+/// How far apart, in milliseconds, two readings of one start may be: the clock of the machine was set in between, or the
+/// system counts from a second that it rounds.
+pub const DRIFT: u64 = 2000;
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<Get, _>(|Ctx { app, .. }, asked| async move {
@@ -93,6 +95,9 @@ pub fn follow(app: &'static App, thread: ThreadId, agent: &Measure) -> Result<Op
 pub fn note(tx: &mut Tx, thread: ThreadId, seen: &[Process]) -> Result<Trace> {
     let mut trace = Trace::of(tx, thread)?;
     let (started, exited) = trace.take(&tx.app.secrets.known, thread, seen, tx.now);
+    if started.iter().chain(&exited).any(programs::is_one) {
+        team::changed(tx, thread);
+    }
     if !(started.is_empty() && exited.is_empty()) {
         started.into_iter().for_each(|record| tx.emit(&Started(record)));
         exited.into_iter().for_each(|record| tx.emit(&Exited(record)));

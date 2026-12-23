@@ -291,7 +291,7 @@ impl Codec for Echo {
 
 /// What it says of an image it was given, with its name or without.
 fn seen(file: &Attachment, is_named: bool) -> Option<String> {
-    let Attachment::Image { mime_type, path, data } = file else { return None };
+    let Attachment::Image { mime_type, path, data, .. } = file else { return None };
     let bytes = data.trim_end_matches('=').len() * 3 / 4;
     let name = Path::new(path).file_name()?.to_string_lossy();
     // The core puts this before the name of a file it keeps.

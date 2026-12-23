@@ -19,6 +19,7 @@ impl Run {
     /// It has a prompt to work on.
     pub fn takes_up(&mut self, tx: &mut Tx, turn: Option<&Turn>) -> Result<()> {
         self.turn = turn.map(|turn| turn.id);
+        (self.yields, self.is_kept) = (false, false);
         self.account = turn.map(|turn| turn.execution.account_id).or(self.account);
         let Early { session, model } = take(&mut self.early);
         let session = session.map(|id| Event::Session { id, resume_at: None });

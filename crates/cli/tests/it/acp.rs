@@ -1,5 +1,16 @@
 //! The agents of the Agent Client Protocol: the real OpenCode, with a model on the [`Stage`].
 
+#[cfg(unix)]
+mod antigravity;
+#[cfg(unix)]
+mod fakes;
+#[cfg(unix)]
+mod native;
+#[cfg(unix)]
+mod plans;
+#[cfg(unix)]
+mod yields;
+
 use crate::{
     core::{Core, Folder, PATIENCE, tools, words},
     stage::{Line, Say, Stage, installed},
@@ -8,30 +19,37 @@ use api::{
     Empty, ThreadId, brain,
     messages::{self, Decision, Document, Part, ToolStatus},
     permissions, resources, threads,
-    turns::{self, TurnStatus},
+    turns::{self, Finished, TurnStatus},
 };
 use serde_json::json;
-use std::{fs, time::Duration};
+use std::{fs, process::Command, time::Duration};
 use tokio::time::timeout;
 
 /// OpenCode in a folder of its own, whose model is a [`Stage`].
 pub struct Scene {
     pub folder: Folder,
     pub stage: Stage,
+    provider: &'static str,
 }
 
 impl Scene {
-    /// `None` where the program is not installed. Its file asks for version 2, which this build finds on the `PATH`:
-    /// a script of that name starts the wanted one there, with the settings of the test.
+    /// `None` where the program is not installed. `opencode` is either version, each with an agent and a name of its own:
+    /// a script of that name starts it, with the settings of the test.
     pub async fn open(program: &str, script: impl IntoIterator<Item = Line>) -> Option<Self> {
         let real = installed(program)?;
         let (folder, stage) = (Folder::new(), Stage::open(script).await);
+        let version = Command::new(&real).arg("--version").env("HOME", folder.path()).output().unwrap().stdout;
+        let version = String::from_utf8(version).unwrap();
+        let is_first = version.split(|letter: char| !letter.is_ascii_digit()).find(|it| !it.is_empty()) == Some("1");
+        let (provider, name) = if is_first { ("opencode", "opencode") } else { ("opencode-v2", "opencode2") };
         fs::write(folder.path().join("project/notes.md"), "one\ntwo\n").unwrap();
         let model = |context: u32| {
             json!({ "name": "Stage", "reasoning": true, "tool_call": true,
                 "limit": { "context": context, "output": 8000 } })
         };
         let config = json!({
+            // It writes this line itself where it is missing, and a file that changed is read by a new process.
+            "$schema": "https://opencode.ai/config.json",
             "autoupdate": false,
             "permission": { "bash": "ask", "shell": "ask", "edit": "allow" },
             "model": "stage/one",
@@ -43,11 +61,14 @@ impl Scene {
                 "models": { "one": model(100_000), "two": model(50_000) },
             } },
         });
+        // In a file: what Boite has to tell it is in its environment.
+        let settings = if is_first { ".config/opencode" } else { ".config/opencode-v2/opencode" };
+        crate::core::write(folder.path(), &format!("{settings}/opencode.json"), config.to_string());
         // Version 1 would fill its new settings folder with 170 MB of packages.
         let offline = "OPENCODE_DISABLE_MODELS_FETCH=1 npm_config_registry=http://127.0.0.1:9";
-        let text = format!("export {offline} OPENCODE_CONFIG_CONTENT='{config}'\nexec '{}' \"$@\"", real.display());
-        crate::core::script(&folder.path().join("bin/opencode2"), &text);
-        Some(Self { folder, stage })
+        let text = format!("export {offline}\nexec '{}' \"$@\"", real.display());
+        crate::core::script(&folder.path().join("bin").join(name), &text);
+        Some(Self { folder, stage, provider })
     }
 
     pub async fn core(&self) -> Core {
@@ -62,7 +83,7 @@ impl Scene {
     }
 
     pub async fn thread(&self, core: &Core) -> ThreadId {
-        core.thread_with(&self.folder, "opencode-v2").await.id
+        core.thread_with(&self.folder, self.provider).await.id
     }
 }
 
@@ -163,8 +184,9 @@ async fn an_edit_shows_its_diff_and_a_refused_call_does_not_run() {
 /// The processes of the agent, without the programs it runs for a moment.
 async fn processes(core: &Core) -> Vec<u32> {
     let all = core.call::<resources::List>(Empty {}).await;
-    let is_agent =
-        |one: &&resources::ProcessRecord| one.command_line.as_ref().is_some_and(|line| line.contains(" acp"));
+    let is_agent = |one: &&resources::ProcessRecord| {
+        one.command_line.as_ref().is_some_and(|line| line.contains(" acp") || line.contains(" serve"))
+    };
     all.iter().flat_map(|row| &row.live).filter(is_agent).map(|one| one.pid).collect()
 }
 
@@ -271,6 +293,9 @@ async fn is_told_again(program: &str) {
     let mut core = scene.core().await;
     core.subscribe(thread).await;
     let turn = core.turn(thread, "more").await;
+    // It only says that something failed, which may be over the next time.
+    assert!(turn.error.is_some_and(|why| why.contains("The session is kept")));
+    let turn = core.turn(thread, "more").await;
     assert_eq!((turn.status, &turn.error), (TurnStatus::Done, &None));
     let heard = scene.stage.asked().pop().unwrap()["messages"].to_string();
     assert!(heard.contains("hello") && heard.contains("first") && heard.contains("more"), "{heard}");
@@ -322,13 +347,22 @@ async fn takes_more_words(program: &str) {
     hear(&mut core, "one two").await;
     core.steer(&turn, "in French").await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+    let is_second = scene.provider == "opencode-v2";
+    if !is_second {
+        assert_eq!(core.hear::<Finished>(|_| true).await.0.status, TurnStatus::Done);
+    }
     let said: Vec<_> = core.messages(thread).await.iter().map(|message| words(&message.parts)).collect();
-    assert_eq!(said, ["hello", "one two \n\nthree", "in French"]);
+    let all = if is_second {
+        vec!["hello", "one two \n\nthree", "in French"]
+    } else {
+        vec!["hello", "one two ", "in French", "three"]
+    };
+    assert_eq!(said, all);
     assert!(scene.stage.asked()[1]["messages"].to_string().contains("in French"));
     core.stop().await;
 }
 
-/// They wait for the end of the prompt, and are the next one.
+/// They wait for the end of the turn, and are the next one.
 #[tokio::test]
 async fn words_added_to_an_answer_come_after_it() {
     takes_more_words("opencode").await;

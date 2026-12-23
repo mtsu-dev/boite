@@ -261,7 +261,7 @@ pub fn read(db: &Db, which: &str, params: impl Params) -> Result<Part> {
     unpack(&head, body)
 }
 
-fn unpack<T: DeserializeOwned>(head: &str, body: Option<Vec<u8>>) -> Result<T> {
+pub fn unpack<T: DeserializeOwned>(head: &str, body: Option<Vec<u8>>) -> Result<T> {
     Ok(match body {
         Some(body) => serde_json::from_slice(&zstd::decode_all(&*body)?)?,
         None => serde_json::from_str(head)?,
@@ -297,15 +297,30 @@ pub fn ended(db: &Db, message: i64) -> Result<Vec<Tool>> {
     whole_calls(db, "messages.seq = ?1 AND head ->> 'status' IN ('done', 'error')", message)
 }
 
-/// The calls of a conversation that give work to an agent inside its agent or tell of one, whole, and their turns.
+/// A call that gives work to an agent inside its agent or tells of one, as the index `parts_native` says it.
+const NATIVE: &str = "head ->> 'type' = 'tool'
+    AND (lower(head ->> 'name') IN ('agent', 'task', 'subagent') OR head ->> 'nativeAgents' IS NOT NULL)";
+
+/// Whether this is one.
+pub fn is_native(call: &Tool) -> bool {
+    call.native_agents.is_some() || ["agent", "task", "subagent"].contains(&&*call.name.to_lowercase())
+}
+
+/// Those of a conversation, whole, and their turns.
 pub fn native_calls(db: &Db, thread: ThreadId) -> Result<Vec<(TurnId, Tool)>> {
-    // As the index `parts_native` says it.
-    let sql = "SELECT turn, head, body FROM parts JOIN messages ON message = messages.seq
-                WHERE thread = ?1 AND head ->> 'type' = 'tool'
-                  AND (lower(head ->> 'name') IN ('agent', 'task', 'subagent') OR head ->> 'nativeAgents' IS NOT NULL)
-                ORDER BY messages.seq, idx";
-    let found = db.all(sql, [thread], |row| Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?)))?;
+    let sql = format!(
+        "SELECT turn, head, body FROM parts JOIN messages ON message = messages.seq
+          WHERE thread = ?1 AND {NATIVE} ORDER BY messages.seq, idx"
+    );
+    let found = db.all(&sql, [thread], |row| Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?)))?;
     found.into_iter().map(|(turn, head, body)| Ok((turn, unpack(&head, body)?))).collect()
+}
+
+/// Whether a turn has some.
+pub fn has_native_calls(db: &Db, turn: TurnId) -> Result<bool> {
+    let sql =
+        format!("SELECT 1 FROM parts JOIN messages ON message = messages.seq WHERE turn = ?1 AND {NATIVE} LIMIT 1");
+    Ok(db.one::<i64>(&sql, [turn])?.is_some())
 }
 
 fn whole_calls(db: &Db, which: &str, id: impl ToSql) -> Result<Vec<Tool>> {

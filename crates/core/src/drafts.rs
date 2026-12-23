@@ -7,7 +7,7 @@ mod launch;
 mod queue;
 
 pub use launch::start;
-pub use queue::{join, next, pause, waits};
+pub use queue::{is_due, join, next, pause, waits};
 
 use crate::{
     attachments::{by_id, give_back, hold_all, in_background, receive},

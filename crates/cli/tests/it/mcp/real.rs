@@ -12,13 +12,18 @@ use api::{ThreadId, turns::TurnStatus};
 use serde_json::json;
 use std::fs;
 
-/// A real agent called the tool of the notes, and its model read what the tool said.
+/// A real agent called the tool of the notes, which it had started once, and its model read what the tool said.
 async fn has_read(core: &mut Core, folder: &Folder, stage: &Stage, thread: ThreadId) {
+    reads(core, stage, thread).await;
+    assert_eq!(log(folder), ["start", "call"]);
+}
+
+/// What the tool says reaches the model.
+async fn reads(core: &mut Core, stage: &Stage, thread: ThreadId) {
     core.change(thread, json!({ "permissionMode": "bypassPermissions" })).await;
     let turn = core.turn(thread, "What does the note say?").await;
     assert_eq!((turn.status, &turn.error), (TurnStatus::Done, &None));
     let heard = stage.asked().last().unwrap().to_string();
-    assert_eq!(log(folder), ["start", "call"], "{heard}");
     assert!(heard.contains("The note says 1789, from ") && !heard.contains(KEY), "{heard}");
 }
 
@@ -59,24 +64,21 @@ async fn codex_calls_a_tool() {
     has_read(&mut core, &set.folder, &set.stage, thread).await;
 }
 
-/// The program that is installed under a name calls a tool.
-async fn an_opencode_calls_a_tool(program: &str) {
-    // A version that only runs tools from a program of the model's does so with this call too.
-    let read = Say::Call("boite-managed-notes_read_note", json!({ "title": "one" }));
-    let script = [vec![read], vec![Say::Text("It says 1789.")]];
-    let Some(scene) = acp::Scene::open(program, script).await else { return };
+#[tokio::test]
+async fn opencode_calls_a_tool() {
+    // Version 1 has all the servers behind one tool. Version 2 finds the tools of each by itself, and calls them from a
+    // program. Each refuses the other's call.
+    let read = json!({ "server": "notes", "tool": "read_note", "arguments": { "title": "one" } });
+    let program = json!({ "code": r#"return await tools["boite-managed-notes"].read_note({ title: "one" })"# });
+    let calls = [vec![Say::Call("mcp_call", read)], vec![Say::Call("execute", program)]];
+    let script = calls.into_iter().chain([vec![Say::Text("It says 1789.")]]);
+    let Some(scene) = acp::Scene::open("opencode", script).await else { return };
     let mut core = scene.core().await;
     notes(&core, &scene.folder).await;
     let thread = scene.thread(&core).await;
-    has_read(&mut core, &scene.folder, &scene.stage, thread).await;
-}
-
-#[tokio::test]
-async fn opencode_calls_a_tool() {
-    an_opencode_calls_a_tool("opencode").await;
-}
-
-#[tokio::test]
-async fn opencode_2_calls_a_tool() {
-    an_opencode_calls_a_tool("opencode2").await;
+    reads(&mut core, &scene.stage, thread).await;
+    // Version 2 greets a server in a session that it leaves at once, then in the one it keeps.
+    let mut log = log(&scene.folder);
+    log.dedup();
+    assert_eq!(log, ["start", "call"]);
 }

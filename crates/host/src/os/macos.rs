@@ -33,6 +33,11 @@ pub fn launcher() -> Option<&'static str> {
     None
 }
 
+/// Every program finds them by itself.
+pub fn certificates() -> Option<String> {
+    None
+}
+
 /// The folder of a person's documents, where the system says that it is elsewhere than in `~/Documents`: it never does.
 pub fn documents() -> Option<PathBuf> {
     None

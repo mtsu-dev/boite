@@ -1,4 +1,4 @@
-//! How full the memory of an agent is, and how long its provider keeps it ready.
+//! How long the provider of an agent keeps its conversation ready.
 
 use super::Run;
 use crate::{error::Result, store::Tx, turns::left};

@@ -65,9 +65,9 @@ async fn a_prompt_that_waits_runs_under_the_permissions_of_its_moment() {
     core.stop().await;
 }
 
-/// OpenCode reads its permissions between two prompts only.
+/// OpenCode asks Boite, which answers by the mode of now.
 #[tokio::test]
-async fn an_agent_that_cannot_be_told_stops_and_goes_on_with_the_same_turn() {
+async fn opencode_takes_another_mode_in_the_middle_of_its_turn() {
     let input = json!({ "command": "echo out", "description": "Say out" });
     let script = [vec![Say::Text("I look. "), Say::Call(SHELL, input)], vec![Say::Text("three")]];
     let Some(scene) = Scene::open("opencode", script).await else { return };
@@ -80,13 +80,10 @@ async fn an_agent_that_cannot_be_told_stops_and_goes_on_with_the_same_turn() {
     assert_eq!((turn.status, turn.execution.permission_mode), (TurnStatus::Done, PermissionMode::Yolo));
     let said = core.messages(thread).await;
     let first = said[1].parts.iter().map(|part| part.read().unwrap()).collect();
-    assert_eq!(decisions(first), [(Some(Decision::Deny), Some(true))]);
-    assert_eq!(said.iter().map(|message| words(&message.parts)).collect::<Vec<_>>(), ["hello", "I look. ", "three"]);
+    assert_eq!(decisions(first), [(Some(Decision::Allow), None)]);
+    assert!(said.len() == 2 && words(&said[1].parts).ends_with("three"), "{said:?}");
     let asked = scene.stage.asked();
-    assert!(
-        asked.last().unwrap()["messages"].to_string().contains("The user set permission mode to yolo"),
-        "{asked:?}"
-    );
+    assert!(!asked.last().unwrap()["messages"].to_string().contains("set permission mode"), "{asked:?}");
     core.stop().await;
 }
 

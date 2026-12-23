@@ -45,8 +45,8 @@ use std::{
     time::Duration,
 };
 pub use system::{
-    Changes, FOLLOWS, METERS, Orphans, Tree, adapters, documents, fence, graphics, launcher, machine, share_memory,
-    start_key,
+    Changes, FOLLOWS, METERS, Orphans, Tree, adapters, certificates, documents, fence, graphics, launcher, machine,
+    share_memory, start_key,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

@@ -1,19 +1,19 @@
 //! The agents a conversation has without Boite: those its agent runs inside itself, as its calls tell of them, and
 //! those its commands started, as their processes do.
 
-use super::programs;
+use super::{changed, programs};
 use crate::{
     background,
     error::Result,
     messages,
-    processes::Trace,
-    store::{Db, Document},
+    processes::{DRIFT, Trace},
+    store::{Db, Document, Tx},
     turns::Run,
     words,
 };
 use api::{
     ThreadId, Time, TurnId,
-    messages::{NativeStatus, NativeUpdate, Tool, ToolStatus},
+    messages::{NativeStatus, NativeUpdate, Part, Tool, ToolStatus},
     resources::ProcessRecord,
     team::{Native, NativeSource},
     threads::BackgroundKind,
@@ -50,6 +50,24 @@ pub fn all(db: &Db, thread: ThreadId) -> Result<Vec<Native>> {
     }
     known.extend(processes(&Trace::of(db, thread)?.0, db.find::<Run>(thread)?.is_some()));
     Ok(known)
+}
+
+/// A part of a conversation was written: whoever looks at its agents looks again when it tells of one.
+pub fn heard(tx: &mut Tx, thread: ThreadId, turn: TurnId, part: &Part) {
+    if let Part::Tool(call) = part
+        && messages::is_native(call)
+        && !told(call, turn).is_empty()
+    {
+        changed(tx, thread);
+    }
+}
+
+/// A turn ended, and with it what is known of the agents that it started.
+pub fn turn_over(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    if messages::has_native_calls(tx, turn.id)? {
+        changed(tx, turn.thread_id);
+    }
+    Ok(())
 }
 
 /// Adds what is told of an agent to what was known of it.
@@ -136,12 +154,12 @@ fn text(value: &Value) -> Option<String> {
 fn processes(records: &[ProcessRecord], is_there: bool) -> Vec<Native> {
     let told = |record: &ProcessRecord| {
         let program = programs::read(record)?;
-        let parent = records.iter().find(|parent| Some(parent.pid) == record.parent_pid)?;
-        let was_there =
-            parent.started_at <= record.started_at && parent.exited_at.is_none_or(|at| at >= record.started_at);
-        if !was_there || programs::read(parent).is_some() {
-            return None;
-        }
+        let was_there = |parent: &&ProcessRecord| {
+            Some(parent.pid) == record.parent_pid
+                && parent.started_at.0 <= record.started_at.0 + DRIFT.cast_signed()
+                && parent.exited_at.is_none_or(|at| at >= record.started_at)
+        };
+        records.iter().find(was_there).filter(|parent| programs::read(parent).is_none())?;
         let status = match (record.exited_at, record.exit_code) {
             (None, _) if is_there => NativeStatus::Running,
             (None, _) | (Some(_), None) => NativeStatus::Unknown,
@@ -203,5 +221,9 @@ mod tests {
         assert!(status(&[record(3, 2, line), record(2, 0, line)], true).is_empty());
         let gone = ProcessRecord { exited_at: Some(Time(1)), ..shell() };
         assert!(status(&[record(2, 1, line), gone], true).is_empty());
+        // Its parent was written down by another clock than its own, or its number was given again.
+        let late = |by| ProcessRecord { started_at: Time(2 + DRIFT.cast_signed() + by), ..shell() };
+        assert_eq!(status(&[record(2, 1, line), late(0)], true), [Running]);
+        assert!(status(&[record(2, 1, line), late(1)], true).is_empty());
     }
 }

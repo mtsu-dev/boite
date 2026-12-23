@@ -852,6 +852,26 @@ merges.
   away (`team/programs.rs`). Boite shows how it does and can do nothing with it.
 - `policy::read` is asked at the door of every start, never kept: an
   administrator's edit counts at once.
+- OpenCode 2 is led through the server it has, not through its ACP mode, which
+  says nothing of what it leaves running, of a spent quota or of what its
+  subagents ask. The host starts `boite` in the place of the agent
+  (`core/src/opencode.rs`), which starts one server for the conversation and
+  tells what it says in the words of ACP. All it decides is in
+  `agents/src/opencode`, without a file, a process or a clock. A child that works
+  through the gateway has a database of its own (`opencode/apart.rs`): two
+  servers wait for each other on one.
+- What an ACP agent offers is kept with its account
+  (`providers/models/kept.rs`), so a conversation knows its models, levels and
+  modes before its first process.
+- `Session::stamp` is what an ACP agent reads only when it starts, its program and
+  the files of its models. When a person changed one outside Boite, the next
+  prompt has another process, unless this one left something running.
+- An agent that takes no words while it works ends its prompt between two calls
+  for the message that waits (`Codec::yields`), and gets it with the next prompt.
+- Antigravity writes more of its end in its own files than it says. The codec
+  asks (`Look`), and `turns/session/look.rs` reads.
+- The agents that an agent starts by itself are in `Tool::native_agents` of the
+  call, and `team/natives.rs` makes the list of the Team panel of them.
 
 ## The next Boite
 

@@ -136,10 +136,11 @@ pub fn keeps(protocol: Protocol, provider: &str, mode: PermissionMode) -> bool {
     }
 }
 
-/// Nothing outside of its project is shown for it. Where an agent that reads what it finds around it works: beside the
+/// Nothing outside of its project is shown for it, and it works in the mode and with the effort it was given or not at
+/// all. Where an agent that reads what it finds around it works: beside the
 /// project, in a folder with nothing in it.
 pub fn settle(protocol: Protocol, session: &mut Session) {
-    session.attaches = false;
+    (session.attaches, session.strict) = (false, true);
     if let (Protocol::Acp | Protocol::Muse, Some(held)) = (protocol, &session.protected) {
         session.cwd = Path::new(&held.folder).join("workspace").to_string_lossy().into_owned();
     }

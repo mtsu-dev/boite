@@ -165,6 +165,9 @@ pub struct Spec {
     /// It has none but those: what the host itself was started with can hold a key.
     pub alone: bool,
     pub cwd: String,
+    /// A folder of its own for what it unpacks, with what says so in its variables. It goes with the process.
+    #[serde(default)]
+    pub scratch: Option<String>,
     /// It has a terminal of this size rather than pipes. What it shows is its output, errors included.
     pub terminal: Option<Size>,
     /// Whose agent this is, which is then held to the [`Bounds`]. Any other child is one that a person started to see.

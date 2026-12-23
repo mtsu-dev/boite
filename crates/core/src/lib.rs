@@ -58,6 +58,7 @@ mod messages;
 mod mobiles;
 mod mochis;
 mod moves;
+pub mod opencode;
 mod origin;
 mod outside;
 mod panel;

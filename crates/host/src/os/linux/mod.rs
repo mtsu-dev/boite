@@ -55,6 +55,22 @@ pub fn launcher() -> Option<&'static str> {
     (is_beside && !is_set("BOITEOS_THREAD")).then_some("/usr/bin/os")
 }
 
+/// Where this machine keeps the certificates it trusts, for a program that brings its own library for them and looks
+/// where another system would have them. Nothing when a variable already says so.
+pub fn certificates() -> Option<String> {
+    if ["SSL_CERT_FILE", "SSL_CERT_DIR"].iter().any(|name| env::var_os(name).is_some()) {
+        return None;
+    }
+    let places = [
+        "/etc/ssl/certs/ca-bundle.crt",
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+        "/etc/ssl/cert.pem",
+    ];
+    let mut places = env::var("NIX_SSL_CERT_FILE").into_iter().chain(places.map(String::from));
+    places.find(|path| Path::new(path).is_absolute() && Path::new(path).exists())
+}
+
 /// Has the threads of this process share two pools of memory. The C library gives each thread one of its own, and
 /// every pool keeps the most it ever held: a core that has answered for a while would hold twice what it needs.
 pub fn share_memory() {

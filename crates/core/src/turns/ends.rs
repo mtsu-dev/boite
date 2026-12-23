@@ -41,6 +41,10 @@ pub enum End {
     Said(Outcome),
     /// It stopped to go on with the same turn, [under other permissions](live::follow).
     StartsOver,
+    /// It was to stop for a message that waits, and failed instead. That message comes next, whatever the reason.
+    GaveWay {
+        why: String,
+    },
     /// The agent is gone, for this reason.
     Cut {
         why: String,
@@ -101,9 +105,16 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
         End::Said(Outcome::Failed { why, message }) => match why {
             Failure::Busy if resume::wait_for_room(tx, &turn, &message)? => leave_open(tx, &turn),
             Failure::Lost if resume::tell_again(tx, &turn)? => leave_open(tx, &turn),
+            Failure::Unsure if was_unsure(tx, &turn, &message)? && resume::tell_again(tx, &turn)? => {
+                leave_open(tx, &turn)
+            }
             Failure::Limit { resets_at } => {
                 let resets_at = resets_at.map(api::Time).filter(|at| *at > tx.now);
                 limited::after_limit(tx, &turn, resets_at.or_else(|| resets::read(&message, tx.now)))?;
+                close(tx, turn, TurnStatus::Error, Some(message))
+            }
+            Failure::LimitFor { millis } => {
+                limited::after_limit(tx, &turn, Some(api::Time(tx.now.0 + millis)))?;
                 close(tx, turn, TurnStatus::Error, Some(message))
             }
             Failure::SignedOut => {
@@ -116,7 +127,7 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
                 };
                 close(tx, turn, TurnStatus::Error, Some(what))
             }
-            Failure::Busy | Failure::Lost | Failure::Full | Failure::Other => {
+            Failure::Busy | Failure::Lost | Failure::Unsure | Failure::Full | Failure::Other => {
                 let again = if why == Failure::Other { Again::AfterError } else { Again::IfAsked };
                 resume::after_cut(tx, &turn, again, &message)?;
                 let folder = tx.get::<Thread>(turn.thread_id)?.cwd;
@@ -124,6 +135,10 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
                 close(tx, turn, TurnStatus::Error, Some(full.unwrap_or(message)))
             }
         },
+        End::GaveWay { why } => {
+            resume::forget(tx, turn.thread_id)?;
+            close(tx, turn, TurnStatus::Error, Some(why))
+        }
         End::Cut { why, again } => {
             resume::after_cut(tx, &turn, again, &why)?;
             close(tx, turn, TurnStatus::Error, Some(why))
@@ -131,7 +146,17 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
     }
 }
 
-/// Whether a turn that is over left something to read. A stop is the doing of its person.
+/// Whether the turn before failed in the same words, up to the reason they give.
+fn was_unsure(tx: &Tx, turn: &Turn, message: &str) -> Result<bool> {
+    let last =
+        "WHERE thread = ?1 AND id <> ?2 AND data ->> 'startedAt' IS NOT NULL ORDER BY queued DESC, rowid DESC LIMIT 1";
+    let before = tx.rows::<Turn>(last, (turn.thread_id, turn.id))?.pop().and_then(|before| before.error);
+    let words = |message: &str| message.split(" (").next().map(str::to_string);
+    Ok(before.is_some_and(|before| words(&before) == words(message)))
+}
+
+/// Whether a turn that is over left something to read. A stop is the doing of its person, and making room is only
+/// housekeeping.
 fn left_something(turn: &Turn) -> bool {
     turn.status != TurnStatus::Stopped && !is_upkeep(turn)
 }
@@ -196,6 +221,7 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
     let (app, ended) = (tx.app, turn.clone());
     tx.live(move |_| _ = app.telemetry.count(&Fact::Turn(&ended)));
     browser::turn_ends(tx, turn.thread_id);
+    team::native::turn_over(tx, &turn)?;
     tx.emit(&Finished(turn.clone()));
 
     let rest = active(tx, thread)?;

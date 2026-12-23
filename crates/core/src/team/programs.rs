@@ -40,6 +40,11 @@ pub struct Program {
     pub effort: Option<String>,
 }
 
+/// Whether what becomes of this process is to be told to who looks at the agents of its conversation.
+pub fn is_one(record: &ProcessRecord) -> bool {
+    record.parent_pid.is_some() && read(record).is_some()
+}
+
 pub fn read(record: &ProcessRecord) -> Option<Program> {
     let line = split(record.command_line.as_deref()?);
     let (mut program, mut said) = (base(&record.exe), line.get(1..)?);

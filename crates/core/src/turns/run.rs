@@ -6,6 +6,7 @@
 mod measured;
 mod memory;
 mod named;
+mod over;
 mod parts;
 mod phase;
 mod requests;
@@ -13,27 +14,25 @@ mod writing;
 
 use super::{
     alone,
-    ends::{End, count, end, give_back},
-    last_begun, live,
-    resume::lose_session,
-    tell,
+    ends::{End, count, give_back},
+    last_begun, live, tell,
 };
 use crate::{
-    asks, background,
+    accounts, asks, background,
     error::{Result, log},
     files::place,
-    hooks, limits, processes,
+    hooks, limits,
+    logs::story,
     providers::models,
     store::{Row, Tx},
     tasks, threads, token,
 };
-use agents::{Ask, Cached, Codec, Command, Env, Event, Failure, Out, Outcome, Protocol, Reply, Session};
+use agents::{Ask, Cached, Codec, Command, Env, Event, Out, Protocol, Reply, Session};
 use api::{
     AccountId, ThreadId, Time, TurnId,
     accounts::Account,
-    branches::Checkpoint,
     messages::{Part, ToolStatus},
-    threads::{BackgroundEnd, BackgroundRecord, Context, Phase, Thread},
+    threads::{BackgroundRecord, Context, Phase, Thread},
     turns::{Turn, Usage},
 };
 use host::ChildId;
@@ -42,7 +41,7 @@ pub use phase::progress;
 use requests::Request;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{mem::take, path::Path};
+use std::{mem::replace, path::Path};
 use writing::Writing;
 
 #[derive(Serialize, Deserialize)]
@@ -75,6 +74,15 @@ pub struct Run {
     /// It was, so that it goes on with the same turn under another permission mode.
     #[serde(default)]
     pub starts_over: bool,
+    /// It was asked to stop where it is, for a message that waits.
+    #[serde(default)]
+    pub yields: bool,
+    /// It did, or said that it could not, and that message is about to come.
+    #[serde(default)]
+    pub is_kept: bool,
+    /// The last turn it stopped for one, all of which it was told.
+    #[serde(default)]
+    pub received: Option<TurnId>,
     /// The effort and the speed of the conversation when it last looked, in this turn.
     #[serde(default)]
     pub tuned: Option<(Option<String>, Option<String>)>,
@@ -103,10 +111,13 @@ pub struct Run {
     /// What it said of itself before anybody asked it something.
     #[serde(default)]
     early: Early,
-    /// The last call that ended while no other ran, as the clients name it: this is when an agent takes what is added to
-    /// its turn. The next call can have begun since.
+    /// The calls that just ended, as the clients name them.
     #[serde(skip)]
-    pub between: Option<String>,
+    pub ended: Vec<String>,
+    /// One of them ended while no other ran: this is when an agent takes what is added to its turn. The next call can
+    /// have begun since.
+    #[serde(skip)]
+    pub between: bool,
     /// It has started what nobody wants any more, or goes on as nobody wants it to: it is told to stop.
     #[serde(skip)]
     pub unwanted: bool,
@@ -149,7 +160,11 @@ impl Run {
             unsure: String::new(),
             seen: Time::now(),
             turn: None,
-            between: None,
+            ended: vec![],
+            between: false,
+            yields: false,
+            is_kept: false,
+            received: None,
             interrupted: false,
             starts_over: false,
             tuned: None,
@@ -177,7 +192,11 @@ impl Run {
         (protocol, session, env): (Protocol, Session, Env),
         out: &mut Out,
     ) -> bool {
-        let wanted = session.running();
+        let mut wanted = session.running();
+        if protocol == Protocol::Acp && !self.background.is_empty() {
+            // What it left running would go with it.
+            wanted.edition.clone_from(&self.session.edition);
+        }
         let is_near = protocol == self.protocol && hash(&env) == self.env;
         let takes =
             is_near && !codec.is_spent() && (wanted == self.session || codec.adapt(&self.session, &wanted, out));
@@ -234,11 +253,19 @@ impl Run {
             (Event::Late(usage), _) => self.last.map_or(Ok(()), |turn| count(tx, turn, Some(usage)).map(drop)),
             (Event::Context { tokens, window, breakdown }, _) => self.measured(tx, tokens, window, breakdown),
             (Event::Billed(sum), _) => self.billed(tx, sum),
+            (Event::Emptied, _) => self.shortened(tx, None, None),
+            (Event::Summed(summary), Some(_)) => self.summed(tx, summary),
+            (Event::CountsAnew, _) => accounts::counts_anew(tx, thread_id),
             // It is no part of an answer, and starts nothing.
             (Event::Part(part), None) if matches!(part.0, Part::Notice { .. }) => alone::note(tx, thread_id, part.0),
             (Event::Models(offered), _) => {
                 let account = self.its_account(tx)?;
                 account.map_or(Ok(()), |account| models::heard(tx, &account, offered, self.session.model.as_deref()))
+            }
+            (Event::Offers(known), _) => self.account.map_or(Ok(()), |account| models::learned(tx, account, known)),
+            (Event::Log(level, text), _) => {
+                story::about(thread_id, level, ("agents", "agent"), text, Value::Null);
+                Ok(())
             }
             (Event::Limits(used), _) => {
                 let account = self.its_account(tx)?;
@@ -276,6 +303,10 @@ impl Run {
             (Event::Withdraw(ask), _) => {
                 asks::withdraw(tx, thread_id, Some(&ask))?;
                 threads::count_asks(tx, thread_id)
+            }
+            (Event::StartsOver, _) => {
+                self.starts_over = !replace(&mut self.interrupted, true);
+                Ok(())
             }
             (Event::Progress { phase, detail }, _) => {
                 if phase == Phase::Thinking && self.is_answering() {
@@ -315,65 +346,5 @@ impl Run {
             return self.ask(tx, turn, ask);
         }
         tell(tx, self.thread, &Command::Answer { ask: ask.id, reply: Reply::Allow { always: false } })
-    }
-
-    /// The process has nothing more to say in this turn, whether it said so or not.
-    pub fn end(&mut self, tx: &mut Tx, turn: TurnId, how: End) -> Result<()> {
-        self.leave_calls(tx)?;
-        self.writing = None;
-        self.requests.clear();
-        self.show_context(tx)?;
-        self.keep_cache(tx)?;
-        let thread = tx.get::<Thread>(self.thread)?;
-        let is_here = thread.session_generation == self.generation;
-        let session = thread.session_id.filter(|_| is_here);
-        if let Some((entry, session_id)) = self.resume_at.take().zip(session) {
-            tx.edit(turn, |turn: &mut Turn| turn.checkpoint = Some(Checkpoint { session_id, entry }))?;
-        }
-        self.background.iter_mut().for_each(|left| left.checkpoint_turn_id = Some(turn));
-        // Whoever hears of this end asks what is left running.
-        tx.put(&*self)?;
-        if thread.archived {
-            background::cancel(tx, self.thread, &mut self.background)?;
-        }
-        // However an agent takes it, one that was told to stop has stopped. It may not have heard of it yet.
-        let untold = "SELECT 1 FROM commands WHERE thread = ?1 AND data = '\"Interrupt\"'";
-        let is_asked = tx.one::<i64>(untold, [self.thread])?.is_some();
-        let starts_over = take(&mut self.starts_over) && !is_asked;
-        if (self.interrupted || is_asked)
-            && !starts_over
-            && is_here
-            && let End::Said(Outcome::Failed { why: Failure::Lost, .. }) = how
-        {
-            lose_session(tx, self.thread)?;
-        }
-        let how = match how {
-            End::Said(Outcome::Done) => how,
-            _ if starts_over => End::StartsOver,
-            End::Said(Outcome::Failed { .. }) | End::Cut { .. } if self.interrupted || is_asked => {
-                End::Said(Outcome::Stopped)
-            }
-            how => how,
-        };
-        (self.turn, self.phase, self.interrupted, self.tuned) = (None, None, false, None);
-        self.last = Some(turn);
-        end(tx, turn, how, self.usage.take())
-    }
-
-    /// The process is over, and with it what it left running, what [else](Codec::lost) it had, and what it would have
-    /// started.
-    pub fn lose_work(&mut self, tx: &mut Tx, mut more: Vec<String>, why: BackgroundEnd) -> Result<()> {
-        more.extend(take(&mut self.jobs).iter().map(|job| format!("scheduled job: {job}")));
-        background::lose(tx, self.thread, &mut self.background, more, why)
-    }
-
-    /// The process is over.
-    pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-        if tx.one::<i64>("SELECT 1 FROM runs WHERE id = ?1", [thread])?.is_some() {
-            tx.remove::<Self>(thread)?;
-            processes::note(tx, thread, &[])?;
-            tx.then(|app| app.providers.ended.notify_waiters());
-        }
-        Ok(())
     }
 }

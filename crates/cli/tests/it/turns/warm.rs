@@ -35,8 +35,7 @@ impl Scene {
     async fn new(prompt: &str, more: Value) -> Self {
         let folder = Folder::new();
         // A word takes a moment, so that a ping can be met on its way.
-        let agent = [("BOITE_ECHO_PACE", "100".to_string()), ("BOITE_ECHO_MODELS", "small large".to_string())];
-        let mut core = Core::start_with(&folder, agent).await;
+        let mut core = Core::start_with(&folder, [("BOITE_ECHO_PACE", "100".to_string())]).await;
         only_echo(&core).await;
         core.keep_agents().await;
         core.set(json!({ "autoCompact": null, "cacheKeepalive": { "hours": 12 } })).await;
@@ -158,11 +157,13 @@ async fn a_result_takes_the_place_of_a_ping() {
 async fn a_change_of_model_waits_for_a_ping() {
     let mut scene = Scene::new(CACHED, json!({})).await;
     let thread = scene.thread;
-    let before = scene.core.row(thread).await.model;
+    let before = scene.core.row(thread).await.effort;
+    let asks = format!("{}{CACHED}", commands(["thread model --effort low"]));
     for is_cut in [true, false] {
-        scene.core.turn(thread, &format!("{}{CACHED}", commands(["thread model echo/large"]))).await;
+        scene.core.prompt(thread, &asks).await;
         // It is asked again after the ping that was cut, though the answer was for good.
         let card = scene.core.hear::<Asked>(|_| true).await.0;
+        scene.core.rests(thread).await;
         scene.ages();
         scene.fire().await;
         let is_ping = |Started(turn): &Started| turn.execution.operation == Some(Operation::Keepalive);
@@ -171,13 +172,13 @@ async fn a_change_of_model_waits_for_a_ping() {
         assert_eq!(open.iter().map(|question| question.id).collect::<Vec<_>>(), [card.id]);
         let given = json!({ "threadId": thread, "questionId": card.id, "optionIds": ["allow"] });
         scene.core.ask::<questions::Answer>(given).await;
-        assert_eq!(scene.core.row(thread).await.model, before);
+        assert_eq!(scene.core.row(thread).await.effort, before);
         if is_cut {
             scene.core.stop_turn(&ping).await;
-            assert_eq!(scene.core.row(thread).await.model, before);
+            assert_eq!(scene.core.row(thread).await.effort, before);
         } else {
             scene.core.finished(ping.id).await;
-            assert_eq!(scene.core.row(thread).await.model.as_deref(), Some("large"));
+            assert_eq!(scene.core.row(thread).await.effort.as_deref(), Some("low"));
         }
     }
     scene.core.stop().await;

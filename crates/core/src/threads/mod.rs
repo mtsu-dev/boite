@@ -133,7 +133,7 @@ fn list(view: &View, ListParams { project_id, include_archived }: ListParams) ->
 
 /// The slash commands an agent said it has.
 #[derive(Default, Serialize, Deserialize)]
-struct Slash(Vec<Command>);
+pub struct Slash(Vec<Command>);
 
 impl Document for Slash {
     const NAME: &'static str = "commands";
@@ -146,7 +146,8 @@ pub fn commands(db: &Db, thread: ThreadId) -> Result<Vec<Command>> {
 
 /// The agent says what it has now. Whoever has the conversation open hears only of a change.
 pub fn offers(tx: &mut Tx, thread_id: ThreadId, told: Vec<Command>) -> Result<()> {
-    if commands(tx, thread_id)? != told {
+    // One that has none said so all the same, the first time.
+    if commands(tx, thread_id)? != told || !Slash::is_there(tx, thread_id)? {
         let slash = Slash(told);
         slash.put(tx, thread_id)?;
         tx.emit(&CommandsChanged { thread_id, commands: slash.0 });

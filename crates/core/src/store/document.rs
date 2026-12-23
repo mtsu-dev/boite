@@ -25,6 +25,10 @@ pub trait Document: Default + Serialize + DeserializeOwned {
         tx.execute("DELETE FROM documents WHERE id = ?1", [name::<Self>(&id)]).map(drop)
     }
 
+    fn is_there(db: &Db, id: Self::Id) -> Result<bool> {
+        Ok(db.one::<i64>("SELECT 1 FROM documents WHERE id = ?1", [name::<Self>(&id)])?.is_some())
+    }
+
     /// All those that have one.
     fn ids(db: &Db) -> Result<Vec<Self::Id>>
     where

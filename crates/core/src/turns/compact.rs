@@ -8,12 +8,14 @@
 use super::{active, alone, check, copies, last_own, pump};
 use crate::{
     App, accounts,
-    error::{Error, Result, log},
+    error::{Error, Result, log, refuse},
     goals, letters,
     settings::{compaction, limit, settings},
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
+    threads::{Slash, commands},
     timers::{self, Timer},
 };
+use agents::Protocol;
 use api::{
     ThreadId, Time,
     settings::{AutoCompact, Moment},
@@ -25,6 +27,21 @@ use std::time::Duration;
 
 /// A person who goes on at once comes first.
 const PAUSE: Duration = Duration::from_secs(2);
+/// What an agent is asked for that has no `/compact`. The wishes of the person come after it.
+const SUMMARY: &str = "Boite is compacting this conversation. Your session ends after this answer: a new one starts \
+    from the summary you write now, followed by the messages that come after it. Do not call any tool and do not go on \
+    with the work.
+
+Write a detailed summary of the conversation so far, complete enough that the new session can continue without the \
+    earlier messages:
+1. The user's requests and intent, with every explicit instruction, constraint and preference, quoted where the wording \
+    matters.
+2. Key technical concepts, decisions taken and why.
+3. Files and code examined or changed, with their paths and the snippets the next steps need.
+4. Errors met and how they were fixed, and what the user corrected.
+5. What is done, what is left, the work in progress at this moment and the exact next step.
+
+Answer with the summary only.";
 /// What is left of the life of a cache when a conversation is compacted for it.
 pub const MARGIN: Duration = Duration::from_secs(60);
 /// Below this, there is nothing to gain at a moment that is only convenient.
@@ -42,7 +59,30 @@ pub fn compact(tx: &mut Tx, asked: CompactParams) -> Result<Turn> {
         let why = "this thread has no native session to compact: say something in it first";
         return Err(Error::Because(why.into(), json!({ "threadId": thread.id })));
     }
+    if needs_list(tx, &thread)? {
+        refuse!("this agent has not listed its commands yet");
+    }
     open(tx, thread.id, "Compact context", None)
+}
+
+fn speaks_acp(app: &App, thread: &Thread) -> bool {
+    app.providers.get(&thread.provider_id).is_ok_and(|provider| provider.protocol == Some(Protocol::Acp))
+}
+
+/// An agent of that protocol says which commands it has once its session is ready.
+fn needs_list(tx: &Tx, thread: &Thread) -> Result<bool> {
+    Ok(speaks_acp(tx.app, thread) && !Slash::is_there(tx, thread.id)?)
+}
+
+/// What to ask an agent for that listed its commands without `/compact`.
+pub fn in_words(app: &App, db: &Db, thread: &Thread) -> Result<Option<String>> {
+    if !speaks_acp(app, thread) || !Slash::is_there(db, thread.id)? {
+        return Ok(None);
+    }
+    let has_its_own = commands(db, thread.id)?.iter().any(|command| command.name == "compact");
+    let wishes = compaction(&settings(db)?, thread).compaction_summary;
+    let wishes = wishes.map(|wishes| format!("\n\nThe user's instructions for this summary:\n{wishes}"));
+    Ok((!has_its_own).then(|| SUMMARY.to_string() + &wishes.unwrap_or_default()))
 }
 
 fn open(tx: &mut Tx, thread: ThreadId, label: &str, automatic: Option<bool>) -> Result<Turn> {
@@ -90,6 +130,7 @@ pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
         Some(_) if copies::stands_in(tx, &thread)? => Ok(()),
         // The time of a copy that is none any more says nothing of a turn.
         Some(_) if when(tx, &thread)?.is_none_or(|at| at > tx.now) => Ok(()),
+        Some(_) if needs_list(tx, &thread)? => Ok(()),
         Some(_) => open(tx, id, "Automatic compaction", Some(true)).map(drop),
         None => Ok(()),
     }

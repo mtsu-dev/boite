@@ -2,7 +2,7 @@
 
 use super::agent::Agent;
 use crate::{
-    background,
+    App, background,
     error::Result,
     settings::settings,
     turns::{
@@ -10,8 +10,8 @@ use crate::{
         ends::{Again, End},
     },
 };
-use agents::Out;
-use api::threads::Thread;
+use agents::{Out, Protocol};
+use api::{ThreadId, threads::Thread};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -29,6 +29,8 @@ const LINGERS: Duration = background::GRACE;
 #[derive(Clone, Copy)]
 pub enum Due {
     Nothing,
+    /// The agent may answer otherwise by now.
+    Wake,
     /// The clients see how far its calls are.
     Show,
     /// It worked, nobody asked for more, and it has been kept ready long enough.
@@ -49,6 +51,7 @@ impl Agent {
         if self.closed {
             return Ok(());
         }
+        self.wake_at = self.codec.waits().map(|wait| self.wake_at.unwrap_or(now + wait));
         // A prompt waits for its word, or has a turn already.
         let is_unsure = self.codec.is_fit().is_none();
         let step = if is_unsure || self.run.turn.is_some() { self.codec.unanswered() } else { None };
@@ -56,10 +59,13 @@ impl Agent {
             self.opening = step.map(|(step, limit)| (step, now + limit));
         }
         if self.run.turn.is_some() {
-            (self.close_at, self.lingers) = (None, false);
+            (self.close_at, self.lingers, self.has_worked) = (None, false, true);
             if self.run.interrupted {
                 self.kill_at.get_or_insert(if self.codec.hears() { now + STOPS } else { now });
             }
+        } else if self.run.protocol == Protocol::Acp && self.codec.is_spent() {
+            // Nothing else ends what it left running.
+            self.close();
         } else {
             self.kill_at = None;
             let is_shown = self.app.ahead.lock().shows(self.run.thread);
@@ -80,10 +86,16 @@ impl Agent {
                     let warm = settings(view)?.warm_process_minutes.0;
                     Ok(if private { warm.max(ONLY_COPY) } else { warm })
                 })?;
-                let least =
-                    [(self.is_ahead, GRACE), (self.lingers, LINGERS)].map(|(is_it, least)| is_it.then_some(least));
+                let is_kept = self.is_ahead || self.run.is_kept;
+                let least = [(is_kept, GRACE), (self.lingers, LINGERS)].map(|(is_it, least)| is_it.then_some(least));
+                let least = least.into_iter().flatten().max();
                 let warm = Duration::from_secs(60 * u64::from(minutes));
-                self.close_at = Some(now + warm.max(least.into_iter().flatten().max().unwrap_or_default()));
+                if warm.is_zero() && least.is_none() && self.has_worked {
+                    // The next prompt is for another process, even one that comes right now.
+                    self.close();
+                    return Ok(());
+                }
+                self.close_at = Some(now + warm.max(least.unwrap_or_default()));
             }
         }
         Ok(())
@@ -96,6 +108,7 @@ impl Agent {
             (self.close_at, Due::Close),
             (gives_up, Due::GiveUp),
             (self.kill_at, Due::Kill),
+            (self.wake_at, Due::Wake),
         ];
         let first = dues.into_iter().filter_map(|(at, due)| Some((at?, due))).min_by_key(|(at, _)| *at);
         first.unwrap_or((Instant::now() + Duration::from_secs(3600), Due::Nothing))
@@ -104,6 +117,10 @@ impl Agent {
     pub fn act(&mut self, due: Due) -> Result<()> {
         match due {
             Due::Nothing => {}
+            Due::Wake => {
+                self.wake_at = None;
+                self.wake()?;
+            }
             Due::Show => {
                 self.show_at = None;
                 self.app.write(|tx| self.run.show(tx))?;
@@ -112,7 +129,12 @@ impl Agent {
                 // A prompt of this very moment still finds it ready.
                 self.hand_over()?;
                 if self.run.turn.is_none() {
-                    self.close();
+                    if is_held(self.app, self.run.thread)? {
+                        // Its bell rings once the prompt can go.
+                        self.close_at = None;
+                    } else {
+                        self.close();
+                    }
                 }
             }
             Due::GiveUp => {
@@ -145,4 +167,10 @@ impl Agent {
         }
         Ok(())
     }
+}
+
+/// Whether a prompt is on its way to the agent, and waits for its folder or for the copy of its files.
+fn is_held(app: &'static App, thread: ThreadId) -> Result<bool> {
+    let held = "SELECT 1 FROM commands WHERE thread = ?1 AND held IS NOT NULL LIMIT 1";
+    app.read(|view| Ok(view.one::<i64>(held, [thread])?.is_some()))
 }

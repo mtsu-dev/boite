@@ -19,7 +19,7 @@ mod settled;
 mod shared;
 
 use crate::{
-    core::{Core, Folder, script},
+    core::{Core, Folder},
     group::{AsItIs, join},
 };
 use api::{

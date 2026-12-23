@@ -89,7 +89,8 @@ fn a_level_is_for_the_model_that_an_extension_picked() {
     assert_eq!(talk.tell(prompt("go")).1, ["prompt"], "this one has no levels");
     talk.does("prompt", json!({}));
     talk.hear(picked("b", "off"));
-    let image = Attachment::Image { mime_type: "image/png".into(), path: "/i.png".into(), data: "AA==".into() };
+    let image =
+        Attachment::Image { mime_type: "image/png".into(), path: "/i.png".into(), data: "AA==".into(), name: None };
     let more = Command::Steer(Prompt { text: "look".into(), attachments: vec![image], ..Prompt::default() });
     assert_eq!(talk.tell(more).1, [""; 0], "nobody knows yet whether it sees images");
     talk.hear(settled());

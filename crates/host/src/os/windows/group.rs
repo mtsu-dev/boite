@@ -202,8 +202,8 @@ impl Everyone {
 }
 
 fn end(job: &OwnedHandle) {
-    // SAFETY: the job is open.
-    unsafe { TerminateJobObject(job.as_raw_handle(), 1) };
+    // SAFETY: the job is open. Every process gets the code of one that was ended, not of one that failed.
+    unsafe { TerminateJobObject(job.as_raw_handle(), 9) };
 }
 
 /// What only this process keeps in memory.

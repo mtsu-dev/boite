@@ -194,11 +194,13 @@ pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     }
     if is_ping(turn) {
         // Whatever else it said would be new to the cache, and is for a turn that somebody reads.
-        let text = messages::prompt(tx, turn.id)?.0;
+        let text = messages::prompt(tx, turn.id, None)?.0;
         return Ok(Command::Prompt(Prompt { text, ..Prompt::default() }));
     }
     moves::begun(tx, turn)?;
-    let (said, attachments) = messages::prompt(tx, turn.id)?;
+    let received = "SELECT data ->> 'received' FROM runs WHERE id = ?1";
+    let received = tx.one::<Option<TurnId>>(received, [turn.thread_id])?.flatten();
+    let (said, attachments) = messages::prompt(tx, turn.id, received)?;
     let text = if messages::is_command(&said) { said } else { guide::before(tx, turn, &said)? };
     let wordless = messages::prompt_of(tx, turn.id)?.0.trim().is_empty();
     Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx.app, tx, attachments)?, wordless, added: None }))

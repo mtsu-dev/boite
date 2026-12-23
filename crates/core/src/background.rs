@@ -399,5 +399,6 @@ fn tell(tx: &mut Tx, thread_id: ThreadId, running: &[BackgroundRecord]) -> Resul
     let tasks = running.iter().map(|record| record.task.clone()).collect();
     let history = [ended(tx, thread_id)?, running.to_vec()].concat();
     tx.emit(&BackgroundChanged { thread_id, tasks, history });
+    team::changed(tx, thread_id);
     Ok(())
 }

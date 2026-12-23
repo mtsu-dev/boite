@@ -253,6 +253,9 @@ impl Provider {
         let own = self.profile.isolation.iter().filter_map(|(name, value)| {
             Some((name.clone(), Some(self.places.fill(&value.replace("{isolationDir}", folder?))?)))
         });
-        unset.chain(shared).chain(own).collect()
+        // The server of Antigravity brings a Python that looks for them in one place.
+        let trusts = self.is("antigravity").then(host::certificates).flatten();
+        let trusts = trusts.map(|file| ("SSL_CERT_FILE".into(), Some(file)));
+        trusts.into_iter().chain(unset).chain(shared).chain(own).collect()
     }
 }

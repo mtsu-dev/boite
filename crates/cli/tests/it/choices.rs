@@ -75,7 +75,9 @@ async fn a_conversation_works_inside_its_project() {
     write(Path::new(&thread.cwd), "src/main.ts", "");
     let inside = core.ask::<Create>(like(&thread, &json!({ "cwd": "src" }))).await.read().unwrap();
     assert_eq!(Path::new(&inside.cwd), Path::new(&thread.cwd).join("src"));
-    for cwd in [".", "..", "nowhere", "src/main.ts"] {
+    let at_its_root = core.ask::<Create>(like(&thread, &json!({ "cwd": thread.cwd }))).await.read().unwrap();
+    assert_eq!(at_its_root.cwd, thread.cwd);
+    for cwd in ["..", "nowhere", "src/main.ts"] {
         let refused = core.refused::<Create>(like(&thread, &json!({ "cwd": cwd }))).await;
         let data = refused.data.unwrap();
         assert_eq!((refused.code, &data["field"], &data["cwd"]), (code::REFUSED, &json!("cwd"), &json!(cwd)));

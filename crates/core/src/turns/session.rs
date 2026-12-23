@@ -6,6 +6,7 @@
 
 pub(super) mod agent;
 mod due;
+pub mod look;
 mod over;
 
 use super::{
@@ -17,18 +18,18 @@ use super::{
     running, stop_all, work_lost,
 };
 use crate::{
-    App, accounts, background,
+    App, accounts, attachments, background,
     error::{Error, Result, log},
-    guide, mcp, mochis, protected,
-    providers::{claude, codex, dsh, pi},
+    guide, mcp, messages, mochis, opencode, protected,
+    providers::{acp, claude, codex, dsh, pi},
     server::Ending,
     store::{Db, Tx},
 };
 use agent::Agent;
-use agents::{Env, Protocol, Session};
+use agents::{Command, Env, Prompt, Protocol, Session};
 use anyhow::anyhow;
 use api::{
-    ThreadId,
+    ThreadId, TurnId,
     accounts::Account,
     threads::{BackgroundEnd, Thread},
     turns::TurnStatus,
@@ -217,7 +218,7 @@ pub(super) fn wanted(app: &'static App, db: &Db, thread: ThreadId) -> Result<(Pr
     let account = db.get::<Account>(execution.account_id)?;
     let (private, instructions) = (thread.is_private(), guide::instructions(app, db, &thread)?);
     let (servers, mochi) = (mcp::entries(app, db, &thread)?, mochis::works_in(db, &thread)?);
-    let session = Session {
+    let mut session = Session {
         cwd: thread.cwd.clone(),
         model: execution.model,
         effort: execution.effort,
@@ -232,19 +233,25 @@ pub(super) fn wanted(app: &'static App, db: &Db, thread: ThreadId) -> Result<(Pr
         servers,
         ..Session::default()
     };
+    let provider = app.providers.get(&account.provider_id)?;
+    if provider.protocol == Some(Protocol::Acp) {
+        // Before what leads it, which reads its rules.
+        acp::complete(app, db, &thread, &mut session)?;
+    }
     let (protocol, mut session, mut env) = accounts::outfit(app, db, &account, session)?;
     session.servers.extend(mcp::own::entries(app, protocol, &session));
     match protocol {
         Protocol::Claude => claude::complete(db, &thread, &mut session)?,
         Protocol::Codex => {
-            codex::complete(db, &*app.providers.get(&account.provider_id)?, &thread, &mut session, &mut env)?;
+            codex::complete(db, &provider, &thread, &mut session, &mut env)?;
         }
         Protocol::Pi => pi::complete(app, db, &thread, &account, &mut session)?,
         Protocol::Dsh => {
-            dsh::complete(app, db, &*app.providers.get(&account.provider_id)?, &thread, &mut session)?;
+            dsh::complete(app, db, &provider, &thread, &mut session)?;
         }
-        Protocol::Muse => session.release = app.providers.get(&account.provider_id)?.version().map(Into::into),
-        _ => {}
+        Protocol::Muse => session.release = provider.version().map(Into::into),
+        Protocol::Acp if provider.id == "opencode-v2" => opencode::set_apart(db, &thread, &session, &mut env)?,
+        Protocol::Acp | Protocol::Echo => {}
     }
     // The last word: one that is held in has nothing of all that.
     protected::hold(app, db, &mut session, protocol, &thread)?;
@@ -258,6 +265,27 @@ fn retell(tx: &mut Tx, thread: ThreadId, place: i64) -> Result<()> {
     if let Some(turn) = active(tx, thread)?.into_iter().next() {
         let told = serde_json::to_string(&opening(tx, &turn)?)?;
         tx.execute("UPDATE commands SET data = ?2 WHERE seq = ?1", (place, told))?;
+    }
+    Ok(())
+}
+
+/// The agent that had received a turn it stopped for the next prompt is gone, and the one that takes this prompt, the
+/// command at `place`, may not find that turn in its conversation. It is told of it again.
+fn remind(tx: &mut Tx, thread: ThreadId, place: i64) -> Result<()> {
+    let received = "SELECT id FROM turns WHERE thread = ?1 AND data ->> '$.execution.queuedInputSession' IS NOT NULL
+                    ORDER BY queued DESC, rowid DESC LIMIT 1";
+    let Some(received) = tx.one::<TurnId>(received, [thread])? else { return Ok(()) };
+    let Some(turn) = active(tx, thread)?.into_iter().next() else { return Ok(()) };
+    let told = tx.one::<String>("SELECT data FROM commands WHERE seq = ?1", [place])?.unwrap_or_default();
+    let Command::Prompt(prompt) = serde_json::from_str(&told)? else { return Ok(()) };
+    let ((short, _), (whole, files)) =
+        (messages::prompt(tx, turn.id, Some(received))?, messages::prompt(tx, turn.id, None)?);
+    // It was written for no agent in particular, and tells it already.
+    let is_told = short == whole || prompt.text.ends_with(&*whole);
+    if let Some(start) = prompt.text.strip_suffix(&*short).filter(|_| !is_told) {
+        let attachments = attachments::for_agent(tx.app, tx, files)?;
+        let told = Command::Prompt(Prompt { text: format!("{start}{whole}"), attachments, ..prompt });
+        tx.execute("UPDATE commands SET data = ?2 WHERE seq = ?1", (place, serde_json::to_string(&told)?))?;
     }
     Ok(())
 }

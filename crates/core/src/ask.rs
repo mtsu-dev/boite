@@ -8,6 +8,7 @@ use crate::{
     errand::{Errand, Said},
     error::{Error, Result, refuse},
     gateway,
+    turns::session::look::look,
 };
 use agents::{Codec, Command, Env, Event, Launch, Out, Outcome, Prompt, Protocol, Session};
 use api::{AccountId, accounts::Account};
@@ -77,7 +78,9 @@ fn launch(
     (protocol, session, own): (Protocol, Session, Env),
 ) -> Result<(Protocol, Session, Errand)> {
     let Launch { program, args, env, .. } = protocol.launch(&session);
-    let spec = Spec { program, args, env: [env, own].concat(), cwd: session.cwd.clone(), ..Spec::default() };
+    let scratch = accounts::scratch(&session.quirks, session.home.as_deref());
+    let env = [env, own].concat();
+    let spec = Spec { program, args, env, cwd: session.cwd.clone(), scratch, ..Spec::default() };
     let mut errand = Errand::with(app, account.id, spec)?;
     // It renews a login as it starts, and may have answered before that is done.
     errand.may_finish((protocol == Protocol::Claude).then_some(GOODBYE));
@@ -130,16 +133,27 @@ impl Apart {
             if let Some(event) = self.said.pop_front() {
                 return Ok(event);
             }
-            let awaited = self.codec.unanswered();
+            if let Some(wanted) = self.codec.looks() {
+                self.codec.seen(look(self.session.home.as_deref(), &wanted), &mut self.out);
+                continue;
+            }
+            let (wait, awaited) = (self.codec.waits(), self.codec.unanswered());
             let limit = awaited.as_ref().map_or(Duration::MAX, |(_, limit)| *limit);
-            let said = match timeout(limit, self.agent.next()).await {
+            let said = match timeout(limit.min(wait.unwrap_or(Duration::MAX)), self.agent.next()).await {
                 Ok(said) => said,
+                Err(_) if wait.is_some_and(|wait| wait <= limit) => {
+                    self.codec.woken(&mut self.out);
+                    continue;
+                }
                 Err(_) if self.codec.late(&mut self.out) => continue,
                 Err(_) => refuse!("{}.", awaited.map(|(what, _)| what).unwrap_or_default()),
             };
             match said {
                 Said::Line(line) => self.codec.line(&line, &mut self.out),
                 Said::Complaint(line) => self.complaint = line,
+                Said::Ended { code: Some(code) } if !self.complaint.is_empty() => {
+                    refuse!("{} exited with code {code}: {}", self.name, self.complaint)
+                }
                 Said::Ended { .. } => refuse!("{} ended before it answered. {}", self.name, self.complaint),
             }
         }

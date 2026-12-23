@@ -9,6 +9,7 @@ use crate::{
     secrets::mask::{Known, Mask},
     steps,
     store::{Db, Tx},
+    team::native,
     titles,
     turns::alone,
     words,
@@ -141,6 +142,7 @@ impl Run {
     fn step(&self, tx: &mut Tx, message: MessageId, index: usize, part: &Part) {
         if let Some(turn) = self.turn {
             steps::tell(tx, self.thread, turn, message, index, part);
+            native::heard(tx, self.thread, turn, part);
         }
     }
 
@@ -194,6 +196,7 @@ impl Run {
         let now = tx.now;
         let id = tool.tool_id.clone();
         let writing = self.writing(tx)?;
+        let is_new_end = writing.calls.get(&id).is_none_or(|call| call.running.is_some());
         let place = match writing.calls.get(&id) {
             Some(call) => {
                 tool.started_at = tool.started_at.or(call.since);
@@ -224,8 +227,13 @@ impl Run {
         let writing = self.writing(tx)?;
         writing.unseen.remove(&id);
         writing.calls.insert(id, Call::new(place, since, runs.then_some(tool)));
-        if !runs && writing.calls.values().all(|call| call.running.is_none()) {
-            self.between = Some(format!("{}:{}", writing.id, place.index));
+        let (message, rests) = (writing.id, writing.calls.values().all(|call| call.running.is_none()));
+        if !runs {
+            self.between |= rests;
+            // One that ended already can have more to say.
+            if is_new_end {
+                self.ended.push(format!("{message}:{}", place.index));
+            }
         }
         Ok(())
     }

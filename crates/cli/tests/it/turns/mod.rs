@@ -148,7 +148,7 @@ async fn a_used_up_plan_is_waited_for() {
     let limited = core.row(thread.id).await;
     let (retry, recovery) = (limited.retry.unwrap(), limited.recovery.unwrap());
     assert_eq!((retry.kind, recovery.kind), (RetryKind::UsageLimit, RecoveryKind::UsageLimit));
-    assert_eq!(retry.resets_at, recovery.resets_at);
+    assert_eq!(Some(retry.resets_at), recovery.resets_at);
 
     core.stop().await;
     wind(&folder);

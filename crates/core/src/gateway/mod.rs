@@ -211,6 +211,11 @@ fn way(proxy: Option<&SubscriptionProxy>, provider: &Provider) -> Option<Way> {
 }
 
 impl Address {
+    /// How the names begin of the models that it adds to those of an agent.
+    pub fn prefix(&self) -> String {
+        format!("{}/", self.id())
+    }
+
     /// Its name in a configuration.
     fn id(&self) -> &'static str {
         match self.kind {

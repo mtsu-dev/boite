@@ -5,6 +5,7 @@ use api::{
     threads::{self, PermissionMode},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// What an agent is started with.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -13,6 +14,10 @@ pub struct Session {
     /// The agent's executable, and the arguments its file asks for.
     pub program: String,
     pub args: Vec<String>,
+    /// What people call it, for what is said of it.
+    pub called: String,
+    /// What its provider's file says it does in a way of its own.
+    pub quirks: Vec<String>,
     /// The version of that, for an agent that is started otherwise from one on, and once it is known.
     pub release: Option<String>,
     pub cwd: String,
@@ -33,6 +38,8 @@ pub struct Session {
     pub bare: bool,
     /// It is not to write down what is said, so no other process can go on with it. Not every agent can be asked that.
     pub private: bool,
+    /// It is only asked what it offers: no prompt comes, and it chooses nothing but the model whose levels are wanted.
+    pub look: bool,
     /// What of its own it starts with, when that is not everything.
     pub context: Option<ContextMode>,
     /// It works for a mochi, from the brain of that one: nothing that the person set up for their own conversations
@@ -40,6 +47,17 @@ pub struct Session {
     pub mochi: bool,
     /// The MCP servers it has through Boite.
     pub servers: Vec<Server>,
+    /// What an earlier conversation of the account said that the agent offers, as [`Event::Offers`](crate::Event::Offers)
+    /// told it.
+    pub known: Value,
+    /// How the names of the models begin that Boite adds to those the agent knows. It takes them without listing them.
+    pub added: Option<String>,
+    /// What the conversation to go on with cost so far in dollars, as far as the journal knows.
+    pub spent: Option<f64>,
+    /// What to ask for in the place of `/compact`, for an agent that has none.
+    pub summary: Option<String>,
+    /// It has to work in the very permission mode that is asked for, or not at all.
+    pub strict: bool,
     /// What to call the conversation, when it begins and its agent lets Boite name it.
     pub name: Option<String>,
     /// The folder such an agent writes this conversation in, and the one for [what it starts with](Launch::files).
@@ -95,7 +113,7 @@ pub struct Compaction {
 impl Compaction {
     /// The rules as an addition of Boite to an agent reads them. The rest are the choices of Boite: when the copy that
     /// is summed up is taken, how much may come after it, and how often and how long that is tried.
-    pub fn told(&self) -> serde_json::Value {
+    pub fn told(&self) -> Value {
         let ratios = serde_json::json!({ "startRatio": 0.8, "minTokens": 64_000, "tailTokens": 30_000,
             "tailShare": 0.25, "maxFailures": 2, "timeoutMs": 300_000 });
         let mut told = serde_json::json!({ "tokens": self.tokens, "background": self.background, "ratios": ratios });

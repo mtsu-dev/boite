@@ -6,14 +6,15 @@ mod traffic;
 use crate::{
     frame::{self, ChildId, Exit, Load, Measure, News, Order, Process, Spec, Status, VERSION},
     os::{self, Group, Moved, Started, Table, Usage},
+    remove_folder,
 };
 use anyhow::{Result, ensure};
 use bytes::Bytes;
 use child::{Child, feed, follow};
 use std::{
-    collections::{HashMap, VecDeque},
-    env,
-    path::Path,
+    collections::{HashMap, HashSet, VecDeque},
+    env, fs, mem,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -50,7 +51,16 @@ pub async fn run(dir: &Path) -> Result<()> {
     let (tell, mut notes) = mpsc::unbounded_channel();
     let keeper = os::Keeper::new(move |news| drop(tell.send(news)))?;
     let last = Instant::now();
-    let mut host = Host { children: HashMap::new(), core: None, cores: 0, last, stopping: false, events, keeper };
+    let mut host = Host {
+        children: HashMap::new(),
+        swept: HashSet::new(),
+        core: None,
+        cores: 0,
+        last,
+        stopping: false,
+        events,
+        keeper,
+    };
     // The core that started it is waiting to connect.
     host.connect(tokio::time::timeout(Duration::from_secs(10), listener.accept()).await??);
     while host.is_needed() {
@@ -96,8 +106,20 @@ struct Seen {
 /// News for the core with its body, and the room it takes until it is sent.
 type Letter = (News, Bytes, Option<OwnedSemaphorePermit>);
 
+/// The folder where a program unpacks, removed once this is dropped.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let folder = mem::take(&mut self.0);
+        spawn_blocking(move || remove_folder(&folder));
+    }
+}
+
 struct Host {
     children: HashMap<ChildId, Child>,
+    /// The folders that hold those of the programs that unpack, once nothing old is left in them.
+    swept: HashSet<PathBuf>,
     core: Option<mpsc::UnboundedSender<Letter>>,
     /// How many cores connected. The last one is the one that counts.
     cores: u64,
@@ -242,6 +264,8 @@ impl Host {
                 None => command.env_remove(name),
             };
         }
+        let scratch =
+            spec.scratch.as_deref().map(|folder| self.scratch(Path::new(folder), &mut command)).transpose()?;
         let Started { pid, group, input: pipe, output, errors, screen, exit } = match spec.terminal {
             Some(size) => os::open(command, size)?,
             None => os::spawn(command, spec.agent.as_deref().map(|whose| (&self.keeper, whose)))?,
@@ -273,6 +297,8 @@ impl Host {
             };
             let _ = tokio::time::timeout(Duration::from_secs(2), drained).await;
             let _ = events.send(Event::Exited(id, exit)).await;
+            // Nobody waits for it: it can hold more than a gigabyte.
+            drop(scratch);
         });
 
         let status = Status { child: id, pid, received: 0, wrote: 0, closed: false, exit: None };
@@ -296,6 +322,20 @@ impl Host {
             },
         );
         Ok(pid)
+    }
+
+    /// Makes the folder where a program unpacks. What is beside it was left by a host that did not see its end.
+    fn scratch(&mut self, folder: &Path, command: &mut Command) -> Result<Scratch> {
+        let all = folder.parent().unwrap_or(folder);
+        if self.swept.insert(all.into()) {
+            let left = fs::read_dir(all).into_iter().flatten().flatten();
+            left.for_each(|left| drop(Scratch(left.path())));
+        }
+        fs::create_dir_all(folder)?;
+        for name in ["TMPDIR", "TEMP", "TMP"] {
+            command.env(name, folder);
+        }
+        Ok(Scratch(folder.into()))
     }
 
     /// Looks at every process there is, which takes a while: no child waits for it.

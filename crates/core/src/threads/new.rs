@@ -46,7 +46,9 @@ pub async fn create(
     {
         return Ok(made);
     }
-    let pick = Pick { model: asked.model.clone(), effort: asked.effort.clone(), speed: asked.speed.clone() };
+    let own = || ctx.app.providers.get(&asked.provider_id).ok()?.default_model();
+    let model = asked.model.clone().or_else(own);
+    let pick = Pick { model, effort: asked.effort.clone(), speed: asked.speed.clone() };
     selection::learn(ctx.app, asked.account_id, &pick).await?;
     let project = ctx.app.read(|view| {
         choice(view, view.app, &asked, like)?;
@@ -114,7 +116,7 @@ fn within(project: &Project, cwd: &str) -> Result<String> {
         return Err(wrong("is not a folder"));
     }
     let root = host::real(&project.path).map_err(|_| wrong("has no project any more"))?;
-    if real == root || !real.starts_with(root) {
+    if !real.starts_with(root) {
         return Err(wrong("is not inside the project"));
     }
     // As it was named, for an agent finds its sessions by that.

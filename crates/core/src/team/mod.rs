@@ -13,11 +13,11 @@ mod ends;
 pub mod far;
 mod guide;
 mod models;
-mod native;
+pub mod native;
 mod over;
 mod parent;
 mod pause;
-mod programs;
+pub mod programs;
 mod spawn;
 mod view;
 

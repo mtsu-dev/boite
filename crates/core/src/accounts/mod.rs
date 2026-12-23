@@ -6,6 +6,7 @@
 pub mod identity;
 pub mod linked;
 pub mod logins;
+mod outfit;
 mod remove;
 pub mod share;
 mod standing;
@@ -15,18 +16,18 @@ pub use standing::{session_file, standing, status};
 use crate::{
     App,
     error::{Error, Result, log, refuse},
-    gateway, limits,
-    providers::{self, Provider, behind, models, pi},
+    limits,
+    providers::{self, Provider, models},
     router::{Ctx, Routes},
-    store::{Db, Row, Tx},
+    store::{Row, Tx},
     token,
 };
-use agents::{Env, Protocol, Session};
 use api::{
     AccountId, Time,
     accounts::{self, Account, AccountStatus, AddParams, CheckParams, Count, List, Named, RenameParams, Updated},
     threads::Thread,
 };
+pub use outfit::{counts_anew, outfit, scratch};
 use serde_json::json;
 use std::{
     collections::BTreeSet,
@@ -191,32 +192,6 @@ fn new(tx: &Tx, provider: &Provider, label: String, isolated: bool) -> Result<Ac
     prepare(tx.app, provider, &account);
     account.status = standing(tx, provider, account.isolation_dir.as_deref())?;
     Ok(account)
-}
-
-/// What an agent starts with to work for an account. Of a session, its program, its arguments and its folder are
-/// said here.
-pub fn outfit(app: &App, db: &Db, account: &Account, session: Session) -> Result<(Protocol, Session, Env)> {
-    let provider = app.providers.get(&account.provider_id)?;
-    if linked::is_it(account) {
-        let program = behind(&linked::needed(db, &provider)?);
-        return Ok((Protocol::Acp, Session { program, args: vec!["acp".into()], ..session }, linked::env()));
-    }
-    let (protocol, program) = (provider.runnable()?.0, &provider.installed()?.path);
-    prepare(app, &provider, account);
-    let mut session = Session {
-        program: behind(program),
-        args: provider.args.clone(),
-        home: account.isolation_dir.clone(),
-        ..session
-    };
-    let mut env = provider.env(account.isolation_dir.as_deref());
-    if let Some(gateway) = gateway::of(db, &provider)? {
-        gateway.lead(app, db, &provider, &mut session, &mut env)?;
-    }
-    if protocol == Protocol::Pi {
-        pi::know(db, &provider, account, &mut session, &env)?;
-    }
-    Ok((protocol, session, env))
 }
 
 /// Gives an account of its own what it shares with the person, as they have it now.

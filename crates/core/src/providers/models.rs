@@ -3,12 +3,15 @@
 //! An agent lists them as a conversation starts, so one is opened without a prompt and closed again. What it said is
 //! kept: the next start of Boite shows it at once.
 
+mod kept;
+
 use super::{Provider, origin::origin, pi};
 use crate::{
     App, accounts,
     ask::Apart,
     error::{Error, Result, log, refuse},
     gateway,
+    logs::story,
     router::Ctx,
     store::{Db, Document, Tx},
 };
@@ -20,8 +23,10 @@ use api::{
     providers::{Catalog, Model, ProbeParams, Probed},
     threads::{PermissionMode, Thread},
 };
-use serde::{Deserialize, Serialize};
+use kept::Kept;
+use serde_json::Value;
 use std::{
+    collections::BTreeSet,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -34,46 +39,6 @@ const AGAIN: Duration = Duration::from_secs(5 * 60);
 /// How long an agent has to list its models. Some unpack themselves first.
 const PATIENCE: Duration = Duration::from_secs(60);
 
-/// What is kept for an account. A list alone, as it was kept while every model of Claude Code started at `high`, is not
-/// read: nothing in it tells that level from one that a gateway named.
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Kept {
-    catalog: Option<Catalog>,
-    /// What the agent itself listed last, where a gateway adds to it.
-    own: Vec<Model>,
-    /// What the list was read [from](origin).
-    origin: Option<String>,
-    /// What Claude Code said of the models it no longer lists, each as it was started on it.
-    held: Vec<Model>,
-}
-
-impl Kept {
-    /// A list with the held ones: at the end as older ones, or for what the list does not say of them.
-    fn with_held(&self, mut listed: Vec<Model>) -> Vec<Model> {
-        for held in self.held.iter().cloned() {
-            match listed.iter_mut().find(|model| model.id == held.id) {
-                Some(model) if model.effort.is_none() => (model.effort, model.speeds) = (held.effort, held.speeds),
-                Some(_) => {}
-                None => listed.push(Model { legacy: true, ..held }),
-            }
-        }
-        listed
-    }
-
-    /// Whether the list has a model with its levels, or Claude Code said that it has none.
-    fn knows(&self, model: &str) -> Result<bool> {
-        let listed = self.catalog.as_ref().map(|list| list.models.read()).transpose()?.unwrap_or_default();
-        let is_told = |known: &Model| known.id == model && known.effort.is_some();
-        Ok(listed.iter().any(is_told) || self.held.iter().any(|held| held.id == model))
-    }
-}
-
-impl Document for Kept {
-    const NAME: &'static str = "models";
-    type Id = AccountId;
-}
-
 /// Forgets what an account may run, so that the next look asks its agent.
 pub fn forget(tx: &mut Tx, account: AccountId) -> Result<()> {
     Kept::forget(tx, account)
@@ -81,6 +46,18 @@ pub fn forget(tx: &mut Tx, account: AccountId) -> Result<()> {
 
 pub fn kept(db: &Db, account: AccountId) -> Result<Option<Catalog>> {
     Ok(Kept::of(db, account)?.catalog)
+}
+
+/// What the agent of an account said that it offers, as its codec keeps it.
+pub fn offers(db: &Db, account: &Account) -> Result<Value> {
+    Ok(Kept::of(db, account.id)?.offers)
+}
+
+/// A new conversation of an account said it.
+pub fn learned(tx: &mut Tx, account: AccountId, offers: Value) -> Result<()> {
+    let kept = Kept::of(tx, account)?;
+    let is_new = kept.offers != offers && tx.find::<Account>(account)?.is_some();
+    if is_new { Kept { offers, ..kept }.put(tx, account) } else { Ok(()) }
 }
 
 /// What sees no images, when an agent does not or this model of it.
@@ -141,6 +118,9 @@ pub fn known(db: &Db, provider: &Provider, account: AccountId) -> Result<Vec<Mod
 
 pub async fn probe(ctx: Ctx, asked: ProbeParams) -> Result<Catalog> {
     let app = ctx.app;
+    if asked.model.as_deref() == Some("") {
+        refuse!({ "field": "model", "expected": "a non-empty string" }, "model must be a non-empty string when given");
+    }
     let provider = app.providers.get(&asked.provider_id)?;
     let (account, kept) =
         app.read(|view| Ok((view.get::<Account>(asked.account_id)?, Kept::of(view, asked.account_id)?)))?;
@@ -260,21 +240,55 @@ impl Listed {
             if gateway::of(tx, provider)?.map(|now| now.route()) != self.route {
                 refuse!("{} has its models from somewhere else since. Ask for them again.", provider.name);
             }
+            if is_whole {
+                // A new look: what was asked beside the list before may have changed too.
+                Kept { asked: BTreeSet::new(), ..Kept::of(tx, account.id)? }.put(tx, account.id)?;
+            }
             keep(tx, account, self.models, from.into(), sign_in)
         })?;
         Ok((catalog, is_whole))
     }
 }
 
-/// Claude Code still runs a model that its list dropped, and says what it takes only when it starts on it. That is read
-/// for a model some conversation is on, so that its effort and its speed can still change: any other is for the list to
-/// offer. Gives the list as it is then, or `None` where nothing is held.
+/// What an agent only says of a model once it is on it. Gives the list as it is then, or `None` where there is nothing to
+/// hear.
 pub async fn hold(app: &'static App, account: &Account, model: &str) -> Result<Option<Catalog>> {
     let provider = app.providers.get(&account.provider_id)?;
     let is_its_own = model.starts_with("claude-") && !model.contains('/');
-    if provider.protocol != Some(Protocol::Claude) || !is_its_own {
-        return Ok(None);
+    match provider.protocol {
+        _ if are_fixed(&provider) => Ok(None),
+        Some(Protocol::Claude) if is_its_own => hold_older(app, account, model).await,
+        Some(Protocol::Acp) => hold_levels(app, account, model).await,
+        _ => Ok(None),
     }
+}
+
+/// An agent of the protocol says the levels of the model it is on alone. Those of another take a conversation of its own.
+async fn hold_levels(app: &'static App, account: &Account, model: &str) -> Result<Option<Catalog>> {
+    let _turn = app.providers.asking.lock(account.id).await;
+    let kept = app.read(|view| Kept::of(view, account.id))?;
+    let listed = kept.catalog.as_ref().map(|list| list.models.read()).transpose()?.unwrap_or_default();
+    if kept.asked.contains(model) || !listed.iter().any(|known| known.id == model) {
+        return Ok(kept.catalog);
+    }
+    let told = ask_on(app, account, model).await?;
+    app.write(|tx| {
+        let mut kept = Kept::of(tx, account.id)?;
+        kept.asked.insert(model.into());
+        let Some(Catalog { models, probed_at }) = kept.catalog.clone() else { return Ok(None) };
+        let mut models = models.read()?;
+        let effort = told.into_iter().find(|known| known.id == model).and_then(|known| known.effort);
+        if let Some(model) = models.iter_mut().find(|known| known.id == model).filter(|_| effort.is_some()) {
+            model.effort = effort;
+        }
+        save(tx, account, kept, Catalog { models: Json::new(&models), probed_at }, false).map(Some)
+    })
+}
+
+/// Claude Code still runs a model that its list dropped, and says what it takes only when it starts on it. That is read
+/// for a model some conversation is on, so that its effort and its speed can still change: any other is for the list to
+/// offer.
+async fn hold_older(app: &'static App, account: &Account, model: &str) -> Result<Option<Catalog>> {
     let _turn = app.providers.asking.lock(account.id).await;
     let (kept, is_used) = app.read(|view| {
         let sql = "SELECT 1 FROM threads WHERE data ->> 'accountId' = ?1 AND data ->> 'model' = ?2 LIMIT 1";
@@ -284,8 +298,7 @@ pub async fn hold(app: &'static App, account: &Account, model: &str) -> Result<O
     if !is_used || kept.knows(model)? {
         return Ok(kept.catalog);
     }
-    let late = || Error::Refused(format!("{} did not say what {model} takes.", provider.name));
-    let listed = timeout(PATIENCE, ask(app, account, Some(model.into()))).await.map_err(|_| late())??;
+    let listed = ask_on(app, account, model).await?;
     let Some(row) = listed.into_iter().find(|known| known.id == model) else { return Ok(kept.catalog) };
     app.write(|tx| {
         let mut kept = Kept::of(tx, account.id)?;
@@ -296,14 +309,23 @@ pub async fn hold(app: &'static App, account: &Account, model: &str) -> Result<O
     })
 }
 
+/// The list of an agent that is started on a model.
+async fn ask_on(app: &'static App, account: &Account, model: &str) -> Result<Vec<Model>> {
+    let name = app.providers.get(&account.provider_id)?.name.clone();
+    let late = || Error::Refused(format!("{name} did not say what {model} takes."));
+    timeout(PATIENCE, ask(app, account, Some(model.into()))).await.map_err(|_| late())?
+}
+
 async fn ask(app: &'static App, account: &Account, model: Option<String>) -> Result<Vec<Model>> {
     // To list them, Muse needs neither its files nor a shell, and can be started without.
     let is_muse = app.providers.get(&account.provider_id)?.protocol == Some(Protocol::Muse);
     let permission_mode = if is_muse { PermissionMode::Plan } else { PermissionMode::default() };
-    let wanted = Session { model, private: is_muse, permission_mode, ..Session::default() };
+    let wanted = Session { model, private: true, look: true, permission_mode, ..Session::default() };
     let mut agent = Apart::start(app, account, wanted)?;
     loop {
         match agent.next().await? {
+            Event::Offers(offers) => app.write(|tx| learned(tx, account.id, offers))?,
+            Event::Log(level, text) => story::told(level, "agents", "agent", text, Value::Null),
             Event::Models(models) => return Ok(models),
             Event::Done(Outcome::Failed { message, .. }) => refuse!("{message}"),
             _ => {}
@@ -336,7 +358,13 @@ fn keep(tx: &mut Tx, account: &Account, models: Option<Vec<Model>>, from: String
     let mut kept = Kept { origin: Some(from), ..Kept::of(tx, account.id)? };
     let provider = tx.app.providers.get(&account.provider_id)?;
     // A gateway alone has no word on the settings of an agent that did not answer.
-    let models = models.map(|listed| with_own(&provider, listed));
+    let models = match models {
+        Some(listed) => {
+            kept.asked.extend(listed.iter().filter(|model| model.effort.is_some()).map(|model| model.id.clone()));
+            Some(with_own(&provider, kept.with_efforts(&provider, listed)?))
+        }
+        None => None,
+    };
     let models = match gateway::of(tx, &provider)? {
         Some(gateway) => {
             kept.own = models.unwrap_or(kept.own);
@@ -382,30 +410,4 @@ pub fn drop_changed(tx: &mut Tx, before: &[Arc<Provider>], now: &[Arc<Provider>]
         tx.emit(&CatalogsDropped { provider_ids });
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Kept;
-    use api::providers::{Choice, Efforts, Model};
-
-    #[test]
-    fn a_held_model_is_an_older_one_or_fills_what_the_list_does_not_say() {
-        let effort = || Some(Efforts { levels: ["low", "max"].map(Choice::named).into(), default: None });
-        let model = |id: &str, effort| Model { id: id.into(), effort, ..Model::default() };
-        let kept = Kept { held: ["a", "b", "c"].map(|id| model(id, effort())).into(), ..Kept::default() };
-        let listed = vec![model("a", None), model("b", Some(Efforts { levels: vec![], default: None }))];
-        let shown = kept.with_held(listed).into_iter().map(|model| {
-            let levels = model.effort.map(|effort| effort.levels.len());
-            (model.id, model.legacy, levels)
-        });
-        let expected = [("a", false, Some(2)), ("b", false, Some(0)), ("c", true, Some(2))];
-        assert_eq!(shown.collect::<Vec<_>>(), expected.map(|(id, legacy, levels)| (id.to_string(), legacy, levels)));
-    }
-
-    #[test]
-    fn a_list_of_the_time_when_every_model_started_high_is_read_again() {
-        let old = r#"{ "models": [{ "id": "claude-opus-5-6", "name": "Opus 5.6" }], "probedAt": 1797898000000 }"#;
-        assert!(serde_json::from_str::<Kept>(old).unwrap().catalog.is_none());
-    }
 }

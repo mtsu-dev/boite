@@ -157,7 +157,7 @@ pub fn attempt_ended(turn: &Turn, how: &End) {
         End::Said(Outcome::Done) => ("done", false, None),
         End::Said(Outcome::Stopped) | End::StartsOver => ("stopped", false, None),
         End::Said(Outcome::Failed { why, message }) => ("error", matches!(why, Failure::Lost), Some(message)),
-        End::Cut { why, .. } => ("error", false, Some(why)),
+        End::GaveWay { why } | End::Cut { why, .. } => ("error", false, Some(why)),
     };
     let (level, took) = (if cause.is_some() { Level::Warn } else { Level::Info }, began.elapsed());
     let lost = if is_lost { ", the agent lost its session" } else { "" };

@@ -4,6 +4,7 @@ use crate::Prompt;
 use api::{
     accounts::Limits,
     hooks::Ran,
+    logs::Level,
     messages::{Part, Tool},
     providers::Model,
     questions::QuestionOption,
@@ -110,6 +111,9 @@ pub enum Event {
     },
     /// It no longer waits for that one.
     Withdraw(String),
+    /// It does not take the permission mode that it was [asked to](crate::Codec::allow) after all. It stops, and its turn
+    /// goes on with the mode of a new prompt.
+    StartsOver,
     /// What it is busy with.
     Progress {
         phase: Phase,
@@ -125,6 +129,12 @@ pub enum Event {
         window: Option<u64>,
         breakdown: Option<Breakdown>,
     },
+    /// It counts what a conversation costs from zero again when another process goes on with it.
+    CountsAnew,
+    /// It summed up the conversation, and says later how full the window is now.
+    Emptied,
+    /// It summed up the conversation because it was asked to: another one goes on with this in the place of what was said.
+    Summed(String),
     /// What the conversation has used, said while nothing tells how full its window is: the next process knows an old
     /// count by it.
     Billed(u64),
@@ -142,6 +152,11 @@ pub enum Event {
     Commands(Vec<threads::Command>),
     /// The models it offers this account, when its provider's file does not say.
     Models(Vec<Model>),
+    /// What it lets a new conversation of the account choose, for one it goes on with and says nothing of:
+    /// [`Session::known`](crate::Session::known). Only its codec reads it.
+    Offers(Value),
+    /// Something went another way than it was asked to, and whoever reads the log has to know.
+    Log(Level, String),
     /// How much of the plan is used.
     Limits(Limits),
     /// The agent's own to-do list, whole each time.
@@ -261,10 +276,15 @@ pub enum Failure {
     SignedOut,
     /// Waiting for the plan's limit to reset, at that time in milliseconds when the agent said it.
     Limit { resets_at: Option<i64> },
+    /// The same, for as many milliseconds from now.
+    LimitFor { millis: i64 },
     /// Trying again in a moment.
     Busy,
     /// Telling it again what was said: it no longer has the conversation it was to resume.
     Lost,
+    /// Trying once more to open the conversation: it may be gone, or only out of reach. The second time in a row, it is
+    /// gone.
+    Unsure,
     /// A smaller context: what every request carries fills it, and it would fail the same way again.
     Full,
     /// Reading the message.
