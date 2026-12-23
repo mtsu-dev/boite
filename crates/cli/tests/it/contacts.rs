@@ -5,6 +5,7 @@ mod former;
 mod held;
 mod letters;
 mod network;
+mod relay;
 
 use crate::{
     core::{Core, Folder},

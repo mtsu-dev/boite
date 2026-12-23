@@ -35,9 +35,9 @@ const SOON: Duration = Duration::from_secs(2);
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Receipt {
-    id: String,
-    from: Address,
-    to: Address,
+    pub id: String,
+    pub from: Address,
+    pub to: Address,
     to_title: String,
     #[serde(default)]
     to_project: Option<String>,
@@ -61,7 +61,7 @@ enum State {
 #[serde(rename_all = "camelCase")]
 pub struct Sent {
     id: String,
-    from_thread_id: End,
+    pub from_thread_id: End,
 }
 
 /// A letter from here to a conversation of another machine, which has no title before that one answered.

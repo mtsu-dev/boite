@@ -4,7 +4,7 @@
 //! The key is in a file of its own that only this user can read. It goes to Tailscale and nowhere else: no answer, no
 //! line of the log and no error holds it.
 
-use super::{NAMED, changed, check, own, port, rules};
+use super::{changed, check, own, port, rules, state::NAMED};
 use crate::{
     App, disk,
     error::{Error, Result, log},

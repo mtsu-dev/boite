@@ -2,7 +2,7 @@
 //! the machine. Both are signed and sealed, so an address that leads elsewhere learns nothing and can say nothing.
 
 use super::{
-    Card, Known, MOST, add, ask, card, change, check, find, get, invite, is_on, lan, link, list,
+    Card, Known, MOST, add, ask, card, change, check, copies, find, get, invite, is_on, lan, link, list,
     public::{self, Place},
     shares, shown,
 };
@@ -138,6 +138,10 @@ fn slot(app: &'static App, id: &str) -> Result<Slot> {
         }
         if find(view, id)?.is_some_and(|known| known.role == Role::Guest) {
             refuse!("{KNOWN}");
+        }
+        if let Some(holder) = copies::holder(view, id)? {
+            let name = group::member(view, &holder)?.card.name;
+            refuse!("link: already a contact of {name}, another machine of this group; open it from there");
         }
         if group::roster(view)?.is_some_and(|roster| roster.member(id).is_some()) {
             refuse!("link: that core is already one of your machines");
@@ -343,6 +347,9 @@ fn admit(tx: &mut Tx, guest: &str, plea: Plea, signed: &str) -> Result<Card> {
         // This machine took an invitation of theirs meanwhile.
         Some(known) => drop(pair(tx, guest, known.url.clone(), known.lan, open.lan)?),
         None => {
+            if copies::holder(tx, guest)?.is_some() {
+                refuse!("card: already a contact of another machine of this owner");
+            }
             if group::roster(tx)?.is_some_and(|roster| roster.member(guest).is_some()) {
                 refuse!("card: that core is already one of this owner's machines");
             }

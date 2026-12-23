@@ -1,7 +1,7 @@
 //! The contacts of the Boite before this one. They go on as they were, on both sides: nobody meets anybody again.
 
 use super::{
-    DOCUMENT, Known, SETTINGS, changed, flags,
+    DOCUMENT, Known, SETTINGS, changed, copies, elsewhere, flags,
     funnel::{self, Opened},
     held::Read,
     invite::{self, Open},
@@ -34,6 +34,9 @@ pub struct Former {
     pub recent: reach::Recent,
     pub funnel: Option<Opened>,
     pub messages: Vec<Said>,
+    /// What the other machines of the group said of theirs.
+    pub copies: Vec<copies::Kept>,
+    pub held: Vec<elsewhere::Kept>,
 }
 
 /// What two owners wrote to each other: a row of theirs.
@@ -55,6 +58,9 @@ pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
     for Said(seq, peer, id, direction, text, at, status, unread, chat) in former.messages {
         tx.execute(sql, (seq, peer, id, direction, text, at, status, unread, chat))?;
     }
+    tx.put_document(copies::DOCUMENT, &former.copies)?;
+    tx.put_document(elsewhere::DOCUMENT, &former.held)?;
+    copies::settle(tx)?;
     requests::late(tx)?;
     changed(tx);
     Ok(())

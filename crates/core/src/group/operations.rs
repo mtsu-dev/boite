@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{
     App,
+    contacts::{copies, mirror, relay, through},
     error::{Error, Result},
     moves::{self, parcel},
     settings::there,
@@ -101,6 +102,15 @@ operations! {
     MoveMochi = "bot.move", parcel::Parcel => parcel::Answer, moves::hear_mochi;
     /// Those, ahead of it.
     MochiFiles = "bot.move.files", parcel::Files => parcel::Held, moves::files;
+
+    /// Whether a project there can be opened to a contact that this machine is linked to.
+    Project = "relay.project", copies::Of => copies::Named, copies::project;
+    /// Whom this machine is linked to, and what there is open to them.
+    Mirror = "relay.mirror", mirror::Told => copies::Heard, copies::hear;
+    /// What one of them asks for.
+    In = "relay.in", relay::In => Box<RawValue>, copies::asked;
+    /// What an agent here asks of one that the other machine is linked to.
+    Out = "relay.out", through::Out => Box<RawValue>, through::out;
 
     /// How a setting stands there that an agent asks about.
     SettingRead = "setting.read", there::Which => there::Stand, there::read;

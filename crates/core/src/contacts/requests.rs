@@ -2,13 +2,15 @@
 //! an agent here asks goes to the contact at once, and what became of it comes back as a letter. One of a contact waits
 //! here until the owner decided.
 
-use super::{Known, call, changed, dashed, find, list, mail, notice::tell_asker, reach, relations, repository, tier};
+use super::{Known, call, changed, find, list, mail, notice::tell_asker, reach, relations, repository, tier};
 use crate::{
     App,
     error::{Error, Result, refuse},
     router::Ctx,
     store::{Db, Tx},
-    talk, timers, token, words,
+    talk,
+    team::far::dashed,
+    timers, token, words,
 };
 use api::{
     ThreadId, Time,
@@ -164,7 +166,7 @@ fn asker(db: &Db, app: &App, thread: ThreadId) -> Result<Correspondent> {
     if config.paused {
         refuse!("coordination paused by the owner");
     }
-    tier::check_sender(db, &thread)?;
+    tier::check_sender(db, None, &thread)?;
     mail::card(db, app, &thread)
 }
 

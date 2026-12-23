@@ -3,7 +3,8 @@
 //! says who writes, never what it may reach, nor who it is to the owner of this machine.
 
 use super::{
-    Known, ask, changed, face, find, flags, get, held, operations::Deliver, reach, requests, tell::AGAIN, tier,
+    Known, UNKNOWN, ask, changed, copies, flags, held, operations::Deliver, own_face, reach, relay, requests,
+    tell::AGAIN, tier,
 };
 use crate::{
     App,
@@ -41,18 +42,24 @@ fn speaks_human(known: &Known) -> bool {
 /// A letter to a conversation of a contact, by the agent of one here or by the owner in its name.
 pub fn letter(tx: &mut Tx, from: &Thread, to: Address, text: String, origin: Origin) -> Result<Letter> {
     super::check(tx)?;
-    let known = get(tx, &to.core_id)?;
+    let known = copies::met(tx, &to.core_id)?.ok_or_else(|| Error::Invalid(UNKNOWN.into()))?;
     if let Some(why) = abroad::held(tx, from, &to.core_id)? {
         refuse!("{why}");
     }
     match origin {
         Origin::ContactHuman if !speaks_human(&known) => refuse!("{NO_HUMAN}"),
         Origin::ContactHuman => {}
-        _ => tier::check_sender(tx, from)?,
+        _ => tier::check_sender(tx, Some(&known), from)?,
     }
     reach::wrote(tx, from.id, &to.core_id)?;
     changed(tx);
-    let is_long = known.group.is_some() && !to.thread_id.as_str().starts_with(PLACE);
+    let is_long = match &known.through {
+        Some(through) => {
+            let home = group::roster(tx)?.and_then(|roster| roster.bots_home);
+            home.is_some_and(|home| home.0 == through.machine)
+        }
+        None => known.group.is_some() && !to.thread_id.as_str().starts_with(PLACE),
+    };
     let expires_at = tx.now + if is_long { LONG } else { talk::FRESH };
     let letter = letters::new(tx, letters::name(), origin, from, from, text);
     Ok(Letter {
@@ -70,7 +77,7 @@ pub fn letter(tx: &mut Tx, from: &Thread, to: Address, text: String, origin: Ori
 pub fn by_hand(tx: &mut Tx, asked: SendHumanParams) -> Result<Letter> {
     super::check(tx)?;
     let SendHumanParams { thread_id, to, text, request_id, reply_to } = asked;
-    if find(tx, &to.core_id)?.is_none() {
+    if copies::met(tx, &to.core_id)?.is_none() {
         refuse!("{NO_HUMAN}");
     }
     talk::send(tx, SendParams { thread_id, to, text, reply_to, request_id }, Origin::ContactHuman)
@@ -84,8 +91,38 @@ fn outside(known: &Known) -> Outside {
 
 /// Gives a contact the letters for its conversations. Gives when to go on, if one still waits.
 pub async fn hand_over(app: &'static App, known: &Known) -> Result<Option<Duration>> {
-    let id = &known.core_id;
     let mut asked = HashSet::new();
+    if !give(app, known, &mut asked).await? {
+        return Ok(Some(AGAIN));
+    }
+    let next = app.write(|tx| mail::again(tx, &known.core_id, &asked))?;
+    Ok(next.map(|at| (at - Time::now()).max(Duration::from_millis(1))))
+}
+
+/// The same for all those that a machine of the group is linked to. Gives the names of those letters.
+pub async fn hand_through(app: &'static App, machine: &str) -> Result<HashSet<String>> {
+    let mut asked = HashSet::new();
+    for known in app.read(|view| copies::through(view, machine))? {
+        if !give(app, &known, &mut asked).await? {
+            let waiting = app.read(|view| mail::waiting(view, &known.core_id))?;
+            asked.extend(waiting.into_iter().map(|letter| letter.id));
+        }
+    }
+    Ok(asked)
+}
+
+/// When to go to a machine again for those.
+pub fn again_through(tx: &Tx, machine: &str, asked: &HashSet<String>) -> Result<Option<Time>> {
+    let mut next = None::<Time>;
+    for known in copies::through(tx, machine)? {
+        next = [next, mail::again(tx, &known.core_id, asked)?].into_iter().flatten().min();
+    }
+    Ok(next)
+}
+
+/// Gives it one after the other, for as long as it answers.
+async fn give(app: &'static App, known: &Known, asked: &mut HashSet<String>) -> Result<bool> {
+    let id = &known.core_id;
     for letter in app.read(|view| mail::waiting(view, id))? {
         asked.insert(letter.id.clone());
         let Some(sent) = app.write(|tx| leaving(tx, known, &letter))? else { continue };
@@ -96,25 +133,24 @@ pub async fn hand_over(app: &'static App, known: &Known) -> Result<Option<Durati
             Err(_) => mail::unreachable(tx, id).map(|()| false),
         })?;
         if !goes_on {
-            return Ok(Some(AGAIN));
+            return Ok(false);
         }
     }
-    let next = app.write(|tx| mail::again(tx, id, &asked))?;
-    Ok(next.map(|at| (at - Time::now()).max(Duration::from_millis(1))))
+    Ok(true)
 }
 
 /// A letter as it leaves: with what its conversation is now, and nothing of what this owner calls anybody.
 fn leaving(tx: &mut Tx, known: &Known, letter: &Letter) -> Result<Option<Letter>> {
     let Some(from) = mail::sender(tx, letter)? else { return Ok(None) };
     let agent = from.agent.filter(|_| letter.origin != Origin::ContactHuman);
-    let machine = face(tx)?.unwrap_or_else(group::own_name);
+    let machine = own_face(tx)?;
     let from = Correspondent { agent, machine, ..from };
     Ok(Some(Letter { from, contact: None, to_machine: known.machine.clone(), ..letter.clone() }))
 }
 
 /// A conversation of this machine, as a contact reads it.
 pub fn card(db: &Db, app: &App, thread: &Thread) -> Result<Correspondent> {
-    let machine = face(db)?.unwrap_or_else(group::own_name);
+    let machine = own_face(db)?;
     Ok(Correspondent { machine, ..mail::card(db, app, thread)? })
 }
 
@@ -126,15 +162,15 @@ pub fn forget(tx: &mut Tx, contact: &str) -> Result<()> {
 }
 
 /// Who a contact says is there, under the name this owner gave it, and with no more words than a card has.
-pub fn checked(known: &Known, there: Correspondent) -> Result<Correspondent> {
+pub fn checked(core_id: &str, name: &str, there: Correspondent) -> Result<Correspondent> {
     let is_named = (1..=200).contains(&there.title.trim().chars().count());
-    if there.core_id != known.core_id || !is_named || there.mode == Mode::Off {
+    if there.core_id != core_id || !is_named || there.mode == Mode::Off {
         return Err(Error::Invalid("agent: invalid remote contact".into()));
     }
     let short = |text: Option<String>| text.filter(|text| text.chars().count() <= 200);
     let (project, agent, branch) = (short(there.project), short(there.agent), short(there.branch));
     let resources = if there.resources.chars().count() <= 500 { there.resources } else { String::new() };
-    Ok(Correspondent { machine: known.name.clone(), project, agent, branch, resources, ..there })
+    Ok(Correspondent { machine: name.into(), project, agent, branch, resources, ..there })
 }
 
 /// One for a conversation here. The same one again only says how it stands.
@@ -147,8 +183,13 @@ pub async fn receive(app: &'static App, from: Known, letter: Letter) -> Result<m
     if is_long || ids.into_iter().flatten().any(|id| id.is_empty() || id.len() > 100) {
         return Err(Error::Invalid(format!("letter.text: expected 1 to {LONGEST} characters")));
     }
+    if from.through.is_none()
+        && let Some(receipt) = relay::deliver(app, &from, &letter).await?
+    {
+        return Ok(receipt);
+    }
     app.write(|tx| {
-        let known = get(tx, &from.core_id)?;
+        let known = copies::again(tx, &from)?;
         let to = letter.to.thread_id.thread().map(|id| tx.find::<Thread>(id)).transpose()?.flatten();
         let to = to.filter(|to| to.parent_thread_id.is_none() && !to.is_private());
         let reached = match &to {
@@ -183,14 +224,14 @@ pub async fn receive(app: &'static App, from: Known, letter: Letter) -> Result<m
 
 /// A letter as this machine keeps it: what its sender says, as far as a contact is believed.
 fn believed(tx: &Tx, known: &Known, to: &Thread, letter: Letter) -> Result<Letter> {
-    let from = checked(known, letter.from)?;
+    let from = checked(&known.core_id, &known.name, letter.from)?;
     let from = match letter.origin {
         Origin::ContactHuman if !speaks_human(known) => {
             refuse!("letter.origin: contact-human requires negotiated humanLetters support")
         }
         Origin::ContactHuman => Correspondent { agent: None, ..from },
         Origin::Agent => {
-            tier::check_heard(tx, from.agent.as_deref())?;
+            tier::check_heard(tx, known, from.agent.as_deref())?;
             from
         }
         Origin::User | Origin::Result | Origin::Question | Origin::Contact => {
@@ -217,7 +258,10 @@ fn believed(tx: &Tx, known: &Known, to: &Thread, letter: Letter) -> Result<Lette
 
 /// How a letter stands, for a contact that asks about it by its name.
 pub async fn stands(app: &'static App, from: Known, asked: mail::Sent) -> Result<mail::Receipt> {
-    mail::standing(app, &from.core_id, &asked)
+    match mail::standing(app, &from.core_id, &asked) {
+        Err(Error::Refused(_)) if from.through.is_none() => relay::stands(app, &from, &asked).await,
+        said => said,
+    }
 }
 
 /// Why a letter of a contact is for this conversation no longer, when that is so. While contacts are off it waits.
@@ -229,7 +273,7 @@ pub fn kept_out(db: &Db, letter: &Letter, to: &Thread) -> Result<Option<&'static
     if let Some(why) = abroad::refusal(db, to, contact)? {
         return Ok(Some(why));
     }
-    let Some(known) = find(db, contact)? else { return Ok(Some(abroad::REVOKED)) };
+    let Some(known) = copies::met(db, contact)? else { return Ok(Some(abroad::REVOKED)) };
     let reaches = reach::may_reach(db, &known, to, &letter.from.thread_id)?;
     Ok((!reaches).then_some("Project closed to this contact"))
 }

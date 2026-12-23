@@ -94,6 +94,7 @@ pub fn check_operation(operation: &str) -> Result<()> {
         "thread.move" => "moves threads here",
         _ if operation.starts_with("delegation.") => "reads its models or runs subagents here",
         _ if operation.starts_with("setting.") => "reads or announces its settings",
+        _ if operation.starts_with("relay.") => "relays for a contact",
         _ if operation.starts_with("bot.") => "looks after projects here",
         _ => {
             let known = "operation: expected directory, deliver, receipt, search, read, group.sync or group.push";

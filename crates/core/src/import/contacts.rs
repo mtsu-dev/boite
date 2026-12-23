@@ -32,6 +32,8 @@ impl Old {
             recent: self.setting("contacts:recent")?,
             funnel: self.setting("contacts:funnel")?,
             messages: self.beside("a message of a contact", MESSAGES, [])?,
+            copies: self.each("contacts:relayed")?,
+            held: self.each("contacts:held")?,
         };
         self.app.write(|tx| if is_new(tx, "contacts")? { contacts::take_over(tx, former) } else { Ok(()) })?;
         // In its own folder the key is where it was.
@@ -42,9 +44,13 @@ impl Old {
         Ok(())
     }
 
-    /// Whether that Boite had some, from before anybody had to turn them on.
+    /// Whether that Boite had some, or another machine for it, from before anybody had to turn them on.
     pub(super) fn had_contacts(&self) -> Result<bool> {
-        Ok(!self.each::<IgnoredAny>("contacts")?.is_empty())
+        let mut had = false;
+        for name in ["contacts", "contacts:relayed", "contacts:held"] {
+            had |= !self.each::<IgnoredAny>(name)?.is_empty();
+        }
+        Ok(had)
     }
 
     /// Each of a list. One that cannot be read takes no other with it.
