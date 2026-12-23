@@ -43,6 +43,7 @@ pub fn make(folder: &Folder) -> PathBuf {
             ("skills/release/examples/SKILL.md", "no skill"),
             ("skills/tidy/SKILL.md", CALLED),
             ("skills/wrong/SKILL.md", "# No heading\n"),
+            ("skills/unsure/SKILL.md", &CALLED.replace("tidy", "unsure").replace("true", "\"true\"")),
         ],
     );
     root
@@ -98,6 +99,7 @@ async fn a_folder_tells_every_agent_its_rules_and_its_skills() {
             ("CLAUDE.md", "CLAUDE.md", false),
             ("skills/release/SKILL.md", "release", false),
             ("skills/tidy/SKILL.md", "tidy", false),
+            ("skills/unsure/SKILL.md", "unsure", true),
             ("skills/wrong/SKILL.md", "wrong", true),
         ]
     );

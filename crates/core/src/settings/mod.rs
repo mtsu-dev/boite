@@ -9,7 +9,7 @@ pub mod there;
 use crate::{
     browser, contacts,
     error::{Error, Result, refuse},
-    gateway,
+    gateway, guide,
     logs::story,
     plugins,
     policy::{self, Rules},
@@ -58,10 +58,13 @@ pub fn routes(routes: &mut Routes) {
         if patch.is_empty() { settings(tx) } else { set(tx, patch) }
     });
     routes.write::<Instruct>(|tx, InstructParams { id, text }| {
-        if !check::is_editable(&id) {
-            return Err(Error::Invalid("id: expected a block of the guide that can be edited".into()));
+        if !guide::names().any(|name| name == id) {
+            return Err(Error::Wrong(
+                format!("boiteInstructions.{id} must be {}", check::a_block()),
+                json!({ "field": "id" }),
+            ));
         }
-        let mut blocks = settings(tx)?.boite_instructions;
+        let mut blocks = settings(tx)?.boite_instructions.unwrap_or_default();
         blocks.remove(&id);
         blocks.extend(text.map(|text| (id, text)));
         set(tx, Map::from_iter([("boiteInstructions".into(), json!(blocks))]))

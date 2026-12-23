@@ -215,12 +215,16 @@ async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Re
     if let Some(aside) = aside.filter(|_| request["stream"] != true) {
         return Ok(whole(200, aside(&request).to_string()));
     }
-    // An agent also asks for a title or a summary on the side. Those bring no tools, or the one with which Codex asks
-    // the person, and are not in the script.
+    // An agent also asks for a title, a summary or a suggestion on the side. Those bring no tools, or the one with which
+    // Codex asks the person, or say what they are, and are not in the script.
+    let suggests = request["messages"]
+        .as_array()
+        .and_then(|said| said.last())
+        .is_some_and(|last| last["content"].to_string().contains("[SUGGESTION MODE:"));
     let acts = |tools: &Vec<Value>| tools.iter().any(|tool| tool["name"] != "message_user");
     let held = play.lock().unwrap().open.subscribe();
     let mut number = 0;
-    let line = if request["tools"].as_array().is_some_and(acts) {
+    let line = if request["tools"].as_array().is_some_and(acts) && !suggests {
         let mut play = play.lock().unwrap();
         play.asked.push(request.clone());
         number = play.asked.len();

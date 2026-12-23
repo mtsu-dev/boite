@@ -4,9 +4,11 @@
 
 mod make;
 mod recover;
+mod repeated;
 
 pub use make::{Made, New, add, head, name_branch, place, storage};
 pub use recover::{present, ready, recover};
+pub use repeated::repeated;
 
 use crate::{
     App,

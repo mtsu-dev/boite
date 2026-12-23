@@ -389,7 +389,7 @@ pub fn is_command(typed: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{COMMANDS, is_command, is_ours};
-    use boite_core::guide::{INCIDENTS, INSTRUCTIONS, OF_MOCHI, OWN, TALK};
+    use boite_core::guide::{INCIDENTS, Words, names};
 
     /// The skills that come with Boite.
     const SKILLS: &str = include_str!("../../../packages/core/src/builtin-skills.ts");
@@ -402,19 +402,18 @@ mod tests {
 
     #[test]
     fn an_agent_is_told_only_of_commands_that_exist() {
-        // Those of others are named before they are there.
-        let own = |told: &&str| told.starts_with("mochi ") || told.starts_with("settings mochi ");
-        let named = |text: &'static str| {
-            let pieces = text.split(['`', '\n']).filter_map(|told| told.strip_prefix("boite "));
-            pieces.map(|told| told.trim_end_matches('\\'))
-        };
-        let all = [INSTRUCTIONS, INCIDENTS, OWN, TALK].into_iter().flat_map(named);
-        for told in all.chain(named(OF_MOCHI).filter(own)).chain(named(SKILLS)) {
-            // A line may tell of two commands: `mochi watch|unwatch <thread-id>`.
-            let line = told.split(" # ").next().unwrap_or(told).trim_end();
-            let nth = |nth| line.split(' ').map(|word| word.split('|').nth(nth).unwrap_or(word).into()).collect();
-            let two: [Vec<String>; 2] = [nth(0), nth(1)];
-            assert!(told == "help" || two.iter().all(|words| is_command(words)), "boite {told}");
+        let words = Words::default();
+        let told = names().map(|name| words.get(name)).chain([INCIDENTS, SKILLS]);
+        for told in told.flat_map(|text| text.split(['`', '\n'])).filter_map(|told| told.strip_prefix("boite ")) {
+            let line = told.split(" # ").next().unwrap_or(told).trim_end_matches('\\').trim_end();
+            // A line may tell of three commands: `secret write|run|pipe <ref>`.
+            let nth = |nth: usize| {
+                line.split(' ').map(|word| word.split('|').take(nth + 1).last().unwrap_or(word).into()).collect()
+            };
+            let three: [Vec<String>; 3] = [nth(0), nth(1), nth(2)];
+            // Emulators are told of before they are there.
+            let is_known = line == "help" || line.starts_with(['<', '[']) || line.starts_with("device ");
+            assert!(is_known || three.iter().all(|words| is_command(words)), "boite {told}");
         }
     }
 }

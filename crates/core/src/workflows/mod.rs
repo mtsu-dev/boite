@@ -20,7 +20,6 @@ mod summary;
 mod templates;
 mod values;
 
-pub use notices::GUIDE;
 pub use templates::take_over as take_over_templates;
 
 use crate::{

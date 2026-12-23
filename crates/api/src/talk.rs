@@ -202,8 +202,6 @@ pub enum Relation {
     Resident,
     Project,
     OtherProject,
-    /// The mochi the project is entrusted to.
-    Resident,
     /// It is at another machine of the group.
     Machine,
 }

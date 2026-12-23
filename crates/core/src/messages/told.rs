@@ -23,7 +23,7 @@ fn asks(tx: &Tx, message: i64, turn: TurnId, is_new: bool) -> Result<(String, Ve
     text = brain::expand(tx.app, tx, head.thread_id, text)?;
     text = plugins::expand(tx.app, tx, head.thread_id, text)?;
     if !is_command(&text) {
-        text = crate::moves::note(tx, message)? + &origin::note(tx, message, is_new)? + &text;
+        text = crate::moves::note(tx, message)? + &origin::note(tx, &tx.get(head.thread_id)?, message, is_new)? + &text;
     }
     Ok((text, attachments))
 }

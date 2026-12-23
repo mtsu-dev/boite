@@ -57,8 +57,6 @@ pub enum Origin {
     Result,
     /// What a child waits for.
     Question,
-    /// The mochi the project is entrusted to wrote it. Only the TypeScript core says so.
-    Resident,
     /// What became of a request to a contact, told by this core.
     Contact,
     /// A person on the machine of a contact, as that machine says.

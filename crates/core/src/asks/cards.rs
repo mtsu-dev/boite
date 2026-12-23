@@ -147,7 +147,7 @@ pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> 
         created_at,
     };
     let place = Place { message: messages::add(tx, head, &[part(&asked, None, None)?])?, index: 0 };
-    raise(tx, Held { asked, ask: String::new(), place })?;
+    raise(tx, Held { asked, ask: String::new(), place, path: None, is_root: false })?;
     threads::count_asks(tx, thread_id)?;
     Ok(id)
 }
@@ -166,7 +166,7 @@ pub fn take_over(tx: &mut Tx, asked: Question) -> Result<()> {
     })?;
     let thread = asked.thread_id;
     tx.emit(&Asked(asked.clone()));
-    tx.put(&Held { asked, ask: String::new(), place })?;
+    tx.put(&Held { asked, ask: String::new(), place, path: None, is_root: false })?;
     threads::count_asks(tx, thread)
 }
 
