@@ -7,7 +7,7 @@
 
 use super::{active, alone, check, last_begun, pump};
 use crate::{
-    App,
+    App, accounts,
     error::{Error, Result, log},
     goals, letters,
     settings::settings,
@@ -37,6 +37,7 @@ const LONG_ENOUGH: u32 = 3600;
 pub fn compact(tx: &mut Tx, asked: CompactParams) -> Result<Turn> {
     let thread = tx.get::<Thread>(asked.thread_id)?;
     check(tx, &thread, asked.expected_selection_version)?;
+    accounts::check_login(tx, thread.account_id)?;
     if thread.session_id.is_none() {
         let why = "this thread has no native session to compact: say something in it first";
         return Err(Error::Because(why.into(), json!({ "threadId": thread.id })));

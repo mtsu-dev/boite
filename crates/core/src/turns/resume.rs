@@ -6,11 +6,13 @@
 use super::{
     add,
     alone::{labelled, read_letters},
+    begin::can_run,
     check,
     ends::{self, Again, End, can_resume},
     last, limited, made, new_turn, opening, pump, remember, run, say, tell,
 };
 use crate::{
+    accounts,
     error::{Error, Result, log, refuse},
     goals, messages,
     providers::models,
@@ -173,6 +175,9 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     give_up(tx, thread.id)?;
     let (lead, label) = match retry.kind {
         RetryKind::Capacity => {
+            if let Err(error) = can_run(tx, turn.id) {
+                return end(tx, turn.id, End::Cut { why: error.problem().message, again: Again::IfAsked }, None);
+            }
             run::progress(tx, thread.id, turn.id, Phase::Starting, None, tx.now);
             let command = if messages::answered(tx, turn.id)? {
                 let text = "Model capacity interrupted the last attempt. Continue from where you stopped.".into();
@@ -243,6 +248,7 @@ pub fn resume(tx: &mut Tx, asked: ResumeParams) -> Result<Turn> {
     }
     let thread = tx.get::<Thread>(asked.thread_id)?;
     check(tx, &thread, asked.expected_selection_version)?;
+    accounts::check_login(tx, thread.account_id)?;
     let cut = last(tx, thread.id)?.filter(|turn| turn.id == asked.turn_id && turn.status == TurnStatus::Error);
     let Some(cut) = cut.filter(can_resume) else {
         let data = json!({ "field": "turnId", "threadId": thread.id });

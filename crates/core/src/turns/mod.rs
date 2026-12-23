@@ -38,6 +38,7 @@ pub use session::{Sessions, cut, review};
 pub use stop::{make_way, stop, stop_all, stop_one};
 
 use crate::{
+    accounts,
     attachments::{for_agent, settle},
     error::{Error, Result, refuse},
     goals, messages, moves, origin,
@@ -48,7 +49,7 @@ use crate::{
     store::{Row, Tx},
     talk,
     threads::{self, UNTITLED},
-    titles,
+    titles, worktrees,
 };
 use agents::{Command, Prompt};
 use api::{
@@ -81,7 +82,11 @@ impl Row for Turn {
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<scheduler::Get>(|view, _| schedule(view));
-    routes.write_after::<Start>(|app, asked| settle(app, &mut asked.attachments, &asked.attachment_ids), start_now);
+    let ready = |app, asked: &mut StartParams| {
+        settle(app, &mut asked.attachments, &asked.attachment_ids)?;
+        worktrees::check_folder(app, asked.thread_id)
+    };
+    routes.write_after::<Start>(ready, start_now);
     routes.write_after::<Steer>(|app, asked| settle(app, &mut asked.attachments, &[]), steer);
     routes.write::<Stop>(stop_one);
     routes.write::<Compact>(compact::compact);
@@ -107,6 +112,7 @@ fn start_now(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
         let data = json!({ "threadId": thread_id, "reason": "turn-in-flight", "thread": row });
         return Err(Error::Because("this thread already has an in-flight turn".into(), data));
     }
+    accounts::check_login(tx, thread.account_id)?;
     start(tx, asked)
 }
 

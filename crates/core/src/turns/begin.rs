@@ -6,7 +6,7 @@ use super::{
     resume, review, run, session, switched,
 };
 use crate::{
-    App, agent,
+    App, accounts, agent,
     attachments::for_agent,
     background, checkpoints, drafts,
     error::{Result, log},
@@ -77,8 +77,8 @@ pub fn prepare(app: &'static App, thread: ThreadId, turn: TurnId) {
         if let Ok(thread) = &ready {
             checkpoints::before(app, thread, turn).await;
         }
-        let told = app.write(|tx| match ready {
-            Ok(_) => tx.execute("UPDATE commands SET held = NULL WHERE held = ?1", [turn]).map(drop),
+        let told = app.write(|tx| match ready.and_then(|_| can_run(tx, turn)) {
+            Ok(()) => tx.execute("UPDATE commands SET held = NULL WHERE held = ?1", [turn]).map(drop),
             Err(error) if tx.find::<Turn>(turn)?.is_some_and(|turn| turn.status == TurnStatus::Running) => {
                 end(tx, turn, End::Cut { why: error.problem().message, again: Again::IfAsked }, None)
             }
@@ -90,6 +90,12 @@ pub fn prepare(app: &'static App, thread: ThreadId, turn: TurnId) {
         }
         session::wake(app, thread);
     });
+}
+
+/// Refuses to go on with a turn whose account was signed out since it was asked for.
+pub fn can_run(tx: &mut Tx, turn: TurnId) -> Result<()> {
+    let account = tx.find::<Turn>(turn)?.map(|turn| turn.execution.account_id);
+    account.map_or(Ok(()), |account| accounts::check_login(tx, account))
 }
 
 pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {

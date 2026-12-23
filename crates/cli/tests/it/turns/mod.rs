@@ -8,12 +8,13 @@ use crate::core::{Core, Folder, shown, words};
 use api::{
     ThreadId, TurnId,
     accounts::{self, AccountStatus},
+    code,
     messages::{PartChanged, Role},
     settings,
     threads::{Thread, ThreadParams, ThreadStatus, Updated},
     turns::{
         CancelRetry, Held, HoldReason, Operation, Recover, RecoverParams, RecoveryKind, Resume, ResumeParams,
-        RetryKind, Started, Steer, SteerParams, Stop, StopParams, Turn, TurnStatus,
+        RetryKind, Start, Started, Steer, SteerParams, Stop, StopParams, Turn, TurnStatus,
     },
 };
 use serde_json::json;
@@ -88,11 +89,10 @@ async fn a_person_gives_up_a_wait() {
 
     let second = core.prompt(thread.id, "/busy No room.").await;
     planned(&mut core).await;
-    let next = core.prompt(thread.id, "next").await;
     let stop = StopParams { thread_id: thread.id, expected_turn_id: None };
     assert!(core.call::<Stop>(stop).await.stopped);
     assert_eq!(core.finished(second.id).await.status, TurnStatus::Stopped);
-    assert_eq!(core.finished(next.id).await.status, TurnStatus::Done);
+    assert_eq!(core.turn(thread.id, "next").await.status, TurnStatus::Done);
     let idle = core.row(thread.id).await;
     assert_eq!((idle.status, idle.retry), (ThreadStatus::Idle, None));
     core.stop().await;
@@ -186,8 +186,30 @@ async fn a_signed_out_account_says_so() {
         accounts.into_iter().find(|account| account.id == thread.account_id).unwrap().status
     };
     assert_eq!(status(&core).await, AccountStatus::Unauthenticated);
+    // What a client says in its own words.
+    let error = core.refused::<Start>(json!({ "threadId": thread.id, "prompt": "back" })).await;
+    assert!(error.code == code::UNAVAILABLE && error.message.ends_with(" is not logged in"), "{error:?}");
+    assert_eq!(error.data.unwrap()["providerName"], "Echo");
+    core.ask::<accounts::Check>(json!({ "accountId": thread.account_id, "refresh": true })).await;
     core.turn(thread.id, "back").await;
     assert_eq!(status(&core).await, AccountStatus::Ok);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_account_signed_out_during_a_wait_is_not_tried_again() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let (thread, other) = (core.thread(&folder).await, core.thread(&folder).await);
+    let turn = core.prompt(thread.id, "/busy No room.").await;
+    planned(&mut core).await;
+    core.turn(other.id, "/signout").await;
+    core.stop().await;
+    wind(&folder);
+
+    let mut core = Core::reopen(&folder, thread.id).await;
+    let ended = over(&mut core, thread.id, turn.id).await;
+    assert!(ended.error.as_deref().is_some_and(|why| why.ends_with(" is not logged in")), "{ended:?}");
     core.stop().await;
 }
 
@@ -235,14 +257,14 @@ async fn an_old_prompt_asks_before_it_goes() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
-    core.prompt(thread.id, "/slow 60000\nfar away").await;
-    let kept = core.prompt(thread.id, "still wanted").await;
-    let dropped = core.prompt(thread.id, "no longer").await;
-    core.hear::<PartChanged>(|_| true).await;
+    let kept = core.turn(thread.id, "still wanted").await;
+    let dropped = core.turn(thread.id, "no longer").await;
     core.stop().await;
-    let long_ago = "UPDATE turns SET data = json_set(data, '$.queuedAt', json_extract(data, '$.queuedAt') - 7200000)";
+    // As if the agent had been held for an update when the core left, hours ago.
+    let long_ago = "UPDATE turns SET data = json_set(data, '$.status', 'queued',
+        '$.queuedAt', json_extract(data, '$.queuedAt') - 7200000)";
     folder.journal().execute(long_ago, []).unwrap();
-    folder.journal().execute("UPDATE runs SET data = json_set(data, '$.seen', 0)", []).unwrap();
+    folder.journal().execute("DELETE FROM runs", []).unwrap();
 
     let mut core = Core::reopen(&folder, thread.id).await;
     let waiting = core.call::<api::scheduler::Get>(Default::default()).await.queued;
