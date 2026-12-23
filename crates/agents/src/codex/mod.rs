@@ -190,6 +190,11 @@ impl Codex {
             (Asked::Hello, Ok(hello)) => {
                 self.release = settings::release(&hello);
                 rpc::notify(out, "initialized", json!({}));
+                if self.session.look {
+                    // A conversation would start the servers of the person, for nothing.
+                    (self.step, self.state) = (Step::Over, State::Shut);
+                    return self.list_models(None, out);
+                }
                 self.rpc.ask(out, "config/read", json!({ "cwd": self.session.cwd }), Asked::Config);
                 self.step = Step::Settings;
                 self.list_models(None, out);
@@ -238,6 +243,9 @@ impl Codex {
             // It would say the same every time.
             (Asked::Tune(_), Err(_)) => self.is_fixed = true,
             (Asked::Prediction, Err(_)) => self.prediction = Prediction::Never,
+            (Asked::Models, Err(fault)) if self.session.look => {
+                self.over(self.failed(&json!({ "message": fault.message })), out);
+            }
             // The first page is better than none.
             (Asked::Models, Err(_)) => self.models_known(out),
             (Asked::Hooks, Err(_)) | (Asked::Steer(_) | Asked::Tune(_) | Asked::Prediction, Ok(_)) => {}
