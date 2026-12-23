@@ -1,0 +1,73 @@
+# The Rust rewrite of Boite. Its map: docs/internals/rust.md.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# The window compiles a graphics library: `cargo test` leaves it out, `cargo test -p boite-app` is for it.
+default-members = ["crates/agents", "crates/api", "crates/browser", "crates/cli", "crates/client", "crates/core", "crates/host"]
+exclude = ["apps"]
+
+[workspace.package]
+version = "3.0.0-dev"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+agents = { path = "crates/agents", package = "boite-agents" }
+api = { path = "crates/api", package = "boite-api" }
+browser = { path = "crates/browser", package = "boite-browser" }
+boite_core = { path = "crates/core", package = "boite-core" }
+client = { path = "crates/client", package = "boite-client" }
+host = { path = "crates/host", package = "boite-host" }
+
+anyhow = "1"
+base64 = "0.22"
+blake2 = "0.10"
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+getrandom = "0.4"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+if-watch = { version = "3", features = ["tokio"] }
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+# A small server or a container has no time zones of its own.
+jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
+parking_lot = "0.12"
+percent-encoding = "2"
+pulldown-cmark = { version = "0.13.6", default-features = false }
+ring = { version = "0.17", features = ["std"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+rustls-native-certs = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+serde_path_to_error = "0.1"
+sha2 = { version = "0.10", default-features = false }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+unicode-normalization = "0.1"
+x25519-dalek = { version = "2", default-features = false }
+yawc = { version = "0.5", default-features = false, features = ["zlib"] }
+zeroize = "1"
+zstd = "0.14"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+# Dependencies are optimised even in development: SQLite and JSON are what a test spends its time in.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = "debuginfo"

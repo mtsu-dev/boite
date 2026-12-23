@@ -1,0 +1,241 @@
+//! What a mochi runs on: its model, its effort and what it may do by itself, the models and the accounts it may use, and
+//! what it may spend in a day.
+
+use super::Here;
+use crate::{
+    app::Order,
+    choices,
+    form::{Field, Form, button_wide},
+    models::Picker,
+    sheet::{Look, press},
+    texts::{MODEL, TAKE_OUT, Text},
+    theme::{Face, TEXT_BODY, Theme},
+};
+use api::{
+    MochiId,
+    composer::Choice,
+    mochis::{Config, Configure, ConfigureParams, GetConfig, Grant, GrantsParams, Selection, SetGrants},
+    team::Profile as Route,
+};
+use egui::{Rect, pos2, vec2};
+
+const ALLOWED: Text = Text("Allowed models for this mochi", "Modèles autorisés pour ce mochi");
+const ALLOWED_HINT: Text = Text(
+    "Its model must be allowed. Removing access stops the work that uses it and pauses it for review.",
+    "Son modèle doit être autorisé. Retirer un accès arrête les travaux qui s'en servent et les suspend pour vérification.",
+);
+const ADD: Text = Text("Add model", "Ajouter un modèle");
+const ITS_MODEL: Text = Text("Its model", "Son modèle");
+const HELPERS: Text = Text("Allow subagents", "Autoriser les sous-agents");
+const ACCOUNTS: Text = Text("Account access", "Accès aux comptes");
+const ACCOUNTS_HINT: Text = Text(
+    "Which accounts it may use, subagents included. Removing access stops the executions that use it.",
+    "Quels comptes il peut utiliser, sous-agents compris. Retirer un accès arrête les exécutions qui s'en servent.",
+);
+const ENGINE: Text = Text("Background work", "Travail en arrière-plan");
+const PROJECTS: Text = Text("Add projects", "Ajouter des projets");
+const PROJECTS_HINT: Text = Text(
+    "The mochi can register a folder of this machine as a project when you allow it.",
+    "Le mochi peut enregistrer un dossier de cette machine comme projet si vous l'autorisez.",
+);
+const MEMORY: Text = Text("Update memory after each answer", "Mettre à jour la mémoire après chaque réponse");
+const MEMORY_HINT: Text = Text(
+    "A small helper rewrites its memory from what you asked and what it answered.",
+    "Un petit assistant réécrit sa mémoire à partir de ce que vous avez demandé et de ce qu'il a répondu.",
+);
+const NIGHTS: Text = Text("Tidy its files at night", "Ranger ses fichiers la nuit");
+const NIGHTS_HINT: Text = Text(
+    "Each night it reads the day again and tidies its memory and its notebooks. A night can be undone in its brain.",
+    "Chaque nuit, il relit sa journée et range sa mémoire et ses carnets. Une nuit s'annule dans son cerveau.",
+);
+const BUDGET: Text = Text("Daily budget for its own wakes, in dollars", "Budget quotidien de ses réveils, en dollars");
+const BUDGET_HINT: Text = Text(
+    "Past it, its routines and events wait until tomorrow. Your messages always run.",
+    "Au-delà, ses routines et ses événements attendent le lendemain. Vos messages passent toujours.",
+);
+const NO_CAP: Text = Text("No cap", "Sans limite");
+
+pub fn choice(own: &Selection) -> Choice {
+    Choice {
+        provider_id: own.provider_id.clone(),
+        account_id: own.account_id,
+        permission_mode: own.permission_mode,
+        model: own.model.clone(),
+        effort: own.effort.clone(),
+        speed: None,
+    }
+}
+
+pub fn selection(choice: &Choice) -> Selection {
+    Selection {
+        provider_id: choice.provider_id.clone(),
+        account_id: choice.account_id,
+        model: choice.model.clone(),
+        effort: choice.effort.clone(),
+        permission_mode: choice.permission_mode,
+    }
+}
+
+/// What a person chose, taken out of what is to be done: here it is not for the conversation in view.
+fn chosen(form: &mut Form, asked: Vec<Order>) -> Option<Choice> {
+    let mut chosen = None;
+    for order in asked {
+        match order {
+            Order::Choose(choice) => chosen = Some(choice),
+            other => form.orders.push(other),
+        }
+    }
+    chosen
+}
+
+/// The three controls of the row under the box, in a line.
+pub fn pick(form: &mut Form, picker: &mut Picker, about: &str, now: &Choice) -> Option<Choice> {
+    const WIDE: f32 = 520.0;
+    let view = form.view;
+    let room = WIDE.min(form.ui.available_width() - 160.0);
+    let rect = form.line(view.set.words.say(MODEL), about, room);
+    let mut asked = Vec::new();
+    choices::show(form.ui, &view, now, picker, (rect.left_center(), room, rect.top() + 14.0), &mut asked);
+    chosen(form, asked)
+}
+
+fn configure(here: &Here, config: Config) -> Order {
+    let (agent_id, expected_revision) = (here.profile.id, here.profile.revision);
+    Order::tell::<Configure>(ConfigureParams { agent_id, expected_revision, config })
+}
+
+pub fn show(form: &mut Form, here: &Here, [picker, more]: &mut [Picker; 2]) {
+    let words = form.view.set.words;
+    let danger = form.view.set.theme.danger;
+    let config = match form.view.store.facts.of::<GetConfig>() {
+        None => return form.card(words.say(MODEL), |form| form.wait()),
+        Some(Err(problem)) => {
+            return form.card(words.say(MODEL), |form| form.note(problem, danger));
+        }
+        Some(Ok(config)) => config,
+    };
+    form.card(words.say(MODEL), |form| {
+        if let Some(chosen) = pick(form, picker, "", &choice(&config.default_route)) {
+            let mut config = config.clone();
+            config.default_route = selection(&chosen);
+            allow(form, &mut config, &chosen);
+            form.orders.push(configure(here, config));
+        }
+    });
+    form.card(words.say(ALLOWED), |form| allowed(form, here, config, more));
+    accounts(form, here);
+    form.card(words.say(ENGINE), |form| limits(form, here, config));
+}
+
+/// The models it may take beside its own, and whether it may have others work for it.
+fn allowed(form: &mut Form, here: &Here, config: &Config, more: &mut Picker) {
+    let words = form.view.set.words;
+    form.note(words.say(ALLOWED_HINT), form.view.set.theme.muted);
+    for (nth, route) in config.allowed_routes.iter().enumerate() {
+        let own = &config.default_route;
+        let is_own = route.account_id == own.account_id && Some(&route.model) == own.model.as_ref();
+        if is_own {
+            form.told(&route.name, "", words.say(ITS_MODEL), 0.0);
+        } else if form.button(&route.name, "", words.say(TAKE_OUT), Look::Bare) {
+            let mut config = config.clone();
+            config.allowed_routes.remove(nth);
+            form.orders.push(configure(here, config));
+        }
+    }
+    if let Some(added) = add(form, more, &choice(&config.default_route)) {
+        let mut config = config.clone();
+        allow(form, &mut config, &added);
+        form.orders.push(configure(here, config));
+    }
+    if form.switch(words.say(HELPERS), "", config.subagents.enabled) {
+        let mut config = config.clone();
+        config.subagents.enabled = !config.subagents.enabled;
+        form.orders.push(configure(here, config));
+    }
+}
+
+/// Has the settings list a model, which it may not run on otherwise.
+fn allow(form: &Form, config: &mut Config, choice: &Choice) {
+    let known = choices::model(form.view.store, choice);
+    let Some(model) = choice.model.clone().or_else(|| known.map(|model| model.id.clone())) else {
+        return;
+    };
+    let is_same = |route: &Route| route.account_id == choice.account_id && route.model == model;
+    if config.allowed_routes.iter().any(is_same) {
+        return;
+    }
+    config.allowed_routes.push(Route {
+        id: format!("{}-{}", choice.account_id, model),
+        name: known.map_or(&model, |known| &known.name).clone(),
+        provider_id: choice.provider_id.clone(),
+        account_id: choice.account_id,
+        model,
+        effort: None,
+    });
+}
+
+/// The button that opens the list of models, for one more.
+fn add(form: &mut Form, picker: &mut Picker, now: &Choice) -> Option<Choice> {
+    let (view, set) = (form.view, form.view.set);
+    let name = set.words.say(ADD);
+    let wide = button_wide(set, name);
+    let rect = form.line("", "", wide);
+    let place = Rect::from_center_size(pos2(rect.right() - wide / 2.0, rect.center().y), vec2(wide, 36.0));
+    let pressed = press(form.ui, form.ui.scope_id().with("add model"), place, name, Look::Outline, set.theme);
+    let said = set.line(name, Theme::text(Face::Medium, TEXT_BODY, set.theme.foreground), wide);
+    form.ui.painter().galley(place.center() - said.size() / 2.0, said, set.theme.foreground);
+    let mut asked = Vec::new();
+    picker.under(form.ui, &view, &pressed, (place.top(), now), &mut asked);
+    chosen(form, asked)
+}
+
+/// Which accounts it may use. One that no list names is for every mochi.
+fn accounts(form: &mut Form, here: &Here) {
+    let (words, store, grants) = (form.view.set.words, form.view.store, &here.known.account_grants);
+    form.card(words.say(ACCOUNTS), |form| {
+        form.note(words.say(ACCOUNTS_HINT), form.view.set.theme.muted);
+        for account in &store.accounts {
+            let granted = grants.iter().find(|grant| grant.account_id == account.id);
+            let granted = granted.and_then(|grant| grant.agent_ids.as_ref());
+            let has = granted.is_none_or(|ids| ids.contains(&here.profile.id));
+            let name = format!("{}, {}", store.agent(&account.provider_id), words.account(&account.label));
+            if form.switch(&name, "", has) {
+                let all = || here.known.profiles.iter().map(|profile| profile.id).collect::<Vec<MochiId>>();
+                let mut ids = granted.cloned().unwrap_or_else(all);
+                ids.retain(|id| *id != here.profile.id);
+                if !has {
+                    ids.push(here.profile.id);
+                }
+                let mut grants = grants.clone();
+                grants.retain(|grant| grant.account_id != account.id);
+                grants.push(Grant { account_id: account.id, agent_ids: Some(ids) });
+                form.orders.push(Order::tell::<SetGrants>(GrantsParams { grants }));
+            }
+        }
+    });
+}
+
+/// What it may do by itself, and spend.
+fn limits(form: &mut Form, here: &Here, config: &Config) {
+    let words = form.view.set.words;
+    let mut changed = None;
+    let on = [config.add_projects == Some(true), config.auto_memory != Some(false), config.nightly_tidy != Some(false)];
+    if form.switch(words.say(PROJECTS), words.say(PROJECTS_HINT), on[0]) {
+        changed = Some(Config { add_projects: Some(!on[0]), ..config.clone() });
+    }
+    if form.switch(words.say(MEMORY), words.say(MEMORY_HINT), on[1]) {
+        changed = Some(Config { auto_memory: Some(!on[1]), ..config.clone() });
+    }
+    if form.switch(words.say(NIGHTS), words.say(NIGHTS_HINT), on[2]) {
+        changed = Some(Config { nightly_tidy: Some(!on[2]), ..config.clone() });
+    }
+    let now = config.daily_budget_usd.map(|budget| budget.to_string()).unwrap_or_default();
+    let look = Field { wide: 120.0, hint: words.say(NO_CAP), ..Field::default() };
+    if let Some(budget) = form.field(words.say(BUDGET), words.say(BUDGET_HINT), &now, look) {
+        let budget = budget.trim().trim_start_matches('$').replace(',', ".");
+        if let (Ok(_), _) | (_, true) = (budget.parse::<f64>(), budget.is_empty()) {
+            changed = Some(Config { daily_budget_usd: budget.parse().ok(), ..config.clone() });
+        }
+    }
+    form.orders.extend(changed.map(|config| configure(here, config)));
+}

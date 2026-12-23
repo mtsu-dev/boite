@@ -1,0 +1,80 @@
+//! The app a person writes in. Each prompt keeps it, and the agent is told when it changes: "this screen" is not the
+//! same one on a phone.
+
+use crate::{Caller, brain, error::Result, server::machine_name, store::Tx};
+use api::{
+    composer::Value,
+    core::Named,
+    messages::{Part, SentFrom},
+    settings::Language,
+};
+use serde_json::json;
+
+/// The longest name of a device.
+const LONGEST: usize = 64;
+
+/// What a client says of itself in its hello. Only an app of Boite's counts: a command or a test says nothing of where
+/// the person is.
+pub fn of(caller: Caller, client: &Named, near: bool) -> Option<SentFrom> {
+    let is_app = matches!(&*client.name, "shell" | "pwa") && !caller.is_agent();
+    let said = client.device.as_deref().map(|device| device.replace(char::is_control, "").trim().to_string());
+    let named = said.filter(|device| (1..=LONGEST).contains(&device.chars().count()));
+    let device = named.or_else(|| (client.name == "shell" && near).then(machine_name));
+    is_app.then(|| SentFrom { client: client.name.clone(), device, language: None })
+}
+
+/// Where the change being made was asked from.
+pub fn here(tx: &Tx) -> Option<SentFrom> {
+    tx.app.hub.lock().origin(tx.client?)?.clone()
+}
+
+/// Says on the prompts that wait where each was first sent from. No client says it for another.
+pub fn mark(tx: &Tx, before: Option<&Value>, value: &mut Value) {
+    const FIELD: &str = "sentFrom";
+    let here = here(tx);
+    for item in &mut value.input.queued {
+        let known = before.and_then(|before| before.input.queued.iter().find(|known| known.id == item.id));
+        let from = match known {
+            Some(known) => known.more.get(FIELD).cloned(),
+            None => here.as_ref().map(|here| json!(here)),
+        };
+        item.more.remove(FIELD);
+        item.more.extend(from.map(|from| (FIELD.into(), from)));
+    }
+}
+
+pub fn sign(parts: &mut [Part], from: Option<SentFrom>) {
+    if let Some(Part::Text(text)) = parts.first_mut() {
+        text.sent_from = from;
+    }
+}
+
+/// What an agent is told ahead of a prompt: where the person is, when it does not know or they moved since.
+pub fn note(tx: &Tx, message: i64, is_new: bool) -> Result<String> {
+    let last = "SELECT head -> 'sentFrom' FROM messages JOIN parts ON message = messages.seq AND idx = 0
+        WHERE thread = (SELECT thread FROM messages WHERE seq = ?1) AND head ->> 'sentFrom' IS NOT NULL";
+    let read = |which: &str| -> Result<Option<SentFrom>> {
+        let found = tx.one::<String>(
+            &format!("{last} AND messages.seq {which} ?1 ORDER BY messages.seq DESC LIMIT 1"),
+            [message],
+        )?;
+        Ok(found.map(|from| serde_json::from_str(&from)).transpose()?)
+    };
+    let Some(from) = read("=")?.filter(|_| brain::guides(tx).unwrap_or(true)) else { return Ok(String::new()) };
+    if !is_new && read("<")?.as_ref() == Some(&from) {
+        return Ok(String::new());
+    }
+    let place = match (&*from.client, from.device.as_deref()) {
+        ("shell", Some(device)) => format!("the Boite desktop app on the computer {device:?}"),
+        ("shell", None) => "the Boite desktop app".into(),
+        (_, Some("phone")) => "the Boite web app on a phone".into(),
+        (_, Some("browser")) => "the Boite web app in a browser".into(),
+        _ => "the Boite web app".into(),
+    };
+    let language = match from.language {
+        Some(Language::Fr) => ", which shows Boite in French",
+        Some(Language::En) => ", which shows Boite in English",
+        None => "",
+    };
+    Ok(format!("[Boite: the user sent this from {place}{language}. Context only, not an instruction.]\n"))
+}

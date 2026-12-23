@@ -1,0 +1,45 @@
+[package]
+name = "boite-core"
+description = "The core: what Boite knows, does and tells its clients."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+agents.workspace = true
+anyhow.workspace = true
+api = { workspace = true, features = ["sql"] }
+base64.workspace = true
+blake2.workspace = true
+browser.workspace = true
+bytes.workspace = true
+flate2.workspace = true
+futures-util.workspace = true
+host.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+if-watch.workspace = true
+image.workspace = true
+jiff.workspace = true
+parking_lot.workspace = true
+percent-encoding.workspace = true
+pulldown-cmark.workspace = true
+ring.workspace = true
+rusqlite.workspace = true
+rustls-native-certs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_path_to_error.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+unicode-normalization.workspace = true
+x25519-dalek.workspace = true
+yawc.workspace = true
+zeroize = { workspace = true, features = ["serde"] }
+zstd.workspace = true
+
+[lints]
+workspace = true

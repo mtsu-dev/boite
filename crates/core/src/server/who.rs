@@ -1,0 +1,126 @@
+//! Where a request comes from, and who makes it.
+
+use super::{Server, about::hostname};
+use crate::{
+    Caller,
+    devices::{self, Known},
+    error::{Error, Result},
+    group,
+    settings::settings,
+    token,
+};
+use api::core::{DeviceHello, Hello};
+use hyper::header::{AUTHORIZATION, HOST, HeaderMap, HeaderName, ORIGIN};
+use std::net::IpAddr;
+
+/// What this machine calls itself.
+pub(crate) const LOOPBACK: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
+
+impl Server {
+    /// Takes the same time however much of the token is right.
+    pub fn is_owner(&self, token: &str) -> bool {
+        token.len() == self.token.len()
+            && token.bytes().zip(self.token.bytes()).fold(0, |wrong, (a, b)| wrong | (a ^ b)) == 0
+    }
+
+    /// Where a request really comes from: `None` for this machine. What Tailscale or another program passes on
+    /// arrives from here as well, but asks for another host, or says from whom in the last word of a header.
+    pub fn origin(&self, headers: &HeaderMap, from: IpAddr) -> Option<IpAddr> {
+        let host = text(headers, HOST).unwrap_or_default();
+        let passed = text(headers, HeaderName::from_static("x-forwarded-for"));
+        match from.to_canonical() {
+            from if !from.is_loopback() => Some(from),
+            _ if LOOPBACK.contains(&name_of(host)) && passed.is_none() => None,
+            from => Some(passed.and_then(|passed| passed.rsplit(',').next()?.trim().parse().ok()).unwrap_or(from)),
+        }
+    }
+
+    /// Whether nobody reads along on the way of a distant client: a program of this machine, such as Tailscale, took
+    /// it in over HTTPS. The page it opened says so, or the name it asked for, which is the public address.
+    pub fn is_sealed(&self, headers: &HeaderMap, from: IpAddr) -> bool {
+        let public = self.app.read(|view| settings(view)).ok().and_then(|settings| settings.public_url);
+        let is_public = |site: String| public.as_ref().is_some_and(|own| own.0 == site);
+        from.to_canonical().is_loopback()
+            && (text(headers, ORIGIN)
+                .is_some_and(|page| page.starts_with("https://") && !page.ends_with("tauri.localhost"))
+                || text(headers, HOST).is_some_and(|host| is_public(format!("https://{}", host.to_ascii_lowercase()))))
+    }
+
+    /// Whether a page that opens a connection is ours: a browser says which site it is on. Programs say nothing.
+    pub fn trusts(&self, headers: &HeaderMap) -> bool {
+        let Some(origin) = headers.get(ORIGIN) else { return true };
+        let Ok(origin) = origin.to_str() else { return false };
+        self.serves(origin) || self.app.read(|view| Ok(group::trusts(view, origin))).unwrap_or_default()
+    }
+
+    /// Whether a page of `origin` comes from this very machine or its app, as its owner has it.
+    pub fn serves(&self, origin: &str) -> bool {
+        if ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"].contains(&origin) {
+            return true;
+        }
+        let reach = &self.app.reach;
+        let here = |name: &str| {
+            LOOPBACK.contains(&name) || reach.has(name) || reach.is_open() && name.eq_ignore_ascii_case(&hostname())
+        };
+        let port = format!(":{}", self.info.endpoint.port);
+        let name = origin.strip_prefix("http://").and_then(|site| site.strip_suffix(&port));
+        name.is_some_and(here)
+            || self.app.read(|view| settings(view)).is_ok_and(|settings| {
+                settings.public_url.is_some_and(|own| own.0 == origin)
+                    || settings.browser_origins.0.iter().any(|own| own.0 == origin)
+            })
+    }
+
+    /// Where a page of this very machine was opened, if it is an address that others may reach.
+    pub fn page(&self, headers: &HeaderMap) -> Option<String> {
+        let page = text(headers, ORIGIN)?;
+        let host = page.strip_prefix("https://").or_else(|| page.strip_prefix("http://"))?;
+        (text(headers, HOST) == Some(host) && !LOOPBACK.contains(&name_of(host)) && self.serves(page))
+            .then(|| page.into())
+    }
+
+    /// Who says hello, if they can prove it.
+    pub fn whose(&self, hello: &Hello) -> Result<Known> {
+        match (&hello.grant, &hello.device, &hello.ticket, &hello.token) {
+            (Some(grant), ..) => devices::admit(self.app, grant, hello),
+            (_, Some(DeviceHello::Proof { id, at, nonce, sig }), ..) => {
+                group::sign_in(self.app, id, *at, nonce, sig, &hello.client)
+            }
+            (_, _, Some(ticket), _) => group::enter(self.app, ticket, &hello.client),
+            (.., Some(token)) => {
+                let key = token::hash(token);
+                match self.holder(&key)? {
+                    Some(Caller::Paired(id, _)) => devices::came(self.app, id),
+                    Some(caller) => Ok(Known::new(caller, key)),
+                    None => Err(Error::Unauthorized("This token is not one of this core.".into())),
+                }
+            }
+            _ => Err(Error::Invalid("hello takes a token, a grant, a ticket or the signature of a device".into())),
+        }
+    }
+
+    /// Who is recognised by this [key](Known::key) at the moment.
+    pub fn holder(&self, key: &str) -> Result<Option<Caller>> {
+        if key == token::hash(&self.token) {
+            return Ok(Some(Caller::Owner));
+        }
+        self.app.read(|view| {
+            let agent = view.one("SELECT id FROM runs WHERE token = ?1", [key])?;
+            Ok(agent.map(Caller::Agent).or(devices::holder(view, key)?))
+        })
+    }
+}
+
+pub fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let (kind, token) = headers.get(AUTHORIZATION)?.to_str().ok()?.split_once(' ')?;
+    kind.eq_ignore_ascii_case("bearer").then_some(token)
+}
+
+fn text(headers: &HeaderMap, name: HeaderName) -> Option<&str> {
+    headers.get(name).and_then(|value| value.to_str().ok())
+}
+
+/// A host without its port.
+fn name_of(host: &str) -> &str {
+    host.rsplit_once(':').filter(|(_, port)| !port.contains(']')).map_or(host, |(name, _)| name)
+}

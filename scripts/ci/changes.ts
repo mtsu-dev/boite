@@ -1,4 +1,5 @@
 import { appendFileSync } from 'node:fs';
+import { RUST_CORE } from './core-kind.ts';
 import { assignShards, e2eFiles, NATIVE, readDurations } from './e2e-shards.ts';
 
 /** The workflows a `ci` run executes: itself and the ones it calls. */
@@ -16,7 +17,7 @@ export const INSTALLER_SCRIPTS = ['installer-hooks.test.ts', 'installer-shortcut
 
 // Unknown files run the complete suite. Documentation-only PRs still get the
 // required job, so branch protection never waits for a filtered-out workflow.
-export function affectedChecks(files: string[]) {
+export function affectedChecks(files: string[], rust = RUST_CORE) {
   const checks = { core: false, web: false, desktop: false, shellRust: false, server: false, androidServer: false, telemetry: false, e2eTypes: false, stress: false, browser: false };
   for (const file of files) {
     if (
@@ -32,11 +33,16 @@ export function affectedChecks(files: string[]) {
       (/^\.github\/workflows\/[^/]+\.yml$/.test(file) && !CI_WORKFLOWS.includes(file)) ||
       (/^scripts\/ci\/[^/]+\.test\.ts$/.test(file) && file !== 'scripts/ci/changes.test.ts' && !INSTALLER_SCRIPTS.includes(file)) ||
       REPOSITORY_SCRIPTS.includes(file) ||
+      // The core and the window in Rust have their tests in a workflow of their own (rust.yml).
+      (/^(crates\/|Cargo\.(toml|lock)$)/.test(file) && (!rust || /^crates\/(app\/|[^/]+\/tests\/)/.test(file))) ||
       // The native Android app has its own workflow (mobile.yml); its
       // package.json is a workspace member and stays a shared input.
       (file.startsWith('apps/mobile/') && file !== 'apps/mobile/package.json')
     ) continue;
-    if (file.startsWith('apps/android-server/termux/')) {
+    if (/^(crates\/|Cargo\.(toml|lock)$)/.test(file)) {
+      // The core that every package and the server image hold. The shell's build.rs counts the steps of its journal.
+      checks.desktop = checks.shellRust = checks.server = true;
+    } else if (file.startsWith('apps/android-server/termux/')) {
       // The release bundle: the core suite packs it, the web job type-checks
       // it and the Linux x64 desktop job builds it. The changes job always
       // runs its tests.

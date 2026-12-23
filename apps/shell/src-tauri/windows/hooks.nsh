@@ -371,12 +371,24 @@ FunctionEnd
   !insertmacro BOITE_SET_BUNDLES_ASIDE
 !macroend
 
+; What the TypeScript core ran beside itself, once a build without its bundle
+; replaced it: the template deletes only the files that its own build lists.
+!macro BOITE_DROP_LEFTOVERS
+  ${If} $INSTDIR != ""
+  ${AndIfNot} ${FileExists} "$INSTDIR\core\main.js"
+    Delete "$INSTDIR\artifact-retention-worker.js"
+    Delete "$INSTDIR\guard-worker.js"
+    Delete "$INSTDIR\jobs-worker.js"
+  ${EndIf}
+!macroend
+
 ; A login entry the shell registered (src/platform/login.rs) under the
 ; previous install's binary name, which the template has just deleted, follows
 ; it to this build's name. $OldMainBinaryName is the template's: it reads the
 ; previous install's name before it records this build's.
 !macro NSIS_HOOK_POSTINSTALL
   !insertmacro BOITE_DROP_BUNDLES_ASIDE
+  !insertmacro BOITE_DROP_LEFTOVERS
   ${If} $OldMainBinaryName != ""
   ${AndIf} $OldMainBinaryName != "${MAINBINARYNAME}.exe"
     Push $0

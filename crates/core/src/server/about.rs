@@ -1,0 +1,128 @@
+//! What this core says of itself.
+
+use super::Server;
+use crate::{App, Caller, update, words};
+use api::{
+    PROTOCOL, Time,
+    core::{CoreInfo, Endpoint, Principal, Welcome},
+    devices::Role,
+};
+use serde_json::{Map, json};
+use std::{env, fs, path::Path, process};
+
+pub fn info(app: &App, dir: &Path, endpoint: Endpoint) -> CoreInfo {
+    let (mode, reason, note) = host::FOLLOWS;
+    let now = Time::now();
+    CoreInfo {
+        version: update::VERSION.clone(),
+        protocol_version: PROTOCOL,
+        features: features(),
+        core_id: app.keys.id.clone(),
+        hostname: machine_name(),
+        os: env::consts::OS.into(),
+        channel: app.channel.clone(),
+        pid: process::id(),
+        started_at: now,
+        now,
+        endpoint,
+        data_dir: dir.to_string_lossy().into(),
+        trace: json!({ "os": env::consts::OS, "mode": mode, "reason": reason, "note": note }),
+    }
+}
+
+/// What the answers of this core have that those of an older one did not.
+fn features() -> Map<String, serde_json::Value> {
+    [
+        "threadSnapshots",
+        "readingPages",
+        "messagePositions",
+        "deferredToolParts",
+        "deferredThinking",
+        "loadEvents",
+        "listChanges",
+        "threadListPages",
+        "attachmentUploads",
+        "browserStream",
+        "catalogDrops",
+        "chunkedUploads",
+        "chunkedAnswers",
+        "composerPersistence",
+        "composerPages",
+        "deviceKeys",
+        "settingsHome",
+        "botsHome",
+        "botMove",
+        "botMoveQueue",
+        "botMoveBrain",
+        "threadMachineMove",
+        "messageSearch",
+        "deviceProjects",
+        "deviceAgentSettings",
+        "boiteInstructions",
+        "desktopUpdates",
+    ]
+    .into_iter()
+    .map(|name| (name.to_string(), true.into()))
+    .collect()
+}
+
+/// What the apps and the other machines call this one: as its owner named it, else as its host is called.
+pub fn machine_name() -> String {
+    let given = env::var("BOITE_MACHINE_NAME").unwrap_or_default();
+    match given.trim() {
+        "" => hostname(),
+        given => words::start(given, 100),
+    }
+}
+
+/// What the network calls this machine.
+pub fn hostname() -> String {
+    let name = env::var("COMPUTERNAME").ok().or_else(|| fs::read_to_string("/etc/hostname").ok());
+    name.map_or_else(|| "this machine".into(), |name| name.trim().into())
+}
+
+impl Server {
+    pub fn welcome(&self, caller: Caller) -> Welcome {
+        let (principal, thread_id) = match caller {
+            Caller::Core | Caller::Owner | Caller::Paired(_, Role::Owner) => (Principal::Owner, None),
+            Caller::Paired(_, Role::Device) => (Principal::Session, None),
+            Caller::Agent(thread) => (Principal::Agent, Some(thread)),
+        };
+        let mut core = CoreInfo { now: Time::now(), ..self.info.clone() };
+        if let Some(address) = self.app.reach.address() {
+            core.endpoint.host = address.to_string();
+        }
+        Welcome { core, principal, thread_id, session: None, device: None }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    /// What the TypeScript core says it can do and this one cannot yet: whoever adds it names it above, and takes it
+    /// from here.
+    const NOT_YET: [&str; 9] = [
+        "botDomains",
+        "botMerge",
+        "diffOnlyToolParts",
+        "draftPreparation",
+        "gatewayMove",
+        "pluginGrants",
+        "revealMachines",
+        "streamChannels",
+        "threadPrefixProofs",
+    ];
+
+    /// The clients show a part of the interface only to a core that says it has it, so nothing fails without the word.
+    #[test]
+    fn what_it_can_do_is_what_the_typescript_core_says() {
+        let theirs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/core/src/core.ts");
+        let theirs = fs::read_to_string(theirs).unwrap();
+        let line = theirs.lines().find_map(|line| line.trim().strip_prefix("features: { ")).unwrap();
+        let theirs: BTreeSet<_> = line.split(", ").filter_map(|one| Some(one.split_once(": true")?.0)).collect();
+        let ours = features();
+        assert_eq!(ours.keys().map(String::as_str).chain(NOT_YET).collect::<BTreeSet<_>>(), theirs);
+    }
+}

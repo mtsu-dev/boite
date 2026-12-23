@@ -25,6 +25,7 @@ if (process.platform !== 'win32') {
 }
 let client: CoreClient | undefined;
 let corePid: number | undefined;
+let coreOrigin: string | undefined;
 /** The internal errors the core answered this test's own client, by request id and arrival. */
 const internalAnswers: InternalAnswer[] = [];
 /** Masked in that evidence, wherever a cause repeats it. */
@@ -63,7 +64,7 @@ try {
   console.log(`Installed core published its endpoint ${((performance.now() - launched) / 1000).toFixed(1)} s after launch (budget ${seconds} s)`);
   corePid = endpoint.pid;
   coreToken = endpoint.token;
-  const origin = `http://127.0.0.1:${endpoint.port}`;
+  const origin = coreOrigin = `http://127.0.0.1:${endpoint.port}`;
   const health = await (await fetch(`${origin}/health`, { signal: AbortSignal.timeout(5000) })).json() as { ok: boolean; pid: number };
   if (!health.ok || health.pid !== corePid) throw new Error('Core health did not match the launched instance');
   const page = await (await fetch(origin, { signal: AbortSignal.timeout(5000) })).text();
@@ -198,6 +199,15 @@ try {
   }
 } finally {
   client?.close();
+  // The Rust core leaves agents and terminals to a process of its own, which outlives a core that is killed and on
+  // Windows runs from the folder deleted below. It ends with a core that is asked to.
+  if (coreOrigin !== undefined && corePid !== undefined) {
+    await fetch(`${coreOrigin}/shutdown`, { method: 'POST', headers: { authorization: `Bearer ${coreToken}` }, signal: AbortSignal.timeout(5000) }).catch(() => undefined);
+    for (let attempt = 0; attempt < 50; attempt++) {
+      try { process.kill(corePid, 0); } catch { break; /* It has ended. */ }
+      await Bun.sleep(100);
+    }
+  }
   if (reopened) { reopened.kill(); await reopened.exited; }
   if (process.platform !== 'win32') {
     // The group belongs to this spawn, including a core that failed before

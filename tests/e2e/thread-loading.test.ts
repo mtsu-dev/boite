@@ -99,6 +99,8 @@ describe('deferred pictures on a real core', () => {
   let page: BrowserPage;
   let threadId: string;
   let agentThreadId: string;
+  /** What the screenshots of the long thread weigh together, as they were sent. */
+  let weight = 0;
   const SCENES = 9;
 
   /** A gradient with noise on it: a PNG of about a megabyte that blurs to its own colours. */
@@ -181,13 +183,15 @@ describe('deferred pictures on a real core', () => {
     const thread = await client.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: echo.id, title: 'A long thread of screenshots' });
     threadId = thread.id;
     for (let index = 0; index < SHOTS; index += 1) {
+      const data = screenshot(index);
+      weight += data.length;
       const done = new Promise<void>((resolve) => {
         const off = client.on('turn.finished', (turn) => { if (turn.threadId === threadId) { off(); resolve(); } });
       });
       await client.call('turns.start', {
         threadId,
         prompt: `Screenshot ${index + 1}: the layout after change ${index + 1}. The text under it must not move while it loads.`,
-        attachments: [{ kind: 'image', mimeType: 'image/png', data: screenshot(index), name: `shot-${index + 1}.png` }],
+        attachments: [{ kind: 'image', mimeType: 'image/png', data, name: `shot-${index + 1}.png` }],
       });
       await done;
     }
@@ -215,12 +219,11 @@ describe('deferred pictures on a real core', () => {
   afterAll(async () => { await page?.close(); client?.close(); await core?.stop(); }, 30_000);
 
   test('a thread of screenshots opens on a light page and fetches only the pictures near the screen', async () => {
-    const plain = JSON.stringify(await client.call('threads.get', { threadId })).length;
     const started = performance.now();
     const light = JSON.stringify(await client.call('threads.get', { threadId, compactImages: true })).length;
     const took = performance.now() - started;
-    console.log(`threads.get: ${plain} characters with the bytes, ${light} with compactImages (${took.toFixed(0)} ms, blurs queued in the background)`);
-    expect(light * 100).toBeLessThan(plain);
+    console.log(`threads.get: ${light} characters for ${weight} of pictures (${took.toFixed(0)} ms)`);
+    expect(light * 100).toBeLessThan(weight);
 
     // Cover cached blurs separately from the cold, nonblocking page above, including older history pages.
     await cachePreviews(threadId, SHOTS);
@@ -346,13 +349,13 @@ describe('deferred pictures on a real core', () => {
     expect(await page.evaluate<{ src: string; width: number }>(`(() => { const img = (${shown})[0].querySelector('[data-testid=artifact-copy]'); return { src: img.src.slice(0, ${core.url.length + 6}), width: img.naturalWidth }; })()`)).toEqual({ src: `${core.url}/file/`, width: 576 });
     await page.screenshot(join(artifacts, 'media-agent-loaded.png'));
 
-    // What the timeline drew is the light WebP copy; the original is one click away.
+    // What the timeline drew is a light copy; the original is one click away.
     const scene = light.messages.find((message) => message.parts.some((part) => part.type === 'file'))!;
     const index = scene.parts.findIndex((part) => part.type === 'file');
     const copy = await client.call('messages.attachment', { threadId: agentThreadId, messageId: scene.id, partIndex: index, display: true });
     const original = await client.call('messages.attachment', { threadId: agentThreadId, messageId: scene.id, partIndex: index });
     console.log(`agent picture: original ${original.data.length} base64 characters, copy ${copy.data.length} as ${copy.mimeType}`);
-    expect(copy.mimeType).toBe('image/webp');
+    expect(['image/webp', 'image/jpeg']).toContain(copy.mimeType!);
     expect(copy.data.length * 5).toBeLessThan(original.data.length);
     await page.evaluate(`(${shown}).at(-1).click()`);
     await page.waitFor(`document.querySelector('[data-testid=image-viewer] img')?.complete && document.querySelector('[data-testid=image-viewer] img').naturalWidth === ${WIDTH}`);

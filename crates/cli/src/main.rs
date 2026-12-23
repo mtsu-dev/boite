@@ -1,0 +1,87 @@
+//! `boite`: one program for the core, the host of its agents, and the commands that talk to them.
+
+mod args;
+mod ask;
+mod boite;
+mod browser;
+mod commands;
+mod core;
+mod council;
+mod delegate;
+mod design;
+mod desktop;
+mod logs;
+mod mochi;
+mod place;
+mod projects;
+mod pulls;
+mod report;
+mod resident;
+mod secrets;
+mod settings;
+mod show;
+mod talk;
+mod threads;
+mod todos;
+mod view;
+mod window;
+mod workflow;
+
+use anyhow::Result;
+use boite_core::update;
+use std::{env, path::Path, process::ExitCode};
+use tokio::runtime::Builder;
+
+const USAGE: &str = "\
+Usage: boite <command>, or boite help for those of agents and their owner
+
+  core                runs the core, as this program does when it is called boite-core
+    --data-dir <folder> of this data folder, or of BOITE_DATA_DIR
+    --port <n>          on this port
+    --host <address>    on this address alone; --lan is all of them
+    --public-url <url>  behind this HTTPS address
+    --import <folder>   with what the Boite of that data folder knows, which it leaves as it is
+    --take-identity     and as the machine it was, for its phones and its group: that one must not run any more
+    --channel <name>    as stable, or as dev beside the one of every day
+  host <folder>       runs the agents of a core, which starts it itself
+  echo                an agent that repeats what it is told, for the tests";
+
+fn main() -> ExitCode {
+    let typed: Vec<_> = env::args().collect();
+    let args: Vec<_> = typed.iter().skip(1).map(String::as_str).collect();
+    // The app, the services and the scripts beside it start `boite-core`, and mean the core.
+    let is_core = typed.first().is_some_and(|own| Path::new(own).file_stem().is_some_and(|own| own == "boite-core"));
+    let done = match args[..] {
+        ["core", ref options @ ..] => core::run(options),
+        ["change", ref options @ ..] => core::change(options),
+        ["try", folder] => update::try_out(Path::new(folder)),
+        ["host", folder] => host(Path::new(folder)),
+        ["echo"] => {
+            agents::echo::run();
+            Ok(())
+        }
+        // What the core starts to listen to a dictation.
+        ["speech", library, model, voice, threads] => host::speech::run(library, model, voice, threads),
+        // What the core starts to have a hidden desktop on Windows, and each program on it.
+        ["desktop-hold", name] => host::desktop::hold(name),
+        ["desktop-run", name, program, ref args @ ..] => match host::desktop::run(name, program, args) {
+            Ok(code) => std::process::exit(code),
+            Err(error) => Err(error),
+        },
+        ["host" | "echo", ..] => Err(anyhow::anyhow!(USAGE)),
+        ["cli", ref words @ ..] if is_core => return commands::run(words.iter().map(ToString::to_string).collect()),
+        _ if is_core => core::run(&args),
+        _ => return commands::run(typed.into_iter().skip(1).collect()),
+    };
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("boite-core: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn host(folder: &Path) -> Result<()> {
+    Builder::new_current_thread().enable_all().build()?.block_on(host::server::run(folder))
+}

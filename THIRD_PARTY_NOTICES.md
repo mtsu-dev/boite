@@ -3,6 +3,10 @@
 Boite includes code ported from the projects below. Each ported file names its
 source in a header comment.
 
+The licences of the crates in the Rust core are no part of this page: every
+build writes them to `crate-licenses.txt`, which each package has among the
+files of its interface (`apps/shell/scripts/crate-licenses.ts`).
+
 ## codex-computer-use-mcp
 
 Source: https://github.com/jellyfish-p/codex-computer-use-mcp, a fork of

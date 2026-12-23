@@ -1,0 +1,146 @@
+name: rust
+
+# The Rust core (docs/internals/rust.md). It runs on its own on a pull request
+# that changes it, and no ruleset requires it (docs/internals/ci.md#check-names).
+# The nightly and a release candidate run it on the commit they publish, which
+# also saves the caches that pull requests restore; so does a run by hand on main.
+
+on:
+  pull_request:
+    paths:
+      - crates/**
+      - Cargo.*
+      - .github/workflows/rust.yml
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to test; empty tests the caller's own.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_BUILD_JOBS: 8
+  # A panic names its line without it, and each program is 200 MB with it.
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  linux:
+    name: Rust core (Linux x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      # Bun and the TypeScript contract, for the wire check.
+      - uses: ./.github/actions/setup
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: rust-ubuntu-24.04
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install what the window links
+        run: bash scripts/ci/ubuntu-apt.sh -qq --no-install-recommends libfontconfig1-dev libwayland-dev
+      - name: Format
+        run: cargo fmt --all --check
+      # Each check says its own even when the one before failed.
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked --quiet --workspace --all-targets -- -D warnings
+      - name: Tests
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        env:
+          BOITE_WIRE: ${{ runner.temp }}/wire.tsv
+        run: cargo test --locked --quiet --workspace --no-fail-fast
+      - name: What the tests heard, against the contract
+        if: ${{ !cancelled() }}
+        run: bun scripts/port/wire.ts "$RUNNER_TEMP/wire.tsv"
+
+  windows:
+    name: Rust core (Windows x64)
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps: &build-and-test
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: rust-${{ runner.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo build --locked --quiet --workspace --all-targets
+      # One that hangs is named after a minute, then the step ends.
+      - name: Tests
+        timeout-minutes: 30
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: cargo test --locked --quiet --workspace --no-fail-fast
+
+  macos:
+    name: Rust core (macOS arm64)
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps: *build-and-test
+
+  # What the tests of the TypeScript core and of the interface say of this one
+  # (docs/internals/rust.md#the-tests-of-the-typescript-core). They print it, and
+  # hold nothing back: a release waits for the jobs above.
+  suite:
+    name: Rust core (end-to-end)
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SUITE: suite.ts
+    steps: &suite
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: rust-ubuntu-24.04
+          save-if: false
+      - run: cargo build --locked --quiet --package boite-cli
+      - name: Run
+        run: |
+          bun "scripts/port/$SUITE" --jobs 3 --keep "$RUNNER_TEMP/said" | tee "$RUNNER_TEMP/said.txt"
+          { echo '```'; tail -n 200 "$RUNNER_TEMP/said.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: ./.github/actions/upload-artifact
+        with:
+          name: rust-${{ env.SUITE }}
+          path: ${{ runner.temp }}/said
+          if-no-files-found: ignore
+          retention-days: 3
+
+  tests:
+    name: Rust core (TypeScript tests)
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SUITE: tests.ts
+    steps: *suite

@@ -1,0 +1,37 @@
+//! Every process Boite starts, and the operating system behind them.
+//!
+//! Agents and terminals belong to a small process of their own, `boite host`, which outlives the core: a core
+//! that updates, crashes or restarts finds them still running and misses none of what they wrote. The host
+//! understands nothing of what passes through it. It keeps output until the core says it is safe.
+//!
+//! - [`Host`] is the core's side of it: [`Host::connect`], then [`Host::spawn`] or [`Host::adopt`] a [`Child`].
+//! - [`server::run`] is the process itself.
+//! - [`machine`] is what the whole machine is and uses.
+//! - [`desktop`] is a screen nobody sees, for the programs of an agent.
+//! - [`windows`] are what the programs of this machine show, and pictures of them.
+//! - [`speech`] is what listens to a dictation, a process that lives as long as its model is wanted.
+//! - [`command`] runs a short command such as `git status`, directly, with no host involved.
+//! - `os` is the only place that differs from one system to another.
+
+mod client;
+mod command;
+pub mod desktop;
+mod frame;
+pub mod machine;
+#[expect(unsafe_code, reason = "what only the system has is behind its C interface; each block says why it is sound")]
+mod os;
+pub mod server;
+pub mod speech;
+pub mod windows;
+
+pub use client::{Child, Host, Output};
+pub use command::{Captured, Finished, capture, command, locate, run};
+pub use frame::{ChildId, Ended, Exit, Load, Measure, Process, Size, Spec, Status, VERSION as PROTOCOL};
+/// What `BROWSER` is set to for an agent whose links Boite shows itself: it takes one, and opens nothing.
+pub use os::NO_BROWSER;
+pub use os::{
+    Awake, Changes, Driven, FOLLOWS, Firewall, Tree, browsers, can_write, chat_apps, conpty, dial, drive, graphics,
+    identity, link_file, link_folder, make_program, path_of, private_file, private_folder, room, share_memory, shell,
+    trade, turn_into,
+};
+pub use server::AHEAD;

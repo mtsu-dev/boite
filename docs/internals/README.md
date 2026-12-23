@@ -74,6 +74,7 @@ working on the code. To learn how to use Boite, read the [user guide](../README.
 - [Development](development.md): local runs, test fixtures and captures.
 - [Adding an RPC method](development.md#adding-an-rpc-method): contracts, permissions and real/fake parity.
 - [Architecture](architecture.md): the core, clients, journal and drivers.
+- [The Rust core](rust.md): the map of `crates/`, how a request, a change and a turn go through it, and the rules its code follows.
 - [State machines](state-machines.md): every machine's states, invariants and transitions, and the invalid ones an audit found reachable.
 - [Providers](providers.md): descriptors, protocols and supported capabilities, including experimental providers.
 - [Context modes](context-modes.md): instruction, guide, hook and tool isolation, with provider-specific support.

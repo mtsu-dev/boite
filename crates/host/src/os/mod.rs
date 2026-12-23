@@ -1,0 +1,112 @@
+//! What differs from one system to another. Each file offers the same functions.
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(all(unix, not(target_os = "linux")))]
+mod macos;
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+pub use unix::*;
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::*;
+
+pub mod sherpa;
+
+use crate::frame::{Exit, Process};
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    io,
+    path::Path,
+    pin::Pin,
+    process::Stdio,
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    process::{Child, ChildStderr, Command},
+};
+
+/// Whether to look into a folder, by its path in the one that is watched.
+pub type Enters = Box<dyn Fn(&str) -> bool + Send + Sync>;
+
+/// A child that has just started, with pipes or in a terminal.
+pub struct Started {
+    pub pid: u32,
+    pub group: Group,
+    pub input: Box<dyn AsyncWrite + Send + Unpin>,
+    pub output: Box<dyn AsyncRead + Send + Unpin>,
+    /// A terminal shows its errors with the rest.
+    pub errors: Option<ChildStderr>,
+    pub screen: Option<Screen>,
+    /// How it ends, once it has.
+    pub exit: Pin<Box<dyn Future<Output = Exit> + Send>>,
+}
+
+/// A browser that has just started. What drives it goes through a pipe of its own, which no other process can open,
+/// and it ends by itself when that pipe does.
+pub struct Driven {
+    pub child: Child,
+    /// To it, and from it.
+    pub pipe: Option<(Box<dyn AsyncWrite + Send + Unpin>, Box<dyn AsyncRead + Send + Unpin>)>,
+    group: Group,
+}
+
+impl Driven {
+    /// Ends what is left of it, with all that it started.
+    pub fn end(&self) {
+        self.group.end();
+    }
+}
+
+/// What the processes of a group use together.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Usage {
+    pub processes: u32,
+    /// The time they have kept a processor for so far.
+    pub busy: Duration,
+    pub memory: u64,
+}
+
+impl Group {
+    /// Ends one of its processes and what that one started. Another that has its number by now stays.
+    pub fn end_one(&self, pid: u32, since: u64) {
+        let all = self.inside(&Table::read());
+        let is_it = |process: &Process| process.pid == pid && process.since == since && process.ended.is_none();
+        let mut doomed: Vec<_> = all.iter().filter(|process| is_it(process)).map(|process| process.pid).collect();
+        let mut seen = 0;
+        while let Some(parent) = doomed.get(seen).copied() {
+            let children =
+                all.iter().filter(|process| process.parent == Some(parent) && !doomed.contains(&process.pid));
+            doomed.extend(children.map(|process| process.pid).collect::<Vec<_>>());
+            seen += 1;
+        }
+        doomed.into_iter().for_each(end_process);
+    }
+}
+
+/// Starts a child that speaks through pipes. `memory` is the most its group may use.
+pub fn spawn(mut command: Command, memory: Option<u64>) -> io::Result<Started> {
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let (mut child, group) = Group::spawn(&mut command)?;
+    group.limit(memory);
+    Ok(Started {
+        pid: child.id().unwrap_or_default(),
+        group,
+        input: Box::new(child.stdin.take().expect("piped")),
+        output: Box::new(child.stdout.take().expect("piped")),
+        errors: child.stderr.take(),
+        screen: None,
+        exit: Box::pin(async move { child.wait().await.map(exit).unwrap_or_default() }),
+    })
+}
+
+/// A short name for a data folder, the same whoever asks and however the path is written.
+fn short_name(dir: &Path) -> io::Result<String> {
+    let mut hash = DefaultHasher::new();
+    dir.canonicalize()?.hash(&mut hash);
+    Ok(format!("{:016x}", hash.finish()))
+}

@@ -1,0 +1,143 @@
+//! A tab as a person sees it in the panel, and acts in it.
+
+use super::{pages::serve, start};
+use crate::core::{Core, Folder, PATIENCE};
+use api::{
+    ThreadId,
+    browser::{self, Command as Act, CommandParams, Reply},
+};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::{net::TcpStream as Tcp, time::timeout};
+use yawc::{Frame, OpCode, Options, WebSocket};
+
+/// A tab as the panel of a person shows it.
+struct Panel<'a> {
+    core: &'a Core,
+    thread: ThreadId,
+    socket: WebSocket<Tcp>,
+    page: browser::Page,
+}
+
+impl<'a> Panel<'a> {
+    async fn open(core: &'a Core, thread_id: ThreadId) -> Self {
+        let asked = json!({ "threadId": thread_id, "maxWidth": 640 });
+        let path = core.ask::<browser::Stream>(asked).await.path;
+        let host = core.url.trim_start_matches("http://");
+        let stream = Tcp::connect(host).await.unwrap();
+        let address = format!("ws://{host}{path}").parse().unwrap();
+        let mut socket = WebSocket::handshake(address, stream, Options::default()).await.unwrap();
+        let Some(Ok(told)) = Self::next(&mut socket).await else { panic!("a page comes before its pictures") };
+        let mut panel = Self { core, thread: thread_id, socket, page: told };
+        panel.picture().await;
+        panel
+    }
+
+    /// The next thing the core says: a page, or a picture. `None` is the end, with its code.
+    async fn next(socket: &mut WebSocket<Tcp>) -> Option<Result<browser::Page, Vec<u8>>> {
+        loop {
+            let frame = timeout(PATIENCE, socket.next()).await.expect("the core says something")?;
+            match frame.opcode() {
+                OpCode::Text => {
+                    let told: browser::StreamTold = serde_json::from_slice(frame.payload()).unwrap();
+                    let browser::StreamTold::Page { page } = told;
+                    return Some(Ok(page));
+                }
+                OpCode::Binary => return Some(Err(frame.payload().to_vec())),
+                OpCode::Close => return None,
+                _ => {}
+            }
+        }
+    }
+
+    /// Waits for the next picture, and takes it.
+    async fn picture(&mut self) -> Vec<u8> {
+        loop {
+            match Self::next(&mut self.socket).await.expect("the tab is open") {
+                Ok(page) => self.page = page,
+                Err(jpeg) => {
+                    self.socket.send(Frame::text(r#"{"type":"ack"}"#)).await.unwrap();
+                    assert!(jpeg.starts_with(b"\xff\xd8"));
+                    return jpeg;
+                }
+            }
+        }
+    }
+
+    async fn until(&mut self, met: impl Fn(&browser::Page) -> bool) {
+        while !met(&self.page) {
+            match Self::next(&mut self.socket).await.expect("the tab is open") {
+                Ok(page) => self.page = page,
+                Err(_) => self.socket.send(Frame::text(r#"{"type":"ack"}"#)).await.unwrap(),
+            }
+        }
+    }
+
+    async fn try_input(&self, id: &str, mut input: Value) -> Result<browser::InputAnswer, String> {
+        if input["kind"] == "tap" || input["kind"] == "choose" {
+            (input["width"], input["height"]) = (self.page.width.into(), self.page.height.into());
+        }
+        let params = json!({ "threadId": self.thread, "frameId": id, "input": input });
+        let params = serde_json::from_value(params).unwrap();
+        self.core.client.call::<browser::Input>(&params).await.map_err(|problem| problem.message)
+    }
+
+    async fn input(&self, input: Value) -> browser::InputAnswer {
+        self.try_input(&self.page.id, input).await.unwrap()
+    }
+}
+
+async fn act(core: &Core, thread_id: ThreadId, action: Value) -> Result<Reply, String> {
+    let params = CommandParams { thread_id, tab_id: None, action: serde_json::from_value(action).unwrap() };
+    core.client.call::<Act>(&params).await.map_err(|problem| problem.message)
+}
+
+#[tokio::test]
+async fn a_person_watches_a_tab_and_acts_in_it() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let (site, thread) = (serve(), core.thread(&folder).await.id);
+    act(&core, thread, json!({ "kind": "open", "url": format!("{site}/live") })).await.unwrap();
+    let mut panel = Panel::open(&core, thread).await;
+    let first = panel.page.clone();
+    assert_eq!((first.title.as_str(), first.width, first.sizing), ("Live", 1280, browser::Sizing::Free));
+
+    panel.input(json!({ "kind": "tap", "x": 0.2, "y": 0.5 })).await;
+    panel.picture().await;
+    panel.until(|page| page.title == "Clicked").await;
+    panel.input(json!({ "kind": "tap", "x": 0.7, "y": 0.1 })).await;
+    panel.input(json!({ "kind": "text", "text": "héllo" })).await;
+    panel.input(json!({ "kind": "select-all" })).await;
+    let selected = json!({ "threadId": thread, "frameId": panel.page.id });
+    let selected = core.ask::<browser::Selection>(selected).await;
+    assert_eq!(selected.text, "héllo");
+    // Chrome opens a list in a window of its own, so the panel draws it.
+    let list = panel.input(json!({ "kind": "tap", "x": 0.7, "y": 0.5 })).await.picker.unwrap();
+    assert_eq!((list.selected, list.options[1].label.as_str()), (0, "Two"));
+    panel.input(json!({ "kind": "choose", "x": 0.7, "y": 0.5, "index": 1, "label": "Two" })).await;
+    let chosen = act(&core, thread, json!({ "kind": "get", "what": "value", "selector": "select" })).await.unwrap();
+    assert_eq!(chosen.value, Some("Two".into()));
+
+    // The agent keeps its hands off a page that a person uses.
+    let refused = act(&core, thread, json!({ "kind": "press", "key": "a" })).await.unwrap_err();
+    assert!(refused.contains("The user is using browser tab"), "{refused}");
+
+    panel.input(json!({ "kind": "viewport", "width": 500, "height": 700, "fit": true })).await;
+    panel.until(|page| page.width == 500).await;
+    assert_eq!((panel.page.height, panel.page.sizing), (700, browser::Sizing::Fit));
+    let asked = |after: Option<&str>| {
+        serde_json::from_value(json!({ "threadId": thread, "maxWidth": 320, "after": after })).unwrap()
+    };
+    let browser::FrameAnswer::New(one) = core.call::<browser::Frame>(asked(None)).await else { panic!("a picture") };
+    let same = core.call::<browser::Frame>(asked(Some(&one.page.id))).await;
+    assert!(matches!(same, browser::FrameAnswer::Same { id, .. } if id == one.page.id));
+
+    let old = panel.page.id.clone();
+    panel.input(json!({ "kind": "navigate", "url": format!("{site}/second") })).await;
+    panel.until(|page| page.title == "Second").await;
+    let refused = panel.try_input(&old, json!({ "kind": "tap", "x": 0.1, "y": 0.1 })).await.unwrap_err();
+    assert!(refused.contains("page changed"), "{refused}");
+    act(&core, thread, json!({ "kind": "close", "manual": true })).await.unwrap();
+    while Panel::next(&mut panel.socket).await.is_some() {}
+    core.stop().await;
+}

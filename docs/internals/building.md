@@ -157,7 +157,9 @@ bundles the core (and compiles it into one executable outside Windows), and
 `apps/shell/scripts/stage-sidecar.ts` copies it into
 `apps/shell/src-tauri/binaries`. Then `apps/shell/scripts/tauri.ts build`
 builds the UI into `packages/ui/dist`, compiles the Rust shell in release mode
-and packs the bundles. A first build compiles about 500 crates.
+and packs the bundles. A first build compiles about 500 crates, and 250 more
+when the core is [the Rust one](releasing.md#which-core-is-packed), which takes
+the place of the bundle.
 
 Everything lands under `apps/shell/src-tauri/target/release/`:
 

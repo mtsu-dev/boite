@@ -1,0 +1,133 @@
+//! What a person does with a goal or a loop: sets it, pauses it, has it go on, takes it away.
+
+use super::{KINDS, due, keep, since};
+use crate::{
+    error::{Result, refuse},
+    moves,
+    store::Tx,
+    tasks::{activity, save},
+    turns,
+};
+use api::{
+    Time,
+    activity::{
+        Activity, ActivityKind, ActivityTurn, Control, ControlParams, Controls, Course, CourseStatus, Goal, Loop,
+        NewGoal, NewLoop, SetActivityParams,
+    },
+    threads::Thread,
+};
+
+const DAY: u64 = 24 * 60 * 60 * 1000;
+
+pub fn set(tx: &mut Tx, asked: SetActivityParams) -> Result<Activity> {
+    let SetActivityParams { thread_id: id, goal, r#loop: repeated, attachments } = asked;
+    let thread = tx.get::<Thread>(id)?;
+    if thread.archived {
+        refuse!("This conversation is archived. Bring it back to give it a goal or a loop.");
+    }
+    moves::refuse_locked(&thread)?;
+    let mut now = activity(tx, id)?;
+    let new = [goal.as_ref().is_some_and(Option::is_some), repeated.as_ref().is_some_and(Option::is_some)];
+    if !attachments.is_empty() && new[0] == new[1] {
+        refuse!("Files go with one new goal or one new loop.");
+    }
+    if let Some(goal) = goal {
+        now.goal = goal.map(|goal| new_goal(goal, now.goal.is_some())).transpose()?;
+        tx.put_document(&since(id), &0)?;
+    }
+    if let Some(repeated) = repeated {
+        now.r#loop = repeated.map(|it| new_loop(it, tx.now)).transpose()?;
+    }
+    for (kind, _) in KINDS.into_iter().zip(new).filter(|(_, new)| *new) {
+        keep(tx, kind, id, &attachments)?;
+    }
+    save(tx, id, now)?;
+    due(tx, id)?;
+    activity(tx, id)
+}
+
+fn new_goal(NewGoal { objective, only_if_missing }: NewGoal, has_one: bool) -> Result<Goal> {
+    if only_if_missing && has_one {
+        refuse!("This conversation already has a goal. Open it to review the goal.");
+    }
+    let objective = objective.trim().to_string();
+    if objective.is_empty() {
+        refuse!("A goal needs a text.");
+    }
+    Ok(Goal { objective, course: begun(), dismissed: false, blocked: false })
+}
+
+pub fn new_loop(NewLoop { prompt, interval_ms, max_iterations }: NewLoop, now: Time) -> Result<Loop> {
+    let prompt = prompt.trim().to_string();
+    if prompt.is_empty() {
+        refuse!("A loop needs a prompt.");
+    }
+    if max_iterations.is_some_and(|most| !(1..=1000).contains(&most)) {
+        refuse!("A loop runs 1 to 1000 times.");
+    }
+    if !(1000..=DAY).contains(&interval_ms) && (interval_ms != 0 || max_iterations.is_none()) {
+        refuse!("A loop waits between a second and a day, or not at all when it has a number of times.");
+    }
+    Ok(Loop { prompt, interval_ms, max_iterations, course: begun(), next_run_at: Some(now), history: vec![] })
+}
+
+pub fn begun() -> Course {
+    Course { status: CourseStatus::Active, iterations: 0, error: None }
+}
+
+pub fn is_over(it: &Loop) -> bool {
+    it.max_iterations.is_some_and(|most| it.course.iterations >= most)
+}
+
+pub fn control(tx: &mut Tx, ControlParams { thread_id: id, kind, action }: ControlParams) -> Result<Activity> {
+    let mut now = activity(tx, id)?;
+    let is_over = now.r#loop.as_ref().is_some_and(is_over);
+    let Some(course) = now.course(kind) else {
+        match kind {
+            ActivityKind::Goal => refuse!("This conversation has no goal."),
+            ActivityKind::Loop => refuse!("This conversation has no loop."),
+        }
+    };
+    let iteration = course.iterations;
+    match (action, kind) {
+        (Control::Pause, _) if course.status == CourseStatus::Complete => refuse!("It is complete: nothing to pause."),
+        (Control::Pause, _) => (course.status, course.error) = (CourseStatus::Paused, None),
+        (Control::Resume, _) if tx.get::<Thread>(id)?.archived => {
+            refuse!("This conversation is archived. Bring it back to go on.")
+        }
+        (Control::Resume, ActivityKind::Loop) if is_over => {
+            refuse!("This loop has finished all its iterations. Start a new one.")
+        }
+        (Control::Resume, _) => {
+            (course.status, course.error) = (CourseStatus::Active, None);
+            tx.put_document(&since(id), &iteration)?;
+        }
+        (Control::Complete, ActivityKind::Loop) => refuse!("Only a goal can be completed."),
+        (Control::Complete, _) => (course.status, course.error) = (CourseStatus::Complete, None),
+        (Control::Remove, ActivityKind::Goal) => now.goal = None,
+        (Control::Remove, ActivityKind::Loop) => now.r#loop = None,
+    }
+    if let Some(goal) = now.goal.as_mut().filter(|_| kind == ActivityKind::Goal) {
+        (goal.blocked, goal.dismissed) = (false, false);
+    }
+    if let Some(it) = now.r#loop.as_mut().filter(|_| kind == ActivityKind::Loop) {
+        it.next_run_at = (it.course.status == CourseStatus::Active).then_some(tx.now);
+    }
+    save(tx, id, now)?;
+    if action == Control::Remove {
+        keep(tx, kind, id, &[])?;
+        turns::stop_own(tx, id, ActivityTurn { kind, iteration })?;
+    }
+    due(tx, id)?;
+    activity(tx, id)
+}
+
+/// What a row says of them.
+pub fn controls(Activity { goal, r#loop: it, .. }: &Activity) -> Option<Controls> {
+    let goal = goal.as_ref().filter(|goal| !goal.blocked).map(|goal| goal.course.status);
+    let it = it.as_ref().filter(|it| it.course.status == CourseStatus::Active || !is_over(it));
+    let (goal, r#loop) = (goal, it.map(|it| it.course.status));
+    let shown = |status: &CourseStatus| *status != CourseStatus::Complete;
+    let controls = Controls { goal: goal.filter(shown), r#loop: r#loop.filter(shown) };
+    (controls.goal.is_some() || controls.r#loop.is_some()).then_some(controls)
+}

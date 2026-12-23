@@ -1,0 +1,149 @@
+//! What a person chose and set up there comes too.
+
+use super::{ACCOUNT, Before};
+use crate::{
+    core::{Core, Folder},
+    devices::Phone,
+};
+use api::{AccountId, Empty, Time, accounts, core::Principal, devices, group, mcp, projects, settings};
+use client::Client;
+use rusqlite::params;
+use serde_json::{Value, json};
+
+#[tokio::test]
+async fn a_phone_and_what_a_person_chose_come_too() {
+    let folder = Folder::new();
+    let before = Before::new(&folder);
+    let last = before.thread(1, 500);
+    before.keep("group:sessions", &json!({ "ses_00000000000000000002": format!("core:{}", "0".repeat(64)) }));
+    for (id, token) in [("ses_00000000000000000001", "a token of a browser"), ("ses_00000000000000000002", "a machine")]
+    {
+        let sql = "INSERT INTO sessions VALUES (?1, ?2, 'Browser', '1', 1, 2, 'owner')";
+        before.db.execute(sql, params![id, crate::devices::hex(token.as_bytes())]).unwrap();
+    }
+
+    before.keep("settings", &json!({ "listenOnLan": true, "shortAnswers": false, "quotaOrder": [ACCOUNT] }));
+    let shared = before.folder.to_string_lossy().into_owned();
+    let pull = json!({ "onStartup": true, "intervalMinutes": 5 });
+    let brain = json!({ "path": shared, "enabled": true, "autoPull": pull, "globalInstructions": true });
+    before.keep("brain", &brain);
+    before.keep("quota-accounts", &json!({ ACCOUNT: false }));
+    before.keep("provider-switches", &json!({ "echo": true, "claude": false }));
+    before.keep("subscription-proxy-key", &json!(["not a key, but a secret word"]));
+    std::fs::create_dir(before.folder.join("providers")).unwrap();
+    std::fs::write(before.folder.join("providers/mine.json"), "{}").unwrap();
+
+    // Somebody had a look at this core first: it has an account of its own.
+    Core::start(&folder).await.stop().await;
+    let core = before.taken_over(&folder, last).await;
+    assert!(Client::connect(&core.url, "a token of a browser", "browser").await.is_ok());
+    assert!(Client::connect(&core.url, "a machine", "boite").await.is_err());
+    let known = core.call::<devices::List>(Empty {}).await;
+    assert_eq!(known.iter().map(|device| &*device.client.name).collect::<Vec<_>>(), ["Browser"]);
+
+    let settings = core.call::<settings::Get>(Empty {}).await;
+    assert!(!settings.short_answers && !settings.listen_on_lan, "one was chosen, the other waits for a person");
+    let account =
+        core.call::<accounts::List>(Empty {}).await.into_iter().find(|one| one.provider_id == "echo").unwrap();
+    assert_ne!(account.id, ACCOUNT.parse::<AccountId>().unwrap(), "it has another name here");
+    assert_eq!(json!(settings.quota_order), json!([account.id]));
+    let kept = "SELECT data FROM documents WHERE id = ?1";
+    let kept = |name: &str| folder.journal().query_row(kept, [name], |row| row.get::<_, String>(0)).unwrap();
+    assert_eq!(kept("limits.off"), json!([account.id]).to_string());
+    assert_eq!(serde_json::from_str::<Value>(&kept("providers")).unwrap()["claude"], false);
+    assert!(folder.data().join("providers/mine.json").exists());
+    let brain = core.call::<api::brain::Get>(Empty {}).await;
+    assert_eq!(json!(brain.config), json!({ "path": shared, "enabled": true }), "its links wait for a person");
+    assert!(brain.links.is_empty());
+    core.call::<devices::Revoke>(devices::RevokeParams { session_id: known[0].id }).await;
+    core.stop().await;
+
+    // The log is of the core, and has no word of a person.
+    let logs = std::fs::read_dir(folder.data().join("logs")).unwrap();
+    let log = logs.map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap()).collect::<String>();
+    assert!(log.contains("listenOnLan") && log.contains("subscription-proxy-key stays there"), "{log}");
+    assert!(log.contains("brain.globalInstructions, brain.autoPull"), "{log}");
+    assert!(!log.contains("secret word"), "{log}");
+
+    let next = before.thread(2, 1);
+    let core = before.taken_over(&folder, next).await;
+    assert_eq!(core.call::<devices::List>(Empty {}).await.len(), 0, "one that was sent away here stays away");
+    core.stop().await;
+}
+
+/// Two cores that are one machine would be a fault, so this one is that machine only for whoever asked for it.
+#[tokio::test]
+async fn the_machine_itself_comes_when_that_is_asked() {
+    let folders = [Folder::new(), Folder::new(), Folder::new()];
+    let before = Before::new(&folders[0]);
+    // The key as the old core writes it: 32 bytes, without the public half that goes with them.
+    let own = Phone::new();
+    std::fs::write(before.folder.join("coordination-key.pem"), own.pem()).unwrap();
+    let from = before.folder.to_string_lossy().into_owned();
+    let home = || group::NameParams { name: "Home".into() };
+    let core = Core::start_as(&folders[0], &["--import", &from], []).await;
+    assert_ne!(core.call::<group::Create>(home()).await.own, own.core_id());
+    core.stop().await;
+
+    // The list of a group is written the same in both.
+    let core = Core::start_as(&folders[1], &["--import", &from, "--take-identity"], []).await;
+    let first = core.call::<group::Create>(home()).await;
+    assert_eq!(first.own, own.core_id());
+    let link = core.call::<group::AddDevice>(Empty {}).await.url;
+    let phone = Phone::new();
+    let grant = link.split_once("?grant=").unwrap().1.split_once('#').unwrap().0;
+    Client::open(&core.url, &phone.offer(grant)).await.unwrap();
+    core.stop().await;
+    let list = "SELECT data FROM documents WHERE id = 'group'";
+    let list = folders[1].journal().query_row(list, [], |row| row.get::<_, String>(0)).unwrap();
+    before.keep("group", &serde_json::from_str(&list).unwrap());
+
+    let core = Core::start_as(&folders[2], &["--import", &from, "--take-identity"], []).await;
+    let (_, welcome, _) = Client::open(&core.url, &phone.proof(&own.core_id(), Time::now())).await.unwrap();
+    assert_eq!(welcome.principal, Principal::Session, "it is the machine that the phone knows");
+    assert_eq!(core.call::<group::Get>(Empty {}).await.unwrap().id, first.id);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn the_mcp_servers_come_with_their_keys_and_wait() {
+    let folder = Folder::new();
+    let before = Before::new(&folder);
+    let last = before.thread(1, 500);
+    let server = |id: &str, more: Value| {
+        let mut server = json!({ "id": id, "name": id, "enabled": true, "scope": "projects",
+            "projectIds": ["prj_00000000000000000001"], "env": {}, "headers": {}, "envKeys": [], "headerKeys": [],
+            "secretEnvKeys": [], "secretHeaderKeys": [] });
+        server.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        server
+    };
+    let notes = json!({ "transport": "stdio", "command": "sh", "args": [], "secretEnvKeys": ["KEY"] });
+    let site = json!({ "transport": "http", "url": "https://site.example/mcp", "oauth": {} });
+    before.keep("mcp:servers", &json!([server("notes", notes), server("site", site), { "id": "of another time" }]));
+    let given = json!({ "notes": { "env": { "KEY": "hidden-4242" }, "headers": {} } });
+    std::fs::write(before.folder.join("mcp-secrets.json"), given.to_string()).unwrap();
+    let grant = json!({ "url": "https://site.example/mcp", "issuer": "https://site.example",
+        "tokenEndpoint": "https://site.example/token", "resource": "https://site.example/mcp",
+        "clients": { "https://site.example": { "clientId": "boite", "authMethod": "none", "source": "dcr" } },
+        "tokens": { "accessToken": "token-4242", "refreshToken": "again-4242", "expiresAt": 5, "scope": "read" } });
+    std::fs::write(before.folder.join("mcp-oauth.json"), json!({ "site": grant }).to_string()).unwrap();
+
+    let core = before.taken_over(&folder, last).await;
+    let servers = core.call::<mcp::List>(Empty {}).await.servers;
+    let project = core.call::<projects::List>(Empty {}).await.pop().unwrap();
+    assert_eq!(
+        servers.iter().map(|one| (&*one.id, one.enabled)).collect::<Vec<_>>(),
+        [("notes", false), ("site", false)]
+    );
+    assert_eq!(servers[0].project_ids, [project.id]);
+    let site = core.call::<mcp::Standing>(api::ById { id: "site".into() }).await;
+    assert_eq!(site.state, mcp::SignInState::Connected);
+    let opens = std::fs::read_to_string(folder.data().join("mcp.json")).unwrap();
+    assert!(["hidden-4242", "again-4242"].iter().all(|key| opens.contains(key)));
+    core.call::<mcp::Remove>(api::ById { id: "notes".into() }).await;
+    core.stop().await;
+
+    let next = before.thread(2, 1);
+    let core = before.taken_over(&folder, next).await;
+    assert_eq!(core.call::<mcp::List>(Empty {}).await.servers.len(), 1, "one that was removed here stays away");
+}
