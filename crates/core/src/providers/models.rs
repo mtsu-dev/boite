@@ -11,7 +11,7 @@ pub use blind::{To, blind, refuse_pictures};
 use super::{Provider, origin::origin, pi};
 use crate::{
     App, accounts,
-    ask::Apart,
+    ask::{Apart, SignedIn},
     error::{Error, Result, log, refuse},
     gateway,
     logs::story,
@@ -169,6 +169,20 @@ fn is_due(app: &App, provider: &Provider, account: &Account, kept: &Kept, probed
 /// Asks the gateway that serves the agent, then the agent, unless they were being asked already: whoever comes
 /// meanwhile gets the same answer.
 pub async fn read(app: &'static App, account: Account, sign_in: bool) -> Result<Catalog> {
+    read_from(app, account, sign_in, None).await
+}
+
+/// The same after a sign-in. The agent where it took place is there to say them, where another would have to start.
+pub async fn read_signed_in(app: &'static App, account: Account, agent: Option<SignedIn>) -> Result<Catalog> {
+    if agent.is_some()
+        && let Ok(catalog) = read_from(app, account.clone(), true, agent).await
+    {
+        return Ok(catalog);
+    }
+    read(app, account, true).await
+}
+
+async fn read_from(app: &'static App, account: Account, sign_in: bool, mut agent: Option<SignedIn>) -> Result<Catalog> {
     let last = || app.read(|view| kept(view, account.id));
     let before = last()?.map(|kept| kept.probed_at);
     let _turn = app.providers.asking.lock(account.id).await;
@@ -181,7 +195,7 @@ pub async fn read(app: &'static App, account: Account, sign_in: bool) -> Result<
         let provider = app.providers.get(&account.provider_id)?;
         accounts::prepare(app, &provider, &account);
         from = origin(&provider, &account);
-        let listed = list(app, &provider, &account).await;
+        let listed = list(app, &provider, &account, agent.take()).await;
         if origin(&provider, &account) == from {
             let done = listed.and_then(|listed| listed.keep(app, &provider, &account, &from, sign_in));
             note(app, account.id, &from, done.as_ref().is_ok_and(|(_, is_whole)| *is_whole));
@@ -208,7 +222,7 @@ struct Listed {
     route: Option<String>,
 }
 
-async fn list(app: &'static App, provider: &Provider, account: &Account) -> Result<Listed> {
+async fn list(app: &'static App, provider: &Provider, account: &Account, agent: Option<SignedIn>) -> Result<Listed> {
     let served = gateway::find(app, provider).await?;
     let lists = served.as_ref().filter(|gateway| gateway.lists());
     if let Some(gateway) = lists {
@@ -218,7 +232,7 @@ async fn list(app: &'static App, provider: &Provider, account: &Account) -> Resu
     let patience = patience(&provider.quirks);
     let late = || Error::Refused(format!("{} did not list its models within {} s.", provider.name, patience.as_secs()));
     let is_free = pi::is_free(app, provider, account);
-    match timeout(patience, ask(app, account, None)).await.map_err(|_| late()).flatten() {
+    match timeout(patience, ask(app, account, None, agent)).await.map_err(|_| late()).flatten() {
         // Before it started and still: what it ran was its own choice.
         Ok(models) if is_free && pi::is_free(app, provider, account) => {
             Ok(Listed { models: Some(blind::with_blind(provider, models)), route })
@@ -321,15 +335,23 @@ async fn hold_older(app: &'static App, account: &Account, model: &str) -> Result
 async fn ask_on(app: &'static App, account: &Account, model: &str) -> Result<Vec<Model>> {
     let provider = app.providers.get(&account.provider_id)?;
     let late = || Error::Refused(format!("{} did not say what {model} takes.", provider.name));
-    timeout(patience(&provider.quirks), ask(app, account, Some(model.into()))).await.map_err(|_| late())?
+    timeout(patience(&provider.quirks), ask(app, account, Some(model.into()), None)).await.map_err(|_| late())?
 }
 
-async fn ask(app: &'static App, account: &Account, model: Option<String>) -> Result<Vec<Model>> {
+async fn ask(
+    app: &'static App,
+    account: &Account,
+    model: Option<String>,
+    agent: Option<SignedIn>,
+) -> Result<Vec<Model>> {
     // To list them, Muse needs neither its files nor a shell, and can be started without.
     let is_muse = app.providers.get(&account.provider_id)?.protocol == Some(Protocol::Muse);
     let permission_mode = if is_muse { PermissionMode::Plan } else { PermissionMode::default() };
     let wanted = Session { model, private: true, look: true, permission_mode, ..Session::default() };
-    let mut agent = Apart::start(app, account, wanted)?;
+    let mut agent = match agent {
+        Some(agent) => Apart::signed_in(app, account, wanted, agent)?,
+        None => Apart::start(app, account, wanted)?,
+    };
     loop {
         match agent.next().await? {
             Event::Offers(offers) => app.write(|tx| learned(tx, account.id, offers))?,

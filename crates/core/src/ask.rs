@@ -62,13 +62,16 @@ pub async fn ask(app: &'static App, asked: Question) -> Result<String> {
 
 /// Starts the agent of an account, where nothing was said to it yet.
 pub fn start(app: &'static App, account: &Account, wanted: Session) -> Result<(Protocol, Session, Errand)> {
+    launch(app, account, outfit(app, account, wanted)?)
+}
+
+fn outfit(app: &'static App, account: &Account, wanted: Session) -> Result<(Protocol, Session, Env)> {
     // An agent looks at the project it starts in: this one has nothing to look at.
     let folder = app.dir.join("empty");
     fs::create_dir_all(&folder)?;
     let session = Session { cwd: folder.to_string_lossy().into_owned(), ..wanted };
     // A change, although it writes nothing in the journal: two accounts can share the files this prepares.
-    let ready = app.write(|tx| accounts::outfit(app, tx, account, session))?;
-    launch(app, account, ready)
+    app.write(|tx| accounts::outfit(app, tx, account, session))
 }
 
 /// The same with what was made ready for it.
@@ -86,6 +89,9 @@ fn launch(
     errand.may_finish((protocol == Protocol::Claude).then(|| patience(GOODBYE)));
     Ok((protocol, session, errand))
 }
+
+/// An agent of the protocol that signed somebody in, and what it answered when it was greeted.
+pub type SignedIn = (Errand, String);
 
 /// An agent the core speaks to for itself. It ends when this is dropped.
 pub struct Apart {
@@ -110,6 +116,16 @@ impl Apart {
     pub fn ready(app: &'static App, account: &Account, ready: (Protocol, Session, Env)) -> Result<Self> {
         let name = app.providers.get(&account.provider_id)?.name.clone();
         Ok(Self::with(name, launch(app, account, ready)?))
+    }
+
+    /// One that already runs. It was greeted there as it would be here.
+    pub fn signed_in(app: &'static App, account: &Account, wanted: Session, (agent, hello): SignedIn) -> Result<Self> {
+        let name = app.providers.get(&account.provider_id)?.name.clone();
+        let (protocol, session, _) = outfit(app, account, wanted)?;
+        let mut apart = Self::with(name, (protocol, session, agent));
+        apart.out = Out::default();
+        apart.codec.line(&hello, &mut apart.out);
+        Ok(apart)
     }
 
     fn with(name: String, (protocol, session, agent): (Protocol, Session, Errand)) -> Self {

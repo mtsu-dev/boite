@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{
     App,
+    ask::SignedIn,
     errand::{Errand, Said},
     error::{Result, log},
     logs::story,
@@ -39,6 +40,8 @@ pub struct Attempt {
     pub talk: Option<Talk>,
     pub news: Login,
     pub orders: mpsc::UnboundedReceiver<Order>,
+    /// It goes on once it is signed in: its models are next.
+    pub agent: Option<SignedIn>,
 }
 
 /// Why a sign-in failed, and the code its program ended with.
@@ -47,7 +50,7 @@ type Ended = Result<(), (String, i32)>;
 impl Attempt {
     pub async fn run(mut self, errand: Errand) -> Result<()> {
         let mut cancelled = None;
-        // Its program is over once this has ended.
+        // Its program is over once this has ended, unless it is the agent itself.
         let mut ended = self.follow(errand, &mut cancelled).await;
         if ended.is_ok() {
             ended = self.confirm(&mut cancelled).await;
@@ -66,7 +69,15 @@ impl Attempt {
                         match talk.hear(&line, &mut out) {
                             Heard::Nothing => {}
                             Heard::Text(text) => self.tell(&text),
-                            Heard::Ended(ended) => return ended.map_err(|why| (why, 1)),
+                            Heard::Ended(Err(why)) => return Err((why, 1)),
+                            Heard::Ended(Ok(())) => {
+                                let account = self.account.id;
+                                let hello = take(&mut talk.hello);
+                                if !talk.is_codex() && errand.works_with(self.app, account).is_ok() {
+                                    self.agent = Some((errand, hello));
+                                }
+                                return Ok(());
+                            }
                         }
                         errand.write(out.stdin);
                     }
@@ -138,7 +149,7 @@ impl Attempt {
     }
 
     fn end(self, ended: Ended) -> Result<()> {
-        let Self { app, account, provider, mut news, .. } = self;
+        let Self { app, account, provider, mut news, agent: signed_in, .. } = self;
         app.logins.lock().remove(&account.id);
         let ended = app.write(|tx| {
             let ended = if ended.is_err() || identity::tells(tx, &provider)? {
@@ -171,7 +182,7 @@ impl Attempt {
             }
         }
         if ended.is_ok() {
-            read_models(app, account, provider);
+            read_models(app, account, provider, signed_in);
         }
         Ok(())
     }
