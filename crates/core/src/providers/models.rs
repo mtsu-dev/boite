@@ -21,7 +21,7 @@ use api::{
     accounts::Account,
     installs::CatalogsDropped,
     providers::{Catalog, Model, ProbeParams, Probed},
-    threads::PermissionMode,
+    threads::{PermissionMode, Thread},
 };
 use kept::Kept;
 use serde_json::Value;
@@ -81,6 +81,22 @@ fn named(provider: &Provider) -> impl Iterator<Item = &Model> {
 /// Whether the file of a provider is the whole list: that of an agent which lists nothing itself.
 pub fn are_fixed(provider: &Provider) -> bool {
     matches!(provider.protocol, None | Some(Protocol::Dsh | Protocol::Echo)) && named(provider).next().is_some()
+}
+
+/// Refuses what the account of a conversation does not have, once its agent listed what it has.
+pub fn check(db: &Tx, thread: &Thread, model: Option<&str>, effort: Option<&str>) -> Result<()> {
+    let provider = db.app.providers.get(&thread.provider_id)?;
+    let Some(listed) = offered(db, &provider, thread.account_id)? else { return Ok(()) };
+    let found = listed.iter().find(|one| model.map_or(one.default, |model| one.id == model));
+    if found.is_none() && model.is_some() {
+        refuse!("the provider does not offer this model");
+    }
+    let levels = found.and_then(|found| found.effort.as_ref()).map(|efforts| &efforts.levels);
+    let is_known = |effort: &str| levels.is_some_and(|levels| levels.iter().any(|level| level.id == effort));
+    if found.is_some() && effort.is_some_and(|effort| !is_known(effort)) {
+        refuse!("the model does not offer this reasoning effort");
+    }
+    Ok(())
 }
 
 /// The models of an account, or `None` for as long as its agent has not listed them.

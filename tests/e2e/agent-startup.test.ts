@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { Attachment, RpcParams, RpcResult } from '../../packages/contracts/src/index.ts';
 import { connect } from '../../packages/core/src/client.ts';
 import { BrowserPage } from './lib/cdp.ts';
-import { freshDataDir, pairingUrlOf, startCore } from './lib/core.ts';
+import { RUST_CORE, freshDataDir, pairingUrlOf, startCore } from './lib/core.ts';
 import { ensureProductionUi, UI_DIST } from './lib/prod-ui.ts';
 
 const artifacts = join(import.meta.dir, '.artifacts');
@@ -44,7 +44,15 @@ async function poll(check: () => boolean | Promise<boolean>, label: string): Pro
   }
 }
 
+/** The Rust core names a file by what it holds: a message has the very ones that were uploaded for it, and so has the next draft that attaches them. */
+const LEFT = RUST_CORE === undefined ? 0 : attachments.length;
+
 function bodies(dataDir: string): Buffer[] {
+  if (RUST_CORE !== undefined) {
+    const files = join(dataDir, 'files');
+    const all = existsSync(files) ? readdirSync(files, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()) : [];
+    return all.map(entry => readFileSync(join(entry.parentPath, entry.name))).filter(body => body.equals(fileBytes) || body.equals(imageBytes));
+  }
   const root = join(dataDir, 'attachment-uploads');
   if (!existsSync(root)) return [];
   return readdirSync(root, { recursive: true, withFileTypes: true })
@@ -210,7 +218,7 @@ for (const phone of [false, true]) {
       })()`);
       await page.click('[data-testid=image-viewer-close]');
       await page.waitFor(`!document.querySelector('[data-testid=image-viewer]')`);
-      await poll(() => bodies(dataDir).length === 0, 'claimed upload cleanup');
+      await poll(() => bodies(dataDir).length === LEFT, 'claimed upload cleanup');
 
       await newDraft(page, phone);
       await page.type('[data-testid=composer-input]', 'Abandon this prepared draft');
@@ -222,7 +230,7 @@ for (const phone of [false, true]) {
       await newDraft(page, phone);
       await page.waitFor(`globalThis.__startupWire.requests.some(f => f.method === 'drafts.release' && f.params.preparationId === ${JSON.stringify(abandoned.preparationId)})`);
       await poll(async () => { const trace = await client.call('trace.get', {threadId: abandoned.threadId}); return abandonedPids.every(pid => trace.some(p => p.pid === pid && p.exitedAt !== null)); }, 'abandoned native process exit');
-      await poll(() => bodies(dataDir).length === 0, 'abandoned upload cleanup');
+      await poll(() => bodies(dataDir).length === LEFT, 'abandoned upload cleanup');
       expect((await client.call('threads.list', {})).map(item => item.id)).toEqual([reservation.threadId]);
       expect(created).toEqual([reservation.threadId]);
       expect(turns).toEqual([reservation.threadId]);

@@ -10,6 +10,7 @@ mod from_prompt;
 mod listed;
 mod new;
 mod opened;
+mod place;
 mod request;
 pub mod selection;
 mod shelf;
@@ -18,7 +19,8 @@ mod update;
 pub use away::{archive, erase_incognito, finish, forget, refuse_at_work, take_over, take_over_deleted, tidy};
 pub use branch::{forget as forget_rewound, fork_aside};
 pub use from_prompt::project;
-pub use new::{blank, create, open_new};
+pub use new::{as_asked, blank, check, create, open_new};
+pub use place::{Place, erase as erase_folder, sweep, waiting};
 pub use shelf::{shelve, unshelve};
 pub use update::{refuse_accountless, update};
 
@@ -80,7 +82,7 @@ pub fn routes(routes: &mut Routes) {
         update(tx, asked)
     });
     routes.read::<PreviewAccountSwitch>(|view, asked| update::preview(view, asked));
-    routes.write::<Archive>(archive);
+    routes.call::<Archive, _>(away::put_away);
     routes.write::<Snooze>(|tx, asked| {
         moves::refuse_leaving(&tx.get(asked.thread_id)?)?;
         let thread = snooze::snooze(tx, asked)?;
@@ -100,7 +102,7 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Retitle, _>(titles::retitle);
     routes.read::<Stats>(stats);
     routes.call::<CreateFromPrompt, _>(from_prompt::create);
-    routes.write::<Remove>(away::remove);
+    routes.call::<Remove, _>(away::remove);
     routes.read::<Deleted>(away::deleted);
     routes.write::<Restore>(away::restore);
     routes.call::<Rewind, _>(branch::rewind);

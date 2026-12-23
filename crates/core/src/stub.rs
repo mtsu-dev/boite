@@ -1,9 +1,6 @@
 //! What clients know of and this core does not have yet.
 //!
-//! A method that is not here is unknown, which a client takes as it takes an older core. These stay unknown on purpose:
-//! - `drafts.prepare` and `drafts.release`: a conversation and its worktree of 2,000 files take 100 ms, so nothing is
-//!   made before it is asked for. No client asks without the feature `draftPreparation`.
-//! - `composer.revision`: a size told ahead of a large box. `composer.updated` always carries the whole box.
+//! A method that is not here is unknown, which a client takes as it takes an older core.
 //!
 //! `hooks.changed` is never told: each agent runs its hooks by itself, and says nothing of a run.
 

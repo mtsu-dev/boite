@@ -182,6 +182,9 @@ pub struct CreateParams {
     pub incognito: bool,
     #[serde(default, skip_serializing_if = "none")]
     pub context: Option<Asked>,
+    /// What this connection had [prepared](crate::composer::Prepare) for it, under a name of its own.
+    #[serde(default, skip_serializing_if = "none")]
+    pub preparation_id: Option<String>,
     /// A client that lost the answer asks again under the same id, and gets the conversation that it made.
     #[serde(default, skip_serializing_if = "none")]
     pub client_request_id: Option<String>,

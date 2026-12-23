@@ -289,7 +289,7 @@ async fn an_incognito_conversation_leaves_nothing() {
     let (root, plain) = (folder.data().join("incognito"), core.thread(&folder).await);
     let elsewhere = json!({ "projectId": plain.project_id, "providerId": "echo", "accountId": plain.account_id, "incognito": true });
     let refused = core.refused::<Create>(elsewhere).await.message;
-    assert!(refused.contains("drafts only"), "{refused}");
+    assert!(refused.contains("drafts project only"), "{refused}");
     let hidden = core.incognito("pair").await;
     assert!(hidden.incognito && Path::new(&hidden.cwd).starts_with(&root) && Path::new(&hidden.cwd).is_dir());
 

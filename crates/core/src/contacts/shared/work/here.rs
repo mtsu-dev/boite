@@ -313,6 +313,8 @@ pub fn say(tx: &mut Tx, id: &str, said: &str, request: &str) -> Result<Done> {
     once(tx, &format!("compute-send:{id}"), request, &said, |tx| {
         let mut work = tx.get::<Work>(id.to_owned())?;
         match work.job.status {
+            // The board that it was taken from is gone.
+            _ if work.job.claim_id.is_some() => refuse!("{CLOSED}"),
             JobStatus::Queued => refuse!("{PREPARING}"),
             JobStatus::Running | JobStatus::Waiting | JobStatus::Done => {}
             _ => refuse!("{CLOSED}"),
@@ -338,10 +340,10 @@ pub async fn ended(app: &'static App, turn: TurnId) -> Result<()> {
         if goes_on || !matches!(work.job.status, JobStatus::Running | JobStatus::Waiting) {
             return Ok(None);
         }
-        let answer = team::answer(view, &turn)?;
-        Ok(Some((work, view.get::<Thread>(turn.thread_id)?, turn, answer)))
+        let (answer, project) = (team::answer(view, &turn)?, get(view, &work.job.shared_project_id)?.project);
+        Ok(Some((work, project, view.get::<Thread>(turn.thread_id)?, turn, answer)))
     })?;
-    let Some((work, worker, turn, answer)) = found else { return Ok(()) };
+    let Some((work, project, worker, turn, answer)) = found else { return Ok(()) };
     let outcome = if turn.status == TurnStatus::Done {
         let secret = protected::secret_in(answer.as_bytes());
         let text = match secret {
@@ -350,7 +352,7 @@ pub async fn ended(app: &'static App, turn: TurnId) -> Result<()> {
         };
         let what = secret.map_or(What::Published, What::SecretWords);
         app.write(|tx| record(tx, &work, what))?;
-        repository::outcome(app, &work.job.host.project_id, &worker, &work.task.base_commit, text).await
+        repository::outcome(app, &project, &worker, &work.task.base_commit, text).await
     } else {
         Err(Error::Refused("compute.turn: worker did not complete".into()))
     };

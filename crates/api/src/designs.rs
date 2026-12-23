@@ -146,7 +146,7 @@ pub struct ImportParams {
     pub title: Option<String>,
 }
 
-/// What a design is made from. The kinds of Figma are known only to be refused in clear words.
+/// What a design is made from: a file of the folder, or what the owner chose or copied elsewhere.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", rename_all_fields = "camelCase")]
 pub enum ImportSource {
@@ -168,14 +168,28 @@ pub enum ImportSource {
         path: Option<String>,
         #[serde(default, skip_serializing_if = "none")]
         html: Option<String>,
+        /// An archive of pages, their styles and their pictures.
+        #[serde(default, skip_serializing_if = "none")]
+        zip_base64: Option<String>,
         #[serde(default, skip_serializing_if = "none")]
         file_name: Option<String>,
     },
     FigmaClipboard {
         html: String,
     },
-    FigmaFile {},
-    FigmaApi {},
+    FigmaFile {
+        #[serde(default, skip_serializing_if = "none")]
+        path: Option<String>,
+        #[serde(default, skip_serializing_if = "none")]
+        bytes_base64: Option<String>,
+        #[serde(default, skip_serializing_if = "none")]
+        file_name: Option<String>,
+    },
+    FigmaApi {
+        url: String,
+        #[serde(default, skip_serializing_if = "none")]
+        token: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

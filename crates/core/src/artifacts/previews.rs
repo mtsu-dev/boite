@@ -56,6 +56,8 @@ pub struct Preview {
     path: String,
     /// The folder of the page, without a link on the way: all that is served.
     folder: PathBuf,
+    /// The same as the conversation names it. A link on the way may lead elsewhere one day.
+    way: PathBuf,
     /// The start of each path. Whoever does not know it finds nothing.
     token: String,
     port: u16,
@@ -78,8 +80,13 @@ pub async fn open(ctx: Ctx, FileParams { thread_id, path }: FileParams) -> Resul
     }
     let folder = host::real(found.absolute.parent().expect("a file is in a folder"))?;
     let path = found.relative;
+    let way = cwd.join(&path).parent().expect("a file is in a folder").to_path_buf();
     let same = |open: &Preview| open.thread == thread_id && open.path == path && open.folder == folder;
-    let known = app.previews.lock().iter().find(|open| same(open)).map(|open| (open.token.clone(), open.port));
+    let known = {
+        let mut previews = app.previews.lock();
+        let at = previews.iter().position(same);
+        at.map(|at| looked_at(&mut previews, at)).map(|open| (open.token.clone(), open.port))
+    };
     let (token, port) = match known {
         Some(known) => known,
         None => {
@@ -87,7 +94,7 @@ pub async fn open(ctx: Ctx, FileParams { thread_id, path }: FileParams) -> Resul
             let (token, port) = (token::new(), doors[0].local_addr()?.port());
             let serving = tokio::spawn(serve(app, doors, port)).abort_handle();
             let preview =
-                Preview { thread: thread_id, path: path.clone(), folder, token: token.clone(), port, serving };
+                Preview { thread: thread_id, path: path.clone(), folder, way, token: token.clone(), port, serving };
             let mut previews = app.previews.lock();
             previews.retain(|open| open.thread != thread_id || open.path != path);
             let over = (previews.len() + 1).saturating_sub(MOST);
@@ -100,6 +107,12 @@ pub async fn open(ctx: Ctx, FileParams { thread_id, path }: FileParams) -> Resul
     let url = app.reach.url(&format!("http://127.0.0.1:{port}/{token}/{name}"));
     let surface = Surface::Browser { url: url.clone(), artifact: Some(Previewed { path, port }) };
     Ok(Previewing { url, shown: panel::show(app, thread_id, surface) })
+}
+
+/// The last to be looked at is the last to be closed for another.
+fn looked_at(previews: &mut [Preview], at: usize) -> &Preview {
+    previews[at..].rotate_left(1);
+    previews.last().expect("it was found there")
 }
 
 /// It works too once the file is gone.
@@ -164,12 +177,15 @@ async fn connect(app: &'static App, stream: TcpStream, port: u16) {
 
 async fn answer(app: &'static App, port: u16, path: &str, headers: &HeaderMap) -> Option<Response<Body>> {
     let (token, path) = path.strip_prefix('/')?.split_once('/')?;
-    let folder = {
+    let (folder, way) = {
         let mut previews = app.previews.lock();
         let at = previews.iter().position(|open| open.port == port && open.token == token)?;
-        previews[at..].rotate_left(1);
-        previews.last()?.folder.clone()
+        let open = looked_at(&mut previews, at);
+        (open.folder.clone(), open.way.clone())
     };
+    if host::real(&way).ok()? != folder {
+        return None;
+    }
     let (file, mime) = beside(&folder, path)?;
     let is_near = policy::forbids(Rule::PreviewsRemoteResources);
     let policy = [POLICY, if is_near { NEAR } else { "" }].concat();

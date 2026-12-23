@@ -2,24 +2,27 @@
 
 mod reading;
 
-use super::{OPENING, beginning, is_waiting, remind, retell, wanted};
+use super::{
+    OPENING, beginning, is_waiting,
+    prepared::{self, Begun},
+    remind, retell, wanted,
+};
 use crate::{
     App, accounts,
     agent::{self, door},
     attachments, background,
-    disk::write_all,
     error::Result,
     logs::story,
-    moves, plugins, processes, protected,
-    providers::{dsh, updates},
+    moves, plugins, processes,
+    providers::updates,
     secrets::mask::Mask,
     turns::{active, alone::slip_letters, left, live, run::Run, work_replaced},
     words,
 };
-use agents::{Codec, Command, Out, Protocol, TOKEN};
+use agents::{Codec, Command, Out, TOKEN};
 use api::{ThreadId, threads::Thread};
 use bytes::BytesMut;
-use host::{Child, Exit, Host, Output, Spec, Status};
+use host::{Child, Exit, Output, Status};
 use std::mem::{replace, take};
 use tokio::time::Instant;
 
@@ -36,6 +39,8 @@ pub struct Agent {
     /// Its process, once there is one, and until then the program and all it is started with.
     pub(super) process: Result<u32, (String, String)>,
     pub(super) codec: Box<dyn Codec>,
+    /// What it said before anybody listened.
+    pub unread: Vec<Output>,
     /// Output that is not a whole line yet.
     pub(super) line: BytesMut,
     /// How much of `line` is known to have no newline.
@@ -65,9 +70,9 @@ pub struct Agent {
 }
 
 impl Agent {
-    /// Starts a process for the prompt that waits, or [ahead](ahead) of one that a person may write.
+    /// Starts a process for the prompt that waits, or [ahead](ahead) of one that a person may write, unless one is there.
     pub fn start(app: &'static App, thread: ThreadId) -> Result<Option<Self>> {
-        let mut out = Out::default();
+        let mut prepared = prepared::take_one(app, thread);
         let started = app.write(|tx| {
             // Whatever comes before a prompt was for an agent that is already gone.
             let opening = format!("SELECT min(seq) FROM ready WHERE thread = ?1 AND {OPENING}");
@@ -89,43 +94,32 @@ impl Agent {
             } else if let Some(first) = first {
                 remind(tx, thread, first)?;
             }
-            let (protocol, session, env) = beginning(app, tx, thread, first)?;
-            let codec = protocol.open(&session, &mut out);
-            let child = Host::new_child()?;
-            let token = door::open(tx, thread)?;
-            let mut launch = protocol.launch(&session);
-            launch.env.extend(env.iter().cloned());
-            protected::dress(&session, protocol, &mut launch, &token)?;
-            let spec = Spec {
-                program: launch.program,
-                args: launch.args,
-                env: agent::env(app, thread, &token, launch.env)?,
-                cwd: session.cwd.clone(),
-                agent: Some(thread.to_string()),
-                scratch: accounts::scratch(&session.quirks, session.home.as_deref()),
-                ..Spec::default()
+            let wanted = beginning(app, tx, thread, first)?;
+            let mut begun = match prepared.take_if(|prepared| prepared.serves(app, &wanted)) {
+                Some(prepared) => prepared.begun,
+                None => Begun::new(app, tx, &tx.get(thread)?, &wanted)?,
             };
-            let spec = match protocol {
-                Protocol::Dsh => dsh::enclose(app, tx, &tx.get(thread)?, &session, spec)?,
-                _ => spec,
-            };
-            write_all(&launch.files, |text| text.contains(TOKEN).then(|| text.replace(TOKEN, &token)))?;
-            let codec_now = codec.save();
-            let next = active(tx, thread)?.into_iter().next();
+            let (about, next) = (tx.get(thread)?, active(tx, thread)?.into_iter().next());
             let its = left::session(tx, &about, next.as_ref())?;
-            let run = Run::new(&about, its.generation, child, (protocol, session, &env), codec_now);
+            let (protocol, session, env) = wanted;
+            let mut run = Run::new(&about, its.generation, begun.id, (protocol, session, &env), begun.codec.save());
+            (run.written, run.unsure, run.read) = (begun.told.len() as u64, begun.told.clone(), begun.read);
+            // It will not say again what it said before it had a conversation.
+            take(&mut begun.out.events).into_iter().try_for_each(|event| run.apply(tx, event))?;
             // The journal knows the process before there is one, so no core can lose sight of it.
             tx.put(&run)?;
-            Ok(Some((run, codec, spec, token)))
-        })?;
-        let Some((run, codec, spec, token)) = started else { return Ok(None) };
-        let line = [std::slice::from_ref(&spec.program), &spec.args].concat().join(" ");
-        let process = Err((spec.program.clone(), line));
+            Ok(Some((run, begun)))
+        });
+        if let Some(prepared) = prepared {
+            tokio::spawn(prepared.discard());
+        }
+        let Some((run, begun)) = started? else { return Ok(None) };
         // Its servers are there before it asks for them.
-        app.mcp.begin(run.thread, spec.env.clone());
-        let child = app.host.spawn(run.child, spec);
-        let mut agent = Self::new(app, run, child, token, process, codec);
-        agent.commit(|_, _, _| Ok(out))?;
+        app.mcp.begin(run.thread, begun.env);
+        let child = begun.child.unwrap_or_else(|spec| app.host.spawn(run.child, spec));
+        let mut agent = Self::new(app, run, child, begun.token, Err(begun.program), begun.codec);
+        (agent.unread, agent.line) = (begun.said, begun.line);
+        agent.commit(|_, _, _| Ok(begun.out))?;
         Ok(Some(agent))
     }
 
@@ -171,6 +165,7 @@ impl Agent {
             token,
             process,
             codec,
+            unread: vec![],
             line: BytesMut::new(),
             scanned: 0,
             complaint: String::new(),

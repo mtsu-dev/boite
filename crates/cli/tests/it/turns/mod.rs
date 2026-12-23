@@ -119,6 +119,7 @@ async fn an_agent_that_lost_the_conversation_is_told_it_again() {
         turn_id: turn.id,
         prompt: "and more".into(),
         attachments: vec![],
+        preview_references: vec![],
         client_request_id: "more".into(),
         expected_selection_version: None,
     };
@@ -300,6 +301,7 @@ async fn what_is_added_too_late_is_the_next_turn() {
         turn_id: turn.id,
         prompt: "and four".into(),
         attachments: vec![],
+        preview_references: vec![],
         client_request_id: "late".into(),
         expected_selection_version: None,
     };
