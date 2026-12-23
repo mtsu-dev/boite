@@ -247,4 +247,12 @@ async fn a_download_is_cancelled_or_gone_on_with_after_a_crash() {
     let asked = internet.asked("dl.test/kept-1.0.0");
     assert!(asked[2] > 0, "it goes on from where the last core was: {asked:?}");
     core.stop().await;
+
+    // A release whose record cannot be read is not taken for one that is not there.
+    fs::write(folder.data().join("agents/kept/current/.install-complete.json"), "{").unwrap();
+    let core = internet.core(&folder).await;
+    let state = &listed(&core.call::<providers::List>(Empty {}).await, "kept")["install"];
+    let why = state["message"].as_str().unwrap_or_default();
+    assert!(state["state"] == "failed" && why.contains(".install-complete.json: invalid completion record"), "{state}");
+    core.stop().await;
 }
