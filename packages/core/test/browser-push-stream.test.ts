@@ -305,9 +305,9 @@ test('a viewer that holds a frame is not told the page is unchanged by a screenc
   } finally { drive.dropTab('tab'); }
 }, 20_000);
 
-test('a picture of another shape than the surface Chromium announces is not shown: the page is sized again and a still follows', async () => {
-  const chromium = fakeCdp(), shown: string[] = [], sized: unknown[] = [];
-  const viewport = { width: 984, height: 1458 };
+/** A page fitted to 984 by 1458, whose pictures Chromium announces on that surface whatever their own size. */
+function fittedPage() {
+  const chromium = fakeCdp(), sized: unknown[] = [], viewport = { width: 984, height: 1458 };
   const tab = {
     id: 'tab', targetId: 'target', threadId: 'thread', url: 'http://page/', engine: { cdp: chromium.cdp, hosted: false }, viewport, sizing: 'fit', frame: null, sleep: {},
     page: { send: async (_method: string, params: unknown) => { sized.push(params); } },
@@ -317,24 +317,51 @@ test('a picture of another shape than the surface Chromium announces is not show
     evaluate: async () => ({ ...viewport, title: 'Page', href: tab.url, origin: 1, dpr: 1 }),
   } as unknown as ConstructorParameters<typeof RemoteDrive>[0]);
   const connection = { id: 'viewer', subscriptions: new Set(['thread']) } as unknown as Parameters<RemoteDrive['remoteStream']>[1];
+  const draw = (width: number, height: number) => chromium.draw({
+    data: Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3, 0]).toString('base64'),
+    metadata: { deviceWidth: viewport.width, deviceHeight: viewport.height },
+  });
+  return { chromium, drive, connection, viewport, sized, draw };
+}
+
+const until = async (done: () => boolean) => { for (const end = Date.now() + 3000; !done() && Date.now() < end;) await settle(); };
+
+test('a pulled frame waits past the pictures of another shape than the surface Chromium announces', async () => {
+  const { chromium, drive, connection, viewport, sized, draw } = fittedPage();
+  let answered = false;
+  const answer = drive.remoteFrame({ threadId: 'thread', tabId: 'tab', maxWidth: 492 }, connection).finally(() => { answered = true; });
+  try {
+    await until(() => chromium.of('Page.startScreencast').length === 1);
+    // The browser window's 1280 by 713, once before the page gets its size back and once after.
+    draw(492, 274);
+    await until(() => sized.length === 1);
+    await Bun.sleep(20);
+    draw(492, 274);
+    await Bun.sleep(20);
+    expect(answered).toBe(false);
+    draw(492, 729);
+    const frame = await answer;
+    if (!('base64' in frame)) throw new Error('expected a frame');
+    expect(jpegSize(Buffer.from(frame.base64, 'base64'))).toEqual({ width: 492, height: 729 });
+    expect(sized).toEqual([expect.objectContaining(viewport)]);
+  } finally { drive.dropTab('tab'); }
+});
+
+test('a picture of another shape than the surface Chromium announces is not shown: the page is sized again and a still follows', async () => {
+  const { drive, connection, viewport, sized, draw } = fittedPage(), shown: string[] = [];
   const answer = drive.remoteStream({ threadId: 'thread', tabId: 'tab', maxWidth: 492 }, connection);
   if (!('path' in answer)) throw new Error('expected a stream');
   const socket = drive.openStream(answer.path.split('/').at(-1)!, {
     text() {}, buffered: () => 0, close() {}, drop() {},
     binary(bytes) { const size = jpegSize(bytes); shown.push(size ? `${size.width}x${size.height}` : Buffer.from(bytes).toString()); queueMicrotask(() => socket?.message('{"type":"ack"}')); },
   });
-  /** A picture drawn `width` by `height`, announced on the page's surface. */
-  const draw = (width: number, height: number) => chromium.draw({
-    data: Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3, 0]).toString('base64'),
-    metadata: { deviceWidth: viewport.width, deviceHeight: viewport.height },
-  });
-  const until = async (done: () => boolean) => { for (const end = Date.now() + 3000; !done() && Date.now() < end;) await settle(); };
   try {
     await until(() => shown.length === 1);
     draw(492, 729);
     await until(() => shown.length === 2);
     expect(shown).toEqual(['still', '492x729']);
-    // The browser window's 1280 by 713, drawn before the page got its size back.
+    // Past the still that settles a burst: the one that comes now is the repair's.
+    await Bun.sleep(SCREENCAST_SETTLE_MS + 50);
     draw(492, 274);
     await until(() => shown.length === 3);
     expect(shown).toEqual(['still', '492x729', 'still']);

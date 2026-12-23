@@ -1267,13 +1267,14 @@ the same width and quality (`browser/frames.ts`), with `after` and `unchanged`
 on a still page. `unchanged` says that no picture came within a second, which a
 busy machine can need after the page drew: the viewer asks again. A screencast
 that has sent nothing yet never answers it: its first picture is waited for,
-and it is started again when none comes. So a new app on an old core, and an
-old app or an installed phone app on a new core, both show the page the way
-they did before 2026-11-11. A tab the desktop app hosts has one DevTools
-session, the agent's, and no second one to stream on: `browser.remoteStream`
-answers `pull` for it, and its viewers get one capture per request, shared
-within 150 ms. That webview is the desktop's own and keeps its GPU; the options
-above are those of the core's Chromium only.
+it is started again when none comes, and the request is refused when nothing
+comes then either. So a new app on an old core, and an old app or an installed
+phone app on a new core, both show the page the way they did before 2026-11-11.
+A tab the desktop app hosts has one DevTools session, the agent's, and no
+second one to stream on: `browser.remoteStream` answers `pull` for it, and its
+viewers get one capture per request, shared within 150 ms. That webview is the
+desktop's own and keeps its GPU; the options above are those of the core's
+Chromium only.
 A computer drives the page itself, with nothing under it; the page's tooltip
 says how, and a copy shows a short note over the page. A click on the page gives it the keyboard until a click or a focus lands
 elsewhere: characters, Enter, Tab, Escape, the arrows, Home, End, Page Up and
@@ -1434,7 +1435,9 @@ by input, then held to the driven pace for a second, smaller pictures only
 while the viewer scrolls a view wider than 960 pixels and the still that
 follows, whole ones in a narrower view, two viewers of a page at rest that
 take one still each after a burst and none for each other, the queue of 64 and
-the single picture on the wire. `browser-profile-lifecycle.test.ts` checks the
+the single picture on the wire, a screencast that drew nothing yet, and a
+picture of another shape than its announced surface, pushed and pulled.
+`browser-profile-lifecycle.test.ts` checks the
 scale of 2 on a GPU and of 1 without one. `browser-stream.test.ts` opens the socket on a
 real core and browser: a ticket opens one socket and an unknown one none, the
 pictures arrive as binary at the width the viewer shows and at the browser's

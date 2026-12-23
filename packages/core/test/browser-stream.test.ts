@@ -1,5 +1,5 @@
 import { expect } from 'bun:test';
-import { BrowserStreamClose, groupRelayUrl, type RemoteBrowserInput, type RemoteStreamMessage, type RemoteStreamPage } from '@boite/contracts';
+import { BrowserStreamClose, groupRelayUrl, type RemoteBrowserFrame, type RemoteBrowserInput, type RemoteStreamMessage, type RemoteStreamPage } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import { echoThread, startTestCore, waitFor } from './harness.ts';
 import { createBrowserFixture, jpegSize, picture } from './browser/fixture.ts';
@@ -113,13 +113,15 @@ real('the first picture pulled of a pinned page after a tab closes shows the who
   await agent.call('browser.command', { threadId, tabId, action: { kind: 'resize', width: 780, height: 1400 } });
   const first = await picture(owner.call('browser.remoteFrame', { threadId, tabId, maxWidth: 390 }));
   await closeAnotherTab(tabId);
-  // `unchanged` only says that no picture came within a second, which a slow Mac needs: a viewer asks again.
-  let next = await owner.call('browser.remoteFrame', { threadId, tabId, maxWidth: 390, after: first.id });
-  for (const end = Date.now() + 20_000; 'unchanged' in next && Date.now() < end;) {
-    await Bun.sleep(130);
-    next = await owner.call('browser.remoteFrame', { threadId, tabId, maxWidth: 390, after: first.id });
+  // A slow Mac takes more than a second to draw it: the core says that no picture came, or none of the page's size, and a viewer asks again.
+  let frame: RemoteBrowserFrame | undefined;
+  for (const end = Date.now() + 20_000; !frame;) {
+    try { frame = await picture(owner.call('browser.remoteFrame', { threadId, tabId, maxWidth: 390, after: first.id })); }
+    catch (error) {
+      if (Date.now() > end || !/got unchanged|the page is loading/.test(String(error))) throw error;
+      await Bun.sleep(130);
+    }
   }
-  const frame = await picture(Promise.resolve(next));
   expect(frame.sizing).toBe('pinned');
   expect(jpegSize(frame.base64)).toEqual({ width: 390, height: 700 });
 }, 60_000);
