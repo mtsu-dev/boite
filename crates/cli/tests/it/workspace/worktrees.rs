@@ -6,7 +6,7 @@ use crate::{
     core::{Core, Folder, git, repository, soon, write},
 };
 use api::{
-    ThreadId,
+    ThreadId, Time,
     projects::Project,
     providers, questions,
     resources::KillTree,
@@ -189,7 +189,8 @@ async fn what_is_over_is_cleaned_up_while_nobody_looks() {
     let due = folder.journal().execute("UPDATE timers SET at = 0 WHERE what = '\"Cleanup\"'", []);
     assert_eq!(due.unwrap(), 1);
     // It sets a timer, so the core looks at them all.
-    archive(&core, other.id).await;
+    let later = Time::now().0 + 3_600_000;
+    core.ask::<threads::Snooze>(json!({ "threadId": other.id, "until": later })).await;
     soon("its row says that it went", async || core.row(thread.id).await.worktree_removed.is_some()).await;
     assert!(!Path::new(&thread.cwd).exists());
 
