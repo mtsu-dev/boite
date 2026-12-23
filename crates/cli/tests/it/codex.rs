@@ -139,7 +139,8 @@ async fn codex_edits_asks_and_changes_its_ways() {
     ];
     let Some(set) = Set::open(script).await else { return };
     let mut own: Value = serde_json::from_str(SHIPPED).unwrap();
-    let more = json!({ "id": "other", "name": "Other", "effort": { "levels": [{ "id": "high", "label": "High" }] } });
+    let effort = json!({ "default": "high", "levels": [{ "id": "high", "label": "High" }] });
+    let more = json!({ "id": "other", "name": "Other", "effort": effort });
     own["id"] = "own".into();
     own["models"].as_array_mut().unwrap().push(more);
     describe(&set.folder, "own", own["profiles"][env::consts::OS]["executable"].clone(), own);
@@ -164,10 +165,8 @@ async fn codex_edits_asks_and_changes_its_ways() {
     core.decide(Decision::Deny).await;
     let asked = core.hear::<questions::Asked>(|_| true).await.0;
     assert_eq!(asked.text, "Pick: Which one?");
-    let answer = questions::QuestionAnswer {
-        option_ids: vec![asked.options[1].id.clone()],
-        ..questions::QuestionAnswer::default()
-    };
+    let option_ids = vec![asked.options[1].id.clone()];
+    let answer = questions::QuestionAnswer { option_ids, ..questions::QuestionAnswer::default() };
     core.call::<questions::Answer>(questions::AnswerParams::new(thread.id, asked.id, answer)).await;
     core.done(turn.id).await;
     let calls = tools(core.parts(thread.id).await);

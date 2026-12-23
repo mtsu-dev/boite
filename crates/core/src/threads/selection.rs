@@ -79,7 +79,7 @@ impl Offer<'_> {
             };
             let Some(tier) = model.speeds.iter().find(is_it) else {
                 let known = model.speeds.iter().map(|tier| &*tier.id).collect::<Vec<_>>();
-                let message = format!("speed: {} does not run at the speed {asked}.", model.name);
+                let message = String::from("speed: the model does not offer this speed.");
                 return Err(self.refusal(message, "speed", &pick, json!(known)));
             };
             speed = Some(tier.id.clone());
