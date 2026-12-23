@@ -580,7 +580,10 @@ fresh Bun processes, four at once by default; `BOITE_TEST_WORKERS` accepts 1 to
 core has a fresh data directory and port. Full per-file output and nonzero
 exit failures are retained. A file still running after five minutes, its event
 loop blocked where no test timeout can fire, is ended and reported with what it
-printed (`BOITE_TEST_FILE_DEADLINE_MS`).
+printed (`BOITE_TEST_FILE_DEADLINE_MS`). The echo agent types 16 characters
+every 5 ms, except in a mochi's own thread, where a text comes in at most 100
+pieces: its first prompt, echoed whole, took 4 s in every test that creates one
+on the echo agent (2026-12-22).
 
 ### Core and UI shards
 
@@ -594,7 +597,9 @@ that platform and architecture
 the lightest shard as for the E2E shards. Each shard starts its longest files
 first, so a slow file does not end a run alone, and a file with no record runs
 last. The runner prints each file's seconds (`=== jobs.test.ts (exit 0, 3.21 s)
-===`); refresh the record from green runs:
+===`); refresh the record from green runs, and when a slow file is added:
+`agents-group-mochi.test.ts`, with no record, ran alone for the last two minutes
+of the Intel Mac's shard 2/3, cut at its 15 (run 51191240827, 2026-12-22).
 
 ```sh
 bun scripts/ci/core-shards.ts refresh <run id> [<run id> ...]
@@ -628,6 +633,11 @@ again cut `acp.test.ts` at 300 s (runs 50293399005 and 50362188568).
 `acp-queued-input.test.ts` now runs the parallel tool and queued delivery
 scenarios. Until a refresh, each runner splits the old file's weight by the
 share of test time these scenarios took in run 50373973531 (32 to 39 %).
+On 2026-12-23 `codex.test.ts` took 265 s there, a passing run (51213013799).
+`codex-turns.test.ts` now runs what a turn takes, streams and asks, the hooks,
+forks and rewinds, with the helpers both files use in `codex-fixture.ts`. Until
+a refresh, each runner splits the old file's seconds by the share of test time
+these tests took in that run (28 to 41 %).
 
 On 2026-12-16 the Intel Mac
 reached the deadline in `pi.test.ts`, recorded at 198 s there (run 49931743876).

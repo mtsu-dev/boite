@@ -7,6 +7,7 @@
   import { contactsOf, splitRequests } from '../../lib/contacts.svelte';
   import { count } from '../../lib/format';
   import { fill, strings } from '../../lib/strings';
+  import { desktopShell } from '../../lib/shell-platform';
   import type { Store } from '../../lib/store.svelte';
   import InfoTip from '../InfoTip.svelte';
   import AddContact from './AddContact.svelte';
@@ -27,6 +28,8 @@
   const labels = $derived(strings.contacts);
   const view = $derived(contactsOf(store));
   const now = $derived(minuteClock.now);
+  /** The phone's header already names the page; a desktop window as narrow has no such header. */
+  const headed = !desktopShell();
 
   const data = $derived(view.state);
   const contact = $derived(store.contact ? data?.contacts.find(entry => entry.coreId === store.contact) ?? null : null);
@@ -57,7 +60,7 @@
       {#key view}{#key contact.coreId}<ContactPage {view} {contact} {now} />{/key}{/key}
     {:else}
       <header>
-        <div>
+        <div class="lead" class:headed>
           <h1 class="ui-label-box"><span class="ui-label">{labels.heading}</span><InfoTip topic={labels.heading} text={labels.tip} /></h1>
           <p>{labels.intro}</p>
         </div>
@@ -113,5 +116,9 @@
   :global(html[data-motion='reduced']) .contacts .page { animation: none; }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .contacts > .page:not(.contact-view) { padding: 20px 14px 40px; }
+    .lead.headed { display: flex; flex-direction: row-reverse; justify-content: flex-end; align-items: center; }
+    /* Out of sight, still the heading's name to a screen reader: what .visually-hidden does (styles/controls.css). */
+    .lead.headed h1 { position: relative; margin: 0; }
+    .lead.headed h1 .ui-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   }
 </style>

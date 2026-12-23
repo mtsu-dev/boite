@@ -6,6 +6,8 @@ import { EchoProcess } from './echo-process.ts';
 
 const CHUNK_SIZE = 16;
 const CHUNK_DELAY_MS = 5;
+/** A mochi's text comes in at most this many chunks: its first prompt, echoed whole 16 characters at a time, took 4 s. */
+const MOCHI_CHUNKS = 100;
 const TOOL_DELAY_MS = 5;
 /**
  * Between two pieces of a streamed tool input. Long enough that a client, a test
@@ -322,9 +324,10 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
       await state.agent.stream({ text }, delta);
       return;
     }
-    for (let at = 0; at < text.length; at += CHUNK_SIZE) {
+    const size = ctx.thread.agentSessionId === undefined ? CHUNK_SIZE : Math.max(CHUNK_SIZE, Math.ceil(text.length / MOCHI_CHUNKS));
+    for (let at = 0; at < text.length; at += size) {
       if (state.stopped) return;
-      delta(text.slice(at, at + CHUNK_SIZE));
+      delta(text.slice(at, at + size));
       await sleep(CHUNK_DELAY_MS, state);
     }
   };
