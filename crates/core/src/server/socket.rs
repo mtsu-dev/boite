@@ -185,7 +185,7 @@ async fn converse(
     };
     peer.left(began.elapsed(), left, code);
     server.app.hub.lock().leave(client);
-    turns::show(server.app, client, None, false);
+    turns::show(server.app, client, None, turns::Unsent::default());
     group::presence(server.app, caller);
     attachments::forget(server.app, client);
     server.app.news.notify_one();

@@ -119,6 +119,9 @@ pub struct FocusParams {
     /// The conversations with something written there and not sent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub protected_thread_ids: Vec<String>,
+    /// It cannot tell which ones these are: any may be.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub protect_all_threads: bool,
 }
 
 /// Where Tailscale stands on this machine.

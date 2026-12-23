@@ -32,9 +32,18 @@ pub const GRACE: Duration = Duration::from_secs(30);
 /// What an agent is made ready for: the selection and the generation of its conversation.
 type For = (u64, u64);
 
+/// Where a client has something written that was not sent.
+#[derive(Default)]
+pub struct Unsent {
+    pub threads: HashSet<String>,
+    /// It cannot tell where.
+    pub is_anywhere: bool,
+}
+
 #[derive(Default)]
 pub struct Ahead {
     shown: HashMap<ClientId, ThreadId>,
+    unsent: HashMap<ClientId, Unsent>,
     /// Those that stayed on a screen, and what their agent was last made ready for. One that fails is not tried again.
     ready: HashMap<ThreadId, Option<For>>,
     asked: HashSet<ThreadId>,
@@ -60,8 +69,14 @@ impl Ahead {
 }
 
 /// A client shows a conversation, or none any more. One that a person writes in is not left to wait.
-pub fn show(app: &'static App, client: ClientId, thread: Option<ThreadId>, is_writing: bool) {
+pub fn show(app: &'static App, client: ClientId, thread: Option<ThreadId>, unsent: Unsent) {
+    let is_writing = thread.is_some_and(|thread| unsent.threads.contains(&thread.to_string()));
     let mut ahead = app.ahead.lock();
+    if unsent.is_anywhere || !unsent.threads.is_empty() {
+        ahead.unsent.insert(client, unsent);
+    } else {
+        ahead.unsent.remove(&client);
+    }
     let before = match thread {
         Some(thread) => ahead.shown.insert(client, thread),
         None => ahead.shown.remove(&client),
@@ -92,6 +107,12 @@ pub fn show(app: &'static App, client: ClientId, thread: Option<ThreadId>, is_wr
             make_ready(app, thread);
         }
     });
+}
+
+/// Whether a person may be writing in a conversation. It is not put away under their hands.
+pub fn is_written_in(app: &App, thread: ThreadId) -> bool {
+    let thread = thread.to_string();
+    app.ahead.lock().unsent.values().any(|unsent| unsent.is_anywhere || unsent.threads.contains(&thread))
 }
 
 /// A conversation on a screen changed: its agent may have to be another one, or none.

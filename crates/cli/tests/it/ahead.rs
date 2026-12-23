@@ -16,7 +16,8 @@ use serde_json::{Value, json};
 /// Shows a conversation, or none.
 async fn look(core: &Core, thread_id: Option<ThreadId>, is_writing: bool) {
     let protected_thread_ids = thread_id.filter(|_| is_writing).iter().map(ToString::to_string).collect();
-    core.call::<Focus>(FocusParams { thread_id, attentive: true, idle_ms: None, protected_thread_ids }).await;
+    core.call::<Focus>(FocusParams { thread_id, attentive: true, protected_thread_ids, ..FocusParams::default() })
+        .await;
 }
 
 /// The process of the agent this conversation has at work, if it has one.

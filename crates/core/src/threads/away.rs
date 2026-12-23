@@ -27,6 +27,7 @@ use api::{
 };
 use std::time::Duration;
 
+const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Off the list, and out of the way of the machine: whatever works in it stops, and in those it started.
@@ -49,6 +50,10 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     let all = if archived { family(tx, thread_id)? } else { left_with(tx, &before)? };
     if only_if_idle {
         all.iter().try_for_each(|id| refuse_at_work(tx, thread_id, &tx.get(*id)?))?;
+    }
+    // Nobody looks on, as they would when they put it away themselves.
+    if by.is_some() && is_written_in(tx, thread_id)? {
+        refuse!({ "threadId": thread_id, "field": "threadId" }, "threadId: unsent input is still open on a device");
     }
     if archived {
         moves::refuse_leaving(&before)?;
@@ -323,8 +328,9 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
     let kinds: [(u32, &str, Leave); 3] = [
         (
             settings.thread_done_retention_days.0,
-            "SELECT id, done AS at FROM threads WHERE done > 0 AND parent IS NULL",
-            |tx, ids| ids.into_iter().try_for_each(|id| delete(tx, id)),
+            // That of a mochi stays as long as the mochi, which can come back.
+            "SELECT id, done AS at FROM threads WHERE done > 0 AND parent IS NULL AND data ->> 'agentSessionId' IS NULL",
+            |tx, ids| ids.into_iter().try_for_each(|id| if is_written_in(tx, id)? { Ok(()) } else { delete(tx, id) }),
         ),
         (forgets, "SELECT id, at FROM trash", |tx, ids| {
             transcripts::gone(tx, &ids)?;
@@ -345,7 +351,14 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
         let oldest = tx.one::<Option<Time>>(&format!("SELECT min(at) FROM ({kind})"), [])?.flatten();
         next = next.into_iter().chain(oldest.map(|at| at + DAY * days)).min();
     }
+    // One that somebody still writes in stays for now, however old it is.
+    let next = next.map(|at| if at > tx.now { at } else { tx.now + HOUR });
     next.map_or(Ok(()), |at| timers::set(tx, &Timer::Tidy, at))
+}
+
+/// Whether a person has something unsent in a conversation, or in one that leaves with it.
+fn is_written_in(tx: &Tx, thread: ThreadId) -> Result<bool> {
+    Ok(family(tx, thread)?.into_iter().any(|id| turns::is_written_in(tx.app, id)))
 }
 
 /// What was said in a conversation, and all else that is known of it.
