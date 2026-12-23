@@ -123,6 +123,16 @@ interface ThreadRow {
   sessions: number; records: number; bytes: number; failures: number;
 }
 
+/** Whether an index has its tables and the rollback journal `close` gives it back. */
+function closedWell(index: Database): boolean {
+  try {
+    index.query('SELECT 1 FROM threads LIMIT 1').get();
+    return (index.query('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode !== 'wal';
+  } catch {
+    return false;
+  }
+}
+
 export class TranscriptStore {
   readonly dir: string;
   readonly #onError: (message: string) => void;
@@ -153,8 +163,7 @@ export class TranscriptStore {
     try {
       // Apple's SQLite keeps a WAL's files past the last close unless told not to.
       db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 0);
-      // The tables come first, while a commit still waits for the disk: an index that lost them with its WAL could
-      // not be read, and nothing would write to it again.
+      // The tables in one commit, which still waits for the disk: a power cut leaves all of them or none.
       db.exec(`BEGIN; ${SCHEMA} COMMIT; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL`);
       this.#checkpoints = WalCheckpoints.start(db, this.indexPath, this.#onError);
     } catch (error) {
@@ -167,9 +176,22 @@ export class TranscriptStore {
     return db;
   }
 
-  /** The index to read from: opened read-only until something is written, so a preview changes nothing on disk. Call after `exists()`. */
+  /**
+   * The index to read from: opened read-only until something is written, so a preview changes nothing on disk. One its
+   * core did not close, or that a power cut left without its tables, is opened to write instead, which mends it:
+   * Apple's SQLite cannot read an index in WAL mode whose WAL is gone. Call after `exists()`.
+   */
   get read(): Database {
-    return this.#db ?? (this.#reader ??= new Database(this.indexPath, { readonly: true }));
+    if (this.#db !== null) return this.#db;
+    if (this.#reader === null) {
+      const reader = new Database(this.indexPath, { readonly: true });
+      if (!closedWell(reader)) {
+        reader.close();
+        return this.db;
+      }
+      this.#reader = reader;
+    }
+    return this.#reader;
   }
 
   /**

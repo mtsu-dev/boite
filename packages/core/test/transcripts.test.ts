@@ -235,13 +235,16 @@ test('the index is written without waiting for the disk, and is one file again o
   // A commit that waits for the disk ends in the index itself: these are in its WAL.
   expect(readFileSync(join(dir, 'index.db')).equals(before)).toBe(true);
   await store.synced();
-  // What a power cut leaves of an index just made, its WAL not on the disk yet: nothing archived, and no error.
-  const cut = join(scratch, 'cut');
-  mkdirSync(join(cut, 'transcripts'), { recursive: true });
-  writeFileSync(join(cut, 'transcripts', 'index.db'), before);
-  const empty = new TranscriptStore(cut);
-  expect(empty.deleted()).toEqual([]);
-  empty.close();
+  // What a power cut leaves of an index just made, its WAL or even its tables not on the disk yet: nothing archived,
+  // no error, and one file again.
+  for (const [name, left] of [['cut', before], ['bare', '']] as const) {
+    mkdirSync(join(scratch, name, 'transcripts'), { recursive: true });
+    writeFileSync(join(scratch, name, 'transcripts', 'index.db'), left);
+    const empty = new TranscriptStore(join(scratch, name));
+    expect(empty.deleted()).toEqual([]);
+    empty.close();
+    expect(readdirSync(join(scratch, name, 'transcripts'))).toEqual(['index.db']);
+  }
   // What a core that was killed leaves behind: the next one reads it, writes to it, and closes it as one file.
   const killed = join(scratch, 'killed');
   mkdirSync(join(killed, 'transcripts'), { recursive: true });
