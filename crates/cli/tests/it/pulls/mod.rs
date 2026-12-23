@@ -15,7 +15,7 @@ use api::{
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, time::Duration};
 
-/// Answers with the file named after the question, and keeps count of the questions.
+/// Answers with the file named after the question, and keeps count of the questions it answered.
 const GH: &str = r#"
 cd "$(dirname "$0")" || exit 1
 for arg; do
@@ -28,9 +28,9 @@ for arg; do
   esac
 done
 what="$what$more"
-echo "$what" >> asked
-if [ -e fails ]; then cat fails >&2; exit 1; fi
+if [ -e fails ]; then echo "$what" >> asked; cat fails >&2; exit 1; fi
 cat "$what.json"
+echo "$what" >> asked
 if [ -e lacks ]; then cat lacks >&2; exit 1; fi
 "#;
 

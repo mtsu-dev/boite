@@ -6,6 +6,7 @@ use api::{
     ThreadId, projects, pulls, threads,
     turns::{Operation, Turn},
 };
+use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
 /// How often a conversation was woken for its pull requests.
@@ -16,13 +17,14 @@ async fn times(core: &Core, thread: ThreadId) -> usize {
 
 /// A minute passes, and the core looks whether there is something to ask.
 async fn look(core: &Core, folder: &Folder, thread: ThreadId) {
+    // There is none while its agent works.
     let next = || {
         let row = "SELECT at FROM timers WHERE what = ?1";
         let what = json!({ "Settled": thread }).to_string();
-        folder.journal().query_row(row, [what], |row| row.get::<_, i64>(0)).unwrap()
+        folder.journal().query_row(row, [what], |row| row.get::<_, i64>(0)).optional().unwrap()
     };
     fire(core, folder, thread, "Settled").await;
-    soon("it looks again in a minute", async || next() > 0).await;
+    soon("it looks again in a minute", async || next().is_some_and(|at| at > 0)).await;
 }
 
 #[tokio::test]
@@ -32,28 +34,29 @@ async fn a_conversation_whose_branch_is_merged_is_asked_whether_it_is_done() {
     let mut core = github.core(&folder).await;
     let project = repository(&core, &folder).await;
     let (asked, left) = (own_branch(&core, &project, "one").await, own_branch(&core, &project, "two").await);
-    let tip = git(asked.cwd.as_ref(), &["rev-parse", "HEAD"]).trim().to_string();
+    let tip = || git(asked.cwd.as_ref(), &["rev-parse", "HEAD"]).trim().to_string();
     let merged = |tip: &str| pull(1, json!({ "headRefName": "one", "headRefOid": tip, "state": "MERGED" }));
-    github.show(&pull(1, json!({ "headRefName": "one", "headRefOid": tip })));
+    github.show(&pull(1, json!({ "headRefName": "one", "headRefOid": tip() })));
     github.show(&pull(2, json!({})));
     for (thread, number) in [(&asked, 1), (&left, 2)] {
         core.turn(thread.id, "work").await;
         link(&core, thread.id, number).await;
     }
 
-    // What is only there is not merged: a file that nobody committed, or another commit.
+    // What is only there is not merged: a file that nobody committed, or another commit. Each look goes on beside the
+    // test, which changes nothing here that would have an earlier one find all of it merged.
     write(asked.cwd.as_ref(), "new", "words");
-    github.show(&merged(&tip));
+    github.show(&merged(&tip()));
     core.ask::<pulls::Linked>(json!({ "threadId": asked.id, "refresh": true })).await;
     look(&core, &folder, asked.id).await;
-    std::fs::remove_file(std::path::Path::new(&asked.cwd).join("new")).unwrap();
-    github.show(&merged("bbbbbbbbbbbb"));
+    git(asked.cwd.as_ref(), &["add", "new"]);
+    git(asked.cwd.as_ref(), &["commit", "-q", "-m", "new"]);
     github.asked();
     look(&core, &folder, asked.id).await;
     soon("GitHub is asked for its last commit", async || !github.asked().is_empty()).await;
     assert_eq!(times(&core, asked.id).await, 0);
 
-    github.show(&merged(&tip));
+    github.show(&merged(&tip()));
     look(&core, &folder, asked.id).await;
     let said = woken(&mut core, asked.id).await;
     let question = "Boite: every pull request of this thread is now merged or closed (#1 merged).\nRun `boite";
