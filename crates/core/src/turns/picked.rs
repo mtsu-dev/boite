@@ -11,15 +11,13 @@ use crate::{
 use api::{accounts::Account, composer::Choice, threads::Thread};
 
 /// Puts `thread` on what a prompt was written for, for the turn that is made of it.
-pub fn be_on(tx: &Tx, thread: &mut Thread, choice: Choice) -> Result<()> {
+pub fn be_on(tx: &mut Tx, thread: &mut Thread, choice: Choice) -> Result<()> {
     if choice.account_id != thread.account_id {
         let Some(account) = tx.find::<Account>(choice.account_id)? else {
             refuse!("The account of this message was removed. Choose another one, then write it again.");
         };
-        // What the conversation never was on is not where it goes on.
-        let Some((generation, session)) = left::place(tx, thread.id, account.id)? else { return Ok(()) };
+        (thread.session_generation, thread.session_id) = left::place(tx, thread.id, &account)?;
         (thread.account_id, thread.provider_id) = (account.id, account.provider_id);
-        (thread.session_generation, thread.session_id) = (generation, session);
     }
     let Choice { model, effort, speed, .. } = choice;
     let speed = speed.flatten();

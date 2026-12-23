@@ -38,8 +38,8 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
 /// Why a prompt that waits could not be said, if it could not.
 pub fn refusal(db: &Tx, thread: ThreadId, choice: Option<&Choice>, files: &[Attachment]) -> Result<Option<String>> {
     let mut thread = db.get::<Thread>(thread)?;
-    if let Some(choice) = choice.filter(|choice| choice.account_id == thread.account_id) {
-        thread.model.clone_from(&choice.model);
+    if let Some(Choice { provider_id, account_id, model, .. }) = choice.cloned() {
+        (thread.provider_id, thread.account_id, thread.model) = (provider_id, account_id, model);
     }
     match check(db, &thread, None).and_then(|()| check_images(db, &thread, files)) {
         Ok(()) => Ok(None),

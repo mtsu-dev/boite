@@ -97,10 +97,21 @@ pub fn session(db: &Db, thread: &Thread, turn: Option<&Turn>) -> Result<Its> {
     })
 }
 
-/// The number of the session that an account a conversation has left has there, and its name.
-pub fn place(db: &Db, thread: ThreadId, account: AccountId) -> Result<Option<(u64, Option<String>)>> {
-    let saved = Left::of(db, thread)?.saved.remove(&account);
-    Ok(saved.map(|saved| (saved.generation, saved.session)))
+/// The number and the name of the session that an account has in a conversation which is on another one. An account it
+/// never was on begins one there, as after a person who went there and came back.
+pub fn place(tx: &mut Tx, id: ThreadId, account: &Account) -> Result<(u64, Option<String>)> {
+    if !Left::of(tx, id)?.saved.contains_key(&account.id) {
+        let mut thread = tx.get::<Thread>(id)?;
+        let own = tx.get::<Account>(thread.account_id)?;
+        for to in [account, &own] {
+            let go_on = moves(tx, &thread, to)?;
+            (thread.account_id, thread.provider_id) = (to.id, to.provider_id.clone());
+            go_on(&mut thread);
+        }
+        tx.put(&thread)?;
+    }
+    let saved = Left::of(tx, id)?.saved.remove(&account.id).expect("the conversation has left it");
+    Ok((saved.generation, saved.session))
 }
 
 impl Left {
@@ -159,22 +170,20 @@ pub fn moves(tx: &mut Tx, thread: &Thread, to: &Account) -> Result<impl FnOnce(&
         // It knows a part of a turn, and is told all of that again.
         _ => tx.one::<TurnId>(answered, (thread.id, thread.account_id, left.since as i64))?,
     };
-    left.saved.remove(&thread.account_id);
     // An agent keeps nothing of a private conversation once it left.
-    if !thread.is_private() {
-        let saved = Saved {
-            provider: thread.provider_id.clone(),
-            session: thread.session_id.clone(),
-            resume_at: thread.session_resume_at.clone(),
-            generation: thread.session_generation,
-            after,
-            cwd: thread.cwd.clone(),
-            model: thread.model.clone(),
-            context: thread.context.clone(),
-            prompt_cache: thread.prompt_cache.clone(),
-        };
-        left.saved.insert(thread.account_id, saved);
-    }
+    let kept = |name: &Option<String>| name.clone().filter(|_| !thread.is_private());
+    let saved = Saved {
+        provider: thread.provider_id.clone(),
+        session: kept(&thread.session_id),
+        resume_at: kept(&thread.session_resume_at),
+        generation: thread.session_generation,
+        after,
+        cwd: thread.cwd.clone(),
+        model: thread.model.clone(),
+        context: thread.context.clone(),
+        prompt_cache: thread.prompt_cache.clone(),
+    };
+    left.saved.insert(thread.account_id, saved);
     let found = left.found(tx, thread, to)?.map(|(saved, after)| (saved.clone(), after));
     let generation = thread.session_generation + 1;
     left.saved.remove(&to.id);
@@ -204,6 +213,9 @@ pub fn shortened(tx: &mut Tx, thread: ThreadId, generation: u64, after: Option<S
 
 /// An agent says what its session is called, after its conversation moved away from it.
 pub fn named(tx: &mut Tx, thread: ThreadId, generation: u64, session: String) -> Result<()> {
+    if tx.get::<Thread>(thread)?.is_private() {
+        return Ok(());
+    }
     change(tx, thread, generation, |saved| (saved.session, saved.resume_at) = (Some(session), None))
 }
 
