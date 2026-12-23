@@ -250,7 +250,7 @@ export class AutoContinues {
     const live = this.threads.agentState.background.get(threadId) ?? [];
     const wait = backgroundWaitOf(this.#core, thread, live);
     if (wait?.state === 'waiting' && wait.until !== null) {
-      const timer = setTimeout(() => this.#watchBackground(threadId), Math.max(0, wait.until - Date.now()) + 50);
+      const timer = setTimeout(() => this.#core.journal.unattended.run('automatic resume', () => this.#watchBackground(threadId)), Math.max(0, wait.until - Date.now()) + 50);
       timer.unref?.();
       this.#watches.set(threadId, timer);
       return;

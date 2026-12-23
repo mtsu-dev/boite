@@ -138,9 +138,22 @@ export class ContactLinks {
       },
     };
     this.#core.coordination.bridge.register(data.coreId, true, route);
-    this.#store.seen(data.coreId);
-    this.#store.members.mark(this.#store.members.holdersOf(data.coreId));
-    this.#store.flush(data.coreId);
+    this.#greet(data.coreId, () => this.#hosted.get(data.coreId)?.routeId === data.routeId);
+  }
+
+  /** A link opened: written from the socket's own callback, where a throw stops the core. */
+  #greet(coreId: string, open: () => boolean): void {
+    this.#core.journal.unattended.run('contact link', () => {
+      if (this.#store.isClosed || !open()) return;
+      if (this.#store.has(coreId)) this.#store.seen(coreId);
+      this.#store.members.mark(this.#store.members.holdersOf(coreId));
+      if (!this.awaitingCaps(coreId)) this.#store.flush(coreId);
+    });
+  }
+
+  /** A link closed: the members that hold the contact's projects hear of it. */
+  #tellHolders(coreId: string): void {
+    this.#core.journal.unattended.run('contact link', () => { if (!this.#store.isClosed) this.#store.members.mark(this.#store.members.holdersOf(coreId)); });
   }
 
   /** A frame from a guest: the answers to this core's requests, and the guest's own, answered as if posted to this core. */
@@ -178,7 +191,7 @@ export class ContactLinks {
     this.#core.coordination.bridge.disconnect(data.routeId);
     if (this.#hosted.get(data.coreId)?.routeId !== data.routeId) return;
     this.#hosted.delete(data.coreId);
-    if (!this.#store.isClosed) { this.#store.changed(); this.#store.members.mark(this.#store.members.holdersOf(data.coreId)); }
+    if (!this.#store.isClosed) { this.#store.changed(); this.#tellHolders(data.coreId); }
   }
 
   // -- The link: the guest's side.
@@ -197,7 +210,7 @@ export class ContactLinks {
       this.#core.coordination.bridge.disconnect(link.routeId);
       if (this.#store.isClosed) return;
       this.#store.changed();
-      if (link.state === 'connected') this.#store.members.mark(this.#store.members.holdersOf(coreId));
+      if (link.state === 'connected') this.#tellHolders(coreId);
       // The host refused a hello dated by another clock and said its own time: the next dial is dated by it.
       const clock = error instanceof UpgradeError ? helloClock(error.head, headers, contact.publicKey) : null;
       const taught = clock !== null && this.#core.coordination.clocks.learn(coreId, clock);
@@ -233,9 +246,7 @@ export class ContactLinks {
         }, CAPS_WAIT_MS);
         link.capsTimer.unref?.();
       }
-      if (this.#store.has(coreId)) this.#store.seen(coreId);
-      this.#store.members.mark(this.#store.members.holdersOf(coreId));
-      if (!this.awaitingCaps(coreId)) this.#store.flush(coreId);
+      this.#greet(coreId, () => this.#dialed.get(coreId) === link);
     }, lost);
   }
 

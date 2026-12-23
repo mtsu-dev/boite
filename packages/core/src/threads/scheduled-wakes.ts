@@ -1,6 +1,6 @@
 import type { MessagePart, RpcEvents, ThreadId, ThreadSummary, ThreadWake, Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { messageOf } from '../errors.ts';
+import { journalLocked, messageOf } from '../errors.ts';
 import { isAgentHeld } from '../agents/runtime.ts';
 import type { ThreadStore } from '../threads.ts';
 import { withLoad } from './records.ts';
@@ -176,7 +176,7 @@ export class ScheduledWakes {
     // A timer longer than 2^31 - 1 ms fires at once: a far wake is checked again on the way.
     const timer = setTimeout(() => {
       this.#timers.delete(threadId);
-      this.#fire(threadId);
+      this.#core.journal.unattended.run('scheduled wake', () => this.#fire(threadId));
     }, Math.max(0, Math.min(delayMs, 2_000_000_000)));
     timer.unref?.();
     this.#timers.set(threadId, timer);
@@ -213,10 +213,9 @@ export class ScheduledWakes {
         // Nothing was queued: the wake stays and goes once the agent is admitted again.
         this.#core.agentRuntime.whenAdmitted(threadId, 'scheduled-wake', () => this.#fire(threadId));
         this.#log('info', threadId, `The scheduled wake of turn ${wake.turnId} waits for its agent to be admitted`, 'held', wake);
-      } else {
-        // Nothing was queued either: the wake stays for the thread's next turn end or the next core.
-        this.#log('warn', threadId, `The scheduled wake of turn ${wake.turnId} could not start: ${messageOf(error)}`, 'failed', wake);
-      }
+      } else if (journalLocked(error)) this.#arm(threadId, 0); // Its next try waits for the lock.
+      // Nothing was queued either: the wake stays for the thread's next turn end or the next core.
+      else this.#log('warn', threadId, `The scheduled wake of turn ${wake.turnId} could not start: ${messageOf(error)}`, 'failed', wake);
     }
     this.#announce(threadId);
   }

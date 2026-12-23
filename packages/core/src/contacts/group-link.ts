@@ -181,14 +181,14 @@ export class ContactGroupLink {
       this.#busy.add(contact.coreId);
       const job = this.#hand(host, contact).finally(() => {
         this.#busy.delete(contact.coreId);
-        if (this.#again.delete(contact.coreId)) { this.#next.delete(contact.coreId); queueMicrotask(() => this.sweep()); }
+        if (this.#again.delete(contact.coreId)) { this.#next.delete(contact.coreId); queueMicrotask(() => this.#core.journal.unattended.once('contact sweep', () => this.sweep())); }
       });
       this.#pending.add(job);
       void job.catch(error => { if (!this.#closed) this.#core.log('info', `contacts: ${contact.name} stays here for now (${messageOf(error)})`, { source: 'contacts' }); })
         .finally(() => {
           this.#pending.delete(job);
           // The last hand ended with nothing left here: sweep once more so a spare bot goes, as no timer runs without a contact.
-          if (this.#pending.size === 0 && this.#store.list().length === 0) queueMicrotask(() => this.sweep());
+          if (this.#pending.size === 0 && this.#store.list().length === 0) queueMicrotask(() => this.#core.journal.unattended.once('contact sweep', () => this.sweep()));
         });
     }
     // A copy of the bot the host does not need goes once nothing here waits on it.
@@ -700,7 +700,7 @@ export class ContactGroupLink {
   #adoptRequests(contact: StoredContact, moved: StoredRequest[]): void {
     const requests = this.#store.requests.list();
     // An ask the holder had not taken yet goes from here now (`host-asks.ts`), not at the next retry.
-    if (requests.some(request => request.coreId === contact.coreId && request.pendingHolder)) queueMicrotask(() => this.#store.hostAsks.retry());
+    if (requests.some(request => request.coreId === contact.coreId && request.pendingHolder)) queueMicrotask(() => this.#core.journal.unattended.once('contact requests', () => this.#store.hostAsks.retry()));
     const decided = this.#store.requests.reconcile(requests, moved);
     // The Bots host whose bot asked through the member is this core, or the next host: `askedBy` meant only the member.
     const added = moved.filter(request => !requests.some(kept => kept.id === request.id)).map(request => {
@@ -865,7 +865,7 @@ export class ContactGroupLink {
       const role = hosts ? { role: 'host' as const } : { role: 'guest' as const, url: card.url };
       this.#store.put({ ...kept, coreId: to, name, machine: card.machine, group: card.machine, publicKey: card.publicKey, box: card.box, ...role, fingerprint: fingerprintWords(self.publicKey, card.publicKey), syncPending: (old.syncPending ?? 0) + 1 }, from);
     }
-    setTimeout(() => { if (!this.#closed && !this.#store.has(from)) this.#store.unlink(from); }, RELEASE_MS).unref?.();
+    setTimeout(() => this.#core.journal.unattended.run('contact handover', () => { if (!this.#closed && !this.#store.has(from)) this.#store.unlink(from); }), RELEASE_MS).unref?.();
     this.#store.requests.save(this.#store.requests.list().map(request => request.coreId !== from ? request : {
       ...request, coreId: to, contact: name, from: address(request.from),
       ...(request.target && request.direction === 'out' ? { target: { ...request.target, threadId: thread(request.target.threadId) } } : {}),

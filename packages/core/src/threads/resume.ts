@@ -7,7 +7,7 @@ import { stageComposerResult } from '../delegation/composer-results.ts';
 import { CARRY_ON_REQUEST, LIMIT_RESUME_REQUEST } from '../delegation/restart-cut.ts';
 import { confirmQuotaResume, PARENT_REFUSED_RESUME, quotaResumeAssignment } from '../delegation/quota-resume.ts';
 import type { ParentLink } from '../delegation/remote-wire.ts';
-import { messageOf, refused } from '../errors.ts';
+import { journalLocked, messageOf, refused } from '../errors.ts';
 import type { ThreadStore } from '../threads.ts';
 import { ACCOUNT_UNAVAILABLE, ownAccountUsable } from './account-fallback.ts';
 import { withLoad } from './records.ts';
@@ -206,7 +206,7 @@ export class ResumePlanner {
         const waiting = this.#afterStart.get(threadId);
         this.#afterStart.delete(threadId);
         // After the start's own commit and its events.
-        if (waiting !== undefined) setTimeout(() => { for (const wake of waiting.values()) wake(); }, 0).unref?.();
+        if (waiting !== undefined) setTimeout(() => { for (const wake of waiting.values()) this.#core.journal.unattended.run('thread resume', wake); }, 0).unref?.();
       }
     }
   }
@@ -410,7 +410,7 @@ export class ResumePlanner {
     const stepped = step < remaining;
     const timer = setTimeout(() => {
       this.#timers.delete(threadId);
-      this.#fire(threadId, undefined, stepped);
+      this.#core.journal.unattended.run('thread resume', () => this.#fire(threadId, undefined, stepped));
     }, step);
     timer.unref?.();
     this.#timers.set(threadId, timer);
@@ -455,7 +455,7 @@ export class ResumePlanner {
     if (this.awaitStart(threadId, 'plan', again)) return;
     const version = this.#core.providers.pendingVersion(thread.providerId);
     if (version !== undefined) {
-      const retry = again;
+      const retry = () => this.#core.journal.unattended.run('thread resume', again);
       void version.then(retry, retry);
       return;
     }
@@ -515,8 +515,14 @@ export class ResumePlanner {
       sent = turn.id;
       this.log('info', threadId, `Turn ${turn.id} resumes the thread after turn ${plan.turnId} stopped (${plan.reason})`, 'started', plan);
     } catch (error) {
-      failure = messageOf(error);
-      this.log('warn', threadId, `The ${what(plan)} of turn ${plan.turnId} could not start: ${failure}`, 'failed', plan);
+      if (journalLocked(error)) {
+        // A held journal lock refuses nothing: the plan stands, not dispatching, for the caller's next try, unless its turn is already in.
+        sent = (this.#core.journal.turnRequest(threadId, requestId(plan.turnId, limit))?.turn_id ?? null) as TurnId | null;
+        if (sent === null) { this.#cached = { ...this.#load(), [threadId]: entry }; throw error; }
+      } else {
+        failure = messageOf(error);
+        this.log('warn', threadId, `The ${what(plan)} of turn ${plan.turnId} could not start: ${failure}`, 'failed', plan);
+      }
     }
     const after = this.#load();
     const updated = settled(after[threadId] ?? entry, plan, sent);
@@ -524,8 +530,10 @@ export class ResumePlanner {
     // Refused before any turn or receipt: a later switch to a selection that can take the request may still resume it.
     if (failure && plan.reason === 'limit' && !plan.delegated && this.#core.journal.turnRequest(threadId, requestId(plan.turnId, true)) === null) delete updated.handled;
     after[threadId] = updated;
-    if (sent) this.#save(after);
-    else {
+    if (sent) {
+      // Its turn is in: a held journal lock leaves the row to the next save, and to the turn's receipt after a restart.
+      try { this.#save(after); } catch (error) { if (!journalLocked(error)) throw error; this.#cached = after; }
+    } else {
       try { this.#save(after, this.#owedResult(threadId, plan)); }
       catch (error) {
         // Refused with no receipt, and the refusal not saved: the plan stands, not dispatching, and is decided again.
@@ -575,7 +583,7 @@ export class ResumePlanner {
     const room = await this.threads.limitResumes.roomOn(pinned === undefined ? thread : { ...thread, model: pinned }).catch(() => null);
     if (this.#checkingQuota.get(id) === plan) this.#checkingQuota.delete(id);
     if (this.#closed || this.#core.stopping || this.#load()[id]?.plan !== plan) return;
-    this.#fire(id, plan, false, { ...check, room });
+    this.#core.journal.unattended.run('thread resume', () => this.#fire(id, plan, false, { ...check, room }));
   }
 
   /**
@@ -614,7 +622,7 @@ export class ResumePlanner {
       this.#stale.set(threadId, plan);
       this.#arm(threadId, RESUME_TIMING.limit.maxStepMs);
     } else if (!allowed) this.#refuse(threadId, PARENT_REFUSED_RESUME);
-    else this.#fire(threadId, plan, false, check);
+    else this.#core.journal.unattended.run('thread resume', () => this.#fire(threadId, plan, false, check));
   }
 
   /**

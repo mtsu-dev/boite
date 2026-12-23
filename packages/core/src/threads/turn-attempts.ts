@@ -414,7 +414,8 @@ export class TurnAttempts {
       // A later attempt resumes a session that already holds the earlier ones, refused or not.
       if (attempt > 1 && state.thread.sessionId !== null) context.sessionBefore = sessionAfter(context.sessionBefore, usage, totals, ranModel(state.running));
       if (state.running.execution) state.running.execution = { ...state.running.execution, permissionMode: permissions.mode };
-      this.#core.journal.putTurn(state.running);
+      // The agent does not wait for a held journal lock: the row follows, unless the turn's end wrote it first.
+      this.#core.journal.unattended.run('turn attempt', () => { if (!state.finishing) this.#core.journal.putTurn(state.running); });
       const attemptAt = performance.now();
       const why = because;
       quiet(() => this.#core.logs.info(`Attempt ${attempt} (${why}) on ${provider.id} ${state.thread.model ?? 'default model'}, ${state.thread.sessionId === null ? 'new session' : 'resuming session'}, permission mode ${permissions.mode}`, {

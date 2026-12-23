@@ -3,7 +3,7 @@ import type { Core } from '../core.ts';
 import { assertDriverRunnable, getDriver, releaseThread } from '../drivers/index.ts';
 import type { TurnHandle, TurnResult } from '../drivers/types.ts';
 import { prepareAnswerImages } from '../answer-images.ts';
-import { messageOf, refused, RpcFailure } from '../errors.ts';
+import { journalLocked, messageOf, refused, RpcFailure } from '../errors.ts';
 import { logMessageOf } from '../log-errors.ts';
 import { reportSettlementError, settleTurn } from './turn-settlement.ts';
 import type { ThreadStore } from '../threads.ts';
@@ -95,9 +95,28 @@ export class TurnRunner {
   private prepareWake(turnId: TurnId, threadId: ThreadId): boolean {
     try { return this.#core.coordination.prepareWake(threadId, turnId); } catch (error) {
       if (error instanceof RpcFailure) return false;
+      // The scheduler starts it again.
+      if (journalLocked(error)) throw error;
       this.threads.markQueuedStopped(turnId);
       throw error;
     }
+  }
+
+  /** A held journal lock puts a start off: the turn, still queued, begins once the lock is gone, unless a Stop comes first. */
+  async #beginLater(state: TurnAttemptState, begin: () => void): Promise<void> {
+    const { signal } = state.stop;
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    signal.addEventListener('abort', () => resolve(), { once: true });
+    this.#core.journal.unattended.run('turn start', () => {
+      if (signal.aborted) return;
+      try { begin(); resolve(); }
+      catch (error) {
+        if (journalLocked(error)) throw error;
+        reject(error);
+      }
+    });
+    await promise;
+    signal.throwIfAborted();
   }
 
   async runTurn(turnId: TurnId, threadId: ThreadId): Promise<void> {
@@ -150,7 +169,13 @@ export class TurnRunner {
     };
     try {
       if (quota) state.quota = this.#quotaLaunch(state, queued, quota, begin);
-      else begin();
+      else {
+        try { begin(); }
+        catch (error) {
+          if (!journalLocked(error)) throw error;
+          await this.#beginLater(state, begin);
+        }
+      }
       // A delegated agent with a worktree of its own: made from its parent's HEAD before the agent starts in it.
       const entering = this.#core.delegation.worktrees.enter(threadId, () => {
         if (state.stop.signal.aborted) throw refused('worktree preparation was stopped');
@@ -305,7 +330,12 @@ export class TurnRunner {
     if (next.archived) releaseThread(threadId);
     // Expose the interrupted turn before any asynchronous work can let the user
     // change the selection or stop it. Reading the reset can finish later.
-    if (limit && !child && !next.archived) void this.threads.limitResumes.turnFailed(next, finished, limit);
+    if (limit && !child && !next.archived) {
+      const failed = next;
+      this.#core.journal.unattended.run('usage limit', () => {
+        void this.threads.limitResumes.turnFailed(failed, finished, limit).catch(error => this.#core.log('warn', `thread ${threadId}: its usage limit was not recorded: ${messageOf(error)}`));
+      });
+    }
     this.#core.bus.emit('thread.updated', withLoad(this.#core, next));
     // After committed events, before any wake. A changed picker belongs to the next turn.
     if (this.threads.agentState.models.finished(threadId)) next = this.threads.require(threadId);
@@ -333,16 +363,14 @@ export class TurnRunner {
     // A mochi's new conversation asked during the turn (`agents/new-session.ts`): last of what reads the
     // session this turn ended on, before a wake or held answer starts the next turn on a fresh one.
     this.#core.workforce.newSessions.applyWaiting(threadId, turnId);
-    const woke = this.threads.deferred.pendingWakes.get(threadId);
-    if (woke !== undefined) {
-      this.threads.deferred.pendingWakes.delete(threadId);
-      // First, so the output the agent wrote by itself goes before any held answer.
-      if (!next.archived) setTimeout(() => this.threads.deferred.wake(threadId, woke), 0);
-    }
+    const { pendingWakes } = this.threads.deferred;
+    if (next.archived) pendingWakes.delete(threadId);
+    // First, so the output the agent wrote by itself goes before any held answer.
+    else if (pendingWakes.has(threadId)) setTimeout(() => this.threads.deferred.wakePending(threadId), 0);
     // Answers that came in while this turn could not take them go out now. A
     // stopped or failed turn keeps them for the next prompt the user sends.
     if (result.status === 'done' && !next.archived && this.threads.deferred.deferredAnswers.has(threadId)) {
-      setTimeout(() => this.threads.deferred.flushDeferred(threadId), 0);
+      setTimeout(() => this.#core.journal.unattended.run('held answers', () => this.threads.deferred.flushDeferred(threadId)), 0);
     }
   }
 

@@ -249,11 +249,11 @@ export async function controlCommand(client: CoreClient, caller: Caller, threadI
    * `threads read` reads it. Its questions and permissions stay its owner's.
    */
   const contactDetail = async (value: string): Promise<{ contact: AgentContact; selfCore: string; lastAnswer: string | null }> => {
-    const [{ self }, { agents }] = await Promise.all([
+    const [{ self }, { agents, unavailable }] = await Promise.all([
       client.call('collaboration.get', { threadId }),
-      /^[0-9a-f]{64}\//.test(value) ? Promise.resolve({ agents: [] as AgentContact[] }) : client.call('collaboration.directory', { threadId }),
+      /^[0-9a-f]{64}\//.test(value) ? Promise.resolve({ agents: [] as AgentContact[], unavailable: [] }) : client.call('collaboration.directory', { threadId, address: threadArgument(value) }),
     ]);
-    const target = resolveAgent(value, agents, self.coreId);
+    const target = resolveAgent(value, agents, self.coreId, unavailable);
     const page = await client.call('collaboration.read', { threadId, target, limit: 20 });
     const last = page.entries.findLast(entry => entry.role === 'assistant' && entry.text.trim().length > 0);
     // A page carries the start of each entry; the answer itself is read whole, to the limit the owner sees.

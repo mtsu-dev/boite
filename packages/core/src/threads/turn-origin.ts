@@ -50,7 +50,7 @@ export interface StartTurnOptions {
   /** Refuses the start when the thread's agent selection changed since the client read it. */
   expectedSelectionVersion?: number;
   /** Runs inside the commit that accepts the turn; its result runs once the commit landed. */
-  persistAdmission?: () => (() => void);
+  persistAdmission?: (turn: Turn) => (() => void);
   /** The agent selection the input was queued with, which the turn keeps. */
   choice?: ComposerChoice;
   /**

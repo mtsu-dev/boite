@@ -18,7 +18,7 @@ import type { Connection } from './router.ts';
 import { contactRows, type ContactRow } from './journal/contact-rows.ts';
 import { pack, SEALED } from './group/seal.ts';
 import type { Core } from './core.ts';
-import { invalidParams, messageOf, refused, RpcFailure, unavailable } from './errors.ts';
+import { invalidParams, journalLocked, messageOf, refused, RpcFailure, unavailable } from './errors.ts';
 import { isAgentHeld } from './agents/runtime.ts';
 import { ContactMailboxes } from './contacts/mailboxes.ts';
 import { GROUP_LETTER_TTL_MS } from './contacts/group-link.ts';
@@ -67,7 +67,7 @@ export class Coordination {
   /** Agents blocked in `collaboration.wait`, by thread. */
   readonly #waiters = new Map<string, Set<{ from: AgentAddress | null; done: (letters: AgentLetter[]) => void; fail: (error: unknown) => void }>>();
   #ticking = false;
-  readonly #timer = new DeadlineTimer(() => { void this.tick(); }, HOUR);
+  readonly #timer = new DeadlineTimer(() => this.#sweep(), HOUR);
   readonly #off: () => void;
   /** When the sweep last pruned the wake log and old letters; both are hourly bookkeeping. */
   private swept = 0;
@@ -98,6 +98,7 @@ export class Coordination {
   }
 
   #schedule(delayMs: number): void { if (!this.#closed) this.#timer.schedule(delayMs); }
+  #sweep(): void { this.#core.journal.unattended.once('coordination', () => { void this.tick(); }); }
 
   /** Delivery to one thread once the current synchronous work (a journal write, a turn end) is done. */
   #kick(threadId: string): void {
@@ -309,7 +310,7 @@ export class Coordination {
       });
     }
   }
-  directory(threadId: string): Promise<{ agents: AgentContact[]; unavailable: string[] }> { return this.#lookups.directory(threadId); }
+  directory(threadId: string, address?: string): Promise<{ agents: AgentContact[]; unavailable: string[] }> { return this.#lookups.directory(threadId, address); }
   /** Contacts here and on trusted machines whose fields or chat contain every word of the query. */
   search(threadId: string, query: string, signal?: AbortSignal): Promise<{ matches: AgentMatch[]; unavailable: string[] }> { return this.#lookups.search(threadId, query, signal); }
   /** Another reachable contact's conversation, text and tool names only. */
@@ -427,7 +428,7 @@ export class Coordination {
     this.#core.threads.runner.noteMail(from.threadId, letter.createdAt);
     this.#changed(from.threadId);
     if (local) this.#deliverLocal(letter);
-    else queueMicrotask(() => { void this.tick(); });
+    else queueMicrotask(() => this.#sweep());
     return this.#find(letter.id, 'out')!;
   }
 
@@ -736,9 +737,10 @@ export class Coordination {
     } catch (error) {
       // A persistent agent that is paused or out of budget: its letters wait in the inbox for it.
       if (isAgentHeld(error)) { this.#core.agentRuntime.whenAdmitted(threadId, 'coordination', () => this.#kick(threadId)); return; }
-      if (!this.#closed && !this.#core.journal.isClosed()) {
-        this.pause(threadId, 'failure'); this.#core.log('warn', `coordination ${threadId}: ${messageOf(error)}`);
-      }
+      if (this.#closed || this.#core.journal.isClosed()) return;
+      if (journalLocked(error)) return this.#core.journal.unattended.once(`letters of ${threadId}`, () => this.#kick(threadId)); // No failure of the thread.
+      this.pause(threadId, 'failure');
+      this.#core.log('warn', `coordination ${threadId}: ${messageOf(error)}`);
     }
     finally { release(); }
   }
@@ -783,7 +785,7 @@ export class Coordination {
       if (this.#closed) return true;
       // One slow provider must not block delivery to every other local agent.
       if (this.#delivering.size >= 4) break;
-      const job = this.deliver(thread_id);
+      const job = this.deliver(thread_id).catch(error => { if (!this.#closed) this.#core.log('warn', `coordination ${thread_id}: ${messageOf(error)}`); });
       this.#pending.add(job);
       void job.finally(() => this.#pending.delete(job));
     }
@@ -873,7 +875,7 @@ export class Coordination {
     const attempt = (url: string | null): Promise<Answer> => datedByPeer(this.clocks, peer, message => this.#core.log('warn', `coordination: ${message}`, { source: 'coordination' }), () => once(url));
     const answer = routes === null
       ? await askContact(peer, contact, this.bridge.available(peer.coreId), attempt)
-      : await askMember(routes, operation === 'thread.move', () => this.bridge.available(peer.coreId), attempt, signal);
+      : await askMember(routes, () => this.bridge.available(peer.coreId), attempt, signal);
     policedRoutes(this.#core, peer, operation);
     if (answer.url !== null) this.#core.group.reached(peer.coreId, answer.url);
     if (answer.gone) throw new PeerGone('removed from the group');
