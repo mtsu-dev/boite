@@ -122,7 +122,7 @@ async fn a_way_back_that_was_cut_off_goes_on() {
     assert!(!ended.status.success() && version() == was, "{ended:?}");
     let core = place.start(&[], &[]).await;
     stands(&core, &format!("Boite {NEW} did not start, so this one goes on: it was tired")).await;
-    assert_eq!(core.last_words(thread.id).await, "hello\n");
+    assert_eq!(core.last_words(thread.id).await, "hello");
     core.stop().await;
 }
 
