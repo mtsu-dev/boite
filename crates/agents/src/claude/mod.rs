@@ -30,7 +30,8 @@ use api::{
     turns::Usage,
 };
 use changes::{Awaited, Change};
-use choices::{mode, name};
+use choices::mode;
+pub use choices::name;
 pub use launch::launch;
 use limit::Limit;
 pub use models::start;

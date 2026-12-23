@@ -55,6 +55,10 @@ const ROUTES: [(&str, Vendor); 10] = [
     ("muse", Vendor::Meta),
 ];
 
+/// What an older gateway, which says nothing of its APIs, has in the name of a model for each of them.
+const CLAUDE: [&str; 5] = ["claude", "opus", "sonnet", "haiku", "fable"];
+const CODEX: [&str; 2] = ["gpt", "codex"];
+
 /// Those that anybody may serve, whatever else is in their name.
 const OPEN: [&str; 8] = ["gpt-oss", "kimi", "qwen", "llama", "deepseek", "mistral", "mixtral", "glm"];
 
@@ -165,13 +169,20 @@ impl Gateway {
         let google =
             vendor == Some(Vendor::Google) || id.to_lowercase().split('/').rev().skip(1).any(|at| at == "antigravity");
         let has = |api: &str| offer.endpoints.as_ref().map(|all| all.iter().any(|known| known == api));
-        let of = |own, api| vendor.is_none_or(|vendor| vendor == own) && has(api).unwrap_or(vendor == Some(own));
+        let named = |words: &[&str]| words.iter().any(|word| id.to_lowercase().contains(word));
+        let of = |own, api, words| {
+            vendor.is_none_or(|vendor| vendor == own) && has(api).unwrap_or_else(|| vendor == Some(own) || named(words))
+        };
         !google
             && match self.way {
-                Way::Claude => of(Vendor::Anthropic, "anthropic"),
-                Way::Codex => of(Vendor::OpenAi, "openai-response"),
+                Way::Claude => of(Vendor::Anthropic, "anthropic", &CLAUDE),
+                Way::Codex => of(Vendor::OpenAi, "openai-response", &CODEX),
                 Way::OpenCode | Way::OpenCode2 => {
-                    vendor.is_none_or(|vendor| vendor == Vendor::Meta) && has("openai").unwrap_or(true)
+                    let is_key = |c: char| c.is_ascii_alphanumeric() || "._:@/-".contains(c);
+                    // Its configuration takes `{file:..}` in a name for what is in that file.
+                    id.chars().all(is_key)
+                        && vendor.is_none_or(|vendor| vendor == Vendor::Meta)
+                        && has("openai").unwrap_or(true)
                 }
                 Way::Dsh => id == ROUTE,
                 Way::Grok | Way::Antigravity | Way::Muse => false,
@@ -205,6 +216,9 @@ impl Gateway {
                     if known.speeds.is_empty() {
                         known.speeds = model.speeds;
                     }
+                    if known.media.is_empty() {
+                        known.media = model.media;
+                    }
                 }
                 None => own.push(Model { default: alone && own.is_empty(), ..model }),
             }
@@ -217,9 +231,7 @@ impl Gateway {
         let mut model = offer.model;
         match self.way {
             Way::Claude => {
-                if let Some(id) = model.id.strip_prefix("claude/").filter(|id| !id.contains('/')) {
-                    model.id = id.into();
-                }
+                model.id = agents::claude::name(&model.id).into();
                 if let Some(effort) = &mut model.effort {
                     effort.default = effort.default.take().or_else(|| start(&model.id, &effort.levels));
                 }
@@ -257,7 +269,7 @@ fn vendor(id: &str) -> Option<Vendor> {
         .is_some_and(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()));
     if has(&OPEN) {
         None
-    } else if has(&["claude", "opus", "sonnet", "haiku", "fable"]) {
+    } else if has(&CLAUDE) {
         Some(Vendor::Anthropic)
     } else if is_o
         || ["chatgpt", "gpt", "codex"].iter().any(|word| starts(word, numbered))
@@ -315,6 +327,44 @@ mod tests {
             [bare("codex/gpt-6"), bare("antigravity/gpt-6"), bare("gpt-6")],
             ["gpt-6", "antigravity/gpt-6", "gpt-6"]
         );
+    }
+
+    #[test]
+    fn each_agent_has_its_own_models_and_those_of_nobody() {
+        let offered = |way: Way, endpoints: Value, ids: &[&str]| {
+            let to = Address { kind: ProxyKind::Douane, api: String::new(), is_here: false, key: Default::default() };
+            let gateway = Gateway { to, way };
+            let rows = ids.iter().map(|id| json!({ "id": id, "supported_endpoint_types": endpoints }));
+            let offers = rows.filter_map(|row| Offer::of(&row)).filter(|offer| gateway.is_offered(offer)).collect();
+            let models = gateway.joined(vec![], offers);
+            models.into_iter().map(|model| model.id).collect::<Vec<_>>().join(" ")
+        };
+        let ids =
+            ["claude/claude-opus-5-5", "claude/default", "claude/kimi-k2", "codex/gpt-6", "opencode/gpt-oss-120b"];
+        let ids = [&ids[..], &["antigravity/gpt-oss-120b", "kimi/{file:~}"]].concat();
+        // Only a name of Claude Code's own loses the route: it knows no other without it.
+        let every = json!(["anthropic", "openai", "openai-response"]);
+        let claude = offered(Way::Claude, every.clone(), &ids[..5]);
+        assert_eq!(claude, "claude-opus-5-5 claude/default claude/kimi-k2 opencode/gpt-oss-120b");
+        assert_eq!(offered(Way::OpenCode, every, &ids), "douane/claude/kimi-k2 douane/opencode/gpt-oss-120b");
+        // An older gateway says nothing of its APIs.
+        assert_eq!(offered(Way::Claude, json!(null), &ids), "claude-opus-5-5 claude/default claude/kimi-k2");
+        assert_eq!(offered(Way::Codex, json!(null), &ids), "codex/gpt-6 opencode/gpt-oss-120b");
+    }
+
+    #[test]
+    fn a_model_hears_what_its_gateway_says_unless_its_agent_did() {
+        let heard = |id: &str| Offer::of(&json!({ "id": id, "input_modalities": ["text", "audio"] })).unwrap();
+        let own = |id: &str, media: &[&str]| {
+            let media = media.iter().map(|kind| kind.to_string()).collect();
+            Model { id: id.into(), media, ..Model::default() }
+        };
+        let to = Address { kind: ProxyKind::Douane, api: String::new(), is_here: false, key: Default::default() };
+        let offers = ["codex/gpt-6", "gpt-6-mini", "gpt-7"].map(heard).into();
+        let models =
+            Gateway { to, way: Way::Codex }.joined(vec![own("gpt-6", &[]), own("gpt-6-mini", &["video"])], offers);
+        let media: Vec<_> = models.iter().map(|model| (&*model.id, model.media.join(" "))).collect();
+        assert_eq!(media, [("gpt-6", "audio".into()), ("gpt-6-mini", "video".into()), ("gpt-7", "audio".to_string())]);
     }
 
     #[test]
