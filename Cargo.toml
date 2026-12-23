@@ -60,6 +60,9 @@ dbg_macro = "warn"
 todo = "warn"
 
 # Dependencies are optimised even in development: SQLite and JSON are what a test spends its time in.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 opt-level = 2
 
