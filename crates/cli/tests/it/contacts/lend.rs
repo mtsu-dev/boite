@@ -207,15 +207,18 @@ async fn a_machine_that_was_off_hears_what_became_of_it() {
         loan.ada.person.core.hear::<Finished>(|turn| turn.0.thread_id == asked.thread_id).await;
     };
     loan.bob.person = loan.bob.person.away(answered).await;
+    // The conversation it worked beside has nothing to do with it.
+    assert_eq!(loan.ada.core().first_messages(loan.ada.thread).await.len(), 2);
     loan.bob.listens(&loan.id).await;
     let done = loan.became(&job, "done").await;
     assert_eq!((&done["worker"]["threadId"], &done["result"]["commit"]), (&json!(asked.thread_id), &json!(loan.base)));
 
     let end = json!({ "sharedProjectId": loan.id, "requestId": "end" });
-    let ended = async { drop(loan.bob.core().ask::<AsItIs<Revoke>>(end).await) };
-    loan.ada.person = loan.ada.person.away(ended).await;
-    loan.ada.one("revoked").await;
-    assert_eq!(loan.here(&job).await["result"], done["result"]);
+    let ended = async { drop(loan.ada.core().ask::<AsItIs<Revoke>>(end).await) };
+    loan.bob.person = loan.bob.person.away(ended).await;
+    loan.bob.one("revoked").await;
+    let kept = loan.bob.core().ask::<AsItIs<GetJob>>(loan.scope(json!({ "jobId": job["id"] }))).await;
+    assert_eq!(kept["result"], done["result"]);
 }
 
 /// The worker commits what it made in its closed room, on a branch of its own.
