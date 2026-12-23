@@ -213,8 +213,8 @@ Delegated and workflow children, a child whose parent is on another machine
 included, are cut the same way but never counted as finished: a cut child sends
 its parent no result and a cut workflow step waits again with "Interrupted by a
 core restart", its run still running. Once the next core listens, each cut child
-gets the continuation above with its task from the parent, and each run launches
-its waiting steps again. A child the owner stopped, steered or archived
+gets the continuation above, with its task when its parent is here, and each run
+launches its waiting steps again. A child the owner stopped, steered or archived
 meanwhile, or whose team was paused, stays as it is. After a crash, or when the
 record is past its hour, recovery pauses the team and the runs instead, marked
 as held by a restart: the parent agent resumes them with `boite delegate resume`
@@ -286,7 +286,8 @@ a refusal at capacity or at a usage limit, which retries on its own
 (`cwdGone`), a Claude turn the CLI ended on "Autocompact is thrashing"
 (`contextFull`, `drivers/claude/context-full.ts`: its error names the
 instruction files over 40,000 bytes from the thread's folder up), a compaction
-or a cache ping, a sub-thread, or background work a Stop or an archive ended.
+or a cache ping, a turn another agent's letter opened that failed by itself, a
+sub-thread, or background work a Stop or an archive ended.
 A handoff ends the agent processes without ending their background work in the
 journal: it stays running until the next core marks it cut by a restart
 (`core-restarted`), so a thread at rest that waited on it resumes. A core

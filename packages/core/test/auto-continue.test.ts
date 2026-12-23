@@ -107,19 +107,18 @@ test.each(['native', 'cold', 'lost'] as const)('a turn that ends on an API error
   } finally { fail.resolve(failed()); await h.stop(); }
 });
 
-test.each(['user', 'coordination'])('two resumes in a row that fail again end the row: the last failure stays for the user (turn opened by: %s)', async opener => {
+test('two resumes in a row that fail again end the row: the last failure stays for the user', async () => {
   const h = await startTestCore();
   const asked = scripted(failed());
   try {
     const client = await h.connect();
     const { threadId } = await echoThread(h, client);
-    if (opener === 'user') await client.call('turns.start', { threadId, prompt: 'deploy' });
-    else await letterTurn(h, (await echoThread(h, client)).threadId, threadId, 'deploy');
+    await client.call('turns.start', { threadId, prompt: 'deploy' });
     await waitFor(() => turns(h, threadId).length === 3 && turns(h, threadId)[2]!.status === 'error');
     // Long enough for a third resume to have gone out if one were planned.
     await Bun.sleep(150);
     expect(asked).toHaveLength(3);
-    expect(turns(h, threadId).map(turn => [turn.status, turn.execution?.operation ?? 'user'])).toEqual([['error', opener], ['error', 'resume'], ['error', 'resume']]);
+    expect(turns(h, threadId).map(turn => [turn.status, turn.execution?.operation ?? 'user'])).toEqual([['error', 'user'], ['error', 'resume'], ['error', 'resume']]);
     expect(h.core.threads.list({ includeArchived: true }).find(thread => thread.id === threadId)?.retry).toBeNull();
     expect((await client.call('threads.get', { threadId })).recovery).toMatchObject({
       kind: 'interrupted', turnId: turns(h, threadId)[2]!.id, detail: 'automatic recovery attempts ran out',
@@ -127,6 +126,23 @@ test.each(['user', 'coordination'])('two resumes in a row that fail again end th
     // The user's next prompt starts a new row.
     await client.call('turns.start', { threadId, prompt: 'try again' });
     await waitFor(() => turns(h, threadId).length === 6);
+  } finally { await h.stop(); }
+});
+
+test('a letter\'s turn that fails by itself is not repeated, and pauses no loop of the user\'s', async () => {
+  const h = await startTestCore();
+  const asked = scripted(ctx => ctx.prompt.includes('watch the release') ? done : failed());
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    await client.call('threads.activity.set', { threadId, loop: { prompt: 'watch the release', intervalMs: 60_000 } });
+    await waitFor(() => turns(h, threadId)[0]?.status === 'done' && h.core.threads.require(threadId).status === 'idle');
+    const letter = await letterTurn(h, (await echoThread(h, client)).threadId, threadId, 'news from elsewhere');
+    await waitFor(() => h.core.journal.getTurn(letter.id)?.status === 'error');
+    // Long enough for a resume to have gone out if one were planned.
+    await Bun.sleep(150);
+    expect(asked).toHaveLength(2);
+    expect(h.core.activity.get(threadId).loop?.status).toBe('active');
   } finally { await h.stop(); }
 });
 
@@ -553,13 +569,14 @@ test('a manual resume that crashed before dispatch retains its admitted turn and
   } finally { await next.stop(); }
 });
 
-test('a crash that cut background work of an idle thread resumes it once the next core starts', async () => {
+test.each(['user', 'coordination'])('a crash that cut background work of an idle thread resumes it once the next core starts (turn opened by: %s)', async opener => {
   const h = await startTestCore();
   const task = { id: 'bg-3', kind: 'shell' as const, description: 'bun run test', toolId: null, startedAt: Date.now() };
   scripted(ctx => { ctx.background?.([task]); return done; });
   const client = await h.connect();
   const { threadId } = await echoThread(h, client);
-  await client.call('turns.start', { threadId, prompt: 'run the suite' });
+  if (opener === 'user') await client.call('turns.start', { threadId, prompt: 'run the suite' });
+  else await letterTurn(h, (await echoThread(h, client)).threadId, threadId, 'run the suite');
   await waitFor(() => turns(h, threadId)[0]?.status === 'done' && h.core.threads.require(threadId).status === 'idle');
   client.close();
   await crash(h);

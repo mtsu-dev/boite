@@ -2,10 +2,11 @@
 import type { Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
+import { RESUME_TEXT } from '../threads/resume-text.ts';
 import { RESUME_TIMING } from '../threads/resume.ts';
 import { composerOwnsFollowUp } from '../threads/stopped-input.ts';
 import { stageComposerResult } from './composer-results.ts';
-import { RESTART_CUT, RESTART_REQUEST, restartCuts, type RestartCut } from './restart-cut.ts';
+import { RESTART_CUT, RESTART_REQUEST, restartContinues, restartCuts, type RestartCut } from './restart-cut.ts';
 
 /**
  * The teams a dead core left with work pending: mail still to deliver, or a
@@ -47,9 +48,15 @@ export function endRestart(core: Core, childId: string): void {
   } catch (error) { core.log('warn', `subagent ${childId}: its restart records were not cleared: ${messageOf(error)}`); }
 }
 
-/** Stopping a team ends the turn its mail opened in the parent. The Stop commits first, so a restart under way does not carry that turn on. */
+/** The turn a team's mail opened in the parent, not over yet: waiting, at work, or cut by a restart that carries it on. */
+export function mailTurnOpen(core: Core, turn: Turn | null): turn is Turn {
+  return turn?.execution?.operation === 'delegation' && (turn.status === 'queued' || turn.status === 'running' || restartContinues(core, turn));
+}
+
+/** Stopping a team ends that turn. The Stop commits first, so no restart carries the turn on. */
 export function stopMailTurn(core: Core, turn: Turn | null): boolean {
-  if (turn?.execution?.operation !== 'delegation' || !['queued', 'running'].includes(turn.status)) return false;
+  if (!mailTurnOpen(core, turn)) return false;
+  if (turn.status === 'stopped') return core.threads.handoff.forget(turn.threadId);
   core.threads.handoff.recordUserStop(turn.id);
   return core.scheduler.stop(turn.threadId);
 }
@@ -97,11 +104,12 @@ export function resumeRestartCuts(core: Core): number {
       if (!root || root.archived || !config.enabled || config.paused) continue;
     }
     try {
-      // Its turns open with the parent's brief or letters, not a prompt of the user's: the brief goes along.
+      // Its turns open with the parent's brief or letters, not a prompt of the user's: the brief goes along, ahead of the
+      // messages the continuation quotes, which another cut reads back from the end of this prompt.
       const decision = core.threads.handoff.admission.decide(turn, child, () => {
         const task = (core.journal.db.query('SELECT task FROM delegated_agents WHERE thread_id = ?').get(childId) as { task: string } | null)?.task;
-        const continuation = core.threads.handoff.continuation(turn);
-        return { ...continuation, prompt: `${continuation.prompt}${task ? `\n\nYour task from the parent agent, supplied as JSON data:\n${JSON.stringify(task)}` : ''}` };
+        const brief = task ? `\n\nYour task from the parent agent, supplied as JSON data:\n${JSON.stringify(task)}` : '';
+        return core.threads.handoff.continuation(turn, `${RESUME_TEXT.handoff.prompt}${brief}`);
       }, () => wake(core));
       if (decision.kind === 'wait') { waiting.push(entry); continue; }
       if (decision.kind === 'refuse') {

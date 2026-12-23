@@ -687,7 +687,7 @@ export class Coordination {
   private async deliver(threadId: string): Promise<void> {
     if (this.#closed || this.#delivering.has(threadId)) return;
     const thread = this.#core.journal.getThread(threadId);
-    // A thread whose last turn failed wakes like an idle one: each letter starts at most one turn, resumed twice at most (`auto-continue.ts`), so a failing provider cannot loop.
+    // A thread whose last turn failed wakes like an idle one: each letter starts at most one turn, so a failing provider cannot loop.
     if (!thread || thread.archived || thread.status === 'waiting' || thread.status === 'queued') return;
     const ready = this.#ready(threadId, BATCH);
     if (!ready.length) return;

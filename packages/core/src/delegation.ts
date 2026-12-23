@@ -21,7 +21,7 @@ import { Retirements } from './delegation/retirement.ts';
 import { pauseHold, pauseOver } from './delegation/pauses.ts';
 import { resumeChildren } from './delegation/resume.ts';
 import { ModelSwitches } from './delegation/model-switch.ts';
-import { carryChildTurn, crashPendingRoots, dropRestartCuts, endRestart, resumeRestartCuts, stopMailTurn } from './delegation/restart.ts';
+import { carryChildTurn, crashPendingRoots, dropRestartCuts, endRestart, mailTurnOpen, resumeRestartCuts, stopMailTurn } from './delegation/restart.ts';
 import { delegationPrompt, mailOrigin, subagentRole, teamInstructions } from './delegation/guide.ts';
 import { RemoteDelegation } from './delegation/remote.ts';
 import { childBusy, childQuestions, childSnapshot, localMember, teamState } from './delegation/members.ts';
@@ -738,7 +738,7 @@ export class Delegation {
     // Children that all finished and delivered are history: only unfinished work is worth a pause the owner must lift.
     const wake = this.#lastTurn(root.id);
     const live = () => this.#core.workflows.active(root.id)
-      || (wake?.execution?.operation === 'delegation' && ['queued', 'running'].includes(wake.status))
+      || mailTurnOpen(this.#core, wake)
       || children.some(row => childBusy(this.#core, this.#core.threads.require(row.thread_id)))
       || this.remote.busy(root.id, true)
       || this.#core.journal.db.query("SELECT 1 FROM delegation_messages WHERE root_id = ? AND status = 'received' LIMIT 1").get(root.id) !== null;

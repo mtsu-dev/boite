@@ -683,19 +683,25 @@ test('a queued turn runs once on the next core, and a turn the user stopped, by 
     const running = client.next('message.part', event => event.threadId === busy.threadId && event.part.type === 'tool');
     await client.call('turns.start', { threadId: busy.threadId, prompt: '[tool:60000] mine to stop' });
     await running;
-    const lead = await echoThread(h, client, 'its team stopped by the user');
-    await client.call('delegation.configure', { threadId: lead.threadId, config: { ...DEFAULT_DELEGATION_CONFIG, enabled: true } });
-    await client.call('delegation.spawn', { threadId: lead.threadId, task: '[tool:60000] a part of the work', requestId: 'worker' });
-    await client.call('threads.subscribe', { threadId: lead.threadId });
-    const woken = client.next('message.part', event => event.threadId === lead.threadId && event.part.type === 'tool');
-    h.core.threads.startTurn(lead.threadId, '[tool:60000] a result of the team', { kind: 'delegation' });
-    await woken;
+    const lead = async (title: string, prompt: string, at: Message['parts'][number]['type']) => {
+      const { threadId } = await echoThread(h, client, title);
+      await client.call('delegation.configure', { threadId, config: { ...DEFAULT_DELEGATION_CONFIG, enabled: true } });
+      await client.call('delegation.spawn', { threadId, task: '[tool:60000] a part of the work', requestId: 'worker' });
+      await client.call('threads.subscribe', { threadId });
+      const woken = client.next('message.part', event => event.threadId === threadId && event.part.type === at);
+      h.core.threads.startTurn(threadId, prompt, { kind: 'delegation' });
+      await woken;
+      return { threadId };
+    };
+    const held = await lead('its team stopped by the user', '[tool:60000] a result of the team', 'tool');
+    const cut = await lead('its team stopped once the restart had cut its turn', 'a result of the team [sleep:60000]', 'text');
     holdAccountTurns(h, waiting.accountId);
     const queued = await client.call('turns.start', { threadId: waiting.threadId, prompt: 'runs after the restart' });
 
     expect((await ask(h)).status).toBe(202);
     await client.call('turns.stop', { threadId: busy.threadId });
-    await client.call('delegation.stop', { threadId: lead.threadId });
+    await waitFor(() => h.core.journal.lastTurn(cut.threadId)?.status === 'stopped');
+    for (const { threadId } of [held, cut]) await client.call('delegation.stop', { threadId });
     await waitFor(() => stops === 1);
     client.close();
     await exit(h);
@@ -707,7 +713,7 @@ test('a queued turn runs once on the next core, and a turn the user stopped, by 
     expect(core.journal.listTurns(waiting.threadId)).toHaveLength(1);
     expect(textOf(messagesOf(core, core.journal.getTurn(queued.id)!).find(message => message.role === 'assistant'))).toContain('runs after the restart');
     // Stopped by the user during the grace: his to send again.
-    expect([busy, lead].map(({ threadId }) => core.journal.listTurns(threadId).map(turn => turn.status))).toEqual([['stopped'], ['stopped']]);
+    expect([busy, held, cut].map(({ threadId }) => core.journal.listTurns(threadId).map(turn => turn.status))).toEqual([['stopped'], ['stopped'], ['stopped']]);
   } finally { await (next ?? h).stop(); if (next) await h.stop().catch(() => undefined); }
 });
 

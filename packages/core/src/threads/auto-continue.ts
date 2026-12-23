@@ -79,7 +79,7 @@ export class AutoContinues {
   /** Why a turn left running cannot resume automatically, or null when it will. */
   crashBlocker(turn: Turn): string | null {
     const thread = this.#core.journal.getThread(turn.threadId);
-    if (thread === null || !this.#eligible(thread, turn)) return 'this kind of turn does not resume automatically';
+    if (thread === null || !this.#eligible(thread, turn, true)) return 'this kind of turn does not resume automatically';
     if (!this.previousRunCut()) return this.#cutBlocker!;
     // As `plan` decides: a turn already resumed, or a row out of resumes, gets none.
     const entry = this.#resumes.entry(turn.threadId);
@@ -118,7 +118,7 @@ export class AutoContinues {
       const turn = thread ? this.#resumes.lastTurn(threadId) : null;
       // A team or a run can wait on a parent whose own turn was answered or failed: the restart still cut it.
       // One the user stopped stays stopped.
-      if (thread === null || turn === null || turn.status === 'stopped' || !this.#eligible(thread, turn)) continue;
+      if (thread === null || turn === null || turn.status === 'stopped' || !this.#eligible(thread, turn, true)) continue;
       const wait = turn.status === 'done' ? this.#interruptedWait(thread) : null;
       const cut = wait ? this.#backgroundPrompt(wait) : null;
       const prompt = this.#withHeldWork(threadId, cut ?? '', cut === null);
@@ -191,13 +191,15 @@ export class AutoContinues {
 
   /**
    * Conversations of the user's, a persistent agent's among them: a delegated
-   * agent answers its parent, which hears of its failure. A compaction or a
-   * cache ping is not worth repeating.
+   * agent answers its parent, which hears of its failure. A compaction, a
+   * coordination wake or a cache ping is not worth repeating. A core that went
+   * down under a coordination wake (`cut`) did not end it, and no letter is
+   * sent twice: that one goes on.
    */
-  #eligible(thread: ThreadSummary, turn: Turn): boolean {
+  #eligible(thread: ThreadSummary, turn: Turn, cut = false): boolean {
     if (thread.archived || thread.parentThreadId || turn.execution?.backgroundRecovery) return false;
     const operation = turn.execution?.operation;
-    return operation !== 'compact' && operation !== 'keepalive';
+    return operation !== 'compact' && operation !== 'keepalive' && (cut || operation !== 'coordination');
   }
 
   /**

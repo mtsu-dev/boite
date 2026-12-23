@@ -606,7 +606,7 @@ export class RestartHandoff {
     }
     if (operation === undefined || operation === 'resume') return 'resume';
     if (was === 'queued' || operation === 'compact' || operation === 'keepalive') return null;
-    // A child whose parent is on another machine: delegation goes on with what that parent asked, its brief along (`carryChildTurn`).
+    // A child whose parent is on another machine: delegation goes on with what that parent asked (`carryChildTurn`).
     return operation !== 'background' && this.#core.delegation.remote.parentOf(threadId) ? null : 'resume';
   }
 
