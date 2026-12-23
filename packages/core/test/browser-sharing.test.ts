@@ -602,8 +602,8 @@ real('a recording keeps every picture of a page that draws slower than the take'
   const { agent, threadId } = browserFixture;
   // Skipping every second picture leaves half of them, plus the one that opens the take: 5.2 a second of 10, 1.6 of 2.5.
   // An encoder that falls behind drops pictures by design, down to 1.9 a second of 10 on a loaded Intel macOS runner,
-  // where a page at 10 would measure the runner. At 2.5 it kept 2.6 or more, so macOS sees that skip too.
-  const { hz, least } = process.platform === 'darwin' ? { hz: 2.5, least: 2 } : { hz: 10, least: 6 };
+  // where a page at 10 would measure the runner. Of 2.5 that runner kept 1.98 at worst, so macOS sees that skip too.
+  const { hz, least } = process.platform === 'darwin' ? { hz: 2.5, least: 1.8 } : { hz: 10, least: 6 };
   await agent.call('browser.command', { threadId, action: { kind: 'open', url: url(`/ticking?hz=${hz}`) } });
   await agent.call('browser.command', { threadId, action: { kind: 'recording-start' } });
   await Bun.sleep(5000);
