@@ -118,12 +118,17 @@ async fn a_process_of_its_own_holds_the_model() {
 
 #[tokio::test]
 async fn a_model_that_does_not_load_says_so() {
-    let shelf = Shelf::new("broken");
-    let core = Core::start(&shelf.folder).await;
-    let now = configure(&core, json!({ "model": "parakeet-v3" })).await.unwrap();
-    let refused = core.client.call::<Transcribe>(&dictation(&now, "one")).await.unwrap_err().message;
-    assert_eq!(refused, "Dictation could not load parakeet: its engine does not take the files; install it again.");
-    core.stop().await;
+    let bad = "its engine does not take the files; install it again.";
+    // Whoever is told to install this one again would bring three gigabytes for nothing.
+    let large = "the machine ended it, often for want of memory; close other programs or take a smaller model.";
+    for (word, why) in [("broken", bad), ("large", large)] {
+        let shelf = Shelf::new(word);
+        let core = Core::start(&shelf.folder).await;
+        let now = configure(&core, json!({ "model": "parakeet-v3" })).await.unwrap();
+        let refused = core.client.call::<Transcribe>(&dictation(&now, "one")).await.unwrap_err().message;
+        assert_eq!(refused, format!("Dictation could not load parakeet: {why}"));
+        core.stop().await;
+    }
 }
 
 #[tokio::test]

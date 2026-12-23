@@ -716,6 +716,14 @@ jobs:
           shared-key: bundle-size
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: bun apps/shell/scripts/build-core.ts
+      # What the pull request makes, to try it before anything is published.
+      - uses: ./.github/actions/upload-artifact
+        with:
+          name: boite-linux-x64
+          path: |
+            packages/core/dist/boite-core*
+            packages/ui/dist
+          retention-days: 3
       - name: Measure
         run: bun scripts/ci/budgets.ts measure .artifacts/bundle-sizes/bundle-sizes.json
       - name: Compare with the base and the ceiling

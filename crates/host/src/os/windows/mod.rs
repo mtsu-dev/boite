@@ -63,6 +63,11 @@ pub unsafe fn library(path: &Path) -> Result<libloading::Library, libloading::Er
     unsafe { libloading::os::windows::Library::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH) }.map(Into::into)
 }
 
+/// The system says when a process started, which is enough to know it again.
+pub fn start_key() -> Option<String> {
+    None
+}
+
 /// A folder nobody but this user can look into, as every folder of a profile is.
 pub fn private_folder(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)

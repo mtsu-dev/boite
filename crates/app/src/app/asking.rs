@@ -30,8 +30,8 @@ impl App {
         self.link.keep::<accounts::List>(Empty {}, Change::Accounts);
         self.link.keep::<providers::List>(Empty {}, |listing| Change::Providers(readable(&listing.loaded)));
         self.link.keep::<settings::Get>(Empty {}, |settings| Change::Settings(Box::new(settings)));
-        self.link.keep::<permissions::List>(api::threads::AboutParams::default(), Change::Permissions);
-        self.link.keep::<questions::List>(api::threads::AboutParams::default(), Change::Questions);
+        self.link.keep::<permissions::List>(threads::AboutParams::default(), Change::Permissions);
+        self.link.keep::<questions::List>(threads::AboutParams::default(), Change::Questions);
         self.link.keep::<keybindings::Get>(Empty {}, Change::Keys);
         for errand in [
             Ask::learn::<accounts::Quotas>(accounts::QuotasParams { refresh: false, request_id: None }),
@@ -141,9 +141,8 @@ impl App {
 
     /// Asks who works for a conversation.
     pub(super) fn team(&self, thread_id: ThreadId) {
-        self.link.ask::<team::Get>(api::threads::ThreadParams { thread_id }, move |team| {
-            News::Team(thread_id, Box::new(team))
-        });
+        self.link
+            .ask::<team::Get>(threads::ThreadParams { thread_id }, move |team| News::Team(thread_id, Box::new(team)));
     }
 
     /// Asks what each of them did since they were given work.

@@ -3,7 +3,6 @@
 use super::{configure, status};
 use crate::{
     core::{Core, Folder, soon},
-    installs::online,
     internet::Internet,
 };
 use api::{
@@ -66,7 +65,7 @@ fn write(folder: &Folder, file: &str, bytes: &[u8]) -> PathBuf {
 async fn a_model_is_brought_from_a_link_and_used() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
     let program = write(&folder, "mine/whisper-cli", b"");
-    let core = online(&folder, &internet).await;
+    let core = internet.core(&folder).await;
     let offered = status(&core).await.models.models;
     let offered: Vec<_> = offered.iter().map(|model| (&*model.id, model.bytes, model.installed)).collect();
     let whisper = [
@@ -137,7 +136,7 @@ async fn a_model_is_brought_from_a_link_and_used() {
 async fn a_model_on_its_way_is_given_up_or_gone_on_with() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
     internet.stick(TINY, &model(1), 100_000);
-    let core = online(&folder, &internet).await;
+    let core = internet.core(&folder).await;
     let before = used(&core).await;
     let id = bring(&core, TINY).await;
     some(&core).await;
@@ -162,7 +161,7 @@ async fn a_model_on_its_way_is_given_up_or_gone_on_with() {
     let id = bring(&core, TINY).await;
     some(&core).await;
     core.crash().await;
-    let core = online(&folder, &internet).await;
+    let core = internet.core(&folder).await;
     let half = status(&core).await.models.models.pop().unwrap();
     assert_eq!((&half.id, half.installed), (&id, false));
     internet.put(TINY, model(1));
@@ -180,7 +179,7 @@ async fn a_file_that_was_changed_is_not_installed() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
     let place = "huggingface.co/Cactus-Compute/needle3/resolve/c7c415a3d1b3d929014bc6e866d51ebb971f7089";
     internet.put(&format!("{place}/linux-x86_64/needle"), vec![0; 1_517_200]);
-    let core = online(&folder, &internet).await;
+    let core = internet.core(&folder).await;
     let before = used(&core).await;
     let asked = core.ask::<Install>(json!({ "model": "whistle" })).await;
     assert_eq!((asked.ready, asked.models.total_bytes), (false, 1_517_200 + 16_919_407));
@@ -233,7 +232,7 @@ async fn a_model_is_removed_and_the_next_one_used() {
     write(&folder, "ggml-small-q5_1.bin.part", b"");
     write(&folder, "runtime-sherpa/ready.json", b"");
     internet.put(TINY, model(1));
-    let core = online(&folder, &internet).await;
+    let core = internet.core(&folder).await;
     let id = bring(&core, TINY).await;
     landed(&core).await;
     assert_eq!(used(&core).await.0, id);

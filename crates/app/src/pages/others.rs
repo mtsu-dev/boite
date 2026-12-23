@@ -189,7 +189,7 @@ fn boite(form: &mut Form, status: &update::Status) {
         }
     } else if form.button(words.say(LOOK), "", words.say(LOOK), Look::Outline) {
         form.orders.push(Order::learn::<update::Get>(Refresh { refresh: true }));
-        form.orders.push(Order::learn::<installs::Updates>(api::Refresh { refresh: true }));
+        form.orders.push(Order::learn::<installs::Updates>(Refresh { refresh: true }));
     }
     if status.blocked.is_some() {
         form.note(words.say(BLOCKED), form.view.set.theme.muted);
