@@ -5,8 +5,8 @@ use crate::{
     args::Args,
     ask,
     boite::{Boite, Said},
-    browser, council, delegate, design, desktop, logs, mochi, panel_apps, place, plugins, projects, pulls, report,
-    resident, secrets, settings, show, state, talk, threads, todos, transcripts, view, window, workflow,
+    browser, contacts, council, delegate, design, desktop, logs, mochi, panel_apps, place, plugins, projects, pulls,
+    report, resident, secrets, settings, show, state, talk, threads, todos, transcripts, view, window, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{ThreadId, agent::env as names};
@@ -53,6 +53,8 @@ const COMMANDS: &[Command] = commands! {
     "threads find|search" "<words> [--machine <m>]" ["--machine"] talk::find, "the threads that have these words in their title, their project or what was said";
     "threads log" "<id>" [] talk::log, "what you and that thread wrote to each other";
     "threads wait" "[id] [--timeout <seconds>]" ["--timeout"] talk::wait, "the next message, from that thread or from any";
+    "threads contacts" "" [] contacts::list, "the contacts of the user: other people's Boites, what they opened to you and the threads there you are in touch with";
+    "threads ask" "<text> [--contact <name>] [--to <contact>/<thread-id>] [--new|--share] [--wait [--timeout <seconds>]]" ["--contact" "--to" "--new" "--share" "--wait" "--timeout"] contacts::ask, "ask a contact for a thread to work with, a new one, or a project";
     "threads job-wake" "<thread-id> <job-id>" [] threads::job_wake, "tell a thread that a BoiteOS job it started ended, with what it says on standard input (owner only)";
     "thread new" "<project> <prompt> [--title <t>] [--worktree] [--machine <name>] [--request-id <id>] [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>]"
         ["--title" "--worktree" "--machine" "--request-id" "--model" "--effort" "--speed" "--context" "--keep" "--drop" "--tools" "--rules" "--rules-file"]
@@ -158,7 +160,7 @@ const COMMANDS: &[Command] = commands! {
     "pr unwatch" "[url|number]" [] pulls::unwatch, "stop one watch, or all of this thread";
     "pr review" "<url>" [] pulls::review, "checks, comments and reviews of a linked one (owner only)";
     "secret list" "" [] secrets::list, "the keys this thread holds: reference, name, how long";
-    "secret ask" "<NAME> --why <reason> [--placeholder <example>] [--timeout <minutes>]" ["--why" "--placeholder" "--timeout"] secrets::ask, "ask the user for a key on a card and wait: saved <ref>, declined, cancelled or timed_out";
+    "secret ask" "<NAME> --why <reason> [--placeholder <example>] [--timeout <minutes>] [--request-id <id>]" ["--why" "--placeholder" "--timeout" "--request-id"] secrets::ask, "ask the user for a key on a card and wait: saved <ref>, declined, cancelled or timed_out";
     "secret write" "<ref> --env-file <path> --key <VAR> [--allow-unignored]" ["--env-file" "--key" "--allow-unignored"] secrets::write, "put VAR=<value> in a file of this thread that git ignores";
     "secret run" "<ref> --as <VAR> -- <command> [args...]" ["--as"] secrets::run, "run a command with the value in the variable VAR; what it prints is masked";
     "secret pipe" "<ref> [--check <arg>] -- <command> [args...]" ["--check"] secrets::pipe, "run a command that reads the value; --check runs it with <arg> and nothing to read first";

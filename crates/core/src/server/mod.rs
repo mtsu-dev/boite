@@ -2,22 +2,28 @@
 //! the few words a script or an installer needs.
 
 mod about;
+mod agents;
 mod answers;
 mod assets;
 mod lock;
 mod reach;
 mod relay;
+mod sealed;
 mod socket;
 mod strangers;
 mod who;
 
 use crate::{
-    App, Caller,
+    App,
     artifacts::views,
-    browser,
+    browser, contacts,
     disk::write_private,
     error::{Error, log},
-    gateway, group,
+    gateway,
+    group::{
+        self,
+        ask::{PEER, named},
+    },
     import::{Import, Mode, keeper},
     incognito, logs, mcp,
     mochis::{self, triggers::webhook},
@@ -58,7 +64,7 @@ use strangers::Strangers;
 use tokio::{net::TcpStream, sync::watch, time::timeout};
 
 pub use about::{hostname, machine_name};
-pub use answers::{Body, reply, whole};
+pub use answers::{Body, reply, text, whole};
 pub use reach::Reach;
 pub(crate) use who::LOOPBACK;
 pub use who::bearer;
@@ -245,6 +251,9 @@ impl Server {
     ) -> Response<Body> {
         match (request.method(), request.uri().path()) {
             (_, "/rpc") => socket::upgrade(self, request, from, door, None),
+            (&Method::POST, group::ASK) if contacts::is_one(self.app, named(request.headers(), PEER)) => {
+                self.contact(request, from, door).await
+            }
             (_, path) if is_of_group(path) && policy::forbids(Rule::NetworkGroups) => {
                 reply(StatusCode::FORBIDDEN, &json!({ "error": "forbidden" }))
             }
@@ -264,6 +273,7 @@ impl Server {
                 self.end(path, request.headers(), near)
             }
             (&Method::POST, group::ASK | group::JOIN) => self.machine(request, from).await,
+            (&Method::POST, contacts::JOIN) | (&Method::GET, contacts::LINK) => self.contact(request, from, door).await,
             (&Method::GET, mcp::signin::ROUTE) => mcp::signin::come_back(self.app, request.uri()).await,
             (_, path) if path.starts_with(mochis::remote::ROUTE) => mochis::remote::answer(self.app, request).await,
             (_, path) if path.starts_with(webhook::ROUTE) => self.webhook(request, from).await,
@@ -329,24 +339,30 @@ impl Server {
         refusal
     }
 
-    /// An agent of this machine asks for its model.
-    async fn dsh(&self, request: Request<Incoming>, from: IpAddr) -> Response<Body> {
-        let near = self.origin(request.headers(), from).is_none();
-        let holder = |token: &str| match self.holder(token).ok()?? {
-            Caller::Agent(thread) if near => Some(thread),
-            _ => None,
+    /// The machine of somebody else speaks: a contact, or one that comes with an invitation.
+    async fn contact(
+        &'static self,
+        request: Request<Incoming>,
+        from: IpAddr,
+        door: watch::Receiver<()>,
+    ) -> Response<Body> {
+        let from = self.origin(request.headers(), from).unwrap_or(from);
+        let Some(knock) = self.strangers.knock(from) else { return too_many() };
+        let answer = match request.uri().path() {
+            contacts::JOIN => contacts::welcome(self.app, request).await,
+            contacts::LINK => contacts::greet(self.app, request, door),
+            _ => match contacts::hear(self.app, request).await {
+                Ok(heard) => {
+                    drop(knock);
+                    return heard.answer(self.app).await.reply();
+                }
+                Err(refusal) => refusal,
+            },
         };
-        gateway::dsh::answer(self.app, request, holder).await
-    }
-
-    /// An agent of this machine speaks to its MCP servers.
-    async fn mcp(&self, request: Request<Incoming>, from: IpAddr) -> Response<Body> {
-        let near = self.origin(request.headers(), from).is_none();
-        let token = bearer(request.headers()).filter(|_| near).map(token::hash);
-        match token.and_then(|token| self.holder(&token).ok()?) {
-            Some(Caller::Agent(thread)) => mcp::door::answer(self.app, thread, request).await,
-            _ => reply(StatusCode::UNAUTHORIZED, &json!({ "error": "Only an agent of this machine is let in." })),
+        if answer.status() == StatusCode::FORBIDDEN {
+            knock.refused().await;
         }
+        answer
     }
 
     fn end(&self, path: &str, headers: &HeaderMap, near: bool) -> Response<Body> {

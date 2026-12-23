@@ -37,7 +37,7 @@ impl Parent {
         match self {
             Self::Here(parent) => letters::new(tx, id, origin, child, parent, text),
             Self::Elsewhere(guest) => Letter {
-                to: Address { core_id: guest.machine.clone(), thread_id: guest.parent },
+                to: Address { core_id: guest.machine.clone(), thread_id: guest.parent.into() },
                 to_title: guest.title.clone(),
                 to_machine: guest.name.clone(),
                 ..letters::new(tx, id, origin, child, child, text)

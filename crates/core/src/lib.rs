@@ -19,6 +19,7 @@ mod background;
 mod brain;
 mod browser;
 mod checkpoints;
+mod contacts;
 mod context;
 mod council;
 mod designs;
@@ -152,6 +153,7 @@ pub struct App {
     /// What was said before this core was here, and is not here yet.
     coming: Coming,
     keys: Keys,
+    contacts: contacts::Live,
     group: group::Live,
     keybindings: keybindings::Told,
     hub: Hub,
@@ -258,6 +260,7 @@ impl App {
             store,
             coming: Coming::default(),
             keys,
+            contacts: contacts::Live::default(),
             group: group::Live::default(),
             keybindings: keybindings::Told::default(),
             hub: Hub::default(),
@@ -345,6 +348,7 @@ impl App {
         push::start(self);
         team::recover(self)?;
         group::start(self)?;
+        contacts::start(self)?;
         moves::start(self)?;
         timers::start(self)?;
         plugins::start(self);
@@ -368,6 +372,7 @@ fn routes() -> Routes {
     awake::routes(&mut routes);
     brain::routes(&mut routes);
     browser::routes(&mut routes);
+    contacts::routes(&mut routes);
     council::routes(&mut routes);
     designs::routes(&mut routes);
     panel_apps::routes(&mut routes);

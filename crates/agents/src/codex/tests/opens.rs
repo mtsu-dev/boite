@@ -5,6 +5,7 @@ use super::{
     *,
 };
 use crate::Compaction;
+use std::collections::BTreeMap;
 
 impl Talk {
     /// The settings that a conversation opens with, where the person has the servers `own` and, turned off, `was`.
@@ -141,10 +142,11 @@ fn a_conversation_goes_without_what_the_person_left_out() {
             .unwrap()
             .iter()
             .map(|(name, on)| (name.clone(), on["enabled"] == true))
-            .collect::<Vec<_>>()
+            .collect::<BTreeMap<_, _>>()
     };
-    assert_eq!(ours("boite"), [("boite".into(), true), ("own".into(), false)]);
-    assert_eq!(ours("own"), [("own".into(), false), ("own-2".into(), true)], "a name that is taken");
+    let on = |servers: [(&str, bool); 2]| BTreeMap::from(servers.map(|(name, on)| (name.to_string(), on)));
+    assert_eq!(ours("boite"), on([("boite", true), ("own", false)]));
+    assert_eq!(ours("own"), on([("own", false), ("own-2", true)]), "a name that is taken");
 }
 
 #[test]

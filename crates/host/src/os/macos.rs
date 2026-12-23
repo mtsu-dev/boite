@@ -17,6 +17,11 @@ pub const FOLLOWS: (&str, &str, &str) = ("none", "children", "nothing on macOS s
 /// What holds the machine back from its sleep, the first that is allowed to.
 pub const AWAKE: &[&[&str]] = &[&["caffeinate", "-i"]];
 
+/// Nothing here keeps conversations apart.
+pub fn launcher() -> Option<&'static str> {
+    None
+}
+
 /// The system does that well by itself.
 pub fn share_memory() {}
 

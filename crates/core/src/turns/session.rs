@@ -164,7 +164,7 @@ fn is_waiting(db: &Db, thread: ThreadId) -> Result<bool> {
 
 /// What an agent is started with for the prompt at `first`. pi goes on only from where a conversation ends, so one that
 /// goes back is copied up to there, or else told what was said.
-fn beginning(app: &App, tx: &mut Tx, thread: ThreadId, first: i64) -> Result<(Protocol, Session, Env)> {
+fn beginning(app: &'static App, tx: &mut Tx, thread: ThreadId, first: i64) -> Result<(Protocol, Session, Env)> {
     let (protocol, mut session, env) = wanted(app, tx, thread)?;
     if protocol != Protocol::Pi || session.resume_at.is_none() {
         return Ok((protocol, session, env));

@@ -68,7 +68,8 @@ mod tests {
         let ids: Vec<Value> =
             copied.lines().map(|line| serde_json::from_str::<Value>(line).unwrap()["id"].clone()).collect();
         assert_eq!(ids, ["two", "a", "c"]);
-        assert!(copied.starts_with(r#"{"id":"two","type":"session","version":3}"#), "{copied}");
+        let first: Value = serde_json::from_str(copied.lines().next().unwrap()).unwrap();
+        assert_eq!(first, json!({ "type": "session", "id": "two", "version": 3 }));
         assert_eq!((copy(&text, "other", "c", json!({})), copy(&text, "one", "e", json!({}))), (None, None));
         let circle = [&lines[0], &line("a", json!("b")), &line("b", json!("a")), ""].map(String::from).join("\n");
         assert_eq!(copy(&circle, "one", "b", json!({})), None);

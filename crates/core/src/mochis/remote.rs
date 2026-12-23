@@ -55,7 +55,8 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Save>(save);
     routes.write::<Rotate>(|tx, AccessParams { access_id }| {
         check_open(tx)?;
-        check_link(tx.app, tx.client)?;
+        let link = "accessId: rotate a remote access token over HTTPS, Tailscale or the local app";
+        check_link(tx.app, tx.client, link)?;
         let (access, token) = (tx.get::<Access>(access_id)?, token::new());
         Safe::change(tx.app, |held| held.remotes.entry(access_id).or_default().token = token::hash(&token))?;
         Ok(Rotated { access, token })
@@ -161,7 +162,8 @@ fn save(tx: &mut Tx, SaveParams { id, expected_revision, value }: SaveParams) ->
     }
     // A token is shown once and a header is typed: neither travels where somebody reads along.
     if before.is_none() || matches!(header, Some(Some(_))) {
-        check_link(tx.app, tx.client)?;
+        let link = "agents.remote.save: create a remote access or set its notify header over HTTPS, Tailscale or the local app";
+        check_link(tx.app, tx.client, link)?;
     }
     let token = before.is_none().then(token::new);
     let (id, revision, created_at) =

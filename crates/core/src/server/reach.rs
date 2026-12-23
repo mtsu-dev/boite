@@ -1,13 +1,13 @@
-//! The other addresses of this machine: open while the owner wants its network to reach it, or a group its tailnet, and
-//! told when they change.
+//! The other addresses of this machine: open while the owner wants its network to reach it, or a group or a contact its
+//! tailnet, and told when they change.
 //!
 //! Each address has a listener of its own beside the one of the loopback, on the same port. So nothing restarts when
 //! the setting or the network changes, and whoever came through a door that closes is sent away.
 
 use super::{Server, Start};
-use crate::{error::log, group, policy, settings::settings};
+use crate::{contacts, error::log, group, policy, settings::settings};
 use anyhow::{Context, Result};
-use api::{devices::NetworkChanged, policy::Rule};
+use api::{Time, devices::NetworkChanged, policy::Rule};
 use futures_util::{FutureExt, StreamExt};
 use if_watch::tokio::IfWatcher;
 use parking_lot::Mutex;
@@ -64,6 +64,8 @@ pub struct Reach {
     pub asked: Notify,
     /// The addresses that are open now, the likeliest to be the home's network first.
     open: Mutex<Vec<Ipv4Addr>>,
+    /// Every address of this machine but the loopback, open or not.
+    pub own: Mutex<Vec<IpAddr>>,
 }
 
 impl Reach {
@@ -140,12 +142,12 @@ pub async fn follow(server: &'static Server, is_told: bool) {
         let addresses: BTreeSet<IpAddr> =
             network.iter().map(|net| net.addr()).filter(|address| !address.is_loopback()).collect();
         let is_home = app.read(|view| settings(view)).is_ok_and(|settings| settings.listen_on_lan);
-        let is_group = group::is_in(app)
-            && !policy::forbids(Rule::NetworkGroups)
-            && env::var_os("BOITE_TAILNET").is_none_or(|open| open != "0");
+        let is_group = group::is_in(app) && !policy::forbids(Rule::NetworkGroups);
+        let is_awaited = || app.read(|view| contacts::is_awaited(view, Time::now())).unwrap_or_default();
+        let is_tailnet_open = env::var_os("BOITE_TAILNET").is_none_or(|open| open != "0") && (is_group || is_awaited());
         let is_wanted = |address: &Ipv4Addr| match only {
             Some(only) => only == *address || only.is_unspecified() && !address.is_link_local(),
-            None => is_home && !address.is_link_local() || is_group && is_tailnet(*address),
+            None => is_home && !address.is_link_local() || is_tailnet_open && is_tailnet(*address),
         };
         let all = addresses
             .iter()
@@ -172,6 +174,7 @@ pub async fn follow(server: &'static Server, is_told: bool) {
         if now != told {
             let (addresses, open) = now.as_ref().expect("it was just read");
             app.reach.open.lock().clone_from(open);
+            *app.reach.own.lock() = addresses.iter().copied().collect();
             let addresses = addresses.iter().map(ToString::to_string).collect();
             app.hub.lock().emit(&NetworkChanged { addresses });
             told = now;
@@ -188,7 +191,7 @@ pub async fn follow(server: &'static Server, is_told: bool) {
 }
 
 /// Whether only the machines of the owner's tailnet reach it. Those of a group find each other there, wherever they are.
-fn is_tailnet(address: Ipv4Addr) -> bool {
+pub fn is_tailnet(address: Ipv4Addr) -> bool {
     matches!(address.octets(), [100, 64..=127, ..])
 }
 

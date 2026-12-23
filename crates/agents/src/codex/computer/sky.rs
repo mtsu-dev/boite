@@ -197,7 +197,8 @@ mod tests {
         assert!(matches!(&hears(&mut sky, ask).0[..], [Said::Asks(wish)] if wish.message == "Allow?"));
         let mut out = Out::default();
         sky.allow(Ok(()), &mut out);
-        assert_eq!(out.stdin.trim(), r#"{"allow":true,"id":"a","type":"approval"}"#);
+        let told: Value = serde_json::from_str(&out.stdin).unwrap();
+        assert_eq!(told, json!({ "type": "approval", "id": "a", "allow": true }));
         let (said, _) = hears(&mut sky, json!({ "type": "done", "id": 1, "ok": true, "value": null }));
         assert!(matches!(&said[..], [Said::Answer(Ok(_))]), "{said:?}");
 

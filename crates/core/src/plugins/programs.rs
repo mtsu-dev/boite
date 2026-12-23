@@ -244,7 +244,7 @@ async fn run(app: &'static App, id: &str, stopped: &mut watch::Receiver<bool>) -
     let chosen = choices::of(app, id)?;
     let env = access::variables(app, &plugin, &chosen, None)?;
     let (program, args) = access::command(app, &program, vec![]).await?;
-    let spec = Spec { program, args, env, cwd: plugin.folder.to_string_lossy().into(), terminal: None, memory: None };
+    let spec = Spec { program, args, env, cwd: plugin.folder.to_string_lossy().into(), ..Spec::default() };
     let child = app.host.spawn(Host::new_child()?, spec);
     // What it prints may hold a secret: nobody reads it.
     let ended = follow(app, (id, Part::App), child, stopped, |_, _| {}).await?;

@@ -35,6 +35,7 @@ pub mod branches;
 pub mod browser;
 pub mod capabilities;
 pub mod composer;
+pub mod contacts;
 pub mod context;
 pub mod core;
 pub mod council;

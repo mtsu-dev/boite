@@ -9,7 +9,7 @@ use anyhow::{Result, bail};
 use api::{
     ThreadId, Time,
     agent::{Applies, Finish, FinishParams, Leaves, ModelSet, SetModel, SpawnThread},
-    letters::{Address, Correspondent, HERE, Letter, LetterStatus},
+    letters::{Address, Correspondent, End, HERE, Letter, LetterStatus},
     moves::{AgentMove, AgentMoveParams, Propose, ProposeParams, When},
     talk::{
         Archived, Contact, Get, ListArchived, ListContacts, Page, Read, ReadParams, Search, SearchParams, Seen, Send,
@@ -31,11 +31,17 @@ fn named(typed: &str) -> Result<ThreadId> {
     typed.trim_start_matches('@').parse().map_err(anyhow::Error::msg)
 }
 
+/// The same at another person's group, where the machine it is at may follow it after a `~`.
+fn end(typed: &str) -> Result<End> {
+    named(typed.split('~').next().unwrap_or(typed))?;
+    typed.parse().map_err(anyhow::Error::msg)
+}
+
 /// A conversation as it is typed: its id, with its machine and a `/` before it where that is another one.
 async fn address(boite: &Boite, typed: &str) -> Result<Address> {
     let typed = typed.trim_start_matches('@');
     let (machine, id) = typed.rsplit_once('/').map_or((None, typed), |(machine, id)| (Some(machine), id));
-    let thread_id = named(id)?;
+    let thread_id = end(id)?;
     let Some(machine) = machine else { return Ok(Address { core_id: HERE.into(), thread_id }) };
     if machine.len() == 64 {
         return Ok(Address { core_id: machine.into(), thread_id });
@@ -47,7 +53,7 @@ async fn address(boite: &Boite, typed: &str) -> Result<Address> {
     }
 }
 
-fn dashed(name: &str) -> String {
+pub fn dashed(name: &str) -> String {
     name.split_whitespace().collect::<Vec<_>>().join("-")
 }
 
@@ -57,7 +63,7 @@ fn is_at(contact: &Contact, machine: &str) -> bool {
     is_named || (machine.len() >= 6 && contact.core_id.starts_with(machine))
 }
 
-fn shown(core: &str, machine: &str, id: ThreadId) -> String {
+fn shown(core: &str, machine: &str, id: &End) -> String {
     if core == HERE { id.to_string() } else { format!("{}/{id}", dashed(machine)) }
 }
 
@@ -243,7 +249,7 @@ fn contact(contact: &Contact) -> String {
     facts.extend(contact.paused.then(|| "coordination paused".into()));
     facts.extend(contact.project_archived.then(|| "project archived; delivery will restore it".into()));
     facts.retain(|fact| !fact.is_empty());
-    let id = shown(&contact.core_id, &contact.machine, contact.thread_id);
+    let id = shown(&contact.core_id, &contact.machine, &contact.thread_id);
     let mut line = format!("{id}  {:?}  ({})", contact.title, facts.join(", "));
     if !contact.resources.is_empty() {
         line += &format!("\n    resources: {}", contact.resources);
@@ -323,7 +329,7 @@ pub async fn log(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
     let (own, other) = (of(&boite)?, address(&boite, boite.word(0, "a thread from boite threads")?).await?.thread_id);
     let letters = boite.call::<Get>(own).await?.messages;
-    let is_theirs = |seen: &&Seen| [seen.letter.from.thread_id, seen.letter.to.thread_id].contains(&other);
+    let is_theirs = |seen: &&Seen| [&seen.letter.from.thread_id, &seen.letter.to.thread_id].contains(&&other);
     let letters = letters.iter().filter(is_theirs).collect::<Vec<_>>();
     let mut lines = letters.iter().map(|seen| letter(&seen.letter)).collect::<Vec<_>>();
     if lines.is_empty() {
@@ -337,7 +343,7 @@ fn letter(letter: &Letter) -> String {
     format!(
         "{} from {} {:?}{reply} ({}): {}",
         letter.id,
-        shown(&letter.from.core_id, &letter.from.machine, letter.from.thread_id),
+        shown(&letter.from.core_id, &letter.from.machine, &letter.from.thread_id),
         letter.from.title,
         word(&letter.status),
         letter.text
@@ -354,13 +360,13 @@ pub async fn wait(boite: Boite) -> Result<Said> {
     Said::new(heard(&letters), &letters)
 }
 
-async fn answers(boite: &Boite, from: Option<Address>) -> Result<Vec<Seen>> {
+pub async fn answers(boite: &Boite, from: Option<Address>) -> Result<Vec<Seen>> {
     let timeout_ms = boite.args.value("--timeout")?.unwrap_or(PATIENCE) * 1000;
     let params = WaitParams { thread_id: boite.thread()?, from, timeout_ms };
     Ok(boite.call::<Wait>(params).await?.letters)
 }
 
-fn heard(letters: &[Seen]) -> Vec<String> {
+pub fn heard(letters: &[Seen]) -> Vec<String> {
     if letters.is_empty() {
         return vec!["no message yet; it reaches you by itself when it comes".into()];
     }
@@ -370,7 +376,7 @@ fn heard(letters: &[Seen]) -> Vec<String> {
 /// To a conversation by its id, or to whoever wrote a message by the id of that.
 pub async fn send(boite: &Boite, to: &str, text: String) -> Result<Said> {
     let thread_id = boite.thread()?;
-    let (to, reply_to) = match named(to.rsplit('/').next().unwrap_or(to)) {
+    let (to, reply_to) = match end(to.rsplit('/').next().unwrap_or(to)) {
         Ok(_) => (address(boite, to).await?, None),
         Err(_) => {
             let letters = boite.call::<Get>(ThreadParams { thread_id }).await?.messages;

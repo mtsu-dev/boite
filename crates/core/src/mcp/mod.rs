@@ -223,7 +223,7 @@ async fn list(Ctx { app, client, .. }: Ctx, _: api::Empty) -> Result<Listed> {
 fn save(tx: &mut Tx, asked: SaveParams) -> Result<Server> {
     let (env, headers) = (asked.secret_env.clone(), asked.secret_headers.clone());
     if env.values().chain(headers.values()).any(Option::is_some) {
-        check_link(tx.app, tx.client)?;
+        check_link(tx.app, tx.client, "mcp.save: credentials travel only over an encrypted link")?;
     }
     let is_new = asked.id.is_none();
     let projects = tx.rows::<Project>("WHERE NOT coalesce(data ->> 'archived', 0)", [])?;

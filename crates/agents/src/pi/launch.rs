@@ -177,6 +177,7 @@ fn restored(args: &[String], goes_on: bool) -> String {
 mod tests {
     use super::*;
     use crate::Compaction;
+    use serde_json::Value;
 
     #[test]
     fn what_boite_adds_comes_first_and_last() {
@@ -199,8 +200,9 @@ mod tests {
         assert_eq!((args.join(" ").replace('\\', "/"), files.len()), (expected.into(), 5));
         let value =
             |name: &str| env.iter().find(|(known, _)| known == name).and_then(|(_, value)| value.clone()).unwrap();
-        assert!(value("BOITE_COMPACTION").starts_with(r#"{"background":true,"#), "{env:?}");
-        assert_eq!(value("BOITE_PI_RESTORE_EFFORT"), r#"{"level":null,"model":null,"restore":false}"#);
+        let read = |name: &str| serde_json::from_str::<Value>(&value(name)).unwrap();
+        assert_eq!(read("BOITE_COMPACTION")["background"], true, "{env:?}");
+        assert_eq!(read("BOITE_PI_RESTORE_EFFORT"), json!({ "level": null, "model": null, "restore": false }));
         // Nothing of a private conversation is kept.
         let Launch { args, .. } = launch(&Session { private: true, ..session });
         assert!(args.join(" ").contains("--no-session") && !args.join(" ").contains("--session-id"), "{args:?}");

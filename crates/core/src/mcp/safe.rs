@@ -139,27 +139,25 @@ impl Safe {
 
 impl Held {
     fn learn(&self, known: &Known) {
-        for (id, secret) in &self.triggers {
-            known.learn(&format!("{id} secret"), secret);
-        }
-        for (id, key) in &self.remotes {
+        self.triggers.values().for_each(|secret| known.redact(secret));
+        for key in self.remotes.values() {
             if let Some((_, value)) = key.header.as_deref().and_then(|line| line.split_once(": ")) {
-                known.learn(&format!("{id} header"), value);
+                known.redact(value);
             }
         }
-        for (id, own) in &self.servers {
-            for (name, value) in own.env.iter().chain(&own.headers) {
-                known.learn(&format!("{id} {name}"), value);
+        for own in self.servers.values() {
+            for value in own.env.values().chain(own.headers.values()) {
+                known.redact(value);
                 // A server repeats a token without the word in front of it.
                 if let Some((_, bare)) = value.split_once(' ') {
-                    known.learn(&format!("{id} {name}"), bare);
+                    known.redact(bare);
                 }
             }
             let Some(grant) = &own.grant else { continue };
             let tokens =
                 grant.tokens.iter().flat_map(|tokens| [Some(&tokens.access_token), tokens.refresh_token.as_ref()]);
             let secrets = grant.clients.values().map(|client| client.client_secret.as_ref());
-            tokens.chain(secrets).flatten().for_each(|secret| known.learn(&format!("{id} sign-in"), secret));
+            tokens.chain(secrets).flatten().for_each(|secret| known.redact(secret));
         }
     }
 }

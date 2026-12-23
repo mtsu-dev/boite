@@ -203,7 +203,7 @@ async fn a_conversation_is_started_on_another_machine() {
     assert!(said.contains("\nchange: groupBots false -> true on "), "{said}");
     let started = it.near.ask::<SpawnThread>(new.clone()).await;
     let Thread { id, speed, .. } = started.thread.read().unwrap();
-    assert_eq!((&started.address.core_id, started.address.thread_id), (&it.machine, id));
+    assert_eq!((&started.address.core_id, &started.address.thread_id), (&it.machine, &id.into()));
     assert_eq!(speed.as_deref(), Some("fast"), "as fast as the one that started it");
     assert_eq!(it.near.ask::<SpawnThread>(new).await.address, started.address, "the same request is one of them");
     it.woken("The shed is blue").await;
