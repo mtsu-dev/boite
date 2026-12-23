@@ -54,7 +54,7 @@ use crate::{
     contacts,
     error::{Error, Result, refuse},
     goals, messages, moves, origin,
-    providers::models,
+    providers::{self, models},
     router::Routes,
     secrets::pastes,
     snooze,
@@ -95,6 +95,7 @@ impl Row for Turn {
 pub fn routes(routes: &mut Routes) {
     routes.read::<scheduler::Get>(|view, _| schedule(view));
     let ready = |app, asked: &mut StartParams| {
+        providers::known(app, asked.thread_id)?;
         worktrees::present(app, asked.thread_id)?;
         settle(app, &mut asked.attachments, &asked.attachment_ids)
     };

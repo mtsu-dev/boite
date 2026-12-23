@@ -22,11 +22,12 @@ use crate::{
 };
 use agents::{Env, Protocol};
 use api::{
-    AccountId, Json,
+    AccountId, Json, ThreadId,
     installs::{Cancel, Install, Skip, Uninstall, Update, Updates},
     merge,
     policy::Fault,
     providers,
+    threads::Thread,
 };
 pub use file::{AuthKind, Format, HookSource, Install as Archive, InstallFile, Login};
 use file::{File, Kind, Profile};
@@ -46,6 +47,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
+    runtime::Handle,
     sync::{Notify, watch},
     task::{JoinSet, spawn_blocking},
     time::timeout,
@@ -169,6 +171,17 @@ async fn reloaded(ctx: Ctx, change: impl FnOnce(&mut Tx) -> Result<()> + Send + 
 async fn settle(app: &App) {
     let mut learning = app.providers.learning.subscribe();
     let _ = timeout(PATIENCE, learning.wait_for(|under_way| *under_way == 0)).await;
+}
+
+/// Waits for the version of a program when it decides whether the agent of a conversation is there: a core that has just
+/// started does not know it yet, and would say that it is not installed.
+pub fn known(app: &'static App, id: ThreadId) -> Result<()> {
+    let thread = app.read(|view| view.find::<Thread>(id))?;
+    let provider = thread.and_then(|thread| app.providers.get(&thread.provider_id).ok());
+    if provider.is_some_and(|provider| provider.found.unsure.is_some()) {
+        Handle::current().block_on(settle(app));
+    }
+    Ok(())
 }
 
 /// Reads every file and looks for every agent, and gives a login to those that have none yet.

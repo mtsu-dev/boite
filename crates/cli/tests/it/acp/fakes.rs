@@ -10,6 +10,7 @@ use api::{
     providers::{AddLocal, Reload, RemoveLocal},
     team::{self, Native, NativeAgent, NativeSource, NativeStatus},
     threads::Compact,
+    turns::TurnStatus,
 };
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt};
@@ -119,6 +120,19 @@ impl Scene {
 fn heard(folder: &Folder, program: &str) -> Vec<String> {
     let heard = fs::read_to_string(folder.path().join(format!("bin/{program}.heard"))).unwrap_or_default();
     heard.lines().map(Into::into).collect()
+}
+
+#[tokio::test]
+async fn an_agent_that_is_there_by_its_version_is_asked_before_the_first_prompt() {
+    let folder = Folder::new();
+    let version = "[ \"$1\" = --version ] && { sleep 0.5; echo 1.19.6; exit; }";
+    script(&folder.path().join("bin/old"), &format!("{version}\n{AGENT}"));
+    let place = json!([{ "kind": "path", "value": "old", "major": 1 }]);
+    describe(&folder, "old", place, json!({ "protocol": "acp" }));
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread_with(&folder, "old").await.id;
+    let turn = core.prompt(thread, "hello").await;
+    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
 }
 
 #[tokio::test]
