@@ -11,6 +11,7 @@ use api::{
     merges::{Block, Preview, PreviewParams},
     mochi_settings::Request,
     mochis::{Ensure, GetBrain, GetConfig, Profile, Reset, Save, SaveBrain, Standing},
+    residents::View,
     threads::{Archive, Get as GetThread, Remove},
 };
 use serde_json::{Value, json};
@@ -42,6 +43,8 @@ async fn the_mochi_that_comes_with_boite_says_what_boite_has_it_say() {
     assert!(first.own.instructions.contains("boite contacts"), "{}", first.own.instructions);
     assert_eq!(json!(ensure(&core, "Another").await), json!(first), "a machine runs one");
     let (id, thread) = (first.id, settled(&mut core, first.id).await);
+    let viewed = core.ask::<View>(json!({ "threadId": thread })).await;
+    assert!(viewed.agent_id.is_none() && viewed.started == Some(vec![]), "it leads what it began, and no project");
 
     for (key, value, why) in [
         ("domain", "Mine", "domain: a built-in mochi's domain is Boite's"),

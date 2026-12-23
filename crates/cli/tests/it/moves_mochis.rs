@@ -8,7 +8,7 @@ use crate::{
 use api::{
     MochiId, ThreadId, messages,
     mochis::{Changed, GetBrain, Status},
-    moves, threads, turns,
+    moves, routines, threads, turns,
 };
 use serde_json::json;
 use std::{collections::BTreeMap, fs, path::Path};
@@ -179,10 +179,26 @@ async fn a_mochi_at_work_goes_once_it_rests() {
     near.core.ask::<moves::QueueMochi>(there.clone()).await;
     let leaving = |status: &Status| status.leaving.clone().map(|leaving| leaving.machine);
     assert_eq!(snapshot(&near.core).await.status.iter().find_map(leaving), Some(far.id.clone()));
+    let now = json!({ "routineId": snapshot(&near.core).await.routines[0].id, "requestId": "now" });
+    assert_eq!(near.core.refused::<routines::Run>(now).await.data.unwrap()["reason"], "moving");
     assert!(near.core.ask::<moves::CancelMochi>(json!({ "agentId": id })).await.cancelled);
     assert_eq!(snapshot(&near.core).await.status.iter().find_map(leaving), None);
     near.core.ask::<moves::QueueMochi>(there).await;
     near.core.ask::<turns::Stop>(json!({ "threadId": thread, "expectedTurnId": busy })).await;
     assert_eq!(near.settled(thread).await["status"], "moved");
     assert_eq!((has(&near, id).await, has(&far, id).await), (false, true));
+}
+
+/// What was being asked when a core ended can be asked of it again, and the interface knows that by a word.
+#[tokio::test]
+async fn a_mochi_on_its_way_goes_nowhere_else_meanwhile() {
+    let (near, far, id, thread) = pair(false, false).await.unwrap();
+    let journal = near.folder.journal();
+    let attic = json!({ "coreId": "core_attic", "machine": "attic", "projectId": "", "project": "" });
+    let state = json!({ "status": "confirming", "target": attic, "reason": "" }).to_string();
+    let set = "UPDATE threads SET data = json_set(data, '$.machineMove', json(?1)) WHERE id = ?2";
+    let near = near.crash_while(|| assert_eq!(journal.execute(set, (state, thread.to_string())).unwrap(), 1)).await;
+    let why = near.core.refused::<moves::MoveMochi>(json!({ "agentId": id, "machine": far.id })).await;
+    assert!(why.message.contains("is moving to attic"), "{}", why.message);
+    assert_eq!(why.data.unwrap()["reason"], "moving");
 }

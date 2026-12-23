@@ -31,12 +31,14 @@ use api::{
 use serde_json::json;
 
 pub fn view(view: &View, asked: ThreadParams) -> Result<Viewed> {
-    let Some(mochi) = of_thread(view, pass::reader(view, asked.thread_id)?)? else {
-        return Ok(Viewed { agent_id: None, name: None, projects: vec![] });
-    };
+    let nobody = |started| Ok(Viewed { agent_id: None, name: None, projects: vec![], started });
+    let Some(mochi) = of_thread(view, pass::reader(view, asked.thread_id)?)? else { return nobody(None) };
+    if mochi.profile.builtin.is_some() {
+        return nobody(Some(desk::all_started(view, mochi.profile.id)?));
+    }
     let ward = |project: Project| Ward { id: project.id, name: project.name, path: project.path };
     let projects = projects(view, &mochi)?.into_iter().map(ward).collect();
-    Ok(Viewed { agent_id: Some(mochi.profile.id), name: Some(mochi.profile.own.name), projects })
+    Ok(Viewed { agent_id: Some(mochi.profile.id), name: Some(mochi.profile.own.name), projects, started: None })
 }
 
 pub fn list(view: &View, asked: ListParams) -> Result<Vec<Row>> {

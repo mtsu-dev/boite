@@ -81,7 +81,7 @@ pub fn of(db: &Db, mochi: &Mochi, now: Time) -> Result<Vec<Followed>> {
 pub fn hears(db: &Db, mochi: MochiId, thread: ThreadId) -> Result<bool> {
     let sql = format!(
         "SELECT 1 FROM desk JOIN threads ON threads.id = desk.thread JOIN mochis ON mochis.id = mochi
-         WHERE mochi = ?1 AND thread = ?2 AND {HOLDS}"
+         WHERE mochi = ?1 AND desk.thread = ?2 AND {HOLDS}"
     );
     Ok(db.one::<i64>(&sql, (mochi, thread))?.is_some())
 }
@@ -185,6 +185,10 @@ pub fn leave(tx: &mut Tx, mochi: MochiId, thread: ThreadId) -> Result<()> {
 pub fn started(db: &Db, mochi: MochiId, thread: ThreadId) -> Result<bool> {
     let sql = "SELECT 1 FROM desk WHERE mochi = ?1 AND thread = ?2 AND origin = 'started'";
     Ok(db.one::<i64>(sql, (mochi, thread))?.is_some())
+}
+
+pub fn all_started(db: &Db, mochi: MochiId) -> Result<Vec<ThreadId>> {
+    db.all("SELECT thread FROM desk WHERE mochi = ?1 AND origin = 'started'", [mochi], |row| row.get(0))
 }
 
 /// A conversation that somebody works in by themselves: no mochi, no helper.

@@ -3,7 +3,7 @@
 use crate::{
     core::{Core, Folder, commands, words},
     devices::Phone,
-    mochis::{born, count, missed, routine, snapshot, until, woken},
+    mochis::{born, count, missed, routine, snapshot, until},
     pulls::{GitHub, link, pull},
     team::alone,
 };
@@ -21,7 +21,7 @@ use api::{
     residents::{Act, View},
     routines,
     threads::Snooze,
-    turns::{Finished, Operation},
+    turns::Finished,
 };
 use client::Client;
 use serde_json::{Value, json};
@@ -181,7 +181,7 @@ async fn it_does_in_the_projects_what_its_person_would() {
     let act = |action: &str| json!({ "threadId": thread, "target": two, "action": action, "project": "project" });
     core.ask::<Act>(act("stop")).await;
     core.hear::<Finished>(|ended| ended.0.thread_id == two).await;
-    assert!(core.refused::<Act>(act("move")).await.message.contains("stays in its project"));
+    assert!(core.refused::<Act>(act("move")).await.message.contains("is already in project project"));
     core.stop().await;
 }
 
@@ -237,8 +237,8 @@ async fn its_person_gives_it_work_accounts_a_folder_and_a_face() {
     let other = core.thread(&folder).await;
     let given = json!({ "threadId": other.id, "agentId": id, "objective": "Print it." });
     assert_eq!(core.ask::<Entrust>(given).await.unwrap().objective, "Print it.");
-    let (_, told) = woken(&mut core, thread, Operation::Event).await;
-    assert!(told.contains("entrusted thread") && told.contains("with this objective: \"Print it.\""), "{told}");
+    let read = core.messages(thread).await.iter().map(|message| words(&message.parts)).collect::<String>();
+    assert!(read.contains("The user entrusted ") && read.contains(") to you: Print it."), "{read}");
     assert_eq!(snapshot(&core).await.watches[0].origin, api::mochis::Origin::Entrusted);
     assert!(core.ask::<Entrust>(json!({ "threadId": other.id, "agentId": null })).await.is_none());
 

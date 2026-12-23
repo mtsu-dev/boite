@@ -198,6 +198,19 @@ pub fn from_outside(tx: &mut Tx, asked: TellParams) -> Result<Told> {
     Ok(Told { agent_id: mochi.profile.id, key })
 }
 
+/// A turn takes up the work of one that was cut, and what that one had to tell.
+pub fn taken_up(tx: &mut Tx, cut: TurnId, turn: TurnId) -> Result<()> {
+    tx.execute("UPDATE facts SET turn = ?2 WHERE turn = ?1", (cut, turn)).map(drop)
+}
+
+/// Gives back what a turn of a mochi was to tell that was cut, once nothing takes it up any more.
+pub fn left(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let sql = "SELECT DISTINCT turns.id FROM facts JOIN turns ON turns.id = facts.turn
+        WHERE turns.thread = ?1 AND turns.status NOT IN ('queued', 'running')";
+    let cut: Vec<TurnId> = tx.all(sql, [thread], |row| row.get(0))?;
+    cut.into_iter().try_for_each(|turn| give_back(tx, turn))
+}
+
 /// What a turn could not tell waits again, longer each time.
 pub fn give_back(tx: &mut Tx, turn: TurnId) -> Result<()> {
     let tries = tx.one::<i64>("SELECT coalesce(max(tries), 0) FROM facts WHERE turn = ?1", [turn])?.unwrap_or_default();

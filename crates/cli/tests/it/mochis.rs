@@ -272,7 +272,9 @@ async fn a_mochi_that_spent_its_budget_wakes_no_more_and_still_answers() {
     config["dailyBudgetUsd"] = json!(0.5);
     let revision = snapshot(&core).await.profiles[0].revision;
     core.ask::<Configure>(json!({ "agentId": id, "expectedRevision": revision, "config": config })).await;
-    let spent = "UPDATE turns SET data = json_set(data, '$.usage.costUsdEquivalent', 2.0)";
+    // Its agent says what it used and not what that costs: the public price does.
+    let spent = "UPDATE turns SET data = json_set(json_remove(data, '$.usage.costUsdEquivalent'),
+                   '$.usage.outputTokens', 1000000, '$.execution.effectiveModel', 'claude-opus-5-5')";
     let mut core = back_later(core, &folder, spent).await;
     core.subscribe(thread).await;
 

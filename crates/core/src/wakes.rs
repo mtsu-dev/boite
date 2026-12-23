@@ -6,7 +6,7 @@
 
 use crate::{
     error::{Error, Result, log},
-    letters,
+    letters, mochis,
     router::Routes,
     store::{Db, Tx},
     talk, team, turns,
@@ -79,6 +79,9 @@ pub fn read(tx: &mut Tx, id: ThreadId) -> Result<Option<Turn>> {
     let ended = waiting(tx, id)?;
     let thread = tx.get::<Thread>(id)?;
     if ended.is_empty() || thread.retry.is_some() || !turns::is_free(tx, id)? {
+        return Ok(None);
+    }
+    if mochis::holds(tx, id, mochis::Source::Background)? {
         return Ok(None);
     }
     letters::deliver(tx, &thread, &ended)?;

@@ -237,6 +237,7 @@ pub fn configure(tx: &mut Tx, root: ThreadId, mut asked: Config) -> Result<()> {
     if asked.profiles.len() > PROFILES {
         refuse!("config: expected enabled, paused and up to {PROFILES} profiles");
     }
+    let before = Config::of(tx, root)?;
     for profile in &asked.profiles {
         let id = &profile.id;
         let known = |letter: char| letter.is_ascii_alphanumeric() || letter == '_' || letter == '-';
@@ -246,12 +247,14 @@ pub fn configure(tx: &mut Tx, root: ThreadId, mut asked: Config) -> Result<()> {
         if id == OWNER_DEFAULT {
             refuse!("profile.id: {OWNER_DEFAULT} is reserved for historical subagents; expected another id");
         }
-        check(tx, profile)?;
+        // One that is there already stays, whatever became of its model.
+        if !before.profiles.contains(profile) {
+            check(tx, profile)?;
+        }
     }
     if asked.profiles.iter().map(|profile| &profile.id).collect::<HashSet<_>>().len() != asked.profiles.len() {
         refuse!("profile.id: expected unique ids");
     }
-    let before = Config::of(tx, root)?;
     (asked.paused_by, asked.paused_at) = match (asked.paused, before.paused) {
         (false, _) => (None, None),
         (true, true) => (before.paused_by, before.paused_at),

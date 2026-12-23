@@ -1,25 +1,21 @@
 //! What a mochi does regularly. A routine that is due is a [fact](super::wakes) like another, whose text is its prompt.
 
-use super::{
-    Mochi, apart, called, checks,
-    facts::{self, Fact},
-    pass, schedule, settings, wakes,
-    words::text,
-};
+mod due;
+
+pub use due::{came_to, due, ended, looked, run};
+
+use super::{Mochi, apart, called, schedule, settings, words::text};
 use crate::{
     Caller,
     error::{Error, Result, refuse},
     store::{Db, Row, Tx},
-    threads,
     timers::{self, Timer},
-    turns,
 };
 use api::{
-    MochiId, Removed, RoutineId, Time, TurnId,
-    mochis::{Began, Who},
-    routines::{Builtin, Outcome, Routine, RoutineParams, RunParams, SaveParams, Schedule},
+    MochiId, Removed, RoutineId, Time,
+    mochis::Who,
+    routines::{Builtin, Routine, RoutineParams, SaveParams, Schedule},
     threads::{PermissionMode, Thread},
-    turns::{Turn, TurnStatus},
 };
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -219,7 +215,7 @@ pub fn morning(tx: &mut Tx, mochi: MochiId, time: Option<&str>) -> Result<()> {
     save(tx, SaveParams { id: None, expected_revision: None, thread_id: None, value }).map(drop)
 }
 
-fn brief(db: &Db, mochi: MochiId) -> Result<Option<Routine>> {
+pub fn brief(db: &Db, mochi: MochiId) -> Result<Option<Routine>> {
     Ok(of(db, mochi)?.into_iter().find(|routine| routine.builtin == Some(Builtin::Morning)))
 }
 
@@ -242,10 +238,6 @@ pub fn move_brief(tx: &mut Tx, mochi: MochiId, time: Option<&str>) -> Result<()>
     }
     let Value::Object(value) = value else { return Ok(()) };
     save(tx, SaveParams { id: Some(routine.id), expected_revision: None, thread_id: None, value }).map(drop)
-}
-
-pub fn has_brief(db: &Db, mochi: MochiId, besides: TurnId) -> Result<bool> {
-    Ok(brief(db, mochi)?.is_some_and(|routine| routine.enabled && routine.last_turn_id != Some(besides)))
 }
 
 pub fn remove(tx: &mut Tx, asked: RoutineParams) -> Result<Removed> {
@@ -271,119 +263,4 @@ pub fn forget(tx: &mut Tx, routine: &Routine) -> Result<()> {
     tx.remove::<Routine>(routine.id)?;
     tx.mochis_changed();
     if routine.builtin.is_some() { settings::changed(tx, routine.agent_id) } else { Ok(()) }
-}
-
-/// Now, because its person asks: neither a pause nor a budget holds it.
-pub fn run(tx: &mut Tx, asked: RunParams) -> Result<Began> {
-    if let Some(turn_id) = turns::made::<TurnId>(tx, Some(&asked.request_id))? {
-        return Ok(Began { turn_id });
-    }
-    let routine = tx.get::<Routine>(asked.routine_id)?;
-    let mochi = tx.get::<Mochi>(routine.agent_id)?;
-    let turn_id = if routine.apart == Some(true) {
-        if still_runs(tx, &routine)? {
-            refuse!("routine: a pass of {} still runs; run it again once it ends", routine.name);
-        }
-        let ready = pass::ready(tx, &mochi)?;
-        apart::begin(tx, &mochi, &routine, None, ready)?.id
-    } else {
-        if threads::is_busy(tx, mochi.thread())? {
-            refuse!("{} is at work; run the routine once it is free", mochi.name());
-        }
-        wakes::begin(tx, &mochi, Some(&routine))?
-    };
-    turns::remember(tx, Some(&asked.request_id), turn_id)?;
-    Ok(Began { turn_id })
-}
-
-/// Its moment came: the next one is set first, whatever becomes of this one.
-pub fn due(tx: &mut Tx, id: RoutineId) -> Result<()> {
-    let Some(before) = tx.find::<Routine>(id)? else { return Ok(()) };
-    if is_spent(&before) {
-        return forget(tx, &before);
-    }
-    if !before.enabled || before.next_at.is_none() {
-        return Ok(());
-    }
-    let now = tx.now;
-    let routine = tx.edit(id, |routine: &mut Routine| {
-        routine.last_scheduled_at = routine.next_at;
-        routine.next_at = schedule::next(&routine.schedule, now);
-    })?;
-    arm(tx, &routine)?;
-    if still_runs(tx, &routine)? {
-        return Ok(());
-    }
-    let mochi = tx.get::<Mochi>(routine.agent_id)?;
-    if !wakes::is_awake(tx, &mochi)? || wakes::is_spent(tx, &mochi, tx.now)? {
-        return came_to(tx, id, Outcome::Skipped);
-    }
-    if routine.check.is_some() {
-        tx.then(move |app| drop(tokio::spawn(checks::look(app, id))));
-        return Ok(());
-    }
-    if routine.apart == Some(true) {
-        return apart::due(tx, &mochi, &routine, None);
-    }
-    let hint = quiet_run_hint(&mochi, &routine);
-    wake(tx, &routine, format!("{}{hint}", routine.prompt), false)
-}
-
-fn still_runs(db: &Db, routine: &Routine) -> Result<bool> {
-    let last = routine.last_turn_id.map(|turn| db.find::<Turn>(turn)).transpose()?.flatten();
-    Ok(last.is_some_and(|turn| matches!(turn.status, TurnStatus::Queued | TurnStatus::Running)))
-}
-
-fn wake(tx: &mut Tx, routine: &Routine, text: String, needs: bool) -> Result<()> {
-    facts::tell(tx, routine.agent_id, Fact { key: key(routine.id), text, needs, ..Fact::default() })
-}
-
-pub fn came_to(tx: &mut Tx, id: RoutineId, outcome: Outcome) -> Result<()> {
-    tx.edit(id, |routine: &mut Routine| routine.last_outcome = Some(outcome)).map(drop)
-}
-
-/// The check of a routine is over: it printed nothing new, or something to wake for.
-pub fn looked(tx: &mut Tx, id: RoutineId, found: &checks::Found) -> Result<()> {
-    let Some(routine) = tx.find::<Routine>(id)? else { return Ok(()) };
-    let Some(command) = &routine.check else { return Ok(()) };
-    // What stopped printing is news again the day it prints the same.
-    tx.edit(id, |routine: &mut Routine| routine.check_seen = found.print.clone())?;
-    if found.print.is_none() || found.print == routine.check_seen {
-        return came_to(tx, id, Outcome::Nothing);
-    }
-    if routine.apart == Some(true) && !found.failed {
-        let mochi = tx.get::<Mochi>(routine.agent_id)?;
-        return apart::due(tx, &mochi, &routine, Some(found));
-    }
-    let text = checks::prompt(&routine.prompt, command, found);
-    wake(tx, &routine, text, found.failed)
-}
-
-pub fn ended(tx: &mut Tx, mochi: MochiId, turn: TurnId, outcome: Outcome) -> Result<()> {
-    let Some(routine) = of(tx, mochi)?.into_iter().find(|routine| routine.last_turn_id == Some(turn)) else {
-        return Ok(());
-    };
-    tx.edit(routine.id, |routine: &mut Routine| {
-        routine.last_outcome = Some(outcome);
-        let quiet = routine.quiet_run.unwrap_or_default() + 1;
-        routine.quiet_run = (outcome == Outcome::Quiet).then_some(quiet);
-        if outcome == Outcome::Error {
-            routine.check_seen = None;
-        }
-    })
-    .map(drop)
-}
-
-/// A mochi that wakes for nothing again and again is told of a cheaper way.
-fn quiet_run_hint(mochi: &Mochi, routine: &Routine) -> String {
-    let Some(times @ 3..) = routine.quiet_run else { return String::new() };
-    let how = if has_full_access(mochi.profile.own.selection.permission_mode) {
-        let command = format!(r#"boite mochi schedule '{{"id":"{}","check":"<command>"}}'"#, routine.id);
-        format!("Add one with {command}; the rest of the routine stays as it is.")
-    } else {
-        "Your thread asks before commands, so ask the user to add one in the routine's editor.".into()
-    };
-    format!(
-        "\n\nBoite: this routine ended in [quiet] its last {times} times. If it only watches for something, give it a check: a command that prints only what should wake you and nothing when all is as before, so a time with nothing new costs no turn. {how}"
-    )
 }

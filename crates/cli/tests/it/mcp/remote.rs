@@ -139,6 +139,9 @@ async fn an_outside_agent_wakes_a_mochi_once_and_is_told_of_its_reply() {
     let closed = core.ask::<remote::Save>(change.clone()).await;
     assert!(closed.token.is_none() && closed.access.notify.has_header);
     assert_eq!(bot.say(json!({})).await.0, 404);
+    let late = core.refused::<remote::Save>(change.clone()).await.data;
+    let now = json!({ "kind": "remote", "id": access.id, "expectedRevision": closed.access.revision });
+    assert_eq!(late, Some(now), "another window saved it since");
     change["expectedRevision"] = json!(closed.access.revision);
     change["value"]["enabled"] = json!(true);
     // A name that leads into a private network is not one of the internet.

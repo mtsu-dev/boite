@@ -44,6 +44,7 @@ mod merges;
 mod mochis;
 #[cfg(unix)]
 mod mochis_cards;
+mod mochis_held;
 #[cfg(unix)]
 mod mochis_passes;
 #[cfg(unix)]

@@ -183,7 +183,7 @@ async fn a_brief_is_prepared_apart_and_said_by_the_mochi() {
     core.ask::<api::notebooks::AddItem>(json!({ "agentId": id, "text": "Order toner", "waits": "user" })).await;
     let found = routine(&core, id, json!({ "kind": "interval", "everyMinutes": 60 }), "/say The ink is low.").await;
     let turn = core.ask::<Run>(run(&found, "one")).await.turn_id;
-    core.finished(turn).await;
+    assert_eq!(core.finished(turn).await.execution.defer_notification, Some(true), "it waits for the brief");
     core.ask::<api::threads::MarkRead>(json!({ "threadId": thread })).await;
 
     core.call::<api::threads::Unsubscribe>(ThreadParams { thread_id: thread }).await;

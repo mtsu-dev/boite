@@ -14,7 +14,7 @@ pub mod updates;
 use crate::{
     App, accounts,
     error::{Error, Result, log, refuse},
-    policy,
+    mochis, policy,
     router::{Ctx, Routes},
     shared::{Shared, Turnstile},
     store::{Db, Tx},
@@ -142,7 +142,13 @@ pub fn routes(routes: &mut Routes) {
 async fn reloaded(ctx: Ctx, change: impl FnOnce(&mut Tx) -> Result<()> + Send + 'static) -> Result<Listing> {
     spawn_blocking(move || {
         ctx.app.write(change)?;
-        reload(ctx.app)
+        let listing = reload(ctx.app)?;
+        // Those that run on one that is back go on.
+        ctx.app.write(|tx| {
+            tx.mochis_changed();
+            mochis::consider_all(tx)
+        })?;
+        Ok(listing)
     })
     .await?
 }
@@ -349,6 +355,16 @@ impl Provider {
     fn allowed(&self) -> Result<()> {
         let rules = policy::read();
         rules.agent(&self.id).map_or(Ok(()), |rule| Err(rules.refusal_of(&self.name, rule)))
+    }
+
+    /// Whether the person, or who runs this machine, wants nothing of it now.
+    pub fn is_off(&self) -> bool {
+        self.is_on().is_err()
+    }
+
+    /// Whether who runs this machine wants nothing of it.
+    pub fn is_blocked(&self) -> bool {
+        self.allowed().is_err()
     }
 
     fn is_on(&self) -> Result<()> {

@@ -108,7 +108,7 @@ async fn mochis_become_one_that_does_what_they_did_and_come_back_as_they_were() 
     let plan = planned(&core, &[ops, docs]).await;
     let names: Vec<_> = plan.notebooks.iter().map(|notebook| notebook.name.as_str()).collect();
     assert_eq!(names, ["ops", "docs", "ops-deploy", "docs-deploy"]);
-    assert_eq!((plan.routines, plan.threads, plan.budget_usd, plan.problems.len()), (1, 2, Some(5.0), 0), "{plan:?}");
+    assert_eq!((plan.routines, plan.threads, plan.budget_usd, plan.problems.len()), (3, 2, Some(5.0), 0), "{plan:?}");
 
     let merged = merge(&core, &[ops, docs], "Atelier").await;
     assert_eq!(merge(&core, &[ops, docs], "Atelier").await, merged, "a request makes one");
@@ -120,8 +120,10 @@ async fn mochis_become_one_that_does_what_they_did_and_come_back_as_they_were() 
     let strict = json!({ "alone": ["read"], "ask": ["push", "merge", "commit"], "never": [] });
     assert_eq!(json!(one.rights), strict, "it does alone what each of them did alone");
     assert!(before.profiles.iter().all(|old| own(&shown, old.id).own.status == Standing::Archived));
-    let copy = shown.routines.iter().find(|routine| routine.agent_id == id).unwrap();
-    assert_eq!((copy.name.as_str(), copy.prompt.as_str()), ("Docs: Look", look.prompt.as_str()));
+    let copies: Vec<_> = shown.routines.iter().filter(|routine| routine.agent_id == id).collect();
+    assert!(copies.iter().any(|copy| copy.name == "Docs: Look" && copy.prompt == look.prompt && copy.enabled));
+    let briefs = copies.iter().filter(|copy| copy.builtin.is_some() && copy.enabled);
+    assert_eq!((copies.len(), briefs.count()), (3, 1), "one morning brief is enough");
     assert!(shown.watches.iter().any(|watch| watch.agent_id == id && watch.thread_id == seen.id));
     let kept = shown.entrusted.iter().find(|entrusted| entrusted.thread_id == given.id).unwrap();
     assert_eq!((kept.agent_id, kept.objective.as_str()), (id, "Keep it tidy"));
@@ -285,8 +287,8 @@ async fn each_domain_has_a_card_that_rewrites_only_what_it_shows() {
     assert_eq!((first.entry.name.as_str(), &first.entry.parts[..]), ("Ops", &["ops-2".to_string()][..]));
     assert_eq!(first.instructions, "/slow 0\nWatch the printer.");
     assert!(first.rules.as_ref().unwrap().ends_with(rules("Ops").trim_end()), "whole, over two notebooks");
-    assert_eq!((first.entry.routine_ids.len(), second.entry.routine_ids.len()), (1, 0));
-    assert_ne!(first.entry.routine_ids[0], look.id.to_string());
+    assert_eq!((first.entry.routine_ids.len(), second.entry.routine_ids.len()), (2, 1));
+    assert!(!first.entry.routine_ids.contains(&look.id.to_string()), "they are copies");
 
     let whole = [book("ops"), book("ops-2")];
     core.ask::<domains::Save>(card(id, first, json!({}))).await;
@@ -299,7 +301,9 @@ async fn each_domain_has_a_card_that_rewrites_only_what_it_shows() {
 
     let reason = async |params: Value| core.refused::<domains::Save>(params).await.data.unwrap()["reason"].clone();
     assert_eq!(reason(card(id, first, json!({}))).await, "changed");
-    assert_eq!(reason(card(id, &saved, json!({ "rules": "x".repeat(70_000) }))).await, "full");
+    let long = card(id, &saved, json!({ "rules": "x".repeat(70_000) }));
+    let full = core.refused::<domains::Save>(long).await.data.unwrap();
+    assert!(full["reason"] == "full" && full["characters"].as_u64() > full["max"].as_u64(), "{full}");
     core.ask::<Write>(json!({ "agentId": id, "name": "ops", "text": "The code changed" })).await;
     assert_eq!(reason(card(id, &saved, json!({}))).await, "changed", "it noted something there itself");
     write(&path, "notebooks/docs.md", "# docs\n\nAll of it again.\n");
@@ -307,7 +311,9 @@ async fn each_domain_has_a_card_that_rewrites_only_what_it_shows() {
     assert_eq!(docs.problem, Some(Problem::Shape));
     assert_eq!(reason(card(id, &docs, json!({}))).await, "shape");
     fs::remove_file(path.join("notebooks/docs.md")).unwrap();
-    assert_eq!(cards(&core, id).await[1].problem, Some(Problem::Missing));
+    let docs = cards(&core, id).await.remove(1);
+    assert_eq!(docs.problem, Some(Problem::Missing));
+    assert_eq!(reason(card(id, &docs, json!({}))).await, "missing");
 
     // One merged before the list was kept: the same cards, from its instructions.
     let kept = cards(&core, id).await;

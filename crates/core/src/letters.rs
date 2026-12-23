@@ -116,6 +116,11 @@ pub fn withdraw(tx: &mut Tx, id: &str, why: &str) -> Result<()> {
     tx.execute(sql, (id, why)).map(drop)
 }
 
+/// Those that nobody read yet.
+pub fn waiting(db: &Db, reader: ThreadId) -> Result<Vec<Letter>> {
+    all(db, "WHERE reader = ?1 AND status = 'queued'", [reader])
+}
+
 pub fn waits(db: &Db, reader: ThreadId) -> Result<bool> {
     Ok(db.one::<i64>("SELECT 1 FROM letters WHERE reader = ?1 AND status = 'queued' LIMIT 1", [reader])?.is_some())
 }

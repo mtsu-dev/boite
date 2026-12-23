@@ -44,3 +44,40 @@ pub fn unfold(parcel: &mut Parcel, folder: &Path) -> Result<()> {
     parcel.v = 2;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// What a Boite wrote before folders moved whole.
+    fn old(brain: Value) -> Parcel {
+        let agent =
+            json!({ "providerId": "echo", "model": null, "effort": null, "speed": null, "permissionMode": "default" });
+        let profile = json!({ "id": api::MochiId::new(), "name": "Ada", "domain": "", "instructions": "", "avatar": "",
+            "status": "active", "selection": agent });
+        serde_json::from_value(json!({ "v": 1, "requestId": "mov_1", "from": { "coreId": "core_1", "name": "attic" },
+            "profile": profile, "settings": null, "brain": brain, "routines": [], "facts": [],
+            "history": { "messages": [], "omitted": 0 } }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_parcel_of_an_older_boite_is_one_of_today_and_back() {
+        let folder = std::env::temp_dir().join(format!("boite-plain-{}", std::process::id()));
+        let texts = json!({ "AGENTS.md": "Be brief.\n", "MEMORY.md": "" });
+        let mut parcel = old(texts.clone());
+        unfold(&mut parcel, &folder).unwrap();
+        let tree = parcel.tree.clone().unwrap();
+        assert_eq!((parcel.v, parcel.brain.len(), tree.files, tree.bytes), (2, 0, 2, 10));
+        let list = Manifest::read(&fs::read(folder.join(&tree.manifest)).unwrap(), "linux").unwrap();
+        let blobs = list.files.iter().map(|(.., sha)| (sha.clone(), fs::read(folder.join(sha)).unwrap())).collect();
+        fold(&mut parcel, &Packed { manifest: list, print: tree.manifest, blobs }).unwrap();
+        assert_eq!((parcel.v, parcel.tree, Value::Object(parcel.brain)), (1, None, texts));
+
+        for brain in [json!({ "../MEMORY.md": "" }), json!({ "MEMORY.md": 1 })] {
+            assert!(unfold(&mut old(brain), &folder).is_err());
+        }
+        fs::remove_dir_all(&folder).unwrap();
+    }
+}

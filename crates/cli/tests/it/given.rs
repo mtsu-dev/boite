@@ -1,7 +1,7 @@
 //! The conversations that a mochi answers for: those a person gives it, and those on its desk.
 
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, words},
     mochis::{back_later, born, count, snapshot, until, woken},
     team::alone,
 };
@@ -30,8 +30,9 @@ impl Core {
         self.reply(&asked, text).await;
     }
 
-    async fn goal(&mut self, wanted: impl Fn(&Value) -> bool) {
-        self.hear::<ActivityChanged>(|event| wanted(&json!(event.activity)["goal"])).await;
+    async fn goal(&mut self, of: ThreadId, wanted: impl Fn(&Value) -> bool) {
+        let is_it = |event: &ActivityChanged| event.thread_id == of && wanted(&json!(event.activity)["goal"]);
+        self.hear(is_it).await;
     }
 
     /// How a conversation stands on the desk of a mochi.
@@ -42,7 +43,7 @@ impl Core {
     /// What Boite wrote in a conversation.
     async fn lines(&self, thread: ThreadId) -> Vec<String> {
         let said = self.messages(thread).await.into_iter().filter(|message| message.head.role == Role::System);
-        said.map(|message| crate::core::words(&message.parts)).collect()
+        said.map(|message| words(&message.parts)).collect()
     }
 }
 
@@ -61,9 +62,6 @@ async fn what_is_given_to_a_mochi_goes_on_as_it_would_and_comes_back_to_it() {
     core.answers("Which printer?\n[BOITE_GOAL_BLOCKED]").await;
     let (_, told) = woken(&mut core, own, Operation::Event).await;
     assert!(told.contains("goal blocked") && told.contains("Which printer?"), "{told}");
-    let read = core.messages(given).await.iter().map(|message| crate::core::words(&message.parts)).collect::<String>();
-    assert_eq!(read.matches("their agent Pixel (the printer)").count(), 1, "it is told once: {read}");
-    assert!(read.contains("Watch the printer."), "{read}");
     assert_eq!(snapshot(&core).await.entrusted.len(), 1, "it may go on");
 
     core.prompt(given, "The one in the hall.").await;
@@ -72,6 +70,17 @@ async fn what_is_given_to_a_mochi_goes_on_as_it_would_and_comes_back_to_it() {
     assert!(told.contains("goal done") && told.contains("All pages are out."), "{told}");
     assert!(snapshot(&core).await.entrusted.is_empty());
     assert_eq!(core.desk(given).await, None, "it is over");
+
+    // Its agent, which says what it hears, is told once whose work it does.
+    let repeats = core.thread(&folder).await.id;
+    core.give(repeats, Some(id), "Count the trays.").await;
+    for _ in 0..2 {
+        core.hear::<Finished>(|ended| ended.0.thread_id == repeats).await;
+    }
+    core.give(repeats, None, "").await;
+    let read = core.messages(repeats).await.iter().map(|message| words(&message.parts)).collect::<String>();
+    assert_eq!(read.matches("their agent Pixel (the printer)").count(), 1, "{read}");
+    assert!(read.contains("Watch the printer."), "{read}");
     core.stop().await;
 }
 
@@ -86,7 +95,7 @@ async fn what_is_taken_back_leaves_the_desk_as_it_was() {
     core.give(plain, Some(id), ASKS).await;
     core.answers("not yet").await;
     assert!(core.give(plain, None, "").await.is_none());
-    core.goal(Value::is_null).await;
+    core.goal(plain, Value::is_null).await;
     assert_eq!(core.desk(plain).await, None);
 
     // Its person had put this one there, and leaves it there.
@@ -103,7 +112,7 @@ async fn what_is_taken_back_leaves_the_desk_as_it_was() {
     // What fails is said, wakes nobody, and may go on.
     let fails = core.thread(&folder).await.id;
     core.give(fails, Some(id), "/fail No paper.").await;
-    core.goal(|goal| goal["status"] == "paused").await;
+    core.goal(fails, |goal| goal["status"] == "paused").await;
     let said = core.lines(own).await.pop().unwrap();
     assert!(said.starts_with(&format!("Entrusted thread {fails}")) && said.ends_with("goal stopped."), "{said}");
     assert_eq!(snapshot(&core).await.entrusted.len(), 1);
@@ -131,8 +140,9 @@ async fn a_desk_waits_for_a_conversation_to_come_to_rest() {
     let mut core = back_later(core, &folder, LATER).await;
     core.subscribe(own).await;
     until(&mut core, |shown| shown.status[0].today.wakes == 1).await;
-    let told = core.messages(own).await.iter().map(|message| crate::core::words(&message.parts)).collect::<String>();
-    assert!(told.contains("The last draft.") && !told.contains("The first draft."), "{told}");
+    let told = core.messages(own).await.iter().map(|message| words(&message.parts)).collect::<String>();
+    let last = |draft: &str| told.contains(&format!("Its final answer: \"{draft}\""));
+    assert!(last("The last draft.") && !last("The first draft."), "{told}");
     core.stop().await;
 }
 
@@ -148,16 +158,15 @@ async fn a_mochi_writes_to_what_it_leads() {
     core.ask::<api::talk::Configure>(json!({ "threadId": other.id, "config": off })).await;
     core.prompt(own, &format!("/run boite send {} 'Then print again.'", other.id)).await;
     core.hear::<Finished>(|ended| ended.0.thread_id == other.id).await;
-    let read =
-        core.messages(other.id).await.iter().map(|message| crate::core::words(&message.parts)).collect::<String>();
+    let read = core.messages(other.id).await.iter().map(|message| words(&message.parts)).collect::<String>();
     assert!(read.contains("These come from a mochi of the user's") && read.contains("Then print again."), "{read}");
     let shown = serde_json::from_value::<Thread>(core.open(other.id).await).unwrap();
     assert!(!shown.archived);
 
-    core.ask::<PutOnDesk>(json!({ "agentId": id, "watchThreadId": other.id, "watched": false })).await;
-    core.turn(own, &format!("/run boite send {} 'And again.'", other.id)).await;
-    let read =
-        core.messages(other.id).await.iter().map(|message| crate::core::words(&message.parts)).collect::<String>();
-    assert!(!read.contains("And again."), "it is no longer its to lead: {read}");
+    // Another mochi is not its to lead.
+    let (_, ada) = born(&mut core, &folder, "Ada").await;
+    core.ask::<api::talk::Configure>(json!({ "threadId": ada, "config": off })).await;
+    let said = core.answer(own, &format!("/run boite send {ada} Print")).await;
+    assert!(said.contains("coordination is disabled"), "{said}");
     core.stop().await;
 }

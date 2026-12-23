@@ -242,6 +242,7 @@ async fn link(ctx: Ctx, thread: ThreadId, address: &Address) -> Result<LinkedPul
         pulls.links.push(found.clone());
         pulls.put(tx, thread)?;
         tx.emit(&LinksChanged { thread_id: thread, pull_requests: ordered(pulls.links) });
+        mochis::pull_moved(tx, thread)?;
         Ok(found)
     })
 }

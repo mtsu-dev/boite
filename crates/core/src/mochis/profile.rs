@@ -22,6 +22,7 @@ use api::{
         SaveParams, Selection, Session, Standing,
     },
     providers::Model,
+    team::Profile as Route,
     threads::{ArchiveParams, PermissionMode, Thread, TitleSource, UpdateParams},
 };
 use serde_json::{Map, Value, json};
@@ -146,7 +147,9 @@ fn rights(rights: Option<Rights>) -> Result<Option<Rights>> {
 
 /// A model its account offers. One that a mochi already runs on is kept, whatever became of it.
 fn runnable(tx: &Tx, wanted: Selection, before: Option<&Selection>) -> Result<Selection> {
-    if before == Some(&wanted) {
+    let is_kept =
+        |before: &Selection| *before == Selection { permission_mode: before.permission_mode, ..wanted.clone() };
+    if before.is_some_and(is_kept) {
         return Ok(wanted);
     }
     let provider = tx.app.providers.get(&wanted.provider_id)?;
@@ -163,8 +166,14 @@ fn runnable(tx: &Tx, wanted: Selection, before: Option<&Selection>) -> Result<Se
         let known = offered.iter().map(|model| model.id.as_str()).collect::<Vec<_>>().join(", ");
         refuse!("selection.model: {} offers {known}", provider.name);
     };
-    let is_level = |wanted: &String| effort.iter().flat_map(|known| &known.levels).any(|level| level.id == *wanted);
-    Ok(Selection { model: Some(id.clone()), effort: wanted.effort.filter(is_level), ..wanted })
+    let levels = effort.iter().flat_map(|known| &known.levels).map(|level| &*level.id).collect::<Vec<_>>();
+    if let Some(effort) = &wanted.effort
+        && !levels.contains(&effort.as_str())
+    {
+        let why = format!("selection.effort: {id} does not offer this reasoning effort");
+        return Err(Error::Because(why, json!({ "model": id, "effort": effort, "expected": levels })));
+    }
+    Ok(Selection { model: Some(id.clone()), ..wanted })
 }
 
 /// What a mochi runs on, of what the agents of this machine have.
@@ -311,7 +320,8 @@ pub fn checked_config(tx: &Tx, mochi: &Mochi, mut config: Config) -> Result<Conf
         if !is_granted(tx, mochi.profile.id, selection.account_id)? {
             refuse!("route.accountId: account is not granted to this mochi");
         }
-        if !before.allowed_routes.contains(route) {
+        let is_kept = |kept: &Route| *kept == Route { name: kept.name.clone(), ..route.clone() };
+        if !before.allowed_routes.iter().any(is_kept) {
             runnable(tx, selection, None)?;
         }
     }

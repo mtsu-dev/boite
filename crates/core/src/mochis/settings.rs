@@ -172,7 +172,12 @@ fn word(key: Key) -> String {
 }
 
 fn read_as<T: DeserializeOwned>(key: Key, wanted: Value) -> Result<T> {
-    serde_json::from_value(wanted).map_err(|error| Error::Invalid(format!("{}: {error}", word(key))))
+    serde_json::from_value(wanted).map_err(|error| {
+        let why = error.to_string();
+        let what = why.rsplit_once("expected ").map_or(why.as_str(), |(_, what)| what);
+        let what = if what == "a boolean" { "true or false" } else { what };
+        Error::Invalid(format!("{}: expected {what}", word(key)))
+    })
 }
 
 fn brief_time(wanted: &Value) -> Result<Option<String>> {
@@ -278,7 +283,10 @@ fn asked_on(db: &Db, asked: &ApplyParams) -> Result<Ask> {
     let card = open.into_iter().find(|question| question.id == asked.question_id);
     match card.and_then(|question| question.agent_setting) {
         Some(ask) => Ok(ask),
-        None => refuse!("{} is no open card about a mochi in {}", asked.question_id, asked.thread_id),
+        None => {
+            let why = format!("{} is no open agent setting card of thread {}", asked.question_id, asked.thread_id);
+            Err(Error::Gone(why, json!({ "field": "questionId" })))
+        }
     }
 }
 

@@ -18,7 +18,7 @@ mod session;
 mod stop;
 mod switched;
 
-pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
+pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, take_up_rest, wake};
 pub use begin::{begin_waiting, let_go, pump};
 pub use compact::due as compact_if_full;
 pub use limited::{forget_limits, freed, moved};
@@ -217,6 +217,7 @@ pub fn execution(thread: &Thread) -> Execution {
         effective_model: None,
         operation: None,
         automatic: None,
+        defer_notification: None,
     }
 }
 

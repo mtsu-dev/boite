@@ -23,7 +23,7 @@ pub use notices::GUIDE;
 
 use crate::{
     error::{Error, Result},
-    messages,
+    messages, mochis,
     router::Routes,
     store::{Db, Row, Tx},
     team, turns,
@@ -160,7 +160,8 @@ pub fn news(tx: &mut Tx, root: ThreadId) -> Result<Option<(String, String)>> {
     for mut run in tx.rows::<Run>(runs, [root])? {
         let Some(news) = notices::news(&run) else { continue };
         let Thread { archived, retry, .. } = tx.get(root)?;
-        if archived || retry.is_some() || team::paused(tx, root)?.is_some() {
+        let is_away = archived || retry.is_some() || team::paused(tx, root)?.is_some();
+        if is_away || mochis::holds(tx, root, mochis::Source::Team)? {
             return Ok(None);
         }
         let said = notices::tell(&mut run, news);

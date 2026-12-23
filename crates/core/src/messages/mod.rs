@@ -260,6 +260,14 @@ pub fn calls(db: &Db, message: i64) -> Result<Vec<(usize, Tool)>> {
     found.into_iter().map(|(index, head)| Ok((index as usize, serde_json::from_str(&head)?))).collect()
 }
 
+/// The last call of a turn that has yet to end.
+pub fn at_work(db: &Db, turn: TurnId) -> Result<Option<Tool>> {
+    let sql = "SELECT head FROM messages JOIN parts ON message = messages.seq
+        WHERE turn = ?1 AND head ->> 'type' = 'tool' AND head ->> 'status' = 'running'
+        ORDER BY messages.seq DESC, idx DESC LIMIT 1";
+    Ok(db.one::<String>(sql, [turn])?.map(|head| serde_json::from_str(&head)).transpose()?)
+}
+
 /// Every call of a conversation that did what it was for, whole.
 pub fn done(db: &Db, thread: ThreadId) -> Result<Vec<Tool>> {
     whole_calls(db, "thread = ?1 AND head ->> 'status' = 'done'", thread)

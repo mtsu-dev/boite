@@ -65,11 +65,19 @@ fn named(db: &Db, app: &App, typed: &str) -> Result<Member> {
     let fold = |name: &str| name.trim().to_lowercase().replace('-', " ");
     let others = group::others(db, app)?;
     let is_start = |id: &str| typed.len() >= 6 && id.starts_with(typed);
+    let own = group::own_name();
     let is_it = |member: &&Member| fold(&member.card.name) == fold(typed) || is_start(&member.card.core_id);
+    let no = |why: String| Err(Error::Because(format!("agents.move.machine: {why}"), json!({ "field": "machine" })));
     match &others.iter().filter(is_it).collect::<Vec<_>>()[..] {
         [one] => Ok((*one).clone()),
-        [] => refuse!("There is no machine {typed} in this group"),
-        _ => refuse!("Several machines are named {typed}: give the start of the id of one"),
+        [] if is_start(&app.keys.id) || fold(&own) == fold(typed) => no(format!("{own} is this machine")),
+        [] => {
+            let names: Vec<_> = others.iter().map(|member| member.card.name.as_str()).collect();
+            let known =
+                if names.is_empty() { "it has no other".into() } else { format!("it has {}", names.join(", ")) };
+            no(format!("no machine {typed} in this group; {known}"))
+        }
+        several => no(format!("{} machines are named {typed}: give the start of the id of one", several.len())),
     }
 }
 

@@ -260,6 +260,7 @@ async fn remove(ctx: Ctx, Named { account_id }: Named) -> Result<Done> {
     spawn_blocking(move || {
         app.write(|tx| {
             let account = tx.get::<Account>(account_id)?;
+            mochis::part_with(tx, account_id)?;
             let busy = "SELECT 1 FROM turns WHERE (status = 'queued' OR status = 'running')
                         AND data ->> '$.execution.accountId' = ?1 LIMIT 1";
             if tx.one::<i64>(busy, [account_id])?.is_some() {
@@ -268,7 +269,6 @@ async fn remove(ctx: Ctx, Named { account_id }: Named) -> Result<Done> {
                     account.label
                 );
             }
-            mochis::part_with(tx, account_id)?;
             if account.isolation_dir.is_none() {
                 let mut removed: BTreeSet<String> = tx.document(REMOVED)?;
                 removed.insert(account.provider_id);

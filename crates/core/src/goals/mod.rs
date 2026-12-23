@@ -114,6 +114,7 @@ pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
         || council::has_round(tx, id)?
         || background::running(tx, id)?.iter().any(|record| others.contains(&record.task.kind));
     match next(&now, tx.now, free, waits) {
+        Next::Turn(_) if mochis::holds(tx, id, mochis::Source::Goal)? => Ok(()),
         Next::Turn(kind) => start(tx, &thread, now, kind),
         Next::At(at) => timers::set(tx, &Timer::Activity(id), at),
         Next::Nothing => Ok(()),

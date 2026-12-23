@@ -90,6 +90,12 @@ pub fn close(tx: &mut Tx, asked: CloseItemParams) -> Result<Closed> {
     Ok(Closed { item, archive: archive.to_string_lossy().into_owned(), count })
 }
 
+/// The ids of what waits for its person.
+pub fn waiting(folder: &Path) -> Result<Vec<String>> {
+    let items = items(&folder::file(&folder.join(FILE))?);
+    Ok(items.into_iter().filter(|item| item.state == ItemState::WaitsUser).map(|item| item.id).collect())
+}
+
 /// What a session begins with of it: first what is due, then what waits for its person, then for others.
 pub fn section(folder: &Path) -> String {
     let items = match folder::file(&folder.join(FILE)) {

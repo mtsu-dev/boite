@@ -177,7 +177,7 @@ pub fn leave(tx: &mut Tx, asked: LeaveParams) -> Result<Left> {
 fn held(tx: &Tx, mochi: &Mochi) -> Result<(&'static str, &'static str)> {
     Ok(if !wakes::is_awake(tx, mochi)? {
         ("paused", "The mochi is paused.")
-    } else if wakes::is_spent(tx, mochi, tx.now)? {
+    } else if wakes::is_spent(tx, mochi)? {
         ("over-budget", "The mochi spent its daily budget.")
     } else if threads::is_busy(tx, mochi.thread())? {
         ("working", "The mochi is busy.")

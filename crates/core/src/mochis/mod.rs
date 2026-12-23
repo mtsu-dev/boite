@@ -24,6 +24,7 @@ mod folder;
 mod followed;
 mod given;
 mod guide;
+mod held;
 mod household;
 mod memory;
 mod merge;
@@ -34,6 +35,7 @@ mod open;
 mod pass;
 mod pictures;
 mod profile;
+mod quiet;
 mod quotes;
 pub mod remote;
 mod report;
@@ -45,6 +47,7 @@ mod schedule;
 mod session;
 mod settings;
 mod shelf;
+mod state;
 mod task;
 mod tidy;
 mod told;
@@ -56,8 +59,10 @@ pub use alone::said_go;
 pub use cards::declined;
 pub use decisions::{ask as decide, decided};
 pub use desk::{answered, asked, began, pull_moved, silence, wants_permission};
+pub use facts::taken_up;
 pub use given::{End, over as goal_over, put_away};
 pub use guide::{ALL as GUIDE, guide};
+pub use held::{Source, holds};
 pub use household::part_with;
 pub use pass::{GUIDE as PASS, ended as pass_ended, late, refuse_call};
 pub use pictures::put as put_picture;
@@ -67,13 +72,13 @@ pub use routines::due;
 pub use settings::outcome;
 pub use tidy::night;
 pub use told::{before_prompt, compacted};
-pub use wakes::consider;
+pub use wakes::{consider, consider_all};
 
 use household::{Household, household, put_household, root};
 
 use crate::{
     App,
-    error::{Error, Result, refuse},
+    error::{Error, Result, log, refuse},
     router::Routes,
     store::{Db, Row, Tx},
     words,
@@ -233,6 +238,7 @@ pub fn stopped(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 pub fn rested(tx: &mut Tx, turn: &Turn) -> Result<()> {
     match of_thread(tx, turn.thread_id)? {
         Some(mochi) => {
+            state::count(tx, turn)?;
             tidy::rested(tx, &mochi)?;
             wakes::rested(tx, &mochi)
         }
@@ -242,6 +248,12 @@ pub fn rested(tx: &mut Tx, turn: &Turn) -> Result<()> {
 
 /// A conversation changed. It is shown with the mochi whose it is, or whose desk it is on.
 pub fn thread_changed(thread: &Thread, tx: &mut Tx) {
+    if thread.agent_session_id.is_some()
+        && !thread.unread
+        && let Err(error) = state::read(tx, thread.id)
+    {
+        log!("{}: what was read is not counted: {error:?}", thread.id);
+    }
     let on_desk = "SELECT 1 FROM desk WHERE thread = ?1 LIMIT 1";
     if thread.agent_session_id.is_some() || tx.one::<i64>(on_desk, [thread.id]).is_ok_and(|row| row.is_some()) {
         tx.mochis_changed();
