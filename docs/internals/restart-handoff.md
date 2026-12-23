@@ -292,6 +292,8 @@ After a crash, nothing resumes when the previous core wrote its last thread
 event over an hour ago, or when it was stopped on purpose without a handoff
 (`core.shutdown`, `SIGINT`, `POST /shutdown`), which leaves the journal setting
 `auto-continue-stopped`.
+An uncaught error is a crash too: the core logs it as `core.fatal` and leaves at
+once, without the drain that records a stop on purpose (`fatal` in `main.ts`).
 
 Each plan sits in the journal setting `resumes` with the usage limit resumes
 (`threads/resume.ts`; a core that still has the older `auto-continues` or
