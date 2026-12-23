@@ -93,7 +93,9 @@ async fn the_end_of_a_watch_asks_too() {
     let mut core = github.core(&folder).await;
     let project = repository(&core, &folder).await;
     let (asked, back) = (own_branch(&core, &project, "one").await.id, own_branch(&core, &project, "two").await.id);
+    let away = own_branch(&core, &project, "three").await.id;
     github.show(&pull(2, json!({})));
+    github.show(&pull(3, json!({})));
     for archived in [true, false] {
         core.ask::<threads::Archive>(json!({ "threadId": back, "archived": archived })).await;
     }
@@ -107,5 +109,46 @@ async fn the_end_of_a_watch_asks_too() {
     let question = "Every pull request of this thread is now merged or closed. Run `boite thread done`";
     assert!(asked.contains(question), "{asked}");
     assert!(back.contains("- grace closed the pull request") && !back.contains("thread done"), "{back}");
+
+    // Nor is one whose whole project was put away.
+    core.subscribe(away).await;
+    core.ask::<pulls::Watch>(json!({ "threadId": away, "url": url(3) })).await;
+    core.ask::<projects::Archive>(json!({ "projectId": project.id })).await;
+    let mut end = closed();
+    (end["number"], end["url"]) = (3.into(), url(3).into());
+    github.show(&end);
+    news(&core, &folder, away).await;
+    let said = woken(&mut core, away).await;
+    assert!(said.contains("- grace closed the pull request") && !said.contains("thread done"), "{said}");
+    core.stop().await;
+}
+
+/// Its agent may have named the branch itself, or be on none: its folder tells what it has.
+#[tokio::test]
+async fn a_branch_that_the_agent_made_is_looked_at_too() {
+    let folder = Folder::new();
+    let github = GitHub::new(&folder);
+    let mut core = github.core(&folder).await;
+    let project = repository(&core, &folder).await;
+    let (named, loose) = (own_branch(&core, &project, "one").await, own_branch(&core, &project, "two").await);
+    git(named.cwd.as_ref(), &["switch", "-q", "-c", "fix/it"]);
+    git(loose.cwd.as_ref(), &["switch", "-q", "--detach"]);
+    git(loose.cwd.as_ref(), &["commit", "-q", "--allow-empty", "-m", "more"]);
+    let merged = |number: u32, cwd: &str, head: &str| {
+        let tip = git(cwd.as_ref(), &["rev-parse", "HEAD"]).trim().to_string();
+        pull(number, json!({ "headRefName": head, "headRefOid": tip, "state": "MERGED" }))
+    };
+    let own = merged(1, &named.cwd, "fix/it");
+    github.list("branch", std::slice::from_ref(&own));
+    github.show(&merged(2, &loose.cwd, "pushed-as"));
+    for thread in [named.id, loose.id] {
+        core.turn(thread, "work").await;
+    }
+    link(&core, loose.id, 2).await;
+    look(&core, &folder, named.id).await;
+    let said = all_woken(&mut core, [named.id, loose.id]).await;
+    for (said, number) in said.iter().zip([1, 2]) {
+        assert!(said.contains(&format!("is now merged or closed (#{number} merged).")), "{said}");
+    }
     core.stop().await;
 }

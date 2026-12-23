@@ -3,11 +3,11 @@
 //! itself: only a refusal that this machine made for a reason it is sure of ends an association, and only if the owner
 //! said that it may.
 
-use super::{EVERYTHING, Kept, deeds, find, get, watch};
+use super::{EVERYTHING, Kept, deeds, get, watch};
 use crate::{
     App,
     ask::{self, Question},
-    contacts::{copies, flags, reach},
+    contacts::{barred, flags},
     error::{Error, Result, log, refuse},
     protected,
     store::{Db, Tx},
@@ -18,7 +18,7 @@ use agents::Prompt;
 use api::{
     AccountId, RequestId,
     accounts::Account,
-    contacts::{Danger, RevokeParams},
+    contacts::Danger,
     shared::{Actor, Consequence, Deed, Finding, Kind, ReviewConfig, Reviewer, Ruling, Verdict},
 };
 use serde::Deserialize;
@@ -93,7 +93,7 @@ pub fn authority(db: &Db, kept: &Kept) -> Result<Option<String>> {
     if !kept.review.enabled || !kept.is_active(db)? {
         return Ok(None);
     }
-    let since = find(db, &kept.contact)?.map(|known| known.shown.added_at);
+    let since = kept.known(db)?.map(|known| known.shown.added_at);
     let all = json!([kept.review, kept.access, kept.projects, kept.opened, since]);
     Ok(Some(token::hash(serde_json::to_vec(&all)?)))
 }
@@ -255,9 +255,7 @@ fn settle(tx: &mut Tx, batch: &Batch, mut said: Said) -> Result<()> {
     let is_over = said.verdict == Finding::Violation && kept.review.revoke_on_violation == Some(true);
     batch.end(tx, said, if is_over { Consequence::Revoked } else { Consequence::None })?;
     if is_over {
-        let (core_id, project_id) = (kept.contact.clone(), kept.project.clone());
-        copies::bar(tx, &core_id, &project_id)?;
-        reach::close(tx, RevokeParams { core_id, project_id, machine: None })?;
+        barred::bar(tx, &kept.contact, &kept.project)?;
     }
     // Nothing is held back for it: the owner reads the doubt.
     doubt.map_or(Ok(()), |doubt| flags::raise(tx, &kept.contact, Danger::Review, doubt))

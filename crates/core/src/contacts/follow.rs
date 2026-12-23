@@ -3,7 +3,7 @@
 //! then, and a conversation of the one before keeps [its name](super::relay::alias) there.
 
 use super::{
-    Card, Known, find, flags, held,
+    Card, Known, barred, find, flags, held,
     hello::Call,
     invite, keep, link, list, mailboxes, messages, reach, relations, relay,
     requests::{self, Kept},
@@ -270,6 +270,7 @@ fn follow(tx: &mut Tx, old: Known, card: Card, road: Option<String>) -> Result<(
     relations::follow(tx, &way)?;
     flags::follow(tx, &way)?;
     reach::follow(tx, &way)?;
+    barred::follow(tx, &way)?;
     held::follow(tx, &way)?;
     follow_letters(tx, &way, &old.name)?;
     tx.then(move |app| tell::news(app, &to));

@@ -168,7 +168,12 @@ impl Muse {
                     }
                     self.home = text(&told["museHome"]);
                     rpc::notify(out, "initialized", json!({}));
-                    self.enter(out);
+                    if self.session.look {
+                        self.state = State::Shut;
+                        self.rpc.ask(out, "model/list", json!({}), Asked::Models);
+                    } else {
+                        self.enter(out);
+                    }
                 }
                 other => {
                     let other = other.map_or("unknown".into(), |version| version.to_string());
@@ -231,6 +236,7 @@ impl Muse {
                 self.order("userInput/cancel", json!({ "userInputId": prompt }), Asked::Nothing, out);
             }
             (Asked::Hello | Asked::Open, Err(fault)) => self.shut(account::refused(&fault), out),
+            (Asked::Models, Err(fault)) if self.session.look => self.shut(account::refused(&fault), out),
             (Asked::Mode(_) | Asked::Model(_) | Asked::Turn, Err(fault)) => match account::refused(&fault) {
                 lost @ Outcome::Failed { why: Failure::Lost, .. } => self.shut(lost, out),
                 refused => self.over(refused, out),

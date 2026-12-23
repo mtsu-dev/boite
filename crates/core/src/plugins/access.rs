@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     App, Caller,
-    error::{Error, Result, log, refuse},
+    error::{Error, Result, log},
     hub::{Frame, To},
     router::Plugin,
     store::Tx,
@@ -150,6 +150,11 @@ fn is_of_agents(name: &str) -> bool {
     ["BOITE_THREAD_ID", "BOITE_CORE_URL"].contains(&name) || name.starts_with("BOITE_AGENT_")
 }
 
+pub fn is_off(id: &str) -> Error {
+    let text = format!("{id} is turned off. Turn it on in Settings > Plugins first.");
+    Error::Because(text, json!({ "id": id, "enabled": false }))
+}
+
 /// How its programs find the core and what they are. One of the first schema was written for the token of the owner.
 pub fn variables(
     app: &'static App,
@@ -159,7 +164,7 @@ pub fn variables(
 ) -> Result<Variables> {
     let (id, manifest) = (&plugin.manifest.id, &plugin.manifest);
     if chosen.is_off {
-        refuse!("{id} is turned off. Turn it on in Settings > Plugins first.");
+        return Err(is_off(id));
     }
     let mut given = vec![("BOITE_CORE_URL", app.url.clone()), ("BOITE_PLUGIN_ID", id.clone())];
     if manifest.schema == 1 {
@@ -172,6 +177,12 @@ pub fn variables(
     }
     given.extend(asked_by.map(|thread| ("BOITE_CALLER_THREAD_ID", thread.to_string())));
     Ok(cleared().chain(given.into_iter().map(|(name, value)| (name.into(), Some(value)))).collect())
+}
+
+/// What the program of a pool of logins starts with. One of the first schema never had the token of the owner for it.
+pub fn of_pool(app: &'static App, plugin: &Installed, chosen: &Choices) -> Result<Variables> {
+    let given = variables(app, plugin, chosen, None)?;
+    Ok(if plugin.manifest.schema == 1 { without_core() } else { given })
 }
 
 /// What a gateway starts with: it answers agents and never talks to the core.

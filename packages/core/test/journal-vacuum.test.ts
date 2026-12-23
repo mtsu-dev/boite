@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Journal } from '../src/journal.ts';
-import { compactionSteps, compactOnce, ONE_TIME_PASSES, PRUNED_AT } from '../src/journal/retention.ts';
+import { compactionSteps, compactOnce, freePages, ONE_TIME_PASSES, PRUNED_AT } from '../src/journal/retention.ts';
 import { STARTING_FILE, VACUUM_FAILED_FILE, VACUUM_RETRY, vacuumAtStart, vacuumPlan } from '../src/journal/vacuum.ts';
 
 let dir: string;
@@ -90,6 +90,31 @@ test('a new journal starts in incremental auto-vacuum and never needs the VACUUM
     journal.close();
   }
   expect(vacuumPlan(file(), { share: 0, bytes: 0 })).toBeNull();
+});
+
+test('a tick that gives pages back stops at the first page past its time, and keeps what it moved', () => {
+  const journal = new Journal(file());
+  try {
+    const insert = journal.db.query("INSERT INTO events (thread_id, ts, type, version, payload) VALUES (?, 1, 'turn.finished', 1, ?)");
+    const fill = (thread: string, bytes: number): void => journal.db.transaction(() => { for (let n = 0; n < bytes / 4096; n++) insert.run(thread, 'x'.repeat(4000)); })();
+    fill('thr_a', 20 * MiB);
+    fill('thr_b', MiB);
+    journal.deleteThreads(['thr_a']);
+    const free = pragma(journal, 'freelist_count');
+    let moved = 0;
+    expect(freePages(journal.db, () => ++moved === 7)).toBe('more');
+    expect(moved).toBe(7);
+    // Seven pages, and the map pages SQLite drops on its way.
+    expect(free - pragma(journal, 'freelist_count')).toBeGreaterThanOrEqual(7);
+    expect(free - pragma(journal, 'freelist_count')).toBeLessThanOrEqual(9);
+    // Down to what the writes to come reuse, and no further.
+    let ticks = 1;
+    while (freePages(journal.db, () => false) === 'more') ticks++;
+    expect(ticks).toBeGreaterThan(1);
+    expect(pragma(journal, 'freelist_count') * 4096).toBeLessThanOrEqual(16 * MiB);
+    expect(journal.db.query("SELECT COUNT(*) AS n FROM events WHERE thread_id = 'thr_b'").get()).toEqual({ n: 256 });
+    expect(journal.db.query('PRAGMA quick_check').get()).toEqual({ quick_check: 'ok' });
+  } finally { journal.close(); }
 });
 
 test('no VACUUM before the passes finished or under the thresholds, and the journal is left as it was', () => {

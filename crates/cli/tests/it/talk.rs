@@ -8,14 +8,14 @@ use crate::{
     team::{alone, spawn},
 };
 use api::{
-    ThreadId, accounts, branches, composer,
+    ThreadId, accounts, activity, branches, composer,
     letters::{LetterStatus, Origin},
     messages::{Role, Started},
     projects,
     questions::{self, Asked, Question},
     settings, talk,
     threads::{self, ThreadParams, ThreadStatus},
-    turns::{Finished, Operation, Turn, TurnStatus},
+    turns::{self, Finished, Operation, Turn, TurnStatus},
 };
 use serde_json::{Value, json};
 
@@ -458,6 +458,31 @@ async fn a_letter_has_a_conversation_go_on_after_an_error() {
     assert_eq!((next.status, next.execution.operation), (TurnStatus::Done, Some(Operation::Resume)));
     holds(&core.last_words(other).await, &["Your previous turn ended on an error", "there is credit again"]);
     assert_eq!(letters(&core, other).await[0].letter.status, LetterStatus::Delivered);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn letters_wake_a_stopped_conversation_once_a_person_writes() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let is_held = async |core: &Core| core.ask::<talk::Get>(json!({ "threadId": thread })).await.auto_paused;
+    let turn = core.prompt(thread, "/hear").await;
+    core.stop_turn(&turn).await;
+    assert!(is_held(&core).await);
+    // The turn of a loop is no word of that person. What is said in it is.
+    let tick = json!({ "threadId": thread, "loop": { "prompt": "/hear", "intervalMs": 0, "maxIterations": 1 } });
+    core.ask::<activity::SetActivity>(tick).await;
+    let turn = core.hear::<turns::Started>(|_| true).await.0;
+    assert!(is_held(&core).await);
+    core.steer(&turn, "go on").await;
+    assert!(!is_held(&core).await);
+    core.finished(turn.id).await;
+
+    let turn = core.prompt(thread, "/hear").await;
+    core.queue_up(thread, "what waited").await;
+    core.stop_turn(&turn).await;
+    assert!(!is_held(&core).await, "it is said now");
     core.stop().await;
 }
 

@@ -35,6 +35,7 @@ import { NOTEBOOKS, namedMochi } from './notebooks.ts';
 import { ARCHIVE, ARCHIVE_HEADER, today as utcToday } from './open-items.ts';
 import { archivePass, assertPassRunnable, MEMORY_TARGET, parseMemoryAnswer, passAnswer, passChild, passRoute, textOf } from './pass-child.ts';
 import { openBlock, openData, openRules, planOpen, type OpenPlan } from './pass-open.ts';
+import { saidBetween } from './said.ts';
 import type { AgentStore } from './store.ts';
 import { checkUserWords, normalWords, userWordsRule, wordsNote, type Said } from './user-words.ts';
 
@@ -264,10 +265,7 @@ export class NightlyTidy {
 
   /** The day's conversation: the user's messages and the mochi's answers, each cut, the newest kept within `DAY_MAX`. */
   #day(threadId: string, since: number, until: number): Said[] {
-    const rows = this.#core.journal.db.query(`SELECT m.role, m.parts, m.created_at FROM messages m LEFT JOIN turns t ON t.id = m.turn_id
-      WHERE m.thread_id = ? AND m.created_at >= ? AND m.created_at < ? AND m.role IN ('user', 'assistant') AND COALESCE(t.quiet, 0) = 0
-        AND COALESCE(json_extract(t.execution, '$.operation'), '') NOT IN ('compact', 'keepalive')
-      ORDER BY m.created_at DESC, m.rowid DESC LIMIT ${ROWS_MAX}`).all(threadId, since, until) as { role: 'user' | 'assistant'; parts: string; created_at: number }[];
+    const rows = saidBetween(this.#core.journal.db, threadId, since, until, ROWS_MAX);
     const day: Said[] = [];
     let size = 0;
     for (const row of rows) {

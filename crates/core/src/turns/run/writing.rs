@@ -17,6 +17,7 @@ use crate::{
 use api::{
     MessageId, Time,
     messages::{Channel, Delta, Head, MessageState, Part, Role, Text, Thinking, Tool, ToolStatus},
+    threads::Phase,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -70,6 +71,11 @@ impl Run {
     /// Where its answer stands: the message it writes, and how many parts that one has.
     pub fn stands_at(&self) -> Option<(MessageId, usize)> {
         self.writing.as_ref().map(|writing| (writing.id, writing.parts))
+    }
+
+    /// Where its next part would be.
+    pub fn place(&self) -> Option<Place> {
+        self.writing.as_ref().map(|writing| Place { message: writing.message, index: writing.parts })
     }
 
     /// The message of this turn, which starts here if the agent had not said anything yet.
@@ -274,6 +280,14 @@ impl Run {
 
     pub fn is_calling(&self) -> bool {
         self.writing.as_ref().is_some_and(|writing| writing.calls.values().any(|call| call.running.is_some()))
+    }
+
+    /// More comes of a call that runs, which is what it is at then.
+    pub(super) fn calls_on(&mut self, tx: &mut Tx, id: &str) {
+        let call = self.writing.as_ref().and_then(|writing| writing.calls.get(id));
+        if let Some(name) = call.and_then(|call| call.running.as_ref()).map(|tool| tool.name.clone()) {
+            self.is_at(tx, Phase::Tool, Some(&name));
+        }
     }
 
     /// The model writes more of the input of a call. The clients hear it as it comes, the journal once it is whole.

@@ -157,6 +157,18 @@ fn cancel(tx: &mut Tx, AsideParams { thread_id, request_id }: AsideParams) -> Re
     Ok(DONE)
 }
 
+/// Its conversation is put away: nobody waits for the answer any more.
+pub fn put_away(tx: &mut Tx, thread_id: ThreadId) -> Result<()> {
+    let request_id = tx.app.asides.lock().get(&thread_id).map(|aside| aside.request_id.clone());
+    let Some(request_id) = request_id else { return Ok(()) };
+    cancel(tx, AsideParams { thread_id, request_id }).map(drop)
+}
+
+/// Whether an agent is answering one.
+pub fn is_asked(app: &App) -> bool {
+    app.asides.lock().values().any(|aside| aside.said.is_none())
+}
+
 fn fork(tx: &mut Tx, AsideParams { thread_id, request_id }: AsideParams) -> Result<Json<Thread>> {
     let kept = tx
         .app

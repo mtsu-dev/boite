@@ -55,10 +55,22 @@ pub struct ThreadRef {
 }
 
 impl ThreadRef {
+    /// The conversation that has this id where the project is. Letters go to the machine that answers for it.
     #[must_use]
     pub fn new(project: Place, thread_id: End) -> Self {
-        let address = Address { core_id: project.owner_core_id.clone(), thread_id: thread_id.clone() };
+        let is_there = project.owner_core_id == project.core_id;
+        let called = if is_there { None } else { thread_id.through(&project.core_id).ok() };
+        let address =
+            Address { core_id: project.owner_core_id.clone(), thread_id: called.unwrap_or_else(|| thread_id.clone()) };
         Self { project, thread_id, address }
+    }
+
+    /// The one that letters reach by this id, if it can be of the project.
+    #[must_use]
+    pub fn called(project: Place, id: &End) -> Option<Self> {
+        let is_there = project.owner_core_id == project.core_id;
+        let thread_id = if is_there { id.clone() } else { id.on(&project.core_id)? };
+        Some(Self::new(project, thread_id))
     }
 }
 
@@ -316,6 +328,18 @@ pub struct Asked {
     pub params: Option<Value>,
     #[serde(default, skip_serializing_if = "none")]
     pub route: Option<Route>,
+}
+
+impl Asked {
+    /// From which project it comes and for which it is, if it says so.
+    #[must_use]
+    pub fn between(&self) -> Option<Route> {
+        if self.method != "offer" {
+            return self.route.clone();
+        }
+        let [source, target] = self.project.as_ref()?.projects.clone();
+        Some(Route { source, target })
+    }
 }
 
 /// From which project to which, for a machine that hands it on.

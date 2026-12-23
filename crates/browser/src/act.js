@@ -2,7 +2,7 @@
 // what Boite does inside a page, after `page.js`.
 (() => {
   if (boite.point) return;
-  const { CONTROLS, describe, drawn, find, kind, line, name, quoted, refOf, role, styleOf, ticked, visible } = boite.parts;
+  const { CONTROLS, describe, drawn, find, kind, line, name, quoted, refOf, role, styleOf } = boite.parts;
 
   // --- What keeps it ---
 

@@ -92,6 +92,40 @@ async fn files_go_back_and_forth_with_the_messages() {
     core.stop().await;
 }
 
+/// Git for Windows ends every line with `\r\n` as it writes a file, and most agents end theirs with `\n`.
+#[tokio::test]
+async fn files_go_back_with_the_line_endings_they_had() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    // The second has git refuse a file whose endings it would not give back.
+    for name in ["core.autocrlf", "core.safecrlf"] {
+        git(&path, &["config", name, "true"]);
+    }
+    let files = ["by the agent.txt", "by git.txt", "not committed.txt"];
+    let write = |texts: [&str; 3]| files.iter().zip(texts).for_each(|(name, text)| write(&path, name, text));
+    let read = || files.map(|name| fs::read_to_string(path.join(name)).unwrap());
+    write(["one\ntwo\n", "one\r\ntwo\r\n", "one\r\ntwo\r\n"]);
+    git(&path, &["-c", "core.safecrlf=false", "add", "."]);
+    git(&path, &["commit", "-q", "-m", "work"]);
+    let before = ["one\ntwo\n", "one\r\ntwo\r\n", "one\n2\n"];
+    write(before);
+
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    let after = ["one\ntwo\nthree\n", "one\ntwo\n3\n", "one\r\n2\r\n3\r\n"];
+    work(&mut core, id, || write(after)).await;
+    let prompt = core.said_by(Role::User, id).await[0];
+    let point = json!({ "threadId": id, "messageId": prompt });
+    for _ in 0..2 {
+        let back = core.rewind(id, prompt).await.files.unwrap();
+        assert_eq!((back.status, back.count), (FilesStatus::Restored, 3), "{:?}", back.reason);
+        assert_eq!(read(), before);
+        assert_eq!(core.ask::<branches::Unrewind>(point.clone()).await.files.count, 3);
+        assert_eq!(read(), after);
+    }
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_folder_outside_git_goes_back_too() {
     let folder = Folder::new();

@@ -64,7 +64,9 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
         left.clear();
     }
     match how(turn.execution.operation, turn.status, thread.retry.is_some(), !left.is_empty()) {
-        How::Aside | How::Again => {}
+        How::Aside => {}
+        // It has nothing to say soon, if its plan is used up: what the others said waits for it no more.
+        How::Again => parent.reads(tx)?,
         How::Checkpoint => {
             let wait = BackgroundWait::Waiting { r#for: left.join(", "), since: tx.now, until: None };
             let thread = tx.edit(thread.id, |thread: &mut Thread| thread.background_wait = Some(wait))?;

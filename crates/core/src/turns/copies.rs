@@ -1,15 +1,18 @@
 //! Compacting a conversation while it goes on, if the settings ask for that: its agent compacts a copy of it, and the
 //! conversation takes the copy when it would have been compacted itself.
 //!
-//! A copy is taken as a turn ends near the limit, or when the conversation [is due](super::compact::due) and has none.
-//! It ends where that turn did. What is said after it is put at its end, or told with the next prompt. Only this core
-//! knows of a copy: the next one takes another.
+//! A copy is taken as a turn ends near the limit, between two requests of one whose agent [stands](agents::Stand) there,
+//! or when the conversation [is due](super::compact::due) and has none. It ends where that one stood. What is said after
+//! it is put at its end, or told with the next prompt. The turn that reaches the limit goes on in it. Only this core knows
+//! of a copy: the next one takes another.
 
 mod file;
 
 use super::{
     compact::{near, tokens},
-    is_upkeep, last_own, left, session,
+    is_upkeep, last_own, left,
+    run::Run,
+    session, tell,
 };
 use crate::{
     App,
@@ -17,11 +20,12 @@ use crate::{
     error::{Result, log, refuse},
     guide,
     logs::story,
-    messages, mochis,
+    messages::{self, Place, Since},
+    mochis,
     settings::{compaction, limit, settings},
     store::Tx,
 };
-use agents::{Command, Event, Outcome};
+use agents::{Command, Event, Outcome, Prompt, Protocol, Stand};
 use api::{
     AccountId, MessageId, ThreadId, TurnId,
     accounts::Account,
@@ -30,7 +34,7 @@ use api::{
     messages::{Head, MessageState, Part, Role, Trigger},
     settings::CompactionPolicy,
     threads::{Context, Thread},
-    turns::{Turn, TurnStatus},
+    turns::{Operation, Turn, TurnStatus},
 };
 use file::{join, remove};
 use parking_lot::Mutex;
@@ -44,9 +48,17 @@ const PATIENCE: Duration = Duration::from_secs(300);
 const TRIES: u32 = 2;
 /// How much may have been said after a copy that nobody knows the size of, in tokens.
 const TAIL: u64 = 30_000;
+/// What an agent is told that goes on in the middle of a turn, and before it when its copy has all that was said.
+const GO_ON: &str = "Continue the current task.";
+const WHOLE: &str = "Your context was compacted ahead of time: the summary above covers this conversation up to a point, \
+    and what happened after that point follows as it happened.\n\n";
 
 #[derive(Default)]
-pub struct Copies(Mutex<HashMap<ThreadId, Known>>);
+pub struct Copies {
+    known: Mutex<HashMap<ThreadId, Known>>,
+    /// Those that do the same by themselves, as [one of them](Event::SumsUpEarly) said.
+    early: Mutex<Vec<Protocol>>,
+}
 
 #[derive(Default)]
 struct Known {
@@ -61,6 +73,8 @@ struct Copy {
     of: Source,
     from: Point,
     made: Option<Made>,
+    /// The turn that reached the limit stops for it, there and so full.
+    taken: Option<(String, u64)>,
     /// Whoever makes it stops when this is dropped.
     _wanted: oneshot::Sender<()>,
 }
@@ -70,6 +84,7 @@ struct Copy {
 struct Source {
     session: String,
     generation: u64,
+    protocol: Protocol,
     account: AccountId,
     model: Option<String>,
     cwd: String,
@@ -80,6 +95,8 @@ struct Source {
 #[derive(Clone)]
 struct Point {
     turn: TurnId,
+    /// Where in the messages of the turn, if it was not over.
+    place: Option<Place>,
     entry: String,
     /// How full the conversation was there.
     full: u64,
@@ -104,7 +121,7 @@ pub fn consider(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let full = tokens(&thread).unwrap_or_default();
     let is_near = limit(&of.rules).is_some_and(|limit| full >= near(limit));
     let has_one = {
-        let mut all = tx.app.copies.0.lock();
+        let mut all = tx.app.copies.known.lock();
         let known = all.entry(thread.id).or_default();
         known.grew = known.full.map_or(0, |before| full.saturating_sub(before));
         known.full = Some(full);
@@ -119,9 +136,99 @@ pub fn consider(tx: &mut Tx, turn: &Turn) -> Result<()> {
     Ok(())
 }
 
+/// What the agent of a turn does that stands between two requests.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    GoesOn,
+    /// The copy is not ready yet. Its bell rings once it is.
+    Waits,
+    /// It ends here, and the turn [goes on](go_on) in the copy.
+    Swaps,
+}
+
+/// The agent of a turn stands between two requests. Near its limit, the conversation has a copy of it compacted from
+/// there on. At the limit, the turn goes on in the copy.
+pub fn step(tx: &mut Tx, run: &Run, turn: &Turn, stand: Stand) -> Result<Step> {
+    let thread = tx.get::<Thread>(turn.thread_id)?;
+    let is_its = run.generation == thread.session_generation && turn.execution.account_id == thread.account_id;
+    if !is_its || is_upkeep(turn) || turn.execution.operation == Some(Operation::Background) {
+        return Ok(Step::GoesOn);
+    }
+    let Some(of) = source(tx, &thread)? else {
+        forget(tx, thread.id);
+        return Ok(Step::GoesOn);
+    };
+    let Some(limit) = limit(&of.rules) else { return Ok(Step::GoesOn) };
+    let full = if stand.sums_up { stand.tokens.max(limit) } else { stand.tokens };
+    // What it left running would go with its process.
+    let is_full = full >= limit;
+    let is_bound = is_full && thread.background_work.is_some();
+    let (step, has_one, gone) = {
+        let mut all = tx.app.copies.known.lock();
+        let known = all.entry(thread.id).or_default();
+        let has_no_use = |copy: &mut Copy| {
+            let made = copy.made.as_ref().filter(|_| is_full);
+            let is_large = |made: &Made| !has_room(Some(limit), made.tokens, full.saturating_sub(copy.from.full));
+            is_bound || copy.of != of || full < copy.from.full || made.is_some_and(is_large)
+        };
+        let gone = known.copy.take_if(has_no_use);
+        let step = match &mut known.copy {
+            Some(copy) if is_full && copy.made.is_some() => {
+                copy.taken = Some((stand.entry.clone(), full));
+                Step::Swaps
+            }
+            Some(_) if is_full => Step::Waits,
+            _ => Step::GoesOn,
+        };
+        (step, known.copy.is_some(), gone)
+    };
+    tx.then(move |_| gone.map_or((), let_go));
+    if !has_one && !is_full && full >= near(limit) {
+        begin(tx, &thread, of, Point { turn: turn.id, place: run.place(), entry: stand.entry, full });
+    }
+    Ok(step)
+}
+
+/// The agent of a turn stopped for the copy. The turn goes on there, or where it was if the copy is none any more.
+pub fn go_on(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    let thread = tx.get::<Thread>(turn.thread_id)?;
+    let now = source(tx, &thread)?;
+    let copy = tx.app.copies.known.lock().get_mut(&thread.id).and_then(|known| known.copy.take());
+    let mut text = GO_ON.to_string();
+    if let Some(copy) = copy {
+        let is_still = Some(&copy.of) == now.as_ref();
+        let taken = copy.taken.clone().filter(|_| is_still);
+        let swapped =
+            taken.map_or(Ok(None), |(entry, full)| swap(tx, &thread, (turn.id, Some(&entry)), full, &copy))?;
+        match swapped {
+            None => tx.then(move |_| let_go(copy)),
+            Some(is_whole) => {
+                tx.app.copies.known.lock().remove(&thread.id);
+                let since = Since { turn: copy.from.turn, place: copy.from.place };
+                text = if is_whole {
+                    [WHOLE, GO_ON].concat()
+                } else {
+                    messages::tell_the_rest(tx, thread.id, since, GO_ON)?
+                };
+            }
+        }
+    }
+    tell(tx, thread.id, &Command::Prompt(Prompt { text, ..Prompt::default() }))
+}
+
+/// An agent sums up its conversations beside their work by itself, as it says. No copy is made for any of its kind any
+/// more.
+pub fn leave_to(app: &App, protocol: Protocol, thread: ThreadId, why: &str) {
+    let mut early = app.copies.early.lock();
+    if !early.contains(&protocol) {
+        early.push(protocol);
+        log!("{thread}: {why}");
+    }
+}
+
 /// Whether a copy is ready without which a turn like the last one would reach the limit.
 pub fn is_ripe(db: &Tx, thread: &Thread, limit: Option<u64>) -> bool {
-    let all = db.app.copies.0.lock();
+    let all = db.app.copies.known.lock();
     let Some(known) = all.get(&thread.id) else { return false };
     let is_ready = known.copy.as_ref().is_some_and(|copy| copy.made.is_some());
     is_ready && limit.is_some_and(|limit| tokens(thread).unwrap_or_default() + known.grew >= limit)
@@ -133,7 +240,7 @@ pub fn stands_in(tx: &mut Tx, thread: &Thread) -> Result<bool> {
     let now = source(tx, thread)?.filter(|_| thread.background_work.is_none());
     let full = tokens(thread).unwrap_or_default();
     let known = {
-        let mut all = tx.app.copies.0.lock();
+        let mut all = tx.app.copies.known.lock();
         let known = all.entry(thread.id).or_default();
         let is_still = |copy: &Copy| Some(&copy.of) == now.as_ref() && full >= copy.from.full;
         if known.copy.as_ref().is_some_and(|copy| copy.made.is_none() && is_still(copy)) {
@@ -142,12 +249,14 @@ pub fn stands_in(tx: &mut Tx, thread: &Thread) -> Result<bool> {
         known.copy.take().map(|copy| (is_still(&copy), copy))
     };
     if let Some((is_still, copy)) = known {
-        if is_still && swap(tx, thread, &copy)? {
-            tx.app.copies.0.lock().remove(&thread.id);
+        let last = last_own(tx, thread.id)?.filter(|_| is_still);
+        let swapped = last.map_or(Ok(None), |last| swap(tx, thread, (last.id, None), full, &copy))?;
+        if swapped.is_some() {
+            tx.app.copies.known.lock().remove(&thread.id);
             return Ok(true);
         }
         if is_still {
-            tx.app.copies.0.lock().entry(thread.id).or_default().failures += 1;
+            tx.app.copies.known.lock().entry(thread.id).or_default().failures += 1;
         }
         tx.then(move |_| let_go(copy));
     }
@@ -157,7 +266,7 @@ pub fn stands_in(tx: &mut Tx, thread: &Thread) -> Result<bool> {
 /// The conversation was compacted by itself, or is gone.
 pub fn forget(tx: &mut Tx, thread: ThreadId) {
     tx.then(move |app| {
-        let mut all = app.copies.0.lock();
+        let mut all = app.copies.known.lock();
         let Some(known) = all.get_mut(&thread) else { return };
         let copy = known.copy.take();
         known.full = None;
@@ -173,7 +282,7 @@ pub fn forget(tx: &mut Tx, thread: ThreadId) {
 
 /// The core ends, and the next one would not know what these are.
 pub fn close(app: &App) {
-    let all = take(&mut *app.copies.0.lock());
+    let all = take(&mut *app.copies.known.lock());
     all.into_values().filter_map(|known| known.copy).for_each(let_go);
 }
 
@@ -186,32 +295,36 @@ fn source(db: &Tx, thread: &Thread) -> Result<Option<Source>> {
     }
     let Some(session) = thread.session_id.clone() else { return Ok(None) };
     let provider = db.app.providers.get(&thread.provider_id)?;
-    if !provider.protocol.is_some_and(agents::Protocol::compacts_a_copy) {
-        return Ok(None);
-    }
+    let Some(protocol) = provider.protocol.filter(|protocol| protocol.compacts_a_copy()) else { return Ok(None) };
     let (generation, account, model) = (thread.session_generation, thread.account_id, thread.model.clone());
-    Ok(Some(Source { session, generation, account, model, cwd: thread.cwd.clone(), rules }))
+    Ok(Some(Source { session, generation, protocol, account, model, cwd: thread.cwd.clone(), rules }))
 }
 
 /// Has a copy made of the conversation as its last turn left it. Whether there will be one.
 fn start(tx: &mut Tx, thread: &Thread, of: Source) -> Result<bool> {
-    let failures = tx.app.copies.0.lock().get(&thread.id).map_or(0, |known| known.failures);
     let is_done = |turn: &Turn| turn.status == TurnStatus::Done && !is_upkeep(turn);
-    let Some(turn) = last_own(tx, thread.id)?.filter(|turn| failures < TRIES && is_done(turn)) else {
-        return Ok(false);
-    };
+    let Some(turn) = last_own(tx, thread.id)?.filter(is_done) else { return Ok(false) };
     let Some(Checkpoint { entry, .. }) = turn.checkpoint.filter(|at| at.session_id == of.session) else {
         return Ok(false);
     };
-    let from = Point { turn: turn.id, entry, full: tokens(thread).unwrap_or_default() };
+    let from = Point { turn: turn.id, place: None, entry, full: tokens(thread).unwrap_or_default() };
+    Ok(begin(tx, thread, of, from))
+}
+
+/// The same, as it was at some point.
+fn begin(tx: &mut Tx, thread: &Thread, of: Source, from: Point) -> bool {
+    let failures = tx.app.copies.known.lock().get(&thread.id).map_or(0, |known| known.failures);
+    if failures >= TRIES || tx.app.copies.early.lock().contains(&of.protocol) {
+        return false;
+    }
     let id = thread.id;
     tx.then(move |app| {
         let (wanted, unwanted) = oneshot::channel();
-        let copy = Copy { of: of.clone(), from: from.clone(), made: None, _wanted: wanted };
-        app.copies.0.lock().entry(id).or_default().copy = Some(copy);
+        let copy = Copy { of: of.clone(), from: from.clone(), made: None, taken: None, _wanted: wanted };
+        app.copies.known.lock().entry(id).or_default().copy = Some(copy);
         drop(tokio::spawn(make(app, id, of, from, unwanted)));
     });
-    Ok(true)
+    true
 }
 
 /// Makes a copy, and has its conversation looked at again.
@@ -235,8 +348,8 @@ async fn make(app: &'static App, id: ThreadId, of: Source, from: Point, unwanted
         file.into_iter().for_each(remove);
     }
     {
-        let mut all = app.copies.0.lock();
-        let is_this = |known: &&mut Known| known.copy.as_ref().is_some_and(|copy| copy.from.turn == from.turn);
+        let mut all = app.copies.known.lock();
+        let is_this = |known: &&mut Known| known.copy.as_ref().is_some_and(|copy| copy.from.entry == from.entry);
         let Some(known) = all.get_mut(&id).filter(is_this) else {
             return made.ok().and_then(|made| made.file).map_or((), remove);
         };
@@ -250,6 +363,8 @@ async fn make(app: &'static App, id: ThreadId, of: Source, from: Point, unwanted
     if let Err(error) = looked {
         log!("{id}: could not be compacted once its copy was: {error:?}");
     }
+    // The agent of a turn may wait for it.
+    session::ring(app, id);
 }
 
 /// Has the agent compact a copy of a session. Its name is there as soon as it has one.
@@ -297,19 +412,27 @@ async fn compacted(
     Ok(Made { session, file: None, tokens, window })
 }
 
-/// The conversation goes on in the copy, unless that would soon be full as well.
-fn swap(tx: &mut Tx, thread: &Thread, Copy { of, from, made, .. }: &Copy) -> Result<bool> {
-    let (Some(made), Some(last)) = (made, last_own(tx, thread.id)?) else { return Ok(false) };
-    let full = tokens(thread).unwrap_or_default();
-    if !has_room(limit(&of.rules), made.tokens, full - from.full) {
-        return Ok(false);
+/// The conversation goes on in the copy, unless that would soon be full as well: whether the copy has all that was said
+/// until the turn, or the entry in it, or has yet to be told of some.
+fn swap(
+    tx: &mut Tx,
+    thread: &Thread,
+    (turn, entry): (TurnId, Option<&str>),
+    full: u64,
+    Copy { of, from, made, .. }: &Copy,
+) -> Result<Option<bool>> {
+    let Some(made) = made else { return Ok(None) };
+    if !has_room(limit(&of.rules), made.tokens, full.saturating_sub(from.full)) {
+        return Ok(None);
     }
-    let is_whole = last.id == from.turn || join(of, from, made);
-    if !is_whole && !messages::fits(tx, thread.id, from.turn)? {
-        return Ok(false);
+    let is_there = entry.is_none() && turn == from.turn && from.place.is_none();
+    let is_whole = is_there || join(of, from, entry, made);
+    let since = Since { turn: from.turn, place: from.place };
+    if !is_whole && !messages::fits(tx, thread.id, since)? {
+        return Ok(None);
     }
     let (now, id, generation) = (tx.now, thread.id, thread.session_generation + 1);
-    left::shortened(tx, id, generation, (!is_whole).then_some(from.turn))?;
+    left::shortened(tx, id, generation, (!is_whole).then_some(since))?;
     let is_unknown = made.tokens.is_none();
     let context = Context {
         tokens: made.tokens.unwrap_or_default(),
@@ -328,19 +451,19 @@ fn swap(tx: &mut Tx, thread: &Thread, Copy { of, from, made, .. }: &Copy) -> Res
     mochis::compacted(tx, id)?;
     guide::compacted(tx, id)?;
     let (role, state) = (Role::System, MessageState::Complete);
-    let head = Head { id: MessageId::new(), thread_id: id, turn_id: last.id, role, state, created_at: now };
+    let head = Head { id: MessageId::new(), thread_id: id, turn_id: turn, role, state, created_at: now };
     let (pre_tokens, post_tokens) = (Some(full), made.tokens);
     let part =
         Part::Compaction { trigger: Trigger::Auto, pre_tokens, post_tokens, summary: None, background: Some(true) };
     messages::publish(tx, head, &[part])?;
     // The process of the session it leaves ends.
     session::review(tx, id);
-    let data = json!({ "tokens": full, "after": made.tokens, "whole": is_whole });
+    let data = json!({ "tokens": full, "after": made.tokens, "whole": is_whole, "inTurn": entry.is_some() });
     tx.then(move |_| {
         let message = "Went on in a session compacted in the background".into();
         story::about(id, Level::Info, ("turns", "background-compaction.taken"), message, data);
     });
-    Ok(true)
+    Ok(Some(is_whole))
 }
 
 /// Whether a copy of that size is worth taking, with so much said since.

@@ -170,6 +170,8 @@ impl App {
 }
 
 fn told(held: &Held, conversation: &Conversation, names: &HashMap<String, String>) -> browser::Tab {
+    // It reads the page too: whoever holds a page and asks for it again may wait for ever.
+    let passkey = held.asks();
     let page = held.tab.page();
     browser::Tab {
         tab_id: held.name.clone(),
@@ -181,6 +183,6 @@ fn told(held: &Held, conversation: &Conversation, names: &HashMap<String, String
         view: held.tab.is_hosted.then(|| held.tab.id.clone()),
         stuck: held.stuck.clone(),
         health: Some(page.health()),
-        passkey: held.asks(),
+        passkey,
     }
 }

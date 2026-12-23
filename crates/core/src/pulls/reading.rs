@@ -86,8 +86,11 @@ impl Run {
         if self.workflow.is_some() { self.at() } else { "" }
     }
 
+    /// The rules of a branch name a check without its workflow. One that a workflow calls has its own name: `a / b`.
     fn is(&self, required: &str) -> bool {
-        self.name.strip_suffix(required).is_some_and(|rest| rest.is_empty() || rest.ends_with(" / "))
+        let workflow = self.workflow.as_ref().filter(|workflow| !workflow.is_empty());
+        let own = workflow.and_then(|workflow| self.name.strip_prefix(&**workflow)?.strip_prefix(" / "));
+        own.unwrap_or(&self.name) == required
     }
 }
 

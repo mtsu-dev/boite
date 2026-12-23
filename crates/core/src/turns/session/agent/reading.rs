@@ -62,9 +62,15 @@ impl Agent {
             note_files(self.app, self.run.turn).await;
         }
         self.run.pictures = answers::pictures(self.app, &self.run, &out.events).await;
-        self.commit(|_, _, _| Ok(out))?;
-        // What waited for its word is for it now, or for another one.
-        if was_unsure && self.codec.is_fit().is_some() { self.hand_over() } else { Ok(()) }
+        self.commit(|run, codec, tx| {
+            if codec.is_heard() {
+                run.is_heard(tx)?;
+            }
+            Ok(out)
+        })?;
+        // What waited for its word is for it now, or for another one. Or it waits for ours.
+        let is_sure = was_unsure && self.codec.is_fit().is_some();
+        if is_sure || self.codec.stands().is_some() { self.hand_over() } else { Ok(()) }
     }
 
     /// Makes what the codec answers true, and shows it the files it asks for meanwhile.

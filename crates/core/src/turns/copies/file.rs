@@ -10,12 +10,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Puts what was said since at the end of the file of the copy. No process writes in either now.
-pub fn join(of: &Source, from: &Point, made: &Made) -> bool {
+/// Puts what was said since, up to this entry if that is known, at the end of the file of the copy. No process writes in
+/// either now.
+pub fn join(of: &Source, from: &Point, until: Option<&str>, made: &Made) -> bool {
     let Some(file) = &made.file else { return false };
     let source = file.with_file_name(format!("{}.jsonl", of.session));
     let join = || -> io::Result<bool> {
         let (source, copy) = (fs::read_to_string(source)?, fs::read_to_string(file)?);
+        if until.is_some_and(|entry| !source.contains(&format!(r#""uuid":"{entry}""#))) {
+            return Ok(false);
+        }
         let Some(since) = claude::since(&source, &from.entry, &copy, &made.session) else { return Ok(false) };
         OpenOptions::new().append(true).open(file)?.write_all(since.as_bytes())?;
         Ok(true)

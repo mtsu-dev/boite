@@ -5,10 +5,10 @@ use std::ops::Range;
 
 /// What can stand at the start of a line, after its slash.
 const DIRECTIVES: &[&str] = &[
-    "alone", "allow", "aside", "ask", "build", "busy", "cached", "call", "choose", "compact", "context", "crowded",
-    "deaf", "drop", "fail", "flood", "forget", "hear", "leave", "limit", "linger", "lose", "notice", "open", "pause",
-    "permit", "quit", "run", "say", "shell", "show", "signout", "slow", "suggest", "tasks", "think", "told", "tool",
-    "type", "used", "wake",
+    "alive", "alone", "allow", "aside", "ask", "build", "busy", "cached", "call", "choose", "compact", "context",
+    "crowded", "deaf", "drop", "fail", "flood", "forget", "hear", "leave", "limit", "linger", "lose", "notice", "open",
+    "pause", "permit", "quit", "run", "say", "shell", "show", "signout", "slow", "suggest", "tasks", "think", "told",
+    "tool", "type", "used", "wake",
 ];
 
 /// The words in brackets of the TypeScript core's test agent, and the directive that does it. What follows the colon

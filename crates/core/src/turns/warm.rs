@@ -127,7 +127,7 @@ fn next(tx: &Tx, thread: &Thread, wait: &Wait) -> Result<Next> {
     let Some(setting) = settings(tx)?.cache_keepalive else { return Ok(Err("the setting is off".into())) };
     let last = last_begun(tx, thread.id)?.map(|turn| turn.execution);
     let at = after(thread, last.as_ref(), wait, HOUR * setting.hours.0, tx.now);
-    if at.is_ok() && !team::others_work(tx, thread.id, &[])? && !workflows::is_at_work(tx, thread.id)? {
+    if at.is_ok() && !team::has_work(tx, thread.id)? && !workflows::is_at_work(tx, thread.id)? {
         return Ok(Err("no agent or workflow left to wait for".into()));
     }
     Ok(at)

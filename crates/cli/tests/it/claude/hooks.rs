@@ -1,7 +1,11 @@
 //! The hooks and the pages of a person, what a mochi does without, and the hooks of ours.
 
 use super::scene;
-use crate::{core::soon, mochis, stage::Say};
+use crate::{
+    core::{soon, words},
+    mochis,
+    stage::Say,
+};
 use api::{
     Empty,
     hooks::{self, Counts, Outcome},
@@ -104,5 +108,23 @@ async fn a_job_that_goes_away_with_its_program_is_told() {
     scene.said("And now?").await;
     let heard = super::told(scene.stage.asked().last().unwrap());
     assert!(heard.contains("scheduled job: Look at the mail"), "{heard}");
+    scene.core.stop().await;
+}
+
+/// Its program dies before the end of the answer, where it lists its jobs.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_job_of_the_answer_that_its_program_dies_in_is_told() {
+    let job = json!({ "cron": "0 9 * * *", "prompt": "Look at the mail", "recurring": true });
+    let script = [vec![Say::Call("CronCreate", job)], vec![Say::Hold], vec![Say::Text("It is gone.")]];
+    let Some(mut scene) = scene(script).await else { return };
+    let turn = scene.core.prompt(scene.thread.id, "Read my mail every morning").await;
+    soon("the job is there", async || scene.stage.asked().len() == 2).await;
+    let agent = scene.core.call::<api::resources::List>(Empty {}).await[0].live[0].pid;
+    assert!(std::process::Command::new("kill").args(["-9", &agent.to_string()]).status().unwrap().success());
+    assert_eq!(scene.core.finished(turn.id).await.status, TurnStatus::Error);
+    let lost = "Background work did not finish before the agent process exited: \"scheduled job: Look at the mail\".";
+    let said = scene.core.messages(scene.thread.id).await;
+    assert!(said.iter().any(|message| words(&message.parts) == lost), "{said:?}");
     scene.core.stop().await;
 }

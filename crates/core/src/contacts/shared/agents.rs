@@ -5,7 +5,7 @@
 use super::{Kept, State, get, look, of_contact, of_project};
 use crate::{
     App,
-    contacts::{Known, relations},
+    contacts::{Known, operator, relations, remote::browsed},
     error::{Error, Result, refuse},
     store::{Db, View},
     talk::{directory::LISTED, read::Query},
@@ -112,7 +112,7 @@ pub async fn search(
 /// What was said in one of theirs.
 pub async fn read(app: &'static App, thread: ThreadId, contact: &str, asked: Query) -> Result<Transcript> {
     for kept in app.read(|view| scopes(view, thread, contact))? {
-        let target = ThreadRef::new(kept.remote().clone(), asked.thread_id.clone());
+        let Some(target) = ThreadRef::called(kept.remote().clone(), &asked.thread_id) else { continue };
         let wanted = ReadAsked { target, page: asked.page.clone() };
         match look::one_thread(app, true, &scope(thread, &kept), wanted).await {
             Err(Error::Refused(why)) if why.contains(look::NOT_SHARED) => {}
@@ -122,13 +122,34 @@ pub async fn read(app: &'static App, thread: ThreadId, contact: &str, asked: Que
     refuse!("target.threadId: {NOT_ALLOWED}")
 }
 
+/// Which of those that contacts answered with may still be named to a conversation. Whoever answers last can be a while,
+/// and an owner ends in that time what another one answered by.
+pub fn still(view: &View, thread: ThreadId) -> Result<impl Fn(&Contact) -> bool + use<>> {
+    let met = operator::in_touch(view, thread)?;
+    let (by_one, plain) = parted(view, browsed(view, thread)?)?;
+    let mut places = vec![];
+    for known in by_one {
+        places.extend(scopes(view, thread, &known.core_id)?.iter().map(|kept| kept.remote().clone()));
+    }
+    Ok(move |one: &Contact| match &one.shared_thread {
+        Some(there) => places.contains(&there.project),
+        None => {
+            plain.iter().any(|known| known.core_id == one.core_id)
+                || met.iter().any(|other| other.core_id == one.core_id && other.thread_id == one.thread_id)
+        }
+    })
+}
+
 /// The association that a letter to a contact goes by, after `last` if that one was not it. None for a contact without
 /// any, or for two conversations that are in touch by themselves.
 pub fn address(db: &Db, from: &Thread, to: &Address, last: Option<&str>) -> Result<Option<String>> {
     if !has_one(db, &to.core_id)? || relations::between(db, &to.core_id, &from.id.into(), &to.thread_id)?.is_some() {
         return Ok(None);
     }
-    let mut all = scopes(db, from.id, &to.core_id)?.into_iter().map(|kept| kept.shared.id);
+    let mut all = scopes(db, from.id, &to.core_id)?;
+    // The id says when it is on another machine of theirs, and on which.
+    all.retain(|kept| ThreadRef::called(kept.remote().clone(), &to.thread_id).is_some());
+    let mut all = all.into_iter().map(|kept| kept.shared.id);
     let next = match last {
         Some(last) => all.by_ref().skip_while(|id| id != last).nth(1),
         None => all.next(),
@@ -157,9 +178,9 @@ pub fn admit(db: &Db, known: &Known, to: &Thread, letter: &Letter) -> Result<()>
     }
     let kept = super::owner::theirs(db, contact, letter.shared_project_id.as_deref())?;
     kept.check_active(db)?;
-    let from = ThreadRef::new(kept.remote().clone(), letter.from.thread_id.clone());
+    let from = ThreadRef::called(kept.remote().clone(), &letter.from.thread_id);
     let is_of = to.project_id.is_some_and(|project| project.to_string() == kept.project);
-    if place != Some(&from) || !is_of { refuse!("{ELSEWHERE}") } else { Ok(()) }
+    if place.is_none() || place != from.as_ref() || !is_of { refuse!("{ELSEWHERE}") } else { Ok(()) }
 }
 
 /// Whether the association that a letter here came by is still one.

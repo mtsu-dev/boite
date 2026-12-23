@@ -6,6 +6,8 @@
 mod changes;
 mod copies;
 mod hooks;
+#[cfg(unix)]
+mod late;
 mod sessions;
 mod starts;
 
@@ -303,6 +305,11 @@ async fn a_conversation_stays_on_a_model_that_is_no_longer_listed() {
     scene.folder.is_on(other.id, "claude-stage-5", "low");
     let both = [held[0].clone(), ("claude-stage-5".to_string(), true)];
     assert_eq!(listed(&scene, json!({ "model": "claude-stage-5" })).await, both);
+    // One with a long window too, whatever it is called.
+    let long = scene.core.thread_with(&scene.folder, "claude").await;
+    scene.folder.is_on(long.id, "claude-stage-6[1m]", "low");
+    let all = [both[0].clone(), both[1].clone(), ("claude-stage-6[1m]".to_string(), true)];
+    assert_eq!(listed(&scene, json!({ "model": "claude/claude-stage-6[1m]" })).await, all);
     scene.core.stop().await;
 }
 

@@ -22,7 +22,11 @@ pub fn complete(db: &Db, thread: &Thread, session: &mut Session) -> Result<()> {
     session.sums_up = settings.tool_summaries;
     session.attaches = is_led && !session.private && guide::tells_of_pictures(db, thread)?;
     session.is_brief = settings.short_answers;
-    session.compaction =
-        Some(Compaction { tokens: limit(&rules), summary: rules.compaction_summary, ..Compaction::default() });
+    session.compaction = Some(Compaction {
+        tokens: limit(&rules),
+        background: rules.background_compaction,
+        summary: rules.compaction_summary,
+        ..Compaction::default()
+    });
     Ok(())
 }

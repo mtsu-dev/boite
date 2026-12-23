@@ -4,6 +4,8 @@
 //! a copy, so that only what changed is ever read. A folder in no repository has one that is ours altogether, and that
 //! nobody sees there. No filter runs: what one converts has no copy, only [a mark](Mark) that says whether it changed.
 
+mod endings;
+
 use crate::{
     disk,
     error::{Error, Result, refuse},
@@ -11,10 +13,11 @@ use crate::{
     token,
 };
 use api::ThreadId;
+use endings::endings;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     env,
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -37,6 +40,9 @@ pub struct Snapshot {
     pub tree: String,
     /// Files that are not as git has them and have no copy, for they are too large or a filter converts them.
     pub large: BTreeMap<String, Mark>,
+    /// Of the files that changed since the one before: those that had other [line endings](endings) until then.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub endings: BTreeSet<String>,
 }
 
 /// The size of a file, and when it was written, in milliseconds.
@@ -48,6 +54,8 @@ pub struct Change {
     pub path: Vec<u8>,
     pub from: Entry,
     pub to: Entry,
+    /// Whether git ends its lines as it writes the file, or gives it back to the byte.
+    pub endings: bool,
 }
 
 /// A file as a tree has it. Its mode is all zeros where there is none.
@@ -71,6 +79,9 @@ pub struct Undo {
     /// The files as the change left them, as a tree, and as it had found them.
     from: String,
     to: String,
+    /// Those that had other line endings.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    endings: BTreeSet<String>,
     /// How many it changed.
     pub count: usize,
 }
@@ -182,18 +193,19 @@ impl Repository {
             input.push(0);
         }
         let input = [folders, files].concat();
+        let endings = endings(&self.git, &input).await?;
         if !input.is_empty() {
             self.git.feed(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], &input).await?;
         }
-        Ok(Snapshot { tree: self.git.line(["write-tree"]).await?, large })
+        Ok(Snapshot { tree: self.git.line(["write-tree"]).await?, large, endings })
     }
 
     /// The tree of all files as our index has them, but for some: `lay` puts these as they were into the folder it is
-    /// given. It says which are there, then which were not.
+    /// given. It says which are there, then which were not. With it come those that have other line endings in git.
     pub async fn tree_of(
         &self,
         lay: impl FnOnce(&Path) -> Result<[Vec<String>; 2]> + Send + 'static,
-    ) -> Result<String> {
+    ) -> Result<(String, BTreeSet<String>)> {
         let ours = self.store.join("boite");
         let was = ours.join("was");
         let (top, index) = (was.join("files"), was.join("index"));
@@ -208,10 +220,12 @@ impl Repository {
         let named =
             |names: Vec<String>| names.iter().map(|name| format!("{}{name}\0", self.prefix)).collect::<String>();
         git.feed(["update-index", "--force-remove", "-z", "--stdin"], named(gone).as_bytes()).await?;
-        git.feed(["update-index", "--add", "--replace", "-z", "--stdin"], named(there).as_bytes()).await?;
+        let there = named(there);
+        git.feed(["update-index", "--add", "--replace", "-z", "--stdin"], there.as_bytes()).await?;
         let tree = git.line(["write-tree"]).await?;
+        let endings = endings(&git, there.as_bytes()).await?;
         let _ = fs::remove_dir_all(was).await;
-        Ok(tree)
+        Ok((tree, endings.iter().filter_map(|name| name.strip_prefix(&self.prefix)).map(Into::into).collect()))
     }
 
     /// Which of some files, listed with `-z`, git converts by a filter.
@@ -265,30 +279,42 @@ impl Repository {
         if let Some(path) = since.find(|path| paths.contains(path)) {
             return Err(conflict(&String::from_utf8_lossy(path), when));
         }
+        let names = changes.iter().flat_map(|change| [&*change.path, b"\0"].concat()).collect::<Vec<_>>();
+        let endings = endings(&self.git, &names).await?;
         let written = self.write(changes).await;
         let then = self.snapshot().await?;
+        let (root, store, count) = (self.root.clone(), self.store.clone(), changes.len());
+        let undo = Undo { root, store, from: then.tree, to: now.tree, endings, count };
         if let Err(error) = written {
-            self.write(&self.changes(&then.tree, &now.tree).await?).await?;
+            self.write(&self.taken(&undo).await?).await?;
             return Err(error);
         }
-        let (root, store) = (self.root.clone(), self.store.clone());
-        Ok(Undo { root, store, from: then.tree, to: now.tree, count: changes.len() })
+        Ok(undo)
     }
 
     /// Takes a change back, if the files are still as it left them. That is a change too.
     pub async fn undo(&self, undo: &Undo) -> Result<Undo> {
-        self.make_since(&undo.from, &self.changes(&undo.from, &undo.to).await?, "since the undo").await
+        self.make_since(&undo.from, &self.taken(undo).await?, "since the undo").await
+    }
+
+    async fn taken(&self, undo: &Undo) -> Result<Vec<Change>> {
+        let mut changes = self.changes(&undo.from, &undo.to).await?;
+        for change in &mut changes {
+            change.endings = undo.endings.contains(&*String::from_utf8_lossy(&change.path));
+        }
+        Ok(changes)
     }
 
     async fn write(&self, changes: &[Change]) -> Result<()> {
-        let (mut index, mut written, mut gone) = (vec![], vec![], vec![]);
+        let (mut index, mut written, mut gone) = (vec![], [vec![], vec![]], vec![]);
         // What goes comes first: a file can take the place of a folder.
         let (there, away): (Vec<_>, Vec<_>) = changes.iter().partition(|change| change.to.is_there());
-        for Change { path, to, .. } in away.into_iter().chain(there) {
+        for Change { path, to, endings, .. } in away.into_iter().chain(there) {
             index.extend_from_slice(format!("{} {}\t{}", to.mode, to.id, self.prefix).as_bytes());
             index.extend_from_slice(path);
             index.push(0);
             if to.is_there() {
+                let written = &mut written[usize::from(*endings)];
                 written.extend_from_slice(path);
                 written.push(0);
             } else {
@@ -310,12 +336,16 @@ impl Repository {
                 }
             }
         }
-        if written.is_empty() {
-            return Ok(());
-        }
-        let files: Vec<_> = records(&written).map(|path| self.root.join(host::path_of(path))).collect();
+        let files = written.iter().flat_map(|written| records(written));
+        let files: Vec<_> = files.map(|path| self.root.join(host::path_of(path))).collect();
         let rights: Vec<_> = files.iter().map(|file| disk::Rights::of(file)).collect();
-        self.git.feed(["checkout-index", "--force", "-z", "--stdin"], &written).await?;
+        let Some(id) = changes.first().map(|change| &change.to.id) else { return Ok(()) };
+        for (git, written) in [self.git.clone().verbatim(id), self.git.clone()].iter().zip(&written) {
+            if !written.is_empty() {
+                // With the size of each file, which says how its lines end.
+                git.feed(["checkout-index", "--index", "--force", "-z", "--stdin"], written).await?;
+            }
+        }
         for (file, rights) in files.iter().zip(rights) {
             rights.give(file)?;
         }
@@ -336,7 +366,7 @@ pub async fn changes(git: &Git, from: &str, to: &str) -> Result<Vec<Change>> {
         // A repository inside this one is not ours to move.
         if ![before, after].contains(&"160000") {
             let entry = |mode: &str, id: &str| Entry { mode: mode.into(), id: id.into() };
-            changes.push(Change { path: path.into(), from: entry(before, old), to: entry(after, new) });
+            changes.push(Change { path: path.into(), from: entry(before, old), to: entry(after, new), endings: true });
         }
     }
     Ok(changes)

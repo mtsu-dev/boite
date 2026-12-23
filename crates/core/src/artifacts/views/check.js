@@ -3,7 +3,7 @@
   function text(value) {
     if (value instanceof Error) return value.stack || String(value);
     if (typeof value === "string") return value;
-    try { return JSON.stringify(value); } catch (error) { return String(value); }
+    try { return JSON.stringify(value); } catch { return String(value); }
   }
   window.addEventListener("error", function (event) {
     note(text(event.error || event.message || "a script failed") + " (line " + event.lineno + ")");

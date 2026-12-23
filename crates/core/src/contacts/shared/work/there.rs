@@ -1,10 +1,10 @@
 //! Work that is done on the machine of the other side for an agent here. A job is written down before it is asked for,
 //! so one whose answer is lost is asked for again under the same name, and is never done twice.
 
-use super::{NO_ROUTE, Work, agent, checked, here, repository, side_of, speaker};
+use super::{NO_ROUTE, Work, agent, checked, here, of, repository, side_of, speaker};
 use crate::{
     App,
-    contacts::shared::{Asking, Kept, actor, get, queue},
+    contacts::shared::{Asking, Kept, actor, get, of_contact, queue},
     error::{Error, Result, log, refuse},
     router::Ctx,
     store::{Db, Tx},
@@ -22,7 +22,7 @@ pub async fn start(Ctx { app, .. }: Ctx, asked: StartParams) -> Result<Job> {
 
 /// Has a job done for the agent of a conversation.
 pub async fn take_job(app: &'static App, StartParams { scope, task }: StartParams) -> Result<Job> {
-    let asking = app.read(|view| agent(view, app, true, &scope))?;
+    let asking = app.read(|view| agent(view, true, &scope))?;
     let (task, kept) = (checked(task)?, &asking.kept);
     let repository = repository::name(app, &kept.project).await?;
     let Some(source) = speaker(&asking.who) else { refuse!("compute.source: expected the authenticated source agent") };
@@ -63,13 +63,13 @@ pub fn check_had(tx: &Tx, work: &Work) -> Result<()> {
     if !had.compute.enabled || had.revision != work.job.grant_revision {
         refuse!("{NO_ROUTE}");
     }
-    asker(tx, tx.app, &kept, work).map(drop)
+    asker(tx, &kept, work).map(drop)
 }
 
 /// The agent that asked for a job.
-fn asker(db: &Db, app: &App, kept: &Kept, work: &Work) -> Result<Actor> {
+fn asker(db: &Db, kept: &Kept, work: &Work) -> Result<Actor> {
     match work.job.source.thread_id.thread() {
-        Some(thread) => actor(db, app, true, thread, kept),
+        Some(thread) => actor(db, true, thread, kept),
         None => refuse!("{}", super::UNKNOWN),
     }
 }
@@ -90,7 +90,7 @@ pub async fn ask(app: &'static App, id: &str) -> Result<Job> {
         let kept = get(view, &work.job.shared_project_id)?;
         let asking = match work.cancel {
             Some(_) => Asking::owner(kept),
-            None => Asking { who: asker(view, app, &kept, &work)?, kept },
+            None => Asking { who: asker(view, &kept, &work)?, kept },
         };
         Ok((asking, work))
     })?;
@@ -257,11 +257,13 @@ pub fn look_again(app: &'static App, contact: &str) {
     }
 }
 
-/// Tells and asks a contact what waits for it. Whether it heard all of it.
-pub async fn flush(app: &'static App, contact: &str) -> Result<bool> {
-    let filter = "WHERE shared IN (SELECT id FROM shared_projects WHERE contact = ?1) ORDER BY rowid";
-    let works = app.read(|view| view.rows::<Work>(filter, [contact]))?;
-    for work in works.into_iter().filter(Work::waits) {
+/// Tells and asks a contact what waits for it at the machine `owner`. Whether it heard all of it.
+pub async fn flush(app: &'static App, contact: &str, owner: &str) -> Result<bool> {
+    let works = app.read(|view| {
+        let all = of_contact(view, contact)?.into_iter().filter(|kept| kept.local().owner_core_id == owner);
+        all.map(|kept| of(view, &kept.shared.id)).collect::<Result<Vec<_>>>()
+    })?;
+    for work in works.into_iter().flatten().filter(Work::waits) {
         let id = work.job.id.clone();
         let asked = if work.is_here { tell(app, &work).await } else { ask(app, &id).await.map(drop) };
         match asked {

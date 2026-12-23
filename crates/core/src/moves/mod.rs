@@ -28,7 +28,7 @@ pub use guests::hear;
 pub use mochis::{at_work, leaving_of as leaving, queue};
 pub use nests::{files, hear as hear_mochi};
 pub use offer::{Agent, Answer, Asked};
-pub use project::{relocate, to_project};
+pub use project::{relocate, since, to_project, unsay};
 pub use work::remote as repository;
 
 use crate::{
@@ -39,6 +39,7 @@ use crate::{
     messages::{self, Place},
     mochis::remark,
     router::Routes,
+    snooze,
     store::{Db, Row, Tx},
     threads, token, turns,
 };
@@ -127,6 +128,10 @@ pub fn came_in(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 
 fn put(tx: &mut Tx, now: &Move) -> Result<()> {
     tx.put(now)?;
+    if matches!(now.state, State::Moving { .. } | State::Confirming { .. }) {
+        // It is listed where it goes, and nobody would come back to it here.
+        snooze::end(tx, now.thread)?;
+    }
     let shown = Some(now.state.clone());
     tx.edit(now.thread, |thread: &mut Thread| thread.machine_move = shown).map(drop)
 }

@@ -183,7 +183,7 @@ pub fn send_away(tx: &mut Tx, paired: &Paired, code: u16) -> Result<()> {
 /// What is on a screen needs no notification, and what a hand was on since it arrived was seen.
 fn focus(
     tx: &mut Tx,
-    FocusParams { thread_id, attentive, idle_ms, protected_thread_ids }: FocusParams,
+    FocusParams { thread_id, attentive, idle_ms, protected_thread_ids, protect_all_threads }: FocusParams,
 ) -> Result<Done> {
     let idle = idle_ms.map(|idle| Duration::from_millis(u64::from(idle as u32)));
     if let Some(thread) = thread_id {
@@ -198,7 +198,11 @@ fn focus(
     let client = tx.client;
     tx.then(move |app| {
         client.inspect(|client| turns::show(app, *client, thread_id, is_writing));
-        client.inspect(|client| app.hub.lock().look(*client, look));
+        if let Some(client) = client {
+            let mut hub = app.hub.lock();
+            hub.look(client, look);
+            hub.writes(client, (!protect_all_threads).then_some(protected_thread_ids));
+        }
         look.inspect(|(thread, _)| designs::look(app, *thread));
         app.news.notify_one();
     });

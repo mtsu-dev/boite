@@ -83,12 +83,16 @@ function answers(far: Far): Answers {
     }
   };
   /** Changes the rows of the journal behind the back of the core, as a test does with the one it has in its own process. */
+  let open: Database | undefined;
   const change = <T>(work: (journal: Database) => T): T => {
+    if (open !== undefined) return work(open);
     const journal = new Database(join(far.dataDir, 'boite.db'));
     try {
       journal.run('PRAGMA busy_timeout = 5000');
+      open = journal;
       return journal.transaction(work).immediate(journal);
     } finally {
+      open = undefined;
       journal.close();
     }
   };
@@ -253,6 +257,8 @@ function answers(far: Far): Answers {
     'group.rename': (name) => now('group.rename', { name }),
     'group.view': () => now('group.get', {}),
     info: () => far.info,
+    // What a test does in it are the changes of this list, all of them at once.
+    'journal.db.transaction': (work) => () => change(() => work() as unknown),
     'journal.getAccount': (id) => accounts().find((one) => one.id === id) ?? null,
     'journal.getMessage': (id) => {
       const [row] = rows<Message>('SELECT data FROM messages WHERE id = ?', id);
@@ -275,6 +281,8 @@ function answers(far: Far): Answers {
     'journal.runningTurn': (id) => running(id) ?? null,
     'journal.setSetting': (key, value) => { setting(key).write(value); },
     'journal.walkTurnMessages': (threadId, turnId) => messages(threadId).filter((one) => one.turnId === turnId),
+    // A test that listens to the log of the core hears nothing, as when nothing went wrong.
+    'logs.record': () => undefined,
     'mcp.list': () => now('mcp.list', {}),
     'plugins.state': (id) => need(now('plugins.list', {}).find((one) => one.id === id), 'id', id),
     'procs.liveCount': (threadId) => processes(threadId).length,
@@ -429,8 +437,8 @@ function shown<T extends object>(record: T | undefined, path: string): T | undef
 /** The records that are told in part. A test that copies one gives it to the TypeScript core. */
 export const shownInPart = new WeakSet<object>();
 
-/** What a test may change without a word: it only spares the TypeScript core a look at the network. */
-const IGNORED = ['plugins.updateSources'];
+/** What a test may change without a word: it only spares the TypeScript core a look at the network, or listens. */
+const IGNORED = ['logs.record', 'plugins.updateSources'];
 
 /** Stands for `core`: what is answered, by its path, and `inside` for the rest. */
 export function coreOf(far: Far): unknown {

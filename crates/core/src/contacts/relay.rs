@@ -10,7 +10,7 @@ use super::{
     Known,
     copies::{Copied, Joined, Of, Opened},
     find,
-    operations::{Deliver, Directory, Read, Search, Stands},
+    operations::{Deliver, Directory, Project, Read, Search, Stands},
     own_face, relations,
     remote::{self, Asked, Listed},
     shown, tier,
@@ -30,16 +30,20 @@ use api::{
     Time,
     contacts::{Grant, Link},
     letters::{Address, End, Letter},
+    shared::{self, Place},
     talk::{Contact, Match, Transcript},
 };
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
-use serde_json::value::{RawValue, to_raw_value};
+use serde_json::{
+    Value,
+    value::{RawValue, to_raw_value},
+};
 use std::time::Duration;
 use tokio::time::timeout;
 
 /// All that goes through another machine.
-pub const RELAYED: [&str; 5] = [Directory::NAME, Search::NAME, Read::NAME, Deliver::NAME, Stands::NAME];
+pub const RELAYED: [&str; 6] = [Directory::NAME, Search::NAME, Read::NAME, Deliver::NAME, Stands::NAME, Project::NAME];
 /// How long a machine has to answer: the contact waits for this one meanwhile.
 pub const LIMIT: Duration = Duration::from_millis(3500);
 pub const MARK: char = '~';
@@ -64,7 +68,7 @@ pub struct There {
 
 /// How a contact calls a conversation of another machine.
 pub fn alias(member: &str, thread: &End) -> Result<End> {
-    format!("{thread}{MARK}{}", member.get(..START).unwrap_or_default()).parse().map_err(Error::Invalid)
+    thread.through(member).map_err(Error::Invalid)
 }
 
 /// The machine that a contact names in the id of a conversation, if it is one of `machines`.
@@ -145,22 +149,32 @@ fn ground(app: &'static App, contact: &str, member: &str) -> Result<(Ground, Lin
     })
 }
 
-/// Asks a machine for a contact. What it refuses is refused to the contact, in its words. The contact does not hear who
-/// was silent.
+/// Asks a machine for a contact. The answer is for nobody if anything of that changed meanwhile.
 async fn ask_there<O: Operation>(
     app: &'static App,
     contact: &str,
     member: &Member,
     body: &O::Body,
 ) -> Result<O::Answer> {
-    let (id, name) = (&member.card.core_id, &member.card.name);
+    let id = &member.card.core_id;
     let (before, link) = ground(app, contact, id)?;
-    let copied = Copied { link, ..before.copied.clone() };
-    let asked = In { contact: copied, operation: O::NAME.into(), payload: to_raw_value(body)? };
-    let said = timeout(LIMIT, ask::ask::<ask::In>(app, member, &asked)).await;
+    let said = hand_in::<O>(app, member, Copied { link, ..before.copied.clone() }, body).await;
     if ground(app, contact, id)?.0 != before {
         refuse!("relay: contact, member admission or project permissions changed during request");
     }
+    said
+}
+
+/// What a machine refuses is refused to the contact, in its words. The contact does not hear who was silent.
+async fn hand_in<O: Operation>(
+    app: &'static App,
+    member: &Member,
+    contact: Copied,
+    body: &O::Body,
+) -> Result<O::Answer> {
+    let name = &member.card.name;
+    let asked = In { contact, operation: O::NAME.into(), payload: to_raw_value(body)? };
+    let said = timeout(LIMIT, ask::ask::<ask::In>(app, member, &asked)).await;
     let silent = |why: String| {
         log!(Info, "contacts: {name} did not answer for a contact: {why}");
         Error::Unavailable(SILENT.into())
@@ -289,6 +303,41 @@ pub async fn stands(app: &'static App, known: &Known, asked: &Sent) -> Result<Re
         }
     }
     if is_silent { Err(Error::Unavailable(SILENT.into())) } else { refuse!("unknown receipt") }
+}
+
+/// What a project of another machine stands on that is open to a contact. None once it is not.
+#[derive(PartialEq)]
+pub struct Stake {
+    admission: String,
+    added_at: Time,
+    grant: Grant,
+}
+
+pub fn stake(db: &Db, app: &App, contact: &str, place: &Place) -> Result<Option<Stake>> {
+    let is_it = |grant: &Grant| grant.machine.as_ref() == Some(&place.core_id) && grant.project_id == place.project_id;
+    let Some(known) = find(db, contact)?.filter(|_| group::member(db, &place.core_id).is_ok()) else { return Ok(None) };
+    let Some(grant) = known.shown.grants.into_iter().find(is_it) else { return Ok(None) };
+    let admission = admission(db, app, &place.core_id)?;
+    Ok(Some(Stake { admission, added_at: known.shown.added_at, grant }))
+}
+
+/// Hands on what a contact asks of a project of another machine that [belongs together](super::shared) with one of its
+/// own.
+pub async fn associated(app: &'static App, contact: &str, there: &Place, asked: &shared::Asked) -> Result<Value> {
+    let found = app.read(|view| {
+        let Some(before) = stake(view, app, contact, there)? else { return Ok(None) };
+        let known = super::get(view, contact)?;
+        let copied = copy(view, app, &known, &there.core_id)?;
+        Ok(Some((before, group::member(view, &there.core_id)?, copied)))
+    })?;
+    let Some((before, member, copied)) = found else {
+        refuse!("route.target: member project is not granted to this contact");
+    };
+    let said = hand_in::<Project>(app, &member, copied, asked).await;
+    if app.read(|view| stake(view, app, contact, there))? != Some(before) {
+        refuse!("route.target: member or project grant changed during request");
+    }
+    said
 }
 
 /// Asks a machine whether a project of its can be opened to somebody, and what it is called.

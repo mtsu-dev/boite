@@ -2,7 +2,8 @@
 
 use super::agent::Agent;
 use crate::{
-    App, background,
+    App,
+    errand::patience,
     error::Result,
     settings::settings,
     turns::{
@@ -10,21 +11,23 @@ use crate::{
         ends::{Again, End},
     },
 };
-use agents::{Out, Protocol};
+use agents::{Failure, Out, Outcome, Protocol};
 use api::{ThreadId, threads::Thread};
 use std::time::Duration;
 use tokio::time::Instant;
 
 /// How often the clients see the output of a call that runs, which a person watches rather than reads.
 const GLANCE: Duration = Duration::from_millis(100);
-/// How long an agent has to end by itself, before it is killed.
-pub const PATIENCE: Duration = Duration::from_secs(10);
+/// How long an agent has to end by itself, before it is told to.
+pub const PATIENCE: Duration = Duration::from_secs(5);
+/// How long it has from then on, before it is killed.
+const DIES: Duration = Duration::from_secs(2);
 /// How long it has to stop its turn. A person waits for it.
 const STOPS: Duration = Duration::from_secs(4);
 /// How long an agent that alone knows its conversation is kept for the next prompt, in minutes.
 const ONLY_COPY: u32 = 60;
 /// How long it has to tell of what it left running, once that ended.
-const LINGERS: Duration = background::GRACE;
+const LINGERS: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy)]
 pub enum Due {
@@ -56,7 +59,7 @@ impl Agent {
         let is_unsure = self.codec.is_fit().is_none();
         let step = if is_unsure || self.run.turn.is_some() { self.codec.unanswered() } else { None };
         if self.opening.as_ref().map(|(step, _)| step) != step.as_ref().map(|(step, _)| step) {
-            self.opening = step.map(|(step, limit)| (step, now + limit));
+            self.opening = step.map(|(step, limit)| (step, now + patience(limit)));
         }
         if self.run.turn.is_some() {
             (self.close_at, self.lingers, self.has_worked) = (None, false, true);
@@ -70,7 +73,7 @@ impl Agent {
             self.kill_at = None;
             let is_shown = self.app.ahead.lock().shows(self.run.thread);
             self.is_ahead = self.is_ahead || is_shown;
-            let is_left = !self.run.background.is_empty() || !self.run.jobs.is_empty();
+            let is_left = !(self.run.background.is_empty() && self.run.jobs.is_empty()) || self.codec.may_wake();
             self.lingers = self.lingers || is_left;
             if is_shown || is_left || is_unsure {
                 self.close_at = None;
@@ -87,7 +90,8 @@ impl Agent {
                     Ok(if private { warm.max(ONLY_COPY) } else { warm })
                 })?;
                 let is_kept = self.is_ahead || self.run.is_kept;
-                let least = [(is_kept, GRACE), (self.lingers, LINGERS)].map(|(is_it, least)| is_it.then_some(least));
+                let least =
+                    [(is_kept, GRACE), (self.lingers, patience(LINGERS))].map(|(is_it, least)| is_it.then_some(least));
                 let least = least.into_iter().flatten().max();
                 let warm = Duration::from_secs(60 * u64::from(minutes));
                 if warm.is_zero() && least.is_none() && self.has_worked {
@@ -153,16 +157,23 @@ impl Agent {
                         && let Some(turn) = self.run.turn
                     {
                         let why = format!("{step} within {} s", limit.as_secs());
-                        self.app.write(|tx| self.run.end(tx, turn, End::Cut { why, again: Again::AfterError }))?;
+                        // Claude Code may hang on the conversation it goes on with: another one is told what was said.
+                        let is_lost = self.run.protocol == Protocol::Claude && !self.codec.hears();
+                        let how = if is_lost {
+                            End::Said(Outcome::Failed { why: Failure::Lost, message: why })
+                        } else {
+                            End::Cut { why, again: Again::AfterError }
+                        };
+                        self.app.write(|tx| self.run.end(tx, turn, how))?;
                     }
                     self.close();
                     self.opening = None;
-                    self.child.kill(PATIENCE / 5);
+                    self.child.kill(DIES);
                 }
             }
             Due::Kill => {
                 self.kill_at = None;
-                self.child.kill(PATIENCE / 5);
+                self.child.kill(DIES);
             }
         }
         Ok(())
