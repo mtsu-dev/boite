@@ -514,6 +514,10 @@ write: the host keeps it until the journal has it.
 - What a person allows for good (`asks/always.rs`) is a call or a folder with its
   links followed, and counts in one mode of one conversation until Boite closes. The
   agents are never told of it: Boite answers in the person's place.
+- What BoiteOS wants to run as root ([root requests](root-requests.md)) is heard in
+  `root.rs` and shown by `asks/root.rs`. It is a permission like the others, but no
+  mode and no `always` allows it: a person does, on its card. The end of the turn
+  refuses it.
 - What is added to a turn stands where it came: the answer goes on in another
   message after it (`Run::turn_the_page`).
 - A prompt keeps the app it was written in (`origin.rs`), and its agent is told
