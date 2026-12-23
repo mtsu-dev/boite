@@ -6,7 +6,7 @@ use crate::{
     devices::Known,
     error::{Error, Result},
     group,
-    hub::{Frame, Outgoing, To},
+    hub::{Frame, Outgoing, Pace, To},
     logs::story::{self, Peer},
     origin,
     router::Caller,
@@ -264,9 +264,11 @@ fn bad_nonce(params: &str) -> Option<String> {
 /// Sends what the hub has for a client: all that is ready at once, then a flush.
 async fn send(mut to: Sender, mut outgoing: Outgoing, near: bool) {
     let mut ping_at = Instant::now() + PING;
+    let mut pace = Pace::new(near);
     loop {
-        let mut next = tokio::select! {
-            frame = outgoing.next() => frame,
+        let mut ready = tokio::select! {
+            frame = outgoing.next() => frame.map_or_else(Vec::new, |frame| pace.take(frame)),
+            () = pace.over() => pace.rest(),
             () = sleep_until(ping_at), if !near => {
                 ping_at = Instant::now() + PING;
                 if to.send(WebFrame::ping("boite")).await.is_err() {
@@ -275,13 +277,14 @@ async fn send(mut to: Sender, mut outgoing: Outgoing, near: bool) {
                 continue;
             }
         };
-        while let Some(frame) = next {
-            for bytes in frame.sent() {
+        loop {
+            for bytes in ready.into_iter().flat_map(Frame::sent) {
                 if to.feed(WebFrame::text(bytes)).await.is_err() {
                     return;
                 }
             }
-            next = outgoing.next().now_or_never().flatten();
+            let Some(frame) = outgoing.next().now_or_never().flatten() else { break };
+            ready = pace.take(frame);
         }
         if to.flush().await.is_err() {
             return;
@@ -290,6 +293,9 @@ async fn send(mut to: Sender, mut outgoing: Outgoing, near: bool) {
             return end(&mut to, close::OVERLOADED, "This client is too slow to follow. It can connect again.").await;
         }
         if outgoing.is_closed() {
+            for frame in pace.rest() {
+                tell(&mut to, frame).await;
+            }
             let (code, reason) = outgoing.end;
             return end(&mut to, code, reason).await;
         }

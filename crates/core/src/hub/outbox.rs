@@ -1,7 +1,7 @@
 //! What waits for a client: the frames, in the order it has to read them.
 
 use crate::error::Error;
-use api::{Event, PIECE, PIECE_MARK, close};
+use api::{Event, PIECE, PIECE_MARK, close, messages::Delta};
 use bytes::Bytes;
 use serde::Serialize;
 use serde_json::value::RawValue;
@@ -26,9 +26,16 @@ pub struct Frame {
     bytes: Bytes,
     /// Which request it answers, when a long answer to that one leaves in pieces.
     pieces_of: Option<Box<RawValue>>,
+    /// What it says of a text that grows.
+    pub more: Option<Arc<Delta>>,
 }
 
 impl Frame {
+    /// More of a text.
+    pub fn more(delta: &Delta) -> Self {
+        Self { more: Some(Arc::new(delta.clone())), ..Self::event(delta) }
+    }
+
     pub fn event<E: Event>(event: &E) -> Self {
         Self::new(format_args!(r#"{{"jsonrpc":"2.0","method":"{}","params":"#, E::NAME), event)
     }
@@ -45,7 +52,7 @@ impl Frame {
         write!(text, "{start}").expect("memory takes every write");
         serde_json::to_writer(&mut text, value).expect("what crosses the wire serialises");
         text.push(b'}');
-        Self { bytes: text.into(), pieces_of: None }
+        Self { bytes: text.into(), pieces_of: None, more: None }
     }
 
     pub fn is_same(&self, other: &Self) -> bool {
@@ -58,7 +65,7 @@ impl Frame {
 
     /// What is sent, in order: all of it, or its pieces.
     pub fn sent(self) -> impl Iterator<Item = Bytes> {
-        let Self { bytes: mut rest, pieces_of } = self;
+        let Self { bytes: mut rest, pieces_of, .. } = self;
         let total = rest.len();
         let id = pieces_of.filter(|_| total > PIECE);
         iter::from_fn(move || {

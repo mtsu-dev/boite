@@ -101,6 +101,9 @@ closing one ends the connections that came through it.
   order lets one through.
 - Whoever comes from elsewhere and cannot say who they are waits longer each
   time, then is refused (`server/strangers.rs`).
+- A client on this machine hears every piece of a text that is written. One
+  that comes from elsewhere hears the first at once, then what was added every
+  150 ms (`hub/pace.rs`), before anything that was said after it.
 
 A data folder has one core. It holds `core.lock` for as long as it runs, and the
 next one names it and leaves. The file goes with the core: the installer on
