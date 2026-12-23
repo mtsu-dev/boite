@@ -319,8 +319,8 @@ pub fn relocate(tx: &mut Tx, thread: &Thread, project: &Project, cwd: &str, own:
 
 /// The first word of a move that a conversation has from the message at `seq` on, or that waits to be said.
 pub fn since(db: &Db, thread: &Thread, seq: i64) -> Result<Option<Notice>> {
-    let said = "SELECT head ->> 'moved' FROM messages JOIN parts ON message = seq AND idx = 0
-                WHERE thread = ?1 AND seq >= ?2 AND head ->> 'moved' IS NOT NULL ORDER BY seq LIMIT 1";
+    let said = "SELECT head ->> 'moved' FROM messages JOIN parts ON message = messages.seq AND idx = 0
+                WHERE thread = ?1 AND messages.seq >= ?2 AND head ->> 'moved' IS NOT NULL ORDER BY messages.seq LIMIT 1";
     let said = db.one::<String>(said, (thread.id, seq))?;
     Ok(said.map(|said| serde_json::from_str(&said)).transpose()?.or_else(|| thread.move_note.clone()))
 }
