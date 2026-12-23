@@ -235,6 +235,11 @@ export interface ThreadSummary {
    * turn runs; missing on older cores.
    */
   waited?: number | null;
+  /**
+   * Since when it stands on the user's answer now, which `waited` does not count
+   * yet. Missing while it does not, and on older cores.
+   */
+  waitingSince?: Timestamp;
   /** In memory only, cleared at turn end/restart. Missing on older cores. */
   progress?: ThreadProgress | null;
   /**

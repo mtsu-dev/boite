@@ -259,7 +259,7 @@ async fn a_card_closes_without_a_key() {
     for (with, why) in [
         (json!({ "value": "" }), "value: expected 1 to 16384 bytes"),
         (json!({}), "value: expected text"),
-        (json!({ "value": 7 }), "value: expected text"),
+        (json!({ "value": 7 }), "secrets.answer.value: expected text"),
         (kept, "keep: Secret Drop is temporary and cannot keep project secrets"),
     ] {
         assert_eq!(answer(&core.client, &card, with).await.unwrap_err().message, why);
