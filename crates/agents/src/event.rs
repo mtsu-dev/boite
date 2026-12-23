@@ -276,7 +276,9 @@ pub enum Failure {
     SignedOut,
     /// Waiting for the plan's limit to reset, at that time in milliseconds when the agent said it.
     Limit { resets_at: Option<i64> },
-    /// The same, for as many milliseconds from now.
+    /// The same of a cap on what is spent. A time in its message is not when that ends.
+    Cap { resets_at: Option<i64> },
+    /// The same as a limit, for as many milliseconds from now.
     LimitFor { millis: i64 },
     /// Trying again in a moment.
     Busy,

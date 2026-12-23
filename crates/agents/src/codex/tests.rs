@@ -209,8 +209,8 @@ fn a_failure_calls_for_something() {
     let cases = [
         (json!("usageLimitExceeded"), "", Failure::Limit { resets_at: Some(9000) }),
         (Value::Null, "You\u{2019}ve hit your usage limit.", Failure::Limit { resets_at: Some(9000) }),
-        (json!("gatewaySpendLimitExceeded"), "Ask Ada for more.", Failure::Limit { resets_at: Some(9000) }),
-        (json!("organizationSpendLimitExceeded"), "", Failure::Limit { resets_at: Some(9000) }),
+        (json!("gatewaySpendLimitExceeded"), "Ask Ada for more.", Failure::Cap { resets_at: Some(9000) }),
+        (json!("organizationSpendLimitExceeded"), "", Failure::Cap { resets_at: Some(9000) }),
         (status(503), "503: No available subscription for this model", Failure::Limit { resets_at: Some(9000) }),
         (Value::Null, "This client\u{2019}s share is used up until 9:00", Failure::Limit { resets_at: Some(9000) }),
         (status(429), "All accounts for this provider are unavailable", Failure::Limit { resets_at: Some(9000) }),
