@@ -376,10 +376,16 @@ pub struct Former {
 /// Unless it `goes_on` here, its routines and what wakes it wait for a person to turn them on: that Boite may still run
 /// them.
 pub fn take_over(tx: &mut Tx, former: Former, goes_on: bool) -> Result<()> {
-    let Former { profile, session, config, routines, brain, grants, remotes, triggers, mailboxes, facts } = former;
+    let Former { mut profile, session, config, routines, brain, grants, remotes, triggers, mailboxes, facts } = former;
     let id = profile.id;
     if tx.find::<Mochi>(profile.id)?.is_some() {
         return Ok(());
+    }
+    // Whoever turned contacts on here first has the one that speaks with them already.
+    if let Some(kind) = profile.builtin
+        && builtin::living(tx, kind)?.is_some()
+    {
+        profile.own.status = Standing::Archived;
     }
     let household = household(tx)?;
     if household.grants.is_empty() {
