@@ -59,6 +59,7 @@ impl Row for Thread {
     fn written(&self, json: String, tx: &mut Tx) {
         tx.thread_changed(self.id, json);
         mochis::thread_changed(self, tx);
+        turns::changed(tx, self);
     }
 }
 

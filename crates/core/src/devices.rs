@@ -15,7 +15,7 @@ use crate::{
     router::Routes,
     settings::settings,
     store::{Db, Row, Tx, View},
-    token, words,
+    token, turns, words,
 };
 use api::{
     DONE, Done, SessionId, Time, close,
@@ -180,7 +180,10 @@ pub fn send_away(tx: &mut Tx, paired: &Paired, code: u16) -> Result<()> {
 }
 
 /// What is on a screen needs no notification, and what a hand was on since it arrived was seen.
-fn focus(tx: &mut Tx, FocusParams { thread_id, attentive, idle_ms }: FocusParams) -> Result<Done> {
+fn focus(
+    tx: &mut Tx,
+    FocusParams { thread_id, attentive, idle_ms, protected_thread_ids }: FocusParams,
+) -> Result<Done> {
     let idle = idle_ms.map(|idle| Duration::from_millis(u64::from(idle as u32)));
     if let Some(thread) = thread_id {
         tx.get::<Thread>(thread)?;
@@ -190,8 +193,10 @@ fn focus(tx: &mut Tx, FocusParams { thread_id, attentive, idle_ms }: FocusParams
     }
     let looks = attentive && idle.is_none_or(|idle| idle < IDLE);
     let look = thread_id.filter(|_| looks).map(|thread| (thread, tx.now + LOOK));
+    let is_writing = thread_id.is_some_and(|thread| protected_thread_ids.contains(&thread.to_string()));
     let client = tx.client;
     tx.then(move |app| {
+        client.inspect(|client| turns::show(app, *client, thread_id, is_writing));
         client.inspect(|client| app.hub.lock().look(*client, look));
         look.inspect(|(thread, _)| designs::look(app, *thread));
         app.news.notify_one();

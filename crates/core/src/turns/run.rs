@@ -22,7 +22,7 @@ use crate::{
 };
 use agents::{Codec, Env, Event, Out, Outcome, Protocol, Session};
 use api::{
-    ThreadId, Time, TurnId,
+    AccountId, ThreadId, Time, TurnId,
     accounts::Account,
     branches::Checkpoint,
     close,
@@ -33,6 +33,7 @@ use api::{
 use host::ChildId;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::mem::take;
 use writing::Writing;
 
 #[derive(Serialize, Deserialize)]
@@ -45,6 +46,9 @@ pub struct Run {
     #[serde(default)]
     pub token: String,
     pub protocol: Protocol,
+    /// The one it speaks for: that of its turn, or before any the one its conversation is on.
+    #[serde(default)]
+    account: Option<AccountId>,
     /// What it was started with, except for the conversation it resumed. A prompt that wants the same can use it.
     pub session: Session,
     /// The hash of the variables it was started with, which can hold a key.
@@ -73,10 +77,21 @@ pub struct Run {
     /// What it is busy with, and since when.
     phase: Option<(Phase, Option<String>, Time)>,
     resume_at: Option<String>,
+    /// What it said of itself before anybody asked it something.
+    #[serde(default)]
+    early: Early,
     /// The last call that ended while no other ran, as the clients name it: this is when an agent takes what is added to
     /// its turn. The next call can have begun since.
     #[serde(skip)]
     pub between: Option<String>,
+}
+
+/// The conversation an agent opened [ahead](super::ahead) of its first prompt, and what it runs on. Neither is worth
+/// keeping if no prompt comes.
+#[derive(Default, Serialize, Deserialize)]
+struct Early {
+    session: Option<String>,
+    model: Option<String>,
 }
 
 fn hash(env: &Env) -> String {
@@ -109,6 +124,7 @@ impl Run {
             generation: thread.session_generation,
             token,
             protocol,
+            account: Some(thread.account_id),
             session: Session { resume: None, resume_at: None, ..session },
             env: hash(env),
             codec,
@@ -126,6 +142,7 @@ impl Run {
             context_shown: 0,
             phase: None,
             resume_at: None,
+            early: Early::default(),
         }
     }
 
@@ -149,7 +166,15 @@ impl Run {
     pub fn apply(&mut self, tx: &mut Tx, event: Event) -> Result<()> {
         let thread_id = self.thread;
         match (event, self.turn) {
+            (Event::Session { id, .. }, None) if tx.get::<Thread>(thread_id)?.session_id.is_none() => {
+                self.early.session = Some(id);
+                Ok(())
+            }
             (Event::Session { id, resume_at }, _) => self.name(tx, id, resume_at),
+            (Event::Model(model), None) => {
+                self.early.model = Some(model);
+                Ok(())
+            }
             (Event::Commands(commands), _) => {
                 let slash = Slash(commands);
                 slash.put(tx, thread_id)?;
@@ -174,6 +199,14 @@ impl Run {
                 last.map_or(Ok(()), |turn| tasks::suggest(tx, thread_id, Some((turn.id, text))))
             }
             (Event::Hook(ran), _) => hooks::ran(tx, thread_id, ran),
+            (Event::Models(offered), _) => {
+                let account = self.account.map_or(Ok(None), |account| tx.find::<Account>(account))?;
+                account.map_or(Ok(()), |account| models::heard(tx, &account, offered, self.session.model.as_deref()))
+            }
+            (Event::Limits(used), _) => {
+                let account = self.account.map_or(Ok(None), |account| tx.find::<Account>(account))?;
+                account.map_or(Ok(()), |account| limits::heard(tx, account.id, used))
+            }
             // Between two turns there is no message to say the rest in.
             (_, None) => Ok(()),
             (Event::Text(text), _) => {
@@ -221,17 +254,17 @@ impl Run {
             (Event::Model(model), Some(turn)) => {
                 tx.edit(turn, |turn: &mut Turn| turn.execution.effective_model = Some(model)).map(drop)
             }
-            (Event::Models(offered), Some(turn)) => {
-                let execution = tx.get::<Turn>(turn)?.execution;
-                let account = tx.get::<Account>(execution.account_id)?;
-                models::heard(tx, &account, offered, execution.model.as_deref())
-            }
-            (Event::Limits(used), Some(turn)) => {
-                let account = tx.get::<Turn>(turn)?.execution.account_id;
-                limits::heard(tx, account, used)
-            }
             (Event::Done(outcome), Some(turn)) => self.end(tx, turn, End::Said(outcome)),
         }
+    }
+
+    /// It has a prompt to work on.
+    pub fn takes_up(&mut self, tx: &mut Tx, turn: Option<&Turn>) -> Result<()> {
+        self.turn = turn.map(|turn| turn.id);
+        self.account = turn.map(|turn| turn.execution.account_id).or(self.account);
+        let Early { session, model } = take(&mut self.early);
+        let session = session.map(|id| Event::Session { id, resume_at: None });
+        session.into_iter().chain(model.map(Event::Model)).try_for_each(|event| self.apply(tx, event))
     }
 
     /// The agent says which conversation of its own this is.

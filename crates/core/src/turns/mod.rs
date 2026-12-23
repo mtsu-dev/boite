@@ -3,6 +3,7 @@
 //! A turn is queued, then [begins](begin) when its conversation is free, then [ends](ends::end). What an agent has to be
 //! told waits in the journal ([`tell`]) until the [`session`] of its conversation hands it over.
 
+mod ahead;
 mod alone;
 mod begin;
 mod compact;
@@ -18,6 +19,7 @@ mod session;
 mod stop;
 mod switched;
 
+pub use ahead::{Ahead, changed, show};
 pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
 pub use begin::{begin_waiting, let_go, pump};
 pub use compact::due as compact_if_full;

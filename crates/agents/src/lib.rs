@@ -90,6 +90,14 @@ impl Protocol {
         }
     }
 
+    /// Whether it opens a conversation before anybody asks something in it.
+    pub fn starts_ahead(self) -> bool {
+        match self {
+            Self::Acp | Self::Claude | Self::Codex | Self::Muse => true,
+            Self::Echo => false,
+        }
+    }
+
     /// Whether a session has a place for [instructions](Session::instructions). They go before a prompt otherwise.
     pub fn takes_instructions(self) -> bool {
         match self {

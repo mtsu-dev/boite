@@ -10,7 +10,7 @@ mod due;
 use super::{
     Turn, active,
     ends::{Again, End, end},
-    opening, pause,
+    execution, opening, pause,
     resume::lose_session,
     run::Run,
     running, stop_all,
@@ -64,10 +64,13 @@ pub fn wake(app: &'static App, thread: ThreadId) {
 /// Has the agent of a conversation that changed look at it again, if there is one.
 pub fn review(tx: &mut Tx, thread: ThreadId) {
     tx.then(move |app| {
-        if let Some(followed) = app.sessions.lock().get(&thread) {
-            followed.bell.notify_one();
-        }
+        ring(app, thread);
     });
+}
+
+/// The same, now. Says whether there is one.
+pub fn ring(app: &App, thread: ThreadId) -> bool {
+    app.sessions.lock().get(&thread).inspect(|followed| followed.bell.notify_one()).is_some()
 }
 
 /// Ends at once whatever works in a conversation that goes away.
@@ -106,7 +109,8 @@ pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) 
         });
         // What came as it left rang a bell nobody hears any more. From here on, it starts another agent by itself.
         app.sessions.lock().remove(&thread);
-        match closed.and_then(|()| app.read(|view| is_waiting(view, thread))) {
+        let waits = closed.and_then(|()| app.read(|view| is_waiting(view, thread)));
+        match waits.map(|waits| waits || app.ahead.lock().asks(thread)) {
             Ok(true) => wake(app, thread),
             Ok(false) => {}
             Err(error) => log!("{thread}: could not be closed: {error:?}"),
@@ -150,11 +154,11 @@ fn is_waiting(db: &Db, thread: ThreadId) -> Result<bool> {
     Ok(db.one::<i64>(&sql, [thread])?.is_some())
 }
 
-/// What the running turn of a conversation wants its agent started with.
+/// What the running turn of a conversation wants its agent started with, or the next one.
 fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, Env)> {
     let thread = db.get::<Thread>(thread)?;
     let turn = active(db, thread.id)?.into_iter().next();
-    let Some(Turn { execution, .. }) = turn else { return Err(Error::missing("turn in conversation", thread.id)) };
+    let execution = turn.map_or_else(|| execution(&thread), |turn| turn.execution);
     let account = db.get::<Account>(execution.account_id)?;
     let (private, instructions) = (thread.is_private(), guide::instructions(app, db, &thread)?);
     let (servers, mochi) = (mcp::entries(app, db, &thread)?, mochis::works_in(db, &thread)?);

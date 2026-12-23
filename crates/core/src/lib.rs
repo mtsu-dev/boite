@@ -167,6 +167,8 @@ pub struct App {
     pools: Shared<String, Pools>,
     desktop: Mutex<Desktop>,
     sessions: Mutex<Sessions>,
+    /// The conversations on a screen, whose agents are [ready](turns::show).
+    ahead: Mutex<turns::Ahead>,
     tickets: Mutex<Tickets>,
     designs: designs::Designs,
     blocks: Mutex<artifacts::views::Blocks>,
@@ -249,6 +251,7 @@ impl App {
             logins: Mutex::default(),
             desktop: Mutex::default(),
             sessions: Mutex::default(),
+            ahead: Mutex::default(),
             tickets: Mutex::default(),
             hooks: hooks::Ledger::default(),
             limits: Shared::default(),

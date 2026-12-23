@@ -3,7 +3,7 @@
 use super::{OPENING, due::PATIENCE, is_waiting, retell, wanted};
 use crate::{
     App, agent, attachments, background, drafts,
-    error::{Error, Result},
+    error::{Error, Result, log},
     memory, moves,
     providers::updates,
     secrets::mask::Mask,
@@ -54,12 +54,14 @@ pub struct Agent {
     pub show_at: Option<Instant>,
     pub close_at: Option<Instant>,
     pub kill_at: Option<Instant>,
+    /// It was made ready for whoever has its conversation on a screen.
+    pub is_ahead: bool,
     /// Its input is closed: it takes no other prompt.
     pub closed: bool,
 }
 
 impl Agent {
-    /// Starts a process for the prompt that waits, unless none does.
+    /// Starts a process for the prompt that waits, or [ahead](ahead) of one that a person may write.
     pub fn start(app: &'static App, thread: ThreadId) -> Result<Option<Self>> {
         let mut out = Out::default();
         let started = app.write(|tx| {
@@ -71,9 +73,14 @@ impl Agent {
                   WHERE seq IN (SELECT seq FROM ready WHERE thread = ?1 AND seq < ?2 AND NOT {STEER})"
             );
             tx.execute(&gone, (thread, first.unwrap_or(i64::MAX)))?;
-            let Some(first) = first else { return Ok(None) };
+            if !app.ahead.lock().take(thread) && first.is_none() {
+                return Ok(None);
+            }
             let about = tx.get::<Thread>(thread)?;
-            if about.is_private() && about.session_id.is_some() {
+            if let Some(first) = first
+                && about.is_private()
+                && about.session_id.is_some()
+            {
                 retell(tx, thread, first)?;
             }
             let (protocol, session, env) = wanted(app, tx, thread)?;
@@ -134,6 +141,7 @@ impl Agent {
             show_at: None,
             close_at: None,
             kill_at: None,
+            is_ahead: false,
             closed: false,
         }
     }
@@ -162,7 +170,8 @@ impl Agent {
                             // Another process will have it.
                             break;
                         }
-                        run.turn = active(tx, run.thread)?.first().map(|turn| turn.id);
+                        let turn = active(tx, run.thread)?.into_iter().next();
+                        run.takes_up(tx, turn.as_ref())?;
                     }
                     Command::Interrupt if run.turn.is_none() => {
                         // All it still has is what it left running, which goes with it.
@@ -186,6 +195,13 @@ impl Agent {
                 && let Some(letters) = slip_letters(tx, &thread, turn)?
             {
                 codec.command(letters, &mut out);
+            }
+            // Somebody has the conversation on a screen, and chose something else for it.
+            if app.ahead.lock().take(run.thread) && run.turn.is_none() && run.background.is_empty() {
+                full = full || !run.takes(codec, wanted(app, tx, run.thread)?, &mut out);
+                if full {
+                    app.ahead.lock().ask(run.thread);
+                }
             }
             Ok(out)
         })?;
@@ -330,6 +346,9 @@ impl Agent {
                     None => format!("The agent could not run: {complaint}"),
                 };
                 self.run.end(tx, turn, End::Cut { why, again })?;
+            } else if self.is_ahead && !self.closed {
+                // The next prompt starts another one, and says what is wrong with it.
+                log!("{}: its agent ended with nothing asked of it: {exit:?}", self.run.thread);
             }
             Run::forget(tx, self.run.thread)
         })?;
