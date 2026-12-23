@@ -8,6 +8,7 @@ use crate::{
     providers::Provider,
     router::Ctx,
     store::{Db, Tx, View},
+    talk,
     worktrees::{self, Made, New},
 };
 use api::{
@@ -228,10 +229,12 @@ pub fn blank(now: Time, account: &Account, cwd: String) -> Thread {
     }
 }
 
-/// Writes a new conversation, and has every sidebar show it.
+/// Writes a new conversation, and has every sidebar show it. A project that was put away is back with it.
 pub fn open_new(tx: &mut Tx, thread: &Thread) -> Result<Json<Thread>> {
     tx.put(thread)?;
-    created(tx, thread)
+    let row = created(tx, thread)?;
+    talk::restore_project(tx, thread)?;
+    Ok(row)
 }
 
 /// Has every sidebar show a conversation the journal has.

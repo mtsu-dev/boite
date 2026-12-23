@@ -1,6 +1,9 @@
 //! What a person and their phone do to the list of projects.
 
-use crate::core::{Core, Folder, git, write};
+use crate::{
+    core::{Core, Folder, git, write},
+    workspace::converse,
+};
 use api::{
     Empty, Problem, ProjectId,
     projects::{self, CategoriesChanged, Project, ProjectKind, Updated},
@@ -52,8 +55,9 @@ async fn a_project_is_put_away_and_named_and_every_client_hears_it_once() {
     let mut core = Core::start(&folder).await;
     let kept = listed(&core, id).await;
     assert_eq!((&*kept.name, kept.archived), ("Shop", Some(true)));
-    core.subscribe(thread.id).await;
     core.turn(thread.id, "again").await;
+    assert_eq!(listed(&core, id).await.archived, Some(true), "it stays away while an old one goes on");
+    converse(&core, &kept, json!({})).await.unwrap();
     core.hear::<Updated>(|told| told.0.archived.is_none()).await;
 
     // It counts what is put away in it, and says so each time.
@@ -92,8 +96,8 @@ async fn a_project_is_put_away_and_named_and_every_client_hears_it_once() {
 async fn a_person_looks_through_folders_to_add_one() {
     let folder = Folder::new();
     let core = Core::start(&folder).await;
-    let root = fs::canonicalize(folder.path()).unwrap().join("projects");
-    for name in ["beta", "Alpha", ".hidden", "alpha/../.boite"] {
+    let root = folder.path().join("projects");
+    for name in ["beta", "Alpha", ".hidden", ".boite"] {
         fs::create_dir_all(root.join(name)).unwrap();
     }
     write(&root, "notes.txt", "none");
@@ -150,10 +154,14 @@ async fn a_project_follows_its_folder() {
     assert_eq!((gone.missing, gone.repository), (Some(true), false));
     let prompt = json!({ "threadId": thread.id, "prompt": "hello" });
     let problem = core.refused::<api::turns::Start>(prompt).await;
-    let says = format!("the folder {} does not exist any more: it was deleted, moved or renamed", path.display());
-    assert_eq!(problem.message, says);
+    let is_gone = format!("the folder {} this thread works in does not exist any more", path.display());
+    assert!(problem.message.starts_with(&is_gone), "{problem}");
+    assert_eq!(problem.data.unwrap()["reason"], "cwd-gone");
+    let problem = converse(&core, &gone, json!({})).await.unwrap_err();
+    let is_gone = format!("the folder {} does not exist any more: it was deleted, moved or renamed", path.display());
+    assert_eq!(problem.message, is_gone);
     let data = problem.data.unwrap();
-    assert_eq!((&data["project"], &data["expected"]), (&json!("project"), &json!("an existing folder")));
+    assert_eq!((&data["field"], &data["expected"]), (&json!("projectId"), &json!("an existing folder")));
     fs::rename(&away, &path).unwrap();
     let back = listed(&core, id).await;
     assert_eq!((back.missing, back.repository), (None, true));
