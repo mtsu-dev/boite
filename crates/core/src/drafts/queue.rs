@@ -3,20 +3,21 @@
 //! One leaves in the change that makes a turn of it, under its own id: a client that sent it as well, or a core that
 //! stopped in between, makes one turn of it. One that cannot leave stays, says why, and holds those behind it.
 
-use super::{find, key_of, save};
+use super::{attached, find, key_of, save};
 use crate::{
-    attachments::by_id,
+    attachments::place_all,
     error::{Error, Result, refuse},
-    files, goals, moves, origin,
+    files, goals, references,
     store::{Db, Tx},
-    team, turns,
+    turns,
 };
 use api::{
-    ThreadId, Time, TurnId,
+    ProjectId, ThreadId, Time, TurnId,
     accounts::{Account, AccountStatus},
     activity::{SetActivityParams, Typed},
-    composer::{Choice, EnqueueParams, Enqueued, Input, Key, Queued, Record, Request, Standing, Value},
+    composer::{Choice, Input, Key, Queued, Request, Section, Value},
     messages::{Attachment, SentFrom},
+    projects::Project,
     threads::{Thread, ThreadStatus},
     turns::{Execution, RecoveryKind, RetryKind, StartParams, Turn, TurnStatus},
 };
@@ -30,95 +31,13 @@ pub fn head(value: Option<&Value>) -> Option<&Queued> {
     value.filter(|value| !value.input.paused)?.input.queued.first()
 }
 
-/// A prompt from a terminal. It is said at once where nothing is in its way, and else waits where the person sees it.
-pub fn add(tx: &mut Tx, asked: EnqueueParams) -> Result<Enqueued> {
-    let thread_id = asked.thread_id;
-    if asked.prompt.trim().is_empty() {
-        return Err(Error::Invalid("composer.enqueue: expected a prompt".into()));
-    }
-    let record = find(tx, key_of(thread_id))?;
-    let thread = tx.get::<Thread>(thread_id)?;
-    let own = turns::request_in(thread_id, &asked.client_request_id);
-    let sent = turns::made_saying::<String>(tx, Some(&own), &turns::content(&asked.prompt, &[]))?;
-    // A subagent that was done with goes on when its owner speaks to it.
-    if thread.archived && sent.is_none() {
-        team::back(tx, thread_id)?;
-    }
-    let is_empty = record.value.as_ref().is_none_or(|value| value.input.queued.is_empty());
-    // Nothing is written down of a private one: its prompt is the next turn from now on.
-    if sent.is_some() || thread.incognito || is_empty && turns::is_free(tx, thread_id)? {
-        say(tx, asked, sent)
-    } else {
-        wait(tx, asked, own, record)
-    }
-}
-
-/// Makes a turn of a prompt, unless it is one already.
-fn say(tx: &mut Tx, asked: EnqueueParams, sent: Option<String>) -> Result<Enqueued> {
-    let EnqueueParams { thread_id, prompt, client_request_id: request_id } = asked;
-    let turn_id = match sent {
-        Some(made) => made.parse().ok(),
-        None => {
-            let said = StartParams {
-                thread_id,
-                prompt,
-                attachments: vec![],
-                attachment_ids: vec![],
-                expected_selection_version: None,
-                client_request_id: Some(request_id.clone()),
-            };
-            Some(turns::start(tx, said)?.id)
-        }
-    };
-    let turn = turn_id.map(|id| tx.get::<Turn>(id)).transpose()?;
-    let waits = turn.is_some_and(|turn| turn.status == TurnStatus::Queued);
-    let status = if waits { Standing::Queued } else { Standing::Sent };
-    Ok(Enqueued { request_id, status, turn_id, reason: None })
-}
-
-/// Puts a prompt last in the queue, unless it is there already.
-fn wait(tx: &mut Tx, asked: EnqueueParams, id: String, mut record: Record) -> Result<Enqueued> {
-    let EnqueueParams { thread_id, prompt, client_request_id: request_id } = asked;
-    let before = record.value.clone();
-    let value = record.value.get_or_insert(Value {
-        input: Input::default(),
-        draft: None,
-        choice: None,
-        more: Default::default(),
-    });
-    let is_it = |item: &&Queued| item.request.as_ref().is_some_and(|request| request.id == request_id);
-    match value.input.queued.iter().find(is_it) {
-        Some(item) if item.text != prompt => {
-            return Err(turns::reused("clientRequestId was already used for different content"));
-        }
-        Some(_) => {}
-        None => {
-            value.input.queued.push(Queued {
-                id,
-                text: prompt,
-                attachments: vec![],
-                after_compaction: None,
-                choice: None,
-                request: Some(request(request_id.clone(), None, tx.now)),
-                more: Default::default(),
-            });
-            origin::mark(tx, before.as_ref(), value);
-            moves::queued(tx, thread_id)?;
-        }
-    }
-    let status = if value.input.paused { Standing::Held } else { Standing::Queued };
-    let reason = value.input.queued.first().and_then(|first| first.request.as_ref()?.failed.clone());
-    save(tx, &mut record)?;
-    Ok(Enqueued { request_id, status, turn_id: None, reason })
-}
-
-fn request(id: String, choice: Option<Choice>, now: Time) -> Request {
+pub(super) fn request(id: String, choice: Option<Choice>, now: Time) -> Request {
     Request { id, choice, queued_at: now, failed: None, more: Default::default() }
 }
 
 /// Whether a person wrote something here that waits, be it for that person.
-pub fn waits(db: &Db, thread: ThreadId) -> Result<bool> {
-    Ok(find(db, key_of(thread))?.value.is_some_and(|value| !value.input.queued.is_empty()))
+pub fn waits(tx: &Tx, thread: ThreadId) -> Result<bool> {
+    Ok(find(tx, key_of(thread))?.value.is_some_and(|value| !value.input.queued.is_empty()))
 }
 
 /// Drops what became a turn already, for a client that did not see it leave.
@@ -134,9 +53,39 @@ pub fn drop_sent(db: &Db, key: &Key, input: &mut Input) -> Result<()> {
     Ok(())
 }
 
+/// Says on each prompt what it is for, if its client did not: the person may choose something else before it leaves.
+pub fn choose(tx: &Tx, key: &Key, value: &mut Value) -> Result<()> {
+    let of_thread = |id: ThreadId| tx.find::<Thread>(id).map(|thread| thread.map(chosen));
+    for item in &mut value.input.queued {
+        if item.choice.is_none() {
+            let written = choice(item).or(value.choice.as_ref().and_then(Option::as_ref)).cloned();
+            item.choice = match (written, key.section, key.id.parse()) {
+                (None, Section::Inputs, Ok(thread)) => of_thread(thread)?,
+                (written, ..) => written,
+            };
+        }
+    }
+    Ok(())
+}
+
+fn chosen(thread: Thread) -> Choice {
+    let Thread { provider_id, account_id, permission_mode, model, effort, speed, .. } = thread;
+    Choice { provider_id, account_id, permission_mode, model, effort, speed: Some(speed) }
+}
+
+/// Whether a prompt waits that did not before.
+pub fn is_longer(before: Option<&Value>, value: &Value) -> bool {
+    let known = |id: &str| before.is_some_and(|before| before.input.queued.iter().any(|item| item.id == id));
+    value.input.queued.iter().any(|item| !known(&item.id))
+}
+
 /// A person wants the first prompt to go as it is, if it still is the one they saw.
 pub fn insist(value: &mut Value, seen: Option<&str>) -> bool {
     let Some(first) = value.input.queued.first_mut() else { return false };
+    if seen.is_none_or(|seen| seen == first.id) {
+        // Whatever became of the compaction it was written behind.
+        first.after_compaction = None;
+    }
     if let Some(request) = first.request.as_mut().filter(|_| seen == Some(&first.id))
         && request.failed.as_deref() == Some(COMPACTION_FAILED)
     {
@@ -149,11 +98,12 @@ pub fn insist(value: &mut Value, seen: Option<&str>) -> bool {
 /// A conversation is free: its next prompts leave, unless they could only fail one after the other.
 pub fn next(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let Some(row) = tx.find::<Thread>(thread)?.filter(|row| !is_held(row)) else { return Ok(()) };
-    let Thread { account_id, recovery, .. } = row;
-    if recovery.is_some_and(|recovery| recovery.kind == RecoveryKind::UsageLimit) {
+    if row.recovery.is_some_and(|recovery| recovery.kind == RecoveryKind::UsageLimit) {
         return hold(tx, key_of(thread), "The usage limit of this account was reached. Send it again once it is back.");
     }
-    if tx.find::<Account>(account_id)?.is_some_and(|account| account.status == AccountStatus::Unauthenticated) {
+    let record = find(tx, key_of(thread))?;
+    let account = head(record.value.as_ref()).and_then(choice).map_or(row.account_id, |choice| choice.account_id);
+    if tx.find::<Account>(account)?.is_some_and(|account| account.status == AccountStatus::Unauthenticated) {
         return hold(tx, key_of(thread), "This account is signed out. Sign in again, then send it.");
     }
     leave(tx, thread)
@@ -169,7 +119,7 @@ pub fn leave(tx: &mut Tx, id: ThreadId) -> Result<()> {
     // One that was deleted may be back.
     let Some(thread) = tx.find::<Thread>(id)? else { return pause(tx, id) };
     let mut record = find(tx, key_of(id))?;
-    if head(record.value.as_ref()).is_none() || is_held(&thread) {
+    if head(record.value.as_ref()).is_none() || is_held(&thread) || is_put_away(tx, thread.project_id)? {
         return Ok(());
     }
     let Some(Value { input, .. }) = &mut record.value else { return Ok(()) };
@@ -182,6 +132,12 @@ pub fn leave(tx: &mut Tx, id: ThreadId) -> Result<()> {
     save(tx, &mut record)
 }
 
+/// Nothing begins in an archived project. What waits there goes once it is [back](super::back).
+pub fn is_put_away(tx: &Tx, project: Option<ProjectId>) -> Result<bool> {
+    let project = project.map(|project| tx.find::<Project>(project)).transpose()?.flatten();
+    Ok(project.is_some_and(|project| project.archived == Some(true)))
+}
+
 /// Says the first prompts as one, and how many they were.
 fn send(tx: &mut Tx, thread_id: ThreadId, queued: &[Queued]) -> Result<usize> {
     let Some(first) = queued.first() else { return Ok(0) };
@@ -190,9 +146,11 @@ fn send(tx: &mut Tx, thread_id: ThreadId, queued: &[Queued]) -> Result<usize> {
     {
         refuse!("{COMPACTION_FAILED}");
     }
-    let Batch { count, prompt, attachments, from } = batch(tx, first, queued)?;
+    let Batch { count, prompt, mut attachments, references, from } = batch(tx, first, queued)?;
+    place_all(tx, &mut attachments)?;
     let made = match Typed::read(&first.text) {
         Some(Err(lacking)) => refuse!("{lacking}"),
+        Some(Ok(_)) if !references.is_empty() => refuse!("Activity commands do not accept page references."),
         Some(Ok(typed)) => begin(tx, thread_id, typed, attachments)?.to_string(),
         None => {
             let said = StartParams {
@@ -200,6 +158,7 @@ fn send(tx: &mut Tx, thread_id: ThreadId, queued: &[Queued]) -> Result<usize> {
                 prompt,
                 attachments,
                 attachment_ids: vec![],
+                preview_references: references,
                 expected_selection_version: None,
                 client_request_id: None,
             };
@@ -215,27 +174,38 @@ struct Batch {
     count: usize,
     prompt: String,
     attachments: Vec<Attachment>,
+    references: Vec<serde_json::Value>,
     from: Option<SentFrom>,
 }
 
 fn batch(tx: &Tx, first: &Queued, queued: &[Queued]) -> Result<Batch> {
-    let (mut count, mut attachments) = (1, by_id(tx.app, tx, &first.attachments)?);
+    let (mut count, mut attachments) = (1, attached(tx, &first.attachments)?);
     while let Some(next) = queued.get(count).filter(|next| is_with(first, next)) {
         let files = queued[..count].iter().chain([next]).flat_map(|item| item.attachments.clone()).collect::<Vec<_>>();
         // As many as one turn carries the files of.
-        let Ok(more) = by_id(tx.app, tx, &files) else { break };
+        let Ok(more) = attached(tx, &files) else { break };
+        if !references::fit(queued[..=count].iter().map(|item| references::kept(&item.more).len()).sum()) {
+            break;
+        }
         (count, attachments) = (count + 1, more);
     }
-    let prompt = queued[..count].iter().map(|item| &*item.text).collect::<Vec<_>>().join("\n\n");
+    let (mut prompt, mut references) = (String::new(), vec![]);
+    for (at, item) in queued[..count].iter().enumerate() {
+        prompt += if at > 0 { "\n\n" } else { "" };
+        references::join(&mut references, references::kept(&item.more), prompt.encode_utf16().count());
+        prompt += &item.text;
+    }
     let from = first.more.get("sentFrom").cloned().map(serde_json::from_value).transpose()?.flatten();
-    Ok(Batch { count, prompt, attachments, from })
+    Ok(Batch { count, prompt, attachments, references, from })
 }
 
 /// A client that lost the answer may send these again: in the queue, be it of the draft they came from, or as a turn.
 fn remember(tx: &mut Tx, thread: ThreadId, sent: &[Queued], made: &str) -> Result<()> {
     // One that left with others, or with files, was not said as it is.
-    let said =
-        |item: &Queued| (sent.len() == 1 && item.attachments.is_empty()).then(|| turns::content(&item.text, &[]));
+    let said = |item: &Queued| {
+        (sent.len() == 1 && item.attachments.is_empty())
+            .then(|| turns::content(&item.text, &[], references::kept(&item.more)))
+    };
     for item in sent {
         let said = said(item);
         turns::remember_saying(tx, Some(&item.id), made, said.as_deref())?;
@@ -259,13 +229,17 @@ pub fn join(tx: &mut Tx, turn: TurnId) -> Result<()> {
     let mut record = find(tx, key_of(turn.thread_id))?;
     let Some(first) = head(record.value.as_ref()) else { return Ok(()) };
     let waits = first.request.is_some() || first.after_compaction.is_some() || Typed::read(&first.text).is_some();
-    let is_asked = tx.get::<Thread>(turn.thread_id)?.status != ThreadStatus::Running;
-    if waits || is_asked || !first.choice.as_ref().is_none_or(|choice| is_for(choice, &turn.execution)) {
+    let thread = tx.get::<Thread>(turn.thread_id)?;
+    // What a person chose since is for the next one, be it the same again.
+    let is_other = turn.execution.selection_version != thread.selection_version;
+    let is_away = thread.status != ThreadStatus::Running || is_put_away(tx, thread.project_id)?;
+    if waits || is_other || is_away || !first.choice.as_ref().is_none_or(|choice| is_for(choice, &turn.execution)) {
         return Ok(());
     }
     let Some(Value { input, .. }) = &mut record.value else { return Ok(()) };
-    let Batch { count, prompt, attachments, from } = batch(tx, &input.queued[0], &input.queued)?;
-    match turns::say_in(tx, &turn, prompt, attachments, from) {
+    let Batch { count, prompt, mut attachments, references, from } = batch(tx, &input.queued[0], &input.queued)?;
+    place_all(tx, &mut attachments)?;
+    match turns::say_in(tx, &turn, prompt, attachments, &references, from) {
         Err(Error::Internal(error)) => return Err(Error::Internal(error)),
         Err(_) => return Ok(()),
         Ok(()) => {}
@@ -282,7 +256,7 @@ pub fn is_due(tx: &mut Tx, turn: TurnId) -> Result<bool> {
     let mut record = find(tx, key_of(turn.thread_id))?;
     let is_asked = tx.get::<Thread>(turn.thread_id)?.status != ThreadStatus::Running;
     let Some(first) = head(record.value.as_ref()).filter(|_| !is_asked) else { return Ok(false) };
-    let mut why = turns::refusal(tx, turn.thread_id, choice(first), &by_id(tx.app, tx, &first.attachments)?)?;
+    let mut why = turns::refusal(tx, turn.thread_id, choice(first), &attached(tx, &first.attachments)?)?;
     let cwd = PathBuf::from(tx.get::<Thread>(turn.thread_id)?.cwd);
     if why.is_none() && !cwd.is_dir() {
         why = Some(files::gone(turn.thread_id, &cwd).problem().message);
@@ -291,6 +265,14 @@ pub fn is_due(tx: &mut Tx, turn: TurnId) -> Result<bool> {
     blame(&mut value.input, &why, tx.now);
     save(tx, &mut record)?;
     Ok(false)
+}
+
+/// A prompt that was written before the last call of a turn ended, and comes after, joins it all the same.
+pub fn catch_up(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let Some((turn, call)) = turns::last_call(tx, thread)? else { return Ok(()) };
+    let record = find(tx, key_of(thread))?;
+    let seen = head(record.value.as_ref()).and_then(|first| first.more.get("afterBoundary"));
+    if seen.is_some_and(|seen| *seen == call) { Ok(()) } else { join(tx, turn) }
 }
 
 /// Sets a goal or a loop, which makes its own turns. Gives the conversation that has it.
@@ -307,10 +289,10 @@ pub(super) fn choice(item: &Queued) -> Option<&Choice> {
     item.choice.as_ref().or_else(|| item.request.as_ref()?.choice.as_ref())
 }
 
-/// Whether a prompt was written for what a turn runs on.
+/// Whether a prompt was written for what a turn runs on. The permissions follow the person.
 fn is_for(choice: &Choice, turn: &Execution) -> bool {
-    let Choice { provider_id, account_id, permission_mode, model, effort, speed } = choice;
-    (provider_id, account_id, permission_mode) == (&turn.provider_id, &turn.account_id, &turn.permission_mode)
+    let Choice { provider_id, account_id, model, effort, speed, .. } = choice;
+    (provider_id, account_id) == (&turn.provider_id, &turn.account_id)
         && (model, effort) == (&turn.model, &turn.effort)
         && speed.as_ref().and_then(Option::as_ref) == turn.speed.as_ref()
 }
@@ -319,9 +301,11 @@ fn is_for(choice: &Choice, turn: &Execution) -> bool {
 fn is_with(first: &Queued, next: &Queued) -> bool {
     let alone = |item: &Queued| item.request.is_some() || Typed::read(&item.text).is_some();
     let same = |field| first.more.get(field) == next.more.get(field);
+    // A speed that is not said is the ordinary one.
+    let choice = |item: &Queued| item.choice.clone().map(|it| Choice { speed: it.speed.flatten().map(Some), ..it });
     !alone(first)
         && !alone(next)
-        && first.choice == next.choice
+        && choice(first) == choice(next)
         && first.after_compaction == next.after_compaction
         && same("sentFrom")
         && same("afterBoundary")
@@ -367,9 +351,15 @@ mod tests {
             item.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
             serde_json::from_str::<Queued>(&item.to_string()).unwrap()
         };
+        let account = api::AccountId::new();
         let choice = |model: &str| {
-            json!({ "choice": { "providerId": "echo", "accountId": api::AccountId::new(), "permissionMode": "default",
+            json!({ "choice": { "providerId": "echo", "accountId": account, "permissionMode": "default",
                 "model": model, "effort": null } })
+        };
+        let quick = |speed: serde_json::Value| {
+            let mut quick = choice("one");
+            quick["choice"]["speed"] = speed;
+            quick
         };
         let request = json!({ "request": { "id": "r", "choice": null, "queuedAt": 1 } });
         let compaction = json!({ "afterCompaction": TurnId::new() });
@@ -378,6 +368,9 @@ mod tests {
             (compaction.clone(), compaction.clone(), true),
             (json!({}), compaction, false),
             (json!({}), choice("one"), false),
+            (choice("one"), choice("one"), true),
+            (choice("one"), quick(json!(null)), true),
+            (choice("one"), quick(json!("fast")), false),
             (request.clone(), json!({}), false),
             (json!({}), request, false),
             (json!({}), json!({ "text": "/goal ship it" }), false),

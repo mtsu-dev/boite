@@ -13,7 +13,7 @@ use crate::{
     error::{Error, Result, log, refuse},
     git, plugins,
     router::{Ctx, Routes},
-    store::Db,
+    store::{Db, Tx},
     threads,
 };
 use agents::Protocol;
@@ -24,7 +24,8 @@ use api::{
     threads::{Command, Thread},
 };
 use folder::Folder;
-use links::{Failure, Ours};
+use links::Failure;
+pub use links::Ours;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -58,6 +59,11 @@ struct Known {
     links: Vec<Ours>,
     /// By the path of what should have been one.
     failed: BTreeMap<String, Failure>,
+}
+
+/// The links that the Boite before this one made are links of this one, which gives back what they replaced.
+pub fn take_over(tx: &mut Tx, links: Vec<Ours>, last_sync: Option<Time>, pull_error: Option<String>) -> Result<()> {
+    tx.put_document(KNOWN, &Known { last_sync, pull_error, links, failed: BTreeMap::new() })
 }
 
 pub fn routes(routes: &mut Routes) {

@@ -11,7 +11,7 @@ use crate::{
     },
     mochis::{
         mail::{self, Queued, Reading, Seen, Sort},
-        remote,
+        remote, triggers,
     },
     token,
 };
@@ -30,8 +30,14 @@ const SERVERS: &str = "
     SELECT one.value FROM settings, json_each(settings.value) AS one WHERE settings.key = 'mcp:servers' ORDER BY one.id";
 const REMOTES: &str =
     "SELECT data FROM agent_entities WHERE kind = 'remote' AND data ->> 'agentId' = ?1 ORDER BY rowid";
-const TRIGGERS: &str =
-    "SELECT data FROM agent_entities WHERE kind = 'trigger' AND data ->> 'agentId' = ?1 ORDER BY rowid";
+/// Each with when it last began a turn, which a test does not count for, and when a webhook last came.
+const TRIGGERS: &str = "
+    SELECT json_array(json(data),
+      iif(data ->> 'lastFiredAt' = tested.value ->> 'testAt', tested.value ->> 'realAt', data ->> 'lastFiredAt'),
+      tried.value ->> '$')
+    FROM agent_entities LEFT JOIN settings AS tested ON tested.key = 'agents:trigger-test-at:' || id
+      LEFT JOIN settings AS tried ON tried.key = 'agents:trigger-webhook-at:' || id
+    WHERE kind = 'trigger' AND data ->> 'agentId' = ?1 ORDER BY agent_entities.rowid";
 const MAILBOXES: &str =
     "SELECT data FROM agent_entities WHERE kind = 'mailbox' AND data ->> 'agentId' = ?1 ORDER BY rowid";
 
@@ -132,9 +138,13 @@ impl Old {
     }
 
     /// Each with what opens it, if it is a webhook.
-    pub(super) fn triggers(&self, mochi: MochiId) -> Result<Vec<(Trigger, Option<String>)>> {
+    pub(super) fn triggers(&self, mochi: MochiId) -> Result<Vec<triggers::Former>> {
         let mut opens = self.secrets::<String>("mochi-trigger-secrets.json")?;
-        let found = self.beside::<Trigger>(format!("a trigger of {mochi}"), TRIGGERS, [mochi])?.into_iter();
-        Ok(found.map(|trigger| (opens.remove(trigger.id.as_str()), trigger)).map(|(key, it)| (it, key)).collect())
+        let found = self.beside::<(Trigger, _, _)>(format!("a trigger of {mochi}"), TRIGGERS, [mochi])?.into_iter();
+        let found = found.map(|(trigger, fired_at, tried_at)| {
+            let secret = opens.remove(trigger.id.as_str());
+            triggers::Former { trigger, fired_at, tried_at, secret }
+        });
+        Ok(found.collect())
     }
 }

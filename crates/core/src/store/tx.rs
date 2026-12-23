@@ -175,6 +175,18 @@ impl Tx<'_> {
         self.told.push(Told::Piece(piece));
     }
 
+    /// The same, for clients that are chosen in another way than by the event.
+    pub fn emit_to<E: Event>(&mut self, to: To, event: &E) {
+        self.told.push(Told::Frame(to, Frame::event(event)));
+    }
+
+    /// What was told last goes ahead of all that this change tells.
+    pub fn put_first(&mut self) {
+        if !self.told.is_empty() {
+            self.told.rotate_right(1);
+        }
+    }
+
     /// Changes what is known only while the core runs, at the very moment the rest becomes true.
     pub fn live(&mut self, change: impl FnOnce(&mut Live) + Send + 'static) {
         self.live.push(Box::new(change));

@@ -233,7 +233,8 @@ function contextOf({ thread, turn, hasFiles, card }: Known, prompt: string, talk
     parts.set(place, structuredClone(now));
   };
   const known: Partial<TurnContext> = {
-    thread, turn, prompt,
+    // A turn goes on with what it was asked for, whatever the conversation was given since.
+    thread: { ...thread, ...turn.execution }, turn, prompt,
     sessionId: sessions.get(thread.id) ?? null,
     ...(hasFiles ? {} : { attachments: [] }),
     emit: {

@@ -118,7 +118,7 @@ pub fn ask(tx: &mut Tx, asked: AskParams) -> Result<AskAnswer> {
 /// A page that a card may open.
 fn page(url: String) -> Result<Page> {
     if !panel::is_web(&url) {
-        refuse!("open: expected an http:// or https:// address, got {url}");
+        refuse!("open: expected a page, http or https, got {url}");
     }
     let host = url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next());
     if host.is_some_and(|host| host.contains('@')) {

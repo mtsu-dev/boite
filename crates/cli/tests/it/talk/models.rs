@@ -3,7 +3,7 @@
 use super::{decide, row, said, said_in};
 use crate::{
     core::{Core, Folder, commands, holds, soon, words},
-    team::{spawn, spawn_with},
+    team::spawn,
 };
 use api::{
     ThreadId,
@@ -165,6 +165,7 @@ async fn a_switch_at_once_leaves_a_subagent_at_rest_where_it_is() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_subagent_stopped_for_a_switch_goes_on_whatever_becomes_of_it() {
+    use crate::team::spawn_with;
     let folder = Folder::new();
     lists(&folder, "lister", "small large huge");
     let mut core = Core::start(&folder).await;

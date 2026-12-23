@@ -350,6 +350,7 @@ impl App {
             incognito: false,
             context: None,
             client_request_id: None,
+            preparation_id: None,
             subscribe: false,
         };
         self.link.try_ask::<threads::Create>(params, move |answer| {

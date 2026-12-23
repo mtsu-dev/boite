@@ -4,9 +4,10 @@ use super::{Before, kept::a_mochi, logged, next::all_here};
 use crate::{
     core::{Core, Folder, soon},
     far::{Far, far, is_over, status},
+    mochis::{born, count, snapshot},
     team::alone,
 };
-use api::{ThreadId, Time, team, turns::TurnStatus};
+use api::{ThreadId, Time, mochis::Origin, settings, team, turns::TurnStatus};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -112,4 +113,98 @@ async fn a_mochi_that_was_to_leave_does() {
     let log = logged(&folders[0]);
     assert!(log.contains(&format!("never said whether {other} lives there now")), "{log}");
     assert_eq!(log.matches("never said whether").count(), 1, "the other goes there: {log}");
+}
+
+/// How a conversation stands, as its machine said it.
+fn row(id: ThreadId, title: &str) -> Value {
+    json!({ "id": id, "title": title, "projectId": "prj_00000000000000000001", "project": "here", "status": "idle",
+        "archived": false, "branch": null, "questions": 0, "permissions": 0, "pullRequest": null, "updatedAt": 1,
+        "lastCompletedAt": null })
+}
+
+/// A mochi of another machine that started a conversation here hears of it: what it had yet to be told, and what ends
+/// there since. Neither the journal nor its machine says so another time.
+#[tokio::test]
+async fn a_mochi_elsewhere_still_hears_of_what_it_started_here() {
+    let folders = [Folder::new(), Folder::new()];
+    let mut it = far(alone(&folders[0]).await, alone(&folders[1]).await, &folders).await;
+    let (mochi, own) = born(&mut it.far, &folders[1], "Ada").await;
+    let machine = it.machine.clone();
+    let (far, started, before, _) = as_before(it, &folders[0]).await;
+    before.keep("settings", &json!({ "groupBots": true }));
+    let origin = json!({ "threadId": own, "title": "Ada", "projectId": null, "project": null });
+    let origin = json!({ "origin": origin, "coreId": machine, "bot": true, "reported": false });
+    before.keep(&format!("spawn-origin:{started}"), &origin);
+    let lease = json!({ "agentId": mochi, "threadId": own, "name": "Ada", "projectIds": [], "all": true,
+        "watched": [started], "started": [started], "v": 5 });
+    let unread = json!({ "agentId": "of another version" });
+    before.keep(&format!("group-bots:lease:{machine}"), &json!({ mochi.to_string(): lease, "agt_other": unread }));
+    let waits = json!([
+        { "agentId": mochi, "kind": "row", "key": format!("row:{started}"), "row": row(started, "Shed") },
+        { "agentId": mochi, "kind": "turn", "key": "turn:trn_00000000000000000001", "row": row(started, "Shed"),
+          "started": true, "status": "done", "answer": "The ink is dry." }]);
+    before.keep(&format!("group-bots:outbox:{machine}"), &waits);
+    before.left();
+
+    let mut near = Core::start(&folders[0]).await;
+    all_here(&folders[0]).await;
+    let told = async |what: &str| {
+        let sql = format!("SELECT count(*) FROM facts WHERE thread = '{started}' AND text LIKE '%{what}%'");
+        soon(what, async || count(&folders[1], &sql) == 1).await;
+    };
+    told("The ink is dry.").await;
+    near.subscribe(started).await;
+    near.turn(started, "/say The paint is wet.").await;
+    told("The paint is wet.").await;
+    let watch = snapshot(&far).await.watches.into_iter().find(|watch| watch.thread_id == started).unwrap();
+    assert_eq!((watch.agent_id, watch.origin), (mochi, Origin::Started));
+    near.stop().await;
+    far.stop().await;
+    assert!(logged(&folders[0]).contains("a mochi of another machine stays there: "));
+}
+
+/// A mochi here still follows a conversation of another machine, which it has yet to be told something of. One that it
+/// took off its desk stays off, and that machine knows.
+#[tokio::test]
+async fn a_mochi_still_follows_what_it_did_elsewhere() {
+    let folders = [Folder::new(), Folder::new()];
+    let it = far(alone(&folders[0]).await, alone(&folders[1]).await, &folders).await;
+    it.far.ask::<settings::Set>(json!({ "groupBots": true })).await;
+    let [followed, dropped] = [it.far.thread(&folders[1]).await.id, it.far.thread(&folders[1]).await.id];
+    let machine = it.machine.clone();
+    let (mut far, own, before, _) = as_before(it, &folders[0]).await;
+    let mochi = a_mochi(&before, own);
+    let at = |thread: ThreadId| format!("{machine}/{thread}");
+    let follow = json!({ "at": 7, "origin": "followed", "row": row(followed, "Shed"), "seenAt": 8, "revision": 9 });
+    before.keep(&format!("group-bots:follow:{mochi}"), &json!({ at(followed): follow }));
+    before.keep(&format!("group-bots:dropped:{mochi}"), &json!([at(dropped)]));
+    before.keep(&format!("group-bots:dropped-at:{mochi}"), &json!({ at(dropped): 6 }));
+    before.keep(&format!("group-bots:names:{machine}"), &json!({ "projects": [{ "id": "prj_1", "name": "Barn" }] }));
+    before.keep("group-bots:leased", &json!([machine]));
+    before.keep("group-bots:version", &json!(9));
+    let fact = json!({ "key": format!("remote:{machine}:turn:1"), "text": "The shed is blue.", "at": 1, "notBefore": 1,
+        "threadIds": [format!("{machine}/prj_00000000000000000001/{followed}")], "deferred": true });
+    before.db.execute("DELETE FROM settings WHERE key LIKE 'agents:pending:%'", []).unwrap();
+    before.keep(&format!("agents:pending:{mochi}"), &json!({ "facts": [fact], "events": [] }));
+    before.left();
+
+    let near = Core::start(&folders[0]).await;
+    let watches = snapshot(&near).await.watches;
+    let watched = watches.iter().map(|watch| (watch.thread_id, watch.since.0)).collect::<Vec<_>>();
+    assert_eq!(watched, [(followed, 7)]);
+    all_here(&folders[0]).await;
+    let told = async |what: &str| {
+        let sql = format!("SELECT count(*) FROM facts WHERE thread = '{followed}' AND text LIKE '%{what}%'");
+        soon(what, async || count(&folders[0], &sql) == 1).await;
+    };
+    told("The shed is blue.").await;
+    let knows = |which: &str| format!("SELECT count(*) FROM stewards {which}");
+    soon("that machine knows the mochi", async || count(&folders[1], &knows("")) == 1).await;
+    let lets_go = format!("WHERE data ->> '$.dropped[0]' = '{dropped}' AND data ->> '$.droppedAt[0]' = 6");
+    assert_eq!(count(&folders[1], &knows(&lets_go)), 1);
+    far.subscribe(followed).await;
+    far.turn(followed, "/say The door is open.").await;
+    told("The door is open.").await;
+    near.stop().await;
+    far.stop().await;
 }
