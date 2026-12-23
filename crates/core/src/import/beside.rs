@@ -55,7 +55,8 @@ const GIVEN: &str = "
         FROM shared_compute_jobs WHERE worker_id = ?1 AND role = 'host') AS asked
     UNION ALL SELECT json_object('task', '', 'profile_id', '', 'step', json_object('run', run_id, 'key', step_key))
     FROM workflow_steps WHERE thread_id = ?1 AND thread_id NOT IN (SELECT thread_id FROM delegated_agents)
-    UNION ALL SELECT json_object('task', data ->> 'request', 'profile_id', '', 'council', debate_id)
+    UNION ALL SELECT json_object('task', coalesce(data ->> 'request', data ->> 'topic'), 'profile_id', '',
+      'council', debate_id)
     FROM debate_children JOIN debates ON id = debate_id WHERE thread_id = ?1";
 
 const AWAY: &str = "
@@ -101,7 +102,14 @@ const MAILS: &str = letters!(
 
 const RUNS: &str = "SELECT data FROM workflow_runs WHERE root_id = ?1 ORDER BY rowid";
 
-const COUNCILS: &str = "SELECT data FROM debates WHERE parent_thread_id = ?1 ORDER BY created_at, rowid";
+/// Before there were councils, a debate had a topic, and participants who gave no score.
+const COUNCILS: &str = "
+    SELECT iif(data ->> 'topic' IS NULL, data, json_set(data, '$.legacy', json('true'), '$.request', data ->> 'topic',
+      '$.roundsDone', data ->> 'round',
+      '$.status', iif(data ->> 'status' IN ('done', 'stopped', 'failed'), data ->> 'status', 'running'),
+      '$.members', json((SELECT json_group_array(json_set(value, '$.pending', json('false'), '$.scores', json('[]')))
+        FROM json_each(data, '$.participants')))))
+    FROM debates WHERE parent_thread_id = ?1 ORDER BY created_at, rowid";
 
 /// What was said in their salons.
 const POSTS: &str = "

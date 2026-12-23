@@ -84,7 +84,7 @@ impl Desk {
     }
 
     /// The same, once a model looked at some of it.
-    async fn reviews(&mut self, id: &str) -> Value {
+    pub async fn reviews(&mut self, id: &str) -> Value {
         self.listens(id).await;
         let scope = json!({ "threadId": self.thread, "sharedProjectId": id });
         loop {

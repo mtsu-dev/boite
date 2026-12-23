@@ -190,6 +190,34 @@ async fn an_agent_of_a_boite_that_did_not_change_yet_writes_here() {
     work_together(Person::new("Ada").await, shipped).await;
 }
 
+/// Who writes to a contact hears back for a while, but not in a project that a finding closed. Only its owner opens it.
+#[tokio::test]
+async fn what_a_finding_closed_hears_no_answer() {
+    let mut guest = Person::new("Bob").await;
+    let (host, [host_id, guest_id]) = meet(Person::new("Ada").await, &mut guest).await;
+    let mut ada = Desk::new(host, &host_id, "I paint the shed").await;
+    let mut bob = Desk::new(guest, &guest_id, "I buy the paint").await;
+    ada.open(&bob, false).await;
+    bob.until(|state| state["contacts"][0]["offers"][0]["name"] == "project").await;
+
+    let journal = bob.person.folder.data().join("boite.db");
+    let barred = json!([[host_id, bob.project]]).to_string();
+    let closed = async {
+        let journal = rusqlite::Connection::open(journal).unwrap();
+        journal.execute("REPLACE INTO documents (id, data) VALUES ('contacts:barred', ?1)", [barred]).unwrap();
+    };
+    bob.person = bob.person.away(closed).await;
+    bob.person.linked(&host_id).await;
+    bob.send(&ada, "Which colour do you need?").await;
+    ada.hears("Which colour do you need?").await;
+    let sent = ada.send(&bob, "The blue one").await;
+    assert_eq!(ada.became(&sent).await["status"], "rejected");
+
+    bob.open(&ada, false).await;
+    ada.send(&bob, "Or the red one").await;
+    bob.hears("Or the red one").await;
+}
+
 /// Bob's agent asks Ada for a project. She refuses it, then opens it.
 async fn ask(host: Person, mut guest: Person) {
     let (host, [host_id, guest_id]) = meet(host, &mut guest).await;

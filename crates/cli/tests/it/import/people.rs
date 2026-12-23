@@ -8,7 +8,7 @@ use crate::{
 use api::{
     Empty, Time,
     contacts::{Get, History, Outcome, Stage, Work},
-    questions,
+    questions, settings,
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64_URL};
 use rusqlite::params;
@@ -107,6 +107,33 @@ async fn contacts_come_with_all_that_is_between_them() {
     assert_eq!(state.requests[0].status, Outcome::Refused, "the card was about it");
     core.stop().await;
     assert!(logged(&folder).contains("one of contacts stays there: "));
+}
+
+/// What was so before there was a setting for it stays so. One that a group told of, which this machine left since, is
+/// no contact.
+#[tokio::test]
+async fn what_was_open_before_anybody_was_asked_stays_open() {
+    let (bob, barn) = ("b".repeat(64), "c".repeat(64));
+    let held = json!({ "coreId": bob, "name": "Bob", "link": "connected", "offers": [], "addedAt": 4, "via": barn,
+        "admission": json!(["left", 1, 1]).to_string() });
+    let chosen = json!({ "contacts": false, "agentBotCreation": "ask", "coordinationReach": "project" });
+    let cases = [
+        (json!({}), "contacts", contact(&bob), json!([true, "free", "group"])),
+        (json!({}), "contacts:held", held, json!([false, "free", "group"])),
+        (chosen, "contacts", contact(&bob), json!([false, "ask", "project"])),
+    ];
+    for (chosen, name, known, open) in cases {
+        let folder = Folder::new();
+        let before = Before::in_place(&folder);
+        before.thread(1, 900);
+        before.keep("settings", &chosen);
+        before.keep(name, &json!([known]));
+        before.left();
+        let core = Core::start(&folder).await;
+        let now = json!(core.call::<settings::Get>(Empty {}).await);
+        assert_eq!(json!([now["contacts"], now["agentBotCreation"], now["coordinationReach"]]), open, "{name}");
+        core.stop().await;
+    }
 }
 
 /// What a contact asked for is done without the tools of the owner, as there.

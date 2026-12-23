@@ -64,16 +64,23 @@ impl Pending {
 }
 
 impl Old {
+    /// The folder that a person chose for theirs. That Boite looked for links below it only, and here nothing on the way
+    /// to one of them may be a link.
+    pub(super) fn brains(&self) -> Result<Option<PathBuf>> {
+        let chosen = self.setting::<Option<PathBuf>>("agents:brain-root")?;
+        Ok(chosen.map(|root| host::real(&root).unwrap_or(root)))
+    }
+
     /// The one whose session this is.
     pub(super) fn mochi(&self, id: MochiSessionId) -> Result<Option<Former>> {
         let Some(session) = self.needed::<Session>(ENTITY, ("session", id))? else { return Ok(None) };
         let id = session.agent_id;
         let Some(profile) = self.needed::<Profile>(ENTITY, ("profile", id))? else { return Ok(None) };
-        let brain = match self.setting::<Option<PathBuf>>("agents:brain-root")? {
+        let brain = match self.brains()? {
             None => self.folder.join("agent-workspaces").join(id.to_string()).join("brain"),
             Some(root) => root.join(self.kept::<PathBuf>("agents:brain-dir", id)?),
         };
-        let habits = self.habits(&profile, session.thread_id)?;
+        let habits = self.habits(&profile, session.thread_id, &brain)?;
         let mut waits = self.kept::<Pending>("agents:pending", id)?;
         if self.goes_on() {
             waits.facts.extend(self.beside::<Held>(format!("what a pass of {id} was told"), TAKEN, [id])?);

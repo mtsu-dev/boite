@@ -46,7 +46,7 @@ struct Told {
     /// The mark of each section, by its name.
     sections: BTreeMap<String, String>,
     memory: String,
-    /// What the new session is told once of the one before.
+    /// What the new session is told once, such as of the one before.
     handoff: Option<String>,
 }
 
@@ -125,6 +125,13 @@ pub fn compacted(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 /// The next session knows nothing but what it is handed.
 pub fn begin_again(tx: &mut Tx, thread: ThreadId, handoff: String) -> Result<()> {
     Told { handoff: Some(handoff), ..Told::default() }.put(tx, thread)
+}
+
+/// Its next turn says this too, and no other one does.
+pub fn once(tx: &mut Tx, thread: ThreadId, text: String) -> Result<()> {
+    let told = Told::of(tx, thread)?;
+    let handoff = told.handoff.map_or(text.clone(), |handoff| format!("{handoff}\n\n{text}"));
+    Told { handoff: Some(handoff), ..told }.put(tx, thread)
 }
 
 fn whole(tx: &Tx, mochi: &Mochi, sections: &[Section], memory: &str) -> Result<String> {

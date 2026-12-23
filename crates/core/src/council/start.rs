@@ -182,6 +182,7 @@ fn open(tx: &mut Tx, parent: &Thread, asked: Asked, seats: Seats) -> Result<Coun
     card(tx, parent, id, &asked.request)?;
     let council = Council {
         id,
+        legacy: false,
         request: asked.request,
         parent_thread_id: parent.id,
         salon_thread_id: salon.id,

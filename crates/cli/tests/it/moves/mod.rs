@@ -10,7 +10,7 @@ use crate::{
 use api::{
     ThreadId, Time, composer, moves, questions, settings,
     threads::{self, Thread},
-    turns,
+    turns, wakes, worktrees,
 };
 use serde_json::{Value, json};
 use std::{
@@ -339,6 +339,28 @@ async fn a_conversation_leaves_once_its_turn_is_over() {
     assert_eq!(moved["status"], "moved", "{moved}");
     // It can be put away like any other.
     near.core.ask::<threads::Archive>(json!({ "threadId": thread.id })).await;
+}
+
+/// Its agent works somewhere else now, whatever ends or gets lost here.
+#[tokio::test]
+async fn nothing_goes_on_where_a_conversation_left() {
+    let (mut near, far, thread) = pair(false, false).await.unwrap();
+    leave(&near, &far, thread.id).await;
+    let moved = near.settled(thread.id).await;
+    assert_eq!(moved["status"], "moved", "{moved}");
+    let ended = json!({ "threadId": thread.id, "job": "j1", "text": "built" });
+    let reason = "the thread moved to another machine".into();
+    assert_eq!(near.core.ask::<wakes::JobWake>(ended).await, wakes::Outcome::Ignored { reason });
+
+    fs::remove_dir_all(near.row(thread.id).await["cwd"].as_str().unwrap()).unwrap();
+    let prompt = json!({ "threadId": thread.id, "prompt": "And the door?" });
+    let folder = json!({ "threadId": thread.id, "action": "check" });
+    for why in
+        [near.core.refused::<turns::Start>(prompt).await, near.core.refused::<worktrees::RecoverFolder>(folder).await]
+    {
+        assert!(why.message.contains("read-only here"), "{}", why.message);
+    }
+    assert_eq!(near.row(thread.id).await["folderGone"], Value::Null, "nobody has to put it back");
 }
 
 #[tokio::test]

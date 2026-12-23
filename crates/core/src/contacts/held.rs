@@ -87,8 +87,9 @@ fn story(db: &Db, thread: ThreadId) -> Result<Vec<ThreadId>> {
 fn read_in(db: &Db, thread: ThreadId) -> Result<Read> {
     let mut all = Read::default();
     for id in story(db, thread)? {
-        let Read { any, from, shared: sides, .. } = Read::of(db, id)?;
+        let Read { any, from, shared: sides, is_for_one } = Read::of(db, id)?;
         all.any |= any;
+        all.is_for_one |= is_for_one;
         all.from.extend(from);
         for side in sides.into_iter().chain(shared::job_of(db, id)?) {
             if !all.shared.iter().any(|known| known.shared == side.shared) {
@@ -199,6 +200,11 @@ pub fn started(tx: &mut Tx, by: ThreadId, id: ThreadId) -> Result<()> {
         return Ok(());
     }
     Read { is_for_one: true, ..Read::of(tx, id)? }.put(tx, id)
+}
+
+/// A conversation goes on in a copy, whose agent knows all that this one read.
+pub fn copied(tx: &mut Tx, from: ThreadId, copy: ThreadId) -> Result<()> {
+    read_in(tx, from)?.put(tx, copy)
 }
 
 fn is_operator(db: &Db, thread: ThreadId) -> Result<bool> {
