@@ -147,7 +147,8 @@ export class ReadAhead {
       if (data.id === this.#late) this.#late = null;
       // A read SQLite refused (a busy file) is the caller's to make: the next one may pass.
       this.#answer(data.id, 'error' in data ? null : data.rows);
-      if (this.#waiting.size === 0) this.#armIdle();
+      // Nobody may wait for a read that is still under way: its own answer arms the timer.
+      if (this.#waiting.size === 0 && Atomics.load(this.#state, 0) === 0) this.#armIdle();
     };
     worker.onerror = event => {
       event.preventDefault?.();

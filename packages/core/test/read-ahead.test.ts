@@ -127,6 +127,31 @@ test('the Worker passes over the reads given up before their turn', async () => 
   } finally { ahead.close(); }
 });
 
+test('a Worker nobody waits for is not ended inside a read', async () => {
+  const worker = new HandWorker();
+  const ahead = new ReadAhead(file, () => {}, { waitMs: 30, idleMs: 1, worker: () => worker });
+  const first = ahead.rows('SELECT 1'), second = ahead.rows('SELECT 2');
+  const { id, state } = worker.requests.shift()!;
+  // The first one ended and the second began, but its time ran out before its answer came.
+  Atomics.sub(state, 0, 1);
+  expect(await first).toBeNull();
+  expect(await second).toBeNull();
+  worker.onmessage?.({ data: { id, rows: [] } } as unknown as MessageEvent);
+  await Bun.sleep(30);
+  expect(worker.ended).toBe(false);
+  // The end of the second one is what lets the Worker go.
+  worker.answer([]);
+  expect(Atomics.load(state, 0)).toBe(0);
+  while (!worker.ended) await Bun.sleep(1);
+  // Nothing is left open: `close` after one more read waits for nobody.
+  const third = ahead.rows('SELECT 3');
+  worker.answer([{ own: 3 }]);
+  expect(await third).toEqual([{ own: 3 }]);
+  const started = performance.now();
+  ahead.close();
+  expect(performance.now() - started).toBeLessThan(500);
+});
+
 test('close waits until no read is under way, not for the first one to end', async () => {
   const worker = new HandWorker();
   const ahead = new ReadAhead(file, () => {}, { worker: () => worker });
