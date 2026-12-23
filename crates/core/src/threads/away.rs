@@ -28,6 +28,8 @@ use api::{
 use std::time::Duration;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// Between two looks at what is old enough to leave.
+const AGAIN: Duration = Duration::from_secs(60);
 
 /// Off the list, and out of the way of the machine: whatever works in it stops, and in those it started.
 pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
@@ -323,8 +325,9 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
     let kinds: [(u32, &str, Leave); 3] = [
         (
             settings.thread_done_retention_days.0,
-            "SELECT id, done AS at FROM threads WHERE done > 0 AND parent IS NULL",
-            |tx, ids| ids.into_iter().try_for_each(|id| delete(tx, id)),
+            "SELECT id, done AS at FROM threads
+              WHERE done > 0 AND parent IS NULL AND data ->> 'agentSessionId' IS NULL",
+            |tx, ids| ids.into_iter().try_for_each(|id| expire(tx, id)),
         ),
         (forgets, "SELECT id, at FROM trash", |tx, ids| {
             transcripts::gone(tx, &ids)?;
@@ -343,9 +346,16 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
         let old = tx.all(&format!("SELECT id FROM ({kind}) WHERE at <= ?1"), [before], |row| row.get(0))?;
         leave(tx, old)?;
         let oldest = tx.one::<Option<Time>>(&format!("SELECT min(at) FROM ({kind})"), [])?.flatten();
-        next = next.into_iter().chain(oldest.map(|at| at + DAY * days)).min();
+        // What is still held is looked at again, and not at once.
+        next = next.into_iter().chain(oldest.map(|at| (at + DAY * days).max(tx.now + AGAIN))).min();
     }
     next.map_or(Ok(()), |at| timers::set(tx, &Timer::Tidy, at))
+}
+
+/// Deletes one that has been done for long, unless something in it goes on or waits for its person.
+fn expire(tx: &mut Tx, id: ThreadId) -> Result<()> {
+    let is_held = agent::held(tx, &tx.get(id)?)?.is_some();
+    if is_held { Ok(()) } else { delete(tx, id) }
 }
 
 /// What was said in a conversation, and all else that is known of it.

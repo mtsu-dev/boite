@@ -56,6 +56,8 @@ struct Client {
     pub ear: Ear,
     /// The conversation a person has before their eyes there, and until when that is believed.
     look: Option<(ThreadId, Time)>,
+    /// The conversations with something written there and not sent. None where it cannot say which.
+    unsent: Option<Vec<String>>,
     /// The app of the person who writes there, when it is one of Boite's.
     origin: Option<SentFrom>,
     /// Nobody between it and this core can read what it says.
@@ -159,8 +161,9 @@ impl State {
         self.stirred.notify_one();
         let here = watch::Sender::new(());
         let is_plugin = matches!(caller, Caller::Plugin(_));
-        let (desktop, look, origin, ear) = (None, None, None, Ear::default());
-        let client = Client { caller, key, desktop, outbox, watched, ear, look, origin, is_sealed, is_plugin, here };
+        let (desktop, look, unsent, origin, ear) = (None, None, Some(vec![]), None, Ear::default());
+        let client =
+            Client { caller, key, desktop, outbox, watched, ear, look, unsent, origin, is_sealed, is_plugin, here };
         self.clients.insert(self.joined, client);
         (self.joined, outgoing)
     }
@@ -279,6 +282,18 @@ impl State {
         if let Some(client) = self.clients.get_mut(&client) {
             client.look = look;
         }
+    }
+
+    pub fn writes(&mut self, client: ClientId, unsent: Option<Vec<String>>) {
+        if let Some(client) = self.clients.get_mut(&client) {
+            client.unsent = unsent;
+        }
+    }
+
+    /// Whether somebody may have written something in a conversation that they did not send.
+    pub fn is_written_in(&self, thread: ThreadId) -> bool {
+        let thread = thread.to_string();
+        self.clients.values().any(|client| client.unsent.as_ref().is_none_or(|unsent| unsent.contains(&thread)))
     }
 
     /// Who has a conversation before their eyes, and until when.
