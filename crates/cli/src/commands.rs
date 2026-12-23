@@ -243,6 +243,10 @@ pub fn run(typed: Vec<String>) -> ExitCode {
     let answered = match typed.split_first() {
         // Its words are its own: an option there is not one of ours.
         Some((name, args)) if plugins::is_name(name) => of_plugin(name, args).map(|said| (said, false)),
+        // An agent may still know it, with options that no command has any more.
+        Some((family, args)) if family == "delegate" && args.first().is_some_and(|action| action == "debate") => {
+            Err(anyhow!("boite delegate debate was replaced by boite delegate council <request>; boite delegate help"))
+        }
         _ => Args::read(desktop::sort(browser::sort(typed))).and_then(|args| {
             let json = args.has("--json");
             Ok((answer(args)?, json))

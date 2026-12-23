@@ -30,6 +30,8 @@ fn the_manual_of_workflows_needs_no_core() {
     // What follows two dashes is never the name of a command.
     let why = boite(&folder, &["delegate", "council", "--", "table"]).unwrap_err();
     assert!(why.starts_with("error: no core has run here"), "{why}");
+    let why = boite(&folder, &["delegate", "debate", "Which cache?", "--rounds", "3"]).unwrap_err();
+    assert!(why.contains("was replaced by boite delegate council"), "{why}");
 }
 
 #[tokio::test]
