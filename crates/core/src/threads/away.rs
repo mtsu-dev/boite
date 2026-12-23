@@ -11,7 +11,9 @@ use crate::{
     error::{Error, Result, refuse},
     goals, import, incognito, letters, messages, mobiles,
     mochis::{self, afar},
-    moves, plugins, protected, pulls, secrets,
+    moves, plugins, protected, pulls,
+    router::Ctx,
+    secrets,
     settings::settings,
     store::{Tx, View},
     team::{self, far},
@@ -28,8 +30,6 @@ use api::{
 use std::time::Duration;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-/// Between two looks at what is old enough to leave.
-const AGAIN: Duration = Duration::from_secs(60);
 
 /// Off the list, and out of the way of the machine: whatever works in it stops, and in those it started.
 pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
@@ -59,6 +59,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
         mochis::bring_back(tx, thread_id)?;
     }
     if archived && before.incognito {
+        incognito::refuse_shared(tx, &before, &all)?;
         delete(tx, thread_id)?;
         return row(tx, &Thread { archived, archived_at: Some(now), ..before });
     }
@@ -192,7 +193,16 @@ fn counted(tx: &mut Tx, thread: &Thread) {
 }
 
 /// Hides a conversation and those it started, whose work ends here.
-pub fn remove(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Done> {
+pub async fn remove(ctx: Ctx, asked: ThreadParams) -> Result<Done> {
+    incognito::folder_first(ctx, asked.thread_id, |tx| hide(tx, asked)).await
+}
+
+/// Puts one away. The folder of an incognito one is gone before anybody hears that it is.
+pub async fn put_away(ctx: Ctx, asked: ArchiveParams) -> Result<Json<Thread>> {
+    incognito::folder_first(ctx, asked.thread_id, |tx| archive(tx, asked)).await
+}
+
+fn hide(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Done> {
     let thread = tx.get::<Thread>(thread_id)?;
     if thread.parent_thread_id.is_some() {
         refuse!({ "threadId": thread_id }, "This conversation belongs to another one. Delete that one instead.");
@@ -201,6 +211,9 @@ pub fn remove(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<D
         refuse!("A mochi's thread goes when the mochi is archived.");
     }
     moves::refuse_leaving(&thread)?;
+    if thread.incognito {
+        incognito::refuse_shared(tx, &thread, &family(tx, thread_id)?)?;
+    }
     delete(tx, thread_id)?;
     tidy(tx)?;
     Ok(DONE)
@@ -221,7 +234,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
         if incognito {
             erase(tx, id)?;
         } else {
-            put_away(tx, &thread, root, now)?;
+            to_trash(tx, &thread, root, now)?;
         }
         tx.take_change(id);
         counted(tx, &thread);
@@ -237,7 +250,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
 }
 
 /// Puts a conversation in the trash, with the one it was deleted with.
-fn put_away(tx: &mut Tx, thread: &Thread, root: ThreadId, at: Time) -> Result<()> {
+fn to_trash(tx: &mut Tx, thread: &Thread, root: ThreadId, at: Time) -> Result<()> {
     let sql = "INSERT INTO trash (id, data, root, at) VALUES (?1, ?2, ?3, ?4)";
     tx.execute(sql, (thread.id, serde_json::to_string(thread)?, root, at)).map(drop)
 }
@@ -278,7 +291,7 @@ pub fn take_over_deleted(tx: &mut Tx, thread: &Thread, root: ThreadId, at: Time)
         delete(tx, thread.id)?;
     }
     tx.execute("DELETE FROM trash WHERE id = ?1", [thread.id])?;
-    put_away(tx, thread, root, at)
+    to_trash(tx, thread, root, at)
 }
 
 /// Every incognito conversation leaves with its core.
@@ -313,8 +326,8 @@ pub fn restore(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<
     row(tx, root)
 }
 
-/// Deletes what has been done for long, forgets what has been deleted for long, and says when to look again. The
-/// settings count these in days, and 0 is never. What the turns of an archived one changed is let go of after a week.
+/// Deletes what has been done for long, forgets what was deleted for long, and says when to look again: a minute later
+/// for what is held. The settings count in days, and 0 is never. An archived one keeps what its turns changed a week.
 /// Once the person chose how old conversations are [kept](transcripts), a deleted one leaves that way.
 pub fn tidy(tx: &mut Tx) -> Result<()> {
     let settings = settings(tx)?;
@@ -327,7 +340,12 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
             settings.thread_done_retention_days.0,
             "SELECT id, done AS at FROM threads
               WHERE done > 0 AND parent IS NULL AND data ->> 'agentSessionId' IS NULL",
-            |tx, ids| ids.into_iter().try_for_each(|id| expire(tx, id)),
+            |tx, ids| {
+                ids.into_iter().try_for_each(|id| {
+                    let is_held = agent::held(tx, &tx.get(id)?)?.is_some();
+                    if is_held { Ok(()) } else { delete(tx, id) }
+                })
+            },
         ),
         (forgets, "SELECT id, at FROM trash", |tx, ids| {
             transcripts::gone(tx, &ids)?;
@@ -346,16 +364,9 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
         let old = tx.all(&format!("SELECT id FROM ({kind}) WHERE at <= ?1"), [before], |row| row.get(0))?;
         leave(tx, old)?;
         let oldest = tx.one::<Option<Time>>(&format!("SELECT min(at) FROM ({kind})"), [])?.flatten();
-        // What is still held is looked at again, and not at once.
-        next = next.into_iter().chain(oldest.map(|at| (at + DAY * days).max(tx.now + AGAIN))).min();
+        next = next.into_iter().chain(oldest.map(|at| (at + DAY * days).max(tx.now + Duration::from_secs(60)))).min();
     }
     next.map_or(Ok(()), |at| timers::set(tx, &Timer::Tidy, at))
-}
-
-/// Deletes one that has been done for long, unless something in it goes on or waits for its person.
-fn expire(tx: &mut Tx, id: ThreadId) -> Result<()> {
-    let is_held = agent::held(tx, &tx.get(id)?)?.is_some();
-    if is_held { Ok(()) } else { delete(tx, id) }
 }
 
 /// What was said in a conversation, and all else that is known of it.
@@ -369,6 +380,7 @@ fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     messages::remove_all(tx, thread)?;
     attachments::forget_thread(tx, thread)?;
     tx.execute("DELETE FROM drafts WHERE id LIKE '%/' || ?1", [thread])?;
+    tx.execute("DELETE FROM private WHERE id LIKE '%/' || ?1", [thread])?;
     tx.execute("DELETE FROM documents WHERE id LIKE '%/' || ?1", [thread])?;
     tx.execute("DELETE FROM workflows WHERE thread = ?1", [thread])?;
     tx.execute("DELETE FROM posts WHERE council IN (SELECT id FROM councils WHERE thread = ?1)", [thread])?;

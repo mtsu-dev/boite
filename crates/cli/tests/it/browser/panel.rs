@@ -154,9 +154,18 @@ async fn a_person_watches_a_tab_and_acts_in_it() {
     };
     let Err(early) = early else { panic!("who asks again at once waits") };
     assert!(early.message.contains("wait before requesting"), "{}", early.message);
-    sleep(Duration::from_millis(130)).await;
-    let same = core.call::<browser::Frame>(asked(Some(&one.page.id))).await;
-    assert!(matches!(same, browser::FrameAnswer::Same { id, .. } if id == one.page.id));
+    // The page may still draw itself at its new size. Once it is at rest, nothing comes again.
+    let mut last = one.page.id;
+    let rests = async {
+        loop {
+            sleep(Duration::from_millis(130)).await;
+            match core.call::<browser::Frame>(asked(Some(&last))).await {
+                browser::FrameAnswer::New(next) => last = next.page.id,
+                browser::FrameAnswer::Same { id, .. } => break assert_eq!(id, last),
+            }
+        }
+    };
+    timeout(PATIENCE, rests).await.expect("a page at rest has no new picture");
 
     let old = panel.page.id.clone();
     panel.input(json!({ "kind": "navigate", "url": format!("{site}/second") })).await;

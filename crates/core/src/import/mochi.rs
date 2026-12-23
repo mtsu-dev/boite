@@ -34,8 +34,9 @@ struct Pending {
 struct Held {
     key: String,
     text: String,
+    /// One on another machine comes after that machine and its project.
     #[serde(default)]
-    thread_ids: Vec<ThreadId>,
+    thread_ids: Vec<String>,
     /// Without it, it waits for the next turn.
     #[serde(default)]
     urgent: bool,
@@ -54,7 +55,7 @@ struct Turn {
 impl Pending {
     fn all(self) -> Vec<Fact> {
         let facts = self.facts.into_iter().map(|Held { key, text, thread_ids, urgent, quiet, needs }| {
-            let thread = thread_ids.first().copied();
+            let thread = thread_ids.first().and_then(|id| id.rsplit('/').next()?.parse::<ThreadId>().ok());
             Fact { key, text, thread, waits: quiet || !urgent, needs, ..Fact::default() }
         });
         let turns = self.events.into_iter().map(|Turn { key, prompt: text }| Fact { key, text, ..Fact::default() });

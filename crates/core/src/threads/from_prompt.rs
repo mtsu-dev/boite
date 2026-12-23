@@ -37,6 +37,7 @@ pub async fn create(ctx: Ctx, mut asked: FromPromptParams) -> Result<FromPrompt>
             prompt: asked.prompt,
             attachments: vec![],
             attachment_ids: vec![],
+            preview_references: vec![],
             expected_selection_version: None,
             client_request_id: Some(asked.client_request_id),
         };
@@ -110,6 +111,7 @@ fn choose(db: &View, asked: &mut FromPromptParams, project: &Project, base: Opti
         incognito: false,
         context: asked.context.take(),
         client_request_id: None,
+        preparation_id: None,
         subscribe: false,
     })
 }

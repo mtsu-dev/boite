@@ -69,8 +69,10 @@ const SESSION: &str = "
         'compactions', compacted.count, 'compacted', compacted.at))
     FROM began, compacted";
 
+const SPOTTED: &str = "SELECT json(value -> 'at') FROM settings WHERE key = 'agents:spotted:' || ?1";
+
 /// The desks. An older Boite only said since when a conversation was on one. What is lent leaves with what the mochi was
-/// given it for.
+/// given it for. How often in a row it had nothing to say of one is forgotten since `?1`.
 const DESKS: &str = "
     SELECT json_array(substr(desks.key, 17), json_object('thread', one.key,
       'origin', coalesce(one.value ->> 'origin', 'followed'), 'since', coalesce(one.value ->> 'at', one.value),
@@ -79,6 +81,9 @@ const DESKS: &str = "
       'objective', (SELECT given.value ->> 'objective' FROM settings, json_each(settings.value) AS given
         WHERE settings.key = 'agents:entrusted' AND given.value ->> 'threadId' = one.key
           AND given.value ->> 'agentId' = substr(desks.key, 17)),
+      'quiet', coalesce((SELECT step.value ->> 'step' FROM settings, json_each(settings.value, '$.steps') AS step
+        WHERE settings.key = 'agents:pace:' || substr(desks.key, 17) AND step.key = one.key
+          AND step.value ->> 'at' > ?1), 0),
       'pulls', json((SELECT json_group_array(json(pull)) FROM (
         SELECT value AS pull FROM json_each(one.value, '$.below')
         UNION ALL SELECT one.value -> 'pr' WHERE one.value ->> 'pr' IS NOT NULL)))))
@@ -86,6 +91,8 @@ const DESKS: &str = "
 
 /// How long the same card is held back.
 const HOLD: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long it is remembered of a conversation that its mochi had nothing to say of it.
+pub const PACE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 impl Old {
     pub(super) fn habits(&self, profile: &Profile, thread: ThreadId) -> Result<Habits> {
@@ -97,13 +104,14 @@ impl Old {
             merged: self.beside(of("the merge"), MERGED, (id, name, thread))?.pop(),
             answers: self.beside(of("the cards"), ANSWERS, (id, Time::now() - HOLD))?.pop(),
             session: self.beside(of("the session"), SESSION, [thread])?.pop(),
+            spotted: self.beside(of("the last find"), SPOTTED, [id])?.pop(),
             unread: self.kept("agents:unread", thread)?,
         })
     }
 
     /// What every mochi follows, once all the conversations are on the list.
     pub(super) fn desks(&self) -> Result<()> {
-        let places = self.beside::<(MochiId, Follow)>("a place on the desk of a mochi", DESKS, [])?;
+        let places = self.beside::<(MochiId, Follow)>("a place on the desk of a mochi", DESKS, [Time::now() - PACE])?;
         let gone = self.app.write(|tx| {
             let (mut desks, mut gone) = (HashMap::new(), 0);
             for (mochi, follow) in places {

@@ -36,6 +36,10 @@ async fn a_mochi_keeps_its_desk_and_what_its_person_answered() {
         (gone.to_string()): 7,
     });
     before.keep(&format!("resident-follow:{id}"), &desk);
+    // It had nothing to say of the first of late, and of the second long ago.
+    let steps = json!({ (started.to_string()): { "step": 2, "at": now }, (given.to_string()): { "step": 3, "at": 5 } });
+    before.keep(&format!("agents:pace:{id}"), &json!({ "steps": steps, "wakes": {} }));
+    before.keep(&format!("agents:spotted:{id}"), &json!({ "at": 8, "turnId": format!("trn_{:020}", 1) }));
     before.keep("agents:entrusted", &json!([{ "threadId": given, "agentId": id, "objective": "Mend it.", "at": 6 }]));
     before.db.execute("DELETE FROM threads WHERE id = ?1", [gone.to_string()]).unwrap();
     let card = json!({ "id": format!("qst_{:020}", 1), "title": "Publish?", "lines": ["site:ink.dev"],
@@ -51,6 +55,10 @@ async fn a_mochi_keeps_its_desk_and_what_its_person_answered() {
     let mut core = Core::start(&folder).await;
     all_here(&folder).await;
     let shown = core.call::<Get>(GetParams::default()).await;
+    let quiet = "SELECT group_concat(quiet) FROM (SELECT quiet FROM desk ORDER BY since)";
+    assert_eq!(folder.journal().query_row(quiet, [], |row| row.get::<_, String>(0)).unwrap(), "2,0");
+    let find = "SELECT data FROM documents WHERE id = 'spotted/' || ?1";
+    assert_eq!(folder.journal().query_row(find, [own], |row| row.get::<_, String>(0)).unwrap(), "8");
     let on_desk = |thread| shown.watches.iter().find(|watch| watch.thread_id == thread);
     let (started, given) = (on_desk(started).expect("it started it"), on_desk(given).expect("it was given it"));
     assert_eq!((started.origin, started.since, given.origin), (Origin::Started, Time(5), Origin::Entrusted));

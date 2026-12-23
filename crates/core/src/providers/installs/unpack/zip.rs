@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail, ensure};
 use flate2::read::DeflateDecoder;
 use std::{
     fs::File,
-    io::{BufReader, Read, Seek, SeekFrom},
+    io::{BufReader, Cursor, Read, Seek, SeekFrom},
     path::Path,
 };
 
@@ -68,20 +68,40 @@ fn list(zip: &mut (impl Read + Seek)) -> Result<Vec<Entry>> {
 pub fn unpack(mut zip: impl Read + Seek, wanted: &mut Wanted) -> Result<()> {
     for entry in list(&mut zip)? {
         let Some(file) = wanted.take(&entry.name)? else { continue };
-        ensure!(entry.is_plain, "{} is not a plain file", file.path);
-        let mut head = [0; 30];
-        zip.seek(SeekFrom::Start(entry.at.into()))?;
-        zip.read_exact(&mut head)?;
-        ensure!(head.starts_with(b"PK\x03\x04"), "{} is not where it says", file.path);
-        zip.seek_relative(i64::from(u16_at(&head, 26)) + i64::from(u16_at(&head, 28)))?;
-        let packed = zip.by_ref().take(entry.packed.into());
-        match entry.way {
-            0 => wanted.write(packed, entry.size.into(), file)?,
-            8 => wanted.write(DeflateDecoder::new(packed), entry.size.into(), file)?,
-            other => bail!("{} is packed in a way Boite does not know ({other})", file.path),
-        }
+        wanted.write(entry.open(&mut zip)?, entry.size.into(), file)?;
     }
     Ok(())
+}
+
+/// The files of a small zip with their names, when all of them together are at `most` so long.
+pub fn unzip(zip: &[u8], most: u64) -> Result<Vec<(String, Vec<u8>)>> {
+    let (mut zip, mut files, mut left) = (Cursor::new(zip), vec![], most);
+    for entry in list(&mut zip)?.into_iter().filter(|entry| !entry.name.ends_with(b"/")) {
+        let mut file = vec![];
+        entry.open(&mut zip)?.take(left + 1).read_to_end(&mut file)?;
+        left = left.checked_sub(file.len() as u64).with_context(|| format!("it holds more than {most} bytes"))?;
+        files.push((String::from_utf8_lossy(&entry.name).into_owned(), file));
+    }
+    Ok(files)
+}
+
+impl Entry {
+    /// What it holds, unpacked as it is read.
+    fn open<'a>(&self, zip: &'a mut (impl Read + Seek)) -> Result<Box<dyn Read + 'a>> {
+        let name = String::from_utf8_lossy(&self.name);
+        ensure!(self.is_plain, "{name} is not a plain file");
+        let mut head = [0; 30];
+        zip.seek(SeekFrom::Start(self.at.into()))?;
+        zip.read_exact(&mut head)?;
+        ensure!(head.starts_with(b"PK\x03\x04"), "{name} is not where it says");
+        zip.seek(SeekFrom::Current(i64::from(u16_at(&head, 26)) + i64::from(u16_at(&head, 28))))?;
+        let packed = zip.take(self.packed.into());
+        Ok(match self.way {
+            0 => Box::new(packed),
+            8 => Box::new(DeflateDecoder::new(packed)),
+            other => bail!("{name} is packed in a way Boite does not know ({other})"),
+        })
+    }
 }
 
 fn u16_at(bytes: &[u8], at: usize) -> u16 {

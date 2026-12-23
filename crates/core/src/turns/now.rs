@@ -1,9 +1,9 @@
 //! What runs, what waits, and which turn came last.
 
-use super::{pause::PAUSED, warm::is_ping};
+use super::{Run, pause::PAUSED, warm::is_ping};
 use crate::{error::Result, store::Db};
 use api::{
-    ThreadId,
+    ThreadId, TurnId,
     scheduler::{Queued, Running, Schedule},
     turns::{Operation, Turn, TurnStatus},
 };
@@ -75,6 +75,12 @@ pub fn has_running(db: &Db, thread: ThreadId) -> Result<bool> {
 /// Whether nothing runs in a conversation, nor waits to.
 pub fn is_free(db: &Db, thread: ThreadId) -> Result<bool> {
     Ok(active(db, thread)?.is_empty())
+}
+
+/// The turn whose agent takes what is added to it, and the last call that ended there.
+pub fn last_call(db: &Db, thread: ThreadId) -> Result<Option<(TurnId, String)>> {
+    let run = db.find::<Run>(thread)?.filter(|run| !run.interrupted);
+    Ok(run.and_then(|run| run.last_call.filter(|(turn, _)| run.turn == Some(*turn))))
 }
 
 /// The turn under which a conversation shows what is new: the one that runs, or the last one.

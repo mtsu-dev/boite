@@ -73,12 +73,14 @@ pub struct Given {
     pub mime: String,
     /// What it is called once it is saved.
     pub name: String,
+    /// A browser may keep it: it never changes, and its conversation is not one that leaves nothing behind.
+    pub is_kept: bool,
 }
 
 /// The address of a file. It is new each time: a browser would show what the file was at the last one.
 pub fn open(app: &'static App, path: PathBuf, mime: &str) -> String {
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let file = Given { path, mime: mime.into(), name };
+    let file = Given { path, mime: mime.into(), name, is_kept: false };
     let print = Print::open(&file.path).ok().map(|(_, print)| print);
     issue(&mut app.tickets.lock(), Ticket { file, print, is_lasting: false, until: Instant::now() })
 }
@@ -86,7 +88,7 @@ pub fn open(app: &'static App, path: PathBuf, mime: &str) -> String {
 /// The same for a file that somebody has just read: the address gives that one or none.
 pub fn held(app: &'static App, path: PathBuf, name: &str, mime: &str, file: &fs::File) -> String {
     let print = Print::of(&path, file).ok();
-    let file = Given { path, mime: mime.into(), name: name.into() };
+    let file = Given { path, mime: mime.into(), name: name.into(), is_kept: false };
     issue(&mut app.tickets.lock(), Ticket { file, print, is_lasting: false, until: Instant::now() })
 }
 
@@ -148,7 +150,7 @@ pub fn forget_under(tx: &mut Tx, folder: &str) {
 }
 
 /// What a ticket that is still good stands for, open. One whose file is another by now is good for nothing.
-pub async fn given(app: &'static App, id: &str) -> Option<(Given, fs::File, bool)> {
+pub async fn given(app: &'static App, id: &str) -> Option<(Given, fs::File)> {
     let ticket = {
         let mut tickets = app.tickets.lock();
         let ticket = tickets.get_mut(id).filter(|ticket| ticket.until > Instant::now())?;
@@ -160,7 +162,7 @@ pub async fn given(app: &'static App, id: &str) -> Option<(Given, fs::File, bool
     let path = ticket.file.path.clone();
     let opened = spawn_blocking(move || Print::open(&path)).await.ok()?.ok();
     match opened.filter(|(_, print)| Some(print) == ticket.print.as_ref()) {
-        Some((file, _)) => Some((ticket.file, file, ticket.is_lasting)),
+        Some((file, _)) => Some((ticket.file, file)),
         None => {
             app.tickets.lock().remove(id);
             None
@@ -170,9 +172,9 @@ pub async fn given(app: &'static App, id: &str) -> Option<(Given, fs::File, bool
 
 /// The file of a ticket, or the bytes of it a player asks for. One that never changes stays with the browser.
 pub async fn answer(app: &'static App, id: &str, headers: &HeaderMap) -> Option<Response<Body>> {
-    let (Given { mime, name, .. }, file, is_lasting) = given(app, id).await?;
+    let (Given { mime, name, is_kept, .. }, file) = given(app, id).await?;
     let saved = format!("attachment; filename*=UTF-8''{}", words::escaped(&name));
-    let kept = if is_lasting { "private, max-age=600" } else { "no-store" };
+    let kept = if is_kept { "private, max-age=31536000, immutable" } else { "no-store" };
     let own = [(CONTENT_DISPOSITION, &*saved), (CACHE_CONTROL, kept), (VARY, "Origin")];
     stream_of(file.into(), &mime, headers, &own).await
 }

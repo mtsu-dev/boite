@@ -6,7 +6,7 @@ use rusqlite::Connection;
 use std::collections::HashSet;
 
 /// The tables of the old journal that are read, with the columns that not every journal has and what stands in for each.
-const LATER: [(&str, &[(&str, &str)]); 31] = [
+const LATER: [(&str, &[(&str, &str)]); 40] = [
     ("events", &[("id", "NULL"), ("thread_id", "NULL"), ("ts", "NULL"), ("type", "NULL"), ("payload", "NULL")]),
     ("projects", &[("archived", "0"), ("worktree_default", "0"), ("removed_at", "NULL")]),
     (
@@ -92,6 +92,15 @@ const LATER: [(&str, &[(&str, &str)]); 31] = [
         &[("seq", "NULL"), ("outcome", "NULL"), ("project", "NULL"), ("brief", "NULL"), ("threadId", "NULL")],
     ),
     ("contact_route_letters", &[("mailbox", "NULL"), ("direction", "NULL"), ("data", "NULL")]),
+    ("shared_projects", &[("contact_id", "NULL"), ("project_id", "NULL"), ("data", "NULL")]),
+    ("shared_project_outbox", &[("id", "NULL"), ("association_id", "NULL"), ("data", "NULL")]),
+    ("shared_project_receipts", &[("actor", "NULL"), ("request_id", "NULL"), ("data", "NULL")]),
+    ("shared_compute_jobs", &[("role", "NULL"), ("worker_id", "NULL"), ("data", "NULL")]),
+    ("shared_access_events", &[("sequence", "NULL"), ("id", "NULL"), ("data", "NULL")]),
+    ("shared_file_overrides", &[("data", "NULL")]),
+    ("shared_review_config", &[("association_id", "NULL"), ("data", "NULL")]),
+    ("shared_review_work", &[("event_id", "NULL"), ("authority", "NULL"), ("state", "NULL"), ("verdict_id", "NULL")]),
+    ("shared_review_verdicts", &[("data", "NULL")]),
     ("workflow_runs", &[("root_id", "NULL"), ("data", "NULL")]),
     ("workflow_steps", &[("thread_id", "NULL"), ("run_id", "NULL"), ("step_key", "NULL")]),
     ("workflow_templates", &[("project_id", "NULL"), ("data", "NULL")]),

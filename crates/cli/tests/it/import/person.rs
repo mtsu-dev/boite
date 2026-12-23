@@ -8,6 +8,7 @@ use crate::{
 use api::{
     AccountId, Empty, Time, accounts,
     announcements::{List, MarkRead, State, Translate},
+    brain,
     core::Principal,
     devices, group, mcp,
     mochis::{self, Standing},
@@ -16,6 +17,36 @@ use api::{
 use client::Client;
 use rusqlite::params;
 use serde_json::{Value, json};
+
+/// The link that leads an agent to the rules of a person is of this Boite now, and so is the file that waits beside it.
+#[tokio::test]
+async fn a_file_that_a_link_replaced_there_comes_back_here() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let (rules, profile) = (folder.path().join("rules"), folder.path().join("home").join(".claude"));
+    let [link, aside] = ["CLAUDE.md", "CLAUDE.md.boite-backup-1"].map(|name| profile.join(name));
+    write(&rules, "AGENTS.md", "Always say please.\n");
+    write(&profile, "CLAUDE.md.boite-backup-1", "Mine.\n");
+    host::link_file(&rules.join("AGENTS.md"), &link).unwrap();
+    let config = |is_global: bool| json!({ "path": rules, "enabled": true, "globalInstructions": is_global });
+    before.keep("brain", &config(true));
+    let ours = json!({ "path": link, "source": rules.join("AGENTS.md"), "backup": aside });
+    before.keep("brain.links", &json!([ours]));
+    before.keep("brain.lastSync", &json!(5));
+    before.keep("brain.pullError", &json!("There is no network."));
+    before.left();
+
+    let core = Core::start(&folder).await;
+    let status = core.call::<brain::Get>(Empty {}).await;
+    let claude = status.links.iter().find(|link| link.name == "Claude Code").unwrap();
+    assert_eq!(claude.state, brain::LinkState::Linked, "it is not one that a person made");
+    assert_eq!((status.last_sync, &status.problems[..]), (Some(Time(5)), &["There is no network.".to_string()][..]));
+    let links = core.ask::<brain::Configure>(config(false)).await.links;
+    assert!(links.is_empty(), "{links:?}");
+    assert_eq!(std::fs::read_to_string(&link).unwrap(), "Mine.\n");
+    assert!(!aside.exists());
+    core.stop().await;
+}
 
 #[tokio::test]
 async fn a_phone_and_what_a_person_chose_come_too() {
@@ -82,7 +113,7 @@ async fn a_phone_and_what_a_person_chose_come_too() {
     assert!(mine.join("releases/1.0.0/.install-complete.json").exists());
     assert!(before.folder.join("agents/mine/releases/1.0.0/bin/mine").exists());
     assert_eq!(serde_json::from_str::<Value>(&kept("updates")).unwrap()["mine"]["skipped"], "1.1.0");
-    let brain = core.call::<api::brain::Get>(Empty {}).await;
+    let brain = core.call::<brain::Get>(Empty {}).await;
     assert_eq!(json!(brain.config), json!({ "path": shared, "enabled": true }), "its links wait for a person");
     assert!(brain.links.is_empty());
     core.call::<devices::Revoke>(devices::RevokeParams { session_id: known[0].id }).await;
