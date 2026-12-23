@@ -140,7 +140,7 @@ pub fn refuse_at_work(tx: &Tx, root: ThreadId, thread: &Thread) -> Result<()> {
         "a turn is still running"
     } else if thread.background_work.is_some() {
         "background work is still running"
-    } else if far::summed(tx, id)?.0.is_some() {
+    } else if far::summed(tx, id)?.0.is_some_and(|sum| sum.count > sum.watching || sum.asking > 0) {
         "a subagent on another machine is still running"
     } else if thread.pending_move.is_some() || moves::is_locked(thread) {
         "a move is still in progress"
