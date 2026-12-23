@@ -156,7 +156,7 @@ async fn an_operator_leads_only_what_it_started() {
         &format!("thread rename {own} Mine"),
     ];
     let told = ada.settles(&lines.map(String::as_str)).await;
-    holds(&told, &["Which blue is it?", "renamed: ", "Look at the roof"]);
+    holds(&told, &["Which blue is it?", "\"Look at the roof\" project=\"project\""]);
     holds(&told, &[&format!("{own} is not an accessible project conversation")]);
     loop {
         let row = ada.core().row(worker).await;

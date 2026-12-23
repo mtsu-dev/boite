@@ -109,7 +109,7 @@ async fn a_program_that_ends_before_it_confirms_ends_the_turn() {
     let (folder, mut core) = played("100000", "echo 'no room here' >&2; exit 3").await;
     let thread = core.thread_with(&folder, "played").await.id;
     let turn = core.turn(thread, "hello").await;
-    assert_eq!(turn.error.as_deref(), Some("The agent ended with code 3: no room here"));
+    assert_eq!(turn.error.as_deref(), Some("the played agent exited with code 3: no room here"));
     assert_eq!(notes(&folder), ["start 233000"]);
     core.stop().await;
 }
