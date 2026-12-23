@@ -167,12 +167,16 @@ export class PeerDesk {
         } else if (envelope.operation === 'read') {
           if (!currentPeer.readThreads) throw refused('agents on this machine are not allowed to read conversations; enable their access in Machines on the destination');
           const { threadId, ...query } = readParams(envelope.payload);
+          const opened = (): AgentContact => {
+            if (this.#side.trusted().find(p => p.coreId === peer.coreId)?.readThreads !== true) throw refused('peer permission revoked');
+            const entry = this.#side.directory().find(a => a.threadId === threadId) ?? this.#side.readable(threadId);
+            if (!entry) throw refused('read.threadId: not a thread open to other machines');
+            return entry;
+          };
+          opened();
           await transcriptAhead(this.#core.journal.pages, threadId, query);
           // The pages came off this thread: a revoke or a thread closed meanwhile wins.
-          if (this.#side.trusted().find(p => p.coreId === peer.coreId)?.readThreads !== true) throw refused('peer permission revoked');
-          const entry = this.#side.directory().find(a => a.threadId === threadId) ?? this.#side.readable(threadId);
-          if (!entry) throw refused('read.threadId: not a thread open to other machines');
-          result = readTranscript(this.#core.journal.db, threadId, entry, query, id => this.#core.journal.streamingMessage(id));
+          result = readTranscript(this.#core.journal.db, threadId, opened(), query, id => this.#core.journal.streamingMessage(id));
         } else if (envelope.operation === 'receipt') result = this.receipt(peer.coreId, envelope.payload);
         else if (envelope.operation === 'group.sync') result = this.#core.group.receive(peer, envelope.payload);
         else if (envelope.operation === 'group.push') result = this.#core.push.relayed(peer, envelope.payload);
