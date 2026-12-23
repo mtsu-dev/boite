@@ -285,6 +285,7 @@ pub async fn ask((program, args): Unsure) -> Option<(String, Version)> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::os::unix::fs::symlink;
 
     #[test]
@@ -302,6 +303,36 @@ mod tests {
         assert!(!is_none("shims/mine", ["shims", "programs"]));
         assert!(is_none("shims/mine", ["programs", "shims"]), "it starts only what comes after it");
         assert!(!is_none("programs/mine", ["shims", "programs"]));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_package_is_started_by_what_it_says_of_itself() {
+        let folder = env::temp_dir().join(format!("boite-packages-{}", std::process::id()));
+        let packages = folder.join("lib/node_modules");
+        fs::create_dir_all(folder.join("bin")).unwrap();
+        fs::write(folder.join("bin/node"), "").unwrap();
+        let put = |package: &str, about: Value| {
+            fs::create_dir_all(packages.join(package)).unwrap();
+            fs::write(packages.join(package).join("package.json"), about.to_string()).unwrap();
+            fs::write(packages.join(package).join("cli.js"), "").unwrap();
+        };
+        put("one", json!({ "name": "one", "bin": "./cli.js" }));
+        put("@a/two", json!({ "name": "@a/two", "bin": { "two": "cli.js" } }));
+        put("other", json!({ "name": "another", "bin": "cli.js" }));
+        put("outside", json!({ "name": "outside", "bin": "../one/cli.js" }));
+        put("empty", json!({ "name": "empty", "bin": "gone.js" }));
+        let versions = Versions::default();
+        let search = Search { packages: vec![packages.clone()], ..Search::new(&versions) };
+        let script = |value: &str| search.package(value).and_then(|program| program.script);
+        let at = |package: &str| Some(packages.join(package).join("cli.js").to_string_lossy().into_owned());
+        for value in ["one", "one#one"] {
+            assert_eq!(script(value), at("one"), "one bin has no name to look for");
+        }
+        assert_eq!([script("@a/two"), script("@a/two#two")], [at("@a/two"), at("@a/two")]);
+        for value in ["@a/two#three", "other", "outside", "empty", "nowhere"] {
+            assert_eq!(script(value), None, "{value}");
+        }
         fs::remove_dir_all(folder).unwrap();
     }
 }
