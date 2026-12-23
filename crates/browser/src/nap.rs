@@ -10,9 +10,13 @@ use tokio::time::{Instant, sleep_until};
 impl Tab {
     /// Has the page think it is in sight and has the keyboard. This ends before the tab goes anywhere: Chrome 157 loses
     /// a page that leaves in the middle of it.
-    pub(crate) async fn wake(&self) -> Result<()> {
+    pub async fn wake(&self) -> Result<()> {
         self.uses.send_replace(Instant::now());
         let mut asleep = self.asleep.lock().await;
+        if self.page().crashed {
+            self.session.order("Page.reload", json!({})).await?;
+            self.page.send_modify(|page| page.crashed = false);
+        }
         if *asleep {
             self.session.order("Page.setWebLifecycleState", json!({ "state": "active" })).await?;
             self.session.order("Emulation.setFocusEmulationEnabled", json!({ "enabled": true })).await?;

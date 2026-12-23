@@ -4,7 +4,7 @@
   if (globalThis.boite) return;
   // An element keeps its ref for as long as it stays in the page. `listed` is what each was shown as, to find it again.
   const refs = new Map(), ids = new WeakMap(), listed = new Map();
-  let last = 0, prefix = '', changed = performance.now();
+  let last = 0, changed = performance.now();
   new MutationObserver(() => { changed = performance.now(); })
     .observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
 
@@ -106,9 +106,14 @@
 
   // --- Refs ---
 
+  const BLOCK = 10_000, FAR = 10_000_000;
   const refOf = (el, is, called, acting) => {
     let ref = ids.get(el);
-    if (!ref) ids.set(el, ref = `${prefix}e${++last}`);
+    if (!ref) {
+      // The refs of a document end where those of the next frame begin. More come far behind all of them.
+      if (last < FAR && last % BLOCK === BLOCK - 1) last = (Math.floor(last / BLOCK) + 1) * FAR;
+      ids.set(el, ref = `e${++last}`);
+    }
     refs.set(ref, new WeakRef(el));
     if (is) listed.set(ref, { is, called, acting: !!acting });
     return ref;
@@ -131,7 +136,7 @@
     throw new Error(`ref @${ref} is stale because the page changed${why}; take a new snapshot`);
   };
   const find = target => {
-    const ref = /^@?((?:f\d+)?e\d+)$/.exec(target.trim())?.[1];
+    const ref = /^@?(e\d+)$/.exec(target.trim())?.[1];
     if (ref) {
       const el = refs.get(ref)?.deref();
       if (el?.isConnected && el.ownerDocument.defaultView) return el;
@@ -154,8 +159,8 @@
   // --- Reading a page ---
 
   // `frames` are those whose document only their own process can read: Rust puts their lines under theirs.
-  const snapshot = ({ interactive, compact, depth: deepest, selector, urls, most = 40000, frame = '', base = 0 }) => {
-    prefix = frame;
+  const snapshot = ({ interactive, compact, depth: deepest, selector, urls, most = 40000, frame = 0, base = 0 }) => {
+    last ||= frame * BLOCK;
     for (const [ref, el] of refs) if (!el.deref()) { refs.delete(ref); listed.delete(ref); }
     const out = [], frames = [], controls = [];
     let size = 0, cut = false, words = [], wordsAt = 0;

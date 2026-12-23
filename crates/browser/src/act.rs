@@ -2,13 +2,14 @@
 //! no longer changes, or when the page it leads to is there.
 
 use crate::{
+    go::MOVES_WITHIN,
     input::bits,
     kit::{Frame, moved},
     net,
     tab::Tab,
 };
 use anyhow::{Context, Result, anyhow, bail};
-use api::browser::{Acted, Action, Click, ColorScheme, Direction, Reply, Screenshot, Sizing};
+use api::browser::{Acted, Action, Click, Reply, Screenshot, Sizing};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -17,8 +18,6 @@ use std::{
 };
 use tokio::time::timeout;
 
-/// The page a link leads to has to be there by then, or the action says that it is still loading.
-const MOVES_WITHIN: Duration = Duration::from_secs(10);
 /// A page is at rest when it has not changed for as long as this.
 const QUIET: Duration = Duration::from_millis(100);
 /// How long a page that never rests is waited for.
@@ -28,7 +27,6 @@ const YOUNG: Duration = Duration::from_millis(1500);
 
 /// Runs one action in a tab. Those that are not of one page, such as opening a tab, are for whoever holds the browser.
 pub async fn act(tab: &Arc<Tab>, action: &Action) -> Result<Reply> {
-    tab.wake().await?;
     let read = |value: Value| Ok(Reply { value: Some(value), ..Reply::default() });
     match action {
         Action::Snapshot(look) => read(tab.snapshot(look).await?),
@@ -44,19 +42,33 @@ pub async fn act(tab: &Arc<Tab>, action: &Action) -> Result<Reply> {
         }
         Action::Screenshot => Ok(Reply { screenshot: Some(tab.picture().await?), ..Reply::default() }),
         Action::Diagnostics { clear } => {
-            let told = json!({ "health": tab.page().health(), "diagnostics": tab.page().complaints });
+            let page = tab.page();
+            let told = json!({ "entries": page.complaints, "dropped": page.dropped, "history": page.past });
+            drop(page);
             if *clear {
-                tab.page.send_modify(|page| page.complaints.clear());
+                tab.page.send_modify(|page| {
+                    (page.complaints, page.past, page.dropped) = Default::default();
+                });
             }
             read(told)
         }
         Action::Network { filter } => {
-            read(json!({ "started": false, "calls": tab.page().calls.told(filter.as_deref()) }))
+            let started = !tab.page().listed;
+            if started {
+                tab.page.send_modify(|page| {
+                    page.listed = true;
+                    page.calls.forget();
+                });
+            }
+            read(json!({ "capturing": true, "started": started, "calls": tab.page().calls.told(filter.as_deref()) }))
+        }
+        Action::NetworkDetail { .. } if !tab.page().listed => {
+            bail!("network capture is off in this tab; browser network starts it")
         }
         Action::NetworkDetail { call_id } => read(json!(net::detail(tab, call_id).await?)),
         Action::NetworkStop => {
-            tab.page.send_modify(|page| page.calls.forget());
-            Ok(Reply::default())
+            tab.page.send_modify(|page| page.listed = false);
+            read(json!({ "capturing": false }))
         }
         Action::Dialog { decision, text } => {
             let mut answers = tab.answers.lock();
@@ -65,6 +77,8 @@ pub async fn act(tab: &Arc<Tab>, action: &Action) -> Result<Reply> {
             }
             read(json!({ "ok": true, "decision": answers.0, "text": answers.1 }))
         }
+        Action::Navigate { url } => tab.arrive(url, false).await,
+        Action::Open { url, manual, .. } => tab.arrive(url, *manual).await,
         _ => {
             let before = {
                 let page = tab.page();
@@ -88,7 +102,6 @@ struct Done {
 async fn perform(tab: &Arc<Tab>, action: &Action) -> Result<Done> {
     let mut done = Done::default();
     match action {
-        Action::Navigate { url } | Action::Open { url, .. } => tab.go(url).await?,
         Action::History { direction } => tab.travel(*direction).await?,
         Action::Click(click) => done.note = tab.click_on(click, "clicked").await?,
         Action::Hover { selector } => {
@@ -113,17 +126,14 @@ async fn perform(tab: &Arc<Tab>, action: &Action) -> Result<Done> {
         Action::Preset { preset, orientation } => tab.resize(Some(preset.size(*orientation)), Sizing::Pinned).await?,
         Action::ResetViewport => tab.give_back().await?,
         Action::Appearance { color_scheme } => {
-            let value = match color_scheme {
-                ColorScheme::Light => "light",
-                ColorScheme::Dark => "dark",
-                ColorScheme::System => "",
-            };
-            let media = json!({ "features": [{ "name": "prefers-color-scheme", "value": value }] });
-            tab.session.order("Emulation.setEmulatedMedia", media).await?;
+            tab.color(*color_scheme).await?;
         }
         Action::Status
         | Action::Profiles
         | Action::ProfileAdd { .. }
+        | Action::ProfileSwitch { .. }
+        | Action::Open { .. }
+        | Action::Navigate { .. }
         | Action::Activate
         | Action::Show
         | Action::Close { .. }
@@ -140,6 +150,16 @@ async fn perform(tab: &Arc<Tab>, action: &Action) -> Result<Done> {
         | Action::DownloadWait { .. }
         | Action::DownloadRead { .. }
         | Action::DownloadDiscard { .. }
+        | Action::RecordingStart { .. }
+        | Action::RecordingStop
+        | Action::RecordingRead { .. }
+        | Action::RecordingDiscard { .. }
+        | Action::Recipes
+        | Action::RecipeGet { .. }
+        | Action::RecipeSave { .. }
+        | Action::RecipeDelete { .. }
+        | Action::RecipeResult { .. }
+        | Action::Passkey { .. }
         | Action::Script(_)
         | Action::Unknown => bail!("this is not done in a page"),
     }
@@ -177,11 +197,14 @@ impl Tab {
 
     /// The document that has a target: the page, or the frame that the ref names.
     pub(crate) fn frame_of(&self, target: &str) -> Result<Frame> {
-        let named = target.trim_start_matches('@');
-        let prefix = named.rfind('e').map_or("", |at| &named[..at]);
+        let named = target.trim().trim_start_matches('@').strip_prefix('e');
+        // As `page.js` numbers them.
+        let number = named.and_then(|number| number.parse::<u32>().ok()).map_or(0, |number| match number / 10_000_000 {
+            0 => number / 10_000,
+            far => far - 1,
+        });
         let frames = self.frames.lock();
-        let is_ref = prefix.strip_prefix('f').is_some_and(|number| number.parse::<u32>().is_ok());
-        let found = frames.iter().find(|frame| !is_ref || frame.prefix == prefix);
+        let found = frames.iter().find(|frame| frame.number == number);
         found.cloned().with_context(|| format!("ref {target} is of a frame that left the page; take a new snapshot"))
     }
 
@@ -190,12 +213,12 @@ impl Tab {
         let mut frame = self.frame_of(target)?;
         let note = frame.call("check", &[target.into()]).await?;
         let mut place: Place = frame.call("point", &[target.into(), json!({ "doing": doing, "force": force })]).await?;
-        while let Some((prefix, shown)) = frame.shown_in {
+        while let Some((number, shown)) = frame.shown_in {
             frame = self
                 .frames
                 .lock()
                 .iter()
-                .find(|frame| frame.prefix == prefix)
+                .find(|frame| frame.number == number)
                 .cloned()
                 .context("the frame left the page")?;
             let out: Place = frame.call("through", &[shown.into(), place.x.into(), place.y.into()]).await?;
@@ -271,34 +294,6 @@ impl Tab {
             self.click_on(&click(&pick.r#ref), "selected").await?;
         }
         Ok(picks.into_iter().map(|pick| pick.name).collect())
-    }
-
-    /// Back, forward or again.
-    pub(crate) async fn travel(&self, direction: Direction) -> Result<()> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct History {
-            current_index: usize,
-            entries: Vec<Entry>,
-        }
-        #[derive(Deserialize)]
-        struct Entry {
-            id: i64,
-        }
-        let before = (self.page().document, self.page().moves);
-        if direction == Direction::Reload {
-            self.session.order("Page.reload", json!({})).await?;
-        } else {
-            let history: History = self.session.ask("Page.getNavigationHistory", json!({})).await?;
-            let back = direction == Direction::Back;
-            let to = if back { history.current_index.checked_sub(1) } else { Some(history.current_index + 1) };
-            let entry = to.and_then(|to| history.entries.get(to));
-            let entry = entry
-                .with_context(|| format!("there is no page to go {} to", if back { "back" } else { "forward" }))?;
-            self.session.order("Page.navigateToHistoryEntry", json!({ "entryId": entry.id })).await?;
-        }
-        let there = |page: &crate::Page| page.moves > before.1 || (page.document > before.0 && page.ready);
-        self.until(Instant::now() + MOVES_WITHIN, there).await.map(drop)
     }
 
     /// Returns when the page is at rest. `false` says that it is still on its way to another, after `document`.

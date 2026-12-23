@@ -51,11 +51,14 @@ const ENDS_WITHIN: Duration = Duration::from_secs(5);
 pub fn find() -> Result<PathBuf> {
     if let Some(named) = env::var_os(VARIABLE).filter(|named| !named.is_empty()) {
         let found = locate(&named.to_string_lossy());
-        return found.with_context(|| format!("{VARIABLE} names no program: {}", named.display()));
+        return found.with_context(|| format!("{VARIABLE} names {}, which does not exist", named.display()));
     }
     let known = browsers().into_iter().find(|program| program.is_file());
     known.or_else(|| NAMES.iter().find_map(|name| locate(name))).with_context(|| {
-        format!("no Chrome, Chromium, Edge or Brave on this machine: install Google Chrome, or set {VARIABLE} to one")
+        format!(
+            "no Chromium-based browser (Chrome, Chromium, Edge or Brave) was found on this machine; install one or set \
+             {VARIABLE} to its executable"
+        )
     })
 }
 
@@ -69,6 +72,8 @@ pub enum Told {
     /// The title, the address or the health of a tab.
     Changed(Arc<Tab>),
     Closed(Arc<Tab>),
+    /// Its process is dead: it was too large, or it failed.
+    Crashed(Arc<Tab>),
     /// A page, or none that is known, downloads a file.
     Begun(Option<Arc<Tab>>, Begun),
     Moved(Progress),
@@ -221,15 +226,36 @@ impl Chrome {
         drop(self.root.send("Browser.cancelDownload", json!({ "guid": guid })));
     }
 
-    /// The cookies that Chrome forgets when it ends. Many sites are signed in to with one.
-    pub async fn passing_cookies(&self) -> Result<Vec<Value>> {
+    /// Its cookies as `give_cookies` takes them. Chrome forgets some when it ends, and writes the others down late.
+    pub async fn cookies(&self) -> Result<Vec<Value>> {
         #[derive(Deserialize)]
         struct Held {
             cookies: Vec<Value>,
         }
         let Held { mut cookies } = self.root.ask("Storage.getCookies", json!({})).await?;
-        cookies.retain(|cookie| cookie["session"] == true);
+        for cookie in cookies.iter_mut().filter_map(Value::as_object_mut) {
+            let passes = cookie.remove("session") == Some(true.into());
+            cookie.remove("size");
+            if passes || cookie.get("expires").and_then(Value::as_f64).is_none_or(|at| at <= 0.0) {
+                cookie.remove("expires");
+            }
+        }
         Ok(cookies)
+    }
+
+    /// What it is called and its version, and whether it names who made it: some sites refuse one that does not.
+    pub fn brand(&self) -> Option<(String, String, bool)> {
+        #[derive(Clone, Deserialize)]
+        struct Brand {
+            brand: String,
+            version: String,
+        }
+        let list = self.identity.lock().as_ref()?.metadata["fullVersionList"].clone();
+        let mut brands: Vec<Brand> = serde_json::from_value(list).ok()?;
+        // Among them is one that means nothing, so that no site relies on their order: `Not.A/Brand`.
+        brands.retain(|brand| !(brand.brand.starts_with("Not") && brand.brand.ends_with("Brand")));
+        brands.sort_by_key(|brand| brand.brand == "Chromium");
+        brands.into_iter().next().map(|Brand { brand, version }| (brand.clone(), version, brand != "Chromium"))
     }
 
     pub async fn give_cookies(&self, cookies: &[Value]) -> Result<()> {
@@ -273,7 +299,8 @@ impl Chrome {
             }
             "Target.targetCrashed" => {
                 if let Some(tab) = self.tab(&event.read::<Named>()?.target_id) {
-                    tab.lost("the page crashed");
+                    tab.page.send_modify(|page| page.crashed = true);
+                    self.told.send(Told::Crashed(tab)).ok();
                 }
             }
             "Target.targetDestroyed" => {

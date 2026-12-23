@@ -64,7 +64,7 @@ impl Tab {
     async fn read(&self, frame: &Frame, look: &Look, base: usize, deeper: usize) -> Result<Read> {
         let mut asked = json!(look);
         (asked["most"], asked["frame"], asked["base"]) =
-            (look.max_chars.unwrap_or(WHOLE).into(), frame.prefix.as_str().into(), base.into());
+            (look.max_chars.unwrap_or(WHOLE).into(), frame.number.into(), base.into());
         let mut read: Read = frame.call("snapshot", &[asked]).await?;
         // From the last to the first, so that no line moves before its turn.
         for hole in std::mem::take(&mut read.frames).into_iter().rev().filter(|_| deeper > 0) {

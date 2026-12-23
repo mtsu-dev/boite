@@ -15,10 +15,10 @@ pub struct Frame {
     /// The page's own, or another when the frame has its own process.
     pub session: Session,
     pub id: String,
-    /// Before the refs of its elements: none for the page, then `f1`, `f2`...
-    pub prefix: String,
-    /// What shows it, by the frame that has it and the ref it has there.
-    pub shown_in: Option<(String, String)>,
+    /// None for the page. The refs of the others begin at so many thousands: a ref says which document it is of.
+    pub number: u32,
+    /// What shows it, by the number of the frame that has it and the ref it has there.
+    pub shown_in: Option<(u32, String)>,
 }
 
 #[derive(Deserialize)]

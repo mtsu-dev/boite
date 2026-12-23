@@ -97,6 +97,17 @@ impl Tab {
                 });
             }
             "Page.frameAttached" => drop(self.inner.lock().insert(frame(event)?)),
+            "Page.frameDetached" => {
+                #[derive(Deserialize)]
+                struct Left {
+                    #[serde(default)]
+                    reason: String,
+                }
+                // One whose page is of another process now goes on there.
+                if event.read::<Left>()?.reason != "swap" {
+                    self.drop_frame(Some(&frame(event)?));
+                }
+            }
             "Page.javascriptDialogOpening" => self.answer(event)?,
             "Target.attachedToTarget" => {
                 #[derive(Deserialize)]
@@ -170,7 +181,7 @@ impl Tab {
         if frame.parent_id.is_some() {
             return Ok(());
         }
-        self.inner.lock().clear();
+        self.drop_frame(None);
         let url = frame.unreachable_url.unwrap_or(frame.url) + &frame.url_fragment;
         // The console of a page of this machine is what its author wants to read. Any other page can tell that somebody
         // listens, and some sites then turn the browser away.

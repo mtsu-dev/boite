@@ -9,25 +9,30 @@ use crate::{
     snapshot::Seen,
     wire::Session,
 };
-use anyhow::{Context, Result, anyhow, bail};
-use api::browser::{Complaint, Decision, Dialog, Health, Sizing};
+use anyhow::{Context, Result, anyhow};
+use api::{
+    Time,
+    browser::{ColorScheme, Complaint, Decision, Dialog, Health, Sizing},
+};
 use parking_lot::Mutex;
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::{Arc, atomic::AtomicU32},
-    time::{Duration, Instant},
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::Instant,
 };
 use tokio::{
     sync::{mpsc::UnboundedSender, watch},
-    time::{timeout, timeout_at},
+    time::timeout_at,
 };
 
-/// How long an answer takes to begin at most. A page that has not loaded by then is acted in as it is.
-const LOADS_WITHIN: Duration = Duration::from_secs(20);
 /// What a page complained of last, for whoever asks.
 const COMPLAINTS: usize = 100;
+const PAST: usize = 100;
 
 pub struct Tab {
     /// Its number in the browser, which is also that of the frame it shows.
@@ -37,6 +42,8 @@ pub struct Tab {
     pub(crate) page: watch::Sender<Page>,
     /// The page, then each frame of another site that was read.
     pub(crate) frames: Mutex<Vec<Frame>>,
+    /// How many there ever were. A number is never given twice, so that a ref of one that left is taken for no other.
+    framed: AtomicU32,
     /// The frames that have a process of their own.
     pub(crate) apart: Mutex<HashMap<String, Session>>,
     pub(crate) identity: Mutex<Option<Identity>>,
@@ -44,7 +51,7 @@ pub struct Tab {
     pub(crate) answers: Mutex<(Decision, Option<String>)>,
     pub(crate) seen: Mutex<Option<Seen>>,
     /// The size somebody last fitted the page to, for when the agent gives it back.
-    fitted: Mutex<Option<(u32, u32)>>,
+    pub(crate) fitted: Mutex<Option<(u32, u32)>>,
     pub(crate) watchers: AtomicU32,
     /// When a person last acted in the page, and where they hold the button of their mouse.
     pub(crate) driven: watch::Sender<Option<tokio::time::Instant>>,
@@ -74,10 +81,33 @@ pub struct Page {
     pub http_error: Option<u16>,
     pub failed_scripts: u32,
     pub complaints: VecDeque<Complaint>,
+    /// How many complaints were let go for later ones.
+    pub dropped: u32,
+    /// What was done in it last.
+    pub past: VecDeque<Past>,
+    /// Whether somebody asked what it asks its servers for.
+    pub listed: bool,
     pub dialogs: Vec<Dialog>,
     pub sizing: Sizing,
+    /// The size it was told to have, else that of its window.
+    pub size: Option<(u32, u32)>,
+    pub colors: ColorScheme,
+    /// Its process died. It loads again once somebody needs it.
+    pub crashed: bool,
     /// Why nothing can be done in it any more.
     pub lost: Option<String>,
+}
+
+/// Something that was done in a tab: not what was typed or run, which can be a password.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Past {
+    pub at: Time,
+    pub action: String,
+    pub ok: bool,
+    pub duration_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 impl Page {
@@ -92,6 +122,7 @@ impl Page {
     pub(crate) fn complain(&mut self, complaint: Complaint) {
         if self.complaints.len() == COMPLAINTS {
             self.complaints.pop_front();
+            self.dropped += 1;
         }
         self.complaints.push_back(complaint);
     }
@@ -106,13 +137,14 @@ impl Tab {
         told: UnboundedSender<Told>,
     ) -> Arc<Self> {
         let (session, events) = root.sibling(session);
-        let main = Frame { session: session.clone(), id: target.into(), prefix: String::new(), shown_in: None };
+        let main = Frame { session: session.clone(), id: target.into(), number: 0, shown_in: None };
         let tab = Arc::new(Self {
             id: target.into(),
             session,
             root: root.clone(),
             page: watch::Sender::default(),
             frames: Mutex::new(vec![main]),
+            framed: AtomicU32::default(),
             apart: Mutex::default(),
             identity: Mutex::default(),
             answers: Mutex::new((Decision::Accept, None)),
@@ -163,40 +195,6 @@ impl Tab {
         self.page.subscribe()
     }
 
-    /// Sends the tab to an address. Returns whether another document comes: not for another place in the same one, nor
-    /// for a file, which is downloaded.
-    pub(crate) async fn leave_for(&self, url: &str) -> Result<bool> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Gone {
-            loader_id: Option<String>,
-            error_text: Option<String>,
-        }
-        let asked = self.session.ask::<Gone>("Page.navigate", json!({ "url": url }));
-        let Ok(gone) = timeout(LOADS_WITHIN, asked).await else { return Ok(false) };
-        match gone? {
-            Gone { error_text: Some(error), .. } if error != "net::ERR_ABORTED" => bail!("{url} did not open: {error}"),
-            Gone { loader_id, error_text } => Ok(loader_id.is_some() && error_text.is_none()),
-        }
-    }
-
-    /// Shows an address, and returns once its document is there.
-    pub async fn go(&self, url: &str) -> Result<()> {
-        let (before, first) = (self.page().document, self.is_nowhere());
-        // Its events come once it answered: of a page that left before, nobody hears that it is there.
-        if first {
-            self.session.order("Page.enable", json!({})).await?;
-        }
-        if self.leave_for(url).await? {
-            self.until(Instant::now() + LOADS_WITHIN, |page| page.document > before && page.ready).await?;
-            // So that nothing goes back to where no page was.
-            if first {
-                self.session.insist("Page.resetNavigationHistory", json!({})).await?;
-            }
-        }
-        Ok(())
-    }
-
     /// Whether it had no page yet.
     pub fn is_nowhere(&self) -> bool {
         matches!(self.page().url.as_str(), "" | "about:blank")
@@ -216,7 +214,7 @@ impl Tab {
         if sizing == Sizing::Fit {
             *self.fitted.lock() = size;
         }
-        self.page.send_modify(|page| page.sizing = sizing);
+        self.page.send_modify(|page| (page.sizing, page.size) = (sizing, size));
         match size {
             Some((width, height)) => {
                 let size = json!({ "width": width, "height": height, "deviceScaleFactor": 0, "mobile": false });
@@ -242,13 +240,28 @@ impl Tab {
         if let Some(known) = frames.iter().find(|known| known.id == id && known.session.is(&session)) {
             return Ok(known.clone());
         }
-        // Numbers are never used again, so that a ref of a frame that is gone is not taken for another.
-        let number =
-            frames.iter().filter_map(|frame| frame.prefix.get(1..)?.parse::<u32>().ok()).max().unwrap_or(0) + 1;
-        let shown_in = Some((frame.prefix.clone(), target.into()));
-        let shown = Frame { session, id: id.into(), prefix: format!("f{number}"), shown_in };
+        let number = self.framed.fetch_add(1, Ordering::Relaxed) + 1;
+        let shown = Frame { session, id: id.into(), number, shown_in: Some((frame.number, target.into())) };
+        // The same frame, whose site is another now and so its process.
+        frames.retain(|known| known.id != id);
         frames.push(shown.clone());
         Ok(shown)
+    }
+
+    /// A frame left the page, or all of them did.
+    pub(crate) fn drop_frame(&self, id: Option<&str>) {
+        self.frames.lock().retain(|frame| frame.number == 0 || id.is_some_and(|id| frame.id != id));
+        self.apart.lock().retain(|frame, _| id.is_some_and(|id| frame != id));
+        self.inner.lock().retain(|frame| id.is_some_and(|id| frame != id));
+    }
+
+    pub fn remember(&self, past: Past) {
+        self.page.send_modify(|page| {
+            if page.past.len() == PAST {
+                page.past.pop_front();
+            }
+            page.past.push_back(past);
+        });
     }
 
     pub async fn close(&self) {

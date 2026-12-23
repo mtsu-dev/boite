@@ -4,6 +4,7 @@
 mod act;
 mod chrome;
 mod gesture;
+mod go;
 mod hears;
 mod input;
 mod kit;
@@ -19,4 +20,4 @@ mod wire;
 pub use act::act;
 pub use chrome::{Begun, Chrome, Progress, Told, VARIABLE, find};
 pub use screen::{Picture, Screen};
-pub use tab::{Page, Tab};
+pub use tab::{Page, Past, Tab};
