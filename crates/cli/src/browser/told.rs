@@ -1,5 +1,6 @@
 //! What each browser command prints.
 
+use crate::boite::word;
 use anyhow::Result;
 use api::browser::{Acted, Action, Decision, Dialog, Download, DownloadState, NetworkCall, NetworkDetail, Reply};
 use serde::Deserialize;
@@ -149,12 +150,11 @@ pub fn size(bytes: u64) -> String {
 /// Its id and its state first, then where it comes from and what to beware of.
 pub fn download(download: &Download) -> Vec<String> {
     let Download { id, name, url, state, bytes, total_bytes, sha256, kind, warning, reason, .. } = download;
-    let word = |value: Value| text(&value);
     let whole =
         total_bytes.filter(|_| *state == DownloadState::Downloading).map(|total| format!(" of {}", size(total)));
-    let kind = kind.map(|kind| format!("  {}", word(serde_json::json!(kind)))).unwrap_or_default();
+    let kind = kind.map(|kind| format!("  {}", word(&kind))).unwrap_or_default();
     let sum = sha256.as_ref().map(|sum| format!("  sha256 {sum}")).unwrap_or_default();
-    let state = word(serde_json::json!(state));
+    let state = word(state);
     let mut lines = vec![
         format!("{id}  {state}  {}{}  {name}{kind}", size(*bytes), whole.unwrap_or_default()),
         format!("  from {url}{sum}"),

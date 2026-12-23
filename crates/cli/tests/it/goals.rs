@@ -7,9 +7,9 @@ use api::{
     asides::{AsideAnswered, AsideParams, AskAside, AskAsideParams, CancelAside, ForkAside},
     branches,
     messages::Role,
-    questions::{self, Answer, AnswerParams, QuestionAnswer},
+    questions,
     search::Search,
-    threads::{Archive, Create, Removed, Subscribe, ThreadParams, Update},
+    threads::{Archive, Create, Removed},
     turns::{Stop, StopParams, TurnStatus},
 };
 use host::Host;
@@ -25,8 +25,7 @@ async fn a_side_question_is_answered_while_the_agent_works() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
-    let first = core.prompt(thread.id, "the door is green").await;
-    core.finished(first.id).await;
+    core.turn(thread.id, "the door is green").await;
     let turn = core.prompt(thread.id, "/slow 600\none two three four").await;
 
     core.call::<AskAside>(aside(thread.id, "one", "Which colour?\n/aside Green.")).await;
@@ -40,8 +39,7 @@ async fn a_side_question_is_answered_while_the_agent_works() {
     assert!(words(&asked.parts).starts_with("Which colour?"));
     assert_eq!(words(&answered.parts), "Green.");
     // Its agent is told what was said, and the question.
-    let next = core.prompt(fork, "and now").await;
-    core.finished(next.id).await;
+    core.turn(fork, "and now").await;
     let known = core.last_words(fork).await;
     assert!(known.contains("the door is green") && known.contains("Which colour?"), "{known}");
     core.stop().await;
@@ -52,8 +50,7 @@ async fn a_side_question_can_fail_or_be_cancelled() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
-    let first = core.prompt(thread.id, "hello").await;
-    core.finished(first.id).await;
+    core.turn(thread.id, "hello").await;
 
     core.call::<AskAside>(aside(thread.id, "one", "What?\n/aside /slow 5000\n/aside a b c d")).await;
     let refused = core.client.call::<AskAside>(&aside(thread.id, "two", "And?")).await.unwrap_err().message;
@@ -82,14 +79,13 @@ impl Core {
 
     async fn control(&self, thread: ThreadId, kind: &str, action: &str) -> Value {
         let asked = json!({ "threadId": thread, "kind": kind, "action": action });
-        json!(self.call::<ControlActivity>(serde_json::from_value(asked).unwrap()).await)
+        json!(self.ask::<ControlActivity>(asked).await)
     }
 
     /// Answers the question of the turn that runs, or of the next one.
-    async fn says(&mut self, thread_id: ThreadId, text: &str) {
+    async fn says(&mut self, text: &str) {
         let asked = self.hear::<questions::Asked>(|_| true).await.0;
-        let answer = QuestionAnswer { text: Some(text.into()), ..Default::default() };
-        self.call::<Answer>(AnswerParams { thread_id, question_id: asked.id, answer }).await;
+        self.reply(&asked, text).await;
     }
 
     /// Waits until its goal or its loop says so.
@@ -108,8 +104,8 @@ async fn a_goal_goes_on_until_its_agent_says_that_it_is_reached() {
     let mut core = Core::start(&folder).await;
     let id = core.thread(&folder).await.id;
     core.sets(id, json!({ "goal": { "objective": GOAL } })).await;
-    core.says(id, "not yet").await;
-    core.says(id, BLOCKED).await;
+    core.says("not yet").await;
+    core.says(BLOCKED).await;
     let blocked = core.paused("goal").await;
     assert_eq!((&blocked["blocked"], &blocked["iterations"]), (&json!(true), &json!(2)));
     let row = core.open(id).await;
@@ -119,11 +115,10 @@ async fn a_goal_goes_on_until_its_agent_says_that_it_is_reached() {
     assert!(words(&said[1].parts).starts_with("Work toward this goal: win\n"), "what its agent is told");
 
     // A command is no answer.
-    let cost = core.prompt(id, "/cost").await;
-    core.finished(cost.id).await;
+    core.turn(id, "/cost").await;
     assert_eq!(core.open(id).await["activity"]["goal"]["blocked"], true);
     core.prompt(id, "here it is").await;
-    core.says(id, REACHED).await;
+    core.says(REACHED).await;
     let goal = core.comes(|now| now["goal"]["status"] == "complete").await["goal"].clone();
     assert_eq!((&goal["iterations"], &goal["error"]), (&json!(3), &Value::Null));
     core.stop().await;
@@ -151,7 +146,7 @@ async fn a_goal_waits_for_the_person_who_stopped_it() {
 
     core.sets(id, json!({ "loop": null, "goal": { "objective": GOAL } })).await;
     core.hear::<questions::Asked>(|_| true).await;
-    core.call::<Archive>(serde_json::from_value(json!({ "threadId": id })).unwrap()).await;
+    core.ask::<Archive>(json!({ "threadId": id })).await;
     let archived = core.open(id).await;
     assert_eq!(
         (&archived["activity"]["goal"]["status"], &archived["activity"]["loop"]),
@@ -193,7 +188,7 @@ async fn a_goal_outlives_its_agent_and_an_accident_but_not_a_core_that_was_close
     core.crash().await;
 
     let mut core = Core::start(&folder).await;
-    core.call::<Subscribe>(ThreadParams { thread_id: id }).await;
+    core.subscribe(id).await;
     let goal = core.open(id).await["activity"]["goal"].clone();
     assert_eq!((&goal["status"], &goal["iterations"]), (&json!("active"), &json!(1)));
     // Its agent goes: another turn takes up this one, and the goal goes on after it.
@@ -219,30 +214,27 @@ async fn an_incognito_conversation_leaves_nothing() {
     let mut core = Core::start_with(&folder, [("BOITE_DRAFTS_DIR", drafts.clone())]).await;
     let (root, plain) = (folder.data().join("incognito"), core.thread(&folder).await);
     let elsewhere = json!({ "projectId": plain.project_id, "providerId": "echo", "accountId": plain.account_id, "incognito": true });
-    let refused = core.client.call::<Create>(&serde_json::from_value(elsewhere).unwrap()).await.unwrap_err().message;
+    let refused = core.refused::<Create>(elsewhere).await.message;
     assert!(refused.contains("drafts only"), "{refused}");
     let hidden = core.incognito("echo").await;
     assert!(hidden.incognito && Path::new(&hidden.cwd).starts_with(&root) && Path::new(&hidden.cwd).is_dir());
 
     let mut found = vec![];
     for thread in [hidden.id, plain.id] {
-        let turn = core.prompt(thread, "xylophone").await;
-        core.finished(turn.id).await;
-        found.push(core.call::<Search>(serde_json::from_value(json!({ "query": "xylophone" })).unwrap()).await);
+        core.turn(thread, "xylophone").await;
+        found.push(core.ask::<Search>(json!({ "query": "xylophone" })).await);
     }
     assert!(found[0].matches.is_empty() && found[1].matches.iter().all(|found| found.thread_id == plain.id));
     // Another process finds nothing to go on with, so it is told what was said.
-    let effort = json!({ "threadId": hidden.id, "effort": "high" });
-    core.call::<Update>(serde_json::from_value(effort).unwrap()).await;
-    let turn = core.prompt(hidden.id, "and a cymbal").await;
-    core.finished(turn.id).await;
+    core.change(hidden.id, json!({ "effort": "high" })).await;
+    core.turn(hidden.id, "and a cymbal").await;
     let told = core.last_words(hidden.id).await;
     assert!(told.contains("xylophone") && told.trim_end().ends_with("and a cymbal"), "{told}");
     let last = core.messages(hidden.id).await.last().unwrap().head.id;
     let fork = json!({ "threadId": hidden.id, "messageId": last });
-    assert!(core.client.call::<branches::Fork>(&serde_json::from_value(fork).unwrap()).await.is_err());
+    assert!(core.attempt::<branches::Fork>(fork).await.is_err());
 
-    core.call::<Archive>(serde_json::from_value(json!({ "threadId": hidden.id })).unwrap()).await;
+    core.ask::<Archive>(json!({ "threadId": hidden.id })).await;
     let gone = core.hear::<Removed>(|_| true).await;
     assert_eq!((gone.thread_id, gone.undoable), (hidden.id, Some(false)));
     let left = |thread: ThreadId| {
@@ -260,12 +252,7 @@ async fn an_incognito_conversation_leaves_nothing() {
     core.crash().await;
     assert!(Path::new(&hidden.cwd).is_dir());
     let core = Core::start_with(&folder, [("BOITE_DRAFTS_DIR", drafts)]).await;
-    assert!(
-        core.client
-            .call::<api::threads::Get>(&serde_json::from_value(json!({ "threadId": hidden.id })).unwrap())
-            .await
-            .is_err()
-    );
+    assert!(core.attempt::<api::threads::Get>(json!({ "threadId": hidden.id })).await.is_err());
     assert_eq!((left(hidden.id), root.exists()), (0, false));
     core.stop().await;
 }

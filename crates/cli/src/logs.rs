@@ -2,7 +2,7 @@
 //! for an agent, and how the computer stands.
 //! The oldest line first, which is how a story reads.
 
-use crate::commands::{Boite, Said};
+use crate::boite::{Boite, Said};
 use anyhow::{Context, Result, bail};
 use api::{
     Empty, Time,

@@ -7,7 +7,7 @@ mod words;
 
 pub use words::sort;
 
-use crate::commands::{Boite, Said};
+use crate::boite::{Boite, Said};
 use anyhow::{Context, Result};
 use api::browser::{Action, Command, CommandParams, Look, Reply, Shown};
 use serde_json::{Value, json};

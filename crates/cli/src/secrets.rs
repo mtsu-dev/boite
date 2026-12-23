@@ -2,7 +2,7 @@
 
 use crate::{
     args::Args,
-    commands::{Boite, Said},
+    boite::{Boite, Said},
 };
 use anyhow::{Error, Result, bail};
 use api::{

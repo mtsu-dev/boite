@@ -11,13 +11,11 @@ mod tests;
 
 use crate::{
     Codec, Command, Event, Failure, Launch, Out, Outcome, Prompt, Session, TOKEN,
+    read::{list, task, text},
     rpc::{Fault, Message, Rpc, notify, refuse},
 };
 use agent::Agent;
-use api::{
-    threads::{self, Task},
-    turns::Usage,
-};
+use api::{threads, turns::Usage};
 use calls::Cards;
 use options::{Control, Options};
 use serde::{Deserialize, Serialize};
@@ -251,7 +249,10 @@ impl Acp {
                 self.release(out);
                 self.cards.update(update, self.agent, out);
             }
-            "plan" => out.event(Event::Tasks(tasks(update))),
+            "plan" => {
+                let steps = list(&update["entries"]).enumerate();
+                out.event(Event::Tasks(steps.map(|step| task(step, "content")).collect()));
+            }
             "usage_update" => {
                 // Some say none after a prompt that failed or was stopped.
                 if let Some(tokens) = update["used"].as_u64().filter(|tokens| *tokens > 0) {
@@ -344,14 +345,6 @@ impl Codec for Acp {
     }
 }
 
-fn list(value: &Value) -> impl DoubleEndedIterator<Item = &Value> {
-    value.as_array().into_iter().flatten()
-}
-
-fn text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().into()
-}
-
 fn commands(update: &Value) -> Vec<threads::Command> {
     let text = |value: &Value| value.as_str().filter(|text| !text.is_empty()).map(Into::into);
     let command = |told: &Value| {
@@ -359,15 +352,6 @@ fn commands(update: &Value) -> Vec<threads::Command> {
         Some(threads::Command { name: text(&told["name"])?, description, hint })
     };
     list(&update["availableCommands"]).filter_map(command).collect()
-}
-
-fn tasks(update: &Value) -> Vec<Task> {
-    let task = |(index, told): (usize, &Value)| Task {
-        id: index.to_string(),
-        text: text(&told["content"]),
-        status: serde_json::from_value(told["status"].clone()).unwrap_or_default(),
-    };
-    list(&update["entries"]).enumerate().map(task).collect()
 }
 
 /// Whether the agent lost the conversation. All that OpenCode 1 says of it is that its `session` service failed.

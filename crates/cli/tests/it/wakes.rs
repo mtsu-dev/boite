@@ -3,15 +3,13 @@
 
 use crate::{
     core::{Core, Folder},
-    team::{answer, spawn},
-    workspace::{ask, refused},
+    team::spawn,
 };
 use api::{
     ThreadId, code,
     messages::{Part, Role},
     questions::Asked,
-    talk, team,
-    threads::{self, ThreadParams},
+    talk, team, threads,
     turns::{Finished, Operation, Stop, Turn},
     wakes::{JobWake, Outcome},
 };
@@ -26,7 +24,7 @@ const ONE: &str = "A BoiteOS job this thread started ended; BoiteOS has marked i
 const PAUSED: &str = "the thread is paused";
 
 async fn wake(core: &Core, thread: ThreadId, job: &str, text: &str) -> Outcome {
-    ask::<JobWake>(core, json!({ "threadId": thread, "job": job, "text": text })).await
+    core.ask::<JobWake>(json!({ "threadId": thread, "job": job, "text": text })).await
 }
 
 fn ignored(reason: &str) -> Outcome {
@@ -61,9 +59,9 @@ async fn a_job_wakes_the_conversation_that_started_it_once() {
     assert_eq!(said, format!("{ONE}j124:\n{}\n[cut: 1808 more bytes]", "é".repeat(4096)));
 
     let nobody = json!({ "threadId": "thr_nope", "job": "j1", "text": "done" });
-    assert_eq!(ask::<JobWake>(&core, nobody).await, ignored("unknown or deleted thread"));
+    assert_eq!(core.ask::<JobWake>(nobody).await, ignored("unknown or deleted thread"));
     assert_eq!(wake(&core, thread, "j1", " \n").await, ignored("empty text"));
-    let wrong = refused::<JobWake>(&core, json!({ "threadId": thread, "job": "bad id", "text": "done" })).await;
+    let wrong = core.refused::<JobWake>(json!({ "threadId": thread, "job": "bad id", "text": "done" })).await;
     assert_eq!(wrong.code, code::INVALID_PARAMS);
 
     // A child is told where its answer goes.
@@ -72,11 +70,9 @@ async fn a_job_wakes_the_conversation_that_started_it_once() {
     wake(&core, child, "j1", "done").await;
     let (_, said, _) = next(&mut core, child).await;
     assert!(said.ends_with("goes to your parent's conversation, as your answers to its tasks do."), "{said}");
-    assert!(
-        json!(ask::<team::Get>(&core, json!({ "threadId": thread })).await.messages).to_string().contains("a task")
-    );
+    assert!(json!(core.ask::<team::Get>(json!({ "threadId": thread })).await.messages).to_string().contains("a task"));
 
-    ask::<threads::Archive>(&core, json!({ "threadId": thread })).await;
+    core.ask::<threads::Archive>(json!({ "threadId": thread })).await;
     assert_eq!(wake(&core, thread, "j2", "done").await, ignored("archived thread"));
     core.stop().await;
 }
@@ -90,14 +86,14 @@ async fn jobs_that_end_during_a_turn_are_told_together_after_it() {
     let question = core.hear::<Asked>(|_| true).await.0;
     assert_eq!(wake(&core, thread, "j1", "tests passed").await, Outcome::Queued);
     assert_eq!(wake(&core, thread, "j2", "build failed: exit 2").await, Outcome::Queued);
-    let team = ask::<team::Get>(&core, json!({ "threadId": thread })).await;
+    let team = core.ask::<team::Get>(json!({ "threadId": thread })).await;
     assert!(team.messages.is_empty(), "no agent wrote them");
     core.crash().await;
 
     let mut core = Core::start(&folder).await;
-    core.call::<threads::Subscribe>(ThreadParams { thread_id: thread }).await;
+    core.subscribe(thread).await;
     assert_eq!(wake(&core, thread, "j1", "tests passed").await, Outcome::Duplicate);
-    answer(&core, &question, "yes").await;
+    core.reply(&question, "yes").await;
     core.finished(turn).await;
     let (turn, said, shown) = next(&mut core, thread).await;
     assert_eq!((turn.execution.operation, &*shown), (Some(Operation::Background), "Job ended"));
@@ -117,24 +113,23 @@ async fn a_person_who_stops_or_pauses_it_is_not_woken_again() {
         json!({ "threadId": thread, "config": config })
     };
     for (round, mode) in ["team", "off"].into_iter().enumerate() {
-        ask::<talk::Configure>(&core, set(false, mode)).await;
+        core.ask::<talk::Configure>(set(false, mode)).await;
         let turn = core.prompt(thread, "/ask ready?").await.id;
         core.hear::<Asked>(|_| true).await;
         assert_eq!(wake(&core, thread, &format!("kept{round}"), "done").await, Outcome::Queued);
-        assert!(ask::<Stop>(&core, json!({ "threadId": thread })).await.stopped);
+        assert!(core.ask::<Stop>(json!({ "threadId": thread })).await.stopped);
         core.finished(turn).await;
         assert_eq!(wake(&core, thread, &format!("new{round}"), "done").await, ignored(PAUSED));
 
         // Whoever writes again hears of the next one, and of none before it.
-        let turn = core.prompt(thread, "go on").await.id;
-        core.finished(turn).await;
+        core.turn(thread, "go on").await;
         wake(&core, thread, &format!("next{round}"), "done").await;
         assert_eq!(next(&mut core, thread).await.1, format!("{ONE}next{round}:\ndone"));
     }
 
-    ask::<talk::Configure>(&core, set(true, "team")).await;
+    core.ask::<talk::Configure>(set(true, "team")).await;
     assert_eq!(wake(&core, thread, "j1", "done").await, ignored(PAUSED));
-    ask::<talk::Configure>(&core, set(false, "team")).await;
+    core.ask::<talk::Configure>(set(false, "team")).await;
     wake(&core, thread, "j1", "done").await;
     assert_eq!(next(&mut core, thread).await.1, format!("{ONE}j1:\ndone"));
     core.stop().await;

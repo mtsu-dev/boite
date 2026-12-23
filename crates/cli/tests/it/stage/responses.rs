@@ -46,6 +46,10 @@ pub fn answer(request: &Value, line: &[Say], pieces: &mut Pieces) {
                 pieces.wait(*time);
                 continue;
             }
+            Say::Hold => {
+                pieces.hold();
+                continue;
+            }
             Say::Fail(..) => panic!("a refusal comes alone"),
         };
         let at = json!({ "item_id": item["id"], "output_index": output.len(), "content_index": 0, "summary_index": 0 });

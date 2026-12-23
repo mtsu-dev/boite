@@ -258,12 +258,13 @@ fn an_answer_goes_back_as_it_was_asked() {
 
 #[test]
 fn a_context_leaves_out_what_it_does_not_keep() {
-    let started = |context: Option<ContextMode>| {
-        let Launch { args, env, .. } = launch(&Session { context, ..Session::default() });
+    let launched = |session: Session| {
+        let Launch { args, env, .. } = launch(&session);
         let set = |name: &str| env.iter().rev().find(|it| it.0 == name).and_then(|it| it.1.clone()).unwrap_or_default();
         let marks = ["BOITE_CONTEXT", "BOITE_GUIDES", "CLAUDE_CODE_DISABLE_CLAUDE_MDS"].map(set);
         (args.join(" "), marks.join(","))
     };
+    let started = |context| launched(Session { context, ..Session::default() });
     let light = ContextMode {
         label: "light".into(),
         instructions: false,
@@ -280,4 +281,14 @@ fn a_context_leaves_out_what_it_does_not_keep() {
     let kept = ContextMode { instructions: true, guides: true, mcp: true, hooks: true, tools: None, ..light };
     assert_eq!(started(Some(kept)), (started(None).0, "light,,".into()));
     assert_eq!(started(None).1, ",,");
+
+    // A mochi works from its own brain.
+    let session = Session { mochi: true, ..Session::default() };
+    let mut out = Out::default();
+    Claude::open(&session, &mut out);
+    let (args, marks) = launched(session);
+    assert!(args.contains(r#""disableAllHooks":true"#) && args.contains(r#""outputStyle":"default""#), "{args}");
+    assert_eq!(marks, ",,1");
+    let opened: Value = serde_json::from_str(&out.stdin).unwrap();
+    assert_eq!(opened["request"]["skills"], json!([]));
 }

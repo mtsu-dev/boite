@@ -80,8 +80,7 @@ async fn the_whip_remembers_a_conversation_that_is_gone() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
     let secret = core.incognito("echo").await;
-    let turn = core.prompt(thread.id, "work").await;
-    core.finished(turn.id).await;
+    core.turn(thread.id, "work").await;
 
     for thread_id in [Some(thread.id), Some(thread.id), Some(secret.id), None] {
         core.call::<whips::Record>(whips::RecordParams { thread_id }).await;
@@ -108,10 +107,10 @@ async fn the_owner_ends_the_core_from_a_client() {
     core.ended().await;
 
     let mut core = Core::start_as(&folder, &["--channel", "dev"], []).await;
-    core.call::<threads::Subscribe>(threads::ThreadParams { thread_id: thread.id }).await;
+    core.subscribe(thread.id).await;
     let (_, welcome, _) = Client::connect(&core.url, &core.token, "curious").await.unwrap();
     assert_eq!(welcome.core.channel, "dev");
-    core.call::<turns::Stop>(serde_json::from_value(json!({ "threadId": thread.id })).unwrap()).await;
+    core.ask::<turns::Stop>(json!({ "threadId": thread.id })).await;
     core.finished(turn.id).await;
     core.call::<door::Shutdown>(Empty {}).await;
     core.ended().await;
@@ -143,8 +142,7 @@ async fn an_agent_is_told_where_a_prompt_comes_from() {
     // Nobody who wants no guide is told.
     let config = brain::Config { boite_guide: Some(false), ..brain::Config::default() };
     core.call::<brain::Configure>(config).await;
-    let model = json!({ "threadId": thread, "model": "other" });
-    core.call::<threads::Update>(serde_json::from_value(model).unwrap()).await;
+    core.change(thread, json!({ "model": "other" })).await;
     core.prompt(thread, "Three").await;
     let turn = core.hear::<turns::Finished>(|_| true).await.0;
     let models = turn.switched.map(|switch| (switch.from.model, switch.to.model, switch.handover.is_some()));
@@ -174,7 +172,7 @@ async fn a_long_conversation_is_read_page_by_page() {
 
     let read = async |of: &str, place: &Value| {
         let asked = json!({ "threadId": thread, "limit": 2, of: place });
-        json!(core.call::<messages::List>(serde_json::from_value(asked).unwrap()).await)
+        json!(core.ask::<messages::List>(asked).await)
     };
     let older = read("before", &last["messagesBefore"]).await;
     let all =

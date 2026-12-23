@@ -4,7 +4,7 @@ use crate::core::{Core, Folder, record};
 use api::{
     incidents::{
         Action, ActorKind, Changed, Counts, Create, CreateParams, Incident, IncidentStatus, List, ListParams, Priority,
-        Scope, Update, UpdateParams,
+        Scope, Update,
     },
     settings,
     threads::Thread,
@@ -33,12 +33,6 @@ async fn run(core: &mut Core, thread: &Thread, command: &str) -> (String, Vec<Ch
             return (core.last_words(thread.id).await, changes);
         }
     }
-}
-
-/// Why the owner may not do that.
-async fn refused(core: &Core, asked: Value) -> String {
-    let asked: UpdateParams = serde_json::from_value(asked).unwrap();
-    core.client.call::<Update>(&asked).await.expect_err("it is refused").message
 }
 
 #[tokio::test]
@@ -80,14 +74,19 @@ async fn an_agent_reports_takes_and_resolves_what_went_wrong() {
         asked.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
         asked
     };
-    assert!(refused(&core, on(json!({ "status": "resolved" }))).await.contains("needs resolution"));
-    assert!(refused(&core, on(json!({ "status": "resolved", "resolution": "done" }))).await.contains("this one is 4"));
+    assert!(core.refused::<Update>(on(json!({ "status": "resolved" }))).await.message.contains("needs resolution"));
+    assert!(
+        core.refused::<Update>(on(json!({ "status": "resolved", "resolution": "done" })))
+            .await
+            .message
+            .contains("this one is 4")
+    );
     let (said, changes) = run(&mut core, &thread, "incidents resolve 1 --why=The_cache_was_stale").await;
     assert!(said.contains("!1 P0 resolved"), "{said}");
     let [told] = &changes[..] else { panic!("one change: {changes:?}") };
     assert_eq!((told.change, told.critical), (Action::Resolved, false));
     assert_eq!(told.incident.resolver_thread_ids, [thread.id]);
-    assert!(refused(&core, on(json!({ "status": "open" }))).await.contains("needs note"));
+    assert!(core.refused::<Update>(on(json!({ "status": "open" }))).await.message.contains("needs note"));
     let open = serde_json::from_value(on(json!({ "status": "open", "note": "It broke again", "assign": null })));
     let open = core.call::<Update>(open.unwrap()).await;
     assert!(open.assignee.is_none() && open.resolution.is_none() && open.status == IncidentStatus::Open, "{open:?}");
@@ -116,7 +115,7 @@ async fn a_project_numbers_its_own_incidents_and_finds_them_again() {
         core.call::<Create>(CreateParams { scope: project, title: "One".into(), ..CreateParams::default() }).await;
     assert_eq!((first.incident.id, first.incident.thread_id, first.duplicate), (1, None, false));
     let done = json!({ "threadId": thread.id, "incidentId": 2, "status": "resolved", "resolution": "Nothing to do" });
-    core.call::<Update>(serde_json::from_value(done).unwrap()).await;
+    core.ask::<Update>(done).await;
 
     let found = async |asked: ListParams| {
         let listed = core.call::<List>(ListParams { scope: scope(&thread), ..asked }).await;

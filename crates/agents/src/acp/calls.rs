@@ -1,7 +1,11 @@
 //! The calls of a turn: their cards, and what the agent asks the person before it runs one.
 
-use super::{Acp, Agent, State, list, text};
-use crate::{About, Ask, Event, Out, Reply, rpc::answer};
+use super::{Acp, Agent, State};
+use crate::{
+    About, Ask, Event, Out, Reply,
+    read::{list, string, text},
+    rpc::answer,
+};
 use api::{
     messages::{Document, Tool, ToolStatus},
     questions::QuestionOption,
@@ -117,7 +121,7 @@ fn document(told: &Value) -> Option<Document> {
 impl Acp {
     pub(super) fn permission(&mut self, id: Value, params: &Value, out: &mut Out) {
         let (call, options) = (&params["toolCall"], &params["options"]);
-        let (name, title) = (text(&call["toolCallId"]), call["title"].as_str().map(String::from));
+        let (name, title) = (text(&call["toolCallId"]), string(&call["title"]));
         let question = self.agent.is_question(&name);
         if self.state != State::Answering {
             return decide(&id, Value::Null, out);
@@ -131,7 +135,7 @@ impl Acp {
             let options = list(options).map(option).collect();
             About::Question { text: title.unwrap_or_default(), options, allow_text: false, multiple: false }
         } else {
-            let tool = call["name"].as_str().map(Into::into).or(title.clone()).unwrap_or(name);
+            let tool = string(&call["name"]).or(title.clone()).unwrap_or(name);
             About::Permission { tool, input: call["rawInput"].clone(), description: title }
         };
         self.release(out);

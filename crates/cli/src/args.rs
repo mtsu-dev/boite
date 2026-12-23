@@ -171,6 +171,11 @@ impl Args {
     }
 }
 
+/// What an option names, one after the other with a comma between.
+pub fn listed(all: &str) -> impl Iterator<Item = &str> {
+    all.split(',').map(str::trim).filter(|one| !one.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::Args;

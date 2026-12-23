@@ -1,6 +1,6 @@
 //! Where an agent is, and what is around it: `where`, `state`.
 
-use crate::commands::{Boite, Said};
+use crate::boite::{Boite, Said};
 use anyhow::Result;
 use api::agent::{InboxRow, OwnParams, Reading, State, StateParams, Where};
 

@@ -1,13 +1,14 @@
 //! A conversation that goes from one machine of a group to another. Either of them may be the Boite that this one takes
 //! over from, and either may end at any moment: there is one that goes on with it, and never two.
 
+mod projects;
+
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, git, repository, soon},
     group::{AsItIs, join},
-    workspace::{ask, git, refused},
 };
 use api::{
-    ThreadId, moves, projects, settings,
+    ThreadId, moves, settings,
     threads::{self, Thread},
     turns,
 };
@@ -16,9 +17,7 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    time::Duration,
 };
-use tokio::time::{sleep, timeout};
 
 /// A git that waits before one command for as long as the test wants, so that a core can end there.
 const GIT: &str = r#"#!/bin/sh
@@ -47,7 +46,7 @@ impl Machine {
         fs::write(bin.join("git"), GIT).unwrap();
         fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
         let core = Self::run(&folder, is_shipped).await?;
-        ask::<settings::Set>(&core, json!({ "groupThreads": true })).await;
+        core.ask::<settings::Set>(json!({ "groupThreads": true })).await;
         Some(Self { folder, core, is_shipped, id: String::new() })
     }
 
@@ -76,12 +75,7 @@ impl Machine {
     /// It does.
     async fn held(&self) {
         let reached = self.hold().with_extension("reached");
-        let wait = async {
-            while !reached.exists() {
-                sleep(Duration::from_millis(10)).await;
-            }
-        };
-        timeout(Duration::from_secs(30), wait).await.expect("git is asked for it");
+        soon("git is asked for it", async || reached.exists()).await;
     }
 
     /// The core ends there, and the command with it. Then it starts again.
@@ -101,7 +95,7 @@ impl Machine {
     }
 
     async fn row(&self, thread: ThreadId) -> Value {
-        self.core.call::<AsItIs<threads::Get>>(serde_json::from_value(json!({ "threadId": thread })).unwrap()).await
+        self.core.ask::<AsItIs<threads::Get>>(json!({ "threadId": thread })).await
     }
 
     /// What was said in a conversation, and by whom.
@@ -117,7 +111,7 @@ impl Machine {
 
     /// Where a conversation is once it is no longer on its way.
     pub async fn settled(&mut self, thread: ThreadId) -> Value {
-        ask::<threads::Subscribe>(&self.core, json!({ "threadId": thread })).await;
+        self.core.subscribe(thread).await;
         loop {
             let now = self.row(thread).await["machineMove"].clone();
             if !["waiting", "moving", "confirming"].iter().any(|status| now["status"] == *status) {
@@ -129,7 +123,7 @@ impl Machine {
 
     /// The conversations of a machine that a person can write in.
     async fn live(&self) -> Vec<Value> {
-        let rows = self.core.call::<AsItIs<threads::List>>(serde_json::from_value(json!({})).unwrap()).await;
+        let rows = self.core.ask::<AsItIs<threads::List>>(json!({})).await;
         let rows = rows.as_array().cloned().unwrap_or_default().into_iter();
         rows.filter(|row| !["moved", "moving", "confirming"].iter().any(|is| row["machineMove"]["status"] == *is))
             .collect()
@@ -139,19 +133,17 @@ impl Machine {
 /// Two machines of a group with the same project, the first with a conversation at work in a worktree.
 async fn pair(from: bool, to: bool) -> Option<(Machine, Machine, Thread)> {
     let (mut near, mut far) = (Machine::start(from).await?, Machine::start(to).await?);
-    let project = crate::workspace::repository(&near.folder);
+    let project = repository(&near.folder);
     git(far.folder.path(), &["clone", "-q", &project.to_string_lossy(), "project"]);
     let path = far.project();
-    ask::<projects::Add>(&far.core, json!({ "path": path })).await;
+    far.core.ask::<api::projects::Add>(json!({ "path": path })).await;
     (near.id, far.id) = join(&mut near.core, &mut far.core).await;
     let first = near.core.thread(&near.folder).await;
     let asked = json!({ "projectId": first.project_id, "providerId": "echo", "accountId": first.account_id,
         "title": "The shed", "worktree": {}, "subscribe": true });
-    let thread: Thread =
-        near.core.call::<threads::Create>(serde_json::from_value(asked).unwrap()).await.read().unwrap();
-    ask::<threads::Remove>(&near.core, json!({ "threadId": first.id })).await;
-    let turn = near.core.prompt(thread.id, "I paint the shed").await.id;
-    near.core.finished(turn).await;
+    let thread: Thread = near.core.ask::<threads::Create>(asked).await.read().unwrap();
+    near.core.ask::<threads::Remove>(json!({ "threadId": first.id })).await;
+    near.core.turn(thread.id, "I paint the shed").await;
     // Its branch gets its name from what was said, a moment after.
     let mut row = near.row(thread.id).await;
     while row["branch"] == json!(thread.branch) {
@@ -187,14 +179,14 @@ async fn leave(near: &Machine, far: &Machine, thread: ThreadId) {
     let [target] = &found[..] else { panic!("one machine has the project: {found:?}") };
     assert_eq!((&target.core_id, &*target.project), (&far.id, "project"));
     let asked = json!({ "threadId": thread, "coreId": target.core_id, "projectId": target.project_id });
-    near.core.call::<AsItIs<moves::ToMachine>>(serde_json::from_value(asked).unwrap()).await;
+    near.core.ask::<AsItIs<moves::ToMachine>>(asked).await;
 }
 
 /// It is all there, and only there.
 async fn arrived(near: &Machine, far: &mut Machine, thread: ThreadId, moved: &Value) -> ThreadId {
     assert_eq!(moved["status"], "moved", "{moved}");
     let there: ThreadId = moved["thread"]["threadId"].as_str().unwrap().parse().unwrap();
-    let why = refused::<turns::Start>(&near.core, json!({ "threadId": thread, "prompt": "And the door?" })).await;
+    let why = near.core.refused::<turns::Start>(json!({ "threadId": thread, "prompt": "And the door?" })).await;
     assert!(why.message.contains("read-only here"), "{}", why.message);
 
     let (before, now) = (near.row(thread).await, far.row(there).await);
@@ -202,12 +194,11 @@ async fn arrived(near: &Machine, far: &mut Machine, thread: ThreadId, moved: &Va
     assert_eq!(state(&old), state(&new));
     assert_eq!((&now["title"], &now["branch"]), (&before["title"], &before["branch"]));
 
-    ask::<threads::Subscribe>(&far.core, json!({ "threadId": there })).await;
+    far.core.subscribe(there).await;
     let said = far.said(there).await;
     assert_eq!(said[0], ("user".into(), "I paint the shed".into()));
     assert!(said[1].0 == "assistant" && said[1].1.contains("I paint the shed"), "{said:?}");
-    let turn = far.core.prompt(there, "What now?").await.id;
-    far.core.finished(turn).await;
+    far.core.turn(there, "What now?").await;
     let (_, told) = far.said(there).await.pop().unwrap();
     assert!(told.contains("This conversation moved from") && told.contains(&*new.to_string_lossy()), "{told}");
     there
@@ -275,8 +266,7 @@ async fn cut(from: bool, to: bool, at: At, is_near: bool) {
         return;
     }
     assert_eq!(live, (1, 0), "{moved}");
-    let turn = near.core.prompt(thread.id, "Then I stay").await.id;
-    near.core.finished(turn).await;
+    near.core.turn(thread.id, "Then I stay").await;
     if far.is_shipped {
         return;
     }
@@ -318,7 +308,7 @@ async fn a_conversation_leaves_once_its_turn_is_over() {
     let slow = near.core.prompt(thread.id, "/ask Which color?").await.id;
     leave(&near, &far, thread.id).await;
     assert_eq!(status(&near.row(thread.id).await), "waiting");
-    ask::<moves::Cancel>(&near.core, json!({ "threadId": thread.id })).await;
+    near.core.ask::<moves::Cancel>(json!({ "threadId": thread.id })).await;
     assert_eq!(status(&near.row(thread.id).await), Value::Null);
 
     // A person who writes in it wants it here.
@@ -327,92 +317,28 @@ async fn a_conversation_leaves_once_its_turn_is_over() {
     assert_eq!(status(&near.row(thread.id).await), Value::Null);
 
     leave(&near, &far, thread.id).await;
-    ask::<turns::Stop>(&near.core, json!({ "threadId": thread.id, "expectedTurnId": next })).await;
-    ask::<turns::Stop>(&near.core, json!({ "threadId": thread.id, "expectedTurnId": slow })).await;
+    near.core.ask::<turns::Stop>(json!({ "threadId": thread.id, "expectedTurnId": next })).await;
+    near.core.ask::<turns::Stop>(json!({ "threadId": thread.id, "expectedTurnId": slow })).await;
     let moved = near.settled(thread.id).await;
     assert_eq!(moved["status"], "moved", "{moved}");
     // It can be put away like any other.
-    ask::<threads::Archive>(&near.core, json!({ "threadId": thread.id })).await;
+    near.core.ask::<threads::Archive>(json!({ "threadId": thread.id })).await;
 }
 
 #[tokio::test]
 async fn an_agent_asks_and_a_machine_refuses() {
     let (mut near, far, thread) = pair(false, false).await.unwrap();
-    let turn = near.core.prompt(thread.id, "/run boite thread propose-move The camera is over there").await.id;
-    near.core.finished(turn).await;
+    near.core.turn(thread.id, "/run boite thread propose-move The camera is over there").await;
     let row = near.row(thread.id).await;
     assert_eq!(row["machineMove"], json!({ "status": "proposed", "reason": "The camera is over there" }));
 
     let target = near.core.call::<moves::Machines>(threads::ThreadParams { thread_id: thread.id }).await.remove(0);
-    ask::<settings::Set>(&far.core, json!({ "groupThreads": false })).await;
+    far.core.ask::<settings::Set>(json!({ "groupThreads": false })).await;
     assert_eq!(near.core.call::<moves::Machines>(threads::ThreadParams { thread_id: thread.id }).await, []);
     let asked = json!({ "threadId": thread.id, "coreId": far.id, "projectId": target.project_id });
-    ask::<moves::ToMachine>(&near.core, asked).await;
+    near.core.ask::<moves::ToMachine>(asked).await;
     let moved = near.settled(thread.id).await;
     assert_eq!(moved["status"], "failed");
     assert!(moved["reason"].as_str().unwrap().contains("does not let the other machines"), "{moved}");
     near.core.prompt(thread.id, "Then I stay").await;
-}
-
-/// A machine with a conversation at work in a worktree of one project, and another project.
-async fn shop() -> (Folder, Core, Thread, projects::Project) {
-    let folder = Folder::new();
-    let mut core = Core::start(&folder).await;
-    crate::workspace::repository(&folder);
-    let shop = folder.path().join("shop");
-    fs::create_dir(&shop).unwrap();
-    git(&shop, &["init", "-q", "-b", "main"]);
-    git(&shop, &["commit", "-q", "--allow-empty", "-m", "First"]);
-    let shop = ask::<projects::Add>(&core, json!({ "path": shop })).await;
-    let first = core.thread(&folder).await;
-    let asked = json!({ "projectId": first.project_id, "providerId": "echo", "accountId": first.account_id,
-        "title": "The shed", "worktree": {}, "subscribe": true });
-    let thread: Thread = core.call::<threads::Create>(serde_json::from_value(asked).unwrap()).await.read().unwrap();
-    let turn = core.prompt(thread.id, "I paint the shed").await.id;
-    core.finished(turn).await;
-    (folder, core, thread, shop)
-}
-
-#[tokio::test]
-async fn a_conversation_goes_on_in_another_project() {
-    let (_folder, mut core, thread, shop) = shop().await;
-    let row =
-        async |core: &Core| ask::<threads::Get>(core, json!({ "threadId": thread.id })).await.read().unwrap().thread;
-    let asked = json!({ "threadId": thread.id, "projectId": shop.id });
-    let busy = core.prompt(thread.id, "/ask Which color?").await.id;
-    ask::<moves::Move>(&core, asked.clone()).await;
-    assert_eq!(row(&core).await.pending_move.unwrap().project, "shop");
-    ask::<moves::MoveCancel>(&core, json!({ "threadId": thread.id })).await;
-    assert_eq!(row(&core).await.pending_move, None);
-
-    // What waits to be said is said there.
-    ask::<moves::Move>(&core, asked).await;
-    let next = core.prompt(thread.id, "And the door?").await.id;
-    ask::<turns::Stop>(&core, json!({ "threadId": thread.id, "expectedTurnId": busy })).await;
-    core.finished(next).await;
-    let now = row(&core).await;
-    assert_eq!((now.project_id, now.pending_move, now.move_note), (Some(shop.id), None, None));
-    assert!(core.last_words(thread.id).await.contains("This thread moved from project project"));
-    assert!(now.cwd.starts_with(&shop.path) && now.cwd != shop.path && Path::new(&now.cwd).is_dir(), "{}", now.cwd);
-    assert_eq!(git(Path::new(&now.cwd), &["branch", "--show-current"]), now.branch.unwrap());
-    let why = refused::<moves::Move>(&core, json!({ "threadId": thread.id, "projectId": shop.id })).await;
-    assert!(why.message.contains("already"), "{}", why.message);
-}
-
-#[tokio::test]
-async fn an_agent_goes_on_in_another_project() {
-    let (_folder, mut core, thread, shop) = shop().await;
-    let turn = core.prompt(thread.id, "/run boite thread move Shop").await.id;
-    core.finished(turn).await;
-    let said = core.last_words(thread.id).await;
-    assert!(said.contains(&format!("Moves to shop ({}) when this turn ends", shop.path)), "{said}");
-    let turn = core.prompt(thread.id, "/run pwd").await.id;
-    core.finished(turn).await;
-    let said = core.last_words(thread.id).await;
-    assert!(said.contains(&shop.path), "{said}");
-    let messages = core.messages(thread.id).await;
-    let lines =
-        messages.iter().filter_map(|message| json!(message.parts)[0]["moved"]["note"].as_str().map(String::from));
-    let lines: Vec<_> = lines.collect();
-    assert!(lines.len() == 1 && lines[0].starts_with("You moved this thread from project project"), "{lines:?}");
 }

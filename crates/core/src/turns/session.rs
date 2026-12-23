@@ -18,7 +18,7 @@ use super::{
 use crate::{
     App, accounts, background,
     error::{Error, Result, log},
-    guide, mcp,
+    guide, mcp, mochis,
     store::{Db, Tx},
 };
 use agent::Agent;
@@ -157,7 +157,7 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
     let Some(Turn { execution, .. }) = turn else { return Err(Error::missing("turn in conversation", thread.id)) };
     let account = db.get::<Account>(execution.account_id)?;
     let (private, instructions) = (thread.is_private(), guide::instructions(app, db, &thread)?);
-    let servers = mcp::entries(app, db, &thread)?;
+    let (servers, mochi) = (mcp::entries(app, db, &thread)?, mochis::works_in(db, &thread)?);
     let session = Session {
         cwd: thread.cwd,
         model: execution.model,
@@ -169,6 +169,7 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
         instructions,
         private,
         context: thread.context_mode,
+        mochi,
         servers,
         ..Session::default()
     };

@@ -1,6 +1,9 @@
 //! `boite mochi`: what the agent of a mochi does with its memory, its open list, its routines and its desk.
 
-use crate::commands::{Boite, Said};
+use crate::{
+    boite::{Boite, Said, word},
+    settings::{NEXT, reason, typed},
+};
 use anyhow::{Context, Result, bail};
 use api::{
     Time,
@@ -325,7 +328,7 @@ pub async fn settings(boite: Boite) -> Result<Said> {
             .map(|one| if one.id == one.label { one.id.clone() } else { format!("{} ({})", one.label, one.id) });
         let choices = choices.collect::<Vec<_>>().join(", ");
         let choices = if choices.is_empty() { choices } else { format!(" | one of: {choices}") };
-        format!("{} {value}{choices}", json!(key).as_str().unwrap_or_default())
+        format!("{} {value}{choices}", word(key))
     };
     let Reading { agent_id, agent_name, settings } = &reading;
     let lines = [format!("{agent_name} ({agent_id})")].into_iter().chain(settings.iter().map(line));
@@ -335,17 +338,12 @@ pub async fn settings(boite: Boite) -> Result<Said> {
 pub async fn request(boite: Boite) -> Result<Said> {
     let key = boite.word(0, "a setting: boite settings mochi lists them")?;
     let key = serde_json::from_value(json!(key)).with_context(|| format!("a mochi has no setting {key}"))?;
-    let typed = boite.rest(1, "a value")?;
-    // A word that is no JSON is a text.
-    let value = serde_json::from_str(&typed).unwrap_or(Value::String(typed));
-    let reason = boite.args.text("--why").context("this needs --why \"<reason>\", which the user reads on the card")?;
-    let asked = RequestParams { about: about(&boite)?, key, value, reason: reason.into() };
+    let (value, reason) = (typed(&boite)?, reason(&boite)?);
+    let asked = RequestParams { about: about(&boite)?, key, value, reason };
     let answer = boite.call::<mochi_settings::Request>(asked).await?;
     let mochi_settings::Ask { agent_name, key, value, previous, .. } = &answer.setting;
-    let key = json!(key);
-    let card = format!("change: {agent_name}'s {} {previous} -> {value}", key.as_str().unwrap_or_default());
-    let next = "Keep working. The outcome arrives as a message quoting your reason; without one, nothing changed.";
-    Said::new([format!("requested: {}", answer.question_id), card, next.into()], &answer)
+    let card = format!("change: {agent_name}'s {} {previous} -> {value}", word(key));
+    Said::new([format!("requested: {}", answer.question_id), card, NEXT.into()], &answer)
 }
 
 pub async fn picture(boite: Boite) -> Result<Said> {

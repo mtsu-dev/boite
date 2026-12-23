@@ -1,6 +1,6 @@
 //! What an agent puts before a person: something in the panel of its conversation, a file or a proof in the chat.
 
-use crate::commands::{Boite, Said};
+use crate::boite::{Boite, Said};
 use anyhow::{Context, Result, bail};
 use api::{
     artifacts::{Prove, ProveParams, Publish, PublishParams},

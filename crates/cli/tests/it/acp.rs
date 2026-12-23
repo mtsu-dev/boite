@@ -1,16 +1,16 @@
 //! The agents of the Agent Client Protocol: the real OpenCode, with a model on the [`Stage`].
 
 use crate::{
-    core::{Core, Folder, PATIENCE, words},
-    stage::{Line, Say, Stage},
+    core::{Core, Folder, PATIENCE, tools, words},
+    stage::{Line, Say, Stage, installed},
 };
 use api::{
     ThreadId, brain,
-    messages::{self, Decision, Document, Part, Tool, ToolStatus},
-    permissions, settings, threads,
+    messages::{self, Decision, Document, Part, ToolStatus},
+    permissions, threads,
     turns::{self, TurnStatus},
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{env, fs, os::unix::fs::PermissionsExt, path::PathBuf, time::Duration};
 use tokio::time::timeout;
 
@@ -26,10 +26,7 @@ impl Scene {
     /// a script of that name starts the wanted one there, with the settings of the test.
     pub async fn open(program: &str, script: impl IntoIterator<Item = Line>) -> Option<Self> {
         let path = env::var("PATH").unwrap_or_default();
-        let Some(real) = env::split_paths(&path).map(|folder| folder.join(program)).find(|file| file.is_file()) else {
-            eprintln!("skipped: {program} is not installed");
-            return None;
-        };
+        let real = installed(program)?;
         let (folder, stage) = (Folder::new(), Stage::open(script).await);
         fs::write(folder.path().join("project/notes.md"), "one\ntwo\n").unwrap();
         let model = |context: u32| {
@@ -69,25 +66,13 @@ impl Scene {
 
     /// A conversation whose process is kept for the next prompt.
     async fn warm(&self, core: &Core) -> ThreadId {
-        core.call::<settings::Set>(serde_json::from_value(json!({ "warmProcessMinutes": 5 })).unwrap()).await;
+        core.keep_agents().await;
         self.thread(core).await
     }
 
     pub async fn thread(&self, core: &Core) -> ThreadId {
         core.thread_with(&self.folder, "opencode-v2").await.id
     }
-}
-
-fn call(name: &'static str, input: Value) -> Say {
-    Say::Call(name, input)
-}
-
-async fn parts(core: &Core, thread: ThreadId) -> Vec<Part> {
-    core.messages(thread).await.last().unwrap().parts.iter().map(|part| part.read().unwrap()).collect()
-}
-
-fn calls(parts: &[Part]) -> Vec<&Tool> {
-    parts.iter().filter_map(|part| if let Part::Tool(tool) = part { Some(tool) } else { None }).collect()
 }
 
 /// Waits until the agent has said this.
@@ -108,38 +93,25 @@ async fn hear(core: &mut Core, words: &str) {
     timeout(PATIENCE, heard).await.unwrap_or_else(|_| panic!("it never said {words}"));
 }
 
-async fn decide(core: &mut Core, decision: Decision) -> permissions::Permission {
-    let asked = core.hear::<permissions::Requested>(|_| true).await.0;
-    let answer = permissions::AnswerParams { request_id: asked.id, decision, always: false };
-    core.call::<permissions::Answer>(answer).await;
-    asked
-}
-
-async fn update(core: &Core, thread: ThreadId, what: Value) {
-    let mut params = json!({ "threadId": thread });
-    params.as_object_mut().unwrap().extend(what.as_object().unwrap().clone());
-    core.call::<threads::Update>(serde_json::from_value(params).unwrap()).await;
-}
-
 const SHELL: &str = "bash|shell";
 
 /// It thinks, speaks, calls and speaks again.
 async fn answers(program: &str) {
     let input = json!({ "command": "echo out", "description": "Say out" });
-    let first = vec![Say::Think("let me see"), Say::Text("I look. "), call(SHELL, input)];
+    let first = vec![Say::Think("let me see"), Say::Text("I look. "), Say::Call(SHELL, input)];
     let Some(scene) = Scene::open(program, [first, vec![Say::Text("All good.")]]).await else { return };
     let mut core = scene.core().await;
     let thread = scene.thread(&core).await;
 
     let turn = core.prompt(thread, "hello").await;
-    let asked = decide(&mut core, Decision::Allow).await;
+    let asked = core.decide(Decision::Allow).await;
     assert_eq!(asked.input["command"], "echo out");
     let turn = core.finished(turn.id).await;
     assert_eq!((turn.status, &turn.error), (TurnStatus::Done, &None));
     let usage = turn.usage.unwrap();
     assert!(usage.input_tokens >= 1000 && usage.output_tokens >= 50 && usage.cache_read_tokens >= 200, "{usage:?}");
 
-    let said = parts(&core, thread).await;
+    let said = core.parts(thread).await;
     let [Part::Thinking(thought), Part::Text(before), Part::Tool(tool), Part::Permission { .. }, Part::Text(after)] =
         &said[..]
     else {
@@ -171,18 +143,19 @@ async fn an_edit_shows_its_diff_and_a_refused_call_does_not_run() {
     // Version 2 says `path`.
     let edit = json!({ "filePath": "notes.md", "path": "notes.md", "oldString": "two", "newString": "three" });
     let shell = json!({ "command": "touch ran", "description": "Leave a trace" });
-    let Some(scene) = Scene::open("opencode", [vec![call("edit", edit)], vec![call(SHELL, shell)]]).await else {
+    let Some(scene) = Scene::open("opencode", [vec![Say::Call("edit", edit)], vec![Say::Call(SHELL, shell)]]).await
+    else {
         return;
     };
     let mut core = scene.core().await;
     let thread = scene.thread(&core).await;
 
     let turn = core.prompt(thread, "hello").await;
-    decide(&mut core, Decision::Deny).await;
+    core.decide(Decision::Deny).await;
     // The refusal ends the turn of version 2.
     assert!(matches!(core.finished(turn.id).await.status, TurnStatus::Done | TurnStatus::Stopped));
-    let said = parts(&core, thread).await;
-    let [edited, refused] = calls(&said)[..] else { panic!("{said:?}") };
+    let said = tools(core.parts(thread).await);
+    let [edited, refused] = &said[..] else { panic!("{said:?}") };
     let diff = edited.documents.iter().find_map(|document| match document {
         Document::Diff { path, old_text, new_text } => Some((path, old_text.trim(), new_text.trim())),
         Document::Markdown { .. } | Document::Image { .. } => None,
@@ -208,7 +181,7 @@ fn processes(scene: &Scene) -> Vec<PathBuf> {
 }
 
 async fn stops(program: &str) {
-    let slow = vec![Say::Text("one two "), Say::Wait(Duration::from_secs(60)), Say::Text("never")];
+    let slow = vec![Say::Text("one two "), Say::Hold, Say::Text("never")];
     let Some(scene) = Scene::open(program, [slow, vec![Say::Text("again")]]).await else { return };
     let mut core = scene.core().await;
     let thread = scene.warm(&core).await;
@@ -219,8 +192,7 @@ async fn stops(program: &str) {
     let stop = turns::StopParams { thread_id: thread, expected_turn_id: Some(turn.id) };
     core.call::<turns::Stop>(stop).await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Stopped);
-    let turn = core.prompt(thread, "more").await;
-    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+    assert_eq!(core.turn(thread, "more").await.status, TurnStatus::Done);
     assert_eq!(core.last_words(thread).await, "again");
     let after = processes(&scene);
     assert!(before.iter().any(|process| after.contains(process)), "the same process answered");
@@ -240,8 +212,9 @@ async fn opencode_2_is_stopped_as_well() {
 #[tokio::test]
 async fn a_turn_goes_on_when_the_core_crashes() {
     let input = json!({ "command": "echo out", "description": "Say out" });
-    let slow = vec![Say::Text("one two "), Say::Wait(Duration::from_secs(3)), Say::Text("three")];
-    let Some(scene) = Scene::open("opencode", [vec![Say::Text("I look. "), call(SHELL, input)], slow]).await else {
+    let slow = vec![Say::Text("one two "), Say::Hold, Say::Text("three")];
+    let Some(scene) = Scene::open("opencode", [vec![Say::Text("I look. "), Say::Call(SHELL, input)], slow]).await
+    else {
         return;
     };
     let mut core = scene.core().await;
@@ -252,23 +225,23 @@ async fn a_turn_goes_on_when_the_core_crashes() {
 
     // The permission still waits, and its answer reaches the agent.
     let mut core = scene.core().await;
-    core.call::<threads::Subscribe>(threads::ThreadParams { thread_id: thread }).await;
+    core.subscribe(thread).await;
     let waiting = core.call::<permissions::List>(permissions::ListParams { thread_id: Some(thread) }).await;
     let [asked] = &waiting[..] else { panic!("{waiting:?}") };
-    let answer = permissions::AnswerParams { request_id: asked.id, decision: Decision::Allow, always: false };
-    core.call::<permissions::Answer>(answer).await;
+    core.allow(asked.id).await;
     hear(&mut core, "one two").await;
     core.crash().await;
+    scene.stage.go_on();
 
     let mut core = scene.core().await;
-    core.call::<threads::Subscribe>(threads::ThreadParams { thread_id: thread }).await;
+    core.subscribe(thread).await;
     let turn = core.finished(turn.id).await;
     assert_eq!((turn.status, &turn.error), (TurnStatus::Done, &None));
     let said = core.messages(thread).await;
     assert_eq!(said.len(), 2, "the prompt and one answer");
     assert_eq!(words(&said[1].parts), "I look. one two three");
-    let said = parts(&core, thread).await;
-    let [tool] = calls(&said)[..] else { panic!("{said:?}") };
+    let said = tools(core.parts(thread).await);
+    let [tool] = &said[..] else { panic!("{said:?}") };
     assert_eq!((tool.status, tool.output.as_deref()), (ToolStatus::Done, Some("out\n")));
     core.stop().await;
 }
@@ -277,12 +250,10 @@ async fn goes_on(program: &str) {
     let Some(scene) = Scene::open(program, [vec![Say::Text("first")], vec![Say::Text("second")]]).await else { return };
     let mut core = scene.core().await;
     let thread = scene.thread(&core).await;
-    let turn = core.prompt(thread, "hello").await;
-    core.finished(turn.id).await;
+    core.turn(thread, "hello").await;
     // Its process leaves at once, and the next prompt starts another with the model it now wants.
-    update(&core, thread, json!({ "model": "stage/two" })).await;
-    let turn = core.prompt(thread, "more").await;
-    let turn = core.finished(turn.id).await;
+    core.change(thread, json!({ "model": "stage/two" })).await;
+    let turn = core.turn(thread, "more").await;
     assert_eq!((turn.status, &turn.error), (TurnStatus::Done, &None));
     let said: Vec<_> = core.messages(thread).await.iter().map(|message| words(&message.parts)).collect();
     assert_eq!(said, ["hello", "first", "more", "second"]);
@@ -306,15 +277,13 @@ async fn is_told_again(program: &str) {
     let Some(scene) = Scene::open(program, [vec![Say::Text("first")], vec![Say::Text("second")]]).await else { return };
     let mut core = scene.core().await;
     let thread = scene.thread(&core).await;
-    let turn = core.prompt(thread, "hello").await;
-    core.finished(turn.id).await;
+    core.turn(thread, "hello").await;
     core.stop().await;
     scene.folder.lose("ses_0000000000000000000000000000");
 
     let mut core = scene.core().await;
-    core.call::<threads::Subscribe>(threads::ThreadParams { thread_id: thread }).await;
-    let turn = core.prompt(thread, "more").await;
-    let turn = core.finished(turn.id).await;
+    core.subscribe(thread).await;
+    let turn = core.turn(thread, "more").await;
     assert_eq!((turn.status, &turn.error), (TurnStatus::Done, &None));
     let heard = scene.stage.asked().pop().unwrap()["messages"].to_string();
     assert!(heard.contains("hello") && heard.contains("first") && heard.contains("more"), "{heard}");
@@ -337,34 +306,31 @@ async fn a_model_changes_between_two_prompts() {
     let Some(scene) = Scene::open("opencode", script).await else { return };
     let mut core = scene.core().await;
     let thread = scene.warm(&core).await;
-    let turn = core.prompt(thread, "hello").await;
-    core.finished(turn.id).await;
+    core.turn(thread, "hello").await;
     let before = processes(&scene);
-    update(&core, thread, json!({ "model": "stage/two", "effort": "high", "permissionMode": "plan" })).await;
-    let turn = core.prompt(thread, "more").await;
-    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+    core.change(thread, json!({ "model": "stage/two", "effort": "high", "permissionMode": "plan" })).await;
+    assert_eq!(core.turn(thread, "more").await.status, TurnStatus::Done);
     let asked = scene.stage.asked();
     assert_eq!((&asked[0]["model"], &asked[1]["model"]), (&json!("one"), &json!("two")));
     assert_eq!(asked[1]["reasoning_effort"], "high");
     assert!(asked[1]["messages"].to_string().contains("Plan"), "it is told to plan");
     assert_eq!(processes(&scene), before, "in the same process");
 
-    update(&core, thread, json!({ "model": "stage/none" })).await;
-    let turn = core.prompt(thread, "and now").await;
-    let error = core.finished(turn.id).await.error.unwrap();
+    core.change(thread, json!({ "model": "stage/none" })).await;
+    let error = core.turn(thread, "and now").await.error.unwrap();
     assert!(error.contains("stage/none"), "{error}");
     core.stop().await;
 }
 
 async fn takes_more_words(program: &str) {
+    // Nothing says when the agent has taken what is added.
     let slow = vec![Say::Text("one two "), Say::Wait(Duration::from_secs(1))];
     let Some(scene) = Scene::open(program, [slow, vec![Say::Text("three")]]).await else { return };
     let mut core = scene.core().await;
     let thread = scene.thread(&core).await;
     let turn = core.prompt(thread, "hello").await;
     hear(&mut core, "one two").await;
-    let steer = json!({ "threadId": thread, "turnId": turn.id, "prompt": "in French", "clientRequestId": "steer" });
-    core.call::<turns::Steer>(serde_json::from_value(steer).unwrap()).await;
+    core.steer(&turn, "in French").await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
     let said: Vec<_> = core.messages(thread).await.iter().map(|message| words(&message.parts)).collect();
     assert_eq!(said, ["hello", "one two \n\nthree", "in French"]);
@@ -400,8 +366,7 @@ async fn it_is_told_the_rules_of_a_person_once() {
         if prompt == "third" {
             fs::write(root.join("AGENTS.md"), "Never say please.").unwrap();
         }
-        let turn = core.prompt(thread, prompt).await.id;
-        core.finished(turn).await;
+        core.turn(thread, prompt).await;
     }
     let asked = scene.stage.asked().iter().map(|request| request["messages"].to_string()).collect::<Vec<_>>();
     let count = |rule: &str| asked.iter().map(|said| said.matches(rule).count()).collect::<Vec<_>>();

@@ -10,10 +10,7 @@ use crate::{
     wire::Session,
 };
 use anyhow::{Context, Result, anyhow, bail};
-use api::{
-    Time,
-    browser::{Complaint, Decision, Dialog, Health, Sizing},
-};
+use api::browser::{Complaint, Decision, Dialog, Health, Sizing};
 use parking_lot::Mutex;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -92,12 +89,11 @@ impl Page {
         }
     }
 
-    pub(crate) fn complain(&mut self, kind: &str, level: &str, text: String, url: Option<String>) {
+    pub(crate) fn complain(&mut self, complaint: Complaint) {
         if self.complaints.len() == COMPLAINTS {
             self.complaints.pop_front();
         }
-        let text = text.chars().take(1000).collect();
-        self.complaints.push_back(Complaint { at: Time::now(), kind: kind.into(), level: level.into(), text, url });
+        self.complaints.push_back(complaint);
     }
 }
 

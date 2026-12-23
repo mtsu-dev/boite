@@ -158,45 +158,41 @@ impl Host {
             Order::Forget { child } => drop(self.children.remove(&child)),
             Order::Stop => self.stop(),
             Order::Measure { inside } => self.measure(&inside),
-            Order::Write { child, .. }
-            | Order::CloseInput { child }
-            | Order::Read { child, .. }
-            | Order::Ack { child, .. }
-            | Order::Resize { child, .. }
-            | Order::End { child, .. }
-            | Order::Kill { child, .. } => {
-                let Some(running) = self.children.get_mut(&child) else {
-                    if let Order::Read { .. } = order {
-                        self.tell(News::Failed { child, error: "it is gone".into() }, Bytes::new());
-                    }
-                    return;
-                };
-                match order {
-                    Order::Write { at, .. } => running.write(at, body),
-                    Order::CloseInput { .. } => {
-                        running.input = None;
-                        running.status.closed = true;
-                    }
-                    Order::Ack { upto, .. } => running.forget(upto),
-                    Order::Resize { size, .. } => {
-                        // One whose terminal is already gone has no size any more.
-                        let _ = running.screen.as_ref().map(|screen| screen.resize(size));
-                    }
-                    Order::End { pid, since, .. } => running.group.end_one(pid, since),
-                    Order::Kill { grace, .. } => running.group.kill(Duration::from_millis(grace)),
-                    _ => {
-                        let Order::Read { from, .. } = order else { return };
-                        running.followed = true;
-                        let (pieces, Status { exit, received, .. }) = (running.since(from), running.status);
-                        for (at, piece) in pieces {
-                            self.tell(News::Output { child, at, received }, piece);
-                        }
-                        if let Some(exit) = exit {
-                            self.tell(News::Exited { child, exit }, Bytes::new());
-                        }
-                    }
-                }
-            }
+            Order::Read { child, from } => self.read(child, from),
+            Order::Write { child, at } => self.with(child, |child| child.write(at, body)),
+            Order::CloseInput { child } => self.with(child, |child| {
+                child.input = None;
+                child.status.closed = true;
+            }),
+            Order::Ack { child, upto } => self.with(child, |child| child.forget(upto)),
+            Order::Resize { child, size } => self.with(child, |child| {
+                // One whose terminal is already gone has no size any more.
+                let _ = child.screen.as_ref().map(|screen| screen.resize(size));
+            }),
+            Order::End { child, pid, since } => self.with(child, |child| child.group.end_one(pid, since)),
+            Order::Kill { child, grace } => self.with(child, |child| child.group.kill(Duration::from_millis(grace))),
+        }
+    }
+
+    /// A child that was forgotten since the core gave the order needs nothing done.
+    fn with(&mut self, child: ChildId, act: impl FnOnce(&mut Child)) {
+        if let Some(child) = self.children.get_mut(&child) {
+            act(child);
+        }
+    }
+
+    /// Tells what a child wrote from there on, and whatever it writes from now on.
+    fn read(&mut self, child: ChildId, from: u64) {
+        let Some(running) = self.children.get_mut(&child) else {
+            return self.tell(News::Failed { child, error: "it is gone".into() }, Bytes::new());
+        };
+        running.followed = true;
+        let (pieces, Status { exit, received, .. }) = (running.since(from), running.status);
+        for (at, piece) in pieces {
+            self.tell(News::Output { child, at, received }, piece);
+        }
+        if let Some(exit) = exit {
+            self.tell(News::Exited { child, exit }, Bytes::new());
         }
     }
 

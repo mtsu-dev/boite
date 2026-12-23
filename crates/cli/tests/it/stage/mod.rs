@@ -23,10 +23,20 @@ use std::{
     collections::{HashMap, VecDeque},
     convert::Infallible,
     mem::take,
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{net::TcpListener, task::JoinHandle, time::sleep};
+use tokio::{net::TcpListener, sync::watch, task::JoinHandle, time::sleep};
+
+/// Where a real agent is. A test of one that is not installed here has nothing to say, and says so.
+pub fn installed(program: &str) -> Option<PathBuf> {
+    let found = host::locate(program);
+    if found.is_none() {
+        eprintln!("skipped: {program} is not installed");
+    }
+    found
+}
 
 /// One thing the model does.
 #[derive(Clone, Debug)]
@@ -38,6 +48,8 @@ pub enum Say {
     Call(&'static str, Value),
     /// Says nothing for a while.
     Wait(Duration),
+    /// Says nothing until the test [lets it go on](Stage::go_on).
+    Hold,
     /// Instead of all the rest: the API refuses, with this status and this message.
     Fail(u16, &'static str),
 }
@@ -58,6 +70,8 @@ struct Play {
     asked: Vec<Value>,
     given: HashMap<&'static str, (u16, Value)>,
     calls: Vec<Call>,
+    /// Of how many requests the answers are held no more.
+    open: watch::Sender<usize>,
 }
 
 /// A request, whatever became of it.
@@ -104,13 +118,23 @@ fn dialect(path: &str) -> Option<Dialect> {
 /// An answer in pieces, each after a pause.
 #[derive(Default)]
 struct Pieces {
-    pause: Duration,
-    said: Vec<(Duration, String)>,
+    pause: Pause,
+    said: Vec<(Pause, String)>,
+}
+
+#[derive(Default)]
+struct Pause {
+    is_held: bool,
+    time: Duration,
 }
 
 impl Pieces {
     fn wait(&mut self, time: Duration) {
-        self.pause += time;
+        self.pause.time += time;
+    }
+
+    fn hold(&mut self) {
+        self.pause.is_held = true;
     }
 
     fn send(&mut self, piece: String) {
@@ -139,6 +163,12 @@ impl Stage {
         Self { url, play, server }
     }
 
+    /// Every answer that is held goes on.
+    pub fn go_on(&self) {
+        let play = self.play.lock().unwrap();
+        play.open.send_replace(play.asked.len());
+    }
+
     /// What a path answers from now on to whoever only reads it.
     pub fn give(&self, path: &'static str, status: u16, answer: Value) {
         self.play.lock().unwrap().given.insert(path, (status, answer));
@@ -152,6 +182,11 @@ impl Stage {
     /// The requests that got a line of the script, in order.
     pub fn asked(&self) -> Vec<Value> {
         self.play.lock().unwrap().asked.clone()
+    }
+
+    /// What the model was told last, by an agent that speaks as Codex does.
+    pub fn heard(&self) -> String {
+        self.asked().last().unwrap()["input"].to_string()
     }
 }
 
@@ -183,9 +218,12 @@ async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Re
     // An agent also asks for a title or a summary on the side. Those bring no tools, or the one with which Codex asks
     // the person, and are not in the script.
     let acts = |tools: &Vec<Value>| tools.iter().any(|tool| tool["name"] != "message_user");
+    let held = play.lock().unwrap().open.subscribe();
+    let mut number = 0;
     let line = if request["tools"].as_array().is_some_and(acts) {
         let mut play = play.lock().unwrap();
         play.asked.push(request.clone());
+        number = play.asked.len();
         play.script.pop_front().unwrap_or_else(|| vec![Say::Text("The script is over.")])
     } else {
         vec![Say::Text("aside")]
@@ -203,10 +241,13 @@ async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Re
     });
     let mut pieces = Pieces::default();
     answer(&request, &line.collect::<Line>(), &mut pieces);
-    let pieces = stream::unfold(pieces.said.into_iter(), async |mut pieces| {
+    let pieces = stream::unfold((pieces.said.into_iter(), held), move |(mut pieces, mut held)| async move {
         let (pause, piece) = pieces.next()?;
-        sleep(pause).await;
-        Some((Ok(Frame::data(piece.into())), pieces))
+        if pause.is_held {
+            held.wait_for(|open| *open >= number).await.ok()?;
+        }
+        sleep(pause.time).await;
+        Some((Ok(Frame::data(piece.into())), (pieces, held)))
     });
     let body = Either::Right(StreamBody::new(Box::pin(pieces) as BoxStream<_>));
     Ok(Response::builder().header(CONTENT_TYPE, "text/event-stream").body(body).unwrap())

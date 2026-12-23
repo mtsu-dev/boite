@@ -2,11 +2,10 @@
 
 use crate::{
     ask,
-    commands::{Boite, Said},
+    boite::{Boite, Said, word},
 };
 use anyhow::{Context, Result, bail};
 use api::{
-    ThreadId,
     agent::OwnParams,
     mochis::{Get, GetParams, Watch, WatchState},
     questions::Question,
@@ -14,10 +13,6 @@ use api::{
     worktrees::FolderAction,
 };
 use serde_json::json;
-
-fn word(value: impl serde::Serialize) -> String {
-    json!(value).as_str().unwrap_or_default().into()
-}
 
 fn line(row: &Row) -> String {
     let away = match (row.archived, row.done) {
@@ -30,17 +25,17 @@ fn line(row: &Row) -> String {
         row.branch.as_ref().map(|branch| format!("branch={branch}")),
         (row.questions > 0).then(|| format!("questions={}", row.questions)),
         (row.permissions > 0).then(|| format!("permissions={}", row.permissions)),
-        row.pull_request.as_ref().map(|pull| format!("pr=#{}:{}", pull.number, word(pull.state))),
+        row.pull_request.as_ref().map(|pull| format!("pr=#{}:{}", pull.number, word(&pull.state))),
         row.folder_gone.as_ref().map(|gone| format!("folder-gone={gone:?}")),
     ];
     let facts: String = facts.into_iter().flatten().map(|fact| format!(" {fact}")).collect();
-    format!("{} {}{away} {:?}{facts}", row.id, word(row.status), row.title)
+    format!("{} {}{away} {:?}{facts}", row.id, word(&row.status), row.title)
 }
 
 fn on_desk(watch: &Watch) -> String {
-    let pull = watch.pull_request.as_ref().map(|pull| format!(" pr=#{}:{}", pull.number, word(pull.state)));
+    let pull = watch.pull_request.as_ref().map(|pull| format!(" pr=#{}:{}", pull.number, word(&pull.state)));
     let stalled = if watch.stalled_since.is_some() { " stalled" } else { "" };
-    let (state, origin) = (word(watch.state), word(watch.origin));
+    let (state, origin) = (word(&watch.state), word(&watch.origin));
     format!("{} {state} {:?} desk={origin}{}{stalled}", watch.thread_id, watch.title, pull.unwrap_or_default())
 }
 
@@ -68,9 +63,7 @@ pub async fn list(boite: &Boite) -> Result<Option<Said>> {
 }
 
 fn on(boite: &Boite) -> Result<ReadParams> {
-    let target: ThreadId =
-        boite.word(0, "a thread id: boite threads lists them")?.parse().map_err(anyhow::Error::msg)?;
-    Ok(ReadParams { thread_id: boite.thread()?, target, machine: None })
+    Ok(ReadParams { thread_id: boite.thread()?, target: boite.named_thread()?, machine: None })
 }
 
 pub async fn show(boite: &Boite) -> Result<Said> {

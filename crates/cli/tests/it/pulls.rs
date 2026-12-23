@@ -1,21 +1,15 @@
 //! Pull requests: `gh` is a script here, which answers from files that a test writes.
 
-use crate::core::{Core, Folder};
+use crate::core::{Core, Folder, commands, git};
 use api::{
-    Method, Problem, ThreadId,
+    ThreadId,
     projects::{self, Project},
     pulls::{self, LinksChanged, PauseReason, PullRequestWatch, PullState},
     threads::{self, Thread, ThreadStatus},
     turns::{self, Finished, Operation},
 };
 use serde_json::{Value, json};
-use std::{
-    env, fs,
-    os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
-    process::Command,
-    time::Duration,
-};
+use std::{env, fs, os::unix::fs::PermissionsExt, path::PathBuf, time::Duration};
 
 /// Answers with the file named after the question, and keeps count of the questions.
 const GH: &str = r#"#!/bin/sh
@@ -96,21 +90,8 @@ pub fn pull(number: u32, more: Value) -> Value {
     pull
 }
 
-fn git(folder: &Path, args: &[&str]) {
-    let identity = ["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "-c", "init.defaultBranch=main"];
-    assert!(Command::new("git").current_dir(folder).args(identity).args(args).status().unwrap().success(), "{args:?}");
-}
-
-async fn attempt<M: Method>(core: &Core, params: Value) -> Result<M::Answer, Problem> {
-    core.client.call::<M>(&serde_json::from_value(params).unwrap()).await
-}
-
-async fn ask<M: Method>(core: &Core, params: Value) -> M::Answer {
-    core.call::<M>(serde_json::from_value(params).unwrap()).await
-}
-
 pub async fn link(core: &Core, thread: ThreadId, number: u32) {
-    ask::<pulls::Link>(core, json!({ "threadId": thread, "url": url(number) })).await;
+    core.ask::<pulls::Link>(json!({ "threadId": thread, "url": url(number) })).await;
 }
 
 /// A project that is on GitHub.
@@ -119,16 +100,16 @@ async fn repository(core: &Core, folder: &Folder) -> Project {
     git(&path, &["init", "-q"]);
     git(&path, &["commit", "-q", "--allow-empty", "-m", "first"]);
     git(&path, &["remote", "add", "origin", "git@github.com:o/r.git"]);
-    ask::<projects::Add>(core, json!({ "path": path })).await
+    core.ask::<projects::Add>(json!({ "path": path })).await
 }
 
 /// A conversation in a worktree of its own.
 async fn own_branch(core: &Core, project: &Project, branch: &str) -> Thread {
-    let accounts = ask::<api::accounts::List>(core, json!({})).await;
+    let accounts = core.ask::<api::accounts::List>(json!({})).await;
     let account = accounts.iter().find(|account| account.provider_id == "echo").unwrap().id;
     let params = json!({ "projectId": project.id, "providerId": "echo", "accountId": account, "subscribe": true,
         "worktree": { "branch": branch } });
-    ask::<threads::Create>(core, params).await.read().unwrap()
+    core.ask::<threads::Create>(params).await.read().unwrap()
 }
 
 #[tokio::test]
@@ -142,7 +123,7 @@ async fn a_conversation_links_pull_requests_and_reads_them_again() {
         ("https://github.com/o/r/issues/1", "pull request url must be https://host/owner/repository/pull/number"),
         ("https://example.com/o/r/pull/1", "pull request host must be github.com"),
     ] {
-        let problem = attempt::<pulls::Link>(&core, json!({ "threadId": id, "url": address })).await.unwrap_err();
+        let problem = core.refused::<pulls::Link>(json!({ "threadId": id, "url": address })).await;
         assert_eq!(problem.message, why);
     }
     github.show(&pull(1, json!({})));
@@ -154,19 +135,19 @@ async fn a_conversation_links_pull_requests_and_reads_them_again() {
 
     // They are known, so nobody asks GitHub. Then everybody asks at once, for more than is known.
     let known = json!({ "threadId": id });
-    assert_eq!(ask::<pulls::Linked>(&core, known.clone()).await.len(), 2);
-    assert_eq!(ask::<pulls::Badged>(&core, known.clone()).await.unwrap().number, 2);
+    assert_eq!(core.ask::<pulls::Linked>(known.clone()).await.len(), 2);
+    assert_eq!(core.ask::<pulls::Badged>(known.clone()).await.unwrap().number, 2);
     assert!(github.asked().is_empty());
     github.show(&pull(2, json!({ "baseRefName": "work-1", "state": "MERGED" })));
     github.answer("fails", "gh: Something is wrong on their side\n");
-    let links = ask::<pulls::Linked>(&core, json!({ "threadId": id, "refresh": true })).await;
+    let links = core.ask::<pulls::Linked>(json!({ "threadId": id, "refresh": true })).await;
     assert_eq!(links[0].error.as_deref(), Some("Something is wrong on their side"));
     assert_eq!((links[1].state, &*links[1].title), (PullState::Open, "Change 2"), "what is known stays");
     fs::remove_file(github.0.join("fails")).unwrap();
-    let links = ask::<pulls::Linked>(&core, json!({ "threadId": id, "refresh": true })).await;
+    let links = core.ask::<pulls::Linked>(json!({ "threadId": id, "refresh": true })).await;
     assert_eq!((links[0].error.as_ref(), links[1].state), (None, PullState::Merged));
 
-    let left = ask::<pulls::Unlink>(&core, json!({ "threadId": id, "url": url(1) })).await;
+    let left = core.ask::<pulls::Unlink>(json!({ "threadId": id, "url": url(1) })).await;
     assert_eq!(left.iter().map(|pull| pull.number).collect::<Vec<_>>(), [2]);
     core.stop().await;
 }
@@ -195,7 +176,7 @@ async fn a_branch_finds_its_own_pull_request() {
         ],
     );
     github.list("branch", &[of(3, "two", json!({ "state": "MERGED" }))]);
-    let badge = async |thread: &Thread| ask::<pulls::Badged>(&core, json!({ "threadId": thread.id })).await;
+    let badge = async |thread: &Thread| core.ask::<pulls::Badged>(json!({ "threadId": thread.id })).await;
     let (one, two) = (badge(&first).await.unwrap(), badge(&second).await.unwrap());
     assert_eq!((one.number, one.state), (4, PullState::Open));
     assert_eq!((two.number, two.state), (3, PullState::Merged));
@@ -205,7 +186,7 @@ async fn a_branch_finds_its_own_pull_request() {
     // A machine without a login has none to show, and says why to whoever wants to know.
     github.answer("fails", "To get started with GitHub CLI, please run:  gh auth login\n");
     assert!(badge(&third).await.is_none());
-    let why = attempt::<pulls::Badged>(&core, json!({ "threadId": third.id, "refresh": true })).await.unwrap_err();
+    let why = core.refused::<pulls::Badged>(json!({ "threadId": third.id, "refresh": true })).await;
     assert_eq!(why.message, "`gh` is not signed in to github.com. Run `gh auth login`.");
     core.stop().await;
 }
@@ -238,10 +219,10 @@ async fn a_review_is_read_in_the_app() {
         about.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         about
     };
-    let refused = attempt::<pulls::ReadReview>(&core, about(json!({}))).await.unwrap_err();
+    let refused = core.refused::<pulls::ReadReview>(about(json!({}))).await;
     assert_eq!(refused.message, "link this pull request to the conversation before reading its review");
     link(&core, id, 1).await;
-    let review = ask::<pulls::ReadReview>(&core, about(json!({}))).await;
+    let review = core.ask::<pulls::ReadReview>(about(json!({}))).await;
     assert_eq!((&*review.checks[0].name, &*review.checks[0].state, &*review.body), ("test", "IN_PROGRESS", "Why."));
     assert_eq!(review.comments.iter().map(|comment| &*comment.body).collect::<Vec<_>>(), ["early", "line"]);
     assert_eq!((review.comments[1].path.as_deref(), review.comments[1].line), (Some("a.rs"), Some(3)));
@@ -251,10 +232,10 @@ async fn a_review_is_read_in_the_app() {
     let file =
         |name: &str| json!({ "filename": name, "status": "added", "additions": 1, "deletions": 0, "patch": "+a" });
     github.answer("files.json", &json!([file("a.rs"), file("bun.lock")]).to_string());
-    let files = ask::<pulls::ReadFiles>(&core, about(json!({ "page": 1 }))).await;
+    let files = core.ask::<pulls::ReadFiles>(about(json!({ "page": 1 }))).await;
     assert_eq!((files.files[0].patch.as_deref(), files.has_more), (Some("+a"), false));
     assert!(files.files[1].patch.as_ref().unwrap().starts_with("[generated or lock file: +1 -0"));
-    let whole = ask::<pulls::ReadFiles>(&core, about(json!({ "page": 1, "path": "bun.lock" }))).await;
+    let whole = core.ask::<pulls::ReadFiles>(about(json!({ "page": 1, "path": "bun.lock" }))).await;
     assert_eq!((whole.files.len(), whole.files[0].patch.as_deref()), (1, Some("+a")));
     core.stop().await;
 }
@@ -267,12 +248,12 @@ fn failed(name: &str) -> Value {
 
 async fn snooze(core: &Core, thread: ThreadId) {
     let until = api::Time::now() + Duration::from_secs(3600);
-    ask::<threads::Snooze>(core, json!({ "threadId": thread, "until": until })).await;
+    core.ask::<threads::Snooze>(json!({ "threadId": thread, "until": until })).await;
 }
 
 /// Whoever comes back wants to know at once.
 async fn come_back(core: &Core, thread: ThreadId) {
-    ask::<threads::Snooze>(core, json!({ "threadId": thread, "until": null })).await;
+    core.ask::<threads::Snooze>(json!({ "threadId": thread, "until": null })).await;
 }
 
 /// The end of the turn that `thread` was woken for, and what it was told.
@@ -298,8 +279,7 @@ async fn what_changes_on_github_wakes_whoever_watches_it() {
     let (one, two) = (core.thread(&folder).await.id, core.thread(&folder).await.id);
     github.show(&pull(1, json!({})));
     let lines = [format!("pr link {}", url(1)), "pr watch".into(), "pr".into(), format!("pr review {}", url(1))];
-    let turn = core.prompt(one, &lines.map(|line| format!("/run boite {line}")).join("\n")).await;
-    core.finished(turn.id).await;
+    core.turn(one, &commands(lines)).await;
     let said = core.last_words(one).await;
     for expected in [
         &format!("OPEN #1 Change 1 (work-1 -> main) {}\n", url(1)),
@@ -308,7 +288,7 @@ async fn what_changes_on_github_wakes_whoever_watches_it() {
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }
-    ask::<pulls::Watch>(&core, json!({ "threadId": two, "url": url(1) })).await;
+    core.ask::<pulls::Watch>(json!({ "threadId": two, "url": url(1) })).await;
 
     // Whoever is put aside hears nothing, and the others share one reading.
     snooze(&core, two).await;
@@ -331,7 +311,7 @@ async fn what_changes_on_github_wakes_whoever_watches_it() {
     fs::remove_file(github.0.join("fails")).unwrap();
 
     // A stop ends a watch, and so does the end of what is watched.
-    ask::<turns::Stop>(&core, json!({ "threadId": two })).await;
+    core.ask::<turns::Stop>(json!({ "threadId": two })).await;
     assert!(watches(&mut core, two, |all| all.is_empty()).await.is_empty());
     let remark = json!({ "id": "c", "body": "Nice.", "createdAt": "2026-12-01T10:00:00Z", "url": "https://x/c",
         "author": { "__typename": "User", "login": "grace" } });
@@ -345,7 +325,7 @@ async fn what_changes_on_github_wakes_whoever_watches_it() {
     assert!(said.contains(told) && !said.contains("thread done"), "it has no branch of its own:\n{said}");
     let row = serde_json::from_value::<Thread>(core.open(one).await).unwrap();
     assert!(row.pull_request_watches.is_empty());
-    let links = ask::<pulls::Linked>(&core, json!({ "threadId": one })).await;
+    let links = core.ask::<pulls::Linked>(json!({ "threadId": one })).await;
     assert_eq!(links[0].state, PullState::Merged);
     core.stop().await;
 }
@@ -360,12 +340,11 @@ async fn a_conversation_whose_pull_requests_are_merged_is_asked_whether_it_is_do
     github.show(&pull(1, json!({})));
     github.show(&pull(2, json!({})));
     for (thread, number) in [(asked, 1), (left, 2)] {
-        let turn = core.prompt(thread, "work").await;
-        core.finished(turn.id).await;
+        core.turn(thread, "work").await;
         link(&core, thread, number).await;
     }
     let refresh = async |core: &Core, thread: ThreadId| {
-        ask::<pulls::Linked>(core, json!({ "threadId": thread, "refresh": true })).await;
+        core.ask::<pulls::Linked>(json!({ "threadId": thread, "refresh": true })).await;
     };
     github.show(&pull(1, json!({ "state": "MERGED" })));
     refresh(&core, asked).await;
@@ -391,9 +370,9 @@ async fn a_conversation_whose_pull_requests_are_merged_is_asked_whether_it_is_do
 
     // The project may not want it.
     let switch = json!({ "projectId": project.id, "enabled": false });
-    assert_eq!(ask::<projects::SetAutoArchiveMergedPr>(&core, switch).await.auto_archive_merged_pr, Some(false));
+    assert_eq!(core.ask::<projects::SetAutoArchiveMergedPr>(switch).await.auto_archive_merged_pr, Some(false));
     core.open(left).await;
-    ask::<pulls::Watch>(&core, json!({ "threadId": left })).await;
+    core.ask::<pulls::Watch>(json!({ "threadId": left })).await;
     github.show(&pull(
         2,
         json!({ "state": "CLOSED", "mergedBy": null, "closedAt": "2026-12-02T10:00:00Z",

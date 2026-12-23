@@ -4,6 +4,7 @@ use crate::tab::Tab;
 use anyhow::{Context, Result, bail};
 use api::browser::{Button, Modifier};
 use serde_json::{Value, json};
+use std::ops::RangeInclusive;
 
 /// A text longer than this is put in at once, as if pasted.
 const TYPED: usize = 200;
@@ -126,7 +127,15 @@ impl Tab {
         Ok(())
     }
 
-    pub(crate) async fn click(&self, x: f64, y: f64, button: Button, count: u32, held: u32) -> Result<()> {
+    /// Clicks as often as it says: `1..=2` is a double click, and `2..=2` only the second one of it.
+    pub(crate) async fn click(
+        &self,
+        x: f64,
+        y: f64,
+        button: Button,
+        clicks: RangeInclusive<u32>,
+        held: u32,
+    ) -> Result<()> {
         self.mouse("mouseMoved", x, y, json!({ "modifiers": held })).await?;
         let (name, pressed) = match button {
             Button::Left => ("left", 1),
@@ -135,7 +144,7 @@ impl Tab {
             Button::Back => ("back", 8),
             Button::Forward => ("forward", 16),
         };
-        for nth in 1..=count {
+        for nth in clicks {
             let mut event = json!({ "button": name, "buttons": pressed, "clickCount": nth, "modifiers": held });
             self.mouse("mousePressed", x, y, event.clone()).await?;
             event["buttons"] = 0.into();

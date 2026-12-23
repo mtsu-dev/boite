@@ -2,8 +2,11 @@
 //!
 //! The commands of one line are approved one by one. Each is a card, and its answer is for that stage alone.
 
-use super::{Asked, Muse, text};
-use crate::{About, Ask, Event, Out, Reply};
+use super::{Asked, Muse};
+use crate::{
+    About, Ask, Event, Out, Reply,
+    read::{list, string, text},
+};
 use api::{
     questions::QuestionOption,
     threads::{PermissionMode, Phase},
@@ -60,23 +63,23 @@ impl Muse {
 
     pub(super) fn questions(&mut self, params: &Value, out: &mut Out) {
         let prompt = text(&params["userInputId"]);
-        for asked in params["questions"].as_array().into_iter().flatten() {
+        for asked in list(&params["questions"]) {
             let (name, multiple) = (text(&asked["id"]), asked["selection"]["mode"] == "multiple");
             let id = format!("{prompt} {name}");
             self.turn.asks.insert(id.clone(), Wait::Question { prompt: prompt.clone(), name, multiple });
             // Muse names an option by its label.
             let option = |option: &Value| {
                 let label = text(&option["label"]);
-                let description = option["description"].as_str().map(String::from);
+                let description = string(&option["description"]);
                 QuestionOption { id: label.clone(), label, description }
             };
-            let options = asked["options"].as_array().into_iter().flatten().map(option).collect();
+            let options = list(&asked["options"]).map(option).collect();
             self.ask(id, About::Question { text: text(&asked["question"]), options, allow_text: true, multiple }, out);
         }
     }
 
     fn ask(&mut self, id: String, about: About, out: &mut Out) {
-        self.turn.writing = None;
+        self.turn.writing.stop();
         out.event(Event::Ask(Box::new(Ask { id, about })));
         out.event(Event::Progress { phase: Phase::Waiting, detail: None });
     }

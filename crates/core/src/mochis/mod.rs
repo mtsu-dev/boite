@@ -243,6 +243,12 @@ pub fn of_thread(db: &Db, thread: ThreadId) -> Result<Option<Mochi>> {
     Ok(db.rows("WHERE thread = ?1", [thread])?.pop())
 }
 
+/// Whether the agent of a conversation works for a mochi, in the conversation of that one or on a pass beside it. It
+/// works from the brain of the mochi: nothing that the person set up for their own conversations reaches it.
+pub fn works_in(db: &Db, thread: &Thread) -> Result<bool> {
+    Ok(thread.agent_session_id.is_some() || pass::runs(db, thread.id)?)
+}
+
 pub fn all(db: &Db) -> Result<Vec<Mochi>> {
     db.rows("ORDER BY rowid", [])
 }

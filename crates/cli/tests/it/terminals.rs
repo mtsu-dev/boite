@@ -94,8 +94,7 @@ async fn a_command_of_the_composer_becomes_a_message() {
     let run = |command: &str| RunParams { thread_id, command: command.into() };
     let early = core.client.call::<terminals::Run>(&run("true")).await.unwrap_err();
     assert!(early.message.contains("first message"), "{early:?}");
-    let turn = core.prompt(thread_id, "hello").await;
-    core.finished(turn.id).await;
+    core.turn(thread_id, "hello").await;
 
     let printed = core.call::<terminals::Run>(run("echo one; echo two >&2; exit 4")).await;
     let endless = core.call::<terminals::Run>(run("sleep 1000")).await;

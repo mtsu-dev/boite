@@ -3,7 +3,6 @@
 use crate::{
     core::{Core, Folder},
     team::alone,
-    workspace::{ask, refused},
 };
 use api::{
     MochiId, ThreadId, Time,
@@ -16,7 +15,7 @@ use api::{
     routines::{self, Outcome, Routine},
     settings::SettingAsk,
     talk,
-    threads::{Thread, ThreadParams},
+    threads::Thread,
     turns::{Finished, Operation, Turn},
 };
 use serde_json::{Value, json};
@@ -24,13 +23,18 @@ use serde_json::{Value, json};
 /// A mochi that has introduced itself. What it is told goes by at once.
 pub async fn born(core: &mut Core, folder: &Folder, name: &str) -> (MochiId, ThreadId) {
     let other = core.thread(folder).await;
-    let selection = json!({ "providerId": "echo", "accountId": other.account_id, "model": null, "effort": null,
-        "permissionMode": "default" });
+    born_beside(core, &other, name).await
+}
+
+/// The same on the agent of another conversation.
+pub async fn born_beside(core: &mut Core, other: &Thread, name: &str) -> (MochiId, ThreadId) {
+    let selection = json!({ "providerId": other.provider_id, "accountId": other.account_id, "model": other.model,
+        "effort": null, "permissionMode": "default" });
     let value = json!({ "name": name, "domain": "the printer", "instructions": "/slow 0\nWatch the printer.",
         "avatar": "", "selection": selection });
-    let id = ask::<Save>(core, json!({ "value": value })).await.id;
+    let id = core.ask::<Save>(json!({ "value": value })).await.id;
     let thread = snapshot(core).await.sessions.into_iter().find(|session| session.agent_id == id).unwrap().thread_id;
-    core.call::<api::threads::Subscribe>(ThreadParams { thread_id: thread }).await;
+    core.subscribe(thread).await;
     until(core, |snapshot| snapshot.status.iter().any(|status| status.agent_id == id && status.last.is_some())).await;
     (id, thread)
 }
@@ -68,7 +72,7 @@ pub async fn back_later(core: Core, folder: &Folder, change: &str) -> Core {
 pub async fn routine(core: &Core, id: MochiId, schedule: Value, prompt: &str) -> Routine {
     let value = json!({ "agentId": id, "name": "Look", "prompt": prompt, "schedule": schedule, "enabled": true,
         "nextAt": null, "lastTurnId": null, "lastScheduledAt": null, "check": null });
-    ask::<routines::Save>(core, json!({ "value": value })).await
+    core.ask::<routines::Save>(json!({ "value": value })).await
 }
 
 /// The moment of a routine went by.
@@ -92,22 +96,19 @@ async fn a_mochi_is_told_who_it_is_then_only_what_changed() {
     let brain = core.call::<GetBrain>(Who { agent_id: Some(id), thread_id: None }).await;
     assert_eq!(std::fs::read_to_string(format!("{}/MEMORY.md", brain.path)).unwrap(), "");
 
-    let turn = core.prompt(thread, "One.").await;
-    core.finished(turn.id).await;
+    core.turn(thread, "One.").await;
     assert_eq!(core.last_words(thread).await.trim(), "One.", "it knows who it is");
 
-    ask::<Note>(&core, json!({ "agentId": id, "text": "It stands in the hall, behind the blue door" })).await;
-    let turn = core.prompt(thread, "And?").await;
-    core.finished(turn.id).await;
+    core.ask::<Note>(json!({ "agentId": id, "text": "It stands in the hall, behind the blue door" })).await;
+    core.turn(thread, "And?").await;
     let told = core.last_words(thread).await;
     assert!(told.starts_with("Boite: your memory was replaced.") && told.contains("the blue door"), "{told}");
 
-    let noted = ask::<Note>(&core, json!({ "agentId": id, "text": "It jams\non Mondays" })).await;
+    let noted = core.ask::<Note>(json!({ "agentId": id, "text": "It jams\non Mondays" })).await;
     assert!(noted.memory.ends_with(" It jams on Mondays\n"), "{}", noted.memory);
     let older = json!({ "agentId": id, "instructions": "", "memory": "", "expectedRevision": brain.revision });
-    assert!(refused::<SaveBrain>(&core, older).await.message.contains("revision changed"));
-    let turn = core.prompt(thread, "Two.").await;
-    core.finished(turn.id).await;
+    assert!(core.refused::<SaveBrain>(older).await.message.contains("revision changed"));
+    core.turn(thread, "Two.").await;
     let told = core.last_words(thread).await;
     assert!(
         told.contains("Lines added") && told.contains("It jams on Mondays") && told.trim().ends_with("Two."),
@@ -115,9 +116,8 @@ async fn a_mochi_is_told_who_it_is_then_only_what_changed() {
     );
     assert!(!told.contains("Watch the printer.") && !told.contains("the blue door"), "{told}");
 
-    ask::<NewSession>(&core, json!({ "agentId": id, "note": "the toner is on its way" })).await;
-    let turn = core.prompt(thread, "Three.").await;
-    core.finished(turn.id).await;
+    core.ask::<NewSession>(json!({ "agentId": id, "note": "the toner is on its way" })).await;
+    core.turn(thread, "Three.").await;
     let told = core.last_words(thread).await;
     for expected in ["Watch the printer.", "It jams on Mondays", "the toner is on its way"] {
         assert!(told.contains(expected), "a new session knows {expected:?}: {told}");
@@ -130,18 +130,18 @@ async fn what_comes_while_it_works_is_told_once_and_quietly() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;
     let (id, thread) = born(&mut core, &folder, "Pixel").await;
-    ask::<api::threads::MarkRead>(&core, json!({ "threadId": thread })).await;
+    core.ask::<api::threads::MarkRead>(json!({ "threadId": thread })).await;
     let busy = core.prompt(thread, "/ask Ready?").await;
     let asked = core.hear::<api::questions::Asked>(|_| true).await.0;
 
     let soon = json!({ "kind": "once", "at": Time::now().0 + 300 });
     let due = routine(&core, id, soon, "/say [quiet] Nothing new.").await;
     for text in ["it opened", "it closed"] {
-        ask::<Tell>(&core, json!({ "agent": "pixel", "key": "door", "text": text })).await;
+        core.ask::<Tell>(json!({ "agent": "pixel", "key": "door", "text": text })).await;
     }
     let of = |snapshot: &Snapshot| snapshot.routines.iter().find(|routine| routine.id == due.id).cloned().unwrap();
     until(&mut core, |snapshot| of(snapshot).last_scheduled_at.is_some()).await;
-    crate::team::answer(&core, &asked, "yes").await;
+    core.reply(&asked, "yes").await;
     core.finished(busy.id).await;
     let (turn, told) = woken(&mut core, thread, Operation::Routine).await;
     assert!(told.contains("it closed") && !told.contains("it opened"), "{told}");
@@ -181,7 +181,7 @@ async fn a_check_wakes_it_only_for_what_is_new() {
     let hourly = json!({ "kind": "interval", "everyMinutes": 60 });
     let ink = routine(&core, id, hourly, "/say The ink is low.").await;
     let check = json!({ "id": ink.id, "expectedRevision": ink.revision, "value": { "check": "echo 3 percent" } });
-    ask::<routines::Save>(&core, check).await;
+    core.ask::<routines::Save>(check).await;
     let of = |snapshot: &Snapshot| snapshot.routines.iter().find(|routine| routine.id == ink.id).cloned().unwrap();
 
     let mut core = back_later(core, &folder, &missed(&ink)).await;
@@ -223,9 +223,8 @@ async fn a_conversation_on_its_desk_tells_it_how_it_ended() {
     let (id, thread) = born(&mut core, &folder, "Pixel").await;
     let other = core.thread(&folder).await.id;
     let watch = json!({ "agentId": id, "watchThreadId": other, "watched": true });
-    assert!(ask::<PutOnDesk>(&core, watch).await.is_some());
-    let turn = core.prompt(other, "/say The build is broken.").await;
-    core.finished(turn.id).await;
+    assert!(core.ask::<PutOnDesk>(watch).await.is_some());
+    core.turn(other, "/say The build is broken.").await;
     assert_eq!(count(&folder, "SELECT count(*) FROM facts"), 1);
 
     let mut core =
@@ -241,8 +240,7 @@ async fn it_leads_the_conversations_it_starts() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;
     let (_, thread) = born(&mut core, &folder, "Pixel").await;
-    let turn = core.prompt(thread, "/run boite thread new project '/say The ink is dry.' --title Helper").await;
-    core.finished(turn.id).await;
+    core.turn(thread, "/run boite thread new project '/say The ink is dry.' --title Helper").await;
     let has_said = |snapshot: &Snapshot| snapshot.watches.first().is_some_and(|watch| watch.state == WatchState::Idle);
     let watch = until(&mut core, has_said).await.watches.remove(0);
     assert_eq!((watch.origin, count(&folder, "SELECT count(*) FROM facts")), (api::mochis::Origin::Started, 1));
@@ -250,8 +248,8 @@ async fn it_leads_the_conversations_it_starts() {
 
     // Whatever that conversation allows to other agents.
     let off = json!({ "mode": "off", "resources": "", "remote": false, "paused": false });
-    ask::<talk::Configure>(&core, json!({ "threadId": watch.thread_id, "config": off })).await;
-    core.call::<api::threads::Subscribe>(ThreadParams { thread_id: watch.thread_id }).await;
+    core.ask::<talk::Configure>(json!({ "threadId": watch.thread_id, "config": off })).await;
+    core.subscribe(watch.thread_id).await;
     core.prompt(thread, &format!("/run boite send {} 'Then print again.'", watch.thread_id)).await;
     core.hear::<Finished>(|ended| ended.0.thread_id == watch.thread_id).await;
     let read = core.messages(watch.thread_id).await;
@@ -273,22 +271,21 @@ async fn a_mochi_that_spent_its_budget_wakes_no_more_and_still_answers() {
     let mut config = json!(core.call::<GetConfig>(MochiParams { agent_id: id }).await);
     config["dailyBudgetUsd"] = json!(0.5);
     let revision = snapshot(&core).await.profiles[0].revision;
-    ask::<Configure>(&core, json!({ "agentId": id, "expectedRevision": revision, "config": config })).await;
+    core.ask::<Configure>(json!({ "agentId": id, "expectedRevision": revision, "config": config })).await;
     let spent = "UPDATE turns SET data = json_set(data, '$.usage.costUsdEquivalent', 2.0)";
     let mut core = back_later(core, &folder, spent).await;
-    core.call::<api::threads::Subscribe>(ThreadParams { thread_id: thread }).await;
+    core.subscribe(thread).await;
 
     for text in ["one", "two"] {
-        ask::<Tell>(&core, json!({ "agent": id, "key": text, "text": text })).await;
+        core.ask::<Tell>(json!({ "agent": id, "key": text, "text": text })).await;
     }
     let said = core.messages(thread).await.iter().map(|message| crate::core::words(&message.parts)).collect::<String>();
     assert_eq!(said.matches("Skipped a wake").count(), 1, "it says so once: {said}");
     assert_eq!(count(&folder, "SELECT count(*) FROM facts"), 2, "what waits is kept");
-    let turn = core.prompt(thread, "/say Here.").await;
-    core.finished(turn.id).await;
+    core.turn(thread, "/say Here.").await;
     assert_eq!(core.last_words(thread).await, "Here.");
 
-    ask::<SetLimits>(&core, json!({ "paused": true })).await;
+    core.ask::<SetLimits>(json!({ "paused": true })).await;
     assert_eq!(json!(snapshot(&core).await.status[0].state), "paused");
     core.stop().await;
 }
@@ -303,8 +300,7 @@ async fn it_adds_a_project_once_it_may() {
     std::fs::create_dir_all(&lib).unwrap();
     let add = format!("/run boite projects add {}", lib.display());
 
-    let turn = core.prompt(thread, &format!("{add}\n/run boite projects add {}", known.display())).await;
-    core.finished(turn.id).await;
+    core.turn(thread, &format!("{add}\n/run boite projects add {}", known.display())).await;
     let said = core.last_words(thread).await;
     assert!(said.contains("the owner has not let Pixel add projects"), "{said}");
     assert!(said.contains("Already a project; nothing changed."), "{said}");
@@ -312,11 +308,10 @@ async fn it_adds_a_project_once_it_may() {
     let mut config = json!(core.call::<GetConfig>(MochiParams { agent_id: id }).await);
     config["addProjects"] = json!(true);
     let revision = snapshot(&core).await.profiles[0].revision;
-    ask::<Configure>(&core, json!({ "agentId": id, "expectedRevision": revision, "config": config })).await;
-    ask::<AddCategory>(&core, json!({ "name": "Games" })).await;
+    core.ask::<Configure>(json!({ "agentId": id, "expectedRevision": revision, "config": config })).await;
+    core.ask::<AddCategory>(json!({ "name": "Games" })).await;
     let group = |name: &str| format!("/run boite projects category set {name} Games");
-    let turn = core.prompt(thread, &[add, group("lib"), group("project")].join("\n")).await;
-    core.finished(turn.id).await;
+    core.turn(thread, &[add, group("lib"), group("project")].join("\n")).await;
     let said = core.last_words(thread).await;
     for expected in ["Added.", " \"Games\": \"lib\"\n", " \"Games\": \"project\", \"lib\""] {
         assert!(said.contains(expected), "{expected}: {said}");
@@ -332,12 +327,12 @@ async fn it_keeps_what_it_knows_in_files() {
     let Brain { path, .. } = core.call::<GetBrain>(Who { agent_id: Some(id), thread_id: None }).await;
 
     let note = json!({ "agentId": id, "name": "Home Lab", "text": "The switch is grey", "about": "the machines" });
-    let written = ask::<Write>(&core, note).await;
+    let written = core.ask::<Write>(note).await;
     assert!(written.created && written.text.text.starts_with("# home-lab: the machines\n\n- 2"), "{written:?}");
     let item = json!({ "agentId": id, "text": "Order | toner", "waits": "user", "due": "2026-12-24" });
-    let added = ask::<AddItem>(&core, item).await.item;
+    let added = core.ask::<AddItem>(item).await.item;
     assert!(
-        refused::<AddItem>(&core, json!({ "agentId": id, "text": "x", "due": "soon" })).await.message.contains("due:")
+        core.refused::<AddItem>(json!({ "agentId": id, "text": "x", "due": "soon" })).await.message.contains("due:")
     );
 
     // Its agent reads and changes the same files by its commands.
@@ -345,17 +340,16 @@ async fn it_keeps_what_it_knows_in_files() {
         "/run boite mochi memory --domain home-lab\n/run boite mochi open\n/run boite mochi open close {} delivered\n/run boite mochi recall switch",
         added.id
     );
-    let turn = core.prompt(thread, &prompt).await;
-    core.finished(turn.id).await;
+    core.turn(thread, &prompt).await;
     let said = core.last_words(thread).await;
     for expected in ["The switch is grey", "waits user: Order / toner", "0 left", "notebook home-lab: "] {
         assert!(said.contains(expected), "{expected}: {said}");
     }
     let archive = std::fs::read_to_string(format!("{path}/memories-archive.md")).unwrap();
     assert!(archive.contains("closed: delivered"), "{archive}");
-    assert!(ask::<ListItems>(&core, json!({ "agentId": id })).await.items.is_empty());
-    refused::<CloseItem>(&core, json!({ "agentId": id, "id": added.id })).await;
-    let found = ask::<Recall>(&core, json!({ "agentId": id, "query": "toner" })).await;
+    assert!(core.ask::<ListItems>(json!({ "agentId": id })).await.items.is_empty());
+    core.refused::<CloseItem>(json!({ "agentId": id, "id": added.id })).await;
+    let found = core.ask::<Recall>(json!({ "agentId": id, "query": "toner" })).await;
     assert_eq!(json!(found.hits[0].source), "archive");
     core.stop().await;
 }
@@ -365,23 +359,22 @@ async fn an_agent_proposes_a_mochi_and_its_person_decides() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;
     let thread = core.thread(&folder).await.id;
-    let turn = core.prompt(thread, "/say Hello.").await;
-    core.finished(turn.id).await;
+    core.turn(thread, "/say Hello.").await;
 
     let params = json!({ "threadId": thread, "name": "Ink", "instructions": "/slow 0", "projects": ["project"] });
-    assert!(refused::<Create>(&core, params).await.message.contains("no longer entrusted projects"));
+    assert!(core.refused::<Create>(params).await.message.contains("no longer entrusted projects"));
     let params = json!({ "threadId": thread, "name": "Ink", "instructions": "/slow 0", "projects": [] });
-    let card = ask::<Create>(&core, params.clone()).await;
+    let card = core.ask::<Create>(params.clone()).await;
     assert!(matches!(&card.setting, SettingAsk::Bot { projects, .. } if projects.is_empty()));
-    assert!(refused::<Create>(&core, params.clone()).await.message.contains("already open"));
+    assert!(core.refused::<Create>(params.clone()).await.message.contains("already open"));
     let decline = json!({ "threadId": thread, "questionId": card.question_id, "optionIds": ["refuse"], "text": null });
-    ask::<api::questions::Answer>(&core, decline).await;
+    core.ask::<api::questions::Answer>(decline).await;
     core.hear::<Finished>(|ended| ended.0.thread_id == thread).await;
     assert!(core.last_words(thread).await.contains("declined: the user did not create the mochi \"Ink\""));
     assert!(snapshot(&core).await.profiles.is_empty());
 
-    let card = ask::<Create>(&core, params).await;
-    let made = ask::<Approve>(&core, json!({ "threadId": thread, "questionId": card.question_id })).await;
+    let card = core.ask::<Create>(params).await;
+    let made = core.ask::<Approve>(json!({ "threadId": thread, "questionId": card.question_id })).await;
     let (_, told) = woken(&mut core, thread, Operation::Event).await;
     assert!(told.contains("approved: the mochi \"Ink\" exists") && told.contains(&made.agent.id.to_string()), "{told}");
     core.stop().await;

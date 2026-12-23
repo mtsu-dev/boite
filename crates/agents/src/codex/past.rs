@@ -5,8 +5,11 @@
 //! every line in the two, and each turn is read in the dialect of its prompt. A `response_item` is never read as a
 //! prompt: what the program adds on its own has the same looks.
 
-use super::{items::card, text};
-use crate::past::{Exchange, Past, Reader, image};
+use super::items::card;
+use crate::{
+    past::{Exchange, Past, Reader, image},
+    read::{list, string, text},
+};
 use api::messages::{Attachment, Part, Thinking, Tool, ToolStatus};
 use serde_json::{Value, json};
 
@@ -21,14 +24,14 @@ impl Reader for File {
         let (body, at) = (&line["payload"], text(&line["timestamp"]));
         match (text(&line["type"]).as_str(), text(&body["type"]).as_str()) {
             ("session_meta", _) if past.id.is_none() => {
-                past.id = body["id"].as_str().map(Into::into);
+                past.id = string(&body["id"]);
                 past.cwd = body["cwd"].as_str().map(|cwd| cwd.trim_start_matches(r"\\?\").into());
                 past.is_subagent = !(body["source"].is_string() || body["source"].is_null());
             }
-            ("turn_context", _) => past.model = body["model"].as_str().map(Into::into).or(past.model.take()),
+            ("turn_context", _) => past.model = string(&body["model"]).or(past.model.take()),
             ("event_msg", "item_completed") => self.item(&body["item"], past, &at),
             ("event_msg", "user_message") => {
-                let images = body["images"].as_array().into_iter().flatten().filter_map(picture).collect();
+                let images = list(&body["images"]).filter_map(picture).collect();
                 self.asked(false, text(&body["message"]), images, past, &at);
             }
             _ if self.in_items => {}
@@ -53,9 +56,9 @@ impl File {
     }
 
     fn item(&mut self, item: &Value, past: &mut Past, at: &str) {
-        let blocks = || item["content"].as_array().into_iter().flatten();
-        let texts = |list: &Value| {
-            let texts = list.as_array().into_iter().flatten().filter_map(Value::as_str);
+        let blocks = || list(&item["content"]);
+        let texts = |texts: &Value| {
+            let texts = list(texts).filter_map(Value::as_str);
             texts.collect::<Vec<_>>().join("\n\n")
         };
         let kind = text(&item["type"]);

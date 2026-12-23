@@ -1,7 +1,7 @@
 use crate::core::{Core, Folder};
 use api::{
     Empty, Time,
-    threads::{Remove, ThreadParams, Update},
+    threads::{Remove, ThreadParams},
     trash,
     turns::Usage,
     usage::{GetParams, History, HistoryParams, OfThread, Origin, Past, Totals},
@@ -37,10 +37,9 @@ async fn what_was_spent_is_known_even_of_what_is_gone() {
     let web = || [("BOITE_WEB", internet.local_addr().unwrap().to_string())];
     let mut core = Core::start_with(&folder, web()).await;
     let id = core.thread(&folder).await.id;
-    let model = json!({ "threadId": id, "model": "brand-new-1-20261201" });
-    core.call::<Update>(serde_json::from_value(model).unwrap()).await;
-    let turn = core.prompt(id, "one two three").await;
-    let used = core.finished(turn.id).await.usage.expect("the agent says what it used");
+    core.change(id, json!({ "model": "brand-new-1-20261201" })).await;
+    let turn = core.turn(id, "one two three").await;
+    let used = turn.usage.expect("the agent says what it used");
     // A sum has no word for how the numbers of a turn are to be read.
     let used = Usage { buckets: None, ..used };
     assert_eq!((used.input_tokens, used.cost_usd_equivalent), (3, None));

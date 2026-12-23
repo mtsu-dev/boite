@@ -3,6 +3,7 @@
 
 use super::Codex;
 use crate::{Launch, Session};
+use api::threads::PermissionMode;
 use serde_json::{Value, json};
 
 /// What brings the tools of others. An answer apart does without, and Codex fetches its catalogue of plugins as it
@@ -34,6 +35,10 @@ impl Codex {
             set["web_search"] = json!("disabled");
             return set;
         }
+        if self.session.mochi {
+            set["features.hooks"] = json!(false);
+            set["project_doc_max_bytes"] = json!(0);
+        }
         set["tools.update_plan.enabled"] = json!(true);
         if !self.has_grace {
             // Codex leaves out the servers that are not up by then, and a cold `npx` takes a while.
@@ -53,4 +58,15 @@ pub(super) fn release(hello: &Value) -> u32 {
     let version = hello["userAgent"].as_str().and_then(|agent| agent.split_once('/')?.1.strip_prefix("0."));
     let number = version.and_then(|version| version.split('.').next()?.parse().ok());
     number.filter(|number| *number > 0).unwrap_or(u32::MAX)
+}
+
+/// When Codex asks, and what it can touch without asking.
+pub(super) fn policy(mode: PermissionMode) -> (&'static str, &'static str) {
+    match mode {
+        PermissionMode::Default | PermissionMode::AcceptEdits => ("on-request", "workspace-write"),
+        PermissionMode::Plan => ("never", "read-only"),
+        PermissionMode::BypassPermissions | PermissionMode::Yolo | PermissionMode::DontAsk => {
+            ("never", "danger-full-access")
+        }
+    }
 }

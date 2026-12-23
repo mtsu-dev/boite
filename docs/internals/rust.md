@@ -727,7 +727,8 @@ one file at a time. It should look like one person wrote it on a good day.
 **Test what a person would notice**
 
 - A behaviour is tested through the program, on the wire, in `cli/tests/it`,
-  with the test agent. Each test has its own folder and its own core.
+  with the test agent. Each test has its own folder and its own core. What tests
+  ask of a core, of its folder and of a conversation is in `it/core`.
 - A real agent is tested with no account and no network: the `Stage` of
   `cli/tests/it/stage` is a model that says what the test wrote, behind the HTTP
   API that agent calls. Its test skips itself, and says so, where the agent is
@@ -736,4 +737,5 @@ one file at a time. It should look like one person wrote it on a good day.
   brackets as the end-to-end suite does (`[sleep:5000]`). One table in
   `agents/src/echo/prompt.rs` turns the second into the first.
 - A codec, a parser or a calculation has unit tests, by cases.
-- A test waits for an event, never for a delay.
+- A test waits for an event, never for a delay. What nobody tells of, such as a
+  file that leaves the disk, goes through `soon`.

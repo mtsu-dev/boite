@@ -2,6 +2,7 @@
 
 mod args;
 mod ask;
+mod boite;
 mod browser;
 mod commands;
 mod council;

@@ -4,7 +4,10 @@
 //! (`assistant`). The pieces are what is shown, and the whole gives the input of the calls.
 
 use super::{Claude, Turn, failure, hooks, models};
-use crate::{Background, Event, Out, Outcome, PartEvent};
+use crate::{
+    Background, Event, Out, Outcome,
+    read::{list, string, words},
+};
 use api::{
     messages::{Document, Part, Tool, ToolStatus, Trigger},
     threads::{BackgroundKind, Command, Phase},
@@ -31,7 +34,7 @@ impl Claude {
         if line["parent_tool_use_id"].is_string() {
             return;
         }
-        let kind = text(&line["type"]);
+        let kind = words(&line["type"]);
         // Those that its session keeps, and that another process can go back to.
         let kept = matches!(kind, "assistant" | "user") || line["subtype"] == "compact_boundary";
         if let Some(turn) = self.turn.as_mut().filter(|_| kept) {
@@ -44,7 +47,7 @@ impl Claude {
             "user" => self.results(line, out),
             "result" => self.result(line, out),
             "control_request" => self.asked(line, out),
-            "control_cancel_request" => self.withdrawn(text(&line["request_id"]), out),
+            "control_cancel_request" => self.withdrawn(words(&line["request_id"]), out),
             "control_response" => {
                 let response = &line["response"];
                 commands(&response["response"]["commands"], out);
@@ -72,7 +75,7 @@ impl Claude {
         if let Some(mode) = string(&line["permissionMode"]) {
             self.running_mode = mode;
         }
-        match text(&line["subtype"]) {
+        match words(&line["subtype"]) {
             "init" => self.starts(line, out),
             "status" => {
                 let phase = if line["status"] == "compacting" { Phase::Compacting } else { Phase::Working };
@@ -88,17 +91,17 @@ impl Claude {
                 let trigger = if about["trigger"] == "manual" { Trigger::Manual } else { Trigger::Auto };
                 let (pre_tokens, post_tokens) = (about["pre_tokens"].as_u64(), about["post_tokens"].as_u64());
                 let part = Part::Compaction { trigger, pre_tokens, post_tokens, summary: None };
-                out.event(Event::Part(Box::new(PartEvent(part))));
+                out.event(Event::part(part));
                 if let Some(tokens) = post_tokens {
                     self.fills(tokens, out);
                 }
             }
             "hook_response" => out.event(Event::Hook(hooks::ran(line))),
-            "informational" if line["prevent_continuation"] == true => out.event(hooks::end(text(&line["content"]))),
+            "informational" if line["prevent_continuation"] == true => out.event(hooks::end(words(&line["content"]))),
             "commands_changed" => commands(&line["commands"], out),
             "background_tasks_changed" => self.runs_beside(&line["tasks"], out),
             "task_started" => {
-                let (id, call) = (text(&line["task_id"]), string(&line["tool_use_id"]));
+                let (id, call) = (words(&line["task_id"]), string(&line["tool_use_id"]));
                 if let Some(task) = self.background.iter_mut().find(|task| task.id == id && task.tool_id != call) {
                     task.tool_id = call;
                     out.event(Event::Background(self.background.clone()));
@@ -128,10 +131,10 @@ impl Claude {
     }
 
     fn runs_beside(&mut self, tasks: &Value, out: &mut Out) {
-        let tasks = tasks.as_array().into_iter().flatten().filter(|task| task["ambient"] != true).map(|task| {
-            let id = text(&task["task_id"]).to_string();
+        let tasks = list(tasks).filter(|task| task["ambient"] != true).map(|task| {
+            let id = words(&task["task_id"]).to_string();
             let known = self.background.iter().find(|known| known.id == id);
-            let kind = match text(&task["task_type"]) {
+            let kind = match words(&task["task_type"]) {
                 "local_bash" => BackgroundKind::Shell,
                 "local_agent" | "remote_agent" => BackgroundKind::Agent,
                 "monitor" | "mcp_task" => BackgroundKind::Monitor,
@@ -139,7 +142,7 @@ impl Claude {
                 _ => BackgroundKind::Other,
             };
             let tool_id = known.and_then(|known| known.tool_id.clone());
-            Background { kind, description: text(&task["description"]).into(), tool_id, id }
+            Background { kind, description: words(&task["description"]).into(), tool_id, id }
         });
         self.background = tasks.collect();
         out.event(Event::Background(self.background.clone()));
@@ -147,10 +150,10 @@ impl Claude {
 
     fn piece(&mut self, event: &Value, out: &mut Out) {
         let (index, delta) = (event["index"].as_u64().unwrap_or_default(), &event["delta"]);
-        match text(&event["type"]) {
+        match words(&event["type"]) {
             "message_start" => {
                 let message = &event["message"];
-                self.message = Message { id: text(&message["id"]).into(), calls: BTreeMap::new() };
+                self.message = Message { id: words(&message["id"]).into(), calls: BTreeMap::new() };
                 let model = string(&message["model"]);
                 // It answers with another one when the one asked for is down, or refuses.
                 if let Some(other) = model.clone().filter(|_| self.model.is_some() && self.model != model) {
@@ -163,17 +166,17 @@ impl Claude {
             }
             "content_block_start" if event["content_block"]["type"] == "tool_use" => {
                 let block = &event["content_block"];
-                let tool_id = text(&block["id"]).to_string();
+                let tool_id = words(&block["id"]).to_string();
                 self.message.calls.insert(index, tool_id.clone());
-                let (name, input) = (text(&block["name"]).into(), block["input"].clone());
+                let (name, input) = (words(&block["name"]).into(), block["input"].clone());
                 self.call(Tool { tool_id, name, input, input_text: Some(String::new()), ..Tool::default() }, out);
             }
-            "content_block_delta" => match text(&delta["type"]) {
-                "text_delta" => out.event(Event::Text(text(&delta["text"]).into())),
-                "thinking_delta" => out.event(Event::Thinking(text(&delta["thinking"]).into())),
+            "content_block_delta" => match words(&delta["type"]) {
+                "text_delta" => out.event(Event::Text(words(&delta["text"]).into())),
+                "thinking_delta" => out.event(Event::Thinking(words(&delta["thinking"]).into())),
                 "input_json_delta" => {
                     if let Some(tool_id) = self.message.calls.get(&index).cloned() {
-                        out.event(Event::Input { tool_id, text: text(&delta["partial_json"]).into() });
+                        out.event(Event::Input { tool_id, text: words(&delta["partial_json"]).into() });
                     }
                 }
                 _ => {}
@@ -192,15 +195,15 @@ impl Claude {
             return;
         }
         let streamed = message["id"] == self.message.id.as_str();
-        for block in message["content"].as_array().into_iter().flatten() {
-            match text(&block["type"]) {
+        for block in list(&message["content"]) {
+            match words(&block["type"]) {
                 // What `/cost` and its like answer, which no model wrote.
-                "text" if !streamed => out.event(Event::Text(text(&block["text"]).into())),
+                "text" if !streamed => out.event(Event::Text(words(&block["text"]).into())),
                 "tool_use" => {
-                    let (name, input) = (text(&block["name"]).to_string(), block["input"].clone());
+                    let (name, input) = (words(&block["name"]).to_string(), block["input"].clone());
                     let documents = diffs(&name, &input);
                     self.call(
-                        Tool { tool_id: text(&block["id"]).into(), name, input, documents, ..Tool::default() },
+                        Tool { tool_id: words(&block["id"]).into(), name, input, documents, ..Tool::default() },
                         out,
                     );
                 }
@@ -218,8 +221,8 @@ impl Claude {
 
     fn results(&mut self, line: &Value, out: &mut Out) {
         let Some(turn) = &mut self.turn else { return };
-        for block in line["message"]["content"].as_array().into_iter().flatten() {
-            let Some(mut tool) = turn.calls.remove(text(&block["tool_use_id"])) else { continue };
+        for block in list(&line["message"]["content"]) {
+            let Some(mut tool) = turn.calls.remove(words(&block["tool_use_id"])) else { continue };
             tool.status = if block["is_error"] == true { ToolStatus::Error } else { ToolStatus::Done };
             tool.output = Some(output(&block["content"], &mut tool.documents));
             out.event(Event::Tool(Box::new(tool)));
@@ -228,7 +231,7 @@ impl Claude {
 
     fn taken_up(&mut self, line: &Value, out: &mut Out) {
         let Some(turn) = &mut self.turn else { return };
-        let (id, state) = (text(&line["command_uuid"]), text(&line["state"]));
+        let (id, state) = (words(&line["command_uuid"]), words(&line["state"]));
         if !matches!(state, "started" | "cancelled") || !turn.waiting.iter().any(|waiting| waiting == id) {
             return;
         }
@@ -312,43 +315,35 @@ fn commands(list: &Value, out: &mut Out) {
 
 /// What an edit changes, readable before it is done.
 pub(super) fn diffs(name: &str, input: &Value) -> Vec<Document> {
-    let path = text(&input["file_path"]);
+    let path = words(&input["file_path"]);
     let diff = |old: &Value, new: &Value| Document::Diff {
         path: path.into(),
-        old_text: text(old).into(),
-        new_text: text(new).into(),
+        old_text: words(old).into(),
+        new_text: words(new).into(),
     };
     let edit = |edit: &Value| diff(&edit["old_string"], &edit["new_string"]);
     match name {
         "Edit" => vec![edit(input)],
         "Write" => vec![diff(&Value::Null, &input["content"])],
-        "MultiEdit" => input["edits"].as_array().into_iter().flatten().map(edit).collect(),
+        "MultiEdit" => list(&input["edits"]).map(edit).collect(),
         _ => vec![],
     }
 }
 
 /// The text of a result. Its images go to `documents`.
 pub(super) fn output(content: &Value, documents: &mut Vec<Document>) -> String {
-    let Some(blocks) = content.as_array() else { return text(content).into() };
+    let Some(blocks) = content.as_array() else { return words(content).into() };
     let mut said = vec![];
     for block in blocks {
         let source = &block["source"];
-        match text(&block["type"]) {
-            "text" => said.push(text(&block["text"]).to_string()),
+        match words(&block["type"]) {
+            "text" => said.push(words(&block["text"]).to_string()),
             "image" if source["type"] == "base64" => {
-                let (mime_type, data) = (text(&source["media_type"]).into(), text(&source["data"]).into());
+                let (mime_type, data) = (words(&source["media_type"]).into(), words(&source["data"]).into());
                 documents.push(Document::Image { mime_type, data, alt: None });
             }
             _ => said.push(block.to_string()),
         }
     }
     said.join("\n")
-}
-
-pub(super) fn text(value: &Value) -> &str {
-    value.as_str().unwrap_or_default()
-}
-
-pub(super) fn string(value: &Value) -> Option<String> {
-    value.as_str().map(str::to_string)
 }

@@ -1,7 +1,10 @@
 //! What Codex counts and offers: tokens, the plan's limits, models and skills. And what its failures call for.
 
-use super::{Asked, Codex, text};
-use crate::{Event, Failure, Out, Outcome};
+use super::{Asked, Codex};
+use crate::{
+    Event, Failure, Out, Outcome,
+    read::{list, string, text},
+};
 use api::{
     Time,
     accounts::{CreditKind, Credits, Limits, ResetCredits, Window},
@@ -70,8 +73,8 @@ impl Codex {
 
     /// The person's skills are the commands of the conversation.
     pub(super) fn skills_listed(&mut self, listed: &Value, out: &mut Out) {
-        let folders = listed["data"].as_array().into_iter().flatten();
-        let skills = folders.flat_map(|folder| folder["skills"].as_array().into_iter().flatten());
+        let folders = list(&listed["data"]);
+        let skills = folders.flat_map(|folder| list(&folder["skills"]));
         let mut commands = Vec::<threads::Command>::new();
         for skill in skills.filter(|skill| skill["enabled"] == true) {
             let name = text(&skill["name"]);
@@ -122,7 +125,7 @@ pub fn limits(said: &Value) -> Limits {
 
 /// The reset in reserve that is the first to be lost.
 pub fn next_reset(said: &Value) -> Option<&Value> {
-    let resets = said["rateLimitResetCredits"]["credits"].as_array().into_iter().flatten();
+    let resets = list(&said["rateLimitResetCredits"]["credits"]);
     let ready = resets.filter(|reset| reset["status"] == "available" && reset["resetType"] == "codexRateLimits");
     ready.min_by_key(|reset| reset["expiresAt"].as_i64().unwrap_or(i64::MAX))
 }
@@ -139,7 +142,7 @@ fn window(id: &str, usual: u64, seen: &Value) -> Option<Window> {
 }
 
 pub(super) fn models(listed: &Value) -> Vec<Model> {
-    listed["data"].as_array().into_iter().flatten().map(model).collect()
+    list(&listed["data"]).map(model).collect()
 }
 
 fn model(model: &Value) -> Model {
@@ -147,12 +150,12 @@ fn model(model: &Value) -> Model {
         let choice = |choice: &Value| {
             let named = Choice::named(choice[id].as_str().unwrap_or_default());
             let label = choice["name"].as_str().map_or(named.label, String::from);
-            Choice { id: named.id, label, description: choice["description"].as_str().map(String::from) }
+            Choice { id: named.id, label, description: string(&choice["description"]) }
         };
-        model[key].as_array().into_iter().flatten().map(choice).collect::<Vec<_>>()
+        list(&model[key]).map(choice).collect::<Vec<_>>()
     };
     let levels = choices("supportedReasoningEfforts", "reasoningEffort");
-    let default = model["defaultReasoningEffort"].as_str().map(String::from);
+    let default = string(&model["defaultReasoningEffort"]);
     Model {
         id: text(&model["id"]),
         name: text(&model["displayName"]),

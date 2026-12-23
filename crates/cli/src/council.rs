@@ -1,8 +1,9 @@
 //! `boite delegate council`: several models answer one request, each alone and read-only, with a score out of 10.
 
 use crate::{
-    commands::{Boite, Said},
-    delegate::{elapsed, one_line, request},
+    args::listed,
+    boite::{Boite, Said},
+    delegate::{elapsed, one_line},
 };
 use anyhow::{Context, Result, bail};
 use api::{
@@ -23,15 +24,14 @@ pub async fn start(boite: Boite) -> Result<Said> {
         (true, Some(request)) => request,
         (false, None) => typed,
     };
-    let list = |models: &str| models.split(',').map(str::trim).filter(|it| !it.is_empty()).map(String::from).collect();
     let asked = StartParams {
         thread_id: boite.thread()?,
         request,
-        models: boite.args.text("--models").map(list),
+        models: boite.args.text("--models").map(|models| listed(models).map(String::from).collect()),
         effort: boite.args.text("--effort").map(String::from),
         roles: roles(boite.args.all("--role"))?,
         timeout_minutes: boite.args.value("--timeout")?,
-        request_id: Some(self::request(&boite)),
+        request_id: Some(boite.request_id()),
     };
     let council = boite.call::<Start>(asked).await?;
     let member = |member: &Member| {
@@ -60,7 +60,7 @@ pub async fn again(boite: Boite) -> Result<Said> {
     if send_changes && changes.is_none() {
         bail!("--send-changes sends the members what changed: say it after the council id");
     }
-    let (thread_id, request, request_id) = (Some(boite.thread()?), file(&boite)?, Some(request(&boite)));
+    let (thread_id, request, request_id) = (Some(boite.thread()?), file(&boite)?, Some(boite.request_id()));
     let new = if request.is_some() { ", on the new request" } else { "" };
     let told = if send_changes { ", told what changed" } else { "" };
     let asked = AgainParams { council_id, changes, request, send_changes, thread_id, request_id };

@@ -1,20 +1,18 @@
 //! `boite workflow`: plans go in as JSON, in a file or as they are, and runs come back as one line per step.
 
-use crate::{
-    commands::{Boite, Said},
-    delegate::{elapsed, request},
-};
+mod told;
+
+use crate::boite::{Boite, Said, word};
 use anyhow::{Context, Result, bail};
-use api::{
-    Time,
-    workflows::{
-        Action, Check, CheckParams, Control, ControlParams, Edit, EditParams, Extend, ExtendParams, Get, GetParams,
-        Instance, List, ListParams, ListTemplates, Node, Output, OutputParams, Run, RunStatus, SaveTemplate,
-        SaveTemplateParams, Start, StartParams, StepStatus, Template,
-    },
+use api::workflows::{
+    Action, Check, CheckParams, Control, ControlParams, Edit, EditParams, Extend, ExtendParams, Get, GetParams, List,
+    ListParams, ListTemplates, Node, Output, OutputParams, Run, SaveTemplate, SaveTemplateParams, Start, StartParams,
+    StepStatus, Template,
 };
 use serde_json::{Value, json};
 use std::{env, fs};
+pub use told::row;
+use told::{brief, execution, head, lines, short, step};
 
 /// The whole manual of plans: whoever writes one may never have seen Boite before.
 const HELP: &str = r#"A workflow is a JSON plan the core runs for you: every step is a child
@@ -153,7 +151,7 @@ pub async fn save(boite: Boite) -> Result<Said> {
 }
 
 async fn begin(boite: Boite, plan: Value) -> Result<Said> {
-    let asked = StartParams { thread_id: boite.thread()?, plan, request_id: request(&boite) };
+    let asked = StartParams { thread_id: boite.thread()?, plan, request_id: boite.request_id() };
     let run = boite.call::<Start>(asked).await?;
     let mut lines = lines(&run);
     lines.push(
@@ -183,25 +181,6 @@ pub async fn list(boite: Boite) -> Result<Said> {
         lines.push("workflows: none".into());
     }
     Said::new(lines, &rows)
-}
-
-/// A run as `boite delegate list` shows it, among the subagents.
-pub fn row(run: &Run, now: Time) -> String {
-    let all = run.nodes.iter().flat_map(|node| &node.instances);
-    let count = |wanted: &[StepStatus]| all.clone().filter(|one| wanted.contains(&one.status)).count();
-    let total = run.nodes.iter().map(|node| node.instances.len().max(1)).sum::<usize>();
-    let failed = match count(&[StepStatus::Failed]) {
-        0 => String::new(),
-        failed => format!(" failed={failed}"),
-    };
-    format!(
-        "{} workflow {} {} steps={}/{total}{failed} {}",
-        run.id,
-        run.status.word(),
-        elapsed(run.created_at, run.finished_at.unwrap_or(now)),
-        count(&[StepStatus::Done, StepStatus::Skipped]),
-        json!(run.name)
-    )
 }
 
 pub async fn show(boite: Boite) -> Result<Said> {
@@ -243,45 +222,20 @@ fn part(node: &Node, name: &str) -> Option<Node> {
     Some(Node { instances: vec![one.clone()], previous: None, ..node.clone() })
 }
 
-/// What a run is without what its steps said.
-fn brief(run: &Run) -> Value {
-    let execution = |one: &Instance| {
-        json!({
-            "key": one.key, "label": one.label, "status": one.status, "threadId": one.thread_id,
-            "error": one.error.as_deref().map(short), "previousAttempts": before(one),
-        })
-    };
-    let nodes = run.nodes.iter().map(|node| {
-        json!({
-            "id": node.id, "status": node.status, "round": node.round, "error": node.error.as_deref().map(short),
-            "instances": node.instances.iter().map(execution).collect::<Vec<_>>(),
-        })
-    });
-    json!({
-        "id": run.id, "name": run.name, "status": run.status, "error": run.error.as_deref().map(short),
-        "limits": run.limits, "usage": run.usage, "nodes": nodes.collect::<Vec<_>>(),
-    })
-}
-
-/// The conversations that a retry replaced.
-fn before(one: &Instance) -> Vec<String> {
-    one.previous_attempts.iter().map(|before| before.thread_id.to_string()).collect()
-}
-
 pub async fn extend(boite: Boite) -> Result<Said> {
     let steps = match plan(&boite, 1, "workflow extend")? {
         Value::Object(mut whole) => whole.remove("steps").unwrap_or_default(),
         steps => steps,
     };
     let (thread_id, run_id) = (boite.thread()?, run_id(&boite, "extend")?);
-    let run = boite.call::<Extend>(ExtendParams { thread_id, run_id, steps, request_id: request(&boite) }).await?;
+    let run = boite.call::<Extend>(ExtendParams { thread_id, run_id, steps, request_id: boite.request_id() }).await?;
     Said::new(lines(&run), &run)
 }
 
 pub async fn edit(boite: Boite) -> Result<Said> {
     let step = plan(&boite, 1, "workflow edit")?;
     let (thread_id, run_id) = (boite.thread()?, run_id(&boite, "edit")?);
-    let run = boite.call::<Edit>(EditParams { thread_id, run_id, step, request_id: request(&boite) }).await?;
+    let run = boite.call::<Edit>(EditParams { thread_id, run_id, step, request_id: boite.request_id() }).await?;
     Said::new(lines(&run), &run)
 }
 
@@ -312,8 +266,7 @@ pub async fn skip(boite: Boite) -> Result<Said> {
 
 async fn control(boite: Boite, action: Action, most: usize) -> Result<Said> {
     boite.no_more_than(most)?;
-    let (run_id, step_id) =
-        (run_id(&boite, json!(action).as_str().unwrap_or_default())?, boite.args.words.get(1).cloned());
+    let (run_id, step_id) = (run_id(&boite, &word(&action))?, boite.args.words.get(1).cloned());
     let run = boite.call::<Control>(ControlParams { thread_id: boite.thread()?, run_id, action, step_id }).await?;
     Said::new(lines(&run), &run)
 }
@@ -348,78 +301,4 @@ fn plan(boite: &Boite, from: usize, what: &str) -> Result<Value> {
         fs::read_to_string(&path).with_context(|| format!("{what}: {} cannot be read", path.display()))?
     };
     serde_json::from_str(&text).map_err(|error| anyhow::anyhow!("{what}: not JSON ({error})"))
-}
-
-fn lines(run: &Run) -> Vec<String> {
-    let mut lines = head(run, true);
-    lines.extend(run.nodes.iter().map(|node| step(run, node, false)));
-    lines
-}
-
-fn head(run: &Run, is_detailed: bool) -> Vec<String> {
-    let error = run.error.as_deref().map(|error| if is_detailed { error.into() } else { short(error) });
-    let error = error.map(|error| format!(" ({error})")).unwrap_or_default();
-    let executions = run.nodes.iter().map(|node| node.instances.len() + node.spent.unwrap_or(0)).sum::<usize>();
-    vec![
-        format!("run: {}", run.id),
-        format!("name: {}", run.name),
-        format!("status: {}{error}", run.status.word()),
-        format!("executions: {executions}/{}", run.limits.max_steps),
-    ]
-}
-
-fn step(run: &Run, node: &Node, is_detailed: bool) -> String {
-    let mark = match node.status {
-        StepStatus::Waiting => "[ ]",
-        StepStatus::Running => "[>]",
-        StepStatus::Done => "[x]",
-        StepStatus::Failed => "[!]",
-        StepStatus::Skipped => "[-]",
-        StepStatus::Stopped => "[s]",
-    };
-    let mut line = format!("{mark} {}", node.id);
-    if node.for_each.is_some() {
-        let done = node.instances.iter().filter(|one| one.status == StepStatus::Done).count();
-        line += &format!(" {done}/{}", node.instances.len());
-    }
-    if let Some(round) = node.round {
-        line += &format!(" round={round}");
-    }
-    line += &format!(" {}", node.status.word());
-    let is_checkpoint = run.plan.steps.iter().any(|step| step.id == node.id && step.checkpoint);
-    let is_open = matches!(run.status, RunStatus::Running | RunStatus::Paused);
-    if is_open && is_checkpoint && node.status == StepStatus::Done && node.continued != Some(true) {
-        line += " checkpoint: waiting for boite workflow continue";
-    }
-    if let Some((one, model)) = node.instances.iter().find_map(|one| Some((one, one.model.as_ref()?))) {
-        line += &format!(" {}/{model}", one.provider_id.as_deref().unwrap_or_default());
-        line += &one.effort.as_ref().map(|effort| format!(" effort={effort}")).unwrap_or_default();
-    }
-    line + &failure(node.error.as_deref(), is_detailed)
-}
-
-fn execution(one: &Instance, is_detailed: bool) -> Vec<String> {
-    let label = if one.label.is_empty() { String::new() } else { format!(" {}", json!(one.label)) };
-    let thread = one.thread_id.map(|thread| format!(" thread={thread}")).unwrap_or_default();
-    let error = failure(one.error.as_deref(), is_detailed);
-    let mut lines = vec![format!("    {}{label} {}{thread}{error}", one.key, one.status.word())];
-    let before = before(one);
-    if !before.is_empty() {
-        lines.push(format!("      previous attempts: {}", before.join(", ")));
-    }
-    if is_detailed {
-        let said = one.output.clone().or_else(|| one.result.clone().map(Value::from));
-        lines.extend(said.map(|said| format!("      {said}")));
-        lines.extend(one.worktree.as_ref().map(|own| format!("      {}", own.line())));
-    }
-    lines
-}
-
-fn failure(error: Option<&str>, is_detailed: bool) -> String {
-    let error = error.map(|error| if is_detailed { error.into() } else { short(error) });
-    error.map(|error| format!(" error={}", json!(error))).unwrap_or_default()
-}
-
-fn short(error: &str) -> String {
-    if error.chars().count() <= 160 { error.into() } else { error.chars().take(157).collect::<String>() + "..." }
 }

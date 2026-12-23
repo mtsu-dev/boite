@@ -163,6 +163,11 @@ pub fn of(db: &Db, mochi: MochiId) -> Result<Vec<Pass>> {
     db.rows("WHERE mochi = ?1 ORDER BY rowid", [mochi])
 }
 
+/// Whether one runs in a conversation.
+pub fn runs(db: &Db, thread: ThreadId) -> Result<bool> {
+    Ok(db.find::<Pass>(thread)?.is_some())
+}
+
 /// Whether one runs that writes the memory of a mochi.
 pub fn writes(db: &Db, mochi: MochiId) -> Result<bool> {
     Ok(of(db, mochi)?.iter().any(|pass| !pass.purpose.acts()))
@@ -214,7 +219,7 @@ const READS: &[&str] = &[
 ];
 
 pub fn refuse_call(db: &Db, from: ThreadId, method: &str) -> Result<()> {
-    if READS.contains(&method) || db.find::<Pass>(from)?.is_none() {
+    if READS.contains(&method) || !runs(db, from)? {
         return Ok(());
     }
     let instead = match method {

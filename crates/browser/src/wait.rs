@@ -84,18 +84,32 @@ impl Tab {
 /// Whether an address is one that `wanted` allows: `**` is any part of it, `*` any part between two slashes. One with
 /// neither is looked for anywhere in it.
 fn is_like(wanted: &str, url: &str) -> bool {
-    fn fits(wanted: &[u8], url: &[u8]) -> bool {
-        match wanted {
-            [] => url.is_empty(),
-            [b'*', b'*', rest @ ..] => (0..=url.len()).any(|at| fits(rest, &url[at..])),
-            [b'*', rest @ ..] => {
-                let most = url.iter().position(|byte| *byte == b'/').unwrap_or(url.len());
-                (0..=most).any(|at| fits(rest, &url[at..]))
+    if !wanted.contains('*') {
+        return url.contains(wanted);
+    }
+    let (mut wanted, url) = (wanted.as_bytes(), url.as_bytes());
+    // The places of the address that the pattern can have come to. To follow each of them in turn would take twice the
+    // time with each star.
+    let mut places = vec![false; url.len() + 1];
+    places[0] = true;
+    while let [first, rest @ ..] = wanted {
+        wanted = rest;
+        if *first == b'*' {
+            let crosses = rest.first() == Some(&b'*');
+            if crosses {
+                wanted = &rest[1..];
             }
-            [first, rest @ ..] => url.first() == Some(first) && fits(rest, &url[1..]),
+            for (at, byte) in url.iter().enumerate() {
+                places[at + 1] |= places[at] && (crosses || *byte != b'/');
+            }
+        } else {
+            for (at, byte) in url.iter().enumerate().rev() {
+                places[at + 1] = places[at] && byte == first;
+            }
+            places[0] = false;
         }
     }
-    if wanted.contains('*') { fits(wanted.as_bytes(), url.as_bytes()) } else { url.contains(wanted) }
+    places[url.len()]
 }
 
 #[cfg(test)]
@@ -109,9 +123,19 @@ mod tests {
             ("**/inbox", "https://a.b/inbox?x", false),
             ("https://a.b/*", "https://a.b/c", true),
             ("https://a.b/*", "https://a.b/c/d", false),
+            ("https://a.b/*/d", "https://a.b/c/d", true),
+            ("https://a.b/***", "https://a.b/c/d", true),
+            ("*", "", true),
             ("/inbox", "https://a.b/inbox?x", true),
         ] {
             assert_eq!(is_like(wanted, url), like, "{wanted} {url}");
         }
+    }
+
+    #[test]
+    fn a_pattern_of_many_stars_takes_no_longer() {
+        let (wanted, url) = ("**/".repeat(40) + "inbox", "https://a.b/".to_string() + &"c/".repeat(100));
+        assert!(!is_like(&wanted, &url));
+        assert!(is_like(&wanted, &(url + "inbox")));
     }
 }

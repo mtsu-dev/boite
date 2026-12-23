@@ -1,6 +1,6 @@
 //! `boite settings`: the owner reads them all. An agent reads those it may ask about, and asks a person with a card.
 
-use crate::commands::{Boite, Said};
+use crate::boite::{Boite, Said};
 use anyhow::{Context, Result, bail};
 use api::{
     Empty,
@@ -38,10 +38,23 @@ fn line(Readable { key, value, page, section, sensitive }: &Readable) -> String 
     format!("{key} {value} {page}#{section}{}", if *sensitive { " (sensitive)" } else { "" })
 }
 
+/// What comes after a card, whatever it asks to change.
+pub const NEXT: &str =
+    "Keep working. The outcome arrives as a message quoting your reason; without one, nothing changed.";
+
+/// The value that was typed after the name of a setting. A word that is no JSON is a text.
+pub fn typed(boite: &Boite) -> Result<Value> {
+    let typed = boite.rest(1, "a value")?;
+    Ok(serde_json::from_str(&typed).unwrap_or(Value::String(typed)))
+}
+
+pub fn reason(boite: &Boite) -> Result<String> {
+    let why = boite.args.text("--why").map(Into::into);
+    why.context("this needs --why \"<reason>\", which the user reads on the card")
+}
+
 pub async fn request(boite: Boite) -> Result<Said> {
-    let (key, typed) = (boite.word(0, "a setting: boite settings lists them")?.into(), boite.rest(1, "a value")?);
-    // A word that is no JSON is a text.
-    let value = serde_json::from_str(&typed).unwrap_or(Value::String(typed));
+    let (key, value) = (boite.word(0, "a setting: boite settings lists them")?.into(), typed(&boite)?);
     let machine = boite.args.text("--machine").map(str::to_string);
     ask(&boite, |asked| RequestParams { key: Some(key), value: Some(value), machine, ..asked }).await
 }
@@ -55,8 +68,7 @@ pub async fn open(boite: Boite) -> Result<Said> {
 }
 
 async fn ask(boite: &Boite, about: impl FnOnce(RequestParams) -> RequestParams) -> Result<Said> {
-    let reason = boite.args.text("--why").context("this needs --why \"<reason>\", which the user reads on the card")?;
-    let (thread_id, reason) = (boite.thread()?, reason.into());
+    let (reason, thread_id) = (reason(boite)?, boite.thread()?);
     let asked =
         about(RequestParams { thread_id, reason, key: None, value: None, page: None, section: None, machine: None });
     let answer = boite.call::<Request>(asked).await?;
@@ -71,6 +83,5 @@ async fn ask(boite: &Boite, about: impl FnOnce(RequestParams) -> RequestParams) 
         }
         SettingAsk::Bot { bot, .. } => format!("card: creates the mochi {}", bot.name),
     };
-    let next = "Keep working. The outcome arrives as a message quoting your reason; without one, nothing changed.";
-    Said::new([format!("requested: {}", answer.question_id), card, next.into()], &answer)
+    Said::new([format!("requested: {}", answer.question_id), card, NEXT.into()], &answer)
 }

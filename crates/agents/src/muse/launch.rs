@@ -16,11 +16,6 @@ pub fn launch(session: &Session) -> Launch {
     Launch { program: session.program.clone(), args, env: vec![] }
 }
 
-/// The model to ask for. `default` is Boite's word for the one of the person's own settings.
-pub fn model(session: &Session) -> Option<&str> {
-    session.model.as_deref().filter(|model| *model != "default")
-}
-
 /// What Muse does with what no rule of the person allows, and what it is started without.
 pub fn posture(mode: PermissionMode) -> (&'static str, &'static [&'static str]) {
     match mode {
@@ -33,8 +28,30 @@ pub fn posture(mode: PermissionMode) -> (&'static str, &'static [&'static str]) 
 }
 
 /// The release of a program, as its path has it: in its own name, or in that of its folder.
-pub fn release(program: &str) -> Option<[u32; 3]> {
+fn release(program: &str) -> Option<[u32; 3]> {
     let numbers = |word: &str| word.split('.').map(|number| number.parse().ok()).collect::<Option<Vec<u32>>>();
     let mut words = program.rsplit(['/', '\\']).take(2).flat_map(|part| part.split('-'));
     words.find_map(|word| numbers(word)?.try_into().ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_release_is_in_the_path_of_its_program() {
+        let cases = [
+            ("/home/a/.local/bin/muse-bin-1.4.14-R7309.1", Some([1, 4, 14])),
+            (r"C:\agents\muse\1.4.13-R6996.1\muse.exe", Some([1, 4, 13])),
+            ("/opt/1.2.3/bin/muse", None),
+            ("/usr/bin/muse", None),
+        ];
+        for (program, expected) in cases {
+            assert_eq!(release(program), expected, "{program}");
+            let launch = launch(&Session { program: program.into(), args: vec!["serve".into()], ..Session::default() });
+            let told: &[&str] =
+                if expected.is_some() { &["serve", "-c", "run.reminder_roster={}"] } else { &["serve"] };
+            assert_eq!(launch.args, told);
+        }
+    }
 }

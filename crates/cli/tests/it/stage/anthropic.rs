@@ -38,6 +38,10 @@ pub fn answer(request: &Value, line: &[Say], pieces: &mut Pieces) {
                 pieces.wait(*time);
                 continue;
             }
+            Say::Hold => {
+                pieces.hold();
+                continue;
+            }
             Say::Fail(..) => panic!("a refusal comes alone"),
         };
         pieces.event(&json!({ "type": "content_block_start", "index": index, "content_block": block }));

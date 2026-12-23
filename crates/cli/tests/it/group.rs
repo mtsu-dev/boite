@@ -3,8 +3,8 @@
 
 use crate::{
     core::{Core, Folder, words},
-    devices::{Browser, Phone, delivery, knock, set},
-    workspace::{ask, fetch, refused},
+    devices::{Browser, Phone, delivery, knock, refusal},
+    workspace::fetch,
 };
 use api::{
     Empty, Method, ThreadId, Time, code,
@@ -15,7 +15,7 @@ use api::{
     },
 };
 use api::{
-    Problem, artifacts, devices,
+    artifacts, devices,
     group::DeviceParams,
     letters::Address,
     messages::Part,
@@ -25,7 +25,6 @@ use api::{
         self, Changed, Check, Identity, ListContacts, Peer, PeerParams, Read, Search, SendParams, Trust, TrustParams,
         Untrust,
     },
-    threads::{self, ThreadParams},
     turns::Finished,
 };
 use client::Client;
@@ -54,10 +53,9 @@ struct End {
 
 impl End {
     async fn new(core: &mut Core, folder: &Folder, id: &str) -> Self {
-        ask::<settings::Set>(core, json!({ "coordinationReach": "group" })).await;
+        core.ask::<settings::Set>(json!({ "coordinationReach": "group" })).await;
         let thread = core.thread(folder).await.id;
-        let turn = core.prompt(thread, "I paint the shed").await.id;
-        core.finished(turn).await;
+        core.turn(thread, "I paint the shed").await;
         Self { thread, core: id.into() }
     }
 
@@ -93,10 +91,10 @@ async fn write((near, from): (&mut Core, &End), (far, to): (&mut Core, &End), te
     assert_eq!(found.unavailable, [""; 0]);
     let contact = found.agents.into_iter().find(|one| one.thread_id == to.thread).expect("it is in the list");
     assert_eq!((contact.core_id, contact.title.is_empty()), (to.core.clone(), false));
-    let found = ask::<Search>(near, json!({ "threadId": from.thread, "query": "paint shed" })).await.matches;
+    let found = near.ask::<Search>(json!({ "threadId": from.thread, "query": "paint shed" })).await.matches;
     let found = found.into_iter().find(|one| one.contact.core_id == to.core).expect("the words were said there");
     assert_eq!(found.contact.thread_id, to.thread);
-    let page = ask::<Read>(near, page).await;
+    let page = near.ask::<Read>(page).await;
     assert_eq!((page.contact.core_id, &*page.entries[0].text), (to.core.clone(), "I paint the shed"));
 
     let params = SendParams {
@@ -140,10 +138,6 @@ async fn until(core: &mut Core, mut wanted: impl FnMut(&Option<Group>) -> bool) 
         }
         core.hear::<Updated>(|_| true).await;
     }
-}
-
-async fn refusal(core: &Core, hello: &Hello) -> Problem {
-    Client::open(&core.url, hello).await.err().expect("the core says no").downcast().expect("it says why")
 }
 
 /// Puts two machines in one group, by the invitation of the first. Gives their names.
@@ -221,7 +215,7 @@ async fn live(mut host: Core, mut guest: Core, folders: &[Folder; 2]) {
     write((&mut guest, &ends[1]), (&mut host, &ends[0]), "It is green.").await;
     // One that may not read any more is still in the group, and answers.
     guest.call::<Untrust>(PeerParams { core_id: host_id.clone() }).await;
-    refused::<Read>(&host, json!({ "threadId": ends[0].thread, "target": ends[1].address() })).await;
+    host.refused::<Read>(json!({ "threadId": ends[0].thread, "target": ends[1].address() })).await;
     host.call::<Check>(PeerParams { core_id: guest_id.clone() }).await;
 
     guest.call::<Rename>(NameParams { name: "House".into() }).await;
@@ -229,7 +223,7 @@ async fn live(mut host: Core, mut guest: Core, folders: &[Folder; 2]) {
     // Something that stands before the host serves its page to a phone nobody knows: the guest lets that page in too.
     let page = "Host: box.example\r\nOrigin: https://box.example";
     let [near, far] = [&host, &guest].map(|core| core.url.strip_prefix("http://").unwrap().to_string());
-    set(&host, json!({ "browserOrigins": ["https://box.example"] })).await;
+    host.set(json!({ "browserOrigins": ["https://box.example"] })).await;
     assert_ne!(knock(&far, page), 4001);
     assert_eq!(knock(&near, page), 4001);
     until(&mut guest, |_| knock(&far, page) == 4001).await;
@@ -321,27 +315,26 @@ async fn a_letter_waits_for_a_machine_that_is_off() {
     let near = End::new(&mut host, &folders[0], &host_id).await;
     let far = End::new(&mut guest, &folders[1], &guest_id).await;
     guest.crash().await;
-    refused::<Check>(&host, json!({ "coreId": guest_id })).await;
+    host.refused::<Check>(json!({ "coreId": guest_id })).await;
 
     let letter = json!({ "threadId": near.thread, "to": far.address(), "text": "Are you up?", "requestId": "1" });
-    let sent = ask::<talk::Send>(&host, letter).await.id;
+    let sent = host.ask::<talk::Send>(letter).await.id;
     host.hear::<Changed>(|_| true).await;
-    let found = ask::<ListContacts>(&host, json!({ "threadId": near.thread })).await;
+    let found = host.ask::<ListContacts>(json!({ "threadId": near.thread })).await;
     assert_eq!((found.agents.len(), found.unavailable.len()), (0, 1), "it is named, and nobody there is listed");
     // It has the address by which the other one knows it, since that one comes back with another.
     let port = host.url.rsplit(':').next().unwrap().to_string();
     host.crash().await;
 
     let mut host = Core::start_as(&folders[0], &["--port", &port], []).await;
-    host.call::<threads::Subscribe>(ThreadParams { thread_id: near.thread }).await;
+    host.subscribe(near.thread).await;
     let mut guest = Core::start(&folders[1]).await;
     assert_eq!(settled(&mut host, &near, &sent).await["status"], "delivered");
 
     // Whoever does not reach the machine of a file fetches it through the other one.
     let film = [&b"0123456789"[..], &[0; api::attachments::LARGEST as usize]].concat();
     std::fs::write(folders[1].path().join("project/film.mp4"), film).unwrap();
-    let turn = guest.prompt(far.thread, "/run boite attach film.mp4").await.id;
-    guest.finished(turn).await;
+    guest.turn(far.thread, "/run boite attach film.mp4").await;
     let messages = guest.first_messages(far.thread).await;
     let letters = messages.iter().filter(|message| message.head.role == api::messages::Role::System).count();
     assert_eq!(letters, 1, "it came once");
@@ -351,14 +344,14 @@ async fn a_letter_waits_for_a_machine_that_is_off() {
     });
     let (message, film) = film.expect("it is attached");
     let read = json!({ "threadId": far.thread, "messageId": message, "artifactId": film });
-    let path = format!("/group/relay/{guest_id}{}", ask::<artifacts::Read>(&guest, read).await.url);
+    let path = format!("/group/relay/{guest_id}{}", guest.ask::<artifacts::Read>(read).await.url);
     assert_eq!(fetch(&host.url, &path, "Range: bytes=2-4\r\n"), ("206".into(), "234".into()));
     assert_eq!(fetch(&host.url, &format!("/group/relay/{guest_id}/health"), "").0, "404");
 
     // The reader leaves the group, and nothing goes to it any more.
     host.call::<Remove>(MachineParams { core_id: guest_id }).await;
     let letter = json!({ "threadId": near.thread, "to": far.address(), "text": "Bye", "requestId": "2" });
-    assert_eq!(refused::<talk::Send>(&host, letter).await.message, "Machine permission revoked");
+    assert_eq!(host.refused::<talk::Send>(letter).await.message, "Machine permission revoked");
 }
 
 #[tokio::test]
@@ -377,8 +370,7 @@ async fn news_reach_a_phone_through_the_machine_it_listens_to() {
     let own = guest.call::<Join>(JoinParams { invite }).await.own;
     Client::open(&guest.url, &phone.proof(&own, Time::now())).await.unwrap();
     let thread = guest.thread(&folders[1]).await.id;
-    let turn = guest.prompt(thread, "Say this back").await.id;
-    guest.finished(turn).await;
+    guest.turn(thread, "Say this back").await;
     let news = browser.open(&delivery(&service, 201).await.1);
     assert_eq!((news.thread_id, news.core, news.kind), (Some(thread), Some(own), Some(Kind::Finished)));
 }

@@ -3,6 +3,7 @@
 use crate::{
     App, brain, context,
     error::{Error, Result},
+    mochis,
     settings::settings,
     store::{Db, Document, Tx},
     talk, team, token,
@@ -65,13 +66,13 @@ pub fn instructions(app: &App, db: &Db, thread: &Thread) -> Result<String> {
 }
 
 /// What Boite says, and the [brain](crate::brain) of the person. Its place in a team is told whatever they left out, and
-/// a mochi has a brain of its own.
+/// a mochi has a brain of its own, on its passes too.
 fn guide(app: &App, db: &Db, thread: &Thread) -> Result<String> {
     let team = team::guide(db, thread)?.unwrap_or_default();
     if thread.agent_session_id.is_some() {
         return Ok(OF_MOCHI.to_string() + &team);
     }
-    let shared = brain::instructions(app, db, thread)?;
+    let shared = if mochis::works_in(db, thread)? { String::new() } else { brain::instructions(app, db, thread)? };
     if !brain::guides(db)? {
         return Ok(shared + &team);
     }

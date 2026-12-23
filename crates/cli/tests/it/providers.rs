@@ -2,9 +2,7 @@
 
 use crate::core::{Core, Folder};
 use api::{
-    AccountId, Empty,
-    accounts::{self, Account},
-    code, messages,
+    AccountId, Empty, code, messages,
     providers::{self, Listing, Probed, Provider},
     turns::TurnStatus,
 };
@@ -51,11 +49,6 @@ fn runs(listing: &Listing, id: &str) -> bool {
     find(listing, id).unwrap().available
 }
 
-async fn account(core: &Core, provider: &str) -> Option<Account> {
-    let all = core.call::<accounts::List>(Empty {}).await;
-    all.into_iter().find(|account| account.provider_id == provider)
-}
-
 #[tokio::test]
 async fn an_agent_is_found_wherever_its_file_says() {
     let folder = Folder::new();
@@ -89,7 +82,7 @@ async fn an_agent_is_found_wherever_its_file_says() {
     let listing = core.call::<providers::List>(Empty {}).await;
     for id in ["named", "placed", "kept", "packed", "inside"] {
         assert!(runs(&listing, id), "{id}");
-        assert!(account(&core, id).await.is_some(), "{id} has a login");
+        assert!(core.account(id).await.is_some(), "{id} has a login");
     }
     let refused: Vec<_> = listing.rejected.iter().map(|one| (&*one.field, &*one.expected)).collect();
     let system = std::env::consts::OS;
@@ -101,7 +94,7 @@ async fn an_agent_is_found_wherever_its_file_says() {
     if !runs(&listing, "second") {
         core.hear::<providers::Updated>(|event| runs(&event.0, "second")).await;
     }
-    assert!(account(&core, "second").await.is_some(), "it has a login once it is found");
+    assert!(core.account("second").await.is_some(), "it has a login once it is found");
     // What was learnt is known at once by the next reading, and by the next core.
     let listing = core.call::<providers::Reload>(Empty {}).await;
     assert!(runs(&listing, "second") && !runs(&listing, "first"));
@@ -136,11 +129,10 @@ async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
     // The turn that ran goes on to its end, and no other starts.
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
     let start = json!({ "threadId": thread.id, "prompt": "again" });
-    let refused = core.client.call::<api::turns::Start>(&serde_json::from_value(start).unwrap()).await.unwrap_err();
+    let refused = core.refused::<api::turns::Start>(start).await;
     assert!(refused.message.contains("turned off"), "{}", refused.message);
     core.call::<providers::SetEnabled>(switch(true)).await;
-    let turn = core.prompt(thread.id, "again").await;
-    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+    assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
 
     let remove = |id: &str| providers::RemoveLocalParams { provider_id: id.into() };
     assert!(
@@ -171,7 +163,7 @@ async fn the_agent_is_asked_for_its_models_once() {
     let names = |catalog: &providers::Catalog| -> Vec<String> {
         catalog.models.read().unwrap().into_iter().map(|model| model.name).collect()
     };
-    let id = account(&core, "lister").await.unwrap().id;
+    let id = core.account("lister").await.unwrap().id;
     // Two clients that ask at once are one question.
     let (one, other) =
         tokio::join!(core.call::<providers::Probe>(asked(id, false)), core.call::<providers::Probe>(asked(id, false)));
@@ -184,7 +176,7 @@ async fn the_agent_is_asked_for_its_models_once() {
     assert_eq!(names(&core.call::<providers::Probe>(asked(id, false)).await), ["SMALL", "LARGE"], "kept");
     assert_eq!(names(&core.call::<providers::Probe>(asked(id, true)).await), ["HUGE"]);
     core.hear::<Probed>(|event| event.account_id == id && event.sign_in.is_none()).await;
-    let echo = account(&core, "echo").await.unwrap().id;
+    let echo = core.account("echo").await.unwrap().id;
     let wrong = core.client.call::<providers::Probe>(&asked(echo, false)).await.unwrap_err();
     assert!(wrong.message.contains("not one of lister"), "{}", wrong.message);
     core.stop().await;

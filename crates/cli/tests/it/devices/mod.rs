@@ -1,5 +1,9 @@
 //! Who may talk to a core, and for how long.
 
+mod push;
+
+pub use push::{Browser, delivery};
+
 use crate::core::{Core, Folder, record, shut_down};
 use api::{
     Empty, PROTOCOL, Problem, ThreadId, Time,
@@ -7,38 +11,27 @@ use api::{
     code,
     core::{DeviceHello, Hello, Named, Principal},
     devices::{
-        EnableParams, FirewallState, FirewallStatus, Focus, FocusParams, List, NetworkChanged, Pair, PairParams,
-        Revoke, RevokeParams, Role, SessionState, SessionsUpdated, TailnetDisable, TailnetEnable, TailnetState,
-        TailnetStatus,
+        EnableParams, FirewallState, FirewallStatus, List, NetworkChanged, Pair, PairParams, Revoke, RevokeParams,
+        Role, SessionState, SessionsUpdated, TailnetDisable, TailnetEnable, TailnetState, TailnetStatus,
     },
-    push::{self, Keys, Kind, Label, Notification, Subscription, Wanted},
     questions::{self, AnswerParams, Ask, AskParams, Asked, QuestionAnswer},
     settings, threads,
     turns::{self, TurnStatus},
 };
 use base64::{Engine, prelude::BASE64_STANDARD as BASE64, prelude::BASE64_URL_SAFE_NO_PAD as BASE64_URL};
 use client::Client;
-use futures_util::FutureExt;
+
 use ring::{
-    aead::{AES_128_GCM, Aad, LessSafeKey, Nonce, UnboundKey},
-    agreement::{self, ECDH_P256, EphemeralPrivateKey, agree_ephemeral},
     digest::{SHA256, digest},
-    hmac,
     rand::SystemRandom,
-    signature::{ECDSA_P256_SHA256_FIXED, ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey},
+    signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey},
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     io::{Read, Write},
-    net::TcpStream,
-    time::Duration,
+    net::{SocketAddr, TcpStream, UdpSocket},
 };
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
-    task::{JoinSet, spawn_blocking},
-    time::timeout,
-};
+use tokio::task::{JoinSet, spawn_blocking};
 
 /// `printenv` is how the agent shows what it was started with.
 #[cfg(unix)]
@@ -69,8 +62,7 @@ async fn an_agent_speaks_for_its_conversation_as_long_as_it_lives() {
         AskParams { thread_id, text: "Which one?".into(), options, multiple: false, open: None, decision: None };
     let question_id = agent.call::<Ask>(&aside).await.unwrap().question_id;
 
-    let said = QuestionAnswer { text: Some("yes".into()), ..QuestionAnswer::default() };
-    core.call::<questions::Answer>(AnswerParams { thread_id, question_id: ready.id, answer: said }).await;
+    core.reply(&ready, "yes").await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
     while events.next().await.is_some() {}
     assert!(Client::connect(&core.url, &token, "boite").await.is_err(), "its token went with it");
@@ -145,7 +137,7 @@ pub fn hex(bytes: &[u8]) -> String {
 }
 
 /// Why the core does not let someone in.
-async fn refusal(core: &Core, hello: &Hello) -> Problem {
+pub async fn refusal(core: &Core, hello: &Hello) -> Problem {
     let refused = Client::open(&core.url, hello).await.err().expect("the core says no");
     refused.downcast().expect("it says why")
 }
@@ -249,8 +241,26 @@ pub fn knock(address: &str, headers: &str) -> u16 {
     }
 }
 
-pub async fn set(core: &Core, change: Value) {
-    core.call::<settings::Set>(change.as_object().unwrap().clone()).await;
+/// Where the network reaches a core that listens to it, and what lets a device in there. A core leaves link-local
+/// addresses out: on a machine that has no other, there is nothing to test, and it says so.
+pub async fn from_the_network(core: &mut Core) -> Option<(String, String)> {
+    // Nothing is sent: the system picks the address that it would speak from.
+    let own = UdpSocket::bind("0.0.0.0:0").and_then(|socket| {
+        socket.connect("192.0.2.1:9")?;
+        socket.local_addr()
+    });
+    if !matches!(own, Ok(SocketAddr::V4(own)) if !own.ip().is_link_local() && !own.ip().is_loopback()) {
+        eprintln!("skipped: this machine is on no network");
+        return None;
+    }
+    core.set(json!({ "listenOnLan": true })).await;
+    loop {
+        let link = core.call::<Pair>(PairParams::default()).await;
+        if !link.url.starts_with(&core.url) {
+            return Some((link.url.split("/?").next().unwrap().into(), link.grant));
+        }
+        core.hear::<NetworkChanged>(|_| true).await;
+    }
 }
 
 #[tokio::test]
@@ -258,19 +268,13 @@ async fn the_network_reaches_the_core_only_while_the_owner_wants_it() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let port = core.url.rsplit_once(':').unwrap().1.to_string();
-    set(&core, json!({ "listenOnLan": true })).await;
-    let mut link = core.call::<Pair>(PairParams::default()).await;
-    while link.url.starts_with(&core.url) {
-        core.hear::<NetworkChanged>(|_| true).await;
-        link = core.call::<Pair>(PairParams::default()).await;
-    }
-    let there = link.url.split("/?").next().unwrap().to_string();
+    let Some((there, grant)) = from_the_network(&mut core).await else { return };
     let address = there.strip_prefix("http://").unwrap().to_string();
-    let (_, welcome, mut events) = Client::open(&there, &Phone::new().offer(&link.grant)).await.unwrap();
+    let (_, welcome, mut events) = Client::open(&there, &Phone::new().offer(&grant)).await.unwrap();
     assert_eq!(format!("http://{}:{port}", welcome.core.endpoint.host), there);
 
     assert!(!shut_down(&there, &core.token), "not from there, even with the token of the owner");
-    set(&core, json!({ "publicUrl": "HTTPS://Box.Example:443/", "browserOrigins": ["https://other.example/page"] }))
+    core.set(json!({ "publicUrl": "HTTPS://Box.Example:443/", "browserOrigins": ["https://other.example/page"] }))
         .await;
     assert!(core.call::<Pair>(PairParams::default()).await.url.starts_with("https://box.example/?grant="));
     let wrong = json!({ "publicUrl": "http://box.example" }).as_object().unwrap().clone();
@@ -285,7 +289,7 @@ async fn the_network_reaches_the_core_only_while_the_owner_wants_it() {
         assert_eq!(knock(&address, &format!("Host: {address}\r\nOrigin: {origin}")), code, "{origin}");
     }
 
-    set(&core, json!({ "listenOnLan": false })).await;
+    core.set(json!({ "listenOnLan": false })).await;
     while events.next().await.is_some() {}
     // Until nobody listens there any more.
     while TcpStream::connect(&address).is_ok() {
@@ -352,139 +356,5 @@ esac
     assert!(core.call::<Pair>(PairParams::default()).await.url.starts_with(&core.url));
     assert!(!core.call::<TailnetStatus>(Empty {}).await.public_url_matches);
     assert_eq!(core.call::<FirewallStatus>(Empty {}).await.state, FirewallState::Unsupported, "only Windows is asked");
-    core.stop().await;
-}
-
-/// A browser that waits for one notification, as nobody else can read it.
-pub struct Browser {
-    key: EphemeralPrivateKey,
-    public: Vec<u8>,
-}
-
-const AUTH: [u8; 16] = [7; 16];
-
-impl Browser {
-    pub fn new() -> Self {
-        let key = EphemeralPrivateKey::generate(&ECDH_P256, &SystemRandom::new()).unwrap();
-        let public = key.compute_public_key().unwrap().as_ref().to_vec();
-        Self { key, public }
-    }
-
-    pub fn subscription(&self) -> Subscription {
-        Subscription {
-            endpoint: "https://fcm.googleapis.com/fcm/send/this-device".into(),
-            keys: Keys { p256dh: BASE64_URL.encode(&self.public), auth: BASE64_URL.encode(AUTH) },
-            wanted: Wanted::default(),
-        }
-    }
-
-    /// The other half of RFC 8291.
-    pub fn open(self, sealed: &[u8]) -> Notification {
-        let (salt, theirs, text) = (&sealed[..16], &sealed[21..86], &mut sealed[86..].to_vec());
-        let derive = |salt: &[u8], secret: &[u8], info: &[&[u8]], length: usize| {
-            let secret = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, salt), secret);
-            let info = [&info.concat()[..], &[1]].concat();
-            hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, secret.as_ref()), &info).as_ref()[..length].to_vec()
-        };
-        let peer = agreement::UnparsedPublicKey::new(&ECDH_P256, theirs);
-        let shared = agree_ephemeral(self.key, &peer, |shared| shared.to_vec()).unwrap();
-        let secret = derive(&AUTH, &shared, &[b"WebPush: info\0", &self.public, theirs], 32);
-        let key = derive(salt, &secret, &[b"Content-Encoding: aes128gcm\0"], 16);
-        let nonce = derive(salt, &secret, &[b"Content-Encoding: nonce\0"], 12);
-        let key = LessSafeKey::new(UnboundKey::new(&AES_128_GCM, &key).unwrap());
-        let nonce = Nonce::try_assume_unique_for_key(&nonce).unwrap();
-        let text = key.open_in_place(nonce, Aad::empty(), text).unwrap();
-        serde_json::from_slice(text.strip_suffix(&[2]).unwrap()).unwrap()
-    }
-}
-
-/// What the push service is given next, and answers with `status`: the head of the request and its body.
-pub async fn delivery(service: &TcpListener, status: u16) -> (String, Vec<u8>) {
-    let (mut stream, _) = timeout(Duration::from_secs(20), service.accept()).await.expect("it is sent").unwrap();
-    let mut request = vec![];
-    loop {
-        stream.read_buf(&mut request).await.unwrap();
-        let Some(head) = request.windows(4).position(|end| end == b"\r\n\r\n") else { continue };
-        let body = request[head + 4..].to_vec();
-        let head = String::from_utf8(request[..head].to_vec()).unwrap().to_lowercase();
-        let length = head.split("content-length: ").nth(1).unwrap().lines().next().unwrap().parse::<usize>().unwrap();
-        if body.len() == length {
-            stream.write_all(format!("HTTP/1.1 {status} x\r\nContent-Length: 0\r\n\r\n").as_bytes()).await.unwrap();
-            return (String::from_utf8(request[..request.len() - length].to_vec()).unwrap(), body);
-        }
-    }
-}
-
-#[tokio::test]
-async fn a_phone_is_notified_of_what_nobody_looks_at() {
-    let folder = Folder::new();
-    let service = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = service.local_addr().unwrap().to_string();
-    let mut core = Core::start_with(&folder, [("BOITE_WEB", address)]).await;
-    let link = core.call::<Pair>(PairParams::default()).await;
-    let (phone, welcome, _events) = Client::open(&core.url, &Phone::new().offer(&link.grant)).await.unwrap();
-    assert_eq!(core.client.call::<push::Status>(&Empty {}).await.unwrap_err().code, code::REFUSED);
-    let status = phone.call::<push::Status>(&Empty {}).await.unwrap();
-    record("result", "push.status", &serde_json::to_string(&status).unwrap());
-    assert!(!status.subscribed);
-
-    let browser = Browser::new();
-    let elsewhere = Subscription { endpoint: "https://192.168.1.1/admin".into(), ..browser.subscription() };
-    assert_eq!(phone.call::<push::Subscribe>(&elsewhere).await.unwrap_err().code, code::INVALID_PARAMS);
-    phone.call::<push::Subscribe>(&browser.subscription()).await.unwrap();
-    let (sent, (head, body)) = tokio::join!(phone.call::<push::Test>(&Empty {}), delivery(&service, 201));
-    sent.unwrap();
-    assert!(head.starts_with("POST /fcm/send/this-device HTTP/1.1"), "{head}");
-    let signed = head.split("vapid t=").nth(1).unwrap().lines().next().unwrap();
-    let (token, key) = signed.split_once(", k=").unwrap();
-    assert_eq!(key, status.public_key);
-    let (said, signature) = token.rsplit_once('.').unwrap();
-    UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, BASE64_URL.decode(key).unwrap())
-        .verify(said.as_bytes(), &BASE64_URL.decode(signature).unwrap())
-        .unwrap();
-    let claims = BASE64_URL.decode(said.split_once('.').unwrap().1).unwrap();
-    assert_eq!(serde_json::from_slice::<Value>(&claims).unwrap()["aud"], "https://fcm.googleapis.com");
-    assert_eq!(browser.open(&body).label, Some(Label::Connected));
-
-    // Somebody has the conversation before their eyes. That is no reason to let an agent wait.
-    let thread_id = core.thread(&folder).await.id;
-    let look = |attentive, idle_ms| FocusParams { thread_id: Some(thread_id), attentive, idle_ms };
-    core.call::<Focus>(look(true, None)).await;
-    let browser = Browser::new();
-    phone.call::<push::Subscribe>(&browser.subscription()).await.unwrap();
-    let turn = core.prompt(thread_id, "/ask **Ready** to go?").await;
-    let asked = core.hear::<Asked>(|_| true).await.0;
-    let question = browser.open(&delivery(&service, 201).await.1);
-    assert_eq!((question.body.as_str(), question.kind), ("Ready to go?", Some(Kind::Questions)));
-    assert_eq!((question.thread_id, question.badge), (Some(thread_id), Some(1)));
-    assert_eq!(question.core, Some(welcome.core.core_id));
-
-    // They saw how the first turn ended, and left before the second did.
-    let browser = Browser::new();
-    phone.call::<push::Subscribe>(&browser.subscription()).await.unwrap();
-    let answer = QuestionAnswer { text: Some("yes".into()), ..QuestionAnswer::default() };
-    core.call::<questions::Answer>(AnswerParams { thread_id, question_id: asked.id, answer }).await;
-    core.finished(turn.id).await;
-    core.call::<Focus>(look(true, Some(0.0))).await;
-    let turn = core.prompt(thread_id, "Say this back").await;
-    core.finished(turn.id).await;
-    assert!(service.accept().now_or_never().is_none(), "it waits for as long as they look");
-    core.call::<Focus>(look(false, None)).await;
-    let done = browser.open(&delivery(&service, 201).await.1);
-    assert_eq!((done.tag, done.kind), (format!("turn-{}", turn.id), Some(Kind::Finished)));
-    assert_eq!(done.body, core.last_words(thread_id).await.trim());
-
-    // What is incognito says no more than that it is there.
-    let browser = Browser::new();
-    phone.call::<push::Subscribe>(&browser.subscription()).await.unwrap();
-    let hidden = core.incognito("echo").await.id;
-    let turn = core.prompt(hidden, "Say nothing of this").await;
-    core.finished(turn.id).await;
-    let done = browser.open(&delivery(&service, 201).await.1);
-    assert_eq!((done.title.as_str(), done.body.as_str()), ("Boite", "Incognito conversation"));
-
-    let (sent, _) = tokio::join!(phone.call::<push::Test>(&Empty {}), delivery(&service, 410));
-    assert!(!sent.unwrap_err().message.contains("this-device"));
-    assert!(!phone.call::<push::Status>(&Empty {}).await.unwrap().subscribed, "that browser is gone");
     core.stop().await;
 }

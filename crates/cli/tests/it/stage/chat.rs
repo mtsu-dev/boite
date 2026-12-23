@@ -30,6 +30,7 @@ pub fn answer(request: &Value, line: &[Say], pieces: &mut Pieces) {
                 (calls, stop) = (calls + 1, "tool_calls");
             }
             Say::Wait(time) => pieces.wait(*time),
+            Say::Hold => pieces.hold(),
             Say::Fail(..) => panic!("a refusal comes alone"),
         }
     }

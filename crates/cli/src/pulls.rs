@@ -1,6 +1,6 @@
 //! `boite pr`: the pull requests of a conversation. Nothing here writes to GitHub.
 
-use crate::commands::{Boite, Said};
+use crate::boite::{Boite, Said};
 use anyhow::{Result, bail};
 use api::pulls::{
     Link, LinkParams, Linked, LinkedPullRequest, LookParams, PauseReason, PullRequestWatch, ReadReview, Unlink,

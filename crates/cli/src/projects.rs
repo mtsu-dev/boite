@@ -1,6 +1,6 @@
 //! `boite projects`: the projects of the user and how they are grouped, from a terminal or for an agent in its thread.
 
-use crate::commands::{Boite, Said};
+use crate::boite::{Boite, Said};
 use anyhow::{Context, Result, bail};
 use api::{
     Empty,

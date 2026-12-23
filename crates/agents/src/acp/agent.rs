@@ -1,6 +1,6 @@
 //! What only one agent does. Everything else in this folder holds for all of them.
 
-use crate::{Event, Failure, Outcome, PartEvent, Prompt, Session};
+use crate::{Event, Failure, Outcome, Prompt, Session};
 use api::{
     messages::{Part, Trigger},
     threads::{PermissionMode, Phase},
@@ -94,7 +94,7 @@ impl Agent {
             Some("completed") => {
                 let trigger = if compaction["reason"] == "manual" { Trigger::Manual } else { Trigger::Auto };
                 let part = Part::Compaction { trigger, pre_tokens: None, post_tokens: None, summary: None };
-                Some(Event::Part(Box::new(PartEvent(part))))
+                Some(Event::part(part))
             }
             _ => progress(Phase::Retrying, Some(meta["opencode/retry"]["error"]["message"].as_str()?.into())),
         }

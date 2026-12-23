@@ -1,12 +1,12 @@
 //! What becomes of a turn that does not end well, and of what a person says too late.
 
-use crate::core::{Core, Folder, words};
+use crate::core::{Core, Folder, shown, words};
 use api::{
     ThreadId, TurnId,
     accounts::{self, AccountStatus},
     messages::{PartChanged, Role},
     settings,
-    threads::{Compact, CompactParams, Subscribe, Thread, ThreadParams, ThreadStatus, Updated},
+    threads::{Compact, CompactParams, Thread, ThreadParams, ThreadStatus, Updated},
     turns::{
         CancelRetry, Held, HoldReason, Operation, Recover, RecoverParams, RecoveryKind, Resume, ResumeParams,
         RetryKind, Started, Steer, SteerParams, Stop, StopParams, Turn, TurnStatus,
@@ -19,21 +19,9 @@ fn wind(folder: &Folder) {
     folder.journal().execute("UPDATE timers SET at = 0", []).unwrap();
 }
 
-async fn row(core: &Core, thread: ThreadId) -> Thread {
-    serde_json::from_value(core.open(thread).await).unwrap()
-}
-
 /// Waits until the core plans to try again, and tells what it shows.
 async fn planned(core: &mut Core) -> Thread {
-    let read = |Updated(row): &Updated| serde_json::from_value::<Thread>(json!(row)).unwrap();
-    read(&core.hear::<Updated>(|updated| read(updated).retry.is_some()).await)
-}
-
-/// Another core on the same folder, that this client hears the conversation from.
-async fn reopen(folder: &Folder, thread: ThreadId) -> Core {
-    let core = Core::start(folder).await;
-    core.call::<Subscribe>(ThreadParams { thread_id: thread }).await;
-    core
+    shown(&core.hear::<Updated>(|updated| shown(updated).retry.is_some()).await)
 }
 
 async fn turns(core: &Core, thread: ThreadId) -> Vec<Turn> {
@@ -72,14 +60,14 @@ async fn an_overloaded_agent_is_asked_again() {
     // The wait outlives the core, and what was answered is not asked again.
     core.crash().await;
     wind(&folder);
-    let mut core = reopen(&folder, thread.id).await;
+    let mut core = Core::reopen(&folder, thread.id).await;
     let turn = over(&mut core, thread.id, turn.id).await;
     assert_eq!(turn.status, TurnStatus::Done);
     assert!(turn.usage.unwrap().input_tokens > 0);
     let said = said(&core, thread.id).await;
     assert_eq!(said.iter().filter(|(role, _)| *role == Role::User).count(), 1);
     assert!(said.last().unwrap().1.starts_with("Model capacity interrupted"), "{said:?}");
-    assert_eq!(row(&core, thread.id).await.retry, None);
+    assert_eq!(core.row(thread.id).await.retry, None);
     core.stop().await;
 }
 
@@ -101,7 +89,7 @@ async fn a_person_gives_up_a_wait() {
     assert!(core.call::<Stop>(stop).await.stopped);
     assert_eq!(core.finished(second.id).await.status, TurnStatus::Stopped);
     assert_eq!(core.finished(next.id).await.status, TurnStatus::Done);
-    let idle = row(&core, thread.id).await;
+    let idle = core.row(thread.id).await;
     assert_eq!((idle.status, idle.retry), (ThreadStatus::Idle, None));
     core.stop().await;
 }
@@ -111,8 +99,7 @@ async fn an_agent_that_lost_the_conversation_is_told_it_again() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
-    let turn = core.prompt(thread.id, "before").await;
-    core.finished(turn.id).await;
+    core.turn(thread.id, "before").await;
     let turn = core.prompt(thread.id, "/lose\nafter").await;
     let more = SteerParams {
         thread_id: thread.id,
@@ -134,8 +121,7 @@ async fn an_agent_that_lost_the_conversation_is_told_it_again() {
 
     // There is nothing to tell here, so the next one has lost it too.
     let thread = core.thread(&folder).await;
-    let turn = core.prompt(thread.id, "/lose").await;
-    let turn = core.finished(turn.id).await;
+    let turn = core.turn(thread.id, "/lose").await;
     let why = "The agent no longer has this conversation.";
     assert_eq!((turn.status, turn.error.as_deref()), (TurnStatus::Error, Some(why)));
     core.stop().await;
@@ -146,9 +132,8 @@ async fn a_used_up_plan_is_waited_for() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
-    let turn = core.prompt(thread.id, "half\n/limit 3600000").await;
-    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Error);
-    let limited = row(&core, thread.id).await;
+    assert_eq!(core.turn(thread.id, "half\n/limit 3600000").await.status, TurnStatus::Error);
+    let limited = core.row(thread.id).await;
     let (retry, recovery) = (limited.retry.unwrap(), limited.recovery.unwrap());
     assert_eq!((retry.kind, recovery.kind), (RetryKind::UsageLimit, RecoveryKind::UsageLimit));
     assert_eq!(retry.resets_at, recovery.resets_at);
@@ -169,18 +154,17 @@ async fn a_person_does_not_wait_for_the_plan() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
-    let turn = core.prompt(thread.id, "/limit 3600000").await;
-    core.finished(turn.id).await;
+    let turn = core.turn(thread.id, "/limit 3600000").await;
     let off = json!({ "autoResumeLimitedThreads": false }).as_object().unwrap().clone();
     core.call::<settings::Set>(off).await;
-    let limited = row(&core, thread.id).await;
+    let limited = core.row(thread.id).await;
     assert!(limited.retry.is_none() && limited.recovery.is_some());
 
     // The agent may never have heard the prompt, so it is said again: here, that is another limit.
     let resumed = core.call::<Resume>(resume(&turn)).await;
     assert_eq!(core.call::<Resume>(resume(&turn)).await.id, resumed.id);
     assert_eq!(core.finished(resumed.id).await.status, TurnStatus::Error);
-    let limited = row(&core, thread.id).await;
+    let limited = core.row(thread.id).await;
     assert_eq!((limited.retry, limited.recovery.unwrap().turn_id), (None, resumed.id));
     core.stop().await;
 }
@@ -190,16 +174,14 @@ async fn a_signed_out_account_says_so() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
-    let turn = core.prompt(thread.id, "/signout").await;
-    let error = core.finished(turn.id).await.error.unwrap();
+    let error = core.turn(thread.id, "/signout").await.error.unwrap();
     assert!(error.ends_with("is signed out. Sign in again, then resume this conversation."), "{error}");
     let status = async |core: &Core| {
         let accounts = core.call::<accounts::List>(Default::default()).await;
         accounts.into_iter().find(|account| account.id == thread.account_id).unwrap().status
     };
     assert_eq!(status(&core).await, AccountStatus::Unauthenticated);
-    let turn = core.prompt(thread.id, "back").await;
-    core.finished(turn.id).await;
+    core.turn(thread.id, "back").await;
     assert_eq!(status(&core).await, AccountStatus::Ok);
     core.stop().await;
 }
@@ -214,8 +196,8 @@ async fn what_an_accident_cut_goes_on_alone() {
     core.crash().await;
     // The machine went down with it: nothing the host started is left.
     folder.journal().execute("UPDATE runs SET data = json_set(data, '$.child', 1)", []).unwrap();
-    let mut core = reopen(&folder, thread.id).await;
-    let cut = row(&core, thread.id).await;
+    let mut core = Core::reopen(&folder, thread.id).await;
+    let cut = core.row(thread.id).await;
     let recovery = cut.recovery.unwrap();
     assert_eq!((recovery.kind, recovery.turn_id), (RecoveryKind::Interrupted, turn.id));
     assert_eq!(cut.retry.unwrap().kind, RetryKind::AutoContinue);
@@ -234,12 +216,12 @@ async fn what_was_closed_on_purpose_waits_for_a_person() {
     let turn = core.prompt(thread.id, "/slow 60000\nfar away").await;
     core.hear::<PartChanged>(|_| true).await;
     core.stop().await;
-    let mut core = reopen(&folder, thread.id).await;
-    let cut = row(&core, thread.id).await;
+    let mut core = Core::reopen(&folder, thread.id).await;
+    let cut = core.row(thread.id).await;
     assert!(cut.retry.is_none() && cut.recovery.is_some());
     let resumed = core.call::<Resume>(resume(&turn)).await;
     assert_eq!(core.finished(resumed.id).await.status, TurnStatus::Done);
-    assert_eq!(row(&core, thread.id).await.recovery, None);
+    assert_eq!(core.row(thread.id).await.recovery, None);
     core.stop().await;
 }
 
@@ -257,7 +239,7 @@ async fn an_old_prompt_asks_before_it_goes() {
     folder.journal().execute(long_ago, []).unwrap();
     folder.journal().execute("UPDATE runs SET data = json_set(data, '$.seen', 0)", []).unwrap();
 
-    let mut core = reopen(&folder, thread.id).await;
+    let mut core = Core::reopen(&folder, thread.id).await;
     let waiting = core.call::<api::scheduler::Get>(Default::default()).await.queued;
     assert_eq!(
         waiting.iter().map(|queued| (queued.turn_id, queued.position)).collect::<Vec<_>>(),
@@ -303,12 +285,11 @@ async fn a_full_window_is_compacted() {
     let thread = core.thread(&folder).await;
     let rule = json!({ "autoCompact": { "tokens": 1000, "moments": [] } }).as_object().unwrap().clone();
     core.call::<settings::Set>(rule).await;
-    let turn = core.prompt(thread.id, "/context 1000\nlong").await;
-    core.finished(turn.id).await;
+    let turn = core.turn(thread.id, "/context 1000\nlong").await;
     let next = core.hear::<Started>(|Started(next)| next.id != turn.id).await.0;
     let automatic = core.finished(next.id).await.execution;
     assert_eq!((automatic.operation, automatic.automatic), (Some(Operation::Compact), Some(true)));
-    assert_eq!(row(&core, thread.id).await.context.unwrap().tokens, 10);
+    assert_eq!(core.row(thread.id).await.context.unwrap().tokens, 10);
 
     let asked = CompactParams { thread_id: thread.id, expected_selection_version: None };
     let turn = core.call::<Compact>(asked).await;

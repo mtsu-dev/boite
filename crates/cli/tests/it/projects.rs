@@ -4,7 +4,6 @@ use crate::{
     commands::boite,
     core::{Core, Folder},
     team::spawn,
-    workspace::ask,
 };
 use api::{
     Empty,
@@ -83,9 +82,8 @@ async fn an_agent_adds_no_project_that_its_user_does_not_let_it() {
         (json!({ "mode": "brief", "resources": "", "remote": true, "paused": true }), "communication is paused"),
         (json!({ "mode": "brief", "resources": "", "remote": false, "paused": false }), "only reach its own project"),
     ] {
-        ask::<talk::Configure>(&core, json!({ "threadId": thread.id, "config": config })).await;
-        let turn = core.prompt(thread.id, &format!("{add}\n/run boite projects add .")).await;
-        core.finished(turn.id).await;
+        core.ask::<talk::Configure>(json!({ "threadId": thread.id, "config": config })).await;
+        core.turn(thread.id, &format!("{add}\n/run boite projects add .")).await;
         let said = core.last_words(thread.id).await;
         assert!(said.contains(why), "{why}: {said}");
         assert!(said.contains("Already a project"), "one that is there is told all the same: {said}");

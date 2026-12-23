@@ -1,6 +1,7 @@
 //! The models Claude Code lists as it starts.
 
 use super::ULTRATHINK;
+use crate::read::list;
 use api::providers::{Choice, Efforts, Model};
 use serde_json::Value;
 
@@ -58,7 +59,7 @@ pub fn start(id: &str, levels: &[Choice]) -> Option<String> {
 }
 
 fn efforts(levels: &Value) -> Vec<Choice> {
-    levels.as_array().into_iter().flatten().filter_map(Value::as_str).map(Choice::named).collect()
+    list(levels).filter_map(Value::as_str).map(Choice::named).collect()
 }
 
 /// `Opus 5.6` of `Claude Opus 5.6 · For complex work`.

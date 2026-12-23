@@ -1,8 +1,8 @@
 //! What an agent does from a terminal with its own conversation, and with those of others.
 
 use crate::{
-    commands::{Boite, Said},
-    delegate::{context, request},
+    boite::{Boite, Said, word},
+    delegate::context,
     resident,
 };
 use anyhow::{Result, bail};
@@ -83,7 +83,7 @@ pub async fn done(boite: Boite) -> Result<Said> {
 pub async fn new(boite: Boite) -> Result<Said> {
     let params = json!({
         "threadId": boite.thread()?, "project": boite.word(0, "a project: boite projects lists them")?,
-        "prompt": boite.rest(1, "a brief after the project")?, "requestId": request(&boite),
+        "prompt": boite.rest(1, "a brief after the project")?, "requestId": boite.request_id(),
         "title": boite.args.text("--title"), "worktree": boite.args.has("--worktree"),
         "model": boite.args.text("--model"), "effort": boite.args.text("--effort"),
         "speed": boite.args.text("--speed"), "context": context(&boite.args)?,
@@ -229,16 +229,12 @@ fn archived(thread: &Archived) -> String {
     format!("{} {away} {:?}{project}", thread.id, thread.title)
 }
 
-fn status(status: ThreadStatus) -> String {
-    json!(status).as_str().unwrap_or_default().into()
-}
-
 fn contact(contact: &Contact) -> String {
     let works = matches!(contact.status, ThreadStatus::Queued | ThreadStatus::Running | ThreadStatus::Waiting);
     let mut facts = vec![
         contact.project.clone().unwrap_or_default(),
         if contact.core_id == HERE { String::new() } else { format!("on {}", contact.machine) },
-        format!("{} ({})", status(contact.status), if works { "working" } else { "not working" }),
+        format!("{} ({})", word(&contact.status), if works { "working" } else { "not working" }),
         contact.agent.clone(),
         contact.branch.clone().unwrap_or_default(),
         format!("active {}", ago(contact.active_at)),
@@ -337,14 +333,13 @@ pub async fn log(boite: Boite) -> Result<Said> {
 }
 
 fn letter(letter: &Letter) -> String {
-    let status = json!(letter.status);
     let reply = letter.reply_to.as_ref().map(|id| format!(" in reply to {id}")).unwrap_or_default();
     format!(
         "{} from {} {:?}{reply} ({}): {}",
         letter.id,
         shown(&letter.from.core_id, &letter.from.machine, letter.from.thread_id),
         letter.from.title,
-        status.as_str().unwrap_or_default(),
+        word(&letter.status),
         letter.text
     )
 }
@@ -386,10 +381,9 @@ pub async fn send(boite: &Boite, to: &str, text: String) -> Result<Said> {
         }
     };
     let from = to.clone();
-    let params = SendParams { thread_id, to, text, reply_to, request_id: request(boite) };
+    let params = SendParams { thread_id, to, text, reply_to, request_id: boite.request_id() };
     let sent = boite.call::<Send>(params).await?;
-    let mut lines =
-        vec![format!("message: {}", sent.id), format!("status: {}", json!(sent.status).as_str().unwrap_or_default())];
+    let mut lines = vec![format!("message: {}", sent.id), format!("status: {}", word(&sent.status))];
     lines.extend(sent.error.as_ref().map(|error| format!("error: {error}")));
     if boite.args.has("--wait") && sent.status != LetterStatus::Rejected {
         lines.extend(heard(&answers(boite, Some(from)).await?));

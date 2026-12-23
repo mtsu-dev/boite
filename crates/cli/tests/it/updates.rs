@@ -1,7 +1,7 @@
 //! Agents kept up to date: by the npm that installed them, by their own updater, or by Boite.
 
 use crate::{
-    core::{Core, Folder, PATIENCE},
+    core::{Core, Folder, soon},
     installs::{installed, listed, offer, online, program, releases, sha256},
     internet::Internet,
     providers::{describe, script},
@@ -17,8 +17,7 @@ use api::{
     turns::{Stop, StopParams, TurnStatus},
 };
 use serde_json::json;
-use std::{fs, path::Path, time::Duration};
-use tokio::time::{sleep, timeout};
+use std::{fs, path::Path};
 
 /// An agent that says it is of a version, and works as the test agent does.
 fn agent(version: &str) -> String {
@@ -111,12 +110,7 @@ async fn an_agent_of_the_person_is_updated_while_its_prompts_wait() {
     core.crash().await;
     let core = start(&folder, &internet).await;
     assert_eq!(row(&core.call::<Updates>(UpdatesParams::default()).await, "theirs").state, UpdateState::Updating);
-    let started = async {
-        while log().is_empty() {
-            sleep(Duration::from_millis(10)).await;
-        }
-    };
-    timeout(PATIENCE, started).await.expect("npm is started");
+    soon("npm is started", async || !log().is_empty()).await;
     let schedule = core.call::<scheduler::Get>(Empty {}).await;
     assert_eq!((schedule.running.len(), schedule.queued.len()), (0, 1));
 
@@ -223,12 +217,7 @@ async fn a_turn_stands_still_while_its_agent_is_updated() {
     core.prompt(stopped, work).await;
     // Both began before the update, so both are waited for, and neither call is cut.
     assert_eq!(core.call::<Update>(named("solo")).await.waiting_for, Some(2));
-    let began = async {
-        while !folder.path().join("began").exists() {
-            sleep(Duration::from_millis(10)).await;
-        }
-    };
-    timeout(PATIENCE, began).await.expect("the updater is started");
+    soon("the updater is started", async || folder.path().join("began").exists()).await;
     assert_eq!(core.call::<scheduler::Get>(Empty {}).await.running.len(), 2);
     let answer = &core.messages(kept).await[1];
     assert_eq!(json!(answer.parts)[0]["output"], "the build", "{answer:?}");

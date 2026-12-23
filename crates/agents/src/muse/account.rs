@@ -1,7 +1,11 @@
 //! What Muse counts and offers: tokens, the plan's limits, models. And what its failures call for.
 
-use super::{MAKER, Muse, text};
-use crate::{Event, Failure, Out, Outcome, rpc::Fault};
+use super::{MAKER, Muse};
+use crate::{
+    Event, Failure, Out, Outcome,
+    read::{list, text},
+    rpc::Fault,
+};
 use api::{
     Time,
     accounts::{Limits, Window},
@@ -56,7 +60,7 @@ pub(super) fn limits(seen: &Value) -> Limits {
 
 /// Muse lists nothing until somebody is signed in. The model of the person's own settings is always there.
 pub(super) fn models(listed: &Value) -> Vec<Model> {
-    let listed = listed["models"].as_array().into_iter().flatten();
+    let listed = list(&listed["models"]);
     let is_shown = |row: &&Value| row["providerId"].is_null() || row["providerId"] == MAKER;
     let own = Model { id: "default".into(), name: "Muse default".into(), ..Model::default() };
     let mut models: Vec<Model> = [own].into_iter().chain(listed.filter(is_shown).map(model)).collect();

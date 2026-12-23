@@ -1,7 +1,10 @@
 //! What Claude Code asks before it goes on: a permission, or questions of its own.
 
 use super::Claude;
-use crate::{About, Ask, Event, Out, Reply};
+use crate::{
+    About, Ask, Event, Out, Reply,
+    read::{list, string},
+};
 use api::{
     questions::{QuestionAnswer, QuestionOption},
     threads::PermissionMode,
@@ -48,12 +51,12 @@ impl Claude {
             );
             return deny(id, &message, out);
         }
-        let said = |field: &str| request[field].as_str().map(str::to_string);
+        let said = |field: &str| string(&request[field]);
         let description = said("title").or_else(|| said("description"));
         let about = About::Permission { tool: tool.clone(), input: input.clone(), description };
         out.event(Event::Ask(Box::new(Ask { id: id.into(), about })));
         // Its other offers change the mode of the whole thread, which is the person's to choose.
-        let offers = request["permission_suggestions"].as_array().into_iter().flatten();
+        let offers = list(&request["permission_suggestions"]);
         let rules = offers.filter(|offer| offer["type"] == "addRules").cloned().map(|mut rule| {
             // It would write them in the person's project.
             rule["destination"] = "session".into();
@@ -104,13 +107,12 @@ impl Asked {
     /// Asks the next question, if there is one.
     fn next(&self, id: &str, out: &mut Out) -> bool {
         let Some(question) = self.question() else { return false };
-        let text = |value: &Value| value.as_str().map(str::to_string);
-        let options = question["options"].as_array().into_iter().flatten().zip(1..).map(|(option, number)| {
-            let label = text(&option["label"]).unwrap_or_default();
-            QuestionOption { id: number.to_string(), label, description: text(&option["description"]) }
+        let options = list(&question["options"]).zip(1..).map(|(option, number)| {
+            let label = string(&option["label"]).unwrap_or_default();
+            QuestionOption { id: number.to_string(), label, description: string(&option["description"]) }
         });
         let about = About::Question {
-            text: text(&question["question"]).unwrap_or_default(),
+            text: string(&question["question"]).unwrap_or_default(),
             options: options.collect(),
             allow_text: true,
             multiple: question["multiSelect"] == true,
@@ -123,7 +125,7 @@ impl Asked {
         let Some(question) = self.question() else { return };
         let label = |id: &String| {
             let option = question["options"].get(id.parse::<usize>().ok()?.checked_sub(1)?)?;
-            option["label"].as_str().map(str::to_string)
+            string(&option["label"])
         };
         let mut said = answer.option_ids.iter().filter_map(label).collect::<Vec<_>>();
         said.extend(answer.text.filter(|text| !text.is_empty()));
@@ -133,7 +135,7 @@ impl Asked {
     /// The input with the answers, each under the text of its question.
     fn answered(self) -> Value {
         let mut input = self.input;
-        let questions = input["questions"].as_array().into_iter().flatten();
+        let questions = list(&input["questions"]);
         let texts = questions.map(|question| question["question"].as_str().unwrap_or_default().to_string());
         input["answers"] = texts.zip(self.answers.into_iter().map(Value::from)).collect::<Map<_, _>>().into();
         input

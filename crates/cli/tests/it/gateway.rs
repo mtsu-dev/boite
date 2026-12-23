@@ -3,16 +3,10 @@
 
 use crate::{
     core::{Core, Folder},
-    stage::{Call, Line, Say, Stage},
+    stage::{Call, Line, Say, Stage, installed},
     titles,
 };
-use api::{
-    AccountId, Empty,
-    accounts::{self, AccountStatus},
-    gateway, providers, settings,
-    threads::{self, Thread},
-    turns::{Turn, TurnStatus},
-};
+use api::{AccountId, Empty, accounts::AccountStatus, gateway, providers, settings, threads::Thread, turns::Turn};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -40,10 +34,7 @@ struct Set {
 impl Set {
     /// `None` where the agent is not installed.
     async fn open(program: &str, script: impl IntoIterator<Item = Line>) -> Option<Self> {
-        if host::locate(program).is_none() {
-            eprintln!("skipped: {program} is not installed");
-            return None;
-        }
+        installed(program)?;
         let (folder, gateway) = (Folder::new(), Stage::open(script).await);
         let path = |name: &str| {
             fs::create_dir_all(folder.path().join(name)).unwrap();
@@ -96,13 +87,13 @@ impl Set {
 
     async fn core(&self) -> Core {
         let core = Core::start_with(&self.folder, self.env.clone()).await;
-        core.call::<settings::Set>(serde_json::from_value(json!({ "warmProcessMinutes": 5 })).unwrap()).await;
+        core.keep_agents().await;
         core
     }
 
     async fn lead(&self, core: &Core, key: &str) -> settings::Settings {
         let params = json!({ "subscriptionProxy": self.at(&self.gateway.url), "key": key });
-        core.call::<gateway::Configure>(serde_json::from_value(params).unwrap()).await
+        core.ask::<gateway::Configure>(params).await
     }
 
     fn at(&self, url: &str) -> Value {
@@ -123,20 +114,13 @@ impl Set {
 }
 
 async fn said(core: &mut Core, thread: &Thread, prompt: &str) -> Turn {
-    let turn = core.prompt(thread.id, prompt).await;
-    let turn = core.finished(turn.id).await;
-    assert_eq!((turn.status, turn.error.as_deref()), (TurnStatus::Done, None));
-    turn
-}
-
-async fn account(core: &Core, provider: &str) -> Option<accounts::Account> {
-    let accounts = core.call::<accounts::List>(Empty {}).await;
-    accounts.into_iter().find(|account| account.provider_id == provider)
+    let turn = core.prompt(thread.id, prompt).await.id;
+    core.done(turn).await
 }
 
 async fn models(core: &Core, account_id: AccountId, provider: &str) -> Vec<providers::Model> {
     let params = json!({ "providerId": provider, "accountId": account_id });
-    let catalog = core.call::<providers::Probe>(serde_json::from_value(params).unwrap()).await;
+    let catalog = core.ask::<providers::Probe>(params).await;
     catalog.models.read().unwrap()
 }
 
@@ -161,11 +145,11 @@ async fn claude_works_through_the_gateway_with_no_sign_in() {
     let Some(set) = Set::open("claude", [hello("One"), hello("Two"), hello("Three")]).await else { return };
     set.gateway.give("/v1/models", 200, listed());
     let mut core = set.core().await;
-    assert!(account(&core, "claude").await.is_none(), "it waits for a sign-in");
+    assert!(core.account("claude").await.is_none(), "it waits for a sign-in");
 
     let settings = set.lead(&core, "key-one").await;
     assert!(!json!(settings).to_string().contains("key-one"));
-    let own = account(&core, "claude").await.expect("the gateway signs in for it");
+    let own = core.account("claude").await.expect("the gateway signs in for it");
     assert_eq!(own.status, AccountStatus::Ok);
     let offered = models(&core, own.id, "claude").await;
     let stage = offered.iter().find(|model| model.id == "claude-stage-5").expect("the gateway has it");
@@ -174,8 +158,7 @@ async fn claude_works_through_the_gateway_with_no_sign_in() {
     assert_eq!(set.asked("/v1/models", "key-one").len(), 1);
 
     let thread = core.thread_with(&set.folder, "claude").await;
-    let choice = json!({ "threadId": thread.id, "model": "claude-stage-5" });
-    core.call::<threads::Update>(serde_json::from_value(choice).unwrap()).await;
+    core.change(thread.id, json!({ "model": "claude-stage-5" })).await;
     said(&mut core, &thread, "Hello").await;
     // Its name is asked of the gateway as well, on a process apart.
     assert_eq!(titles::named(&mut core, 2).await.title, "aside");
@@ -188,10 +171,7 @@ async fn claude_works_through_the_gateway_with_no_sign_in() {
     said(&mut core, &thread, "Again").await;
     set.asked("POST /v1/messages", "key-two");
     // Nothing changed since: the same process has the next prompt.
-    let process = || {
-        let run = set.folder.journal().query_row("SELECT data FROM runs", (), |row| row.get::<_, String>(0)).unwrap();
-        serde_json::from_str::<Value>(&run).unwrap()["child"].clone()
-    };
+    let process = || set.folder.agent();
     let before = process();
     said(&mut core, &thread, "Once more").await;
     set.asked("POST /v1/messages", "key-two");
@@ -201,7 +181,7 @@ async fn claude_works_through_the_gateway_with_no_sign_in() {
 
     let off = core.call::<gateway::SetEnabled>(gateway::SetEnabledParams { enabled: false }).await;
     assert!(!off.subscription_proxy.unwrap().enabled);
-    assert_eq!(account(&core, "claude").await.unwrap().status, AccountStatus::Unauthenticated);
+    assert_eq!(core.account("claude").await.unwrap().status, AccountStatus::Unauthenticated);
 }
 
 #[tokio::test]
@@ -211,15 +191,14 @@ async fn codex_works_through_the_gateway_with_no_sign_in() {
     set.gateway.give("/v1/models", 200, listed());
     let mut core = set.core().await;
     set.lead(&core, "key-one").await;
-    let own = account(&core, "codex").await.expect("the gateway signs in for it");
+    let own = core.account("codex").await.expect("the gateway signs in for it");
     assert_eq!(own.status, AccountStatus::Ok);
     let offered = models(&core, own.id, "codex").await;
     assert!(offered.iter().any(|model| model.id == "gpt-stage"), "{offered:?}");
     assert!(offered.iter().all(|model| !model.id.contains("claude")), "{offered:?}");
 
     let thread = core.thread_with(&set.folder, "codex").await;
-    let choice = json!({ "threadId": thread.id, "model": "gpt-stage", "effort": "low" });
-    core.call::<threads::Update>(serde_json::from_value(choice).unwrap()).await;
+    core.change(thread.id, json!({ "model": "gpt-stage", "effort": "low" })).await;
     said(&mut core, &thread, "Hello").await;
     assert_eq!(titles::named(&mut core, 2).await.title, "aside");
     let calls = set.asked("POST /v1/responses", "key-one");
@@ -251,14 +230,13 @@ async fn opencode_has_the_models_of_the_gateway() {
     }
     // Its first version is there for the conversations that have it: nobody is offered an account of it.
     let thread = core.thread_with(&set.folder, "opencode").await;
-    let own = account(&core, "opencode").await.unwrap();
+    let own = core.account("opencode").await.unwrap();
     let offered = models(&core, own.id, "opencode").await;
     let kimi = offered.iter().find(|model| model.id == "douane/opencode/kimi-stage").expect("the gateway has it");
     assert_eq!(kimi.name, "Douane/Kimi Stage", "as OpenCode names it");
     assert!(offered.iter().all(|model| !model.id.contains("gemini")), "{offered:?}");
 
-    let choice = json!({ "threadId": thread.id, "model": kimi.id, "effort": "high" });
-    core.call::<threads::Update>(serde_json::from_value(choice).unwrap()).await;
+    core.change(thread.id, json!({ "model": kimi.id, "effort": "high" })).await;
     said(&mut core, &thread, "Hello").await;
     set.asked("POST /v1/chat/completions", "key-one");
     let asked = set.gateway.asked();
@@ -274,18 +252,16 @@ async fn a_refused_key_says_where_to_change_it() {
     set.gateway.give("/v1/models", 401, json!({ "error": "bad key-one" }));
     let mut core = set.core().await;
     set.lead(&core, "key-one").await;
-    let own = account(&core, "codex").await.unwrap();
+    let own = core.account("codex").await.unwrap();
     let params = json!({ "providerId": "codex", "accountId": own.id });
-    let problem = core.client.call::<providers::Probe>(&serde_json::from_value(params).unwrap()).await.unwrap_err();
+    let problem = core.refused::<providers::Probe>(params).await;
     assert!(problem.message.contains("Settings > Providers") && !problem.message.contains("key-one"), "{problem:?}");
 
     let thread = core.thread_with(&set.folder, "codex").await;
-    let choice = json!({ "threadId": thread.id, "model": "gpt-stage" });
-    core.call::<threads::Update>(serde_json::from_value(choice).unwrap()).await;
-    let turn = core.prompt(thread.id, "Hello").await;
-    let error = core.finished(turn.id).await.error.unwrap();
+    core.change(thread.id, json!({ "model": "gpt-stage" })).await;
+    let error = core.turn(thread.id, "Hello").await.error.unwrap();
     assert!(error.contains("Douane does not accept the key"), "{error}");
-    assert_eq!(account(&core, "codex").await.unwrap().status, AccountStatus::Ok);
+    assert_eq!(core.account("codex").await.unwrap().status, AccountStatus::Ok);
 }
 
 #[tokio::test]

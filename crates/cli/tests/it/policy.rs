@@ -18,8 +18,7 @@ use serde_json::{Value, json};
 use std::fs;
 
 async fn refused<M: Method>(core: &Core, params: Value) -> (String, Value) {
-    let answer = core.client.call::<M>(&serde_json::from_value(params).unwrap()).await;
-    let problem = answer.err().expect("it is refused");
+    let problem = core.refused::<M>(params).await;
     (problem.message, problem.data.unwrap_or_default())
 }
 
@@ -40,8 +39,7 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
     let free = core.call::<policy::Get>(Empty {}).await;
     assert_eq!((free.present, free.file, free.locked.len()), (false, at("policy.json"), 0));
     let thread = core.thread_with(&folder, "one").await;
-    let turn = core.prompt(thread.id, "hello").await;
-    core.finished(turn.id).await;
+    core.turn(thread.id, "hello").await;
 
     // It counts as soon as it is written, and is told as soon as somebody looks.
     decide(r#"{ "providers": { "allow": ["two"] }, "updates": { "agents": "off" }, "telemetry": false }"#);
@@ -71,8 +69,7 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
     assert!(core.call::<policy::Get>(Empty {}).await.failed_closed);
     assert!(refused::<turns::Start>(&core, prompt).await.0.contains("policy"));
     fs::remove_file(&file).unwrap();
-    let turn = core.prompt(thread.id, "again").await;
-    core.finished(turn.id).await;
+    core.turn(thread.id, "again").await;
     core.stop().await;
 }
 

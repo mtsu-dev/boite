@@ -3,13 +3,13 @@
 use super::{
     BARE, Input, Output, TOLD,
     prompt::{Step, aside, passed, spoken, steps},
+    shapes::{call, commands, shown, tasks},
 };
 use api::{
     Time,
-    messages::{Document, Tool, ToolStatus},
+    messages::{Tool, ToolStatus},
     providers::Model,
     questions::QuestionOption,
-    threads::{Command, Task, TaskStatus},
 };
 use serde_json::{Value, json};
 use std::{
@@ -179,49 +179,10 @@ impl Agent {
             "/show" => self.work(shown(id, rest), millis(5), "shown")?,
             "/type" => self.type_in(id)?,
             "/build" => self.build(id, millis(0))?,
-            "/run" => {
-                let mut words = rest.split_whitespace().map(String::from);
-                let mut command = process::Command::new(words.next().unwrap_or_default());
-                command.args(words);
-                let running = spawn(move || command.output());
-                while !running.is_finished() {
-                    self.pause(Duration::from_millis(1))?;
-                }
-                let ran = running.join().unwrap_or_else(|_| Err(ErrorKind::Other.into()));
-                say(&Output::Text(ran.map_or_else(
-                    |error| error.to_string(),
-                    |ran| [ran.stdout, ran.stderr].map(|text| String::from_utf8_lossy(&text).into_owned()).concat(),
-                )));
-            }
-            "/ask" => {
-                say(&Output::Ask { id, text: rest.into(), options: vec![] });
-                let answer = self.answer()?.unwrap_or_else(|| "skipped".into());
-                say(&Output::Text(format!("{answer}\n")));
-            }
-            "/choose" => {
-                let option = |id: &str, label: &str, description: &str| QuestionOption {
-                    id: id.into(),
-                    label: label.into(),
-                    description: Some(description.into()),
-                };
-                let options =
-                    vec![option("short", "Short", "one line back"), option("long", "Long", "the whole prompt back")];
-                say(&Output::Ask { id, text: "Which shape should the echo take?".into(), options });
-                let answer = self.answer()?.map(|answer| format!("answered {answer}"));
-                say(&Output::Text(answer.unwrap_or_else(|| "question cancelled".into())));
-            }
-            "/allow" => {
-                let answer = self.permit(&id, "Shell", vec![(json!({ "command": rest }), None)])?;
-                say(&Output::Text(format!("{answer}\n")));
-            }
-            "/permit" => {
-                let why = "the echo driver asks for a fake tool".to_string();
-                let cards = vec![(json!({ "echo": true }), Some(why)); rest.parse().unwrap_or(1)];
-                say(&Output::Text(self.permit(&id, "fake_tool", cards)?.into()));
-            }
-            "/open" => {
-                let card = |path| (json!({ "file_path": path }), Some(format!("the echo driver asks to read {path}")));
-                say(&Output::Text(self.permit(&id, "fake_read", rest.split('|').map(card).collect())?.into()));
+            "/run" => self.run(rest)?,
+            "/ask" | "/choose" | "/allow" | "/permit" | "/open" => {
+                let answer = self.ask(id, directive, rest)?;
+                say(&Output::Text(answer));
             }
             "/hear" => {
                 while !self.heard {
@@ -233,6 +194,56 @@ impl Agent {
             _ => return self.repeat(&format!("{line}\n")),
         }
         Ok(0)
+    }
+
+    /// Asks the person, in the shape that the directive names, and gives what it says of the answer.
+    fn ask(&mut self, id: String, directive: &str, rest: &str) -> Doing<String> {
+        let (tool, cards) = match directive {
+            "/ask" => {
+                say(&Output::Ask { id, text: rest.into(), options: vec![] });
+                return Ok(format!("{}\n", self.answer()?.unwrap_or_else(|| "skipped".into())));
+            }
+            "/choose" => {
+                let option = |(id, label, description): (&str, &str, &str)| QuestionOption {
+                    id: id.into(),
+                    label: label.into(),
+                    description: Some(description.into()),
+                };
+                let options = [("short", "Short", "one line back"), ("long", "Long", "the whole prompt back")];
+                let text = "Which shape should the echo take?".into();
+                say(&Output::Ask { id, text, options: options.map(option).into() });
+                let answer = self.answer()?.map(|answer| format!("answered {answer}"));
+                return Ok(answer.unwrap_or_else(|| "question cancelled".into()));
+            }
+            "/allow" => ("Shell", vec![(json!({ "command": rest }), None)]),
+            "/open" => {
+                let card = |path| (json!({ "file_path": path }), Some(format!("the echo driver asks to read {path}")));
+                ("fake_read", rest.split('|').map(card).collect())
+            }
+            _ => {
+                let why = "the echo driver asks for a fake tool".to_string();
+                ("fake_tool", vec![(json!({ "echo": true }), Some(why)); rest.parse().unwrap_or(1)])
+            }
+        };
+        let answer = self.permit(&id, tool, cards)?;
+        Ok(if directive == "/allow" { format!("{answer}\n") } else { answer.into() })
+    }
+
+    /// Runs a program and says all that it wrote.
+    fn run(&mut self, line: &str) -> Doing<()> {
+        let mut words = line.split_whitespace();
+        let mut command = process::Command::new(words.next().unwrap_or_default());
+        command.args(words);
+        let running = spawn(move || command.output());
+        while !running.is_finished() {
+            self.pause(Duration::from_millis(1))?;
+        }
+        let ran = running.join().unwrap_or_else(|_| Err(ErrorKind::Other.into()));
+        say(&Output::Text(ran.map_or_else(
+            |error| error.to_string(),
+            |ran| [ran.stdout, ran.stderr].map(|text| String::from_utf8_lossy(&text).into_owned()).concat(),
+        )));
+        Ok(())
     }
 
     fn take(&mut self, input: Input) -> Doing<()> {
@@ -335,35 +346,6 @@ impl Agent {
     }
 }
 
-fn call(tool_id: String, name: &str, input: Value) -> Tool {
-    Tool { tool_id, name: name.into(), input, ..Tool::default() }
-}
-
-/// A call that gives something to look at.
-fn shown(id: String, kind: &str) -> Tool {
-    let (name, input, document) = match kind {
-        "diff" => {
-            let old_text = "export function boot() {\n  return start();\n}".to_string();
-            let new_text = "export function boot() {\n  return start({ warm: true });\n  log('booted');\n}".to_string();
-            let path = "src/app.ts".to_string();
-            let input = json!({ "file_path": path, "old_string": old_text, "new_string": new_text });
-            ("Edit", input, Document::Diff { path, old_text, new_text })
-        }
-        "image" => {
-            let data =
-                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-            let (mime_type, alt) = ("image/png".into(), Some("one pixel".into()));
-            ("Screenshot", json!({ "region": "window" }), Document::Image { mime_type, data: data.into(), alt })
-        }
-        _ => {
-            let title = Some("README.md".into());
-            let text = "# README\n- the first item\n- the second item\n```ts\nexport const answer = 42;\n```".into();
-            ("Read", json!({ "file_path": "README.md" }), Document::Markdown { title, text })
-        }
-    };
-    Tool { documents: vec![document], ..call(id, name, input) }
-}
-
 /// So many characters, as fast as they go.
 fn flood(mut left: usize) {
     for line in 0.. {
@@ -375,28 +357,6 @@ fn flood(mut left: usize) {
         left -= text.len();
         say(&Output::Text(text));
     }
-}
-
-fn commands() -> Vec<Command> {
-    let command = |name: &str, description: &str, hint: Option<&str>| Command {
-        name: name.into(),
-        description: Some(description.into()),
-        hint: hint.map(Into::into),
-    };
-    vec![
-        command("shout", "The prompt back in capitals", Some("<text>")),
-        command("whisper", "The prompt back as it came", None),
-    ]
-}
-
-fn tasks(list: &str) -> Vec<Task> {
-    let status = |index| if index == 0 { TaskStatus::Completed } else { TaskStatus::Pending };
-    let task = |(index, text): (usize, &str)| Task {
-        id: format!("t{}", index + 1),
-        text: text.trim().into(),
-        status: status(index),
-    };
-    list.split(';').enumerate().map(task).collect()
 }
 
 fn say(output: &Output) {

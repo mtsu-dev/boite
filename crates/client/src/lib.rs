@@ -126,7 +126,7 @@ impl Client {
     /// Asks the core for something. The connection may close first: that is a [`Problem`] of its own.
     pub async fn call<M: Method>(&self, params: &M::Params) -> Result<M::Answer, Problem> {
         let (answer, answered) = oneshot::channel();
-        self.send::<M>(params, Asker::Call(answer))?;
+        self.send(M::NAME, to_raw_value(params), Asker::Call(answer))?;
         let Incoming { result, error, .. } = answered.await.map_err(|_| gone())?;
         read::<M>(error.map_or(Ok(result.unwrap_or_default()), Err))
     }
@@ -134,15 +134,15 @@ impl Client {
     /// Asks without waiting: the answer comes among the events, after what it already tells and before what it does
     /// not. A client that keeps a copy of a conversation needs that order.
     pub fn post<M: Method>(&self, params: &M::Params) -> Result<u64, Problem> {
-        self.send::<M>(params, Asker::Post)
+        self.send(M::NAME, to_raw_value(params), Asker::Post)
     }
 
-    fn send<M: Method>(&self, params: &M::Params, asker: Asker) -> Result<u64, Problem> {
-        let strange = |error| strange::<M>(&error);
+    fn send(&self, method: &str, params: serde_json::Result<Box<RawValue>>, asker: Asker) -> Result<u64, Problem> {
+        let strange = |error| strange(method, &error);
         let id = self.waiting.asked.fetch_add(1, Relaxed);
-        let params = to_raw_value(params).map_err(strange)?;
+        let params = params.map_err(strange)?;
         let id_sent = Some(to_raw_value(&id).map_err(strange)?);
-        let request = Request { id: id_sent, method: M::NAME.into(), params: Some(&params), progress: false };
+        let request = Request { id: id_sent, method: method.into(), params: Some(&params), progress: false };
         let request = serde_json::to_string(&request).map_err(strange)?;
         self.waiting.calls.lock().as_mut().ok_or_else(gone)?.insert(id, asker);
         self.frames.send(request).map_err(|_| gone())?;
@@ -154,12 +154,12 @@ fn gone() -> Problem {
     Problem { code: code::UNAVAILABLE, message: "The connection to Boite is closed.".into(), data: None }
 }
 
-fn strange<M: Method>(error: &serde_json::Error) -> Problem {
-    Problem { code: code::INTERNAL, message: format!("{}: {error}", M::NAME), data: None }
+fn strange(method: &str, error: &serde_json::Error) -> Problem {
+    Problem { code: code::INTERNAL, message: format!("{method}: {error}"), data: None }
 }
 
 fn read<M: Method>(answer: Result<Box<RawValue>, Problem>) -> Result<M::Answer, Problem> {
-    serde_json::from_str(answer?.get()).map_err(|error| strange::<M>(&error))
+    serde_json::from_str(answer?.get()).map_err(|error| strange(M::NAME, &error))
 }
 
 impl Waiting {
