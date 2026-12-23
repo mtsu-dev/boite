@@ -1,9 +1,12 @@
 //! The Boites of two people. Each exchange also runs with the Boite that this one takes over from at either end: the
 //! machines of two people do not change on the same day.
 
+mod former;
 mod held;
 mod letters;
+mod mailboxes;
 mod network;
+mod relay;
 
 use crate::{
     core::{Core, Folder},
@@ -99,6 +102,14 @@ impl Person {
             Core::start_with(&folder, env.clone()).await
         };
         Self { folder, core, is_shipped, env }
+    }
+
+    /// Their Boite changes: the new one starts where the other was.
+    async fn renewed(self) -> Self {
+        let Self { folder, core, env, .. } = self;
+        core.stop().await;
+        let core = Core::start_with(&folder, env.clone()).await;
+        Self { folder, core, is_shipped: false, env }
     }
 
     async fn id(&self) -> String {

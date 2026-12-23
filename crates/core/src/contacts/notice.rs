@@ -1,7 +1,7 @@
 //! What the conversation of an agent hears of what it asked a contact.
 
-use super::{answers::bare, dashed, find, requests::Kept};
-use crate::{error::Result, letters, projects, store::Tx, talk, words};
+use super::{answers::bare, find, requests::Kept};
+use crate::{error::Result, letters, projects, store::Tx, talk, team::far::dashed, words};
 use api::{
     contacts::{Decider, Outcome, Outside, Request},
     letters::{Correspondent, Letter, Origin},

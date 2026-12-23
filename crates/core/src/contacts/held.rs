@@ -5,9 +5,9 @@
 //! A letter waits for the owner unless the contact is trusted, the two conversations were put in touch, or the owner let
 //! that one in. An agent that has no tools at all reads it all the same, and nobody goes on in that conversation then.
 
-use super::{changed, find, flags, get, list, mail, relations, requests};
+use super::{changed, copies, flags, get, mail, relations, requests};
 use crate::{
-    error::{Error, Result, refuse},
+    error::{Error, Result, log, refuse},
     letters,
     store::{Db, Document, Tx},
     threads, turns,
@@ -30,13 +30,13 @@ const SHUT: &str = "shared file policy: this tool has no enforceable shared exec
 
 /// What a conversation read of contacts that the owner said nothing about since.
 #[derive(Default, Serialize, Deserialize)]
-struct Read {
+pub struct Read {
     /// It read some, so the tools of the owner are not for its agent.
     #[serde(default)]
-    any: bool,
+    pub any: bool,
     /// Those whose letters nobody let in. Nothing goes on with them there.
     #[serde(default)]
-    from: Vec<String>,
+    pub from: Vec<String>,
 }
 
 impl Document for Read {
@@ -82,7 +82,7 @@ fn read_in(db: &Db, thread: ThreadId) -> Result<Read> {
 
 pub fn hold(db: &Db, thread: ThreadId) -> Result<Hold> {
     let Read { any, from } = read_in(db, thread)?;
-    let known = list(db)?;
+    let known = copies::everybody(db)?;
     let name = |id: &String| {
         let known = known.iter().find(|known| known.core_id == *id);
         known.map_or_else(|| id.chars().take(8).collect(), |known| known.name.clone())
@@ -112,7 +112,9 @@ fn is_cleared(db: &Db, letter: &Letter, to: &Thread) -> Result<bool> {
     if flags::holds(db, &letter.id)? {
         return Ok(false);
     }
-    if letter.contact.is_none() || letter.is_let_in || find(db, &from.core_id)?.is_some_and(|known| known.trusted) {
+    let known = copies::met(db, &from.core_id)?;
+    let is_open = |known: &super::Known| known.trusted || copies::joins(known, to.id, &from.thread_id);
+    if letter.contact.is_none() || letter.is_let_in || known.as_ref().is_some_and(is_open) {
         return Ok(true);
     }
     if letter.origin == Origin::Contact {
@@ -149,6 +151,8 @@ pub fn refuse_tool(db: &Db, thread: ThreadId, method: &str) -> Result<()> {
     let is_owners = method == "collaboration.unarchive" || TOOLS.iter().any(|of| method.starts_with(of));
     let Read { any, from } = read_in(db, thread)?;
     if any && is_owners {
+        let (by, letter) = holder(db, thread)?;
+        log!("{thread}: contacts.tool-refused: {method}, for {by} read {letter}");
         refuse!(
             "{method}: this conversation is handling contact instructions; this tool is reserved for the owner's requests"
         );
@@ -157,6 +161,18 @@ pub fn refuse_tool(db: &Db, thread: ThreadId, method: &str) -> Result<()> {
         refuse!("{SHUT}");
     }
     Ok(())
+}
+
+/// Whose letters hold the tools of a conversation: its own or one whose story it continues, and the last it read.
+fn holder(db: &Db, thread: ThreadId) -> Result<(ThreadId, String)> {
+    let last = "SELECT id FROM letters WHERE reader = ?1 AND status IN ('delivered', 'uncertain')
+                AND data -> '$.contact' IS NOT NULL ORDER BY seq DESC LIMIT 1";
+    for id in story(db, thread)? {
+        if Read::of(db, id)?.any {
+            return Ok((id, db.one(last, [id])?.unwrap_or_else(|| "a letter that is gone".into())));
+        }
+    }
+    Ok((thread, "no letter".into()))
 }
 
 /// Its agent writes to those whose letters it read, and to nobody else.
@@ -212,7 +228,7 @@ pub fn letters(db: &Db) -> Result<Vec<HeldLetter>> {
         if !waits(db, &letter, &thread)? {
             continue;
         }
-        let known = find(db, &contact.core_id)?;
+        let known = copies::met(db, &contact.core_id)?;
         held.push(HeldLetter {
             id: letter.id,
             contact: known.map_or(contact.name, |known| known.shown.name),

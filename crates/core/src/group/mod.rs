@@ -207,6 +207,7 @@ fn keep(tx: &mut Tx, roster: Option<&Roster>) -> Result<()> {
     }
     clients::settle(tx, roster)?;
     mail::settle(tx)?;
+    contacts::copies::settle(tx)?;
     far::settle(tx)?;
     tx.execute("DELETE FROM timers WHERE what LIKE '{\"Visit\":%'", [])?;
     for other in links::machines(tx, app)? {

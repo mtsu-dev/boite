@@ -220,6 +220,13 @@ this one takes over from.
   before they are opened, so a core that ended in between closes them. On the
   local network it is a door of its own that knows these three routes and
   nothing else (`lan.rs`, `Door::Contacts` in `server/`).
+- One machine of a group is linked to a contact, and tells the others of it
+  (`mirror.rs`). Where something of theirs is open to it, they keep a copy
+  (`copies.rs`) and its machine carries what both sides say (`relay.rs`,
+  `through.rs`). Elsewhere they know what it is called and who has it
+  (`elsewhere.rs`): what they write leaves from a mailbox of that machine, and
+  the answers wait there until they are handed on (`route.rs`, `carry.rs`,
+  `mailboxes.rs`).
 
 ## What goes to another machine
 

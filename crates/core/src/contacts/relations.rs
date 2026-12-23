@@ -1,11 +1,10 @@
 //! Two conversations in touch: one here, one of a contact. Each writes to the other for as long as it lasts, whatever
 //! is opened. Nothing but letters goes between them, and whoever ends it tells the other side.
 
-use super::{Known, call, face, reach};
+use super::{Known, call, own_face, reach};
 use crate::{
     App,
     error::{Error, Result, refuse},
-    group,
     store::{Db, Tx},
     team::far::dashed,
     token,
@@ -22,9 +21,9 @@ use std::{
     collections::{BTreeMap, HashSet},
 };
 
-const DOCUMENT: &str = "contacts:relations";
+pub const DOCUMENT: &str = "contacts:relations";
 /// Those that ended here and that the contact has yet to hear of, by contact.
-const ENDED: &str = "contacts:relations-ended";
+pub const ENDED: &str = "contacts:relations-ended";
 /// How many there are with one contact at most.
 const MOST: usize = 64;
 
@@ -133,7 +132,7 @@ pub fn told(tx: &mut Tx, contact: &str, id: &str) -> Result<()> {
 
 /// The owner ends one.
 pub fn cut(tx: &mut Tx, IdParams { id }: IdParams) -> Result<Done> {
-    let own = face(tx)?.unwrap_or_else(group::own_name);
+    let own = own_face(tx)?;
     if end(tx, &format!("Relation ended by {own}"), Says::So, |one| one.id == id)? {
         return Ok(DONE);
     }

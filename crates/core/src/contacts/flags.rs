@@ -2,10 +2,10 @@
 //! command that destroys something, or is written to turn an agent away from its owner waits until the owner says so.
 //! What is looked for is a list: no model reads the letter.
 
-use super::{face, relations};
+use super::{own_face, relations};
 use crate::{
     error::{Result, refuse},
-    group, letters,
+    letters,
     store::{Db, Tx},
     token,
 };
@@ -16,7 +16,7 @@ use api::{
 use regex::Regex;
 use std::{cmp::Reverse, sync::LazyLock};
 
-const DOCUMENT: &str = "contacts:flags";
+pub const DOCUMENT: &str = "contacts:flags";
 /// How many are open at most. None of them is ever dropped: its letter would wait for ever.
 const OPEN: usize = 200;
 
@@ -181,7 +181,7 @@ pub fn check(tx: &mut Tx, letter: &Letter, contact: &Outside) -> Result<()> {
     };
     let mut flags = all(tx)?;
     if flags.iter().filter(|flag| is_open(flag)).count() >= OPEN {
-        let owner = face(tx)?.unwrap_or_else(group::own_name);
+        let owner = own_face(tx)?;
         refuse!("letter: refused, {OPEN} flagged letters already wait for {owner}'s decision; retry later");
     }
     let relation = relations::between(tx, &contact.core_id, &letter.to.thread_id, &from.thread_id)?;
@@ -225,7 +225,7 @@ pub fn decided(tx: &mut Tx, letter: &str, is_let_in: bool) -> Result<()> {
 /// The contact reaches nothing here any more: what it wrote that waited goes back.
 pub fn cut(tx: &mut Tx, contact: &str) -> Result<()> {
     let cut = decide(tx, Verdict::Cut, |flag| flag.core_id == contact)?;
-    let owner = face(tx)?.unwrap_or_else(group::own_name);
+    let owner = own_face(tx)?;
     for id in cut.into_iter().filter_map(|flag| flag.letter_id) {
         if let Some(letter) = letters::find(tx, &id)?.filter(|letter| letter.status == LetterStatus::Received) {
             letters::reject(tx, &letter, &format!("Access cut by {owner}'s Operator"))?;

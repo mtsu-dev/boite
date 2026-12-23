@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     App,
+    contacts::{self, mirror},
     error::{Error, Result, log, refuse},
     moves,
     store::{Db, Tx},
@@ -112,7 +113,9 @@ async fn tell(app: &'static App, member: &Member) -> Result<()> {
         }
     }
     let moved = moves::confirm(app, member).await;
-    let asked = mail::hand_over(app, member).await?;
+    mirror::tell(app, member).await?;
+    let mut asked = mail::hand_over(app, member).await?;
+    asked.extend(contacts::hand_over(app, member).await?);
     far::news::hand_over(app, member).await?;
     moved?;
     app.write(|tx| match again(tx, id, &asked)? {
@@ -125,11 +128,12 @@ async fn tell(app: &'static App, member: &Member) -> Result<()> {
 
 /// When a machine is to be visited again, if something still waits for it after the letters that were `asked` about.
 fn again(tx: &Tx, id: &str, asked: &HashSet<String>) -> Result<Option<Time>> {
-    if moves::waits(tx, id)? {
+    if moves::waits(tx, id)? || mirror::waits(tx, id)? {
         return Ok(Some(tx.now));
     }
     let news = far::news::again(tx, tx.now, id)?;
-    Ok(mail::again(tx, id, asked)?.into_iter().chain(news).min())
+    let contacts = contacts::again(tx, id, asked)?;
+    Ok([mail::again(tx, id, asked)?, news, contacts].into_iter().flatten().min())
 }
 
 /// Adds what another machine knows. Gives the list as it is then, or none if it takes this machine out.

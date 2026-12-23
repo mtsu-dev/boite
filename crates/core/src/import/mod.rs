@@ -14,6 +14,7 @@
 mod archive;
 mod beside;
 mod coming;
+mod contacts;
 mod disk;
 pub mod keeper;
 mod lists;
@@ -144,6 +145,7 @@ impl Old {
         old.plugins()?;
         if mode != Mode::Trial {
             old.group()?;
+            old.contacts()?;
         }
         old.servers()?;
         speech::take_over(app, &old.folder)?;
