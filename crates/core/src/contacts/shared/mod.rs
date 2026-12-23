@@ -20,7 +20,7 @@ mod watch;
 mod work;
 
 pub use agents::{
-    ELSEWHERE, address, admit, directory, has_one, is_over, parted, read, refuse_plain, search, sender, still,
+    ELSEWHERE, address, admit, belongs, directory, has_one, is_over, parted, read, refuse_plain, search, sender, still,
 };
 pub use closed::{Side, bound, caught, check_files, may_call, refuse_pieces, strayed};
 pub use former::{Former, take_over};

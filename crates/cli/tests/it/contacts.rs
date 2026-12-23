@@ -3,6 +3,7 @@
 
 mod chats;
 mod closed;
+mod doors;
 mod former;
 mod held;
 mod holders;

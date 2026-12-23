@@ -1,7 +1,7 @@
 //! The link that somebody comes in with: `boite://contact#`, then who invites and where they answer. Its token is good
 //! once, for a day, and only what it hashes to is kept.
 
-use super::{Card, Known, MOST, card, check, funnel, lan, list, shares};
+use super::{Card, Known, MOST, card, check, funnel, lan, list, shares, state::own_since};
 use crate::{
     App,
     devices::tailscale,
@@ -94,7 +94,7 @@ pub async fn make(Ctx { app, .. }: Ctx, InviteParams { share, internet, lan }: I
         return written(app, &url, Share::None, Via::Lan);
     }
     // Not what was heard a minute ago: whoever invites again may have just connected Tailscale.
-    let (own, share) = (tailscale::own(app).await, share.unwrap_or(true));
+    let (own, share) = (own_since(app, Duration::ZERO).await, share.unwrap_or(true));
     let url = own_url(app, &own, share)?;
     let share = if share { shares::share(app, own.address).await } else { Share::None };
     written(app, &url, share, Via::Tailnet)

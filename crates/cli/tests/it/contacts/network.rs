@@ -1,7 +1,7 @@
 //! The ways in that an owner opens for others: a share in Tailscale, three routes on the internet, and a door on the
 //! local network.
 
-use super::{NEAR, Person, rewritten, said};
+use super::{NEAR, Person, meet, rewritten, said};
 use crate::{
     core::{Core, Folder, soon},
     group::AsItIs,
@@ -110,6 +110,35 @@ async fn somebody_of_another_network_comes_in_by_three_routes_that_close_again()
     let why = ada.core.refused::<Invite>(json!({ "internet": true })).await.message;
     assert_eq!(why, "contacts.invite: Tailscale is not connected on this machine; sign in, then invite again");
     assert_eq!(ada.routes(), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_route_that_could_not_be_closed_is_closed_later() {
+    let site = internet().await;
+    let ada = Person::on(&site, "Ada", NAMED).await;
+    ada.core.ask::<Invite>(json!({ "internet": true })).await;
+    let program = ada.folder.path().join(if cfg!(windows) { "tailscale.cmd" } else { "tailscale" });
+    let works = fs::read(&program).unwrap();
+    let fails =
+        if cfg!(windows) { "@type nul > \"%~dpn0.tried\" & exit /b 1\r\n" } else { "touch \"$0.tried\"; exit 1\n" };
+    fs::write(&program, fails).unwrap();
+    assert_eq!(ada.core.call::<CancelInvites>(Empty {}).await.cancelled, 1);
+    soon("it is tried", async || program.with_extension("tried").exists()).await;
+    let (open, before) = (ada.routes(), routes_to(&ada.core));
+    assert_eq!(open, before);
+    let ada = ada.away(async { fs::write(&program, works).unwrap() }).await;
+    soon("nothing is left open", async || ada.routes().is_empty()).await;
+}
+
+/// Ada's machine gets another name. Bob, who calls it by the one before, hears of that while he still can.
+#[tokio::test]
+async fn one_who_calls_hears_of_another_name() {
+    let (ada, mut bob) = (Person::new("Ada").await, Person::new("Bob").await);
+    let (ada, [ada_id, _]) = meet(ada, &mut bob).await;
+    fs::write(ada.folder.path().join("tailscale.status"), NAMED).unwrap();
+    let (ada, _) = ada.invite().await;
+    let url = ada.core.url.replace("127.0.0.1", "box.tail0.ts.net");
+    bob.until(&ada_id, |one| one["url"] == *url).await;
 }
 
 #[tokio::test]

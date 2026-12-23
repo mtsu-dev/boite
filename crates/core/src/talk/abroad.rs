@@ -53,9 +53,11 @@ pub fn refusal(db: &Db, thread: &Thread, machine: &str) -> Result<Option<&'stati
     })
 }
 
-/// The same for what goes from here, which the owner of this machine allows or not.
+/// The same for what goes from here, which the owner of this machine allows or not. Two projects that belong together
+/// have their own rule: the setting keeps no conversation of the one from the contact that has the other.
 pub fn held(db: &Db, thread: &Thread, machine: &str) -> Result<Option<&'static str>> {
     match reach(db, thread.id)? {
+        _ if contacts::belongs(db, thread.id, machine)? => refusal(db, thread, machine),
         Reach::Project => Ok(Some(out_of_reach!("project", "another machine", "group"))),
         Reach::Machine => Ok(Some(out_of_reach!("machine", "another machine", "group"))),
         Reach::Group => refusal(db, thread, machine),
@@ -125,9 +127,9 @@ fn left<T>(found: Vec<(Member, T)>, still: &[Member]) -> impl Iterator<Item = (M
 }
 
 pub async fn directory(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<Directory> {
-    let (mut agents, machines, own) = app.read(|view| {
+    let (machines, own) = app.read(|view| {
         let own = (view.get::<Thread>(thread_id)?.archived, config(view, thread_id)?);
-        Ok((directory::reachable(view, thread_id)?, reached(view, thread_id)?, own))
+        Ok((reached(view, thread_id)?, own))
     })?;
     if own.0 || own.1.mode == Mode::Off {
         return Ok(Directory { agents: vec![], unavailable: vec![] });
@@ -135,7 +137,9 @@ pub async fn directory(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadP
     let asked = everywhere::<ask::Directory>(app, machines, Empty {});
     let ((found, mut unavailable), others) = tokio::join!(asked, contacts::directory(app, thread_id));
     let others = others?;
-    let (still, may) = app.read(|view| still(view, thread_id, own.1.remote))?;
+    // The others took their time: those here are the ones of now.
+    let ((still, may), mut agents) =
+        app.read(|view| Ok((still(view, thread_id, own.1.remote)?, directory::reachable(view, thread_id)?)))?;
     agents.extend(left(found, &still).flat_map(|(from, all)| all.into_iter().map(move |one| theirs(&from, one))));
     agents.extend(others.0.into_iter().filter(may));
     unavailable.extend(others.1);
@@ -145,11 +149,9 @@ pub async fn directory(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadP
 
 pub async fn search(Ctx { app, .. }: Ctx, SearchParams { thread_id, query }: SearchParams) -> Result<Matches> {
     let words = directory::words(&query)?;
-    let (mut matches, machines, own) = app.read(|view| {
+    let (machines, own) = app.read(|view| {
         let own = (view.get::<Thread>(thread_id)?.archived, config(view, thread_id)?);
-        let reachable = directory::reachable(view, thread_id)?;
-        let found = directory::find(view, reachable, &words, &directory::Chat::Open)?;
-        Ok((found, reached(view, thread_id)?, own))
+        Ok((reached(view, thread_id)?, own))
     })?;
     if own.0 || own.1.mode == Mode::Off {
         return Ok(Matches { matches: vec![], unavailable: vec![] });
@@ -157,7 +159,10 @@ pub async fn search(Ctx { app, .. }: Ctx, SearchParams { thread_id, query }: Sea
     let asked = everywhere::<ask::Search>(app, machines, Words { words: words.clone() });
     let ((found, mut unavailable), others) = tokio::join!(asked, contacts::search(app, thread_id, &words));
     let others = others?;
-    let (still, may) = app.read(|view| still(view, thread_id, own.1.remote))?;
+    let ((still, may), mut matches) = app.read(|view| {
+        let still = still(view, thread_id, own.1.remote)?;
+        Ok((still, directory::find(view, directory::reachable(view, thread_id)?, &words, &directory::Chat::Open)?))
+    })?;
     matches.iter_mut().for_each(|Match { contact, .. }| name_us(app, &mut contact.core_id, &mut contact.machine));
     for (from, all) in left(found, &still) {
         matches.extend(all.into_iter().map(|one| Match { contact: theirs(&from, one.contact), ..one }));
