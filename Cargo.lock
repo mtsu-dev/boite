@@ -636,6 +636,7 @@ dependencies = [
  "base64",
  "bytes",
  "getrandom 0.4.4",
+ "libloading",
  "rustix 1.1.6",
  "serde",
  "serde_json",

@@ -71,6 +71,8 @@ fn main() -> ExitCode {
             agents::echo::run();
             Ok(())
         }
+        // What the core starts to listen to a dictation.
+        ["speech", library, model, voice, threads] => host::speech::run(library, model, voice, threads),
         // What the core starts to have a hidden desktop on Windows, and each program on it.
         ["desktop-hold", name] => host::desktop::hold(name),
         ["desktop-run", name, program, ref args @ ..] => match host::desktop::run(name, program, args) {
