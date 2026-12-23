@@ -153,6 +153,8 @@ async fn a_prompt_that_cannot_wait_takes_the_place_of_what_runs() {
     core.queue(&input, &[]).await;
     assert_eq!(core.next_finished().await.status, TurnStatus::Done);
     assert_eq!(core.said(thread).await, ["/busy No room.", "Now"]);
+    let talk = core.ask::<api::talk::Get>(json!({ "threadId": thread })).await;
+    assert!(!talk.config.paused, "a person wrote since that stop: letters wake the agent again");
     core.stop().await;
 }
 

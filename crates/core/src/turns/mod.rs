@@ -169,6 +169,7 @@ pub fn start_with(tx: &mut Tx, asked: StartParams, typed: &str, from: Option<Sen
 
 /// A prompt that waited becomes a turn, which runs on [what it was written for](picked).
 pub fn say_on(tx: &mut Tx, asked: StartParams, choice: Option<&Choice>, from: Option<SentFrom>) -> Result<Turn> {
+    talk::resumed(tx, asked.thread_id)?;
     let typed = asked.prompt.clone();
     say_as(tx, asked, &typed, choice, from)
 }
