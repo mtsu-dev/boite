@@ -284,7 +284,9 @@ async fn a_draft_that_is_sent_becomes_a_conversation() {
     let began = core.hear::<threads::Updated>(|threads::Updated(row)| row.read().unwrap().id != thread.id).await;
     let began: Thread = began.0.read().unwrap();
     assert_eq!((json!(began.permission_mode), began.project_id), (json!("plan"), thread.project_id));
-    assert_eq!((&*began.title, core.said(began.id).await), ("Begin", vec!["Begin\n\nThen this".to_string()]));
+    core.queue(&key(Section::Inputs, began.id), &[]).await;
+    let said = ["Begin", "Then this"].map(String::from);
+    assert_eq!((&*began.title, core.said(began.id).await), ("Begin", said.to_vec()), "the first makes it, alone");
 
     // One that the core had yet to begin when it stopped.
     core.crash().await;

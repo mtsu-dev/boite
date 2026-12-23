@@ -2,7 +2,7 @@
 
 use super::{
     find, key_of, private,
-    queue::{choice, head, hold, is_put_away, leave},
+    queue::{choice, head, hold, is_put_away, leave, request},
     save,
 };
 use crate::{
@@ -86,7 +86,12 @@ fn hand_over(tx: &mut Tx, draft: Key, sent: &str, thread: ThreadId) -> Result<()
     else {
         refuse!("This draft was sent, or taken back, in the meantime.");
     };
-    let queued = std::mem::take(&mut value.input.queued);
+    let mut queued = std::mem::take(&mut value.input.queued);
+    // The first makes the conversation, and is said alone in it.
+    if let Some(first) = queued.first_mut() {
+        let new = request(first.id.clone(), first.choice.clone(), tx.now);
+        first.request.get_or_insert(new);
+    }
     let input = Input { queued, ..Input::default() };
     let moved = Value { input, draft: None, choice: value.choice.clone(), more: Default::default() };
     let points = !references::kept(&value.input.more).is_empty();
