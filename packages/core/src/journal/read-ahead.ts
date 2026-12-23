@@ -37,7 +37,7 @@ export interface ReadAheadOptions {
 
 const IDLE_MS = 15_000;
 const WAIT_MS = 60_000;
-/** How long `close` waits for the read under way to let go of the file. */
+/** How long `close` waits in all for the read under way to let go of the file. */
 const CLOSE_WAIT_MS = 1_000;
 
 /**
@@ -49,6 +49,7 @@ const SOURCE = `import { Database } from 'bun:sqlite';
 onmessage = ({ data: { id, file, sql, params, state } }) => {
   let db, statement, reply;
   try {
+    if (id < Atomics.load(state, 1)) throw new Error('given up before its turn');
     db = new Database(file, { readonly: true });
     db.run('PRAGMA temp_store = MEMORY');
     statement = db.prepare(sql);
@@ -65,7 +66,7 @@ onmessage = ({ data: { id, file, sql, params, state } }) => {
 };`;
 
 let sourceUrl: string | undefined;
-function startWorker(): AheadWorker {
+export function startWorker(): AheadWorker {
   sourceUrl ??= URL.createObjectURL(new Blob([SOURCE], { type: 'application/javascript' }));
   return new Worker(sourceUrl) as unknown as AheadWorker;
 }
@@ -77,11 +78,17 @@ export class ReadAhead {
   readonly #waitMs: number;
   readonly #makeWorker: () => AheadWorker;
   readonly #waiting = new Map<number, (rows: unknown[] | null) => void>();
-  /** The reads sent and not over: a connection may be open while it is not 0. */
-  readonly #state = new Int32Array(new SharedArrayBuffer(4));
+  /**
+   * Shared with the Worker. First the reads sent and not over: a connection may
+   * be open while it is not 0. Then the first read still wanted: the Worker
+   * passes over the ones before it.
+   */
+  readonly #state = new Int32Array(new SharedArrayBuffer(8));
   #worker: AheadWorker | null = null;
   #idle: ReturnType<typeof setTimeout> | undefined;
   #next = 0;
+  /** The read that ran out of time, until the Worker is done with it. */
+  #late: number | null = null;
   /** Set once the Worker failed, or at close: every read is then left to the caller. */
   #off = false;
 
@@ -100,15 +107,16 @@ export class ReadAhead {
   /**
    * The rows of `sql`, read by the Worker one request after the other, or null
    * when it could not: the caller then reads without it. Never rejects. The
-   * journal may have closed or changed by the time it answers.
+   * journal may have closed or changed by the time it answers. While a read
+   * past its time still holds the Worker, every other one is null at once.
    */
   rows<T>(sql: string, ...params: SQLQueryBindings[]): Promise<T[] | null> {
     const file = this.#file;
-    if (file === null || this.#off) return Promise.resolve(null);
+    if (file === null || this.#off || this.#late !== null) return Promise.resolve(null);
     clearTimeout(this.#idle);
     const id = this.#next++;
     return new Promise(resolve => {
-      const late = setTimeout(() => this.#answer(id, null), this.#waitMs);
+      const late = setTimeout(() => this.#giveUp(id), this.#waitMs);
       late.unref?.();
       this.#waiting.set(id, rows => { clearTimeout(late); resolve(rows as T[] | null); });
       try {
@@ -122,13 +130,21 @@ export class ReadAhead {
   }
 
   close(): void {
-    if (this.#worker !== null && Atomics.load(this.#state, 0) > 0) Atomics.wait(this.#state, 0, Atomics.load(this.#state, 0), CLOSE_WAIT_MS);
+    // The read under way ends, and the Worker passes over those behind it.
+    Atomics.store(this.#state, 1, this.#next);
+    const until = performance.now() + CLOSE_WAIT_MS;
+    while (this.#worker !== null) {
+      const open = Atomics.load(this.#state, 0), left = until - performance.now();
+      if (open === 0 || left <= 0) break;
+      Atomics.wait(this.#state, 0, open, left);
+    }
     this.#end();
   }
 
   #start(): AheadWorker {
     const worker = this.#makeWorker();
     worker.onmessage = ({ data }) => {
+      if (data.id === this.#late) this.#late = null;
       // A read SQLite refused (a busy file) is the caller's to make: the next one may pass.
       this.#answer(data.id, 'error' in data ? null : data.rows);
       if (this.#waiting.size === 0) this.#armIdle();
@@ -146,6 +162,16 @@ export class ReadAhead {
     const answer = this.#waiting.get(id);
     this.#waiting.delete(id);
     answer?.(rows);
+  }
+
+  /**
+   * `id` ran out of time. The Worker cannot stop inside a read, so it keeps the
+   * connection until that one ends, and nobody waits behind it meanwhile.
+   */
+  #giveUp(id: number): void {
+    this.#late = id;
+    Atomics.store(this.#state, 1, this.#next);
+    for (const waiting of this.#waiting.keys()) this.#answer(waiting, null);
   }
 
   #armIdle(): void {

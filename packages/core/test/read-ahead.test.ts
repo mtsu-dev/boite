@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { Message } from '@boite/contracts';
 import { Journal } from '../src/journal.ts';
 import { moveInlineValues } from '../src/journal/part-blobs.ts';
-import { ReadAhead, type AheadRequest, type AheadWorker } from '../src/journal/read-ahead.ts';
+import { ReadAhead, startWorker, type AheadReply, type AheadRequest, type AheadWorker } from '../src/journal/read-ahead.ts';
 
 let dir: string, file: string, journal: Journal;
 beforeEach(() => {
@@ -84,6 +84,70 @@ test('a Worker that fails is reported once, and one that is late or idle holds n
   expect(errors).toEqual(['journal read-ahead worker unavailable, reading on the main thread: no thread left']);
   ahead.close();
   patient.close();
+});
+
+test('a read past its time holds nobody behind it, and the reads after its end are served again', async () => {
+  const worker = new HandWorker();
+  const ahead = new ReadAhead(file, () => {}, { waitMs: 400, worker: () => worker });
+  const first = ahead.rows('SELECT 1');
+  await Bun.sleep(200);
+  let second: unknown = 'waiting';
+  void ahead.rows('SELECT 2').then(rows => { second = rows; });
+  expect(await first).toBeNull();
+  await Promise.resolve();
+  // Sent 200 ms later, its own time was not over.
+  expect(second).toBeNull();
+  // The Worker is still inside the first one: the next read is not even sent.
+  expect(await ahead.rows('SELECT 3')).toBeNull();
+  expect(worker.requests.map(request => request.sql)).toEqual(['SELECT 1', 'SELECT 2']);
+
+  worker.answer([{ late: 1 }]);
+  const third = ahead.rows('SELECT 4');
+  expect(worker.requests.map(request => request.sql)).toEqual(['SELECT 2', 'SELECT 4']);
+  worker.answer([{ late: 2 }]);
+  worker.answer([{ own: 4 }]);
+  expect(await third).toEqual([{ own: 4 }]);
+  ahead.close();
+});
+
+test('the Worker passes over the reads given up before their turn', async () => {
+  const replies: AheadReply[] = [], both = Promise.withResolvers<void>();
+  const ahead = new ReadAhead(file, () => {}, { waitMs: 1, worker: () => {
+    const worker = startWorker();
+    (worker as unknown as Worker).addEventListener('message', event => { if (replies.push(event.data as AheadReply) === 2) both.resolve(); });
+    return worker;
+  } });
+  try {
+    const slow = ahead.rows('WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 2000000) SELECT count(*) AS n FROM c');
+    const behind = ahead.rows('SELECT 1 AS n');
+    expect(await slow).toBeNull();
+    expect(await behind).toBeNull();
+    await both.promise;
+    expect(replies[1]).toEqual({ id: 1, error: 'given up before its turn' });
+  } finally { ahead.close(); }
+});
+
+test('close waits until no read is under way, not for the first one to end', async () => {
+  const worker = new HandWorker();
+  const ahead = new ReadAhead(file, () => {}, { worker: () => worker });
+  void ahead.rows('SELECT 1');
+  void ahead.rows('SELECT 2');
+  const { state } = worker.requests[0]!;
+  // Another thread ends the two reads 50 ms apart, as the Worker does while the event loop waits in `close`.
+  const url = URL.createObjectURL(new Blob([`onmessage = ({ data: state }) => {
+    postMessage('ready');
+    while (Atomics.wait(state, 1, 0, 5) === 'timed-out') { /* close is not called yet */ }
+    for (let n = 0; n < 2; n++) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); Atomics.sub(state, 0, 1); Atomics.notify(state, 0); }
+  };`], { type: 'application/javascript' }));
+  const other = new Worker(url), ready = Promise.withResolvers<void>();
+  other.onmessage = () => ready.resolve();
+  try {
+    other.postMessage(state);
+    await ready.promise;
+    ahead.close();
+    expect(Atomics.load(state, 0)).toBe(0);
+    expect(worker.ended).toBe(true);
+  } finally { other.terminate(); URL.revokeObjectURL(url); }
 });
 
 /** Notes what the Worker is asked for among the work of the event loop, and answers through `reads`. */
