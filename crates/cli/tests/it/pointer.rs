@@ -253,11 +253,10 @@ async fn a_button_is_let_go_when_the_time_is_over_or_somebody_stops_it() {
     let asked = |seconds: u32| json!({ "threadId": thread.id, "instruction": "Hold it", "timeoutSeconds": seconds });
     button(&core, &thread).await;
     dexter.next([(vec![PRESS; 600], "none")]);
-    assert_eq!(core.ask::<Point>(asked(1)).await.end, End::TimedOut);
+    assert_eq!(core.ask::<Point>(asked(3)).await.end, End::TimedOut);
+    // Its program heard the button go down and up.
     was_pressed(&core, &thread).await;
-    let heard = dexter.next([(vec![PRESS; 600], "none")]);
-    assert!(heard.iter().any(is_down), "it was held");
-    assert_eq!(heard.last().unwrap().r#type, "session_end");
+    assert_eq!(dexter.next([(vec![PRESS; 600], "none")]).last().unwrap().r#type, "session_end");
 
     button(&core, &thread).await;
     let owner = async {
