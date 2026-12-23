@@ -76,12 +76,6 @@ fn chosen(thread: Thread) -> Choice {
     Choice { provider_id, account_id, permission_mode, model, effort, speed: Some(speed) }
 }
 
-/// Whether a prompt waits that did not before.
-pub fn is_longer(before: Option<&Value>, value: &Value) -> bool {
-    let known = |id: &str| before.is_some_and(|before| before.input.queued.iter().any(|item| item.id == id));
-    value.input.queued.iter().any(|item| !known(&item.id))
-}
-
 /// A person wants the first prompt to go as it is, if it still is the one they saw.
 pub fn insist(value: &mut Value, seen: Option<&str>) -> bool {
     let Some(first) = value.input.queued.first_mut() else { return false };
@@ -101,11 +95,16 @@ pub fn insist(value: &mut Value, seen: Option<&str>) -> bool {
 /// A conversation is free: its next prompts leave, unless they could only fail one after the other.
 pub fn next(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let Some(row) = tx.find::<Thread>(thread)?.filter(|row| !is_held(row)) else { return Ok(()) };
-    if row.recovery.is_some_and(|recovery| recovery.kind == RecoveryKind::UsageLimit) {
-        return hold(tx, key_of(thread), "The usage limit of this account was reached. Send it again once it is back.");
-    }
     let record = find(tx, key_of(thread))?;
     let account = head(record.value.as_ref()).and_then(choice).map_or(row.account_id, |choice| choice.account_id);
+    let limit = row.recovery.filter(|recovery| recovery.kind == RecoveryKind::UsageLimit);
+    if limit
+        .map(|limit| tx.get::<Turn>(limit.turn_id))
+        .transpose()?
+        .is_some_and(|turn| turn.execution.account_id == account)
+    {
+        return hold(tx, key_of(thread), "The usage limit of this account was reached. Send it again once it is back.");
+    }
     if tx.find::<Account>(account)?.is_some_and(|account| account.status == AccountStatus::Unauthenticated) {
         return hold(tx, key_of(thread), "This account is signed out. Sign in again, then send it.");
     }
