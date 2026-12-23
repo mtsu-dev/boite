@@ -23,7 +23,7 @@ use api::{
     AccountId, Json, Time,
     accounts::Account,
     installs::CatalogsDropped,
-    providers::{Catalog, Model, ProbeParams, Probed},
+    providers::{Catalog, Model, ProbeParams, Probed, resolve},
     threads::{PermissionMode, Thread},
 };
 use kept::Kept;
@@ -84,7 +84,10 @@ pub fn are_fixed(provider: &Provider) -> bool {
 pub fn check(db: &Tx, thread: &Thread, model: Option<&str>, effort: Option<&str>) -> Result<()> {
     let provider = db.app.providers.get(&thread.provider_id)?;
     let Some(listed) = offered(db, &provider, thread.account_id)? else { return Ok(()) };
-    let found = listed.iter().find(|one| model.map_or(one.default, |model| one.id == model));
+    let found = match model {
+        Some(model) => resolve(&listed, model).map(|(found, _)| found),
+        None => listed.iter().find(|one| one.default),
+    };
     if found.is_none() && model.is_some() {
         refuse!("the provider does not offer this model");
     }
