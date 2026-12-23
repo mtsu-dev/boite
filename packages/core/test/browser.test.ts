@@ -147,6 +147,23 @@ real('a background tab woken from sleep draws again: its screenshot answers', as
   expect(performance.now() - started).toBeLessThan(10_000);
 }, 150_000);
 
+real('a tab another one passed in front of is captured and recorded like the one in front', async () => {
+  const { harness, agent, threadId } = browserFixture;
+  harness.core.browser.sleepAfterMs = 600_000;
+  const command = (tabId: string, action: BrowserAction) => agent.call('browser.command', { threadId, tabId, action });
+  const behind = (await agent.call('browser.command', { threadId, action: { kind: 'open', url: url() } })).tabId!;
+  const front = (await agent.call('browser.command', { threadId, action: { kind: 'open', url: url('/shop') } })).tabId!;
+  // Before the fix a capture of the tab behind waited 30 s, then a second one was made: the captures are counted, not timed.
+  const sent = spyOn(Cdp.prototype, 'send');
+  try {
+    for (const tabId of [behind, front, behind, front, behind, front]) await command(tabId, { kind: 'screenshot' });
+    expect(sent.mock.calls.filter(([method]) => method === 'Page.captureScreenshot')).toHaveLength(6);
+  } finally { sent.mockRestore(); }
+  // A recording starts from one capture and has no second: it failed after those 30 s.
+  await command(behind, { kind: 'recording-start' });
+  expect(await command(behind, { kind: 'recording-stop' })).toMatchObject({ tabId: behind, recording: { mime: 'video/mp4' } });
+}, 150_000);
+
 real('a tab whose renderer was killed loads its page again for the next viewer or command', async () => {
   const { harness, owner, agent, threadId } = browserFixture;
   harness.core.browser.sleepAfterMs = 300;
