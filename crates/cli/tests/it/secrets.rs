@@ -13,7 +13,7 @@ use api::{
         CardStatus, Held, HeldChanged, List, Listed, Pending, Protected, Requested, Resolved, SecretRef, SecretRequest,
     },
     terminals::{self, OpenParams, Printed, RunParams},
-    threads::{AboutParams, Archive, ArchiveParams, Subscribe, ThreadParams},
+    threads::{AboutParams, Archive, ArchiveParams, Subscribe, SubscribeParams},
     turns,
 };
 use client::Client;
@@ -126,7 +126,7 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
     let (witness, mut heard) = core.another().await;
-    witness.call::<Subscribe>(&ThreadParams { thread_id: thread }).await.unwrap();
+    witness.call::<Subscribe>(&SubscribeParams { thread_id: thread, channels: None }).await.unwrap();
 
     let turn = core.prompt(thread, "/run sh script").await;
     let card = give(&mut core, KEY, "turn").await;

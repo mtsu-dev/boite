@@ -6,7 +6,7 @@ use crate::{
     ask,
     boite::{Boite, Said},
     browser, council, delegate, design, desktop, logs, mochi, place, projects, pulls, report, resident, secrets,
-    settings, show, talk, threads, todos, view, window, workflow,
+    settings, show, state, talk, threads, todos, transcripts, view, window, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{ThreadId, agent::env as names};
@@ -179,6 +179,10 @@ const COMMANDS: &[Command] = commands! {
     "incidents resolve" "<n> --why <text>" ["--why" "--project"] report::resolve, "it is over: what was done or found";
     "incidents reopen" "<n> --why <text>" ["--why" "--project"] report::reopen, "it is not over: why";
     "incidents note" "<n> --why <text>" ["--why" "--project"] report::note, "add a note";
+    "transcripts" "[list] [--query <words>] [--limit <n>]" ["--query" "--limit"] transcripts::list, "the old conversations that were packed, the last to move first";
+    "transcripts failures" "[conversation] [--query <words>] [--limit <n>]" ["--query" "--limit"] transcripts::failures, "what went wrong in them: failed tools, turns and requests, with the line to read from";
+    "transcripts read" "<conversation> [--session <id>] [--after <line>] [--kinds <a,b>] [--query <words>] [--limit <n>]"
+        ["--session" "--after" "--kinds" "--query" "--limit"] transcripts::read, "their records, one JSON a line, each with its number";
     "mochi memory" "[--domain <notebook>]" ["--domain"] mochi::memory, "your memory and the names of your notebooks, or one of them";
     "mochi remember" "<fact> [--domain <notebook>] [--about <subject>] [--section <title>] [--replace <start of a line>]"
         ["--domain" "--about" "--section" "--replace"] mochi::remember, "note a fact in your memory, or in a notebook";
@@ -196,6 +200,12 @@ const COMMANDS: &[Command] = commands! {
     "mochi trigger" "<json>" [] mochi::triggers::save, "make a trigger (name, prompt, source, enabled, cooldownSeconds), or change the fields given of the one whose id is given";
     "mochi untrigger" "<trigger-id>" [] mochi::triggers::remove, "remove a trigger";
     "mochi trigger-test" "<trigger-id>" [] mochi::triggers::test, "wake you once with a sample event";
+    "mochi mail" "[list|help]" [] mochi::mail::list, "your mailboxes: id, Gmail connector, status, the mails set aside and those that Google withholds";
+    "mochi mail models" "" [] mochi::mail::models, "the models that may sort your mail, the small ones first";
+    "mochi mail plan" "<json>" [] mochi::mail::plan, "ask the user for a Mail trigger, on a card that says what you make: name, prompt, filter (all or no-bulk), cooldownSeconds, triage ({providerId,accountId,model} of mail models)";
+    "mochi mail client" "<mailbox-id> [<download-id>]" [] mochi::mail::client, "after a Go that creates the client: the redirect address to register on it, or with the file that the browser downloaded, hand it to Boite, which reads and deletes it";
+    "mochi mail connect" "<mailbox-id>" [] mochi::mail::connect, "ask the user to sign in on the page of Google; connected at once when the plan showed that somebody is";
+    "mochi mail disconnect" "<mailbox-id>" [] mochi::mail::disconnect, "stop reading a mailbox; its Gmail connector stays signed in, which MCP Servers undoes";
     "mochi checkpoints" "[routine-id]" [] mochi::checkpoints, "what your routines run apart left at their last run, or one of them";
     "mochi tidy" "" [] mochi::tidy, "what the last nights did to your memory";
     "mochi tidy undo" "[time] [--force]" ["--force"] mochi::undo_tidy, "put the files of one night back as they were";
@@ -205,7 +215,7 @@ const COMMANDS: &[Command] = commands! {
     "mochi new-session" "[--note <what to carry over>]" ["--note"] mochi::new_session, "start a fresh conversation once this turn ends";
     "settings mochi create" "<name> [--domain <what for>] [--instructions <text>] [--model <provider/model>] [--effort <level>]"
         ["--domain" "--instructions" "--model" "--effort"] mochi::create, "ask the user to create a mochi";
-    "state" "[version|inbox]" [] place::state, "what the user sees in Boite, read-only";
+    "state" "[settings [page|key]|limits|machines|updates|inbox|tasks|version|route]" [] state::read, "what the user sees in Boite, read-only";
 };
 
 /// The families whose help is more than a line for each command.
@@ -231,6 +241,11 @@ pub fn run(typed: Vec<String>) -> ExitCode {
 fn answer(mut args: Args) -> Result<Said> {
     if args.words.first().is_none_or(|word| word == "help") {
         let text = help(args.words.get(1).map(String::as_str))?;
+        return Said::new([text.clone()], &serde_json::json!({ "help": text }));
+    }
+    // `mochi mail help` has a page of its own, unlike the rest of its family.
+    if args.words == ["mochi", "mail", "help"] {
+        let text = help(Some("mochi mail"))?;
         return Said::new([text.clone()], &serde_json::json!({ "help": text }));
     }
     if let [family, word] = &args.words[..]
@@ -267,10 +282,13 @@ fn find(typed: &[String]) -> Result<(&'static Command, usize)> {
     })
 }
 
-/// All commands, or those that begin with a word.
+/// All commands, or those that begin with these words.
 pub fn help(family: Option<&str>) -> Result<String> {
-    let shown =
-        COMMANDS.iter().filter(|command| family.is_none_or(|word| command.words.split(' ').next() == Some(word)));
+    let shown = COMMANDS.iter().filter(|command| {
+        family.is_none_or(|family| {
+            command.words.strip_prefix(family).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        })
+    });
     let lines: Vec<_> = shown
         .map(|Command { words, takes, does, .. }| format!("  {}\n      {does}", format!("{words} {takes}").trim_end()))
         .collect();

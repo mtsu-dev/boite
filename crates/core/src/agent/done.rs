@@ -34,7 +34,7 @@ pub fn done(tx: &mut Tx, FinishParams { thread_id, now }: FinishParams) -> Resul
         refuse!("a sub-thread is put away with its parent once its work is delivered");
     }
     if thread.archived {
-        refuse!("this thread is already archived");
+        refuse!({ "field": "threadId" }, "this thread is already archived");
     }
     let when = if turns::is_free(tx, thread_id)? {
         if let Some(reason) = held(tx, &thread)? {
@@ -113,12 +113,17 @@ fn held(db: &Tx, thread: &Thread) -> Result<Option<String>> {
 }
 
 pub fn goes_on(db: &Tx, thread: &Thread) -> Result<Option<&'static str>> {
+    let works = works_on(db, thread)?;
+    let waits = "a permission or question is still waiting for an answer";
+    Ok(if works.is_none() && waits_for_answer(db, thread.id)? { Some(waits) } else { works })
+}
+
+/// The same, where a question may stay without its answer.
+pub fn works_on(db: &Tx, thread: &Thread) -> Result<Option<&'static str>> {
     Ok(if threads::is_busy(db, thread.id)? {
         Some("a turn is still running")
     } else if thread.background_work.is_some() {
         Some("background work is still running")
-    } else if waits_for_answer(db, thread.id)? {
-        Some("a permission or question is still waiting for an answer")
     } else if db.app.asides.lock().contains_key(&thread.id) {
         Some("a side question is still open")
     } else {

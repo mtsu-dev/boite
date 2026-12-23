@@ -1,7 +1,7 @@
 //! Files the core writes for others to read.
 
 use std::{
-    fs::{self, File},
+    fs::{self, File, Metadata, Permissions},
     io::{self, Write},
     path::{Path, PathBuf},
 };
@@ -12,6 +12,19 @@ pub fn write_whole(path: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
     let part = part(path);
     fs::write(&part, text)?;
     fs::rename(part, path)
+}
+
+/// The same in a folder that is there, for what the next start depends on: a power cut right after leaves it whole.
+pub fn write_lasting(path: &Path, content: &[u8]) -> io::Result<()> {
+    let part = part(path);
+    let mut file = File::create(&part)?;
+    file.write_all(content)?;
+    file.sync_all()?;
+    fs::rename(part, path)?;
+    // Its name is written with the folder.
+    #[cfg(unix)]
+    File::open(path.parent().unwrap_or(path))?.sync_all()?;
+    Ok(())
 }
 
 /// The same in a folder that is there, for a file that only this user can read.
@@ -36,6 +49,36 @@ pub fn write_all(files: &[(String, String)], secret: impl Fn(&str) -> Option<Str
         }
     }
     Ok(())
+}
+
+/// Who may read and write a file. Git writes one anew without them: it only knows who may run it.
+pub struct Rights(Option<Permissions>);
+
+impl Rights {
+    pub fn of(path: &Path) -> Self {
+        Self(fs::symlink_metadata(path).ok().filter(Metadata::is_file).map(|found| found.permissions()))
+    }
+
+    /// Gives them to the file that is there now. Whether it can be run is its own.
+    pub fn give(self, path: &Path) -> io::Result<()> {
+        match (self.0, Self::of(path).0) {
+            (Some(before), Some(now)) => fs::set_permissions(path, but_run_as(before, &now)),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn but_run_as(before: Permissions, now: &Permissions) -> Permissions {
+    use std::os::unix::fs::PermissionsExt;
+    let before = before.mode();
+    let runs = if now.mode() & 0o100 == 0 { 0 } else { (before & 0o444) >> 2 };
+    Permissions::from_mode(before & 0o666 | runs)
+}
+
+#[cfg(not(unix))]
+fn but_run_as(before: Permissions, _: &Permissions) -> Permissions {
+    before
 }
 
 fn part(path: &Path) -> PathBuf {

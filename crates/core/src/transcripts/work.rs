@@ -1,7 +1,9 @@
 //! What is due is done here: files packed, read back and only then removed, and packs erased.
 
 use super::{
-    ABOUT, About, DAY, Folder, Old, folders, is_at_rest, is_due, is_image,
+    ABOUT, About, DAY, Folder, Old,
+    contents::{Contents, RECORDS},
+    folders, is_at_rest, is_due, is_image,
     pack::{self, Seen, all, pack, strip, weight},
     packed, plan, policy,
 };
@@ -101,11 +103,16 @@ fn step(app: &'static App, remaining: usize, act: impl FnOnce() -> Result<Freed>
     });
 }
 
-fn put_away(app: &'static App, Old { thread, deleted, files }: &Old) -> Result<Freed> {
+fn put_away(app: &'static App, old: &Old) -> Result<Freed> {
+    let Old { thread, deleted, sessions } = old;
     let folder = packed(app).join(thread.id.to_string());
-    let mut packed = pack_all(&folder, thread.session_id.as_deref().unwrap_or_default(), files)?;
+    let (mut contents, mut packed) = (Contents::of(&folder), 0);
+    for (session, files) in sessions {
+        packed += pack_all(&folder, session, files, &mut contents)?;
+    }
     if deleted.is_some() {
         packed += pack_journal(app, thread.id, &folder)?;
+        contents.add(&folder, format!("journal{RECORDS}"))?;
     }
     let about = About {
         title: thread.title.clone(),
@@ -116,19 +123,20 @@ fn put_away(app: &'static App, Old { thread, deleted, files }: &Old) -> Result<F
         updated_at: thread.updated_at,
         deleted_at: *deleted,
         packed_at: Time::now(),
-        images_erased: false,
+        ..About::default()
     };
-    write_whole(&folder.join(ABOUT), serde_json::to_vec(&about)?)?;
+    contents.save(&folder, about)?;
     // Whoever took it up again meanwhile keeps its files. The pack is of no harm.
-    if !app.write(|tx| leave(tx, thread, deleted.is_some()))? {
+    if !app.write(|tx| leave(tx, old))? {
         return Ok((0, 0, 0));
     }
-    Ok((1, 0, remove(files)?.saturating_sub(packed)))
+    let freed = sessions.iter().map(|(_, files)| remove(files)).sum::<Result<u64>>()?;
+    Ok((1, 0, freed.saturating_sub(packed)))
 }
 
 /// The conversation does without its files from here on, unless something became of it since it was looked at.
-fn leave(tx: &mut Tx, thread: &Thread, is_deleted: bool) -> Result<bool> {
-    if is_deleted {
+fn leave(tx: &mut Tx, Old { thread, deleted, sessions }: &Old) -> Result<bool> {
+    if deleted.is_some() {
         let is_there = tx.one::<i64>("SELECT 1 FROM trash WHERE id = ?1", [thread.id])?.is_some();
         if is_there {
             threads::forget(tx, thread.id)?;
@@ -138,7 +146,8 @@ fn leave(tx: &mut Tx, thread: &Thread, is_deleted: bool) -> Result<bool> {
     let now = tx.find::<Thread>(thread.id)?;
     let same = |now: &Thread| (now.updated_at, &now.session_id) == (thread.updated_at, &thread.session_id);
     let is_same = now.is_some_and(|now| same(&now) && is_at_rest(tx.app, &now));
-    if is_same {
+    // The one it goes on from may be of another too, and then only those before it are packed.
+    if is_same && sessions.iter().any(|(session, _)| thread.session_id.as_ref() == Some(session)) {
         turns::lose_session(tx, thread.id)?;
     }
     Ok(is_same)
@@ -146,22 +155,27 @@ fn leave(tx: &mut Tx, thread: &Thread, is_deleted: bool) -> Result<bool> {
 
 fn put_away_unlinked(app: &'static App, session: &str, files: &[Seen]) -> Result<Freed> {
     let folder = packed(app).join(format!("session-{session}"));
-    let packed = pack_all(&folder, session, files)?;
-    let about = About { title: session.into(), packed_at: Time::now(), ..About::default() };
-    write_whole(&folder.join(ABOUT), serde_json::to_vec(&about)?)?;
+    let mut contents = Contents::of(&folder);
+    let packed = pack_all(&folder, session, files, &mut contents)?;
+    contents.save(&folder, About { title: session.into(), packed_at: Time::now(), ..About::default() })?;
     Ok((1, 0, remove(files)?.saturating_sub(packed)))
 }
 
 /// Packs the files of a conversation in a folder with its name, each under its own.
-fn pack_all(folder: &Path, session: &str, files: &[Seen]) -> Result<u64> {
+fn pack_all(folder: &Path, session: &str, files: &[Seen], contents: &mut Contents) -> Result<u64> {
     let Some(above) = files.first().and_then(|first| first.path.parent()) else { return Ok(0) };
     files.iter().try_fold(0, |bytes, file| {
-        let name = file.path.strip_prefix(above).unwrap_or(&file.path).to_string_lossy();
-        Ok(bytes + pack(file, &folder.join(session).join(format!("{name}.zst")))?)
+        let name = file.path.strip_prefix(above).unwrap_or(&file.path).to_string_lossy().replace('\\', "/");
+        let to = format!("{session}/{name}.zst");
+        let packed = pack(file, &folder.join(&to))?;
+        if to.ends_with(RECORDS) {
+            contents.add(folder, to)?;
+        }
+        Ok(bytes + packed)
     })
 }
 
-fn remove(files: &[Seen]) -> Result<u64> {
+pub fn remove(files: &[Seen]) -> Result<u64> {
     let bytes = files.iter().map(Seen::remove).sum::<Result<u64>>()?;
     for file in files {
         // Only a folder that is empty goes. The one of a project may be of use again.

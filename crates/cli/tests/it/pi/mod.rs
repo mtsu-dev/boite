@@ -75,7 +75,8 @@ while read -r line; do
                     echo '{"type":"extension_ui_request","id":"1","method":"notify","message":"Mine."}'
                     did '{"disposition":"handled"}' ;;
                 *)
-                    keep "${prompt##*\\n}"
+                    # What the core puts before the words may have quotes.
+                    keep "$(printf %s "${prompt##*\\n}" | tr -d '"\\')"
                     did '{}'
                     says "$(grep -c '"type":"message"' "$file") on $model"
                     echo '{"type":"agent_settled"}' ;;
@@ -113,7 +114,7 @@ async fn a_conversation_with_pi_is_kept_continued_and_branched() {
     let answers = core.said_by(Role::Assistant, thread.id).await;
     let fork = core.ask::<Fork>(json!({ "threadId": thread.id, "messageId": answers[0] })).await.read().unwrap().id;
     core.subscribe(fork).await;
-    assert_eq!(core.answer(fork, "another two").await, "2 on b");
+    assert_eq!(core.answer(fork, "another two").await, "2 on b", "{:?}", core.said_by(Role::User, thread.id).await);
     let prompts = core.said_by(Role::User, thread.id).await;
     assert_eq!(core.rewind(thread.id, prompts[3]).await.session, Memory::Native);
     assert_eq!(core.answer(thread.id, "another three").await, "3 on b");

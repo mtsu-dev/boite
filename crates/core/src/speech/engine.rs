@@ -21,6 +21,7 @@ use std::{
     env::consts::{ARCH, OS},
     path::{Path, PathBuf},
     pin::pin,
+    sync::atomic::{AtomicUsize, Ordering::Relaxed},
     thread::available_parallelism,
     time::Duration,
 };
@@ -105,6 +106,8 @@ pub struct Slot {
     running: Mutex<Option<Running>>,
     /// Rung when the one that reads its model is not wanted any more.
     unwanted: Notify,
+    /// How often that was. Whoever waited for the lock meanwhile wants the one before too.
+    ends: AtomicUsize,
 }
 
 struct Running {
@@ -146,6 +149,7 @@ impl Slot {
 
     /// Ends it, and waits until it is gone: its files can be removed then.
     pub async fn end(&self) {
+        self.ends.fetch_add(1, Relaxed);
         self.unwanted.notify_waiters();
         if let Some(running) = self.running.lock().await.take() {
             running.end().await;
@@ -187,7 +191,11 @@ impl Slot {
 
     /// The one of a program, ready to be asked.
     pub async fn take(&'static self, app: &'static App, program: Program) -> Result<Use> {
+        let ends = self.ends.load(Relaxed);
         let mut running = self.running.lock().await;
+        if self.ends.load(Relaxed) != ends {
+            refuse!("The voice model changed meanwhile. Say it again.");
+        }
         let is_it = |running: &Running| running.program == program && !running.uses.is_closed();
         if !running.as_ref().is_some_and(is_it) {
             // Two models at once may be more than the machine holds.

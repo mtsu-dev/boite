@@ -10,7 +10,9 @@ use crate::{
     attachments::for_agent,
     background, checkpoints, drafts,
     error::{Result, log},
-    guide, messages, mochis, moves,
+    guide,
+    import::is_coming,
+    messages, mochis, moves,
     providers::updates,
     secrets::pastes,
     store::Tx,
@@ -23,10 +25,10 @@ use api::{
     turns::{Operation, Started, TurnStatus},
 };
 
-/// Begins the next turn of a conversation, unless one still runs, or its agent or Boite is being updated. When there is
-/// none, what a person queued makes one.
+/// Begins the next turn of a conversation, unless one still runs, its agent or Boite is being updated, or what was said
+/// in it before is still to come. When there is none, what a person queued makes one.
 pub fn pump(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    if tx.app.update.is_near() || moves::is_held(tx, thread)? {
+    if tx.app.update.is_near() || moves::is_held(tx, thread)? || is_coming(tx, thread)? {
         return Ok(());
     }
     let turns = active(tx, thread)?;

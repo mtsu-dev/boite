@@ -1,7 +1,7 @@
 //! Files that pages download. Each waits in a folder of its own away from every project, under a name that says
 //! nothing, until an agent copies it out or an hour passed. Whoever reads the list is told what to beware of.
 
-use super::kinds::classify;
+use super::{google, kinds::classify};
 use crate::{
     App,
     error::{Result, log, refuse},
@@ -45,6 +45,8 @@ struct Kept {
     guid: String,
     chrome: Arc<Chrome>,
     shown: Download,
+    /// It holds a client of Google. No agent reads it: it goes to the core, or nowhere.
+    is_sealed: bool,
 }
 
 impl App {
@@ -74,8 +76,9 @@ impl App {
                 .filter(char::is_ascii_hexdigit)
                 .take(12)
                 .fold("dl-".into(), |id, digit| format!("{id}{digit}")),
-            name: named(&begun.name),
-            url: plain(&begun.url),
+            // Google names the file of a client after it.
+            name: google::masked(&named(&begun.name)),
+            url: google::masked(&plain(&begun.url)),
             state: DownloadState::Downloading,
             bytes: 0,
             total_bytes: None,
@@ -85,7 +88,7 @@ impl App {
             warning: None,
             reason: None,
         };
-        let kept = Kept { thread, guid: begun.guid.clone(), chrome: chrome.clone(), shown };
+        let kept = Kept { thread, guid: begun.guid.clone(), chrome: chrome.clone(), shown, is_sealed: false };
         self.browsers.downloads.0.send_modify(|all| all.push(kept));
         if is_full {
             self.download_stopped(&begun.guid, &format!("a conversation keeps {OF_ONE} downloads; discard one first"));
@@ -112,12 +115,9 @@ impl App {
         } else if state == "completed" {
             tokio::task::spawn_blocking(move || {
                 let read = read_whole(&self.downloads().join(&guid));
-                self.download_ended(&guid, |shown| match read {
-                    Ok((_, _, start)) if holds_a_secret(&start) => {
-                        let why = "it holds the secret of a Google client, which no agent reads; the person downloads it in a browser of their own";
-                        (shown.state, shown.reason) = (DownloadState::Failed, Some(why.into()));
-                    }
+                self.download_ended(&guid, |Kept { shown, is_sealed, .. }| match read {
                     Ok((bytes, sha256, start)) => {
+                        *is_sealed = google::holds_client(&String::from_utf8_lossy(&start));
                         let (kind, warning) = classify(&shown.name, &start[..start.len().min(512)]);
                         (shown.state, shown.bytes, shown.sha256) = (DownloadState::Done, bytes, Some(sha256));
                         (shown.kind, shown.warning) = (Some(kind), warning);
@@ -132,18 +132,18 @@ impl App {
     }
 
     fn download_stopped(&'static self, guid: &str, why: &str) {
-        self.download_ended(guid, |shown| {
+        self.download_ended(guid, |Kept { shown, .. }| {
             (shown.state, shown.reason) = (DownloadState::Canceled, Some(why.into()));
         });
     }
 
     /// One that ended is kept for a while: its file if it is whole, and why it is not if it is not.
-    fn download_ended(&'static self, guid: &str, end: impl FnOnce(&mut Download)) {
+    fn download_ended(&'static self, guid: &str, end: impl FnOnce(&mut Kept)) {
         let mut stopped = None;
         self.browsers.downloads.0.send_modify(|all| {
             let running = |kept: &&mut Kept| kept.guid == guid && kept.shown.state == DownloadState::Downloading;
             if let Some(kept) = all.iter_mut().find(running) {
-                end(&mut kept.shown);
+                end(kept);
                 stopped = (kept.shown.state != DownloadState::Done).then(|| kept.chrome.clone());
             }
         });
@@ -203,6 +203,26 @@ impl App {
         };
         Ok((kept.shown.clone(), kept.guid.clone()))
     }
+
+    /// Gives the core a whole file, which is not there any more after that.
+    pub async fn take_download(&'static self, thread: ThreadId, id: &str, most: u64) -> Result<Vec<u8>> {
+        let (shown, guid) = self.download(thread, id)?;
+        if shown.state != DownloadState::Done {
+            refuse!("Download {id} is not done; boite browser downloads says how it is.");
+        }
+        let file = self.downloads().join(&guid);
+        let read = tokio::task::spawn_blocking(move || read_part(&file, 0, most + 1)).await;
+        self.forget_downloads(|kept| kept.guid == guid);
+        let read = read.map_err(anyhow::Error::from)??;
+        if read.len() as u64 > most {
+            refuse!("Download {id} is too large for what it should be; it was deleted.");
+        }
+        Ok(read)
+    }
+
+    fn is_sealed(&self, guid: &str) -> bool {
+        self.browsers.downloads.0.borrow().iter().any(|kept| kept.guid == guid && kept.is_sealed)
+    }
 }
 
 pub async fn run(app: &'static App, thread: ThreadId, action: Action) -> Result<Value> {
@@ -224,6 +244,11 @@ pub async fn run(app: &'static App, thread: ThreadId, action: Action) -> Result<
             let (shown, guid) = app.download(thread, &download_id)?;
             if shown.state != DownloadState::Done {
                 refuse!("Download {download_id} is not done; boite browser downloads says how it is.");
+            }
+            if app.is_sealed(&guid) {
+                refuse!(
+                    "Download {download_id} holds a Google OAuth client, which no agent reads; hand it to Boite with boite mochi mail client <mailbox-id> {download_id}"
+                );
             }
             let (file, most) = (app.downloads().join(guid), max_bytes.unwrap_or(CHUNK).min(CHUNK));
             let read = tokio::task::spawn_blocking(move || read_part(&file, offset, most)).await;
@@ -258,14 +283,6 @@ fn read_whole(path: &Path) -> anyhow::Result<(u64, String, Vec<u8>)> {
     }
     let sum = token::hex(sum.finish());
     Ok((bytes, sum, start))
-}
-
-/// Google gives the secret of a client once, in a file. An agent that reads it has it for good.
-fn holds_a_secret(start: &[u8]) -> bool {
-    const MARK: &[u8] = b"GOCSPX-";
-    let is_of_it = |byte: &&u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-');
-    let mut places = start.windows(MARK.len()).enumerate().filter(|(_, window)| *window == MARK);
-    places.any(|(at, _)| start[at + MARK.len()..].iter().take(8).filter(is_of_it).count() == 8)
 }
 
 fn read_part(path: &Path, offset: u64, most: u64) -> anyhow::Result<Vec<u8>> {
@@ -314,14 +331,6 @@ mod tests {
         ] {
             assert_eq!(named(said), name, "{said}");
         }
-    }
-
-    #[test]
-    fn the_secret_of_a_google_client_is_seen_and_a_mention_of_one_is_not() {
-        assert!(holds_a_secret(br#"{"installed":{"client_secret":"GOCSPX-abcDEF12_3-x"}}"#));
-        assert!(holds_a_secret(b"GOCSPX-... then GOCSPX-abcdefgh"));
-        assert!(!holds_a_secret(b"a secret begins with GOCSPX-"));
-        assert!(!holds_a_secret(b"GOCSPX-abc"));
     }
 
     #[test]

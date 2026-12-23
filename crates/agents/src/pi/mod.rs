@@ -3,7 +3,7 @@
 //! An order comes back with its number. A prompt that comes back is only taken: the run is over once pi says that it
 //! settled. An extension of the person can take a prompt for itself, and then there is no run at all.
 
-mod args;
+pub mod args;
 mod asks;
 mod events;
 pub mod file;
@@ -26,8 +26,16 @@ pub use models::lacks_model;
 use models::{Pair, UNLISTED};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    time::Duration,
+};
 use turns::failed;
+
+/// How long pi has to start with all its extensions, to do what comes before a prompt, and to count after a run.
+const STARTS: Duration = Duration::from_secs(60);
+const ANSWERS: Duration = Duration::from_secs(20);
+const COUNTS: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Pi {
@@ -308,6 +316,46 @@ impl Codec for Pi {
 
     fn steers(&self) -> bool {
         self.state != State::Compacting
+    }
+
+    fn unanswered(&self) -> Option<(String, Duration)> {
+        match self.state {
+            State::Opening => self.asked.values().find_map(|asked| {
+                let (order, within) = match asked {
+                    Asked::Opened => ("get_state", STARTS),
+                    Asked::Seen => ("get_state", ANSWERS),
+                    Asked::Models => ("get_available_models", ANSWERS),
+                    Asked::Model(_) => ("set_model", ANSWERS),
+                    Asked::Level(_) => ("set_thinking_level", ANSWERS),
+                    _ => return None,
+                };
+                Some((format!("pi did not answer {order}"), within))
+            }),
+            State::Counting => Some(("pi did not count what is in the window".into(), COUNTS)),
+            State::Starting | State::Running => {
+                self.brief().map(|(dialog, within)| (format!("nobody answered {dialog}"), within))
+            }
+            State::Shut | State::Ready | State::Compacting => None,
+        }
+    }
+
+    fn late(&mut self, out: &mut Out) -> bool {
+        match self.state {
+            State::Counting => {
+                let outcome = self.outcome();
+                self.end(outcome, out);
+                self.go_on(out);
+                true
+            }
+            State::Starting | State::Running => {
+                if let Some(dialog) = self.brief().map(|(dialog, _)| dialog.clone()) {
+                    self.turn.dialogs.remove(&dialog);
+                    out.event(Event::Withdraw(dialog));
+                }
+                true
+            }
+            State::Opening | State::Shut | State::Ready | State::Compacting => false,
+        }
     }
 
     fn save(&self) -> Value {

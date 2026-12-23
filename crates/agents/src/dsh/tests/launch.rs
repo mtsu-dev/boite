@@ -31,7 +31,8 @@ fn it_starts_with_one_model_and_nothing_that_goes_around_the_gateway() {
         ..session()
     };
     let Launch { args, env, files, .. } = launch(&given);
-    assert_eq!(args, ["bin.js", "--profile", "sdk", "--patch", "/scratch/cordis.patch.yml"]);
+    let args = args.join(" ").replace('\\', "/");
+    assert_eq!(args, "bin.js --profile sdk --patch /scratch/cordis.patch.yml");
     let value = |name: &str| env.iter().rfind(|(known, _)| known == name).map(|(_, value)| value.clone().unwrap());
     assert_eq!(value("HOME"), value("DSH_HOME"));
     assert_eq!(value("DSH_PERMISSION_MODE").unwrap(), "workspace-write");

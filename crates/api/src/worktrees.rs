@@ -173,4 +173,7 @@ pub enum FolderAction {
     Folder,
     /// Work in a new worktree.
     Worktree,
+    /// None of them.
+    #[serde(other)]
+    Unknown,
 }

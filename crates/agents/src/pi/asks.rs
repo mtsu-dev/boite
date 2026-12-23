@@ -8,13 +8,13 @@ use crate::{
 use api::{messages::Part, questions::QuestionOption, threads::Phase};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::mem::take;
+use std::{mem::take, time::Duration};
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Dialog {
     kind: Kind,
-    /// pi goes on without an answer after a while, and does not say so.
-    is_brief: bool,
+    /// How long pi waits for the answer. It goes on without, and does not say so.
+    within: Option<Duration>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -54,8 +54,8 @@ impl Pi {
         let texts = [title, words(&told["message"]), words(&told["prefill"])];
         let asks = texts.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n\n");
         let allow_text = matches!(kind, Kind::Words);
-        let is_brief = told["timeout"].as_f64().is_some_and(|time| time > 0.0);
-        self.turn.dialogs.insert(id.into(), Dialog { kind, is_brief });
+        let within = told["timeout"].as_u64().filter(|time| *time > 0).map(Duration::from_millis);
+        self.turn.dialogs.insert(id.into(), Dialog { kind, within });
         let about = About::Question { text: asks, options, allow_text, multiple: false };
         out.event(Event::Ask(Box::new(Ask { id: id.into(), about })));
         out.event(Event::phase(Phase::Waiting));
@@ -82,9 +82,15 @@ impl Pi {
 
     /// pi went on, so what waits only for a while was not answered in time.
     pub(super) fn expire(&mut self, out: &mut Out) {
-        for (id, _) in self.turn.dialogs.extract_if(.., |_, dialog| dialog.is_brief) {
+        for (id, _) in self.turn.dialogs.extract_if(.., |_, dialog| dialog.within.is_some()) {
             out.event(Event::Withdraw(id));
         }
+    }
+
+    /// The dialog that waits the least, and how long.
+    pub(super) fn brief(&self) -> Option<(&String, Duration)> {
+        let brief = self.turn.dialogs.iter().filter_map(|(id, dialog)| Some((id, dialog.within?)));
+        brief.min_by_key(|(_, within)| *within)
     }
 
     /// Nobody is to answer any more.

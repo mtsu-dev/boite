@@ -60,7 +60,11 @@ impl Agent {
                 self.close_at = Some(now);
             } else if self.close_at.is_none() {
                 let minutes = self.app.read(|view| {
-                    let private = view.get::<Thread>(self.run.thread)?.is_private();
+                    let thread = view.get::<Thread>(self.run.thread)?;
+                    if thread.session_generation != self.run.generation {
+                        return Ok(0);
+                    }
+                    let private = thread.is_private();
                     let warm = settings(view)?.warm_process_minutes.0;
                     Ok(if private { warm.max(ONLY_COPY) } else { warm })
                 })?;

@@ -1,13 +1,13 @@
 //! An agent process: what it is started with, what it is told, and what is made of its output.
 
-use super::{OPENING, due::PATIENCE, is_waiting, retell, wanted};
+use super::{OPENING, beginning, due::PATIENCE, is_waiting, retell, wanted};
 use crate::{
-    App, agent, attachments, background,
+    App, agent, attachments, background, checkpoints,
     disk::write_all,
     drafts,
     error::{Error, Result},
     memory, moves, processes,
-    providers::{dsh, pi, updates},
+    providers::{dsh, updates},
     secrets::mask::Mask,
     settings::settings,
     store::Tx,
@@ -21,9 +21,9 @@ use crate::{
     },
     words,
 };
-use agents::{Codec, Command, Env, Out, Protocol, Session, TOKEN};
+use agents::{Codec, Command, Event, Out, Protocol, TOKEN};
 use api::{
-    ThreadId,
+    ThreadId, TurnId,
     threads::{BackgroundEnd, Thread},
     turns::ToolCompleted,
 };
@@ -165,10 +165,13 @@ impl Agent {
         self.commit(|run, codec, tx| {
             let mut out = Out::default();
             let thread = tx.get::<Thread>(run.thread)?;
-            // Put away, without its folder, or gone back to before what this one knows.
-            let moved = thread.session_generation != run.generation;
-            full = full || thread.archived || moves::is_locked(&thread) || thread.worktree_removed.is_some() || moved;
             let rests = run.turn.is_none() && run.background.is_empty();
+            // Put away, without its folder, or gone back to before what this one knows. When its conversation went to
+            // another folder, what it left running in this one goes on until that needs an agent.
+            let is_old = thread.session_generation != run.generation;
+            let stays = !rests && run.turn.is_none() && thread.cwd != run.session.cwd;
+            full = full || thread.archived || moves::is_locked(&thread) || thread.worktree_removed.is_some();
+            full = full || is_old && !stays;
             // The update waits for a turn that began before it.
             full = full || rests && updates::is_held(tx.app, &thread.provider_id) && !is_waiting(tx, run.thread)?;
             // What a person adds comes after what it is added to.
@@ -178,7 +181,7 @@ impl Agent {
                 let mut command = serde_json::from_str(&data)?;
                 match &command {
                     Command::Prompt(_) | Command::Compact => {
-                        full = full || !run.takes(codec, wanted(app, tx, run.thread)?, &mut out);
+                        full = full || is_old || !run.takes(codec, wanted(app, tx, run.thread)?, &mut out);
                         if full {
                             // Another process will have it.
                             break;
@@ -192,7 +195,7 @@ impl Agent {
                         background::cancel(tx, run.thread, &mut run.background)?;
                         continue;
                     }
-                    Command::Interrupt => (run.interrupted, run.moves) = (true, false),
+                    Command::Interrupt => (run.interrupted, run.starts_over) = (true, false),
                     // It stays, for the turn or for the next.
                     Command::Steer(_) if run.turn.is_none() || !codec.steers() => continue,
                     Command::Steer(_) | Command::Answer { .. } => {}
@@ -219,7 +222,7 @@ impl Agent {
         Ok(())
     }
 
-    pub fn hear(&mut self, output: Output) -> Result<()> {
+    pub async fn hear(&mut self, output: Output) -> Result<()> {
         match output {
             Output::Started { pid } => {
                 if let Err((program, line)) = replace(&mut self.process, Ok(pid)) {
@@ -231,7 +234,7 @@ impl Agent {
                 let sure = self.run.unsure.len().saturating_sub(self.run.written.saturating_sub(received) as usize);
                 self.run.unsure.drain(..sure);
                 if self.line.len() > MOUTHFUL {
-                    self.digest()?;
+                    self.digest().await?;
                 }
             }
             Output::Errors(bytes) => {
@@ -248,7 +251,7 @@ impl Agent {
     }
 
     /// Reads every whole line the agent wrote.
-    pub fn digest(&mut self) -> Result<()> {
+    pub async fn digest(&mut self) -> Result<()> {
         self.digested = Instant::now();
         let newline = |byte: &u8| *byte == b'\n';
         loop {
@@ -258,7 +261,7 @@ impl Agent {
             let Some(end) = near.or_else(|| fresh.iter().position(newline)) else { break };
             let lines = self.line.split_to(self.scanned + end + 1).freeze();
             self.scanned = 0;
-            self.read(&lines)?;
+            self.read(&lines).await?;
         }
         self.scanned = self.line.len();
         // The host holds only so much before the agent has to wait, and it would wait for ever.
@@ -269,13 +272,16 @@ impl Agent {
     }
 
     /// Has the codec read some lines, and does what they say.
-    fn read(&mut self, lines: &Bytes) -> Result<()> {
+    async fn read(&mut self, lines: &Bytes) -> Result<()> {
         let (mut out, known) = (Out::default(), &self.app.secrets.known);
         for line in lines.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
             // Before anything reads it. What is cut between two lines is masked where the pieces come together.
             self.codec.line(&known.over(&String::from_utf8_lossy(line)), &mut out);
         }
         self.run.read += lines.len() as u64;
+        if out.events.iter().any(|event| matches!(event, Event::Done(_))) {
+            note_files(self.app, self.run.turn).await;
+        }
         self.commit(|_, _, _| Ok(out))
     }
 
@@ -335,11 +341,12 @@ impl Agent {
     }
 
     /// The process is over: so is its turn, if it did not say so itself.
-    pub fn leave(mut self) -> Result<()> {
+    pub async fn leave(mut self) -> Result<()> {
         if !self.line.is_empty() {
             let line = self.line.copy_to_bytes(self.line.len());
-            self.read(&line)?;
+            self.read(&line).await?;
         }
+        note_files(self.app, self.run.turn).await;
         let exit = self.exit.unwrap_or_default();
         self.complaint += &self.mask.rest(&self.app.secrets.known);
         let complaint = dsh::explain(self.complaint.trim());
@@ -375,22 +382,11 @@ impl Agent {
     }
 }
 
-/// What an agent is started with for the prompt at `first`. pi goes on only from where a conversation ends, so one that
-/// goes back is copied up to there, or else told what was said.
-fn beginning(app: &App, tx: &mut Tx, thread: ThreadId, first: i64) -> Result<(Protocol, Session, Env)> {
-    let (protocol, mut session, env) = wanted(app, tx, thread)?;
-    if protocol != Protocol::Pi || session.resume_at.is_none() {
-        return Ok((protocol, session, env));
+/// A turn is about to end. What the person changes once they know is theirs.
+async fn note_files(app: &'static App, turn: Option<TurnId>) {
+    if let Some(turn) = turn {
+        checkpoints::after(app, turn).await;
     }
-    let Some(copy) = pi::branch(&session)? else {
-        retell(tx, thread, first)?;
-        return wanted(app, tx, thread);
-    };
-    (session.resume, session.resume_at) = (Some(copy.clone()), None);
-    tx.edit(thread, |thread: &mut Thread| {
-        (thread.session_id, thread.session_resume_at) = (Some(copy), None);
-    })?;
-    Ok((protocol, session, env))
 }
 
 /// The token of an agent, which any core of this folder finds again without having kept it.

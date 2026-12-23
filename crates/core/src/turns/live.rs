@@ -1,13 +1,13 @@
 //! What a person changes of a conversation while its turn runs: how hard and how fast its agent works, and what it may
 //! do alone. An agent that cannot move there stops, and goes on with the same turn.
 
-use super::{active, ends, run::Run, tell};
+use super::{active, review, run::Run, tell};
 use crate::{asks, error::Result, messages, store::Tx};
 use agents::{Codec, Command, Out, Prompt, Session};
 use api::{
     TurnId,
-    threads::{PermissionMode, Thread},
-    turns::{Began, Execution, Turn, TurnStatus, Usage},
+    threads::Thread,
+    turns::{Began, Execution, Turn, TurnStatus},
 };
 use serde_json::to_value;
 
@@ -31,22 +31,28 @@ pub fn follow(run: &mut Run, codec: &mut dyn Codec, tx: &mut Tx, out: &mut Out) 
     }
     if !codec.allow(mode, out) {
         codec.command(Command::Interrupt, out);
-        (run.interrupted, run.moves) = (true, true);
+        (run.interrupted, run.starts_over) = (true, true);
         return Ok(());
     }
     run.session.permission_mode = mode;
     edit(tx, turn, |on| on.permission_mode = mode)?;
-    match mode {
-        PermissionMode::Yolo | PermissionMode::BypassPermissions => asks::settle_all(tx, thread.id, true),
-        PermissionMode::Plan | PermissionMode::DontAsk => asks::settle_all(tx, thread.id, false),
-        PermissionMode::Default | PermissionMode::AcceptEdits => Ok(()),
-    }
+    asks::settle_by_mode(tx, thread.id, mode)
 }
 
-/// A person chose what the agent may do alone: that goes for what already waits to begin, too.
-pub fn permit(tx: &mut Tx, thread: &Thread) -> Result<()> {
-    let waiting = active(tx, thread.id)?.into_iter().filter(|turn| turn.status == TurnStatus::Queued);
-    waiting.into_iter().try_for_each(|turn| edit(tx, turn.id, |on| on.permission_mode = thread.permission_mode))
+/// The conversation was `before` until now. The turn that runs [follows](follow) once its agent looks. One that waits
+/// begins with what was chosen when it was sent, but for what its agent may do alone, if nothing else changed since.
+pub fn change(tx: &mut Tx, before: &Thread, after: &Thread) -> Result<()> {
+    let runs_on =
+        |thread: &Thread| (thread.account_id, thread.model.clone(), thread.effort.clone(), thread.speed.clone());
+    let is_only_mode = runs_on(before) == runs_on(after);
+    for turn in active(tx, after.id)? {
+        let was_next = turn.execution.selection_version == before.selection_version;
+        if turn.status == TurnStatus::Queued && is_only_mode && was_next {
+            edit(tx, turn.id, |on| on.permission_mode = after.permission_mode)?;
+        }
+    }
+    review(tx, after.id);
+    Ok(())
 }
 
 /// The agent took what it was asked to change to.
@@ -74,11 +80,9 @@ fn edit(tx: &mut Tx, turn: TurnId, change: impl FnOnce(&mut Execution)) -> Resul
 }
 
 /// The agent stopped for a mode that it only takes as it begins: it is told to go on, with that one.
-pub fn go_on(tx: &mut Tx, turn: TurnId, usage: Option<Usage>) -> Result<()> {
-    let turn = ends::count(tx, turn, usage)?;
+pub fn go_on(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let mode = tx.get::<Thread>(turn.thread_id)?.permission_mode;
     edit(tx, turn.id, |on| on.permission_mode = mode)?;
-    ends::leave_open(tx, &turn)?;
     let (request, _) = messages::prompt(tx, turn.id)?;
     let mode = to_value(mode)?;
     let text = format!(

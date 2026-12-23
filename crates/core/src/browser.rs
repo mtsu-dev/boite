@@ -6,6 +6,7 @@
 
 mod chromes;
 mod downloads;
+mod google;
 mod kinds;
 mod limits;
 mod pages;
@@ -23,7 +24,7 @@ use crate::{
 };
 use ::browser::Tab;
 use api::{
-    QuestionId, ThreadId,
+    Audience, QuestionId, ThreadId,
     browser::{self, Action, Changed, Command, CommandParams, Reply, Script, Status, Tabs},
     questions::OpenPage,
     threads::{Thread, ThreadParams},
@@ -135,8 +136,11 @@ impl App {
     }
 }
 
-async fn status(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<Tabs> {
+async fn status(Ctx { app, client, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<Tabs> {
     app.read(|view| view.get::<Thread>(thread_id).map(drop))?;
+    if !app.hub.lock().watches(client, Audience::Watchers(thread_id)) {
+        refuse!({ "field": "threadId" }, "Open the conversation first: its browser shows to those who look at it.");
+    }
     let (live, tabs) = app.tabs(thread_id);
     let reason = ::browser::find().err().map(|error| format!("{error:#}"));
     Ok(Tabs { live, tabs, available: reason.is_none(), reason })
@@ -181,7 +185,8 @@ async fn command(
             };
             let mut downloads = app.downloads_of(thread_id);
             downloads.retain(|download| !before.contains(&download.id));
-            return Ok(Reply { downloads, ..done? });
+            let done = Reply { downloads, ..done? };
+            return if matches!(action, Action::Screenshot) { Ok(done) } else { google::without_client(done) };
         }
     };
     Ok(Reply { value: Some(value), ..Reply::default() })
@@ -197,7 +202,7 @@ fn living(app: &'static App, thread: ThreadId) -> Result<()> {
 
 /// What the browser could not do is for the agent to read, in the words of the browser.
 fn failed(error: anyhow::Error) -> Error {
-    Error::Refused(format!("{error:#}"))
+    Error::Refused(google::masked(&format!("{error:#}")))
 }
 
 async fn run(app: &'static App, thread: ThreadId, tab: Option<&str>, action: &Action) -> Result<Reply> {
@@ -213,6 +218,11 @@ async fn run(app: &'static App, thread: ThreadId, tab: Option<&str>, action: &Ac
         _ => app.browsers.held(thread, tab)?,
     };
     viewers::yields(&held, action)?;
+    if matches!(action, Action::Screenshot) && google::is_console(&held.tab.page().url) {
+        refuse!(
+            "Screenshots of the Google Cloud console are off, as they can show an OAuth client secret; read the page with boite browser snapshot."
+        );
+    }
     // The one named last is the one meant when none is.
     let was = app.browsers.of.lock().get_mut(&thread).and_then(|of| of.active.replace(held.name.clone()));
     let reply = match action {

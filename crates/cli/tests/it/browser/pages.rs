@@ -45,6 +45,9 @@ const NAPS: &str = r#"<!doctype html><title>Up</title><script>
   document.addEventListener('resume', () => document.title = 'Awake');
 </script>"#;
 
+/// An OAuth client as Google gives it to download.
+const CLIENT: &str = r#"{"web":{"client_id":"1234567890-abcdefgh12345678.apps.googleusercontent.com","client_secret":"GOCSPX-abcdefgh1234"}}"#;
+
 pub const NOTES: &str = "#!/bin/sh\necho hello\n";
 
 /// Serves the pages of a test, and gives their address.
@@ -86,7 +89,7 @@ fn answer(mut stream: TcpStream) -> Option<()> {
         "/notes" => ("200 OK", "text/plain\r\nContent-Disposition: attachment; filename=\"notes.txt\"", NOTES.into()),
         "/client" => {
             let kind = "application/json\r\nContent-Disposition: attachment; filename=\"client.json\"";
-            ("200 OK", kind, br#"{"client_secret":"GOCSPX-abcdefgh1234"}"#.to_vec())
+            ("200 OK", kind, CLIENT.into())
         }
         "/save" => ("200 OK", "application/json", body),
         _ => ("404 Not Found", "text/html", b"<title>Nothing</title>".to_vec()),

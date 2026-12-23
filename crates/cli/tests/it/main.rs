@@ -13,6 +13,7 @@ mod artifacts;
 mod attachments;
 mod brain;
 mod browser;
+mod choices;
 mod claude;
 #[cfg(unix)]
 mod codex;
@@ -47,6 +48,8 @@ mod mochis;
 #[cfg(unix)]
 mod mochis_cards;
 #[cfg(unix)]
+mod mochis_mail;
+#[cfg(unix)]
 mod mochis_passes;
 #[cfg(unix)]
 mod mochis_triggers;
@@ -67,6 +70,8 @@ mod projects;
 mod providers;
 #[cfg(unix)]
 mod pulls;
+mod reading;
+mod refusals;
 mod resources;
 mod restarts;
 mod search;
@@ -76,6 +81,7 @@ mod ship;
 mod small;
 mod speech;
 mod stage;
+mod state;
 mod steps;
 mod talk;
 mod team;

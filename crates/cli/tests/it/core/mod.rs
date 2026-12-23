@@ -13,6 +13,7 @@ use serde_json::Value;
 use std::{
     fs,
     io::{Read, Write},
+    marker::PhantomData,
     net::TcpStream,
     path::{Path, PathBuf},
     process::Stdio,
@@ -94,13 +95,17 @@ impl Core {
     /// The Boite that this one takes over from, where it is installed, or where `BOITE_SHIPPED_CORE` says: it has to
     /// get on with it.
     pub async fn shipped(folder: &Folder) -> Option<Self> {
+        Self::shipped_with(folder, []).await
+    }
+
+    pub async fn shipped_with(folder: &Folder, own: impl IntoIterator<Item = (&str, String)>) -> Option<Self> {
         let installed = || Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/lib/boite/boite-core"));
         let program = std::env::var_os("BOITE_SHIPPED_CORE").map(PathBuf::from).or_else(installed)?;
         let nowhere = ["BOITE_ANNOUNCEMENTS_URL", "BOITE_MODEL_PRICES_URL", "BOITE_TELEMETRY_URL"];
         let mut command = Command::new(&program);
         command.args(["--port", "0"]).env("BOITE_KEEPER", "0");
         let env = nowhere.map(|name| (name, "http://127.0.0.1:9".to_string()));
-        if program.exists() { Some(Self::run(command, folder, env).await) } else { None }
+        if program.exists() { Some(Self::run(command, folder, env.into_iter().chain(own)).await) } else { None }
     }
 
     async fn run(mut command: Command, folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {
@@ -184,6 +189,18 @@ impl Core {
     /// Why it was refused.
     pub async fn refused<M: Method>(&self, params: Value) -> Problem {
         self.attempt::<M>(params).await.err().unwrap_or_else(|| panic!("{} was not refused", M::NAME))
+    }
+
+    /// The same for parameters that do not read, which nobody here can write as what they are.
+    pub async fn misread<M: Method>(&self, params: Value) -> Problem {
+        struct Raw<M>(PhantomData<M>);
+        impl<M: Method> Method for Raw<M> {
+            const NAME: &'static str = M::NAME;
+            const CALLERS: api::Callers = M::CALLERS;
+            type Params = Value;
+            type Answer = Value;
+        }
+        self.client.call::<Raw<M>>(&params).await.expect_err(M::NAME)
     }
 
     /// Changes the settings that `change` has.

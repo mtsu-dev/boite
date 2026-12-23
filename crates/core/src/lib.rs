@@ -112,8 +112,8 @@ use error::{Error, Result};
 use find::Names;
 use host::{Host, Status};
 use hub::Hub;
-use import::{Import, Old};
-use keys::Keys;
+use import::{Coming, Import, Mode, Old};
+use keys::{Former, Keys};
 use parking_lot::Mutex;
 use prices::Prices;
 use providers::Providers;
@@ -143,6 +143,8 @@ pub struct App {
     /// Which of the Boites of this machine it is.
     channel: String,
     store: Store,
+    /// What was said before this core was here, and is not here yet.
+    coming: Coming,
     keys: Keys,
     group: group::Live,
     keybindings: keybindings::Told,
@@ -180,13 +182,15 @@ pub struct App {
     repositories: Turnstile,
     /// Folders that hold too much to [copy](checkpoints) before every prompt.
     heavy: Mutex<HashSet<PathBuf>>,
+    /// Conversations being made, by the name of what asked for them.
+    creating: Turnstile<String>,
     asides: Mutex<aside::Asides>,
     /// One change at a time of the [folder of instructions](brain) and of what leads to it.
     brain: tokio::sync::Mutex<()>,
     /// The agents that wait for a letter in a command.
     waiting: Mutex<Vec<talk::Waiting>>,
     /// The conversations whose [name](titles) is being written.
-    naming: Mutex<HashSet<ThreadId>>,
+    naming: Mutex<HashSet<(ThreadId, bool)>>,
     /// Rung when a [timer](timers) is set.
     timers: Notify,
     /// Rung when there is something to [notify](push) of, or fewer eyes on a conversation.
@@ -201,6 +205,7 @@ pub struct App {
     /// The webhooks that are being read, and the files that a trigger watches.
     readers: mochis::triggers::webhook::Readers,
     watches: mochis::triggers::files::Watches,
+    mail: mochis::mail::Live,
     browsers: browser::Browsers,
     windows: windows::Windows,
     desktops: desktop::Desktops,
@@ -227,8 +232,12 @@ impl App {
         // Whoever knows this core by its key would not know it by another.
         let known = "SELECT 1 FROM sessions UNION ALL SELECT 1 FROM documents WHERE id = 'group' AND data <> 'null'";
         let is_known = store.reader().and_then(|db| db.one::<i64>(known, [])).map_err(Error::into_anyhow)?;
-        let before = import.filter(|import| import.identity).map(|import| import.folder);
-        let keys = Keys::load(dir, before, is_known.is_some())?;
+        let is_known = is_known.is_some();
+        // In its own folder this core may be known already, or the first to need a name.
+        let before = import.filter(|import| import.mode == Mode::Machine || import.mode == Mode::Next && !is_known);
+        let before = before.map(|it| (it.mode, Former::read(it.folder, import::push_keys(it.folder))));
+        let before = before.map(|(mode, it)| if mode == Mode::Machine { it.named() } else { Ok(it) }).transpose()?;
+        let keys = Keys::load(dir, before, is_known)?;
         let (host, survivors) = Host::hold(dir, program).await?;
         let app: &'static Self = Box::leak(Box::new(Self {
             dir: dir.into(),
@@ -236,6 +245,7 @@ impl App {
             url,
             channel,
             store,
+            coming: Coming::default(),
             keys,
             group: group::Live::default(),
             keybindings: keybindings::Told::default(),
@@ -264,6 +274,7 @@ impl App {
             pulls: pulls::Kept::default(),
             repositories: Turnstile::default(),
             heavy: Mutex::default(),
+            creating: Turnstile::default(),
             asides: Mutex::default(),
             brain: tokio::sync::Mutex::default(),
             waiting: Mutex::default(),
@@ -278,6 +289,7 @@ impl App {
             remote_calls: Mutex::default(),
             readers: mochis::triggers::webhook::Readers::default(),
             watches: Mutex::default(),
+            mail: mochis::mail::Live::default(),
             browsers: browser::Browsers::default(),
             windows: windows::Windows::default(),
             desktops: desktop::Desktops::default(),
@@ -297,7 +309,7 @@ impl App {
         mcp::start(self)?;
         speech::open(self);
         // Its accounts first: an agent that has one needs no other.
-        let old = import.map(|import| Old::open(self, import)).transpose()?;
+        let old = import.map(|import| Old::open(self, import)).transpose()?.flatten();
         providers::reload(self)?;
         let survivors = terminals::recover(self, survivors)?;
         let survivors = desktop::recover(self, survivors)?;
@@ -321,6 +333,7 @@ impl App {
         moves::start(self)?;
         timers::start(self)?;
         mochis::triggers::files::follow(self);
+        mochis::mail::start(self)?;
         old.map_or(Ok(()), Old::start)
     }
 }

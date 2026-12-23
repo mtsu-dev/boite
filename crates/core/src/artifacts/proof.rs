@@ -45,7 +45,7 @@ pub fn find(view: &View, asked: &ProveParams) -> Result<Part> {
 }
 
 fn invalid<T>(field: &str, expected: &str) -> Result<T> {
-    Err(Error::Invalid(format!("artifacts.prove.{field}: {expected}")))
+    Err(Error::Wrong(format!("artifacts.prove.{field}: {expected}"), json!({ "field": field })))
 }
 
 /// The command of a call that printed a line.

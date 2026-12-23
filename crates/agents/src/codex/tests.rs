@@ -182,7 +182,7 @@ fn tokens_are_counted_once() {
 
     // The summary: its requests are not what the window holds, and the recount is no request.
     let item = |method: &str| notice(method, json!({ "item": { "type": "contextCompaction", "id": "c" } }));
-    let zeros = json!({ "total": { "inputTokens": 2300, "cachedInputTokens": 130, "outputTokens": 1 },
+    let zeros = json!({ "total": { "inputTokens": 2300, "cachedInputTokens": 230, "outputTokens": 1 },
         "last": { "totalTokens": 40 } });
     let recount = notice("thread/tokenUsage/updated", json!({ "tokenUsage": zeros }));
     let (events, _) = talk.hear([item("item/started"), used(2300, 1000, 9), recount, item("item/completed")]);

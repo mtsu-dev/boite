@@ -105,6 +105,9 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--crop", true),
     ("--seconds", true),
     ("--fps", true),
+    ("--session", true),
+    ("--after", true),
+    ("--kinds", true),
 ];
 /// Those that say how to answer and for whom: every command takes them.
 const COMMON: &[&str] = &["--json", "--thread", "--data-dir"];

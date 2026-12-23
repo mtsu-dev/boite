@@ -53,6 +53,8 @@ impl Gauge {
     }
 
     pub(super) fn turn(&mut self, id: &str) {
+        // One that never came to its end is over too.
+        (self.is_summing, self.left) = (false, None);
         if let Some(turns) = &mut self.turns {
             turns.push(id.into());
             if turns.len() > TURNS {
@@ -126,10 +128,9 @@ impl Gauge {
             }
         }
         if self.is_summing {
-            if !is_estimate {
-                return None;
-            }
-            self.left = Some(tokens);
+            // The summary ends with it: until then, the size is still that of before.
+            self.left = is_estimate.then_some(tokens).or(self.left);
+            return self.left.filter(|_| is_estimate);
         }
         (self.size, self.is_lost, self.is_elsewhere) = (Some(tokens), false, false);
         Some(tokens)

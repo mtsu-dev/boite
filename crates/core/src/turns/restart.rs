@@ -5,28 +5,42 @@
 
 use super::{
     ends::Again,
-    prepare,
+    last, prepare, pump, read_letters, resume,
     run::Run,
     session::{follow, lost, wake},
 };
 use crate::{
     App,
     error::{Result, log},
-    goals,
+    goals, moves, pulls,
     store::Tx,
+    timers::{self, Timer},
     workflows,
 };
 use api::{
     ThreadId, Time,
-    turns::{HoldReason, QueueHold, Turn},
+    threads::Thread,
+    turns::{HoldReason, QueueHold, Retry, Turn},
 };
 use host::Status;
 use std::{collections::HashMap, time::Duration};
 
 /// A turn waits for a person after an absence this long: what it was about may be long settled.
-const ABSENCE: Duration = Duration::from_secs(60 * 60);
+pub const ABSENCE: Duration = Duration::from_secs(60 * 60);
 /// The document a core leaves when somebody closed it.
 const CLOSED: &str = "closed";
+/// Why the turns end that the core before this one had under way: no agent outlives it.
+pub const UPDATED: &str = "Boite was updated, and the agent did not survive it.";
+
+/// How the Boite before this one left a conversation that is here now.
+pub struct Arrival {
+    /// It ended less than an [`ABSENCE`] ago.
+    pub is_recent: bool,
+    /// Somebody closed it.
+    pub is_closed: bool,
+    /// What it had planned for the last turn.
+    pub retry: Option<Retry>,
+}
 
 /// The core ends and its agents with it. The next one finds each conversation as it is now.
 pub fn abandon(app: &'static App) {
@@ -80,6 +94,26 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
     told.into_iter().for_each(|thread| wake(app, thread));
     held.into_iter().for_each(|(thread, turn)| prepare(app, thread, turn));
     Ok(())
+}
+
+/// A conversation of the Boite before this one goes on with all that was under way in it, as [after](recover) any other
+/// absence. It is called once the whole of it is here, in the change that says so.
+pub fn came_in(tx: &mut Tx, thread: ThreadId, Arrival { is_recent, is_closed, retry }: Arrival) -> Result<()> {
+    goals::go_on(tx, thread, is_recent, is_closed, tx.now - ABSENCE)?;
+    workflows::came_in(tx, thread, is_recent && !is_closed)?;
+    lost(tx, thread, UPDATED, if is_recent && !is_closed { Again::Alone } else { Again::IfAsked })?;
+    if let Some(retry) = retry.filter(|_| !is_closed)
+        && let Some(turn) = last(tx, thread)?.filter(|turn| turn.id == retry.turn_id)
+    {
+        resume::plan(tx, &turn, retry)?;
+    }
+    moves::came_in(tx, thread)?;
+    let Thread { snoozed_until, wake, .. } = tx.get(thread)?;
+    snoozed_until.map_or(Ok(()), |until| timers::set(tx, &Timer::Snooze(thread), until))?;
+    wake.map_or(Ok(()), |wake| timers::set(tx, &Timer::Wake(thread), wake.at))?;
+    pulls::back(tx, thread)?;
+    read_letters(tx, thread)?;
+    pump(tx, thread)
 }
 
 /// Has a person say whether what waited through a long absence still goes.

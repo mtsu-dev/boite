@@ -22,18 +22,19 @@ mod switched;
 pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
 pub use begin::{begin_waiting, let_go, pump};
 pub use compact::due as compact_if_full;
+pub use ends::Again;
 pub use limited::{forget_limits, freed, moved};
-pub use live::permit;
+pub use live::change;
 pub use now::{
     active, has_running, is_free, is_quiet, last, last_begun, programs, running, schedule, shown_last, working,
 };
 pub use pause::{Update, paused, unpause};
-pub use requests::{REPEATED, forget_requests, made, remember, request_in};
-pub use restart::{abandon, recover};
-pub use resume::{due, forget_session, lose_session, take_up};
+pub use requests::{REPEATED, forget_requests, made, remember, remember_in, request_in};
+pub use restart::{ABSENCE, Arrival, UPDATED, abandon, came_in, recover};
+pub use resume::{due, forget_session, lose_session, resume as resume_failed, take_up};
 pub use run::Run;
-pub use session::{Sessions, cut, expel, review};
-pub use stop::{make_way, stop, stop_all, stop_one};
+pub use session::{Sessions, cut, expel, lost, review};
+pub use stop::{make_way, stop, stop_all, stop_background, stop_one};
 
 use crate::{
     attachments::{for_agent, settle},
@@ -46,7 +47,7 @@ use crate::{
     store::{Row, Tx},
     talk,
     threads::{self, UNTITLED},
-    titles,
+    titles, worktrees,
 };
 use agents::{Command, Prompt};
 use api::{
@@ -78,7 +79,13 @@ impl Row for Turn {
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<scheduler::Get>(|view, _| schedule(view));
-    routes.write_after::<Start>(|app, asked| settle(app, &mut asked.attachments, &asked.attachment_ids), start);
+    routes.write_after::<Start>(
+        |app, asked| {
+            worktrees::present(app, asked.thread_id)?;
+            settle(app, &mut asked.attachments, &asked.attachment_ids)
+        },
+        start,
+    );
     routes.write_after::<Steer>(|app, asked| settle(app, &mut asked.attachments, &[]), steer);
     routes.write::<Stop>(stop_one);
     routes.write::<Compact>(compact::compact);
@@ -167,7 +174,7 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
     // One that left is archived too, and nobody writes in it here if it is brought back.
     moves::refuse_locked(thread)?;
     if thread.archived {
-        refuse!("This conversation is archived. Bring it back to write in it.");
+        refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to write in it.");
     }
     if thread.council_id.is_some() {
         refuse!("a council's salon runs no agent; post to it through council.post");
@@ -175,6 +182,7 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
     if seen.is_some_and(|seen| seen != thread.selection_version) {
         refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
     }
+    threads::refuse_accountless(db, thread)?;
     db.app.providers.get(&thread.provider_id)?.runnable().map(drop)
 }
 

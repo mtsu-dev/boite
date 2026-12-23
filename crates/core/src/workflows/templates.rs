@@ -21,6 +21,18 @@ fn document(project: Option<ProjectId>) -> String {
     format!("templates/{}", project.map(|id| id.to_string()).unwrap_or_default())
 }
 
+/// Takes over the plans that were kept in the core before this one, whatever project each is of.
+pub fn take_over(tx: &mut Tx, templates: Vec<Template>) -> Result<()> {
+    for template in templates {
+        let name = document(template.project_id);
+        let mut all = tx.document::<Vec<Template>>(&name)?;
+        all.push(template);
+        all.sort_by(|a, b| a.name.cmp(&b.name));
+        tx.put_document(&name, &all)?;
+    }
+    Ok(())
+}
+
 pub fn list(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Template>> {
     view.document(&document(project(view, thread_id)?))
 }

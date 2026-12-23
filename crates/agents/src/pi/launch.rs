@@ -196,7 +196,7 @@ mod tests {
         let expected = "--mode rpc --extension /own/pi-effort-default.mjs --extension /x.mjs --session-id n --session-dir \
                         /kept/t --provider a --model a/b --extension /own/pi-compaction.mjs --extension \
                         /own/pi-cache-warming.mjs";
-        assert_eq!((args.join(" "), files.len()), (expected.into(), 5));
+        assert_eq!((args.join(" ").replace('\\', "/"), files.len()), (expected.into(), 5));
         let value =
             |name: &str| env.iter().find(|(known, _)| known == name).and_then(|(_, value)| value.clone()).unwrap();
         assert!(value("BOITE_COMPACTION").starts_with(r#"{"background":true,"#), "{env:?}");

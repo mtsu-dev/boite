@@ -113,7 +113,9 @@ pub async fn download(
             file.set_len(0).await?;
             return Err(anyhow!("{server} does not go on from the middle").into());
         }
-        status if status.is_client_error() => refuse!("{server} does not have it any more ({status})"),
+        status if status.is_client_error() && !is_later(status) => {
+            refuse!("{server} does not have it any more ({status})")
+        }
         status => return Err(anyhow!("{server} answers {status}").into()),
     }
     let mut body = answer.into_body();
@@ -132,6 +134,11 @@ pub async fn download(
         return Err(anyhow!("{server} hung up").into());
     }
     Ok(())
+}
+
+/// Whether a server only asks to come back later.
+fn is_later(status: StatusCode) -> bool {
+    matches!(status, StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS)
 }
 
 /// Asks for a file from byte `at`, wherever its address leads. Also tells which server answers.

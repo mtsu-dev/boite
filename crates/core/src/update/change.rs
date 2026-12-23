@@ -14,11 +14,12 @@ use super::{
     release::{JOURNAL, Release},
 };
 use crate::{
-    disk::write_whole,
+    disk::write_lasting,
     error::{Error, log},
     store::{self, Store},
 };
 use anyhow::{Context, Result, anyhow, bail};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -32,6 +33,9 @@ use std::{
 /// How long the new one has for each half of its start. A journal of many years takes a while to change.
 const PATIENCE: Duration = Duration::from_secs(60);
 const PATIENCE_TO_CHANGE: Duration = Duration::from_secs(20 * 60);
+
+/// Held by whoever goes back, and by the core that stays while it takes the note away: only one of the two happens.
+static DECIDING: Mutex<()> = Mutex::new(());
 
 #[derive(Serialize, Deserialize)]
 pub struct Note {
@@ -62,17 +66,18 @@ impl Note {
     }
 
     pub fn write(&self, dir: &Path) -> Result<()> {
-        Ok(write_whole(&Self::path(dir), serde_json::to_vec(self)?)?)
+        Ok(write_lasting(&Self::path(dir), &serde_json::to_vec(self)?)?)
     }
 
     /// Nothing leads back from here on.
     pub fn take(dir: &Path) -> Result<()> {
+        let _deciding = DECIDING.lock();
         if Self::path(dir).exists() { Ok(fs::remove_file(Self::path(dir))?) } else { Ok(()) }
     }
 
     /// Whether this program is the new one, and may still have to give the place back.
     fn is_ours(&self) -> bool {
-        self.failed.is_none() && self.release.version == *VERSION
+        self.release.version == *VERSION
     }
 
     fn patience(&self) -> Duration {
@@ -91,6 +96,10 @@ impl Note {
 /// What a core does first: one that is new here goes on once, and not for longer than it may take.
 pub fn begin(dir: &Path, args: &[&str]) -> Result<()> {
     let Some(note) = read(dir).filter(Note::is_ours) else { return Ok(()) };
+    if let Some(why) = note.failed.clone() {
+        // It was cut off on its way back.
+        return Err(note.go_back(dir, args, why));
+    }
     if note.is_tried {
         return Err(note.go_back(dir, args, "it ended before it was ready".into()));
     }
@@ -99,6 +108,7 @@ pub fn begin(dir: &Path, args: &[&str]) -> Result<()> {
     let (dir, args) = (dir.to_path_buf(), args.iter().map(ToString::to_string).collect::<Vec<_>>());
     thread::Builder::new().name("patience".into()).spawn(move || {
         thread::sleep(patience);
+        let _deciding = DECIDING.lock();
         if let Some(note) = read(&dir).filter(Note::is_ours) {
             let args: Vec<_> = args.iter().map(String::as_str).collect();
             log!("{:#}", note.go_back(&dir, &args, late(patience)));
@@ -109,6 +119,7 @@ pub fn begin(dir: &Path, args: &[&str]) -> Result<()> {
 
 /// The core could not start for this `error`. Comes back with it when nothing leads back.
 pub fn give_up(dir: &Path, args: &[&str], error: anyhow::Error) -> anyhow::Error {
+    let _deciding = DECIDING.lock();
     match read(dir).filter(Note::is_ours) {
         Some(note) => note.go_back(dir, args, format!("{error:#}")),
         None => error,
@@ -145,10 +156,12 @@ pub async fn run(dir: &Path, args: &[&str]) -> Result<()> {
         };
         note.failed = Some(format!("{error:#}"));
     }
+    // First what this one can read. Cut off after it, the new one is still there and begins again, or goes back. The
+    // other way round, this one would be there with a journal that it refuses.
+    store::take_back(&dir.join("boite.db")).map_err(Error::into_anyhow)?;
     if note.folder.is(&note.release.version) {
         note.folder.trade()?;
     }
-    store::take_back(&dir.join("boite.db")).map_err(Error::into_anyhow)?;
     note.write(dir)?;
     Err(become_it())
 }

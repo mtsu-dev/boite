@@ -3,7 +3,7 @@
 use super::{
     LONGEST_NAME, edit, find_icon,
     folders::{drafts_folder, folder, look, unfit},
-    named, not_drafts,
+    named, not_drafts, one,
 };
 use crate::{
     error::{Result, log, refuse},
@@ -16,7 +16,6 @@ use crate::{
 use api::{
     DONE, Done, ProjectId, ThreadId, Time,
     projects::{AddParams, Added, Looked, Project, ProjectKind, ProjectParams, Removed},
-    threads::{ArchiveParams as ArchiveThread, Thread},
 };
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
@@ -52,9 +51,8 @@ pub fn add(
 ) -> Result<Project> {
     let folder = folder(&path)?;
     if ctx.caller.is_guest() && files::holds_logins(ctx.app, &folder) {
-        let why =
-            "holds logins of this machine, and a paired device does not add boite's data folder or another of those";
-        return Err(unfit(&folder, "device-kept", why));
+        let why = "holds logins of this machine: a paired device adds neither boite's data folder nor another of those";
+        return Err(unfit(&folder, "device-kept", format!("{} {why}", folder.display())));
     }
     let name = name.map(|name| named(&name, LONGEST_NAME)).transpose()?;
     register(ctx, &folder, name, None, also)
@@ -99,12 +97,18 @@ fn bring_back(tx: &mut Tx, Away { project, open }: Away, repository: bool) -> Re
     tx.put(&project)?;
     tx.emit(&Added(project.clone()));
     Gone::forget(tx, project.path.clone())?;
-    for thread_id in open {
-        if tx.find::<Thread>(thread_id)?.is_some() {
-            threads::archive(tx, ArchiveThread { thread_id, archived: Some(false), only_if_idle: false })?;
-        }
+    threads::unshelve(tx, project.id, &open)?;
+    // With its conversations counted.
+    Ok(one(tx, project.id)?.unwrap_or(project))
+}
+
+/// Takes over a project that was off the list of the core before this one, with the conversations that were open in it.
+pub fn take_over(tx: &mut Tx, project: Project, open: Vec<ThreadId>) -> Result<()> {
+    let path = project.path.clone();
+    if at(tx, &path)?.is_some() || Gone::of(tx, path.clone())?.0.is_some() {
+        return Ok(());
     }
-    Ok(project)
+    Gone(Some(Away { project, open })).put(tx, path)
 }
 
 /// A project as it begins, before anybody chose more than where it is and its name.
@@ -141,11 +145,8 @@ pub fn drafts(ctx: Ctx) -> Result<Project> {
 /// Takes a project off the list, its conversations put away. Its folder is not touched, and adding it again brings
 /// all of it back.
 pub(super) fn remove(tx: &mut Tx, ProjectParams { project_id }: ProjectParams) -> Result<Done> {
-    let project = not_drafts(tx, project_id)?;
-    let open = tx.all("SELECT id FROM threads WHERE project = ?1 AND NOT archived", [project_id], |row| row.get(0))?;
-    for &thread_id in &open {
-        threads::archive(tx, ArchiveThread { thread_id, archived: Some(true), only_if_idle: false })?;
-    }
+    let project = not_drafts(tx, project_id, "cannot be removed: a thread with no folder lands in it")?;
+    let open = threads::shelve(tx, project_id)?;
     let path = project.path.clone();
     Gone(Some(Away { open, project })).put(tx, path)?;
     tx.remove::<Project>(project_id)?;

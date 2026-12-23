@@ -18,12 +18,12 @@ use crate::{
     disk::write_private,
     error::{Error, log},
     gateway, group,
-    import::Import,
+    import::{Import, Mode, keeper},
     incognito, logs, mcp,
     mochis::{self, triggers::webhook},
     policy,
     router::Routes,
-    settings,
+    settings, speech,
     store::Tx,
     tickets, token, turns, update,
 };
@@ -145,10 +145,15 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
     let listener = reach::listen(&start, last.as_ref().map(|last| last.port)).await?;
     let address = listener.local_addr()?;
     let token = last.map_or_else(token::new, |last| last.token);
+    // Whoever had this folder before this core left it all that is here.
+    let is_own = |import: &Import| same_file(import.folder, dir);
+    let import = start.import.filter(|import| !is_own(import)).or_else(|| Import::next(dir));
+    if import.is_some_and(|import| import.mode == Mode::Next) {
+        keeper::release(dir).await;
+    }
 
-    let Start { host, public_url, import, channel, .. } = start;
+    let Start { host, public_url, channel, .. } = start;
     let app = App::open(dir, program, format!("http://{}", reach::here(address)), channel, import).await?;
-    update::settle(app).map_err(Error::into_anyhow)?;
     if let Some(url) = public_url {
         let change = Map::from_iter([("publicUrl".into(), url.into())]);
         app.write(|tx| settings::set(tx, change)).map_err(Error::into_anyhow)?;
@@ -164,6 +169,8 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
         version: info.version.clone(),
     };
     write_private(&record, &serde_json::to_vec(&written)?)?;
+    // Whatever fails before this, a new core gives the place back.
+    update::settle(app).map_err(Error::into_anyhow)?;
     let chosen = env::var_os("BOITE_UI_DIR").filter(|ui| !ui.is_empty());
     let ui = chosen.map_or_else(|| program.with_file_name("ui"), PathBuf::from);
     let server: &'static Server = Box::leak(Box::new(Server { app, token, info, ui, strangers: Strangers::new() }));
@@ -175,6 +182,10 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
     let ending = server.ended().await;
     close(app, ending, here).await;
     Ok(ending)
+}
+
+fn same_file(one: &Path, other: &Path) -> bool {
+    fs::canonicalize(one).ok().is_some_and(|one| fs::canonicalize(other).is_ok_and(|other| one == other))
 }
 
 async fn close(app: &'static App, ending: Ending, here: Listening) {
@@ -191,6 +202,10 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
     // Every connection holds on to this until it said goodbye.
     let _ = timeout(Duration::from_secs(1), app.ending.closed()).await;
     drop(here);
+    if ending != Ending::All {
+        // The host goes on with the agents. A voice model is of no use to anybody, and holds gigabytes and our file.
+        speech::close(app).await;
+    }
     log!(Info, "ended: {ending:?}");
     logs::close().await;
 }

@@ -16,8 +16,8 @@ impl Pi {
     /// Tells pi whatever it can take now.
     pub(super) fn go_on(&mut self, out: &mut Out) {
         while let Some(next) = self.waiting.first() {
-            let starts = starts(next);
-            match self.state {
+            let (starts, state) = (starts(next), self.state);
+            match state {
                 State::Shut if starts => {
                     self.state = State::Opening;
                     return self.order("get_state", json!({}), Asked::Opened, out);
@@ -110,7 +110,7 @@ impl Pi {
                     if self.turn.is_steered { ("clear_queue", Asked::Cleared) } else { ("abort", Asked::Aborted) };
                 self.order(order, json!({}), to, out);
             }
-            State::Counting => self.end(Outcome::Done, out),
+            State::Counting => self.end(Outcome::Stopped, out),
             // It is ended.
             State::Compacting => {}
             // pi has not even heard of the turn.
@@ -143,11 +143,16 @@ impl Pi {
         if let Some(tokens) = used["tokens"].as_u64() {
             out.event(Event::Context { tokens, window: used["contextWindow"].as_u64() });
         }
-        let outcome = self.turn.error.take().map_or(Outcome::Done, failed);
+        let outcome = self.outcome();
         if let Some(file) = string(&told["sessionFile"]).filter(|_| outcome == Outcome::Done) {
             out.event(Event::Wrote(file));
         }
         self.end(outcome, out);
+    }
+
+    /// What the run came to, which is over.
+    pub(super) fn outcome(&mut self) -> Outcome {
+        self.turn.error.take().map_or(Outcome::Done, failed)
     }
 
     pub(super) fn compacted(&mut self, told: Result<Value, String>, out: &mut Out) {

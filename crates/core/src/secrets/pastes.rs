@@ -69,12 +69,14 @@ pub fn protect(tx: &mut Tx, asked: ProtectParams) -> Result<Protected> {
         (Some(thread), _) => {
             let thread = tx.get::<Thread>(thread)?;
             if thread.archived {
-                refuse!("This conversation is archived. Bring it back to write in it.");
+                refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to write in it.");
             }
             thread.project_id
         }
         (None, Some(project)) => Some(tx.get::<Project>(project)?.id),
-        (None, None) => return Err(Error::Invalid("secrets.protect: it takes a threadId or a projectId".into())),
+        (None, None) => {
+            return Err(Error::Invalid("projectId: expected the project of the keys, or a threadId".into()));
+        }
     };
     let values = asked.values.into_iter().map(Value::new).collect::<Result<Vec<_>>>()?;
     let mut pastes = tx.app.secrets.pastes.lock();

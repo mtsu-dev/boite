@@ -4,6 +4,7 @@ mod install;
 
 pub use install::{Format, Install, InstallFile, is_digest, is_plain};
 
+use agents::pi::args;
 use api::{hooks, policy::Fault, providers::Model};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -266,6 +267,13 @@ impl File {
         }
         if let Some(wrong) = self.profiles.values().filter_map(|profile| profile.install.as_ref()?.fault()).next() {
             return Some(wrong);
+        }
+        let args = self.profiles.iter().filter(|_| self.speaks == "pi").find_map(|(system, profile)| {
+            let (at, expected) = args::fault(&profile.launch.args)?;
+            Some((format!("profiles.{system}.launch.args[{at}]"), expected))
+        });
+        if args.is_some() {
+            return args;
         }
         let keyed = self.shared_keys.iter().map(|shared| &shared.path);
         let shared = || self.shared.iter().flat_map(|shared| &shared.paths);

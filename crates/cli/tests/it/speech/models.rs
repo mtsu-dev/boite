@@ -61,9 +61,23 @@ fn write(folder: &Folder, file: &str, bytes: &[u8]) -> PathBuf {
     file
 }
 
+/// The programs of whisper.cpp, which Boite brings before the model of a link, on Windows only.
+fn whisper(folder: &Folder) {
+    const PROCESSORS: [&str; 9] =
+        ["alderlake", "cannonlake", "cascadelake", "haswell", "icelake", "sandybridge", "skylakex", "sse42", "x64"];
+    if cfg!(windows) {
+        let engines = PROCESSORS.map(|processor| format!("ggml-cpu-{processor}.dll"));
+        let others = ["ggml.dll", "ggml-base.dll", "whisper.dll", "whisper-cli.exe", "whisper-server.exe"];
+        for file in engines.iter().map(String::as_str).chain(others) {
+            write(folder, &format!("runtime/{file}"), b"");
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_model_is_brought_from_a_link_and_used() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
+    whisper(&folder);
     let program = write(&folder, "mine/whisper-cli", b"");
     let core = internet.core(&folder).await;
     let offered = status(&core).await.models.models;
@@ -135,6 +149,7 @@ async fn a_model_is_brought_from_a_link_and_used() {
 #[tokio::test]
 async fn a_model_on_its_way_is_given_up_or_gone_on_with() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
+    whisper(&folder);
     internet.stick(TINY, &model(1), 100_000);
     let core = internet.core(&folder).await;
     let before = used(&core).await;
@@ -164,10 +179,11 @@ async fn a_model_on_its_way_is_given_up_or_gone_on_with() {
     let core = internet.core(&folder).await;
     let half = status(&core).await.models.models.pop().unwrap();
     assert_eq!((&half.id, half.installed), (&id, false));
-    internet.put(TINY, model(1));
+    internet.busy(TINY, model(1));
     core.ask::<Install>(json!({ "model": id })).await;
     assert_eq!(landed(&core).await.error, None);
-    assert!(internet.asked(TINY).last() > Some(&0), "it goes on from where it was");
+    let [.., told_to_wait, came] = internet.asked(TINY)[..] else { panic!("it asks once more") };
+    assert!(told_to_wait > 0 && came == told_to_wait, "it goes on from where it was: {told_to_wait}, {came}");
     assert_eq!(fs::read(folder.data().join(format!("speech/custom/{id}.bin"))).unwrap(), model(1));
     core.stop().await;
 }
@@ -223,6 +239,7 @@ async fn a_file_that_was_changed_is_not_installed() {
 #[tokio::test]
 async fn a_model_is_removed_and_the_next_one_used() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
+    whisper(&folder);
     let by_hand = write(&folder, "mine.bin", b"");
     // As the Boite before this one left them.
     for file in ["tokens.txt", "encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx"] {

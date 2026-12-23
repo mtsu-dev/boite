@@ -1,3 +1,4 @@
+mod waits;
 use super::*;
 use crate::{About, Attachment, Failure, Launch, Outcome, Reply};
 use api::{

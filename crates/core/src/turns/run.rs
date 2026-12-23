@@ -64,9 +64,9 @@ pub struct Run {
     /// The turn it works on.
     pub turn: Option<TurnId>,
     pub interrupted: bool,
-    /// It is interrupted only to go on with another permission mode.
+    /// It was, so that it goes on with the same turn under another permission mode.
     #[serde(default)]
-    pub moves: bool,
+    pub starts_over: bool,
     /// The effort and the speed of the conversation when it last looked, in this turn.
     #[serde(default)]
     pub tuned: Option<(Option<String>, Option<String>)>,
@@ -134,7 +134,7 @@ impl Run {
             turn: None,
             between: None,
             interrupted: false,
-            moves: false,
+            starts_over: false,
             tuned: None,
             background: vec![],
             writing: None,
@@ -344,17 +344,18 @@ impl Run {
         }
         // However an agent takes it, one that was told to stop has stopped. It may not have heard of it yet.
         let untold = "SELECT 1 FROM commands WHERE thread = ?1 AND data = '\"Interrupt\"'";
-        let was_stopped = tx.one::<i64>(untold, [self.thread])?.is_some();
-        let stops = self.interrupted || was_stopped;
+        let is_asked = tx.one::<i64>(untold, [self.thread])?.is_some();
+        let starts_over = take(&mut self.starts_over) && !is_asked;
         let how = match how {
-            End::Said(Outcome::Failed { .. }) | End::Cut { .. } if stops => End::Said(Outcome::Stopped),
+            End::Said(Outcome::Done) => how,
+            _ if starts_over => End::StartsOver,
+            End::Said(Outcome::Failed { .. }) | End::Cut { .. } if self.interrupted || is_asked => {
+                End::Said(Outcome::Stopped)
+            }
             how => how,
         };
         (self.turn, self.phase, self.interrupted, self.tuned) = (None, None, false, None);
         self.last = Some(turn);
-        if take(&mut self.moves) && !was_stopped && matches!(how, End::Said(Outcome::Stopped)) {
-            return live::go_on(tx, turn, self.usage.take());
-        }
         end(tx, turn, how, self.usage.take())
     }
 

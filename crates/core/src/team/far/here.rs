@@ -55,7 +55,7 @@ pub async fn start(app: &'static App, from: Member, asked: Asked) -> Result<Opti
     let (stand_in, project) = app.read(|view| {
         admit(view, &from)?;
         let project = project(view, start, &here)?;
-        let mut stand_in = stand_in(view, &start.route.provider_id, projects::folder_of(&project)?)?;
+        let mut stand_in = stand_in(view, &start.route.provider_id, projects::folder_of(&project, "")?)?;
         (stand_in.id, stand_in.project_id) = (parent, Some(project.id));
         (stand_in.model, stand_in.incognito) = (start.route.model.clone(), start.parent.incognito == Some(true));
         Ok((stand_in, project))

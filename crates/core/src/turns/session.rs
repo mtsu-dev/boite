@@ -162,6 +162,24 @@ fn is_waiting(db: &Db, thread: ThreadId) -> Result<bool> {
     Ok(db.one::<i64>(&sql, [thread])?.is_some())
 }
 
+/// What an agent is started with for the prompt at `first`. pi goes on only from where a conversation ends, so one that
+/// goes back is copied up to there, or else told what was said.
+fn beginning(app: &App, tx: &mut Tx, thread: ThreadId, first: i64) -> Result<(Protocol, Session, Env)> {
+    let (protocol, mut session, env) = wanted(app, tx, thread)?;
+    if protocol != Protocol::Pi || session.resume_at.is_none() {
+        return Ok((protocol, session, env));
+    }
+    let Some(copy) = pi::branch(&session)? else {
+        retell(tx, thread, first)?;
+        return wanted(app, tx, thread);
+    };
+    (session.resume, session.resume_at) = (Some(copy.clone()), None);
+    tx.edit(thread, |thread: &mut Thread| {
+        (thread.session_id, thread.session_resume_at) = (Some(copy), None);
+    })?;
+    Ok((protocol, session, env))
+}
+
 /// What the running turn of a conversation wants its agent started with.
 fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, Env)> {
     let thread = db.get::<Thread>(thread)?;
@@ -223,15 +241,15 @@ async fn serve(app: &'static App, thread: ThreadId, bell: &Notify, left: Option<
         tokio::select! {
             output = agent.child.next() => {
                 sleep_until(agent.digested + FRAME).await;
-                agent.hear(output)?;
+                agent.hear(output).await?;
                 while let Some(output) = agent.child.try_next() {
-                    agent.hear(output)?;
+                    agent.hear(output).await?;
                 }
-                agent.digest()?;
+                agent.digest().await?;
             }
             () = bell.notified() => agent.hand_over()?,
             () = sleep_until(at) => agent.act(due)?,
         }
     }
-    agent.leave()
+    agent.leave().await
 }

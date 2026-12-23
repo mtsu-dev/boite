@@ -268,7 +268,8 @@ fn is_unwanted(db: &Db, account: AccountId) -> Result<bool> {
     Ok(db.document::<BTreeSet<AccountId>>(OFF)?.contains(&account))
 }
 
-fn all(db: &Db, app: &App) -> Result<Vec<Quota>> {
+/// Every account as it was last read.
+pub fn all(db: &Db, app: &App) -> Result<Vec<Quota>> {
     let mut rows = match quotas::rows(db)? {
         Some(rows) => rows,
         None => {

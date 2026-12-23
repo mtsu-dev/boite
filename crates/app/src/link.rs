@@ -2,12 +2,13 @@
 //! already decoded, in the order it was said.
 
 use crate::{
+    panel,
     store::{Change, News},
     terminal::Shells,
 };
 use anyhow::Result;
 use api::{Method, Problem, code};
-use client::{Client, Events, Told};
+use client::{Client, Events, Told, data_dir};
 use serde::Deserialize;
 use std::{
     collections::HashMap,
