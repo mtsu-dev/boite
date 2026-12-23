@@ -90,6 +90,9 @@ closing one ends the connections that came through it.
 
 - The owner's token is in `core.json`, the keys of the core in `keys.json`.
   The journal has neither: of a token it keeps the hash.
+- The agents of a conversation speak with one token (`agent/door.rs`), which
+  lasts until the conversation is put away. What an agent leaves running still
+  reaches Boite with it, and so does an agent that outlives the core.
 - A link lets one device in, once, within ten minutes. The device is a row of
   `sessions` from then on (`devices.rs`), and removing the row ends its
   connections.

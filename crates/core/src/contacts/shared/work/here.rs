@@ -4,6 +4,7 @@
 use super::{LIVE, Root, Work, repository, speaker};
 use crate::{
     App,
+    agent::door,
     contacts::shared::{Asking, Kept, Side, deeds, deeds::What, get, queue::once},
     error::{Error, Result, log, refuse},
     protected::{self, Bound},
@@ -300,6 +301,7 @@ pub fn stop(tx: &mut Tx, work: &mut Work, status: JobStatus) -> Result<()> {
     if let Some(worker) = work.worker() {
         if tx.find::<Thread>(worker)?.is_some() {
             turns::stop_all(tx, worker)?;
+            door::close(tx, worker)?;
         }
         tx.then(move |app| app.protected.close(worker));
     }
