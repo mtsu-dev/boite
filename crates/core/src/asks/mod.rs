@@ -22,7 +22,7 @@ use crate::{
 use agents::{About, Ask, Command, Reply};
 use always::Grant;
 use api::{
-    DONE, Done, QuestionId, RequestId, ThreadId, TurnId,
+    Audience, DONE, Done, QuestionId, RequestId, ThreadId, TurnId,
     messages::{Decision, Part},
     panel::Surface,
     permissions::{self, Permission, Requested, Resolved, Scope},
@@ -184,10 +184,23 @@ pub fn open(
     Ok(part)
 }
 
+/// The windows that show what a conversation asks: where it is open, or its parent, which is where a person meets a
+/// subagent.
+fn hearers(db: &Db, id: ThreadId) -> Result<Audience> {
+    let parent = db.find::<Thread>(id)?.and_then(|thread| thread.parent_thread_id);
+    Ok(parent.map_or(Audience::Watchers(id), |parent| Audience::Family(id, parent)))
+}
+
+/// The same for a question. The page of a mochi shows those of its conversation, and does not open that.
+fn hearers_of_question(db: &Db, id: ThreadId) -> Result<Audience> {
+    let is_mochi = db.find::<Thread>(id)?.is_some_and(|thread| thread.agent_session_id.is_some());
+    if is_mochi { Ok(Audience::Everyone) } else { hearers(db, id) }
+}
+
 /// Whoever may answer hears of it, and it waits from here on.
 fn request(tx: &mut Tx, held: Held<Permission>) -> Result<()> {
     let asked = &held.asked;
-    tx.emit(&Requested(asked.clone()));
+    tx.emit_to(hearers(tx, asked.thread_id)?, &Requested(asked.clone()));
     push::permission(tx, asked)?;
     team::permission(tx, asked.thread_id, asked.id)?;
     mochis::wants_permission(tx, asked)?;
@@ -197,7 +210,7 @@ fn request(tx: &mut Tx, held: Held<Permission>) -> Result<()> {
 /// The same for a question.
 fn raise(tx: &mut Tx, held: Held<Question>) -> Result<()> {
     let asked = &held.asked;
-    tx.emit(&Asked(asked.clone()));
+    tx.emit_to(hearers_of_question(tx, asked.thread_id)?, &Asked(asked.clone()));
     push::question(tx, asked)?;
     // Its parent cannot answer those.
     if !asked.is_for_owner() {
@@ -297,7 +310,8 @@ fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) ->
             *unanswered = alone.then_some(true);
         }
     })?;
-    tx.emit(&Resolved { request_id, thread_id, decision: given, unanswered: alone.then_some(true) });
+    let done = Resolved { request_id, thread_id, decision: given, unanswered: alone.then_some(true) };
+    tx.emit_to(hearers(tx, thread_id)?, &done);
     if own::is_own(held) {
         own::tell(tx, request_id, (!alone).then_some(given));
     }
@@ -372,6 +386,6 @@ fn settle(tx: &mut Tx, held: &Held<Question>, given: Option<QuestionAnswer>) -> 
             (*answer, *finished_at) = (Some(given.clone()), started_at.map(|_| now));
         }
     })?;
-    tx.emit(&Answered { question_id, thread_id, answer: given });
+    tx.emit_to(hearers_of_question(tx, thread_id)?, &Answered { question_id, thread_id, answer: given });
     Ok(())
 }

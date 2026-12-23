@@ -32,8 +32,6 @@ impl App {
         self.link.keep::<accounts::List>(Empty {}, Change::Accounts);
         self.link.keep::<providers::List>(Empty {}, |listing| Change::Providers(readable(&listing.loaded)));
         self.link.keep::<settings::Get>(Empty {}, |settings| Change::Settings(Box::new(settings)));
-        self.link.keep::<permissions::List>(threads::AboutParams::default(), Change::Permissions);
-        self.link.keep::<questions::List>(threads::AboutParams::default(), Change::Questions);
         self.link.keep::<keybindings::Get>(Empty {}, Change::Keys);
         for errand in [
             Ask::learn::<accounts::Quotas>(accounts::QuotasParams { refresh: false, request_id: None }),
@@ -48,7 +46,16 @@ impl App {
         self.list();
         if let Shown::Thread(thread) = self.shown {
             self.open(thread, None);
+        } else {
+            self.requests();
         }
+    }
+
+    /// All that waits for the person. The core tells of what is on screen by itself, and of the rest only that something
+    /// does.
+    pub(super) fn requests(&self) {
+        self.link.keep::<permissions::List>(threads::AboutParams::default(), Change::Permissions);
+        self.link.keep::<questions::List>(threads::AboutParams::default(), Change::Questions);
     }
 
     /// What is written and not sent in every conversation, a page at a time: the list marks them.
@@ -134,6 +141,7 @@ impl App {
         self.link.try_ask::<threads::Get>(params, |answer| {
             News::read(answer, |snapshot| News::Opened(Box::new(Conversation::from(snapshot))))
         });
+        self.requests();
         self.team(thread_id);
         self.link.try_ask::<pulls::Linked>(pulls::LookParams { thread_id, refresh: false }, move |answer| {
             // There may be no way to ask GitHub.

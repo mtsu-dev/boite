@@ -170,7 +170,7 @@ pub fn take_over(tx: &mut Tx, asked: Question) -> Result<()> {
         }
     })?;
     let thread = asked.thread_id;
-    tx.emit(&Asked(asked.clone()));
+    tx.emit_to(super::hearers_of_question(tx, thread)?, &Asked(asked.clone()));
     tx.put(&Held { asked, ask: String::new(), place, path: None, is_root: false })?;
     threads::count_asks(tx, thread)
 }

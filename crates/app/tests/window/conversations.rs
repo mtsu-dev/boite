@@ -74,6 +74,18 @@ fn a_person_allows_a_command_where_it_is_asked() {
 }
 
 #[test]
+fn a_person_reads_what_another_conversation_asks_while_the_window_is_open() {
+    let Some(core) = Core::start("asks_elsewhere") else { return };
+    core.conversation("The one in view", "Hello");
+    let mut window = core.window();
+    window.click("The one in view");
+    window.see("Hello");
+    core.conversation("Paint the shed", "/ask Which colour?");
+    window.key(Modifiers::COMMAND, Key::K);
+    window.see("Answer: Which colour?");
+}
+
+#[test]
 fn what_is_done_leaves_the_list_and_its_count_brings_it_back() {
     let Some(core) = Core::start("done") else { return };
     core.conversation("The first", "Hello");

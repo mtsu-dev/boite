@@ -8,10 +8,11 @@ use api::{
     ThreadId, council,
     letters::LetterStatus,
     messages::Role,
-    permissions::Requested,
+    permissions::{Requested, Resolved},
+    questions::{Answered, Asked},
     talk,
     team::{self, Settlement, Team},
-    threads::{self, ThreadStatus, Updated},
+    threads::{self, SubscribeParams, ThreadStatus, Updated},
     turns::{self, Finished, Operation, TurnStatus},
 };
 use serde_json::json;
@@ -256,4 +257,33 @@ async fn a_child_that_reached_its_limit_has_its_result_once_it_went_on() {
     let end = core.messages(patient).await.last().unwrap().head.turn_id;
     let told = team_of(&core, parent).await.messages;
     assert!(told.iter().any(|letter| letter.id == format!("result:{end}")), "the turn it went on in");
+}
+
+/// A person meets a subagent where its parent is open. No other window hears what it asks, or raises it.
+#[tokio::test]
+async fn what_a_child_asks_is_heard_where_its_parent_is_open() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (parent, other) = (core.thread(&folder).await.id, core.thread(&folder).await.id);
+    let (window, mut heard) = core.another().await;
+    window.call::<threads::Subscribe>(&SubscribeParams { thread_id: other, channels: None }).await.unwrap();
+
+    let child = spawn(&core, parent, "/ask Which port?\n/allow rm -rf target").await;
+    let asked = core.hear::<Asked>(|event| event.0.thread_id == child).await.0;
+    core.reply(&asked, "8080").await;
+    core.hear::<Answered>(|event| event.question_id == asked.id).await;
+    let wanted = core.hear::<Requested>(|event| event.0.thread_id == child).await.0;
+    core.allow(wanted.id).await;
+    core.hear::<Resolved>(|event| event.request_id == wanted.id).await;
+
+    // What its own conversation asks is the first it hears of any.
+    core.prompt(other, "/ask Which shed?").await;
+    let first = loop {
+        let told = heard.next().await.unwrap();
+        assert!(!told.is::<Answered>() && !told.is::<Requested>() && !told.is::<Resolved>(), "{}", told.text());
+        if told.is::<Asked>() {
+            break told.read::<Asked>().unwrap().0;
+        }
+    };
+    assert_eq!((first.thread_id, &*first.text), (other, "Which shed?"));
 }

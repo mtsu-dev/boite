@@ -10,7 +10,7 @@ use crate::{
     team::{self, far},
     threads, turns,
 };
-use api::{Event, ProjectId, ThreadId, Time};
+use api::{Audience, Event, ProjectId, ThreadId, Time};
 use rusqlite::Params;
 use serde::Serialize;
 use std::{
@@ -167,7 +167,12 @@ impl Tx<'_> {
 
     /// Tells the clients, once this is true.
     pub fn emit<E: Event>(&mut self, event: &E) {
-        self.told.push(Told::Frame(To::hearers(event), Frame::event(event)));
+        self.emit_to(event.audience(), event);
+    }
+
+    /// The same to others than those it is for by what it says.
+    pub fn emit_to<E: Event>(&mut self, audience: Audience, event: &E) {
+        self.told.push(Told::Frame(To::Audience(audience, E::HEARERS, E::NAME), Frame::event(event)));
     }
 
     /// The same of a message that is being written.
