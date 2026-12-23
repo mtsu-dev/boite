@@ -15,7 +15,7 @@ import { thrown } from './settle.ts';
 
 const cores: TestCore[] = [];
 const dirs: string[] = [];
-// Echo would stream back the bot's whole context block, seconds a turn: every turn here answers one line.
+// Echo would stream back the bot's whole context block: every turn here answers one line.
 let driver: ReturnType<typeof scripted> | null = null;
 beforeEach(() => { driver = scripted(() => ({ text: 'Noted.' })); });
 afterEach(async () => {

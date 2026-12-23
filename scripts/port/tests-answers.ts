@@ -1,0 +1,365 @@
+/**
+ * What `core.<path>` is where the core is another program: each answer comes from the contract, or for turns and
+ * messages from the rows of the journal, which are what a client receives. What is not here is `inside`.
+ */
+import { Database } from 'bun:sqlite';
+import { createHash, randomBytes } from 'node:crypto';
+import { join } from 'node:path';
+import type { Message, ProcessRecord, RpcMethodName, RpcMethods, ThreadSummary, Turn } from '../../packages/contracts/src/index.ts';
+import type { CoreClient } from '../../packages/core/src/client.ts';
+
+/** A core as the bridge has it. */
+export interface Far {
+  dataDir: string;
+  /** Asks and waits, as the owner. */
+  now<M extends RpcMethodName>(method: M, params: RpcMethods[M]['params']): RpcMethods[M]['result'];
+  /** Another client of the owner, for what may need this thread before it answers. */
+  client(): Promise<CoreClient>;
+  /** What the core said of itself when it started. */
+  info: CoreClient['core'];
+  url: string;
+  stop(): Promise<void>;
+}
+
+export class Inside extends Error {
+  constructor(path: string) {
+    super(`inside: ${path}`);
+    // A test that takes this for an error of the core still says where it looked.
+    console.error(this.message);
+  }
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Answers = Record<string, (...given: any[]) => unknown>;
+
+function answers(far: Far): Answers {
+  const { now } = far;
+  let client: Promise<CoreClient> | undefined;
+  const later = async <M extends RpcMethodName>(method: M, params: RpcMethods[M]['params']): Promise<RpcMethods[M]['result']> =>
+    (await (client ??= far.client())).call(method, params);
+  const rows = <T>(sql: string, ...given: string[]): T[] => {
+    const journal = new Database(join(far.dataDir, 'boite.db'), { readonly: true });
+    try {
+      return (journal.query(sql).all(...given) as { data: string }[]).map(({ data }) => JSON.parse(data) as T);
+    } finally {
+      journal.close();
+    }
+  };
+  /** One of a list, or the refusal of the core for one that is not there. */
+  const need = <T>(found: T | null | undefined, field: string, id: unknown): T => {
+    if (found == null) throw new Error(`${field}: expected one of this core, received ${String(id)}`);
+    return found;
+  };
+
+  const threads = (): ThreadSummary[] => now('threads.list', { includeArchived: true });
+  const thread = (id: string): ThreadSummary | null => threads().find((one) => one.id === id) ?? null;
+  const turns = (id: string): Turn[] => rows('SELECT data FROM turns WHERE thread = ? ORDER BY rowid', id);
+  const messages = (threadId: string): Message[] => {
+    const all: Message[] = [];
+    for (let before: string | null | undefined; before !== null;) {
+      const page = now('messages.list', { threadId, fullText: true, ...(before === undefined ? {} : { before }) });
+      all.unshift(...page.messages);
+      before = page.before;
+    }
+    return all;
+  };
+  const accounts = () => now('accounts.list', {});
+  const projects = () => now('projects.list', {});
+  const providers = () => now('providers.list', {}).loaded;
+  const processes = (threadId: string): ProcessRecord[] => now('trace.get', { threadId }).filter((one) => one.exitedAt === null);
+  /** The agent that a conversation has now, without the one of `FIXTURE`. */
+  const agents = (id: string): number => rows("SELECT data FROM runs WHERE id = ? AND data ->> '$.session.program' != ''", id).length;
+  const contacts = () => now('contacts.get', {});
+  const contact = (id: string | null) => contacts().contacts.find((one) => one.coreId === id);
+  const mochis = () => now('agents.snapshot', {});
+  const records = (kind: string): { id: string }[] => {
+    const { profiles, sessions, routines, triggers = [], mailboxes = [], remoteAccesses = [] } = mochis();
+    const kinds: Record<string, { id: string }[]> = { profile: profiles, session: sessions, routine: routines, trigger: triggers, mailbox: mailboxes, remote: remoteAccesses };
+    const all = kinds[kind];
+    if (all === undefined) throw new Inside(`core.workforce.records('${kind}')`);
+    return all;
+  };
+  const members = () => {
+    const group = now('group.get', {});
+    const self = now('collaboration.identity', {}).coreId;
+    return (group?.cores ?? []).filter((one) => one.coreId !== self)
+      .map(({ coreId, name, addresses }) => shown({ coreId, name, url: addresses[0] ?? '' }, 'core.group.peers()'));
+  };
+
+  return {
+    ...same(now, NOW),
+    ...same(later, LATER),
+    'accounts.check': (accountId, ...more) => now('accounts.check', { accountId, ...none(more, 'core.accounts.check') }),
+    'accounts.list': accounts,
+    'accounts.remove': async (accountId) => void await later('accounts.remove', { accountId }),
+    'accounts.rename': (accountId, label) => now('accounts.rename', { accountId, label }),
+    'accounts.require': (id) => need(accounts().find((one) => one.id === id), 'accountId', id),
+    'activity.get': (threadId) => now('threads.get', { threadId, limit: 1 }).activity,
+    'agents.tokenFor': (threadId) => tokenFor(far.dataDir, threadId),
+    baseUrl: () => far.url,
+    close: () => far.stop(),
+    'composer.storage.get': (section, id) => now('composer.get', { section, id }),
+    'contacts.find': contact,
+    'contacts.flags.list': () => contacts().flags ?? [],
+    'contacts.has': (id) => contact(id) !== undefined,
+    'contacts.invite': (share, internet, lan) => later('contacts.invite', { share, internet, lan }),
+    'contacts.join': (link) => later('contacts.join', { link }),
+    'contacts.linkOf': (id) => contact(id)?.link,
+    'contacts.list': () => contacts().contacts,
+    'contacts.relations.list': () => contacts().relations ?? [],
+    'contacts.remove': (coreId) => later('contacts.remove', { coreId }),
+    'contacts.requests.list': () => contacts().requests,
+    'contacts.setSettings': (settings) => now('contacts.settings', { settings }),
+    'coordination.card': () => {
+      const { coreId, publicKey } = now('collaboration.identity', {});
+      return { coreId, publicKey };
+    },
+    'coordination.check': (coreId) => later('collaboration.check', { coreId }),
+    'coordination.config': (threadId) => now('collaboration.get', { threadId }).config,
+    'coordination.configure': (threadId, config) => now('collaboration.configure', { threadId, config }),
+    'coordination.directory': (threadId) => later('collaboration.directory', { threadId }),
+    'coordination.get': (threadId) => now('collaboration.get', { threadId }),
+    'coordination.identity': () => now('collaboration.identity', {}),
+    'coordination.peers': () => now('collaboration.peers', {}),
+    'coordination.read': (threadId, target, limit, before, entry, offset, tool) => later('collaboration.read', { threadId, target, limit, before, entry, offset, tool }),
+    'coordination.search': (threadId, query, ...more) => later('collaboration.search', { threadId, query, ...none(more, 'core.coordination.search') }),
+    'coordination.send': (params, ...more) => later('collaboration.send', { ...params, ...none(more, 'core.coordination.send') }),
+    'coordination.trust': (peer) => now('collaboration.trust', { peer }),
+    'coordination.untrust': (coreId, ...more) => now('collaboration.untrust', { coreId, ...none(more, 'core.coordination.untrust') }),
+    'coordination.wait': (threadId, from, timeoutMs, ...more) => later('collaboration.wait', { threadId, from, timeoutMs, ...none(more, 'core.coordination.wait') }),
+    'delegation.config': (threadId) => now('delegation.get', { threadId }).config,
+    'delegation.configure': (threadId, config) => now('delegation.configure', { threadId, config }),
+    'delegation.get': (threadId) => now('delegation.get', { threadId }),
+    'delegation.stop': (threadId, agentId, ...more) => now('delegation.stop', { threadId, agentId, ...none(more, 'core.delegation.stop') }).stopped,
+    // What another core finds after it is the same: this one stops with its agents.
+    drain: () => far.stop(),
+    'group.create': (name) => later('group.create', { name }),
+    'group.invite': () => later('group.invite', {}),
+    'group.join': (invite) => later('group.join', { invite }),
+    'group.leave': () => later('group.leave', {}),
+    'group.peers': members,
+    'group.remove': (coreId) => now('group.remove', { coreId }),
+    'group.rename': (name) => now('group.rename', { name }),
+    'group.view': () => now('group.get', {}),
+    info: () => far.info,
+    'journal.getAccount': (id) => accounts().find((one) => one.id === id) ?? null,
+    'journal.getMessage': (id) => {
+      const [row] = rows<Message>('SELECT data FROM messages WHERE id = ?', id);
+      return row === undefined ? null : messages(row.threadId).find((one) => one.id === id) ?? null;
+    },
+    'journal.getProject': (id) => projects().find((one) => one.id === id) ?? null,
+    'journal.getThread': thread,
+    'journal.getTurn': (id) => rows<Turn>('SELECT data FROM turns WHERE id = ?', id)[0] ?? null,
+    'journal.lastTurn': (id) => turns(id).at(-1) ?? null,
+    'journal.listMessages': messages,
+    'journal.listProcesses': (threadId, limit) => now('trace.get', { threadId, limit }),
+    'journal.listProjects': projects,
+    'journal.listThreads': (projectId, { includeArchived = true } = {}) => now('threads.list', { includeArchived, ...(projectId === undefined ? {} : { projectId }) }),
+    'journal.listTurns': turns,
+    'journal.runningTurn': (id) => turns(id).find((turn) => turn.status === 'running') ?? null,
+    'journal.walkTurnMessages': (threadId, turnId) => messages(threadId).filter((one) => one.turnId === turnId),
+    'plugins.state': (id) => need(now('plugins.list', {}).find((one) => one.id === id), 'id', id),
+    'procs.liveCount': (threadId) => processes(threadId).length,
+    'procs.liveOf': processes,
+    'projects.add': (path, name) => now('projects.add', { path, name }),
+    'projects.archive': (projectId, archived) => now('projects.archive', { projectId, archived }),
+    'projects.drafts': () => now('projects.drafts', {}),
+    'projects.list': projects,
+    'projects.registered': (path) => projects().find((one) => one.path === path) ?? null,
+    'projects.remove': async (projectId) => void await later('projects.remove', { projectId }),
+    'projects.rename': (projectId, name) => now('projects.rename', { projectId, name }),
+    'projects.require': (id) => need(projects().find((one) => one.id === id), 'projectId', id),
+    'providers.get': (id) => shown(providers().find((one) => one.id === id), `core.providers.get('${id}')`),
+    'providers.list': () => now('providers.list', {}),
+    'providers.require': (id) => shown(need(providers().find((one) => one.id === id), 'providerId', id), `core.providers.require('${id}')`),
+    'quotas.list': (refresh, requestId, ...more) => later('quotas.list', { refresh, requestId, ...none(more, 'core.quotas.list') }),
+    'scheduler.state': () => now('scheduler.get', {}),
+    'settings.get': () => now('settings.get', {}),
+    'settings.set': (patch) => now('settings.set', patch),
+    'threads.archive': (threadId, archived = true, ...more) => now('threads.archive', { threadId, archived, ...none(more, 'core.threads.archive') }),
+    'threads.cancelRetry': (threadId) => now('turns.cancelRetry', { threadId }).cancelled,
+    'threads.compact': (threadId, expectedSelectionVersion, ...more) => now('threads.compact', { threadId, expectedSelectionVersion, ...none(more, 'core.threads.compact') }),
+    'threads.create': (params, ...more) => now('threads.create', { ...params, ...none(more, 'core.threads.create') }),
+    'threads.fork': (threadId, messageId, worktree) => later('threads.fork', { threadId, messageId, worktree }),
+    'threads.get': (threadId) => now('threads.get', { threadId }),
+    'threads.isBusy': (id) => need(thread(id), 'threadId', id).status !== 'idle',
+    'threads.list': (params) => now('threads.list', params ?? {}),
+    'threads.listPermissions': (threadId) => now('permissions.list', { threadId }),
+    'threads.listQuestions': (threadId) => now('questions.list', { threadId }),
+    'threads.markRead': (threadId, interruptionAt, ...more) => {
+      now('threads.markRead', { threadId, interruptionAt, ...none(more, 'core.threads.markRead') });
+      return thread(threadId);
+    },
+    'threads.move': (threadId, projectId, stopBackground) => later('threads.move', { threadId, projectId, stopBackground }),
+    'threads.pin': (threadId, pinned) => now('threads.pin', { threadId, pinned }),
+    'threads.remove': async (threadId) => void await later('threads.remove', { threadId }),
+    // The core has the words for one it does not know.
+    'threads.require': (threadId) => thread(threadId) ?? now('threads.get', { threadId, limit: 1 }),
+    'threads.restoreDeleted': (threadId) => now('threads.restore', { threadId }),
+    'threads.retitle': (threadId) => later('threads.retitle', { threadId }),
+    'threads.rewind': (threadId, messageId, images, keep) => later('threads.rewind', { threadId, messageId, images, keep }),
+    'threads.startTurn': (threadId, prompt, ...more) => now('turns.start', { threadId, prompt, ...none(more, 'core.threads.startTurn') }),
+    'threads.runner.handles.has': (id) => agents(id) > 0,
+    'threads.stopTurn': (threadId, ...more) => now('turns.stop', { threadId, ...none(more, 'core.threads.stopTurn') }).stopped,
+    'threads.unrewind': (threadId, messageId) => later('threads.unrewind', { threadId, messageId }),
+    'threads.update': (params, ...more) => now('threads.update', { ...params, ...none(more, 'core.threads.update') }),
+    'workflows.get': (threadId, runId) => now('workflows.get', { threadId, runId }),
+    'workflows.list': (threadId) => now('workflows.list', { threadId }),
+    'workforce.agentOfThread': (threadId) => {
+      const { profiles, sessions } = mochis();
+      const agentId = sessions.find((one) => one.threadId === threadId)?.agentId;
+      return profiles.find((one) => one.id === agentId) ?? null;
+    },
+    'workforce.limits': () => mochis().limits,
+    'workforce.open': (agentId) => now('agents.open', { agentId }),
+    'workforce.records.find': (kind, id) => records(kind).find((one) => one.id === id) ?? null,
+    'workforce.records.get': (kind, id) => need(records(kind).find((one) => one.id === id), kind, id),
+    'workforce.records.list': records,
+    'workforce.resident.brain': (agentId) => now('agents.brain.get', { agentId }),
+    'workforce.resident.config': (agentId) => now('agents.runtime.get', { agentId }),
+    'workforce.resident.setGrants': (grants) => now('agents.accounts.set', { grants }),
+    'workforce.sessionOf': (agentId) => mochis().sessions.find((one) => one.agentId === agentId) ?? null,
+    'workforce.snapshot': (threadId, desk) => now('agents.snapshot', { threadId, desk }),
+  };
+}
+
+/** What takes the parameters of a method of the contract and gives its result, at once or as a promise. */
+const NOW: Record<string, RpcMethodName> = {
+  'accounts.add': 'accounts.add',
+  'activity.control': 'threads.activity.control',
+  'activity.set': 'threads.activity.set',
+  'contacts.revoke': 'contacts.revoke',
+  'council.get': 'council.get',
+  'council.list': 'council.list',
+  'delegation.resultPage': 'delegation.result',
+  'plugins.list': 'plugins.list',
+  'speech.configure': 'speech.configure',
+  'speech.status': 'speech.status',
+  'threads.answerPermission': 'permissions.answer',
+  'threads.answerQuestion': 'questions.answer',
+  'threads.messages': 'messages.list',
+  'workforce.brainOf': 'agents.brain.get',
+  'workforce.builtins.ensure': 'agents.builtin.ensure',
+  'workforce.entrusted.entrust': 'agents.entrust',
+  'workforce.noteMemory': 'agents.memory.note',
+  'workforce.resident.configure': 'agents.runtime.configure',
+  'workforce.resident.saveBrain': 'agents.brain.save',
+  'workforce.routines.remove': 'agents.routine.remove',
+  'workforce.routines.run': 'agents.routine.run',
+  'workforce.routines.save': 'agents.routine.save',
+  'workforce.saveProfile': 'agents.profile.save',
+  'workforce.setLimits': 'agents.limits.set',
+  'workforce.triggers.remove': 'agents.trigger.remove',
+};
+const LATER: Record<string, RpcMethodName> = {
+  'brain.configure': 'brain.configure',
+  'brain.status': 'brain.status',
+  'brain.sync': 'brain.sync',
+  'contacts.decide': 'contacts.decide',
+  'contacts.grant': 'contacts.grant',
+  'contacts.update': 'contacts.update',
+  'projects.listFresh': 'projects.list',
+};
+
+function same(ask: (method: RpcMethodName, params: never) => unknown, methods: Record<string, RpcMethodName>): Answers {
+  return Object.fromEntries(Object.entries(methods).map(([path, method]) =>
+    [path, (params = {}, ...more) => ask(method, { ...params, ...none(more, `core.${path}`) } as never)]));
+}
+
+/** Nothing: what else such a function takes has no words in the contract. */
+function none(more: unknown[], path: string): object {
+  if (more.some((one) => one !== undefined)) throw new Inside(`${path}(more)`);
+  return {};
+}
+
+/** A record that the contract tells in part only: the rest of it is inside. */
+function shown<T extends object>(record: T | undefined, path: string): T | undefined {
+  const asked = (key: string | symbol): string => `${path}.${String(key)}`;
+  return record && new Proxy(record, {
+    get: (it, key) => {
+      if (typeof key === 'string' && !(key in it) && key !== 'then' && key !== 'toJSON') throw new Inside(asked(key));
+      return Reflect.get(it, key) as unknown;
+    },
+    set: (_, key) => { throw new Inside(`${asked(key)} =`); },
+  });
+}
+
+/** What a test may change without a word: it only spares the TypeScript core a look at the network. */
+const IGNORED = ['contacts.selfUrl', 'plugins.updateSources'];
+
+/** Stands for `core`: what is answered, by its path, and `inside` for the rest. */
+export function coreOf(far: Far): unknown {
+  const known = answers(far);
+  const isPart = (path: string): boolean => Object.keys(known).some((one) => one.startsWith(`${path}.`));
+  const part = (path: string): unknown => new Proxy(() => undefined, {
+    get(_, key) {
+      // An assertion that prints the value, or an `await`, asks for these.
+      if (typeof key === 'symbol' || key === 'then' || key === 'toJSON') return undefined;
+      const next = path === '' ? key : `${path}.${key}`;
+      if (next in known) return known[next];
+      if (path === '' || isPart(next)) return part(next);
+      throw new Inside(`core.${next}`);
+    },
+    set(_, key) {
+      const next = path === '' ? String(key) : `${path}.${String(key)}`;
+      if (IGNORED.includes(next)) return true;
+      throw new Inside(`core.${next} =`);
+    },
+    apply() { throw new Inside(`core.${path}()`); },
+  });
+  return part('');
+}
+
+/** What the core keeps of an agent that does nothing. */
+const AT_REST = {
+  child: 1, generation: 0, protocol: 'echo', env: '', codec: null, read: 0, written: 0, unsure: '', seen: 0, turn: null, interrupted: false,
+  session: { program: '', args: [], cwd: '/', model: null, effort: null, speed: null, permission_mode: 'default', resume: null, resume_at: null, home: null, instructions: '', bare: false, private: false, context: null, servers: [] },
+  background: [], writing: null, usage: null, context: null, context_shown: 0, phase: null, resume_at: null,
+};
+
+/**
+ * Gives a conversation a key that stays good whatever becomes of its agents, as in the TypeScript core. The Rust one
+ * only knows the keys of the agents it started, by their hash in `runs`, and forgets each with its agent: so the row
+ * comes back when it goes, and has the hash in capitals, which is the same to whoever looks for it, and another to
+ * the core that closes the connections of an agent that ended. The key of a real agent is lost meanwhile.
+ */
+const FIXTURE = `
+  BEGIN IMMEDIATE;
+  ALTER TABLE runs RENAME TO runs_before;
+  CREATE TABLE runs (id TEXT PRIMARY KEY, data TEXT NOT NULL, token TEXT COLLATE NOCASE AS (data ->> 'token'));
+  INSERT INTO runs (id, data) SELECT id, data FROM runs_before;
+  DROP TABLE runs_before;
+  CREATE TABLE test_keys (id TEXT PRIMARY KEY, hash TEXT NOT NULL, rest TEXT NOT NULL);
+  CREATE TRIGGER test_key_added AFTER INSERT ON runs BEGIN
+    UPDATE runs SET data = json_set(data, '$.token', hash) FROM test_keys WHERE runs.id = new.id AND test_keys.id = new.id;
+  END;
+  CREATE TRIGGER test_key_kept AFTER UPDATE ON runs BEGIN
+    UPDATE runs SET data = json_set(data, '$.token', hash) FROM test_keys WHERE runs.id = new.id AND test_keys.id = new.id;
+  END;
+  CREATE TRIGGER test_key_back AFTER DELETE ON runs BEGIN
+    INSERT INTO runs (id, data) SELECT id, rest FROM test_keys WHERE id = old.id AND id IN (SELECT id FROM threads);
+  END;
+  COMMIT;`;
+
+/** The keys already given, by data folder and conversation. */
+const given = new Map<string, string>();
+
+/** The key of an agent that a test speaks for. */
+function tokenFor(dataDir: string, thread: string): string {
+  const name = `${dataDir} ${thread}`;
+  const known = given.get(name);
+  if (known !== undefined) return known;
+  const token = randomBytes(32).toString('hex');
+  const hash = createHash('sha256').update(token).digest('hex').toUpperCase();
+  const journal = new Database(join(dataDir, 'boite.db'));
+  try {
+    journal.run('PRAGMA busy_timeout = 5000');
+    if (journal.query("SELECT 1 FROM sqlite_master WHERE name = 'test_keys'").get() === null) journal.run(FIXTURE);
+    journal.query('INSERT INTO test_keys VALUES (?1, ?2, ?3)').run(thread, hash, JSON.stringify({ ...AT_REST, thread, token: hash }));
+    journal.query('INSERT INTO runs (id, data) SELECT id, rest FROM test_keys WHERE id = ?1 ON CONFLICT (id) DO UPDATE SET data = data').run(thread);
+  } finally {
+    journal.close();
+  }
+  given.set(name, token);
+  return token;
+}

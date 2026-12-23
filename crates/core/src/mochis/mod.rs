@@ -50,7 +50,7 @@ pub use decisions::{ask as decide, decided};
 pub use desk::{answered, asked, began, pull_moved, silence, wants_permission};
 pub use pass::{GUIDE as PASS, ended as pass_ended, late, refuse_call};
 pub use pictures::put as put_picture;
-pub use profile::{check_pick, may_run};
+pub use profile::{check_pick, may_run, set_limits};
 pub use routines::due;
 pub use settings::outcome;
 pub use tidy::night;
@@ -152,7 +152,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<SetAvatar>(pictures::wear);
     routes.read::<GetConfig>(|view, asked| Ok(view.get::<Mochi>(asked.agent_id)?.config()));
     routes.write::<Configure>(profile::configure);
-    routes.write::<SetLimits>(profile::set_limits);
+    routes.write::<SetLimits>(set_limits);
     routes.write::<SetGrants>(profile::set_grants);
     routes.write::<NewSession>(session::ask);
     routes.read::<GetBrain>(|view, who| folder::read(&called(view, who)?.brain));

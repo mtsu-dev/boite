@@ -7,7 +7,7 @@
 mod back;
 mod talk;
 
-use super::{prepare, set_status, status};
+use super::{forget_refusal, look, prepare, status};
 use crate::{
     App,
     errand::{Errand, Said},
@@ -128,7 +128,7 @@ pub fn left_terminal(app: &'static App, id: AccountId, cancelled: bool) {
         let provider = app.providers.get(&account.provider_id)?;
         let found = status(&provider, account.isolation_dir.as_deref());
         if cancelled || found == AccountStatus::Unauthenticated {
-            set_status(tx, id, found)?;
+            look(tx, id, false)?;
             return Ok(None);
         }
         connect(tx, id, found)?;
@@ -147,6 +147,7 @@ pub fn connect(tx: &mut Tx, id: AccountId, found: AccountStatus) -> Result<()> {
         account.status = found;
         account.login_revision = Some(token::id::<12>(""));
     })?;
+    forget_refusal(tx, id)?;
     limits::forget(tx, id, false)
 }
 

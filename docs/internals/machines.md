@@ -794,7 +794,7 @@ whichever machine each one was. Back from a thread on another machine returns
 to that machine as well as to the view. A view opened after going back replaces
 what was ahead of it, as in a browser. An arrow with nothing that way is
 dimmed. Projects and Recent, which the head held before, are the View group of
-its Filter menu; a phone keeps them in its title.
+its Filter menu, on a phone as on a desktop.
 
 The trail lives in memory (`lib/view-history.svelte.ts`), holds the last 100
 views and starts empty with each window. A thread or project deleted since, or a

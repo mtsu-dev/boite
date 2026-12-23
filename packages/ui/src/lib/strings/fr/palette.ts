@@ -21,7 +21,7 @@ export const fr: Translation = {
     /** Extra words a machine row answers to. */
     machineWords: 'machine ordinateur serveur renommer mises à jour',
     back: 'Retour aux résultats',
-    destination: { thread: 'Ouvrir le fil', project: 'Voir les fils', mention: 'Ouvrir le passage', command: 'Exécuter', file: 'Ouvrir le fichier', machine: 'Réglages machine', theme: 'Appliquer le thème' },
+    destination: { thread: 'Ouvrir la conversation', project: 'Voir les conversations', mention: 'Ouvrir le passage', command: 'Exécuter', file: 'Ouvrir le fichier', machine: 'Réglages machine', theme: 'Appliquer le thème' },
     keywords: {
       newThread: 'brouillon démarrer conversation',
       addProject: 'dossier ouvrir',
