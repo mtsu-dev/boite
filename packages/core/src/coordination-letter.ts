@@ -17,6 +17,11 @@ export function address(value: AgentAddress, field: string): AgentAddress {
   return { coreId: text(value.coreId, `${field}.coreId`, 100), threadId: text(value.threadId, `${field}.threadId`, 128) };
 }
 export function same(a: AgentAddress, b: AgentAddress): boolean { return a.coreId === b.coreId && a.threadId === b.threadId; }
+/** Whether the machine typed in `<machine>/<thread-id>` is this one: its name, in any case and with dashes for spaces, or the start of its core id. */
+export function namesMachine(typed: string, name: string, coreId: string): boolean {
+  const fold = (value: string): string => value.replace(/\s+/g, '-').toLowerCase();
+  return fold(name) === fold(typed) || (/^[0-9a-f]{6,}$/.test(typed) && coreId.startsWith(typed));
+}
 
 /** Only owner-configured origins are dialled. Cleartext is restricted to numeric loopback. */
 export function coordinationUrl(raw: string): string {

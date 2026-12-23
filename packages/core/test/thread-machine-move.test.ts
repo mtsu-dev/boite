@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { deviceAdmitInput } from '@boite/contracts';
 import { connect } from '../src/client.ts';
+import { REQUESTS_PER_MINUTE } from '../src/coordination-peer.ts';
 import { DRAFT_CLEANUP_TIMEOUT_MS, DraftReservationLedger, type DraftOwnership } from '../src/threads/draft-reservation-ledger.ts';
 import { recordFolderGone } from '../src/threads/folder-gone-state.ts';
 import { patchState } from '../src/threads/move-workspace-state.ts';
@@ -957,7 +958,7 @@ test('a workspace upload waits out one signed quota refusal and finishes the sam
     // Other traffic used this minute's allowance just before the second chunk.
     if (operation === 'thread.move' && phase === 'chunk' && index === 1 && !spent) {
       spent = true;
-      rates.set(sourceId, { since: Date.now(), count: 120 });
+      rates.set(sourceId, { since: Date.now(), count: REQUESTS_PER_MINUTE.member });
     }
     return request(peer, operation, payload);
   };
@@ -986,7 +987,7 @@ test('a core that drains during a quota wait stops waiting and keeps the move fo
   const rates = (destination.core.coordination as unknown as { desk: { rates: Map<string, { since: number; count: number }> } }).desk.rates;
   const request = source.core.coordination.request.bind(source.core.coordination);
   source.core.coordination.request = (peer, operation, payload) => {
-    if (operation === 'thread.move' && (payload as { phase: string }).phase === 'chunk') rates.set(sourceId, { since: Date.now(), count: 120 });
+    if (operation === 'thread.move' && (payload as { phase: string }).phase === 'chunk') rates.set(sourceId, { since: Date.now(), count: REQUESTS_PER_MINUTE.member });
     return request(peer, operation, payload);
   };
   const moves = source.core.threads.machineMoves as unknown as { wait: (ms: number, signal: AbortSignal) => Promise<void> };

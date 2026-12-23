@@ -3,7 +3,7 @@ import type { CoordinationBridgeResponse, RpcEvents } from '@boite/contracts';
 import type { Connection } from './router.ts';
 import { invalidParams, messageOf, refused, RpcFailure, unavailable } from './errors.ts';
 import { RpcErrorCode } from '@boite/contracts';
-import { firstAnswer, MAX_ANSWER, PeerBusy, PeerHeld, REQUEST_MS } from './coordination-wire.ts';
+import { firstAnswer, MAX_ANSWER, REQUEST_MS, saidLater } from './coordination-wire.ts';
 
 /**
  * Where a relayed request goes: an owner app's connection, or a contact's
@@ -111,7 +111,7 @@ export async function askContact<T>(peer: { name: string; url: string; viaClient
     // The bridge words its failures for an owner's app; a hosted contact's route is its own link.
     if (contact && peer.viaClient && error instanceof RpcFailure && error.code === RpcErrorCode.Unavailable) throw unavailable(`${peer.name} did not answer on its link to this machine; its core dials again by itself`);
     // A signed hold or quota refusal came over the link: the address would only hear it again.
-    if (!contact || peer.viaClient || !link || error instanceof PeerHeld || error instanceof PeerBusy) throw error;
+    if (!contact || peer.viaClient || !link || saidLater(error)) throw error;
     return attempt(peer.url);
   }
 }
@@ -120,22 +120,21 @@ export async function askContact<T>(peer: { name: string; url: string; viaClient
  * One request to a member of this core's group: its addresses (`firstAnswer`),
  * then `attempt(null)`, the owner app's relay, as a last try while `relays()`.
  * Once `signal` aborts, the attempts stopped for that reason and the relay is
- * not asked in their place. `moving`: a thread move, which waits out a signed
- * quota refusal (`threads/move-machine.ts`), so that refusal is kept from
- * whichever route heard it and never spent again through the relay. A signed
- * handover hold (`PeerHeld`) is kept the same way for every request.
+ * not asked in their place. A signed handover hold or quota refusal
+ * (`saidLater`) is the member's own word: it is kept from whichever route
+ * heard it and never spent again through the relay.
  */
-export async function askMember<T>(routes: readonly string[], moving: boolean, relays: () => boolean, attempt: (url: string | null) => Promise<T>, signal?: AbortSignal): Promise<T> {
+export async function askMember<T>(routes: readonly string[], relays: () => boolean, attempt: (url: string | null) => Promise<T>, signal?: AbortSignal): Promise<T> {
   try { return await firstAnswer(routes, attempt); }
   catch (error) {
     signal?.throwIfAborted();
     const errors = error instanceof AggregateError ? error.errors : [error];
-    const direct = errors.find(reason => reason instanceof PeerHeld) ?? (moving ? errors.find(reason => reason instanceof PeerBusy) : undefined) ?? errors[0] ?? new Error('peer unreachable');
-    if (!relays() || direct instanceof PeerHeld || (moving && direct instanceof PeerBusy)) throw direct;
+    const direct = errors.find(saidLater) ?? errors[0] ?? new Error('peer unreachable');
+    if (!relays() || saidLater(direct)) throw direct;
     // When the relay fails too, why the addresses did comes first, or the relay's word hides it.
     try { return await attempt(null); }
     catch (relayed) {
-      if (relayed instanceof PeerHeld || (moving && relayed instanceof PeerBusy)) throw relayed;
+      if (saidLater(relayed)) throw relayed;
       const both = `${messageOf(direct)}; through the owner app: ${messageOf(relayed)}`;
       throw relayed instanceof RpcFailure ? new RpcFailure(relayed.code, both, relayed.data) : new Error(both, { cause: relayed });
     }
