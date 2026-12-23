@@ -11,16 +11,30 @@ use crate::{
 };
 use api::{
     MailboxId, MochiId, ThreadId,
-    mails::{Access, Mailbox},
+    mails::{Access, Connect, Mailbox},
     mochis::Snapshot,
     triggers::{Save, Trigger},
     turns::Operation,
 };
 use google::Google;
 use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::time::sleep;
 
 fn the(shown: &Snapshot, id: MailboxId) -> Mailbox {
     shown.mailboxes.iter().find(|mailbox| mailbox.id == id).unwrap().clone()
+}
+
+/// The page where a person signs in to a mailbox again. It comes back to a port that they told Google before, and
+/// another test may have that one for a moment.
+async fn page(core: &Core, mailbox: MailboxId) -> String {
+    loop {
+        match core.attempt::<Connect>(json!({ "mailboxId": mailbox })).await {
+            Ok(connecting) => return connecting.url.unwrap(),
+            Err(why) => assert!(why.message.contains("is taken by another program"), "{}", why.message),
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
 }
 
 async fn until_is(core: &mut Core, id: MailboxId, access: Access) -> Mailbox {

@@ -3,7 +3,7 @@
 use super::{
     Reader,
     google::{Google, SEARCH, SECRET},
-    until_is,
+    page, until_is,
 };
 use crate::{
     core::{Folder, soon},
@@ -12,7 +12,7 @@ use crate::{
 };
 use api::{
     ById, Empty, Time,
-    mails::{Access, Connect, Connecting, Disconnect},
+    mails::{Access, Connect, Disconnect},
     mcp,
     mochis::SetLimits,
     questions::Asked,
@@ -210,8 +210,7 @@ async fn a_lost_mailbox_goes_on_where_it_stopped() {
     assert!(told.contains(&format!("Your mailbox read through Gmail ({}) lost its connection", it.mailbox)), "{told}");
     assert!(told.contains("Reconnect on the trigger in your settings, or in MCP Servers"), "{told}");
     google.comes("While it was lost", json!({}));
-    let Connecting { url, .. } = it.core.ask::<Connect>(json!({ "mailboxId": it.mailbox })).await;
-    google.signs_in(&url.unwrap()).await;
+    google.signs_in(&page(&it.core, it.mailbox).await).await;
     google.comes("Here again", json!({}));
     // Both come at once, or one after the other.
     let mut heard = it.hears().await;
@@ -238,7 +237,7 @@ async fn what_comes_between_two_connections_is_told_to_nobody() {
     let gone = it.core.ask::<Disconnect>(the.clone()).await.mailbox;
     assert_eq!((gone.status, gone.server_id, gone.has_client), (Access::Waiting, None, false));
     google.comes("While it was away", just_before());
-    let again = it.core.ask::<Connect>(the.clone()).await;
+    let again = it.core.ask::<Connect>(the).await;
     assert_eq!((again.url, again.mailbox.status), (None, Access::Connected), "somebody is still signed in there");
     check.send(()).unwrap();
     google.comes("Here again", json!({}));
@@ -249,8 +248,7 @@ async fn what_comes_between_two_connections_is_told_to_nobody() {
     let out = until_is(&mut it.core, it.mailbox, Access::Waiting).await;
     assert_eq!(out.server_id.as_ref(), Some(&server));
     google.comes("While signed out", just_before());
-    let page = it.core.ask::<Connect>(the).await.url.unwrap();
-    google.signs_in(&page).await;
+    google.signs_in(&page(&it.core, it.mailbox).await).await;
     until_is(&mut it.core, it.mailbox, Access::Connected).await;
     google.comes("Signed in", json!({}));
     assert_eq!(it.hears().await, ["Signed in"]);
