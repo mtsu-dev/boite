@@ -69,7 +69,7 @@ fn another_model_does_not_inherit_what_was_asked_of_the_last_one() {
     talk.does("prompt", json!({ "disposition": "handled" }));
     talk.does("get_session_stats", json!({}));
     // What it can run is asked for again, not saved.
-    talk.pi.listed.insert("a/c".into());
+    talk.pi.listed.extend(Pair::guessed("a/c"));
     assert!(talk.adapts(&high, &next));
     assert_eq!(talk.tell(prompt("go")).1, ["set_thinking_level"]);
     assert_eq!(levels(&talk), ["medium"]);

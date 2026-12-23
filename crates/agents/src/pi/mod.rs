@@ -27,10 +27,7 @@ pub use models::lacks_model;
 use models::{Pair, UNLISTED};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, HashSet},
-    time::Duration,
-};
+use std::{collections::BTreeMap, time::Duration};
 use turns::failed;
 
 /// How long pi has to start with all its extensions, to do what comes before a prompt, and to count after a run.
@@ -58,7 +55,7 @@ pub struct Pi {
     launched: Option<String>,
     /// All it can run. A core that restarted does not know it any more.
     #[serde(skip)]
-    listed: HashSet<String>,
+    listed: Vec<Pair>,
     /// The agents that work beside the conversation, and what each is for.
     beside: BTreeMap<String, String>,
     /// What [holds it in](protected) said that it is there.
@@ -228,7 +225,7 @@ impl Pi {
     /// conversation on it is refused.
     fn listed(&mut self, listed: &Value, out: &mut Out) {
         let pairs: Vec<Pair> = list(listed).filter_map(Pair::of).collect();
-        self.listed = pairs.iter().map(Pair::name).collect();
+        self.listed.clone_from(&pairs);
         let runs = Pair::of(&self.model);
         let name = runs.as_ref().map_or("no model".into(), Pair::name);
         if let Some(why) = self.session.instead.as_ref().filter(|_| !runs.is_some_and(|runs| pairs.contains(&runs))) {
@@ -293,7 +290,8 @@ impl Codec for Pi {
         let Session { model, vendor, effort, speed, permission_mode, .. } = to.clone();
         let is_near = Session { model, vendor, effort, speed, permission_mode, ..from.clone() } == *to;
         let is_own = |session: &Session| session.asked_model().is_none();
-        let is_known = to.model == from.model || to.asked_model().is_some_and(|model| self.listed.contains(model));
+        let is_same = (&to.model, &to.vendor) == (&from.model, &from.vendor);
+        let is_known = is_same || Pair::is_listed(&self.listed, to);
         let is_level_known = to.effort.is_some() || from.effort.is_none() || self.knows_own();
         if to.vendor != from.vendor {
             self.on.0 = None;
