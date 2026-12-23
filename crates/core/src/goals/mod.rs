@@ -177,11 +177,14 @@ fn hold(now: &mut Activity, why: Option<&str>) {
     }
 }
 
-/// Takes over what a conversation was up to in the core before this one. It goes on when a person says so.
-pub fn take_over(tx: &mut Tx, id: ThreadId, mut there: Activity, why: &str) -> Result<()> {
-    hold(&mut there, Some(why));
-    if let Some(it) = &mut there.r#loop {
-        settle(it, IterationStatus::Stopped, String::new(), tx.now);
+/// Takes over what a conversation was up to in the core before this one. If there is a reason `why` it waits, it goes on
+/// when a person says so.
+pub fn take_over(tx: &mut Tx, id: ThreadId, mut there: Activity, why: Option<&str>) -> Result<()> {
+    if why.is_some() {
+        hold(&mut there, why);
+        if let Some(it) = &mut there.r#loop {
+            settle(it, IterationStatus::Stopped, String::new(), tx.now);
+        }
     }
     save(tx, id, there).map(drop)
 }
@@ -211,14 +214,24 @@ pub fn recover(tx: &mut Tx, closed: bool, old: Time) -> Result<()> {
     for id in tx.all(going, [], |row| row.get::<_, ThreadId>(0))? {
         let recent = "SELECT 1 FROM runs WHERE id = ?1 AND data ->> 'seen' > ?2
                       UNION ALL SELECT 1 FROM turns WHERE thread = ?1 AND queued > ?2 LIMIT 1";
-        // A loop whose moment has not come yet has missed nothing.
-        let waits = activity(tx, id)?.r#loop.and_then(|it| it.next_run_at).is_some_and(|at| at > old);
-        if closed || !(waits || tx.one::<i64>(recent, (id, old))?.is_some()) {
-            pause_for(tx, id, Some(RESTARTED))?;
-        }
-        look(tx, id)?;
+        let is_recent = tx.one::<i64>(recent, (id, old))?.is_some();
+        go_on(tx, id, !closed && is_recent, closed, old)?;
     }
     Ok(())
+}
+
+/// What one conversation was up to goes on after a pause of the core if it `is_recent`, or else waits for a person.
+pub fn go_on(tx: &mut Tx, id: ThreadId, is_recent: bool, closed: bool, old: Time) -> Result<()> {
+    let mut now = activity(tx, id)?;
+    if !KINDS.into_iter().any(|kind| now.course(kind).is_some_and(|course| course.status == CourseStatus::Active)) {
+        return Ok(());
+    }
+    // A loop whose moment has not come yet has missed nothing.
+    let waits = now.r#loop.and_then(|it| it.next_run_at).is_some_and(|at| at > old);
+    if closed || !(waits || is_recent) {
+        pause_for(tx, id, Some(RESTARTED))?;
+    }
+    look(tx, id)
 }
 
 /// A person asks for something else: what is done has been seen, and a goal that waited for an answer goes on after it.

@@ -120,6 +120,11 @@ pub fn chat_apps() -> Vec<PathBuf> {
     (0..10).map(|number| format!(r"\\.\pipe\discord-ipc-{number}").into()).collect()
 }
 
+/// There was no such program here: an agent ended with its core.
+pub fn keepers() -> PathBuf {
+    env::temp_dir()
+}
+
 /// Speaks to a program that listens at a path of its own.
 pub async fn dial(path: &Path) -> io::Result<Stream> {
     ClientOptions::new().open(path)

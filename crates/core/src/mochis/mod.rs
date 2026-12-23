@@ -341,8 +341,8 @@ pub struct Former {
     pub remotes: Vec<remote::Former>,
 }
 
-/// Its routines wait for a person to turn them on: that Boite may still run them.
-pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
+/// Unless it `goes_on` here, its routines wait for a person to turn them on: that Boite may still run them.
+pub fn take_over(tx: &mut Tx, former: Former, goes_on: bool) -> Result<()> {
     let Former { profile, session, config, routines, brain, grants, remotes } = former;
     if tx.find::<Mochi>(profile.id)?.is_some() {
         return Ok(());
@@ -353,8 +353,14 @@ pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
     }
     tx.put(&Mochi { profile, session, config, brain })?;
     tidy::arm(tx)?;
-    remotes.into_iter().try_for_each(|former| remote::take_over(tx, former))?;
-    routines.into_iter().try_for_each(|routine| tx.put(&Routine { enabled: false, next_at: None, ..routine }))
+    remotes.into_iter().try_for_each(|former| remote::take_over(tx, former, goes_on))?;
+    for routine in routines {
+        let next_at = routine.next_at.filter(|_| goes_on);
+        let routine = Routine { enabled: routine.enabled && goes_on, next_at, ..routine };
+        tx.put(&routine)?;
+        next_at.map_or(Ok(()), |_| routines::arm(tx, &routine))?;
+    }
+    Ok(())
 }
 
 /// What a change tells the clients, once however many mochis it touched.

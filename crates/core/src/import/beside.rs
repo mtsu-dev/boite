@@ -9,11 +9,12 @@ use crate::{
     mochis::{self, Former},
     moves, pulls,
     store::Tx,
+    talk,
     team::{self, far::former},
-    workflows,
+    turns, workflows,
 };
 use api::{
-    ThreadId,
+    ThreadId, Time,
     activity::Activity,
     composer::Record,
     council::{Council, Post},
@@ -25,6 +26,7 @@ use api::{
     threads::Thread,
     workflows::Run,
 };
+use serde_json::{Value, json};
 use std::fmt::Display;
 
 /// Why something is over, or waits: the old Boite may still be at it.
@@ -47,13 +49,29 @@ const GIVEN: &str = "
 const AWAY: &str = "
     SELECT each.value FROM settings, json_each(settings.value) AS each WHERE settings.key = 'remote-delegates:' || ?1";
 
-/// Nobody can say whether an uncertain letter was read, so it is not read again. One that was still on its way may yet
-/// arrive over there.
-const LETTERS: &str = "
-    SELECT json_set(data, '$.error', iif(status IN ('queued', 'received'), ?2, data ->> 'error'),
-      '$.status', CASE status WHEN 'uncertain' THEN 'delivered' WHEN 'queued' THEN 'expired'
-        WHEN 'received' THEN 'expired' ELSE status END)
-    FROM delegation_messages WHERE root_id = ?1 ORDER BY created_at, rowid";
+/// The letters of a team, and those of a conversation to and from others. Nobody can say whether an uncertain one was
+/// read, so it is not read again. One that was still on its way arrives here, unless `?2` says why not. This machine
+/// has the name `?3` in those from others.
+macro_rules! letters {
+    ($from:literal) => {
+        concat!(
+            "SELECT json_set(replace(data, ?3, '\"local\"'),
+               '$.error', iif(status IN ('queued', 'received') AND ?2 IS NOT NULL, ?2, data ->> 'error'),
+               '$.status', CASE WHEN status = 'uncertain' THEN 'delivered'
+                 WHEN status NOT IN ('queued', 'received') THEN status
+                 WHEN ?2 IS NULL THEN 'queued' ELSE 'expired' END)
+             FROM ",
+            $from,
+            " ORDER BY created_at, rowid"
+        )
+    };
+}
+
+const LETTERS: &str = letters!("delegation_messages WHERE root_id = ?1");
+const MAILS: &str = letters!(
+    "coordination_letters WHERE thread_id = ?1
+       AND (direction = 'in' OR status = 'queued' AND data ->> '$.to.coreId' <> trim(?3, '\"'))"
+);
 
 const RUNS: &str = "SELECT data FROM workflow_runs WHERE root_id = ?1 ORDER BY rowid";
 
@@ -66,6 +84,12 @@ const POSTS: &str = "
     FROM debate_posts JOIN debates ON debates.id = debate_id WHERE parent_thread_id = ?1 ORDER BY debate_id, seq";
 
 pub struct Beside {
+    /// Why nothing of it goes on here, if nothing does.
+    why: Option<&'static str>,
+    /// The end of what nobody hears of any more.
+    old: Time,
+    talk: Option<(talk::Config, bool)>,
+    watches: Vec<pulls::Former>,
     mochi: Option<Former>,
     moved: Option<moves::Former>,
     move_note: Option<Notice>,
@@ -85,8 +109,27 @@ pub struct Beside {
 impl Old {
     pub(super) fn what_is_beside(&self, thread: &Thread) -> Result<Beside> {
         let id = thread.id;
+        let why = (!self.goes_on()).then_some(LEFT);
+        // A letter wakes its reader, who may have gone on without it long ago.
+        let unread = (!self.left.is_recent).then_some(LEFT);
+        let own = json!(self.app.keys.id).to_string();
+        let mut letters = self.beside(format!("a letter of {id}"), LETTERS, (id, unread, &own))?;
+        let (mut talk, mut watches) = (None, vec![]);
+        if self.goes_on() {
+            letters.extend(self.beside::<Letter>(format!("a letter of {id}"), MAILS, (id, unread, &own))?);
+            let is_paused = self.kept::<Value>("coordination-autopause", id)?;
+            talk = self.kept::<Option<talk::Config>>("coordination", id)?.map(|config| (config, !is_paused.is_null()));
+            let sql = "SELECT one.value FROM settings, json_each(settings.value) AS one WHERE settings.key = ?1";
+            watches = self.beside(format!("a watch of {id}"), sql, [format!("pr-watches:{id}")])?;
+        }
+        // A mochi is there before its conversation, if that is to come.
+        let mochi = thread.agent_session_id.filter(|_| !self.goes_on());
         Ok(Beside {
-            mochi: thread.agent_session_id.map(|session| self.mochi(session)).transpose()?.flatten(),
+            why,
+            old: Time::now() - turns::ABSENCE,
+            talk,
+            watches,
+            mochi: mochi.map(|session| self.mochi(session)).transpose()?.flatten(),
             moved: self.kept("thread-machine-out", id)?,
             move_note: self.kept("move-note", id)?,
             links: self.kept("linked-pull-requests", id)?,
@@ -95,7 +138,7 @@ impl Old {
             given: self.beside(format!("the task of {id}"), GIVEN, [id])?.pop(),
             away: self.beside(format!("a subagent of {id} on another machine"), AWAY, [id])?,
             parent: self.kept("remote-parent", id)?,
-            letters: self.beside(format!("a letter of {id}"), LETTERS, (id, LEFT))?,
+            letters,
             runs: self.beside(format!("a workflow of {id}"), RUNS, [id])?,
             councils: self.beside(format!("a council of {id}"), COUNCILS, [id])?,
             posts: self.beside(format!("a word of a council of {id}"), POSTS, [id])?,
@@ -130,7 +173,8 @@ impl Old {
         }
         self.app.write(|tx| {
             tx.put_document(&mark(&name), &record.updated_at)?;
-            drafts::take_over(tx, record)
+            // That Boite may still send it, or it was written for a moment that is long gone.
+            drafts::take_over(tx, record, self.left.is_recent)
         })
     }
 
@@ -144,14 +188,16 @@ impl Old {
 impl Beside {
     /// In the change that brings in the row of the conversation.
     pub fn take_over(self, tx: &mut Tx, id: ThreadId) -> Result<()> {
-        self.mochi.map_or(Ok(()), |mochi| mochis::take_over(tx, mochi))?;
-        moves::take_over(tx, id, self.moved, self.move_note, LEFT)?;
-        pulls::take_over(tx, id, self.links)?;
-        self.activity.map_or(Ok(()), |activity| goals::take_over(tx, id, activity, LEFT))?;
+        let Self { why, old, .. } = self;
+        self.mochi.map_or(Ok(()), |mochi| mochis::take_over(tx, mochi, false))?;
+        moves::take_over(tx, id, self.moved, self.move_note, why)?;
+        pulls::take_over(tx, id, self.links, self.watches)?;
+        self.talk.map_or(Ok(()), |(config, is_paused)| talk::take_over(tx, id, config, is_paused))?;
+        self.activity.map_or(Ok(()), |activity| goals::take_over(tx, id, activity, why))?;
         team::take_over(tx, id, self.config, self.given)?;
-        former::take_over(tx, id, self.away, self.parent, LEFT)?;
+        former::take_over(tx, id, self.away, self.parent, why)?;
         self.letters.iter().try_for_each(|letter| letters::take_over(tx, letter))?;
-        self.runs.into_iter().try_for_each(|run| workflows::take_over(tx, run, LEFT))?;
-        self.councils.into_iter().try_for_each(|council| council::take_over(tx, council, &self.posts, LEFT))
+        self.runs.into_iter().try_for_each(|run| workflows::take_over(tx, run, why, old))?;
+        self.councils.into_iter().try_for_each(|council| council::take_over(tx, council, &self.posts, why, old))
     }
 }

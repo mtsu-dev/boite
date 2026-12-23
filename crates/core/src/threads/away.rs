@@ -125,8 +125,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
         if incognito {
             erase(tx, id)?;
         } else {
-            let sql = "INSERT INTO trash (id, data, root, at) VALUES (?1, ?2, ?3, ?4)";
-            tx.execute(sql, (id, serde_json::to_string(&thread)?, root, now))?;
+            take_over(tx, &thread, root, now)?;
         }
         tx.remove::<Thread>(id)?;
         tx.then(move |app| drop(app.asides.lock().remove(&id)));
@@ -140,6 +139,12 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
         transcripts::deleted(tx)?;
     }
     Ok(())
+}
+
+/// Puts a conversation in the trash, with the one it was deleted with.
+pub fn take_over(tx: &mut Tx, thread: &Thread, root: ThreadId, at: Time) -> Result<()> {
+    let sql = "INSERT INTO trash (id, data, root, at) VALUES (?1, ?2, ?3, ?4)";
+    tx.execute(sql, (thread.id, serde_json::to_string(thread)?, root, at)).map(drop)
 }
 
 /// Every incognito conversation leaves with its core.

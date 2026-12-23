@@ -46,6 +46,12 @@ pub struct Told {
     failures: u32,
 }
 
+impl Told {
+    pub fn new(memory: Memory, waiting: Vec<Change>) -> Self {
+        Self { memory, waiting, failures: 0 }
+    }
+}
+
 pub async fn watch(ctx: Ctx, WatchParams { thread_id, url }: WatchParams) -> Result<PullRequestWatch> {
     let pulls = ctx.app.read(|view| Pulls::of(view, thread_id))?;
     let address = target(&pulls.links, url.as_deref())?;

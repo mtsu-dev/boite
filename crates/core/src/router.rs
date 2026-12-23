@@ -226,8 +226,11 @@ impl App {
         let started = Instant::now();
         let done = match self.routes.0.get(&*request.method) {
             Some(route) => self.check(caller, route, (&request.method, request.params)).and_then(|()| {
-                tokio::task::block_in_place(|| catch_unwind(AssertUnwindSafe(|| (route.run)(&call))))
-                    .unwrap_or_else(|_| Err(panicked(&request.method)))
+                tokio::task::block_in_place(|| {
+                    self.coming.wait(call.params.map_or("", RawValue::get))?;
+                    catch_unwind(AssertUnwindSafe(|| (route.run)(&call)))
+                        .unwrap_or_else(|_| Err(panicked(&request.method)))
+                })
             }),
             None => stub::answer(&request.method)
                 .map(|answer| self.hub.lock().send(To::Client(client), call.reply.frame(&Ok(answer)))),

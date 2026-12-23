@@ -14,7 +14,7 @@ mod picture;
 pub use copies::given;
 pub use holds::{all_held, forget_thread, hold, hold_all, hold_too, let_go, name, path, review};
 pub use incoming::{Incoming, forget};
-pub use keep::{copy, write};
+pub use keep::{copy, share, write};
 
 use holds::{erase, held};
 use keep::store;

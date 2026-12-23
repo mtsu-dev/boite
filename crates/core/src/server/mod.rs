@@ -17,7 +17,7 @@ use crate::{
     disk::write_private,
     error::{Error, log},
     group,
-    import::Import,
+    import::{Import, Mode, keeper},
     incognito, logs, mcp, mochis, policy,
     router::Routes,
     store::Tx,
@@ -150,6 +150,12 @@ async fn serve(dir: &Path, program: &Path, Start { port, import, channel }: Star
     let listener = listen(port, last.as_ref().map(|last| last.port)).await?;
     let address = listener.local_addr()?;
     let token = last.map_or_else(token::new, |last| last.token);
+    // Whoever had this folder before this core left it all that is here.
+    let is_own = |import: &Import| same_file(import.folder, dir);
+    let import = import.filter(|import| !is_own(import)).or_else(|| Import::next(dir));
+    if import.is_some_and(|import| import.mode == Mode::Next) {
+        keeper::release(dir).await;
+    }
 
     let app = App::open(dir, program, format!("http://127.0.0.1:{}", address.port()), channel, import).await?;
     update::settle(app).map_err(Error::into_anyhow)?;
@@ -176,9 +182,29 @@ async fn serve(dir: &Path, program: &Path, Start { port, import, channel }: Star
     Ok(ending)
 }
 
+fn same_file(one: &Path, other: &Path) -> bool {
+    fs::canonicalize(one).ok().is_some_and(|one| fs::canonicalize(other).is_ok_and(|other| one == other))
+}
+
 /// Makes this the only core of its folder.
 async fn hold(dir: &Path, last: Option<u32>) -> Result<File> {
-    let mut lock = File::options().write(true).create(true).truncate(false).open(dir.join("core.lock"))?;
+    let path = dir.join("core.lock");
+    loop {
+        let lock = lock(dir, &path, last).await?;
+        let mine = json!({ "pid": process::id(), "osLock": true }).to_string();
+        (&lock).write_all(mine.as_bytes())?;
+        // The core before this one takes its file away as it ends, and then this was the lock of nothing. Windows lets
+        // nobody read what is locked.
+        match fs::read_to_string(&path) {
+            Ok(there) if there != mine => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            _ => return Ok(lock),
+        }
+    }
+}
+
+async fn lock(dir: &Path, path: &Path, last: Option<u32>) -> Result<File> {
+    let lock = File::options().write(true).create(true).truncate(false).open(path)?;
     // A program that the last core was starting when it died holds it a moment longer.
     let free = async {
         while lock.try_lock().is_err() {
@@ -194,7 +220,6 @@ async fn hold(dir: &Path, last: Option<u32>) -> Result<File> {
     }
     // For a core that has no other way to know who holds it, as those before this one.
     lock.set_len(0)?;
-    write!(lock, "{}", json!({ "pid": process::id(), "osLock": true }))?;
     Ok(lock)
 }
 

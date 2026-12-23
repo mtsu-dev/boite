@@ -27,12 +27,13 @@ use crate::{
     store::{Db, Document, Tx},
     wakes,
 };
+pub use api::talk::Config;
 use api::{
     ThreadId, Time,
     letters::{Address, HERE, Letter, Mode},
     settings::Reach,
     talk::{
-        Changed, Config, Configure, ConfigureParams, Get, ListArchived, ListContacts, MergeBack, Read, Relation,
+        Changed, Configure, ConfigureParams, Get, ListArchived, ListContacts, MergeBack, Read, Relation,
         Search, Seen, Send, Talk, Unarchive, Wait,
     },
     threads::{Thread, ThreadParams},
@@ -74,6 +75,11 @@ fn keep(tx: &mut Tx, thread: ThreadId, kept: &Kept) -> Result<()> {
     kept.put(tx, thread)?;
     changed(tx, thread);
     Ok(())
+}
+
+/// Takes over what a conversation allowed in the core before this one.
+pub fn take_over(tx: &mut Tx, thread: ThreadId, config: Config, stopped: bool) -> Result<()> {
+    Kept { stopped: stopped && config.paused, config }.put(tx, thread)
 }
 
 pub fn config(db: &Db, thread: ThreadId) -> Result<Config> {

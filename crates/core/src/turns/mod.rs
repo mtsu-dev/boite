@@ -27,10 +27,11 @@ pub use now::{
 };
 pub use pause::{Update, paused, unpause};
 pub use requests::{REPEATED, forget_requests, made, remember, request_in};
-pub use restart::{abandon, recover};
+pub use restart::{ABSENCE, Arrival, UPDATED, abandon, came_in, recover};
 pub use resume::{due, forget_session, lose_session, take_up};
 pub use run::Run;
-pub use session::{Sessions, cut, review};
+pub use ends::Again;
+pub use session::{Sessions, cut, lost, review};
 pub use stop::{make_way, stop, stop_all, stop_one};
 
 use crate::{

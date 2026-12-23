@@ -25,6 +25,14 @@ pub fn remove_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     attachments::let_go(tx, files)
 }
 
+/// The same for what an import that was cut left, which is all before what was said here.
+pub fn remove_former(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let former = "message IN (SELECT seq FROM messages WHERE thread = ?1 AND seq < 0)";
+    let files = attachments::all_held(tx, former, thread)?;
+    tx.execute("DELETE FROM messages WHERE thread = ?1 AND seq < 0", [thread])?;
+    attachments::let_go(tx, files)
+}
+
 /// Says again in another conversation all that was said in one up to `seq`, that message included.
 pub fn copy_through(tx: &mut Tx, from: ThreadId, seq: i64, to: ThreadId) -> Result<()> {
     let mut turns = HashMap::<TurnId, TurnId>::new();

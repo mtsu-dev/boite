@@ -29,7 +29,7 @@ mod workflow;
 
 use anyhow::{Context, Result, bail};
 use boite_core::{
-    import::Import,
+    import::{Import, Mode},
     server::{self, Ending, Start},
     update,
 };
@@ -100,14 +100,14 @@ fn core(args: &[&str]) -> Result<()> {
             }
             "--import" => {
                 let folder = Path::new(options.next().context("--import needs a data folder")?);
-                start.import = Some(Import { folder, identity: false });
+                start.import = Some(Import { folder, mode: Mode::Trial });
             }
             "--channel" => {
                 let known = options.next().filter(|channel| ["stable", "dev"].contains(channel));
                 start.channel = known.context("--channel is stable or dev")?.to_string();
             }
             "--take-identity" => {
-                start.import.as_mut().context("--take-identity goes after --import <folder>")?.identity = true;
+                start.import.as_mut().context("--take-identity goes after --import <folder>")?.mode = Mode::Machine;
             }
             unknown => bail!("unknown option {unknown}\n\n{USAGE}"),
         }

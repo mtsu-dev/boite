@@ -1,10 +1,10 @@
 //! What comes in of the machine: its settings, its agents, the devices it let in, what is being written for conversations
 //! that do not exist yet, and what was spent in those that are gone.
 //!
-//! The old Boite may still run beside this one. So whatever opens this machine to others, shares something or acts on
-//! what both have stays off until a person turns it on here, and the log says what that is.
+//! On a trial the old Boite may still run beside this one. So whatever opens this machine to others, shares something or
+//! acts on what both have stays off until a person turns it on here, and the log says what that is.
 
-use super::{Old, is_new, mark, rows};
+use super::{JOURNAL, Mode, Old, is_new, mark, rows};
 use crate::{
     brain,
     devices::{self, Paired},
@@ -12,13 +12,17 @@ use crate::{
     gateway, group, limits, moves, providers, settings,
     store::Tx,
     token, transcripts,
+    whips::{self, Crack},
+    workflows,
 };
 use api::{
     AccountId, Time,
     brain::{AutoPull, Config},
+    workflows::Template,
 };
 use serde_json::{Map, Value, json, value::RawValue};
-use std::{collections::BTreeMap, fs};
+use rusqlite::{Connection, OpenFlags};
+use std::{collections::BTreeMap, fs, path::Path, time::Duration};
 
 /// The settings that stay off.
 const HELD: [&str; 11] = [
@@ -36,21 +40,27 @@ const HELD: [&str; 11] = [
 ];
 
 /// The devices that have a token of this machine. One with a key comes back by itself, if this core takes the place of
-/// the old one in its group. The other machines of the group have a row as well, which leads nowhere here.
+/// the old one in its group. The other machines of the group have a row as well, which leads nowhere here. Where the
+/// notifications of a device go only means something to who has the keys that they were asked for with, `?1`.
 const DEVICES: &str = "
     SELECT json_object('id', id, 'client', json_object('name', client_name, 'version', client_version),
-      'role', role, 'createdAt', created_at, 'lastSeenAt', last_seen_at, 'current', json('false'), 'key', token_hash)
+      'role', role, 'createdAt', created_at, 'lastSeenAt', last_seen_at, 'current', json('false'), 'key', token_hash,
+      'push', json((SELECT one.value FROM settings, json_each(settings.value) AS one
+        WHERE ?1 AND settings.key = 'web-push.subscriptions' AND one.key = sessions.id)))
     FROM sessions WHERE id NOT IN (SELECT names.key FROM settings, json_each(settings.value) AS names
       WHERE settings.key = 'group:sessions')";
 
+const WHIPS: &str = "SELECT json_array(at, thread_id, title, project_id, provider_id, model) FROM whips ORDER BY at";
+const TEMPLATES: &str = "SELECT data FROM workflow_templates ORDER BY rowid";
+/// How long a person can go back to that Boite without losing the end of what an agent remembers.
+const RETURN: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
 /// The turns that no conversation has any more, and those of the ones that stay there, as `usage::keep` leaves a turn.
-fn spent() -> String {
-    let usage = rows::used("provider");
+fn spent(goes_on: bool) -> String {
+    let (usage, comes) = (rows::used("provider"), rows::thread_ids(goes_on));
     format!(
         "WITH left_there AS (SELECT threads.id, provider_id, model
-             FROM threads LEFT JOIN projects ON projects.id = project_id
-             WHERE NOT coalesce(incognito, 0)
-               AND (removed_at IS NOT NULL OR threads.id IN (SELECT thread_id FROM thread_deletions))),
+             FROM threads WHERE NOT coalesce(incognito, 0) AND id NOT IN ({comes})),
            spent AS (SELECT finished_at, usage, provider_id AS provider, model FROM removed_turn_usage
              UNION ALL
              SELECT finished_at, usage, iif(execution IS NULL, provider_id, execution ->> 'providerId'),
@@ -67,7 +77,7 @@ impl Old {
         let (chosen, mut held) = self.chosen()?;
         // Connected and told to the agents, as there. The links in their profiles are still those of the old Boite.
         let mut folder = self.setting::<Option<Config>>("brain")?;
-        if let Some(config) = &mut folder {
+        if let Some(config) = folder.as_mut().filter(|_| !self.goes_on()) {
             held.extend((config.global_instructions.take() == Some(true)).then_some("brain.globalInstructions"));
             let pulls = config.auto_pull.take().filter(|pull| *pull != AutoPull::default());
             held.extend(pulls.map(|_| "brain.autoPull"));
@@ -77,15 +87,21 @@ impl Old {
         let unasked = asked.into_iter().filter(|(_, is_on)| !is_on).map(|(id, _)| id).collect::<Vec<_>>();
         let key = self.setting::<Option<String>>("subscription-proxy-key")?;
         let key = key.map_or(Value::Null, |text| json!({ "text": text, "revision": token::new() }));
-        let devices = self.beside::<Paired>("a paired device", DEVICES, [])?;
+        let devices = self.beside::<Paired>("a paired device", DEVICES, [self.mode != Mode::Trial])?;
+        let whips = self.beside::<Crack>("a crack of the whip", WHIPS, [])?;
+        let templates = self.beside::<Template>("a workflow that was kept", TEMPLATES, [])?;
+        // That Boite reads what its agents wrote as they left it: until it is sure to stay away, all of it stays so.
+        let packs = if self.goes_on() { RETURN } else { transcripts::DAY };
         self.app.write(|tx| {
             if is_new(tx, "settings")? {
                 under(tx, settings::DOCUMENT, chosen.into())?;
-                transcripts::chosen(tx, transcripts::DAY)?;
+                transcripts::chosen(tx, packs)?;
                 under(tx, providers::SWITCHES, json!(switches))?;
                 under(tx, limits::OFF, json!(unasked))?;
                 under(tx, brain::KEPT, json!(folder))?;
                 under(tx, gateway::KEY, key)?;
+                whips::take_over(tx, &whips)?;
+                workflows::take_over_templates(tx, templates)?;
                 self.agents()?;
                 if !held.is_empty() {
                     log!("import: these settings stay off until you turn them on here: {}", held.join(", "));
@@ -121,7 +137,7 @@ impl Old {
     fn chosen(&self) -> Result<(Map<String, Value>, Vec<&'static str>)> {
         let mut chosen = self.setting::<Map<String, Value>>("settings")?;
         let mut held = vec![];
-        for name in HELD {
+        for name in HELD.into_iter().filter(|_| !self.goes_on()) {
             let value = chosen.remove(name).unwrap_or_default();
             held.extend((!value.is_null() && value != json!(false)).then_some(name));
         }
@@ -135,6 +151,9 @@ impl Old {
 
     /// The agents that a person described, a file each.
     fn agents(&self) -> Result<()> {
+        if self.goes_on() {
+            return Ok(());
+        }
         let ours = self.app.dir.join("providers");
         for file in fs::read_dir(self.folder.join("providers")).into_iter().flatten() {
             let file = file?.path();
@@ -156,13 +175,20 @@ impl Old {
         if self.app.read(|view| Ok(view.document::<Option<Time>>(&mark("spent"))?.is_some()))? {
             return Ok(());
         }
-        let turns = self.beside::<Box<RawValue>>("what a turn used", &spent(), [])?;
+        let turns = self.beside::<Box<RawValue>>("what a turn used", &spent(self.goes_on()), [])?;
         self.app.write(|tx| {
             is_new(tx, "spent")?;
             let sql = "INSERT INTO turns (data) VALUES (?1)";
             turns.iter().try_for_each(|turn| tx.execute(sql, [turn.get()]).map(drop))
         })
     }
+}
+
+/// The keys that push services know the old Boite by, if any device has its notifications.
+pub fn push_keys(folder: &Path) -> Option<(String, String)> {
+    let db = Connection::open_with_flags(folder.join(JOURNAL), OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let sql = "SELECT value ->> 'publicKey', value ->> 'privateKey' FROM settings WHERE key = 'web-push.keys'";
+    db.query_row(sql, [], |row| Ok((row.get(0)?, row.get(1)?))).ok()
 }
 
 /// Writes a document of the old Boite under what was chosen here already.

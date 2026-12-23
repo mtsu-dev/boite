@@ -8,7 +8,7 @@ mod moves;
 pub mod pages;
 
 pub use history::{excerpt, so_far};
-pub use moves::{copy_through, move_from, remove_all};
+pub use moves::{copy_through, move_from, remove_all, remove_former};
 
 use crate::{
     attachments, brain,

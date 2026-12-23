@@ -112,8 +112,8 @@ use error::{Error, Result};
 use find::Names;
 use host::{Host, Status};
 use hub::Hub;
-use import::{Import, Old};
-use keys::Keys;
+use import::{Coming, Import, Mode, Old};
+use keys::{Former, Keys};
 use parking_lot::Mutex;
 use prices::Prices;
 use providers::Providers;
@@ -143,6 +143,8 @@ pub struct App {
     /// Which of the Boites of this machine it is.
     channel: String,
     store: Store,
+    /// What was said before this core was here, and is not here yet.
+    coming: Coming,
     keys: Keys,
     group: group::Live,
     keybindings: keybindings::Told,
@@ -224,8 +226,15 @@ impl App {
         // Whoever knows this core by its key would not know it by another.
         let known = "SELECT 1 FROM sessions UNION ALL SELECT 1 FROM documents WHERE id = 'group' AND data <> 'null'";
         let is_known = store.reader().and_then(|db| db.one::<i64>(known, [])).map_err(Error::into_anyhow)?;
-        let before = import.filter(|import| import.identity).map(|import| import.folder);
-        let keys = Keys::load(dir, before, is_known.is_some())?;
+        let is_known = is_known.is_some();
+        // In its own folder this core may have a name already, or be the first to need one.
+        let takes = |import: &Import| match import.mode {
+            Mode::Trial => false,
+            Mode::Machine => true,
+            Mode::Next => !is_known && Former::is_named(import.folder),
+        };
+        let before = import.filter(takes).map(|it| Former::read(it.folder, import::push_keys(it.folder))).transpose()?;
+        let keys = Keys::load(dir, before, is_known)?;
         let (host, survivors) = Host::hold(dir, program).await?;
         let app: &'static Self = Box::leak(Box::new(Self {
             dir: dir.into(),
@@ -233,6 +242,7 @@ impl App {
             url,
             channel,
             store,
+            coming: Coming::default(),
             keys,
             group: group::Live::default(),
             keybindings: keybindings::Told::default(),
@@ -292,7 +302,7 @@ impl App {
         mcp::start(self)?;
         speech::open(self);
         // Its accounts first: an agent that has one needs no other.
-        let old = import.map(|import| Old::open(self, import)).transpose()?;
+        let old = import.map(|import| Old::open(self, import)).transpose()?.flatten();
         providers::reload(self)?;
         let survivors = terminals::recover(self, survivors)?;
         let survivors = desktop::recover(self, survivors)?;

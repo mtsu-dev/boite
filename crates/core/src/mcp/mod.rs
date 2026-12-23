@@ -245,12 +245,12 @@ fn save(tx: &mut Tx, asked: SaveParams) -> Result<Server> {
     Ok(server)
 }
 
-/// One that comes from the Boite before this one. Its person turns it on.
-pub fn take_over(tx: &mut Tx, server: Server, own: Own) -> Result<()> {
+/// One that comes from the Boite before this one. Unless it `goes_on` here, its person turns it on.
+pub fn take_over(tx: &mut Tx, server: Server, own: Own, goes_on: bool) -> Result<()> {
     let kept = Kept { edition: tx.now.0 as u64, ..Kept::default() };
     kept.put(tx, server.id.clone())?;
     Safe::change(tx.app, |held| held.servers.insert(server.id.clone(), own))?;
-    tx.put(&Server { enabled: false, ..server })
+    tx.put(&Server { enabled: server.enabled && goes_on, ..server })
 }
 
 /// What it was started with is not what it should be any more.
