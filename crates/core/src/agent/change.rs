@@ -13,7 +13,9 @@ use crate::{
     error::{Error, Result, log, refuse},
     mochis,
     store::{Db, Document, Tx},
-    talk, team, threads, turns,
+    talk,
+    team::{self, far},
+    threads, turns,
 };
 use api::{
     AccountId, QuestionId, ThreadId, TurnId,
@@ -111,6 +113,10 @@ pub fn change(
         refuse!("threadId: request a model during a running turn");
     }
     for thread in [&from, &to] {
+        // One that works for another machine runs on what was chosen there.
+        if far::guest(tx, thread.id)?.is_some() {
+            refuse!("threadId: expected an open local conversation or delegate");
+        }
         let Some(turn) = running(tx, thread.id)? else { continue };
         let busy = match turn.execution.operation {
             _ if turn.status == TurnStatus::Queued => Some("a turn is queued"),

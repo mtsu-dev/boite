@@ -9,20 +9,24 @@ use crate::{
     App,
     contacts::{copies, machines, mirror, relay, route, through},
     error::{Error, Result},
+    mochis::afar::{self, here as guests, wire as steward},
     moves::{self, parcel},
     settings::there,
     talk::{abroad, mail, read::Query},
-    team::far::{here, news, threads, wire},
+    team::far::{folders, here, news, threads, wire},
 };
 use api::{
     Empty,
-    agent::Spawned,
+    agent::{AddedProject, Spawned},
     letters::Letter,
     talk::{Contact, Match, Transcript},
     team::{Models, ResultPage},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::value::{RawValue, to_raw_value};
+use serde_json::{
+    Value,
+    value::{RawValue, to_raw_value},
+};
 
 /// Something a machine asks of another.
 pub trait Operation {
@@ -90,18 +94,38 @@ operations! {
     /// Children there are to stop.
     Stop = "delegation.stop", wire::Stops => wire::Stopped, here::stop;
     /// Whether a child here that waited for its plan still is to go on.
-    #[expect(dead_code, reason = "a core before this one asks it")]
     Resume = "delegation.resume", wire::GoesOn => wire::Allowed, here::goes_on;
     /// The models that a child could run on there.
     Catalog = "delegation.catalog", wire::Of => Models, here::catalog;
     /// An ordinary conversation is to start there.
     StartThread = "thread.start", wire::Brief => Spawned, threads::start;
+    /// A folder there is to be a project.
+    AddProject = "project.add", wire::Folder => AddedProject, folders::hear;
     /// One step of a conversation on its way there.
     MoveThread = "thread.move", moves::Asked => moves::Answer, moves::hear;
     /// A mochi, all of it but its files.
     MoveMochi = "bot.move", parcel::Parcel => parcel::Answer, moves::hear_mochi;
     /// Those, ahead of it.
     MochiFiles = "bot.move.files", parcel::Files => parcel::Held, moves::files;
+    /// Who the mochis of the two machines are.
+    Mochis = "bot.roster", steward::Cards => steward::Cards, afar::met;
+
+    /// The mochis here that look after the projects there, and what they follow.
+    Lease = "bot.lease", steward::Leases => steward::Page, guests::lease;
+    /// The conversations of those projects, for one of them.
+    BotThreads = "bot.threads", steward::Threads => steward::Rows, guests::threads;
+    /// One of these conversations.
+    BotThread = "bot.thread", steward::Thread => Value, guests::thread;
+    /// Something is to be done with it.
+    BotAct = "bot.act", steward::Act => steward::Done, guests::act;
+    /// An answer to what it asks.
+    BotAnswer = "bot.answer", steward::Answer => steward::Done, guests::answer;
+    /// A letter for it.
+    BotSend = "bot.send", steward::Send => steward::Sent, guests::send;
+    /// A new one, in one of those projects.
+    BotStart = "bot.start", steward::Start => Value, guests::start;
+    /// What happened there in the conversations that the mochis of the other side follow.
+    BotEvent = "bot.event", steward::Events => Value, afar::heard;
 
     /// Whether a project there can be opened to a contact that this machine is linked to.
     Project = "relay.project", copies::Of => copies::Named, copies::project;
@@ -119,7 +143,7 @@ operations! {
     /// How a setting stands there that an agent asks about.
     SettingRead = "setting.read", there::Which => there::Stand, there::read;
     /// It changed there.
-    SettingChanged = "setting.changed", there::Stand => serde_json::Value, there::heard;
+    SettingChanged = "setting.changed", there::Stand => Value, there::heard;
 }
 
 fn unknown(operation: &str) -> Error {

@@ -34,7 +34,7 @@ pub const LONGEST_MESSAGE: usize = 16_000;
 const LONGEST_REPLY: usize = 32_000;
 const LONGEST_NOTE: usize = 2_000;
 /// What the key of a fact begins with when an outside agent sent it. Its access and its request follow.
-const KEY: &str = "remote:";
+const KEY: &str = "outside:";
 
 /// What was said over one access.
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -272,7 +272,7 @@ fn parts(key: &str) -> Option<(RemoteId, &str)> {
 
 /// What waits for a mochi by a way that is closed now is not told any more.
 pub fn forget_closed(tx: &mut Tx, mochi: MochiId) -> Result<()> {
-    let sql = "SELECT key FROM facts WHERE mochi = ?1 AND turn IS NULL AND substr(key, 1, 7) = 'remote:'";
+    let sql = "SELECT key FROM facts WHERE mochi = ?1 AND turn IS NULL AND substr(key, 1, 8) = 'outside:'";
     for key in tx.all(sql, [mochi], |row| row.get::<_, String>(0))? {
         let is_open = match parts(&key) {
             Some((access, _)) => live(tx, access)?.is_some(),
@@ -299,7 +299,7 @@ pub fn began(tx: &mut Tx, key: &str, turn: TurnId) -> Result<()> {
 
 /// A turn is over: its last message is the reply, however it ended.
 pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
-    let sql = "SELECT key FROM facts WHERE turn = ?1 AND substr(key, 1, 7) = 'remote:'";
+    let sql = "SELECT key FROM facts WHERE turn = ?1 AND substr(key, 1, 8) = 'outside:'";
     let Some(key) = tx.one::<String>(sql, [turn.id])? else { return Ok(()) };
     let state = match turn.status {
         TurnStatus::Done => State::Done,

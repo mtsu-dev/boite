@@ -50,6 +50,11 @@ pub fn graphics() -> Option<&'static [&'static str]> {
     asked.is_ok_and(|said| said.stdout.starts_with(b"0")).then_some(&[])
 }
 
+/// Whether an adapter is on the network that this machine is on, by its name alone. `is_made` knows the others.
+pub fn adapters(is_made: fn(&str) -> bool) -> Box<dyn Fn(&str) -> bool> {
+    Box::new(move |name| !is_made(name))
+}
+
 /// The system takes them.
 pub struct Orphans;
 

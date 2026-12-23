@@ -116,10 +116,11 @@ fn split(prompt: &str, text: Range<usize>, is_past: impl Fn(usize) -> bool, step
     }
 }
 
-/// What another agent is told comes as one JSON string, on a line of its own: it stands for the lines in it.
+/// What another agent is told comes as one JSON string, on a line of its own: it stands for the lines in it, which may
+/// have what a third one said.
 fn unfold(prompt: &str) -> String {
     let read = |line: &str| {
-        let text = serde_json::from_str::<String>(line).ok()?;
+        let text = unfold(&serde_json::from_str::<String>(line).ok()?);
         Some(if line.ends_with('\n') { text + "\n" } else { text })
     };
     prompt.split_inclusive('\n').map(|line| read(line).unwrap_or_else(|| line.into())).collect()

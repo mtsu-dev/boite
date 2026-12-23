@@ -79,7 +79,9 @@ impl Reading<'_> {
                  on the conversation's model"
             );
         }
-        let (model, effort, project) = (text("model", 256)?, text("effort", 32)?, text("project", 4096)?);
+        let (model, effort) = (text("model", 256)?, text("effort", 32)?);
+        let trimmed = |text: String| text.trim().to_string();
+        let (machine, project) = (text("machine", 128)?.map(trimmed), text("project", 4096)?.map(trimmed));
         let task = words(step.get("task"), &format!("{at}.task"), TASK)?;
         let title = step.get("title").map(|title| words(Some(title), &format!("{at}.title"), NAME)).transpose()?;
         let after = step.get("after").map(|after| self.after(after)).transpose()?;
@@ -114,6 +116,7 @@ impl Reading<'_> {
             model,
             effort,
             context,
+            machine,
             project,
             task,
             after,

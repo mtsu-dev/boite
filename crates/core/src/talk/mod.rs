@@ -22,7 +22,8 @@ use crate::{
     agent::started_by,
     contacts,
     error::{Result, refuse},
-    group, letters, mochis,
+    group, letters,
+    mochis::{self, afar::here as stewards},
     router::Routes,
     settings::settings,
     store::{Db, Document, Tx},
@@ -175,11 +176,19 @@ pub fn refusal(db: &Db, from: ThreadId, to: &Thread) -> Result<Option<String>> {
     }
 }
 
+/// Whether a mochi of another machine wrote it, which looks after the projects here.
+fn is_stewards(letter: &Letter) -> bool {
+    letter.origin == Origin::Resident && letter.from.core_id != HERE
+}
+
 /// The same for a letter that came, from here or from another machine.
 fn kept_out(db: &Db, letter: &Letter, to: &Thread) -> Result<Option<String>> {
     let from = &letter.from;
     if contacts::is_outside(letter) {
         return Ok(contacts::kept_out(db, letter, to)?.map(Into::into));
+    }
+    if is_stewards(letter) {
+        return Ok((!stewards::covers(db, &from.core_id, &from.thread_id, to)?).then(|| NOWHERE.into()));
     }
     if from.core_id == HERE {
         return match from.thread_id.thread() {
@@ -236,6 +245,9 @@ pub fn is_open(db: &Db, letter: &Letter) -> Result<bool> {
     }
     let from = letter.from.thread_id.thread();
     // A mochi reaches what it looks after, whatever that one allows to agents.
+    if is_stewards(letter) {
+        return stewards::covers(db, &letter.from.core_id, &letter.from.thread_id, &to);
+    }
     if letter.origin == Origin::Resident {
         return from.map_or(Ok(false), |from| mochis::leads(db, from, &to));
     }
@@ -246,12 +258,15 @@ pub fn is_open(db: &Db, letter: &Letter) -> Result<bool> {
 
 /// What the other end of a letter is to a conversation.
 fn relation(db: &Db, own: &Thread, core: &str, other: Option<ThreadId>) -> Result<Relation> {
-    let Some(other) = other.filter(|_| core == HERE) else { return Ok(Relation::Machine) };
+    // A contact does not name its conversation.
+    let Some(other) = other else { return Ok(Relation::Machine) };
     let peer = db.find::<Thread>(other)?;
-    Ok(if started_by(db, own.id)? == Some(other) {
+    Ok(if started_by(db, own.id)? == Some(Address { core_id: core.into(), thread_id: other.into() }) {
         Relation::Starter
-    } else if started_by(db, other)? == Some(own.id) {
+    } else if started_by(db, other)? == Some(Address { core_id: HERE.into(), thread_id: own.id.into() }) {
         Relation::Started
+    } else if core != HERE {
+        Relation::Machine
     } else if own.parent_thread_id == Some(other) {
         Relation::Parent
     } else if peer.as_ref().is_some_and(|peer| peer.parent_thread_id == Some(own.id)) {

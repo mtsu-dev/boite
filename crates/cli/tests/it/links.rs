@@ -41,7 +41,9 @@ async fn live(mut near: Core, mut far: Core, folders: &[Folder; 2]) {
     assert_eq!(far.call::<Peers>(Empty {}).await.len(), 0);
     let page = json!({ "threadId": ends[0].thread, "target": ends[1].address() });
     let refused = near.refused::<Read>(page).await;
-    assert!(refused.message.contains("unknown peer"), "{}", refused.message);
+    // The Boite before this one says less of why.
+    let is_said = ["unknown peer", "did not answer the read"].iter().any(|why| refused.message.contains(why));
+    assert!(is_said, "{}", refused.message);
     near.refused::<Check>(json!({ "coreId": far_id })).await;
 
     // What waits for a machine is given up with the link to it.

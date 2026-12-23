@@ -12,7 +12,9 @@ use super::{
     send::FRESH,
 };
 use crate::{
-    App, contacts,
+    App,
+    agent::note_letter,
+    contacts,
     error::{Result, refuse},
     group::{self, Member, ask, links},
     letters, projects,
@@ -120,6 +122,8 @@ fn leaving(tx: &mut Tx, letter: &Letter) -> Result<Option<Letter>> {
 pub fn sender(tx: &mut Tx, letter: &Letter) -> Result<Option<Correspondent>> {
     let from = letter.from.thread_id.thread().map(|id| tx.find::<Thread>(id)).transpose()?.flatten();
     let why = match &from {
+        // Its machine was allowed to start this conversation, and the answer is no new contact.
+        Some(from) if letter.id == note_letter(from.id) => refusal(tx, from, &letter.to.core_id)?,
         Some(from) => held(tx, from, &letter.to.core_id)?,
         None => Some("Thread archived or removed"),
     };

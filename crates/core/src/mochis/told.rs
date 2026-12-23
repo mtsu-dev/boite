@@ -2,7 +2,7 @@
 //! that is another one, or that lost some of what was said, is told all of it again.
 
 use super::{
-    Mochi, desk,
+    Mochi, afar, desk,
     folder::{self, ARCHIVE},
     given, household, notes, remote, routines, schedule, session,
     words::{capped, joined, list},
@@ -289,23 +289,27 @@ fn rights(rights: Option<&Rights>) -> String {
     )
 }
 
-/// The others, so that it knows whose work is whose.
+/// The others, so that it knows whose work is whose: those of this machine, then those of the others of its group.
 fn roster(db: &Db, mochi: &Mochi) -> Result<String> {
     let paused = household(db)?.limits.paused;
-    let mut lines = vec![];
-    for other in super::all(db)?.iter().filter(|other| other.profile.id != mochi.profile.id) {
-        let own = &other.profile.own;
-        if own.status == Standing::Archived {
-            continue;
-        }
-        let role = match own.domain.trim() {
+    let line = |name: &str, address: &str, role: &str, paused: bool| {
+        let role = match role.trim() {
             "" => String::new(),
             role if role.ends_with(['.', '!', '?']) => format!(" {role}"),
             role => format!(" {role}."),
         };
-        let rest = if paused || own.status == Standing::Paused { " Paused." } else { "" };
-        lines.push(format!("- {} ({}):{role}{rest}", own.name, other.thread()));
+        format!("- {name} ({address}):{role}{}", if paused { " Paused." } else { "" })
+    };
+    let mut lines = vec![];
+    for other in super::all(db)?.iter().filter(|other| other.profile.id != mochi.profile.id) {
+        let own = &other.profile.own;
+        if own.status != Standing::Archived {
+            let paused = paused || own.status == Standing::Paused;
+            lines.push(line(&own.name, &other.thread().to_string(), &own.domain, paused));
+        }
     }
+    let there = afar::others(db)?.into_iter();
+    lines.extend(there.map(|(address, card)| line(&card.name, &address, &card.domain, card.paused)));
     if lines.is_empty() {
         return Ok(String::new());
     }
@@ -338,6 +342,7 @@ fn desk_section(tx: &Tx, mochi: &Mochi) -> Result<String> {
         }
         lines += &format!("\n- {line}");
     }
+    afar::lines(tx, mochi)?.iter().for_each(|line| lines += &format!("\n- {line}"));
     if lines.is_empty() {
         return Ok("Your desk is empty.".into());
     }

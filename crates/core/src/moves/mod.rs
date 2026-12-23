@@ -82,7 +82,7 @@ impl Row for Move {
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<Machines, _>(machines);
-    routes.write::<ToMachine>(to_machine);
+    routes.call::<ToMachine, _>(to_machine);
     routes.write::<Cancel>(|tx, ThreadParams { thread_id }| {
         refuse_locked(&tx.get(thread_id)?)?;
         drop_wish(tx, thread_id)?;
@@ -168,6 +168,13 @@ pub fn said(tx: &mut Tx, thread: &Thread) -> Result<()> {
     if is_waiting { drop_wish(tx, thread.id) } else { Ok(()) }
 }
 
+/// The same for what waits to be said.
+pub fn queued(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let Some(thread) = tx.find::<Thread>(thread)? else { return Ok(()) };
+    refuse_locked(&thread)?;
+    said(tx, &thread)
+}
+
 /// The first turn after a move begins: its agent is told of it ahead of what was said, which may be older.
 pub fn begun(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let Some(notice) = tx.get::<Thread>(turn.thread_id)?.move_note else { return Ok(()) };
@@ -226,6 +233,7 @@ fn tell(tx: &mut Tx, thread: ThreadId, request: &str, event: Event) -> Result<()
     if now.state != before.state {
         let was_locked = is_locked(&tx.get(thread)?);
         put(tx, &now)?;
+        tx.then(|app| app.stirred.ring());
         // The agent that waits for more has files open, and will hear nothing more.
         turns::review(tx, thread);
         if was_locked && !is_locked(&tx.get(thread)?) {

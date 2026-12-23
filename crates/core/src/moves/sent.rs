@@ -32,6 +32,8 @@ use tokio::time::timeout;
 
 /// How long to answer somebody who looks on.
 const SOON: Duration = Duration::from_secs(8);
+/// How long somebody waits to see a conversation leave: less than an app gives a method.
+const REPLY: Duration = Duration::from_secs(90);
 
 /// A conversation that can go, and its project.
 fn source(db: &Db, thread: ThreadId) -> Result<(Thread, Project)> {
@@ -69,7 +71,21 @@ pub fn settled(db: &Tx, thread: ThreadId) -> Result<()> {
     Ok(())
 }
 
-pub fn to_machine(tx: &mut Tx, asked: ToMachineParams) -> Result<Json<Thread>> {
+/// Answers once it left, or did not. One that waits for its turn to end is told at once.
+pub async fn to_machine(ctx: Ctx, asked: ToMachineParams) -> Result<Json<Thread>> {
+    let (app, id) = (ctx.app, asked.thread_id);
+    app.write_for(ctx.caller, Some(ctx.client), |tx| choose(tx, asked))?;
+    let is_over = || {
+        let now = app.read(|view| view.get::<Thread>(id))?.machine_move;
+        let goes = matches!(&now, Some(State::Moving { .. }))
+            || matches!(&now, Some(State::Confirming { reason, .. }) if reason.is_empty());
+        Ok(((), !goes))
+    };
+    app.stirred.watch(REPLY, is_over).await?;
+    app.read(|view| threads::one(view, id))
+}
+
+fn choose(tx: &mut Tx, asked: ToMachineParams) -> Result<()> {
     let ToMachineParams { thread_id: id, core_id, project_id } = asked;
     let machine = group::member(tx, &core_id)?.card.name;
     if core_id == tx.app.keys.id || project_id.is_empty() || project_id.len() > 160 {
@@ -77,11 +93,13 @@ pub fn to_machine(tx: &mut Tx, asked: ToMachineParams) -> Result<Json<Thread>> {
     }
     let to = Target { core_id, machine, project_id, project: String::new() };
     let is_same = |other: &Target| (&other.core_id, &other.project_id) == (&to.core_id, &to.project_id);
-    if let Some(State::Confirming { target, .. }) = tx.find::<Move>(id)?.map(|before| before.state)
-        && is_same(&target)
+    if let Some(before) = tx.find::<Move>(id)?
+        && let State::Confirming { target, .. } = &before.state
+        && is_same(target)
     {
-        group::call(tx, &to.core_id)?;
-        return threads::edit(tx, id, |_| {});
+        let state = State::Confirming { target: target.clone(), reason: String::new() };
+        put(tx, &Move { state, ..before })?;
+        return group::call(tx, &to.core_id);
     }
     let (thread, _) = source(tx, id)?;
     refuse_locked(&thread)?;
@@ -90,8 +108,7 @@ pub fn to_machine(tx: &mut Tx, asked: ToMachineParams) -> Result<Json<Thread>> {
     }
     let state = State::Waiting { target: to };
     put(tx, &Move { thread: id, request: String::new(), state, mochi: None, at: tx.now })?;
-    rested(tx, id)?;
-    threads::edit(tx, id, |_| {})
+    rested(tx, id)
 }
 
 pub fn propose(tx: &mut Tx, ProposeParams { thread_id: id, reason }: ProposeParams) -> Result<Done> {

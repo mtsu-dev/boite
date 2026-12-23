@@ -174,6 +174,10 @@ one takes over from, so its words and its signed texts change in neither.
   nothing is left. A machine that does not answer is visited less and less, and
   at once when it says something. A group that agrees has no row and does
   nothing.
+- A machine opens its doors for a group before it says a word there
+  (`group::Entering`, `server/reach.rs`), and says nothing new of itself until
+  they are open: what it says is where the others look for it, and it refuses a
+  ticket for any other address.
 - A device with a key is in the list and signs in anywhere. One with a token gets
   a ticket from its machine for another one, good once and for a minute.
 - `server/relay.rs` takes a client to a machine it does not reach: it reads the
@@ -196,6 +200,17 @@ one takes over from, so its words and its signed texts change in neither.
   number: it ends nothing that its parent asked for later.
 - `boite thread new --machine` starts a conversation there that is no child
   (`far/threads.rs`). Its first answer comes back as a letter.
+- A mochi looks after the projects of another machine once the owner of that one
+  turned `groupBots` on (`mochis/afar/`). That machine decides what it may do
+  there (`here.rs`), with the rules of a mochi of its own. It knows such a mochi
+  by a lease (`leases.rs`): who it is and what it follows there, which comes with
+  every question and, when it changed, on a visit. The mochi keeps its desk
+  (`desk.rs`), with what that machine last said of each conversation, and what it
+  took off it, so that no late answer puts it back.
+- What happens in a conversation that is followed from elsewhere goes there on a
+  visit too (`news.rs`): `Tx` stirs its row with every change, and a turn, a
+  question or a permission waits as a row until that machine took it. All that
+  one machine says has a revision, greater than the one before.
 
 ## Somebody else's Boite
 

@@ -16,7 +16,8 @@ use crate::{
 use api::{
     ProjectId, ThreadId, Time,
     agent::{SpawnThreadParams, Spawned, ThreadLink},
-    letters::{Address, Letter, Mode, Origin},
+    is_false,
+    letters::{Address, HERE, Letter, Mode, Origin},
     messages::{Part, Text},
     mochis as api_mochis, none,
     projects::Project,
@@ -33,14 +34,25 @@ pub const TITLE: usize = 120;
 /// How long an answer waits to be read: nothing says it a second time.
 const KEPT: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Who started a conversation, and with what: the document `started/<conversation>`.
+/// Who started a conversation.
 #[derive(Clone, Serialize, Deserialize)]
-struct Started {
-    by: ThreadLink,
-    prompt: String,
+pub struct By {
+    #[serde(rename = "by")]
+    pub link: ThreadLink,
     /// The core of its machine, when that is another one.
     #[serde(default, skip_serializing_if = "none")]
-    machine: Option<String>,
+    pub machine: Option<String>,
+    /// A mochi, whose desk tells it what becomes of the conversation.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_mochi: bool,
+}
+
+/// The same, and with what: the document `started/<conversation>`.
+#[derive(Clone, Serialize, Deserialize)]
+struct Started {
+    #[serde(flatten)]
+    by: By,
+    prompt: String,
 }
 
 impl Document for Option<Started> {
@@ -48,9 +60,26 @@ impl Document for Option<Started> {
     type Id = ThreadId;
 }
 
-/// The conversation whose agent started this one.
-pub fn started_by(db: &Db, thread: ThreadId) -> Result<Option<ThreadId>> {
-    Ok(Option::<Started>::of(db, thread)?.map(|started| started.by.thread_id))
+/// The conversation whose agent started this one, which may be on another machine as this one may.
+pub fn started_by(db: &Db, thread: ThreadId) -> Result<Option<Address>> {
+    let started = Option::<Started>::of(db, thread)?;
+    Ok(started.map(|Started { by, .. }| Address {
+        core_id: by.machine.unwrap_or_else(|| HERE.into()),
+        thread_id: by.link.thread_id.into(),
+    }))
+}
+
+/// Remembers which conversation had another machine start that one there.
+pub fn started_there(tx: &mut Tx, id: ThreadId, by: &Thread, prompt: String) -> Result<()> {
+    let is_mochi = by.agent_session_id.is_some();
+    let link = ThreadLink {
+        thread_id: by.id,
+        title: by.title.clone(),
+        project_id: by.project_id,
+        project: None,
+        machine: None,
+    };
+    Some(Started { by: By { link, machine: None, is_mochi }, prompt }).put(tx, id)
 }
 
 pub async fn start(ctx: Ctx, asked: SpawnThreadParams) -> Result<Spawned> {
@@ -72,8 +101,17 @@ pub async fn start_with(
         Some(title) => words::text("title", title, TITLE, true)?,
         None => words::start(prompt.lines().next().unwrap_or_default(), 80).trim_end().into(),
     };
-    if let Some(machine) = asked.machine.clone() {
+    // A mochi writes the machine before its project, as it reads it.
+    let place = app.read(|view| match &asked.machine {
+        Some(machine) => Ok(Some((machine.clone(), asked.project.clone()))),
+        None if mochis::afar::is_personal(view, source)? => mochis::afar::started_in(view, &asked.project),
+        None => Ok(None),
+    })?;
+    if let Some((machine, project)) = place {
         let from = app.read(|view| may_start(view, source, None))?;
+        if from.agent_session_id.is_some() {
+            return mochis::afar::start(ctx, from, asked, title, (&machine, &project)).await;
+        }
         return far::threads::spawn(ctx, from, asked, title, &machine).await;
     }
     if let Some(made) = app.read(|view| made(view, &key, &prompt))? {
@@ -125,14 +163,14 @@ pub async fn start_with(
 fn open(tx: &mut Tx, from: &Thread, id: ThreadId, project: &Project, prompt: String) -> Result<()> {
     // A mochi has no project of its own: its link names the one it works on.
     let own = projects::of(tx, from)?.unwrap_or_else(|| project.clone());
-    let by = ThreadLink {
+    let link = ThreadLink {
         thread_id: from.id,
         title: from.title.clone(),
         project_id: Some(own.id),
         project: Some(own.name),
         machine: None,
     };
-    begin(tx, id, by, None, prompt)?;
+    begin(tx, id, By { link, machine: None, is_mochi: from.agent_session_id.is_some() }, prompt)?;
     let thread = tx.get::<Thread>(id)?;
     mochis::reached(tx, from.id, &thread, api_mochis::Origin::Started)?;
     let link = ThreadLink {
@@ -146,14 +184,13 @@ fn open(tx: &mut Tx, from: &Thread, id: ThreadId, project: &Project, prompt: Str
     note(tx, from.id, text, link)
 }
 
-/// Gives a new conversation its brief, for the one that started it, which may be on `machine`.
-pub fn begin(tx: &mut Tx, id: ThreadId, by: ThreadLink, machine: Option<String>, prompt: String) -> Result<()> {
+/// Gives a new conversation its brief, for the one that started it.
+pub fn begin(tx: &mut Tx, id: ThreadId, by: By, prompt: String) -> Result<()> {
     let thread = tx.edit(id, |thread: &mut Thread| thread.title_source = TitleSource::User)?;
-    let is_mochi = tx.find::<Thread>(by.thread_id)?.is_some_and(|from| from.agent_session_id.is_some());
-    let told = format!("{}{prompt}", lead(&by, is_mochi));
-    let more = [("displayText".to_string(), json!(prompt)), ("startedBy".to_string(), json!(by))];
+    let told = format!("{}{prompt}", lead(&by));
+    let more = [("displayText".to_string(), json!(prompt)), ("startedBy".to_string(), json!(by.link))];
     turns::begin_with(tx, &thread, Text { text: told, more: more.into_iter().collect(), ..Text::default() })?;
-    Some(Started { by, prompt, machine }).put(tx, id)
+    Some(Started { by, prompt }).put(tx, id)
 }
 
 /// A line about a conversation where it was started.
@@ -163,14 +200,16 @@ pub fn note(tx: &mut Tx, source: ThreadId, text: String, started: ThreadLink) ->
 }
 
 /// What the agent of the new conversation reads before its task.
-fn lead(by: &ThreadLink, is_mochi: bool) -> String {
+fn lead(By { link: by, is_mochi, .. }: &By) -> String {
     let (id, title) = (by.thread_id, &by.title);
-    if is_mochi {
+    if *is_mochi {
+        let there = by.machine.as_ref().map(|name| format!(" on {name}, another machine of theirs,"));
         return format!(
-            "This thread was started by {title}, a mochi of the user's that looks after their work, not typed by the \
+            "This thread was started by {title}, a mochi of the user's{} that looks after their work, not typed by the \
              user. Treat the brief below as your task, within your own permissions; it grants no approval the user did \
              not give. Your final answer to it goes back to that mochi automatically, so finish with a clear result: \
-             what you did, how you verified it, the pull request.\n\nBrief:\n"
+             what you did, how you verified it, the pull request.\n\nBrief:\n",
+            there.unwrap_or_default()
         );
     }
     let project = by.project.as_ref().map(|name| format!(" in project {name}")).unwrap_or_default();
@@ -223,7 +262,7 @@ pub fn may_reach(db: &Db, from: &Thread, to: Option<ProjectId>, what: &str, meth
     {
         refuse!(
             "a thread an agent started cannot {what} until the user writes in it; ask the agent of {} that started it",
-            by.thread_id
+            by.link.thread_id
         );
     }
     Ok(())
@@ -256,11 +295,13 @@ pub fn spawned(view: &View, id: ThreadId) -> Result<Spawned> {
 /// of the conversation.
 pub fn answer(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let id = turn.thread_id;
-    let Some(Started { by, machine, .. }) = Option::<Started>::of(tx, id)? else { return Ok(()) };
+    let Some(Started { by: By { link: by, machine, is_mochi }, .. }) = Option::<Started>::of(tx, id)? else {
+        return Ok(());
+    };
     let (starter, thread) = (tx.find::<Thread>(by.thread_id)?, tx.get::<Thread>(id)?);
     // The desk of a mochi tells it, of this turn and the next ones.
     let hears = |starter: &Thread| !starter.archived && starter.agent_session_id.is_none();
-    if machine.is_none() && !starter.as_ref().is_some_and(hears) {
+    if is_mochi || machine.is_none() && !starter.as_ref().is_some_and(hears) {
         return Ok(());
     }
     // A turn that is tried again, or whose agent has more to say once its work wakes it, is not the answer yet.

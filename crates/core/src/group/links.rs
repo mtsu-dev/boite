@@ -21,6 +21,7 @@ use crate::{
     error::{Error, Result, log, refuse},
     keys,
     router::Routes,
+    settings::settings,
     store::{Db, Tx},
     talk::mail,
     words,
@@ -42,7 +43,8 @@ const OPERATIONS: [&str; 5] =
 pub fn routes(routes: &mut Routes) {
     routes.read::<Identity>(|view, _| {
         let card = card(view, view.app)?;
-        let url = card.addresses.0.into_iter().next().map(|address| address.0).unwrap_or_default();
+        // The address of a link made by hand: a machine takes none in clear text but of its own loopback.
+        let url = settings(view)?.public_url.map_or_else(|| view.app.url.clone(), |own| own.0);
         let (core_id, name, public_key) = (card.core_id, card.name, card.public_key);
         Ok(Peer { core_id, name, url, public_key, read_threads: None, via_client: None })
     });

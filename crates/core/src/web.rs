@@ -129,7 +129,7 @@ pub type Stream = Box<dyn Wire>;
 
 /// Opens the way to a server, where its name leads or `at` the address that is known of it.
 pub async fn connect(to: &Uri, at: Option<SocketAddr>) -> Result<Stream> {
-    let host = to.host().context("an address has a host")?;
+    let host = to.host().context("an address has a host")?.trim_matches(['[', ']']);
     let is_plain = to.scheme_str() == Some("http");
     let stream = match at {
         Some(at) => TcpStream::connect(at).await?,

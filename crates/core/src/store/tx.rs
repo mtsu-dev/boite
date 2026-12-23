@@ -5,7 +5,8 @@ use crate::{
     App, Caller, contacts,
     error::Result,
     hub::{ClientId, Frame, Live, Piece, To},
-    mochis, projects,
+    mochis::{self, afar},
+    projects,
     team::{self, far},
     threads, turns,
 };
@@ -223,6 +224,13 @@ impl Tx<'_> {
         touched.into_iter().try_for_each(|id| team::look(self, id))?;
         for id in self.threads.keys().copied().collect::<Vec<_>>() {
             far::stir(self, id)?;
+            afar::stir(self, id)?;
+        }
+        for id in self.projects.clone() {
+            afar::stir_project(self, id)?;
+        }
+        if self.mochis {
+            afar::changed(self)?;
         }
         if self.mochis {
             contacts::mochi_moved(self)?;

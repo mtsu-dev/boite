@@ -20,7 +20,7 @@ pub use changes::Changes;
 pub use files::{
     documents, hold, identity, identity_of, is_at, is_held, is_only_name, new_file, open_file, open_up, real, stamp,
 };
-pub use firewall::Firewall;
+pub use firewall::{Firewall, adapters};
 pub use git::git;
 pub use group::{Group, Orphans, Table};
 pub use machine::room;

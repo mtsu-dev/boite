@@ -43,7 +43,7 @@ use std::{
     time::Duration,
 };
 pub use system::{
-    Changes, FOLLOWS, Orphans, Tree, documents, fence, graphics, launcher, machine, share_memory, start_key,
+    Changes, FOLLOWS, Orphans, Tree, adapters, documents, fence, graphics, launcher, machine, share_memory, start_key,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -142,6 +142,7 @@ pub struct Firewall {
 }
 
 impl Firewall {
+    pub const IS_THERE: bool = false;
     pub const REFUSED: i32 = 77;
 
     pub fn of(_program: &Path) -> Option<Self> {

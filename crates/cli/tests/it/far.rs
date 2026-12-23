@@ -1,22 +1,29 @@
 //! Children that work on another machine of the group. What a parent sees of one also has to hold with the Boite that
 //! this one takes over from at either end, where it is installed.
 
+mod projects;
+mod steps;
+
 use crate::{
-    core::{Core, Folder, words},
+    core::{Core, Folder, PIXEL, soon, words},
     group::{AsItIs, join},
-    team::alone,
+    team::{alone, only_echo},
 };
 use api::{
     ThreadId,
-    agent::SpawnThread,
+    agent::{self, SpawnThread},
     messages::{Message, Role},
     providers, questions,
     settings::{self, SettingAsk},
+    talk,
     team::{self, Child, Need},
     threads::{self, Thread, ThreadStatus},
     turns::{Finished, TurnStatus},
+    usage,
 };
+use base64::{Engine, prelude::BASE64_STANDARD as BASE64};
 use serde_json::{Value, json};
+use std::{fs, time::Duration};
 
 /// A conversation of one machine, and the other machine of its group, which lets this one have work done there.
 struct Far {
@@ -116,6 +123,7 @@ async fn live(mut it: Far) {
     it.ask_in().await;
     let first = it.spawn("[question] The shed is blue").await;
     let child = it.child(first, |child| !child.needs_input.is_empty()).await;
+    assert_eq!(it.far.open(first).await["incognitoParent"], false, "its machine may tell others of it");
     assert!(matches!(&child.needs_input[0], Need::Question { text, .. } if text.starts_with("Which shape")));
     assert_eq!(child.machine.as_ref().map(|machine| &machine.core_id), Some(&it.machine));
     let row = it.near.open(it.parent).await;
@@ -249,4 +257,111 @@ async fn what_a_machine_missed_waits_for_it() {
     let children: Vec<Value> = serde_json::from_str(children.text()).unwrap();
     assert_eq!(children.len(), 3, "its own conversation and the two children");
     assert_eq!(it.told("The shed is blue").await, 1);
+}
+
+/// It is its parent's there too: nobody else brings it back, or has another do so, and what it draws stays there.
+#[tokio::test]
+async fn a_child_from_another_machine_is_a_child_here() {
+    let folders = [Folder::new(), Folder::new()];
+    let mut it = far(alone(&folders[0]).await, alone(&folders[1]).await, &folders).await;
+    it.let_in().await;
+    fs::write(folders[1].path().join("project/shed.png"), BASE64.decode(PIXEL).unwrap()).unwrap();
+    let child = it.spawn("/say ![The shed](shed.png)").await;
+    it.child(child, is_over).await;
+    let row = it.far.open(child).await;
+    let parts: Vec<_> =
+        row["messages"].as_array().unwrap().iter().flat_map(|it| it["parts"].as_array().unwrap()).collect();
+    assert!(parts.iter().any(|part| part["text"].as_str().is_some_and(|text| text.contains("![The shed](shed.png)"))));
+    assert!(parts.iter().all(|part| part["type"] != "artifact"), "{parts:?}");
+
+    let own = it.far.thread(&folders[1]).await.id;
+    for (from, put_away) in [(child, own), (own, child)] {
+        it.far.ask::<threads::Archive>(json!({ "threadId": put_away })).await;
+        let found = it.far.ask::<talk::ListArchived>(json!({ "threadId": from })).await;
+        assert!(found.iter().all(|one| one.id != put_away));
+        it.far.refused::<talk::Unarchive>(json!({ "threadId": from, "target": put_away })).await;
+        it.far.ask::<threads::Archive>(json!({ "threadId": put_away, "archived": false })).await;
+    }
+    let project = json!({ "threadId": child, "path": folders[1].path() });
+    let why = it.far.refused::<agent::AddProject>(project).await.message;
+    assert!(why.contains("a delegated agent or workflow step cannot add projects; ask its parent"), "{why}");
+    let model = json!({ "threadId": own, "target": child, "model": "echo/echo" });
+    it.far.refused::<agent::SetModel>(model).await;
+
+    // A parent writes to it as often as it needs to, unlike to a child of its own machine.
+    let words =
+        |id: &str| json!({ "threadId": it.parent, "toThreadId": child, "text": "And the door?", "requestId": id });
+    it.near.ask::<team::Send>(words("first")).await;
+    let many = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100)
+        INSERT INTO letters (data) SELECT json_set(data, '$.id', 'copy' || i) FROM n, letters
+         WHERE data ->> 'text' = 'And the door?'";
+    it.near.crash().await;
+    assert_eq!(folders[0].journal().execute(many, []).unwrap(), 100);
+    it.near = Core::start(&folders[0]).await;
+    it.near.ask::<team::Send>(words("last")).await;
+}
+
+/// Nobody hears of what a private conversation has done, wherever it has it done. What it had done stays when it leaves.
+#[tokio::test]
+async fn a_private_conversation_has_a_private_child() {
+    let folders = [Folder::new(), Folder::new()];
+    let drafts = folders[0].path().join("drafts").to_string_lossy().into_owned();
+    let near = Core::start_with(&folders[0], [("BOITE_DRAFTS_DIR", drafts)]).await;
+    only_echo(&near).await;
+    let mut it = far(near, alone(&folders[1]).await, &folders).await;
+    it.let_in().await;
+    it.parent = it.near.incognito("echo").await.id;
+    let mut task = it.task("The shed is blue");
+    task["project"] = json!("project");
+    let child = id(&it.near.ask::<team::Spawn>(task).await);
+    let row = it.far.row(child).await;
+    assert_eq!((row.incognito, row.incognito_parent), (false, true));
+    it.child(child, is_over).await;
+    let edges = [row.created_at - Duration::from_secs(60), row.created_at + Duration::from_secs(3600)];
+    let past = it.far.ask::<AsItIs<usage::History>>(json!({ "edges": edges })).await;
+    assert_eq!(past["incognito"]["inputTokens"], past["rows"][0]["usage"]["inputTokens"], "{past}");
+}
+
+/// A child whose plan was used up asks its parent whether it is still to go on, once it can.
+#[tokio::test]
+async fn a_child_goes_on_after_its_limit_if_its_parent_wants_it() {
+    let folders = [Folder::new(), Folder::new()];
+    let near = match Core::shipped(&folders[0]).await {
+        Some(shipped) => shipped,
+        None => alone(&folders[0]).await,
+    };
+    let mut it = far(near, alone(&folders[1]).await, &folders).await;
+    it.let_in().await;
+    let child = it.spawn("[usage-limit:3600000] The shed is blue").await;
+    let held = |child: &Child| child.thread.read().unwrap().retry.is_some();
+    it.child(child, held).await;
+    it.far = back(it.far, &folders[1]).await;
+    let goes_on = async || {
+        let row = it.far.open(child).await;
+        row["turns"].as_array().unwrap().iter().any(|turn| turn["execution"]["operation"] == "resume")
+    };
+    soon("it goes on", goes_on).await;
+
+    // The team is held where the parent is, which nobody told the child.
+    let (task, near) = (it.task("[usage-limit:3600000] The door is red"), &it.near);
+    let is_known = async || near.attempt::<team::Spawn>(task.clone()).await.is_ok();
+    soon("where that machine is now", is_known).await;
+    let child = id(&it.near.ask::<team::Spawn>(task.clone()).await);
+    it.child(child, held).await;
+    let mut config = it.team().await["config"].take();
+    config["paused"] = json!(true);
+    it.near.ask::<AsItIs<team::Configure>>(json!({ "threadId": it.parent, "config": config })).await;
+    it.far = back(it.far, &folders[1]).await;
+    let rests = async || it.far.row(child).await.recovery.is_some_and(|recovery| recovery.detail.is_some());
+    soon("it stays", rests).await;
+    let row = it.far.row(child).await;
+    assert_eq!(row.recovery.unwrap().detail.as_deref(), Some("the parent no longer accepts the subagent resume"));
+    assert_eq!(row.retry, None);
+}
+
+/// A core that starts again when all that it waited for is due.
+async fn back(core: Core, folder: &Folder) -> Core {
+    core.crash().await;
+    folder.journal().execute("UPDATE timers SET at = 0", []).unwrap();
+    Core::start(folder).await
 }

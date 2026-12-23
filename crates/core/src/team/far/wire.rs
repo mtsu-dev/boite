@@ -2,14 +2,14 @@
 //! shapes can change: what is new can only be left out by those that do not know it.
 
 use api::{
-    Json, ThreadId, TurnId,
+    Json, ThreadId, Time, TurnId,
     context::Asked as Context,
     is_false,
     letters::Origin,
     none,
     team::{Need, OwnFolder},
     threads::{PermissionMode, Thread},
-    turns::Turn,
+    turns::{Turn, Usage},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -104,6 +104,27 @@ pub struct State {
     /// Its machine also says when it begins or ends to watch something between two turns.
     #[serde(default, skip_serializing_if = "is_false")]
     pub reports_watch_changes: bool,
+    /// Its last turn was cut there, and goes on by itself.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub restarting: bool,
+    /// What the turn used that the stop of a step ended, whatever came after it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub workflow_stop: Option<Ended>,
+}
+
+/// The turn that a stop ended, under the number of that.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Ended {
+    pub seq: i64,
+    pub turn: Used,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Used {
+    pub id: TurnId,
+    pub finished_at: Option<Time>,
+    pub usage: Option<Usage>,
 }
 
 /// `delegation.report`. Each is read by itself: one that makes no sense does not keep the others from being heard.
@@ -159,6 +180,9 @@ pub struct Stop {
     /// Whoever stopped it needs not hear that it is.
     #[serde(default, skip_serializing_if = "is_false")]
     pub silent: bool,
+    /// It did a step of a workflow, whose run asks what the turn used that this ends.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub workflow: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -191,6 +215,8 @@ pub struct Before {
     pub stop: Option<i64>,
     #[serde(default, skip_serializing_if = "none")]
     pub silent_stop: Option<bool>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub workflow_stop: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -235,6 +261,14 @@ pub struct Allowed {
 pub struct Of {
     pub provider_id: String,
     pub model: Option<String>,
+}
+
+/// `project.add`: a folder there that is to be a project.
+#[derive(Serialize, Deserialize)]
+pub struct Folder {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub name: Option<String>,
 }
 
 /// `thread.start`: a conversation to start there, for one here.

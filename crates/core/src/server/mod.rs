@@ -6,6 +6,7 @@ mod agents;
 mod answers;
 mod assets;
 mod lock;
+mod magic_dns;
 mod proxies;
 mod reach;
 mod relay;

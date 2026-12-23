@@ -10,7 +10,7 @@ pub struct Watch {
     pub agent_id: MochiId,
     pub thread_id: ThreadId,
     pub title: String,
-    /// With the id of its core and a `/` before it where that is another one.
+    /// `<core>/<project>` for one of another machine.
     pub project_id: Option<String>,
     pub origin: Origin,
     pub since: Time,
@@ -22,10 +22,11 @@ pub struct Watch {
     pub last_activity_at: Time,
     pub pull_request: Option<WatchedPull>,
     pub question: Option<WatchedQuestion>,
-    /// Where it is, when that is another machine.
+    /// The machine it is on, when that is another one, and why that one does not answer.
+    #[serde(default, skip_serializing_if = "none")]
+    pub core_id: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub machine: Option<String>,
-    /// Why that one does not answer.
     #[serde(default, skip_serializing_if = "none")]
     pub unreachable: Option<String>,
 }

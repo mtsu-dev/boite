@@ -2,35 +2,30 @@
 //! [table](super::operations).
 //!
 //! A question is signed by the machine that asks and sealed for the one it goes to, so neither the way nor the address
-//! has to be trusted. Between two that are only [linked](links) it is signed. It is done once at most: whoever hears it twice, by two addresses or from somebody who listened,
-//! answers the first. One that is asked again because its answer got lost is another question, so each of them has to
-//! bear that.
+//! has to be trusted. Between two that are only [linked](super::links) it is signed. It is done once at most: whoever
+//! hears it twice, by two addresses or from somebody who listened, answers the first. One that is asked again because
+//! its answer got lost is another question, so each of them has to bear that.
+
+mod heard;
 
 pub use super::operations::*;
+pub use heard::{Said, answered, closed, hear, is_sealed, listen, named, sealed, whole_body};
 
-use super::{bridge, keep, links, roster, roster::Member, seal, visits};
+use super::{bridge, keep, roster, roster::Member, seal, visits};
 use crate::{
     App,
     error::{Error, Result, log},
-    keys, policy,
-    server::{Body, whole},
-    token, web,
+    keys, policy, token, web,
 };
 use anyhow::{Context, anyhow};
 use api::{Time, policy::Rule};
-use bytes::Bytes;
 use futures_util::{StreamExt, stream::FuturesUnordered};
-use http_body_util::{BodyExt, Limited};
-use hyper::{
-    Request, Response, StatusCode,
-    body::Incoming,
-    header::{CACHE_CONTROL, CONTENT_TYPE, HeaderMap, ORIGIN},
-};
+use hyper::{Request, StatusCode, header::CONTENT_TYPE};
 use seal::{Answer, Way};
 use serde::{Deserialize, Serialize};
 use serde_json::value::{RawValue, to_raw_value};
 use std::time::Duration;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 pub const ROUTE: &str = "/agent-messages";
 /// The header that says who asks.
@@ -46,7 +41,8 @@ const LATER: Duration = Duration::from_secs(1);
 /// How far the clocks of two machines may be apart. One that is further is told the time, and says that one.
 const APART: Duration = Duration::from_secs(60);
 const CLOCK: &str = "clock";
-const GONE: &str = "this machine was removed from the group";
+/// How long that is at most, in milliseconds.
+const LONGEST: u64 = 61_000;
 
 #[derive(Serialize, Deserialize)]
 pub struct Asked {
@@ -155,7 +151,7 @@ impl Reply {
     }
 }
 
-/// Asks another machine, of the group or [linked](links). A refusal is its last word. With [`Error::Unavailable`] it may answer later.
+/// Asks another machine, of the group or [linked](super::links). A refusal is its last word. With [`Error::Unavailable`] it may answer later.
 pub async fn ask<O: Operation>(app: &'static App, member: &Member, body: &O::Body) -> Result<O::Answer> {
     ask_within::<O>(app, member, body, LIMIT).await
 }
@@ -181,6 +177,11 @@ pub async fn ask_within<O: Operation>(
             put(app, member, O::NAME, payload, limit).await
         };
         let (status, reply) = said.map_err(away)?;
+        if status == StatusCode::TOO_MANY_REQUESTS && limit > LIMIT {
+            // Nothing was done, and what takes long can wait for the next minute.
+            sleep(Duration::from_millis(reply.retry_ms.unwrap_or(LONGEST)).min(Duration::from_millis(LONGEST))).await;
+            continue;
+        }
         if let Some(now) = reply.now.filter(|_| status == StatusCode::CONFLICT) {
             app.group.peers.lock().entry(id.clone()).or_default().ahead = now.0 - Time::now().0;
             continue;
@@ -195,7 +196,7 @@ pub async fn ask_within<O: Operation>(
             Some(error) => Err(Error::Unavailable(format!("{name}: {error}"))),
         };
     }
-    Err(away(anyhow!("its clock does not stand still")))
+    Err(away(anyhow!("it took this for a question of another time, or for one too many")))
 }
 
 /// A machine that is still in says that this one is out.
@@ -286,160 +287,32 @@ pub async fn first<T, E>(tries: Vec<impl Future<Output = Result<T, E>>>, later: 
     }
 }
 
-/// An answer as it goes back.
-pub struct Said {
-    pub status: StatusCode,
-    pub body: Vec<u8>,
-    pub signature: String,
-}
-
-impl Said {
-    /// To whoever proved nothing.
-    fn refused(why: &str) -> Self {
-        Self { status: StatusCode::FORBIDDEN, body: why.into(), signature: String::new() }
-    }
-
-    pub fn reply(self) -> Response<Body> {
-        let kind = if self.signature.is_empty() { "text/plain; charset=utf-8" } else { "application/json" };
-        let response = Response::builder()
-            .status(self.status)
-            .header(CONTENT_TYPE, kind)
-            .header(CACHE_CONTROL, "no-store")
-            .header(seal::SIGNATURE, self.signature);
-        response.body(whole(self.body)).expect("the headers are texts")
-    }
-}
-
-/// A question of a machine that proved who it is.
-pub struct Heard {
-    from: Member,
-    asked: Asked,
-    /// What seals the answer, for one that asked sealed.
-    answer: Option<Answer>,
-}
-
-/// Reads a question. Whoever sent it is told nothing more than that until they proved who they are.
-pub async fn hear(app: &'static App, request: Request<Incoming>) -> Result<Heard, Response<Body>> {
-    let refused = |why| Said::refused(why).reply();
-    let (head, body) = request.into_parts();
-    let (from, signature) = (named(&head.headers, PEER), named(&head.headers, seal::SIGNATURE));
-    // It is no page.
-    if head.headers.contains_key(ORIGIN) || known(app, from, signature == seal::SEALED).is_none() {
-        return Err(refused("unknown peer"));
-    }
-    let Some(body) = whole_body(body, LARGEST).await else { return Err(refused("invalid signed message")) };
-    listen(app, from, signature, &body).map_err(Said::reply)
-}
-
-/// Whoever speaks for a machine, as what it may be heard: as one of the group, even if it was sent away, or as one that
-/// is [linked](links).
-fn known(app: &'static App, id: &str, is_sealed: bool) -> Option<Member> {
-    let known = app.read(|view| {
-        let member = roster(view)?.and_then(|roster| roster.cores.get(id).cloned());
-        let link = links::find(view, id)?.map(Member::linked);
-        Ok(match (member, link) {
-            (Some(member), Some(link)) => Some(if is_sealed && !member.removed { member } else { link }),
-            (member, link) => member.or(link),
-        })
-    });
-    known.ok().flatten().filter(|known| known.is_linked() || !policy::forbids(Rule::NetworkGroups))
-}
-
-/// The same of what somebody else [brought](super::bridge).
-pub fn listen(app: &'static App, from: &str, signature: &str, body: &[u8]) -> Result<Heard, Said> {
-    let is_sealed = signature == seal::SEALED;
-    let Some(from) = known(app, from, is_sealed) else { return Err(Said::refused("unknown peer")) };
-    let (id, key) = (&from.card.core_id, &from.card.public_key);
-    let opened = if is_sealed {
-        Asked::open(app, id, key, body).map(|(asked, answer)| (asked, Some(answer)))
-    } else {
-        Asked::signed(app, id, key, signature, body).map(|asked| (asked, None))
-    };
-    let Ok((asked, answer)) = opened else { return Err(Said::refused("invalid signed message")) };
-    let heard = Heard { from, asked, answer };
-    let refuse =
-        |status, error: &str| Err(heard.say(app, status, Reply { error: Some(error.into()), ..Reply::default() }));
-    if !heard.asked.is_fresh() {
-        return Err(heard.say(app, StatusCode::CONFLICT, Reply::clock()));
-    }
-    if !heard.asked.is_first(app) {
-        return Err(Said::refused("invalid signed message"));
-    }
-    if heard.from.removed {
-        let reply = Reply { error: Some(GONE.into()), gone: true, ..Reply::default() };
-        return Err(heard.say(app, StatusCode::GONE, reply));
-    }
-    if !is_sealed && !heard.from.is_linked() {
-        return refuse(StatusCode::BAD_REQUEST, "machines of a group exchange sealed requests only");
-    }
-    Ok(heard)
-}
-
-impl Heard {
-    pub async fn answer(self, app: &'static App) -> Said {
-        let operation = &self.asked.operation;
-        let allowed = if self.from.is_linked() { links::check_operation(operation) } else { Ok(()) };
-        let done = match allowed.and_then(|()| visits::heard(app, &self.from.card.core_id)) {
-            Ok(()) => run(app, self.from.clone(), operation, self.asked.body()).await,
-            Err(error) => Err(error),
-        };
-        let (status, error) = match done {
-            Ok(result) => return self.say(app, StatusCode::OK, Reply { result: Some(result), ..Reply::default() }),
-            Err(Error::Internal(error)) => {
-                log!("group: {operation} of {}: {error:?}", self.from.card.name);
-                (StatusCode::INTERNAL_SERVER_ERROR, "Machine could not process the request".into())
-            }
-            Err(error @ Error::Unavailable(_)) => (StatusCode::SERVICE_UNAVAILABLE, error.problem().message),
-            Err(error) => (StatusCode::BAD_REQUEST, error.problem().message),
-        };
-        self.say(app, status, Reply { error: Some(error), ..Reply::default() })
-    }
-
-    fn say(&self, app: &App, status: StatusCode, reply: Reply) -> Said {
-        let reply = Reply { nonce: self.asked.nonce.clone(), ..reply };
-        if let Some(answer) = &self.answer {
-            return Said { status, body: closed(app, "", &reply, answer), signature: seal::SEALED.into() };
-        }
-        let body = serde_json::to_string(&reply).expect("an answer serialises");
-        Said { status, signature: app.keys.sign(&body), body: body.into() }
-    }
-}
-
-/// Something only the machine that asked can read.
-pub fn closed(app: &App, kind: &str, reply: &impl Serialize, answer: &Answer) -> Vec<u8> {
-    let body = serde_json::to_string(reply).expect("an answer serialises");
-    answer.seal(&seal::sign(&app.keys, kind, &body)).expect("a text of any length can be sealed")
-}
-
-pub fn sealed(app: &App, status: StatusCode, kind: &str, reply: &impl Serialize, answer: &Answer) -> Response<Body> {
-    answered(status, closed(app, kind, reply, answer))
-}
-
-/// The answer that carries what was [closed].
-pub fn answered(status: StatusCode, body: Vec<u8>) -> Response<Body> {
-    let response = Response::builder()
-        .status(status)
-        .header(CONTENT_TYPE, "application/json")
-        .header(CACHE_CONTROL, "no-store")
-        .header(seal::SIGNATURE, seal::SEALED);
-    response.body(whole(body)).expect("the headers are texts")
-}
-
 /// What `text` says, if the machine with this key signed it.
 pub fn read<'a>(theirs: &str, kind: &str, text: &'a str) -> anyhow::Result<&'a str> {
     seal::read(theirs, kind, text).map_err(Error::into_anyhow)
 }
 
-pub fn named<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
-    headers.get(name).and_then(|value| value.to_str().ok()).unwrap_or_default()
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// A machine speaks sealed, and it is no page.
-pub fn is_sealed(headers: &HeaderMap) -> bool {
-    named(headers, seal::SIGNATURE) == seal::SEALED && !headers.contains_key(ORIGIN)
-}
+    type Said = Result<&'static str, &'static str>;
 
-pub async fn whole_body(body: Incoming, largest: usize) -> Option<Bytes> {
-    let body = timeout(LIMIT, Limited::new(body, largest).collect()).await.ok()?.ok()?;
-    Some(body.to_bytes())
+    /// An address, which may never answer.
+    async fn address(says: Option<Said>) -> Said {
+        match says {
+            Some(said) => said,
+            None => std::future::pending().await,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_address_that_never_answers_holds_nobody_up() {
+        let ask = async |says: Vec<Option<Said>>| {
+            first(says.into_iter().map(address).collect(), Duration::from_millis(1)).await
+        };
+        assert_eq!(ask(vec![None, Some(Err("no")), Some(Ok("yes"))]).await, Some(Ok("yes")));
+        assert_eq!(ask(vec![Some(Err("no")), Some(Err("never"))]).await, Some(Err("never")));
+        assert_eq!(ask(vec![]).await, None);
+    }
 }

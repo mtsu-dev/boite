@@ -5,7 +5,7 @@ use crate::{
     error::Result,
     mcp,
     mochis::{
-        Household, Mochi, alone, decisions,
+        Household, Mochi, afar, alone, decisions,
         desk::{self, Place},
         facts::{self, Asked},
         household, mail, pictures,
@@ -167,6 +167,7 @@ pub fn gather(tx: &mut Tx, id: MochiId, name: &str, brain: PathBuf, olds: &[Old]
     for old in &ids {
         let given = desk::places(tx, *old)?.into_iter().filter(|place| place.objective.is_some());
         record.entrusted.extend(given.map(|place| (place.thread, *old)));
+        afar::gather(tx, id, *old)?;
     }
     for place in places(tx, &ids)? {
         record.desk.push(place.thread);

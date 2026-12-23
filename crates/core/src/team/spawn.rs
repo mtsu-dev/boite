@@ -189,7 +189,7 @@ pub fn born(
         effort: chosen.effort,
         speed: chosen.speed,
         permission_mode: mode,
-        incognito_parent: parent.incognito,
+        incognito_parent: parent.is_private(),
         parent_is_bot: is_here && parent.agent_session_id.is_some(),
         branch,
         context_mode,

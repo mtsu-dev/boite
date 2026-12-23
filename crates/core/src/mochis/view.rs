@@ -1,7 +1,7 @@
 //! The mochis as their person sees them.
 
 use super::{
-    Household, Mochi, desk, given, household, mail, memory, merge, pass, remote, root, routines,
+    Household, Mochi, afar, desk, given, household, mail, memory, merge, pass, remote, root, routines,
     state::{activity, problem, state, unread},
     triggers, wakes,
     words::{line, start},
@@ -55,6 +55,8 @@ pub fn snapshot(view: &View, asked: GetParams) -> Result<Snapshot> {
             for followed in desk::of(view, &mochi, now)? {
                 shown.watches.push(desk::shown(view, mochi.profile.id, followed)?);
             }
+            let there = afar::of(view, &mochi, now)?.into_iter();
+            shown.watches.extend(there.map(|place| afar::shown(view.app, mochi.profile.id, place)));
         }
         shown.profiles.push(mochi.profile);
         shown.sessions.push(mochi.session);

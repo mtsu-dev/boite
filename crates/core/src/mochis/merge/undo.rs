@@ -4,7 +4,7 @@
 use super::{Kept, Record, blocked, gather};
 use crate::{
     error::{Error, Result, refuse},
-    mochis::{Mochi, desk, mail, profile, remote, triggers, wakes},
+    mochis::{Mochi, afar, desk, mail, profile, remote, triggers, wakes},
     requests::Request,
     store::{Db, Document, Tx},
 };
@@ -73,6 +73,7 @@ pub fn undo(tx: &mut Tx, UndoParams { agent_id: id, request_id }: UndoParams) ->
     let mut owners = remotes_back(tx, id, &record)?;
     triggers_back(tx, id, &record, &mut owners)?;
     desk_back(tx, id, &record)?;
+    afar::give_back(tx, id, record.into, &record.from.iter().map(|old| old.id).collect::<Vec<_>>())?;
     owners.extend(record.entrusted.iter().map(|(thread, old)| (thread.to_string(), *old)));
     facts_back(tx, id, &record, &owners)?;
     stand(tx, id, Standing::Archived)?;

@@ -56,6 +56,7 @@ pub enum BackgroundWait {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Interruption {
+    /// The work itself failed, as a machine that did not change yet says it.
     Error,
     Cancelled,
     NoLongerReported,
@@ -64,6 +65,7 @@ pub enum Interruption {
 }
 
 impl Interruption {
+    /// Why it did, for whoever reads it.
     pub fn words(self) -> &'static str {
         match self {
             Self::Error => "the task failed",

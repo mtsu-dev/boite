@@ -4,9 +4,13 @@ mod door;
 mod push;
 mod reads;
 
+pub use door::knock;
 pub use push::{Browser, delivery, posted};
 
-use crate::core::{Core, Folder, record, script, shut_down, soon};
+use crate::{
+    commands::at_the_server,
+    core::{Core, Folder, record, script, shut_down, soon},
+};
 use api::{
     Empty, PROTOCOL, Problem, ThreadId, Time,
     agent::Where,
@@ -30,10 +34,7 @@ use ring::{
     signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey},
 };
 use serde_json::json;
-use std::{
-    io::{Read, Write},
-    net::{SocketAddr, TcpStream, UdpSocket},
-};
+use std::net::{SocketAddr, TcpStream, UdpSocket};
 use tokio::task::{JoinSet, spawn_blocking};
 
 /// `printenv` is how the agent shows what it was started with.
@@ -175,6 +176,9 @@ async fn a_phone_comes_in_with_a_link_and_leaves_when_the_owner_says() {
     assert_eq!(link.url, format!("{}/?grant={}", core.url, link.grant));
     let forged = Hello { device: thief.offer("another link").device, ..phone.offer(&link.grant) };
     assert_eq!(refusal(&core, &forged).await.code, code::UNAUTHORIZED);
+    let nameless = Phone { public: "no key".into(), ..Phone::new() };
+    let why = refusal(&core, &nameless.offer(&link.grant)).await;
+    assert_eq!((why.code, &why.data.unwrap()["field"]), (code::INVALID_PARAMS, &json!("device.publicKey")));
 
     let (_, welcome, mut lost) = Client::open(&core.url, &phone.offer(&link.grant)).await.unwrap();
     record("result", "hello", &serde_json::to_string(&welcome).unwrap());
@@ -250,27 +254,6 @@ async fn a_computer_without_a_key_is_told_a_token_that_nobody_keeps() {
     core.stop().await;
 }
 
-/// How a connection to `address` ends that says these headers and then nothing of sense: with the status of the
-/// answer, or the code of the close.
-pub fn knock(address: &str, headers: &str) -> u16 {
-    let mut stream = TcpStream::connect(address).unwrap();
-    let request = format!(
-        "GET /rpc HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
-         Sec-WebSocket-Key: MDEyMzQ1Njc4OWFiY2RlZg==\r\n{headers}\r\n\r\n"
-    );
-    stream.write_all(&[request.as_bytes(), b"\x81\x82\0\0\0\0hi"].concat()).unwrap();
-    let mut answer = [0; 2048];
-    let mut read = 0;
-    loop {
-        let head = answer[..read].windows(4).position(|end| end == b"\r\n\r\n").map(|at| at + 4);
-        match head.map(|head| (&answer[9..12], &answer[head..read])) {
-            Some((b"101", [_, _, high, low, ..])) => return u16::from_be_bytes([*high, *low]),
-            Some((status, _)) if status != b"101" => return std::str::from_utf8(status).unwrap().parse().unwrap(),
-            _ => read += Some(stream.read(&mut answer[read..]).unwrap()).filter(|more| *more > 0).unwrap(),
-        }
-    }
-}
-
 /// Where the network reaches a core that listens to it, and what lets a device in there. A core leaves link-local
 /// addresses out: on a machine that has no other, there is nothing to test, and it says so.
 pub async fn from_the_network(core: &mut Core) -> Option<(String, String)> {
@@ -319,6 +302,8 @@ async fn the_network_reaches_the_core_only_while_the_owner_wants_it() {
         assert_eq!(knock(&address, &format!("Host: {address}\r\nOrigin: {origin}")), code, "{origin}");
     }
 
+    // The key of a phone puts the machine in a group of its own, and one in a group hears its members there anyway.
+    core.call::<api::group::Leave>(Empty {}).await;
     core.set(json!({ "listenOnLan": false })).await;
     while events.next().await.is_some() {}
     // Until nobody listens there any more.
@@ -377,6 +362,13 @@ esac
     assert_eq!((on.state, on.served_target, on.public_url_matches), (TailnetState::On, Some(core.url.clone()), true));
     let link = core.call::<Pair>(PairParams::default()).await;
     assert!(link.url.starts_with("https://box.tail0.ts.net/?grant="), "{}", link.url);
+
+    // The same from a terminal.
+    let said = |words: &[&str]| at_the_server(&folder, &[&["tailscale"], words].concat(), "").1;
+    let told = format!("Serving https://box.tail0.ts.net -> {}. Pairing links use it.\n", core.url);
+    assert_eq!((said(&[]), said(&["on"])), (told.clone(), told));
+    let ready = "Ready: https://box.tail0.ts.net is not served. Run \"boite-core tailscale on\".\n";
+    assert_eq!(said(&["off"]), ready);
 
     assert_eq!(core.call::<TailnetDisable>(Empty {}).await.state, TailnetState::Off);
     assert!(core.call::<Pair>(PairParams::default()).await.url.starts_with(&core.url));

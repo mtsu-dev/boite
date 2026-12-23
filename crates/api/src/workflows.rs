@@ -1,7 +1,9 @@
 //! Workflows: a plan of steps that wait for each other, each done by a subagent of the conversation that runs it.
 
+mod elsewhere;
 mod plan;
 
+pub use elsewhere::*;
 pub use plan::*;
 
 use crate::{
@@ -85,6 +87,9 @@ pub struct Instance {
     pub finished_at: Option<Time>,
     #[serde(default, skip_serializing_if = "none")]
     pub worktree: Option<OwnFolder>,
+    /// Its child on another machine, for a step that names one.
+    #[serde(default, skip_serializing_if = "none")]
+    pub machine: Option<Elsewhere>,
 }
 
 /// A step of a run.

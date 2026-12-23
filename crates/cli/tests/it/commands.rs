@@ -102,7 +102,7 @@ async fn the_owner_leads_a_conversation_from_a_terminal() {
 }
 
 /// What `boite-core` answers a machine with no window, whatever it ends with: its output, and what it says beside it.
-fn at_the_server(folder: &Folder, words: &[&str], typed: &str) -> (Option<i32>, String, String) {
+pub fn at_the_server(folder: &Folder, words: &[&str], typed: &str) -> (Option<i32>, String, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_boite"));
     command.arg("core").args(words).args(["--data-dir", folder.data().to_str().unwrap()]);
     let pipes = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -142,6 +142,8 @@ async fn a_machine_with_no_window_is_led_from_its_terminal() {
     let _other = Core::start(&there).await;
     let alone = (Some(0), "this machine belongs to no group\n".to_string(), String::new());
     assert_eq!(at_the_server(&here, &["group"], ""), alone);
+    let nowhere = at_the_server(&here, &["group", "invite"], "").2;
+    assert_eq!(nowhere, "boite-core group: This machine belongs to no group.\n");
     let made = at_the_server(&here, &["group", "create", "Home"], "").1;
     assert!(made.starts_with("group Home, 1 machine, 0 devices\n  * "), "{made}");
     let invite = at_the_server(&here, &["group", "invite"], "").1;

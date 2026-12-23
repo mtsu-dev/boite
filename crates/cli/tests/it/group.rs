@@ -1,9 +1,13 @@
 //! Several machines of one owner. Each scenario also runs with the Boite that this one takes over from on one side,
 //! where it is installed: the machines of a group do not change on the same day.
 
+mod network;
+mod phones;
+mod relay;
+
 use crate::{
-    core::{Core, Folder, words},
-    devices::{Browser, Phone, delivery, knock, refusal},
+    core::{Core, Folder, soon, words},
+    devices::{Phone, knock, refusal},
     workspace::fetch,
 };
 use api::{
@@ -16,7 +20,7 @@ use api::{
     },
     letters::Address,
     messages::Part,
-    push::{self, Kind},
+    panel::{Reveal, Revealed},
     settings,
     talk::{self, Changed, Check, Identity, ListContacts, Peer, Read, Search, SendParams, Trust, TrustParams, Untrust},
     turns::Finished,
@@ -24,7 +28,7 @@ use api::{
 use client::Client;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 use yawc::{Frame, Options, WebSocket};
 
 /// A method whose answer is read as it is on the wire: a machine that did not change yet has words that this one
@@ -110,17 +114,23 @@ pub async fn write((near, from): (&mut Core, &End), (far, to): (&mut Core, &End)
     assert_eq!(sent["toProject"], "project");
 }
 
-/// What a machine answers to a client that says hello to it through another one.
-async fn through(near: &Core, far: &str, hello: &Hello, relay: Value) -> Value {
+/// The line to a machine through another one, on which nothing was said yet.
+async fn dial(near: &Core, far: &str) -> WebSocket<TcpStream> {
     let host = near.url.trim_start_matches("http://");
     let stream = TcpStream::connect(host).await.unwrap();
     let path = format!("ws://{host}/group/relay/{far}/rpc").parse().unwrap();
-    let mut socket = WebSocket::handshake(path, stream, Options::default()).await.unwrap();
+    WebSocket::handshake(path, stream, Options::default()).await.unwrap()
+}
+
+/// What a machine answers to a client that says hello to it through another one, and the line to it.
+async fn through(near: &Core, far: &str, hello: &Hello, relay: Value) -> (Value, WebSocket<TcpStream>) {
+    let mut socket = dial(near, far).await;
     let mut params = json!(hello);
     params["relay"] = relay;
     let hello = json!({ "id": 1, "method": "hello", "params": params });
     socket.send(Frame::text(hello.to_string())).await.unwrap();
-    serde_json::from_slice(socket.next().await.unwrap().payload()).unwrap()
+    let answer = serde_json::from_slice(socket.next().await.unwrap().payload()).unwrap();
+    (answer, socket)
 }
 
 /// The group of a machine once it is as it should be.
@@ -147,11 +157,15 @@ pub async fn join(host: &mut Core, guest: &mut Core) -> (String, String) {
     (group.own, joined.own)
 }
 
+/// What a machine gives for a device to come in with.
+async fn link(core: &Core) -> String {
+    let link = core.call::<AddDevice>(Empty {}).await.url;
+    link.split_once("?grant=").unwrap().1.split_once('#').unwrap().0.into()
+}
+
 /// A machine lets in a phone with the link it gives.
 async fn add(phone: &Phone, core: &Core) -> Client {
-    let link = core.call::<AddDevice>(Empty {}).await.url;
-    let grant = link.split_once("?grant=").unwrap().1.split_once('#').unwrap().0;
-    let (client, welcome, _) = Client::open(&core.url, &phone.offer(grant)).await.unwrap();
+    let (client, welcome, _) = Client::open(&core.url, &phone.offer(&link(core).await)).await.unwrap();
     assert_eq!(welcome.device.as_ref(), Some(&phone.id));
     client
 }
@@ -170,9 +184,22 @@ async fn let_in(phone: &Phone, near: &Core, far: &mut Core, far_id: &str) {
     );
 }
 
+/// A window is asked to show what is on another machine, and on this one as if it knew of no other.
+async fn show(core: &mut Core, own: &str, other: &str) {
+    let on = |id: &str| json!({ "target": { "kind": "agent", "agentId": "painter", "coreId": id } });
+    for (id, told) in [(other, json!(other)), (own, Value::Null)] {
+        core.ask::<Reveal>(on(id)).await;
+        let Revealed { target } = core.hear::<Revealed>(|_| true).await;
+        assert_eq!(json!(target)["coreId"], told);
+    }
+    core.refused::<Reveal>(on(&"0".repeat(64))).await;
+}
+
 /// Each lets in a device that the other then knows, and hears of what the other changes until one is sent away.
 async fn live(mut host: Core, mut guest: Core, folders: &[Folder; 2]) {
     let (host_id, guest_id) = join(&mut host, &mut guest).await;
+    show(&mut host, &host_id, &guest_id).await;
+    show(&mut guest, &guest_id, &host_id).await;
     let phones = [Phone::new(), Phone::new()];
     let_in(&phones[0], &host, &mut guest, &guest_id).await;
     let_in(&phones[1], &guest, &mut host, &host_id).await;
@@ -198,9 +225,17 @@ async fn live(mut host: Core, mut guest: Core, folders: &[Folder; 2]) {
     let proof = |id: &String| json!(phones[0].proof(id, Time::now()).device);
     for (near, near_id, far_id) in [(&host, &host_id, &guest_id), (&guest, &guest_id, &host_id)] {
         let hello = || phones[0].proof(far_id, Time::now());
-        let there = through(near, far_id, &hello(), proof(near_id)).await;
+        let (there, line) = through(near, far_id, &hello(), proof(near_id)).await;
         assert_eq!((&there["result"]["principal"], &there["error"]), (&json!("session"), &Value::Null), "{there}");
-        let there = through(near, far_id, &hello(), json!("a guess")).await;
+        // It is at this machine too, for as long as it goes through it.
+        let is_here = async || {
+            let group = near.call::<Get>(Empty {}).await.unwrap();
+            group.devices.iter().find(|known| known.id == phones[0].id).unwrap().online == Some(true)
+        };
+        soon("it is here", is_here).await;
+        drop(line);
+        soon("it is gone", async || !is_here().await).await;
+        let (there, _) = through(near, far_id, &hello(), json!("a guess")).await;
         assert!(there["error"].is_object(), "{there}");
     }
 
@@ -232,7 +267,8 @@ async fn live(mut host: Core, mut guest: Core, folders: &[Folder; 2]) {
     until(&mut guest, |group| group.as_ref().unwrap().settings_home.as_ref() == Some(&guest_id)).await;
     guest.call::<SetBotsHome>(home(&host_id)).await;
     until(&mut host, |group| group.as_ref().unwrap().bots_home.as_ref() == Some(&host_id)).await;
-    assert!(host.client.call::<SetBotsHome>(&home(&"nobody".into())).await.is_err());
+    let nobody = host.client.call::<SetBotsHome>(&home(&"nobody".into())).await.unwrap_err();
+    assert_eq!(nobody.code, code::INVALID_PARAMS);
     guest.call::<SetBotsHome>(HomeParams { core_id: None }).await;
     until(&mut host, |group| group.as_ref().unwrap().bots_home.is_none()).await;
 
@@ -347,25 +383,4 @@ async fn a_letter_waits_for_a_machine_that_is_off() {
     host.call::<Remove>(MachineParams { core_id: guest_id }).await;
     let letter = json!({ "threadId": near.thread, "to": far.address(), "text": "Bye", "requestId": "2" });
     assert!(host.refused::<talk::Send>(letter).await.message.contains("not trusted"));
-}
-
-#[tokio::test]
-async fn news_reach_a_phone_through_the_machine_it_listens_to() {
-    let folders = [Folder::new(), Folder::new()];
-    let service = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = service.local_addr().unwrap().to_string();
-    let host = Core::start_with(&folders[0], [("BOITE_WEB", address)]).await;
-    let (phone, browser) = (Phone::new(), Browser::new());
-    let client = add(&phone, &host).await;
-    client.call::<push::Subscribe>(&browser.subscription()).await.unwrap();
-
-    // It reaches no push service itself.
-    let mut guest = Core::start(&folders[1]).await;
-    let invite = host.call::<Invite>(Empty {}).await.invite;
-    let own = guest.call::<Join>(JoinParams { invite }).await.own;
-    Client::open(&guest.url, &phone.proof(&own, Time::now())).await.unwrap();
-    let thread = guest.thread(&folders[1]).await.id;
-    guest.turn(thread, "Say this back").await;
-    let news = browser.open(&delivery(&service, 201).await.1);
-    assert_eq!((news.thread_id, news.core, news.kind), (Some(thread), Some(own), Some(Kind::Finished)));
 }

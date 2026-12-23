@@ -2,7 +2,7 @@
 //! the rest. The way itself is a matter of [`moves`](crate::moves).
 
 use super::{
-    Household, Mochi, builtin,
+    Household, Mochi, afar, builtin,
     facts::{self, Fact},
     household, mail, merge, pass, pictures, profile, remote, route_named, routines, tidy, triggers, wakes,
 };
@@ -18,7 +18,7 @@ use crate::{
     timers::{self, Timer},
 };
 use api::{
-    MochiId, MochiSessionId, ThreadId,
+    MochiId, MochiSessionId, ThreadId, Time,
     messages::Text,
     mochis::{Config, Draft, Profile, Selection, Session, Standing},
     moves::{Left, WorkFolder},
@@ -92,7 +92,7 @@ pub fn routines(db: &Db, id: MochiId) -> Result<Vec<parcel::Routine>> {
 
 /// What it was not told yet. A routine that is due is told by its schedule there, and who asked from outside asked here.
 pub fn facts(db: &Db, id: MochiId) -> Result<Vec<parcel::Fact>> {
-    let sql = "SELECT key, text, at FROM facts WHERE mochi = ?1 AND turn IS NULL AND substr(key, 1, 7) <> 'remote:'
+    let sql = "SELECT key, text, at FROM facts WHERE mochi = ?1 AND turn IS NULL AND substr(key, 1, 8) <> 'outside:'
         AND substr(key, 1, 8) <> 'routine:' AND substr(key, 1, 7) <> 'trigger' ORDER BY at, rowid";
     let all =
         db.all(sql, [id], |row| Ok(parcel::Fact { key: row.get(0)?, text: row.get(1)?, written: row.get(2)? }))?;
@@ -112,7 +112,7 @@ pub fn left(db: &Db, app: &App, mochi: &Mochi) -> Result<Left> {
         mailboxes: count("SELECT count(*) FROM mailboxes WHERE mochi = ?1")?,
         decisions: asks::questions(db, Some(mochi.thread()))?.iter().filter(|it| it.decision.is_some()).count() as u64,
         connectors: count("SELECT count(*) FROM mcp_servers, json_each(data, '$.agents') WHERE key = ?1")?,
-        threads: count("SELECT count(*) FROM desk WHERE mochi = ?1")?,
+        threads: count("SELECT count(*) FROM desk WHERE mochi = ?1")? + afar::of(db, mochi, Time::now())?.len() as u64,
         remote: Some(count("SELECT count(*) FROM remotes WHERE mochi = ?1")?),
         grants: grants.iter().filter(|grant| grant.agent_ids.iter().flatten().any(|own| *own == id)).count() as u64,
         work_folder: worked(app, id, &mut COUNTED.clone()),
@@ -153,7 +153,11 @@ fn counted(folder: &Path, rest: &mut u64) -> Option<WorkFolder> {
 /// The conversations of its desk, by title.
 pub fn titles(db: &Db, id: MochiId) -> Result<Vec<String>> {
     let sql = "SELECT threads.data ->> 'title' FROM desk JOIN threads ON id = desk.thread WHERE mochi = ?1 LIMIT 3";
-    db.all(sql, [id], |row| row.get(0))
+    let mut titles = db.all(sql, [id], |row| row.get(0))?;
+    let there = db.find::<Mochi>(id)?.map(|mochi| afar::of(db, &mochi, Time::now())).transpose()?;
+    titles.extend(there.into_iter().flatten().map(|(_, place)| place.row.title));
+    titles.truncate(3);
+    Ok(titles)
 }
 
 /// It lives on another machine now. Its conversation stays here to be read, and its folder under another name.
@@ -166,6 +170,7 @@ pub fn leave(tx: &mut Tx, id: MochiId, machine: &str) -> Result<()> {
     asks::close_all(tx, thread_id)?;
     tx.execute("DELETE FROM facts WHERE mochi = ?1", [id])?;
     tx.execute("DELETE FROM desk WHERE mochi = ?1", [id])?;
+    tx.execute("DELETE FROM desk_there WHERE mochi = ?1", [id])?;
     timers::unset(tx, &Timer::Facts(id))?;
     for kept in [
         "alone", "heard", "held", "later", "session", "spent", "spotted", "told", "unread", "unseen", "waited", "woken",
@@ -209,7 +214,7 @@ fn aside(folder: &Path, why: &str) -> std::io::Result<()> {
         return Ok(());
     }
     let mut name = folder.file_name().unwrap_or_default().to_os_string();
-    name.push(format!("-{why}-{}", api::Time::now().0));
+    name.push(format!("-{why}-{}", Time::now().0));
     fs::rename(folder, folder.with_file_name(name))
 }
 

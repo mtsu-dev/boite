@@ -1,6 +1,6 @@
 //! How a child ends, and how its parent hears of it: once, whatever happens to the core in between.
 
-use super::{Given, Left, Parent, awaits_its_work, is_held, post, view};
+use super::{Given, Left, Parent, awaits_its_work, far, is_held, post, view};
 use crate::{
     App, asks, background, council,
     error::{Result, log},
@@ -110,7 +110,9 @@ async fn look(app: &'static App, turn: TurnId) -> Result<()> {
         let left = left.unwrap_or_else(|error| Left { error: Some(error.problem().message), ..Left::default() });
         let given = Given { left: Some(left), ..Given::of(tx, thread.id)? };
         given.put(tx, thread.id)?;
-        tell(tx, &turn, &thread)
+        tell(tx, &turn, &thread)?;
+        // A machine that has its parent waits to hear what became of the worktree.
+        far::stir(tx, thread.id)
     })
 }
 

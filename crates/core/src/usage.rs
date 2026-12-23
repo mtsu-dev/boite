@@ -180,11 +180,11 @@ impl Spending<'_> {
     /// Every conversation there is, by its id, deleted ones and those of a removed project included.
     fn places(&self) -> Result<HashMap<String, Place>> {
         let all = "WITH RECURSIVE hidden (id) AS (
-                     SELECT id FROM threads WHERE data ->> 'incognito'
+                     SELECT id FROM threads WHERE data ->> 'incognito' OR data ->> 'incognitoParent'
                      UNION SELECT threads.id FROM threads JOIN hidden ON parent = hidden.id)
                    SELECT id, project, id IN hidden, 0 FROM threads
                    UNION ALL SELECT id, project, 0, 1 FROM shelved
-                   UNION ALL SELECT id, data ->> 'projectId', 0, 1 FROM trash";
+                   UNION ALL SELECT id, data ->> 'projectId', coalesce(data ->> 'incognitoParent', 0), 1 FROM trash";
         let read = |row: &rusqlite::Row| {
             let (id, project) = (Some(row.get(0)?), row.get(1)?);
             let (is_incognito, is_gone) = (row.get(2)?, row.get(3)?);

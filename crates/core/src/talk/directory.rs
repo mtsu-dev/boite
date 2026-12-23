@@ -6,7 +6,7 @@ use crate::{
     error::{Result, refuse},
     messages, projects, search,
     store::{Db, Tx, View},
-    threads, words,
+    team, threads, words,
 };
 use api::{
     ThreadId, Time,
@@ -71,8 +71,12 @@ pub fn last_completed(db: &Db, thread: ThreadId) -> Result<Option<Time>> {
 
 /// What is put away of its own project, and of the others where it reaches those.
 fn may_reopen(db: &Db, own: &Thread, target: &Thread) -> Result<bool> {
+    // Those of a team are its parent's, on this machine or another.
+    if team::is_child(db, own)? || team::is_child(db, target)? {
+        return Ok(false);
+    }
     let (config, theirs) = (super::config(db, own.id)?, super::config(db, target.id)?);
-    let kept = target.archived && target.parent_thread_id.is_none() && !target.incognito && own.id != target.id;
+    let kept = target.archived && !target.incognito && own.id != target.id;
     let open = !own.archived && config.mode != Mode::Off && theirs.mode != Mode::Off;
     Ok(kept && open && may_reach(own, &config, target, &theirs, reach(db, own.id)?).is_none())
 }
@@ -105,7 +109,10 @@ pub fn unarchive(tx: &mut Tx, UnarchiveParams { thread_id, target }: UnarchivePa
             threads::archive(tx, ArchiveParams { thread_id: target, archived: Some(false), only_if_idle: false })?;
             Ok(Named { id: target })
         }
-        _ => refuse!("target: expected a reachable local Done or archived thread from boite threads --archived"),
+        _ => refuse!(
+            { "field": "target" },
+            "target: expected a reachable local Done or archived thread from boite threads --archived"
+        ),
     }
 }
 

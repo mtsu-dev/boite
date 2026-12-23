@@ -103,8 +103,7 @@ fn wait(tx: &mut Tx, asked: EnqueueParams, id: String, mut record: Record) -> Re
                 more: Default::default(),
             });
             origin::mark(tx, before.as_ref(), value);
-            let thread = tx.get::<Thread>(thread_id)?;
-            moves::said(tx, &thread)?;
+            moves::queued(tx, thread_id)?;
         }
     }
     let status = if value.input.paused { Standing::Held } else { Standing::Queued };

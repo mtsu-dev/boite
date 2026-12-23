@@ -11,18 +11,20 @@ use crate::{
     group::{self, Member, ask as operations},
     projects,
     router::Ctx,
-    store::Db,
+    store::{Db, Tx},
     team::spawn::Wanted,
     threads, turns, words,
 };
 use api::{
     ThreadId,
     agent::{SpawnThreadParams, Spawned, ThreadLink},
+    context::Asked as Context,
+    projects::Project,
     threads::{CreateParams, NewWorktree, Thread},
 };
 
 /// No connection has this number: nobody here asked for it.
-const NOBODY: u64 = 0;
+pub const NOBODY: u64 = 0;
 
 /// Has `from` start a conversation on `machine`. The same request again gets the same one.
 pub async fn spawn(ctx: Ctx, from: Thread, asked: SpawnThreadParams, title: String, machine: &str) -> Result<Spawned> {
@@ -81,6 +83,7 @@ pub async fn spawn(ctx: Ctx, from: Thread, asked: SpawnThreadParams, title: Stri
         if tx.get::<Thread>(source)?.archived {
             refuse!("an archived thread cannot start threads; {id} already started on {name}");
         }
+        agent::started_there(tx, id, &from, brief.prompt.clone())?;
         let project = spawned.project.clone();
         let text = format!("Started thread \"{}\" ({id}) in project {project} on {name}.", thread.title);
         let link = ThreadLink {
@@ -106,30 +109,73 @@ fn started(db: &Db, key: &str, print: &str) -> Result<Option<Spawned>> {
 
 /// The other end of that: starts one here, as an agent of this machine would.
 pub async fn start(app: &'static App, from: Member, brief: Brief) -> Result<Spawned> {
-    let Brief { from: by, project, prompt, title, worktree, context, request_id, agent: runs } = brief;
+    let Brief { from: by, project, prompt, title, worktree, context, request_id, agent } = brief;
+    for (what, text) in [("title", &by.title), ("project", &by.project)] {
+        check("thread.start", &format!("from.{what}"), text, 200)?;
+    }
+    check("thread.start", "project", &project, 4096)?;
+    let project = app.read(|view| {
+        admit(view, &from)?;
+        threads::project(view, &project)
+    })?;
+    let by = ThreadLink {
+        thread_id: by.thread_id,
+        title: by.title,
+        project_id: by.project_id.parse().ok(),
+        project: Some(by.project),
+        machine: Some(from.card.name.clone()),
+    };
+    let new =
+        New { what: "thread.start", by, is_mochi: false, project, prompt, title, worktree, context, request_id, agent };
+    open(app, &from, new, |tx, _| admit(tx, &from)).await
+}
+
+fn check(what: &str, field: &str, text: &str, most: usize) -> Result<()> {
+    if text.trim().is_empty() || text.chars().count() > most {
+        refuse!("{what}.{field}: expected 1 to {most} characters");
+    }
+    Ok(())
+}
+
+/// What another machine has begin in a project here, and for whom.
+pub struct New {
+    /// The method that asks, for what it reads.
+    pub what: &'static str,
+    pub by: ThreadLink,
+    pub is_mochi: bool,
+    pub project: Project,
+    pub prompt: String,
+    pub title: String,
+    pub worktree: bool,
+    pub context: Option<Context>,
+    pub request_id: String,
+    pub agent: Runs,
+}
+
+/// Starts it, or gives what the same request started before. `allowed` is asked again once it exists.
+pub async fn open(
+    app: &'static App,
+    from: &Member,
+    new: New,
+    allowed: impl FnOnce(&mut Tx, ThreadId) -> Result<()>,
+) -> Result<Spawned> {
+    let New { what, by, is_mochi, project, prompt, title, worktree, context, request_id, agent: runs } = new;
     // Not its title over there, which may have changed since.
     let route = runs.route.strict.then_some(&runs.route);
-    let print = there::short(&(&project, &prompt, &title, worktree, &context, route))?;
-    for (what, text, most) in [
-        ("project", &project, 4096),
-        ("prompt", &prompt, agent::PROMPT),
-        ("title", &title, agent::TITLE),
-        ("requestId", &request_id, 128),
-        ("from.title", &by.title, 200),
-        ("from.project", &by.project, 200),
-    ] {
-        if text.trim().is_empty() || text.chars().count() > most {
-            refuse!("thread.start.{what}: expected 1 to {most} characters");
-        }
+    let print = there::short(&(project.id, &prompt, &title, worktree, &context, route))?;
+    for (field, text, most) in
+        [("prompt", &prompt, agent::PROMPT), ("title", &title, agent::TITLE), ("requestId", &request_id, 128)]
+    {
+        check(what, field, text, most)?;
     }
-    let machine = &from.card;
-    let key = format!("{}:{}:{request_id}", machine.core_id, by.thread_id);
+    let machine = &from.card.core_id;
+    let key = format!("{machine}:{}:{request_id}", by.thread_id);
     // What the request became, and what it asked for.
     let made = |db: &Db| {
         let Some(made) = turns::made::<String>(db, Some(&key))? else { return Ok(None) };
         match made.split_once(' ') {
             Some((id, before)) if before == print => Ok(id.parse::<ThreadId>().ok()),
-            _ => refuse!("thread.start.requestId was already used for different content"),
+            _ => refuse!("{what}.requestId was already used for different content"),
         }
     };
     let answer = |id| {
@@ -137,12 +183,10 @@ pub async fn start(app: &'static App, from: Member, brief: Brief) -> Result<Spaw
         let address = api::letters::Address { core_id: app.keys.id.clone(), ..spawned.address };
         Ok(Spawned { address, ..spawned })
     };
-    let (known, stand_in, project) = app.read(|view| {
-        admit(view, &from)?;
-        let project = threads::project(view, &project)?;
+    let (known, stand_in) = app.read(|view| {
         let stand_in = here::stand_in(view, &runs.route.provider_id, projects::folder_of(&project, "")?)?;
         let model = runs.route.model.clone();
-        Ok((made(view)?, Thread { project_id: Some(project.id), model, ..stand_in }, project))
+        Ok((made(view)?, Thread { project_id: Some(project.id), model, ..stand_in }))
     })?;
     if let Some(id) = known {
         return answer(id);
@@ -165,21 +209,15 @@ pub async fn start(app: &'static App, from: Member, brief: Brief) -> Result<Spaw
         client_request_id: None,
         subscribe: false,
     };
-    let link = ThreadLink {
-        thread_id: by.thread_id,
-        title: by.title,
-        project_id: by.project_id.parse().ok(),
-        project: Some(by.project),
-        machine: Some(machine.name.clone()),
-    };
     let thread = threads::create(Ctx { app, caller: Caller::Core, client: NOBODY }, new, None, |tx, id| {
         if made(tx)?.is_some() {
-            refuse!("thread.start: this request is already being served");
+            refuse!("{what}: this request is already being served");
         }
         // A worktree can take longer to make than its owner or the group needs to change their mind.
-        admit(tx, &from)?;
+        allowed(tx, id)?;
         turns::remember(tx, Some(&key), format!("{id} {print}"))?;
-        agent::begin(tx, id, link, Some(machine.core_id.clone()), prompt)
+        let by = agent::By { link: by, machine: Some(machine.clone()), is_mochi };
+        agent::begin(tx, id, by, prompt)
     })
     .await?;
     answer(thread.read()?.id)

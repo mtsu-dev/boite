@@ -12,7 +12,7 @@ pub use queue::{join, next, pause, waits};
 use crate::{
     attachments::{by_id, give_back, hold_all, in_background, receive},
     error::{Error, Result, refuse},
-    origin,
+    moves, origin,
     router::Routes,
     store::{Db, Tx, View},
     turns::{self, REPEATED},
@@ -104,10 +104,16 @@ fn put(tx: &mut Tx, asked: PutParams) -> Result<PutAnswer> {
     let now = send_now && value.as_mut().is_some_and(|value| queue::insist(value, send_now_for.as_deref()));
     let before = std::mem::replace(&mut record.value, value);
     save(tx, &mut record)?;
-
     let head = queue::head(record.value.as_ref()).map(|first| &first.id);
     match (key.section, key.id.parse()) {
         (Section::Inputs, Ok(thread)) if head.is_some() => {
+            let ids = |value: &Option<Value>| -> Vec<_> {
+                value.iter().flat_map(|value| &value.input.queued).map(|item| item.id.clone()).collect()
+            };
+            let known = ids(&before);
+            if ids(&record.value).iter().any(|id| !known.contains(id)) {
+                moves::queued(tx, thread)?;
+            }
             if now {
                 turns::make_way(tx, thread)?;
             }

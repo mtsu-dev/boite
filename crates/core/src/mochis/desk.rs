@@ -6,13 +6,14 @@
 mod news;
 mod pulls;
 
-pub use news::{answered, asked, ended, heard, silence, wants_permission};
+pub use news::{answered, asked, ended, heard, last_word, pace, silence, wants_permission};
 pub use pulls::{moved as pull_moved, of as pull};
 
-use super::{Mochi, called, resident};
+use super::{Mochi, afar, called, resident};
 use crate::{
     Caller, asks,
     error::{Result, refuse},
+    router::Ctx,
     store::{Db, Tx},
     timers::{self, Timer},
 };
@@ -42,7 +43,7 @@ const HOLDS: &str = "(desk.lasting OR desk.objective IS NOT NULL
                AND coalesce(projects.data ->> 'kind', '') <> 'drafts'))";
 
 /// A column that holds the name of a case.
-struct Word(Origin);
+pub struct Word(pub Origin);
 
 impl ToSql for Word {
     fn to_sql(&self, to: Assign) -> rusqlite::Result<()> {
@@ -83,7 +84,7 @@ pub fn hears(db: &Db, mochi: MochiId, thread: ThreadId) -> Result<bool> {
         "SELECT 1 FROM desk JOIN threads ON threads.id = desk.thread JOIN mochis ON mochis.id = mochi
          WHERE mochi = ?1 AND desk.thread = ?2 AND {HOLDS}"
     );
-    Ok(db.one::<i64>(&sql, (mochi, thread))?.is_some())
+    Ok(db.one::<i64>(&sql, (mochi, thread))?.is_some() || afar::hears(db, mochi, thread)?)
 }
 
 /// Puts a conversation on a desk. One that was there keeps the stronger reason, and what it was there for before it was
@@ -206,7 +207,15 @@ fn refuse_unwatchable(tx: &Tx, thread: ThreadId) -> Result<Thread> {
     Ok(thread)
 }
 
-pub fn watch(tx: &mut Tx, asked: WatchParams) -> Result<Option<Watch>> {
+pub async fn watch(ctx: Ctx, asked: WatchParams) -> Result<Option<Watch>> {
+    let Some(machine) = &asked.machine else {
+        return ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| watch_here(tx, asked));
+    };
+    let mochi = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| called(tx, asked.who))?;
+    afar::watch(ctx.app, mochi, machine, asked.watch_thread_id, asked.watched).await
+}
+
+fn watch_here(tx: &mut Tx, asked: WatchParams) -> Result<Option<Watch>> {
     let mochi = called(tx, asked.who)?;
     if !asked.watched {
         leave(tx, mochi.profile.id, asked.watch_thread_id)?;
@@ -247,6 +256,7 @@ pub fn shown(db: &Db, agent_id: MochiId, followed: Followed) -> Result<Watch> {
         stalled_since,
         last_activity_at: thread.updated_at,
         question,
+        core_id: None,
         machine: None,
         unreachable: None,
     })

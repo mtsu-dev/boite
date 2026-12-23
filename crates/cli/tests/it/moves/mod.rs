@@ -8,7 +8,7 @@ use crate::{
     group::{AsItIs, join},
 };
 use api::{
-    ThreadId, moves, questions, settings,
+    ThreadId, composer, moves, questions, settings,
     threads::{self, Thread},
     turns,
 };
@@ -304,7 +304,13 @@ async fn a_conversation_leaves_once_its_turn_is_over() {
     near.core.ask::<moves::Cancel>(json!({ "threadId": thread.id })).await;
     assert_eq!(status(&near.row(thread.id).await), Value::Null);
 
-    // A person who writes in it wants it here.
+    // A person who writes in it wants it here, be it for later.
+    leave(&near, &far, thread.id).await;
+    let later = json!({ "threadId": thread.id, "prompt": "And the roof?", "clientRequestId": "later" });
+    near.core.ask::<composer::Enqueue>(later).await;
+    assert_eq!(status(&near.row(thread.id).await), Value::Null);
+    let nothing = json!({ "section": "inputs", "id": thread.id, "value": null, "expectedRevision": 1 });
+    near.core.ask::<composer::Put>(nothing).await;
     leave(&near, &far, thread.id).await;
     near.core.steer(&slow, "And the door?").await;
     assert_eq!(status(&near.row(thread.id).await), Value::Null);

@@ -31,7 +31,7 @@ pub async fn born_beside(core: &mut Core, other: &Thread, name: &str) -> (MochiI
     let selection = json!({ "providerId": other.provider_id, "accountId": other.account_id, "model": other.model,
         "effort": null, "permissionMode": "default" });
     let value = json!({ "name": name, "domain": "the printer", "instructions": "/slow 0\nWatch the printer.",
-        "avatar": "", "selection": selection });
+        "avatar": "", "status": "active", "selection": selection });
     let id = core.ask::<Save>(json!({ "value": value })).await.id;
     let thread = snapshot(core).await.sessions.into_iter().find(|session| session.agent_id == id).unwrap().thread_id;
     core.subscribe(thread).await;

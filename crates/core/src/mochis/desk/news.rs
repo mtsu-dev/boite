@@ -6,6 +6,7 @@ use crate::{
     error::Result,
     goals, letters, messages,
     mochis::{
+        afar,
         facts::{self, BATCH, Fact},
         of_thread,
         words::{cut, line},
@@ -75,19 +76,39 @@ fn goes_on(db: &Db, thread: &Thread, turn: &Turn, read: &[Letter]) -> Result<boo
     Ok(by_itself || threads::is_busy(db, thread.id)? || goals::goes_on(db, thread.id)?)
 }
 
+/// How long the news of a turn waits, by how often the last ones were nothing.
+pub fn pace(quiet: u32) -> Duration {
+    PACE[(quiet as usize).min(PACE.len() - 1)]
+}
+
+/// What a mochi reads of a turn. The answer is cut short for one that is told with its next turn: `at` is how it reads
+/// the rest.
+pub fn last_word(head: &str, answer: Option<&str>, at: &str, waits: bool) -> String {
+    let Some(answer) = answer else { return format!("{head}No text answer.") };
+    let brief = Some(line(answer)).filter(|answer| waits && answer.chars().count() > WAITING);
+    let answer = match brief {
+        Some(answer) => format!("{} (the rest: boite threads read {at})", cut(&answer, WAITING - 3)),
+        None => cut(answer, TOLD),
+    };
+    format!("{head}Its final answer: {}", json!(answer))
+}
+
 /// A turn of some conversation is over. What nobody has to act on waits longer, by how often the last news was nothing.
 pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let thread = tx.get::<Thread>(turn.thread_id)?;
     let followers = followers(tx, thread.id)?;
     let needs = turn.status == TurnStatus::Error;
     let is_upkeep = matches!(turn.execution.operation, Some(Operation::Compact | Operation::Keepalive));
-    if thread.archived || is_upkeep || followers.is_empty() {
+    let nobody = followers.is_empty() && !afar::is_followed(tx, thread.id)?;
+    if thread.archived || is_upkeep || nobody {
         return Ok(());
     }
     let read = letters::read_in(tx, turn)?;
     if !needs && goes_on(tx, &thread, turn, &read)? {
         return Ok(());
     }
+    let answer = messages::answer(tx, turn.id)?;
+    afar::ended(tx, &thread, turn, &read, answer.as_deref())?;
     let mut asked = vec![];
     for letter in read.iter().filter(|letter| letter.origin == LetterOrigin::Resident) {
         let Some(from) = letter.from.thread_id.thread() else { continue };
@@ -107,17 +128,11 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
         status.as_str().unwrap_or_default(),
         pull.unwrap_or_default()
     );
-    let answer = messages::answer(tx, turn.id)?;
-    let said = |answer: &str| format!("{head}Its final answer: {}", json!(answer));
-    let whole = answer.as_deref().map_or_else(|| format!("{head}No text answer."), |answer| said(&cut(answer, TOLD)));
-    let brief = answer.map(|answer| line(&answer)).filter(|answer| answer.chars().count() > WAITING);
-    let brief = brief.map(|answer| said(&format!("{} (the rest: boite threads read {id})", cut(&answer, WAITING - 3))));
     // A failure takes the place of nothing.
     let key = if needs { format!("failed:{id}") } else { facts::turn_key(id) };
     for Follower { mochi, waits, quiet } in followers {
-        let is_paced = !needs && !asked.contains(&mochi);
-        let after = if is_paced { PACE[(quiet as usize).min(PACE.len() - 1)] } else { BATCH };
-        let text = brief.clone().filter(|_| waits).unwrap_or_else(|| whole.clone());
+        let after = if needs || asked.contains(&mochi) { BATCH } else { pace(quiet) };
+        let text = last_word(&head, answer.as_deref(), &id.to_string(), waits);
         facts::tell(tx, mochi, Fact { key: key.clone(), text, thread: Some(id), waits, needs, after })?;
     }
     Ok(())
@@ -126,6 +141,7 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
 /// A conversation waits for a person: its mochi may know the answer.
 pub fn asked(tx: &mut Tx, asked: &Question) -> Result<()> {
     let thread = tx.get::<Thread>(asked.thread_id)?;
+    afar::asked(tx, &thread, asked)?;
     let options: BTreeMap<_, _> = asked.options.iter().map(|option| (&option.id, &option.label)).collect();
     let options = if options.is_empty() { String::new() } else { format!("\nOptions, by id: {}", json!(options)) };
     let text = format!(
@@ -141,6 +157,7 @@ pub fn asked(tx: &mut Tx, asked: &Question) -> Result<()> {
 
 pub fn wants_permission(tx: &mut Tx, asked: &Permission) -> Result<()> {
     let thread = tx.get::<Thread>(asked.thread_id)?;
+    afar::wants_permission(tx, &thread, asked)?;
     let text = format!(
         "Thread {}, titled {}, waits on the user's permission for the tool {}. Only the user can allow it.",
         thread.id,
@@ -183,6 +200,7 @@ pub fn silence(tx: &mut Tx, id: ThreadId) -> Result<()> {
 
 /// Somebody answered: what a mochi was not told yet, it need not hear.
 pub fn answered(tx: &mut Tx, id: &str) -> Result<()> {
+    afar::answered(tx, id)?;
     let sql = "DELETE FROM facts WHERE key IN ('ask:' || ?1, 'permission:' || ?1) AND turn IS NULL";
     tx.execute(sql, [id]).map(drop)
 }
@@ -193,5 +211,6 @@ pub fn heard(tx: &mut Tx, mochi: MochiId, turn: TurnId, quiet: bool) -> Result<(
     let sql = format!(
         "UPDATE desk SET quiet = {count} WHERE mochi = ?1 AND thread IN (SELECT thread FROM facts WHERE turn = ?2)"
     );
-    tx.execute(&sql, (mochi, turn)).map(drop)
+    tx.execute(&sql, (mochi, turn))?;
+    afar::paced(tx, mochi, turn, quiet)
 }

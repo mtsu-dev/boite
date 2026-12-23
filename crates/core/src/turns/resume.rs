@@ -64,6 +64,8 @@ pub struct Trouble {
     /// The last reset it went on after. A plan that is still used up then is not waited for again.
     pub reset: Option<Time>,
     pub first: First,
+    /// How often the machine of its parent did not answer whether it is to go on.
+    pub unheard: usize,
 }
 
 /// What has to be known before a conversation goes on after a limit.
@@ -209,13 +211,18 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let Some(thread) = tx.find::<Thread>(thread)? else { return Ok(()) };
     let Some(retry) = thread.retry.clone() else { return Ok(()) };
     let turn = tx.get::<Turn>(retry.turn_id)?;
-    if retry.kind == RetryKind::UsageLimit && limited::still_waits(tx, &thread, &turn)? {
+    let is_limit = retry.kind == RetryKind::UsageLimit;
+    if is_limit && limited::still_waits(tx, &thread, &turn)? {
         return Ok(());
     }
-    give_up(tx, thread.id)?;
     if retry.kind != RetryKind::Capacity && mochis::holds(tx, thread.id, Source::Resume)? {
+        give_up(tx, thread.id)?;
         return left(tx, &turn);
     }
+    if is_limit {
+        return limited::back(tx, &thread, &turn);
+    }
+    give_up(tx, thread.id)?;
     let (lead, label) = match retry.kind {
         RetryKind::Capacity => {
             if let Err(error) = can_run(tx, turn.id) {
@@ -234,12 +241,7 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
             };
             return tell(tx, thread.id, &command);
         }
-        RetryKind::UsageLimit => {
-            note(tx, thread.id, |trouble| trouble.reset = retry.resets_at)?;
-            let lead = "The subscription limit reset. Continue the current task from where it stopped.".into();
-            (lead, "Resumed after the usage limit reset")
-        }
-        RetryKind::AutoContinue => {
+        RetryKind::UsageLimit | RetryKind::AutoContinue => {
             let cause = Trouble::of(tx, thread.id)?.cause.unwrap_or(Cause::Crash);
             if matches!(cause, Cause::Work(..)) {
                 // Its agent is told of it here.
@@ -375,16 +377,23 @@ pub fn recover(tx: &mut Tx, asked: RecoverParams) -> Result<Turn> {
 /// A person gives up what was planned.
 pub fn cancel(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Cancelled> {
     let Some(retry) = tx.get::<Thread>(thread_id)?.retry else { return Ok(Cancelled { cancelled: false }) };
-    give_up(tx, thread_id)?;
     if retry.kind != RetryKind::Capacity {
-        let turn = tx.get(retry.turn_id)?;
-        left(tx, &turn)?;
+        stay(tx, retry.turn_id)?;
     } else {
+        give_up(tx, thread_id)?;
         let message = Trouble::of(tx, thread_id)?.refusal;
         ends::end(tx, retry.turn_id, End::Said(Outcome::Failed { why: Failure::Other, message }), None)?;
+        goals::stopped(tx, thread_id)?;
     }
-    goals::stopped(tx, thread_id)?;
     Ok(Cancelled { cancelled: true })
+}
+
+/// Nothing goes on after a turn that was to be tried again: whoever waited for that hears how it ended.
+pub fn stay(tx: &mut Tx, turn: TurnId) -> Result<()> {
+    let turn = tx.get::<Turn>(turn)?;
+    give_up(tx, turn.thread_id)?;
+    left(tx, &turn)?;
+    goals::stopped(tx, turn.thread_id)
 }
 
 /// A turn does not go on after all: whoever waited for its end hears of it.

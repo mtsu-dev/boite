@@ -10,7 +10,7 @@ use super::{
 use api::{
     ThreadId, Time,
     team::PauseOrigin,
-    workflows::{Instance, Node, Run, RunStatus, Step, StepStatus},
+    workflows::{Correction, Instance, Node, Run, RunStatus, Step, StepStatus},
 };
 use serde_json::{Map, Value};
 
@@ -20,7 +20,7 @@ pub const RESULT: usize = 4000;
 const ATTEMPTS: u32 = 2;
 /// Why an execution ended when a person or an agent stopped it alone.
 pub const STOPPED: &str = "Stopped";
-const INTERRUPTED: &str = "Interrupted by a core restart";
+pub const INTERRUPTED: &str = "Interrupted by a core restart";
 
 /// What a run needs of the world.
 pub enum Act {
@@ -33,6 +33,8 @@ pub enum Act {
         label: String,
     },
     Stop(ThreadId),
+    /// The same for the child that this request got on another machine.
+    StopThere(String),
     /// There is something to tell the conversation it belongs to.
     Tell,
 }
@@ -268,10 +270,17 @@ pub fn ended(run: &mut Run, (n, i): (usize, usize), end: End, now: Time) {
             instance.result = (!answer.trim().is_empty()).then(|| clip(&answer, RESULT));
             let missing = shape.as_ref().filter(|_| instance.output.is_none());
             match missing.map(|shape| (shape, shaped(&answer, shape))) {
-                Some((shape, Err(wrong))) if instance.attempts < ATTEMPTS => {
+                Some((shape, Err(wrong)))
+                    if let Some(there) = instance.machine.as_mut().filter(|it| it.corrections + 1 < ATTEMPTS) =>
+                {
+                    there.corrections += 1;
+                    let request_id = format!("{}:output-{}", there.request_id, there.corrections);
+                    there.correction = Some(Correction { request_id, text: notices::correction(&wrong, shape, true) });
+                }
+                Some((shape, Err(wrong))) if instance.machine.is_none() && instance.attempts < ATTEMPTS => {
                     instance.attempts += 1;
                     instance.status = StepStatus::Waiting;
-                    instance.output_correction = Some(notices::correction(&wrong, shape));
+                    instance.output_correction = Some(notices::correction(&wrong, shape, false));
                 }
                 Some((_, Err(wrong))) => {
                     (instance.status, instance.error) = (StepStatus::Failed, Some(format!("output: {wrong}")));
@@ -368,6 +377,7 @@ pub fn stop(run: &mut Run, reason: &str, now: Time) -> Vec<Act> {
         for one in &mut node.instances {
             if matches!(one.status, StepStatus::Waiting | StepStatus::Running) {
                 acts.extend(one.thread_id.map(Act::Stop));
+                acts.extend(one.machine.as_ref().map(|there| Act::StopThere(there.request_id.clone())));
                 (one.status, one.error, one.finished_at) = (StepStatus::Stopped, Some(reason.into()), Some(now));
                 one.output_correction = None;
             }
