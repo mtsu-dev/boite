@@ -1,10 +1,10 @@
 //! The person's own agents: a file each in the `providers` folder, which they write or which Boite writes for a
 //! command that speaks ACP.
 
-use super::{file, reload};
+use super::{file, listing, reload};
 use crate::{
     App,
-    disk::{write_private, write_whole},
+    disk::write_private,
     error::{Error, Result, log, refuse},
     router::Ctx,
     token, words,
@@ -19,6 +19,7 @@ use std::{
     path::{MAIN_SEPARATOR, Path, PathBuf},
 };
 use tokio::task::spawn_blocking;
+use unicode_normalization::UnicodeNormalization;
 
 fn folder(app: &App) -> PathBuf {
     app.dir.join("providers")
@@ -56,11 +57,26 @@ pub async fn add(ctx: Ctx, asked: LocalAgent) -> Result<Added> {
         let id = id(&agent.name);
         let path = folder(ctx.app).join(format!("{id}.json"));
         if ctx.app.providers.get(&id).is_ok() || path.exists() {
-            return Err(Error::Invalid(format!("There already is an agent with the id {id}: choose another name.")));
+            let data = json!({ "field": "name", "expected": "a name no other provider uses", "providerId": id });
+            return Err(Error::Wrong(format!("a provider with the id {id} already exists"), data));
         }
-        write_whole(&path, describe(&id, &agent))?;
-        let Listing { loaded, rejected } = reload(ctx.app)?;
-        Ok(Added { provider_id: id, loaded, rejected })
+        fs::create_dir_all(folder(ctx.app))?;
+        // Its variables may be keys.
+        write_private(&path, describe(&id, &agent).as_bytes())?;
+        let read = reload(ctx.app).map(|()| listing(ctx.app));
+        if let Ok(Listing { loaded, rejected }) = &read
+            && ctx.app.providers.get(&id).is_ok()
+        {
+            return Ok(Added { provider_id: id, loaded: loaded.clone(), rejected: rejected.clone() });
+        }
+        // One that does not load would stay on the page as a file that is refused.
+        fs::remove_file(&path)?;
+        reload(ctx.app)?;
+        let named = path.to_string_lossy();
+        match read?.rejected.into_iter().find(|file| file.file == *named) {
+            Some(why) => Err(Error::Wrong(why.message, json!({ "field": why.field, "expected": why.expected }))),
+            None => wrong("command", "a descriptor that loads", format!("{id} did not load")),
+        }
     })
     .await?
 }
@@ -70,57 +86,93 @@ pub async fn remove(ctx: Ctx, asked: ProviderParams) -> Result<Listing> {
     spawn_blocking(move || {
         let provider = ctx.app.providers.get(&asked.provider_id)?;
         let Some(path) = &provider.own else {
-            refuse!("{} comes with Boite and cannot be removed. Turn it off instead.", provider.name);
+            let expected = "a provider added on this machine";
+            refuse!(
+                { "providerId": provider.id, "field": "providerId", "expected": expected },
+                "{} ships with Boite and cannot be removed; turn it off instead", provider.name
+            );
         };
         let busy = "SELECT 1 FROM turns WHERE (status = 'queued' OR status = 'running')
                     AND provider = ?1 LIMIT 1";
         if ctx.app.read(|view| view.one::<i64>(busy, [&provider.id]))?.is_some() {
-            refuse!("{} is still at work. Stop it first.", provider.name);
+            refuse!({ "providerId": provider.id }, "a turn of {} is still running: stop it first", provider.name);
         }
         fs::remove_file(path)?;
-        reload(ctx.app)
+        reload(ctx.app)?;
+        Ok(listing(ctx.app))
     })
     .await?
 }
 
+/// What is wrong with one field of a command.
+fn wrong<T>(field: &str, expected: &str, message: String) -> Result<T> {
+    Err(Error::Wrong(message, json!({ "field": field, "expected": expected })))
+}
+
 fn checked(asked: LocalAgent) -> Result<LocalAgent> {
-    let invalid = |field: &str, expected: &str| Err(Error::Invalid(format!("{field} must be {expected}.")));
-    let is_line = |text: &str| !text.is_empty() && !text.contains(['\0', '\r', '\n']);
+    const PROGRAM: &str = "a program name on PATH or an absolute path";
+    let is_broken = |text: &str| text.contains(['\0', '\r', '\n']);
     let LocalAgent { name, command, args, env } = asked;
     let (name, command) = (name.trim().to_string(), command.trim().to_string());
-    if !(1..=60).contains(&name.chars().count()) || name.contains(char::is_control) {
-        return invalid("name", "1 to 60 characters that can be read");
+    if !(1..=60).contains(&name.chars().count()) || name.contains(|letter: char| letter.is_ascii_control()) {
+        return wrong(
+            "name",
+            "1 to 60 printable characters",
+            format!("the name {} cannot name a provider", json!(name)),
+        );
     }
-    let is_path = command.contains(['/', MAIN_SEPARATOR]);
-    if !is_line(&command) || is_path && !Path::new(&command).is_absolute() {
-        return invalid("command", "the name of a program in PATH, or an absolute path");
+    if command.is_empty() || is_broken(&command) {
+        return wrong("command", PROGRAM, "the command is empty or holds a line break".into());
     }
-    if !(if is_path { Path::new(&command).is_file() } else { host::locate(&command).is_some() }) {
-        return Err(Error::Invalid(format!("Boite cannot find {command} on this machine.")));
+    if is_path(&command) && !Path::new(&command).is_absolute() {
+        let why = "is a relative path, which would depend on the folder Boite runs in";
+        return wrong("command", PROGRAM, format!("{command} {why}"));
     }
-    if !args.iter().all(|arg| is_line(arg)) {
-        return invalid("args", "texts of one line, none of them empty");
+    if let Some(at) = args.iter().position(|arg| arg.is_empty() || is_broken(arg)) {
+        let message = format!("argument {} cannot be passed as one argument", at + 1);
+        return wrong(&format!("args[{at}]"), "a non-empty string with no line break", message);
     }
-    let is_name = |name: &str| {
-        !name.starts_with(|first: char| first.is_ascii_digit())
-            && !name.is_empty()
-            && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    };
-    if let Some(name) = env.keys().find(|name| !is_name(name)) {
-        return invalid(&format!("env.{name}"), "a name of letters, digits and _, which does not start with a digit");
+    for (name, value) in &env {
+        let field = format!("env.{name}");
+        let is_name = !name.is_empty()
+            && !name.starts_with(|first: char| first.is_ascii_digit())
+            && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+        if !is_name {
+            let message = match &**name {
+                "" => "a variable has a value but no name".into(),
+                name => format!("{name} is not an environment variable name"),
+            };
+            return wrong(&field, "a name of letters, digits and _, not starting with a digit", message);
+        }
+        // What reads such a file in a script loses it.
+        if name == "__proto__" {
+            return wrong(&field, "any other variable name", format!("{name} cannot be stored in a provider file"));
+        }
+        if value.is_empty() || value.contains('\0') {
+            return wrong(&field, "a non-empty string", format!("the value of {name} is empty or not text"));
+        }
     }
-    if let Some((name, _)) = env.iter().find(|(_, value)| value.is_empty() || value.contains('\0')) {
-        return invalid(&format!("env.{name}"), "a text that is not empty");
+    if !(if is_path(&command) { Path::new(&command).is_file() } else { host::locate(&command).is_some() }) {
+        let message = format!("Boite cannot find {command} on this machine");
+        return wrong("command", "a program this machine can start", message);
     }
     Ok(LocalAgent { name, command, args, env })
 }
 
-/// The letters and digits of a name, or a random id for a name that has none.
+fn is_path(command: &str) -> bool {
+    command.contains(['/', MAIN_SEPARATOR])
+}
+
+/// The letters and digits of a name. One that has none, in another script, has an id that is always the same.
 fn id(name: &str) -> String {
-    let words = name.split(|letter: char| !letter.is_ascii_alphanumeric()).filter(|word| !word.is_empty());
-    let id = words::start(&words.collect::<Vec<_>>().join("-").to_lowercase(), 40);
+    let plain = name.nfkd().flat_map(char::to_lowercase).collect::<String>();
+    let words = plain.split(|letter: char| !letter.is_ascii_alphanumeric()).filter(|word| !word.is_empty());
+    let id = words::start(&words.collect::<Vec<_>>().join("-"), 40);
     let id = id.trim_end_matches('-');
-    if file::is_slug(id) { id.into() } else { token::id::<12>("local-") }
+    if file::is_slug(id) {
+        return id.into();
+    }
+    format!("local-{}", &token::hash(name)[..8])
 }
 
 fn describe(id: &str, agent: &LocalAgent) -> String {

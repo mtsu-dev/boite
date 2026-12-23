@@ -6,7 +6,7 @@ use crate::{
     error::Result,
     goals, messages,
     store::{Db, Document, Tx},
-    team,
+    team, turns,
 };
 use agents::Background;
 use api::{
@@ -17,7 +17,7 @@ use api::{
     },
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// How many of those that ended are remembered.
 const KEPT: usize = 100;
@@ -92,15 +92,44 @@ pub fn lose(tx: &mut Tx, thread: ThreadId, known: &mut Vec<BackgroundRecord>, wh
     let names = known.iter().map(|record| format!("\"{}\"", record.task.description)).collect::<Vec<_>>().join(", ");
     let text = format!("Background work did not finish before the agent process exited: {names}.");
     leave(tx, thread, &text)?;
-    if let Some(turn) =
-        tx.one::<TurnId>("SELECT turn FROM messages WHERE thread = ?1 ORDER BY seq DESC LIMIT 1", [thread])?
-    {
-        let (id, role, state) = (MessageId::new(), Role::System, MessageState::Complete);
-        let head = Head { id, thread_id: thread, turn_id: turn, role, state, created_at: tx.now };
-        let more = [("backgroundLost".to_string(), json!(true))].into_iter().collect();
-        messages::add(tx, head, &[Part::Text(Text { text, more, ..Text::default() })])?;
-    }
+    show(tx, thread, text, "backgroundLost", json!(true))?;
     finish(tx, thread, std::mem::take(known), BackgroundState::Ended, Some(why))?;
+    tell(tx, thread, known)
+}
+
+/// Says something under the last turn of a conversation. `name` tells the clients what it is.
+fn show(tx: &mut Tx, thread: ThreadId, text: String, name: &str, value: Value) -> Result<()> {
+    let last = "SELECT turn FROM messages WHERE thread = ?1 ORDER BY seq DESC LIMIT 1";
+    let Some(turn) = tx.one::<TurnId>(last, [thread])? else { return Ok(()) };
+    let (id, role, state) = (MessageId::new(), Role::System, MessageState::Complete);
+    let head = Head { id, thread_id: thread, turn_id: turn, role, state, created_at: tx.now };
+    let more = [(name.to_string(), value)].into_iter().collect();
+    messages::add(tx, head, &[Part::Text(Text { text, more, ..Text::default() })]).map(drop)
+}
+
+/// Its agent is about to be closed, because its program is replaced. The conversation says so, and so does what its agent
+/// is told next.
+pub fn cut(tx: &mut Tx, thread: ThreadId, known: &mut Vec<BackgroundRecord>) -> Result<()> {
+    let Some(provider) = known.first().map(|record| record.provider_id.clone()) else { return Ok(()) };
+    let name = tx.app.providers.get(&provider).map_or(provider, |provider| provider.name.clone());
+    let mut names: Vec<&str> = vec![];
+    for name in known.iter().map(|record| record.task.description.trim()) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let text = format!(
+        "An update of {name} ended your background work ({}). Check its result and start again what did not finish, then \
+         go on with your task.",
+        names.join(", ")
+    );
+    leave(tx, thread, &text)?;
+    // A turn that stands still says it itself, when it goes on.
+    if !turns::has_running(tx, thread)? {
+        let label = format!("Background work ended by the {name} update");
+        show(tx, thread, text, "displayText", json!(label))?;
+    }
+    finish(tx, thread, std::mem::take(known), BackgroundState::Ended, Some(BackgroundEnd::SessionEnded))?;
     tell(tx, thread, known)
 }
 

@@ -9,6 +9,7 @@ use crate::{
     error::{Error, Result, refuse},
     gateway,
     policy::{self, Rules},
+    providers::updates,
     router::Routes,
     store::{Db, Tx},
     threads, transcripts, turns,
@@ -144,6 +145,9 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
     }
     if settings.subscription_proxy != before.subscription_proxy {
         gateway::changed(tx, before.subscription_proxy.as_ref(), settings.subscription_proxy.as_ref())?;
+    }
+    if settings.auto_update_harnesses != before.auto_update_harnesses {
+        updates::chosen(tx);
     }
     tx.emit(&Updated(settings.clone()));
     tx.then(|app| app.reach.asked.notify_one());

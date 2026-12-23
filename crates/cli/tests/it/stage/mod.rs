@@ -13,7 +13,7 @@ use http_body_util::{BodyExt, Either, Full, StreamBody};
 use hyper::{
     Method, Request, Response,
     body::{Frame, Incoming},
-    header::{CONTENT_TYPE, HeaderMap, HeaderValue},
+    header::{ALLOW, CONTENT_TYPE, HeaderMap, HeaderValue},
     server::conn::http1,
     service::service_fn,
 };
@@ -169,7 +169,8 @@ impl Stage {
         play.open.send_replace(play.asked.len());
     }
 
-    /// What a path answers from now on. A model only answers so to whoever reads.
+    /// What a path answers from now on. A model only answers so to whoever reads. A method before the path is that one
+    /// alone.
     pub fn give(&self, path: &'static str, status: u16, answer: Value) {
         self.play.lock().unwrap().given.insert(path, (status, answer));
     }
@@ -203,7 +204,9 @@ async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Re
     let given = {
         let mut play = play.lock().unwrap();
         play.calls.push(Call { what: call, headers: request.headers().clone() });
-        play.given.get(path).filter(|_| request.method() == Method::GET || dialect(path).is_none()).cloned()
+        let alone = play.given.get(&*format!("{} {path}", request.method()));
+        let read = || play.given.get(path).filter(|_| request.method() == Method::GET || dialect(path).is_none());
+        alone.or_else(read).cloned()
     };
     if let Some((status, answer)) = given {
         return Ok(whole(status, answer.to_string()));
@@ -270,5 +273,7 @@ fn tools(request: &Value) -> impl Iterator<Item = (Option<&str>, &Value)> {
 
 fn whole(status: u16, text: String) -> Response<Body> {
     let body = Either::Left(Full::new(text.into()));
-    Response::builder().status(status).header(CONTENT_TYPE, "application/json").body(body).unwrap()
+    let answer = Response::builder().status(status).header(CONTENT_TYPE, "application/json");
+    let answer = if status == 405 { answer.header(ALLOW, "POST") } else { answer };
+    answer.body(body).unwrap()
 }

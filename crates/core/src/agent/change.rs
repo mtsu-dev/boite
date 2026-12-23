@@ -6,6 +6,7 @@
 
 use super::model::{is_connected, picked, said};
 use crate::{
+    App,
     asks::{self, Draw},
     error::{Error, Result, log, refuse},
     mochis,
@@ -47,7 +48,7 @@ struct Change {
 }
 
 /// Who may change a conversation without asking again: the document `trusts/<target>`. The next choice that a person
-/// makes ends it.
+/// makes ends it, and so does the end of this core.
 #[derive(Default, Serialize, Deserialize)]
 struct Trust {
     version: u64,
@@ -363,4 +364,21 @@ fn trust(tx: &mut Tx, target: ThreadId, change: &Change) -> Result<()> {
     }
     trust.sources.insert(change.source, change.versions.0);
     trust.put(tx, target)
+}
+
+/// A core that starts trusts nobody yet.
+pub fn distrust(app: &'static App) -> Result<()> {
+    app.write(|tx| Trust::ids(tx)?.into_iter().try_for_each(|target| Trust::forget(tx, target)))
+}
+
+/// A conversation is put away: what was allowed to it, or about it, is not once it comes back.
+pub fn put_away(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    Trust::forget(tx, thread)?;
+    for target in Trust::ids(tx)? {
+        let mut trust = Trust::of(tx, target)?;
+        if trust.sources.remove(&thread).is_some() {
+            trust.put(tx, target)?;
+        }
+    }
+    Ok(())
 }

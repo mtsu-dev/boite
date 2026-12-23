@@ -8,7 +8,7 @@ use crate::{
     App, accounts,
     error::{Error, Result, refuse},
     router::Ctx,
-    store::Document,
+    store::{Document, Tx},
     token, turns,
 };
 use agents::codex::{is_whole, next_reset};
@@ -16,7 +16,11 @@ use api::accounts::{Account, AccountStatus, QuotaReset, ResetOutcome, ResetQuota
 use hyper::{Request, StatusCode, header::CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{env, fs, path::Path};
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    path::{Path, PathBuf},
+};
 use tokio::time::timeout;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -31,6 +35,26 @@ impl Document for Attempt {
     const NAME: &'static str = "limits.reset";
     /// The folder of the login: two accounts can be of the same one.
     type Id = String;
+}
+
+/// Names a login by its folder.
+fn login(home: PathBuf) -> String {
+    let folder = fs::canonicalize(&home).unwrap_or(home);
+    token::hash(folder.to_string_lossy().as_bytes())
+}
+
+/// The attempts of the Boite before this one that nobody knows the end of. Each goes on under its name, so that none
+/// spends a second reset.
+pub fn take_over(tx: &mut Tx, attempts: BTreeMap<String, Value>) -> Result<()> {
+    for (login_of, attempt) in attempts {
+        let Ok((_, home)) = serde_json::from_str::<(String, PathBuf)>(&login_of) else { continue };
+        let name = attempt.as_str().or(attempt["requestId"].as_str()).unwrap_or_default();
+        if !name.is_empty() {
+            let credit = attempt["creditId"].as_str().map(Into::into);
+            Attempt { name: name.into(), credit }.put(tx, login(home))?;
+        }
+    }
+    Ok(())
 }
 
 /// Why none was spent, or why nobody knows.
@@ -76,8 +100,7 @@ pub async fn reset(ctx: Ctx, ResetQuotaParams { account_id, confirmed }: ResetQu
     let account = app.read(|view| view.get::<Account>(account_id))?;
     let source = check(app, &account)?;
     let home = accounts::home(app, &account)?;
-    let folder = fs::canonicalize(&home).unwrap_or(home);
-    let login = token::hash(folder.to_string_lossy().as_bytes());
+    let login = login(home);
     let spend = async {
         let attempt = app.write(|tx| {
             let mut attempt = Attempt::of(tx, login.clone())?;
@@ -105,7 +128,7 @@ pub async fn reset(ctx: Ctx, ResetQuotaParams { account_id, confirmed }: ResetQu
             Failed::Unsure(error) => error,
         })
     };
-    let outcome = app.limits.resets.get(folder, spend).await?;
+    let outcome = app.limits.resets.get(login.clone(), spend).await?;
     read(app, &account, Haste::Now).await?;
     if outcome == ResetOutcome::Reset {
         app.write(|tx| turns::freed(tx, account_id))?;

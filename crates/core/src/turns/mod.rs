@@ -23,7 +23,8 @@ pub use begin::{begin_waiting, let_go, pump};
 pub use compact::due as compact_if_full;
 pub use limited::{forget_limits, freed, moved};
 pub use now::{
-    active, has_running, is_free, is_quiet, last, last_begun, programs, running, schedule, shown_last, working,
+    active, has_running, is_free, is_quiet, last, last_begun, left_running, moving, programs, running, schedule,
+    shown_last, working,
 };
 pub use pause::{Update, paused, unpause};
 pub use requests::{REPEATED, forget_requests, made, remember, request_in};

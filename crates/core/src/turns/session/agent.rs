@@ -158,9 +158,16 @@ impl Agent {
             // Put away, without its folder, or gone back to before what this one knows.
             let moved = thread.session_generation != run.generation;
             full = full || thread.archived || moves::is_locked(&thread) || thread.worktree_removed.is_some() || moved;
+            // The update waits for a turn that began before it, and only for so long for what was left running.
+            if !full
+                && run.turn.is_none()
+                && updates::is_held(tx.app, &thread.provider_id)
+                && !is_waiting(tx, run.thread)?
+            {
+                full = true;
+                background::cut(tx, run.thread, &mut run.background)?;
+            }
             let rests = run.turn.is_none() && run.background.is_empty();
-            // The update waits for a turn that began before it.
-            full = full || rests && updates::is_held(tx.app, &thread.provider_id) && !is_waiting(tx, run.thread)?;
             // Turned off, or of an account that is gone.
             full = full || rests && !accounts::is_usable(tx, &thread)?;
             // What a person adds comes after what it is added to.
@@ -280,8 +287,7 @@ impl Agent {
             {
                 tx.emit(&ToolCompleted { thread_id: run.thread, turn_id, boundary });
                 let goes_on = !run.interrupted;
-                // What it left running would go with its process.
-                if goes_on && !run.is_calling() && run.background.is_empty() && pause::begin(tx, turn_id)? {
+                if goes_on && !run.is_calling() && pause::begin(tx, turn_id)? {
                     let mut out = Out::default();
                     codec.command(Command::Interrupt, &mut out);
                     run.interrupted = true;

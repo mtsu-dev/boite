@@ -29,13 +29,24 @@ pub fn programs(db: &Db) -> Result<Vec<String>> {
     db.all("SELECT data ->> '$.session.program' FROM runs", [], |row| row.get(0))
 }
 
-/// The conversations an agent works in: a turn runs that does not [stand still](super::pause), or something it left running.
-pub fn working(db: &Db, provider: &str) -> Result<Vec<ThreadId>> {
+/// The conversations where a turn of an agent runs that does not [stand still](super::pause).
+pub fn moving(db: &Db, provider: &str) -> Result<Vec<ThreadId>> {
     let sql = "SELECT thread FROM turns WHERE status = 'running' AND provider = ?1
-        AND id NOT IN (SELECT value FROM documents, json_each(documents.data) WHERE documents.id = ?2)
-        UNION SELECT runs.id FROM runs JOIN threads ON threads.id = runs.id
-        WHERE threads.data ->> 'providerId' = ?1 AND json_array_length(runs.data, '$.background') > 0";
+        AND id NOT IN (SELECT value FROM documents, json_each(documents.data) WHERE documents.id = ?2)";
     db.all(sql, (provider, PAUSED), |row| row.get(0))
+}
+
+/// The others where something runs that an agent left running.
+pub fn left_running(db: &Db, provider: &str) -> Result<Vec<ThreadId>> {
+    let sql = "SELECT runs.id FROM runs JOIN threads ON threads.id = runs.id
+        WHERE threads.data ->> 'providerId' = ?1 AND json_array_length(runs.data, '$.background') > 0";
+    let (moving, left) = (moving(db, provider)?, db.all(sql, [provider], |row| row.get(0))?);
+    Ok(left.into_iter().filter(|thread| !moving.contains(thread)).collect())
+}
+
+/// The conversations an agent works in, in either way.
+pub fn working(db: &Db, provider: &str) -> Result<Vec<ThreadId>> {
+    Ok([moving(db, provider)?, left_running(db, provider)?].concat())
 }
 
 /// Whether no agent works, for whoever has to end them all.

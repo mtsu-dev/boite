@@ -5,6 +5,7 @@
 
 use super::{family, new::created, refuse_busy, row, shown};
 use crate::{
+    agent,
     artifacts::previews,
     asks, attachments, browser, checkpoints, council, desktop,
     error::{Error, Result, refuse},
@@ -118,6 +119,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
         council::stop_round(tx, id, "The thread that started it was deleted.")?;
         turns::cut(tx, id)?;
         asks::close_all(tx, id)?;
+        agent::put_away(tx, id)?;
         close_all(tx, id)?;
         // Or it would leave again the moment it comes back.
         let thread = Thread { archived, done_at: None, snoozed_until: None, ..tx.get(id)? };

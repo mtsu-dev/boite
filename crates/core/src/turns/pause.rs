@@ -3,6 +3,7 @@
 
 use super::{alone::labelled, say, tell};
 use crate::{
+    background,
     error::Result,
     providers::updates,
     store::{Db, Tx},
@@ -21,9 +22,10 @@ pub const PAUSED: &str = "paused";
 /// What became of the update that a turn stood still for.
 #[derive(Clone, Copy)]
 pub enum Update<'a> {
-    /// It is done. This is the version there is now, when it is another.
-    Done(Option<&'a str>),
-    Failed,
+    /// It is done, with the version there was and the one there is.
+    Done { from: Option<&'a str>, to: Option<&'a str> },
+    /// This is the version there still is.
+    Failed(Option<&'a str>),
     /// Other turns take too long to stop.
     Late,
     /// The core that wanted it is gone.
@@ -75,7 +77,7 @@ pub fn stand(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let text = format!("Paused between two tool calls while {name} updates.");
     let label = format!("Paused while {name} updates");
     say(tx, turn, Role::System, &[Part::Text(labelled(text, &label))])?;
-    if !updates::is_held(tx.app, id) {
+    if !updates::is_under_way(tx.app, id) {
         return go_on(tx, turn, Update::Dropped);
     }
     tx.then(|app| app.providers.ended.notify_waiters());
@@ -89,22 +91,48 @@ pub fn unpause(tx: &mut Tx, provider: &str, update: Update) -> Result<()> {
 
 fn go_on(tx: &mut Tx, turn: &Turn, update: Update) -> Result<()> {
     forget(tx, turn.id)?;
-    let name = name(tx, turn);
-    let (how, label) = match update {
-        Update::Done(Some(version)) => (format!(" to {version}"), format!("Resumed after the {name} {version} update")),
-        Update::Done(None) => (String::new(), format!("Resumed after the {name} update")),
-        Update::Failed => (", and the update failed".into(), format!("Resumed: the {name} update failed")),
-        Update::Late => {
-            (", which waits for other turns first".into(), format!("Resumed: the {name} update waits for other turns"))
-        }
-        Update::Dropped => (", which no longer waits".into(), format!("Resumed: the {name} update no longer waits")),
-    };
-    let text = format!(
-        "Boite paused this turn between two tool calls to update {name}{how}. Your session and the results of your tool \
-         calls are kept. Continue the task where you stopped."
-    );
+    let (mut text, label) = words(&name(tx, turn), update);
     say(tx, turn, Role::System, &[Part::Text(labelled(text.clone(), &label))])?;
+    // What it left running may have gone with its process.
+    if let Some(lost) = background::take_loss(tx, turn.thread_id)? {
+        text = format!("{text}\n\n{lost}");
+    }
     tell(tx, turn.thread_id, &Command::Prompt(Prompt { text, ..Prompt::default() }))
+}
+
+/// What the agent of a turn that stood still is told, and what its conversation shows.
+fn words(name: &str, update: Update) -> (String, String) {
+    let paused = "Boite paused this turn between two tool calls";
+    let (what, how) = match update {
+        Update::Done { from, to } => {
+            let kept = "Your session and the results of your tool calls are kept.";
+            match (from, to) {
+                (from, Some(to)) if from != Some(to) => {
+                    let from = from.map_or(String::new(), |from| format!(" from {from}"));
+                    let how = format!("after the {name} {to} update");
+                    (format!("{paused} to update {name}{from} to {to}. {kept}"), how)
+                }
+                (_, to) => {
+                    let stays = to.map_or(String::new(), |to| format!("{name} stays on {to}. "));
+                    (format!("{paused} to update {name}. {stays}{kept}"), format!("after the {name} update"))
+                }
+            }
+        }
+        Update::Failed(now) => {
+            let still = now.map_or(String::new(), |now| format!("; {name} is still {now}"));
+            (format!("{paused} to update {name}, and the update failed{still}."), format!("the {name} update failed"))
+        }
+        Update::Late => {
+            let why = "but other turns are still working, so the update waits for them.";
+            (format!("{paused} to update {name}, {why}"), format!("the {name} update waits for other turns"))
+        }
+        Update::Dropped => (
+            format!("{paused} for an update of {name} that no longer waits."),
+            format!("the {name} update no longer waits"),
+        ),
+    };
+    let colon = if matches!(update, Update::Done { .. }) { "" } else { ":" };
+    (format!("{what} Continue the task where you stopped."), format!("Resumed{colon} {how}"))
 }
 
 fn name(tx: &Tx, turn: &Turn) -> String {

@@ -11,7 +11,7 @@ pub mod codex;
 mod grok;
 mod opencode;
 mod page;
-mod reset;
+pub mod reset;
 pub mod room;
 
 pub use alerts::{due, title};
@@ -42,7 +42,6 @@ use serde_json::Value;
 use std::{
     collections::{BTreeSet, HashMap},
     env,
-    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
@@ -64,7 +63,7 @@ pub const OFF: &str = "limits.off";
 pub struct Asking {
     accounts: Shared<AccountId, ()>,
     /// By the folder of the login: two accounts can be of the same one.
-    resets: Shared<PathBuf, ResetOutcome>,
+    resets: Shared<String, ResetOutcome>,
     lent: antigravity::Lent,
 }
 
@@ -226,7 +225,9 @@ pub async fn look(app: &'static App, haste: Haste, listener: Option<(ClientId, S
         async move {
             let _room = room.acquire().await;
             read(app, &account, haste).await?;
-            tell(app.read(|view| quota(view, app, account))?);
+            let mut rows = [app.read(|view| quota(view, app, account))?];
+            app.read(|view| alerts::show(view, &mut rows))?;
+            rows.into_iter().for_each(tell);
             Ok(())
         }
     });

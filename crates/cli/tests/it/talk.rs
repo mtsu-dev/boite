@@ -175,6 +175,40 @@ async fn an_agent_changes_its_model_and_that_of_its_subagent() {
 }
 
 #[tokio::test]
+async fn what_an_agent_asked_for_is_not_wanted_after_another_choice_or_a_failure() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let id = core.thread(&folder).await.id;
+    let level = |level: &str| commands([&format!("thread model --effort {level}")]);
+    said(&mut core, id, &level("low")).await;
+    let card = core.hear::<Asked>(|_| true).await.0;
+    assert_eq!(card.text, "Change effort from default to low in this conversation from the next turn?");
+    decide(&core, &card, "allow").await;
+    said(&mut core, id, &level("high")).await;
+    assert_eq!(row(&core, id).await["effort"], "high", "it was trusted with it");
+
+    // The owner chooses again, so the agent has to ask again. It has to of another core too.
+    core.change(id, json!({ "effort": "low" })).await;
+    said(&mut core, id, &level("high")).await;
+    let card = core.hear::<Asked>(|_| true).await.0;
+    // The next prompt comes before the answer, and its turn fails.
+    let turn = core.prompt(id, &format!("{}/fail no", level("high"))).await.id;
+    core.hear::<questions::Answered>(|event| event.question_id == card.id && event.answer.is_none()).await;
+    assert_eq!(core.finished(turn).await.status, TurnStatus::Error);
+    let left = core.ask::<questions::List>(json!({ "threadId": id })).await;
+    assert_eq!((left.len(), &row(&core, id).await["effort"]), (0, &json!("low")));
+
+    said(&mut core, id, &level("high")).await;
+    let card = core.hear::<Asked>(|_| true).await.0;
+    decide(&core, &card, "allow").await;
+    core.stop().await;
+    let mut core = Core::reopen(&folder, id).await;
+    said(&mut core, id, &level("low")).await;
+    core.hear::<Asked>(|_| true).await;
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn an_agent_goes_on_with_the_model_of_another_agent() {
     let folder = Folder::new();
     let system = std::env::consts::OS;

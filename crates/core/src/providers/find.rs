@@ -10,9 +10,13 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     env, fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     time::{Duration, UNIX_EPOCH},
 };
+
+/// What BoiteOS puts on `PATH` under the name of every agent, installed or not. It starts the one of that name which
+/// comes after it.
+const SHIM: &str = "/usr/lib/boiteos/agents/shim";
 
 /// What the `{places}` of one provider's file stand for.
 pub struct Places(Vec<(&'static str, String)>);
@@ -89,6 +93,8 @@ pub struct Found {
     pub version: Option<Version>,
     /// The program that is the right one only in a certain version, which nobody asked yet.
     pub unsure: Option<Unsure>,
+    /// What its updater has to find in its environment.
+    pub update_env: BTreeMap<String, String>,
 }
 
 impl Found {
@@ -127,9 +133,12 @@ impl<'a> Search<'a> {
                 // The places after it are right only when this one is not.
                 (Some(_), None) => {
                     let unsure = Some((program, profile.update.version_args.clone()));
-                    return Found { unsure, ..Found::default() };
+                    return Found { unsure, update_env: place.update_env.clone(), ..Found::default() };
                 }
-                _ => return Found { program: Some(program), date, version, unsure: None },
+                _ => {
+                    let update_env = place.update_env.clone();
+                    return Found { program: Some(program), date, version, unsure: None, update_env };
+                }
             }
         }
         Found::default()
@@ -141,7 +150,9 @@ impl<'a> Search<'a> {
             Kind::File => self.file(&place.value, places)?,
             Kind::Npm => return self.package(&place.value),
         };
-        Some(Program { path: path.to_string_lossy().into_owned(), script: None })
+        let folders = env::var_os("PATH").map(|folders| env::split_paths(&folders).collect::<Vec<_>>());
+        let is_none = stands_for_none(&path, Path::new(SHIM), &folders.unwrap_or_default());
+        (!is_none).then(|| Program { path: path.to_string_lossy().into_owned(), script: None })
     }
 
     fn file(&self, value: &str, places: &Places) -> Option<PathBuf> {
@@ -154,15 +165,22 @@ impl<'a> Search<'a> {
 
     /// `package#program`, as its `package.json` says where the program is.
     fn package(&self, value: &str) -> Option<Program> {
-        let (package, name) = value.split_once('#').unwrap_or((value, ""));
+        let (package, name) = value.split_once('#').map_or((value, None), |(package, name)| (package, Some(name)));
         self.packages.iter().find_map(|packages| {
             let folder = packages.join(package);
             let about: Value = serde_json::from_slice(&fs::read(folder.join("package.json")).ok()?).ok()?;
-            let script = match &about["bin"] {
-                Value::Object(all) => all.get(name).or_else(|| all.values().next())?.as_str()?,
-                one => one.as_str()?,
+            let script = match (&about["bin"], name) {
+                (Value::Object(all), Some(name)) => all.get(name)?.as_str()?,
+                (Value::Object(all), None) => all.values().next()?.as_str()?,
+                (one, _) => one.as_str()?,
             };
-            let script = folder.join(script.trim_start_matches("./"));
+            // Whatever a package says of itself, only what is in it is started.
+            let script = script.trim_start_matches("./");
+            let is_inside = Path::new(script).components().all(|part| matches!(part, Component::Normal(_)));
+            if about["name"] != *package || !is_inside {
+                return None;
+            }
+            let script = folder.join(script);
             // The Node that the package was installed with, before any other.
             let own = [packages.join("../../bin/node"), packages.join("../node.exe")];
             let node = own.into_iter().find(|node| node.is_file()).or_else(|| host::locate("node"));
@@ -171,6 +189,16 @@ impl<'a> Search<'a> {
             script.is_file().then(|| Program { path: text(node), script: Some(text(script)) })
         })
     }
+}
+
+/// Whether a program is [the shim](SHIM) of an agent that this machine does not have.
+fn stands_for_none(program: &Path, shim: &Path, folders: &[PathBuf]) -> bool {
+    let is_shim =
+        |path: &Path| shim.canonicalize().is_ok_and(|shim| path.canonicalize().is_ok_and(|path| path == shim));
+    let (true, Some(own), Some(name)) = (is_shim(program), program.parent(), program.file_name()) else { return false };
+    let is_own = |folder: &PathBuf| folder.canonicalize().ok() == own.canonicalize().ok();
+    let after = folders.iter().rposition(is_own).map_or(0, |at| at + 1);
+    !folders[after..].iter().map(|folder| folder.join(name)).any(|path| path.is_file() && !is_shim(&path))
 }
 
 /// Every folder of global packages there may be, whatever the system: the ones it does not have are not there.
@@ -201,19 +229,58 @@ fn packages() -> Vec<PathBuf> {
     all
 }
 
+/// npm gives every file it installs one and the same date, so the day it came here counts too.
 fn date(path: &str) -> Option<Time> {
-    let since = fs::metadata(behind(path)).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    let about = fs::metadata(behind(path)).ok()?;
+    let since = about.modified().ok().max(about.created().ok())?.duration_since(UNIX_EPOCH).ok()?;
     Some(Time(since.as_millis() as i64))
 }
 
-/// Asks a program for its version. It is remembered even when it would not say, until its file changes.
-pub async fn ask((program, args): Unsure) -> (String, Version) {
+/// Where the links to a program lead. The long form that Windows gives such a path is one that npm does not take.
+pub fn real(program: &str) -> PathBuf {
+    let real = Path::new(program).canonicalize().unwrap_or_else(|_| program.into());
+    real.to_str().and_then(|real| real.strip_prefix(r"\\?\")).map(PathBuf::from).unwrap_or(real)
+}
+
+pub fn version_args(args: Vec<String>) -> Vec<String> {
+    if args.is_empty() { vec!["--version".into()] } else { args }
+}
+
+/// What is remembered of a program that was asked for its version, even when it would not say, until its file changes.
+pub fn said(program: &Program, text: Option<String>) -> (String, Version) {
     let shown = program.shown().to_string();
     let date = date(&shown).unwrap_or(Time(0));
-    let version = ["--version".to_string()];
-    let args = if args.is_empty() { &version[..] } else { &args };
-    let args: Vec<&str> = program.script.iter().chain(args).map(String::as_str).collect();
-    let said = host::command(&env::temp_dir(), &behind(&program.path), &args, Duration::from_secs(20)).await;
-    let text = said.ok().and_then(|said| version_in(&said.stdout).or_else(|| version_in(&said.stderr)));
     (shown, Version { date, text })
+}
+
+/// Asks a program for its version. `None` when it does not answer in time.
+pub async fn ask((program, args): Unsure) -> Option<(String, Version)> {
+    let args = version_args(args);
+    let args: Vec<&str> = program.script.iter().chain(&args).map(String::as_str).collect();
+    let said = host::command(&env::temp_dir(), &behind(&program.path), &args, Duration::from_secs(20)).await.ok()?;
+    Some(self::said(&program, version_in(&said.stdout).or_else(|| version_in(&said.stderr))))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn a_shim_is_an_agent_only_with_one_behind_it() {
+        let folder = env::temp_dir().join(format!("boite-shims-{}", std::process::id()));
+        let at = |inside: &str| folder.join(inside);
+        for inside in ["shims", "programs"] {
+            fs::create_dir_all(at(inside)).unwrap();
+        }
+        fs::write(at("shim"), "").unwrap();
+        symlink(at("shim"), at("shims/mine")).unwrap();
+        let is_none = |program: &str, folders: [&str; 2]| stands_for_none(&at(program), &at("shim"), &folders.map(at));
+        assert!(is_none("shims/mine", ["shims", "programs"]));
+        fs::write(at("programs/mine"), "").unwrap();
+        assert!(!is_none("shims/mine", ["shims", "programs"]));
+        assert!(is_none("shims/mine", ["programs", "shims"]), "it starts only what comes after it");
+        assert!(!is_none("programs/mine", ["shims", "programs"]));
+        fs::remove_dir_all(folder).unwrap();
+    }
 }

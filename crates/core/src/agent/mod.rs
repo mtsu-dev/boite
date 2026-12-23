@@ -7,7 +7,7 @@ mod model;
 mod projects;
 mod start;
 
-pub use change::{answered, moved, rested};
+pub use change::{answered, distrust, moved, put_away, rested};
 pub use done::{ended, goes_on, read};
 pub use start::{PROMPT, TITLE, answer, begin, note, note_letter, spawned, started_by};
 
