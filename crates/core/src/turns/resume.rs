@@ -67,6 +67,8 @@ pub struct Trouble {
     pub first: First,
     /// How often the machine of its parent did not answer whether it is to go on.
     pub unheard: usize,
+    /// The turn that a person let be: only they go on with it.
+    pub let_be: Option<TurnId>,
 }
 
 /// What has to be known before a conversation goes on after a limit.

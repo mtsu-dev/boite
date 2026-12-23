@@ -85,7 +85,7 @@ fn ask(tx: &mut Tx, turn: &Turn, first: First) -> Result<()> {
 pub fn moved(tx: &mut Tx, thread: &Thread) -> Result<()> {
     let held = thread.recovery.as_ref().filter(|recovery| recovery.kind == RecoveryKind::UsageLimit);
     let Some(held) = held else { return Ok(()) };
-    if !settings(tx)?.auto_resume_limited_threads {
+    if !settings(tx)?.auto_resume_limited_threads || Trouble::of(tx, thread.id)?.let_be == Some(held.turn_id) {
         return Ok(());
     }
     let turn = tx.get::<Turn>(held.turn_id)?;

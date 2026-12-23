@@ -111,7 +111,11 @@ pub fn stop_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 
 /// A person gives up what was planned.
 pub fn cancel(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Cancelled> {
-    let Some(retry) = tx.get::<Thread>(thread_id)?.retry else { return Ok(Cancelled { cancelled: false }) };
+    let Thread { retry, recovery, .. } = tx.get(thread_id)?;
+    if let Some(cut) = recovery {
+        resume::note(tx, thread_id, |trouble| trouble.let_be = Some(cut.turn_id))?;
+    }
+    let Some(retry) = retry else { return Ok(Cancelled { cancelled: false }) };
     if retry.kind != RetryKind::Capacity {
         stay(tx, retry.turn_id)?;
     } else {
