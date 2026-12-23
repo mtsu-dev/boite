@@ -7,7 +7,13 @@ use crate::{
     store::Db,
 };
 use agents::Protocol;
-use api::{AccountId, accounts::Account, agent::Pick, providers::Model, threads::Thread};
+use api::{
+    AccountId,
+    accounts::Account,
+    agent::Pick,
+    providers::{Model, tier},
+    threads::Thread,
+};
 use serde_json::{Value, json};
 
 /// The models an account lists.
@@ -77,7 +83,7 @@ impl Offer<'_> {
             let is_it = |tier: &&api::providers::Choice| {
                 tier.id == *asked || tier.id.eq_ignore_ascii_case(asked) || tier.label.eq_ignore_ascii_case(asked)
             };
-            let Some(tier) = model.speeds.iter().find(is_it) else {
+            let Some(tier) = model.speeds.iter().find(is_it).or_else(|| tier(&model.speeds, asked)) else {
                 let known = model.speeds.iter().map(|tier| &*tier.id).collect::<Vec<_>>();
                 let message = String::from("speed: the model does not offer this speed.");
                 return Err(self.refusal(message, "speed", &pick, json!(known)));

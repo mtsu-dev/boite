@@ -15,7 +15,7 @@ use api::{
     AccountId,
     accounts::{Account, AccountStatus},
     agent::{Applies, ModelSet, Pick, SetModelParams},
-    providers::Model,
+    providers::{Model, tier},
     threads::Thread,
 };
 
@@ -136,6 +136,6 @@ fn pick(
     if effort.is_some() && !levels.into_iter().any(|level| Some(&level.id) == effort.as_ref()) {
         refuse!("effort: expected a level listed for this model");
     }
-    let speed = thread.speed.clone().filter(|speed| model.speeds.iter().any(|known| known.id == *speed));
+    let speed = thread.speed.as_deref().and_then(|speed| tier(&model.speeds, speed)).map(|tier| tier.id.clone());
     Ok(Pick { model: Some(model.id.clone()), effort, speed })
 }

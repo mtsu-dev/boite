@@ -1,7 +1,10 @@
 //! The plans whose provider is asked with the login that another agent keeps.
 
 use super::{Machine, look, of, used, write};
-use crate::{accounts::add, core::script};
+use crate::{
+    accounts::add,
+    core::{script, soon},
+};
 use api::{accounts::QuotaStatus, gateway, installs};
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -111,6 +114,28 @@ async fn claude_code_answers_where_it_has_no_file() {
     let row = quotas.iter().find(is_ready).unwrap_or_else(|| panic!("{quotas:?}"));
     assert_eq!(used(row), [("5 hours", 9.0)]);
     assert_eq!(machine.asked("/api/oauth"), 0);
+    core.stop().await;
+}
+
+/// The server has renewed the login as it answers, and the old one is worth nothing any more.
+#[tokio::test]
+async fn claude_code_writes_down_a_login_it_was_renewing_before_it_ends() {
+    let machine = Machine::new().await;
+    fs::remove_file(machine.folder.path().join("home/.claude/.credentials.json")).unwrap();
+    let answer = json!({ "type": "control_response", "response": { "subtype": "success", "request_id": "cedar_ember",
+        "response": { "rate_limits_available": true, "rate_limits": {} } } });
+    let login = machine.folder.path().join("renewed");
+    let program = format!(
+        r#"while read -r line; do case "$line" in *get_usage*) echo '{answer}';; esac; done
+        sleep 0.5
+        echo new > "{}""#,
+        login.display()
+    );
+    script(&machine.folder.path().join("bin/claude"), &program);
+    let core = machine.core().await;
+    add(&core, "claude", true).await;
+    look(&core).await;
+    soon("the login is written", async || fs::read_to_string(&login).is_ok_and(|text| text.trim() == "new")).await;
     core.stop().await;
 }
 

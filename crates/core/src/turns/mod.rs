@@ -379,6 +379,7 @@ pub fn say_in_as(
 /// Has the agent hear in its turn what a person says in this message.
 fn add(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
     let (text, attachments) = messages::said(tx, message)?;
+    let text = messages::expanded(tx, thread, text)?;
     let attachments = for_agent(tx.app, tx, attachments)?;
     tell(tx, thread, &Command::Steer(Prompt { text, attachments, added: Some(message), ..Prompt::default() }))
 }

@@ -23,6 +23,9 @@ pub struct Question {
     pub limit: Duration,
 }
 
+/// How long Claude Code has to end by itself once it said what it was asked for.
+const GOODBYE: Duration = Duration::from_secs(30);
+
 /// The text of the answer, or in a sentence why there is none.
 pub async fn ask(app: &'static App, asked: Question) -> Result<String> {
     let Question { account, model, effort, mut prompt, limit } = asked;
@@ -39,6 +42,8 @@ pub async fn ask(app: &'static App, asked: Question) -> Result<String> {
         loop {
             let mut agent = Apart::start(app, &account, wanted.clone())?;
             attachments::load(&mut prompt.attachments, agent.codec.widest())?;
+            // An answer that nobody waits for any more is not worth its price.
+            agent.agent.may_finish(None);
             agent.tell(Command::Prompt(prompt.clone()));
             match agent.answer().await {
                 Err(why) if agent.lacks_model(&why) => {
@@ -64,7 +69,10 @@ pub fn start(app: &'static App, account: &Account, wanted: Session) -> Result<(P
     let (protocol, session, own) = app.write(|tx| accounts::outfit(app, tx, account, session))?;
     let Launch { program, args, env, .. } = protocol.launch(&session);
     let spec = Spec { program, args, env: [env, own].concat(), cwd: session.cwd.clone(), ..Spec::default() };
-    Ok((protocol, session, Errand::with(app, account.id, spec)?))
+    let mut errand = Errand::with(app, account.id, spec)?;
+    // It renews a login as it starts, and may have answered before that is done.
+    errand.may_finish((protocol == Protocol::Claude).then_some(GOODBYE));
+    Ok((protocol, session, errand))
 }
 
 /// An agent the core speaks to for itself. It ends when this is dropped.

@@ -169,6 +169,13 @@ pub struct Choice {
     pub description: Option<String>,
 }
 
+/// The speed of a model that an id names: the one with that id, or `priority` for `fast`, the id it had in older lists
+/// of Codex and which a conversation, a profile or a preference may still hold.
+pub fn tier<'a>(speeds: &'a [Choice], id: &str) -> Option<&'a Choice> {
+    let named = |id: &str| speeds.iter().find(|speed| speed.id == id);
+    named(id).or_else(|| named("priority").filter(|_| id == "fast"))
+}
+
 impl Choice {
     /// What an agent reads: the id, after the label if that says something else.
     pub fn shown(&self) -> String {
@@ -187,5 +194,23 @@ impl Choice {
             _ => id.get(..1).unwrap_or_default().to_uppercase() + id.get(1..).unwrap_or_default(),
         };
         Self { id: id.into(), label, description: None }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Choice, tier};
+
+    #[test]
+    fn a_speed_is_found_by_the_id_it_had() {
+        let of = |ids: &[&str], id: &str| {
+            let speeds = ids.iter().map(|id| Choice::named(id)).collect::<Vec<_>>();
+            tier(&speeds, id).map(|tier| tier.id.clone())
+        };
+        let now = ["priority", "ultrafast"];
+        assert_eq!(of(&now, "fast").as_deref(), Some("priority"));
+        assert_eq!(of(&now, "ultrafast").as_deref(), Some("ultrafast"));
+        assert_eq!(of(&["fast", "priority"], "fast").as_deref(), Some("fast"), "one that has it keeps it");
+        assert_eq!((of(&["ultrafast"], "fast"), of(&now, "turbo"), of(&[], "fast")), (None, None, None));
     }
 }

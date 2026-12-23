@@ -16,7 +16,7 @@ pub use history::{excerpt, fits, so_far};
 pub use moves::{copy_through, move_from, remove_all, remove_former};
 pub use shown::{live, show, written};
 pub use stopped::is_command;
-pub use told::{handover, prompt, request};
+pub use told::{expanded, handover, prompt, request};
 
 use crate::{
     attachments,

@@ -29,6 +29,7 @@ use api::{
     letters::{Correspondent, Letter, LetterStatus, Origin},
     messages::Text,
     projects::{Project, ProjectKind},
+    providers::tier,
     team::{CONVERSATION, Config, Models, ResultPage},
     threads::{ArchiveParams, Thread, ThreadStatus},
 };
@@ -208,8 +209,7 @@ pub async fn route(app: &'static App, stand_in: &Thread, asked: &Route, here: &s
         refuse!("{provider_id}/{model} has no \"{wanted}\" level on {here}; expected {levels}");
     }
     let tier = speed.as_ref().filter(|_| *strict).map(|wanted| {
-        let tier = choice.speeds.iter().find(|tier| tier.id == *wanted);
-        tier.map(|tier| tier.id.clone()).ok_or_else(|| {
+        tier(&choice.speeds, wanted).map(|tier| tier.id.clone()).ok_or_else(|| {
             let tiers = listed(choice.speeds.iter().map(|tier| &*tier.id).collect());
             Error::Refused(format!("{provider_id}/{model} has no \"{wanted}\" tier on {here}; expected {tiers}"))
         })
