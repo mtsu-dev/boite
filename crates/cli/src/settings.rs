@@ -118,14 +118,15 @@ pub async fn explained(boite: &Boite, wanted: Option<&str>) -> Result<Said> {
 }
 
 /// What comes after a card, whatever it asks to change.
-const NEXT: &str = "Keep working. The outcome arrives as a message quoting your reason; without one, nothing changed.";
+pub const NEXT: &str =
+    "Keep working. The outcome arrives as a message quoting your reason; without one, nothing changed.";
 
 /// A word that is no JSON is a text.
 fn typed(text: String) -> Value {
     serde_json::from_str(&text).unwrap_or(Value::String(text))
 }
 
-fn reason(boite: &Boite) -> Result<String> {
+pub fn reason(boite: &Boite) -> Result<String> {
     match boite.args.text("--why") {
         Some(why) if !why.trim().is_empty() => Ok(why.into()),
         _ => usage!("{} needs --why <text>, the reason the user reads on the card", boite.called),
@@ -152,9 +153,17 @@ pub async fn open(boite: Boite) -> Result<Said> {
 }
 
 async fn ask(boite: &Boite, reason: String, about: impl FnOnce(RequestParams) -> RequestParams) -> Result<Said> {
-    let thread_id = boite.thread()?;
-    let asked =
-        about(RequestParams { thread_id, reason, key: None, value: None, page: None, section: None, machine: None });
+    let nothing = RequestParams {
+        thread_id: boite.thread()?,
+        reason,
+        key: None,
+        value: None,
+        page: None,
+        section: None,
+        plugin: None,
+        machine: None,
+    };
+    let asked = about(nothing);
     let answer = boite.call::<Request>(asked).await?;
     let mut lines = vec![format!("requested: {}", answer.question_id)];
     match &answer.setting {
@@ -168,7 +177,7 @@ async fn ask(boite: &Boite, reason: String, about: impl FnOnce(RequestParams) ->
             };
             lines.push(card.into());
         }
-        SettingAsk::Open { page, section } => {
+        SettingAsk::Open { page, section, .. } => {
             let section = section.as_ref().map(|section| format!("#{section}")).unwrap_or_default();
             lines.push(format!("card: opens Settings at {page}{section}"));
         }

@@ -7,7 +7,7 @@ use crate::{
     usage,
 };
 use anyhow::Result;
-use api::{ThreadId, letters::Address};
+use api::letters::{Address, End};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -31,7 +31,7 @@ struct Request {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Target {
-    thread_id: ThreadId,
+    thread_id: End,
 }
 
 /// The conversation was in touch with that one already: the text went there as a message.
@@ -92,9 +92,9 @@ pub async fn ask(boite: Boite) -> Result<Said> {
 }
 
 fn followed(request: &Request, sent: &FollowUp) -> (Vec<String>, Option<Address>) {
-    let thread = request.target.as_ref().map(|target| target.thread_id);
+    let thread = request.target.as_ref().map(|target| target.thread_id.clone());
     let contact = request.contact.split_whitespace().collect::<Vec<_>>().join("-");
-    let to = format!("{contact}/{}", thread.map(|id| id.to_string()).unwrap_or_default());
+    let to = format!("{contact}/{}", thread.as_ref().map(ToString::to_string).unwrap_or_default());
     if request.status != "accepted" {
         return (vec![format!("not sent to {to}: {}", request.reason.as_deref().unwrap_or("rejected"))], None);
     }

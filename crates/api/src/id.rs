@@ -103,6 +103,8 @@ ids! {
     RoutineId = "agt_routine_";
     /// The way of an outside agent to it.
     RemoteId = "agt_remote_";
+    PanelAppId = "app_";
+    PanelSourceId = "src_";
     /// Something outside that wakes it.
     TriggerId = "agt_trigger_";
     /// Mail that it reads.

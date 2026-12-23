@@ -1,6 +1,6 @@
 //! What a page did: what an action came to, what it said, asked of its servers and downloaded.
 
-use crate::{Time, is_false, none};
+use crate::{Time, is_false, none, rules::given};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -33,8 +33,9 @@ pub struct Dialog {
     pub r#type: String,
     pub message: String,
     pub accepted: bool,
-    #[serde(default, skip_serializing_if = "none")]
-    pub value: Option<String>,
+    /// What a `prompt` was given, `null` when it was dismissed.
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "given")]
+    pub value: Option<Option<String>>,
 }
 
 /// Something a page complained of.

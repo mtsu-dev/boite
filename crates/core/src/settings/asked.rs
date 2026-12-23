@@ -13,13 +13,15 @@ use crate::{
     error::{Error, Result},
     group::Member,
     mochis,
+    plugins::source,
     router::{Ctx, Routes},
     store::Tx,
 };
 use api::{
     ThreadId,
+    plugins::InspectParams,
     questions::{QuestionAnswer, QuestionOption},
-    settings::{AppSeen, Read, Readable, Reading, Request, RequestParams, Requested, SettingAsk},
+    settings::{AppSeen, PluginAsk, Read, Readable, Reading, Request, RequestParams, Requested, SettingAsk},
     team::Machine,
 };
 use serde::Serialize;
@@ -169,10 +171,11 @@ fn draw(tx: &mut Tx, asked: RequestParams, there: Option<&(Member, Stand)>) -> R
     if reason.is_empty() || reason.chars().count() > LONGEST {
         return no(format!("reason must hold 1 to {LONGEST} characters"), json!({ "field": "reason" }));
     }
-    let setting = match (asked.key, asked.value, asked.page) {
-        (Some(key), Some(value), None) => change(tx, asked.thread_id, &key, value, there)?,
-        (None, None, Some(page)) => open(page, asked.section)?,
-        (Some(_), None, None) => return no("a change needs a value".into(), json!({ "field": "value" })),
+    let setting = match (asked.key, asked.value, asked.page, asked.plugin) {
+        (Some(key), Some(value), None, None) => change(tx, asked.thread_id, &key, value, there)?,
+        (None, None, Some(page), None) => open(page, asked.section)?,
+        (None, None, Some(page), Some(plugin)) if page == "plugins" => preview(tx, asked.thread_id, &plugin)?,
+        (Some(_), None, None, None) => return no("a change needs a value".into(), json!({ "field": "value" })),
         _ => {
             let told = json!({ "field": "key", "expected": "key or page" });
             return no("settings.request takes a key and a value, or a page".into(), told);
@@ -298,7 +301,22 @@ fn open(page: String, section: Option<String>) -> Result<SettingAsk> {
         let told = json!({ "field": "section", "expected": "such as limits or provider-claude" });
         return no("section must be a card anchor of lowercase words joined by dashes".into(), told);
     }
-    Ok(SettingAsk::Open { page, section })
+    Ok(SettingAsk::Open { page, section, plugin: None })
+}
+
+/// The card of a plugin. An address that its page would refuse never comes on one.
+fn preview(db: &Db, thread: ThreadId, InspectParams { url, at }: &InspectParams) -> Result<SettingAsk> {
+    let read = source::asked(url, at.as_deref())?;
+    let is_same = |setting: &SettingAsk| match setting {
+        SettingAsk::Open { plugin: Some(open), .. } => source::is_same(&open.url, &read.url),
+        _ => false,
+    };
+    if asks::questions(db, Some(thread))?.iter().filter_map(|open| open.setting.as_ref()).any(is_same) {
+        refuse!("A card about the plugin at {} already waits in this conversation.", read.url);
+    }
+    let page = read.has_path.then(|| url.trim().split(['?', '#']).next().unwrap_or_default().to_string());
+    let plugin = PluginAsk { at: Some(read.at).filter(|at| at != "HEAD"), url: read.url, page };
+    Ok(SettingAsk::Open { page: "plugins".into(), section: Some("plugins-add".into()), plugin: Some(plugin) })
 }
 
 /// The settings changed. Closes the cards about one that is not what it was.
@@ -317,7 +335,8 @@ pub fn close(tx: &mut Tx, now: impl Fn(&SettingAsk) -> Option<Value>) -> Result<
         let Some(setting @ SettingAsk::Change { value: wanted, previous, .. }) = &question.setting else { continue };
         if let Some(now) = now(setting).filter(|now| now != previous) {
             let outcome = if now == *wanted { "applied" } else { "changed" };
-            let answer = QuestionAnswer { option_ids: vec![outcome.into()], text: None, value: Some(now) };
+            let answer =
+                QuestionAnswer { option_ids: vec![outcome.into()], value: Some(now), ..QuestionAnswer::default() };
             asks::answer_alone(tx, question.id, answer)?;
         }
     }
@@ -337,7 +356,16 @@ pub fn words(setting: &SettingAsk, answer: &QuestionAnswer) -> String {
                 _ => format!("refused: {key} stays {previous}{place}"),
             }
         }
-        SettingAsk::Open { page, section } => {
+        SettingAsk::Open { plugin: Some(plugin), .. } => {
+            let source = plugin.at.as_ref().map_or_else(|| plugin.url.clone(), |at| format!("{} at {at}", plugin.url));
+            if outcome == "open" {
+                let next = "installing it is their click there, and no message follows";
+                format!("opened: the user is reading the preview of {source} in Settings > Plugins; {next}")
+            } else {
+                format!("dismissed: the user did not preview {source}")
+            }
+        }
+        SettingAsk::Open { page, section, .. } => {
             let place = section.as_ref().map_or_else(|| page.clone(), |section| format!("{page}#{section}"));
             if outcome == "open" {
                 format!("opened: the user opened Settings at {place}")

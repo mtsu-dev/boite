@@ -54,7 +54,7 @@ impl Gateway {
 
     /// Asks it for its models, and keeps them.
     pub async fn list(&self, app: &'static App) -> Result<()> {
-        let said = self.get("models", "list its models").await?.unwrap_or_default();
+        let said = self.get("models", "model discovery").await?.unwrap_or_default();
         let Some(rows) = said["data"].as_array() else {
             return Err(Error::Unavailable(format!("{} lists no models at its address.", self.name())));
         };
@@ -255,7 +255,7 @@ mod tests {
             Model { id: id.into(), effort: Some(effort), ..Model::default() }
         };
         let starts = |way: Way| {
-            let to = Address { kind: ProxyKind::Douane, api: String::new(), key: Default::default() };
+            let to = Address { kind: ProxyKind::Douane, api: String::new(), is_here: false, key: Default::default() };
             let models = Gateway { to, way }.joined(["claude-opus-5-6", "claude-sonnet-5-6"].map(own).into(), offers());
             models.into_iter().map(|model| model.effort.unwrap().default.unwrap_or_default()).collect::<Vec<_>>()
         };

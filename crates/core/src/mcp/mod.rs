@@ -8,6 +8,7 @@
 mod check;
 mod discover;
 pub mod door;
+pub mod gmail;
 pub mod link;
 mod links;
 mod oauth;
@@ -80,8 +81,14 @@ impl Row for Server {
     }
 
     fn written(&self, _: String, tx: &mut Tx) {
-        tx.emit(&Changed {});
+        changed(tx);
     }
+}
+
+/// The servers are not what they were, or who is signed in there. Clients look again, and the mailboxes follow.
+fn changed(tx: &mut Tx) {
+    tx.emit(&Changed {});
+    tx.then(mochis::mail::follow);
 }
 
 pub fn routes(routes: &mut Routes) {
@@ -101,7 +108,7 @@ pub fn routes(routes: &mut Routes) {
             tokens::forget(&mut grant);
         }
         end(tx, &id);
-        tx.emit(&Changed {});
+        changed(tx);
         Ok(Removed { removed: true })
     });
     routes.call::<Test, _>(test);
@@ -216,7 +223,7 @@ async fn list(Ctx { app, client, .. }: Ctx, _: api::Empty) -> Result<Listed> {
 fn save(tx: &mut Tx, asked: SaveParams) -> Result<Server> {
     let (env, headers) = (asked.secret_env.clone(), asked.secret_headers.clone());
     if env.values().chain(headers.values()).any(Option::is_some) {
-        check_link(tx.app, tx.client)?;
+        check_link(tx.app, tx.client, "mcp.save: credentials travel only over an encrypted link")?;
     }
     let is_new = asked.id.is_none();
     let projects = tx.rows::<Project>("WHERE NOT coalesce(data ->> 'archived', 0)", [])?;
@@ -244,12 +251,12 @@ fn save(tx: &mut Tx, asked: SaveParams) -> Result<Server> {
     Ok(server)
 }
 
-/// One that comes from the Boite before this one. Its person turns it on.
-pub fn take_over(tx: &mut Tx, server: Server, own: Own) -> Result<()> {
+/// One that comes from the Boite before this one. Unless it `goes_on` here, its person turns it on.
+pub fn take_over(tx: &mut Tx, server: Server, own: Own, goes_on: bool) -> Result<()> {
     let kept = Kept { edition: tx.now.0 as u64, ..Kept::default() };
     kept.put(tx, server.id.clone())?;
     Safe::change(tx.app, |held| held.servers.insert(server.id.clone(), own))?;
-    tx.put(&Server { enabled: false, ..server })
+    tx.put(&Server { enabled: server.enabled && goes_on, ..server })
 }
 
 /// What it was started with is not what it should be any more.

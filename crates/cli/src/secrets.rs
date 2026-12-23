@@ -73,6 +73,7 @@ pub async fn ask(boite: Boite) -> Result<Said> {
         timeout_minutes,
         // The same one, given again, finds the same card or its answer.
         request_id: boite.args.value("--request-id")?,
+        replace: false,
     };
     let answer = boite.call::<Ask>(asked).await?;
     let outcome = match (answer.outcome, &answer.r#ref) {
@@ -127,7 +128,7 @@ async fn r#use(boite: &Boite, r#ref: SecretRef, door: Door) -> Result<Used> {
 
 fn one(boite: &Boite, words: &[String]) -> Result<SecretRef> {
     let [r#ref] = words else { usage!("boite {} needs one ref", boite.called) };
-    r#ref.parse().map_err(Error::msg)
+    r#ref.parse().map_err(|error| Error::msg(format!("ref: {error}")))
 }
 
 /// The key, and what was typed after `--`, to run here and with what is set here.

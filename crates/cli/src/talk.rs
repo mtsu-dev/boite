@@ -9,8 +9,8 @@ use crate::{
 };
 use anyhow::{Result, bail};
 use api::{
-    ThreadId, Time,
-    letters::{Address, LetterStatus, Mode},
+    Time,
+    letters::{Address, End, LetterStatus, Mode},
     talk::{
         Contact, ENTRIES, Get, ListContacts, Page, Read, ReadParams, Search, SearchParams, Seen, Send, SendParams,
         Talk, Wait, WaitParams,
@@ -67,7 +67,7 @@ pub fn resolve(typed: &str, around: &Around) -> Result<Address> {
              <words> searches them"
         )
     };
-    let thread_id: ThreadId = id.parse().map_err(|_| nobody())?;
+    let thread_id: End = id.parse().map_err(|_| nobody())?;
     let is_whole = |machine: &&str| machine.len() == 64 && machine.bytes().all(|byte| byte.is_ascii_hexdigit());
     match machine {
         None if target != typed => return Ok(Address { core_id: own.clone(), thread_id }),
@@ -76,7 +76,7 @@ pub fn resolve(typed: &str, around: &Around) -> Result<Address> {
     }
     let is_it = |one: &&Contact| one.thread_id == thread_id && machine.is_none_or(|machine| is_at(one, machine, own));
     match around.others.iter().filter(is_it).collect::<Vec<_>>()[..] {
-        [one] => Ok(Address { core_id: one.core_id.clone(), thread_id }),
+        [one] => Ok(Address { core_id: one.core_id.clone(), thread_id: one.thread_id.clone() }),
         [] => Err(nobody()),
         ref several => {
             let names: Vec<_> = several.iter().map(|one| short(one, "")).collect();
@@ -200,7 +200,7 @@ pub async fn log(boite: Boite) -> Result<Said> {
     let to = resolve(typed, &around(&boite, None).await?)?;
     let Talk { own, messages, .. } = own(&boite).await?;
     let is_theirs = |Seen { letter: it, .. }: &&Seen| {
-        it.to == to || (&it.from.core_id, it.from.thread_id) == (&to.core_id, to.thread_id)
+        it.to == to || (&it.from.core_id, &it.from.thread_id) == (&to.core_id, &to.thread_id)
     };
     let letters = messages.iter().filter(is_theirs).collect::<Vec<_>>();
     if letters.is_empty() {
@@ -270,7 +270,7 @@ pub async fn answer(boite: &Boite, id: &str, text: String) -> Result<Said> {
     let Some(Seen { letter, .. }) = messages.iter().find(|seen| seen.letter.id == id && seen.letter.to == own) else {
         usage!("reply needs an incoming message id from threads inbox");
     };
-    let to = Address { core_id: letter.from.core_id.clone(), thread_id: letter.from.thread_id };
+    let to = Address { core_id: letter.from.core_id.clone(), thread_id: letter.from.thread_id.clone() };
     let others = boite.call::<ListContacts>(of(boite)?).await?.agents;
     deliver(boite, &Around { own, others }, to, text, Some(id.into())).await
 }

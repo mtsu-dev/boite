@@ -104,7 +104,7 @@ const OF_SOME: &[(&str, &[&str], &[&str])] = &[
     ("secret", &["--allow-unignored"], &["--placeholder", "--env-file", "--key", "--as", "--check"]),
     ("plugin", &[], &["--ref", "--remove"]),
     ("app", &[], &["--mission", "--state", "--version", "--state-version"]),
-    ("transcripts", &[], &["--query", "--session"]),
+    ("transcripts", &[], &["--query", "--session", "--after", "--kinds"]),
     ("window", &[], &["--id", "--process", "--output", "--max", "--crop", "--seconds", "--fps"]),
     ("issue", &["--no-logs"], &["--description", "--description-file"]),
     (

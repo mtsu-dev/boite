@@ -113,6 +113,7 @@ settings! {
     // The browser and the windows that agents see.
     browser_profiles: Items<BrowserProfile, 32>;
     browser_default_profile: ProfileId = ProfileId("default".into());
+    #[serde(skip_serializing_if = "BuiltinProfiles::is_unset")]
     browser_builtin_profiles: BuiltinProfiles;
     window_capture_exclusions: Items<Program, 100>;
     dexter_pointer_url: Option<Socket>;
@@ -271,6 +272,9 @@ pub struct RequestParams {
     pub page: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub section: Option<String>,
+    /// The plugin whose repository its page is to read.
+    #[serde(default, skip_serializing_if = "none")]
+    pub plugin: Option<crate::plugins::InspectParams>,
     /// The machine of the group whose setting it is, when it is another one.
     #[serde(default, skip_serializing_if = "none")]
     pub machine: Option<String>,
@@ -281,6 +285,17 @@ pub struct RequestParams {
 pub struct Requested {
     pub question_id: QuestionId,
     pub setting: SettingAsk,
+}
+
+/// A repository to show before somebody installs it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PluginAsk {
+    pub url: String,
+    #[serde(rename = "ref")]
+    pub at: Option<String>,
+    /// The address of a file, when that is what named the branch: the path may follow it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub page: Option<String>,
 }
 
 /// What a card about the settings asks of a person.
@@ -305,6 +320,8 @@ pub enum SettingAsk {
     Open {
         page: String,
         section: Option<String>,
+        #[serde(default, skip_serializing_if = "none")]
+        plugin: Option<PluginAsk>,
     },
     /// A mochi that does not exist yet.
     Bot {

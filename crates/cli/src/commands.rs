@@ -5,11 +5,14 @@ use crate::{
     args::{Args, Usage, wrong},
     ask,
     boite::{Boite, Said},
-    browser, council, delegate, design, desktop, help, logs, mcp, mochi, msys, pending, place, projects, pulls,
+    browser, council, delegate, design, desktop, help, logs, mcp, mochi, msys, panel_apps, pending, place, plugins,
+    projects, pulls,
     reach::{Reach, reach},
-    report, route, secrets, send, server, settings, show, state, talk, thread, threads, todos, view, window, workflow,
+    report, route, secrets, send, server, settings, show, state, talk, thread, threads, todos, transcripts, view,
+    window, workflow,
 };
 use anyhow::{Error, Result, anyhow};
+use api::plugins::BUILT_IN;
 use futures_util::future::BoxFuture;
 use serde_json::json;
 use std::{
@@ -122,6 +125,19 @@ const COMMANDS: &[Command] = commands! {
     "view example" view::example;
     "preview" view::preview;
     "preview-close" view::close;
+    "app list" panel_apps::list;
+    "app read" panel_apps::read;
+    "app create" panel_apps::create;
+    "app update" panel_apps::update;
+    "app restore" panel_apps::restore;
+    "app save" panel_apps::save;
+    "app open" panel_apps::open;
+    "app pin" panel_apps::pin;
+    "app unpin" panel_apps::unpin;
+    "app request" panel_apps::request;
+    "app allow" panel_apps::allow;
+    "app revoke" panel_apps::revoke;
+    "app remove" panel_apps::remove;
     "design list" design::list;
     "design create" design::create;
     "design open" design::open;
@@ -186,6 +202,10 @@ const COMMANDS: &[Command] = commands! {
     "incidents resolve" report::resolve;
     "incidents reopen" report::reopen;
     "incidents note" report::note;
+    "transcripts" transcripts::list;
+    "transcripts list" transcripts::list;
+    "transcripts failures" transcripts::failures;
+    "transcripts read" transcripts::read;
     "mochi memory" mochi::memory;
     "mochi remember" mochi::remember;
     "mochi recall" mochi::recall;
@@ -200,6 +220,12 @@ const COMMANDS: &[Command] = commands! {
     "mochi trigger" mochi::triggers::save;
     "mochi untrigger" mochi::triggers::remove;
     "mochi trigger-test" mochi::triggers::test;
+    "mochi mail" mochi::mail::list;
+    "mochi mail models" mochi::mail::models;
+    "mochi mail plan" mochi::mail::plan;
+    "mochi mail client" mochi::mail::client;
+    "mochi mail connect" mochi::mail::connect;
+    "mochi mail disconnect" mochi::mail::disconnect;
     "mochi checkpoints" mochi::checkpoints;
     "mochi tidy" mochi::open::tidy;
     "mochi tidy undo" mochi::open::undo;
@@ -209,6 +235,8 @@ const COMMANDS: &[Command] = commands! {
     "mochi new-session" mochi::new_session;
     "settings mochi create" settings::create;
     "mochi event" mochi::event;
+    "plugin add" plugins::add;
+    "plugin dev" plugins::dev;
     "server" server::check;
     "server check" server::check;
     "server update" server::update;
@@ -220,12 +248,14 @@ const COMMANDS: &[Command] = commands! {
 
 /// The families whose second word is always one of their actions: what is said when it is missing, and when it is none.
 const ACTIONS: &[(&str, &str, &str)] = &[
+    ("app", "", "unknown app action {}"),
     ("delegate", delegate::NEEDS, delegate::EXPECTS),
     ("design", "", "design: unknown action {}. Run 'boite design help'."),
     ("incidents", "", "incidents: unknown action {}; list, show, take, release, resolve, reopen or note"),
     ("issue", ISSUE, ISSUE),
     ("logs", "", "logs expects list, problems, export or help, got {}"),
     ("mochi", "", MOCHI),
+    ("plugin", "plugin: unknown action (none); expected add or dev", "plugin: unknown action {}; expected add or dev"),
     ("pr", "", "pr expects list, refresh, link <url>, unlink <url>, watch [<url|number>] or unwatch [<url|number>]"),
     ("projects", "", "projects: unknown action {}"),
     ("secret", "", "boite secret: unknown action {}; expected list, ask, write, run, pipe or revoke"),
@@ -234,6 +264,7 @@ const ACTIONS: &[(&str, &str, &str)] = &[
     ("thread", "thread needs model, move, propose-move or new", "thread: unknown action {}"),
     ("threads", "", "threads expects list, find, read, send, reply, log, wait, inbox, contacts or ask"),
     ("todo", "todo needs list, add or claim", "todo: unknown action {}"),
+    ("transcripts", "", "unknown transcripts action {}; boite transcripts help lists them"),
     ("window", "", "unknown window command {}"),
     ("workflow", "", "workflow: unknown action {}"),
 ];
@@ -241,10 +272,6 @@ const ISSUE: &str = "issue expects draft or submit; boite logs help shows the fl
 const MOCHI: &str = "mochi expects memory, remember, recall, open, tidy, routines, checkpoints, triggers, trigger, \
                      untrigger, trigger-test, mail, notice, schedule, unschedule, watch, unwatch or new-session; boite \
                      mochi help lists them";
-
-/// The first words that are Boite's and no line of the table: other names of some, and those that are on their way.
-/// Every other word is the command of a plugin.
-const OTHERS: &[&str] = &["help", "bot", "agent", "agents", "app", "contacts", "device", "plugin", "transcripts"];
 
 pub fn run(typed: Vec<String>) -> ExitCode {
     let (args, read) = Args::read(msys::undone(typed));
@@ -296,14 +323,17 @@ fn answer(mut args: Args) -> Result<Said> {
     if args.words.is_empty() {
         return Err(wrong(""));
     }
-    let (command, length) = find(&args.words)?;
+    let (run, length): (fn(Boite) -> BoxFuture<'static, Result<Said>>, _) = match is_plugins(&args.words[0]) {
+        true => (|boite| Box::pin(plugins::run(boite)), 1),
+        false => find(&args.words).map(|(command, length)| (command.run, length))?,
+    };
     let called = args.take_words(length);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(async {
         let Reach { client, principal, is_agent, thread } = reach(&args, &called).await?;
         let agent = thread.filter(|_| is_agent);
         let open = client.clone();
-        let said = (command.run)(Boite { args, client, called, principal, agent, thread }).await;
+        let said = run(Boite { args, client, called, principal, agent, thread }).await;
         open.close().await;
         said
     })
@@ -324,7 +354,7 @@ fn find(typed: &[String]) -> Result<(&'static Command, usize)> {
         (Some(command), ..) => Ok((command, length(command))),
         (None, Some((_, _, unknown)), Some(action)) => Err(no_such(unknown, action)),
         (None, Some((_, missing, _)), None) => Err(wrong(*missing)),
-        (None, None, _) => Err(help::unknown(family)),
+        (None, None, _) => Err(help::unknown(family, "")),
     }
 }
 
@@ -334,8 +364,7 @@ fn no_such(told: &str, action: &str) -> Error {
 
 /// Whether a first word is Boite's own.
 pub fn is_ours(word: &str) -> bool {
-    let is_first = |command: &Command| command.words.split(' ').next().is_some_and(|first| first == word);
-    OTHERS.contains(&word) || COMMANDS.iter().any(is_first)
+    BUILT_IN.contains(&word)
 }
 
 /// Whether it is the command of a plugin, which reads all that follows it.
@@ -352,23 +381,28 @@ pub fn is_command(typed: &[String]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_command;
+    use super::{COMMANDS, is_command, is_ours};
     use boite_core::guide::{INCIDENTS, INSTRUCTIONS, OF_MOCHI, OWN, TALK};
 
     /// The skills that come with Boite.
     const SKILLS: &str = include_str!("../../../packages/core/src/builtin-skills.ts");
 
     #[test]
+    fn no_plugin_takes_a_word_of_ours() {
+        let words = COMMANDS.iter().map(|command| command.words.split(' ').next().unwrap());
+        assert!(words.clone().all(is_ours), "{:?}", words.filter(|word| !is_ours(word)).collect::<Vec<_>>());
+    }
+
+    #[test]
     fn an_agent_is_told_only_of_commands_that_exist() {
         // Those of others are named before they are there.
         let own = |told: &&str| told.starts_with("mochi ") || told.starts_with("settings mochi ");
-        let is_there = |told: &&str| !told.starts_with("mochi mail");
         let named = |text: &'static str| {
             let pieces = text.split(['`', '\n']).filter_map(|told| told.strip_prefix("boite "));
             pieces.map(|told| told.trim_end_matches('\\'))
         };
         let all = [INSTRUCTIONS, INCIDENTS, OWN, TALK].into_iter().flat_map(named);
-        for told in all.chain(named(OF_MOCHI).filter(own)).chain(named(SKILLS).filter(is_there)) {
+        for told in all.chain(named(OF_MOCHI).filter(own)).chain(named(SKILLS)) {
             // A line may tell of two commands: `mochi watch|unwatch <thread-id>`.
             let nth = |nth| told.split(' ').map(|word| word.split('|').nth(nth).unwrap_or(word).into()).collect();
             let two: [Vec<String>; 2] = [nth(0), nth(1)];

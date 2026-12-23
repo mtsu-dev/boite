@@ -5,7 +5,7 @@ mod state;
 pub use state::*;
 
 use crate::{
-    AGENT, AccountId, Json, ProjectId, ThreadId, Time, TurnId,
+    AGENT, AccountId, Json, ProjectId, ThreadId, TurnId,
     call::methods,
     context::Asked,
     letters::Address,
@@ -134,21 +134,6 @@ pub struct Grouped {
     pub id: String,
     pub name: String,
     pub projects: Vec<String>,
-}
-
-/// A conversation that waits for the user, or has something new to read.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InboxRow {
-    pub thread_id: ThreadId,
-    pub title: String,
-    pub project: Option<String>,
-    /// `question`, `permission`, `failed` or `done`.
-    pub kind: String,
-    /// `needs` the user, or `updates` to read.
-    pub section: String,
-    pub nested: bool,
-    pub at: Time,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

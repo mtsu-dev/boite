@@ -1,12 +1,16 @@
-//! What the user sees in the app, for an agent that is asked about it: labels, states and numbers, never a key, an
-//! address with its credentials or a whole email.
+//! What the user sees in the app, one page at a time, as an agent may read it: labels, states and numbers. No key, no
+//! credential of a gateway and no whole address of a person is in it.
 
-use super::InboxRow;
-use crate::{ThreadId, Time, accounts::QuotaStatus, installs, none, threads::ThreadStatus};
+use crate::{
+    ThreadId, Time,
+    accounts::QuotaStatus,
+    installs::{Route, UpdateState},
+    none,
+    settings::ProxyMode,
+    threads::ThreadStatus,
+    update,
+};
 use serde::{Deserialize, Serialize};
-
-/// The parts there are, as a wrong one is told.
-pub const DOMAINS: &str = "summary, limits, machines, updates, inbox, tasks, version, route";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -14,28 +18,42 @@ pub struct StateParams {
     /// An owner names none.
     #[serde(default, skip_serializing_if = "none")]
     pub thread_id: Option<ThreadId>,
-    pub domain: String,
+    pub domain: Domain,
+}
+
+/// The pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Domain {
+    Summary,
+    Limits,
+    Machines,
+    Updates,
+    Inbox,
+    Tasks,
+    Version,
+    Route,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "domain", rename_all = "camelCase")]
 pub enum Reading {
-    Summary { summary: Box<Summary> },
+    Summary { summary: Summary },
     Limits { limits: Vec<Limit> },
     Machines { machines: Vec<Machine> },
     Updates { updates: Updates },
     Inbox { inbox: Vec<InboxRow> },
     Tasks { tasks: Vec<Task> },
     Version { version: Version },
-    Route { route: Route },
+    Route { route: Way },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Version {
     pub version: String,
     pub channel: String,
-    /// The updates it follows, once something looks for them.
-    pub track: Option<String>,
+    /// The updates it follows, when it takes them by itself.
+    pub track: Option<update::Channel>,
     pub platform: String,
     pub arch: String,
     pub build: String,
@@ -43,15 +61,15 @@ pub struct Version {
     pub bun: Option<String>,
 }
 
-/// The plan of an account, as the page of limits draws it.
+/// An account and how much of its plan was used, when it was last read.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Limit {
     pub provider: String,
     pub account: String,
     pub status: QuotaStatus,
-    pub windows: Vec<Bar>,
-    /// The gateway said so, not the provider.
+    pub windows: Vec<Window>,
+    /// Read from the gateway, and not from the provider.
     pub gateway: bool,
     pub checked_at: Option<Time>,
     pub error: Option<String>,
@@ -59,34 +77,35 @@ pub struct Limit {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Bar {
+pub struct Window {
     pub label: String,
     pub used_percent: f64,
     pub resets_at: Option<Time>,
 }
 
-/// A machine of the group, or a device that is paired.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    /// One of the group, or this one alone.
+    Machine,
+    /// Something that was paired.
+    Device,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Machine {
-    pub kind: MachineKind,
+    pub kind: Kind,
     pub name: String,
     #[serde(rename = "self")]
-    pub is_self: bool,
+    pub own: bool,
     pub os: Option<String>,
-    /// Of another machine: it answered since this core started.
+    /// Whether another machine answered since this core started.
     pub reached: Option<bool>,
     pub last_seen_at: Option<Time>,
-    /// Of a device: it is connected.
+    /// Whether a device is connected now.
     pub current: Option<bool>,
     pub version: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum MachineKind {
-    Machine,
-    Device,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -95,32 +114,64 @@ pub struct Updates {
     pub channel: String,
     pub server: Option<AppUpdate>,
     pub desktop: Option<AppUpdate>,
-    pub agents: Vec<AgentUpdate>,
+    pub agents: Vec<AgentStands>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppUpdate {
-    pub phase: String,
+    pub phase: update::Phase,
     pub version: Option<String>,
     pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AgentUpdate {
+pub struct AgentStands {
     pub provider: String,
     pub name: String,
-    pub route: installs::Route,
+    pub route: Route,
     pub installed: Option<String>,
     pub available: Option<String>,
-    /// The app proposes it: the user did not skip it.
+    /// The app offers it: nobody said no to it, and nothing is being done about it.
     pub offered: bool,
-    pub state: installs::UpdateState,
+    pub state: UpdateState,
     pub error: Option<String>,
     pub checked_at: Option<Time>,
 }
 
-/// A conversation whose agent has processes.
+/// A conversation that waits for the user, or has something new to read.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxRow {
+    pub thread_id: ThreadId,
+    pub title: String,
+    pub project: Option<String>,
+    pub kind: News,
+    pub section: Section,
+    /// A child in the same case as the row above, its parent's.
+    pub nested: bool,
+    pub at: Time,
+}
+
+/// Why it is there, the first of these first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum News {
+    Question,
+    Permission,
+    Failed,
+    /// Its agent put it in Done, and nobody read its last answer yet.
+    Done,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Section {
+    Needs,
+    Updates,
+}
+
+/// A conversation and what its processes use now.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
@@ -128,73 +179,74 @@ pub struct Task {
     pub title: String,
     pub status: ThreadStatus,
     pub processes: u32,
-    pub cpu_percent: f64,
+    pub cpu_percent: f32,
     pub memory_bytes: u64,
 }
 
-/// How the agents reach their providers.
+/// The way of the agents to those who sell them.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Route {
+pub struct Way {
     pub gateway: Option<Gateway>,
-    pub providers: Vec<Carried>,
+    pub providers: Vec<Served>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Gateway {
     pub name: String,
     pub enabled: bool,
-    pub mode: String,
+    pub mode: ProxyMode,
     pub origin: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Carried {
+pub struct Served {
     pub id: String,
     pub name: String,
     pub via_gateway: bool,
 }
 
-/// All of it on one screen.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Summary {
     pub version: Version,
-    pub route: RouteCount,
-    pub machines: MachineCount,
-    pub updates: UpdateCount,
-    pub inbox: InboxCount,
-    pub limits: LimitCount,
-    pub tasks: TaskCount,
+    pub route: RouteSum,
+    pub machines: MachineSum,
+    pub updates: UpdateSum,
+    pub inbox: InboxSum,
+    pub limits: LimitSum,
+    pub tasks: TaskSum,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct RouteCount {
+pub struct RouteSum {
     pub gateway: Option<String>,
     pub providers: usize,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct MachineCount {
+pub struct MachineSum {
+    /// This one counts.
     pub online: usize,
     pub total: usize,
     pub devices: usize,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct UpdateCount {
+pub struct UpdateSum {
     pub failing: usize,
     pub available: usize,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct InboxCount {
+pub struct InboxSum {
     pub needs: usize,
     pub updates: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct LimitCount {
+pub struct LimitSum {
     pub accounts: usize,
+    /// The window that is used the most.
     pub highest: Option<Highest>,
 }
 
@@ -209,7 +261,7 @@ pub struct Highest {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TaskCount {
+pub struct TaskSum {
     pub processes: u32,
     pub memory_bytes: u64,
 }

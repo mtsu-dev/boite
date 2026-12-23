@@ -5,7 +5,7 @@ use crate::{args::wrong, browser, commands::is_ours, desktop, view, window};
 use anyhow::Result;
 
 pub const USAGE: &str = include_str!("help/usage.txt");
-/// The families that have more to say than their lines there.
+/// The families that have more to say than their lines there, and the part of one that does.
 const FAMILIES: &[(&str, &str)] = &[
     ("browser", browser::HELP),
     ("desktop", desktop::HELP),
@@ -17,6 +17,9 @@ const FAMILIES: &[(&str, &str)] = &[
     ("logs", include_str!("help/logs.txt")),
     ("report", INCIDENTS),
     ("incidents", INCIDENTS),
+    ("app", include_str!("help/app.txt")),
+    ("transcripts", include_str!("help/transcripts.txt")),
+    ("mochi mail", include_str!("help/mail.txt")),
 ];
 const INCIDENTS: &str = include_str!("help/incidents.txt");
 /// A word that agents guess, and what it is.
@@ -26,9 +29,9 @@ const GUESSED: (&str, &str) = ("council", "unknown command council: it is boite 
 pub fn about(words: &[String]) -> Result<String> {
     let Some(family) = words.first() else { return Ok(USAGE.trim_end().into()) };
     if !is_ours(family) {
-        return Err(unknown(family));
+        return Err(unknown(family, ""));
     }
-    if let Some((_, text)) = FAMILIES.iter().find(|(name, _)| name == family) {
+    if let Some((_, text)) = FAMILIES.iter().find(|(name, _)| name == family || *name == words.join(" ")) {
         return Ok(text.trim_end().into());
     }
     let action = words.get(1).map(String::as_str);
@@ -36,11 +39,11 @@ pub fn about(words: &[String]) -> Result<String> {
     Ok(found.unwrap_or_else(|| entries(family, None)).join("\n\n"))
 }
 
-pub fn unknown(word: &str) -> anyhow::Error {
+pub fn unknown(word: &str, why: &str) -> anyhow::Error {
     if word == GUESSED.0 {
         return crate::args::Usage { message: GUESSED.1.into(), is_whole: true }.into();
     }
-    wrong(format!("unknown command {word}"))
+    wrong(format!("unknown command {word}{}{why}", if why.is_empty() { "" } else { ": " }))
 }
 
 /// The lines under a command that was typed wrong.
@@ -109,7 +112,7 @@ mod tests {
     }
 
     /// Those that are on their way.
-    const NOT_YET: [&str; 4] = ["app", "contacts", "device", "transcripts"];
+    const NOT_YET: [&str; 2] = ["contacts", "device"];
 
     #[test]
     fn every_line_is_a_command_that_exists() {

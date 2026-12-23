@@ -18,7 +18,7 @@ mod spawn;
 mod view;
 
 pub use asking::{asked, closed, count, permission, permission_waits, send};
-pub use ends::{ask_final, ended, recover, settle, work_ended};
+pub use ends::{ended, not_woken, recover, settle, wakes_by, work_ended};
 pub use guide::guide;
 pub use models::{Chosen, choose_for, known};
 pub use pause::{let_read, stopped, unpause, wrote_since};
@@ -209,7 +209,7 @@ pub fn awaits_its_work(child: &Thread) -> bool {
 
 /// Whether children other than those that wrote these letters will write soon.
 pub fn others_work(db: &Db, root: ThreadId, letters: &[Letter]) -> Result<bool> {
-    let wrote: HashSet<_> = letters.iter().map(|letter| letter.from.thread_id).collect();
+    let wrote: HashSet<_> = letters.iter().filter_map(|letter| letter.from.thread_id.thread()).collect();
     Ok(children(db, root)?.iter().any(|child| is_at_work(child) && !wrote.contains(&child.id)))
 }
 
@@ -222,10 +222,12 @@ pub fn is_held(db: &Db, reader: &Thread) -> Result<bool> {
 /// Writes a letter and has it read, as soon as its reader can.
 fn post(tx: &mut Tx, letter: &Letter) -> Result<()> {
     letters::write(tx, letter)?;
-    if letter.to.core_id == HERE {
-        crate::turns::read_letters(tx, letter.to.thread_id)
-    } else {
-        far::stir(tx, letter.from.thread_id)
+    let is_here = letter.to.core_id == HERE;
+    let end = if is_here { &letter.to.thread_id } else { &letter.from.thread_id };
+    match end.thread() {
+        Some(reader) if is_here => crate::turns::read_letters(tx, reader),
+        Some(writer) => far::stir(tx, writer),
+        None => Ok(()),
     }
 }
 

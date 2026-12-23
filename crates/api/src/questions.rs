@@ -5,7 +5,9 @@ use crate::{
     Audience::Everyone,
     DEVICE, Done, QuestionId, ThreadId, Time, TurnId,
     call::{events, methods},
-    is_false, mochi_settings, none,
+    mails,
+    messages::{Attachment, Kind},
+    mochi_settings, none,
     panel::Surface,
     settings::SettingAsk,
     threads::AboutParams,
@@ -41,6 +43,9 @@ pub struct Question {
     /// It is the card of a mochi that waits for a Go.
     #[serde(default, skip_serializing_if = "none")]
     pub decision: Option<DecisionAsk>,
+    /// Its button opens the page where the person lets a mochi read their mail, and that closes it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub mail_access: Option<mails::AccessAsk>,
     pub created_at: Time,
 }
 
@@ -52,7 +57,11 @@ pub struct Page {
 impl Question {
     /// Nobody else says what becomes of it: no parent, and no mochi.
     pub fn is_for_owner(&self) -> bool {
-        self.setting.is_some() || self.agent_setting.is_some() || self.model_switch.is_some() || self.decision.is_some()
+        self.setting.is_some()
+            || self.agent_setting.is_some()
+            || self.model_switch.is_some()
+            || self.decision.is_some()
+            || self.mail_access.is_some()
     }
 }
 
@@ -67,6 +76,9 @@ pub struct DecisionAsk {
     /// What a person may look at first: a file, the changes or a page.
     #[serde(default, skip_serializing_if = "none")]
     pub review: Option<Surface>,
+    /// The mail it would read. Only the core writes such a card.
+    #[serde(default, skip_serializing_if = "none")]
+    pub mail: Option<mails::Plan>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -83,9 +95,24 @@ pub struct QuestionAnswer {
     pub option_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub text: Option<String>,
+    /// The files given with it, whose paths the agent was told.
+    #[serde(default, skip_serializing_if = "none")]
+    pub attachments: Option<Vec<AnsweredFile>>,
     /// What the setting of a card about one holds now.
     #[serde(default, deserialize_with = "crate::rules::some", skip_serializing_if = "none")]
     pub value: Option<Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnsweredFile {
+    /// Keeps the file for as long as the answer.
+    #[serde(default, skip_serializing_if = "none")]
+    pub upload_id: Option<String>,
+    pub kind: Kind,
+    pub mime_type: String,
+    pub name: Option<String>,
+    pub bytes: u64,
 }
 
 methods! {
@@ -105,6 +132,14 @@ pub struct AnswerParams {
     pub question_id: QuestionId,
     #[serde(flatten)]
     pub answer: QuestionAnswer,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+}
+
+impl AnswerParams {
+    pub fn new(thread_id: ThreadId, question_id: QuestionId, answer: QuestionAnswer) -> Self {
+        Self { thread_id, question_id, answer, attachments: vec![] }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -122,8 +157,9 @@ pub struct AskParams {
     /// What to choose from. None makes a question to answer in words.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub multiple: bool,
+    /// A boolean. Anything else is refused with the other limits of a card.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub multiple: Value,
     #[serde(default, skip_serializing_if = "none")]
     pub open: Option<String>,
     /// Makes the card of a decision, which only a mochi has.

@@ -191,6 +191,7 @@ async fn recover(ctx: Ctx, asked: &ActParams) -> Result<Option<String>> {
     worktrees::recover(ctx, RecoverParams { thread_id, action, project_id }).await?;
     let thread = app.read(|view| view.get::<Thread>(thread_id))?;
     Ok(match action {
+        FolderAction::Unknown => None,
         _ if thread.folder_gone.is_some() => None,
         FolderAction::Check => Some("Folder found again".into()),
         FolderAction::Folder | FolderAction::Worktree => {
@@ -212,7 +213,7 @@ pub fn answer(tx: &mut Tx, asked: AnswerParams) -> Result<Done> {
         refuse!("resident.answer.questionId: {} is not a pending question of {}", asked.question_id, thread.id);
     };
     let is_skipped = asked.skip == Some(true);
-    let given = QuestionAnswer { option_ids: asked.option_ids, text: asked.text, value: None };
+    let given = QuestionAnswer { option_ids: asked.option_ids, text: asked.text, ..QuestionAnswer::default() };
     let done = asks::answer(tx, question.id, (!is_skipped).then_some(given))?;
     desk::follow(tx, mochi.profile.id, thread.id, Origin::Touched)?;
     let what = if is_skipped { "Question skipped" } else { "Question answered" };

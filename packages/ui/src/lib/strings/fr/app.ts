@@ -8,6 +8,7 @@ export const fr: Translation = {
     channelDevTitle: 'Le canal dev, sur son propre répertoire de données',
     loading: 'Démarrage',
     compacting: "Libération d'espace disque dans l'historique. Cela n'arrive qu'une fois et peut prendre quelques minutes.",
+    importing: "Reprise de vos conversations par la nouvelle version. Cela n'arrive qu'une fois et peut prendre quelques minutes.",
     noEndpointTitle: 'Aucun cœur à joindre',
     noEndpointBody:
       "Sur l'une de vos machines, ouvrez Réglages, Machines et mises à jour, Ajouter un appareil, puis scannez ou tapez son code ici.",

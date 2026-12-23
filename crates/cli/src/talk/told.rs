@@ -2,8 +2,8 @@
 
 use crate::boite::word;
 use api::{
-    ThreadId, Time,
-    letters::{Address, Letter, LetterStatus},
+    Time,
+    letters::{Address, End, Letter, LetterStatus},
     talk::{Contact, Relation, Seen},
     threads::ThreadStatus,
 };
@@ -106,11 +106,11 @@ pub fn letter(Seen { letter, relation: is }: &Seen, own: &Address) -> String {
         let machine = (from.core_id != own.core_id).then(|| format!("on {}", from.machine));
         let contact = letter.contact.as_ref().map(|contact| format!("contact {}, not your user", contact.name));
         let facts = [from.project.clone(), machine, contact, is.map(relation).map(Into::into)];
-        ("<-", ("from", from.thread_id, &from.title, facts.into_iter().flatten().collect::<Vec<_>>()))
+        ("<-", ("from", &from.thread_id, &from.title, facts.into_iter().flatten().collect::<Vec<_>>()))
     } else {
-        ("->", ("to", to.thread_id, &letter.to_title, is.map(relation).map(Into::into).into_iter().collect()))
+        ("->", ("to", &to.thread_id, &letter.to_title, is.map(relation).map(Into::into).into_iter().collect()))
     };
-    let (side, thread, title, facts): (&str, ThreadId, &String, Vec<String>) = other;
+    let (side, thread, title, facts): (&str, &End, &String, Vec<String>) = other;
     let facts = if facts.is_empty() { String::new() } else { format!(" ({})", facts.join(", ")) };
     let state = match (letter.status, &letter.error) {
         (LetterStatus::Delivered | LetterStatus::Received, _) => String::new(),

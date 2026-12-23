@@ -49,7 +49,7 @@ fn decision(args: &Args, lines: &[String]) -> Result<Option<DecisionAsk>> {
         );
     }
     let not_done = not_done.into();
-    Ok(Some(DecisionAsk { lines: lines.to_vec(), not_done, review: review.map(reviewed).transpose()? }))
+    Ok(Some(DecisionAsk { lines: lines.to_vec(), not_done, review: review.map(reviewed).transpose()?, mail: None }))
 }
 
 fn reviewed(what: &str) -> Result<Surface> {

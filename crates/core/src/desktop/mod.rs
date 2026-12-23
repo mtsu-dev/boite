@@ -219,7 +219,7 @@ async fn open(app: &'static App, thread: ThreadId, size: (u32, u32)) -> Result<D
 
 fn active(db: &Db, thread: ThreadId) -> Result<()> {
     if db.get::<Thread>(thread)?.archived {
-        refuse!("This conversation is archived. Restore it to use its desktop.");
+        refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Restore it to use its desktop.");
     }
     Ok(())
 }

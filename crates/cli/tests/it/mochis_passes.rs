@@ -2,17 +2,17 @@
 
 use crate::{
     brain,
-    core::{Core, Folder, words},
+    core::{Core, Folder, sh, words},
     mochis::{back_later, born, count, missed, routine, snapshot, until, woken},
     team::alone,
 };
 use api::{
     MochiId,
     brain::Configure,
-    mochis::{GetBrain, PassStatus, Save, Snapshot, Who},
+    mochis::{GetBrain, NewSession, PassStatus, Save, Snapshot, Who},
     notebooks::{ListTidies, Note, TidyStatus, UndoTidy},
     routines::{Checkpoints, Noticed, Outcome, Routine, Run, Save as SaveRoutine},
-    threads::{Thread, ThreadParams},
+    threads::Thread,
     turns::{Finished, Operation},
 };
 use serde_json::{Value, json};
@@ -20,9 +20,9 @@ use std::fs;
 
 /// A script that the agent of a pass runs, and that waits for the file `go`.
 fn script(folder: &Folder, commands: &str) -> String {
-    let (path, place) = (folder.path().join("look.sh"), folder.path().display());
+    let (path, place) = (folder.path().join("look.sh"), sh(folder.path()));
     let waits = "while [ ! -e go ]; do sleep 0.02; done; rm go";
-    fs::write(&path, format!("cd {place}\n{commands}\n{waits}\n")).unwrap();
+    fs::write(&path, format!("cd '{place}'\n{commands}\n{waits}\n")).unwrap();
     format!("/run sh {}", path.display())
 }
 
@@ -94,7 +94,7 @@ async fn a_routine_apart_tells_its_mochi_only_what_is_new() {
     );
 
     // The same again is no news. What it wrote in the folder of its mochi is undone, and told.
-    let wrote = script(&folder, &format!("echo I was here > '{}/MEMORY.md'", brain.path));
+    let wrote = script(&folder, &format!("echo I was here > '{}/MEMORY.md'", sh(brain.path.as_ref())));
     go(&folder);
     let mut core = back_later(core, &folder, &missed(&tray)).await;
     core.subscribe(thread).await;
@@ -186,7 +186,7 @@ async fn a_brief_is_prepared_apart_and_said_by_the_mochi() {
     core.finished(turn).await;
     core.ask::<api::threads::MarkRead>(json!({ "threadId": thread })).await;
 
-    core.call::<api::threads::Unsubscribe>(ThreadParams { thread_id: thread }).await;
+    core.unsubscribe(thread).await;
     let brief = shown.routines.into_iter().find(|one| one.builtin.is_some()).unwrap();
     let change = json!({ "id": brief.id, "expectedRevision": brief.revision, "value": { "prompt": "/say Priority: today\n/say The ink, then the toner." } });
     core.ask::<SaveRoutine>(change).await;
@@ -320,5 +320,29 @@ async fn a_night_puts_its_memory_in_order_and_can_be_undone() {
     assert!(said.contains(restored) && said.contains("\"undone\":\"20"), "{said}");
     assert_eq!(memory(&path), "# Printer\n- It is grey.\n- The ink is low.\n");
     assert_eq!((fs::read_to_string(format!("{path}/OPEN.md")).unwrap(), archive()), (old.into(), String::new()));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_mochi_that_is_put_away_at_birth_introduces_itself_later() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let other = core.thread(&folder).await;
+    let value = json!({ "name": "Ink", "instructions": "/slow 0", "status": "paused", "selection": {
+        "providerId": other.provider_id, "accountId": other.account_id, "model": other.model, "permissionMode": "default" } });
+    let born = core.ask::<Save>(json!({ "value": value })).await;
+    let thread = snapshot(&core).await.sessions[0].thread_id;
+    core.ask::<NewSession>(json!({ "agentId": born.id, "note": "Next: the changelog." })).await;
+    let shown = core.open(thread).await;
+    assert_eq!(shown["turns"], json!([]), "it was told to introduce itself");
+    assert_eq!(
+        shown["messages"][0]["parts"][0]["newConversation"],
+        json!({ "by": "user", "note": "Next: the changelog." })
+    );
+
+    let awake = json!({ "id": born.id, "expectedRevision": born.revision, "value": { "status": "active" } });
+    core.ask::<Save>(awake).await;
+    let (_, told) = woken(&mut core, thread, Operation::Event).await;
+    assert!(told.starts_with("You were just created."), "{told}");
     core.stop().await;
 }

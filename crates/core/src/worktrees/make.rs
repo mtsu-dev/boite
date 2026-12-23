@@ -1,25 +1,16 @@
-//! Worktrees that are made: where, on which branch, from which commit. And made again, when a conversation finds its
-//! folder gone.
+//! Worktrees that are made: where, on which branch, from which commit.
 
 use crate::{
     App,
-    error::{Error, Result, refuse},
-    files,
+    error::{Result, refuse},
     git::Git,
-    moves, projects,
     router::Ctx,
     settings::settings,
     store::{Db, Tx},
     team::far,
-    threads, token, words,
+    token, words,
 };
-use api::{
-    Json, ThreadId, TurnId,
-    projects::Project,
-    settings::WorktreeStorage,
-    threads::Thread,
-    worktrees::{FolderAction, FolderGone, RecoverParams, Start},
-};
+use api::{projects::Project, settings::WorktreeStorage, threads::Thread, worktrees::Start};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -29,7 +20,7 @@ use tokio::fs;
 use super::CHECKOUT;
 
 /// A conversation starts within this, whatever its remote does.
-const REMOTE: Duration = Duration::from_millis(2500);
+pub(super) const REMOTE: Duration = Duration::from_millis(2500);
 /// The longest branch name a person may choose.
 const LONGEST: usize = 48;
 
@@ -180,16 +171,14 @@ pub async fn head(app: &'static App, project: &Project, folder: &str) -> Result<
     commit(&Git::at(folder), "HEAD").await
 }
 
-async fn commit(git: &Git, name: &str) -> Result<Option<String>> {
+pub(super) async fn commit(git: &Git, name: &str) -> Result<Option<String>> {
     git.ask(["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")]).await
 }
 
 /// The commit a new worktree starts from: what the default branch of the remote is now, or what is known of it here.
 async fn newest(git: &Git) -> Result<Start> {
-    let remotes = git.line(["remote"]).await?;
-    let mut remotes = remotes.lines();
-    let first = remotes.next();
-    let remote = if remotes.clone().any(|remote| remote == "origin") { Some("origin") } else { first };
+    let remote = first_remote(git).await?;
+    let remote = remote.as_deref();
     if let Some(remote) = remote
         && let Ok(Some(commit)) = fetched(&git.clone().within(REMOTE), remote).await
     {
@@ -199,6 +188,17 @@ async fn newest(git: &Git) -> Result<Start> {
         refuse!("This repository has no commit yet: a worktree starts from one.");
     };
     Ok(Start { commit, fallback: remote.map(|_| name), diverged: None })
+}
+
+/// The remote that counts: `origin`, or the first when none is called that.
+pub(super) async fn first_remote(git: &Git) -> Result<Option<String>> {
+    let remotes = git.line(["remote"]).await?;
+    let origin = remotes.lines().find(|remote| *remote == "origin");
+    Ok(origin.or(remotes.lines().next()).map(String::from))
+}
+
+pub(super) async fn is_repository(project: &Project) -> bool {
+    project.kind.is_none() && Git::at(&project.path).is_repository().await.unwrap_or_default()
 }
 
 async fn fetched(git: &Git, remote: &str) -> Result<Option<String>> {
@@ -241,50 +241,25 @@ pub async fn default_branch(git: &Git, remote: Option<&str>) -> Result<Option<(S
     Ok(None)
 }
 
-/// The conversation a turn begins in, with its folder there: a worktree that went comes back from its branch.
-pub async fn ready(app: &'static App, thread: ThreadId, turn: Option<TurnId>) -> Result<Thread> {
-    let thread = app.read(|view| view.get::<Thread>(thread))?;
-    let there = fs::metadata(&thread.cwd).await.is_ok_and(|found| found.is_dir());
-    if there && thread.folder_gone.is_none() && thread.worktree_removed.is_none() {
-        return Ok(thread);
-    }
-    let project = app.read(|view| thread.project_id.map(|project| view.get::<Project>(project)).transpose())?;
-    let back = if there { Some(None) } else { back(app, project.as_ref(), &thread).await? };
-    let Some(start) = back else {
-        let worktree = match &project {
-            Some(project) => Git::at(&project.path).is_repository().await.unwrap_or_default(),
-            None => false,
-        };
-        let (path, branch) = (thread.cwd.clone(), thread.branch.clone());
-        app.write(|tx| {
-            let gone = FolderGone { path, at: tx.now, turn_id: turn, branch, worktree };
-            threads::edit(tx, thread.id, |thread| thread.folder_gone = Some(gone))
-        })?;
-        refuse!("{}", files::gone(Path::new(&thread.cwd)));
-    };
-    app.write(|tx| {
-        tx.edit(thread.id, |thread: &mut Thread| {
-            if let Some(commit) = start {
-                thread.worktree_start = Some(Start { commit, fallback: None, diverged: None });
-            }
-            thread.folder_gone = None;
-            thread.worktree_removed = None;
-        })
-    })
-}
-
 /// Where a new branch of a subagent starts, at its first turn or after one that left nothing: with what its parent has
-/// now, or what the project has here if that works on another machine.
+/// now, or what the project has here if that works in another one or on another machine.
 fn base(db: &Db, project: &Project, thread: &Thread) -> Result<Option<String>> {
     Ok(match thread.parent_thread_id {
-        Some(parent) => Some(db.get::<Thread>(parent)?.cwd),
+        Some(parent) => {
+            let parent = db.get::<Thread>(parent)?;
+            Some(if parent.project_id == thread.project_id { parent.cwd } else { project.path.clone() })
+        }
         None => far::guest(db, thread.id)?.map(|_| project.path.clone()),
     })
 }
 
 /// Checks the branch of a conversation out where its worktree was, or is to be. Gives the commit it starts from when the
 /// branch is new, and `None` when it cannot.
-async fn back(app: &'static App, project: Option<&Project>, thread: &Thread) -> Result<Option<Option<String>>> {
+pub(super) async fn back(
+    app: &'static App,
+    project: Option<&Project>,
+    thread: &Thread,
+) -> Result<Option<Option<String>>> {
     let (Some(project), Some(branch)) = (project, &thread.branch) else { return Ok(None) };
     let git = Git::at(&project.path).within(CHECKOUT);
     let exists = matches!(commit(&git, &format!("refs/heads/{branch}")).await, Ok(Some(_)));
@@ -306,42 +281,6 @@ async fn back(app: &'static App, project: Option<&Project>, thread: &Thread) -> 
     let _alone = app.repositories.lock(PathBuf::from(&project.path)).await;
     let made = git.ask(args).await?.is_some();
     Ok(made.then_some(start))
-}
-
-/// A person says where a conversation whose folder is gone works from now on.
-pub async fn recover(ctx: Ctx, asked: RecoverParams) -> Result<Json<Thread>> {
-    let RecoverParams { thread_id, action, project_id } = asked;
-    if action == FolderAction::Check {
-        ready(ctx.app, thread_id, None).await?;
-        return ctx.app.write(|tx| threads::edit(tx, thread_id, |_| {}));
-    }
-    let (thread, project) = ctx.app.read(|view| {
-        let thread = view.get::<Thread>(thread_id)?;
-        let project = project_id.or(thread.project_id).ok_or_else(|| Error::missing("project of", thread_id))?;
-        Ok((thread, view.get::<Project>(project)?))
-    })?;
-    if thread.folder_gone.is_none() {
-        refuse!("The folder of this conversation is not gone.");
-    }
-    moves::refuse_locked(&thread)?;
-    let settle = |tx: &mut Tx, cwd: String, own: Option<&Made>| {
-        threads::edit(tx, thread_id, |thread| {
-            thread.project_id = Some(project.id);
-            thread.cwd = cwd;
-            thread.branch = own.map(|made| made.branch.clone());
-            thread.worktree_start = own.map(|made| made.start.clone());
-            (thread.folder_gone, thread.worktree_removed) = (None, None);
-            // An agent finds its session by the folder it ran in.
-            (thread.session_id, thread.session_resume_at) = (None, None);
-            thread.session_generation += 1;
-        })
-    };
-    if action == FolderAction::Worktree {
-        let new = New { title: Some(thread.title), ..New::default() };
-        return add(ctx, &project, new, |tx, made| settle(tx, made.path.clone(), Some(made))).await;
-    }
-    let cwd = projects::folder_of(&project)?;
-    ctx.app.write(|tx| settle(tx, cwd, None))
 }
 
 #[cfg(test)]

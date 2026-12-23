@@ -249,7 +249,7 @@ async fn an_agent_asks_for_a_setting_and_a_person_decides() {
     assert!(matches!(&windows.setting, Some(SettingAsk::Change { sensitive: true, .. })), "{windows:?}");
     let answer = |question: &Question, id: &str| {
         let answer = QuestionAnswer { option_ids: vec![id.into()], ..QuestionAnswer::default() };
-        questions::AnswerParams { thread_id: thread, question_id: question.id, answer }
+        questions::AnswerParams::new(thread, question.id, answer)
     };
     assert!(core.client.call::<questions::Answer>(&answer(windows, "applied")).await.is_err(), "nothing was applied");
     core.call::<questions::Answer>(answer(windows, "refuse")).await;

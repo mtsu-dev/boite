@@ -12,7 +12,7 @@ pub fn outcome(error: Option<&str>, result: &Value, resets_at: Option<i64>) -> O
                        limit within three turns, three times in a row, so Boite does not resume it. Shrink the \
                        instruction files the agent loads (AGENTS.md, CLAUDE.md) or what it reads at once, or raise \
                        the token limit in Settings, Advanced, Automatic compaction, then write to the thread.";
-        return Outcome::Failed { why: Failure::Other, message: message.into() };
+        return Outcome::Failed { why: Failure::Full, message: message.into() };
     }
     if result["startup_failure_reason"] == "resume_target_not_found" {
         return Outcome::Failed { why: Failure::Lost, message: said };

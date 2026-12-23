@@ -36,7 +36,7 @@ impl Tab {
             Gesture::Pointer { action, at, buttons, .. } => self.point(*action, on(at), buttons == &Some(1)).await?,
             Gesture::Text { text } => {
                 if !self.main().call::<bool>("editable", &[]).await? {
-                    bail!("Tap a text field in the page first.");
+                    bail!("tap a text field in the page first");
                 }
                 self.session.order("Input.insertText", json!({ "text": text })).await?;
             }
@@ -50,17 +50,20 @@ impl Tab {
             Gesture::Scroll { x, y, at } => {
                 // Where the finger began, so that what scrolls there moves and not the page around it.
                 let (left, top) = on(at.as_ref().unwrap_or(&Point { x: 0.5, y: 0.5 }));
+                *self.scrolled.lock() = Some(tokio::time::Instant::now());
                 self.mouse("mouseWheel", left, top, json!({ "deltaX": x, "deltaY": y })).await?;
             }
             Gesture::Viewport { width, height, fit, follow } => {
                 // The panel of a viewer changes by itself. It does not undo what somebody chose.
-                if !(*follow && self.page().sizing == Sizing::Pinned) {
-                    self.resize(Some((*width, *height)), if *fit { Sizing::Fit } else { Sizing::Pinned }).await?;
+                if !(*follow == Some(true) && self.page().sizing == Sizing::Pinned) {
+                    self.resize(Some((*width, *height)), if fit.is_some() { Sizing::Fit } else { Sizing::Pinned })
+                        .await?;
                 }
             }
             Gesture::ResetViewport => self.resize(None, Sizing::Pinned).await?,
             Gesture::Navigate { url } => drop(self.leave_for(url).await?),
-            Gesture::History { direction } => self.travel(*direction).await?,
+            // A button of theirs that has nowhere to go says nothing.
+            Gesture::History { direction } => drop(self.travel(*direction).await),
             Gesture::Reload => self.travel(Direction::Reload).await?,
         }
         Ok(None)
@@ -69,6 +72,11 @@ impl Tab {
     /// A person acts in the page now: its pictures come faster for a while.
     fn drive(&self) {
         self.driven.send_replace(Some(tokio::time::Instant::now()));
+    }
+
+    /// Whoever watches is to be shown the page again: what they see now is of before.
+    pub fn show_again(&self) {
+        self.page.send_modify(|page| page.shown += 1);
     }
 
     async fn drag(&self, from: (f64, f64), to: (f64, f64)) -> Result<()> {

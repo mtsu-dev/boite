@@ -5,12 +5,12 @@
 
 use super::{Claude, Turn, failure, hooks, models};
 use crate::{
-    Background, Event, Out, Outcome,
+    Background, Cached, Event, Out, Outcome,
     read::{list, string, words},
 };
 use api::{
     messages::{Document, Part, Tool, ToolStatus, Trigger},
-    threads::{BackgroundKind, Command, Phase},
+    threads::{BackgroundKind, BackgroundState, Command, Phase},
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
@@ -100,6 +100,14 @@ impl Claude {
             "informational" if line["prevent_continuation"] == true => out.event(hooks::end(words(&line["content"]))),
             "commands_changed" => commands(&line["commands"], out),
             "background_tasks_changed" => self.runs_beside(&line["tasks"], out),
+            "task_notification" => {
+                let state = match words(&line["status"]) {
+                    "completed" => BackgroundState::Completed,
+                    "failed" => BackgroundState::Error,
+                    _ => BackgroundState::Cancelled,
+                };
+                out.event(Event::Over { id: words(&line["task_id"]).into(), state });
+            }
             "task_started" => {
                 let (id, call) = (words(&line["task_id"]), string(&line["tool_use_id"]));
                 if let Some(task) = self.background.iter_mut().find(|task| task.id == id && task.tool_id != call) {
@@ -163,6 +171,7 @@ impl Claude {
                 let usage = &message["usage"];
                 let fields = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"];
                 self.fills(fields.iter().filter_map(|field| usage[field].as_u64()).sum(), out);
+                caches(usage, out);
             }
             "content_block_start" if event["content_block"]["type"] == "tool_use" => {
                 let block = &event["content_block"];
@@ -300,6 +309,17 @@ fn add(usage: &mut Usage, line: &Value) {
     let short = line["usage"]["cache_creation"]["ephemeral_5m_input_tokens"].as_u64().unwrap_or_default();
     if written > short {
         *usage.cache_write_hour_tokens.get_or_insert_default() += written - short;
+    }
+}
+
+/// What a request left in the cache. The end of a conversation, which the next one needs most, is kept the least.
+fn caches(usage: &Value, out: &mut Out) {
+    let wrote = |field: &str| usage["cache_creation"][field].as_u64().is_some_and(|tokens| tokens > 0);
+    let kept = [("ephemeral_5m_input_tokens", 300), ("ephemeral_1h_input_tokens", 3600)];
+    let kept = kept.into_iter().find(|(field, _)| wrote(field));
+    let read = usage["cache_read_input_tokens"].as_u64().is_some_and(|tokens| tokens > 0);
+    if kept.is_some() || read {
+        out.event(Event::Cached(kept.map(|(_, seconds)| Cached { seconds, most: None, reported: true })));
     }
 }
 

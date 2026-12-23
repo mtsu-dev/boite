@@ -3,10 +3,10 @@
 
 mod real;
 mod remote;
-mod site;
+pub mod site;
 
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, script},
     mochis::born,
     team::alone,
 };
@@ -44,13 +44,12 @@ done
 
 /// The program above, as a person sets it up.
 async fn notes(core: &Core, folder: &Folder) -> Server {
-    let script = folder.path().join("notes.sh");
-    fs::write(&script, PROGRAM).unwrap();
+    let program = script(&folder.path().join("notes"), PROGRAM);
     let log = folder.path().join("notes.log");
     save(
         core,
         json!({
-            "name": "Notes", "transport": "stdio", "command": "sh", "args": [script], "scope": "global",
+            "name": "Notes", "transport": "stdio", "command": program, "args": [], "scope": "global",
             "projectIds": [], "enabled": true,
             "env": { "LOG": log }, "secretEnv": { "KEY": KEY },
         }),
@@ -69,14 +68,14 @@ fn log(folder: &Folder) -> Vec<String> {
 }
 
 /// The test as the agent of a conversation, which has its token.
-struct Agent {
+pub struct Agent {
     url: String,
     token: String,
 }
 
 impl Agent {
     /// The turn stays open, with a question that nobody answers.
-    async fn new(core: &mut Core, thread: ThreadId) -> Self {
+    pub async fn new(core: &mut Core, thread: ThreadId) -> Self {
         core.prompt(thread, "/run printenv BOITE_AGENT_TOKEN\n/ask ready?").await;
         core.hear::<api::questions::Asked>(|asked| asked.0.thread_id == thread).await;
         Self { url: core.url.clone(), token: core.last_words(thread).await.trim().into() }
@@ -93,7 +92,7 @@ impl Agent {
     }
 
     /// What a tool says, or why it does not.
-    async fn call(&self, server: &str, tool: &str) -> Result<String, String> {
+    pub async fn call(&self, server: &str, tool: &str) -> Result<String, String> {
         let answer = self.ask(server, "tools/call", json!({ "name": tool, "arguments": { "title": "one" } })).await;
         let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
         match answer.get("error") {

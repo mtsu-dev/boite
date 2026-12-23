@@ -1,6 +1,7 @@
 //! `boite mochi`: what the agent of a mochi does with its memory, its routines and its desk. Each command answers with
 //! one line of JSON, which that agent reads whole.
 
+pub mod mail;
 pub mod open;
 pub mod triggers;
 

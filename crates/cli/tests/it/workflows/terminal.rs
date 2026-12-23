@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 /// What the agent of a conversation prints when it runs these commands.
 async fn typed(core: &mut Core, thread: ThreadId, lines: &[String]) -> String {
     let lines = lines.iter().map(|line| format!("workflow {line}"));
+    core.rests(thread).await;
     core.answer(thread, &commands(lines)).await
 }
 

@@ -7,7 +7,7 @@ use api::{
     letters::Letter,
     providers::Choice,
     team::{Child, Config, ModelChoice, Need, PauseOrigin, Team},
-    threads::{BackgroundWait, Interruption, Thread, ThreadStatus},
+    threads::{BackgroundWait, Thread, ThreadStatus},
     turns::TurnStatus,
     workflows::{Run, RunStatus},
 };
@@ -159,15 +159,10 @@ impl Row<'_> {
                 lines.push(format!("  waiting for: {} ({})", one_line(r#for, 200), elapsed(*since, now)));
             }
             Some(BackgroundWait::Interrupted { r#for, reason, .. }) => {
-                let why = match reason {
-                    Interruption::Cancelled => "the task was cancelled",
-                    Interruption::NoLongerReported => "its agent stopped reporting the task (its process ended)",
-                    Interruption::SessionEnded => "its agent process was ended",
-                    Interruption::CoreRestarted => "Boite or the PC restarted",
-                };
                 lines.push(format!(
-                    "  interrupted: {} ended without waking it ({why}); boite send {id} \"<instruction>\" resumes it",
-                    one_line(r#for, 200)
+                    "  interrupted: {} ended without waking it ({}); boite send {id} \"<instruction>\" resumes it",
+                    one_line(r#for, 200),
+                    reason.words()
                 ));
             }
             None => {}

@@ -8,10 +8,11 @@ use anyhow::Result;
 use api::{
     Time,
     agent::{
-        self, AgentUpdate, AppUpdate, DOMAINS, InboxRow, Limit, Machine, MachineKind, Reading, Route, StateParams,
-        Summary, Task, Updates, Version,
+        AgentStands, AppUpdate, Domain, InboxRow, Kind, Limit, Machine, Reading, Section, State, StateParams, Summary,
+        Task, Updates, Version, Way,
     },
 };
+use serde::Deserialize;
 use serde_json::json;
 
 const USAGE: &str =
@@ -19,15 +20,14 @@ const USAGE: &str =
 
 pub async fn state(boite: Boite) -> Result<Said> {
     let words = &boite.args.words;
-    let domain = words.first().map_or("summary", String::as_str);
-    if domain == "settings" && words.len() <= 2 {
+    let wanted = words.first().map_or("summary", String::as_str);
+    if wanted == "settings" && words.len() <= 2 {
         return settings::explained(&boite, words.get(1).map(String::as_str)).await;
     }
-    if !DOMAINS.split(", ").any(|known| known == domain) || words.len() > 1 {
+    let Some(domain) = Domain::deserialize(json!(wanted)).ok().filter(|_| words.len() <= 1) else {
         usage!("{USAGE}");
-    }
-    let asked = StateParams { thread_id: boite.thread, domain: domain.into() };
-    let reading = boite.call::<agent::State>(asked).await?;
+    };
+    let reading = boite.call::<State>(StateParams { thread_id: boite.thread, domain }).await?;
     let mut value = json!(reading);
     match &reading {
         Reading::Inbox { .. } => value["scope"] = json!("local"),
@@ -83,7 +83,7 @@ fn after(before: &str, text: Option<&String>, end: &str) -> String {
 fn version_lines(Version { version, channel, track, platform, arch, build, bun }: &Version) -> Vec<String> {
     vec![
         format!("version: {version}"),
-        format!("channel: {channel}{}", after(" (updates: ", track.as_ref(), ")")),
+        format!("channel: {channel}{}", after(" (updates: ", track.as_ref().map(word).as_ref(), ")")),
         format!("platform: {platform} {arch}"),
         format!("build: {build}{}", after(", Bun ", bun.as_ref(), "")),
     ]
@@ -109,12 +109,12 @@ fn limit(limit: &Limit) -> String {
 
 fn machine(it: &Machine) -> String {
     let (name, version) = (json!(it.name), after(", ", it.version.as_ref(), ""));
-    if it.kind == MachineKind::Device {
+    if it.kind == Kind::Device {
         let is_here = it.current == Some(true);
         let seen = if is_here { "connected now".into() } else { format!("last seen {}", when(it.last_seen_at)) };
         return format!("device {name}: {seen}{version}");
     }
-    let stands = match (it.is_self, it.reached) {
+    let stands = match (it.own, it.reached) {
         (true, _) => "this machine, online",
         (false, Some(true)) => "answered since this core started",
         (false, _) => "has not answered since this core started",
@@ -125,7 +125,7 @@ fn machine(it: &Machine) -> String {
 fn update_lines(Updates { version, channel, server, desktop, agents }: &Updates) -> Vec<String> {
     let app = |name: &str, update: &Option<AppUpdate>| {
         update.as_ref().map(|AppUpdate { phase, version, error }| {
-            format!("{name}: {phase}{}{}", after(" ", version.as_ref(), ""), after(" [", error.as_ref(), "]"))
+            format!("{name}: {}{}{}", word(phase), after(" ", version.as_ref(), ""), after(" [", error.as_ref(), "]"))
         })
     };
     let mut lines = vec![format!("version: {version} ({channel})")];
@@ -135,7 +135,7 @@ fn update_lines(Updates { version, channel, server, desktop, agents }: &Updates)
         lines.push("agents: none installed".into());
     }
     lines.extend(agents.iter().map(
-        |AgentUpdate { provider, route, installed, available, offered, state, error, .. }| {
+        |AgentStands { provider, route, installed, available, offered, state, error, .. }| {
             let offer = if *offered { after(" -> ", available.as_ref(), " available") } else { String::new() };
             let installed = installed.as_deref().unwrap_or("unknown");
             format!(
@@ -154,8 +154,8 @@ fn event(row: &InboxRow) -> String {
         "{}{} {}: {}, {}{} ({})",
         if row.nested { "  under the row above: " } else { "" },
         row.thread_id,
-        if row.section == "needs" { "needs you" } else { "update" },
-        row.kind,
+        if row.section == Section::Needs { "needs you" } else { "update" },
+        word(&row.kind),
         json!(row.title),
         after(" in ", row.project.as_ref(), ""),
         when(Some(row.at)),
@@ -174,12 +174,12 @@ fn task(task: &Task) -> String {
     )
 }
 
-fn route_lines(Route { gateway, providers }: &Route) -> Vec<String> {
+fn route_lines(Way { gateway, providers }: &Way) -> Vec<String> {
     let way = gateway.as_ref().map_or_else(
         || "route: no subscription gateway; every agent reaches its provider directly".into(),
         |it| {
             let state = if it.enabled { "in use" } else { "configured, off" };
-            format!("route: {} {state} ({}, {})", it.name, it.mode, it.origin)
+            format!("route: {} {state} ({}, {})", it.name, word(&it.mode), it.origin)
         },
     );
     let served: Vec<_> = providers.iter().filter(|it| it.via_gateway).map(|it| &*it.id).collect();
