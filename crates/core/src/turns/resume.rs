@@ -7,7 +7,7 @@ use super::{
     add,
     after::{Cause, go_on_after},
     alone::labelled,
-    begin::can_run,
+    begin::{can_run, is_held},
     check,
     ends::{self, Again, End, can_resume},
     last, left, limited, made, new_turn, opening, pump, remember, run, say, stop, switched, tell,
@@ -34,6 +34,9 @@ use std::time::Duration;
 
 /// How long to leave a provider that has no room, one try after the other.
 const NO_ROOM: [Duration; 3] = [Duration::from_secs(30), Duration::from_secs(120), Duration::from_secs(300)];
+
+/// How long to leave an agent that is being changed.
+const HELD: Duration = Duration::from_secs(15);
 
 /// The same for one that did not even start.
 const START: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(1)];
@@ -211,6 +214,10 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let Some(retry) = thread.retry.clone() else { return Ok(()) };
     let turn = tx.get::<Turn>(retry.turn_id)?;
     let is_limit = retry.kind == RetryKind::UsageLimit;
+    if is_limit && is_held(tx, &thread)? {
+        // A turn that waits is not asked again whether it still may: its plan, the settings and its agent can change.
+        return timers::set(tx, &Timer::Retry(thread.id), tx.now + HELD);
+    }
     if is_limit && limited::still_waits(tx, &thread, &turn)? {
         return Ok(());
     }
