@@ -134,6 +134,64 @@ async fn what_only_a_worktree_has_is_not_lost_with_it() {
 }
 
 #[tokio::test]
+async fn a_file_that_the_repository_lost_stays_in_its_worktree() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let core = Core::start(&folder).await;
+    let [thread] = &on_branches(&core, &path, ["last"]).await;
+    let file = Path::new(&thread.cwd).join("src/main.rs");
+    let words = fs::read_to_string(&file).unwrap();
+    let object = git(&path, &["rev-parse", "HEAD:src/main.rs"]);
+    let object = path.join(".git/objects").join(&object[..2]).join(&object[2..]);
+    archive(&core, thread.id).await;
+    long_ago(&folder);
+
+    fs::remove_file(&object).unwrap();
+    let gone = weighed(&core, true, &thread.cwd).await;
+    assert_eq!(gone.action, Action::Keep, "{gone:?}");
+    assert!(gone.reason.contains("no longer has src/main.rs"), "{gone:?}");
+    // Git only says so of the second one, and ends well.
+    let other = git(&path, &["hash-object", "-w", ".git/config"]);
+    let other = path.join(".git/objects").join(&other[..2]).join(&other[2..]);
+    for held in [vec![], fs::read(other).unwrap()] {
+        fs::write(&object, held).unwrap();
+        let damaged = weighed(&core, true, &thread.cwd).await;
+        assert_eq!(damaged.action, Action::Keep, "{damaged:?}");
+    }
+    assert_eq!(fs::read_to_string(&file).unwrap(), words);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_a_filter_takes_from_a_file_is_kept() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    git(&path, &["config", "filter.first.clean", "head -n 1"]);
+    git(&path, &["config", "filter.first.smudge", "cat"]);
+    write(&path, ".gitattributes", "*.nb filter=first\n");
+    write(&path, "run.nb", "words\n");
+    write(&path, "same.nb", "words\n");
+    git(&path, &["add", "."]);
+    git(&path, &["commit", "-q", "-m", "notebooks"]);
+    let core = Core::start(&folder).await;
+    let [thread] = &on_branches(&core, &path, ["ran"]).await;
+    write(Path::new(&thread.cwd), "run.nb", "words\nwhat it printed\n");
+    git(Path::new(&thread.cwd), &["add", "."]);
+    assert_eq!(git(Path::new(&thread.cwd), &["status", "--porcelain"]), "");
+    archive(&core, thread.id).await;
+    long_ago(&folder);
+
+    let item = weighed(&core, true, &thread.cwd).await;
+    assert_eq!(item.action, Action::Remove, "{item:?}");
+    let kept = core.call::<worktrees::Recoveries>(api::Empty {}).await;
+    let [kept] = &kept[..] else { panic!("{kept:?}") };
+    let saved = Path::new(&kept.recovery_path);
+    assert_eq!(fs::read_to_string(saved.join("run.nb")).unwrap(), "words\nwhat it printed\n");
+    assert_eq!((&kept.path, fs::read_dir(saved).unwrap().count()), (&thread.cwd, 1));
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn an_idle_conversation_gives_its_worktree_up_and_has_it_back() {
     let folder = Folder::new();
     let path = repository(&folder);
