@@ -31,6 +31,8 @@ use tokio::task::spawn_blocking;
 
 /// The agents whose own login a person took out of Boite: it does not come back by itself.
 const REMOVED: &str = "accounts.removed";
+/// The accounts whose login their agent refused, whatever the files say, until something shows that it works again.
+const REFUSED: &str = "accounts.refused";
 
 impl Row for Account {
     const TABLE: &'static str = "accounts";
@@ -57,16 +59,7 @@ pub fn routes(routes: &mut Routes) {
         let label = checked(&label)?;
         tx.edit(account_id, |account: &mut Account| account.label = label)
     });
-    routes.write::<accounts::Check>(|tx, CheckParams { account_id, refresh }| {
-        let account = tx.get::<Account>(account_id)?;
-        let status = standing(tx, &*tx.app.providers.get(&account.provider_id)?, account.isolation_dir.as_deref())?;
-        // The files do not know that the agent refused what is in them.
-        let refused = account.status == AccountStatus::Unauthenticated && status == AccountStatus::Ok && !refresh;
-        if refused || status == account.status {
-            return Ok(account);
-        }
-        tx.edit(account_id, |account: &mut Account| account.status = status)
-    });
+    routes.write::<accounts::Check>(|tx, CheckParams { account_id, refresh }| look(tx, account_id, refresh));
     routes.call::<accounts::Remove, _>(remove);
     logins::routes(routes);
 }
@@ -223,10 +216,39 @@ pub fn first_choice<'a>(accounts: impl IntoIterator<Item = &'a Account>) -> Opti
     usable.min_by_key(|account| (account.status != AccountStatus::Ok, account.isolation_dir.is_some()))
 }
 
-/// What an agent just found out about the sign-in of its account, whatever the files say.
+/// Reads the login of an account again. Its files do not know that the agent refused what is in them: only somebody who
+/// asks for it to be tried `anew` makes that forgotten.
+fn look(tx: &mut Tx, id: AccountId, anew: bool) -> Result<Account> {
+    let account = tx.get::<Account>(id)?;
+    if anew || !tx.document::<BTreeSet<AccountId>>(REFUSED)?.contains(&id) {
+        let provider = tx.app.providers.get(&account.provider_id)?;
+        let status = standing(tx, &provider, account.isolation_dir.as_deref())?;
+        set_status(tx, id, status)?;
+    }
+    tx.get(id)
+}
+
+/// What is known now of the login of an account.
 pub fn set_status(tx: &mut Tx, id: AccountId, status: AccountStatus) -> Result<()> {
     if tx.find::<Account>(id)?.is_some_and(|account| account.status != status) {
         tx.edit(id, |account: &mut Account| account.status = status)?;
+        forget_refusal(tx, id)?;
+    }
+    Ok(())
+}
+
+/// An agent refused the login of its account.
+pub fn signed_out(tx: &mut Tx, id: AccountId) -> Result<()> {
+    set_status(tx, id, AccountStatus::Unauthenticated)?;
+    let mut refused: BTreeSet<AccountId> = tx.document(REFUSED)?;
+    refused.insert(id);
+    tx.put_document(REFUSED, &refused)
+}
+
+fn forget_refusal(tx: &mut Tx, id: AccountId) -> Result<()> {
+    let mut refused: BTreeSet<AccountId> = tx.document(REFUSED)?;
+    if refused.remove(&id) {
+        tx.put_document(REFUSED, &refused)?;
     }
     Ok(())
 }
@@ -252,6 +274,7 @@ async fn remove(ctx: Ctx, Named { account_id }: Named) -> Result<Done> {
                 tx.put_document(REMOVED, &removed)?;
             }
             tx.remove::<Account>(account_id)?;
+            forget_refusal(tx, account_id)?;
             limits::forget(tx, account_id, true)?;
             models::forget(tx, account_id)?;
             tx.emit(&Removed { account_id });
