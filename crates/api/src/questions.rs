@@ -5,7 +5,7 @@ use crate::{
     Audience::Everyone,
     DEVICE, Done, QuestionId, ThreadId, Time, TurnId,
     call::{events, methods},
-    mochi_settings, none,
+    is_false, mochi_settings, none,
     panel::Surface,
     settings::SettingAsk,
     threads::AboutParams,
@@ -122,7 +122,7 @@ pub struct AskParams {
     /// What to choose from. None makes a question to answer in words.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub multiple: bool,
     #[serde(default, skip_serializing_if = "none")]
     pub open: Option<String>,

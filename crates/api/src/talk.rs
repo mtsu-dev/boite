@@ -158,10 +158,13 @@ pub struct Contact {
     pub mode: Mode,
     #[serde(default, skip_serializing_if = "none")]
     pub project: Option<String>,
-    /// Who answers in it, and on which model.
+    /// Who answers in it, and on which model. Empty, as the times are missing, for one of a contact that was only heard
+    /// of.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub agent: String,
     pub branch: Option<String>,
-    pub active_at: Time,
+    #[serde(default, skip_serializing_if = "none")]
+    pub active_at: Option<Time>,
     pub last_completed_at: Option<Time>,
     /// A letter brings the project back.
     #[serde(default)]

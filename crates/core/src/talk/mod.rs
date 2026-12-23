@@ -18,7 +18,7 @@ pub use send::post;
 pub use wait::{Waiting, is_awaited};
 
 use crate::{
-    App, Caller,
+    App,
     agent::started_by,
     error::{Result, refuse},
     letters, mochis,
@@ -45,16 +45,16 @@ const HOUR: Duration = Duration::from_secs(60 * 60);
 const SHOWN: u32 = 100;
 
 pub fn routes(routes: &mut Routes) {
-    routes.read::<Get>(|view, ThreadParams { thread_id }| Ok(told(view.app, view.caller, talk(view, thread_id)?)));
+    routes.read::<Get>(|view, ThreadParams { thread_id }| Ok(told(view.app, talk(view, thread_id)?)));
     routes.write::<Configure>(configure);
     routes.call::<ListContacts, _>(abroad::directory);
     routes.read::<ListArchived>(directory::archived);
     routes.write::<Unarchive>(directory::unarchive);
     routes.call::<Search, _>(abroad::search);
     routes.call::<Read, _>(abroad::read);
-    routes.write::<Send>(send::send);
+    routes.write::<Send>(|tx, asked| send::send(tx, asked).map(|letter| signed(tx.app, letter)));
     routes.call::<Wait, _>(wait::wait);
-    routes.write::<MergeBack>(send::merge_back);
+    routes.write::<MergeBack>(|tx, asked| send::merge_back(tx, asked).map(|letter| signed(tx.app, letter)));
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -106,7 +106,7 @@ fn configure(tx: &mut Tx, ConfigureParams { thread_id, config }: ConfigureParams
         }
     }
     crate::turns::read_letters(tx, thread_id)?;
-    Ok(told(tx.app, tx.caller, talk(tx, thread_id)?))
+    Ok(told(tx.app, talk(tx, thread_id)?))
 }
 
 /// A person stopped its agent: letters do not wake it before that person writes again.
@@ -236,16 +236,25 @@ fn talk(db: &Db, id: ThreadId) -> Result<Talk> {
     })
 }
 
-fn told(app: &App, caller: Caller, mut talk: Talk) -> Talk {
-    let ends = talk.messages.iter_mut().flat_map(|seen| [&mut seen.letter.from.core_id, &mut seen.letter.to.core_id]);
-    name_us(app, caller, ends.chain([&mut talk.own.core_id]));
-    talk
+fn told(app: &App, talk: Talk) -> Talk {
+    let sign = |seen: Seen| Seen { letter: signed(app, seen.letter), ..seen };
+    Talk {
+        own: Address { core_id: app.keys.id.clone(), ..talk.own },
+        messages: talk.messages.into_iter().map(sign).collect(),
+        ..talk
+    }
 }
 
-/// An app has several machines and knows each by its id. An agent has one, which it reads as [`HERE`].
-fn name_us<'a>(app: &App, caller: Caller, ids: impl Iterator<Item = &'a mut String>) {
-    if !caller.is_agent() {
-        ids.filter(|id| *id == HERE).for_each(|id| id.clone_from(&app.keys.id));
+fn signed(app: &App, mut letter: Letter) -> Letter {
+    name_us(app, &mut letter.from.core_id);
+    name_us(app, &mut letter.to.core_id);
+    letter
+}
+
+/// This core writes itself down as [`HERE`]. Whoever reads an address is given its id, which is good on every machine.
+fn name_us(app: &App, core_id: &mut String) {
+    if core_id == HERE {
+        core_id.clone_from(&app.keys.id);
     }
 }
 

@@ -107,12 +107,12 @@ pub fn ours(app: &App, contact: Contact) -> Contact {
     Contact { core_id: app.keys.id.clone(), machine: group::own_name(), title, ..contact }
 }
 
-pub async fn directory(Ctx { app, caller, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<Directory> {
+pub async fn directory(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<Directory> {
     let (mut agents, machines) =
         app.read(|view| Ok((directory::reachable(view, thread_id)?, reached(view, thread_id)?)))?;
     let (found, unavailable) = everywhere::<ask::Directory>(app, machines, Empty {}).await;
     agents.extend(found.into_iter().flat_map(|(from, all)| all.into_iter().map(move |one| theirs(&from, one))));
-    name_us(app, caller, agents.iter_mut().map(|agent| &mut agent.core_id));
+    agents.iter_mut().for_each(|agent| name_us(app, &mut agent.core_id));
     Ok(Directory { agents, unavailable })
 }
 
@@ -123,6 +123,7 @@ pub async fn search(Ctx { app, .. }: Ctx, SearchParams { thread_id, query }: Sea
         Ok((directory::find(view, reachable, &words)?, reached(view, thread_id)?))
     })?;
     let (found, unavailable) = everywhere::<ask::Search>(app, machines, Words { words }).await;
+    matches.iter_mut().for_each(|one| name_us(app, &mut one.contact.core_id));
     for (from, all) in found {
         matches.extend(all.into_iter().map(|one| Match { contact: theirs(&from, one.contact), ..one }));
     }
@@ -133,7 +134,9 @@ pub async fn read(Ctx { app, .. }: Ctx, asked: ReadParams) -> Result<Transcript>
     let ReadParams { thread_id, target, page } = asked;
     let target = address(app, target);
     if target.core_id == HERE {
-        return app.read(|view| read::read(view, thread_id, target.thread_id, &page));
+        let mut found = app.read(|view| read::read(view, thread_id, target.thread_id, &page))?;
+        name_us(app, &mut found.contact.core_id);
+        return Ok(found);
     }
     read::check(&page, false)?;
     let machine = app.read(|view| {

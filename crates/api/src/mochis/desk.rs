@@ -14,7 +14,9 @@ pub struct Watch {
     pub project_id: Option<String>,
     pub origin: Origin,
     pub since: Time,
-    pub created_at: Time,
+    /// Only of one of this machine.
+    #[serde(default, skip_serializing_if = "none")]
+    pub created_at: Option<Time>,
     pub state: WatchState,
     pub stalled_since: Option<Time>,
     pub last_activity_at: Time,

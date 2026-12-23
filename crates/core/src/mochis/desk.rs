@@ -199,7 +199,7 @@ pub fn shown(db: &Db, agent_id: MochiId, followed: Followed) -> Result<Watch> {
         project_id: thread.project_id.map(|id| id.to_string()),
         origin,
         since,
-        created_at: thread.created_at,
+        created_at: Some(thread.created_at),
         stalled_since,
         last_activity_at: thread.updated_at,
         question,

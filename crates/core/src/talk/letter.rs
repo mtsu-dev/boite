@@ -63,7 +63,7 @@ fn words(relation: Relation) -> &'static str {
         Relation::Started => "a thread you started; it reports to you",
         Relation::Parent => "your parent; it delegated your task",
         Relation::Child => "your subagent",
-        Relation::Resident => "the mochi this project is entrusted to",
+        Relation::Resident => "a personal mochi",
         Relation::Project => "same project",
         Relation::OtherProject => "another project on this machine",
         Relation::Machine => "another machine",

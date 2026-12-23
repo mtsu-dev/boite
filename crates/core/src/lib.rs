@@ -81,7 +81,7 @@ mod stirred;
 mod store;
 mod stub;
 mod talk;
-mod tasks;
+pub mod tasks;
 mod team;
 mod terminals;
 mod threads;
