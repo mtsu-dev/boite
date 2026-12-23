@@ -57,17 +57,40 @@ impl Program {
     }
 }
 
-/// What a launcher starts: `.name-version` beside it says which release, and the program is `name-bin-release`. An
-/// update replaces both, and leaves the launcher as it was. Any other program is the one that starts.
+/// The program that a launcher starts, which works as well without it. Any other program is the one that starts.
 pub fn behind(program: &str) -> String {
-    let started = || {
-        let launcher = Path::new(program);
-        let name = launcher.file_stem()?.to_str()?;
-        let release = fs::read_to_string(launcher.with_file_name(format!(".{name}-version"))).ok()?;
-        let started = format!("{name}-bin-{}{}", release.trim(), env::consts::EXE_SUFFIX);
-        Some(launcher.with_file_name(started)).filter(|started| started.is_file())
+    let launcher = Path::new(program);
+    let started = released(launcher).or_else(|| packed(launcher));
+    started.map_or_else(|| program.into(), |started| started.to_string_lossy().into_owned())
+}
+
+/// `.name-version` beside the launcher says which release, and the program is `name-bin-release`. An update replaces
+/// both, and leaves the launcher as it was.
+fn released(launcher: &Path) -> Option<PathBuf> {
+    let name = launcher.file_stem()?.to_str()?;
+    let release = fs::read_to_string(launcher.with_file_name(format!(".{name}-version"))).ok()?;
+    let started = format!("{name}-bin-{}{}", release.trim(), env::consts::EXE_SUFFIX);
+    Some(launcher.with_file_name(started)).filter(|started| started.is_file())
+}
+
+/// The package of Codex starts a Node that stays beside the program for as long as it runs. A `codex` that leads
+/// anywhere else is there for a reason of its own.
+fn packed(launcher: &Path) -> Option<PathBuf> {
+    let script = host::real(launcher).ok()?;
+    if launcher.file_name()? != "codex" || !script.ends_with("@openai/codex/bin/codex.js") {
+        return None;
+    }
+    let (system, target) = match env::consts::OS {
+        "linux" => ("linux", "unknown-linux-musl"),
+        "macos" => ("darwin", "apple-darwin"),
+        _ => return None,
     };
-    started().map_or_else(|| program.into(), |started| started.to_string_lossy().into_owned())
+    let processor = if env::consts::ARCH == "x86_64" { "x64" } else { "arm64" };
+    let program = format!("codex-{system}-{processor}/vendor/{}-{target}/bin/codex", env::consts::ARCH);
+    let package = script.parent()?.parent()?;
+    // npm has what is of one system inside the package, pnpm and Bun have it beside.
+    let folders = [package.join("node_modules/@openai"), package.parent()?.to_path_buf()];
+    folders.map(|folder| folder.join(&program)).into_iter().find(|program| program.is_file())
 }
 
 /// The version of a program, as of the date of its file.

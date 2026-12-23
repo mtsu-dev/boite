@@ -687,7 +687,9 @@ merges.
   work of the agent, for two hours at most (`wait.rs`).
 - A launcher that starts a versioned program beside it, as Muse Code has, is
   followed at each start (`find::behind`): an update removes the program that was
-  there before.
+  there before. The Node that npm, pnpm or Bun starts Codex with is left out the
+  same way: it would stay beside each Codex for nothing. Its updater alone goes
+  through it, since only that launcher says how Codex was installed.
 - The models of an account are what its agent lists when it starts on none in
   particular (`providers/models.rs`). The list is kept with what it was read from:
   the program, the file of its provider, the configuration of the person

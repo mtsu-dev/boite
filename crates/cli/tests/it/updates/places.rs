@@ -2,7 +2,7 @@
 
 use super::{named, refresh, row, seen};
 use crate::{
-    core::{Core, Folder, script},
+    core::{Core, Folder, script, sh},
     installs::tgz,
     internet::Internet,
     providers::describe,
@@ -77,6 +77,46 @@ async fn a_copy_that_no_installer_brought_is_replaced_by_the_program_of_the_rele
     assert_eq!((done.state, done.pending), (UpdateState::Idle, false));
     let names = fs::read_dir(solo.parent().unwrap()).unwrap().map(|entry| entry.unwrap().file_name());
     assert_eq!(names.collect::<Vec<_>>(), ["solo"], "nothing stays beside it");
+    core.stop().await;
+}
+
+/// The package of Codex starts a Node that starts the program. It works without that Node, but only its launcher tells
+/// it how it was installed.
+#[tokio::test]
+async fn a_launcher_is_there_for_the_updater_alone() {
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    let (system, target) =
+        if cfg!(target_os = "macos") { ("darwin", "apple-darwin") } else { ("linux", "unknown-linux-musl") };
+    let (short, processor) = if cfg!(target_arch = "x86_64") { ("x64", "x86_64") } else { ("arm64", "aarch64") };
+    let packages = folder.path().join("home/.bun/install/global/node_modules/@openai");
+    let program = packages.join(format!("codex-{system}-{short}/vendor/{processor}-{target}/bin/codex"));
+    let (launcher, at) = (packages.join("codex/bin/codex.js"), sh(folder.path()));
+    script(&launcher, &format!("HOW=bun exec '{}' \"$@\"", program.display()));
+    let text = format!(
+        "case \"$1\" in\n\
+         --version) echo \"asked by ${{HOW:-Boite}}\" >> '{at}/asked'; read version < '{at}/version'; echo codex $version;;\n\
+         update) echo \"updated by ${{HOW:-Boite}}\" >> '{at}/asked'; echo 1.2.0 > '{at}/version';;\n\
+         esac"
+    );
+    script(&program, &text);
+    fs::write(folder.path().join("version"), "1.0.0\n").unwrap();
+    fs::create_dir_all(folder.path().join("bin")).unwrap();
+    std::os::unix::fs::symlink(&launcher, folder.path().join("bin/codex")).unwrap();
+    with(
+        &folder,
+        "mine",
+        json!({ "kind": "path", "value": "codex" }),
+        json!({ "args": ["update"], "latestNpm": "it" }),
+    );
+    internet.put("registry.npmjs.org/it/latest", json!({ "version": "1.2.0" }).to_string());
+
+    let mut core = super::start(&folder, &internet).await;
+    let found = row(&refresh(&core).await, "mine");
+    assert_eq!((found.route, found.current.as_deref(), found.pending), (Route::Own, Some("1.0.0"), true));
+    core.call::<Update>(named("mine")).await;
+    seen(&mut core, "mine", |row| row.state == UpdateState::Idle && row.current.as_deref() == Some("1.2.0")).await;
+    let asked = fs::read_to_string(folder.path().join("asked")).unwrap();
+    assert!(asked.contains("updated by bun\n") && !asked.contains("asked by bun"), "{asked}");
     core.stop().await;
 }
 
