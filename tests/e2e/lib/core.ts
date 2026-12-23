@@ -1,9 +1,10 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GRANT_QUERY_PARAM, PAIR_QUERY_PARAM } from '../../../packages/contracts/src/index.ts';
 import corePackage from '../../../packages/core/package.json';
 import { connect } from '../../../packages/core/src/client.ts';
+import { RUST_CORE as PACKED_IN_RUST } from '../../../scripts/ci/core-kind.ts';
 import { E2E_DIR_PREFIX, killProcessTreeAsync, removeDirectory } from './cleanup.ts';
 import { SUITE_VERSION, suiteUiDir } from './suite-build.ts';
 
@@ -13,8 +14,12 @@ const ROOT = join(import.meta.dir, '..', '..', '..');
 const MAIN = join(ROOT, 'packages', 'core', 'src', 'main.ts');
 /** The default: the end to end suite proves the sources, a bench may point elsewhere. */
 export const CORE_SOURCE_COMMAND: readonly string[] = ['bun', 'run', MAIN];
-/** The Rust core, when the suite is to prove that one: `BOITE_E2E_CORE=target/debug/boite` (`scripts/port/suite.ts`). */
-export const RUST_CORE = process.env.BOITE_E2E_CORE;
+const BUILT = join(ROOT, 'target', 'debug', `boite${process.platform === 'win32' ? '.exe' : ''}`);
+/**
+ * The Rust core, when the suite proves that one: the core that builds pack, whichever it is. `BOITE_E2E_CORE` names
+ * another program of it, or `ts` for the sources of the TypeScript one (`scripts/port/suite.ts`).
+ */
+export const RUST_CORE = process.env.BOITE_E2E_CORE === 'ts' ? undefined : process.env.BOITE_E2E_CORE ?? (PACKED_IN_RUST ? BUILT : undefined);
 const SUITE_COMMAND = RUST_CORE === undefined ? CORE_SOURCE_COMMAND : [RUST_CORE, 'core'];
 /** What a core says it is when no build is named: the number stamped on its sources. */
 export const STAMPED_CORE_VERSION: string = RUST_CORE === undefined ? corePackage.version : cargoVersion();
@@ -58,6 +63,7 @@ export function freshDataDir(): string {
 }
 
 export async function startCore(options: StartCoreOptions = {}): Promise<RunningCore> {
+  if (RUST_CORE === BUILT && options.command === undefined && !existsSync(BUILT)) throw new Error(`${BUILT} is missing: run cargo build --package boite-cli`);
   const dataDir = options.dataDir ?? freshDataDir();
   const port = options.port ?? 0;
   const proc = Bun.spawn({

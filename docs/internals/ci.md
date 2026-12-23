@@ -213,6 +213,11 @@ reports its own name (`Desktop`), never the inner ones. So:
   to those projects or Java/Kotlin sources. Both workflows also run weekly.
 - A job skipped because its dependency failed counts as passed in a ruleset, so
   the ruleset requires every job of each needs chain (`Plan`, `Build UI`).
+  `Build core` is the exception. It makes the Windows program of `crates/` that
+  the E2E shards and the stress test start when builds pack
+  [the Rust core](releasing.md#which-core-is-packed), and main keeps it by the
+  hash of what its build reads. Those jobs run after every result of it, and
+  fail without the file.
 - Each Mac suite keeps its required check name on a separate job.
   `Core tests (macOS x64)` needs all three Intel shards and
   `Core tests (macOS arm64)` needs both Arm shards. Each check follows the

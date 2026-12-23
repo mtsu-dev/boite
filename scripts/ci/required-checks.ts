@@ -81,9 +81,10 @@ export function pullRequestWorkflows(files: string[], load: Load = loadWorkflow)
 // a required check of that name would wait forever on every other one.
 // Thread transfer, like Bundle size, compares with main and a body reason lifts it.
 // The Rust core has a workflow of its own (rust.yml), like the Android app.
+// Without the file that Build core makes, the E2E shards and the stress test fail themselves (e2e-harness.test.ts).
 // CodeQL reports alerts through code scanning. The Android analysis only runs on Android changes.
 export const ADVISORY = [
-  'Bundle size', 'Native Android app', 'Thread transfer',
+  'Build core', 'Bundle size', 'Native Android app', 'Thread transfer',
   'Rust core (Linux x64)', 'Rust core (Windows x64)', 'Rust core (macOS arm64)',
   'Rust core (end-to-end)', 'Rust core (TypeScript tests)',
   'CodeQL Actions', 'CodeQL C/C++', 'CodeQL Java/Kotlin', 'CodeQL JavaScript/TypeScript', 'CodeQL Rust',
