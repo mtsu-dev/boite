@@ -266,6 +266,11 @@ impl Codec for Claude {
         self.is_changing_mode()
     }
 
+    /// Past 20 pictures in a conversation, one that is longer than this has every request of it refused.
+    fn widest(&self) -> Option<u32> {
+        Some(2000)
+    }
+
     /// It goes on without an answer, but another one has the turn from here on.
     fn late(&mut self, out: &mut Out) -> bool {
         self.hears() && self.is_fit().is_some() && self.gives_up_mode(out)

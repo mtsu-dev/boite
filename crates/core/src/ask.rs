@@ -34,11 +34,11 @@ pub async fn ask(app: &'static App, asked: Question) -> Result<String> {
     if provider.protocol == Some(Protocol::Dsh) {
         return gateway::dsh::ask(app, &provider, Question { account: account.id, model, effort, prompt, limit }).await;
     }
-    attachments::load(&mut prompt.attachments)?;
     let mut wanted = Session { model, effort, bare: true, ..Session::default() };
     let answer = async {
         loop {
             let mut agent = Apart::start(app, &account, wanted.clone())?;
+            attachments::load(&mut prompt.attachments, agent.codec.widest())?;
             agent.tell(Command::Prompt(prompt.clone()));
             match agent.answer().await {
                 Err(why) if agent.lacks_model(&why) => {

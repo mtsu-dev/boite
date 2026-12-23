@@ -231,11 +231,13 @@ pub fn for_agent(app: &App, db: &Db, files: Vec<Attachment>) -> Result<Vec<agent
     files.into_iter().map(given).collect()
 }
 
-/// Reads the images an agent is about to be given. The journal has only their paths.
-pub fn load(files: &mut [agents::Attachment]) -> Result<()> {
+/// Reads the images an agent is about to be given, within the longest side it can have. The journal has only their
+/// paths.
+pub fn load(files: &mut [agents::Attachment], widest: Option<u32>) -> Result<()> {
     for file in files {
-        if let agents::Attachment::Image { path, data, .. } = file {
-            *data = encoded(Path::new(path))?;
+        if let agents::Attachment::Image { path, data, mime_type } = file {
+            let smaller = widest.and_then(|most| copies::fitted(Path::new(path), mime_type, most));
+            *data = encoded(smaller.as_deref().unwrap_or(Path::new(path)))?;
         }
     }
     Ok(())

@@ -253,7 +253,7 @@ impl Agent {
                     Command::Steer(_) | Command::Answer { .. } => {}
                 }
                 if let Command::Prompt(prompt) | Command::Steer(prompt) = &mut command {
-                    attachments::load(&mut prompt.attachments)?;
+                    attachments::load(&mut prompt.attachments, codec.widest())?;
                 }
                 codec.command(command, &mut out);
                 tx.execute("DELETE FROM commands WHERE seq = ?1", [seq])?;

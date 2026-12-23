@@ -138,7 +138,7 @@ pub async fn answer(
 pub async fn ask(app: &'static App, provider: &Provider, asked: crate::ask::Question) -> Result<String> {
     let gateway = app.read(|view| gateway(view, provider))?;
     let mut prompt = asked.prompt;
-    attachments::load(&mut prompt.attachments)?;
+    attachments::load(&mut prompt.attachments, None)?;
     let (text, images) = prompt.split();
     let image =
         |(kind, data)| json!({ "type": "image_url", "image_url": { "url": format!("data:{kind};base64,{data}") } });

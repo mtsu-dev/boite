@@ -84,6 +84,11 @@ pub trait Codec: Send {
         true
     }
 
+    /// The longest side of a picture that it can be given, if there is one. A longer one is made smaller first.
+    fn widest(&self) -> Option<u32> {
+        None
+    }
+
     /// Whether nothing more comes of the process: another one has the next prompt.
     fn is_spent(&self) -> bool {
         false

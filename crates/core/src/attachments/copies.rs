@@ -14,9 +14,13 @@ use api::{
     attachments::{Bytes, LARGEST, ReadParams},
     messages::{File, Image, Part},
 };
-use image::{DynamicImage, ImageFormat, codecs::jpeg::JpegEncoder, imageops::FilterType};
+use image::{DynamicImage, ImageDecoder, ImageFormat, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use parking_lot::Mutex;
-use std::{fs, io::Cursor};
+use std::{
+    fs,
+    io::Cursor,
+    path::{Path, PathBuf},
+};
 
 /// The sides of a copy for a client that names none: a screen, and a thumbnail.
 const SCREEN: u32 = 1280;
@@ -55,6 +59,30 @@ pub async fn read(ctx: Ctx, ReadParams { part, copy, display, thumb }: ReadParam
     .await
 }
 
+/// The copy for an agent of a picture with a side longer than `most`, in its own format. One that moves or that we
+/// cannot draw has none, and goes as it is.
+pub(super) fn fitted(path: &Path, mime: &str, most: u32) -> Option<PathBuf> {
+    let format = ImageFormat::from_mime_type(mime).filter(|format| *format != ImageFormat::Gif)?;
+    let (decoder, turn) = opened(path)?;
+    let (width, height) = decoder.dimensions();
+    if width.max(height) <= most {
+        return None;
+    }
+    let copy = path.with_file_name(format!("{most}.{}", format.extensions_str().first()?));
+    let _one = MAKING.lock();
+    if !copy.is_file() {
+        let mut picture = DynamicImage::from_decoder(decoder).ok()?.resize(most, most, FilterType::Triangle);
+        picture.apply_orientation(turn);
+        let mut bytes = Cursor::new(vec![]);
+        picture.write_to(&mut bytes, format).ok()?;
+        disk::write_whole(&copy, bytes.into_inner()).ok()?;
+    }
+    Some(copy)
+}
+
+/// One at a time: the screenshots of a page together would take all of the machine.
+static MAKING: Mutex<()> = Mutex::new(());
+
 /// A picture lighter than this needs no copy to be shown at its own size.
 const LIGHT: u64 = 256 << 10;
 
@@ -74,8 +102,6 @@ pub fn given(app: &App, file: &Stored, mime: String, name: String, asked: CopyPa
     if fits && file.bytes() <= LIGHT || side.is_none() || whole.mime == "image/gif" {
         return Ok(whole);
     }
-    /// One at a time: the screenshots of a page together would take all of the machine.
-    static MAKING: Mutex<()> = Mutex::new(());
     let _one = MAKING.lock();
     let kinds = [("jpg", "image/jpeg"), ("webp", "image/webp")];
     let copy = |(kind, mime): (&str, &str)| Given {
@@ -102,4 +128,29 @@ pub fn given(app: &App, file: &Stored, mime: String, name: String, asked: CopyPa
     };
     disk::write_whole(&made.path, bytes.into_inner())?;
     Ok(made)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_longer_than_an_agent_takes_is_made_smaller_in_its_own_format() {
+        let folder = std::env::temp_dir().join(format!("boite-fitted-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        for (mime, extension) in [("image/png", "png"), ("image/jpeg", "jpg"), ("image/webp", "webp")] {
+            let path = folder.join(format!("wide.{extension}"));
+            DynamicImage::new_rgb8(400, 100).save(&path).unwrap();
+            assert_eq!(fitted(&path, mime, 400), None, "it fits");
+            let copy = fitted(&path, mime, 200).unwrap();
+            assert_eq!(image::image_dimensions(&copy).unwrap(), (200, 50), "{mime}");
+            assert_eq!(ImageFormat::from_path(&copy).unwrap(), ImageFormat::from_mime_type(mime).unwrap());
+            assert_eq!(fitted(&path, mime, 200), Some(copy), "made once");
+        }
+        let (moves, broken) = (folder.join("wide.gif"), folder.join("broken.png"));
+        DynamicImage::new_rgba8(400, 100).save(&moves).unwrap();
+        fs::write(&broken, "no picture").unwrap();
+        assert_eq!((fitted(&moves, "image/gif", 200), fitted(&broken, "image/png", 200)), (None, None));
+        fs::remove_dir_all(&folder).unwrap();
+    }
 }
