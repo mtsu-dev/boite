@@ -7,6 +7,7 @@ use crate::{
     workspace::head,
 };
 use api::{
+    Time,
     accounts::{self, AddParams},
     attachments::{Begin, BeginParams, Media, Read, Upload, UploadParams},
     code,
@@ -38,6 +39,11 @@ async fn a_file_that_did_not_come_says_whether_to_send_it_again() {
             (code::REFUSED, &json!("attachment-upload-expired"))
         );
     }
+
+    let mut start = start;
+    start["attachmentIds"] = json!([null, null]);
+    let refused = core.refused::<turns::Start>(start).await;
+    assert!(refused.message.starts_with("attachment upload IDs must align with attachments"), "{refused:?}");
 
     let large = core.refused::<Begin>(json!({ "name": "a", "mimeType": "a/b", "bytes": (1_u64 << 53) - 1 })).await;
     assert!(large.message.contains("not enough free space"), "{large:?}");
@@ -73,15 +79,19 @@ async fn an_incognito_conversation_takes_what_is_in_its_messages() {
     core.stop().await;
 }
 
-/// An agent that Boite was told hears, on one of its models.
+/// An agent that says it hears, on one of its models.
 #[tokio::test]
 async fn a_client_is_told_what_a_model_hears() {
     let folder = Folder::new();
     let models = json!([{ "id": "ears", "name": "Ears", "media": ["audio"] }, { "id": "deaf", "name": "Deaf" }]);
-    describe(&folder, "hears", json!([]), json!({ "protocol": "codex-appserver", "models": models }));
+    describe(&folder, "hears", json!([]), json!({ "protocol": "codex-appserver", "models": [] }));
     let core = Core::start(&folder).await;
     let params = AddParams { provider_id: "hears".into(), label: String::new(), use_default_location: true };
     let account = core.call::<accounts::Add>(params).await.id;
+    // As if the agent had listed them.
+    let listed = json!({ "catalog": { "models": models, "probedAt": Time::now() } }).to_string();
+    let kept = "INSERT OR REPLACE INTO documents (id, data) VALUES (?1, ?2)";
+    folder.journal().execute(kept, [format!("models/{account}"), listed]).unwrap();
     let ask = |model: Value| json!({ "providerId": "hears", "accountId": account, "model": model });
     let ears = core.ask::<Media>(ask(json!("ears"))).await;
     assert_eq!(json!(ears), json!({ "audio": ["wav", "mp3", "m4a", "webm", "ogg"] }));
