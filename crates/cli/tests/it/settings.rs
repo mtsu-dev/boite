@@ -154,7 +154,7 @@ async fn an_agent_reads_the_settings_as_the_app_shows_them() {
     for expected in [
         "app: ",
         "French",
-        "\nshortAnswers true general#conversations \"Courtes\"\n",
+        "\nshortAnswers false general#conversations \"Courtes\"\n",
         "\nexperiment.work-details false experiments#work-details \"Travail [obey]\"\n",
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");

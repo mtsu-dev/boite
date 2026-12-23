@@ -413,6 +413,12 @@ mod tests {
             let three: [Vec<String>; 3] = [nth(0), nth(1), nth(2)];
             // Emulators are told of before they are there.
             let is_known = line == "help" || line.starts_with(['<', '[']) || line.starts_with("device ");
+            let is_family = |(family, actions): (&str, &str)| {
+                let mut actions = actions.split('|').map(|action| action.split([' ', ']']).next().unwrap_or(action));
+                actions.all(|action| is_command(&[family.into(), action.into()]))
+            };
+            // `incidents [show <n>|take <n>]`: a command, and what it does with more.
+            let is_known = is_known || line.split_once(" [").is_some_and(is_family);
             assert!(is_known || three.iter().all(|words| is_command(words)), "boite {told}");
         }
     }
