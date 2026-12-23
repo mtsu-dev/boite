@@ -173,7 +173,7 @@ const HEAD_START_MS = 1000;
  * address, the one that answered last, is asked alone. The others are asked
  * once it failed, or has stayed silent for a moment, each with a request of
  * its own, and whichever answers first counts. A signed "later" is no failure
- * of the address (`saidLater`): it ends the request there.
+ * of the address (`saidLater`): from the first one, it ends the request there.
  */
 export async function firstAnswer<T>(routes: readonly string[], send: (url: string) => Promise<T>, headStartMs = HEAD_START_MS): Promise<T> {
   if (!routes.length) throw new Error('peer unreachable');
