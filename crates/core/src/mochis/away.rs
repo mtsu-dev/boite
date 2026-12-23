@@ -31,8 +31,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// How many files and folders one look counts.
-const COUNTED: u64 = 20_000;
+/// How many files and folders one look counts, those of a merge together.
+pub const COUNTED: u64 = 20_000;
 
 fn work_folder(app: &App, id: MochiId) -> PathBuf {
     app.dir.join("agent-workspaces").join(id.to_string()).join(format!("agent-{id}"))
@@ -113,33 +113,35 @@ pub fn left(db: &Db, app: &App, mochi: &Mochi) -> Result<Left> {
         threads: count("SELECT count(*) FROM desk WHERE mochi = ?1")?,
         remote: Some(count("SELECT count(*) FROM remotes WHERE mochi = ?1")?),
         grants: grants.iter().filter(|grant| grant.agent_ids.iter().flatten().any(|own| *own == id)).count() as u64,
-        work_folder: worked(app, id),
+        work_folder: worked(app, id, &mut COUNTED.clone()),
         merged: merge::names(db, id)?,
         checks: Some(checks.collect()),
         ..Left::default()
     })
 }
 
-/// Where a mochi works, if something is there.
-pub fn worked(app: &App, id: MochiId) -> Option<WorkFolder> {
-    counted(&work_folder(app, id))
+/// Where a mochi works, if something is there. `rest` is how many files and folders the look may still count.
+pub fn worked(app: &App, id: MochiId, rest: &mut u64) -> Option<WorkFolder> {
+    counted(&work_folder(app, id), rest)
 }
 
-/// What a folder holds, if it holds something.
-fn counted(folder: &Path) -> Option<WorkFolder> {
+/// What a folder holds, if it holds something. A link is a file of no size, and leads nowhere.
+fn counted(folder: &Path, rest: &mut u64) -> Option<WorkFolder> {
     let mut found = WorkFolder { path: folder.to_string_lossy().into_owned(), files: 0, bytes: 0, more: false };
-    let (mut open, mut seen) = (vec![folder.to_path_buf()], 0);
+    let mut open = vec![folder.to_path_buf()];
+    fs::symlink_metadata(folder).ok().filter(fs::Metadata::is_dir)?;
     while let Some(folder) = open.pop() {
-        for entry in fs::read_dir(folder).ok()?.flatten() {
-            seen += 1;
-            if seen > COUNTED {
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            if *rest == 0 {
                 return Some(WorkFolder { more: true, ..found });
             }
-            let Ok(about) = entry.metadata() else { continue };
-            if about.is_dir() {
+            *rest -= 1;
+            let about = entry.metadata().ok();
+            if about.as_ref().is_some_and(fs::Metadata::is_dir) {
                 open.push(entry.path());
             } else {
-                (found.files, found.bytes) = (found.files + 1, found.bytes + about.len());
+                let bytes = about.filter(fs::Metadata::is_file).map_or(0, |about| about.len());
+                (found.files, found.bytes) = (found.files + 1, found.bytes + bytes);
             }
         }
     }
@@ -336,4 +338,48 @@ pub fn is_same(tx: &Tx, parcel: &Parcel) -> Result<bool> {
     let now = parcel::Profile { picture: parcel.profile.picture.clone(), ..profile(tx.app, &mochi) };
     let is_told = routines(tx, id)? == parcel.routines && facts(tx, id)? == parcel.facts;
     Ok(is_told && now == parcel.profile && settings(&mochi) == parcel.settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn count(folder: &Path, mut rest: u64) -> Option<(u64, u64, bool)> {
+        counted(folder, &mut rest).map(|found| (found.files, found.bytes, found.more))
+    }
+
+    #[test]
+    fn a_work_folder_is_counted_as_far_as_one_look_goes() {
+        let root = std::env::temp_dir().join(format!("boite-{}", MochiId::new()));
+        let full = root.join("full");
+        fs::create_dir_all(full.join("deep")).unwrap();
+        fs::create_dir_all(root.join("hollow/deep")).unwrap();
+        for (index, name) in ["a", "b", "deep/c", "deep/d"].iter().enumerate() {
+            fs::write(full.join(name), "x".repeat(index * 100)).unwrap();
+        }
+        assert_eq!((count(&root.join("none"), 9), count(&root.join("hollow"), 9)), (None, None));
+        // Four files and their folder are five.
+        assert_eq!(count(&full, 5), Some((4, 600, false)));
+        assert!(count(&full, 4).is_some_and(|(files, _, more)| files < 4 && more));
+        let mut rest = 7;
+        assert!(!counted(&full, &mut rest).unwrap().more);
+        assert!(counted(&full, &mut rest).unwrap().more, "one look has one bound");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{PermissionsExt, symlink};
+            // A link is one file of no size, wherever it leads, and no work folder.
+            symlink(root.join("hollow"), full.join("link")).unwrap();
+            assert_eq!(count(&full, 9), Some((5, 600, false)));
+            symlink(&full, root.join("linked")).unwrap();
+            assert_eq!(count(&root.join("linked"), 9), None);
+            // One that cannot be read holds nothing, and the rest counts.
+            fs::remove_file(full.join("link")).unwrap();
+            fs::create_dir(full.join("shut")).unwrap();
+            fs::set_permissions(full.join("shut"), fs::Permissions::from_mode(0o0)).unwrap();
+            assert_eq!(count(&full, 9), Some((4, 600, false)));
+            fs::set_permissions(full.join("shut"), fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 }

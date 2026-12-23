@@ -22,6 +22,7 @@ mod state;
 mod work;
 
 pub use arrivals::expire;
+pub use brain::PLAIN;
 pub use former::{Former, answered, take_over};
 pub use guests::hear;
 pub use mochis::leaving_of as leaving;

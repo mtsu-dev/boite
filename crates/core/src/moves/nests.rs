@@ -194,11 +194,11 @@ async fn arrive(app: &'static App, id: &str, from: &Member, parcel: Parcel) -> R
 
 /// What its agent has to know of the way it came, and of what did not.
 fn notice(app: &App, from: &Member, parcel: &Parcel, thread: &Thread, brain: Contents) -> Notice {
-    let (project_id, name) = (from.card.core_id.clone(), from.card.name.clone());
+    let (project_id, name, os) = (from.card.core_id.clone(), from.card.name.clone(), from.card.os.as_deref());
     let from = End { project_id, name, cwd: String::new() };
     let to = End { project_id: app.keys.id.clone(), name: group::own_name(), cwd: thread.cwd.clone() };
     let at = Time::now();
-    let note = mochis::moved::note(parcel, &from.name, &to.name, at, brain);
+    let note = mochis::moved::note(parcel, (&from.name, os), &to.name, at, brain);
     Notice { from, to, note, at, by: None }
 }
 

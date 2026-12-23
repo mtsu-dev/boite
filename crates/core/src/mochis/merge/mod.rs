@@ -151,7 +151,7 @@ fn preview(view: &View, asked: PreviewParams) -> Result<Previewed> {
 }
 
 fn read(db: &Db, app: &App, ids: &[MochiId]) -> Result<Vec<Old>> {
-    let mut slugs = Names::default();
+    let (mut slugs, mut rest) = (Names::default(), away::COUNTED);
     let old = |id: &MochiId| {
         let mochi = db.get::<Mochi>(*id)?;
         let brain = folder::read(&mochi.brain)?;
@@ -162,7 +162,7 @@ fn read(db: &Db, app: &App, ids: &[MochiId]) -> Result<Vec<Old>> {
             open: folder::file(&mochi.brain.join(super::open::FILE))?,
             archive: folder::file(&mochi.brain.join(ARCHIVE))?,
             routines: routines::of(db, *id)?,
-            work: away::worked(app, *id),
+            work: away::worked(app, *id, &mut rest),
             mochi,
         })
     };
