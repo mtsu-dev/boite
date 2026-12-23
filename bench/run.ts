@@ -182,7 +182,7 @@ function buildRows(raw: Raw): Row[] {
     'core idle RSS after 3 s',
     coreIdleRssBytes === null ? NONE : mb(coreIdleRssBytes),
     legacy.idleRssBytes === null ? NONE : mb(legacy.idleRssBytes),
-    `working set of the one server process. Boite 2 is bun running ${entry}, legacy is a compiled binary`,
+    `working set of the one server process. Boite 2 is ${entry}, legacy is a compiled binary`,
   );
   add(
     'core idle RSS, compiled exe',
@@ -190,7 +190,7 @@ function buildRows(raw: Raw): Row[] {
     legacy.idleRssBytes === null ? NONE : mb(legacy.idleRssBytes),
     compiledIdle === null
       ? 'packages/core/dist/boite-core.exe is missing, build it with bun run build:core:exe'
-      : 'the same core as `bun build --compile` output: one file, its own Bun runtime inside, no node_modules',
+      : 'the one file that packages hold',
   );
   add(
     '50 idle threads, core RSS delta',

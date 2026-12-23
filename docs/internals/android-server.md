@@ -103,6 +103,10 @@ it to the other machines.
 `packages/core/bin/server-bundle.ts`): the core's scripts, the UI,
 `boite-server.ts` and `server-release.json`, which names the Bun build the
 release runs on.
+With [the Rust core](releasing.md#which-core-is-packed) the bundle holds one
+program in place of the scripts, `core/boite-core`, which the controller starts
+by itself, still under Bun. Beside it `core/main.js` only starts that program:
+the controllers of older releases ask for that file.
 `updater-manifest.ts` lists it in the release's `latest.json` under the
 `android-aarch64-server` target, signed with the key the desktop updater
 trusts.

@@ -113,7 +113,7 @@ pub async fn start(
         Kind::Windows => {
             let args = alone::apart(&name, words.collect(), &desktop.folder(app))?;
             let on = ["desktop-run".into(), desktop.display.clone(), name.clone()];
-            (app.program.to_string_lossy().into_owned(), on.into_iter().chain(args).collect())
+            (String::new(), on.into_iter().chain(args).collect())
         }
     };
     let spec =

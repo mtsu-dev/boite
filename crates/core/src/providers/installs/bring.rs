@@ -104,7 +104,7 @@ pub async fn shelve(shelf: Shelf, install: Install, part: &Path) -> Result<()> {
     let part = part.to_path_buf();
     spawn_blocking(move || {
         let bench = shelf.bench()?;
-        let done = unpack::unpack(&part, install.format, &install.files, &bench);
+        let done = unpack(&part, install.format, &install.files, &bench);
         // What cannot be unpacked now never will be.
         if part.exists() {
             fs::remove_file(part)?;

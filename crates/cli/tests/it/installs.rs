@@ -20,7 +20,8 @@ use ring::digest::{SHA256, digest};
 use serde_json::{Value, json};
 use std::{fs, io::Write, path::PathBuf};
 
-const FILE: u32 = 0o100_644;
+pub const FILE: u32 = 0o100_644;
+pub const PROGRAM: u32 = 0o100_755;
 const LINK: u32 = 0o120_777;
 
 /// The test agent, for a release to hold. `more` makes one longer than another.
@@ -29,7 +30,7 @@ pub fn program(more: &str) -> Vec<u8> {
 }
 
 /// A zip of files, each with its mode.
-fn zip(files: &[(&str, &[u8], u32)]) -> Vec<u8> {
+pub fn zip(files: &[(&str, &[u8], u32)]) -> Vec<u8> {
     let (mut zip, mut list) = (vec![], vec![]);
     for (name, bytes, mode) in files {
         let mut packed = DeflateEncoder::new(vec![], Compression::default());

@@ -3,12 +3,13 @@
  * says what became of each. No test is changed: `tests-harness.ts` takes the place of their harness.
  *
  *     bun scripts/port/tests.ts --core target/debug/boite [--jobs 3] [--limit 60] [--out table.tsv]
- *         [--keep folder] [pattern]...
+ *         [--keep folder] [--wire folder] [pattern]...
  *     bun scripts/port/tests.ts --core ts [pattern]...
  *
  * A pattern is a part of the name of a file, or of a test. `--core ts` is the true harness on the TypeScript core: a
  * test that is red there too says nothing of the other one. `--limit` is for how many seconds a file may run, on top
- * of what it takes on the TypeScript core. `--keep` leaves in that folder all that each file printed.
+ * of what it takes on the TypeScript core. `--keep` leaves in that folder all that each file printed, `--wire` which
+ * fields the core's answers and events had, for `keys.ts`.
  *
  * The table has a line for each test: file, test, verdict, reason.
  * - `pass`
@@ -50,6 +51,7 @@ const { values, positionals } = parseArgs({
     limit: { type: 'string', default: '60' },
     out: { type: 'string' },
     keep: { type: 'string' },
+    wire: { type: 'string' },
   },
 });
 const isTypeScript = values.core === 'ts';
@@ -100,6 +102,7 @@ function alone(folder: string, plays: boolean): Record<string, string> {
     TMPDIR: join(folder, 'tmp'),
     LANG: 'C.UTF-8',
     ...(isTypeScript ? {} : { BOITE_TEST_CORE: resolve(values.core), BOITE_TEST_PIDS: join(folder, 'pids') }),
+    ...(values.wire === undefined ? {} : { BOITE_TEST_WIRE: resolve(values.wire) }),
     // The core has an agent of the test's own only where a test asks for it.
     ...(!isTypeScript && plays ? { BOITE_TEST_PLAYS: '1' } : {}),
   };
@@ -110,6 +113,7 @@ async function run({ file, only }: Run, folder: string): Promise<Result[]> {
   const command = [
     process.execPath, 'test', '--timeout', String(TEST_MS),
     ...(isTypeScript ? [] : ['--preload', join(import.meta.dir, 'tests-harness.ts')]),
+    ...(values.wire === undefined ? [] : ['--preload', join(import.meta.dir, 'tests-wire.ts')]),
     ...(only === undefined ? [] : ['-t', only]),
     `./test/${file}`,
   ];
@@ -213,7 +217,7 @@ function save(): void {
   writeFileSync(values.out, results.map(({ file, test, verdict, reason }) => `${[file, clean(test), verdict, reason].join('\t')}\n`).join(''));
 }
 
-if (values.keep !== undefined) mkdirSync(values.keep, { recursive: true });
+for (const kept of [values.keep, values.wire]) if (kept !== undefined) mkdirSync(kept, { recursive: true });
 const folder = mkdtempSync(join(tmpdir(), 'boite-tests-'));
 const started = Date.now();
 const waiting = chosen();

@@ -85,6 +85,7 @@ pub fn show(ui: &Ui, view: &View, center: Pos2, orders: &mut Vec<Order>) -> bool
         let all = EverythingParams {
             agents: left.map(|agent| agent.provider_id.clone()).collect(),
             server: server.and_then(|status| status.version.clone()),
+            app: None,
         };
         if all.agents.is_empty() && all.server.is_none() {
             return;

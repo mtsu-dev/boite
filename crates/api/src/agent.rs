@@ -15,6 +15,8 @@ pub mod env {
     pub const URL: &str = "BOITE_CORE_URL";
     pub const TOKEN: &str = "BOITE_AGENT_TOKEN";
     pub const THREAD: &str = "BOITE_THREAD_ID";
+    /// The program that the `boite` of a package starts.
+    pub const CORE: &str = "BOITE_CORE_EXECUTABLE";
 }
 
 methods! {
