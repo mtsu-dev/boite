@@ -159,11 +159,15 @@ fn work(cwd: &Path) {
     fs::write(cwd.join("src/main.rs"), "one\r\n2\nthree").unwrap();
     fs::remove_file(cwd.join("old name.txt")).unwrap();
     fs::write(cwd.join("new, not added.bin"), [0, 159, 146, 150, 13, 10]).unwrap();
+    // Git would change both on their way into a commit or out of one, but nobody committed them.
+    fs::write(cwd.join(".gitattributes"), "*.unix text eol=lf\n*.dos text eol=crlf\n").unwrap();
+    fs::write(cwd.join("new.unix"), "one\r\ntwo\r\n").unwrap();
+    fs::write(cwd.join("new.dos"), "one\ntwo\n").unwrap();
 }
 
 /// What git and the disk say of a folder. On Windows git ends the lines of the files it follows in its own way.
 fn state(cwd: &Path) -> (String, String, Vec<Option<Vec<u8>>>) {
-    let files = ["src/main.rs", "staged.txt", "old name.txt", "new, not added.bin"];
+    let files = ["src/main.rs", "staged.txt", "old name.txt", "new, not added.bin", "new.unix", "new.dos"];
     let mut files = files.map(|name| fs::read(cwd.join(name)).ok()).to_vec();
     for text in files[..2].iter_mut().flatten().filter(|_| cfg!(windows)) {
         text.retain(|byte| *byte != b'\r');
