@@ -178,6 +178,11 @@ impl Protocol {
         }
     }
 
+    /// Whether that goes for another folder than the one the conversation was in.
+    pub fn goes_anywhere(self) -> bool {
+        matches!(self, Self::Codex | Self::Dsh | Self::Pi)
+    }
+
     /// Whether it can be asked something [without its tools](Session::bare).
     pub fn answers_bare(self) -> bool {
         match self {

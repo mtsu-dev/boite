@@ -263,10 +263,11 @@ fn copied(db: &Db, point: PointParams) -> Result<(i64, Head)> {
 
 fn copy(tx: &mut Tx, point: PointParams, own: Option<&Made>) -> Result<Json<Thread>> {
     let (seq, head) = copied(tx, point)?;
-    // An agent finds its conversation by the folder it was in.
     let source: Thread = tx.get(point.thread_id)?;
     moves::refuse_locked(&source)?;
-    let checkpoint = if own.is_none() { checkpoint(tx.app, tx, &source, seq + 1)? } else { None };
+    // Most agents find their conversation by the folder it was in.
+    let is_near = own.is_none() || protocol(tx.app, &source)?.is_some_and(Protocol::goes_anywhere);
+    let checkpoint = if is_near { checkpoint(tx.app, tx, &source, seq + 1)? } else { None };
     let thread = copy_to(tx, source, (seq, head), checkpoint, own)?;
     created(tx, &thread)
 }
@@ -380,6 +381,10 @@ fn found(db: &Db, PointParams { thread_id, message_id }: PointParams) -> Result<
     seq.map(|seq| Ok((seq, messages::head(db, seq)?))).transpose()
 }
 
+fn protocol(app: &App, thread: &Thread) -> Result<Option<Protocol>> {
+    Ok(app.providers.get(&thread.provider_id)?.protocol)
+}
+
 /// Where the agent can go back to so as to know all that comes before the message at `seq` and nothing after it.
 fn checkpoint(app: &App, db: &Db, thread: &Thread, seq: i64) -> Result<Option<(String, String)>> {
     let last = "SELECT turn FROM messages WHERE thread = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT 1";
@@ -388,7 +393,7 @@ fn checkpoint(app: &App, db: &Db, thread: &Thread, seq: i64) -> Result<Option<(S
     let goes_on = db.one::<i64>("SELECT 1 FROM messages WHERE turn = ?1 AND seq >= ?2", (turn, seq))?.is_some();
     let Turn { execution, checkpoint, .. } = db.get::<Turn>(turn)?;
     let same = execution.provider_id == thread.provider_id && execution.account_id == thread.account_id;
-    let goes_back = app.providers.get(&thread.provider_id)?.protocol.is_some_and(Protocol::goes_back);
+    let goes_back = protocol(app, thread)?.is_some_and(Protocol::goes_back);
     let checkpoint = checkpoint.filter(|_| same && goes_back && !goes_on && !thread.is_private());
     Ok(checkpoint.map(|Checkpoint { session_id, entry }| (session_id, entry)))
 }

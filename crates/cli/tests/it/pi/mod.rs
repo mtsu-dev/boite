@@ -7,7 +7,7 @@ mod real;
 pub use real::Set;
 
 use crate::{
-    core::{Core, Folder, soon},
+    core::{Core, Folder, repository, soon},
     providers::describe,
 };
 use api::{
@@ -153,6 +153,24 @@ async fn a_conversation_with_pi_is_kept_continued_and_branched() {
     let started = fs::read_to_string(folder.path().join("home/started")).unwrap();
     assert!(started.lines().last().unwrap().contains("--no-session"), "{started}");
     assert!(!kept(hidden.id).exists());
+}
+
+#[tokio::test]
+async fn a_copy_in_a_worktree_goes_on_with_what_pi_knew() {
+    let folder = Folder::new();
+    repository(&folder);
+    let mut core = Core::start_with(&folder, [install(&folder, PROGRAM)]).await;
+    let thread = core.thread_with(&folder, "pi").await;
+    core.change(thread.id, json!({ "model": "a/b" })).await;
+    assert_eq!(core.answer(thread.id, "one").await, "1 on b");
+    let answer = core.said_by(Role::Assistant, thread.id).await[0];
+    let point = json!({ "threadId": thread.id, "messageId": answer, "worktree": true });
+    let copy = core.ask::<Fork>(point).await.read().unwrap();
+    assert!(copy.cwd != thread.cwd);
+    assert_eq!(copy.fork_origin.unwrap().mode, Memory::Native);
+    core.subscribe(copy.id).await;
+    assert_eq!(core.answer(copy.id, "two").await, "2 on b");
+    core.stop().await;
 }
 
 #[tokio::test]
