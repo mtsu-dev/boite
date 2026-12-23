@@ -36,7 +36,7 @@ enum How {
 
 fn how(operation: Option<Operation>, status: TurnStatus, again: bool, leaves: bool) -> How {
     match operation {
-        Some(Operation::Compact) => How::Aside,
+        Some(Operation::Compact | Operation::Keepalive) => How::Aside,
         _ if again => How::Again,
         _ if leaves && status == TurnStatus::Done => How::Checkpoint,
         _ => How::Final,

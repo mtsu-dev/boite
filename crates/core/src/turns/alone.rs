@@ -2,8 +2,8 @@
 //! to be [woken](wake), or because a goal or a loop [is not over](go_on_alone).
 
 use super::{
-    active, after::is_after_error, asked, check, check_images, clock, has_running, new_turn, pump, resume, review,
-    run::Run, running, say, shown_last, started, stop,
+    active, after::is_after_error, asked, check, check_images, clock, has_running, is_ping, new_turn, pump, resume,
+    review, run::Run, running, say, shown_last, started, stop, warm,
 };
 use crate::{
     error::Result,
@@ -112,6 +112,9 @@ pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     if moves::is_held(tx, thread)? && !has_running(tx, thread)? || import::holds(tx, thread)? {
         return Ok(());
     }
+    if warm::makes_way(tx, thread)? {
+        return Ok(());
+    }
     if active(tx, thread)?.is_empty() && is_called(tx, thread)? {
         return resume::due(tx, thread);
     }
@@ -188,8 +191,13 @@ pub fn take_up_rest(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 
 /// The letters that wait for an agent in the middle of a turn, as an addition to it.
 pub fn slip_letters(tx: &mut Tx, thread: &Thread, turn: TurnId) -> Result<Option<Command>> {
+    let turn = tx.get::<Turn>(turn)?;
+    // A ping stops for them, and the next turn has them.
+    if is_ping(&turn) {
+        return Ok(None);
+    }
     let Some(Mail { said, letters }) = letters::take(tx, thread, false)? else { return Ok(None) };
-    let (text, turn) = (said.text.clone(), tx.get::<Turn>(turn)?);
+    let text = said.text.clone();
     let added = say(tx, &turn, Role::System, &[Part::Text(said)])?;
     letters::slip(tx, thread, &letters, added)?;
     Ok(Some(Command::Steer(Prompt { text, added: Some(added), ..Prompt::default() })))

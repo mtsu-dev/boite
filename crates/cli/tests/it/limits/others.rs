@@ -120,6 +120,28 @@ async fn claude_code_answers_where_it_has_no_file() {
     core.stop().await;
 }
 
+/// The server has renewed the login as it answers, and the old one is worth nothing any more.
+#[tokio::test]
+async fn claude_code_writes_down_a_login_it_was_renewing_before_it_ends() {
+    let machine = Machine::new().await;
+    fs::remove_file(machine.folder.path().join("home/.claude/.credentials.json")).unwrap();
+    let answer = json!({ "type": "control_response", "response": { "subtype": "success", "request_id": "cedar_ember",
+        "response": { "rate_limits_available": true, "rate_limits": {} } } });
+    let login = machine.folder.path().join("renewed");
+    let program = format!(
+        r#"while read -r line; do case "$line" in *get_usage*) echo '{answer}';; esac; done
+        sleep 0.5
+        echo new > "{}""#,
+        login.display()
+    );
+    script(&machine.folder.path().join("bin/claude"), &program);
+    let core = machine.core().await;
+    add(&core, "claude", true).await;
+    look(&core).await;
+    soon("the login is written", async || fs::read_to_string(&login).is_ok_and(|text| text.trim() == "new")).await;
+    core.stop().await;
+}
+
 /// The client finds its own words for these sentences, so they are what they were to the letter.
 #[tokio::test]
 async fn a_gateway_that_gives_no_quotas_says_why() {

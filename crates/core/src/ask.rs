@@ -9,7 +9,7 @@ use crate::{
     error::{Error, Result, refuse},
     gateway,
 };
-use agents::{Codec, Command, Event, Launch, Out, Outcome, Prompt, Protocol, Session};
+use agents::{Codec, Command, Env, Event, Launch, Out, Outcome, Prompt, Protocol, Session};
 use api::{AccountId, accounts::Account};
 use host::Spec;
 use std::{collections::VecDeque, fs, mem::take, time::Duration};
@@ -23,6 +23,9 @@ pub struct Question {
     pub limit: Duration,
 }
 
+/// How long Claude Code has to end by itself once it said what it was asked for.
+const GOODBYE: Duration = Duration::from_secs(30);
+
 /// The text of the answer, or in a sentence why there is none.
 pub async fn ask(app: &'static App, asked: Question) -> Result<String> {
     let Question { account, model, effort, mut prompt, limit } = asked;
@@ -34,11 +37,13 @@ pub async fn ask(app: &'static App, asked: Question) -> Result<String> {
     if provider.protocol == Some(Protocol::Dsh) {
         return gateway::dsh::ask(app, &provider, Question { account: account.id, model, effort, prompt, limit }).await;
     }
-    attachments::load(&mut prompt.attachments)?;
     let mut wanted = Session { model, effort, bare: true, ..Session::default() };
     let answer = async {
         loop {
             let mut agent = Apart::start(app, &account, wanted.clone())?;
+            attachments::load(&mut prompt.attachments, agent.codec.widest())?;
+            // An answer that nobody waits for any more is not worth its price.
+            agent.agent.may_finish(None);
             agent.tell(Command::Prompt(prompt.clone()));
             match agent.answer().await {
                 Err(why) if agent.lacks_model(&why) => {
@@ -61,10 +66,22 @@ pub fn start(app: &'static App, account: &Account, wanted: Session) -> Result<(P
     fs::create_dir_all(&folder)?;
     let session = Session { cwd: folder.to_string_lossy().into_owned(), ..wanted };
     // A change, although it writes nothing in the journal: two accounts can share the files this prepares.
-    let (protocol, session, own) = app.write(|tx| accounts::outfit(app, tx, account, session))?;
+    let ready = app.write(|tx| accounts::outfit(app, tx, account, session))?;
+    launch(app, account, ready)
+}
+
+/// The same with what was made ready for it.
+fn launch(
+    app: &'static App,
+    account: &Account,
+    (protocol, session, own): (Protocol, Session, Env),
+) -> Result<(Protocol, Session, Errand)> {
     let Launch { program, args, env, .. } = protocol.launch(&session);
     let spec = Spec { program, args, env: [env, own].concat(), cwd: session.cwd.clone(), ..Spec::default() };
-    Ok((protocol, session, Errand::with(app, account.id, spec)?))
+    let mut errand = Errand::with(app, account.id, spec)?;
+    // It renews a login as it starts, and may have answered before that is done.
+    errand.may_finish((protocol == Protocol::Claude).then_some(GOODBYE));
+    Ok((protocol, session, errand))
 }
 
 /// An agent the core speaks to for itself. It ends when this is dropped.
@@ -83,13 +100,22 @@ pub struct Apart {
 impl Apart {
     pub fn start(app: &'static App, account: &Account, wanted: Session) -> Result<Self> {
         let name = app.providers.get(&account.provider_id)?.name.clone();
-        let (protocol, session, agent) = start(app, account, wanted)?;
-        let mut out = Out::default();
-        let codec = protocol.open(&session, &mut out);
-        Ok(Self { agent, protocol, session, codec, out, said: VecDeque::new(), name, complaint: String::new() })
+        Ok(Self::with(name, start(app, account, wanted)?))
     }
 
-    fn tell(&mut self, command: Command) {
+    /// One in the folder, and with the rest, of a conversation.
+    pub fn ready(app: &'static App, account: &Account, ready: (Protocol, Session, Env)) -> Result<Self> {
+        let name = app.providers.get(&account.provider_id)?.name.clone();
+        Ok(Self::with(name, launch(app, account, ready)?))
+    }
+
+    fn with(name: String, (protocol, session, agent): (Protocol, Session, Errand)) -> Self {
+        let mut out = Out::default();
+        let codec = protocol.open(&session, &mut out);
+        Self { agent, protocol, session, codec, out, said: VecDeque::new(), name, complaint: String::new() }
+    }
+
+    pub fn tell(&mut self, command: Command) {
         self.codec.command(command, &mut self.out);
     }
 

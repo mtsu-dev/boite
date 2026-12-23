@@ -11,7 +11,7 @@ use crate::{
 };
 use api::{
     AccountId,
-    providers::Choice,
+    providers::{Choice, tier},
     team::{CONVERSATION, Config, ModelChoice, Models},
     threads::Thread,
 };
@@ -200,6 +200,7 @@ fn speed_of(choice: Option<&ModelChoice>, chosen: &Chosen, wanted: &str, known: 
     let is_it = |text: &str| text.trim().eq_ignore_ascii_case(wanted);
     let by = |name: fn(&Choice) -> String| speeds.iter().find(|tier| is_it(&name(tier)));
     let found = by(|tier| tier.id.clone()).or_else(|| by(|tier| tier.label.clone())).or_else(|| by(Choice::shown));
+    let found = found.or_else(|| tier(speeds, &wanted.to_ascii_lowercase()));
     let Some(tier) = found else {
         let known = speeds.iter().map(Choice::shown).collect::<Vec<_>>().join(", ");
         refuse!("speed: {name} has no \"{wanted}\" tier; expected {known}");

@@ -107,7 +107,7 @@ pub struct Run {
     /// its turn. The next call can have begun since.
     #[serde(skip)]
     pub between: Option<String>,
-    /// It has started what nobody wants any more, and nothing of that is shown.
+    /// It has started what nobody wants any more, or goes on as nobody wants it to: it is told to stop.
     #[serde(skip)]
     pub unwanted: bool,
 }
@@ -225,6 +225,8 @@ impl Run {
                 last.map_or(Ok(()), |turn| tasks::suggest(tx, thread_id, Some((turn.id, text))))
             }
             (Event::Hook(ran), _) => hooks::ran(tx, thread_id, ran),
+            (Event::Effort(effort), turn) => live::took(self, tx, turn, |session| session.effort = effort),
+            (Event::Speed(speed), turn) => live::took(self, tx, turn, |session| session.speed = speed),
             (Event::Warning(why), _) => {
                 log!("{thread_id}: {why}");
                 Ok(())
@@ -286,8 +288,7 @@ impl Run {
                 self.usage = Some(usage);
                 Ok(())
             }
-            (Event::Effort(effort), Some(turn)) => live::took(self, tx, turn, |session| session.effort = effort),
-            (Event::Speed(speed), Some(turn)) => live::took(self, tx, turn, |session| session.speed = speed),
+            (Event::Mode(mode), Some(turn)) => live::allowed(self, tx, turn, mode),
             (Event::Question { text, options }, _) => asks::mention(tx, thread_id, text, options),
             (Event::Cached(life), _) => self.caches(tx.now, life),
             (Event::Model(model), Some(turn)) => {

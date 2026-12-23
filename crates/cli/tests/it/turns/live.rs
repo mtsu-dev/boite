@@ -106,3 +106,43 @@ async fn an_agent_that_takes_no_other_permissions_comes_back_with_them() {
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Stopped);
     core.stop().await;
 }
+
+#[tokio::test]
+async fn other_permissions_reach_an_agent_that_had_lost_its_session() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    core.turn(thread, "Remember this").await;
+    // Only the one that comes back to its session has lost it.
+    let turn = core.prompt(thread, "/pause 0\n/lose\n/allow ls").await;
+    core.hear::<Requested>(|_| true).await;
+    core.change(thread, json!({ "permissionMode": "yolo" })).await;
+    let done = core.finished(turn.id).await;
+    assert_eq!((done.status, done.execution.permission_mode), (TurnStatus::Done, PermissionMode::Yolo));
+    let row = core.row(thread).await;
+    assert_eq!((row.permission_mode, row.session_generation), (PermissionMode::Yolo, 1));
+    assert_eq!((core.said(thread).await.len(), turns(&core, thread).await.len()), (2, 2), "nothing is said twice");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn another_model_waits_for_the_next_turn_with_all_that_was_chosen_since() {
+    let folder = Folder::new();
+    folder.offers("pair", &["one", "two"]);
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread_with(&folder, "pair").await.id;
+    core.change(thread, json!({ "model": "one", "effort": "low" })).await;
+    let turn = core.prompt(thread, "/ask Which one?").await;
+    let Asked(asked) = core.hear::<Asked>(|_| true).await;
+    core.change(thread, json!({ "model": "two", "effort": "high" })).await;
+    // The levels of the other model say nothing to the one that runs.
+    core.change(thread, json!({ "effort": "low", "speed": "fast" })).await;
+    core.reply(&asked, "this one").await;
+    let on = core.finished(turn.id).await.execution;
+    let on = (on.model.as_deref(), on.effort.as_deref(), on.speed.as_deref(), on.started_on);
+    assert_eq!(on, (Some("one"), Some("low"), None, None));
+    let on = core.turn(thread, "next").await.execution;
+    let on = (on.model.as_deref(), on.effort.as_deref(), on.speed.as_deref());
+    assert_eq!(on, (Some("two"), Some("low"), Some("fast")));
+    core.stop().await;
+}

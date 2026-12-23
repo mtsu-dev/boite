@@ -283,7 +283,7 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
         _ => {}
     }
     let was_at_work = |now: &Activity| now.goal.as_ref().is_some_and(|goal| goal.course.status == CourseStatus::Active);
-    let upkeep = matches!(turn.execution.operation, Some(Operation::Compact | Operation::Background));
+    let upkeep = turns::is_upkeep(turn) || turn.execution.operation == Some(Operation::Background);
     if turn.status != TurnStatus::Done && !goes_on && !upkeep && own.is_some() == counts.is_some() {
         end = end.or(was_at_work(&now).then_some(End::Stopped));
         hold(&mut now, Some(turn.error.as_deref().unwrap_or(STOPPED)));

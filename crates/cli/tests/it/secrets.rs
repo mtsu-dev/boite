@@ -6,6 +6,7 @@ use crate::{
 };
 use api::{
     Callers, DEVICE, Done, Method, Problem, ThreadId,
+    activity::SuggestionChanged,
     messages::{Completed, Part},
     questions::Asked,
     secrets::{
@@ -351,5 +352,25 @@ async fn a_pasted_key_goes_with_the_prompt_that_names_it() {
     core.next_end(thread.id).await;
     assert_eq!(core.last_words(thread.id).await, "ran\n");
     assert!(core.call::<Held>(AboutParams { thread_id: Some(thread.id) }).await.held.is_empty());
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_an_agent_suggests_and_notes_beside_its_answer_is_covered_too() {
+    let folder = Folder::new();
+    script(&folder, "boite secret ask API_KEY --why 'to call it'");
+    let mut core = Core::start_with(&folder, [("SHELL", "/bin/sh".into())]).await;
+    let thread = core.thread(&folder).await.id;
+    let turn = core.prompt(thread, "/run sh script").await;
+    give(&mut core, KEY, "turn").await;
+    core.finished(turn.id).await;
+
+    let turn = core.prompt(thread, &format!("/suggest Call it with {KEY}\n/notice {KEY} timed out")).await;
+    let told = core.hear::<SuggestionChanged>(|event| event.suggestion.is_some()).await.suggestion.unwrap();
+    assert_eq!(told.text, format!("Call it with {COVERED}"));
+    core.finished(turn.id).await;
+    assert_eq!(core.open(thread).await["suggestion"]["text"], told.text);
+    let answer = json!(core.messages(thread).await.last()).to_string();
+    assert!(answer.contains(&format!("{COVERED} timed out")) && !answer.contains("4eC39HqLyjW"), "{answer}");
     core.stop().await;
 }

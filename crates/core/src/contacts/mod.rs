@@ -96,7 +96,7 @@ pub use tell::{moved, tell_all};
 use crate::{
     App,
     devices::tailscale,
-    error::{Error, Result},
+    error::{Error, Result, log},
     group::{self, Member},
     policy,
     router::{Ctx, Routes},

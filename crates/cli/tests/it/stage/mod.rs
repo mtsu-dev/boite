@@ -52,7 +52,7 @@ pub enum Say {
     Hold,
     /// It is not the subscription that pays, which only Douane tells.
     Unpaid,
-    /// The conversation takes that many tokens, whatever its length. Only `chat` counts so.
+    /// The conversation takes that many tokens, whatever its length. `responses` does not count so.
     Fills(u32),
     /// Instead of all the rest: the API refuses, with this status and this message.
     Fail(u16, &'static str),
@@ -230,7 +230,8 @@ async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Re
     // Codex asks the person, or say what they are, and are not in the script.
     let suggests = request["messages"]
         .as_array()
-        .and_then(|said| said.last())
+        // An effort may stand at the end, in a message that says nothing.
+        .and_then(|said| said.iter().rfind(|said| said["content"].as_array().is_none_or(|parts| !parts.is_empty())))
         .is_some_and(|last| last["content"].to_string().contains("[SUGGESTION MODE:"));
     let acts = |tools: &Vec<Value>| tools.iter().any(|tool| tool["name"] != "message_user") && !sums_up(&request);
     let held = play.lock().unwrap().open.subscribe();

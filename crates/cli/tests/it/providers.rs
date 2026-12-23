@@ -3,7 +3,7 @@
 use crate::core::{Core, Folder, script, sh, write};
 use api::{
     AccountId, Empty, code, messages,
-    providers::{self, Listing, Probed, Provider},
+    providers::{self, Listing, Model, Probed, Provider},
     turns::TurnStatus,
 };
 use serde_json::{Value, json};

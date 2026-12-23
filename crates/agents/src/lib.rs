@@ -64,6 +64,12 @@ pub trait Codec: Send {
         false
     }
 
+    /// Whether it has yet to say if it took the mode it was last asked to [allow](Self::allow). It does with
+    /// [`Event::Mode`].
+    fn considers(&self) -> bool {
+        false
+    }
+
     /// Whether it is what it was asked to be, or `None` while it has not said so. Until it has, no prompt goes to it.
     /// If it is not, it is closed, and another one gets the prompt.
     fn is_fit(&self) -> Option<bool> {
@@ -78,6 +84,11 @@ pub trait Codec: Send {
     /// Whether the agent hears a [`Command::Steer`] before its turn ends. If not, it is kept for the next one.
     fn steers(&self) -> bool {
         true
+    }
+
+    /// The longest side of a picture that it can be given, if there is one. A longer one is made smaller first.
+    fn widest(&self) -> Option<u32> {
+        None
     }
 
     /// Whether nothing more comes of the process: another one has the next prompt.
@@ -188,6 +199,14 @@ impl Protocol {
             Self::Claude => Some(Box::<claude::File>::default()),
             Self::Codex => Some(Box::<codex::File>::default()),
             Self::Acp | Self::Dsh | Self::Echo | Self::Muse | Self::Pi => None,
+        }
+    }
+
+    /// Whether a copy of a conversation is compacted for it while it goes on. The others do that themselves, or never.
+    pub fn compacts_a_copy(self) -> bool {
+        match self {
+            Self::Claude | Self::Echo => true,
+            Self::Acp | Self::Codex | Self::Dsh | Self::Muse | Self::Pi => false,
         }
     }
 

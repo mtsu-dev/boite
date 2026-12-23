@@ -9,7 +9,7 @@ use crate::{asks, error::Result, store::Tx};
 use agents::{Codec, Command, Out, Session};
 use api::{
     TurnId,
-    threads::Thread,
+    threads::{PermissionMode, Thread},
     turns::{Execution, StartedOn, Turn, TurnStatus},
 };
 use serde_json::to_value;
@@ -55,7 +55,7 @@ pub fn follow(run: &mut Run, codec: &mut dyn Codec, tx: &mut Tx, out: &mut Out) 
         codec.retune(&from, &to, out);
     }
     let mode = thread.permission_mode;
-    if mode == on.permission_mode {
+    if mode == on.permission_mode && !codec.considers() {
         return Ok(());
     }
     if !codec.allow(mode, out) {
@@ -63,14 +63,28 @@ pub fn follow(run: &mut Run, codec: &mut dyn Codec, tx: &mut Tx, out: &mut Out) 
         (run.interrupted, run.starts_over) = (true, true);
         return Ok(());
     }
-    run.session.permission_mode = mode;
-    edit(tx, turn, |on| on.permission_mode = mode)?;
-    asks::settle_by_mode(tx, thread.id, mode)
+    if codec.considers() { Ok(()) } else { allowed(run, tx, turn, Some(mode)) }
 }
 
-/// The agent took what it was asked to change to.
-pub fn took(run: &mut Run, tx: &mut Tx, turn: TurnId, change: impl FnOnce(&mut Session)) -> Result<()> {
+/// The agent has the permission mode that it was asked to have. One that does not take it stops, and goes on with it.
+pub fn allowed(run: &mut Run, tx: &mut Tx, turn: TurnId, mode: Option<PermissionMode>) -> Result<()> {
+    let Some(mode) = mode else {
+        if !run.interrupted {
+            (run.interrupted, run.starts_over, run.unwanted) = (true, true, true);
+        }
+        return Ok(());
+    };
+    run.session.permission_mode = mode;
+    edit(tx, turn, |on| on.permission_mode = mode)?;
+    // Its person can have chosen another one since.
+    let is_last = tx.get::<Thread>(run.thread)?.permission_mode == mode;
+    if is_last { asks::settle_by_mode(tx, run.thread, mode) } else { Ok(()) }
+}
+
+/// The agent took what it was asked to change to, for the turn that runs or, if that is over, for the next one.
+pub fn took(run: &mut Run, tx: &mut Tx, turn: Option<TurnId>, change: impl FnOnce(&mut Session)) -> Result<()> {
     change(&mut run.session);
+    let Some(turn) = turn else { return Ok(()) };
     let (effort, speed) = (run.session.effort.clone(), run.session.speed.clone());
     let change = |on: &mut Execution| {
         on.started_on.get_or_insert_with(|| StartedOn { effort: on.effort.clone(), speed: on.speed.clone() });

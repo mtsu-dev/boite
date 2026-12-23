@@ -3,6 +3,8 @@
 //! It has a login of its own in the test's folder, made up, and speaks to the [`Stage`] alone. Where `claude` is not
 //! installed, the tests pass and say so.
 
+mod changes;
+mod copies;
 mod hooks;
 mod sessions;
 mod starts;
@@ -19,8 +21,9 @@ use api::{
     threads::{Thread, ThreadStatus},
     turns::{self, Turn, TurnStatus},
 };
+use base64::prelude::{BASE64_STANDARD, Engine};
 use serde_json::{Value, json};
-use std::{fs, time::Duration};
+use std::{fs, io::Cursor, time::Duration};
 
 /// A conversation with Claude Code.
 pub struct Scene {
@@ -351,12 +354,22 @@ async fn a_refusal_ends_the_turn_and_says_why() {
 async fn an_image_is_seen_and_a_conversation_compacted() {
     let script = [vec![Say::Text("A dot.")], vec![Say::Text("<summary>They saw a dot.</summary>")]];
     let Some(mut scene) = scene(script).await else { return };
-    let image = Attachment { kind: Kind::Image, mime_type: "image/png".into(), data: PIXEL.into(), name: None };
-    let params = json!({ "threadId": scene.thread.id, "prompt": "What is this?", "attachments": [image] });
+    let mut wide = Cursor::new(vec![]);
+    image::DynamicImage::new_rgb8(2400, 60).write_to(&mut wide, image::ImageFormat::Png).unwrap();
+    let images = [PIXEL.into(), BASE64_STANDARD.encode(wide.into_inner())].map(|data| Attachment {
+        kind: Kind::Image,
+        mime_type: "image/png".into(),
+        data,
+        name: None,
+    });
+    let params = json!({ "threadId": scene.thread.id, "prompt": "What is this?", "attachments": images });
     let turn = scene.core.ask::<turns::Start>(params).await;
     scene.core.finished(turn.id).await;
     let told = told(&scene.stage.asked()[0]);
     assert!(told.contains(r#""media_type":"image/png""#) && told.contains(r#""type":"image""#), "{told}");
+    let given = told.split(r#""data":""#).skip(1).map(|data| BASE64_STANDARD.decode(data.split('"').next().unwrap()));
+    let widths = given.map(|data| image::load_from_memory(&data.unwrap()).unwrap().width()).collect::<Vec<_>>();
+    assert_eq!(widths, [1, 2000], "one that is too long would have every later request refused");
 
     let turn = scene.said("/compact").await;
     assert_eq!((turn.status, turn.error), (TurnStatus::Done, None));

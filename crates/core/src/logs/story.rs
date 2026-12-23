@@ -320,6 +320,11 @@ pub fn about(thread: ThreadId, level: Level, (source, event): (&str, &str), mess
     Said { thread: Some(thread), ..Said::new(level, source, event, message) }.with(data).write();
 }
 
+/// The same, about a turn.
+pub fn about_turn(turn: &Turn, level: Level, (source, event): (&str, &str), message: String, data: Value) {
+    Said::new(level, source, event, message).of(turn).with(data).write();
+}
+
 /// What a stranger sent, on one line.
 pub fn seen(text: &str, most: usize) -> String {
     let plain: String = text.chars().filter(|c| !c.is_control() && !matches!(c, '\u{200b}'..='\u{202e}')).collect();

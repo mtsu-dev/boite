@@ -11,7 +11,8 @@ use super::{
     active, add,
     after::{Cause, go_on_after},
     alone::read_letters,
-    clock, compact, full, has_running, left, limited, live, new_turn, pause, pump, resets, resume,
+    clock, compact, copies, full, has_running, is_ping, is_upkeep, left, limited, live, new_turn, pause, pump, resets,
+    resume, warm,
 };
 use crate::{
     accounts::{set_status, signed_out},
@@ -33,7 +34,7 @@ use api::{
     accounts::AccountStatus,
     messages::{MessageState, Role},
     threads::{Thread, ThreadStatus},
-    turns::{Finished, Operation, Turn, TurnStatus, Usage},
+    turns::{Finished, Turn, TurnStatus, Usage},
 };
 
 pub enum End {
@@ -130,10 +131,9 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
     }
 }
 
-/// Whether a turn that is over left something to read. A stop is the doing of its person, and making room is only
-/// housekeeping.
+/// Whether a turn that is over left something to read. A stop is the doing of its person.
 fn left_something(turn: &Turn) -> bool {
-    turn.status != TurnStatus::Stopped && turn.execution.operation != Some(Operation::Compact)
+    turn.status != TurnStatus::Stopped && !is_upkeep(turn)
 }
 
 /// The agent is done with what it was told, and the turn is not over.
@@ -208,7 +208,8 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         }
         thread.status = match status {
             _ if !rest.is_empty() => ThreadStatus::Queued,
-            TurnStatus::Error => ThreadStatus::Error,
+            // Nobody asked for a ping, nor has to see to one.
+            TurnStatus::Error if !is_ping(&turn) => ThreadStatus::Error,
             _ => ThreadStatus::Idle,
         };
         (thread.running_since, thread.waited) = (None, None);
@@ -221,10 +222,14 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
     titles::consider(tx, thread)?;
     bounds::rested(tx, thread, turn.id);
     // Whoever stopped it, letters do not start it again before somebody writes.
-    if status == TurnStatus::Stopped && turn.started_at.is_some() && rest.is_empty() {
+    if status == TurnStatus::Stopped && turn.started_at.is_some() && rest.is_empty() && !is_ping(&turn) {
         talk::stopped(tx, thread)?;
     }
-    compact::consider(tx, thread)?;
+    if !is_ping(&turn) {
+        copies::consider(tx, &turn)?;
+        compact::consider(tx, thread)?;
+    }
+    warm::consider(tx, &turn)?;
     // Before the next one starts, on what was chosen for it. A turn that only changed its model is not over for anybody.
     if agent::rested(tx, &turn)? {
         return Ok(());
@@ -282,7 +287,7 @@ pub fn give_back(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
     pump(tx, thread)
 }
 
-/// Whether a person can go on with a turn that failed. Making room is not work to go on with.
+/// Whether a person can go on with a turn that failed.
 pub fn can_resume(turn: &Turn) -> bool {
-    turn.execution.operation != Some(Operation::Compact)
+    !is_upkeep(turn)
 }

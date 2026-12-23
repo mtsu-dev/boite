@@ -5,8 +5,8 @@
 //! `/ask <question>` waits for an answer, `/allow <command>` for a permission, `/slow <ms>` goes word by word with that
 //! pause between two, `/think <text>` thinks aloud, `/tasks <one>; <two>` lists what is to be done, the first of it
 //! done, `/suggest <text>` says what could be asked next, `/context <tokens>` how full its window is, `/used <percent>`
-//! how much of its plan is used, `/cached <seconds>` for how long its provider keeps the turn, `/wake <seconds>
-//! <prompt>` asks to be woken, `/told <text>` says what it was started with before the text, `/run <command>` says what
+//! how much of its plan is used, `/cached <seconds> <tokens>` for how long its provider keeps the turn, and what it had
+//! at hand from here on of every turn, `/wake <seconds> <prompt>` asks to be woken, `/told <text>` says what it was started with before the text, `/run <command>` says what
 //! that command prints, and `/shell <line>` what a shell makes of that line. With `/say <text>` the rest is not
 //! repeated: the last such text is the answer. A prompt that begins with `/shout ` is said in capitals.
 //!
@@ -15,10 +15,11 @@
 //! its turn ends, nor other permissions.
 //!
 //! It fails with `/fail <message>`, `/busy <message>`, `/limit <ms until the reset>` or `/signout`, and with `/lose`
-//! for want of the conversation, unless it is told what was said in it before. After its answer, `/leave <ms> <text>`
+//! for want of the conversation, unless it is told what was said in it before. It never has the one of the session
+//! `gone`. After its answer, `/leave <ms> <text>`
 //! keeps something running for that long, then says the text in a turn of its own. With `/drop <ms> <text>` that fails
 //! and it says nothing, with `/forget <ms> <text>` that ends well and it says nothing either, `/quit` ends it, and `/linger <ms>` takes that long to leave once its input is closed. It offers
-//! the models of `BOITE_ECHO_MODELS`, and pauses for `BOITE_ECHO_PACE` between words when nobody says `/slow`.
+//! the models of `BOITE_ECHO_MODELS`, compacts no copy with `BOITE_ECHO_KEEPS`, and pauses for `BOITE_ECHO_PACE` between words when nobody says `/slow`.
 //!
 //! A prompt that quotes `"/pass <text>"` as JSON, as those of a pass over the memory of a mochi quote what was said, is
 //! answered with that text. A `~` in it is left out of the answer, which may so quote words that nobody said.
@@ -51,7 +52,7 @@ use api::{
 use lines::{Input, Output};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{env, path::Path};
 
 /// Set for a session that only answers.
 const BARE: &str = "BOITE_ECHO_BARE";
@@ -63,6 +64,11 @@ const LEFT: &str = "echo-left";
 const SESSION: &str = "BOITE_ECHO_SESSION";
 /// Set for a mochi, whose first prompts are long: it says a text in fewer pieces.
 const MOCHI: &str = "BOITE_ECHO_MOCHI";
+
+/// Whether this is a copy of a conversation, in a test where none is compacted.
+fn keeps() -> bool {
+    env::var_os("BOITE_ECHO_KEEPS").is_some() && env::var(SESSION).is_ok_and(|name| name.contains('~'))
+}
 
 pub fn launch(session: &Session) -> Launch {
     // From a point in it on, it goes on with a copy, which has a name of its own.

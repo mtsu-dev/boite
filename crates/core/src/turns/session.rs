@@ -9,7 +9,7 @@ mod due;
 mod over;
 
 use super::{
-    Turn, active,
+    Turn, active, copies,
     ends::{Again, End, end},
     execution, left, opening, pause,
     resume::lose_session,
@@ -89,6 +89,7 @@ pub fn ring(app: &App, thread: ThreadId) -> bool {
 /// Ends at once whatever works in a conversation that goes away.
 pub fn cut(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     stop_all(tx, thread)?;
+    copies::forget(tx, thread);
     if let Ok(Some(mut run)) = tx.find::<Run>(thread) {
         run.interrupted = true;
         background::cancel(tx, thread, &mut run.background)?;
@@ -208,7 +209,7 @@ fn beginning(app: &'static App, tx: &mut Tx, thread: ThreadId, first: Option<i64
 }
 
 /// What the running turn of a conversation wants its agent started with, or the next one.
-fn wanted(app: &'static App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, Env)> {
+pub(super) fn wanted(app: &'static App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, Env)> {
     let thread = db.get::<Thread>(thread)?;
     let turn = active(db, thread.id)?.into_iter().next();
     let its = left::session(db, &thread, turn.as_ref())?;

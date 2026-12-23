@@ -295,6 +295,9 @@ pub fn spawned(view: &View, id: ThreadId) -> Result<Spawned> {
 /// of the conversation.
 pub fn answer(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let id = turn.thread_id;
+    if turns::is_upkeep(turn) {
+        return Ok(());
+    }
     let Some(Started { by: By { link: by, machine, is_mochi }, .. }) = Option::<Started>::of(tx, id)? else {
         return Ok(());
     };

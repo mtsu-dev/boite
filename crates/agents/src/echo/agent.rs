@@ -1,9 +1,9 @@
 //! The process of the test agent: it does what its prompts say, one step after the other.
 
 use super::{
-    BARE, Input, LEFT, Output, SESSION, TOLD,
+    BARE, Input, LEFT, Output, SESSION, TOLD, keeps,
     prompt::{Step, aside, passed, spoken, steps},
-    shapes::{call, commands, shown, tasks},
+    shapes::{COMPACTED, call, commands, compacted, shown, tasks},
     speech::{PACE, Said},
 };
 use api::{
@@ -12,6 +12,7 @@ use api::{
     providers::Model,
     questions::QuestionOption,
     threads::BackgroundState,
+    turns::Usage,
 };
 use serde_json::{Value, json};
 use std::{
@@ -25,10 +26,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How full its window is before it reads the prompt, what a call adds, and what compacting makes of it.
+/// How full its window is before it reads the prompt, and what a call adds.
 const FLOOR: u64 = 100;
 pub const CALL: u64 = 25;
-const COMPACTED: (Option<u64>, u64) = (Some(1800), 300);
 /// How long it takes to go on once what it left running is over.
 const LOOKS: Duration = Duration::from_millis(60);
 
@@ -51,6 +51,7 @@ pub fn run() {
         pace: None,
         said: Said::default(),
         full: None,
+        cached: None,
         added: VecDeque::new(),
         heard: false,
         answers: VecDeque::new(),
@@ -77,9 +78,9 @@ pub fn run() {
                     agent.turn(&if bare { aside(&prompt) } else { steps(&prompt) });
                 }
             },
+            Input::Compact if keeps() => say(&Output::Failed("It keeps all of it.".into())),
             Input::Compact => {
-                let (before, after) = COMPACTED;
-                say(&Output::Compacted { before, after: Some(after), asked: true });
+                say(&compacted(Some(COMPACTED), true));
                 say(&Output::Done { words: 0 });
             }
             Input::Add { message, .. } => message.into_iter().for_each(|message| say(&Output::Untold(message))),
@@ -129,6 +130,8 @@ pub struct Agent {
     pub said: Said,
     /// How full its window is, while it knows.
     pub full: Option<u64>,
+    /// How much of each of its turns its provider had at hand, once a prompt said it.
+    cached: Option<u64>,
     /// What came while it did something else.
     added: VecDeque<String>,
     /// Whether something was added to its turn, however early.
@@ -153,7 +156,11 @@ impl Agent {
         self.said = Said::default();
         self.answers.clear();
         let only = steps.iter().rev().filter(|step| step.acts).find_map(|step| step.line.strip_prefix("/say "));
-        let ended = self.follow(steps, only.is_none());
+        let ended = match env::var(SESSION).as_deref() {
+            // The one it never heard of.
+            Ok("gone") => Err(Output::Lost),
+            _ => self.follow(steps, only.is_none()),
+        };
         if let (Ok(()), Some(text)) = (&ended, only) {
             self.tell(text);
         }
@@ -162,7 +169,12 @@ impl Agent {
         }
         let words = self.said.words;
         say(&match ended {
-            Ok(()) => Output::Done { words },
+            Ok(()) => {
+                if let Some(cache_read_tokens) = self.cached {
+                    say(&Output::Cost(Usage { output_tokens: words, cache_read_tokens, ..Usage::default() }));
+                }
+                Output::Done { words }
+            }
             Err(end) => {
                 say(&Output::Spent(words));
                 end
@@ -221,12 +233,15 @@ impl Agent {
             "/signout" => return Err(Output::SignedOut),
             "/notice" => say(&Output::Notice(rest.into())),
             "/suggest" => say(&Output::Suggest(rest.into())),
-            "/cached" => say(&Output::Cached(rest.parse().unwrap_or(0))),
+            "/cached" => {
+                let (seconds, tokens) = rest.split_once(' ').unwrap_or((rest, ""));
+                self.cached = tokens.parse().ok().or(self.cached);
+                say(&Output::Cached(seconds.parse().unwrap_or(0)));
+            }
             "/context" => self.fills(rest.parse().unwrap_or(0)),
             "/compact" => {
-                let (before, after) = COMPACTED;
-                self.full = rest.is_empty().then_some(after);
-                say(&Output::Compacted { before, after: self.full, asked: false });
+                self.full = rest.is_empty().then_some(COMPACTED);
+                say(&compacted(self.full, false));
             }
             "/used" => say(&Output::Used(rest.parse().unwrap_or_default())),
             "/tasks" => say(&Output::Tasks(tasks(rest))),
@@ -246,7 +261,7 @@ impl Agent {
             "/call" => {
                 self.work(call(id, "fake_tool", json!({ "echo": true })), millis(5), "ok")?;
                 // Its next request says how much that was, whatever was known before.
-                self.fills(self.full.unwrap_or(COMPACTED.1) + CALL);
+                self.fills(self.full.unwrap_or(COMPACTED) + CALL);
             }
             "/show" => {
                 let (shown, output) = shown(id, rest);

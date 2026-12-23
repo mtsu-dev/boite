@@ -197,6 +197,8 @@ pub struct App {
     approvals: Mutex<HashMap<RequestId, oneshot::Sender<Decision>>>,
     /// The conversations on a screen, whose agents are [ready](turns::show).
     ahead: Mutex<turns::Ahead>,
+    /// Those that are [compacted](turns::Copies) while their conversations go on.
+    copies: turns::Copies,
     tickets: Mutex<Tickets>,
     designs: designs::Designs,
     panel_apps: panel_apps::Live,
@@ -308,6 +310,7 @@ impl App {
             sessions: Mutex::default(),
             approvals: Mutex::default(),
             ahead: Mutex::default(),
+            copies: turns::Copies::default(),
             tickets: Mutex::default(),
             hooks: hooks::Ledger::default(),
             limits: limits::Asking::default(),

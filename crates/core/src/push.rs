@@ -15,7 +15,7 @@ use crate::{
     router::{Ctx, Routes},
     settings::settings,
     store::{Db, Row, Tx},
-    team, web, words,
+    team, turns, web, words,
 };
 use api::{
     DONE, Done, SessionId, ThreadId, Time,
@@ -29,7 +29,7 @@ use api::{
     questions::Question,
     secrets::SecretRequest,
     threads::Thread,
-    turns::{Operation, Turn, TurnStatus},
+    turns::{Turn, TurnStatus},
     windows,
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64};
@@ -204,7 +204,7 @@ pub fn finished(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let failed = turn.status == TurnStatus::Error;
     let busy = "SELECT 1 FROM threads WHERE parent = ?1 AND data ->> 'status' IN ('queued', 'running', 'waiting')";
     if !(failed || turn.status == TurnStatus::Done)
-        || turn.execution.operation == Some(Operation::Compact)
+        || turns::is_upkeep(turn)
         || team::is_child(tx, &tx.get(thread)?)?
         || !failed && tx.one::<i64>(busy, [thread])?.is_some()
         || !is_heard(tx)?

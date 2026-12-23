@@ -45,6 +45,9 @@ pub struct Change {
     resumes: Option<String>,
     card: Option<QuestionId>,
     approved: bool,
+    /// Its owner allows the next ones too, once this one is made.
+    #[serde(default)]
+    trusted: bool,
 }
 
 /// Who may change a conversation without asking again: the document `trusts/<target>`. The next choice that a person
@@ -124,6 +127,7 @@ pub fn change(
         }
         let Some(turn) = running(tx, thread.id)? else { continue };
         let busy = match turn.execution.operation {
+            Some(Operation::Keepalive) => Some("a cache keepalive ping is running"),
             _ if turn.status == TurnStatus::Queued => Some("a turn is queued"),
             Some(Operation::Compact) => Some("a compaction is running"),
             _ => None,
@@ -161,6 +165,7 @@ pub fn change(
         resumes: None,
         card: None,
         approved: false,
+        trusted: false,
     });
     new.put(tx, target)?;
     let runs = running(tx, target)?.map(|_| before);
@@ -274,8 +279,9 @@ fn advance(tx: &mut Tx, target: ThreadId) -> Result<bool> {
         change.approved = true;
     }
     match turn {
-        // Somebody else said something that runs first, or already stops it: it is theirs to have it go on.
-        Some(turn) if turn.status == TurnStatus::Queued || turns::is_stopping(tx, target)? => {
+        // Somebody else said something that runs first, or already stops it: it is theirs to have it go on. A word that
+        // keeps a cache is soon over.
+        Some(turn) if turn.status == TurnStatus::Queued || turns::is_ping(&turn) || turns::is_stopping(tx, target)? => {
             Some(change).put(tx, target).map(|()| false)
         }
         Some(turn) => {
@@ -297,7 +303,13 @@ fn apply(tx: &mut Tx, to: &Thread, change: Change) -> Result<bool> {
             thread.selection_version += 1;
         })?;
         let mut trust = Trust::of(tx, target)?;
-        if trust.version == change.versions.1 && !trust.sources.is_empty() {
+        if trust.version != change.versions.1 {
+            trust = Trust::default();
+        }
+        if change.trusted {
+            trust.sources.insert(change.source, change.versions.0);
+        }
+        if !trust.sources.is_empty() {
             trust.version = thread.selection_version;
             trust.sources.entry(target).and_modify(|version| *version = thread.selection_version);
             trust.put(tx, target)?;
@@ -369,10 +381,7 @@ pub fn answered(tx: &mut Tx, card: &Question, answer: Option<QuestionAnswer>) ->
         let Some(mut change) = pending(tx, target)?.filter(|change| change.card == Some(card.id)) else { continue };
         match chosen.as_deref() {
             Some(choice @ ("once" | "allow")) => {
-                if choice == "allow" {
-                    trust(tx, target, &change)?;
-                }
-                change.approved = true;
+                (change.approved, change.trusted) = (true, choice == "allow");
                 Some(change).put(tx, target)?;
                 advance(tx, target)?;
             }
@@ -383,15 +392,6 @@ pub fn answered(tx: &mut Tx, card: &Question, answer: Option<QuestionAnswer>) ->
         }
     }
     Ok(())
-}
-
-fn trust(tx: &mut Tx, target: ThreadId, change: &Change) -> Result<()> {
-    let mut trust = Trust::of(tx, target)?;
-    if trust.version != change.versions.1 {
-        trust = Trust { version: change.versions.1, sources: HashMap::new() };
-    }
-    trust.sources.insert(change.source, change.versions.0);
-    trust.put(tx, target)
 }
 
 /// A core that starts trusts nobody yet.

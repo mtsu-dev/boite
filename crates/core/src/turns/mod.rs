@@ -9,6 +9,7 @@ mod alone;
 mod begin;
 mod clock;
 mod compact;
+mod copies;
 mod ends;
 mod full;
 mod left;
@@ -24,6 +25,7 @@ mod run;
 mod session;
 mod stop;
 mod switched;
+mod warm;
 
 pub use after::{not_woken, was_accident};
 use after::{review_loss, work_lost, work_replaced};
@@ -32,13 +34,14 @@ pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_let
 pub use begin::{begin_waiting, let_go, pump, says_loss};
 pub use clock::{rest, stand};
 pub use compact::{MARGIN, due as compact_if_full};
+pub use copies::{Copies, close as close_copies};
 pub use ends::{Again, End};
 pub use left::{can_come_back, moves, session as session_of};
 pub use limited::{forget_limits, freed, moved};
 pub use live::chosen;
 pub use now::{
-    active, has_running, is_free, is_quiet, last, last_begun, last_work, left_running, moving, programs, running,
-    schedule, shown_last, working,
+    active, has_running, is_free, is_quiet, is_upkeep, last, last_begun, last_own, last_work, left_running, moving,
+    programs, running, schedule, shown_last, working,
 };
 pub use pause::{Update, paused, unpause};
 pub use requests::{
@@ -49,6 +52,7 @@ pub use resume::{due, forget_session, lose_session, resume as resume_failed, tak
 pub use run::Run;
 pub use session::{Sessions, cut, expel, lost, review};
 pub use stop::{drop_queued, is_stopping, make_way, stop, stop_all, stop_background, stop_one};
+pub use warm::{due as ping, is_ping};
 
 use crate::{
     accounts,
@@ -340,7 +344,7 @@ fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
     check(tx, &thread, asked.expected_selection_version)?;
     let turn = tx.get::<Turn>(asked.turn_id)?;
     // What a person chose since is for the next one, and so is what they say.
-    let is_for_it = turn.execution.selection_version == thread.selection_version;
+    let is_for_it = !is_upkeep(&turn) && turn.execution.selection_version == thread.selection_version;
     if turn.status != TurnStatus::Running || !is_for_it {
         return Ok(Steered { accepted: false });
     }
@@ -385,6 +389,7 @@ pub fn say_in_as(
 /// Has the agent hear in its turn what a person says in this message.
 fn add(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
     let (text, attachments) = messages::said(tx, message)?;
+    let text = messages::expanded(tx, thread, text)?;
     let attachments = for_agent(tx.app, tx, attachments)?;
     tell(tx, thread, &Command::Steer(Prompt { text, attachments, added: Some(message), ..Prompt::default() }))
 }

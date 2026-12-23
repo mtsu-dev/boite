@@ -2,6 +2,7 @@
 
 mod alone;
 mod answers;
+mod changes;
 mod fits;
 mod starts;
 mod words;
@@ -250,35 +251,6 @@ fn a_conversation_it_does_not_have_is_not_waited_for() {
         "errors": [missing], "startup_failure_reason": "resume_target_not_found" })]);
     let lost = Outcome::Failed { why: Failure::Lost, message: missing.into() };
     assert_eq!(events.last(), Some(&Event::Done(lost)));
-}
-
-#[test]
-fn a_turn_takes_another_effort_and_other_permissions_on_the_way() {
-    let on = |effort: &str, speed: Option<&str>, permission_mode| Session {
-        effort: Some(effort.into()),
-        speed: speed.map(Into::into),
-        permission_mode,
-        ..Session::default()
-    };
-    let (low, wanted) =
-        (on("low", None, PermissionMode::Default), on("high", Some("fast"), PermissionMode::BypassPermissions));
-    let mut talk = Talk::new(&low);
-    talk.prompt("one");
-    let (now, sent) = talk.does(|codec, out| {
-        codec.retune(&low, &wanted, out);
-        assert!(codec.allow(wanted.permission_mode, out));
-    });
-    assert_eq!(now, [Event::Effort(wanted.effort.clone())], "the fast mode is for the next turn");
-    let asked = sent.iter().map(|sent| sent["request"].clone()).collect::<Vec<_>>();
-    let settings = json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": "high" } });
-    let mode = json!({ "subtype": "set_permission_mode", "mode": "bypassPermissions" });
-    assert_eq!(asked, [settings, mode]);
-
-    let word = Session { effort: Some("ultrathink".into()), ..wanted.clone() };
-    let slow = Session { speed: Some("fast".into()), ..low.clone() };
-    assert_eq!(talk.does(|codec, out| codec.retune(&wanted, &word, out)), (vec![], vec![]));
-    let (now, _) = talk.does(|codec, out| codec.retune(&slow, &low, out));
-    assert_eq!(now, [Event::Speed(None)], "it can only be slower on the way");
 }
 
 #[test]

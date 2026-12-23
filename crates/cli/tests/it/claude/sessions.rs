@@ -1,8 +1,13 @@
 //! What becomes of a session: when its process or its core ends, and when it is lost or goes back.
 
-use super::{pause, scene, start, told};
-use crate::{core::words, stage::Say};
+use super::{pause, scene, start, start_with, told};
+use crate::{
+    core::{PIXEL, words},
+    stage::Say,
+    titles,
+};
 use api::{
+    asides::{AsideAnswered, AskAside},
     branches::Memory,
     messages::{Delta, Role},
     questions, threads,
@@ -107,5 +112,42 @@ async fn a_prompt_said_anew_goes_to_the_session_as_it_was() {
     let told = told(&scene.stage.asked()[2]).to_lowercase();
     assert!(told.contains("apricot noted") && told.contains("buy a cherry"), "{told}");
     assert!(!told.contains("blueberry"), "{told}");
+    scene.core.stop().await;
+}
+
+#[tokio::test]
+async fn a_question_beside_a_turn_that_asks_leaves_it_alone() {
+    let which = json!({ "questions": [{ "question": "Which layout?", "header": "Layout", "multiSelect": false,
+        "options": [{ "label": "Grid", "description": "A" }, { "label": "List", "description": "B" }] }] });
+    let script = [vec![Say::Call("AskUserQuestion", which)], vec![Say::Text("A grid.")]];
+    let Some(mut scene) = scene(script).await else { return };
+    scene.core.stop().await;
+    // Such a question does not read the settings, where the login of these tests is.
+    scene.core = start_with(&scene.folder, &scene.stage, "sk-ant-made-up").await;
+    let thread = scene.thread.id;
+    scene.core.subscribe(thread).await;
+    let turn = scene.core.prompt(thread, "Lay it out").await;
+    let asked = scene.core.hear::<questions::Asked>(|_| true).await.0;
+    let before = scene.core.row(thread).await;
+    let aside = json!({ "threadId": thread, "question": "Which file?", "requestId": "question-one" });
+    scene.core.ask::<AskAside>(aside).await;
+    let told_beside = scene.core.hear::<AsideAnswered>(|_| true).await;
+    // What the stage says to a request that brings no tool.
+    assert_eq!((told_beside.answer.as_deref(), told_beside.error), (Some("aside"), None));
+    let row = scene.core.row(thread).await;
+    assert_eq!((row.session_id, row.status), (before.session_id, before.status));
+    assert_eq!(titles::files(&scene.folder.path().join("home/.claude/projects"), "jsonl").len(), 1, "it left nothing");
+
+    // A picture given with the answer is a file that Claude Code can open.
+    let answer = json!({ "threadId": thread, "questionId": asked.id, "optionIds": ["1"], "text": "like this",
+        "attachments": [{ "kind": "image", "mimeType": "image/png", "data": PIXEL, "name": "mockup.png" }] });
+    scene.core.ask::<questions::Answer>(answer).await;
+    assert_eq!(scene.core.finished(turn.id).await.status, TurnStatus::Done);
+    let asked = scene.stage.asked();
+    let told = told(&asked[1]);
+    for expected in ["Grid, like this", "Attached files available on this machine", "mockup.png"] {
+        assert!(told.contains(expected), "{expected} is not in {told}");
+    }
+    assert_eq!(asked.len(), 2);
     scene.core.stop().await;
 }

@@ -1,5 +1,7 @@
 //! The folder of rules and skills of a person. Its home, and every profile a link could go to, is the test's own.
 
+mod called;
+
 use crate::{
     core::{Core, Folder, git, soon},
     mochis::born,

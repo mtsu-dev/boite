@@ -12,7 +12,7 @@ use std::{
     future::pending,
     time::Duration,
 };
-use tokio::{select, sync::watch};
+use tokio::{runtime::Handle, select, sync::watch, time::sleep};
 
 /// The longest line, in bytes. What comes after it is another one: a program that never ends its line fills no memory.
 const LONGEST: usize = 16 << 20;
@@ -26,6 +26,8 @@ pub struct Errand {
     open: [Vec<u8>; 2],
     /// Turns true once the account it works with has to go.
     leaves: Option<watch::Receiver<bool>>,
+    /// How long it may take to end by itself.
+    patience: Option<Duration>,
 }
 
 /// The accounts that errands work with. Each has whether it has to go.
@@ -78,7 +80,7 @@ pub enum Said {
 impl Errand {
     pub fn start(app: &App, spec: Spec) -> Result<Self> {
         let child = app.host.spawn(Host::new_child()?, spec);
-        Ok(Self { child: Some(child), said: VecDeque::new(), open: [vec![], vec![]], leaves: None })
+        Ok(Self { child: Some(child), said: VecDeque::new(), open: [vec![], vec![]], leaves: None, patience: None })
     }
 
     /// The same with the login of an account. It ends by itself when that one has to go.
@@ -87,6 +89,12 @@ impl Errand {
         let mut errand = Self::start(app, spec)?;
         errand.leaves = Some(leaves);
         Ok(errand)
+    }
+
+    /// Once nobody needs it, it hears that nothing more comes and ends by itself, within a time. An agent may be about to
+    /// write down a login that was just renewed, of which the old one is worth nothing any more.
+    pub fn may_finish(&mut self, patience: Option<Duration>) {
+        self.patience = patience;
     }
 
     pub fn id(&self) -> ChildId {
@@ -104,15 +112,9 @@ impl Errand {
     pub async fn next(&mut self) -> Said {
         while self.said.is_empty() {
             let child = self.child.as_mut().expect("held until dropped");
-            let has_left = async {
-                match &mut self.leaves {
-                    Some(leaves) => drop(leaves.wait_for(|leaves| *leaves).await),
-                    None => pending().await,
-                }
-            };
             let output = select! {
                 output = child.next() => output,
-                () = has_left => return Said::Ended { code: None },
+                () = has_left(&mut self.leaves) => return Said::Ended { code: None },
             };
             match output {
                 Output::Started { .. } => {}
@@ -137,6 +139,7 @@ impl Errand {
 
     /// What it was still writing is a line as well.
     fn end(&mut self, code: Option<i32>) {
+        self.patience = None;
         for stream in [0, 1] {
             let rest = std::mem::take(&mut self.open[stream]);
             self.said.extend(String::from_utf8_lossy(&rest).lines().map(|line| said(stream, line)));
@@ -159,10 +162,44 @@ fn said(stream: usize, line: &str) -> Said {
 
 impl Drop for Errand {
     fn drop(&mut self) {
-        if let Some(child) = self.child.take() {
-            child.kill(Duration::ZERO);
-            child.forget();
+        let Some(child) = self.child.take() else { return };
+        match (self.patience, Handle::try_current()) {
+            (Some(patience), Ok(here)) => drop(here.spawn(finish(child, self.leaves.take(), patience))),
+            _ => end(child),
         }
+    }
+}
+
+fn end(child: Child) {
+    child.kill(Duration::ZERO);
+    child.forget();
+}
+
+/// Lets a program end by itself, unless it takes too long or its account has to go.
+async fn finish(mut child: Child, mut leaves: Option<watch::Receiver<bool>>, patience: Duration) {
+    child.close_input();
+    let is_over = async {
+        loop {
+            match child.next().await {
+                Output::Wrote { at, bytes, .. } => child.ack(at + bytes.len() as u64),
+                Output::Exited(_) | Output::Lost(_) => return,
+                Output::Started { .. } | Output::Errors(_) => {}
+            }
+        }
+    };
+    select! {
+        () = is_over => {}
+        () = has_left(&mut leaves) => {}
+        () = sleep(patience) => {}
+    }
+    end(child);
+}
+
+/// The account that it works with has to go.
+async fn has_left(leaves: &mut Option<watch::Receiver<bool>>) {
+    match leaves {
+        Some(leaves) => drop(leaves.wait_for(|leaves| *leaves).await),
+        None => pending().await,
     }
 }
 

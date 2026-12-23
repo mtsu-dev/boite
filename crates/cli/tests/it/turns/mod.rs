@@ -3,11 +3,13 @@
 mod after;
 mod clock;
 mod compact;
+mod copies;
 mod left;
 mod live;
 mod requests;
 mod resume;
 mod stopped;
+mod warm;
 
 use crate::core::{Core, Folder, shown, words};
 use api::{
@@ -34,7 +36,7 @@ async fn planned(core: &mut Core) -> Thread {
     shown(&core.hear::<Updated>(|updated| shown(updated).retry.is_some()).await)
 }
 
-async fn turns(core: &Core, thread: ThreadId) -> Vec<Turn> {
+pub async fn turns(core: &Core, thread: ThreadId) -> Vec<Turn> {
     serde_json::from_value(core.open(thread).await["turns"].clone()).unwrap()
 }
 

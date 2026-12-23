@@ -35,6 +35,8 @@ pub enum Timer {
     Retry(ThreadId),
     /// A conversation is compacted, if it is still full and at rest.
     Compact(ThreadId),
+    /// A provider is about to forget a conversation that waits for its agents.
+    Warm(ThreadId),
     /// A conversation is no longer put aside.
     Snooze(ThreadId),
     /// An agent asked to go on.
@@ -113,6 +115,7 @@ impl Timer {
             Self::Tidy => threads::tidy(tx),
             Self::Retry(thread) => turns::due(tx, thread),
             Self::Compact(thread) => turns::compact_if_full(tx, thread),
+            Self::Warm(thread) => turns::ping(tx, thread),
             Self::Snooze(thread) => snooze::due(tx, thread),
             Self::Wake(thread) => turns::wake(tx, thread),
             Self::Activity(thread) => goals::due(tx, thread),

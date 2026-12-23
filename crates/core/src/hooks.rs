@@ -80,7 +80,7 @@ pub fn ran(tx: &mut Tx, thread_id: ThreadId, mut ran: Ran) -> Result<()> {
     if from.is_absolute() {
         ran.name = shown(from);
     }
-    ran.message = ran.message.map(|said| words::start(&said, SAID));
+    ran.message = ran.message.map(|said| words::start(said.trim(), SAID)).filter(|said| !said.is_empty());
     let is_news = tx.app.hooks.runs.lock().count(Run { at: tx.now, provider_id, account_id, thread_id, ran });
     if is_news {
         tx.emit(&Changed { at: tx.now });
