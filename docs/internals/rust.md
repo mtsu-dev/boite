@@ -627,6 +627,9 @@ write: the host keeps it until the journal has it.
   (`turns/switched.rs`), and no agent reads that.
 - A host that dies takes its agents with it: their turns end with the reason,
   and the next agent brings another host.
+- An agent that closes its output is ended a second later, if it goes on: what
+  waits for its word would wait for ever. A line of over 16 MB is left out, with
+  a word in the log, and the turn goes on.
 - A host whose core never comes back ends its agents an hour after their last
   word (`BOITE_HOST_ALONE`, in seconds). With `BOITE_KEEPER=0` they end as soon
   as the core leaves.
