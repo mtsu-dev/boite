@@ -1,7 +1,9 @@
 //! What wakes a mochi from outside: a webhook, the files of a project, a pull request, an incident.
 
+mod files;
+
 use crate::{
-    core::{Core, Folder, commands, soon, write},
+    core::{Core, Folder, commands, soon},
     mochis::{born, snapshot, until, woken},
     pulls::{self, GitHub},
     team::{alone, only_echo},
@@ -16,7 +18,6 @@ use api::{
 use ring::hmac;
 use serde_json::{Value, json};
 use std::{
-    fs,
     io::{Read, Write},
     net::TcpStream,
 };
@@ -166,75 +167,6 @@ async fn those_who_only_sign_leave_room_for_others() {
 }
 
 #[tokio::test]
-async fn files_that_change_together_are_told_together() {
-    let folder = Folder::new();
-    let mut core = alone(&folder).await;
-    let (mochi, thread) = born(&mut core, &folder, "Pixel").await;
-    let (at, project) = (folder.path().join("project"), project(&core, &folder).await);
-    write(&at, ".gitignore", "secret.rs\n# not this\n");
-    write(&at, "src/first.rs", "");
-    let source = json!({ "kind": "file", "projectId": project, "patterns": ["src/**/*.rs", "*.md"], "debounceMs": 50 });
-    let own = format!("/slow 20\nLook at this.\n/run touch {}/src/own.rs", at.display());
-    let trigger = made(&core, mochi, source, json!({ "prompt": own })).await.trigger;
-    let listens = async |core: &mut Core, name: &str| {
-        soon("it listens", async || {
-            write(&at, name, "x");
-            the(&snapshot(core).await, &trigger).last_outcome == Some(Outcome::Fired)
-        })
-        .await;
-        told(core, thread).await.1
-    };
-    assert_eq!(listens(&mut core, "src/on.rs").await, json!({ "kind": "file", "paths": ["src/on.rs"] }));
-
-    // It is silent for a second, and what comes meanwhile is gathered.
-    write(&at, "src/deep/new/b.rs", "x");
-    for name in ["src/target/no.rs", "src/secret.rs", "src/no.txt", "deep/no.md"] {
-        write(&at, name, "x");
-    }
-    came_to(&mut core, &trigger, Outcome::Queued).await;
-    fs::rename(at.join("src/first.rs"), at.join("src/second.rs")).unwrap();
-    write(&at, "a.md", "x");
-    let paths = json!(["a.md", "src/deep/new/b.rs", "src/first.rs", "src/second.rs"]);
-    assert_eq!(told(&mut core, thread).await.1, json!({ "kind": "file", "paths": paths }));
-    assert!(at.join("src/own.rs").exists(), "what it wrote itself is not told");
-
-    // Off, it is told nothing, nor of that once it is on again.
-    let trigger = the(&snapshot(&core).await, &trigger);
-    let off = core.ask::<Save>(changed(&trigger, trigger.revision, json!({ "enabled": false }))).await.trigger;
-    write(&at, "src/unseen.rs", "x");
-    core.ask::<Save>(changed(&off, off.revision, json!({ "enabled": true }))).await;
-    soon("it listens again", async || {
-        write(&at, "src/back.rs", "x");
-        the(&snapshot(&core).await, &trigger).last_outcome_at > off.last_outcome_at
-    })
-    .await;
-    assert_eq!(told(&mut core, thread).await.1["paths"], json!(["src/back.rs"]));
-    core.stop().await;
-}
-
-/// The project is a folder that comes and goes: a disk, a share.
-#[tokio::test]
-async fn a_folder_that_was_away_is_watched_again_and_another_in_its_place_is_not() {
-    let folder = Folder::new();
-    let mut core = alone(&folder).await;
-    let (mochi, thread) = born(&mut core, &folder, "Pixel").await;
-    let (at, away) = (folder.path().join("project"), folder.path().join("away"));
-    let source =
-        json!({ "kind": "file", "projectId": project(&core, &folder).await, "patterns": [], "debounceMs": 50 });
-    let trigger = made(&core, mochi, source, json!({})).await.trigger;
-    fs::rename(&at, &away).unwrap();
-    std::os::unix::fs::symlink(&away, &at).unwrap();
-    until(&mut core, |shown| the(shown, &trigger).watch_unavailable).await;
-    write(&away, "unseen.md", "x");
-    fs::remove_file(&at).unwrap();
-    fs::rename(&away, &at).unwrap();
-    until(&mut core, |shown| !the(shown, &trigger).watch_unavailable).await;
-    write(&at, "seen.md", "x");
-    assert_eq!(told(&mut core, thread).await.1["paths"], json!(["seen.md"]));
-    core.stop().await;
-}
-
-#[tokio::test]
 async fn what_happens_to_a_pull_request_is_news_once() {
     let folder = Folder::new();
     let github = GitHub::new(&folder);
@@ -296,7 +228,7 @@ async fn an_incident_wakes_whoever_did_not_make_it() {
 }
 
 /// What a mochi reads of its own command.
-async fn run(core: &mut Core, thread: ThreadId, command: &str) -> String {
+pub async fn run(core: &mut Core, thread: ThreadId, command: &str) -> String {
     core.turn(thread, &format!("/slow 0\n/run boite mochi {command}")).await;
     core.last_words(thread).await
 }
