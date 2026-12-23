@@ -150,6 +150,9 @@ async fn an_agent_of_the_person_is_updated_while_its_prompts_wait() {
     assert_eq!((waiting.state, waiting.waiting_for), (UpdateState::Updating, Some(1)));
     assert_eq!(waiting.waiting_thread_ids, Some(vec![at_work.id]));
     core.crash().await;
+    // It is asked for since long ago, as when an agent works all day.
+    let since = "UPDATE documents SET data = json_set(data, '$.theirs.asked.since', 1) WHERE id = 'updates'";
+    assert_eq!(folder.journal().execute(since, []).unwrap(), 1);
     assert_eq!(log(), "");
     let core = start(&folder, &internet).await;
     assert_eq!(row(&core.call::<Updates>(Refresh::default()).await, "theirs").state, UpdateState::Updating);
