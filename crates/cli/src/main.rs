@@ -20,6 +20,7 @@ mod resident;
 mod secrets;
 mod settings;
 mod show;
+mod state;
 mod talk;
 mod threads;
 mod todos;

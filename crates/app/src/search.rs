@@ -13,6 +13,7 @@ use api::{
     MessageId, Time,
     messages::{Part, Role},
     projects::Project,
+    rules::Whole,
     search::{Found, Match, Search as Messages, SearchParams},
     threads::Thread,
 };
@@ -26,7 +27,7 @@ const MENTIONS: Text = Text("Mentions in messages", "Mentions dans les messages"
 /// How many are shown by their name.
 const NAMES: usize = 8;
 /// How many messages.
-const FOUND: usize = 20;
+const FOUND: Whole<1, 50> = Whole(20);
 /// How many places of one conversation.
 const PASSAGES: usize = 50;
 pub const HERE: Text = Text("Find in this conversation", "Chercher dans cette conversation");

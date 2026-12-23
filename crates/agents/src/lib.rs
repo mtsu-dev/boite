@@ -81,6 +81,14 @@ impl Protocol {
         }
     }
 
+    /// Whether [`Codec::adapt`] is heard by a turn that runs, and not only by the next one.
+    pub fn adapts_at_work(self) -> bool {
+        match self {
+            Self::Claude | Self::Echo => true,
+            Self::Acp | Self::Codex | Self::Muse => false,
+        }
+    }
+
     /// Whether it can be asked something [without its tools](Session::bare).
     pub fn answers_bare(self) -> bool {
         match self {

@@ -82,12 +82,15 @@ impl Pane for Tasks {
             return;
         };
         let key = key.to_string();
-        asks.ask::<Self, ToolPart>(ToolParams { thread_id: asks.thread, message_id, tool_id }, |pane, part, _| {
-            if let Some(Part::Tool(call)) = part.ok().and_then(|answer| answer.part.read().ok()) {
-                pane.outputs.insert(key, call.output.unwrap_or_default());
-                pane.revision += 1;
-            }
-        });
+        asks.ask::<Self, ToolPart>(
+            ToolParams { thread_id: asks.thread, message_id, tool_id, diffs_only: false },
+            |pane, part, _| {
+                if let Some(Part::Tool(call)) = part.ok().and_then(|answer| answer.part.read().ok()) {
+                    pane.outputs.insert(key, call.output.unwrap_or_default());
+                    pane.revision += 1;
+                }
+            },
+        );
     }
 
     fn show(&mut self, ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {

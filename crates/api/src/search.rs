@@ -1,6 +1,6 @@
 //! Finding what was said, in any conversation.
 
-use crate::{DEVICE, MessageId, ThreadId, Time, call::methods, messages::Role, none};
+use crate::{DEVICE, MessageId, ThreadId, Time, call::methods, messages::Role, none, rules::Whole};
 use serde::{Deserialize, Serialize};
 
 methods! {
@@ -13,7 +13,7 @@ pub struct SearchParams {
     /// Words, in any order. Those between quotes are one phrase.
     pub query: String,
     #[serde(default, skip_serializing_if = "none")]
-    pub limit: Option<usize>,
+    pub limit: Option<Whole<1, 50>>,
     /// They are searched unless this is false.
     #[serde(default, skip_serializing_if = "none")]
     pub include_archived: Option<bool>,
@@ -22,6 +22,7 @@ pub struct SearchParams {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Found {
     pub query: String,
+    /// The best message of each conversation, the best first.
     pub matches: Vec<Match>,
 }
 

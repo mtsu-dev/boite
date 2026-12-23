@@ -88,7 +88,20 @@ struct Call<'a> {
 struct Reply {
     id: Box<RawValue>,
     in_pieces: bool,
+    /// Whether a parameter it cannot take is a refusal like any other: see [`REFUSING`].
+    refuses: bool,
 }
+
+/// The calls whose clients take every "no" for the same one, a wrong parameter too. Each begins with one of these.
+const REFUSING: [&str; 7] = [
+    "artifacts.viewBlock",
+    "attachments.",
+    "browser.",
+    "collaboration.unarchive",
+    "projects.",
+    "secrets.",
+    "threads.snooze",
+];
 
 /// What a slow method works with.
 #[derive(Clone, Copy)]
@@ -180,7 +193,11 @@ impl Call<'_> {
 
 impl Reply {
     fn frame(&self, result: &Result<impl Serialize>) -> Frame {
-        let frame = Frame::answer(&self.id, result);
+        let refusal = result.as_ref().err().filter(|_| self.refuses).and_then(Error::as_refusal);
+        let frame = match refusal {
+            Some(refusal) => Frame::answer(&self.id, &Err::<(), _>(refusal)),
+            None => Frame::answer(&self.id, result),
+        };
         if self.in_pieces { frame.in_pieces(&self.id) } else { frame }
     }
 }
@@ -207,7 +224,7 @@ fn unread<M: Method>(text: &str) -> Error {
         return Error::Gone(format!("unknown {noun} {got}"), json!({ name: got, "field": field }));
     }
     let about = if field.is_empty() && !reason.starts_with("missing field") { M::NAME } else { field };
-    Error::Invalid(misread(about, &reason))
+    Error::Invalid(misread(about, &reason)).of_call(M::NAME)
 }
 
 /// The conversation a request is about.
@@ -224,13 +241,19 @@ impl App {
     /// Refuses what is not for its caller.
     fn check(&'static self, caller: Caller, route: &Route, (method, params): (&str, Option<&RawValue>)) -> Result<()> {
         if !caller.may(route.callers) {
-            let whom = if caller.is_guest() { "for the owner only" } else { "not for you to call" };
-            refuse!("{method} is {whom}.");
+            if !caller.is_agent() {
+                refuse!({ "method": method }, "{method} is for the owner only");
+            }
+            let guests = route.callers & api::DEVICE != 0;
+            let who = if guests { "the owner and paired devices call it" } else { "it is for the owner only" };
+            refuse!({ "method": method }, "{method} is not one of the agent's methods: {who}");
         }
         route.closed_by.map_or(Ok(()), policy::check)?;
         let Caller::Agent(own) = caller else { return Ok(()) };
-        if named(params) != Some(own) {
-            refuse!("An agent speaks for its own conversation only.");
+        let asked = named(params);
+        if asked != Some(own) {
+            let which = asked.map_or_else(|| "undefined".into(), |id| id.to_string());
+            refuse!({ "method": method, "threadId": asked }, "{method} is for thread {own}, not thread {which}");
         }
         self.read(|view| mochis::refuse_call(view, own, method))
     }
@@ -244,7 +267,8 @@ impl App {
             let masked = self.secrets.known.over(params.get()).into_owned();
             RawValue::from_string(masked).unwrap_or_else(|_| to_raw_value(&()).expect("null"))
         });
-        let reply = Reply { id, in_pieces: request.progress };
+        let refuses = REFUSING.iter().any(|calls| request.method.starts_with(calls));
+        let reply = Reply { id, in_pieces: request.progress, refuses };
         let call = Call { app: self, caller, client, reply, params: masked.as_deref().or(request.params) };
         let started = Instant::now();
         let done = match self.routes.0.get(&*request.method) {

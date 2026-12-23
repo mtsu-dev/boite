@@ -17,7 +17,7 @@ use api::{
 };
 use serde_json::json;
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     ffi::OsStr,
     path::{Path, PathBuf},
     process::Output,
@@ -36,12 +36,15 @@ pub struct Git {
     store: Option<PathBuf>,
     /// An index of ours, for what must not touch the person's.
     index: Option<PathBuf>,
+    /// Where it finds objects besides those of the repository.
+    objects: Option<PathBuf>,
+    settings: Vec<String>,
     limit: Duration,
 }
 
 impl Git {
     pub fn at(cwd: impl Into<PathBuf>) -> Self {
-        Self { cwd: cwd.into(), store: None, index: None, limit: LIMIT }
+        Self { cwd: cwd.into(), store: None, index: None, objects: None, settings: vec![], limit: LIMIT }
     }
 
     pub fn with_store(self, store: PathBuf) -> Self {
@@ -50,6 +53,25 @@ impl Git {
 
     pub fn with_index(self, index: PathBuf) -> Self {
         Self { index: Some(index), ..self }
+    }
+
+    pub fn with_objects(self, objects: PathBuf) -> Self {
+        Self { objects: Some(objects), ..self }
+    }
+
+    /// Has it convert no file, whatever the filters of the repository are: an agent can write them, and they are
+    /// commands. Says whether there are any.
+    pub async fn unfiltered(mut self) -> Result<(Self, bool)> {
+        // One without any setting has nothing to list.
+        let names = self.finish(["config", "--null", "--name-only", "--list"], &[]).await?.stdout;
+        let names = records(&names).map(String::from_utf8_lossy).collect::<Vec<_>>();
+        let filters: BTreeSet<_> = names.iter().filter_map(|name| filter_of(name)).collect();
+        for filter in &filters {
+            let none = [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")];
+            self.settings.extend(none.map(|(name, value)| format!("{filter}.{name}={value}")));
+        }
+        let any = !filters.is_empty();
+        Ok((self, any))
     }
 
     pub fn within(self, limit: Duration) -> Self {
@@ -62,6 +84,9 @@ impl Git {
         command.current_dir(&self.cwd).args(["--no-optional-locks", "--literal-pathspecs"]);
         // Git reads this name on every system. Long paths are a matter of Windows only.
         for setting in ["core.hooksPath=/dev/null", "core.fsmonitor=", "core.longpaths=true"] {
+            command.args(["-c", setting]);
+        }
+        for setting in &self.settings {
             command.args(["-c", setting]);
         }
         command.args(args);
@@ -77,6 +102,9 @@ impl Git {
         }
         if let Some(index) = &self.index {
             command.env("GIT_INDEX_FILE", index);
+        }
+        if let Some(objects) = &self.objects {
+            command.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", objects);
         }
         Ok(host::run(command, input, self.limit).await?)
     }
@@ -123,6 +151,13 @@ impl Git {
         let why = said.lines().find_map(|line| line.strip_prefix("fatal: ").or(line.strip_prefix("error: ")));
         Error::Refused(format!("Git refused: {}", why.unwrap_or(said.trim())))
     }
+}
+
+/// The filter a setting is about: `filter.lfs` for `filter.lfs.clean`.
+fn filter_of(name: &str) -> Option<&str> {
+    let (filter, what) = name.rsplit_once('.')?;
+    let is_filter = filter.get(..7).is_some_and(|start| start.eq_ignore_ascii_case("filter."));
+    (is_filter && ["clean", "smudge", "process", "required"].contains(&what)).then_some(filter)
 }
 
 /// How a client knows that git has nothing to say of a folder.

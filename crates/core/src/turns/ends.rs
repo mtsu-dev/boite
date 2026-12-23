@@ -6,7 +6,7 @@
 //!
 //! What can go on later is told to [`resume`].
 
-use super::{active, add, alone::read_letters, compact, has_running, limited, new_turn, pause, pump, resume};
+use super::{active, add, alone::read_letters, compact, has_running, limited, live, new_turn, pause, pump, resume};
 use crate::{
     accounts::{set_status, signed_out},
     agent, asks, background, checkpoints,
@@ -26,6 +26,8 @@ use api::{
 
 pub enum End {
     Said(Outcome),
+    /// It stopped to go on with the same turn, [under other permissions](live::change).
+    StartsOver,
     /// The agent is gone, for this reason.
     Cut {
         why: String,
@@ -64,6 +66,10 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
             pause::stand(tx, &turn)
         }
         End::Said(Outcome::Stopped) => close(tx, turn, TurnStatus::Stopped, None),
+        End::StartsOver => {
+            leave_open(tx, &turn)?;
+            live::go_on(tx, &turn)
+        }
         End::Said(Outcome::Failed { why, message }) => match why {
             Failure::Busy if resume::wait_for_room(tx, &turn, &message)? => leave_open(tx, &turn),
             Failure::Lost if resume::tell_again(tx, &turn)? => leave_open(tx, &turn),
@@ -95,6 +101,7 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
 
 /// The agent is done with what it was told, and the turn is not over.
 fn leave_open(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    checkpoints::reopen(tx, turn.id)?;
     asks::withdraw(tx, turn.thread_id, None)?;
     messages::close(tx, turn.id, MessageState::Complete)
 }
@@ -116,6 +123,7 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         tx.execute("DELETE FROM commands WHERE thread = ?1", [thread])?;
         tx.live(move |live| live.clear(thread));
         let id = turn.id;
+        // It is noted already when its agent said the end itself.
         tx.then(move |app| drop(tokio::spawn(checkpoints::after(app, id))));
     }
     let mut turn = tx.edit(turn.id, |turn: &mut Turn| {
@@ -136,7 +144,8 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
     tx.emit(&Finished(turn.clone()));
 
     let rest = active(tx, thread)?;
-    let seen = tx.app.hub.lock().is_watched(Audience::Watchers(thread));
+    let is_unseen = is_news && !tx.app.hub.lock().is_watched(Audience::Watchers(thread));
+    let reply = if is_unseen { messages::first_reply(tx, turn.id)? } else { None };
     tx.edit(thread, |thread: &mut Thread| {
         thread.updated_at = now;
         if rest.first().is_some_and(|turn| turn.status == TurnStatus::Running) {
@@ -149,8 +158,8 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         };
         thread.running_since = None;
         thread.open_questions = 0;
-        if is_news {
-            thread.unread = !seen;
+        if is_unseen && !thread.unread {
+            (thread.unread, thread.first_unread_message_id) = (true, reply);
         }
     })?;
     titles::consider(tx, thread)?;

@@ -5,12 +5,14 @@
 
 mod live;
 mod outbox;
+mod stream;
 
 pub use live::{Live, Running};
 pub use outbox::{Frame, Outgoing, Slot};
+pub use stream::{Changed, Ear, Look, Piece};
 
 use crate::Caller;
-use api::{Audience, Callers, Event, SessionId, ThreadId, Time, messages::SentFrom};
+use api::{Audience, Callers, DEVICE, Event, SessionId, ThreadId, Time, messages::SentFrom};
 use outbox::Outbox;
 use parking_lot::{Mutex, MutexGuard};
 use std::{
@@ -49,6 +51,7 @@ struct Client {
     desktop: Option<bool>,
     outbox: Outbox,
     watched: HashSet<Audience>,
+    pub ear: Ear,
     /// The conversation a person has before their eyes there, and until when that is believed.
     look: Option<(ThreadId, Time)>,
     /// The app of the person who writes there, when it is one of Boite's.
@@ -75,6 +78,14 @@ pub enum To {
     },
 }
 
+impl Client {
+    fn hears(&self, audience: Audience, hearers: Callers) -> bool {
+        // What everybody hears is not about the conversation of an agent.
+        let open = audience == Audience::Everyone && !matches!(self.caller, Caller::Agent(_));
+        self.caller.may(hearers) && (open || self.watched.contains(&audience))
+    }
+}
+
 impl State {
     pub fn live(&self) -> &Arc<Live> {
         &self.live
@@ -91,22 +102,39 @@ impl State {
     }
 
     pub fn send(&mut self, to: To, frame: Frame) {
-        // What everybody hears is not about the conversation of an agent.
-        let is_open = |client: &Client| !matches!(client.caller, Caller::Agent(_));
         self.clients.retain(|id, client| {
             let hears = match to {
-                To::Audience(audience, hearers) => {
-                    let open = audience == Audience::Everyone && is_open(client);
-                    client.caller.may(hearers) && (open || client.watched.contains(&audience))
-                }
+                To::Audience(audience, hearers) => client.hears(audience, hearers),
                 To::Client(one) => one == *id,
                 To::Others { but, accepts, hearers } => {
                     let fits = |(event, does)| client.accepts.iter().any(|name| name == event) == does;
-                    but != Some(*id) && is_open(client) && client.caller.may(hearers) && accepts.is_none_or(fits)
+                    but != Some(*id) && client.hears(Audience::Everyone, hearers) && accepts.is_none_or(fits)
                 }
             };
             !hears || client.outbox.push(frame.clone())
         });
+    }
+
+    /// Tells of a message that is being written, each client in its own way.
+    pub fn stream(&mut self, piece: &Piece) {
+        let mut told: Vec<(Look, Frame)> = vec![];
+        self.clients.retain(|_, client| {
+            if !client.hears(Audience::Watchers(piece.thread()), DEVICE) {
+                return true;
+            }
+            let Some(look) = client.ear.look(piece) else { return true };
+            let known = told.iter().find(|(known, _)| *known == look).map(|(_, frame)| frame.clone());
+            let frame = known.unwrap_or_else(|| {
+                let frame = piece.frame(look);
+                told.push((look, frame.clone()));
+                frame
+            });
+            !client.ear.is_news(piece, look, &frame) || client.outbox.push(frame)
+        });
+    }
+
+    pub fn ear(&mut self, client: ClientId) -> Option<&mut Ear> {
+        Some(&mut self.clients.get_mut(&client)?.ear)
     }
 
     /// Keeps the place of an answer that is being written: whatever is sent after this comes after it.
@@ -124,8 +152,8 @@ impl State {
         self.joined += 1;
         self.stirred.notify_one();
         let here = watch::Sender::new(());
-        let (desktop, look, origin, accepts) = (None, None, None, vec![]);
-        let client = Client { caller, key, desktop, outbox, watched, look, origin, is_sealed, accepts, here };
+        let (desktop, look, origin, ear, accepts) = (None, None, None, Ear::default(), vec![]);
+        let client = Client { caller, key, desktop, outbox, watched, ear, look, origin, is_sealed, accepts, here };
         self.clients.insert(self.joined, client);
         (self.joined, outgoing)
     }
@@ -199,6 +227,9 @@ impl State {
     pub fn unwatch(&mut self, client: ClientId, what: Audience) {
         if let Some(client) = self.clients.get_mut(&client) {
             client.watched.remove(&what);
+            if let Audience::Watchers(thread) = what {
+                client.ear.forget(thread);
+            }
             self.closed.send_replace(());
         }
     }

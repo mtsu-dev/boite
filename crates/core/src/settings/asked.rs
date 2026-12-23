@@ -241,7 +241,8 @@ pub fn close(tx: &mut Tx, of: Option<&str>, now: impl Fn(&str) -> Option<Value>)
         }
         if let Some(now) = now(key).filter(|now| now != previous) {
             let outcome = if now == *wanted { "applied" } else { "changed" };
-            let answer = QuestionAnswer { option_ids: vec![outcome.into()], text: None, value: Some(now) };
+            let answer =
+                QuestionAnswer { option_ids: vec![outcome.into()], value: Some(now), ..QuestionAnswer::default() };
             asks::answer_alone(tx, question.id, answer)?;
         }
     }

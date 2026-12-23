@@ -34,10 +34,13 @@ pub fn info(app: &App, dir: &Path, endpoint: Endpoint) -> CoreInfo {
 fn features() -> Map<String, serde_json::Value> {
     [
         "threadSnapshots",
+        "threadPrefixProofs",
         "readingPages",
         "messagePositions",
         "deferredToolParts",
         "deferredThinking",
+        "diffOnlyToolParts",
+        "streamChannels",
         "loadEvents",
         "listChanges",
         "threadListPages",
@@ -103,17 +106,8 @@ mod tests {
 
     /// What the TypeScript core says it can do and this one cannot yet: whoever adds it names it above, and takes it
     /// from here.
-    const NOT_YET: [&str; 9] = [
-        "botDomains",
-        "botMerge",
-        "diffOnlyToolParts",
-        "draftPreparation",
-        "gatewayMove",
-        "pluginGrants",
-        "revealMachines",
-        "streamChannels",
-        "threadPrefixProofs",
-    ];
+    const NOT_YET: [&str; 6] =
+        ["botDomains", "botMerge", "draftPreparation", "gatewayMove", "pluginGrants", "revealMachines"];
 
     /// The clients show a part of the interface only to a core that says it has it, so nothing fails without the word.
     #[test]

@@ -189,7 +189,7 @@ pub fn refuse_other(db: &Db, turn: TurnId, prompt: &str, references: &[Reference
     if message == 0 {
         return Ok(());
     }
-    let ((text, before), _) = messages::written(db, message)?;
+    let ((text, before), _) = messages::as_written(db, message)?;
     if !text.contains(prompt) || text == prompt && json!(before) != json!(references) {
         refuse!("clientRequestId was already used for different content");
     }

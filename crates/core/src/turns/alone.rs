@@ -15,9 +15,9 @@ use crate::{
 };
 use agents::{Command, Prompt};
 use api::{
-    ThreadId, Time, TurnId,
+    MessageId, ThreadId, Time, TurnId,
     activity::ActivityTurn,
-    messages::{Attachment, Part, Role, Text},
+    messages::{Attachment, Head, MessageState, Part, Role, Text},
     threads::{Thread, Wake},
     turns::{Operation, Turn, TurnStatus},
 };
@@ -50,10 +50,12 @@ pub fn begin_with(tx: &mut Tx, thread: &Thread, brief: Text) -> Result<()> {
     pump(tx, thread.id)
 }
 
-/// A line of the core in a conversation, under what was last said in it.
-pub fn note(tx: &mut Tx, thread: ThreadId, line: Part) -> Result<()> {
-    let Some(turn) = shown_last(tx, thread)? else { return Ok(()) };
-    say(tx, &turn, Role::System, &[line]).map(drop)
+/// A line of the core in a conversation, under what was last said in it. Before anything was, it is under no turn that
+/// there is.
+pub fn note(tx: &mut Tx, thread_id: ThreadId, line: Part) -> Result<()> {
+    let turn_id = shown_last(tx, thread_id)?.map_or_else(TurnId::new, |turn| turn.id);
+    let (role, state, created_at) = (Role::System, MessageState::Complete, tx.now);
+    messages::add(tx, Head { id: MessageId::new(), thread_id, turn_id, role, state, created_at }, &[line]).map(drop)
 }
 
 /// Has an agent go on when nothing else runs.
