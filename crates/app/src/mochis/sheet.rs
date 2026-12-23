@@ -17,7 +17,7 @@ use crate::{
     form::{self, Form, Written},
     models::Picker,
     sheet::icon_button,
-    texts::Text,
+    texts::{PAUSED, SETTINGS_OF, Text},
     theme::{Face, Theme, icon},
 };
 use api::{
@@ -28,7 +28,6 @@ use api::{
 use egui::{Key, Modifiers, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 use serde_json::json;
 
-const SETTINGS_OF: Text = Text("{}'s settings", "Réglages de {}");
 const BRAIN_OF: Text = Text("{}'s brain", "Cerveau de {}");
 const BACK: Text = Text("Back to the conversation", "Retour à la discussion");
 const IDENTITY: Text = Text("Identity", "Identité");
@@ -115,11 +114,15 @@ impl Sheet {
         form::page(ui, *view, (place, form::WIDE, ("mochi", *what)), (written, orders), |form| match *what {
             What::New => made.show(form, &mut pickers[0]),
             What::Brain(_) => {
-                let Some(here) = view.mochi() else { return form.wait() };
+                let Some(here) = view.mochi() else {
+                    return form.wait();
+                };
                 brain::show(form, &here);
             }
             What::Routine(_, one) => {
-                let Some(here) = view.mochi() else { return form.wait() };
+                let Some(here) = view.mochi() else {
+                    return form.wait();
+                };
                 if let Some(first) = first.take() {
                     let routine = here.known.routines.iter().find(|routine| Some(routine.id) == one);
                     *plan = Some(routine.map_or_else(|| routines::Plan::new(first), routines::Plan::of));
@@ -127,7 +130,9 @@ impl Sheet {
                 routines::show(form, &here, plan);
             }
             What::Settings(_) => {
-                let Some(here) = view.mochi() else { return form.wait() };
+                let Some(here) = view.mochi() else {
+                    return form.wait();
+                };
                 identity(form, &here);
                 rules::rights(form, &here);
                 rules::writes(form, &here);
@@ -164,7 +169,7 @@ fn identity(form: &mut Form, here: &Here) {
         {
             form.orders.push(head::put(here, json!({ field: value })));
         }
-        let all = [(Standing::Active, words.say(ACTIVE)), (Standing::Paused, words.say(head::PAUSED))];
+        let all = [(Standing::Active, words.say(ACTIVE)), (Standing::Paused, words.say(PAUSED))];
         let all = all.map(|(standing, name)| (standing, name.to_string()));
         if let Some(standing) = form.pick(words.say(STATUS), "", &all, own.status) {
             form.orders.push(head::put(here, json!({ "status": standing })));

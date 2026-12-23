@@ -9,7 +9,7 @@ use crate::{
     choices,
     mochis::{Here, What, runs, sheet::routines},
     sheet::{Act, Sign},
-    texts::Text,
+    texts::{ASLEEP, EDIT, MEMORY, REMOVE, ROUTINES, Text},
     theme::icon,
     times::local,
 };
@@ -21,16 +21,9 @@ use api::{
 use egui::Ui;
 
 const SINCE: Text = Text("Since {}", "Depuis le {}");
-const PAUSED: Text = Text(
-    "No routine or event wakes it. Your messages still run.",
-    "Aucune routine ni aucun événement ne le réveille. Vos messages passent toujours.",
-);
-const ROUTINES: Text = Text("Routines", "Routines");
-const MEMORY: Text = Text("Memory", "Mémoire");
 const EMPTY: Text = Text("Nothing noted yet.", "Rien de noté pour l'instant.");
 const WRITE: Text = Text("Write a note", "Écrire une note");
 const FAILED: Text = Text("Memory update failed", "Échec de la mise à jour de la mémoire");
-const REMOVE: Text = Text("Remove", "Supprimer");
 /// How many notes show.
 const NOTES: usize = 3;
 
@@ -44,7 +37,9 @@ pub struct Card {
 
 impl Pane for Card {
     fn ask(&mut self, asks: &Asks) {
-        let Some(here) = Here::of(asks.store, asks.thread) else { return };
+        let Some(here) = Here::of(asks.store, asks.thread) else {
+            return;
+        };
         let who = Who { agent_id: Some(here.profile.id), thread_id: None };
         asks.ask::<Self, GetBrain>(who, |pane, brain, _| {
             match brain {
@@ -106,7 +101,7 @@ fn planned(rows: &mut Rows, view: &View, here: &Here) {
         return;
     }
     if !here.is_up() {
-        rows.none(words.say(PAUSED));
+        rows.none(words.say(ASLEEP));
     } else if own.is_empty() {
         rows.none(words.say(routines::NONE));
     }
@@ -128,7 +123,7 @@ fn plan(view: &View, id: MochiId, routine: &Routine) -> Row {
         .collect();
     let edit = Order::Mochi(Some(What::Routine(id, Some(routine.id))));
     let remove = Order::tell::<Remove>(RoutineParams { routine_id: routine.id, thread_id: None });
-    tools.push((icon::PENCIL, words.say(routines::EDIT).into(), Act::Does(edit)));
+    tools.push((icon::PENCIL, words.say(EDIT).into(), Act::Does(edit)));
     // It asks once more, as a menu does.
     tools.push((icon::TRASH, words.say(REMOVE).into(), Act::Offers(vec![(icon::TRASH, words.say(REMOVE), remove)])));
     Row {
@@ -163,7 +158,7 @@ fn memory(rows: &mut Rows, view: &View, here: &Here, brain: Result<&Brain, Optio
         let (title, tip) = (note.to_string(), note.to_string());
         rows.row(Row { mark: Some(Mark::Icon(icon::CIRCLE, theme.faint)), title, tip, ..Row::default() });
     }
-    let name = if notes.is_empty() { WRITE } else { routines::EDIT };
+    let name = if notes.is_empty() { WRITE } else { EDIT };
     rows.row(Row {
         mark: Some(Mark::Icon(icon::PENCIL, theme.muted)),
         title: words.say(name).into(),

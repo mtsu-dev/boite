@@ -11,6 +11,13 @@ use api::threads::{Compact, CompactParams, Stats, Thread, ThreadParams, ThreadSt
 use egui::{Color32, Id, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
+const ROOM_LEFT: Text = Text("{}% context left", "{} % de contexte restant");
+const CONTEXT: Text = Text("Context", "Contexte");
+const NO_READING: Text =
+    Text("No measurement received from this agent yet.", "Aucune mesure reçue de cet agent pour l'instant.");
+const COMPACT: Text = Text("Compact context", "Compacter le contexte");
+const COMPACT_AFTER: Text = Text("Wait for the current turn to finish", "Attendez la fin du tour en cours");
+
 /// Under this many percent, what is left is written beside the ring.
 const SHORT: u32 = 30;
 const SPENT: u32 = 10;
@@ -32,11 +39,11 @@ pub fn show(
     let ink = if left.is_some_and(|left| left <= SPENT) { theme.foreground } else { theme.muted };
     let said = left
         .filter(|left| *left <= SHORT)
-        .map(|left| if snug { format!("{left}\u{a0}%") } else { words.room_left(left) })
+        .map(|left| if snug { format!("{left}\u{a0}%") } else { words.fill(ROOM_LEFT, left) })
         .map(|said| set.line(said, Theme::text(Face::Text, TEXT_META, ink), f32::INFINITY));
     let wide = 30.0 + said.as_ref().map_or(0.0, |said| said.size().x + 5.0);
     let place = Rect::from_min_max(pos2(end.x - wide, end.y - 14.0), pos2(end.x, end.y + 14.0));
-    let name = left.map_or_else(|| words.no_reading.to_string(), |left| words.room_left(left));
+    let name = left.map_or_else(|| words.say(NO_READING).to_string(), |left| words.fill(ROOM_LEFT, left));
     let button = press(ui, Id::unique("context"), place, &name, Look::Bare, theme);
     let center = pos2(place.left() + 15.0, end.y);
     let faint = if used.is_some() { 0.28 } else { 0.7 };
@@ -70,14 +77,14 @@ fn card(ui: &mut Ui, view: &View, thread: &Thread, orders: &mut Vec<Order>) {
     let window = read.and_then(|read| read.window).filter(|window| *window > 0);
     let used = read.zip(window).map(|(read, window)| read.tokens as f32 / window as f32);
     let percent = used.map(|used| words.fill(USED, (used * 100.0).round())).unwrap_or_default();
-    pair(ui, set, (words.context, Face::Title, TEXT_BODY, theme.foreground), &percent);
+    pair(ui, set, (words.say(CONTEXT), Face::Title, TEXT_BODY, theme.foreground), &percent);
     ui.add_space(8.0);
     match read {
         Some(read) => {
             let of = window.map(|window| format!(" / {}", count(window))).unwrap_or_default();
             line(ui, set, &format!("{}{of} {}", count(read.tokens), words.say(TOKENS)), theme.foreground);
         }
-        None => line(ui, set, words.no_reading, theme.muted),
+        None => line(ui, set, words.say(NO_READING), theme.muted),
     }
     if let Some((read, window)) = read.zip(window) {
         ui.add_space(8.0);
@@ -98,12 +105,12 @@ fn card(ui: &mut Ui, view: &View, thread: &Thread, orders: &mut Vec<Order>) {
     }
     ui.add_space(10.0);
     let works = matches!(thread.status, ThreadStatus::Running | ThreadStatus::Queued | ThreadStatus::Waiting);
-    let hint = if works { words.compact_after } else { words.say(HINT) };
+    let hint = if works { words.say(COMPACT_AFTER) } else { words.say(HINT) };
     ui.add_enabled_ui(!works, |ui| {
         let place = ui.allocate_response(vec2(WIDE, 32.0), Sense::hover()).rect;
-        let pressed = press(ui, Id::unique("compact"), place, words.compact, Look::Outline, theme);
+        let pressed = press(ui, Id::unique("compact"), place, words.say(COMPACT), Look::Outline, theme);
         let ink = if works { theme.faint } else { theme.foreground };
-        let name = set.line(words.compact, Theme::text(Face::Text, TEXT_META, ink), WIDE);
+        let name = set.line(words.say(COMPACT), Theme::text(Face::Text, TEXT_META, ink), WIDE);
         let mark = set.icon(icon::SHRINK, 14.0, ink);
         let left = place.center().x - (name.size().x + 22.0) / 2.0;
         ui.painter().galley(pos2(left, place.center().y - mark.size().y / 2.0), mark, ink);

@@ -5,6 +5,7 @@ use crate::{
     cut,
     sheet::{Look, Setter, press},
     store::News,
+    texts::{CANCEL, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::projects::{Add, AddParams, Browsed};
@@ -12,6 +13,9 @@ use egui::{
     Align2, FontId, Frame, Id, Key, Margin, Modal, Pos2, Rect, ScrollArea, Sense, StrokeKind, TextEdit, Ui, pos2, vec2,
 };
 
+const CHOOSE_FOLDER: Text = Text("Choose this folder", "Choisir ce dossier");
+const FOLDER_PATH: Text = Text("Path of a folder", "Chemin d'un dossier");
+const FOLDER_ABOVE: Text = Text("Folder above", "Dossier parent");
 const SIZE: egui::Vec2 = vec2(520.0, 440.0);
 const LINE: f32 = 36.0;
 const FIELD: f32 = 38.0;
@@ -44,12 +48,12 @@ impl Folders {
             );
             self.list(ui, set, list, orders);
             let path = self.at.as_ref().map(|at| at.path.clone());
-            let choose = end(ui, set, area.right_bottom(), set.words.choose_folder, Look::Primary);
+            let choose = end(ui, set, area.right_bottom(), set.words.say(CHOOSE_FOLDER), Look::Primary);
             if let Some(path) = path.filter(|_| choose.1) {
                 orders.push(Order::ask::<Add>(AddParams { path, name: None }, News::Begun));
                 chosen = true;
             }
-            end(ui, set, choose.0 - vec2(8.0, 0.0), set.words.cancel, Look::Bare).1
+            end(ui, set, choose.0 - vec2(8.0, 0.0), set.words.say(CANCEL), Look::Bare).1
         });
         !(chosen || shown.inner || shown.should_close())
     }
@@ -68,7 +72,7 @@ impl Folders {
             .text_color(theme.foreground);
         let inside = Rect::from_min_max(pos2(place.left() + 38.0, place.top() + 10.0), place.max - vec2(12.0, 8.0));
         let field = ui.place(inside, edit.desired_width(inside.width()));
-        field.widget_info(|| egui::WidgetInfo::text_edit(true, "", &self.written, set.words.folder_path));
+        field.widget_info(|| egui::WidgetInfo::text_edit(true, "", &self.written, set.words.say(FOLDER_PATH)));
         if field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
             orders.push(Order::Browse(Some(self.written.clone())));
         }
@@ -82,7 +86,7 @@ impl Folders {
         // What is written after the folder names those to show.
         let begun =
             self.written.strip_prefix(&*at.path).unwrap_or_default().trim_start_matches(['/', '\\']).to_lowercase();
-        let up = at.parent.iter().map(|path| (icon::ARROW_UP, set.words.folder_above, path));
+        let up = at.parent.iter().map(|path| (icon::ARROW_UP, set.words.say(FOLDER_ABOVE), path));
         let inside = at.directories.iter().filter(|folder| folder.name.to_lowercase().starts_with(&begun));
         let lines: Vec<_> = up.chain(inside.map(|folder| (icon::FOLDER, &*folder.name, &folder.path))).collect();
         ui.scope_builder(egui::UiBuilder::new().max_rect(area).id_salt(&at.path), |ui| {

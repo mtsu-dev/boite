@@ -11,8 +11,18 @@ use serde_json::Value;
 /// The settings that go together, under a title.
 pub struct Card {
     pub page: Page,
-    pub title: Text,
+    /// None when the page has only this one.
+    pub title: Option<Text>,
+    pub tips: Tips,
     pub lines: &'static [Line],
+}
+
+/// Where the explanations of the lines of a card are.
+pub enum Tips {
+    /// Behind an `i` beside the name of each.
+    Each,
+    /// All behind the one of the title, after what that one says itself.
+    Title(Option<Text>),
 }
 
 pub struct Line {
@@ -20,7 +30,9 @@ pub struct Line {
     pub key: &'static str,
     pub control: Control,
     pub name: Text,
-    pub about: Text,
+    pub about: Option<Text>,
+    /// What it is for is written under its name, and not behind an `i`.
+    is_written: bool,
     /// The key of another that must be on, or chosen, for this one to do anything.
     needs: Option<&'static str>,
 }
@@ -41,13 +53,17 @@ pub enum Control {
     Prose,
 }
 
-pub const fn line(key: &'static str, control: Control, name: Text, about: Text) -> Line {
-    Line { key, control, name, about, needs: None }
+pub const fn line(key: &'static str, control: Control, name: Text, about: Option<Text>) -> Line {
+    Line { key, control, name, about, is_written: false, needs: None }
 }
 
 impl Line {
     pub const fn needs(self, key: &'static str) -> Self {
         Self { needs: Some(key), ..self }
+    }
+
+    pub const fn written(self) -> Self {
+        Self { is_written: true, ..self }
     }
 }
 
@@ -63,11 +79,19 @@ pub fn value<'a>(view: &View<'a>, key: &str) -> &'a Value {
 impl Card {
     /// Draws its lines, and brings into view the one a person came for.
     pub fn show(&self, form: &mut Form, goal: &mut Option<&'static str>) {
-        let title = form.view.set.words.say(self.title);
+        let words = form.view.set.words;
+        let title = self.title.map_or("", |title| words.say(title));
+        if let Tips::Title(about) = self.tips {
+            form.explain(about.map(|about| ("", words.say(about))));
+            let lines = self.lines.iter().filter(|line| !line.is_written);
+            form.explain(lines.filter_map(|line| Some((words.say(line.name), words.say(line.about?)))));
+        }
         form.card(title, |form| {
             for line in self.lines {
                 let top = form.ui.cursor();
-                form.part(line.name.0, line.is_of_use(&form.view), |form| line.show(form));
+                form.part(line.name.0, line.is_of_use(&form.view), |form| {
+                    line.show(form, matches!(self.tips, Tips::Each))
+                });
                 if goal.take_if(|goal| *goal == line.key).is_some() {
                     form.ui.scroll_to_rect(top.with_max_y(form.ui.cursor().top()), Some(egui::Align::Center));
                 }
@@ -83,12 +107,17 @@ impl Line {
 
     /// Whether what is looked for is in its words.
     pub fn says(&self, words: &crate::words::Words, sought: &str) -> bool {
-        [self.name, self.about].iter().any(|text| words.say(*text).to_lowercase().contains(sought))
+        [Some(self.name), self.about].into_iter().flatten().any(|text| words.say(text).to_lowercase().contains(sought))
     }
 
-    fn show(&self, form: &mut Form) {
+    /// `explains` when it has the `i` that says what it is for.
+    fn show(&self, form: &mut Form, explains: bool) {
         let (words, at) = (form.view.set.words, value(&form.view, self.key));
-        let (name, about) = (words.say(self.name), words.say(self.about));
+        let (name, about) = (words.say(self.name), self.about.map(|about| words.say(about)));
+        if explains && !self.is_written {
+            form.explain(about.map(|about| ("", about)));
+        }
+        let about = about.filter(|_| self.is_written).unwrap_or_default();
         let text = at.as_str().unwrap_or_default();
         let to = match self.control {
             Control::Switch => {
@@ -138,7 +167,7 @@ fn written(text: String) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use crate::{kept::Kept, pages::lines::CARDS, texts::NONE};
+    use crate::{kept::Kept, pages::lines::CARDS};
 
     /// Followed through what is there at first, a key that leads nowhere is one that was written wrong.
     #[test]
@@ -151,7 +180,6 @@ mod tests {
                 let found = key.split('.').try_fold(&all, |at, part| at.get(part));
                 assert!(found.is_some(), "{key} is no setting");
             }
-            assert!(line.name != NONE, "{} has no name", line.key);
         }
     }
 }

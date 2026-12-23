@@ -4,7 +4,7 @@ use crate::{
     app::Order,
     form::{Field, Form, button, button_wide},
     sheet::Look,
-    texts::Text,
+    texts::{CANCEL, CONNECT, COPY, SIGN_IN_PAGE, Text},
 };
 use api::mcp::{
     Client, Complete, CompleteParams, Disconnect, Server, ServerParams, SignIn, SignInState, Start, StartParams, Way,
@@ -15,11 +15,9 @@ const HINT: Text = Text(
     "You sign in on a separate page: the mochi never sees your password.",
     "Vous vous connectez dans une page à part\u{a0}: le mochi ne voit jamais votre mot de passe.",
 );
-const CONNECT: Text = Text("Connect", "Connecter");
 const STARTING: Text = Text("Opening the sign-in", "Ouverture de la connexion");
 const PENDING: Text =
     Text("Finish signing in on the page that opened.", "Terminez la connexion dans la page qui s'est ouverte.");
-const OPEN: Text = Text("Open the sign-in page", "Ouvrir la page de connexion");
 const PASTE: Text = Text(
     "On another device? Paste the localhost address the sign-in page ends on",
     "Sur un autre appareil\u{a0}? Collez l'adresse localhost où la page de connexion s'arrête",
@@ -42,8 +40,6 @@ const NEEDS_CLIENT: Text = Text(
 const REDIRECT: Text = Text("Redirect address", "Adresse de retour");
 const CLIENT_ID: Text = Text("Client ID", "Identifiant client");
 const CLIENT_SECRET: Text = Text("Client secret", "Secret client");
-const COPY: Text = Text("Copy", "Copier");
-const CANCEL: Text = Text("Cancel", "Annuler");
 
 /// Whether a server has one.
 pub const fn has(server: &Server) -> bool {
@@ -54,7 +50,9 @@ pub const fn has(server: &Server) -> bool {
 pub fn show(form: &mut Form, server: &Server, client: &mut (String, String)) {
     let (set, words) = (form.view.set, form.view.set.words);
     let known = form.view.store.signs.iter().find(|sign| sign.id == server.id);
-    let Some(sign) = known.filter(|_| has(server)) else { return };
+    let Some(sign) = known.filter(|_| has(server)) else {
+        return;
+    };
     match sign.state {
         SignInState::Connected => {
             if form.does(words.say(CONNECTED), "", words.say(DISCONNECT)) {
@@ -88,7 +86,7 @@ fn pending(form: &mut Form, server: &Server, sign: &SignIn) {
     let words = form.view.set.words;
     match &sign.url {
         Some(url) => {
-            if form.button(words.say(PENDING), "", words.say(OPEN), Look::Primary) {
+            if form.button(words.say(PENDING), "", words.say(SIGN_IN_PAGE), Look::Primary) {
                 form.orders.push(Order::Visit(url.clone()));
             }
         }

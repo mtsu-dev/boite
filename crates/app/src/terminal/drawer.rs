@@ -82,7 +82,9 @@ impl Drawer {
         if Some(thread) != self.thread {
             return;
         }
-        let number = |id| if let TerminalId::Beside(_, number) = id { Some(number) } else { None };
+        let number = |id| {
+            if let TerminalId::Beside(_, number) = id { Some(number) } else { None }
+        };
         let mut running: Vec<_> = list.into_iter().filter_map(|shell| Some((number(shell.id)?, shell.cwd))).collect();
         running.sort_unstable();
         decks.at(thread).follow(&running.iter().map(|(number, _)| *number).collect::<Vec<_>>());
@@ -128,7 +130,9 @@ impl Drawer {
     /// The keys of the drawer while a shell has the keyboard. A program that has the whole screen keeps those that are
     /// a letter with Ctrl.
     pub fn keys(ui: &Ui, view: &View, id: TerminalId, orders: &mut Vec<Order>) {
-        let Some(shell) = view.store.shells.get(id) else { return };
+        let Some(shell) = view.store.shells.get(id) else {
+            return;
+        };
         let full = shell.live.lock().screen.mode().contains(TermMode::ALT_SCREEN);
         let pressed = |with: Modifiers, wanted: Key| {
             let is = |event: &Event| matches!(event, Event::Key { key, modifiers, pressed: true, .. } if *key == wanted && modifiers.matches_exact(with));
@@ -146,7 +150,9 @@ impl Drawer {
         if pressed(both, Key::H) {
             look.recent = look.recent.take().xor(Some(Recent::default()));
         }
-        let TerminalId::Beside(_, number) = id else { return };
+        let TerminalId::Beside(_, number) = id else {
+            return;
+        };
         let wishes = [
             (Modifiers::COMMAND, Key::N, Wish::New),
             (Modifiers::COMMAND, Key::D, Wish::Split(false)),
@@ -168,8 +174,10 @@ impl Drawer {
         decks: &mut Decks,
         (ground, tall): Place,
         orders: &mut Vec<Order>,
-    ) -> bool {
-        let (Some(thread), theme) = (self.thread, view.set.theme) else { return false };
+    ) {
+        let (Some(thread), theme) = (self.thread, view.set.theme) else {
+            return;
+        };
         ui.painter().rect(
             ground,
             RADIUS_LG,
@@ -180,22 +188,21 @@ impl Drawer {
         if !std::mem::replace(&mut self.asked, true) {
             orders.push(Order::ask::<List>(ListParams { thread_id: thread }, move |list| News::Shells(thread, list)));
         }
-        let changed = edge(ui, view, ground, &mut decks.tall);
+        edge(ui, view, ground, &mut decks.tall);
         if self.running.is_none() {
-            return changed;
+            return;
         }
         let deck = decks.at(thread);
-        let before = deck.clone();
+        let was_open = deck.open;
         ui.scope_builder(UiBuilder::new().max_rect(ground).id_salt("drawer"), |ui| {
             ui.set_clip_rect(ui.clip_rect().intersect(ground));
             self.head(ui, view, thread, deck, ground.with_max_y(ground.top() + HEAD), orders);
             let room = Rect::from_min_size(ground.min + vec2(1.0, HEAD), vec2(ground.width() - 2.0, tall - HEAD - 6.0));
             self.panes(ui, view, thread, deck, room, orders);
         });
-        if !deck.open && before.open {
+        if was_open && !deck.open {
             ui.memory_mut(|memory| memory.request_focus(composer::field()));
         }
-        changed || *deck != before
     }
 
     /// The tab in front: its shells, and the lines between them.
@@ -209,9 +216,13 @@ impl Drawer {
         orders: &mut Vec<Order>,
     ) {
         let front = deck.front();
-        let Some(tab) = deck.tabs.get(front).cloned() else { return };
+        let Some(tab) = deck.tabs.get(front).cloned() else {
+            return;
+        };
         let split = tab.panes.len() > 1;
-        let along = |share: f32| if tab.stacked { lerp(room.y_range(), share) } else { lerp(room.x_range(), share) };
+        let along = |share: f32| {
+            if tab.stacked { lerp(room.y_range(), share) } else { lerp(room.x_range(), share) }
+        };
         let mut from = 0.0;
         for (nth, (number, share)) in tab.panes.iter().enumerate() {
             let (near, far) = (along(from), along(from + share));
@@ -237,7 +248,9 @@ impl Drawer {
         (place, split): (Rect, bool),
         orders: &mut Vec<Order>,
     ) {
-        let TerminalId::Beside(_, number) = id else { return };
+        let TerminalId::Beside(_, number) = id else {
+            return;
+        };
         let inside = if split { place.shrink(1.0) } else { place };
         if !view::show(ui, view, id, &view.set.words.fill(NAMED, number), inside, orders) {
             view.store.shells.forget(id);
@@ -282,15 +295,14 @@ pub fn does(wish: Wish, id: TerminalId) -> impl Iterator<Item = Order> {
 }
 
 /// The top of the drawer, which makes it taller by the pointer or by the arrows. Says whether it did.
-fn edge(ui: &Ui, view: &View, ground: Rect, tall: &mut f32) -> bool {
+fn edge(ui: &Ui, view: &View, ground: Rect, tall: &mut f32) {
     let grip =
         Rect::from_center_size(ground.center_top() - vec2(0.0, FRAME_GAP / 2.0), vec2(ground.width(), FRAME_GAP));
     let name = view.set.words.say(Text("Resize the terminal", "Redimensionner le terminal"));
-    let Pull { by, back, done } = pull(ui, view.set.theme, Id::unique("drawer edge"), grip, name);
+    let Pull { by, back } = pull(ui, view.set.theme, Id::unique("drawer edge"), grip, name);
     if back {
         *tall = TALL;
     } else if by != 0.0 {
         *tall = (ground.height() + by).max(LEAST);
     }
-    done
 }

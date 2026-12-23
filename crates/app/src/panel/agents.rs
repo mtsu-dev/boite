@@ -9,6 +9,7 @@ use crate::{
     order::{self, State},
     row,
     sheet::{Act, Sign},
+    texts::{AT_WORK, NO_LONGER, PAUSE, RESUME, STOP, Text},
     theme::icon,
 };
 use api::{
@@ -21,6 +22,16 @@ use api::{
 use client::Told;
 use egui::Ui;
 use std::collections::HashMap;
+
+const ANSWER_IN: Text = Text("Open {} to answer", "Ouvrir {} pour répondre");
+const NO_SUBAGENTS: Text = Text(
+    "No subagents yet. The agent can hand part of a task to subagents, or run a workflow.",
+    "Aucun sous-agent pour l'instant. L'agent peut confier une partie de la tâche à des sous-agents ou lancer un workflow.",
+);
+const STOP_ALL: Text = Text("Stop all the subagents", "Arrêter tous les sous-agents");
+const RESULT: Text = Text("Result", "Résultat");
+const RETRY: Text = Text("Retry", "Réessayer");
+const FAILING: Text = Text("Failing", "En échec");
 
 #[derive(Default)]
 pub struct Agents {
@@ -97,7 +108,7 @@ impl Pane for Agents {
             };
             let words = view.set.words;
             if children.is_empty() && self.runs.is_empty() {
-                return rows.none(words.no_subagents());
+                return rows.none(words.say(NO_SUBAGENTS));
             }
             let known = children.iter().map(|(thread, child)| {
                 let thread = view.store.thread(thread.id).unwrap_or(thread);
@@ -109,13 +120,13 @@ impl Pane for Agents {
             if busy.len() > 1 {
                 rows.row(Row {
                     mark: Some(Mark::Icon(icon::SQUARE, view.set.theme.muted)),
-                    title: words.stop_all().into(),
+                    title: words.say(STOP_ALL).into(),
                     order: Some(stop(None)),
                     quiet: true,
                     ..Row::default()
                 });
             }
-            for (name, members) in [(words.at_work(), busy), (words.no_longer(), over)] {
+            for (name, members) in [(words.say(AT_WORK), busy), (words.say(NO_LONGER), over)] {
                 if !members.is_empty() && rows.section(name, members.len()) {
                     for (thread, child, row) in members {
                         member(rows, view, (thread, child, &row), &self.whole, stop(Some(thread.id)));
@@ -164,7 +175,9 @@ fn member(
         state: Some(row.state),
         since: row.since,
         order: Some(Order::Show(Shown::Thread(thread.id))),
-        tools: Vec::from_iter(row.state.is_busy().then(|| (icon::SQUARE, words.stop().to_string(), Act::Does(stop)))),
+        tools: Vec::from_iter(
+            row.state.is_busy().then(|| (icon::SQUARE, words.say(STOP).to_string(), Act::Does(stop))),
+        ),
         tip: child.task.chars().take(600).collect(),
         ..Row::default()
     });
@@ -173,17 +186,17 @@ fn member(
             mark: Some(Mark::Sign(Sign::State(State::Waits))),
             title: need,
             order: Some(Order::Show(Shown::Thread(thread.id))),
-            tip: words.answer_in(&thread.title),
+            tip: words.fill(ANSWER_IN, &thread.title),
             ..Row::default()
         });
     }
     let error = child.last_turn.as_ref().and_then(|turn| turn.error.as_ref()).filter(|_| row.state == State::Failed);
     if let Some(error) = error {
-        rows.quote(&format!("why {}", thread.id), words.failing(), error);
+        rows.quote(&format!("why {}", thread.id), words.say(FAILING), error);
     } else if let (Some(result), Some(of)) = (&child.result, child.result_ref) {
         let key = of.turn_id.to_string();
         let all = whole.get(&key).filter(|all| !all.is_empty()).unwrap_or(result);
-        rows.quote(&key, words.result(), all);
+        rows.quote(&key, words.say(RESULT), all);
     }
 }
 
@@ -198,12 +211,12 @@ fn workflow(rows: &mut Rows, view: &View, thread_id: ThreadId, run: &Run) {
         let params = ControlParams { thread_id, run_id: run.id.to_string(), action, step_id: None };
         (mark, name.to_string(), Act::Does(Order::tell::<Control>(params)))
     };
-    let stop = || control(icon::SQUARE, words.stop(), Action::Stop);
+    let stop = || control(icon::SQUARE, words.say(STOP), Action::Stop);
     let (state, tools) = match run.status {
-        RunStatus::Running => (State::Works, vec![control(icon::MOON, words.pause(), Action::Pause), stop()]),
-        RunStatus::Paused => (State::Queued, vec![control(icon::PLAY, words.go_on(), Action::Resume), stop()]),
-        RunStatus::Failed => (State::Failed, vec![control(icon::AGAIN, words.retry(), Action::Retry)]),
-        RunStatus::Stopped => (State::Stopped, vec![control(icon::PLAY, words.go_on(), Action::Resume)]),
+        RunStatus::Running => (State::Works, vec![control(icon::MOON, words.say(PAUSE), Action::Pause), stop()]),
+        RunStatus::Paused => (State::Queued, vec![control(icon::PLAY, words.say(RESUME), Action::Resume), stop()]),
+        RunStatus::Failed => (State::Failed, vec![control(icon::AGAIN, words.say(RETRY), Action::Retry)]),
+        RunStatus::Stopped => (State::Stopped, vec![control(icon::PLAY, words.say(RESUME), Action::Resume)]),
         RunStatus::Done => (State::Rests, vec![]),
     };
     rows.row(Row {
@@ -232,7 +245,7 @@ fn workflow(rows: &mut Rows, view: &View, thread_id: ThreadId, run: &Run) {
             step(rows, view, (&one.label, one.status, 1), (one.started_at, one.finished_at), one.thread_id);
         }
         if let Some(error) = node.error.as_ref().or_else(|| node.instances.iter().find_map(|one| one.error.as_ref())) {
-            rows.quote(&format!("why {} {}", run.id, node.id), words.failing(), error);
+            rows.quote(&format!("why {} {}", run.id, node.id), words.say(FAILING), error);
         }
     }
 }

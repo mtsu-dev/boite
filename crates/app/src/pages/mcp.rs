@@ -10,7 +10,7 @@ use crate::{
     app::Order,
     form::{Form, button, button_wide, sure_button, sure_wide, switch},
     sheet::Look,
-    texts::Text,
+    texts::{EDIT, REMOVE, Text},
 };
 use api::mcp::{List, Listed, Preset, Probe, Save, Scope, Server, ServerParams, Test, Toggle, ToggleParams, Way};
 use edit::Edit;
@@ -35,8 +35,6 @@ const SOMEWHERE: Text = Text("Projects: {}", "Projets\u{a0}: {}");
 const GONE: Text = Text("Unavailable project", "Projet indisponible");
 const TEST: Text = Text("Test", "Tester");
 const TESTING: Text = Text("Testing", "Test en cours");
-const EDIT: Text = Text("Edit", "Modifier");
-const REMOVE: Text = Text("Remove", "Supprimer");
 const TOOLS: Text = Text("{} tools", "{} outils");
 const ONE_TOOL: Text = Text("1 tool", "1 outil");
 

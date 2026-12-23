@@ -8,8 +8,6 @@ pub struct Pull {
     pub by: f32,
     /// Two clicks: it goes back to where it begins.
     pub back: bool,
-    /// It stays where it is now.
-    pub done: bool,
 }
 
 /// The part is on the right of an upright edge, and under a flat one.
@@ -30,6 +28,6 @@ pub fn pull(ui: &Ui, theme: &Theme, id: Id, grip: Rect, name: &str) -> Pull {
         ui.painter().rect_filled(grip.shrink2(line), 1, theme.accent);
     }
     let back = held.double_clicked();
-    let done = back || more != less || held.on_hover_text(name).drag_stopped();
-    Pull { by: more - less - moved, back, done }
+    held.on_hover_text(name);
+    Pull { by: more - less - moved, back }
 }

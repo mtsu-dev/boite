@@ -8,7 +8,7 @@ use crate::{
     form::{Field, Form, button_wide},
     models::Picker,
     sheet::{Look, press},
-    texts::Text,
+    texts::{MODEL, TAKE_OUT, Text},
     theme::{Face, TEXT_BODY, Theme},
 };
 use api::{
@@ -19,14 +19,12 @@ use api::{
 };
 use egui::{Rect, pos2, vec2};
 
-const MODEL: Text = Text("Model", "Modèle");
 const ALLOWED: Text = Text("Allowed models for this mochi", "Modèles autorisés pour ce mochi");
 const ALLOWED_HINT: Text = Text(
     "Its model must be allowed. Removing access stops the work that uses it and pauses it for review.",
     "Son modèle doit être autorisé. Retirer un accès arrête les travaux qui s'en servent et les suspend pour vérification.",
 );
 const ADD: Text = Text("Add model", "Ajouter un modèle");
-const REMOVE: Text = Text("Remove", "Retirer");
 const ITS_MODEL: Text = Text("Its model", "Son modèle");
 const HELPERS: Text = Text("Allow subagents", "Autoriser les sous-agents");
 const ACCOUNTS: Text = Text("Account access", "Accès aux comptes");
@@ -111,7 +109,9 @@ pub fn show(form: &mut Form, here: &Here, [picker, more]: &mut [Picker; 2]) {
     let danger = form.view.set.theme.danger;
     let config = match form.view.store.facts.of::<GetConfig>() {
         None => return form.card(words.say(MODEL), |form| form.wait()),
-        Some(Err(problem)) => return form.card(words.say(MODEL), |form| form.note(problem, danger)),
+        Some(Err(problem)) => {
+            return form.card(words.say(MODEL), |form| form.note(problem, danger));
+        }
         Some(Ok(config)) => config,
     };
     form.card(words.say(MODEL), |form| {
@@ -136,7 +136,7 @@ fn allowed(form: &mut Form, here: &Here, config: &Config, more: &mut Picker) {
         let is_own = route.account_id == own.account_id && Some(&route.model) == own.model.as_ref();
         if is_own {
             form.told(&route.name, "", words.say(ITS_MODEL), 0.0);
-        } else if form.button(&route.name, "", words.say(REMOVE), Look::Bare) {
+        } else if form.button(&route.name, "", words.say(TAKE_OUT), Look::Bare) {
             let mut config = config.clone();
             config.allowed_routes.remove(nth);
             form.orders.push(configure(here, config));
@@ -157,7 +157,9 @@ fn allowed(form: &mut Form, here: &Here, config: &Config, more: &mut Picker) {
 /// Has the settings list a model, which it may not run on otherwise.
 fn allow(form: &Form, config: &mut Config, choice: &Choice) {
     let known = choices::model(form.view.store, choice);
-    let Some(model) = choice.model.clone().or_else(|| known.map(|model| model.id.clone())) else { return };
+    let Some(model) = choice.model.clone().or_else(|| known.map(|model| model.id.clone())) else {
+        return;
+    };
     let is_same = |route: &Route| route.account_id == choice.account_id && route.model == model;
     if config.allowed_routes.iter().any(is_same) {
         return;
