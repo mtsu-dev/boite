@@ -149,7 +149,7 @@ fn is_news(before: Load, now: Load) -> bool {
         || before.memory_bytes.abs_diff(now.memory_bytes) > 1 << 20
 }
 
-async fn list(app: &'static App) -> Result<Vec<ThreadResources>> {
+pub async fn list(app: &'static App) -> Result<Vec<ThreadResources>> {
     let row = |Agent { thread, program, measure }| ThreadResources {
         thread_id: thread.id,
         title: thread.title,

@@ -140,7 +140,7 @@ pub async fn start(app: &'static App, from: Member, brief: Brief) -> Result<Spaw
     let (known, stand_in, project) = app.read(|view| {
         admit(view, &from)?;
         let project = threads::project(view, &project)?;
-        let stand_in = here::stand_in(view, &runs.route.provider_id, projects::folder_of(&project)?)?;
+        let stand_in = here::stand_in(view, &runs.route.provider_id, projects::folder_of(&project, "")?)?;
         let model = runs.route.model.clone();
         Ok((made(view)?, Thread { project_id: Some(project.id), model, ..stand_in }, project))
     })?;
@@ -162,6 +162,7 @@ pub async fn start(app: &'static App, from: Member, brief: Brief) -> Result<Spaw
         permission_mode: Some(runs.permission_mode),
         incognito: false,
         context,
+        client_request_id: None,
         subscribe: false,
     };
     let link = ThreadLink {

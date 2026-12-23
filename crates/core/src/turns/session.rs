@@ -199,15 +199,15 @@ async fn serve(app: &'static App, thread: ThreadId, bell: &Notify, left: Option<
         tokio::select! {
             output = agent.child.next() => {
                 sleep_until(agent.digested + FRAME).await;
-                agent.hear(output)?;
+                agent.hear(output).await?;
                 while let Some(output) = agent.child.try_next() {
-                    agent.hear(output)?;
+                    agent.hear(output).await?;
                 }
-                agent.digest()?;
+                agent.digest().await?;
             }
             () = bell.notified() => agent.hand_over()?,
             () = sleep_until(at) => agent.act(due)?,
         }
     }
-    agent.leave()
+    agent.leave().await
 }

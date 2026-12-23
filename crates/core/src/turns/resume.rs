@@ -234,7 +234,10 @@ pub fn resume(tx: &mut Tx, asked: ResumeParams) -> Result<Turn> {
     check(tx, &thread, asked.expected_selection_version)?;
     let cut = last(tx, thread.id)?.filter(|turn| turn.id == asked.turn_id && turn.status == TurnStatus::Error);
     let Some(cut) = cut.filter(can_resume) else {
-        refuse!("Only the last turn of a conversation can go on, once it was interrupted.");
+        refuse!(
+            { "field": "turnId", "threadId": thread.id, "turnId": asked.turn_id },
+            "Only the last turn of a conversation can go on, once it was interrupted."
+        );
     };
     let limited = thread.recovery.as_ref().is_some_and(|recovery| recovery.kind == RecoveryKind::UsageLimit);
     let thread = if asked.model.is_some() || asked.effort.is_some() {

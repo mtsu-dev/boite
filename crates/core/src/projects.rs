@@ -208,7 +208,7 @@ fn archive(tx: &mut Tx, ArchiveParams { project_id, archived }: ArchiveParams) -
 fn set_worktree_default(ctx: Ctx, SwitchParams { project_id, enabled }: SwitchParams) -> Result<Project> {
     let project = ctx.app.read(|view| view.get::<Project>(project_id))?;
     if enabled {
-        there_is(ctx.app, &project)?;
+        folders::look_for(ctx.app, &project)?;
     }
     ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
         let project = tx.get::<Project>(project_id)?;

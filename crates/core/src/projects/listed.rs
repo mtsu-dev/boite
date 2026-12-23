@@ -31,12 +31,11 @@ impl Document for Gone {
     type Id = String;
 }
 
-/// Its conversations wait [with it](threads::leave_with).
+/// Its conversations wait [on their shelf](threads::shelve).
 #[derive(Serialize, Deserialize)]
 struct Away {
     project: Project,
-    /// Those that a core from before left where they were, archived.
-    #[serde(default)]
+    /// Its conversations that were open.
     open: Vec<ThreadId>,
 }
 
@@ -108,7 +107,7 @@ fn register(
         };
         tx.put(&project)?;
         Gone::forget(tx, project.path.clone())?;
-        threads::return_with(tx, project.id, open)?;
+        threads::unshelve(tx, project.id, &open)?;
         let project = shown(tx, project)?;
         tx.emit(&Added(project.clone()));
         tx.project_told(project.id);
@@ -158,9 +157,9 @@ pub fn drafts(ctx: Ctx) -> Result<Project> {
 pub(super) fn remove(tx: &mut Tx, ProjectParams { project_id }: ProjectParams) -> Result<Done> {
     let project =
         not_drafts(tx, project_id, "the drafts project cannot be removed: a thread with no folder lands in it")?;
-    threads::leave_with(tx, project_id)?;
+    let open = threads::shelve(tx, project_id)?;
     let path = project.path.clone();
-    Gone(Some(Away { project, open: vec![] })).put(tx, path)?;
+    Gone(Some(Away { project, open })).put(tx, path)?;
     tx.remove::<Project>(project_id)?;
     tx.then(triggers::files::follow);
     tx.emit(&Removed { project_id });

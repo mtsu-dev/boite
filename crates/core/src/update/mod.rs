@@ -244,7 +244,7 @@ async fn everything(Ctx { app, .. }: Ctx, params: EverythingParams) -> Result<St
     })
 }
 
-fn status(app: &App) -> Status {
+pub fn status(app: &App) -> Status {
     let updates = &app.update;
     let (state, chosen) = (updates.state.borrow().clone(), updates.chosen.lock().clone());
     let release = state.release();

@@ -2,7 +2,7 @@
 
 use super::{KINDS, due, keep, since};
 use crate::{
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
     moves,
     store::Tx,
     tasks::{activity, save},
@@ -23,13 +23,13 @@ pub fn set(tx: &mut Tx, asked: SetActivityParams) -> Result<Activity> {
     let SetActivityParams { thread_id: id, goal, r#loop: repeated, attachments } = asked;
     let thread = tx.get::<Thread>(id)?;
     if thread.archived {
-        refuse!("This conversation is archived. Bring it back to give it a goal or a loop.");
+        refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to give it a goal or a loop.");
     }
     moves::refuse_locked(&thread)?;
     let mut now = activity(tx, id)?;
     let new = [goal.as_ref().is_some_and(Option::is_some), repeated.as_ref().is_some_and(Option::is_some)];
     if !attachments.is_empty() && new[0] == new[1] {
-        refuse!("Files go with one new goal or one new loop.");
+        return Err(Error::Invalid("attachments: expected exactly one new goal or one new loop to go with".into()));
     }
     if let Some(goal) = goal {
         now.goal = goal.map(|goal| new_goal(goal, now.goal.is_some())).transpose()?;
@@ -93,7 +93,7 @@ pub fn control(tx: &mut Tx, ControlParams { thread_id: id, kind, action }: Contr
         (Control::Pause, _) if course.status == CourseStatus::Complete => refuse!("It is complete: nothing to pause."),
         (Control::Pause, _) => (course.status, course.error) = (CourseStatus::Paused, None),
         (Control::Resume, _) if tx.get::<Thread>(id)?.archived => {
-            refuse!("This conversation is archived. Bring it back to go on.")
+            refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to go on.")
         }
         (Control::Resume, ActivityKind::Loop) if is_over => {
             refuse!("This loop has finished all its iterations. Start a new one.")

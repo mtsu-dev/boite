@@ -1,20 +1,27 @@
 //! A conversation that begins: where it works, who answers in it, and what it has before anybody chose.
 
-use super::{UNTITLED, row};
+use super::{UNTITLED, one, request::Request, row, selection};
 use crate::{
-    context,
-    error::{Result, refuse},
+    App, context,
+    error::{Error, Result},
     incognito, projects,
+    providers::Provider,
     router::Ctx,
-    store::Tx,
+    store::{Db, Tx, View},
     worktrees::{self, Made, New},
 };
 use api::{
     Audience::Watchers,
     Json, ThreadId, Time,
     accounts::Account,
-    projects::Project,
+    agent::Pick,
+    projects::{Project, ProjectKind},
     threads::{CreateParams, Created, PermissionMode, Thread, ThreadStatus, TitleSource},
+};
+use serde_json::json;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// Makes a conversation, and does `then` with it in the same change.
@@ -23,33 +30,108 @@ pub async fn create(
     asked: CreateParams,
     then: impl FnOnce(&mut Tx, ThreadId) -> Result<()>,
 ) -> Result<Json<Thread>> {
+    let request = request(&asked)?;
+    // The same may come again while a worktree is made for the first.
+    let _turn = match &request {
+        Some(request) => Some(ctx.app.creating.lock(request.id().into()).await),
+        None => None,
+    };
+    if let Some(request) = &request
+        && let Some(made) =
+            ctx.app.read(|view| request.made::<ThreadId>(view)?.map(|id| again(view, id)).transpose())?
+    {
+        return Ok(made);
+    }
+    selection::learn(ctx.app, asked.account_id, asked.model.as_deref()).await?;
+    let project = ctx.app.read(|view| {
+        choice(view, view.app, &asked)?;
+        view.get::<Project>(asked.project_id)
+    })?;
+    projects::there_is(ctx.app, &project).await?;
     let add = |tx: &mut Tx, asked, cwd, own: Option<&Made>| {
         let thread = add(tx, asked, cwd, own)?;
-        then(tx, thread.read()?.id)?;
+        let id = thread.read()?.id;
+        if let Some(request) = &request {
+            request.remember(tx, id)?;
+        }
+        then(tx, id)?;
         Ok(thread)
     };
-    let project = ctx.app.read(|view| view.get::<Project>(asked.project_id))?;
     if asked.incognito {
         let cwd = incognito::folder(ctx.app, &project, &asked)?;
         return ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| add(tx, asked, cwd, None));
     }
     let Some(worktree) = &asked.worktree else {
-        let cwd = asked.cwd.clone().map_or_else(|| projects::folder_of(&project), Ok)?;
+        let title = asked.title.as_deref().unwrap_or(UNTITLED);
+        let cwd = match asked.cwd.as_deref().filter(|cwd| !cwd.is_empty()) {
+            Some(cwd) => within(&project, cwd)?,
+            None => projects::folder_of(&project, title)?,
+        };
         return ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| add(tx, asked, cwd, None));
     };
-    if asked.cwd.is_some() {
-        refuse!("A conversation with a worktree works in that, and nowhere else.");
+    if let Some(cwd) = &asked.cwd {
+        let message = "A conversation with a worktree works in that, and nowhere else.";
+        return Err(Error::Because(message.into(), json!({ "cwd": cwd })));
+    }
+    if project.kind == Some(ProjectKind::Drafts) {
+        let message = "A draft has no worktree: its folder is not a git repository.";
+        return Err(Error::Because(message.into(), json!({ "projectId": project.id })));
     }
     let new = New { branch: worktree.branch.clone(), title: asked.title.clone(), start: None };
     worktrees::add(ctx, &project, new, |tx, made| add(tx, asked, made.path.clone(), Some(made))).await
 }
 
-pub(super) fn add(tx: &mut Tx, asked: CreateParams, cwd: String, own: Option<&Made>) -> Result<Json<Thread>> {
-    let account = tx.get::<Account>(asked.account_id)?;
-    let provider = tx.app.providers.get(&asked.provider_id)?;
-    if account.provider_id != asked.provider_id {
-        refuse!("The account {} is not one of {}.", account.label, provider.name);
+fn request(asked: &CreateParams) -> Result<Option<Request>> {
+    let Some(id) = &asked.client_request_id else { return Ok(None) };
+    let what = CreateParams { client_request_id: None, subscribe: false, ..asked.clone() };
+    Request::new("create", id, &what).map(Some)
+}
+
+/// The conversation that a request made the time before.
+fn again(view: &View, id: ThreadId) -> Result<Json<Thread>> {
+    one(view, id).map_err(|_| {
+        let data = json!({ "field": "clientRequestId", "threadId": id, "reason": "deleted" });
+        Error::Because("The conversation of this request was deleted since.".into(), data)
+    })
+}
+
+/// Where a client wants the agent: in the project, for this is what may be worked in, and links do not lead out of it.
+fn within(project: &Project, cwd: &str) -> Result<String> {
+    let wrong = |why: &str| {
+        let data = json!({
+            "field": "cwd", "cwd": cwd, "projectPath": project.path, "expected": "a folder inside the project",
+        });
+        Error::Because(format!("cwd: {cwd} {why}."), data)
+    };
+    let folder = Path::new(&project.path).join(cwd);
+    let real = folder.canonicalize().map_err(|_| wrong("does not exist"))?;
+    if !real.is_dir() {
+        return Err(wrong("is not a folder"));
     }
+    let root = Path::new(&project.path).canonicalize().map_err(|_| wrong("has no project any more"))?;
+    if real == root || !real.starts_with(root) {
+        return Err(wrong("is not inside the project"));
+    }
+    // As it was named, for an agent finds its sessions by that.
+    Ok(folder.components().collect::<PathBuf>().to_string_lossy().into())
+}
+
+/// The account, the agent and the model that somebody chose for a new conversation, or why they do not fit.
+fn choice(db: &Db, app: &App, asked: &CreateParams) -> Result<(Account, Arc<Provider>, Pick)> {
+    let account = db.get::<Account>(asked.account_id)?;
+    let provider = app.providers.get(&asked.provider_id)?;
+    if account.provider_id != asked.provider_id {
+        let message = format!("The account {} is not one of {}.", account.label, provider.name);
+        return Err(Error::Because(message, json!({ "accountId": account.id, "providerId": provider.id })));
+    }
+    let model = asked.model.clone().or_else(|| provider.default_model());
+    let pick = Pick { model, effort: asked.effort.clone(), speed: asked.speed.clone() };
+    let pick = selection::check(db, &provider, account.id, pick, None)?;
+    Ok((account, provider, pick))
+}
+
+pub(super) fn add(tx: &mut Tx, asked: CreateParams, cwd: String, own: Option<&Made>) -> Result<Json<Thread>> {
+    let (account, provider, pick) = choice(tx, tx.app, &asked)?;
     let title = asked.title.filter(|title| !title.trim().is_empty());
     let made_up = asked.worktree.is_some_and(|worktree| worktree.branch.is_none());
     let thread = Thread {
@@ -57,9 +139,9 @@ pub(super) fn add(tx: &mut Tx, asked: CreateParams, cwd: String, own: Option<&Ma
         incognito: asked.incognito,
         // Whoever creates one names it after its first prompt, as this core does: that is nobody's choice of a title.
         title: title.unwrap_or_else(|| UNTITLED.into()),
-        model: asked.model.or_else(|| provider.default_model()),
-        effort: asked.effort,
-        speed: asked.speed,
+        model: pick.model,
+        effort: pick.effort,
+        speed: pick.speed,
         permission_mode: asked.permission_mode.unwrap_or_default(),
         context_mode: context::resolve(&provider, asked.context)?,
         branch: own.map(|made| made.branch.clone()),
@@ -108,6 +190,7 @@ pub fn blank(now: Time, account: &Account, cwd: String) -> Thread {
         context: None,
         open_questions: 0,
         unread: false,
+        first_unread_message_id: None,
         archived: false,
         pinned: false,
         done_at: None,
@@ -121,8 +204,10 @@ pub fn blank(now: Time, account: &Account, cwd: String) -> Thread {
         pull_request_watches: vec![],
         incognito: false,
         incognito_parent: false,
+        parent_is_bot: false,
         activity_controls: None,
         background_wait: None,
+        interruption_read_at: None,
         subagent_questions: vec![],
         remote_subagents: None,
         machine_move: None,

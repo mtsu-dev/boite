@@ -5,6 +5,7 @@ use crate::{
     Audience::Everyone,
     DEVICE, Done, QuestionId, ThreadId, Time, TurnId,
     call::{events, methods},
+    messages::{Attachment, Kind},
     mochi_settings, none,
     panel::Surface,
     settings::SettingAsk,
@@ -83,9 +84,24 @@ pub struct QuestionAnswer {
     pub option_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub text: Option<String>,
+    /// The files given with it, whose paths the agent was told.
+    #[serde(default, skip_serializing_if = "none")]
+    pub attachments: Option<Vec<AnsweredFile>>,
     /// What the setting of a card about one holds now.
     #[serde(default, deserialize_with = "crate::rules::some", skip_serializing_if = "none")]
     pub value: Option<Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnsweredFile {
+    /// Keeps the file for as long as the answer.
+    #[serde(default, skip_serializing_if = "none")]
+    pub upload_id: Option<String>,
+    pub kind: Kind,
+    pub mime_type: String,
+    pub name: Option<String>,
+    pub bytes: u64,
 }
 
 methods! {
@@ -105,6 +121,14 @@ pub struct AnswerParams {
     pub question_id: QuestionId,
     #[serde(flatten)]
     pub answer: QuestionAnswer,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+}
+
+impl AnswerParams {
+    pub fn new(thread_id: ThreadId, question_id: QuestionId, answer: QuestionAnswer) -> Self {
+        Self { thread_id, question_id, answer, attachments: vec![] }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -122,8 +146,9 @@ pub struct AskParams {
     /// What to choose from. None makes a question to answer in words.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
-    #[serde(default)]
-    pub multiple: bool,
+    /// A boolean. Anything else is refused with the other limits of a card.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub multiple: Value,
     #[serde(default, skip_serializing_if = "none")]
     pub open: Option<String>,
     /// Makes the card of a decision, which only a mochi has.

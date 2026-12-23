@@ -5,12 +5,12 @@ use super::edit;
 use crate::{
     App,
     error::{Error, Result, log, refuse},
-    token,
 };
 use api::{
     ProjectId,
     projects::{Browsed, Folder, Looked, Project, ProjectKind},
 };
+use jiff::{Zoned, civil::Date};
 use parking_lot::Mutex;
 use serde_json::json;
 use std::{
@@ -142,12 +142,9 @@ pub fn look_at(app: &'static App, one: Option<ProjectId>) -> Result<()> {
     Ok(())
 }
 
-/// Refuses a project whose folder is gone, and has every client know it.
-pub fn there_is(app: &'static App, project: &Project) -> Result<()> {
-    if project.kind == Some(ProjectKind::Drafts) {
-        return Ok(());
-    }
-    if look_again(app, project.id)?.missing == Some(true) {
+/// Refuses to work in a project whose folder somebody deleted, moved or unplugged.
+fn refuse_gone(project: &Project, missing: bool) -> Result<()> {
+    if missing && project.kind != Some(ProjectKind::Drafts) {
         refuse!(
             {
                 "field": "projectId", "projectId": project.id, "project": project.name, "path": project.path,
@@ -157,6 +154,16 @@ pub fn there_is(app: &'static App, project: &Project) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// The same after a look at the disk, and every client knows what it said.
+pub(super) fn look_for(app: &'static App, project: &Project) -> Result<()> {
+    refuse_gone(project, look_again(app, project.id)?.missing == Some(true))
+}
+
+pub async fn there_is(app: &'static App, project: &Project) -> Result<()> {
+    let project = project.clone();
+    spawn_blocking(move || look_for(app, &project)).await?
 }
 
 pub(super) fn browse(path: Option<String>) -> Result<Browsed> {
@@ -198,13 +205,32 @@ pub fn kind(path: &str) -> Option<ProjectKind> {
     drafts_folder().is_some_and(|folder| folder == Path::new(path)).then_some(ProjectKind::Drafts)
 }
 
-/// The folder a new conversation works in when nobody chose one: in the drafts, one of its own.
-pub fn folder_of(project: &Project) -> Result<String> {
+/// The folder a new conversation works in when nobody chose one: in the drafts, one of its own, which a person knows
+/// again by its day and the first words of its `title`.
+pub fn folder_of(project: &Project, title: &str) -> Result<String> {
     if project.kind != Some(ProjectKind::Drafts) {
+        refuse_gone(project, !Path::new(&project.path).is_dir())?;
         return Ok(project.path.clone());
     }
-    let name = token::id::<8>("");
-    let folder = Path::new(&project.path).join(name);
-    fs::create_dir_all(&folder)?;
-    Ok(folder.to_string_lossy().into())
+    fs::create_dir_all(&project.path)?;
+    let name = draft_name(title, Zoned::now().date());
+    for count in 1.. {
+        let name = if count == 1 { name.clone() } else { format!("{name} {count}") };
+        let folder = Path::new(&project.path).join(name);
+        match fs::create_dir(&folder) {
+            Ok(()) => return Ok(folder.to_string_lossy().into()),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => refuse!("The folder of this draft cannot be made in {}: {error}.", project.path),
+        }
+    }
+    unreachable!("some number is free")
+}
+
+/// The day first, so that they sort and that no title makes a name that Windows reserves, such as `CON`.
+fn draft_name(title: &str, day: Date) -> String {
+    let is_unsafe = |c: char| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*');
+    let words: Vec<_> =
+        title.split(|c| is_unsafe(c) || c.is_whitespace()).filter(|word| !word.is_empty()).take(6).collect();
+    let words: String = words.join(" ").chars().take(60).collect();
+    format!("{day} {}", words.trim_end_matches(['.', ' '])).trim_end().into()
 }

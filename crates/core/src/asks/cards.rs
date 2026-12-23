@@ -77,7 +77,8 @@ pub fn part(asked: &Question, started_at: Option<Time>, finished_at: Option<Time
 
 /// An agent asks and works on.
 pub fn ask(tx: &mut Tx, asked: AskParams) -> Result<AskAnswer> {
-    const LONGEST: usize = 4000;
+    const LONGEST: usize = 2000;
+    const MOST: usize = 12;
     let (text, thread_id) = (asked.text.trim().to_string(), asked.thread_id);
     if team::is_unattended(tx, thread_id)? {
         refuse!("Nobody reads this conversation to answer it. Say in your answer what you could not settle.");
@@ -85,8 +86,15 @@ pub fn ask(tx: &mut Tx, asked: AskParams) -> Result<AskAnswer> {
     if let Some(decision) = asked.decision.clone() {
         return Ok(AskAnswer { question_id: mochis::decide(tx, asked, decision)? });
     }
-    if text.is_empty() || text.chars().count() > LONGEST {
-        refuse!("A question has 1 to {LONGEST} characters.");
+    if text.is_empty() || text.encode_utf16().count() > LONGEST {
+        refuse!({ "field": "text" }, "text must hold 1 to {LONGEST} characters");
+    }
+    let is_label = |label: &String| !label.trim().is_empty() && label.encode_utf16().count() <= 200;
+    if asked.options.len() > MOST || !asked.options.iter().all(is_label) {
+        refuse!({ "field": "options" }, "options must be at most {MOST} labels of 1 to 200 characters");
+    }
+    if !asked.multiple.is_null() && !asked.multiple.is_boolean() {
+        refuse!({ "field": "multiple" }, "multiple must be a boolean");
     }
     let option = |(index, label): (usize, String)| QuestionOption {
         id: (index + 1).to_string(),
@@ -94,7 +102,7 @@ pub fn ask(tx: &mut Tx, asked: AskParams) -> Result<AskAnswer> {
         description: None,
     };
     let options: Vec<_> = asked.options.into_iter().enumerate().map(option).collect();
-    let multiple = asked.multiple && options.len() > 1;
+    let multiple = asked.multiple == true && options.len() > 1;
     let open = asked.open.map(page).transpose()?;
     let question_id = draw(tx, thread_id, Draw { text, options, allow_text: true, multiple, open, ..Draw::default() })?;
     Ok(AskAnswer { question_id })
@@ -115,7 +123,7 @@ fn page(url: String) -> Result<Page> {
 /// Puts a card in a message of its own, in the turn that runs or under the last one.
 pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> {
     if tx.get::<Thread>(thread_id)?.archived {
-        refuse!("This conversation is archived: nobody would see the question.");
+        refuse!({ "field": "archived", "expected": false }, "This conversation is archived: nobody would see the question.");
     }
     let Some(Turn { id: turn_id, .. }) = turns::shown_last(tx, thread_id)? else {
         refuse!("Nothing was said here yet.")

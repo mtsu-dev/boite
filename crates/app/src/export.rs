@@ -13,7 +13,7 @@ use crate::{
 };
 use api::{
     MessageId, ThreadId, Time,
-    messages::{List, ListParams, Part, Role},
+    messages::{Light, List, ListParams, Part, Role},
     questions::{QuestionAnswer, QuestionOption},
     threads::Thread,
 };
@@ -59,8 +59,8 @@ impl Export {
 
     /// Reads what comes before that message, or the last ones.
     pub fn read(mut self, link: &Link, before: Option<MessageId>) {
-        let limit = Some(PAGE);
-        let params = ListParams { thread_id: self.thread, before, after: None, from: None, limit, max_bytes: None };
+        let (thread_id, limit, light) = (self.thread, Some(PAGE), Light::default());
+        let params = ListParams { thread_id, before, after: None, from: None, limit, max_bytes: None, light };
         link.ask::<List>(params, move |answer| {
             self.messages.splice(0..0, page(&answer.messages));
             News::Exported(Box::new(self), answer.before)
