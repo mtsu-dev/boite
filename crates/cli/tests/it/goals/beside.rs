@@ -1,6 +1,7 @@
 //! A goal or a loop, and what goes on beside it.
 
-use crate::core::{Core, Folder};
+use super::{GOAL, REACHED};
+use crate::core::{Core, Folder, PIXEL, words};
 use api::{
     activity::SetActivity,
     code, questions,
@@ -41,5 +42,43 @@ async fn a_goal_that_others_were_to_review_is_refused() {
     let refused = core.refused::<SetActivity>(old).await;
     assert_eq!((refused.code, &refused.data.unwrap()["field"]), (code::REFUSED, &json!("goal.review")));
     assert!(core.open(id).await["activity"]["goal"].is_null());
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_picture_waits_for_the_first_turn_of_a_goal() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    let picture = json!({ "kind": "image", "mimeType": "image/png", "data": PIXEL, "name": "dot.png" });
+    let goal = || json!({ "goal": { "objective": GOAL }, "attachments": [picture] });
+    let kept = || {
+        let sql = "SELECT count(*) FROM documents WHERE id LIKE 'goal-files/%'";
+        folder.journal().query_row(sql, [], |row| row.get::<_, u32>(0)).unwrap()
+    };
+    core.prompt(id, "/ask first?").await;
+    core.hear::<questions::Asked>(|_| true).await;
+    for other in [json!(null), json!({ "objective": "something else" })] {
+        core.sets(id, goal()).await;
+        assert_eq!(kept(), 1);
+        core.sets(id, json!({ "goal": other })).await;
+        assert_eq!(kept(), 0, "{other}");
+    }
+    for action in ["complete", "remove"] {
+        core.sets(id, goal()).await;
+        core.control(id, "goal", action).await;
+        assert_eq!(kept(), 0, "{action}");
+    }
+    core.sets(id, goal()).await;
+    core.stop().await;
+
+    let mut core = Core::reopen(&folder, id).await;
+    assert_eq!((&core.open(id).await["activity"]["goal"]["status"], kept()), (&json!("paused"), 1));
+    core.control(id, "goal", "resume").await;
+    core.says(REACHED).await;
+    core.comes(|now| now["goal"]["status"] == "complete").await;
+    let said = core.messages(id).await;
+    assert!(said.iter().any(|said| words(&said.parts).contains("[image image/png")), "{said:?}");
+    assert_eq!(kept(), 0);
     core.stop().await;
 }

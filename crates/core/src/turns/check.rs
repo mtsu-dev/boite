@@ -48,7 +48,7 @@ pub fn refusal(db: &Tx, thread: ThreadId, choice: Option<&Choice>, files: &[Atta
     }
 }
 
-pub(super) fn check_images(db: &Tx, thread: &Thread, sent: &[Attachment]) -> Result<()> {
+pub fn check_images(db: &Tx, thread: &Thread, sent: &[Attachment]) -> Result<()> {
     if sent.iter().any(|attachment| attachment.kind == Kind::Image)
         && let provider = db.app.providers.get(&thread.provider_id)?
         && let account = db.get(thread.account_id)?

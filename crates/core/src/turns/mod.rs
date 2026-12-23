@@ -33,7 +33,7 @@ use after::{review_loss, work_lost, work_replaced};
 pub use ahead::{Ahead, changed, show};
 pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, take_up_rest, wake};
 pub use begin::{begin_waiting, let_go, pump, says_loss};
-pub use check::{check, refusal};
+pub use check::{check, check_images, refusal};
 pub use clock::{rest, stand};
 pub use compact::{MARGIN, due as compact_if_full, in_words};
 pub use copies::{Copies, close as close_copies};
@@ -85,7 +85,6 @@ use api::{
     },
 };
 use begin::{opening, prepare, started};
-use check::check_images;
 use serde_json::json;
 
 impl Row for Turn {
