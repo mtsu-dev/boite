@@ -117,6 +117,10 @@ pub mod machine {
         None
     }
 
+    pub fn limit() -> Option<u64> {
+        None
+    }
+
     pub fn disks() -> Vec<Disk> {
         vec![]
     }

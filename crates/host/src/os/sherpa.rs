@@ -143,7 +143,8 @@ impl Recognizer {
                     provider: c"cpu".as_ptr(),
                     rest: [0; 24],
                 };
-                let create = *library.get::<unsafe extern "C" fn(*const Live) -> Handle>(b"SherpaOnnxCreateOnlineRecognizer\0")?;
+                let create = *library
+                    .get::<unsafe extern "C" fn(*const Live) -> Handle>(b"SherpaOnnxCreateOnlineRecognizer\0")?;
                 (Calls::live(library)?, create(&raw const config))
             } else {
                 let is_cohere = voice == Voice::Cohere;
@@ -163,7 +164,8 @@ impl Recognizer {
                     writes_numbers: is_cohere.into(),
                     rest: [0; 12],
                 };
-                let create = *library.get::<unsafe extern "C" fn(*const Whole) -> Handle>(b"SherpaOnnxCreateOfflineRecognizer\0")?;
+                let create = *library
+                    .get::<unsafe extern "C" fn(*const Whole) -> Handle>(b"SherpaOnnxCreateOfflineRecognizer\0")?;
                 (Calls::whole(library)?, create(&raw const config))
             }
         };

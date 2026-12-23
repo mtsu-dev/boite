@@ -8,7 +8,8 @@ use hyper::{
     Request, Response, StatusCode, Uri,
     body::Incoming,
     client::conn::http1,
-    header::{CONTENT_RANGE, HOST, HeaderValue, LOCATION, RANGE},
+    header::{CONTENT_LENGTH, CONTENT_RANGE, HOST, HeaderValue, LOCATION, RANGE},
+    http::uri::Scheme,
 };
 use hyper_util::rt::TokioIo;
 use std::{
@@ -125,11 +126,44 @@ async fn rest(from: &str, at: u64, silence: Duration) -> Result<(String, Respons
         let request = Request::get(&from).header(RANGE, format!("bytes={at}-")).body(vec![])?;
         let answer = timeout(silence, open(request)).await.context("the server says nothing")??;
         match answer.headers().get(LOCATION) {
-            Some(next) if answer.status().is_redirection() => from = next.to_str()?.parse()?,
+            Some(next) if answer.status().is_redirection() => from = onward(from, next.to_str()?.parse()?)?,
             _ => return Ok((from.host().unwrap_or_default().into(), answer)),
         }
     }
     bail!("the address leads from one to another without end")
+}
+
+/// Where an address leads that a server gave for another one: it may leave out what stays the same. What came over a
+/// line that nobody else reads is not fetched over an open one.
+fn onward(from: Uri, next: Uri) -> Result<Uri> {
+    let (from, mut next) = (from.into_parts(), next.into_parts());
+    ensure!(from.scheme != Some(Scheme::HTTPS) || next.scheme != Some(Scheme::HTTP), "the link leads away from https");
+    if next.authority.is_none() {
+        (next.scheme, next.authority) = (from.scheme, from.authority);
+    }
+    Ok(Uri::from_parts(next)?)
+}
+
+/// How long the file at an address is, where its server says so, and its `first` bytes.
+pub async fn begin(from: &str, first: usize, silence: Duration) -> error::Result<(Option<u64>, Vec<u8>)> {
+    let (server, answer) = rest(from, 0, silence).await?;
+    let header = |name| answer.headers().get(name).and_then(|value: &HeaderValue| value.to_str().ok());
+    let whole = match answer.status() {
+        StatusCode::OK => header(CONTENT_LENGTH),
+        StatusCode::PARTIAL_CONTENT => header(CONTENT_RANGE).and_then(|range| range.rsplit('/').next()),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            refuse!("{server} answers HTTP {}: the link needs a sign-in, which Boite does not send.", answer.status())
+        }
+        status => refuse!("{server} answers HTTP {status}."),
+    };
+    let (whole, mut start) = (whole.and_then(|whole| whole.parse().ok()), vec![]);
+    let mut body = answer.into_body();
+    while start.len() < first
+        && let Some(frame) = timeout(silence, body.frame()).await.context("the server went silent")?
+    {
+        start.extend_from_slice(frame.context("the server hung up")?.data_ref().map_or(&[], |bytes| bytes));
+    }
+    Ok((whole, start))
 }
 
 /// The same, as soon as the server begins to answer. Whoever asks sets the time it may take.
@@ -284,6 +318,15 @@ mod tests {
         for (all, is) in [(&public[..], true), (&private[..], false)] {
             all.iter().for_each(|one| assert_eq!(is_public(one.parse().unwrap()), is, "{one}"));
         }
+    }
+
+    #[test]
+    fn an_address_leads_on_but_never_out_of_https() {
+        let leads =
+            |from: &str, next: &str| onward(from.parse().unwrap(), next.parse().unwrap()).map(|to| to.to_string());
+        assert_eq!(leads("https://a.test/one?x=1", "/two?y=2").unwrap(), "https://a.test/two?y=2");
+        assert_eq!(leads("https://a.test/one", "https://b.test/two").unwrap(), "https://b.test/two");
+        assert!(leads("https://a.test/one", "http://b.test/two").is_err());
     }
 
     #[tokio::test]

@@ -1,5 +1,8 @@
 //! Dictation: with the services that this test plays, and on Unix with programs that listen.
 
+mod engine;
+mod models;
+
 use crate::core::{Core, Folder};
 use api::{
     Callers, Empty, Method, OWNER,
@@ -18,12 +21,26 @@ use tokio::{
 
 const KEY: &str = "fixture-key-of-groq";
 
-/// A second of silence, at so many samples a second.
-fn silence(rate: u32) -> Vec<u8> {
+/// Silence, at so many samples a second.
+fn recording(rate: u32, samples: u32) -> Vec<u8> {
     let number = |number: u32| number.to_le_bytes();
-    let (whole, half) = (number(32_036), number(32_000));
+    let (whole, half) = (number(samples * 2 + 36), number(samples * 2));
     let format = [&number(16)[..], &[1, 0, 1, 0], &number(rate), &number(rate * 2), &[2, 0, 16, 0]].concat();
-    [b"RIFF", &whole[..], b"WAVEfmt ", &format, b"data", &half, &[0; 32_000]].concat()
+    [b"RIFF", &whole[..], b"WAVEfmt ", &format, b"data", &half, &vec![0; samples as usize * 2]].concat()
+}
+
+/// A second of it, by the clock of who hears it.
+fn silence(rate: u32) -> Vec<u8> {
+    recording(rate, 16_000)
+}
+
+/// The same in base64, of so many milliseconds.
+fn sound(milliseconds: u32) -> String {
+    BASE64_STANDARD.encode(recording(16_000, milliseconds * 16))
+}
+
+async fn status(core: &Core) -> Status {
+    core.call::<Read>(Empty {}).await
 }
 
 fn dictation(status: &Status, id: &str) -> TranscribeParams {
@@ -33,6 +50,7 @@ fn dictation(status: &Status, id: &str) -> TranscribeParams {
         audio: BASE64_STANDARD.encode(silence(16_000)),
         preview: false,
         language: None,
+        app_language: None,
     }
 }
 
@@ -97,8 +115,8 @@ async fn a_service_hears_a_dictation_and_its_key_stays_in_one_file() {
     for (wrong, why) in [
         (json!({ "groqKey": "two words" }), "no spaces"),
         (json!({ "groqKey": "k".repeat(513) }), "512"),
-        (json!({ "language": "French" }), "two letters"),
-        (json!({ "executable": "whisper-cli" }), "whole path"),
+        (json!({ "language": "French" }), "two-letter"),
+        (json!({ "executable": "whisper-cli" }), "absolute path"),
     ] {
         let refused = configure(&core, wrong).await.unwrap_err();
         assert!(refused.contains(why), "{refused}");
@@ -157,8 +175,10 @@ async fn a_service_hears_a_dictation_and_its_key_stays_in_one_file() {
     let core = Core::start_with(&folder, web()).await;
     let status = core.call::<Read>(Empty {}).await;
     assert_eq!((status.ready, status.groq_key_state), (true, KeyState::Unchecked), "a verdict is not kept");
-    let kept = Config { engine: Engine::Api, language: "fr".into(), api_provider: Service::Groq, ..Config::default() };
-    assert_eq!(core.call::<ReadConfig>(Empty {}).await, kept);
+    let kept = core.call::<ReadConfig>(Empty {}).await;
+    let chosen = Config { engine: Engine::Api, language: "fr".into(), model: kept.model.clone(), ..Config::default() };
+    assert_eq!((kept.fallback, kept.api_provider), (false, Service::Groq));
+    assert_eq!(kept, chosen);
     assert!(!configure(&core, json!({ "groqKey": "" })).await.unwrap().groq_key_set);
     core.stop().await;
 }
@@ -226,6 +246,6 @@ async fn a_program_of_this_machine_hears_a_dictation() {
     fs::write(&server, "#!/bin/sh\necho 'error: failed to load the model' >&2\nexit 1\n").unwrap();
     let status = configure(&core, json!({ "engine": "local" })).await.unwrap();
     let refused = core.client.call::<Transcribe>(&dictation(&status, "four")).await.unwrap_err().message;
-    assert_eq!(refused, "whisper-server did not start with model.bin: error: failed to load the model.");
+    assert_eq!(refused, "whisper-server could not load model.bin: error: failed to load the model.");
     core.stop().await;
 }

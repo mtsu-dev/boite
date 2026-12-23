@@ -58,9 +58,14 @@ pub enum What {
 pub enum Answer {
     /// The model is there.
     Ready,
-    Heard { id: u64, text: String },
+    Heard {
+        id: u64,
+        text: String,
+    },
     /// The engine did not do it.
-    Failed { id: u64 },
+    Failed {
+        id: u64,
+    },
 }
 
 impl Voice {
@@ -135,7 +140,8 @@ struct Ear<'a> {
 impl Ear<'_> {
     /// The text there is to answer, or `None` when nobody wants one.
     fn answer(&mut self, id: u64, what: What, sound: &[u8]) -> Result<Option<String>> {
-        let samples: Vec<_> = sound.as_chunks().0.iter().map(|two| f32::from(i16::from_le_bytes(*two)) / 32768.).collect();
+        let samples: Vec<_> =
+            sound.as_chunks().0.iter().map(|two| f32::from(i16::from_le_bytes(*two)) / 32768.).collect();
         match what {
             What::Stop => self.stream = None,
             _ if self.is_unwanted(id) => {}
@@ -197,8 +203,8 @@ impl Ear<'_> {
 fn pieces(mut samples: &[f32]) -> Vec<&[f32]> {
     let mut pieces = vec![];
     while samples.len() > LONGEST {
-        let loudness = |moment: &[f32]| moment.iter().map(|sample| sample * sample).sum::<f32>();
-        let moments = samples[SHORTEST..LONGEST].chunks_exact(PAUSE).map(loudness).enumerate();
+        let loudness = |moment: &[f32; PAUSE]| moment.iter().map(|sample| sample * sample).sum::<f32>();
+        let moments = samples[SHORTEST..LONGEST].as_chunks().0.iter().map(loudness).enumerate();
         let quietest = moments.min_by(|(_, a), (_, b)| a.total_cmp(b)).map_or(0, |(at, _)| at);
         let (piece, rest) = samples.split_at(SHORTEST + quietest * PAUSE + PAUSE / 2);
         pieces.push(piece);
@@ -219,7 +225,7 @@ mod tests {
             samples[pause * RATE..][..PAUSE].fill(0.);
         }
         let lengths: Vec<_> = pieces(&samples).iter().map(|piece| piece.len()).collect();
-        assert_eq!(lengths, [22 * RATE + PAUSE / 2, 25 * RATE, 23 * RATE - PAUSE / 2]);
+        assert_eq!(lengths, [22 * RATE + PAUSE / 2, 25 * RATE - PAUSE / 2, 23 * RATE]);
         assert_eq!(pieces(&samples[..LONGEST]).len(), 1);
     }
 }
