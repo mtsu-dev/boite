@@ -6,8 +6,8 @@ use rusqlite::Connection;
 use std::collections::HashSet;
 
 /// The tables of the old journal that are read, with the columns that not every journal has and what stands in for each.
-const LATER: [(&str, &[(&str, &str)]); 28] = [
-    ("events", &[("id", "NULL"), ("ts", "NULL")]),
+const LATER: [(&str, &[(&str, &str)]); 31] = [
+    ("events", &[("id", "NULL"), ("thread_id", "NULL"), ("ts", "NULL"), ("type", "NULL"), ("payload", "NULL")]),
     ("projects", &[("archived", "0"), ("worktree_default", "0"), ("removed_at", "NULL")]),
     (
         "threads",
@@ -16,6 +16,7 @@ const LATER: [(&str, &[(&str, &str)]); 28] = [
             ("fork_origin", "NULL"),
             ("speed", "NULL"),
             ("context_mode", "NULL"),
+            ("prompt_cache", "NULL"),
             ("worktree_start", "NULL"),
             ("agent_session_id", "NULL"),
             ("incognito", "0"),
@@ -25,6 +26,8 @@ const LATER: [(&str, &[(&str, &str)]); 28] = [
             ("done_at", "NULL"),
             ("agent_done_at", "NULL"),
             ("archived_at", "NULL"),
+            ("interruption_read_at", "NULL"),
+            ("first_unread_message_id", "NULL"),
         ],
     ),
     (
@@ -35,6 +38,7 @@ const LATER: [(&str, &[(&str, &str)]); 28] = [
             ("switched", "NULL"),
             ("quiet", "0"),
             ("stop_requested", "0"),
+            ("waited", "NULL"),
         ],
     ),
     ("turn_requests", &[("thread_id", "NULL"), ("request_id", "NULL"), ("turn_id", "NULL")]),
@@ -43,11 +47,16 @@ const LATER: [(&str, &[(&str, &str)]); 28] = [
         "part_blobs",
         &[("message_id", "NULL"), ("part_index", "NULL"), ("field", "NULL"), ("data", "NULL"), ("codec", "0")],
     ),
+    ("message_compactions", &[("message_id", "NULL"), ("thread_id", "NULL"), ("count", "0")]),
+    ("background_observations", &[("thread_id", "NULL"), ("payload", "NULL")]),
     ("pending_questions", &[("thread_id", "NULL"), ("payload", "NULL")]),
     ("sessions", &[("role", "'device'")]),
     ("thread_deletions", &[("thread_id", "NULL"), ("root_id", "thread_id"), ("archived", "0"), ("deleted_at", "0")]),
     ("agent_entities", &[("kind", "NULL"), ("id", "NULL"), ("data", "NULL")]),
-    ("removed_turn_usage", &[("finished_at", "NULL"), ("provider_id", "NULL"), ("model", "NULL"), ("usage", "NULL")]),
+    (
+        "removed_turn_usage",
+        &[("finished_at", "NULL"), ("provider_id", "NULL"), ("model", "NULL"), ("usage", "NULL"), ("unsure", "1")],
+    ),
     ("delegated_agents", &[("thread_id", "NULL"), ("root_id", "NULL"), ("profile_id", "NULL"), ("task", "NULL")]),
     (
         "delegation_messages",
@@ -106,6 +115,7 @@ const LATER: [(&str, &[(&str, &str)]); 28] = [
         "composer_records",
         &[("section", "NULL"), ("id", "NULL"), ("revision", "NULL"), ("updated_at", "NULL"), ("value", "NULL")],
     ),
+    ("window_allowlist", &[("project_id", "NULL"), ("path", "NULL"), ("process", "NULL"), ("added_at", "NULL")]),
     ("composer_assets", &[("id", "NULL"), ("attachment", "NULL")]),
     (
         "whips",

@@ -26,14 +26,14 @@ use serde_json::{Value, json};
 use std::{fs, time::Duration};
 
 /// A conversation of one machine, and the other machine of its group, which lets this one have work done there.
-struct Far {
-    near: Core,
-    far: Core,
-    parent: ThreadId,
-    machine: String,
+pub struct Far {
+    pub near: Core,
+    pub far: Core,
+    pub parent: ThreadId,
+    pub machine: String,
 }
 
-async fn far(mut near: Core, mut far: Core, folders: &[Folder; 2]) -> Far {
+pub async fn far(mut near: Core, mut far: Core, folders: &[Folder; 2]) -> Far {
     let (_, machine) = join(&mut near, &mut far).await;
     let parent = near.thread(&folders[0]).await.id;
     far.thread(&folders[1]).await;
@@ -45,11 +45,11 @@ impl Far {
         json!({ "threadId": self.parent, "task": task, "title": "Shed", "requestId": task, "machine": self.machine })
     }
 
-    async fn spawn(&self, task: &str) -> ThreadId {
+    pub async fn spawn(&self, task: &str) -> ThreadId {
         id(&self.near.ask::<team::Spawn>(self.task(task)).await)
     }
 
-    async fn let_in(&self) {
+    pub async fn let_in(&self) {
         self.far.ask::<settings::Set>(json!({ "groupThreads": true })).await;
     }
 
@@ -74,7 +74,7 @@ impl Far {
     }
 
     /// A child once its parent sees it as it should be.
-    async fn child(&mut self, child: ThreadId, wanted: impl Fn(&Child) -> bool) -> Child {
+    pub async fn child(&mut self, child: ThreadId, wanted: impl Fn(&Child) -> bool) -> Child {
         loop {
             let agents: Vec<Child> = serde_json::from_value(self.team().await["agents"].take()).unwrap();
             if let Some(child) = agents.into_iter().find(|it| id(it) == child && wanted(it)) {
@@ -106,11 +106,11 @@ fn id(child: &Child) -> ThreadId {
     child.thread.read().unwrap().id
 }
 
-fn is_over(child: &Child) -> bool {
+pub fn is_over(child: &Child) -> bool {
     child.last_turn.as_ref().is_some_and(|turn| turn.finished_at.is_some()) && child.result_ref.is_some()
 }
 
-fn status(child: &Child) -> Option<TurnStatus> {
+pub fn status(child: &Child) -> Option<TurnStatus> {
     child.last_turn.as_ref().map(|turn| turn.status)
 }
 

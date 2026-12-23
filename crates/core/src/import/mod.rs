@@ -11,18 +11,23 @@
 //!
 //! What cannot be read is told, and stays there.
 
+mod agents;
 mod archive;
 mod beside;
 mod coming;
 mod contacts;
 mod disk;
+mod group;
+mod habits;
 pub mod keeper;
+mod left;
 mod lists;
 mod machine;
 mod marks;
 mod messages;
 mod mochi;
 mod next;
+mod notice;
 mod older;
 mod plugins;
 mod rows;
@@ -99,7 +104,7 @@ pub struct Old {
     accounts: HashMap<AccountId, AccountId>,
     projects: HashMap<ProjectId, ProjectId>,
     /// What it was up to when it ended.
-    left: next::Left,
+    left: left::Left,
     /// How much was written since the log was last emptied.
     logged: Cell<usize>,
     said: Cell<usize>,

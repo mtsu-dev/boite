@@ -221,6 +221,18 @@ fn apps(db: &Db, project: ProjectId) -> Result<Vec<AllowedApp>> {
     Vec::of(db, project)
 }
 
+/// What the projects of the Boite before this one allow.
+pub fn take_over(tx: &mut Tx, programs: Vec<(ProjectId, AllowedApp)>) -> Result<()> {
+    for (project, program) in programs {
+        let mut apps = Vec::<AllowedApp>::of(tx, project)?;
+        if apps.iter().all(|app| compared(&app.path) != compared(&program.path)) {
+            apps.push(program);
+            apps.put(tx, project)?;
+        }
+    }
+    Ok(())
+}
+
 /// The file name of its program.
 fn process(window: &Window) -> String {
     let name = Path::new(&window.path).file_name().map(|name| name.to_string_lossy().into_owned());

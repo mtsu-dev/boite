@@ -18,6 +18,7 @@ use api::{
     turns::{Operation, Turn, TurnStatus},
     wakes::{JobWake, JobWakeParams, Outcome},
 };
+use serde::Deserialize;
 
 /// The longest name of a job, and the most that is kept of what it says, in bytes.
 const NAME: usize = 128;
@@ -68,6 +69,22 @@ fn take(tx: &mut Tx, JobWakeParams { thread_id, job, text }: JobWakeParams) -> R
         Some(turn) if turn.status == TurnStatus::Running => Outcome::Started { turn_id: turn.id },
         _ => Outcome::Queued,
     })
+}
+
+/// A job that ended in the time of the core before this one, whose agent had no moment to hear of it.
+#[derive(Deserialize)]
+pub struct Ended {
+    job: String,
+    text: String,
+}
+
+pub fn take_over(tx: &mut Tx, id: ThreadId, ended: Vec<Ended>) -> Result<()> {
+    let thread = tx.get::<Thread>(id)?;
+    let ended = ended.into_iter().filter(|_| !thread.archived);
+    for Ended { job, text } in ended {
+        letters::write(tx, &letters::new(tx, format!("job:{id}:{job}"), Origin::Result, &thread, &thread, text))?;
+    }
+    Ok(())
 }
 
 fn waiting(db: &Db, thread: ThreadId) -> Result<Vec<Letter>> {

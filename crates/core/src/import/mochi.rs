@@ -16,6 +16,11 @@ const ENTITY: &str = "SELECT data FROM agent_entities WHERE kind = ?1 AND id = ?
 const ROUTINES: &str =
     "SELECT data FROM agent_entities WHERE kind = 'routine' AND data ->> 'agentId' = ?1 ORDER BY rowid";
 
+/// What the pass of a routine had taken from what waits, and never told.
+const TAKEN: &str = "
+    SELECT one.value FROM settings, json_each(settings.value -> 'facts') AS one
+    WHERE settings.key LIKE 'agents:apart-run:%' AND settings.value ->> 'agentId' = ?1";
+
 /// What waits for a mochi there: what happened, and the turns that something else asked for.
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -67,6 +72,11 @@ impl Old {
             None => self.folder.join("agent-workspaces").join(id.to_string()).join("brain"),
             Some(root) => root.join(self.kept::<PathBuf>("agents:brain-dir", id)?),
         };
+        let habits = self.habits(&profile, session.thread_id)?;
+        let mut waits = self.kept::<Pending>("agents:pending", id)?;
+        if self.goes_on() {
+            waits.facts.extend(self.beside::<Held>(format!("what a pass of {id} was told"), TAKEN, [id])?);
+        }
         Ok(Some(Former {
             profile,
             session,
@@ -77,7 +87,8 @@ impl Old {
             remotes: self.remotes(id)?,
             triggers: self.triggers(id)?,
             mailboxes: self.mailboxes(id)?,
-            facts: self.kept::<Pending>("agents:pending", id)?.all(),
+            facts: waits.all(),
+            habits,
         }))
     }
 }

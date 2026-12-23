@@ -38,7 +38,7 @@ const FIRST: &str = "This routine has no checkpoint yet: this is its first pass.
 /// What the runs of a routine came to: by its id.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
-struct Past {
+pub struct Past {
     /// In a row, for one cause.
     failures: u32,
     cause: String,

@@ -41,6 +41,21 @@ pub fn gather(tx: &mut Tx, thread: ThreadId, from: ThreadId) -> Result<()> {
     Later(held).put(tx, thread)
 }
 
+/// What a person answered in the Boite before this one.
+#[derive(Deserialize)]
+pub struct Answers {
+    later: Later,
+    go: bool,
+    refused: Vec<String>,
+}
+
+impl Answers {
+    pub fn take_over(self, tx: &mut Tx, thread: ThreadId) -> Result<()> {
+        self.later.put(tx, thread)?;
+        alone::take_over(tx, thread, self.go, &self.refused)
+    }
+}
+
 /// Whether two cards ask the same, whatever their titles and what they have a person look at.
 fn is_same(one: &DecisionAsk, other: &DecisionAsk) -> bool {
     one.lines == other.lines && one.not_done == other.not_done

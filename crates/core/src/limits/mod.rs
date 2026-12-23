@@ -4,7 +4,7 @@
 //! An account has one [`Reading`], whoever it comes from. The accounts of a [gateway](crate::gateway) are read as one,
 //! and take the place of those of this machine while it serves its agents.
 
-mod alerts;
+pub mod alerts;
 mod antigravity;
 mod claude;
 pub mod codex;

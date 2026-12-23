@@ -2,7 +2,8 @@
 
 use super::{Held, answer, raise, settle};
 use crate::{
-    error::{Error, Result, refuse},
+    contacts,
+    error::{Error, Result, log, refuse},
     messages::{self, Place},
     mochis, panel,
     store::{Db, Tx},
@@ -158,7 +159,11 @@ pub fn take_over(tx: &mut Tx, asked: Question) -> Result<()> {
     let sql = "SELECT message, idx FROM parts WHERE head ->> 'questionId' = ?2
         AND message IN (SELECT seq FROM messages WHERE turn = ?1)";
     let place = |row: &Row| Ok(Place { message: row.get(0)?, index: row.get::<_, i64>(1)? as usize });
-    let Some(place) = tx.all(sql, (asked.turn_id, asked.id), place)?.pop() else { return Ok(()) };
+    let Some(place) = tx.all(sql, (asked.turn_id, asked.id), place)?.pop() else {
+        // Nobody can answer what no message shows, and nothing waits for it.
+        log!("import: question {} of {} stays there: no message shows it", asked.id, asked.thread_id);
+        return contacts::card_closed(tx, asked.id, None);
+    };
     messages::edit(tx, place, |part| {
         if let Part::Question { answer, .. } = part {
             *answer = None;

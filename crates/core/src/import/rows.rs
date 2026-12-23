@@ -32,7 +32,9 @@ pub const PROJECTS: &str = projects!("", " FROM projects WHERE removed_at IS NUL
 pub const GONE: &str = projects!(
     "json_array(",
     ", removed_at, json((SELECT json_group_array(threads.id) FROM threads WHERE project_id = projects.id
-        AND NOT threads.archived AND threads.id NOT IN (SELECT thread_id FROM thread_deletions))))
+        AND (NOT threads.archived OR threads.id IN (SELECT one.value FROM settings, json_each(settings.value) AS one
+          WHERE settings.key = 'removed-project-open:' || projects.id))
+        AND threads.id NOT IN (SELECT thread_id FROM thread_deletions))))
       FROM projects WHERE removed_at IS NOT NULL"
 );
 
@@ -96,6 +98,13 @@ pub const HELPERS: &str = "
 /// Who ever worked for a conversation.
 pub const CHILDREN: &str = "SELECT json_quote(id) FROM threads WHERE parent_thread_id = ?1";
 
+/// Whether a conversation is a pass that a mochi had going: over its notes, for a routine or to sort a mail. Its core
+/// waited for the answer, which nobody else can read.
+pub const PASS: &str = "
+    SELECT 'true' FROM threads WHERE id = ?1 AND NOT archived AND (EXISTS (SELECT 1 FROM settings
+        WHERE key IN ('agents:apart-run:' || ?1, 'agents:tidy-run:' || ?1, 'agents:keeper:' || ?1))
+      OR EXISTS (SELECT 1 FROM delegated_agents WHERE thread_id = ?1 AND profile_id = 'mail-sort'))";
+
 /// The salon of a council is a child here, of the conversation that started it. A model of Claude once had the name of
 /// its provider in front, which nobody lists any more.
 pub const THREAD: &str = "
@@ -112,7 +121,9 @@ pub const THREAD: &str = "
       'folderGone', json((SELECT value FROM settings WHERE key = 'folder-gone:' || id)),
       'selectionVersion', selection_version, 'sessionId', session_id, 'sessionGeneration', session_generation,
       'sessionResumeAt', session_resume_at, 'status', iif(status = 'error', 'error', 'idle'),
-      'context', json(context), 'contextMode', json(context_mode), 'unread', json(iif(unread, 'true', 'false')),
+      'context', json(context), 'contextMode', json(context_mode), 'promptCache', json(prompt_cache),
+      'unread', json(iif(unread, 'true', 'false')), 'firstUnreadMessageId', iif(unread, first_unread_message_id, NULL),
+      'interruptionReadAt', interruption_read_at,
       'archived', json(iif(archived, 'true', 'false')), 'pinned', json(iif(pinned, 'true', 'false')),
       'doneAt', done_at, 'agentDoneAt', agent_done_at, 'archivedAt', archived_at, 'createdAt', created_at, 'updatedAt', updated_at)
     FROM threads WHERE id = ?1";
@@ -128,7 +139,7 @@ pub fn turns(goes_on: bool) -> String {
            iif(status IN ('queued', 'running') AND NOT is_cut, NULL, coalesce(finished_at, started_at, queued_at)),
            'usage', {usage}, 'error', error, 'execution', json(coalesce(execution, ?2)),
            'checkpoint', json(checkpoint), 'queueHold', json(queue_hold), 'switched', json(switched),
-           'quiet', json(iif(quiet, 'true', 'null')))
+           'quiet', json(iif(quiet, 'true', 'null')), 'waited', waited)
          FROM (SELECT rowid AS place, *, status IN ('queued', 'running') AND {is_over} AS is_cut FROM turns)
          WHERE thread_id = ?1 ORDER BY place"
     )

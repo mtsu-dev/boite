@@ -362,7 +362,7 @@ async fn another_release_and_another_shared_file_give_another_list() {
 async fn a_launcher_script_is_no_program_to_add() {
     let folder = Folder::new();
     let script = folder.path().join("bin").join("mine.cmd");
-    crate::core::write(folder.path(), "bin/mine.cmd", "@echo off\r\n");
+    write(folder.path(), "bin/mine.cmd", "@echo off\r\n");
     let core = Core::start(&folder).await;
     let asked = |command: &str| json!({ "name": "Mine", "command": command, "args": [], "env": {} });
     let found = core.refused::<providers::AddLocal>(asked("mine")).await;

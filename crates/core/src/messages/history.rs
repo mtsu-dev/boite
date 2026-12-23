@@ -54,7 +54,9 @@ pub fn tell(
 /// What was said before the message at `seq`, for an agent to read, and how much of the conversation that is.
 pub fn so_far(db: &Tx, thread: ThreadId, after: Option<TurnId>, seq: i64) -> Result<Option<(String, Handover)>> {
     let known = "SELECT max(seq) FROM messages WHERE turn = ?1";
-    let known = after.map_or(Ok(None), |turn| db.one::<Option<i64>>(known, [turn]))?.flatten().unwrap_or_default();
+    let known = after.map_or(Ok(None), |turn| db.one::<Option<i64>>(known, [turn]))?.flatten();
+    // What an older Boite kept comes before zero.
+    let known = known.unwrap_or(i64::MIN);
     let (mut entries, mut handover) = (vec![], Handover::default());
     let (mut room, mut at) = (WHOLE, seq);
     let summed = if after.is_none() { summed(db, thread, seq)? } else { None };

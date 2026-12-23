@@ -1,10 +1,17 @@
 //! Taking over from the Boite before this one.
 
 mod again;
+mod agents;
+mod beside;
+#[cfg(target_os = "linux")]
+mod cut;
+mod elsewhere;
 mod first;
+mod habits;
 mod kept;
 mod left;
 mod next;
+mod people;
 mod person;
 mod plugins;
 mod trash;
@@ -15,7 +22,7 @@ use api::{
     Empty, MessageId, ThreadId, accounts,
     attachments::Read,
     incidents,
-    messages::{Message, Part, PartParams, ToolParams, ToolPart},
+    messages::{Message, Part, PartParams, Role, ToolParams, ToolPart},
     mochis, projects,
     pulls::{Linked, LookParams},
     search::{Search, SearchParams},
@@ -55,7 +62,7 @@ const TABLES: &str = "
     CREATE TABLE debate_children (thread_id TEXT PRIMARY KEY, debate_id);
     CREATE TABLE composer_records (section, id, revision, updated_at, value, PRIMARY KEY (section, id));
     CREATE TABLE composer_assets (id TEXT PRIMARY KEY, attachment);
-    CREATE TABLE removed_turn_usage (finished_at, provider_id, model, usage);
+    CREATE TABLE removed_turn_usage (finished_at, provider_id, model, usage, unsure);
     INSERT INTO settings VALUES ('project-categories',
       '{\"categories\":[{\"id\":\"mine\",\"name\":\"Mine\"}],\"placed\":{\"prj_00000000000000000001\":\"mine\"}}');
     INSERT INTO accounts VALUES ('acc_00000000000000000001', 'echo', 'Default', NULL, 'ok', NULL, 1);
@@ -76,7 +83,7 @@ impl Before {
 
     fn at(folder: &Folder, before: PathBuf) -> Self {
         let (project, folder) = (folder.path().join("project"), before);
-        std::fs::create_dir(&folder).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
         let db = Connection::open(folder.join("journal.db")).unwrap();
         db.execute_batch(TABLES).unwrap();
         let sql = "INSERT INTO projects VALUES ('prj_00000000000000000001', 'here', ?1, 1, 0, 1, NULL)";
@@ -122,7 +129,7 @@ impl Before {
         let (id, turn, thread) = (format!("msg_{number:020}"), format!("trn_{number:020}"), thread.to_string());
         let sql = "INSERT INTO messages VALUES (?1, ?2, ?3, ?4, ?5, 'streaming', ?6)";
         self.db.execute(sql, params![id, thread, turn, role, parts.to_string(), number]).unwrap();
-        let sql = "INSERT INTO turns VALUES (?1, ?2, 'running', ?3, NULL, NULL, NULL, NULL, NULL, NULL)";
+        let sql = "INSERT INTO turns (id, thread_id, status, queued_at) VALUES (?1, ?2, 'running', ?3)";
         self.db.execute(sql, params![turn, thread, number]).unwrap();
         id.parse().unwrap()
     }
@@ -141,6 +148,13 @@ impl Core {
     async fn threads(&self) -> Vec<Thread> {
         let all = threads::ListParams { project_id: None, include_archived: true };
         self.call::<threads::List>(all).await.read().unwrap()
+    }
+
+    /// How often an agent was told something.
+    async fn was_told(&self, thread: ThreadId, what: &str) -> usize {
+        let said = self.messages(thread).await;
+        let is_it = |said: &&Message| said.head.role != Role::Assistant && words(&said.parts).contains(what);
+        said.iter().filter(is_it).count()
     }
 }
 

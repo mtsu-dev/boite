@@ -34,6 +34,7 @@ use api::{
     turns::{Operation, Turn, TurnStatus},
 };
 use control::is_over;
+use serde::Deserialize;
 use std::time::Duration;
 use words::{BLOCKED, REACHED, last_line, summary, typed, without_claims};
 
@@ -185,9 +186,22 @@ fn hold(now: &mut Activity, why: Option<&str>) {
     }
 }
 
+/// The files that go with the first turn of each.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct Files {
+    pub goal: Vec<Attachment>,
+    pub r#loop: Vec<Attachment>,
+}
+
 /// Takes over what a conversation was up to in the core before this one. If there is a reason `why` it waits, it goes on
 /// when a person says so.
-pub fn take_over(tx: &mut Tx, id: ThreadId, mut there: Activity, why: Option<&str>) -> Result<()> {
+pub fn take_over(tx: &mut Tx, id: ThreadId, mut there: Activity, with: &Files, why: Option<&str>) -> Result<()> {
+    for (kind, files) in [(ActivityKind::Goal, &with.goal), (ActivityKind::Loop, &with.r#loop)] {
+        if there.course(kind).is_some() {
+            keep(tx, kind, id, files)?;
+        }
+    }
     if why.is_some() {
         hold(&mut there, why);
         if let Some(it) = &mut there.r#loop {

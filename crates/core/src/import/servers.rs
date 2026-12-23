@@ -85,7 +85,10 @@ impl Old {
 
     pub(super) fn servers(&self) -> Result<()> {
         let servers = self.beside::<Server>("an MCP server", SERVERS, [])?;
-        let mut given = self.secrets::<Given>("mcp-secrets.json")?;
+        // It writes the next ones beside those, and says in the journal which of the two counts.
+        let next = "mcp-secrets.pending.json";
+        let is_next = self.setting::<bool>("mcp:secrets-pending")? && self.folder.join(next).exists();
+        let mut given = self.secrets::<Given>(if is_next { next } else { "mcp-secrets.json" })?;
         let mut grants = self.secrets::<Grant>("mcp-oauth.json")?;
         self.app.write(|tx| {
             for server in servers {

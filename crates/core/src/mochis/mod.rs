@@ -23,6 +23,7 @@ mod domains;
 mod facts;
 mod folder;
 mod followed;
+pub mod former;
 mod given;
 mod guide;
 mod held;
@@ -373,12 +374,14 @@ pub struct Former {
     pub mailboxes: Vec<mail::Former>,
     /// What it was yet to be told.
     pub facts: Vec<Fact>,
+    pub habits: former::Habits,
 }
 
 /// Unless it `goes_on` here, its routines and what wakes it wait for a person to turn them on: that Boite may still run
 /// them.
 pub fn take_over(tx: &mut Tx, former: Former, goes_on: bool) -> Result<()> {
-    let Former { profile, session, config, routines, brain, grants, remotes, triggers, mailboxes, facts } = former;
+    let Former { profile, session, config, routines, brain, grants, remotes, triggers, mailboxes, facts, habits } =
+        former;
     let id = profile.id;
     if tx.find::<Mochi>(profile.id)?.is_some() {
         return Ok(());
@@ -387,8 +390,10 @@ pub fn take_over(tx: &mut Tx, former: Former, goes_on: bool) -> Result<()> {
     if household.grants.is_empty() {
         put_household(tx, &Household { grants, ..household })?;
     }
-    tx.put(&Mochi { profile: builtin::beside(tx, profile)?, session, config, brain })?;
+    let mochi = Mochi { profile: builtin::beside(tx, profile)?, session, config, brain };
+    tx.put(&mochi)?;
     tidy::arm(tx)?;
+    habits.take_over(tx, &mochi)?;
     remotes.into_iter().try_for_each(|former| remote::take_over(tx, former, goes_on))?;
     triggers.into_iter().try_for_each(|former| triggers::take_over(tx, former, goes_on))?;
     mailboxes.into_iter().try_for_each(|former| mail::take_over(tx, former, goes_on))?;

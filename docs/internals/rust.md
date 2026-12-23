@@ -412,6 +412,7 @@ The document `imported:<id>` says how far each is (`marks.rs`): `0` is a row
 without words, `1` one in the trash whose turns are here, and a later time is all
 of it. So a core that is cut anywhere goes on at the next start, and one that has
 it all (`imported`) opens the old journal only to see that nothing was added.
+`it/import/cut.rs` kills one at ten moments of its first start.
 When it was, because a person had gone back, what went on only there comes, what
 was deleted, restored or packed there is so here, and what went on in both stays
 as it is here.
@@ -425,13 +426,33 @@ as it is here.
 - What nobody waits for comes only while more than 5 GB of the disk, and more
   than a twentieth of it, stay free. A conversation that somebody opens, or that
   has something under way, comes all the same, until 200 MB are left. Then all of
-  it waits, whoever asks is told why, and it goes on once there is room.
+  it waits, whoever asks is told why, and it goes on once there is room. The
+  person sees how much is to be freed, or after ten seconds that conversations
+  are still coming, among the announcements of Activity (`notice.rs`).
 - No conversation stays there without a line in the log that says why, and how
   many do (`stays.rs`): the incognito ones, those of the teams of mochis that
   ended long ago, and those whose row or project cannot be read. What was deleted
   longer ago than the settings keep it leaves at the end, as it would have there,
   and the log counts these too. What all of them used is counted, but for what
   was incognito.
+- What stood beside the rows comes too. Of a conversation (`beside.rs`,
+  `left.rs`): letters of every origin, whatever became of their other end; what a
+  person answered and the agent had not heard, which it is told as a prompt; what
+  was read; who waits for its first answer. Of a mochi (`habits.rs`): its desk,
+  the notes of its nights, what it merged and can undo, what its person said.
+  Of contacts (`contacts.rs`): settings, requests, messages, cards, the mentions
+  that wait for the Operator, and that who works for a contact has no tools of the
+  owner. What cannot be read stays there alone, with a line in the log that names
+  it, and the last line says how many these were. [What nobody
+  reads](taking-over.md) is a list with reasons.
+- An agent is told what it lost: the background work it had, as after any end of
+  a core, and what was said before when no session of it is left. The sessions
+  that a conversation has at other accounts go on too (`agents.rs`, `left.rs`). A
+  job of BoiteOS that ended meanwhile wakes it.
+- The other machines of the group hear what they had yet to hear (`group.rs`):
+  stops of subagents, and how those stand that work here. A mochi that waited to
+  go to one goes. A pass that a mochi had going is over, and the mochi gets back
+  what that one was told.
 - A key of the old Boite that is there and cannot be read stops the first start,
   which names the file. A new one would make this another machine for its devices
   and for the other machines, for good.
@@ -477,7 +498,8 @@ erased here before that is gone for both.
 Terminals of the old core end, and so do its agents: their turns go on in new
 ones. A pull request that is watched tells a failed check once more. What does
 not come is the goal, workflows and councils of a deleted conversation, and
-incognito conversations, which never outlive their core.
+incognito conversations, which never outlive their core. The rest is
+[on its own page](taking-over.md).
 
 The old journal may be very large. The proposal, which nothing does yet: once
 it has all been here for 30 days, and nothing in the trash has its words there,

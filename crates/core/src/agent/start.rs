@@ -53,6 +53,28 @@ struct Started {
     #[serde(flatten)]
     by: By,
     prompt: String,
+    /// Its first answer went back in the Boite before this one.
+    #[serde(default, skip_serializing_if = "is_false")]
+    is_told: bool,
+}
+
+/// The same as the Boite before this one had it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Former {
+    origin: ThreadLink,
+    reported: bool,
+    core_id: Option<String>,
+    /// A mochi of another machine.
+    #[serde(default)]
+    bot: bool,
+    /// The answer that was on its way.
+    pending: Option<Pending>,
+}
+
+#[derive(Deserialize)]
+struct Pending {
+    text: String,
 }
 
 impl Document for Option<Started> {
@@ -79,7 +101,7 @@ pub fn started_there(tx: &mut Tx, id: ThreadId, by: &Thread, prompt: String) -> 
         project: None,
         machine: None,
     };
-    Some(Started { by: By { link, machine: None, is_mochi }, prompt }).put(tx, id)
+    Some(Started { by: By { link, machine: None, is_mochi }, prompt, is_told: false }).put(tx, id)
 }
 
 pub async fn start(ctx: Ctx, asked: SpawnThreadParams) -> Result<Spawned> {
@@ -190,7 +212,17 @@ pub fn begin(tx: &mut Tx, id: ThreadId, by: By, prompt: String) -> Result<()> {
     let told = format!("{}{prompt}", lead(&by));
     let more = [("displayText".to_string(), json!(prompt)), ("startedBy".to_string(), json!(by.link))];
     turns::begin_with(tx, &thread, Text { text: told, more: more.into_iter().collect(), ..Text::default() })?;
-    Some(Started { by, prompt }).put(tx, id)
+    Some(Started { by, prompt, is_told: false }).put(tx, id)
+}
+
+/// An answer that was on its way goes now, if the conversation `goes_on` here.
+pub fn take_over(tx: &mut Tx, id: ThreadId, former: Former, goes_on: bool) -> Result<()> {
+    let Former { origin: link, reported, core_id: machine, bot: is_mochi, pending } = former;
+    let by = By { link, machine, is_mochi };
+    let answer = pending.filter(|_| !reported && goes_on);
+    let is_told = reported || answer.is_some() || !goes_on;
+    Some(Started { by: by.clone(), prompt: String::new(), is_told }).put(tx, id)?;
+    answer.map_or(Ok(()), |answer| send_back(tx, &tx.get(id)?, by, answer.text))
 }
 
 /// A line about a conversation where it was started.
@@ -298,30 +330,29 @@ pub fn answer(tx: &mut Tx, turn: &Turn) -> Result<()> {
     if turns::is_upkeep(turn) {
         return Ok(());
     }
-    let Some(Started { by: By { link: by, machine, is_mochi }, .. }) = Option::<Started>::of(tx, id)? else {
-        return Ok(());
-    };
-    let (starter, thread) = (tx.find::<Thread>(by.thread_id)?, tx.get::<Thread>(id)?);
-    // The desk of a mochi tells it, of this turn and the next ones.
-    let hears = |starter: &Thread| !starter.archived && starter.agent_session_id.is_none();
-    if is_mochi || machine.is_none() && !starter.as_ref().is_some_and(hears) {
-        return Ok(());
-    }
+    let Some(started) = Option::<Started>::of(tx, id)?.filter(|started| !started.is_told) else { return Ok(()) };
+    let thread = tx.get::<Thread>(id)?;
     // A turn that is tried again, or whose agent has more to say once its work wakes it, is not the answer yet.
     let goes_on = turn.status == TurnStatus::Done && (thread.background_work.is_some() || thread.wake.is_some());
     if thread.retry.is_some() || goes_on {
         return Ok(());
     }
-    let name = note_letter(id);
-    if letters::find(tx, &name)?.is_some() {
-        return Ok(());
-    }
     let status = serde_json::to_value(turn.status)?;
     let head = format!("{}: {}\n", thread.title, status.as_str().unwrap_or_default());
     let answer = team::answer(tx, turn)?;
-    let text = words::start(&format!("{head}{answer}"), LONGEST);
+    send_back(tx, &thread, started.by, words::start(&format!("{head}{answer}"), LONGEST))
+}
+
+fn send_back(tx: &mut Tx, thread: &Thread, By { link: by, machine, is_mochi }: By, text: String) -> Result<()> {
+    let (name, starter) = (note_letter(thread.id), tx.find::<Thread>(by.thread_id)?);
+    // The desk of a mochi tells it, of this turn and the next ones.
+    let hears = |starter: &Thread| !starter.archived && starter.agent_session_id.is_none();
+    let is_heard = !is_mochi && (machine.is_some() || starter.as_ref().is_some_and(hears));
+    if !is_heard || letters::find(tx, &name)?.is_some() {
+        return Ok(());
+    }
     let expires: Time = tx.now + KEPT;
-    let letter = letters::new(tx, name, Origin::Agent, &thread, starter.as_ref().unwrap_or(&thread), text);
+    let letter = letters::new(tx, name, Origin::Agent, thread, starter.as_ref().unwrap_or(thread), text);
     let letter = match machine {
         Some(core_id) => Letter {
             to: Address { core_id, thread_id: by.thread_id.into() },

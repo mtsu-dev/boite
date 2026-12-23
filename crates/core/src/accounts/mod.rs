@@ -296,6 +296,15 @@ pub fn signed_out(tx: &mut Tx, id: AccountId) -> Result<()> {
     Ok(())
 }
 
+/// What the Boite before this one knew of its logins: whose own a person took out, and which their agents refused.
+pub fn take_over(tx: &mut Tx, removed: Vec<String>, refused: Vec<AccountId>) -> Result<()> {
+    let (mut gone, mut bad) = (tx.document::<BTreeSet<_>>(REMOVED)?, tx.document::<BTreeSet<_>>(REFUSED)?);
+    gone.extend(removed);
+    bad.extend(refused);
+    tx.put_document(REMOVED, &gone)?;
+    tx.put_document(REFUSED, &bad)
+}
+
 fn forget_refusal(tx: &mut Tx, id: AccountId) -> Result<()> {
     let mut refused: BTreeSet<AccountId> = tx.document(REFUSED)?;
     if refused.remove(&id) {

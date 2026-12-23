@@ -17,7 +17,7 @@ mod silence;
 mod told;
 mod watch;
 
-pub use former::Former;
+pub use former::{Asked, Former};
 pub use heads::{Head, merged, open_heads, repository_of};
 pub use settled::due as settled;
 pub use watch::{back, due};
@@ -103,13 +103,18 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Unwatch>(watch::unwatch);
 }
 
-/// Takes over the links of a conversation that was held elsewhere, and those of them that its agent watches from here. If
-/// they need that agent, it was asked there.
-pub fn take_over(tx: &mut Tx, id: ThreadId, links: Vec<LinkedPullRequest>, watches: Vec<Former>) -> Result<()> {
+/// Takes over the links of a conversation of the core before this one, those of them that its agent watches from here,
+/// and what it was `asked` about.
+pub fn take_over(
+    tx: &mut Tx,
+    id: ThreadId,
+    links: Vec<LinkedPullRequest>,
+    watches: Vec<Former>,
+    asked: Asked,
+) -> Result<()> {
     let (watches, told): (Vec<_>, _) = watches.into_iter().map(Former::split).unzip();
-    let mut pulls = Pulls { links, told, ..Pulls::default() };
-    pulls.asked = pulls.urls();
-    pulls.put(tx, id)?;
+    let (asked, restored) = asked.split();
+    Pulls { links, told, asked, restored }.put(tx, id)?;
     if !watches.is_empty() {
         tx.edit(id, |thread: &mut Thread| thread.pull_request_watches = watches)?;
     }
@@ -130,10 +135,6 @@ pub fn shown(db: &Db, thread: ThreadId) -> Result<Option<LinkedPullRequest>> {
 impl Pulls {
     fn find(&self, address: &Address) -> Option<&LinkedPullRequest> {
         self.links.iter().find(|link| link.url.eq_ignore_ascii_case(&address.url()))
-    }
-
-    fn urls(&self) -> Vec<String> {
-        self.links.iter().map(|link| link.url.clone()).collect()
     }
 }
 

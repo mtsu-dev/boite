@@ -47,6 +47,11 @@ pub fn of(db: &Db, thread: ThreadId) -> Result<Vec<MemoryEvent>> {
     Ok(Notes::of(db, thread)?.events)
 }
 
+/// The same of the Boite before this one.
+pub fn take_over(tx: &mut Tx, thread: ThreadId, events: Vec<MemoryEvent>, untold: Vec<String>) -> Result<()> {
+    if events.is_empty() && untold.is_empty() { Ok(()) } else { Notes { events, untold }.put(tx, thread) }
+}
+
 /// What its agent did not hear yet, before what it is asked.
 pub fn before_prompt(tx: &mut Tx, thread: ThreadId) -> Result<String> {
     let mut notes = Notes::of(tx, thread)?;

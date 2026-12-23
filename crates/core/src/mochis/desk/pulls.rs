@@ -70,6 +70,12 @@ pub fn known(db: &Db, thread: ThreadId) -> Result<String> {
     Ok(serde_json::to_string(&known)?)
 }
 
+/// The same of those that a mochi was told of elsewhere.
+pub fn told_of(pulls: &[WatchedPull]) -> Result<String> {
+    let known = pulls.iter().map(|pull| (pull.url.clone(), word(pull).to_string())).collect::<Known>();
+    Ok(serde_json::to_string(&known)?)
+}
+
 /// A pull request of a conversation is no longer what it was. Each mochi hears of it from the nearest one of its desk
 /// that the conversation works for.
 pub fn moved(tx: &mut Tx, id: ThreadId) -> Result<()> {

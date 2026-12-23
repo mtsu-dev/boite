@@ -14,7 +14,7 @@ mod noted;
 mod throttle;
 mod words;
 
-pub use noted::{before_prompt, of};
+pub use noted::{before_prompt, of, take_over};
 
 use crate::{
     App,

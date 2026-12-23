@@ -31,7 +31,7 @@ pub struct Left {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct Saved {
+pub struct Saved {
     provider: String,
     session: Option<String>,
     resume_at: Option<String>,
@@ -107,6 +107,31 @@ impl Left {
         let Some(after) = saved.after.filter(|_| is_there) else { return Ok(None) };
         Ok(messages::fits(db, thread.id, after)?.then_some((saved, after)))
     }
+}
+
+/// The sessions of a conversation in the Boite before this one, and after which turn those with a number have not been
+/// told what was said, or whether a summary is all they know of what came before it. The last of them that has the number
+/// of the conversation's own counts.
+pub fn take_over(
+    tx: &mut Tx,
+    id: ThreadId,
+    saved: Vec<(AccountId, Saved)>,
+    missed: Vec<(u64, Option<TurnId>, bool)>,
+) -> Result<()> {
+    let missed = missed.into_iter().max_by_key(|(generation, ..)| *generation);
+    if saved.is_empty() && missed.is_none() {
+        return Ok(());
+    }
+    let since = saved.iter().map(|(_, saved)| saved.generation + 1).max().unwrap_or_default();
+    if let Some((generation, None, _)) = missed
+        && tx.find::<Thread>(id)?.is_some_and(|thread| thread.session_generation == generation)
+    {
+        // It does not know the first turn whole: another one is told all of it.
+        super::lose_session(tx, id)?;
+    }
+    let missed =
+        missed.and_then(|(generation, after, is_summed)| Some(Missed { generation, after: after?, is_summed }));
+    Left { since, saved: saved.into_iter().collect(), missed }.put(tx, id)
 }
 
 /// Whether an account still has a session that this conversation can go on in.

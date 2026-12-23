@@ -7,7 +7,7 @@ mod done;
 pub mod door;
 mod model;
 mod projects;
-mod start;
+pub mod start;
 mod state;
 
 pub use change::{answered, distrust, holds, moved, put_away, rested, stays};

@@ -5,6 +5,7 @@ mod check;
 mod note;
 
 use crate::{
+    App,
     error::{Error, Result, log},
     policy,
     providers::newest::compare,
@@ -52,7 +53,7 @@ struct Kept {
 }
 
 pub fn routes(routes: &mut Routes) {
-    routes.open::<List>(|app, _, _| app.write(arrive), |view, _| state(view));
+    routes.open::<List>(|app, _, _| app.write(arrive), |view, _| state(view.app, view));
     routes.write::<MarkRead>(mark_read);
     routes.call::<Translate, _>(note::translate);
 }
@@ -63,9 +64,10 @@ fn known(db: &Db) -> Result<Kept> {
     Ok(Kept { versions: note::with_ours(kept.versions), ..kept })
 }
 
-fn state(db: &Db) -> Result<State> {
+fn state(app: &App, db: &Db) -> Result<State> {
     let Kept { versions, items, read, fetched, error, .. } = known(db)?;
-    let mut items: Vec<_> = items.into_iter().filter(|item| is_for_us(db, item)).collect();
+    let ours = items.into_iter().filter(|item| is_for_us(db, item));
+    let mut items: Vec<_> = ours.chain(app.coming.notice()).collect();
     items.sort_by_cached_key(|item| (Reverse(db.moment(&item.at)), item.id.clone()));
     let items = items.into_iter().map(|item| Listed { read: read.contains(&item.id), item }).collect();
     let versions = (!versions.is_empty()).then(|| versions.iter().map(Note::listed).collect());
@@ -120,10 +122,16 @@ pub fn due(tx: &mut Tx) -> Result<()> {
 /// The administrator changed what this machine may look for.
 pub fn ruled(tx: &mut Tx) -> Result<()> {
     if tx.app.hub.lock().has_clients() {
-        let state = state(tx)?;
-        tx.emit(&state);
+        changed(tx)?;
         arrive(tx)?;
     }
+    Ok(())
+}
+
+/// What this core has to say itself is another thing now, or what it may look for.
+pub fn changed(tx: &mut Tx) -> Result<()> {
+    let state = state(tx.app, tx)?;
+    tx.emit(&state);
     Ok(())
 }
 
@@ -169,7 +177,8 @@ fn keep(tx: &mut Tx, source: &str, found: anyhow::Result<Vec<Announcement>>) -> 
     let mut kept = known(tx)?;
     match found {
         Ok(items) => {
-            kept.read.retain(|id| items.iter().any(|item| item.id == *id));
+            let ours = tx.app.coming.notice();
+            kept.read.retain(|id| items.iter().chain(&ours).any(|item| item.id == *id));
             (kept.items, kept.fetched, kept.error) = (items, Some(kept.looked), None);
         }
         Err(error) => {
@@ -184,7 +193,7 @@ fn keep(tx: &mut Tx, source: &str, found: anyhow::Result<Vec<Announcement>>) -> 
 
 fn tell(tx: &mut Tx, kept: &Kept) -> Result<State> {
     tx.put_document(KEPT, kept)?;
-    let state = state(tx)?;
+    let state = state(tx.app, tx)?;
     tx.emit(&state);
     Ok(state)
 }
@@ -200,16 +209,17 @@ fn mark_read(tx: &mut Tx, MarkReadParams { ids, undo }: MarkReadParams) -> Resul
         return wrong(format!("ids[{place}]"), format!("an announcement id of 1 to {} characters", check::NAME));
     }
     let undo = undo == Some(true);
+    let ours = tx.app.coming.notice();
     let mut kept = known(tx)?;
     let mut changed = false;
     for id in ids {
         if let Some(note) = kept.versions.iter_mut().find(|note| note.is_called(&id)) {
             changed |= note.mark(!undo);
-        } else if !undo && kept.items.iter().any(|item| item.id == id) {
+        } else if !undo && kept.items.iter().chain(&ours).any(|item| item.id == id) {
             changed |= kept.read.insert(id);
         }
     }
-    if changed { tell(tx, &kept) } else { state(tx) }
+    if changed { tell(tx, &kept) } else { state(tx.app, tx) }
 }
 
 /// Brings in what the older Boite in this folder knew, and what was read there.

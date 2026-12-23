@@ -164,13 +164,17 @@ impl Old {
             }
             _ => return Ok(false),
         };
-        if let Some(file) = self.uploaded(data) {
-            let name = name.as_deref().unwrap_or_default();
-            return done(self.kept_file(&file, name, mime_type).map(|file| *data = file.name()));
-        }
         let mut file = Attachment { kind, mime_type: mime_type.clone(), data: data.clone(), name: name.clone() };
-        let settled = attachments::settle(self.app, slice::from_mut(&mut file), &[]);
-        done(settled.map(|()| *data = file.data))
+        done(self.settle(&mut file).map(|()| *data = file.data))
+    }
+
+    /// Has our core keep a file that a person sent, whole or in pieces.
+    pub(super) fn settle(&self, file: &mut Attachment) -> Result<()> {
+        let Some(sent) = self.uploaded(&file.data) else {
+            return attachments::settle(self.app, slice::from_mut(file), &[]);
+        };
+        file.data = self.kept_file(&sent, file.name.as_deref().unwrap_or_default(), &file.mime_type)?.name();
+        Ok(())
     }
 
     /// A file of that Boite among ours. In the same folder both have it, and it takes its room once.

@@ -46,6 +46,10 @@ async fn read<T: Send + 'static>(ctx: Ctx, find: impl FnOnce(&Spending) -> Resul
     spawn_blocking(read).await?
 }
 
+/// Stands for the conversation of a turn when the Boite before this one could not tell whether it was incognito. It counts
+/// as if it was.
+pub const UNSURE: &str = "unsure";
+
 /// The turns of a conversation that goes for good lose all that says whose they were. What they used still counts.
 pub fn keep(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let bare = "UPDATE turns SET data = json_object('finishedAt', finished, 'usage', data -> 'usage',
@@ -190,7 +194,8 @@ impl Spending<'_> {
             let (is_incognito, is_gone) = (row.get(2)?, row.get(3)?);
             Ok((row.get(0)?, Place { id, project, is_incognito, is_gone, sums: vec![] }))
         };
-        Ok(self.db.all(all, [], read)?.into_iter().collect())
+        let unsure = Place { is_incognito: true, is_gone: true, ..Place::default() };
+        Ok(self.db.all(all, [], read)?.into_iter().chain([(UNSURE.into(), unsure)]).collect())
     }
 
     fn thread(&self, id: ThreadId) -> Result<Thread> {
