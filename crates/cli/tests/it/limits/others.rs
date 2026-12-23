@@ -113,7 +113,7 @@ async fn claude_code_answers_where_it_has_no_file() {
     let core = machine.core().await;
     add(&core, "claude", true).await;
     let quotas = look(&core).await;
-    let is_ready = |quota: &&api::accounts::Quota| quota.provider_id == "claude" && quota.status == QuotaStatus::Ready;
+    let is_ready = |quota: &&accounts::Quota| quota.provider_id == "claude" && quota.status == QuotaStatus::Ready;
     let row = quotas.iter().find(is_ready).unwrap_or_else(|| panic!("{quotas:?}"));
     assert_eq!(used(row), [("5 hours", 9.0)]);
     assert_eq!(machine.asked("/api/oauth"), 0);
@@ -147,7 +147,7 @@ async fn what_is_read_of_somebody_who_left_is_nobodys() {
     is("one@example.com");
     let core = machine.core().await;
     let id = core.account("codex").await.unwrap().id;
-    let check = async || core.ask::<accounts::Check>(json!({ "accountId": id })).await;
+    let check = async || core.ask::<accounts::Check>(json!({ "accountId": id, "refresh": true })).await;
     let first = check().await;
 
     // Another person signs in with the agent itself while the plan of the one before is read.
