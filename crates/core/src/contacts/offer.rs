@@ -46,8 +46,9 @@ pub struct Offer {
     pub contact: Known,
     #[serde(default)]
     pub requests: Vec<Kept>,
-    #[serde(default)]
-    pub relations: Vec<Touch>,
+    /// The first versions said nothing of them.
+    #[serde(default, skip_serializing_if = "api::none")]
+    pub relations: Option<Vec<Touch>>,
     #[serde(default, skip_serializing_if = "api::none")]
     pub seat: Option<Seat>,
 }
@@ -147,14 +148,14 @@ impl Offer {
                 target.thread_id = place(db, app, from, &target.thread_id).unwrap_or(target.thread_id.clone());
             }
         }
-        for one in &mut relations {
+        for one in relations.iter_mut().flatten() {
             let member = one.member.take().unwrap_or_else(|| from.clone());
             one.local.thread_id = place(db, app, &member, &one.local.thread_id)?;
             if one.remote.core_id != id || one.id.len() > 100 {
                 return Err(Error::Invalid("hand.relations: expected conversations of that contact".into()));
             }
         }
-        relations::check_room(relations.len(), &contact.name)?;
+        relations::check_room(relations.as_ref().map_or(0, Vec::len), &contact.name)?;
         let seat = seat.map(|seat| invite::origin(&seat.url, "hand.seat.url")).transpose()?.map(|url| Seat { url });
         Ok(Self { prepare, moved, contact, requests, relations, seat })
     }

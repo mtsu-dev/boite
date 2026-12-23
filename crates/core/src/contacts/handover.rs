@@ -47,8 +47,8 @@ pub struct Coming {
     at: Time,
     contact: Known,
     requests: Vec<Kept>,
-    #[serde(default)]
-    relations: Vec<Touch>,
+    #[serde(default, skip_serializing_if = "api::none")]
+    relations: Option<Vec<Touch>>,
     /// This machine is to call it there.
     #[serde(default, skip_serializing_if = "api::none")]
     url: Option<String>,
@@ -215,8 +215,14 @@ fn inbox(app: &App, from: &Member, contact: &str, since: Time) -> String {
 /// The machine before says once more what it handed over: something of it may have changed on the way.
 fn again(tx: &mut Tx, one: &mut Taken, coming: Coming) -> Result<()> {
     let known = find(tx, &one.core_id)?.ok_or_else(|| Error::Invalid(super::UNKNOWN.into()))?;
-    let missing = coming.relations.into_iter().filter(|touch| !one.relation_ids.contains(&touch.id)).collect();
-    one.relation_ids.extend(relations::take(tx, &known, missing)?);
+    if let Some(mut handed) = coming.relations {
+        // Those that are left out ended there meanwhile. One that ended here since stays so.
+        let (left, over): (Vec<_>, Vec<_>) =
+            mem::take(&mut one.relation_ids).into_iter().partition(|id| handed.iter().any(|touch| touch.id == *id));
+        relations::over(tx, &known.core_id, &over)?;
+        handed.retain(|touch| !left.contains(&touch.id));
+        one.relation_ids = [left, relations::take(tx, &known, handed)?].concat();
+    }
     adopt(tx, &known, coming.requests)?;
     let before = mem::replace(&mut one.grants, coming.contact.shown.grants);
     if before == one.grants {
@@ -302,7 +308,7 @@ pub fn arrived(tx: &mut Tx, id: &str, since: Option<Time>) -> Result<()> {
     contacts.push(known.clone());
     keep(tx, &contacts)?;
     adopt(tx, &known, coming.requests)?;
-    let relation_ids = relations::take(tx, &known, coming.relations)?;
+    let relation_ids = relations::take(tx, &known, coming.relations.unwrap_or_default())?;
     let mut taken: Vec<Taken> = tx.document(TAKEN)?;
     taken.retain(|one| one.core_id != id);
     let grants = known.grants.clone();

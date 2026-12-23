@@ -4,7 +4,7 @@
 //! whole group as before.
 
 use super::{
-    Known, ask, find,
+    Known, ask, changed, find,
     follow::{Followed, Move},
     keep, list, messages, notice,
     offer::{Answer, Asked, Batch, Of, Offer, Seat, Since, Touch},
@@ -24,7 +24,7 @@ use api::{
     projects::Project,
 };
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::{mem, time::Duration};
 use tokio::time::{Instant, sleep};
 
 /// Those that were removed here, and the machines that have yet to hear of it: one may have the contact by now.
@@ -46,6 +46,8 @@ pub struct Try {
     is_under_way: bool,
     wait: Duration,
     next: Instant,
+    /// Why the contact does not reach the other machine, for as long as that is so.
+    why: Option<String>,
 }
 
 /// A contact that was removed here while it may have been on its way.
@@ -118,38 +120,69 @@ pub fn settle(app: &'static App) {
 /// Whether to begin with a contact. One is handed over once at a time, and waits between two tries.
 fn is_turn(app: &App, host: &str, id: &str) -> bool {
     let mut hands = app.contacts.hands.lock();
-    let before = hands.get(id);
-    if before.is_some_and(|one| one.is_under_way || one.host == host && one.next > Instant::now()) {
+    if hands.get(id).is_some_and(|one| one.is_under_way || one.host == host && one.next > Instant::now()) {
         return false;
     }
-    let wait = before.filter(|one| one.host == host).map_or(Duration::ZERO, |one| one.wait);
-    hands.insert(id.into(), Try { host: host.into(), is_under_way: true, wait, next: Instant::now() });
+    let before = hands.remove(id).filter(|one| one.host == host);
+    let (wait, why) = before.map_or((Duration::ZERO, None), |one| (one.wait, one.why));
+    hands.insert(id.into(), Try { host: host.into(), is_under_way: true, wait, next: Instant::now(), why });
     true
+}
+
+/// Why a contact is not at the machine that speaks for the group, when it cannot reach that one.
+pub fn why(db: &Db, app: &App, id: &str) -> Result<Option<String>> {
+    let home = group::roster(db)?.and_then(|roster| roster.bots_home);
+    let hands = app.contacts.hands.lock();
+    let here = hands.get(id).filter(|one| home.is_some_and(|home| home.0 == one.host));
+    Ok(here.and_then(|one| one.why.clone()))
 }
 
 async fn go(app: &'static App, host: Member, known: Known) {
     let went = hand(app, &host, &known).await;
-    let wait = {
+    let (wait, is_news) = {
         let mut hands = app.contacts.hands.lock();
         if matches!(went, Ok(true)) {
             hands.remove(&known.core_id);
         }
         // Without a place it is gone, or its owner removed it.
         let Some(one) = hands.get_mut(&known.core_id) else { return };
-        let wait = if let Err(error) = went {
+        let (mut wait, mut far) = (SOON, None);
+        if let Err(error) = went {
             let why = error.problem().message;
             log!(Info, "contacts: {} stays here for now: {why}", known.name);
-            let [first, longest] = if why.starts_with(UNREACHABLE) { FAR } else { AGAIN };
+            far = why.strip_prefix(UNREACHABLE).map(|why| stays(&known, why));
+            let [first, longest] = if far.is_some() { FAR } else { AGAIN };
             one.wait = (one.wait * 2).clamp(first, longest);
-            one.wait
-        } else {
-            SOON
-        };
+            wait = one.wait;
+        }
         (one.is_under_way, one.next) = (false, Instant::now() + wait);
-        wait
+        (wait, mem::replace(&mut one.why, far) != one.why)
     };
+    if is_news {
+        // The others read it beside the contact.
+        let told = app.write(|tx| {
+            changed(tx);
+            Ok(())
+        });
+        told.unwrap_or_else(|error| log!("contacts: the machines of the group did not hear of a contact: {error:?}"));
+    }
     sleep(wait).await;
     settle(app);
+}
+
+/// What the others read of one that does not reach the machine, for the reason that it gave.
+fn stays(known: &Known, why: &str) -> String {
+    let name = &known.name;
+    let older = if known.role == Role::Guest && !can(known, "guestSeat") {
+        format!(
+            ": {name} runs an older Boite, which must dial the Mochis host itself; once it updates, the Mochis host \
+             dials it instead. {}",
+            why.trim_start_matches(": ")
+        )
+    } else {
+        why.into()
+    };
+    start(&format!("{UNREACHABLE}{older}"), 300)
 }
 
 async fn ask_host(app: &'static App, host: &Member, asked: Asked) -> Result<Answer> {
@@ -232,7 +265,7 @@ fn offer(db: &Db, app: &App, mut known: Known) -> Result<Offer> {
     // Whoever this machine calls may be where the other finds it only by the same address.
     let url = known.url.take().filter(|_| known.role == Role::Guest && can(&known, "guestSeat"));
     let seat = url.map(|url| Seat { url });
-    Ok(Offer { prepare: true, moved: None, contact: known, requests, relations: handed, seat })
+    Ok(Offer { prepare: true, moved: None, contact: known, requests, relations: Some(handed), seat })
 }
 
 /// The contact is at the other machine: this one keeps what its conversations asked, and lets the rest go. Whoever

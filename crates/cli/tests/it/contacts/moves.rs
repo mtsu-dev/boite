@@ -1,13 +1,17 @@
 //! Ada has two machines, and chooses one of them for her mochis. Whoever was linked to the other is linked to that one
 //! from then on, and goes on with the agents of both. Whoever moves also runs the Boite of before.
 
-use super::{Person, letters::Desk, relay::send, said, write};
-use crate::group::{AsItIs, join};
+use super::{Person, letters::Desk, network::NAMED, relay::send, said, write};
+use crate::{
+    core::soon,
+    group::{AsItIs, join},
+};
 use api::{
     contacts::Join,
     group::{HomeParams, SetBotsHome},
 };
 use serde_json::{Value, json};
+use std::fs;
 
 /// The first one invites the second.
 async fn link(host: Person, guest: &mut Person) -> Person {
@@ -22,8 +26,14 @@ async fn link(host: Person, guest: &mut Person) -> Person {
     host
 }
 
+/// Whether they have this one contact, and it is there.
+fn is_home(state: &Value, of: &str) -> bool {
+    let contacts = state["contacts"].as_array().unwrap();
+    contacts.len() == 1 && contacts[0]["coreId"] == *of && contacts[0]["link"] == "connected"
+}
+
 /// Bob either called Ada, or was called.
-async fn go_home(mut ada: Person, mut barn: Person, mut bob: Person, is_called: bool) {
+async fn go_home(mut ada: Person, mut barn: Person, mut bob: Person, is_called: bool) -> [Desk; 3] {
     if is_called {
         bob = link(bob, &mut ada).await;
     } else {
@@ -46,10 +56,6 @@ async fn go_home(mut ada: Person, mut barn: Person, mut bob: Person, is_called: 
     // The Boite of before says nothing to a machine for half a minute that did not hear of its part yet.
     let first = if ada.person.is_shipped { &barn } else { &ada };
     first.core().call::<SetBotsHome>(HomeParams { core_id: Some(barn_id.clone()) }).await;
-    let is_home = |state: &Value, of: &str| {
-        let contacts = state["contacts"].as_array().unwrap();
-        contacts.len() == 1 && contacts[0]["coreId"] == *of && contacts[0]["link"] == "connected"
-    };
     let state = bob.until(|state| is_home(state, &barn_id) && state["contacts"][0]["offers"] != json!([])).await;
     let there = &state["contacts"][0];
     assert_eq!((&there["name"], &there["group"]), (&json!("Home"), &json!("Home")), "it is one Boite");
@@ -78,28 +84,66 @@ async fn go_home(mut ada: Person, mut barn: Person, mut bob: Person, is_called: 
         bob.person = bob.person.away(async {}).await;
     }
     bob.until(|state| is_home(state, &barn_id)).await;
+    [ada, barn, bob]
+}
+
+/// Bob is where the barn cannot be reached. He stays with Ada, and nothing changes for the two.
+#[tokio::test]
+async fn one_who_does_not_reach_the_other_machine_stays() {
+    let (mut ada, mut bob) = (Person::new("Ada").await, Person::new("Bob").await);
+    let mut barn = Person::with("Barn", NAMED, vec![]).await;
+    ada = link(ada, &mut bob).await;
+    let [ada_id, barn_id, bob_id] = [ada.id().await, barn.id().await, bob.id().await];
+    join(&mut ada.core, &mut barn.core).await;
+    barn.core.set(json!({ "contacts": true })).await;
+    barn.core.call::<SetBotsHome>(HomeParams { core_id: Some(barn_id) }).await;
+    let journal = ada.folder.data().join("logs");
+    let is_said = async || {
+        let files = fs::read_dir(&journal).into_iter().flatten().flatten();
+        files.filter_map(|file| fs::read_to_string(file.path()).ok()).any(|log| log.contains("for now: unreachable"))
+    };
+    soon("Bob was to go to the barn", is_said).await;
+    write((&mut ada, &ada_id), (&mut bob, &bob_id)).await;
+    write((&mut bob, &bob_id), (&mut ada, &ada_id)).await;
 }
 
 /// Whoever is named runs the Boite of before.
-async fn go_with(before: &[&str], is_called: bool) {
+async fn go_with(before: &[&str], is_called: bool) -> Option<[Desk; 3]> {
     let mut people = vec![];
     for name in ["Ada", "Barn", "Bob"] {
         let person = if before.contains(&name) { Person::shipped(name).await } else { Some(Person::new(name).await) };
-        let Some(person) = person else { return };
-        people.push(person);
+        people.push(person?);
     }
     let [ada, barn, bob] = <[Person; 3]>::try_from(people).ok().unwrap();
-    go_home(ada, barn, bob, is_called).await;
+    Some(go_home(ada, barn, bob, is_called).await)
+}
+
+/// Ada takes her mochis back, and with them whoever went over.
+async fn go_and_come_back(is_called: bool) {
+    let [mut ada, mut barn, mut bob] = go_with(&[], is_called).await.unwrap();
+    let ada_id = ada.id.clone();
+    ada.core().call::<SetBotsHome>(HomeParams { core_id: Some(ada_id.clone()) }).await;
+    let state = bob.until(|state| is_home(state, &ada_id) && state["contacts"][0]["offers"] != json!([])).await;
+    assert_eq!(state["contacts"][0]["name"], "Home");
+    let bob_id = bob.id.clone();
+    let state = ada.until(|state| is_home(state, &bob_id)).await;
+    assert_eq!(state["contacts"][0]["grants"][0]["machine"], Value::Null, "the project is one of hers again");
+    barn.until(|state| state["contacts"] == json!([])).await;
+    bob.send(&ada, "Was it the shed?").await;
+    ada.hears("Was it the shed?").await;
+    ada.send(&bob, "It was").await;
+    bob.hears("It was").await;
+    write((&mut ada.person, &ada_id), (&mut bob.person, &bob_id)).await;
 }
 
 #[tokio::test]
-async fn one_who_called_goes_over() {
-    go_with(&[], false).await;
+async fn one_who_called_goes_over_and_comes_back() {
+    go_and_come_back(false).await;
 }
 
 #[tokio::test]
-async fn one_who_is_called_goes_over() {
-    go_with(&[], true).await;
+async fn one_who_is_called_goes_over_and_comes_back() {
+    go_and_come_back(true).await;
 }
 
 #[tokio::test]

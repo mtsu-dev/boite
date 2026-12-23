@@ -174,6 +174,13 @@ pub fn cut(tx: &mut Tx, IdParams { id }: IdParams) -> Result<Done> {
     Err(Error::Invalid("id: expected a relation; see the Contacts page".into()))
 }
 
+/// Those ended at the machine that a contact came from.
+pub fn over(tx: &mut Tx, contact: &str, ids: &[String]) -> Result<()> {
+    let own = own_face(tx)?;
+    let is_it = |one: &Relation| one.core_id == contact && ids.contains(&one.id);
+    end(tx, &format!("Relation ended by {own}"), Says::So, is_it).map(drop)
+}
+
 /// The contact ended one.
 pub async fn ended(app: &'static App, from: Known, Told { id, ended }: Told) -> Result<super::sync::Heard> {
     if id.len() > 100 || !ended {
