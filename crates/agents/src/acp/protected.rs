@@ -194,12 +194,13 @@ mod tests {
             json!({ "a": { "npm": "@ai-sdk/openai", "options": { "baseURL": "http://here" } } })
         );
         assert_eq!((&config["model"], &config["mcp"], &config["command"]), (&json!("a/b"), &json!({}), &Value::Null));
-        assert_eq!(config["plugin"], json!(["/held/opencode-protected.mjs"]));
+        assert_eq!(config["plugin"], json!([Path::new("/held").join("opencode-protected.mjs")]));
         assert_eq!(config["permission"]["*"], "deny");
         assert!(
             wardrobe.files[0].1.contains(r#"["boite_protected_boite_exec","boite_protected_boite_commit"].includes"#)
         );
-        assert!(launch.env.contains(&("HOME".into(), Some("/held/".into()))));
+        let home = Path::new("/held").join("").to_string_lossy().into_owned();
+        assert!(launch.env.contains(&("HOME".into(), Some(home))));
         assert_eq!(wardrobe.links[0].0, Path::new("/home/a/.local/share/opencode/auth.json"));
     }
 
