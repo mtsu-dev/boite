@@ -1,6 +1,14 @@
 //! Work that the agent of one owner has done on the machine of the other.
 
-use super::{Person, closed::has_walls, letters::Desk, meet, shared::associate};
+use super::{
+    Person,
+    closed::has_walls,
+    letters::Desk,
+    meet,
+    moves::people,
+    shared::{agree, associate},
+    through::opened,
+};
 use crate::{
     core::{git, repository},
     group::AsItIs,
@@ -25,25 +33,44 @@ const ORIGIN: &str = "https://example.com/ada/shed.git";
 struct Loan {
     ada: Desk,
     bob: Desk,
+    /// The machine of hers that is linked to him, where that is another one.
+    _between: Option<Desk>,
+    place: Value,
     id: String,
     /// The last commit that both have.
     base: String,
 }
 
+/// Both have the project. Gives its last commit.
+fn both_have_it(host: &Person, guest: &Person) -> String {
+    let project = repository(&host.folder);
+    git(&project, &["remote", "add", "origin", ORIGIN]);
+    let copy = guest.folder.path().join("project");
+    git(&copy, &["clone", "-q", project.to_str().unwrap(), "."]);
+    git(&copy, &["remote", "set-url", "origin", ORIGIN]);
+    git(&copy, &["rev-parse", "HEAD"])
+}
+
 impl Loan {
     async fn new(host: Person, mut guest: Person) -> Self {
-        let project = repository(&host.folder);
-        git(&project, &["remote", "add", "origin", ORIGIN]);
-        let copy = guest.folder.path().join("project");
-        git(&copy, &["clone", "-q", project.to_str().unwrap(), "."]);
-        git(&copy, &["remote", "set-url", "origin", ORIGIN]);
-        let base = git(&copy, &["rev-parse", "HEAD"]);
+        let base = both_have_it(&host, &guest);
         let (host, [host_id, guest_id]) = meet(host, &mut guest).await;
         let mut ada = Desk::new(host, &host_id, "I paint the shed").await;
         let mut bob = Desk::new(guest, &guest_id, "I buy the paint").await;
         let id = associate(&mut ada, &mut bob).await;
         bob.listens(&id).await;
-        Self { ada, bob, id, base }
+        Self { place: ada.place(), ada, bob, _between: None, id, base }
+    }
+
+    /// The same where another machine of hers is linked to him.
+    async fn behind(before: &[&str]) -> Option<Self> {
+        let [ada, barn, bob] = people(before).await?;
+        let base = both_have_it(&barn, &bob);
+        let [ada, mut barn, mut bob] = opened([ada, barn, bob]).await;
+        let place = barn.place_behind(&ada);
+        let id = agree((bob.place(), &mut bob), (place.clone(), &mut barn), "first").await;
+        bob.listens(&id).await;
+        Some(Self { ada: barn, bob, _between: Some(ada), place, id, base })
     }
 
     /// Ada lets Bob's agents take one of hers, or no longer.
@@ -64,7 +91,7 @@ impl Loan {
 
     /// Bob's conversation asks for something.
     async fn start(&self, name: &str, task: &str, more: Value) -> Result<Value, Problem> {
-        let mut asked = self.scope(json!({ "requestId": name, "host": self.ada.place(), "profileId": "conversation",
+        let mut asked = self.scope(json!({ "requestId": name, "host": self.place, "profileId": "conversation",
             "task": task, "baseCommit": self.base }));
         asked.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         self.bob.core().attempt::<AsItIs<StartJob>>(asked).await
@@ -91,9 +118,8 @@ impl Loan {
     }
 }
 
-async fn is_lent(host: Person, guest: Person) {
-    let mut loan = Loan::new(host, guest).await;
-    let models = loan.scope(json!({ "host": loan.ada.place() }));
+async fn is_lent(mut loan: Loan) {
+    let models = loan.scope(json!({ "host": loan.place }));
     loan.bob.core().refused::<Models>(models.clone()).await;
     let early = loan.start("early", "Paint the door", json!({})).await.unwrap_err();
     assert_eq!(early.message, "compute: the remote host has not offered this profile");
@@ -135,7 +161,7 @@ async fn is_lent(host: Person, guest: Person) {
     // A step of a workflow is done there too, and what it says goes into the next one.
     let steps = json!([
         { "id": "gate", "task": "Paint the gate", "compute": {
-            "sharedProjectId": loan.id, "host": loan.ada.place(), "profileId": "conversation",
+            "sharedProjectId": loan.id, "host": loan.place, "profileId": "conversation",
             "baseCommit": loan.base } },
         { "id": "next", "task": "After {{gate}}" },
     ]);
@@ -180,19 +206,42 @@ async fn is_lent(host: Person, guest: Person) {
 
 #[tokio::test]
 async fn an_agent_has_work_done_on_the_machine_of_somebody_else() {
-    is_lent(Person::new("Ada").await, Person::new("Bob").await).await;
+    is_lent(Loan::new(Person::new("Ada").await, Person::new("Bob").await).await).await;
 }
 
 #[tokio::test]
 async fn a_machine_that_did_not_change_yet_is_lent() {
     let Some(shipped) = Person::shipped("Ada").await else { return };
-    is_lent(shipped, Person::new("Bob").await).await;
+    is_lent(Loan::new(shipped, Person::new("Bob").await).await).await;
 }
 
 #[tokio::test]
 async fn a_machine_is_lent_to_one_that_did_not_change_yet() {
     let Some(shipped) = Person::shipped("Bob").await else { return };
-    is_lent(Person::new("Ada").await, shipped).await;
+    is_lent(Loan::new(Person::new("Ada").await, shipped).await).await;
+}
+
+#[tokio::test]
+async fn a_machine_behind_another_is_lent() {
+    is_lent(Loan::behind(&[]).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn a_machine_behind_one_that_did_not_change_yet_is_lent() {
+    let Some(loan) = Loan::behind(&["Ada"]).await else { return };
+    is_lent(loan).await;
+}
+
+#[tokio::test]
+async fn one_that_did_not_change_yet_behind_another_is_lent() {
+    let Some(loan) = Loan::behind(&["Barn"]).await else { return };
+    is_lent(loan).await;
+}
+
+#[tokio::test]
+async fn a_machine_behind_another_is_lent_to_one_that_did_not_change_yet() {
+    let Some(loan) = Loan::behind(&["Bob"]).await else { return };
+    is_lent(loan).await;
 }
 
 /// Work that was refused is not done later, once there is room for it.
@@ -252,7 +301,7 @@ async fn what_was_made_for_somebody_else_is_a_commit() {
     git(&project, &["config", "user.name", "Ada"]);
     git(&project, &["config", "user.email", "ada@example.com"]);
     let task = "[spawn:printenv BOITE_AGENT_TOKEN] [question]";
-    let asked = loan.scope(json!({ "requestId": "door", "host": loan.ada.place(), "profileId": "conversation",
+    let asked = loan.scope(json!({ "requestId": "door", "host": loan.place, "profileId": "conversation",
         "task": task, "baseCommit": loan.base }));
     // Bob's agent asks for it here, with what it was given to speak for its conversation.
     let agent = Agent::new(&mut loan.bob.person.core, loan.bob.thread).await;

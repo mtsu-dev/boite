@@ -167,7 +167,7 @@ async fn one_who_does_not_reach_the_other_machine_stays() {
 }
 
 /// Whoever is named runs the Boite of before.
-async fn people(before: &[&str]) -> Option<[Person; 3]> {
+pub async fn people(before: &[&str]) -> Option<[Person; 3]> {
     let mut people = vec![];
     for name in ["Ada", "Barn", "Bob"] {
         let person = if before.contains(&name) { Person::shipped(name).await } else { Some(Person::new(name).await) };

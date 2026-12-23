@@ -37,14 +37,20 @@ pub async fn hears_of(barn: &mut Desk, bob: &Desk) {
 }
 
 /// Ada is linked to Bob, and has another machine in the barn.
-async fn work_from_the_barn(host: Person, mut barn: Person, mut guest: Person) {
+pub async fn three(host: Person, mut barn: Person, mut guest: Person) -> [Desk; 3] {
     let (mut host, [host_id, guest_id]) = meet(host, &mut guest).await;
     let barn_id = barn.id().await;
     join(&mut host.core, &mut barn.core).await;
     barn.core.set(json!({ "contacts": true })).await;
-    let mut ada = Desk::new(host, &host_id, "I count the nails").await;
-    let mut barn = Desk::new(barn, &barn_id, "I paint the shed").await;
-    let mut bob = Desk::new(guest, &guest_id, "I buy the paint").await;
+    let ada = Desk::new(host, &host_id, "I count the nails").await;
+    let barn = Desk::new(barn, &barn_id, "I paint the shed").await;
+    let bob = Desk::new(guest, &guest_id, "I buy the paint").await;
+    [ada, barn, bob]
+}
+
+async fn work_from_the_barn(host: Person, barn: Person, guest: Person) {
+    let [mut ada, mut barn, mut bob] = three(host, barn, guest).await;
+    let (host_id, barn_id) = (ada.id.clone(), barn.id.clone());
 
     // Ada opens it from the machine that is linked, which asks the other for its name.
     let nowhere = json!({ "coreId": bob.id, "projectId": barn.project, "machine": "nobody" });

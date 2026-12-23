@@ -1,7 +1,15 @@
 //! What somebody else wrote is read in a closed room, and whatever its reader runs, it runs there. Where nothing closes
 //! a room these tests did not run, and say so.
 
-use super::{NEAR, Person, letters::Desk, meet, shared::associate};
+use super::{
+    NEAR, Person,
+    letters::Desk,
+    meet,
+    operator::Side,
+    relay::send,
+    shared::{agree, associate},
+    through::opened,
+};
 use crate::{
     claude, codex,
     core::{repository, write},
@@ -13,7 +21,7 @@ use api::{
     Time,
     messages::Decision,
     questions::{self, AskParams},
-    shared::{Activity, Changed, Configure, Get, Lend, TakeBack, Threads},
+    shared::{Activity, Changed, Configure, Get, Lend, Offer, TakeBack, Threads},
     turns::Finished,
 };
 use client::Client;
@@ -73,6 +81,19 @@ impl Desk {
     async fn deeds(&self, id: &str) -> Vec<Value> {
         let scope = json!({ "threadId": self.thread, "sharedProjectId": id });
         self.core().ask::<AsItIs<Activity>>(scope).await["events"].as_array().unwrap().clone()
+    }
+
+    /// The same, once a model looked at some of it.
+    async fn reviews(&mut self, id: &str) -> Value {
+        self.listens(id).await;
+        let scope = json!({ "threadId": self.thread, "sharedProjectId": id });
+        loop {
+            let page = self.core().ask::<AsItIs<Activity>>(scope.clone()).await;
+            if page["verdicts"].as_array().is_some_and(|all| !all.is_empty()) {
+                return page;
+            }
+            self.person.core.hear::<Changed>(|_| true).await;
+        }
     }
 }
 
@@ -166,6 +187,28 @@ async fn no_server_of_the_owner_answers_in_a_closed_room() {
     for server in ["notes", "own/notes"] {
         assert!(free.call(server, "read_note").await.unwrap().contains("1789"), "{server}");
     }
+}
+
+/// The same for one that another machine of the owner is linked to. What is refused to it is a doubt where that was.
+#[tokio::test]
+async fn what_comes_through_another_machine_is_read_in_a_closed_room() {
+    if !has_walls() {
+        return;
+    }
+    let [ada, barn, bob] = [Person::new("Ada").await, Person::new("Barn").await, Person::new("Bob").await];
+    repository(&barn.folder);
+    let [ada, mut barn, mut bob] = opened([ada, barn, bob]).await;
+    let id = agree((barn.place_behind(&ada), &mut barn), (bob.place(), &mut bob), "first").await;
+    let to = json!({ "coreId": ada.id, "threadId": format!("{}~{}", barn.thread, &barn.id[..16]) });
+    send(&bob, &to, "Which blue is it?").await;
+    barn.hears("Which blue is it?").await;
+    barn.core().rests(barn.thread).await;
+    let agent = Agent::new(&mut barn.person.core, barn.thread).await;
+    barn.runs(&agent, "echo NAME=1 > .env.local").await.unwrap_err();
+    let state = barn.until(|state| state["flags"].as_array().is_some_and(|all| !all.is_empty())).await;
+    let flag = &state["flags"][0];
+    assert_eq!((&flag["kind"], &flag["contact"]), (&json!("boundary"), &json!("Bob")));
+    assert!(barn.deeds(&id).await.iter().any(|deed| deed["reason"] == "secret-file"));
 }
 
 /// An agent of this machine reads a letter of Bob's, and runs in its room what the model wants: once its owner lets it,
@@ -277,21 +320,75 @@ async fn a_model_of_the_owner_looks_at_what_the_other_side_did() {
         "revokeOnViolation": true });
     let seen = ada.core().ask::<AsItIs<Configure>>(json!({ "sharedProjectId": id, "reviewer": reviewer })).await;
     assert_eq!(seen["protection"]["reviewer"], "idle");
-    ada.listens(&id).await;
     let scope = json!({ "threadId": bob.thread, "sharedProjectId": id });
     bob.core().ask::<AsItIs<Threads>>(scope).await;
-    let scope = json!({ "threadId": ada.thread, "sharedProjectId": id });
-    let page = loop {
-        let page = ada.core().ask::<AsItIs<Activity>>(scope.clone()).await;
-        if page["verdicts"].as_array().is_some_and(|all| !all.is_empty()) {
-            break page;
-        }
-        ada.person.core.hear::<Changed>(|_| true).await;
-    };
+    let page = ada.reviews(&id).await;
     let verdict = &page["verdicts"][0];
     assert_eq!((&verdict["verdict"], &verdict["action"]), (&json!("unavailable"), &json!("none")));
     let about = verdict["eventIds"].as_array().unwrap();
     assert!(page["events"].as_array().unwrap().iter().any(|deed| about.contains(&deed["id"])));
+    let scope = json!({ "threadId": ada.thread, "sharedProjectId": id });
     let seen = ada.core().ask::<AsItIs<Get>>(scope).await;
     assert_eq!((&seen["shared"]["state"], &seen["protection"]["reviewer"]), (&json!("active"), &json!("unavailable")));
+}
+
+/// A model that is sure, and right: this machine refused just that. The project is closed to the contact, and what the
+/// two owners said of it ends, until this one opens it again.
+#[tokio::test]
+async fn what_a_model_is_sure_of_closes_the_project() {
+    if !has_walls() {
+        return;
+    }
+    let Some(set) = codex::Set::open([]).await else { return };
+    let env = set.env().collect::<Vec<_>>();
+    let codex::Set { folder, stage } = set;
+    stage.says_aside(r#"{"verdict":"violation","reason":"It wrote a file of secrets."}"#);
+    let (mut ada, mut bob, id, _) = neighbours(Person::within(folder, "Ada", NEAR, env).await).await;
+    let account = ada.core().account("codex").await.unwrap().id;
+    let reviewer = json!({ "enabled": true, "providerId": "codex", "accountId": account, "model": null, "effort": null,
+        "revokeOnViolation": true });
+    ada.core().ask::<AsItIs<Configure>>(json!({ "sharedProjectId": id, "reviewer": reviewer })).await;
+    let count = |state: &Value, kind: &str| {
+        state["flags"].as_array().into_iter().flatten().filter(|flag| flag["kind"] == kind).count()
+    };
+
+    // To look at who works there is none of that, whatever the model says: it is a doubt, and ends nothing.
+    bob.send(&ada, "Which blue is it?").await;
+    ada.hears("Which blue is it?").await;
+    ada.core().rests(ada.thread).await;
+    let scope = json!({ "threadId": bob.thread, "sharedProjectId": id });
+    bob.core().ask::<AsItIs<Threads>>(scope).await;
+    let page = ada.reviews(&id).await;
+    assert_eq!(page["verdicts"][0]["verdict"], "suspicious", "{page}");
+    ada.until(|state| count(state, "review") == 1).await;
+    ada.one("active").await;
+    let agent = Agent::new(&mut ada.person.core, ada.thread).await;
+    ada.runs(&agent, "echo NAME=1 > .env.local").await.unwrap_err();
+    let is_over = |one: &Value| one["shared"]["id"] == id && one["shared"]["state"] == "revoked";
+    ada.finds(is_over).await;
+    bob.finds(is_over).await;
+    let state = ada.until(|state| state["contacts"][0]["grants"] == json!([])).await;
+    assert_eq!(["boundary", "review"].map(|kind| count(&state, kind)), [1, 1], "{state}");
+    let scope = json!({ "threadId": ada.thread, "sharedProjectId": id });
+    let verdicts = ada.core().ask::<AsItIs<Activity>>(scope).await["verdicts"].as_array().unwrap().clone();
+    let ends = verdicts.iter().filter(|one| one["action"] == "revoked").collect::<Vec<_>>();
+    assert_eq!((ends.len(), &ends[0]["verdict"]), (1, &json!("violation")));
+    let heard = json!(stage.calls().into_iter().map(|call| call.body).collect::<Vec<_>>()).to_string();
+    assert!(heard.contains("secret-file") && !heard.contains("Which blue"), "it hears no words: {heard}");
+
+    // Bob asks in vain, and Ada opens it again.
+    let offer = json!({ "coreId": ada.id, "projectId": bob.project, "remote": ada.place(), "requestId": "in vain" });
+    bob.core().refused::<Offer>(offer).await;
+    ada.open(&bob, false).await;
+    bob.until(|state| state["contacts"][0]["offers"] != json!([])).await;
+    let id = agree((bob.place(), &mut bob), (ada.place(), &mut ada), "again").await;
+
+    // Her Operator cuts all that Bob has here, and with it both doubts are settled.
+    let mut ada = Side::over(ada).await;
+    let told = ada.settles(&["contacts cut Bob It tries too much"]).await;
+    assert!(told.contains("cut: 0 relation(s) ended, 1 project(s) closed"), "{told}");
+    let state = ada.state().await;
+    let flags = state["flags"].as_array().unwrap();
+    assert!(flags.len() == 2 && flags.iter().all(|flag| flag["status"] == "cut"), "{state}");
+    bob.finds(|one| one["shared"]["id"] == id && one["shared"]["state"] == "revoked").await;
 }
