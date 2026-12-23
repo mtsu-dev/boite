@@ -169,9 +169,10 @@ fn is_due(app: &App, provider: &Provider, account: &Account, kept: &Kept, probed
 /// Asks the gateway that serves the agent, then the agent, unless they were being asked already: whoever comes
 /// meanwhile gets the same answer.
 pub async fn read(app: &'static App, account: Account, sign_in: bool) -> Result<Catalog> {
-    let since = Time::now();
+    let last = || app.read(|view| kept(view, account.id));
+    let before = last()?.map(|kept| kept.probed_at);
     let _turn = app.providers.asking.lock(account.id).await;
-    if let Some(kept) = app.read(|view| kept(view, account.id))?.filter(|kept| kept.probed_at >= since) {
+    if let Some(kept) = last()?.filter(|kept| Some(kept.probed_at) != before) {
         return Ok(kept);
     }
     let mut from = String::new();
