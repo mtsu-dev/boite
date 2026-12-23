@@ -13,7 +13,7 @@ use std::fs;
 /// A program with a window that every such machine has, how this one is asked to say 3, and what refuses to start.
 #[cfg(windows)]
 const PROGRAM: (&str, Kind, [&str; 3], &str) =
-    ("charmap", Kind::Windows, ["cmd", "/c", "echo here& exit 3"], "whatever.cmd");
+    ("charmap", Kind::Windows, ["cmd", "/c", "echo here& exit 3"], "explorer");
 #[cfg(target_os = "macos")]
 const PROGRAM: (&str, Kind, [&str; 3], &str) = ("Calculator", Kind::Macos, ["sh", "-c", "echo here; exit 3"], "open");
 
@@ -55,7 +55,10 @@ async fn a_program_opens_where_it_takes_nothing_from_the_person_and_ends_with_th
         Ok(ran) => fs::read_to_string(&ran.app.log).unwrap(),
         Err(problem) => problem.message,
     };
-    assert!(why.contains("is a script") || why.contains("Boite does not follow them"), "{why}");
+    assert!(
+        why.contains("opens its windows in that of the user") || why.contains("Boite does not follow them"),
+        "{why}"
+    );
 
     core.crash().await;
     let core = Core::start(&folder).await;

@@ -1,9 +1,14 @@
 //! A desktop of the person's session that no screen shows. The keyboard and the mouse never reach it.
 
-use super::{checked, screen::line, wide};
+use super::{
+    checked,
+    screen::{line, quoted},
+    wide,
+};
 use crate::{command::locate, desktop::Way};
 use anyhow::{Context, Result, bail};
 use std::{
+    env,
     io::{self, Write as _},
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::Path,
@@ -97,13 +102,16 @@ pub fn run(name: &str, program: &str, args: &[&str]) -> Result<i32> {
     // Held until the end, or a program that is alone here would lose it while it starts another.
     let _desktop = Desktop::open(name).with_context(|| format!("there is no desktop {name}"))?;
     let path = locate(program).unwrap_or_else(|| Path::new(program).into());
-    // Windows hands these to `cmd`, which reads what it likes in the arguments.
-    if path.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("cmd") || kind.eq_ignore_ascii_case("bat")) {
-        bail!("{program} is a script; name the program it starts");
-    }
-    let mut command = Command::new(path);
-    command.args(args);
-    let process = start(&command, name).with_context(|| format!("{program} did not start"))?;
+    let is_script =
+        path.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("cmd") || kind.eq_ignore_ascii_case("bat"));
+    let line = if is_script {
+        script(&path, args)?
+    } else {
+        let mut command = Command::new(path);
+        command.args(args);
+        line(&command)
+    };
+    let process = start(line, name).with_context(|| format!("{program} did not start"))?;
     let mut code = 0;
     // SAFETY: the handle is open.
     unsafe {
@@ -113,9 +121,31 @@ pub fn run(name: &str, program: &str, args: &[&str]) -> Result<i32> {
     Ok(code.cast_signed())
 }
 
+/// What starts a script, which `cmd` reads. A word is quoted for the program that gets it in the end, and what means
+/// something to `cmd` is escaped twice: it reads the line, and again what the script passes on.
+fn script(path: &Path, args: &[&str]) -> Result<Vec<u16>> {
+    if !path.is_file() {
+        bail!("there is no {}", path.display());
+    }
+    if args.iter().any(|arg| arg.contains(['\r', '\n'])) {
+        bail!("a script takes no line breaks in its arguments; name the program it starts");
+    }
+    let escaped = |text: &str| {
+        let each = text.chars().flat_map(|letter| {
+            let means_something = r#"()[]%!^"`<>&|;, *?"#.contains(letter);
+            means_something.then_some('^').into_iter().chain([letter])
+        });
+        each.collect::<String>()
+    };
+    let args = args.iter().map(|arg| escaped(&escaped(&quoted(arg))));
+    let words: Vec<_> = [escaped(&path.to_string_lossy())].into_iter().chain(args).collect();
+    let system = env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    Ok(wide(&format!(r#""{system}\System32\cmd.exe" /d /s /c "{}""#, words.join(" "))))
+}
+
 /// Starts it with the input, the outputs, the folder and the variables of this process, on a desktop of its station.
-fn start(command: &Command, desktop: &str) -> io::Result<OwnedHandle> {
-    let (mut line, mut desktop) = (line(command), wide(desktop));
+fn start(mut line: Vec<u16>, desktop: &str) -> io::Result<OwnedHandle> {
+    let mut desktop = wide(desktop);
     let mut started = PROCESS_INFORMATION::default();
     // SAFETY: the texts end with a zero and live until the end of this function. The handles of this process are lent,
     // and both of the new one are ours.
@@ -149,7 +179,7 @@ fn start(command: &Command, desktop: &str) -> io::Result<OwnedHandle> {
 #[cfg(test)]
 mod tests {
     use super::{Desktop, run};
-    use std::process;
+    use std::{env, fs, process};
 
     #[test]
     fn a_program_runs_on_a_hidden_desktop_and_its_code_comes_back() {
@@ -158,6 +188,25 @@ mod tests {
         let _desktop = Desktop::create(&name).unwrap();
         assert_eq!(run(&name, "cmd", &["/c", "exit 7"]).unwrap(), 7);
         assert!(run(&name, "no-such-program", &[]).is_err());
-        assert!(run(&name, "whatever.cmd", &[]).unwrap_err().to_string().contains("is a script"));
+        assert!(run(&name, "whatever.cmd", &[]).is_err());
+    }
+
+    #[test]
+    fn a_script_gets_its_words_as_they_were_given() {
+        let name = format!("boite-script-{}", process::id());
+        let folder = env::temp_dir().join(&name).join("batch & tools");
+        fs::create_dir_all(&folder).unwrap();
+        let [script, reader, said, ran] = ["argv.cmd", "argv.ps1", "said", "ran"].map(|name| folder.join(name));
+        fs::write(&reader, "[IO.File]::WriteAllLines(\"$PSScriptRoot\\said\", [string[]]$args)").unwrap();
+        fs::write(&script, "@powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0argv.ps1\" %*\r\n").unwrap();
+        let more = format!("& echo ran> \"{}\"", ran.display());
+        let words = ["a&b", "%PATH%", "x y", "say \"hi\"", "a\"&b", r"C:\dir\", "(p)|q<r>^!", &more];
+        let _desktop = Desktop::create(&name).unwrap();
+        assert_eq!(run(&name, script.to_str().unwrap(), &words).unwrap(), 0);
+        let said = fs::read_to_string(said).unwrap();
+        assert_eq!(said.lines().collect::<Vec<_>>(), words);
+        assert!(!ran.exists(), "a word ran as a command");
+        assert!(run(&name, script.to_str().unwrap(), &["two\nlines"]).is_err());
+        fs::remove_dir_all(env::temp_dir().join(&name)).unwrap();
     }
 }
