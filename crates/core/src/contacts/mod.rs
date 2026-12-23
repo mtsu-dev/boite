@@ -259,6 +259,7 @@ pub fn start(app: &'static App) -> Result<()> {
         tx.then(funnel::settle);
         tx.then(mirror::settle);
         tx.then(handing::settle);
+        tx.then(handover::resume);
         Ok(())
     })
 }
@@ -286,6 +287,7 @@ pub fn switched(app: &'static App) {
     machines::switched(app);
     mirror::settle(app);
     handing::settle(app);
+    handover::resume(app);
     app.reach.asked.notify_one();
     app.hub.lock().emit(&Updated {});
 }

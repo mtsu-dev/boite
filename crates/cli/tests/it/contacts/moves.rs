@@ -9,6 +9,7 @@ use crate::{
 use api::{
     contacts::Join,
     group::{HomeParams, SetBotsHome},
+    talk::Get,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -87,8 +88,8 @@ async fn go_home(mut ada: Person, mut barn: Person, mut bob: Person, is_called: 
     [ada, barn, bob]
 }
 
-/// Ada and her barn each had Bob as a contact before they were of one group. The barn takes what is Ada's to what it has.
-async fn become_one(before: &[&str]) -> Option<()> {
+/// Bob has two contacts, Ada and her barn, which are of no group yet. Each opened a project to him.
+async fn know_two(before: &[&str]) -> Option<[Desk; 3]> {
     let [mut ada, mut barn, mut bob] = people(before).await?;
     barn = link(barn, &mut bob).await;
     ada.core.set(json!({ "contacts": true })).await;
@@ -98,13 +99,20 @@ async fn become_one(before: &[&str]) -> Option<()> {
     bob.core.ask::<AsItIs<Join>>(json!({ "link": join_link })).await;
     bob.linked(&ada_id).await;
     ada.linked(&bob_id).await;
-    let mut ada = Desk::new(ada, &ada_id, "I count the nails").await;
-    let mut barn = Desk::new(barn, &barn_id, "I paint the shed").await;
+    let ada = Desk::new(ada, &ada_id, "I count the nails").await;
+    let barn = Desk::new(barn, &barn_id, "I paint the shed").await;
     let mut bob = Desk::new(bob, &bob_id, "I buy the paint").await;
     ada.open(&bob, true).await;
     barn.open(&bob, true).await;
     bob.until(|state| state["contacts"].as_array().unwrap().iter().all(|one| one["offers"][0]["name"] == "project"))
         .await;
+    Some([ada, barn, bob])
+}
+
+/// Ada and her barn each had Bob as a contact before they were of one group. The barn takes what is Ada's to what it has.
+async fn become_one(before: &[&str]) -> Option<()> {
+    let [mut ada, mut barn, mut bob] = know_two(before).await?;
+    let [ada_id, barn_id, bob_id] = [&ada, &barn, &bob].map(|desk| desk.id.clone());
     write((&mut ada.person, &ada_id), (&mut bob.person, &bob_id)).await;
     write((&mut bob.person, &bob_id), (&mut barn.person, &barn_id)).await;
     join(&mut ada.person.core, &mut barn.person.core).await;
@@ -144,6 +152,57 @@ async fn one_of_before_whom_both_had_is_one() {
 #[tokio::test]
 async fn one_whom_a_machine_of_before_had_too_is_one() {
     become_one(&["Ada"]).await;
+}
+
+/// Ada began to hand Bob over, and Bob takes the two for one only later. What Bob writes to the barn meanwhile waits
+/// there, and comes once.
+#[tokio::test]
+async fn what_one_says_before_the_two_are_one_waits() {
+    let [mut ada, mut barn, mut bob] = know_two(&[]).await.unwrap();
+    join(&mut ada.person.core, &mut barn.person.core).await;
+    let since = [ada.state().await, barn.state().await].map(|state| state["contacts"][0]["addedAt"].clone());
+    let waiting = json!({ "since": api::Time::now(), "answer": [], "cancel": [], "close": [] });
+    let begun = json!([{ "coreId": bob.id, "from": ada.id, "admission": since[0], "mergedInto": since[1],
+        "mergeId": "begun", "waiting": waiting }]);
+    let keep = "INSERT INTO documents (id, data) VALUES ('contacts:handed', ?1)";
+    barn.person.folder.journal().execute(keep, [begun.to_string()]).unwrap();
+
+    let early = bob.send(&barn, "Is the shed dry?").await;
+    bob.send(&ada, "Is the nail in?").await;
+    ada.hears("Is the nail in?").await;
+    let letters = async |barn: &Desk| barn.core().call::<AsItIs<Get>>(barn.at()).await["messages"].clone();
+    assert_eq!(letters(&barn).await, json!([]), "the barn does not know yet what Bob speaks of");
+
+    barn.core().call::<SetBotsHome>(HomeParams { core_id: Some(barn.id.clone()) }).await;
+    barn.hears("Is the shed dry?").await;
+    assert_eq!(bob.became(&early).await["status"], "delivered");
+    ada.until(|state| state["contacts"] == json!([])).await;
+    let came = letters(&barn).await;
+    assert_eq!((came.as_array().unwrap().len(), &came[0]["text"]), (1, &json!("Is the shed dry?")));
+}
+
+/// The barn stopped right after it called Bob, who follows it since. Ada is gone, so nobody tells the barn of him again.
+#[tokio::test]
+async fn one_who_was_called_as_the_machine_stopped_is_called_again() {
+    let [ada, mut barn, mut bob] = go_with(&[], true).await.unwrap();
+    let [ada_id, barn_id, bob_id] = [&ada, &barn, &bob].map(|desk| desk.id.clone());
+    drop(ada);
+    let journal = barn.person.folder.data().join("boite.db");
+    let forget = async {
+        let journal = rusqlite::Connection::open(journal).unwrap();
+        let kept = "SELECT data FROM documents WHERE id = 'contacts'";
+        let kept: Value =
+            serde_json::from_str(&journal.query_row(kept, [], |row| row.get::<_, String>(0)).unwrap()).unwrap();
+        let called = json!([{ "from": ada_id, "at": 0, "contact": kept[0], "requests": [], "url": kept[0]["url"],
+            "dialed": true }]);
+        let keep = "INSERT OR REPLACE INTO documents (id, data) VALUES ('contacts', '[]'), ('contacts:handed', '[]'),
+            ('contacts:incoming', ?1)";
+        journal.execute(keep, [called.to_string()]).unwrap();
+    };
+    barn.person = barn.person.away(forget).await;
+    barn.until(|state| is_home(state, &bob_id)).await;
+    barn.person.say(&bob_id, "again").await;
+    bob.person.until(&barn_id, |one| one["latest"]["text"] == "I say again").await;
 }
 
 /// Bob is where the barn cannot be reached. He stays with Ada, and nothing changes for the two.
