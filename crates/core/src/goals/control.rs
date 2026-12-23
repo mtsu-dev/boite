@@ -45,6 +45,10 @@ pub fn set(tx: &mut Tx, asked: SetActivityParams) -> Result<Activity> {
         keep(tx, kind, id, if new { &attachments } else { &[] })?;
     }
     save(tx, id, now)?;
+    if new.contains(&true) && turns::is_after_error(tx, &thread)? {
+        // It comes next, not another try at what failed.
+        turns::give_up(tx, id)?;
+    }
     due(tx, id)?;
     activity(tx, id)
 }
