@@ -54,10 +54,13 @@ pub fn drop_sent(db: &Db, key: &Key, input: &mut Input) -> Result<()> {
 }
 
 /// Says on each prompt what it is for, if its client did not: the person may choose something else before it leaves.
+/// One of a terminal, which chose nothing, runs on what its conversation is on by then.
 pub fn choose(tx: &Tx, key: &Key, value: &mut Value) -> Result<()> {
     let of_thread = |id: ThreadId| tx.find::<Thread>(id).map(|thread| thread.map(chosen));
     for item in &mut value.input.queued {
-        if item.choice.is_none() {
+        let from_terminal = item.id.starts_with("cli_")
+            || item.request.as_ref().is_some_and(|request| item.id == turns::request_in(&key.id, &request.id));
+        if item.choice.is_none() && !from_terminal {
             let written = choice(item).or(value.choice.as_ref().and_then(Option::as_ref)).cloned();
             item.choice = match (written, key.section, key.id.parse()) {
                 (None, Section::Inputs, Ok(thread)) => of_thread(thread)?,

@@ -8,7 +8,7 @@ use crate::{
 };
 use api::{
     accounts, branches,
-    composer::{self, Section, Standing},
+    composer::{self, Record, Section, Standing},
     messages::{Part, Role},
     permissions,
     threads::{self, PermissionMode, Thread, ThreadParams},
@@ -353,5 +353,25 @@ async fn a_prompt_from_a_terminal_waits_behind_the_others() {
     let asked = json!({ "threadId": child, "prompt": "One more thing", "clientRequestId": "five" });
     assert_eq!(core.ask::<composer::Enqueue>(asked).await.status, Standing::Sent);
     assert!(!core.row(child).await.archived, "it is brought back");
+    core.stop().await;
+}
+
+/// A terminal chooses nothing, and neither does whoever types in the box above it.
+#[tokio::test]
+async fn a_prompt_of_a_terminal_runs_on_what_its_conversation_is_on() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let input = key(Section::Inputs, thread.id);
+    let running = core.busy(thread.id).await;
+    core.queue_up(thread.id, "Later").await;
+    let Record { revision, value, .. } = core.call::<composer::Get>(input.clone()).await;
+    let mut value = json!(value);
+    value["input"]["text"] = json!("A letter");
+    put(&core.client, &input, revision, value).await;
+    core.change(thread.id, json!({ "effort": "low" })).await;
+    core.stop_turn(&running).await;
+    let turn = core.next_end(thread.id).await;
+    assert_eq!((turn.status, turn.execution.effort.as_deref()), (TurnStatus::Done, Some("low")));
     core.stop().await;
 }
