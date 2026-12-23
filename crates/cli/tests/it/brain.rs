@@ -293,16 +293,17 @@ async fn git_keeps_the_folder_the_same_on_two_machines() {
     commit(&there, "later.md");
     git(&there, &["push"]);
     core = Core::start(&folder).await;
-    core.hear::<Config>(|_| true).await;
-    assert!(here.join("later.md").exists() && problems(&core).await.is_empty());
+    soon("it comes in", async || here.join("later.md").exists() && problems(&core).await.is_empty()).await;
     let due = "SELECT at FROM timers WHERE what = '\"Brain\"'";
     let due = || folder.journal().query_row(due, [], |row| row.get::<_, i64>(0)).is_ok();
-    assert!(due(), "it is pulled again");
+    soon("the next time is set", async || due()).await;
+    let before = core.call::<Get>(Empty {}).await.last_sync;
     core.stop().await;
 
     commit(&here, "mine.md");
+    let pulled = async |core: &Core| core.call::<Get>(Empty {}).await.last_sync;
     core = Core::start(&folder).await;
-    core.hear::<Config>(|_| true).await;
+    soon("it is pulled again", async || pulled(&core).await > before).await;
     let status = json!(core.call::<Get>(Empty {}).await.git);
     assert_eq!(status["ahead"], 1, "only a person sends what is here");
     let auto_pull = Some(AutoPull { on_startup: true, interval_minutes: 0 });
