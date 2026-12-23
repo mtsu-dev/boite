@@ -213,3 +213,6 @@ fn made_with(root: &Path) -> Option<&'static str> {
         () => return None,
     })
 }
+
+#[cfg(test)]
+mod tests;
