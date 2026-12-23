@@ -1,9 +1,10 @@
 //! The process of the test agent: it does what its prompts say, one step after the other.
 
 use super::{
-    BARE, Input, Output, TOLD,
+    BARE, Input, Output, SESSION, TOLD,
     prompt::{Step, aside, passed, spoken, steps},
     shapes::{call, commands, shown, tasks},
+    speech::{PACE, Said},
 };
 use api::{
     Time,
@@ -15,16 +16,23 @@ use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     env,
-    io::{BufRead, ErrorKind, Write, stdin, stdout},
-    process,
+    io::{BufRead, Write, stdin, stdout},
+    mem::take,
+    process::{self, Stdio},
     sync::mpsc::{Receiver, RecvTimeoutError, channel},
     thread::{sleep, spawn},
     time::{Duration, Instant},
 };
 
+/// How full its window is before it reads the prompt, what a call adds, and what compacting makes of it.
+const FLOOR: u64 = 100;
+pub const CALL: u64 = 25;
+const COMPACTED: (Option<u64>, u64) = (Some(1800), 300);
+
 /// The agent itself: `boite echo`.
 pub fn run() {
-    say(&Output::Session(format!("echo-{}", process::id())));
+    let thread = env::var(api::agent::env::THREAD).unwrap_or_default();
+    say(&Output::Session(env::var(SESSION).unwrap_or_else(|_| format!("echo-{thread}"))));
     if let Ok(models) = env::var("BOITE_ECHO_MODELS") {
         let model = |id: &str| Model { id: id.into(), name: id.to_uppercase(), ..Model::default() };
         say(&Output::Models(models.split(' ').map(model).collect()));
@@ -36,7 +44,10 @@ pub fn run() {
     });
     let mut agent = Agent {
         inputs,
-        pace: Duration::ZERO,
+        seen: String::new(),
+        pace: None,
+        said: Said::default(),
+        full: None,
         added: VecDeque::new(),
         heard: false,
         answers: VecDeque::new(),
@@ -50,15 +61,20 @@ pub fn run() {
     }
     while let Ok(input) = agent.inputs.recv() {
         match input {
+            Input::See(images) => agent.seen = images,
             Input::Prompt(prompt) => match passed(&prompt) {
                 Some(text) => {
                     say(&Output::Text(text));
                     say(&Output::Done { words: 0 });
                 }
-                None => agent.turn(&if bare { aside(&prompt) } else { steps(&prompt) }),
+                None => {
+                    agent.full = Some(FLOOR + prompt.encode_utf16().count() as u64);
+                    agent.turn(&if bare { aside(&prompt) } else { steps(&prompt) });
+                }
             },
             Input::Compact => {
-                say(&Output::Compacted { before: None, after: 10 });
+                let (before, after) = COMPACTED;
+                say(&Output::Compacted { before, after: Some(after), asked: true });
                 say(&Output::Done { words: 0 });
             }
             Input::Add { message, .. } => message.into_iter().for_each(|message| say(&Output::Untold(message))),
@@ -75,10 +91,15 @@ pub fn run() {
     sleep(agent.linger);
 }
 
-struct Agent {
+pub struct Agent {
     inputs: Receiver<Input>,
-    /// How long it waits after a word.
-    pace: Duration,
+    /// What it says of the images of its next prompt.
+    seen: String,
+    /// How long it waits after a word, when it goes word by word.
+    pub pace: Option<Duration>,
+    pub said: Said,
+    /// How full its window is, while it knows.
+    pub full: Option<u64>,
     /// What came while it did something else.
     added: VecDeque<String>,
     /// Whether something was added to its turn, however early.
@@ -92,53 +113,59 @@ struct Agent {
 }
 
 /// Something it does, or the way its turn ends before the end of its prompt.
-type Doing<T> = Result<T, Output>;
+pub type Doing<T> = Result<T, Output>;
 
 impl Agent {
     fn turn(&mut self, steps: &[Step]) {
         let pace = env::var("BOITE_ECHO_PACE").ok().and_then(|pace| pace.parse().ok());
-        self.pace = Duration::from_millis(pace.unwrap_or(15));
+        self.pace = pace.map(Duration::from_millis);
+        self.said = Said::default();
         self.answers.clear();
         let only = steps.iter().rev().filter(|step| step.acts).find_map(|step| step.line.strip_prefix("/say "));
-        let mut words = 0;
-        let ended = steps.iter().enumerate().try_for_each(|(number, step)| {
-            words += match only {
-                _ if step.acts => self.act(number, &step.line, steps)?,
-                None => self.repeat(&step.line)?,
-                Some(_) => 0,
-            };
-            while let Some(more) = self.added.pop_front() {
-                words += self.repeat(&format!("{more}\n"))?;
-            }
-            Ok(())
-        });
+        let ended = self.follow(steps, only.is_none());
         if let (Ok(()), Some(text)) = (&ended, only) {
-            say(&Output::Text(text.into()));
+            self.tell(text);
         }
-        say(&ended.err().unwrap_or(Output::Done { words }));
+        if let Some(full) = self.full.filter(|_| matches!(ended, Ok(()) | Err(Output::Stopped))) {
+            say(&Output::Context(full));
+        }
+        let words = self.said.words;
+        say(&match ended {
+            Ok(()) => Output::Done { words },
+            Err(end) => {
+                say(&Output::Spent(words));
+                end
+            }
+        });
         // The turn ended before it could be said.
         self.added.clear();
         self.heard = false;
     }
 
-    /// Says a text word by word, and how many they were.
-    fn repeat(&mut self, text: &str) -> Doing<u64> {
-        let mut words = 0;
-        for word in text.split_inclusive(' ') {
-            words += u64::from(!word.trim().is_empty());
-            say(&Output::Text(word.into()));
-            self.pause(self.pace)?;
+    /// Does one thing after the other, and says what was added in between.
+    fn follow(&mut self, steps: &[Step], repeats: bool) -> Doing<()> {
+        let images = take(&mut self.seen);
+        self.repeat(&images)?;
+        for (number, step) in steps.iter().enumerate() {
+            if step.acts {
+                self.act(number, &step.line, steps)?;
+            } else if repeats {
+                self.repeat(&step.line)?;
+            }
+            while let Some(more) = self.added.pop_front() {
+                self.repeat(&more)?;
+            }
         }
-        Ok(words)
+        Ok(())
     }
 
-    /// Does what a directive says. Gives how many words it said, if that counts.
-    fn act(&mut self, number: usize, line: &str, steps: &[Step]) -> Doing<u64> {
+    /// Does what a directive says.
+    fn act(&mut self, number: usize, line: &str, steps: &[Step]) -> Doing<()> {
         let id = format!("echo-{number}");
         let (directive, rest) = line.split_once(' ').unwrap_or((line, ""));
         let millis = |or| Duration::from_millis(rest.parse().unwrap_or(or));
         match directive {
-            "/slow" => self.pace = millis(100),
+            "/slow" => self.pace = Some(millis(100)),
             "/pause" => self.pause(millis(0))?,
             "/linger" => self.linger = millis(100),
             "/leave" => {
@@ -157,15 +184,18 @@ impl Agent {
             "/signout" => return Err(Output::SignedOut),
             "/notice" => say(&Output::Notice(rest.into())),
             "/suggest" => say(&Output::Suggest(rest.into())),
-            "/context" => say(&Output::Context(rest.parse().unwrap_or(0))),
-            "/compact" => say(&Output::Compacted { before: Some(1800), after: 300 }),
+            "/context" => self.fills(rest.parse().unwrap_or(0)),
+            "/compact" => {
+                let (before, after) = COMPACTED;
+                self.full = rest.is_empty().then_some(after);
+                say(&Output::Compacted { before, after: self.full, asked: false });
+            }
             "/used" => say(&Output::Used(rest.parse().unwrap_or_default())),
             "/tasks" => say(&Output::Tasks(tasks(rest))),
-            "/think" if rest.is_empty() => say(&Output::Thinking(format!("thinking about: {}", spoken(steps)))),
-            "/think" => say(&Output::Thinking(rest.into())),
-            "/shout" => return self.repeat(&format!("{}\n", rest.to_uppercase())),
-            "/told" => say(&Output::Text(format!("{}\n{rest}\n", env::var(TOLD).unwrap_or_default()))),
-            "/flood" => flood(rest.parse().unwrap_or(0)),
+            "/think" if rest.is_empty() => self.think(&format!("thinking about: {}", spoken(steps, "")))?,
+            "/think" => self.think(rest)?,
+            "/told" => self.tell(&format!("{}\n{rest}\n", env::var(TOLD).unwrap_or_default())),
+            "/flood" => self.flood(rest.parse().unwrap_or(0)),
             "/wake" => {
                 let (seconds, prompt) = rest.split_once(' ').unwrap_or((rest, ""));
                 let input = json!({ "delaySeconds": seconds.parse::<u64>().unwrap_or(60), "prompt": prompt });
@@ -173,16 +203,33 @@ impl Agent {
             }
             "/tool" => {
                 let shell = call(id, "Shell", json!({ "command": format!("echo {rest}") }));
-                self.work(Tool { exit_code: Some(0), ..shell }, self.pace, rest)?;
+                self.work(Tool { exit_code: Some(0), ..shell }, self.pace.unwrap_or(PACE), rest)?;
             }
-            "/call" => self.work(call(id, "fake_tool", json!({ "echo": true })), millis(5), "ok")?,
-            "/show" => self.work(shown(id, rest), millis(5), "shown")?,
+            "/call" => {
+                self.work(call(id, "fake_tool", json!({ "echo": true })), millis(5), "ok")?;
+                // Its next request says how much that was, whatever was known before.
+                self.fills(self.full.unwrap_or(COMPACTED.1) + CALL);
+            }
+            "/show" => {
+                let (shown, output) = shown(id, rest);
+                self.work(shown, PACE, output)?;
+            }
             "/type" => self.type_in(id)?,
             "/build" => self.build(id, millis(0))?,
-            "/run" => self.run(rest)?,
+            "/run" => {
+                let mut words = rest.split_whitespace();
+                let mut command = process::Command::new(words.next().unwrap_or_default());
+                let said = self.run(command.args(words).stderr(Stdio::piped()))?;
+                self.tell(&said);
+            }
+            "/shell" => {
+                let (shell, flag) = if cfg!(windows) { ("cmd", "/c") } else { ("sh", "-c") };
+                let said = self.run(process::Command::new(shell).args([flag, rest]).stderr(Stdio::null()))?;
+                self.repeat(&said)?;
+            }
             "/ask" | "/choose" | "/allow" | "/permit" | "/open" => {
                 let answer = self.ask(id, directive, rest)?;
-                say(&Output::Text(answer));
+                self.repeat(&answer)?;
             }
             "/hear" => {
                 while !self.heard {
@@ -190,10 +237,16 @@ impl Agent {
                     self.take(input.map_err(|_| Output::Stopped)?)?;
                 }
             }
-            "/aside" | "/deaf" | "/say" | "/crowded" => {}
-            _ => return self.repeat(&format!("{line}\n")),
+            // Of the whole prompt, or said once already.
+            _ => {}
         }
-        Ok(0)
+        Ok(())
+    }
+
+    /// Its window is that full, as its last request says.
+    fn fills(&mut self, tokens: u64) {
+        self.full = Some(tokens);
+        say(&Output::Context(tokens));
     }
 
     /// Asks the person, in the shape that the directive names, and gives what it says of the answer.
@@ -229,23 +282,6 @@ impl Agent {
         Ok(if directive == "/allow" { format!("{answer}\n") } else { answer.into() })
     }
 
-    /// Runs a program and says all that it wrote.
-    fn run(&mut self, line: &str) -> Doing<()> {
-        let mut words = line.split_whitespace();
-        let mut command = process::Command::new(words.next().unwrap_or_default());
-        command.args(words);
-        let running = spawn(move || command.output());
-        while !running.is_finished() {
-            self.pause(Duration::from_millis(1))?;
-        }
-        let ran = running.join().unwrap_or_else(|_| Err(ErrorKind::Other.into()));
-        say(&Output::Text(ran.map_or_else(
-            |error| error.to_string(),
-            |ran| [ran.stdout, ran.stderr].map(|text| String::from_utf8_lossy(&text).into_owned()).concat(),
-        )));
-        Ok(())
-    }
-
     fn take(&mut self, input: Input) -> Doing<()> {
         match input {
             Input::Interrupt => return Err(Output::Stopped),
@@ -255,12 +291,12 @@ impl Agent {
             }
             Input::Answer(answer) => self.answers.push_back(answer),
             // The core waits for the end of a turn before it asks for another.
-            Input::Prompt(_) | Input::Compact => {}
+            Input::See(_) | Input::Prompt(_) | Input::Compact => {}
         }
         Ok(())
     }
 
-    fn pause(&mut self, time: Duration) -> Doing<()> {
+    pub fn pause(&mut self, time: Duration) -> Doing<()> {
         let end = Instant::now() + time;
         loop {
             let left = end.saturating_duration_since(Instant::now());
@@ -298,68 +334,9 @@ impl Agent {
         }
         Ok(answer)
     }
-
-    /// Makes a call that takes that long.
-    fn work(&mut self, call: Tool, time: Duration, output: &str) -> Doing<()> {
-        say(&Output::Tool(Box::new(Tool { exit_code: None, ..call.clone() })));
-        self.pause(time)?;
-        let output = Some(output.into());
-        say(&Output::Tool(Box::new(Tool { status: ToolStatus::Done, output, ..call })));
-        Ok(())
-    }
-
-    /// Writes the input of a call piece by piece, as a model does.
-    fn type_in(&mut self, id: String) -> Doing<()> {
-        const PIECE: Duration = Duration::from_millis(120);
-        let input = r#"{"command":"echo streamed","description":"a streamed input"}"#;
-        say(&Output::Tool(Box::new(call(id.clone(), "Bash", json!({})))));
-        for piece in [&input[..15], &input[15..30], &input[30..45], &input[45..]] {
-            self.pause(PIECE)?;
-            say(&Output::Typed { id: id.clone(), text: piece.into() });
-        }
-        self.pause(PIECE)?;
-        self.work(call(id, "Bash", serde_json::from_str(input).unwrap_or_default()), PIECE, "streamed")
-    }
-
-    /// Runs a command that prints a line every 50 ms, each unlike the others.
-    fn build(&mut self, id: String, time: Duration) -> Doing<()> {
-        const LINE: Duration = Duration::from_millis(50);
-        let build = call(id.clone(), "Bash", json!({ "command": "echo build" }));
-        say(&Output::Tool(Box::new(build.clone())));
-        let mut output = String::new();
-        for line in 0..time.as_millis().div_ceil(LINE.as_millis()) as u32 {
-            self.pause(LINE)?;
-            let text = format!(
-                "   Compiling crate-{} v0.{}.{} (/work/target/debug/build/crate-{0}-{:08x}{:08x}) in {} ms\n",
-                line % 97,
-                line % 13,
-                line % 7,
-                (line + 1).wrapping_mul(2_654_435_761),
-                (line + 7).wrapping_mul(40_503),
-                line * 37 % 1000
-            );
-            output += &text;
-            say(&Output::Printed { id: id.clone(), text });
-        }
-        say(&Output::Tool(Box::new(Tool { status: ToolStatus::Done, output: Some(output), ..build })));
-        Ok(())
-    }
 }
 
-/// So many characters, as fast as they go.
-fn flood(mut left: usize) {
-    for line in 0.. {
-        if left == 0 {
-            break;
-        }
-        let mut text = format!("flood {line:010} {}\n", ".".repeat(46));
-        text.truncate(left);
-        left -= text.len();
-        say(&Output::Text(text));
-    }
-}
-
-fn say(output: &Output) {
+pub fn say(output: &Output) {
     let mut out = stdout().lock();
     // Nobody left to read it: the core and its host are gone, so there is nothing to finish for.
     if serde_json::to_writer(&mut out, output).is_err() || out.write_all(b"\n").and_then(|()| out.flush()).is_err() {

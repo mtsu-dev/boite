@@ -52,7 +52,7 @@ impl Running {
         if let Some(
             Part::Text(Text { text, .. })
             | Part::Thinking(Thinking { text, .. })
-            | Part::Tool(Tool { input_text: Some(text), .. }),
+            | Part::Tool(Tool { input_text: Some(Some(text)), .. }),
         ) = self.parts.get_mut(&(message, index))
         {
             text.push_str(more);

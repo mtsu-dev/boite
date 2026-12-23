@@ -28,7 +28,7 @@ async fn a_word_in_brackets_does_what_the_suite_expects() {
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
 
     let said = core.messages(thread.id).await.pop().unwrap();
-    assert_eq!(words(&said.parts), "e2e allowed answered short \n");
+    assert_eq!(words(&said.parts), "e2e allowed answered short ");
     let parts: Vec<_> = said.parts.iter().map(|part| part.read().unwrap()).collect();
     let tools = parts.iter().filter_map(|part| match part {
         Part::Tool(tool) => Some((&*tool.name, tool.status, tool.documents.len())),

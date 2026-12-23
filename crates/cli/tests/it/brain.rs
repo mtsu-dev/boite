@@ -112,7 +112,7 @@ async fn a_folder_tells_every_agent_its_rules_and_its_skills() {
     let commands = json!(core.call::<Commands>(Empty {}).await);
     assert_eq!(commands, json!([{ "name": "tidy", "description": "Tidy up a page", "hint": null }]));
     core.turn(thread, "/tidy the index").await;
-    assert_eq!(core.last_words(thread).await, "Tidy this: the index\n");
+    assert_eq!(core.last_words(thread).await, "Tidy this: the index");
     let asked = core.messages(thread).await;
     let asked = asked.iter().rev().nth(1).map(|message| crate::core::words(&message.parts));
     assert_eq!(asked.as_deref(), Some("/tidy the index"), "the person reads what they wrote");
