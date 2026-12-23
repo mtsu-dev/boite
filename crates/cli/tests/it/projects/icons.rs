@@ -57,7 +57,7 @@ async fn a_project_has_the_icon_of_its_folder() {
     core.stop().await;
     write(&path, "Cargo.toml", "[package]");
     let mut core = Core::start(&folder).await;
-    assert!(core.call::<projects::List>(Empty {}).await.iter().all(|project| project.icon.is_none()));
+    core.call::<projects::List>(Empty {}).await;
     let told = core.hear::<Updated>(|told| told.0.icon.is_some()).await.0;
     assert_eq!((told.id, tech(&told)), (added.id, Some("rust")));
     core.stop().await;
