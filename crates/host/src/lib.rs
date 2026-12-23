@@ -31,7 +31,7 @@ pub use frame::{ChildId, Ended, Exit, Load, Measure, Process, Size, Spec, Status
 pub use os::NO_BROWSER;
 pub use os::{
     Awake, Changes, Driven, FOLLOWS, Fence, Fenced, Firewall, Tree, browsers, can_write, chat_apps, conpty, dial,
-    drive, fence, graphics, identity, keepers, link_file, link_folder, make_program, path_of, private_file,
-    private_folder, room, share_memory, shell, start_key, trade, turn_into,
+    drive, fence, graphics, identity, is_only_name, keepers, link_file, link_folder, make_program, path_of,
+    private_file, private_folder, room, share_memory, shell, start_key, trade, turn_into,
 };
 pub use server::AHEAD;

@@ -7,7 +7,7 @@
 use super::Frame;
 use crate::messages;
 use api::{
-    Json, MessageId, ThreadId,
+    Event, Json, MessageId, ThreadId,
     messages::{Channel, Channels, Delta, Light, Part, PartChanged, Tool, ToolStatus},
 };
 use std::collections::{HashMap, HashSet};
@@ -117,6 +117,14 @@ impl Piece {
         match self {
             Self::More(_, delta) => delta.thread_id,
             Self::Part(part) => part.thread_id,
+        }
+    }
+
+    /// The event that tells of it.
+    pub fn event(&self) -> &'static str {
+        match self {
+            Self::More(..) => Delta::NAME,
+            Self::Part(_) => PartChanged::NAME,
         }
     }
 

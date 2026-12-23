@@ -153,7 +153,8 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
     }
 
     let Start { host, public_url, channel, .. } = start;
-    let app = App::open(dir, program, format!("http://{}", reach::here(address)), channel, import).await?;
+    let endpoint = (format!("http://{}", reach::here(address)), token.clone());
+    let app = App::open(dir, program, endpoint, channel, import).await?;
     if let Some(url) = public_url {
         let change = Map::from_iter([("publicUrl".into(), url.into())]);
         app.write(|tx| settings::set(tx, change)).map_err(Error::into_anyhow)?;

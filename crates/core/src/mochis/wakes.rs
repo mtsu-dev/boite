@@ -158,10 +158,10 @@ pub fn woken_today(db: &Db, thread: ThreadId, now: Time) -> Result<u32> {
     Ok(if day == schedule::day_of(now) { times } else { 0 })
 }
 
-/// A line of the core in a conversation, under its last turn.
+/// A line of the core in a conversation, under its last turn if it has any.
 pub fn remark(tx: &mut Tx, thread_id: ThreadId, text: Text) -> Result<()> {
     let last = "SELECT id FROM turns WHERE thread = ?1 ORDER BY queued DESC, rowid DESC LIMIT 1";
-    let Some(turn_id) = tx.one::<TurnId>(last, [thread_id])? else { return Ok(()) };
+    let turn_id = tx.one::<TurnId>(last, [thread_id])?.unwrap_or_else(TurnId::new);
     let state = MessageState::Complete;
     let head = Head { id: MessageId::new(), thread_id, turn_id, role: Role::System, state, created_at: tx.now };
     messages::add(tx, head, &[Part::Text(text)]).map(drop)

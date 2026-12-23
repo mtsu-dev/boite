@@ -172,7 +172,7 @@ pub async fn start(app: &'static App, from: Member, brief: Brief) -> Result<Spaw
         project: Some(by.project),
         machine: Some(machine.name.clone()),
     };
-    let thread = threads::create(Ctx { app, caller: Caller::Core, client: NOBODY }, new, |tx, id| {
+    let thread = threads::create(Ctx { app, caller: Caller::Core, client: NOBODY }, new, None, |tx, id| {
         if made(tx)?.is_some() {
             refuse!("thread.start: this request is already being served");
         }

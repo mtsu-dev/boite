@@ -1,7 +1,7 @@
 //! Files that pages download. Each waits in a folder of its own away from every project, under a name that says
 //! nothing, until an agent copies it out or an hour passed. Whoever reads the list is told what to beware of.
 
-use super::{google, kinds::classify};
+use super::{guard, kinds::classify};
 use crate::{
     App,
     error::{Result, log, refuse},
@@ -27,32 +27,39 @@ use tokio::{
     time::{sleep, timeout_at},
 };
 
-const LARGEST: u64 = 1 << 30;
+pub(super) const LARGEST: u64 = 1 << 30;
 /// Of every conversation together.
 const ROOM: u64 = 2 << 30;
 const OF_ONE: usize = 20;
 const KEPT: Duration = Duration::from_secs(60 * 60);
-const CHUNK: u64 = 4 << 20;
+pub(super) const CHUNK: u64 = 4 << 20;
 const WAITS: u64 = 10_000;
 const START: usize = 1 << 20;
 
 #[derive(Default)]
 pub struct Downloads(watch::Sender<Vec<Kept>>);
 
-struct Kept {
+impl Downloads {
+    /// Changes when a download begins, moves or ends.
+    pub fn has_changed(&self) -> watch::Receiver<Vec<Kept>> {
+        self.0.subscribe()
+    }
+}
+
+pub struct Kept {
     thread: ThreadId,
     /// Its name in the browser, and that of its file.
     guid: String,
     chrome: Arc<Chrome>,
     shown: Download,
-    /// It holds a client of Google. No agent reads it: it goes to the core, or nowhere.
-    is_sealed: bool,
+    /// It holds a client of Google, which no agent reads.
+    sealed: bool,
 }
 
 impl App {
     /// Where every Chrome writes what it downloads.
     fn downloads(&self) -> PathBuf {
-        self.dir.join("browser").join("downloads")
+        self.dir.join("browser-downloads")
     }
 
     /// The same, there to be written in. What an earlier core left there is nobody's.
@@ -67,8 +74,16 @@ impl App {
 
     pub(super) fn download_begun(&'static self, thread: Option<ThreadId>, chrome: &Arc<Chrome>, begun: Begun) {
         let Some(thread) = thread else { return chrome.cancel(&begun.guid) };
-        let of = |kept: &&Kept| kept.thread == thread;
-        let is_full = self.browsers.downloads.0.borrow().iter().filter(of).count() >= OF_ONE;
+        let is_full = {
+            let all = self.browsers.downloads.0.borrow();
+            let of_one: Vec<_> = all.iter().filter(|kept| kept.thread == thread).collect();
+            let over = of_one.iter().find(|kept| kept.shown.state != DownloadState::Downloading);
+            (of_one.len() >= OF_ONE).then(|| over.map(|kept| kept.guid.clone()))
+        };
+        // The oldest that is over makes room.
+        if let Some(Some(oldest)) = &is_full {
+            self.forget_downloads(|kept| kept.guid == *oldest);
+        }
         let shown = Download {
             id: begun
                 .guid
@@ -76,9 +91,8 @@ impl App {
                 .filter(char::is_ascii_hexdigit)
                 .take(12)
                 .fold("dl-".into(), |id, digit| format!("{id}{digit}")),
-            // Google names the file of a client after it.
-            name: google::masked(&named(&begun.name)),
-            url: google::masked(&plain(&begun.url)),
+            name: download_name(&begun.name),
+            url: plain(&begun.url),
             state: DownloadState::Downloading,
             bytes: 0,
             total_bytes: None,
@@ -88,10 +102,11 @@ impl App {
             warning: None,
             reason: None,
         };
-        let kept = Kept { thread, guid: begun.guid.clone(), chrome: chrome.clone(), shown, is_sealed: false };
+        let kept = Kept { thread, guid: begun.guid.clone(), chrome: chrome.clone(), shown, sealed: false };
         self.browsers.downloads.0.send_modify(|all| all.push(kept));
-        if is_full {
-            self.download_stopped(&begun.guid, &format!("a conversation keeps {OF_ONE} downloads; discard one first"));
+        if is_full == Some(None) {
+            let why = format!("a conversation keeps {OF_ONE} downloads; wait for one to end or discard one");
+            self.download_stopped(&begun.guid, &why);
         }
     }
 
@@ -107,24 +122,26 @@ impl App {
             }
         });
         if received.max(total) > LARGEST {
-            self.download_stopped(&guid, "it is larger than 1 GiB");
+            self.download_stopped(&guid, "larger than 1 GiB");
         } else if held > ROOM {
-            self.download_stopped(&guid, "2 GiB of downloads wait on this machine already; save or discard some first");
+            let why = "the download quarantine of this machine already holds 2 GiB; save or discard downloads first";
+            self.download_stopped(&guid, why);
         } else if state == "canceled" {
             self.download_stopped(&guid, "the page or the browser cancelled it");
         } else if state == "completed" {
             tokio::task::spawn_blocking(move || {
                 let read = read_whole(&self.downloads().join(&guid));
-                self.download_ended(&guid, |Kept { shown, is_sealed, .. }| match read {
+                self.download_ended(&guid, |Kept { shown, sealed, .. }| match read {
                     Ok((bytes, sha256, start)) => {
-                        *is_sealed = google::holds_client(&String::from_utf8_lossy(&start));
+                        *sealed = guard::holds_client(&start);
+                        shown.total_bytes = Some(bytes);
                         let (kind, warning) = classify(&shown.name, &start[..start.len().min(512)]);
                         (shown.state, shown.bytes, shown.sha256) = (DownloadState::Done, bytes, Some(sha256));
                         (shown.kind, shown.warning) = (Some(kind), warning);
                     }
                     Err(error) => {
                         (shown.state, shown.reason) =
-                            (DownloadState::Failed, Some(format!("it could not be read: {error}")));
+                            (DownloadState::Failed, Some(format!("the file could not be read: {error}")));
                     }
                 });
             });
@@ -132,8 +149,8 @@ impl App {
     }
 
     fn download_stopped(&'static self, guid: &str, why: &str) {
-        self.download_ended(guid, |Kept { shown, .. }| {
-            (shown.state, shown.reason) = (DownloadState::Canceled, Some(why.into()));
+        self.download_ended(guid, |kept| {
+            (kept.shown.state, kept.shown.reason) = (DownloadState::Canceled, Some(why.into()));
         });
     }
 
@@ -164,7 +181,12 @@ impl App {
             |kept: &&Kept| Arc::ptr_eq(&kept.chrome, chrome) && kept.shown.state == DownloadState::Downloading;
         let lost: Vec<_> =
             self.browsers.downloads.0.borrow().iter().filter(running).map(|kept| kept.guid.clone()).collect();
-        lost.iter().for_each(|guid| self.download_stopped(guid, "the browser closed before its end"));
+        for guid in lost {
+            self.download_ended(&guid, |kept| {
+                let why = "the browser closed before it finished";
+                (kept.shown.state, kept.shown.reason) = (DownloadState::Failed, Some(why.into()));
+            });
+        }
     }
 
     fn forget_downloads(&self, which: impl Fn(&Kept) -> bool) {
@@ -196,32 +218,35 @@ impl App {
         all.iter().filter(|kept| kept.thread == thread).map(|kept| kept.shown.clone()).collect()
     }
 
-    fn download(&self, thread: ThreadId, id: &str) -> Result<(Download, String)> {
+    /// The names of all there ever were a trace of, to know later which are new.
+    pub(super) fn downloads_begun(&self) -> Vec<String> {
+        self.browsers.downloads.0.borrow().iter().map(|kept| kept.shown.id.clone()).collect()
+    }
+
+    fn download(&self, thread: ThreadId, id: &str) -> Result<(Download, String, bool)> {
         let all = self.browsers.downloads.0.borrow();
         let Some(kept) = all.iter().find(|kept| kept.thread == thread && kept.shown.id == id) else {
-            refuse!("There is no download {id} in this conversation; boite browser downloads lists them.")
+            refuse!("no download {id} in this conversation; browser downloads lists them")
         };
-        Ok((kept.shown.clone(), kept.guid.clone()))
+        Ok((kept.shown.clone(), kept.guid.clone(), kept.sealed))
     }
 
-    /// Gives the core a whole file, which is not there any more after that.
-    pub async fn take_download(&'static self, thread: ThreadId, id: &str, most: u64) -> Result<Vec<u8>> {
-        let (shown, guid) = self.download(thread, id)?;
-        if shown.state != DownloadState::Done {
-            refuse!("Download {id} is not done; boite browser downloads says how it is.");
+    /// A download that the core itself reads, whatever it holds, and then deletes: how the mailbox of a mochi is given a
+    /// client of Google.
+    pub fn take_download(&self, thread: ThreadId, id: &str, most: u64) -> Result<Vec<u8>> {
+        let (Download { state, bytes, .. }, guid, _) = self.download(thread, id)?;
+        match state {
+            DownloadState::Done if bytes > most => {
+                refuse!("download {id} holds {bytes} bytes, more than the {most} expected")
+            }
+            DownloadState::Done => {}
+            DownloadState::Downloading => refuse!("download {id} is still running; browser download wait {id}"),
+            DownloadState::Canceled => refuse!("download {id} canceled"),
+            DownloadState::Failed => refuse!("download {id} failed"),
         }
-        let file = self.downloads().join(&guid);
-        let read = tokio::task::spawn_blocking(move || read_part(&file, 0, most + 1)).await;
+        let read = fs::read(self.downloads().join(&guid));
         self.forget_downloads(|kept| kept.guid == guid);
-        let read = read.map_err(anyhow::Error::from)??;
-        if read.len() as u64 > most {
-            refuse!("Download {id} is too large for what it should be; it was deleted.");
-        }
-        Ok(read)
-    }
-
-    fn is_sealed(&self, guid: &str) -> bool {
-        self.browsers.downloads.0.borrow().iter().any(|kept| kept.guid == guid && kept.is_sealed)
+        Ok(read.map_err(anyhow::Error::from)?)
     }
 }
 
@@ -233,7 +258,7 @@ pub async fn run(app: &'static App, thread: ThreadId, action: Action) -> Result<
                 app.browsers.downloads.0.subscribe(),
             );
             loop {
-                let (shown, _) = app.download(thread, &download_id)?;
+                let (shown, ..) = app.download(thread, &download_id)?;
                 let is_over = shown.state != DownloadState::Downloading;
                 if is_over || !matches!(timeout_at(end.into(), all.changed()).await, Ok(Ok(()))) {
                     return Ok(json!(shown));
@@ -241,14 +266,23 @@ pub async fn run(app: &'static App, thread: ThreadId, action: Action) -> Result<
             }
         }
         Action::DownloadRead { download_id, offset, max_bytes } => {
-            let (shown, guid) = app.download(thread, &download_id)?;
-            if shown.state != DownloadState::Done {
-                refuse!("Download {download_id} is not done; boite browser downloads says how it is.");
+            let (shown, guid, sealed) = app.download(thread, &download_id)?;
+            let why = shown.reason.map(|why| format!(": {why}")).unwrap_or_default();
+            match shown.state {
+                DownloadState::Done if sealed => refuse!(
+                    "download {download_id} holds a Google OAuth client, which no agent reads; hand it to Boite with \
+                     boite mochi mail client <mailbox-id> {download_id}"
+                ),
+                DownloadState::Done => {}
+                DownloadState::Downloading => refuse!(
+                    "download {download_id} is still running ({} bytes so far); browser download wait {download_id}",
+                    shown.bytes
+                ),
+                DownloadState::Canceled => refuse!("download {download_id} canceled{why}"),
+                DownloadState::Failed => refuse!("download {download_id} failed{why}"),
             }
-            if app.is_sealed(&guid) {
-                refuse!(
-                    "Download {download_id} holds a Google OAuth client, which no agent reads; hand it to Boite with boite mochi mail client <mailbox-id> {download_id}"
-                );
+            if offset > shown.bytes {
+                refuse!("download {download_id} holds {} bytes", shown.bytes);
             }
             let (file, most) = (app.downloads().join(guid), max_bytes.unwrap_or(CHUNK).min(CHUNK));
             let read = tokio::task::spawn_blocking(move || read_part(&file, offset, most)).await;
@@ -260,7 +294,7 @@ pub async fn run(app: &'static App, thread: ThreadId, action: Action) -> Result<
             })
         }
         Action::DownloadDiscard { download_id } => {
-            let (_, guid) = app.download(thread, &download_id)?;
+            let (_, guid, _) = app.download(thread, &download_id)?;
             app.forget_downloads(|kept| kept.guid == guid);
             json!({ "ok": true })
         }
@@ -299,7 +333,7 @@ fn plain(url: &str) -> String {
 }
 
 /// A name that a page chose, made one that any system takes and that names nothing but a file.
-fn named(said: &str) -> String {
+pub fn download_name(said: &str) -> String {
     let last = said.rsplit(['/', '\\']).next().unwrap_or_default();
     let plain = |letter: char| if letter.is_control() || "<>:\"|?*".contains(letter) { '_' } else { letter };
     let name: String = last.chars().take(200).map(plain).collect();
@@ -329,7 +363,7 @@ mod tests {
             ("con.txt", "_con.txt"),
             ("..", "download"),
         ] {
-            assert_eq!(named(said), name, "{said}");
+            assert_eq!(download_name(said), name, "{said}");
         }
     }
 

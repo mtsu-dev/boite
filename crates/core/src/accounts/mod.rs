@@ -177,6 +177,12 @@ pub fn home(app: &App, account: &Account) -> Result<PathBuf> {
     Ok(homes.into_iter().next().unwrap_or_default())
 }
 
+/// The first file an agent keeps its login in, from its folder.
+pub fn session_file(provider: &Provider) -> Option<&str> {
+    let own = provider.profile.session.as_ref().filter(|files| !files.is_empty());
+    own.unwrap_or(&provider.auth.session).first().map(String::as_str)
+}
+
 /// Whether an agent can work with a login. Whoever the gateway serves needs none.
 fn standing(db: &Db, provider: &Provider, folder: Option<&str>) -> Result<AccountStatus> {
     Ok(match gateway::of(db, provider)? {
@@ -259,6 +265,18 @@ fn forget_refusal(tx: &mut Tx, id: AccountId) -> Result<()> {
         tx.put_document(REFUSED, &refused)?;
     }
     Ok(())
+}
+
+/// Another login took the place of the one that these accounts had.
+pub fn changed_hands(tx: &mut Tx, which: impl Fn(&Account) -> bool) -> Result<()> {
+    for account in tx.rows::<Account>("", [])?.iter().filter(|account| which(account)) {
+        if let Ok(provider) = tx.app.providers.get(&account.provider_id) {
+            let found = standing(tx, &provider, account.isolation_dir.as_deref())?;
+            logins::connect(tx, account.id, found)?;
+            models::forget(tx, account.id)?;
+        }
+    }
+    limits::tell(tx)
 }
 
 /// The account goes with its login. Its conversations stay, and wait for another.

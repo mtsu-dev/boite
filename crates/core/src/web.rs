@@ -48,6 +48,11 @@ pub async fn member(request: Request<Vec<u8>>, limit: Duration, largest: usize) 
     whole(dial(request), limit, largest).await
 }
 
+/// What a server that runs on this machine answers, whatever its status.
+pub async fn here(request: Request<Vec<u8>>) -> Result<Response<Bytes>> {
+    member(request, LIMIT, LARGEST).await
+}
+
 /// The same as [`send`] for what is only read, wherever its address leads.
 pub async fn read(address: &str) -> Result<Response<Bytes>> {
     let answer = async { Ok(rest(address, 0, LIMIT).await?.1) };
@@ -141,7 +146,12 @@ fn is_later(status: StatusCode) -> bool {
     matches!(status, StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS)
 }
 
-/// Asks for a file from byte `at`, wherever its address leads. Also tells which server answers.
+/// What there is at an address, wherever it leads, as soon as the server begins to answer.
+pub async fn follow(from: &str, silence: Duration) -> Result<Response<Incoming>> {
+    Ok(rest(from, 0, silence).await?.1)
+}
+
+/// The same, from byte `at` if it says so. Also tells which server answers.
 async fn rest(from: &str, at: u64, silence: Duration) -> Result<(String, Response<Incoming>)> {
     let mut from: Uri = from.parse()?;
     for _ in 0..5 {
@@ -253,7 +263,8 @@ pub async fn public(host: &str, port: u16) -> Result<Option<SocketAddr>> {
     Ok(all.first().copied().filter(|_| all.iter().all(|at| is_public(at.ip()))))
 }
 
-fn is_public(address: IpAddr) -> bool {
+/// Whether it is an address of the internet.
+pub fn is_public(address: IpAddr) -> bool {
     const PRIVATE: [([u8; 4], u32); 15] = [
         ([0, 0, 0, 0], 8),
         ([10, 0, 0, 0], 8),

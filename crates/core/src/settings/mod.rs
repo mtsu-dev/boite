@@ -6,8 +6,9 @@ pub mod experiments;
 pub mod there;
 
 use crate::{
+    browser,
     error::{Error, Result, refuse},
-    gateway,
+    gateway, plugins,
     policy::{self, Rules},
     router::Routes,
     store::{Db, Tx},
@@ -117,7 +118,7 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
     }
     // A client gives back what it was told, which here says nothing of what the person chose.
     change.retain(|name, _| experiments::runs(name) && !RETIRED.contains(&&**name));
-    let wanted = check::read(&change).map_err(refused)?;
+    let mut wanted = check::read(&change).map_err(refused)?;
     if let Some(folder) = check::folder(&wanted)
         && !Path::new(folder).is_absolute()
     {
@@ -133,9 +134,12 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
             return Err(Error::Wrong(why, data));
         }
     }
-    if wanted.subscription_proxy.as_ref().is_some_and(|proxy| proxy.mode == Some(ProxyMode::Local)) {
-        refuse!("This build of Boite cannot run a gateway itself. Give the address of one that runs.");
+    if let Some(proxy) = wanted.subscription_proxy.as_mut().filter(|proxy| proxy.mode == Some(ProxyMode::Local)) {
+        *proxy = gateway::local::here(proxy.enabled, plugins::douane_port(tx)?)?;
+        change.insert("subscriptionProxy".into(), json!(proxy));
+        gateway::local::prepare(tx);
     }
+    tx.then(|app| app.panel_apps.ring());
     let before = settings(tx)?;
     // Two machines may change the list at once: the later one stays.
     if wanted.model_favorites.at < before.model_favorites.at {
@@ -182,6 +186,9 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
     asked::changed(tx)?;
     there::changed(tx, before, settings)?;
     threads::tidy(tx)?;
+    if json!(settings.browser_profiles) != json!(before.browser_profiles) {
+        browser::settled(tx);
+    }
     let kept = |settings: &Settings| json!([settings.transcript_storage, settings.thread_deletion_retention_days]);
     if kept(settings) == kept(before) { Ok(()) } else { transcripts::chosen(tx, Duration::ZERO) }
 }

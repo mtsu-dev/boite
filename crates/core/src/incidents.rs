@@ -110,6 +110,8 @@ fn actor(tx: &Tx) -> Result<Actor> {
             let label = name.filter(|name| !name.is_empty()).unwrap_or_else(|| "Paired device".into());
             Actor { device_id: Some(session.to_string()), ..of(ActorKind::Device, &label) }
         }
+        // No permission opens the incidents.
+        Caller::Plugin(plugin) => of(ActorKind::Owner, plugin.id),
         Caller::Agent(thread) => {
             let Thread { title, provider_id, model, .. } = tx.get(thread)?;
             let model = [Some(provider_id), model].into_iter().flatten().filter(|name| !name.is_empty());

@@ -5,8 +5,8 @@ use crate::{
     args::Args,
     ask,
     boite::{Boite, Said},
-    browser, council, delegate, design, desktop, logs, mochi, place, projects, pulls, report, resident, secrets,
-    settings, show, state, talk, threads, todos, transcripts, view, window, workflow,
+    browser, council, delegate, design, desktop, logs, mochi, panel_apps, place, plugins, projects, pulls, report,
+    resident, secrets, settings, show, state, talk, threads, todos, transcripts, view, window, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{ThreadId, agent::env as names};
@@ -119,6 +119,19 @@ const COMMANDS: &[Command] = commands! {
     "view example" "" [] view::example, "a page to start from";
     "preview" "<file.html>" [] view::preview, "open a page of the project, with the files beside it, in the panel";
     "preview-close" "<file.html>" [] view::close, "close that page";
+    "app" "[help]" [] panel_apps::help, "HTML pages of yours in the panel (Settings > Experiments > Panel apps): these lines, and what such a page can do";
+    "app list" "" [] panel_apps::list, "the apps this thread maintains, and their versions";
+    "app read" "<id>" [] panel_apps::read, "the HTML, the mission, the state and the sources of one";
+    "app create" "<name> <file.html|-> --mission <text> [--state <json>]" ["--mission" "--state"] panel_apps::create, "publish one in this conversation";
+    "app update" "<id> [file.html|-] --version <N> [--name <name>] [--mission <text>]" ["--version" "--name" "--mission"] panel_apps::update, "publish its next version";
+    "app restore" "<id> <old-version> --version <N>" ["--version"] panel_apps::restore, "copy an earlier version into a new one";
+    "app save" "<id> --state <json> --version <N> --state-version <S>" ["--state" "--version" "--state-version"] panel_apps::save, "write its state";
+    "app open" "<id>" [] panel_apps::open, "show its tab";
+    "app pin" "<id>" [] panel_apps::pin, "show it in the other conversations of the project too";
+    "app unpin" "<id>" [] panel_apps::unpin, "show it here only";
+    "app request" "<id> thread|file <relative-path>|https <url>" [] panel_apps::request, "ask the owner for a source: the status of this thread, a file of the project, or public JSON";
+    "app revoke" "<id> <source-id>" [] panel_apps::revoke, "disconnect a source";
+    "app remove" "<id> --version <N>" ["--version"] panel_apps::remove, "remove one, with its state";
     "design" "[help]" [] design::help, "these lines, and where the files are";
     "design list" "" [] design::list, "the designs of this project";
     "design create" "<title> [--slug <s>] [--from-project]" ["--slug" "--from-project"] design::create, "start one, with the colors and sizes of the project if you say so";
@@ -215,6 +228,8 @@ const COMMANDS: &[Command] = commands! {
     "mochi new-session" "[--note <what to carry over>]" ["--note"] mochi::new_session, "start a fresh conversation once this turn ends";
     "settings mochi create" "<name> [--domain <what for>] [--instructions <text>] [--model <provider/model>] [--effort <level>]"
         ["--domain" "--instructions" "--model" "--effort"] mochi::create, "ask the user to create a mochi";
+    "plugin add" "<url> [--ref <branch, tag or commit>] --why <reason>" ["--ref" "--why"] plugins::add, "ask the user to install a plugin, on a card that shows them its repository";
+    "plugin dev" "<folder> | --remove <id>" ["--remove"] plugins::dev, "run a plugin from the folder you write it in: an edit counts at once";
     "state" "[settings [page|key]|limits|machines|updates|inbox|tasks|version|route]" [] state::read, "what the user sees in Boite, read-only";
 };
 
@@ -222,10 +237,14 @@ const COMMANDS: &[Command] = commands! {
 const HELPS: &[(&str, &str)] = &[("browser", browser::HELP), ("desktop", desktop::HELP), ("window", window::HELP)];
 
 pub fn run(typed: Vec<String>) -> ExitCode {
-    let answered = Args::read(desktop::sort(browser::sort(typed))).and_then(|args| {
-        let json = args.has("--json");
-        Ok((answer(args)?, json))
-    });
+    let answered = match typed.split_first() {
+        // Its words are its own: an option there is not one of ours.
+        Some((name, args)) if plugins::is_name(name) => of_plugin(name, args).map(|said| (said, false)),
+        _ => Args::read(desktop::sort(browser::sort(typed))).and_then(|args| {
+            let json = args.has("--json");
+            Ok((answer(args)?, json))
+        }),
+    };
     let (output, errors, code) = match answered {
         Ok((Said { value, code, .. }, true)) => (format!("{value}\n"), String::new(), code),
         Ok((Said { output, errors, code, .. }, false)) => (output, errors, code),
@@ -258,11 +277,21 @@ fn answer(mut args: Args) -> Result<Said> {
     let usage = || format!("usage: boite {} {}", command.words, command.takes);
     args.only(command.options).with_context(usage)?;
     args.words.drain(..length);
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    runtime.block_on(async {
+    runtime()?.block_on(async {
         let (client, agent) = connect(&args).await?;
         (command.run)(Boite { args, client, agent }).await
     })
+}
+
+fn of_plugin(name: &str, args: &[String]) -> Result<Said> {
+    runtime()?.block_on(async {
+        let (client, agent) = connect(&Args::default()).await?;
+        plugins::run(client, agent, name.into(), args.to_vec()).await
+    })
+}
+
+fn runtime() -> io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread().enable_all().build()
 }
 
 /// The command whose words come first, the longest that does, and how many they are.
@@ -328,8 +357,18 @@ async fn connect(args: &Args) -> Result<(Client, Option<ThreadId>)> {
 
 #[cfg(test)]
 mod tests {
-    use super::find;
+    use super::{COMMANDS, find};
+    use api::plugins::BUILT_IN;
     use boite_core::guide::{INCIDENTS, INSTRUCTIONS, OF_MOCHI, OWN, TALK};
+
+    #[test]
+    fn no_plugin_takes_a_word_of_ours() {
+        for command in COMMANDS {
+            for word in command.words.split(' ').next().unwrap_or_default().split('|') {
+                assert!(BUILT_IN.contains(&word), "{word} is not in the list");
+            }
+        }
+    }
 
     #[test]
     fn an_agent_is_told_only_of_commands_that_exist() {

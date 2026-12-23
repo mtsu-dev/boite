@@ -261,7 +261,7 @@ async fn a_refused_key_says_where_to_change_it() {
     let thread = core.thread_with(&set.folder, "codex").await;
     core.change(thread.id, json!({ "model": "gpt-stage" })).await;
     let error = core.turn(thread.id, "Hello").await.error.unwrap();
-    assert!(error.contains("Douane does not accept the key"), "{error}");
+    assert!(error.contains("Douane requires a valid client API key (HTTP 401)"), "{error}");
     assert_eq!(core.account("codex").await.unwrap().status, AccountStatus::Ok);
 }
 
@@ -270,7 +270,14 @@ async fn what_cannot_be_a_gateway_is_refused() {
     let folder = Folder::new();
     let core = Core::start(&folder).await;
     let enable = gateway::SetEnabledParams { enabled: true };
-    assert!(core.client.call::<gateway::SetEnabled>(&enable).await.unwrap_err().message.contains("no gateway"));
+    assert!(
+        core.client
+            .call::<gateway::SetEnabled>(&enable)
+            .await
+            .unwrap_err()
+            .message
+            .contains("no subscription proxy is configured")
+    );
     let proxy = |more: Value| {
         let mut proxy = json!({ "enabled": true, "kind": "douane", "baseUrl": "http://127.0.0.1:9/v1", "dashboardUrl": "http://127.0.0.1:9" });
         proxy.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());

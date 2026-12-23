@@ -37,7 +37,11 @@ pub async fn open(ctx: Ctx, SkipParams { thread_id, question_id }: SkipParams) -
     });
     // The tab it opened before, wherever the sign-in led it. Else the agent was there first, most often.
     let tab_id = before.or_else(|| on_page(&tabs, &url).map(|tab| tab.tab_id.clone()));
-    let action = if tab_id.is_some() { Action::Activate } else { Action::Open { url, profile: None, reuse: false } };
+    let action = if tab_id.is_some() {
+        Action::Activate
+    } else {
+        Action::Open { url, profile: None, reuse: false, manual: false }
+    };
     let tab_id = command(ctx, CommandParams { thread_id, tab_id, action }).await?.tab_id;
     if let Some(of) = app.browsers.of.lock().get_mut(&thread_id) {
         let shown = of.tabs.iter_mut().find(|held| Some(&held.name) == tab_id.as_ref());
@@ -115,7 +119,10 @@ mod tests {
             profile: String::new(),
             profile_name: None,
             active: false,
+            view: None,
+            stuck: None,
             health: None,
+            passkey: None,
         };
         let found =
             |tabs: &[&str], url| on_page(&tabs.iter().map(tab).collect::<Vec<_>>(), url).map(|tab| tab.tab_id.clone());

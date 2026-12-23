@@ -14,20 +14,42 @@ impl Tab {
     pub(crate) async fn wait(&self, wait: &Wait) -> Result<()> {
         let most = wait.timeout_ms.map_or(WAITS, Duration::from_millis);
         let end = Instant::now() + most;
-        let met = if let Some(load) = wait.load {
-            self.wait_load(load, end).await?
-        } else if let Some(url) = &wait.url {
-            self.until(end, |page| is_like(url, &page.url)).await?
-        } else if wait.r#fn.is_some() || wait.selector.is_some() || wait.text.is_some() {
-            self.wait_in_page(wait, end).await?
-        } else {
-            sleep(Duration::from_millis(wait.ms.unwrap_or_default())).await;
-            true
+        let asked = self.page().asks.as_ref().map(|asks| asks.request.id.clone());
+        let met = async {
+            if let Some(ms) = wait.ms {
+                sleep(Duration::from_millis(ms)).await;
+                Ok(true)
+            } else if let Some(load) = wait.load {
+                self.wait_load(load, end).await
+            } else if let Some(url) = &wait.url {
+                self.until(end, |page| is_like(url, &page.url)).await
+            } else {
+                self.wait_in_page(wait, end).await
+            }
+        };
+        let met = tokio::select! {
+            met = met => met?,
+            id = self.asks_after(asked), if wait.ms.is_none() => bail!(
+                "stopped waiting: passkey request {id} of the page waits for an answer; browser passkey status shows it"
+            ),
         };
         if !met {
-            bail!("it did not come within {} ms; the page is {}", most.as_millis(), self.page().url);
+            bail!("wait timed out after {} ms", most.as_millis());
         }
         Ok(())
+    }
+
+    /// Gives the passkey that the page asks for after the one it `asked` for: what else it was to do comes after that.
+    pub(crate) async fn asks_after(&self, asked: Option<String>) -> String {
+        let mut page = self.changes();
+        let other = |page: &Page| {
+            page.asks.as_ref().map(|asks| asks.request.id.clone()).filter(|id| Some(id) != asked.as_ref())
+        };
+        let found = page.wait_for(|page| other(page).is_some()).await.ok().and_then(|page| other(&page));
+        match found {
+            Some(id) => id,
+            None => std::future::pending().await,
+        }
     }
 
     async fn wait_load(&self, load: Load, end: Instant) -> Result<bool> {
@@ -69,11 +91,11 @@ impl Tab {
         let Some(condition) = &wait.r#fn else {
             let asked = json!({ "selector": wait.selector, "text": wait.text });
             let frame = self.frame_of(wait.selector.as_deref().unwrap_or_default())?;
-            return frame.call("until", &[asked, json!(left.as_millis())]).await;
+            return frame.once("until", &[asked, json!(left.as_millis())]).await;
         };
         let script = format!(
             "(async () => {{ const end = performance.now() + {}; while (performance.now() < end) {{ \
-             const met = await ({condition}); if (typeof met === 'function' ? await met() : met) return true; \
+             try {{ const met = await ({condition}); if (typeof met === 'function' ? await met() : met) return true }} catch {{}} \
              await new Promise(requestAnimationFrame) }} return false }})()",
             left.as_millis()
         );

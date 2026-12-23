@@ -6,6 +6,8 @@
 //! process.
 
 pub mod dsh;
+mod hand;
+pub mod local;
 mod models;
 mod offer;
 mod opencode;
@@ -26,9 +28,9 @@ use crate::{
 };
 use agents::{Env, Session};
 use api::{
-    gateway::{Configure, ConfigureParams, Quotas, SetEnabled, SetEnabledParams},
+    gateway::{Configure, ConfigureParams, Move, MovePlan, Quotas, SetEnabled, SetEnabledParams},
     policy::Rule,
-    settings::{ProxyKind, Settings, SubscriptionProxy},
+    settings::{ProxyKind, ProxyMode, Settings, SubscriptionProxy},
 };
 use hyper::{Request, StatusCode, header::AUTHORIZATION};
 use serde::{Deserialize, Serialize};
@@ -71,6 +73,8 @@ pub struct Address {
     kind: ProxyKind,
     /// Its API, up to `/v1`.
     api: String,
+    /// It runs on this machine, and is no part of the internet.
+    is_here: bool,
     key: Key,
 }
 
@@ -88,14 +92,18 @@ impl Deref for Gateway {
     }
 }
 
+pub use hand::TOKEN;
+
 pub fn routes(routes: &mut Routes) {
     routes.write::<Configure>(configure);
     routes.write::<SetEnabled>(|tx, SetEnabledParams { enabled }| {
         let Some(proxy) = settings(tx)?.subscription_proxy else {
-            refuse!("There is no gateway yet. Set one up in Settings > Providers.");
+            refuse!("no subscription proxy is configured: set one up in Settings > Providers");
         };
         save(tx, &SubscriptionProxy { enabled, ..proxy })
     });
+    routes.call::<MovePlan, _>(|ctx, asked| async move { hand::plan(ctx, asked) });
+    routes.call::<Move, _>(hand::hand);
     routes.call::<Quotas, _>(|Ctx { app, caller, .. }, asked| async move {
         let haste = if asked.refresh && !caller.is_guest() { Haste::Again } else { Haste::Look };
         quotas::read(app, haste).await?;
@@ -106,10 +114,7 @@ pub fn routes(routes: &mut Routes) {
 fn configure(tx: &mut Tx, ConfigureParams { subscription_proxy, key }: ConfigureParams) -> Result<Settings> {
     let mut is_new = false;
     if let Some(text) = key {
-        let is_token = |text: &String| {
-            (1..=4096).contains(&text.len()) && !text.contains(|c: char| c.is_ascii_control() || c.is_whitespace())
-        };
-        if !text.as_ref().is_none_or(is_token) {
+        if !text.as_ref().is_none_or(|text| is_key(text)) {
             return Err(Error::Invalid("The key must be a token without spaces.".into()));
         }
         if text.is_some() {
@@ -125,6 +130,10 @@ fn configure(tx: &mut Tx, ConfigureParams { subscription_proxy, key }: Configure
         changed(tx, None, Some(&subscription_proxy))?;
     }
     Ok(settings)
+}
+
+fn is_key(text: &str) -> bool {
+    (1..=4096).contains(&text.len()) && !text.contains(|c: char| c.is_ascii_control() || c.is_whitespace())
 }
 
 fn save(tx: &mut Tx, proxy: &SubscriptionProxy) -> Result<Settings> {
@@ -147,7 +156,8 @@ pub fn of(db: &Db, provider: &Provider) -> Result<Option<Gateway>> {
 fn address(db: &Db) -> Result<Option<Address>> {
     let Some(proxy) = settings(db)?.subscription_proxy.filter(|proxy| proxy.enabled) else { return Ok(None) };
     let root = proxy.base_url.0.trim_end_matches("/v1").trim_end_matches('/');
-    Ok(Some(Address { kind: proxy.kind, api: format!("{root}/v1"), key: db.document(KEY)? }))
+    let is_here = proxy.mode == Some(ProxyMode::Local);
+    Ok(Some(Address { kind: proxy.kind, api: format!("{root}/v1"), is_here, key: db.document(KEY)? }))
 }
 
 pub fn name(kind: ProxyKind) -> &'static str {
@@ -192,10 +202,7 @@ impl Address {
 
     /// What to do when it does not take the key.
     pub fn refused(&self) -> String {
-        format!(
-            "{} does not accept the key Boite has for it. Give it another one in Settings > Providers.",
-            self.name()
-        )
+        format!("{} requires a valid client API key (HTTP 401). Set it in Settings > Providers.", self.name())
     }
 
     fn key(&self) -> String {
@@ -209,7 +216,11 @@ impl Address {
             .header(AUTHORIZATION, format!("Bearer {}", self.key()))
             .body(vec![])?;
         // Nothing of what it answers goes in an error: it can repeat the key.
-        let Ok(answer) = web::send(request).await else {
+        let answer = match self.is_here {
+            true => web::here(request).await,
+            false => web::send(request).await,
+        };
+        let Ok(answer) = answer else {
             return Err(Error::Unavailable(format!("{name} does not answer at the address in Settings > Providers.")));
         };
         match answer.status() {
@@ -217,7 +228,7 @@ impl Address {
             StatusCode::NOT_FOUND => Ok(None),
             status => match serde_json::from_slice(answer.body()) {
                 Ok(said) if status.is_success() => Ok(Some(said)),
-                _ => Err(Error::Unavailable(format!("{name} did not {what} (HTTP {}).", status.as_u16()))),
+                _ => Err(Error::Unavailable(format!("{name} {what} returned HTTP {}.", status.as_u16()))),
             },
         }
     }

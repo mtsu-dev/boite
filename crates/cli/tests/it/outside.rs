@@ -104,9 +104,26 @@ async fn a_conversation_is_listed_and_brought_in_once() {
     assert!(page["turns"].as_array().unwrap().iter().all(|turn| turn["status"] == "done"), "{}", page["turns"]);
     assert_eq!(list().await[0].thread_id, Some(thread.id));
 
+    // What its agent was last asked with is in the same file, if it is new enough to say so.
+    let shape = async || core.ask::<threads::GetShape>(json!({ "threadId": thread.id })).await;
+    assert_eq!(shape().await.shape.status, threads::ShapeStatus::Unrecorded);
+    let file = claude_home.join("projects").join(&name).join("c-1.jsonl");
+    let form =
+        json!({ "system": [{ "text": "You are a test." }], "tools": [{ "name": "Read", "description": "Reads." }] });
+    let form = json!({ "type": "api-request-shape", "shapeHash": "one", "shape": form });
+    let asked = json!({ "type": "api-request", "shapeHash": "one", "params": { "model": "claude-sonnet-5" } });
+    write(&file, &[form, asked]);
+    let found = shape().await;
+    assert_eq!((found.session_id.as_deref(), &*found.shape.system[0].text), (Some("c-1"), "You are a test."));
+    assert_eq!((&*found.shape.tools[0].name, found.shape.model.as_deref()), ("Read", Some("claude-sonnet-5")));
+    fs::remove_file(file).unwrap();
+    assert_eq!(shape().await.shape.status, threads::ShapeStatus::NoTranscript);
+
     let run = json!({ "projectId": project, "accountId": codex_id, "sessionId": "x-1" });
     let thread = core.ask::<Run>(run).await.read().unwrap();
     assert_eq!((&*thread.title, thread.title_source), ("Count the files", threads::TitleSource::Prompt));
+    let refused = core.refused::<threads::GetShape>(json!({ "threadId": thread.id })).await;
+    assert_eq!(refused.data.unwrap()["field"], "providerId");
     let gone = json!({ "projectId": project, "accountId": codex_id, "sessionId": "x-2" });
     let wrong = core.refused::<Run>(gone).await;
     assert_eq!(wrong.message, format!("transcript cwd: expected {cwd}"));

@@ -139,7 +139,7 @@ fn say_as(
     goals::prompted(tx, thread.id, &asked.prompt)?;
     pastes::send(tx, &thread, turn.id, typed)?;
     let mut parts = messages::sent(asked.prompt, asked.attachments);
-    origin::sign(&mut parts, from);
+    origin::sign(tx, &mut parts, from);
     moves::said(tx, &thread)?;
     say(tx, &turn, Role::User, &parts)?;
     tx.put(&turn)?;
@@ -310,7 +310,7 @@ pub fn say_in_as(
     pastes::send(tx, &thread, turn.id, typed)?;
     pastes::lend(tx, thread.id, turn.id)?;
     let mut parts = messages::sent(prompt, attachments);
-    origin::sign(&mut parts, from);
+    origin::sign(tx, &mut parts, from);
     let message = say(tx, turn, Role::User, &parts)?;
     add(tx, turn.thread_id, message)
 }

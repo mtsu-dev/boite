@@ -189,9 +189,12 @@ pub fn first_asked(db: &Db, thread: ThreadId) -> Result<Option<String>> {
     db.one(sql, [thread])
 }
 
-/// How many times a person, or an agent in the place of one, wrote in a conversation.
+/// How many times a person, or an agent in the place of one, wrote in a conversation. A goal and a loop repeat what was
+/// written once.
 pub fn prompts(db: &Db, thread: ThreadId) -> Result<u32> {
-    let sql = "SELECT count(*) FROM messages WHERE thread = ?1 AND data ->> 'role' = 'user'";
+    let sql = "SELECT count(*) FROM messages LEFT JOIN parts ON message = messages.seq AND idx = 0
+                WHERE thread = ?1 AND messages.data ->> 'role' = 'user'
+                AND coalesce(head ->> '$.activity.iteration', 1) <= 1";
     Ok(db.one(sql, [thread])?.unwrap_or_default())
 }
 
@@ -306,6 +309,7 @@ pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
     let thread = tx.get::<Thread>(head.thread_id)?;
     let is_new = thread.session_id.is_none();
     text = brain::expand(tx, head.thread_id, text)?;
+    text = crate::plugins::expand(tx.app, tx, head.thread_id, text)?;
     // A command of the agent has to come first.
     if !text.starts_with('/') {
         text = crate::moves::note(tx, message)? + &origin::note(tx, message, is_new)? + &text;

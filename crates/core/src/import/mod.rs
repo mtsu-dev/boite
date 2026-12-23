@@ -21,6 +21,7 @@ mod messages;
 mod mochi;
 mod next;
 mod older;
+mod plugins;
 mod rows;
 mod servers;
 mod starting;
@@ -142,6 +143,7 @@ impl Old {
             old.gone()?;
         }
         old.machine()?;
+        old.plugins()?;
         if mode != Mode::Trial {
             old.group()?;
         }

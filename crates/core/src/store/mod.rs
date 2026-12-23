@@ -32,10 +32,12 @@ use std::{
 /// lives on this core, none of them changes any more: a new shape is one more file at the end, an `include_str!` each,
 /// as `scripts/ci/core-kind.ts` counts them.
 const STEPS: &[&str] = &[
+    // One a line, which they also count on.
     include_str!("schema.sql"),
     include_str!("wakers.sql"),
     include_str!("shelved.sql"),
     include_str!("names.sql"),
+    include_str!("panel_apps.sql"),
     include_str!("natives.sql"),
 ];
 /// The version of the journal this program reads and writes.

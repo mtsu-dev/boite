@@ -97,11 +97,17 @@ fn checked(asked: LocalAgent) -> Result<LocalAgent> {
     }
     let is_name = |name: &str| {
         !name.starts_with(|first: char| first.is_ascii_digit())
-            && !name.is_empty()
+            // An object of a script loses it.
+            && !["", "__proto__"].contains(&name)
             && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
     };
     if let Some(name) = env.keys().find(|name| !is_name(name)) {
-        return invalid(&format!("env.{name}"), "a name of letters, digits and _, which does not start with a digit");
+        let (field, expected) =
+            (format!("env.{name}"), "a name of letters, digits and _, which does not start with a digit");
+        return Err(Error::Wrong(
+            format!("{field}: expected {expected}"),
+            json!({ "field": field, "expected": expected }),
+        ));
     }
     if let Some((name, _)) = env.iter().find(|(_, value)| value.is_empty() || value.contains('\0')) {
         return invalid(&format!("env.{name}"), "a text that is not empty");

@@ -207,8 +207,9 @@ async fn a_worktree_comes_back_for_the_next_turn_or_a_person_chooses() {
     let gone = row.folder_gone.unwrap();
     assert_eq!((gone.path, gone.turn_id, gone.worktree), (thread.cwd.clone(), None, true));
 
-    let recover = |action: &str| json!({ "threadId": thread.id, "action": action });
-    core.refused::<worktrees::RecoverFolder>(recover("check")).await;
+    let recover = |action: &str| json!({ "threadId": thread.id, "action": action, "projectId": thread.project_id });
+    let still = core.ask::<worktrees::RecoverFolder>(recover("check")).await.read().unwrap();
+    assert!(still.folder_gone.is_some(), "it waits for as long as nothing is there");
     let row = core.ask::<worktrees::RecoverFolder>(recover("folder")).await.read().unwrap();
     assert_eq!((Path::new(&row.cwd), row.folder_gone), (&*path, None));
     assert_eq!(core.turn(thread.id, "here now").await.status, TurnStatus::Done);
