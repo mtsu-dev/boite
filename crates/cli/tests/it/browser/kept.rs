@@ -5,6 +5,7 @@ use crate::core::{Core, Folder};
 use api::{browser::Status, threads::ThreadParams};
 use base64::prelude::{BASE64_STANDARD, Engine};
 use serde_json::Value;
+use std::time::{Duration, Instant};
 
 const STOCK: &str = "await page.open(args[0] + '/' + args[1])\nconst said = await page.get('text', 'h1')\n\
                      if (said !== 'Second') throw new Error('no stock line: ' + said)\nreturn said";
@@ -83,6 +84,29 @@ async fn a_video_of_a_tab_is_saved_where_the_agent_works() {
     // The core keeps nothing of it.
     let again = typed.run(&["recording-stop"], "").await.unwrap_err();
     assert!(again.contains("no browser recording has started in this tab"), "{again}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_tab_behind_another_one_is_pictured_as_soon() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let (site, typed) = (serve(), Typed { folder: &folder, thread: core.thread(&folder).await.id });
+    let mut tabs = vec![];
+    for page in ["form", "second"] {
+        typed.say(&["tab", "new", &format!("{site}/{page}")]).await;
+        let status = core.call::<Status>(ThreadParams { thread_id: typed.thread }).await;
+        tabs.extend(status.tabs.into_iter().find(|tab| tab.active).map(|tab| tab.tab_id));
+    }
+    let began = Instant::now();
+    for (shot, tab) in tabs.iter().cycle().take(6).enumerate() {
+        typed.say(&["screenshot", &format!("{shot}.png"), "--tab", tab]).await;
+    }
+    typed.say(&["recording-start", "--tab", &tabs[0]]).await;
+    typed.say(&["wait", "600", "--tab", &tabs[0]]).await;
+    typed.say(&["recording-stop", "--tab", &tabs[0]]).await;
+    // One that waits takes 30 s.
+    assert!(began.elapsed() < Duration::from_secs(25), "{:?}", began.elapsed());
     core.stop().await;
 }
 

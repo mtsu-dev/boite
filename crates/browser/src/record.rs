@@ -88,6 +88,7 @@ impl Take {
         room.run::<Value>(SCRIPT).await?;
         let kind = encoder(&room, codec, machine).await?;
         let picture = json!({ "format": "jpeg", "quality": 80, "captureBeyondViewport": false });
+        tab.raise().await?;
         let first: Value = tab.session.ask("Page.captureScreenshot", picture).await?;
         let metrics: Value = tab.session.ask("Page.getLayoutMetrics", json!({})).await?;
         let side = |name: &str| metrics["cssVisualViewport"][name].as_f64().unwrap_or_default().round();

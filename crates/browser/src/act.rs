@@ -270,6 +270,7 @@ impl Tab {
         let taken = async |asked| self.session.ask::<Taken>("Page.captureScreenshot", asked).await;
         let main = self.main();
         let view: View = main.call("view", &[]).await?;
+        self.raise().await?;
         let Taken { data: mut base64 } = taken(json!({ "format": "png", "captureBeyondViewport": false })).await?;
         if view.scale != 1.0 && !self.is_hosted {
             // Chrome draws what is behind a translucent box wrong when it makes the picture smaller itself.
