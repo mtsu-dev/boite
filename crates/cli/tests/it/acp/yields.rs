@@ -2,8 +2,16 @@
 //! answered yet is not lost.
 
 use super::fakes::Scene;
-use crate::core::soon;
-use api::turns::{Finished, TurnStatus};
+use crate::{
+    core::{PIXEL, soon},
+    drafts::{keep, key, waiting},
+};
+use api::{
+    composer::{self, Section},
+    threads::ThreadStatus,
+    turns::{Finished, TurnStatus},
+};
+use serde_json::json;
 
 #[tokio::test]
 async fn a_prompt_that_takes_no_words_ends_for_the_message_that_waits() {
@@ -56,4 +64,26 @@ async fn a_queue_paused_while_a_prompt_gives_way_keeps_both_requests() {
         assert!(last.contains("now"), "{last}");
         scene.core.stop().await;
     }
+}
+
+/// It says so before it takes the place of what runs, which goes on.
+#[tokio::test]
+async fn a_picture_for_an_agent_that_takes_none_stops_nothing() {
+    let mut scene = Scene::open().await;
+    let slow = scene.core.prompt(scene.thread, "slow step").await;
+    scene.core.writes().await;
+    let picture = json!({ "kind": "image", "mimeType": "image/png", "data": PIXEL, "name": "door.png" });
+    let picture = keep(&scene.core, serde_json::from_value(picture).unwrap()).await;
+    scene.waits(json!([{ "id": "next", "text": "Look", "attachments": [picture] }]), false).await;
+    scene.step().await;
+    let input = key(Section::Inputs, scene.thread);
+    soon("it says why it stays", async || {
+        let record = scene.core.call::<composer::Get>(input.clone()).await;
+        waiting(&record).1.is_some_and(|why| why.ends_with("takes no images"))
+    })
+    .await;
+    assert_eq!(scene.count("session/cancel"), 0, "the turn goes on");
+    assert_eq!(scene.core.row(scene.thread).await.status, ThreadStatus::Running);
+    scene.core.stop_turn(&slow).await;
+    scene.core.stop().await;
 }

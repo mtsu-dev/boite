@@ -104,9 +104,13 @@ impl Scene {
 
     /// Writes `now` behind the prompt that runs.
     pub async fn queue(&self, paused: bool) {
+        self.waits(json!([{ "id": "next", "text": "now", "attachments": [] }]), paused).await;
+    }
+
+    /// The prompts that wait are these.
+    pub async fn waits(&self, queued: Value, paused: bool) {
         let key = json!({ "section": "inputs", "id": self.thread });
         let revision = self.core.ask::<composer::Get>(key).await.revision;
-        let queued = json!([{ "id": "next", "text": "now", "attachments": [] }]);
         let input = json!({ "text": "", "attachments": [], "queued": queued, "paused": paused });
         let put = json!({ "section": "inputs", "id": self.thread, "expectedRevision": revision, "value": { "input": input } });
         assert!(self.core.ask::<composer::Put>(put).await.accepted);

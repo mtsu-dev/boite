@@ -16,7 +16,7 @@ use api::{
     accounts::{Account, AccountStatus},
     activity::{SetActivityParams, Typed},
     composer::{Choice, Input, Key, Queued, Request, Section, Value},
-    messages::{Attachment, SentFrom},
+    messages::{Attachment, Kind, SentFrom},
     projects::Project,
     threads::{Thread, ThreadStatus},
     turns::{Execution, RecoveryKind, RetryKind, StartParams, Turn, TurnStatus},
@@ -250,13 +250,19 @@ pub fn join(tx: &mut Tx, turn: TurnId) -> Result<()> {
 }
 
 /// Whether the first prompts wait for the end of a turn, and could be told once it is over. One that could not says so
-/// at once, and the turn goes on.
-pub fn is_due(tx: &mut Tx, turn: TurnId) -> Result<bool> {
+/// at once, and the turn goes on. `sees`: the agent of the turn takes pictures.
+pub fn is_due(tx: &mut Tx, turn: TurnId, sees: bool) -> Result<bool> {
     let turn = tx.get::<Turn>(turn)?;
     let mut record = find(tx, key_of(turn.thread_id))?;
     let is_asked = tx.get::<Thread>(turn.thread_id)?.status != ThreadStatus::Running;
     let Some(first) = head(record.value.as_ref()).filter(|_| !is_asked) else { return Ok(false) };
-    let mut why = turns::refusal(tx, turn.thread_id, choice(first), &attached(tx, &first.attachments)?)?;
+    let files = attached(tx, &first.attachments)?;
+    let mut why = turns::refusal(tx, turn.thread_id, choice(first), &files)?;
+    let on = &turn.execution;
+    let is_same = choice(first).is_none_or(|choice| choice.account_id == on.account_id);
+    if why.is_none() && !sees && is_same && files.iter().any(|file| file.kind == Kind::Image) {
+        why = Some(format!("{} takes no images", tx.app.providers.get(&on.provider_id)?.name));
+    }
     let cwd = PathBuf::from(tx.get::<Thread>(turn.thread_id)?.cwd);
     if why.is_none() && !cwd.is_dir() {
         why = Some(files::gone(turn.thread_id, &cwd).problem().message);
