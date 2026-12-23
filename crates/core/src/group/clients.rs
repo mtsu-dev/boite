@@ -5,7 +5,7 @@
 //! minute, at one address and once, which the other machine makes a token of its own from.
 
 use super::{
-    change, ensure, for_owner, join, required, roster,
+    begin, change, ensure, for_owner, is_entering, join, required, roster,
     roster::{self as list, Admission, Device, Paired as Listed, Roster},
     tickets::{for_keys, ticket},
     view::show,
@@ -28,17 +28,19 @@ use api::{
     },
 };
 use serde_json::json;
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 /// How far the clock of a device may be off.
 const SKEW: Duration = Duration::from_secs(2 * 60);
 
 pub fn routes(routes: &mut Routes) {
-    routes.write::<AddDevice>(|tx, _| {
-        ensure(tx)?;
-        let Link { url, expires_at, .. } = devices::link(tx, PairParams { role: Role::Device })?;
-        let invite = join::invite(tx)?.invite.replace(':', "%3A");
-        Ok(DeviceLink { url: format!("{url}#{}{invite}", join::IN_LINK), expires_at })
+    routes.call::<AddDevice, _>(|ctx, _| {
+        begin(ctx, |tx| {
+            ensure(tx)?;
+            let Link { url, expires_at, .. } = devices::link(tx, PairParams { role: Role::Device })?;
+            let invite = join::invite(tx)?.invite.replace(':', "%3A");
+            Ok(DeviceLink { url: format!("{url}#{}{invite}", join::IN_LINK), expires_at })
+        })
     });
     routes.write::<CancelDevice>(cancel);
     routes.write::<RevokeDevice>(revoke);
@@ -133,7 +135,7 @@ pub fn sign_in(app: &'static App, id: &str, at: Time, nonce: &str, sig: &str, cl
     let own = &app.keys.id;
     let soon = "This machine has not heard of this device yet. Its group tells it within seconds.";
     let Some(roster) = app.read(|view| roster(view))? else {
-        if Arc::strong_count(&app.group.entering) > 1 {
+        if is_entering(app) {
             return Err(Error::Unavailable(soon.into()));
         }
         // It keeps its key: another group that has this machine may know it.

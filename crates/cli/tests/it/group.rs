@@ -300,9 +300,12 @@ async fn a_device_was_last_here_when_it_left_and_never_comes_back_once_removed()
     let here = seen(&core).await;
     assert_eq!((here.online, here.added_at.is_some()), (Some(true), true));
     drop(client);
-    soon("it is gone", async || seen(&core).await.online == Some(false)).await;
-    let gone = seen(&core).await;
-    assert!(gone.last_seen_at > here.last_seen_at && gone.added_at == here.added_at, "{here:?} {gone:?}");
+    soon("it left just now", async || {
+        let gone = seen(&core).await;
+        gone.online == Some(false) && gone.last_seen_at > here.last_seen_at
+    })
+    .await;
+    assert_eq!(seen(&core).await.added_at, here.added_at);
     Client::open(&core.url, &phone.proof(&own, Time::now())).await.unwrap();
 
     // The link is still good for another device.

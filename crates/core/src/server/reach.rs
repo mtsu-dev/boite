@@ -28,11 +28,12 @@ use tokio::{
     net::{TcpListener, lookup_host},
     sync::{Notify, watch},
     task::{JoinHandle, JoinSet},
-    time::sleep,
+    time::{sleep, timeout},
 };
 
 /// How long to wait after something the system refused.
 const BREATH: Duration = Duration::from_secs(1);
+const SLOW: Duration = Duration::from_secs(3);
 /// How long what the firewall and the tailnet said is good for.
 const AGAIN: Duration = Duration::from_mins(2);
 
@@ -94,6 +95,8 @@ pub struct Reach {
     pub asked: Notify,
     pub gate: Gate,
     pub contacts: watch::Sender<Near>,
+    /// Whether the doors are as a group needs them.
+    grouped: watch::Sender<bool>,
     /// The addresses that are open now, the one to give to a phone first.
     open: Mutex<Vec<(Ipv4Addr, Leads)>>,
     /// What the tailnet calls this machine at an address.
@@ -103,6 +106,17 @@ pub struct Reach {
 }
 
 impl Reach {
+    /// Waits until the doors of a group are open. A network that is slow to say what it has keeps nobody.
+    pub async fn opened(&self) {
+        self.asked.notify_one();
+        let mut grouped = self.grouped.subscribe();
+        let _ = timeout(SLOW, grouped.wait_for(|is_grouped| *is_grouped)).await;
+    }
+
+    pub fn is_grouped(&self) -> bool {
+        *self.grouped.borrow()
+    }
+
     pub fn address(&self) -> Option<Ipv4Addr> {
         self.open.lock().first().map(|(address, _)| *address)
     }
@@ -174,7 +188,10 @@ pub async fn follow(server: &'static Server, is_told: bool) {
     let app = server.app;
     let mut network = match IfWatcher::new() {
         Ok(network) => network,
-        Err(error) => return log!("network: its addresses cannot be read: {error}"),
+        Err(error) => {
+            app.reach.grouped.send_replace(true);
+            return log!("network: its addresses cannot be read: {error}");
+        }
     };
     let mut doors = Doors { server, open: BTreeMap::new(), refused: BTreeSet::new() };
     app.reach.contacts.send_modify(|near| near.is_told = is_told);
@@ -186,7 +203,8 @@ pub async fn follow(server: &'static Server, is_told: bool) {
         while network.next().now_or_never().flatten().is_some_and(|change| change.is_ok()) {}
         let addresses: BTreeSet<IpAddr> =
             network.iter().map(|net| net.addr()).filter(|address| !address.is_loopback()).collect();
-        let is_group = group::is_in(app) && !policy::forbids(Rule::NetworkGroups);
+        let is_grouped = group::is_in(app) || group::is_entering(app);
+        let is_group = is_grouped && !policy::forbids(Rule::NetworkGroups);
         let mut open = wanted(app, only, is_group);
         if only.is_none() {
             let near = near(app).await;
@@ -214,6 +232,7 @@ pub async fn follow(server: &'static Server, is_told: bool) {
                 asked.spawn(ask(app));
             }
         }
+        app.reach.grouped.send_replace(is_grouped);
         group::moved(app);
         tokio::select! {
             Some(change) = network.next() => {

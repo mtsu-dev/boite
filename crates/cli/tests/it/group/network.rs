@@ -1,6 +1,6 @@
 //! Where the machines of a group find one another, and how often one may ask something of another.
 
-use super::{AsItIs, join, until};
+use super::{AsItIs, join};
 use crate::{
     core::{Core, Folder, soon},
     devices::{Phone, refusal},
@@ -8,7 +8,7 @@ use crate::{
 use api::{
     Empty, code,
     core::Hello,
-    group::{Create, GetTicket, Invite, Join, JoinParams, Leave, MachineParams, NameParams, TicketParams, Updated},
+    group::{Create, GetTicket, Invite, Join, JoinParams, Leave, MachineParams, NameParams, TicketParams},
     talk::{Check, ListContacts},
     threads::ThreadParams,
 };
@@ -34,12 +34,11 @@ fn answers(url: &str) -> bool {
 #[tokio::test]
 async fn a_group_opens_the_network_of_the_home_for_as_long_as_it_lasts() {
     let folder = Folder::new();
-    let mut core = Core::start(&folder).await;
+    let core = Core::start(&folder).await;
     let Some(home) = at_home(&core) else { return };
     assert!(!answers(&home));
-    core.call::<Create>(NameParams { name: "Home".into() }).await;
-    until(&mut core, |group| group.as_ref().unwrap().cores[0].addresses.contains(&home)).await;
-    assert!(answers(&home));
+    let group = core.call::<Create>(NameParams { name: "Home".into() }).await;
+    assert!(group.cores[0].addresses.contains(&home) && answers(&home), "the others hear it first: {group:?}");
     core.call::<Leave>(Empty {}).await;
     soon("the network is closed", async || !answers(&home)).await;
     core.stop().await;
@@ -127,27 +126,13 @@ async fn a_ticket_counts_once_even_after_a_restart() {
     let folders = [Folder::new(), Folder::new()];
     let [mut host, mut guest] = [Core::start(&folders[0]).await, Core::start(&folders[1]).await];
     let (_, guest_id) = join(&mut host, &mut guest).await;
-    // Until the addresses of a machine that just joined are settled, the ticket may be for one that it gives no more.
-    let hello = loop {
-        let ticket = host.call::<GetTicket>(TicketParams { core_id: guest_id.clone(), url: None }).await;
-        let hello = Hello { ticket: Some(ticket.ticket), ..Phone::new().offer("") };
-        let hello = Hello { grant: None, device: None, nonce: None, ..hello };
-        match Client::open(&guest.url, &hello).await {
-            Ok(_) => break hello,
-            Err(why) => assert!(why.to_string().contains("an address this machine does not give"), "{why}"),
-        }
-        host.hear::<Updated>(|_| true).await;
-    };
+    let ticket = host.call::<GetTicket>(TicketParams { core_id: guest_id, url: None }).await.ticket;
+    let hello = Hello { ticket: Some(ticket), ..Phone::new().offer("") };
+    let hello = Hello { grant: None, device: None, nonce: None, ..hello };
+    Client::open(&guest.url, &hello).await.unwrap();
     let port = guest.url.rsplit(':').next().unwrap().to_string();
     guest.crash().await;
-    let mut guest = Core::start_as(&folders[1], &["--port", &port], []).await;
-    // It gives the address of the home again once it listens there.
-    let why = loop {
-        let why = refusal(&guest, &hello).await;
-        if !why.message.contains("an address this machine does not give") {
-            break why;
-        }
-        guest.hear::<Updated>(|_| true).await;
-    };
+    let guest = Core::start_as(&folders[1], &["--port", &port], []).await;
+    let why = refusal(&guest, &hello).await;
     assert_eq!((why.code, why.message.contains("was already used")), (code::UNAUTHORIZED, true), "{why:?}");
 }

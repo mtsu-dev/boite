@@ -173,6 +173,10 @@ one takes over from, so its words and its signed texts change in neither.
   nothing is left. A machine that does not answer is visited less and less, and
   at once when it says something. A group that agrees has no row and does
   nothing.
+- A machine opens its doors for a group before it says a word there
+  (`group::Entering`, `server/reach.rs`), and says nothing new of itself until
+  they are open: what it says is where the others look for it, and it refuses a
+  ticket for any other address.
 - A device with a key is in the list and signs in anywhere. One with a token gets
   a ticket from its machine for another one, good once and for a minute.
 - `server/relay.rs` takes a client to a machine it does not reach: it reads the

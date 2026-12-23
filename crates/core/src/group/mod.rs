@@ -62,7 +62,7 @@ use serde_json::json;
 use std::{
     collections::{BTreeMap, HashMap},
     env,
-    sync::Arc,
+    sync::atomic::{AtomicUsize, Ordering::Relaxed},
     time::Duration,
 };
 use tokio::{sync::watch, time::timeout};
@@ -82,11 +82,40 @@ pub struct Live {
     invited: Mutex<HashMap<String, join::Invited>>,
     /// How many machines came with an invitation.
     came: Mutex<Quota>,
-    /// Held by whatever is taking this machine into a group.
-    entering: Arc<()>,
+    /// How many are taking this machine into a group.
+    entering: AtomicUsize,
     carriers: Carriers,
     /// Rung when a machine or a device may have been sent away.
     changed: watch::Sender<()>,
+}
+
+/// Whatever takes this machine into a group holds one. The doors of a group are open meanwhile, for what the others hear
+/// first of a machine is where they find it.
+struct Entering(&'static App);
+
+impl Entering {
+    fn new(app: &'static App) -> Self {
+        app.group.entering.fetch_add(1, Relaxed);
+        Self(app)
+    }
+}
+
+impl Drop for Entering {
+    fn drop(&mut self) {
+        self.0.group.entering.fetch_sub(1, Relaxed);
+        self.0.reach.asked.notify_one();
+    }
+}
+
+pub fn is_entering(app: &App) -> bool {
+    app.group.entering.load(Relaxed) > 0
+}
+
+/// Does what starts a group where there is none.
+async fn begin<T>(ctx: Ctx, write: impl FnOnce(&mut Tx) -> Result<T>) -> Result<T> {
+    let _entering = Entering::new(ctx.app);
+    ctx.app.reach.opened().await;
+    ctx.app.write_for(ctx.caller, Some(ctx.client), write)
 }
 
 pub fn routes(routes: &mut Routes) {
@@ -94,13 +123,15 @@ pub fn routes(routes: &mut Routes) {
         let device = devices::own(view, view.caller).ok().and_then(|paired| paired.device().map(str::to_string));
         roster(view)?.map(|roster| shown(view, &roster, device)).transpose()
     });
-    routes.write::<Create>(|tx, NameParams { name }| {
-        let name = group_name(&name)?;
-        if let Some(Roster { name, .. }) = roster(tx)? {
-            refuse!("This machine already belongs to the group {name}. Leave it before starting another.");
-        }
-        let roster = create(tx, name)?;
-        for_owner(tx, &roster)
+    routes.call::<Create, _>(|ctx, NameParams { name }| {
+        begin(ctx, move |tx| {
+            let name = group_name(&name)?;
+            if let Some(Roster { name, .. }) = roster(tx)? {
+                refuse!("This machine already belongs to the group {name}. Leave it before starting another.");
+            }
+            let roster = create(tx, name)?;
+            for_owner(tx, &roster)
+        })
     });
     routes.write::<Rename>(|tx, NameParams { name }| {
         let name = group_name(&name)?;
@@ -121,7 +152,7 @@ pub fn routes(routes: &mut Routes) {
         entrust(tx, core_id, |roster| (&mut roster.bots_home, &mut roster.bots_home_rev))
     });
     routes.call::<Leave, _>(leave);
-    routes.write::<Invite>(|tx, _| join::invite(tx));
+    routes.call::<Invite, _>(|ctx, _| begin(ctx, join::invite));
     routes.call::<Join, _>(join::enter);
     clients::routes(routes);
     links::routes(routes);
@@ -255,8 +286,12 @@ fn card(db: &Db, app: &App) -> Result<Card> {
     Ok(Card { core_id, name, public_key, sealed: keys.sealed_public.clone(), box_sig, addresses, os })
 }
 
-/// Puts what this machine says of itself in the list, where another one may have an older word on it.
+/// Puts what this machine says of itself in the list, where another one may have an older word on it. As long as it does
+/// not listen everywhere yet, what it said before stands.
 fn speak(tx: &Tx, roster: &mut Roster) -> Result<()> {
+    if !tx.app.reach.is_grouped() {
+        return Ok(());
+    }
     let (card, rev) = (card(tx, tx.app)?, roster.next());
     if let Some(own) = roster.cores.get_mut(&card.core_id).filter(|own| own.card != card) {
         (own.card, own.rev) = (card, rev);

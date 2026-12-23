@@ -5,6 +5,7 @@
 //! invitation gets nowhere, and one that listened to the answer reads nothing.
 
 use super::{
+    Entering,
     ask::{LIMIT, PEER, first, is_sealed, named, read, sealed, send, whole_body},
     card, ensure, for_owner, keep, roster, roster as list,
     roster::{Admission, Card, Device, Member, Roster},
@@ -144,7 +145,7 @@ pub async fn enter(Ctx { app, .. }: Ctx, JoinParams { invite: text }: JoinParams
         mine => Ok(mine),
     };
     // A device that knocks meanwhile is told to come back: soon this machine knows it.
-    let _entering = app.group.entering.clone();
+    let _entering = Entering::new(app);
     let before = app.read(|view| alone(roster(view)?))?;
     let Some(invite) = Invite::read(&text) else {
         let expected = "an invitation that starts with boite-group:, or the whole link for a computer";
@@ -157,6 +158,7 @@ pub async fn enter(Ctx { app, .. }: Ctx, JoinParams { invite: text }: JoinParams
     if let Some(before) = before.as_ref().filter(|before| before.id == invite.g) {
         refuse!({ "field": "invite" }, "This machine already belongs to the group {}.", before.name);
     }
+    app.reach.opened().await;
     let card = app.read(|view| card(view, view.app))?;
     let theirs = match present(app, &invite, card).await {
         Ok(Reply { roster: Some(theirs), error: None, .. }) => theirs,
