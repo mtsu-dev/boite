@@ -13,12 +13,31 @@ export interface RestartCut { childId: string; turnId: string }
 export const RESTART_REQUEST = 'restart_';
 /** What the request id of a usage limit resume starts with, the turn it resumes after it (`ResumePlanner`). */
 export const LIMIT_RESUME_REQUEST = 'limit-resume_';
+/** What the request id of a resume after a crash or an error starts with, the turn it carries on after it (`ResumePlanner`). */
+export const CARRY_ON_REQUEST = 'auto-continue_';
 /**
- * A receipt `r` of a continuation Boite admitted by itself, a restart's or a
- * usage limit resume's, as SQL: its queued turn stays a Stop target by exact
- * id and goes on after a restart even when no queue holds it.
+ * A receipt `r` of a continuation Boite admitted by itself, after a restart, a
+ * usage limit, a crash or an error, as SQL: its queued turn stays a Stop
+ * target by exact id and goes on after a restart even when no queue holds it.
  */
-export const ADMITTED_RESUME_RECEIPT = `(instr(r.request_id, '${RESTART_REQUEST}') = 1 OR instr(r.request_id, '${LIMIT_RESUME_REQUEST}') = 1)`;
+export const ADMITTED_RESUME_RECEIPT = `(${[RESTART_REQUEST, LIMIT_RESUME_REQUEST, CARRY_ON_REQUEST].map(prefix => `instr(r.request_id, '${prefix}') = 1`).join(' OR ')})`;
+
+/** How many continuations back a turn is followed to the one the first of them took up. */
+const SOURCE_DEPTH = 16;
+
+/** The turn Boite took up first, when `turn` is its continuation after a restart, a crash, an error or a usage limit, back through their receipts; else `turn` itself. */
+export function resumeOrigin(core: Core, turn: Turn): Turn {
+  let origin = turn;
+  for (let depth = 0; depth < SOURCE_DEPTH && origin.execution?.operation === 'resume'; depth += 1) {
+    const receipt = core.journal.db.query(`SELECT r.request_id FROM turn_requests r WHERE r.thread_id = ? AND r.turn_id = ? AND ${ADMITTED_RESUME_RECEIPT}`)
+      .get(origin.threadId, origin.id) as { request_id: string } | null;
+    // Each of these prefixes ends at its only underscore.
+    const source = receipt && core.journal.getTurn(receipt.request_id.slice(receipt.request_id.indexOf('_') + 1));
+    if (source?.threadId !== turn.threadId) break;
+    origin = source;
+  }
+  return origin;
+}
 
 export function restartCuts(core: Core): RestartCut[] {
   return (core.journal.getSetting(RESTART_CUT) as RestartCut[] | undefined) ?? [];

@@ -79,7 +79,7 @@ test('the same ask on two machines lists each copy and folds a long text behind 
   one<HTMLButtonElement>('activity-contact-copies-fold')!.click(); flushSync();
   const copies = [...document.querySelectorAll<HTMLElement>('[data-testid=activity-contact-copy]')];
   expect(copies.map(copy => copy.querySelector('.from')?.textContent)).toEqual(['Fix the login redirect in website', 'Fix the login redirect in website']);
-  expect(copies.map(copy => copy.querySelector('.machine-place')?.textContent).sort()).toEqual(['on Builder', 'on Studio']);
+  expect(copies.map(copy => copy.querySelector('.machine-place')?.textContent).sort()).toEqual(['Builder', 'Studio']);
   // Past four lines, the text folds to its first four and Show all opens it in place.
   const toggle = one<HTMLButtonElement>('clamp-text-toggle')!;
   expect([toggle.textContent?.trim(), toggle.getAttribute('aria-expanded')]).toEqual(['Show all', 'false']);
@@ -95,7 +95,7 @@ test('one request sent twice reads as one request: "Chris asks for a project", "
   expect(one('activity-contact')!.dataset.count).toBe('2');
   // The title says one request, never a count of requests; the count is how many times it was sent.
   expect(one('activity-contact-open')!.textContent).toBe('Chris asks for a project');
-  expect(one('activity-contact-copies-fold')!.textContent).toMatch(/^Sent 2 times: on (Studio|Builder) /);
+  expect(one('activity-contact-copies-fold')!.textContent).toMatch(/^Sent 2 times: (Studio|Builder) · /);
   // One verb each, as for a single ask.
   const accept = one<HTMLButtonElement>('activity-accept-creq-pending')!;
   expect([one('activity-refuse-creq-pending')!.textContent, accept.textContent]).toEqual(['Refuse', 'Accept']);
@@ -119,9 +119,9 @@ test('identical copies fold into one quiet line under the text, where and when e
   await draw('Studio', 'Builder');
   const fold = one<HTMLButtonElement>('activity-contact-copies-fold')!;
   // One line after the text, in words: how many, then each copy's machine and time; no sub-rows yet.
-  expect(fold.textContent).toMatch(/^Sent 2 times: on (Studio|Builder) [^,]+, on (Studio|Builder) [^,]+$/);
-  expect(fold.textContent).toContain('on Studio');
-  expect(fold.textContent).toContain('on Builder');
+  expect(fold.textContent).toMatch(/^Sent 2 times: (Studio|Builder) · [^,]+, (Studio|Builder) · [^,]+$/);
+  expect(fold.textContent).toContain('Studio');
+  expect(fold.textContent).toContain('Builder');
   expect(one('activity-contact-text')!.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect([fold.getAttribute('aria-expanded'), one('activity-contact-copies')]).toEqual(['false', null]);
   fold.click(); flushSync();

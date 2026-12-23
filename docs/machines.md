@@ -76,7 +76,7 @@ or when the network is public and must be marked private in Windows settings.
   such as Answer or Allow or deny, with the question or command when it is
   known; Running holds the work agents do on their own. A new conversation's
   project picker lists every connected machine.
-- Each settings page that belongs to one machine has a machine picker on top
+- Each settings page that belongs to one machine has a machine picker in its header
   once there is more than one machine to pick. It opens on the computer you
   are on, or the main machine in a browser or on a phone, whatever machine the
   open conversation runs on. A shortcut from a project's menu or an agent's

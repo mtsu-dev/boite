@@ -32,6 +32,8 @@ export const RESUME_TEXT = {
   },
   /** Background work the agent waited on ended without waking it; the prompt names the work. */
   background: { label: 'Resumed after background work was interrupted' },
+  /** The wake an agent scheduled for itself (`threads/scheduled-wakes.ts`): the one opening here in the agent's words. */
+  wake: { label: 'Scheduled wake' },
   /** A restart the owner asked for cut the turn (`threads/handoff.ts`, `delegation/restart.ts`). */
   handoff: {
     prompt: 'Boite restarted during the previous turn. Verify interrupted commands and resume where you stopped.',

@@ -2,7 +2,7 @@
   import { threadWait } from '../../lib/background';
   import type { Component } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
-  import { Bot, Brain, FilePen, FileText, Globe, Hourglass, Layers, MessageCircleQuestionMark, Moon, PenLine, Play, Plus, RotateCw, Search, SquareTerminal, TriangleAlert, Wrench } from '@lucide/svelte';
+  import { Bot, Brain, FilePen, FileText, Globe, Hourglass, Layers, MessageCircleQuestionMark, Moon, PenLine, Play, RotateCw, Search, SquareTerminal, TriangleAlert, Wrench } from '@lucide/svelte';
   import type { AgentStatus, ThreadSummary } from '@boite/contracts';
   import { agentMenuItems, pickAgentAction, saveAgent } from '../../lib/agent-menu';
   import { hasConversation } from '../../lib/agent-new-session';
@@ -14,6 +14,7 @@
   import { strings } from '../../lib/strings';
   import { workspace, type Machine } from '../../lib/workspace.svelte';
   import RailFrame from '../RailFrame.svelte';
+  import EmptyState from '../EmptyState.svelte';
   import AgentAvatar from './AgentAvatar.svelte';
   import { avatarLit } from '../../lib/avatar-lit';
   import AgentRow from './AgentRow.svelte';
@@ -187,15 +188,16 @@
       {/each}
     </section>
   {/if}
-  <!-- A phone shows no card beside the list: an empty list says so here, with its one action, as the card does on a desktop. -->
+  <!-- A phone shows no card beside the list: an empty list says so here, in the card's own drawing (AgentsPage.svelte). -->
   {#if !needle && !rows.length}
     {#if lists.length && lists.every(list => list.view.snapshot)}
-      <div class="agent-empty rail-empty" data-testid="agents-rail-empty">
-        <p class="rail-empty-line">{labels.noAgents}</p>
-        <p>{labels.welcomeHint}</p>
-        {#if view.store.owner}<button type="button" class="small" onclick={oncreate} data-testid="agents-rail-first"><Plus size={14} /><span class="ui-label">{labels.createAgent}</span></button>
-        {:else}<p data-testid="agents-guest">{labels.onComputer}</p>{/if}
-      </div>
+      <EmptyState line={labels.noAgents} testid="agents-rail-empty">
+        {#snippet action()}
+          <p>{labels.welcomeHint}</p>
+          {#if view.store.owner}<button type="button" class="primary" onclick={oncreate} data-testid="agents-rail-first"><span class="ui-label">{labels.createAgent}</span></button>
+          {:else}<p data-testid="agents-guest">{labels.onComputer}</p>{/if}
+        {/snippet}
+      </EmptyState>
     {:else if lists.some(list => !list.view.snapshot && list.view.loadError)}
       <p class="agent-empty" data-testid="agents-rail-offline">{labels.offline}</p>
     {/if}

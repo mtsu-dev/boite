@@ -24,7 +24,7 @@ test('each subscription has its own name, limits, error and expansion beside the
   expect(rows[0]!.textContent).not.toContain('unavailable');
   expect(rows[0]!.querySelector('[data-testid=quota-credits]')!.textContent).toContain('42 credits');
   expect(rows[1]!.querySelector('[data-testid=quota-credits]')).toBeNull();
-  expect(rows[1]!.querySelector('.meters')!.classList.contains('stale')).toBe(true);
+  expect(rows[1]!.querySelector('.meters [role=meter]')!.classList.contains('stale')).toBe(true);
   rows[0]!.querySelector<HTMLButtonElement>('button')!.click(); flushSync();
   expect(document.querySelectorAll('.details')).toHaveLength(1);
   expect(rows[0]!.querySelector('.details')!.textContent).toContain('90% left');
@@ -102,7 +102,7 @@ test('the headline and reset come from the primary window, weekly first unless D
   flushSync();
   const article = () => document.querySelector<HTMLElement>('[data-testid="quota-provider"]')!;
   expect(article().querySelector('.amount')!.textContent).toBe('69% left');
-  expect(article().querySelector('.mini-window.lead')!.getAttribute('title')).toContain('69%');
+  expect(article().querySelector('.meters .window.lead')!.getAttribute('title')).toContain('69%');
   expect(article().querySelector('.caption.reset')!.textContent).toBe(quotaResetTime(later));
   unmount(component);
   document.body.innerHTML = '';
@@ -110,7 +110,7 @@ test('the headline and reset come from the primary window, weekly first unless D
   component = mount(QuotaOverview, { target: document.body, props: { rows: [flagged], connect: () => {} } });
   flushSync();
   expect(article().querySelector('.amount')!.textContent).toBe('49% left');
-  expect(article().querySelectorAll('.mini-window')).toHaveLength(2);
+  expect(article().querySelectorAll('.meters .window')).toHaveLength(2);
   expect(article().querySelector('.caption.reset')!.textContent).toBe(quotaResetTime(soon));
   unmount(component);
   document.body.innerHTML = '';

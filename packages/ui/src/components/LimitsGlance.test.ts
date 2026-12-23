@@ -212,14 +212,14 @@ test('gateway bars stay fresh on cooldown and dim after a read error, even when 
   glance(store).click();
   await settle();
   const provider = document.querySelector('[data-testid="quota-provider"]')!;
-  expect(provider.querySelector('.meters.stale')).toBeNull();
+  expect(provider.querySelector('.meters .stale')).toBeNull();
   expect(provider.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('80');
   expect(provider.querySelector('[role="status"]')).toBeNull();
 
   row = { ...fresh, status: 'unavailable', error: 'Quota read timed out' };
   document.querySelector<HTMLButtonElement>('[data-testid="limits-glance-refresh"]')!.click();
   await settle();
-  expect(provider.querySelector('.meters.stale [role="meter"]')).not.toBeNull();
+  expect(provider.querySelector('.meters [role="meter"].stale')).not.toBeNull();
   expect(provider.querySelector('[role="status"]')!.textContent).toBe(row.error);
   provider.querySelector<HTMLButtonElement>('.summary')!.click();
   await settle();

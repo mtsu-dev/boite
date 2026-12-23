@@ -78,11 +78,11 @@ test('durations, sizes, effort levels and quota windows follow the language the 
     expect(levelName({ id: 'xhigh', label: 'Extra high' })).toBe('Très élevé');
     // A level the app has no word for keeps the provider's.
     expect(levelName({ id: 'turbo', label: 'Turbo' })).toBe('Turbo');
-    expect(quotaWindowName('Weekly')).toBe('Hebdomadaire');
+    expect(quotaWindowName('Weekly')).toBe('Semaine');
     expect(quotaWindowName('5 hours')).toBe('5 heures');
     expect(quotaWindowName('Opus weekly')).toBe('Opus weekly');
     // The core joins a period to a model or a group: only the period changes language.
-    expect(quotaWindowName('Weekly · Opus')).toBe('Hebdomadaire · Opus');
+    expect(quotaWindowName('Weekly · Opus')).toBe('Semaine · Opus');
     expect(quotaWindowName('Gemini Pro · 5 hours')).toBe('Gemini Pro · 5 heures');
     expect(quotaWindowName('Credits')).toBe('Crédits');
     // The quota line's sentence: the period in lower case, a model's name as sent.

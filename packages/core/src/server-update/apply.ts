@@ -224,6 +224,22 @@ async function rollBack(plan: ServerUpdatePlan, directory: string, platform: Ser
   writeFileSync(join(directory, FINISHED), '', { mode: 0o600 });
 }
 
+/**
+ * Why the disk cannot take this update, or null when it can. The snapshot is copied beside the installation;
+ * a rollback renames it back, but across filesystems it copies it beside the data directory.
+ */
+function missingRoom(plan: ServerUpdatePlan, disk: UpdateDisk, spareBytes = SPARE_BYTES): string | null {
+  const root = plan.installation.directory;
+  const need = snapshotBytes(plan.dataDir) + spareBytes;
+  const sides = [{ path: dirname(root), shown: root, purpose: 'the backup' }];
+  if (disk.device(dirname(root)) !== disk.device(plan.dataDir)) sides.push({ path: plan.dataDir, shown: plan.dataDir, purpose: 'a rollback' });
+  for (const side of sides) {
+    const free = disk.free(side.path);
+    if (free < need) return `Not enough disk space beside ${side.shown} for ${side.purpose}: ${Math.ceil(need / 1024 ** 2)} MB needed, ${Math.floor(free / 1024 ** 2)} MB free`;
+  }
+  return null;
+}
+
 /** Runs in a separate user-service cgroup after the core has closed admission and finished its work. */
 export async function applyServerUpdate(file: string, platform: ServerUpdatePlatform, options: ApplyOptions = {}): Promise<void> {
   const plan = readPlan(file);
@@ -232,7 +248,18 @@ export async function applyServerUpdate(file: string, platform: ServerUpdatePlat
   const root = plan.installation.directory;
   const disk = diskOf(options);
   verifyStage(directory, plan);
-  writeFileSync(join(directory, 'ready'), '', { mode: 0o600 });
+  // Checked while the server still works: admitting an update cuts its turns, and a full disk once cut 34 of them
+  // for an update that was then refused. The core shows `error`, cancels the operation and goes on.
+  let refusal: string | null;
+  try { refusal = missingRoom(plan, disk, options.spareBytes); }
+  catch (error) { refusal = error instanceof Error ? error.message : String(error); }
+  if (refusal === null) writeFileSync(join(directory, 'ready'), '', { mode: 0o600 });
+  else {
+    // The archive serves nothing any more, and the disk may lack even the few bytes of a reason, which the core must never read half written.
+    rmSync(join(directory, 'payload.zip'), { force: true });
+    writeFileSync(join(directory, 'error.tmp'), `Server update was not installed. ${refusal}`, { mode: 0o600 });
+    renameSync(join(directory, 'error.tmp'), join(directory, 'error'));
+  }
   while (!existsSync(join(directory, 'admitted'))) {
     if (!existsSync(directory) || existsSync(join(directory, 'cancelled')) || await platform.mainPid(plan.installation.service) !== plan.originalPid) {
       rmSync(directory, { recursive: true, force: true });
@@ -245,15 +272,9 @@ export async function applyServerUpdate(file: string, platform: ServerUpdatePlat
   try {
     const pid = await platform.mainPid(plan.installation.service);
     if (pid !== 0 && pid !== plan.originalPid) throw new Error('The service restarted before the update; its new process was left untouched');
-    // Checked before the copy: a full disk once stopped the service halfway through it. A rollback
-    // renames the snapshot back, but across filesystems it copies it beside the data directory.
-    const need = snapshotBytes(plan.dataDir) + (options.spareBytes ?? SPARE_BYTES);
-    const sides = [{ path: dirname(root), shown: root, purpose: 'the backup' }];
-    if (disk.device(dirname(root)) !== disk.device(plan.dataDir)) sides.push({ path: plan.dataDir, shown: plan.dataDir, purpose: 'a rollback' });
-    for (const side of sides) {
-      const free = disk.free(side.path);
-      if (free < need) throw new Error(`Not enough disk space beside ${side.shown} for ${side.purpose}: ${Math.ceil(need / 1024 ** 2)} MB needed, ${Math.floor(free / 1024 ** 2)} MB free`);
-    }
+    // Checked again: the wait for admission can be long, and a full disk once stopped the service halfway through the copy.
+    const short = refusal ?? missingRoom(plan, disk, options.spareBytes);
+    if (short !== null) throw new Error(short);
     await platform.control(plan.installation.service, 'stop');
     if (await platform.mainPid(plan.installation.service) !== 0) throw new Error('The server service did not stop');
     // Never copy a live SQLite directory. The whole snapshot also keeps account and pairing state.

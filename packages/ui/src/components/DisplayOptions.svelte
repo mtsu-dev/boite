@@ -6,7 +6,6 @@
   import { strings } from '../lib/strings';
   import type { Project } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
-  import type { AtWork } from './DisplayOptionsPanel.svelte';
 
   /**
    * The display button over the thread list and the menu it opens
@@ -19,11 +18,8 @@
    * `word` names the button ("Filter") where the head has the room; the glyph
    * alone keeps the name in its tooltip.
    */
-  /** `compact`: the phone's choices; the machine filter and a project's own switches stay on the desktop. */
-  let { entries, target, owner, prefix = '', compact = false, filters = 0, word = false, atWork, onaddproject }: {
-    entries: ProjectEntry[]; target: Project | undefined; owner: Store; prefix?: string; compact?: boolean; filters?: number; word?: boolean;
-    /** A phone's Recent: the rows at work alone, a filter of the menu's (DisplayOptionsPanel.svelte). */
-    atWork?: AtWork;
+  let { entries, target, owner, prefix = '', filters = 0, word = false, onaddproject }: {
+    entries: ProjectEntry[]; target: Project | undefined; owner: Store; prefix?: string; filters?: number; word?: boolean;
     onaddproject?: () => void;
   } = $props();
 
@@ -72,7 +68,7 @@
     {#if filters > 0}<span class="dot" aria-hidden="true" data-testid={`${prefix}filter-count`}></span>{/if}
   </button>
   {#if popover.shown && Panel}
-    <Panel {popover} anchor={() => trigger ?? null} onclose={close} {entries} {target} {owner} {prefix} {compact} {atWork} {onaddproject} />
+    <Panel {popover} anchor={() => trigger ?? null} onclose={close} {entries} {target} {owner} {prefix} {onaddproject} />
   {/if}
 </div>
 

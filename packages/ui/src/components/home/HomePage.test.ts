@@ -14,7 +14,6 @@ import { workspace } from '../../lib/workspace.svelte';
 import RequestCard from './RequestCard.svelte';
 import { setLocaleSetting } from '../../lib/i18n.svelte';
 import HomePage from './HomePage.svelte';
-import SidebarContacts from './SidebarContacts.svelte';
 import SidebarFoot from '../SidebarFoot.svelte';
 import ContactRequestNotice from './ContactRequestNotice.svelte';
 import ContactInboxRows from './ContactInboxRows.svelte';
@@ -33,6 +32,7 @@ afterEach(async () => {
   workspace.active = primary;
   document.body.innerHTML = '';
   localStorage.clear();
+  vi.restoreAllMocks();
 });
 
 async function connect(): Promise<Store> {
@@ -319,30 +319,18 @@ function type(input: HTMLInputElement, value: string) {
   flushSync();
 }
 
-test('the list under the projects shows Chris and what he asks; a row opens his page, Add the page without one, and the fold is kept', async () => {
-  const store = await connect();
-  components.push(mount(SidebarContacts, { target: document.body, props: { store, machines: workspace.machines } }));
-  await vi.waitFor(() => { flushSync(); expect(one('sidebar-contact')).not.toBeNull(); });
-  const row = one<HTMLButtonElement>('sidebar-contact')!;
+test('a phone\'s Contacts page lists Chris and what he asks, and his row opens his page; a wide window leaves him to its column', async () => {
+  await draw();
+  expect(one('home-contacts')).toBeNull();
+  await unmount(components.pop()!);
+  vi.spyOn(window, 'matchMedia').mockImplementation(media => Object.assign(new EventTarget(), { media, matches: true, onchange: null, addListener() {}, removeListener() {} }) as never);
+  const store = await draw();
+  await vi.waitFor(() => { flushSync(); expect(one('home-contacts')?.querySelector('[data-testid=rail-contact]')).not.toBeNull(); });
+  const row = one<HTMLButtonElement>('rail-contact')!;
   expect([row.dataset.coreId, row.dataset.link]).toEqual(['core-chris', 'connected']);
-  expect(row.textContent).toContain('Chris');
-  expect(row.textContent).toContain('1');
-
+  expect(row.textContent).toContain(fill(strings.contacts.waiting, { count: '1' }));
   row.click();
-  await vi.waitFor(() => expect([store.page, store.contact]).toEqual(['home', 'core-chris']));
-  flushSync();
-  expect(one('sidebar-contact')!.getAttribute('aria-current')).toBe('page');
-
-  one<HTMLButtonElement>('sidebar-contacts-add')!.click();
-  await vi.waitFor(() => expect([store.page, store.contact]).toEqual(['home', null]));
-
-  // Folded, the title alone says something waits, and a second visit finds it folded.
-  expect(one('sidebar-contacts-waiting')).toBeNull();
-  one<HTMLButtonElement>('sidebar-contacts-toggle')!.click();
-  flushSync();
-  expect(one('sidebar-contacts-toggle')!.getAttribute('aria-expanded')).toBe('false');
-  expect(one('sidebar-contacts-waiting')!.textContent).toBe(fill(strings.contacts.waiting, { count: '1' }));
-  expect(localStorage.getItem('boite.contacts-folded')).toBe('1');
+  await vi.waitFor(() => { flushSync(); expect([store.page, store.contact, one('contact-core-chris') !== null]).toEqual(['home', 'core-chris', true]); });
 });
 
 test('his page draws the link, both ways of sharing and the check words; rename, trust and read go to the core', async () => {

@@ -3,7 +3,7 @@
   import { workEntry } from '../lib/work-entry';
   import Deferred from './Deferred.svelte';
   import { tick, type Snippet } from 'svelte';
-  import { Check, Ellipsis, Folder, FolderInput } from '@lucide/svelte';
+  import { Check, Ellipsis, FolderInput } from '@lucide/svelte';
   import { type Project, type ThreadSummary } from '@boite/contracts';
   import type { Machine } from '../lib/workspace.svelte';
   import { workspace } from '../lib/workspace.svelte';
@@ -16,9 +16,9 @@
   import { collapseRow } from '../lib/row-collapse';
   import { strings } from '../lib/strings';
   import MachinePlace from './MachinePlace.svelte';
-  import MachineIcon from './MachineIcon.svelte';
   import PullRequestBadge from './PullRequestBadge.svelte';
   import ThreadRowDetails from './ThreadRowDetails.svelte';
+  import ThreadRowMeta from './ThreadRowMeta.svelte';
   import { placeName, type RowPlace } from '../lib/row-place';
   import ThreadHeadline, { pullRequestLabel } from './ThreadHeadline.svelte';
   import { openExternal } from '../lib/links';
@@ -343,12 +343,7 @@
     {/if}
     <!-- The classic card: the line under the title, over the row's bottom padding so the whole card stays one target. -->
     {#if meta}
-      <div class="metadata" data-testid="thread-where" title={where?.text}>
-        {#if bot}<ThreadBot {bot} {open} attention={kind === 'waiting'} />{/if}
-        {#if place}<span class="project-name" data-testid="thread-project" title={project?.path}><Folder size={12} /><span class="ui-label">{place}</span></span>{/if}
-        {#if where?.host}<span class="machine" class:away={where.host.away} title={where.host.text} aria-label={where.host.text}><MachineIcon icon={machine.icon} os={owner.core?.os} size={12} /></span>{/if}
-        <ThreadRowDetails offline={chip} {snoozed} {pullRequest} branch={where || pullRequest ? thread.branch : undefined} />
-      </div>
+      <ThreadRowMeta {thread} {project} {bot} attention={kind === 'waiting'} {open} {place} {where} offline={chip} {snoozed} {pullRequest} />
     {/if}
     <!-- Activity: what is asked, then the command and the sub-agents asking the same; outside the row's button, since
          a long text unfolds with a button of its own (ClampText.svelte). -->
@@ -401,10 +396,10 @@
   }
   @media (hover: hover) {
     .row-main:hover { --avatar-rest: none; }
-    .thread:has(.row:hover) .metadata { --avatar-rest: none; }
+    .thread:has(.row:hover) :global(.metadata) { --avatar-rest: none; }
   }
   .row-main:has(.row:focus-visible),
-  .thread:has(.row:focus-visible) .metadata { --avatar-rest: none; }
+  .thread:has(.row:focus-visible) :global(.metadata) { --avatar-rest: none; }
   .thread.open {
     background: var(--color-active);
   }
@@ -582,20 +577,9 @@
   .thread.classic .row :global(.headline:has(> .provider)) { margin-left: calc(-1 * var(--provider-shift)); }
   .thread.classic .row :global(.headline > .provider) { margin: 0 4px 0 0; }
   .classic :is(.actions, .done) { top: calc(19px - var(--act) / 2); }
-  .metadata { position: absolute; bottom: 11px; left: calc(var(--pad-x) + var(--meta-inset, 23px)); right: 10px; display: flex; align-items: center; gap: 12px; min-width: 0; height: 16px; pointer-events: none; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--color-subtle); }
+  .classic :global(.metadata) { position: absolute; bottom: 11px; left: calc(var(--pad-x) + var(--meta-inset, 23px)); right: 10px; height: 16px; font-size: 12px; line-height: 16px; }
   /* Align the bot with the provider, accounting for the row button's border. */
-  .has-bot .metadata { left: calc(var(--pad-x) + 1px - var(--provider-shift)); }
-  .metadata :global(a) { font-weight: 500; }
-  .metadata > span { display: flex; align-items: center; gap: 4px; min-width: 0; }
-  .metadata span span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .metadata :global(svg) { flex: none; }
-  .metadata .machine.away { color: var(--color-danger); }
-  .project-name { flex: 1; }
-  /* Beside a branch or its machine, the project keeps its length up to half the line and the branch takes the rest. */
-  .project-name:has(~ .machine), .project-name:has(~ :global(.branch)) { flex: 0 0 auto; max-width: 50%; }
-  .metadata > :global(.branch) { margin-left: auto; }
-  .has-bot .metadata > :is(.project-name, :global(.branch)) { flex: 1 1 0; overflow: hidden; }
-  .has-bot .metadata > :global(.branch) { justify-content: flex-end; }
+  .classic.has-bot :global(.metadata) { left: calc(var(--pad-x) + 1px - var(--provider-shift)); }
   /* The field takes the row's place and box: its text starts where the row's title did, past the row's side (8),
      the agent's mark (14) and its gap (8), less the field's border. */
   .rename {
