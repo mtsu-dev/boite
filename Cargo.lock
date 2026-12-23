@@ -618,7 +618,6 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
- "if-addrs",
  "if-watch",
  "image",
  "jiff",

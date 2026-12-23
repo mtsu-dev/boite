@@ -20,10 +20,9 @@ use api::{
     devices::FirewallState,
     policy::Rule,
 };
-use if_addrs::{IfAddr, get_if_addrs};
+use host::network::{Address, Leads};
 use std::{
     net::{IpAddr, Ipv4Addr},
-    path::Path,
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
     time::Duration,
 };
@@ -33,35 +32,6 @@ use url::Url;
 const PRIVATE: &str = "expected http to a private IPv4 address (10/8, 172.16/12, 192.168/16) with its port";
 /// How long a door may take to open: Windows is asked about its firewall first.
 const LIMIT: Duration = Duration::from_secs(20);
-/// Where Linux says what an adapter is.
-const ADAPTERS: &str = "/sys/class/net";
-/// What containers, virtual machines and tunnels call theirs. Nobody sits at the other end of one.
-const VIRTUAL: [&str; 24] = [
-    "docker",
-    "br-",
-    "veth",
-    "virbr",
-    "lxcbr",
-    "lxdbr",
-    "incusbr",
-    "cni",
-    "podman",
-    "flannel",
-    "vethernet",
-    "vboxnet",
-    "virtualbox",
-    "vmnet",
-    "vmware",
-    "tailscale",
-    "utun",
-    "zt",
-    "zerotier",
-    "wg",
-    "tun",
-    "tap",
-    "bridge0",
-    "bridge1",
-];
 
 /// Invitations that are being made: the door opens before the link names it.
 #[derive(Default)]
@@ -77,38 +47,12 @@ impl Drop for Hold {
     }
 }
 
-/// The addresses of this machine in a home or an office, each with the mask of its network.
-fn networks() -> Vec<(Ipv4Addr, Ipv4Addr)> {
-    let all = get_if_addrs().unwrap_or_default();
-    let names: Vec<_> = all.iter().map(|adapter| adapter.name.clone()).collect();
-    let is_real = real(Path::new(ADAPTERS), &names);
-    let own = |adapter: if_addrs::Interface| match adapter.addr {
-        IfAddr::V4(at) if at.ip.is_private() && is_real(&adapter.name) => Some((at.ip, at.netmask)),
-        IfAddr::V4(_) | IfAddr::V6(_) => None,
-    };
-    let mut found: Vec<_> = all.into_iter().filter_map(own).collect();
-    found.sort_by_key(|(address, _)| rank(address));
+/// The addresses of this machine in a home or an office.
+fn networks() -> Vec<Address> {
+    let mut found = host::network::addresses().unwrap_or_default();
+    found.retain(|address| address.leads == Leads::Home);
+    found.sort_by_key(|address| rank(&address.ip));
     found
-}
-
-/// Tells an adapter that leads to a network from one that leads to a container or through a tunnel. On Linux that is
-/// one made of metal, or a bridge that one belongs to. A machine that has none is a virtual one itself, and goes by
-/// their names as other systems do.
-fn real<'a>(adapters: &'a Path, names: &[String]) -> impl Fn(&str) -> bool + use<'a> {
-    let has = |name: &str, what: &str| adapters.join(name).join(what).exists();
-    let is_metal = names.iter().any(|name| has(name, "device"));
-    move |name| {
-        let has = |name: &str, what: &str| adapters.join(name).join(what).exists();
-        if is_metal {
-            let ports = adapters.join(name).join("brif").read_dir().into_iter().flatten().flatten();
-            return has(name, "device")
-                || ports.into_iter().any(|port| has(&port.file_name().to_string_lossy(), "device"));
-        }
-        let plain = name.to_lowercase();
-        !VIRTUAL.iter().any(|virtual_one| plain.starts_with(virtual_one))
-            && !has(name, "bridge")
-            && !has(name, "tun_flags")
-    }
 }
 
 /// Whether somebody of the local network may call this machine.
@@ -128,7 +72,7 @@ pub async fn doors(app: &App) -> Option<Vec<Ipv4Addr>> {
         && !firewall::status(app)
             .await
             .is_ok_and(|it| matches!(it.state, FirewallState::Ready | FirewallState::Unsupported));
-    (!is_shut).then(|| networks().into_iter().map(|(address, _)| address).collect())
+    (!is_shut).then(|| networks().into_iter().map(|network| network.ip).collect())
 }
 
 /// Whether that door answers this.
@@ -149,7 +93,7 @@ pub fn state(app: &App) -> Lan {
     if doors.is_shut {
         return blocked(LanBlock::Firewall);
     }
-    match doors.open.first().copied().or_else(|| networks().first().map(|(address, _)| *address)) {
+    match doors.open.first().copied().or_else(|| networks().first().map(|network| network.ip)) {
         Some(address) => Lan { url: Some(url_of(app, address)), blocked: None },
         None => blocked(LanBlock::None),
     }
@@ -236,7 +180,7 @@ pub fn origin(text: &str, field: &str) -> Result<String> {
 /// Refuses an address of a network that this machine is not in now: another one answers there.
 pub fn check(origin: &str, field: &str) -> Result<()> {
     let Some(there) = private(origin).filter(Ipv4Addr::is_private) else { return Ok(()) };
-    if networks().iter().any(|network| holds(*network, there)) {
+    if networks().iter().any(|network| holds((network.ip, network.mask), there)) {
         return Ok(());
     }
     Err(Error::Unavailable(format!(
@@ -253,7 +197,6 @@ fn holds((own, mask): (Ipv4Addr, Ipv4Addr), there: Ipv4Addr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{env, fs};
 
     #[test]
     fn an_invitation_leads_into_a_local_network_by_numbers() {
@@ -286,26 +229,5 @@ mod tests {
         assert!(lets_in(JOIN, from("192.168.1.4")) && lets_in(LINK, from("::ffff:10.0.0.4")));
         assert!(!lets_in("/rpc", from("192.168.1.4")) && !lets_in("/", from("192.168.1.4")));
         assert!(!lets_in(JOIN, from("203.0.113.4")) && !lets_in(JOIN, from("::1")));
-    }
-
-    #[test]
-    fn a_container_is_no_network_of_a_home() {
-        let root = env::temp_dir().join(format!("boite-adapters-{}", std::process::id()));
-        let make = |path: &str| fs::create_dir_all(root.join(path)).unwrap();
-        ["wlan0/device", "docker0/bridge", "docker0/brif/veth1", "veth1", "br0/bridge", "br0/brif/eth0", "eth0/device"]
-            .iter()
-            .for_each(|path| make(path));
-        let names = |all: &[&str]| all.iter().map(ToString::to_string).collect::<Vec<_>>();
-        let is_real = real(&root, &names(&["wlan0", "docker0", "br0", "wg0"]));
-        assert!(is_real("wlan0") && is_real("br0"));
-        assert!(!is_real("docker0") && !is_real("wg0") && !is_real("veth1"));
-        make("ens3");
-        make("tun9/tun_flags");
-        let is_real = real(&root, &names(&["ens3", "docker0", "tun9"]));
-        assert!(is_real("ens3") && !is_real("docker0") && !is_real("tun9") && !is_real("wg0"));
-        fs::remove_dir_all(&root).unwrap();
-        // Another system says nothing there.
-        let is_real = real(Path::new("/nowhere"), &names(&["en0"]));
-        assert!(is_real("en0") && is_real("Wi-Fi") && !is_real("utun3") && !is_real("vEthernet (WSL)"));
     }
 }

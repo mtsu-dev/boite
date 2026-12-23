@@ -9,6 +9,7 @@ use std::{io, net::Ipv4Addr};
 pub struct Address {
     pub adapter: String,
     pub ip: Ipv4Addr,
+    pub mask: Ipv4Addr,
     pub leads: Leads,
 }
 
@@ -24,7 +25,7 @@ pub enum Leads {
 }
 
 /// What a program that makes networks of its own calls its adapters: containers, virtual machines, tunnels.
-const MADE: [&str; 21] = [
+const MADE: [&str; 22] = [
     "br-",
     "cni",
     "docker",
@@ -45,6 +46,7 @@ const MADE: [&str; 21] = [
     "vmnet",
     "vmware",
     "wg",
+    "zerotier",
     "zt",
 ];
 
@@ -62,7 +64,7 @@ fn address(one: &Interface, all: &[Interface], is_real: &dyn Fn(&str) -> bool) -
         _ if own.ip.is_private() && is_real(&one.name) => Leads::Home,
         _ => Leads::Elsewhere,
     };
-    Some(Address { adapter: one.name.clone(), ip: own.ip, leads })
+    Some(Address { adapter: one.name.clone(), ip: own.ip, mask: own.netmask, leads })
 }
 
 /// A carrier and other tunnels give addresses of the same range, so the name of the adapter has to say it. Where that
@@ -119,6 +121,7 @@ mod tests {
             ("eth1", "169.254.3.4", Leads::Elsewhere),
             ("docker0", "172.17.0.1", Leads::Elsewhere),
             ("vEthernet (WSL)", "172.30.0.1", Leads::Elsewhere),
+            ("ZeroTier One [8056c2e21c000001]", "10.147.17.5", Leads::Elsewhere),
             ("bridge100", "192.168.64.1", Leads::Elsewhere),
             ("bridges", "192.168.65.1", Leads::Home),
             ("tailscale0", "100.101.102.103", Leads::Tailnet),
