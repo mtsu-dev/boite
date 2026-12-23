@@ -293,4 +293,6 @@ async fn whoever_ends_the_core_names_it_and_waits_for_its_agents() {
     soon("nothing is left running", async || core.row(thread).await.background_work.is_none()).await;
     assert_eq!(post(&core, &idle), 202);
     core.ended().await;
+    // Its agent waits for the next one.
+    Core::start(&folder).await.stop().await;
 }

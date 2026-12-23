@@ -146,6 +146,8 @@ impl Core {
             .env("BOITE_BOITEOS_GUIDE", "")
             // And neither is a command that somebody else wants run as root.
             .env("BOITE_ROOT_REQUESTS", "0")
+            // What a test leaves as it fails is gone soon after, and not in an hour.
+            .env("BOITE_HOST_ALONE", "30")
             // How much of the disk is free here says nothing.
             .env("BOITE_SPARE_DISK", "0")
             .envs(env)
