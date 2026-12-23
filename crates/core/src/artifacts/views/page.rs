@@ -116,13 +116,12 @@ impl Page<'_> {
         let text = String::from_utf8_lossy(&bytes);
         if tag.name == "script" {
             let end = self.source[tag.body.end..].find('>').map_or(self.source.len(), |end| tag.body.end + end + 1);
-            // Its own end must not be one for the page.
-            return Some((tag.at.start..end, format!("<script>{}</script>", text.replace("</script", "<\\/script"))));
+            return Some((tag.at.start..end, within("script", &text)));
         }
         if tag.name == "link" && tag.attributes.iter().any(is_sheet) {
             let file = self.folder.join(plain(address));
             let style = self.style(&text, file.parent().unwrap_or(self.folder), at.start, false);
-            return Some((tag.at.clone(), format!("<style>{}</style>", style.replace("</style", "<\\/style"))));
+            return Some((tag.at.clone(), within("style", &style)));
         }
         Some((at.clone(), words::data_url(mime, &bytes)))
     }
@@ -281,6 +280,17 @@ fn is_its_own(address: &str) -> bool {
         || ["data:", "blob:", "#", "javascript:", "about:", "mailto:"].iter().any(|own| start.starts_with(own))
 }
 
+/// The text of a file as an element of the page. An end of that element in it, in any case, is none for the page.
+fn within(name: &str, text: &str) -> String {
+    let (mut element, mut from) = (format!("<{name}>"), 0);
+    for (at, _) in text.to_ascii_lowercase().match_indices(&format!("</{name}")) {
+        element += &text[from..at];
+        element += "<\\";
+        from = at + 1;
+    }
+    element + &text[from..] + "</" + name + ">"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,7 +305,7 @@ mod tests {
             ("secret.txt", "no"),
             ("ui/a b.png", "png"),
             ("ui/css/look.css", "b{background:url('../a b.png')}"),
-            ("ui/run.js", "run('</script>')"),
+            ("ui/run.js", "run('é</script></SCRIPT>')"),
         ] {
             fs::write(cwd.join(path), text).unwrap();
         }
@@ -312,7 +322,7 @@ mod tests {
             ("<image xlink:href=\"/none\" href=#a>", String::new()),
             ("<p style=\"mask: URL( 'a b.png' )\">", format!("<p style=\"mask: URL( {PNG} )\">")),
             ("<link rel=stylesheet href=css/look.css>", format!("<style>b{{background:url({PNG})}}</style>")),
-            ("<script defer src=run.js></script >x", "<script>run('<\\/script>')</script>x".into()),
+            ("<script defer src=run.js></script >x", "<script>run('é<\\/script><\\/SCRIPT>')</script>x".into()),
             (
                 "<!-- <img src=x.png> --><a href=\"https://x.y/a.png\">",
                 "<!-- <img src=x.png> --><a href=\"https://x.y/a.png\">".into(),
