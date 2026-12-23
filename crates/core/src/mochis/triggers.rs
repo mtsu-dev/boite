@@ -315,17 +315,18 @@ fn sample(source: &Source, now: Time) -> Event {
     }
 }
 
-/// One that comes from the Boite before this one, with the secret that opens it. Its person turns it on: that Boite may
-/// still answer there.
-pub fn take_over(tx: &mut Tx, (trigger, secret): (Trigger, Option<String>)) -> Result<()> {
+/// One that comes from the Boite before this one, with the secret that opens it. Unless it `goes_on` here, its person
+/// turns it on: that Boite may still answer there.
+pub fn take_over(tx: &mut Tx, (trigger, secret): (Trigger, Option<String>), goes_on: bool) -> Result<()> {
     let id = trigger.id;
-    let own = Draft { enabled: false, ..trigger.own };
     let queued = trigger.last_outcome == Some(Outcome::Queued);
     let last_outcome = if queued { Some(Outcome::Skipped) } else { trigger.last_outcome };
     let has_secret = secret.is_some();
     let mut held = Held::default();
     held.fired_at = trigger.last_fired_at;
+    held.root = files::root(tx, &trigger)?;
     held.put(tx, id)?;
+    let own = Draft { enabled: trigger.own.enabled && goes_on, ..trigger.own };
     tx.put(&Trigger {
         own,
         has_secret,

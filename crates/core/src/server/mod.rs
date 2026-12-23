@@ -18,7 +18,7 @@ use crate::{
     disk::write_private,
     error::{Error, log},
     group,
-    import::Import,
+    import::{Import, Mode, keeper},
     incognito, logs, mcp,
     mochis::{self, triggers::webhook},
     policy,
@@ -145,8 +145,14 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
     let listener = reach::listen(&start, last.as_ref().map(|last| last.port)).await?;
     let address = listener.local_addr()?;
     let token = last.map_or_else(token::new, |last| last.token);
+    // Whoever had this folder before this core left it all that is here.
+    let is_own = |import: &Import| same_file(import.folder, dir);
+    let import = start.import.filter(|import| !is_own(import)).or_else(|| Import::next(dir));
+    if import.is_some_and(|import| import.mode == Mode::Next) {
+        keeper::release(dir).await;
+    }
 
-    let Start { host, public_url, import, channel, .. } = start;
+    let Start { host, public_url, channel, .. } = start;
     let app = App::open(dir, program, format!("http://{}", reach::here(address)), channel, import).await?;
     update::settle(app).map_err(Error::into_anyhow)?;
     if let Some(url) = public_url {
@@ -175,6 +181,10 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
     let ending = server.ended().await;
     close(app, ending, here).await;
     Ok(ending)
+}
+
+fn same_file(one: &Path, other: &Path) -> bool {
+    fs::canonicalize(one).ok().is_some_and(|one| fs::canonicalize(other).is_ok_and(|other| one == other))
 }
 
 async fn close(app: &'static App, ending: Ending, here: Listening) {

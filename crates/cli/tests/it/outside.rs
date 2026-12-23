@@ -5,7 +5,7 @@ use api::{
     accounts,
     imports::{Importable, List, Run},
     projects::{self, ProjectParams},
-    threads,
+    threads, trash,
 };
 use serde_json::{Value, json};
 use std::{fs, path::Path};
@@ -110,5 +110,78 @@ async fn a_conversation_is_listed_and_brought_in_once() {
     let gone = json!({ "projectId": project, "accountId": codex_id, "sessionId": "x-2" });
     let wrong = core.refused::<Run>(gone).await;
     assert_eq!(wrong.message, format!("transcript cwd: expected {cwd}"));
+
+    // A conversation that can come back has its session too.
+    core.ask::<threads::Remove>(json!({ "threadId": thread.id })).await;
+    let again = json!({ "projectId": project, "accountId": codex_id, "sessionId": "x-1" });
+    assert_eq!(core.refused::<Run>(again).await.message, "this session is already a thread");
+    assert_eq!(list().await[1].thread_id, Some(thread.id));
+    core.ask::<trash::Restore>(json!({ "threadId": thread.id })).await;
+    core.stop().await;
+}
+
+/// Two accounts of the login that the agent has by itself, and one of its own with a conversation of the same name.
+#[tokio::test]
+async fn accounts_of_one_login_have_the_same_conversations() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let project = core.ask::<projects::Add>(json!({ "path": folder.path().join("project") })).await;
+    let add = async |label: &str, shared: bool| {
+        let asked = json!({ "providerId": "claude", "label": label, "useDefaultLocation": shared });
+        core.ask::<accounts::Add>(asked).await
+    };
+    let (one, other, own) = (add("one", true).await, add("other", true).await, add("own", false).await);
+    let name = project.path.replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
+    let file = |home: &Path| home.join("projects").join(&name).join("c-1.jsonl");
+    let files = [folder.path().join("home/.claude"), own.isolation_dir.unwrap().into()].map(|home| file(&home));
+    files.iter().for_each(|file| write(file, &claude(&project.path)));
+
+    let list = async || core.ask::<List>(json!({ "projectId": project.id })).await;
+    let accounts = async |file: &Path| {
+        let listed = list().await;
+        assert_eq!(listed.len(), 2);
+        let session = listed.into_iter().find(|session| Path::new(&session.file) == file).unwrap();
+        (session.account_ids, session.thread_id)
+    };
+    assert_eq!(accounts(&files[0]).await, (vec![one.id, other.id], None));
+    assert_eq!(accounts(&files[1]).await, (vec![own.id], None));
+    let asked = |account| json!({ "projectId": project.id, "accountId": account, "sessionId": "c-1" });
+    let thread = core.ask::<Run>(asked(other.id)).await.read().unwrap();
+    assert_eq!(thread.account_id, other.id);
+    for account in [one.id, own.id] {
+        assert_eq!(core.refused::<Run>(asked(account)).await.message, "this session is already a thread");
+    }
+    core.stop().await;
+}
+
+/// The agent files a conversation under the name it had for the folder, and another folder may have the same.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_with_two_names_has_the_conversations_of_both() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let (real, link) = (folder.path().join("real"), folder.path().join("link"));
+    fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let project = core.ask::<projects::Add>(json!({ "path": link })).await;
+    let account = core.ask::<accounts::Add>(json!({ "providerId": "claude", "label": "mine" })).await;
+    let home = Path::new(account.isolation_dir.as_ref().unwrap()).join("projects");
+    let under = |folder: &Path| {
+        home.join(folder.to_string_lossy().replace(|letter: char| !letter.is_ascii_alphanumeric(), "-"))
+    };
+    let (real, asked) = (real.to_string_lossy().into_owned(), Path::new(&project.path));
+    write(&under(asked).join("c-1.jsonl"), &claude("/elsewhere"));
+    write(&under(Path::new(&real)).join("c-1.jsonl"), &claude(&real));
+    write(&under(asked).join("c-2.jsonl"), &claude(&project.path));
+    write(&under(Path::new(&real)).join("c-2.jsonl"), &claude(&real));
+
+    let listed = core.call::<List>(ProjectParams { project_id: project.id }).await;
+    let mut listed: Vec<_> = listed.into_iter().map(|one| one.session_id).collect();
+    listed.sort();
+    assert_eq!(listed, ["c-1", "c-2"]);
+    for session in listed {
+        let run = json!({ "projectId": project.id, "accountId": account.id, "sessionId": session });
+        assert_eq!(core.ask::<Run>(run).await.read().unwrap().title, "Folder listing");
+    }
     core.stop().await;
 }

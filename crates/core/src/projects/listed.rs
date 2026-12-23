@@ -107,6 +107,15 @@ fn bring_back(tx: &mut Tx, Away { project, open }: Away, repository: bool) -> Re
     Ok(project)
 }
 
+/// Takes over a project that was off the list of the core before this one, with the conversations that were open in it.
+pub fn take_over(tx: &mut Tx, project: Project, open: Vec<ThreadId>) -> Result<()> {
+    let path = project.path.clone();
+    if at(tx, &path)?.is_some() || Gone::of(tx, path.clone())?.0.is_some() {
+        return Ok(());
+    }
+    Gone(Some(Away { project, open })).put(tx, path)
+}
+
 /// A project as it begins, before anybody chose more than where it is and its name.
 fn blank(now: Time, name: String, path: String) -> Project {
     Project {

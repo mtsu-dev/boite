@@ -1,5 +1,6 @@
-//! The MCP servers of the old Boite, the ways of outside agents to its mochis, and what wakes those. All of them come in turned off, with
-//! what opens them: that Boite may still use it, and a token that one of them renews is worth nothing to the other.
+//! The MCP servers of the old Boite, the ways of outside agents to its mochis, and what wakes those, with what opens them.
+//! All of them come in turned off while that Boite may still use it: a token that one of them renews is worth nothing to
+//! the other.
 
 use super::{Old, is_new};
 use crate::{
@@ -72,7 +73,7 @@ impl Old {
                 if is_new(tx, format!("mcp:{}", server.id))? && tx.find::<Server>(server.id.clone())?.is_none() {
                     let Given { env, headers } = given.remove(&server.id).unwrap_or_default();
                     let own = Own { env, headers, grant: grants.remove(&server.id) };
-                    mcp::take_over(tx, server, own)?;
+                    mcp::take_over(tx, server, own, self.goes_on())?;
                 }
             }
             Ok(())

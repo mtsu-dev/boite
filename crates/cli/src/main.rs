@@ -23,6 +23,7 @@ mod show;
 mod talk;
 mod threads;
 mod todos;
+mod transcripts;
 mod view;
 mod window;
 mod workflow;
