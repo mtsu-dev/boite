@@ -435,11 +435,11 @@ mod tests {
             let line = told.split(" # ").next().unwrap_or(told).trim_end_matches('\\').trim_end();
             // A line may tell of three commands: `secret write|run|pipe <ref>`.
             let nth = |nth: usize| {
-                line.split(' ').map(|word| word.split('|').take(nth + 1).last().unwrap_or(word).into()).collect()
+                let words = line.split(' ').map(|word| word.trim_start_matches('['));
+                words.map(|word| word.split('|').take(nth + 1).last().unwrap_or(word).into()).collect()
             };
             let three: [Vec<String>; 3] = [nth(0), nth(1), nth(2)];
-            // Emulators are told of before they are there.
-            let is_known = line == "help" || line.starts_with(['<', '[']) || line.starts_with("device ");
+            let is_known = line == "help" || line.starts_with(['<', '[']);
             assert!(is_known || three.iter().all(|words| is_command(words)), "boite {told}");
         }
     }

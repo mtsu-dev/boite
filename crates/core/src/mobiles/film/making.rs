@@ -27,7 +27,7 @@ use tokio::{
 };
 
 /// How long a film goes on after somebody last asked for more, so that a page that loads again finds it.
-const HELD: Duration = Duration::from_secs(5);
+const HELD: Duration = Duration::from_secs(3);
 /// How long the device has to connect, and to take what it is sent.
 const CONNECTED: Duration = Duration::from_secs(15);
 const PUSHED: Duration = Duration::from_secs(60);

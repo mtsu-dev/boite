@@ -4,7 +4,7 @@ use super::{Desktop, alone, close, edit};
 use crate::{
     App,
     error::{Error, Result, log, refuse},
-    words,
+    token, words,
 };
 use anyhow::{bail, ensure};
 use api::{
@@ -103,7 +103,7 @@ pub async fn start(
     let child = Host::new_child()?;
     let logs = desktop.folder(app).join("logs");
     host::private_folder(&logs)?;
-    let log = logs.join(format!("{}-{}.log", started_at.0, desktop.programs.len()));
+    let log = logs.join(format!("{}-{}.log", started_at.0, token::id::<6>("")));
     let file = host::private_file(&log)?;
     let command = words::start(&words.join(" "), 200);
     let mut words = words.into_iter();

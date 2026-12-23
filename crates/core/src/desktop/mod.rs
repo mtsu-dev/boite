@@ -200,12 +200,12 @@ fn known(app: &'static App, thread: ThreadId, system: Option<System>) -> Result<
 
 async fn start(Ctx { app, .. }: Ctx, asked: StartParams) -> Result<Started> {
     let size = (asked.width.unwrap_or(USUAL.0), asked.height.unwrap_or(USUAL.1));
+    if !SIDES.contains(&size.0) || !SIDES.contains(&size.1) {
+        return Err(Error::Invalid(format!("a desktop is {} to {} pixels on each side", SIDES.start(), SIDES.end())));
+    }
     if (asked.width, asked.height) != (None, None) && needed(app).await?.0 != Kind::X11 {
         let why = "a size is for a Linux desktop; this one has the size of the screen";
         return Err(Error::Invalid(why.into()));
-    }
-    if !SIDES.contains(&size.0) || !SIDES.contains(&size.1) {
-        return Err(Error::Invalid(format!("a desktop is {} to {} pixels on each side", SIDES.start(), SIDES.end())));
     }
     Ok(Started { session: open(app, asked.thread_id, size).await?.session() })
 }
