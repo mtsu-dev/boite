@@ -74,7 +74,7 @@ pub async fn set_enabled(Ctx { app, .. }: Ctx, EnabledParams { id, enabled }: En
             programs::resume(app, &id, false)?;
         } else {
             access::revoke(app, &id);
-            pools::stop(app, &id);
+            pools::forget(app, &id);
             tokio::join!(programs::stop(app, &id, Part::App), programs::stop(app, &id, Part::Gateway));
         }
     }

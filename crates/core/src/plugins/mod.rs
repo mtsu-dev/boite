@@ -25,7 +25,7 @@ mod recommended;
 mod runtime;
 mod settings;
 mod shown;
-mod source;
+pub mod source;
 mod updates;
 
 use crate::{App, error::log, router::Routes};
@@ -37,8 +37,9 @@ use parking_lot::{Mutex, MutexGuard};
 use std::{collections::BTreeMap, collections::HashMap, sync::Arc};
 use tokio::sync::Notify;
 
-pub use access::{check, holder};
+pub use access::{actor, check, holder};
 pub use adds::{expand, guide, slash_commands};
+pub use pools::is_held;
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<List, _>(owner::list);
@@ -50,6 +51,8 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<SetGrants, _>(owner::set_grants);
     routes.call::<SetEnabled, _>(owner::set_enabled);
     routes.call::<Dev, _>(adding::dev);
+    routes.call::<Accounts, _>(pools::list);
+    routes.call::<ChangeAccount, _>(pools::change);
     routes.call::<Program, _>(owner::app);
     routes.call::<Gateway, _>(owner::gateway);
     routes.call::<Autostart, _>(owner::autostart);
@@ -79,6 +82,8 @@ struct State {
     looks: updates::Looks,
     /// The logins that a plugin said it has.
     pools: HashMap<String, pools::Known>,
+    /// The agent of which a plugin changes the login at the moment.
+    changing: Option<String>,
     /// Rung when a plugin is turned off, for its commands that run.
     off: HashMap<String, Arc<Notify>>,
     /// What the clients were told to load.

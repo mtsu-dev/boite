@@ -564,11 +564,19 @@ pub struct Interface {
     pub error: Option<String>,
 }
 
+/// The plugin that did something, by the name it had then: what it did is still there once it is gone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Actor {
+    pub plugin_id: String,
+    pub plugin_name: String,
+}
+
 /// The first words of `boite ...` that no plugin may take.
 pub const BUILT_IN: &[&str] = &[
     "help", "mcp", "app", "ask", "attach", "bot", "browse", "browser", "contacts", "delegate", "design", "desktop",
     "device", "diff", "issue", "journal-check", "logs", "open", "pr", "preview", "preview-close", "projects", "proof",
     "secret", "send", "server", "settings", "show", "state", "status", "task", "thread", "threads", "todo", "report",
     "incidents", "transcripts", "view", "where", "window", "workflow", "plugin", "questions", "answer", "permissions",
-    "allow", "deny", "mochi", "agent", "agents",
+    "allow", "deny", "mochi", "agent", "agents", "core", "change", "install", "host",
 ];

@@ -8,7 +8,7 @@ use crate::{
     artifacts::previews,
     asks, attachments, browser, checkpoints, council, desktop,
     error::{Error, Result, refuse},
-    goals, incognito, messages, moves, secrets,
+    goals, incognito, messages, moves, plugins, secrets,
     settings::settings,
     store::{Tx, View},
     team::far,
@@ -19,7 +19,7 @@ use crate::{
 use api::{
     DONE, Done, Empty, Json, ThreadId, Time, merge,
     projects::Project,
-    threads::{ArchiveParams, Removed, Thread, ThreadParams},
+    threads::{ArchiveParams, ArchiveReason, Removed, Thread, ThreadParams},
     trash::{DeletedThread, DeletionsUpdated},
 };
 use std::time::Duration;
@@ -28,7 +28,19 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Off the list, and out of the way of the machine: whatever works in it stops, and in those it started.
 pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
-    let ArchiveParams { thread_id, only_if_idle, .. } = asked;
+    let ArchiveParams { thread_id, mut only_if_idle, .. } = asked;
+    // A plugin only takes away what is over, and says so on it.
+    let by = plugins::actor(tx);
+    if by.is_some() {
+        let thread = tx.get::<Thread>(thread_id)?;
+        if thread.archived {
+            return row(tx, &thread);
+        }
+        if thread.pinned {
+            refuse!("{} is pinned, and a plugin archives only unpinned conversations.", thread.title);
+        }
+        only_if_idle = true;
+    }
     let (now, archived) = (tx.now, asked.archived.unwrap_or(true));
     let all = if archived { family(tx, thread_id)? } else { vec![thread_id] };
     if only_if_idle {
@@ -50,6 +62,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
             thread.archived_at = archived.then(|| thread.archived_at.unwrap_or(now));
             thread.done_at = (archived && only_if_idle).then(|| thread.done_at.unwrap_or(now));
             thread.archived = archived;
+            thread.archive_reason = by.clone().map(|by| ArchiveReason::Plugin { archived_at: now, by });
             thread.agent_done_at = None;
             (thread.snoozed_until, thread.pending_move) = (None, None);
         })?;

@@ -5,7 +5,7 @@ use crate::{
     error::{Error, Result, refuse},
     router::Routes,
     store::{Db, Document, Tx},
-    token,
+    plugins, token,
 };
 use api::{
     DONE, Done, ProjectId, ThreadId,
@@ -66,6 +66,7 @@ fn add(tx: &mut Tx, AddParams { thread_id, text }: AddParams) -> Result<Todo> {
         text: written(&text)?,
         status: TodoStatus::Open,
         thread_id: Some(thread_id),
+        plugin: plugins::actor(tx),
         created_at: tx.now,
         updated_at: tx.now,
     };
@@ -95,7 +96,7 @@ fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Todo> {
         todo.text = written(text)?;
     }
     todo.status = asked.status.unwrap_or(todo.status);
-    (todo.thread_id, todo.updated_at) = (Some(asked.thread_id), tx.now);
+    (todo.thread_id, todo.plugin, todo.updated_at) = (Some(asked.thread_id), plugins::actor(tx), tx.now);
     let todo = todo.clone();
     put(tx, project, todos)?;
     Ok(todo)

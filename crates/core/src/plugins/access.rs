@@ -3,19 +3,21 @@
 
 use super::{
     choices::{self, Choices},
-    disk::Installed,
+    disk::{self, Installed},
     runtime,
 };
 use crate::{
     App, Caller,
-    error::{Error, Result, refuse},
+    error::{Error, Result, log, refuse},
     hub::{Frame, To},
     router::Plugin,
+    store::Tx,
     token,
 };
 use api::{
     Event, ThreadId,
     close::UNAUTHORIZED,
+    plugins::Actor,
     plugins::permissions::{Permissions, closed, opening},
 };
 use serde_json::{Value, json, value::RawValue};
@@ -114,8 +116,20 @@ pub fn check(plugin: Plugin, method: &str, params: Option<&RawValue>) -> Result<
             let why = "a plugin only archives; archived must be true or absent, restoring is for the owner only";
             refused(format!(": {why}"))
         }
-        _ => Ok(()),
+        _ => {
+            if opening.is_some_and(|one| !one.name().ends_with(".read")) {
+                log!("{method} by the plugin {}", plugin.id);
+            }
+            Ok(())
+        }
     }
+}
+
+/// The plugin that asks for the change being made.
+pub fn actor(tx: &Tx) -> Option<Actor> {
+    let Caller::Plugin(plugin) = tx.caller else { return None };
+    let named = disk::look(tx.app, plugin.id).installed().map(|plugin| plugin.manifest.name);
+    Some(Actor { plugin_id: plugin.id.into(), plugin_name: named.unwrap_or_else(|| plugin.id.into()) })
 }
 
 /// Tells the programs of a plugin what is for them alone.

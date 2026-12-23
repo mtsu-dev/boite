@@ -13,13 +13,15 @@ use crate::{
     error::{Error, Result, refuse},
     group::Member,
     mochis,
+    plugins::source,
     router::{Ctx, Routes},
     store::{Db, Tx},
 };
 use api::{
     ThreadId,
+    plugins::InspectParams,
     questions::{QuestionAnswer, QuestionOption},
-    settings::{Read, Readable, Reading, Request, RequestParams, Requested, SettingAsk},
+    settings::{PluginAsk, Read, Readable, Reading, Request, RequestParams, Requested, SettingAsk},
     team::Machine,
 };
 use serde::Serialize;
@@ -142,9 +144,10 @@ fn draw(tx: &mut Tx, asked: RequestParams, there: Option<&(Member, Stand)>) -> R
     if reason.is_empty() || reason.chars().count() > LONGEST {
         refuse!("The reason has 1 to {LONGEST} characters.");
     }
-    let setting = match (asked.key, asked.value, asked.page) {
-        (Some(key), Some(value), None) => change(tx, asked.thread_id, &key, value, there)?,
-        (None, None, Some(page)) => open(page, asked.section)?,
+    let setting = match (asked.key, asked.value, asked.page, asked.plugin) {
+        (Some(key), Some(value), None, None) => change(tx, asked.thread_id, &key, value, there)?,
+        (None, None, Some(page), None) => open(page, asked.section)?,
+        (None, None, Some(page), Some(plugin)) if page == "plugins" => preview(tx, asked.thread_id, &plugin)?,
         _ => return Err(Error::Invalid("settings.request: it takes a key and a value, or a page".into())),
     };
     // That it was applied is for the core to say.
@@ -221,7 +224,22 @@ fn open(page: String, section: Option<String>) -> Result<SettingAsk> {
     if section.as_ref().is_some_and(|name| name.is_empty() || name.len() > 64 || !name.chars().all(is_letter)) {
         refuse!("The name of a card is made of lowercase words and dashes.");
     }
-    Ok(SettingAsk::Open { page, section })
+    Ok(SettingAsk::Open { page, section, plugin: None })
+}
+
+/// The card of a plugin. An address that its page would refuse never comes on one.
+fn preview(db: &Db, thread: ThreadId, InspectParams { url, at }: &InspectParams) -> Result<SettingAsk> {
+    let read = source::asked(url, at.as_deref())?;
+    let is_same = |setting: &SettingAsk| match setting {
+        SettingAsk::Open { plugin: Some(open), .. } => source::is_same(&open.url, &read.url),
+        _ => false,
+    };
+    if asks::questions(db, Some(thread))?.iter().filter_map(|open| open.setting.as_ref()).any(is_same) {
+        refuse!("A card about the plugin at {} already waits in this conversation.", read.url);
+    }
+    let page = read.has_path.then(|| url.trim().split(['?', '#']).next().unwrap_or_default().to_string());
+    let plugin = PluginAsk { at: Some(read.at).filter(|at| at != "HEAD"), url: read.url, page };
+    Ok(SettingAsk::Open { page: "plugins".into(), section: Some("plugins-add".into()), plugin: Some(plugin) })
 }
 
 /// The settings changed. Closes the cards about one that is not what it was.
@@ -261,7 +279,16 @@ pub fn words(setting: &SettingAsk, answer: &QuestionAnswer) -> String {
                 _ => format!("refused: {key} stays {previous}{place}"),
             }
         }
-        SettingAsk::Open { page, section } => {
+        SettingAsk::Open { plugin: Some(plugin), .. } => {
+            let source = plugin.at.as_ref().map_or_else(|| plugin.url.clone(), |at| format!("{} at {at}", plugin.url));
+            if outcome == "open" {
+                let next = "installing it is their click there, and no message follows";
+                format!("opened: the user is reading the preview of {source} in Settings > Plugins; {next}")
+            } else {
+                format!("dismissed: the user did not preview {source}")
+            }
+        }
+        SettingAsk::Open { page, section, .. } => {
             let place = section.as_ref().map_or_else(|| page.clone(), |section| format!("{page}#{section}"));
             if outcome == "open" {
                 format!("opened: the user opened Settings at {place}")

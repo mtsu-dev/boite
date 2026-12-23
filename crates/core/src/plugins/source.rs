@@ -317,15 +317,6 @@ fn branch(path: &str, listed: &str) -> Option<String> {
     known.or(first).map(Into::into)
 }
 
-/// Removes what a core left that was stopped while it read one.
-pub fn sweep(plugins: &Path) {
-    for entry in fs::read_dir(plugins).into_iter().flatten().flatten() {
-        if entry.file_name().to_string_lossy().starts_with(FOLDER) {
-            let _ = fs::remove_dir_all(entry.path());
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -240,7 +240,7 @@ pub async fn uninstall(Ctx { app, .. }: Ctx, ById { id }: ById) -> Result<Plugin
     let held = hold::alone(app, &id, Act::Uninstall, "uninstalling")?;
     programs::forget(app, &id).await;
     access::revoke(app, &id);
-    pools::stop(app, &id);
+    pools::forget(app, &id);
     disk::remove(app, &id)?;
     // Last: one that could not go keeps what its owner narrowed. Its data stays, and so does the address of its gateway.
     choices::change(app, &id, |chosen| {

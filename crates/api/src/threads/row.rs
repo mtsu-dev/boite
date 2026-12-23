@@ -9,12 +9,23 @@ use crate::{
     is_false,
     moves::{MachineMove, Notice, PendingMove},
     none,
+    plugins::Actor,
     pulls::PullRequestWatch,
     team::Machine,
     turns::{Recovery, Retry},
     worktrees::{FolderGone, Start, WorktreeRemoved},
 };
 use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ArchiveReason {
+    Plugin {
+        archived_at: Time,
+        #[serde(flatten)]
+        by: Actor,
+    },
+}
 
 /// A row of the sidebar. The journal keeps it as the JSON clients receive, so a list is read without being decoded.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -91,6 +102,12 @@ pub struct Thread {
     pub agent_done_at: Option<Time>,
     #[serde(default, skip_serializing_if = "none")]
     pub archived_at: Option<Time>,
+    /// Who put it away, when it was no person.
+    #[serde(default, skip_serializing_if = "none")]
+    pub archive_reason: Option<ArchiveReason>,
+    /// The plugin that made it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub created_by: Option<Actor>,
     /// Off the lists until then.
     #[serde(default)]
     pub snoozed_until: Option<Time>,

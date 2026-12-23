@@ -75,10 +75,6 @@ impl OnDisk {
     pub fn installed(self) -> Option<Installed> {
         if let Self::Installed(plugin) = self { Some(*plugin) } else { None }
     }
-
-    pub fn is_nothing(&self) -> bool {
-        matches!(self, Self::Nothing)
-    }
 }
 
 pub fn root(app: &'static App) -> PathBuf {

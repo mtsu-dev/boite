@@ -231,6 +231,18 @@ pub fn set_status(tx: &mut Tx, id: AccountId, status: AccountStatus) -> Result<(
     Ok(())
 }
 
+/// Another login took the place of the one that these accounts had.
+pub fn changed_hands(tx: &mut Tx, which: impl Fn(&Account) -> bool) -> Result<()> {
+    for account in tx.rows::<Account>("", [])?.iter().filter(|account| which(account)) {
+        if let Ok(provider) = tx.app.providers.get(&account.provider_id) {
+            let found = standing(tx, &provider, account.isolation_dir.as_deref())?;
+            logins::connect(tx, account.id, found)?;
+            models::forget(tx, account.id)?;
+        }
+    }
+    limits::tell(tx)
+}
+
 /// The account goes with its login. Its conversations stay, and wait for another.
 async fn remove(ctx: Ctx, Named { account_id }: Named) -> Result<Done> {
     let app = ctx.app;

@@ -1,0 +1,148 @@
+//! A plugin from a repository or from the list: read, brought, kept up to date, and gone.
+
+use super::*;
+use crate::{commands::boite, core::soon, installs::sha256, internet::Internet};
+use api::plugins::{Add, Cancel, CheckUpdates, Dev, Inspect, Install, List, Uninstall};
+
+const HERE: &str = if cfg!(target_arch = "x86_64") { "x64" } else { "arm64" };
+
+fn platform() -> String {
+    let os = if cfg!(target_os = "macos") { "darwin" } else { std::env::consts::OS };
+    format!("{os}-{HERE}")
+}
+
+/// A manifest whose program is at `address`.
+fn shipped(id: &str, version: &str, address: &str, program: &[u8]) -> Value {
+    let artifact = json!({ "url": format!("https://{address}"), "sha256": sha256(program) });
+    manifest(
+        id,
+        json!({
+            "version": version, "executable": id, "artifacts": { platform(): artifact },
+            "provides": { "commands": command(&format!("{id}-tell")) },
+        }),
+    )
+}
+
+/// How far an install went, once it is over.
+async fn settled(core: &Core, id: &str) -> Value {
+    soon("the install ends", async || row(core, id).await.is_some_and(|row| row["status"] != "installing")).await;
+    row(core, id).await.unwrap()
+}
+
+async fn online(folder: &Folder, internet: &Internet, more: Option<(&str, String)>) -> Core {
+    let git = ("BOITE_GIT", folder.path().join("git").to_str().unwrap().to_string());
+    Core::start_with(folder, [git, ("BOITE_WEB", internet.address.clone())].into_iter().chain(more)).await
+}
+
+#[tokio::test]
+async fn a_repository_is_shown_then_added_as_it_was_shown() {
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    let program = format!("#!/bin/sh\n{TELLER}");
+    internet.put("dl.test/tell-1", &*program);
+    let file = shipped("tell", "1.0.0", "dl.test/tell-1", program.as_bytes()).to_string();
+    let place = published(&folder, "owner/tell", &[("boite-plugin.json", &file)]);
+    let core = online(&folder, &internet, None).await;
+
+    let shown = core.ask::<Inspect>(json!({ "url": "example.com/owner/tell/tree/main" })).await;
+    let commit = git(&place, &["rev-parse", "HEAD"]);
+    assert_eq!((&*shown.source.url, &*shown.source.commit), ("https://example.com/owner/tell", commit.trim()));
+    assert_eq!(shown.manifest.as_ref().map(|manifest| &*manifest.version), Some("1.0.0"));
+    assert!(internet.asked("dl.test/tell-1").is_empty(), "it is only read");
+    // What was published meanwhile is not what was shown.
+    published(&folder, "owner/tell", &[("boite-plugin.json", "{}")]);
+    core.ask::<Add>(json!({ "previewId": shown.preview_id })).await;
+    let added = settled(&core, "tell").await;
+    assert_eq!((&added["status"], &added["origin"], &added["version"]), (&json!("installed"), &json!("url"), &json!("1.0.0")), "{added}");
+    assert!(boite(&folder, &["tell-tell"]).unwrap().starts_with("args tell-tell\n"));
+    let again = core.refused::<Add>(json!({ "previewId": shown.preview_id })).await.message;
+    assert_eq!(again, "plugin preview is unknown or expired; inspect the URL again");
+
+    // A manifest that is wrong says where, and cannot be added.
+    let shown = core.ask::<Inspect>(json!({ "url": "https://example.com/owner/tell" })).await;
+    let rejected = shown.rejected.expect("it is not one");
+    assert_eq!((shown.preview_id, &*rejected.field), (None, "schema"), "{rejected:?}");
+    let none = core.refused::<Inspect>(json!({ "url": "https://example.com/owner/none" })).await.message;
+    assert!(none.contains("example.com/owner/none"), "{none}");
+    let not = core.refused::<Inspect>(json!({ "url": "http://example.com/a/b" })).await.message;
+    assert!(not.starts_with("plugin url must be an https URL of a git repository"), "{not}");
+    // The id is that of who had it first.
+    published(&folder, "thief/tell", &[("boite-plugin.json", &file)]);
+    let shown = core.ask::<Inspect>(json!({ "url": "https://example.com/thief/tell" })).await;
+    assert_eq!(shown.rejected.unwrap().field, "id");
+
+    // A newer version, and one whose program is not the one it names.
+    internet.put("dl.test/tell-2", "#!/bin/sh\necho two");
+    for (digest_of, version, is_good) in [("three", "1.1.0", false), ("#!/bin/sh\necho two", "1.2.0", true)] {
+        let file = shipped("tell", version, "dl.test/tell-2", digest_of.as_bytes()).to_string();
+        published(&folder, "owner/tell", &[("boite-plugin.json", &file)]);
+        let shown = core.ask::<Inspect>(json!({ "url": "https://example.com/owner/tell" })).await;
+        assert_eq!(shown.replaces.as_deref(), Some("1.0.0"));
+        core.ask::<Add>(json!({ "previewId": shown.preview_id })).await;
+        let state = settled(&core, "tell").await;
+        let kept = if is_good { "1.2.0" } else { "1.0.0" };
+        assert_eq!((&state["version"], state["error"].is_null()), (&json!(kept), is_good), "{state}");
+        let said = boite(&folder, &["tell-tell"]).unwrap();
+        assert_eq!(said == "two", is_good, "{said}");
+    }
+    core.ask::<Uninstall>(json!({ "id": "tell" })).await;
+    assert!(row(&core, "tell").await.is_none() && !folder.data().join("plugins/tell").exists());
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_install_of_the_list_stops_goes_on_and_is_kept_up_to_date() {
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    let program = "#!/bin/sh\necho one\n".to_string() + &"#".repeat(300_000);
+    internet.stick("dl.test/tell-1", program.as_bytes(), 100_000);
+    let mut listed = shipped("tell", "1.0.0", "dl.test/tell-1", program.as_bytes());
+    listed["updates"] = json!({ "repository": "https://example.com/owner/tell", "ref": "main" });
+    write(folder.path(), "list.json", json!([listed]).to_string());
+    let list = folder.path().join("list.json").to_str().unwrap().to_string();
+    let mut core = online(&folder, &internet, Some(("BOITE_RECOMMENDED", list))).await;
+    let state = row(&core, "tell").await.unwrap();
+    assert_eq!((&state["status"], &state["availableVersion"]), (&json!("not-installed"), &json!("1.0.0")));
+
+    core.ask::<Install>(json!({ "id": "tell" })).await;
+    core.hear::<plugins::Plugin>(|plugin| plugin.progress > 0.2).await;
+    let stopped = core.ask::<Cancel>(json!({ "id": "tell" })).await;
+    let state = settled(&core, "tell").await;
+    assert_eq!(state["status"], "not-installed", "{stopped:?}");
+    internet.put("dl.test/tell-1", &*program);
+    core.ask::<Install>(json!({ "id": "tell" })).await;
+    assert_eq!(settled(&core, "tell").await["status"], "installed");
+    assert_eq!(boite(&folder, &["tell-tell"]).unwrap(), "one");
+
+    // A version that changes nothing of what it may do comes from its repository.
+    internet.put("dl.test/tell-2", "#!/bin/sh\necho two");
+    let newer = shipped("tell", "1.1.0", "dl.test/tell-2", b"#!/bin/sh\necho two");
+    published(&folder, "owner/tell", &[("boite-plugin.json", &newer.to_string())]);
+    core.ask::<CheckUpdates>(json!({ "id": "tell" })).await;
+    let state = row(&core, "tell").await.unwrap();
+    assert_eq!(state["availableVersion"], "1.1.0", "{state}");
+    core.ask::<Install>(json!({ "id": "tell" })).await;
+    assert_eq!(settled(&core, "tell").await["version"], "1.1.0");
+    assert_eq!(boite(&folder, &["tell-tell"]).unwrap(), "two");
+
+    // One that asks for more is only told of.
+    let mut wider = shipped("tell", "1.2.0", "dl.test/tell-2", b"#!/bin/sh\necho two");
+    wider["permissions"] = json!(["threads.read"]);
+    published(&folder, "owner/tell", &[("boite-plugin.json", &wider.to_string())]);
+    core.ask::<CheckUpdates>(json!({ "id": "tell" })).await;
+    let state = row(&core, "tell").await.unwrap();
+    assert_eq!(state["availableVersion"], "1.1.0", "{state}");
+    assert!(state["updates"].to_string().contains("threads.read"), "{state}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn bun_comes_with_the_first_plugin_that_is_a_script() {
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    let core = online(&folder, &internet, None).await;
+    let hello = json!({ "runtime": "bun", "executable": "hello", "provides": { "commands": command("hello-tell") } });
+    let path = written(&folder, "hello", hello);
+    core.ask::<Dev>(json!({ "path": path })).await;
+    let missing = boite(&folder, &["hello-tell"]).unwrap_err();
+    assert!(missing.contains("Bun"), "{missing}");
+    assert!(core.call::<List>(Empty {}).await.iter().any(|plugin| plugin.id == "hello"));
+    core.stop().await;
+}

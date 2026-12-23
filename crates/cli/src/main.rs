@@ -13,6 +13,7 @@ mod install;
 mod logs;
 mod mochi;
 mod place;
+mod plugins;
 mod projects;
 mod pulls;
 mod report;

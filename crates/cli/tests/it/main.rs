@@ -46,6 +46,8 @@ mod moves_mochis;
 #[cfg(unix)]
 mod muse;
 mod outside;
+#[cfg(unix)]
+mod plugins;
 mod policy;
 #[cfg(unix)]
 mod presence;

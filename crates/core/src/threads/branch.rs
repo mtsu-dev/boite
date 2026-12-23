@@ -297,6 +297,8 @@ fn copy_to(
         unread: false,
         archived: false,
         archived_at: None,
+        archive_reason: None,
+        created_by: None,
         done_at: None,
         pinned: false,
         snoozed_until: None,

@@ -41,6 +41,8 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--timeout", true),
     ("--limit", true),
     ("--why", true),
+    ("--ref", true),
+    ("--remove", true),
     ("--force", false),
     ("--mochi", true),
     ("--skip", false),

@@ -141,7 +141,8 @@ pub fn left_terminal(app: &'static App, id: AccountId, cancelled: bool) {
     }
 }
 
-fn connect(tx: &mut Tx, id: AccountId, found: AccountStatus) -> Result<()> {
+/// Somebody else is signed in: what was known of the account before is no longer so.
+pub fn connect(tx: &mut Tx, id: AccountId, found: AccountStatus) -> Result<()> {
     tx.edit(id, |account: &mut Account| {
         account.status = found;
         account.login_revision = Some(token::id::<12>(""));
