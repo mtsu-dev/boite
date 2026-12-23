@@ -63,11 +63,11 @@ impl Old {
             Ok((file, Session { id: row.get(0)?, file: name, records: row.get::<_, i64>(2)?.unsigned_abs(), first_at }))
         })?;
         for (file, session) in &sessions {
-            share(&there.join(file), &folder.join(&session.file))?;
+            self.share(&there.join(file), &folder.join(&session.file))?;
         }
         for file in all(db, FILES, [id], |row| row.get::<_, String>(0))? {
             let file = there.join(file);
-            share(&file, &folder.join("files").join(file.file_name().unwrap_or_default()))?;
+            self.share(&file, &folder.join("files").join(file.file_name().unwrap_or_default()))?;
         }
         let failures = all(db, FAILURES, [id], |row| {
             Ok(api::transcripts::Failure {
@@ -82,6 +82,10 @@ impl Old {
         })?;
         let sessions = sessions.into_iter().map(|(_, session)| session).collect();
         transcripts::take_over(self.app, name, About { sessions, ..about }, failures)
+    }
+
+    fn share(&self, from: &Path, to: &Path) -> io::Result<()> {
+        share(from, to, || self.has_spare())
     }
 }
 
@@ -111,9 +115,10 @@ fn all<T>(
 }
 
 /// Gives a file a second name. A disk that knows no such thing gets a copy, and one that is gone there is left out.
-fn share(from: &Path, to: &Path) -> io::Result<()> {
+fn share(from: &Path, to: &Path, has_spare: impl FnOnce() -> bool) -> io::Result<()> {
     fs::create_dir_all(to.parent().unwrap_or(to))?;
-    match fs::hard_link(from, to).or_else(|_| if to.exists() { Ok(()) } else { copy(from, to) }) {
+    let copy = || if has_spare() { copy(from, to) } else { Err(ErrorKind::StorageFull.into()) };
+    match fs::hard_link(from, to).or_else(|_| if to.exists() { Ok(()) } else { copy() }) {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         done => done,
     }
@@ -138,8 +143,10 @@ mod tests {
         // It opens, has no second name on another disk, and cannot be read from its start.
         let cut = Path::new("/proc/self/mem");
         for _ in 0..2 {
-            assert!(share(cut, &to).is_err() && !to.exists(), "half a file is none");
+            assert!(share(cut, &to, || true).is_err() && !to.exists(), "half a file is none");
         }
+        let full = share(cut, &to, || false).unwrap_err();
+        assert!(super::super::is_full(&full), "nobody waits for it, so it leaves the disk some room: {full}");
         fs::write(folder.join("whole"), "all of it").unwrap();
         copy(&folder.join("whole"), &to).unwrap();
         assert_eq!(fs::read_to_string(&to).unwrap(), "all of it", "over what was left of the last try");

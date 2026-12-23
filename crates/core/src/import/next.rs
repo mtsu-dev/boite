@@ -252,7 +252,7 @@ impl Old {
     }
 
     /// Whether the disk has room for what nobody waits for.
-    fn has_spare(&self) -> bool {
+    pub(super) fn has_spare(&self) -> bool {
         let chosen = update::debug("BOITE_SPARE_DISK").and_then(|bytes| bytes.parse().ok());
         let spare = |total: u64| chosen.unwrap_or(SPARE.max(total / 20));
         host::room(&self.app.dir).is_none_or(|(free, total)| free >= spare(total))
