@@ -961,6 +961,64 @@ function lowDisk(root: string, free: Record<string, number>, devices: Record<str
   return { disk, left };
 }
 
+test('an update the disk has no room for is refused before the server cuts any turn', async () => {
+  const f = await updateFixture();
+  const payload = readFileSync(join(f.operation, 'payload.zip'));
+  let stops = 0;
+  let operation = '';
+  let worker: Promise<void> | undefined;
+  // Room for the data and not for the spare the update also asks for.
+  const { disk } = lowDisk(f.root, { root: 1024 ** 2 });
+  const platform: ServerUpdatePlatform = { ...f.platform, inspect: async () => f.plan.installation, mainPid: async () => process.pid,
+    launch: async (_run, _executable, plan) => { operation = dirname(plan); worker = applyServerUpdate(plan, platform, { pollMs: 5, disk }); worker.catch(() => undefined); } };
+  const h = await startTestCore({ onShutdown: () => { stops++; }, serverUpdates: { platform, pollMs: 5,
+    findOffer: async () => ({ version: '2.1.0', publishedAt: '2026-10-01T00:00:00Z', url: 'https://example.test/signed.zip', signature: 'signed' }),
+    prepare: async (_offer, directory) => {
+      writeFileSync(join(directory, 'payload.zip'), payload);
+      await unpackPayload(join(directory, 'payload.zip'), join(directory, 'stage'), '2.1.0');
+      return f.plan.archiveHash;
+    } } });
+  try {
+    const client = await h.connect();
+    await client.call('core.updateStatus', { refresh: true });
+    const working = await echoThread(h, client, 'working');
+    await client.call('turns.start', { threadId: working.threadId, prompt: '[sleep:60000] work for hours' });
+    await client.call('core.updateInstall', { version: '2.1.0' });
+    await waitFor(() => ['error', 'installing'].includes(h.core.serverUpdates.snapshot().phase));
+    expect(h.core.serverUpdates.snapshot()).toMatchObject({ phase: 'error', version: '2.1.0' });
+    expect(h.core.serverUpdates.snapshot().error).toContain('Not enough disk space');
+    expect(h.core.stopping).toBe(false);
+    expect(h.core.journal.getSetting('restart-handoff')).toBeUndefined();
+    expect((await client.call('threads.get', { threadId: working.threadId })).status).toBe('running');
+    // The worker leaves by itself, with what it staged, and never touched the service.
+    await worker;
+    expect(existsSync(operation)).toBe(false);
+    expect({ stops, controls: f.controls }).toEqual({ stops: 0, controls: [] });
+    // The same version is offered again: the reason stays beside it.
+    const refused = h.core.serverUpdates.snapshot().error;
+    expect(await client.call('core.updateStatus', { refresh: true })).toMatchObject({ phase: 'error', version: '2.1.0', error: refused });
+  } finally { await h.stop(); f.stop(); }
+});
+
+test('a worker that ends before it is ready is reported at once, and the server goes on', async () => {
+  const f = await updateFixture();
+  let stops = 0;
+  const platform: ServerUpdatePlatform = { ...f.platform, inspect: async () => f.plan.installation, mainPid: async () => process.pid,
+    // Killed while it adds up the data: only its unit's recovery runs.
+    launch: async (_run, _executable, plan) => { await recoverServerUpdate(plan, platform); } };
+  const h = await startTestCore({ onShutdown: () => { stops++; }, serverUpdates: { platform, pollMs: 5,
+    findOffer: async () => ({ version: '2.1.0', publishedAt: '2026-10-01T00:00:00Z', url: 'https://example.test/signed.zip', signature: 'signed' }),
+    prepare: async () => f.plan.archiveHash } });
+  try {
+    const client = await h.connect();
+    await client.call('core.updateStatus', { refresh: true });
+    await client.call('core.updateInstall', { version: '2.1.0' });
+    await waitFor(() => h.core.serverUpdates.snapshot().phase === 'error');
+    expect(h.core.serverUpdates.snapshot().error).toBe('The update worker stopped before it was ready; the server was left running');
+    expect({ stops, controls: f.controls }).toEqual({ stops: 0, controls: [] });
+  } finally { await h.stop(); f.stop(); }
+});
+
 /** A backup beside the installation, taken on `day` of January 2026 for `installation`, or by hand when null; `snapshot` false leaves out its data. */
 function olderBackup(root: string, c: string, installation: string | null, day: number, snapshot = true): string {
   const path = join(root, `.boite-backup-${uuid(c)}`);
