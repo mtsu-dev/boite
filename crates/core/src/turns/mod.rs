@@ -108,7 +108,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Compact>(compact::compact);
     routes.write::<Recover>(resume::recover);
     routes.write::<Resume>(resume::resume);
-    routes.write::<CancelRetry>(resume::cancel);
+    routes.write::<CancelRetry>(stop::cancel);
 }
 
 /// The turn a client asks for now. One that runs already is that client's to wait for, or to add to.

@@ -2,21 +2,22 @@
 
 use super::{
     active,
+    alone::read_letters,
     ends::{End, end},
-    pause, resume, tell,
+    pause, pump, resume, tell,
 };
 use crate::{
     drafts,
     error::Result,
     goals, mochis, pulls,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     talk, team, wakes,
 };
-use agents::{Command, Outcome};
+use agents::{Command, Failure, Outcome};
 use api::{
-    Stopped, ThreadId, TurnId,
+    Cancelled, Stopped, ThreadId, TurnId,
     threads::{Thread, ThreadParams, ThreadStatus},
-    turns::{StopParams, Turn, TurnStatus},
+    turns::{RetryKind, StopParams, Turn, TurnStatus},
 };
 
 pub fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopParams) -> Result<Stopped> {
@@ -78,7 +79,7 @@ fn stop_rest(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
         tx.edit(thread, |thread: &mut Thread| thread.wake = None)?;
     }
     goals::stopped(tx, thread)?;
-    let cancelled = resume::cancel(tx, ThreadParams { thread_id: thread })?.cancelled;
+    let cancelled = cancel(tx, ThreadParams { thread_id: thread })?.cancelled;
     Ok(cancelled || watched || woken || background_work.is_some() || wake.is_some())
 }
 
@@ -103,4 +104,34 @@ pub fn stop_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     // The ones that wait first, or the end of the one that runs would start them.
     active(tx, thread)?.iter().rev().try_for_each(|turn| stop(tx, turn))?;
     stop_rest(tx, thread).map(drop)
+}
+
+/// A person gives up what was planned.
+pub fn cancel(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Cancelled> {
+    let Some(retry) = tx.get::<Thread>(thread_id)?.retry else { return Ok(Cancelled { cancelled: false }) };
+    if retry.kind != RetryKind::Capacity {
+        stay(tx, retry.turn_id)?;
+    } else {
+        resume::give_up(tx, thread_id)?;
+        let message = resume::Trouble::of(tx, thread_id)?.refusal;
+        end(tx, retry.turn_id, End::Said(Outcome::Failed { why: Failure::Other, message }), None)?;
+        goals::stopped(tx, thread_id)?;
+    }
+    Ok(Cancelled { cancelled: true })
+}
+
+/// Nothing goes on after a turn that was to be tried again: whoever waited for that hears how it ended.
+pub fn stay(tx: &mut Tx, turn: TurnId) -> Result<()> {
+    let turn = tx.get::<Turn>(turn)?;
+    resume::give_up(tx, turn.thread_id)?;
+    left(tx, &turn)?;
+    goals::stopped(tx, turn.thread_id)
+}
+
+/// A turn does not go on after all: whoever waited for its end hears of it.
+pub(super) fn left(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    team::ended(tx, turn)?;
+    read_letters(tx, turn.thread_id)?;
+    pump(tx, turn.thread_id)?;
+    mochis::rested(tx, turn)
 }

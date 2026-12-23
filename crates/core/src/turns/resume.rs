@@ -6,27 +6,26 @@
 use super::{
     add,
     after::{Cause, go_on_after},
-    alone::{labelled, read_letters},
+    alone::labelled,
     begin::can_run,
     check,
     ends::{self, Again, End, can_resume},
-    last, left, limited, made, new_turn, opening, pump, remember, run, say, switched, tell,
+    last, left, limited, made, new_turn, opening, pump, remember, run, say, stop, switched, tell,
 };
 use crate::{
     accounts, background,
     error::{Error, Result, log, refuse},
-    goals, messages,
+    messages,
     mochis::{self, Source},
     providers::models,
     store::{Db, Document, Tx},
-    team,
     timers::{self, Timer},
 };
-use agents::{Command, Failure, Outcome, Prompt};
+use agents::{Command, Outcome, Prompt};
 use api::{
-    Cancelled, ThreadId, Time, TurnId,
+    ThreadId, Time, TurnId,
     messages::{Part, Role, Text},
-    threads::{Phase, Thread, ThreadParams, ThreadStatus},
+    threads::{Phase, Thread, ThreadStatus},
     turns::{Held, Operation, RecoverParams, Recovery, RecoveryKind, ResumeParams, Retry, RetryKind, Turn, TurnStatus},
 };
 use serde::{Deserialize, Serialize};
@@ -51,7 +50,7 @@ pub fn after_a_limit() -> String {
 pub struct Trouble {
     /// How often its turn found no room, and in what words.
     refused: usize,
-    refusal: String,
+    pub(super) refusal: String,
     /// How often in a row it was cut, and by what the last time.
     pub cut: usize,
     pub cause: Option<Cause>,
@@ -217,7 +216,7 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     }
     if retry.kind != RetryKind::Capacity && mochis::holds(tx, thread.id, Source::Resume)? {
         give_up(tx, thread.id)?;
-        return left(tx, &turn);
+        return stop::left(tx, &turn);
     }
     if is_limit {
         return limited::back(tx, &thread, &turn);
@@ -372,34 +371,4 @@ pub fn recover(tx: &mut Tx, asked: RecoverParams) -> Result<Turn> {
         Held::Discard => ends::end(tx, turn.id, End::Said(Outcome::Stopped), None)?,
     }
     tx.get(turn.id)
-}
-
-/// A person gives up what was planned.
-pub fn cancel(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Cancelled> {
-    let Some(retry) = tx.get::<Thread>(thread_id)?.retry else { return Ok(Cancelled { cancelled: false }) };
-    if retry.kind != RetryKind::Capacity {
-        stay(tx, retry.turn_id)?;
-    } else {
-        give_up(tx, thread_id)?;
-        let message = Trouble::of(tx, thread_id)?.refusal;
-        ends::end(tx, retry.turn_id, End::Said(Outcome::Failed { why: Failure::Other, message }), None)?;
-        goals::stopped(tx, thread_id)?;
-    }
-    Ok(Cancelled { cancelled: true })
-}
-
-/// Nothing goes on after a turn that was to be tried again: whoever waited for that hears how it ended.
-pub fn stay(tx: &mut Tx, turn: TurnId) -> Result<()> {
-    let turn = tx.get::<Turn>(turn)?;
-    give_up(tx, turn.thread_id)?;
-    left(tx, &turn)?;
-    goals::stopped(tx, turn.thread_id)
-}
-
-/// A turn does not go on after all: whoever waited for its end hears of it.
-fn left(tx: &mut Tx, turn: &Turn) -> Result<()> {
-    team::ended(tx, turn)?;
-    read_letters(tx, turn.thread_id)?;
-    pump(tx, turn.thread_id)?;
-    mochis::rested(tx, turn)
 }
