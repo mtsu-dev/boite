@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { OPEN_AGENT_DEFAULTS, testBuildVersion, type RpcEvents, type Settings } from '@boite/contracts';
+import { OPEN_AGENT_DEFAULTS, testBuildVersion, type RpcEvents, type Settings, type Turn } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import type { CoreClient } from '../src/client.ts';
 import { Core, CORE_VERSION, type CoreOptions } from '../src/core.ts';
@@ -181,6 +181,17 @@ export async function echoThread(
     title,
   });
   return { threadId: thread.id, accountId: account.id };
+}
+
+/** The turn another agent's letter opens on a thread at rest. */
+export async function letterTurn(harness: TestCore, from: string, to: string, text: string): Promise<Turn> {
+  const { coordination, journal } = harness.core;
+  for (const id of [from, to]) coordination.configure(id, { mode: 'brief', resources: '', remote: false, paused: false });
+  const before = new Set(journal.listTurns(to).map(turn => turn.id));
+  await coordination.send({ threadId: from, to: coordination.get(to).self, text, requestId: crypto.randomUUID() });
+  const opened = () => journal.listTurns(to).find(turn => turn.execution?.operation === 'coordination' && !before.has(turn.id));
+  await waitFor(() => opened() !== undefined);
+  return opened()!;
 }
 
 /** A new client on an echo thread it already follows, the opening of many echo tests. */

@@ -14,7 +14,7 @@ import { CAPACITY_RETRY } from '../src/threads/turn-attempts.ts';
 import { RESUME_TEXT } from '../src/threads/resume-text.ts';
 import { CRASH_RESUMING, CRASH_WHILE_RUNNING } from '../src/threads/recovery.ts';
 import { thrown } from './settle.ts';
-import { echoThread, holdAccountTurns, removeDir, rolledBackArchive, startTestCore, waitFor, type TestCore } from './harness.ts';
+import { echoThread, holdAccountTurns, letterTurn, removeDir, rolledBackArchive, startTestCore, waitFor, type TestCore } from './harness.ts';
 
 const defaults = { ...AUTO_CONTINUE, delaysMs: [...AUTO_CONTINUE.delaysMs] };
 const restores: (() => void)[] = [];
@@ -126,6 +126,23 @@ test('two resumes in a row that fail again end the row: the last failure stays f
     // The user's next prompt starts a new row.
     await client.call('turns.start', { threadId, prompt: 'try again' });
     await waitFor(() => turns(h, threadId).length === 6);
+  } finally { await h.stop(); }
+});
+
+test('a letter\'s turn that fails by itself is not repeated, and pauses no loop of the user\'s', async () => {
+  const h = await startTestCore();
+  const asked = scripted(ctx => ctx.prompt.includes('watch the release') ? done : failed());
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    await client.call('threads.activity.set', { threadId, loop: { prompt: 'watch the release', intervalMs: 60_000 } });
+    await waitFor(() => turns(h, threadId)[0]?.status === 'done' && h.core.threads.require(threadId).status === 'idle');
+    const letter = await letterTurn(h, (await echoThread(h, client)).threadId, threadId, 'news from elsewhere');
+    await waitFor(() => h.core.journal.getTurn(letter.id)?.status === 'error');
+    // Long enough for a resume to have gone out if one were planned.
+    await Bun.sleep(150);
+    expect(asked).toHaveLength(2);
+    expect(h.core.activity.get(threadId).loop?.status).toBe('active');
   } finally { await h.stop(); }
 });
 
@@ -416,7 +433,7 @@ async function restart(h: TestCore, beforeListen?: (core: Core) => void): Promis
   return { core, connect: () => connect(server.url, h.token), stop: async () => { await server.stop(); await core.close(); await removeDir(h.dataDir); } };
 }
 
-async function crashMidTurn(prompt: string, stopFirst = false, accepted = false): Promise<{ h: TestCore; threadId: string; turnId: string }> {
+async function crashMidTurn(prompt: string, stopFirst = false, accepted = false, byLetter = false): Promise<{ h: TestCore; threadId: string; turnId: string }> {
   const h = await startTestCore();
   let started = false;
   let cut: (() => void) | undefined;
@@ -434,7 +451,7 @@ async function crashMidTurn(prompt: string, stopFirst = false, accepted = false)
   }));
   const client = await h.connect();
   const { threadId } = await echoThread(h, client);
-  const turn = await client.call('turns.start', { threadId, prompt });
+  const turn = byLetter ? await letterTurn(h, (await echoThread(h, client)).threadId, threadId, prompt) : await client.call('turns.start', { threadId, prompt });
   await waitFor(() => started);
   if (stopFirst) {
     expect(await client.call('turns.stop', { threadId })).toEqual({ stopped: true });
@@ -471,6 +488,20 @@ test.each([false, true])('a core that dies mid-turn resumes once (native admissi
     expect(asked[0]!.prompt).toContain('migrate the journal to schema 38');
     const opening = next.core.threads.get(threadId).messages.find(message => message.turnId === resume.id && message.role === 'system')!.parts[0]!;
     expect(opening.type === 'text' && opening.displayText).toBe(RESUME_TEXT.crash.label);
+  } finally { await next.stop(); }
+});
+
+test('a core that dies under a turn another agent opened resumes it, without passing the letter off as the user\'s', async () => {
+  const { h, threadId, turnId } = await crashMidTurn('news from another agent', false, true, true);
+  const asked = scripted(done);
+  const next = await restart(h);
+  try {
+    await waitFor(() => next.core.threads.get(threadId).turns[1]?.status === 'done');
+    expect(next.core.journal.getTurn(turnId)).toMatchObject({ status: 'error', error: CRASH_RESUMING });
+    expect(next.core.threads.get(threadId).turns.map(turn => turn.execution?.operation)).toEqual(['coordination', 'resume']);
+    expect(asked[0]!.sessionId).toBe('native');
+    expect(asked[0]!.prompt).toContain(RESUME_TEXT.crash.prompt);
+    expect(asked[0]!.prompt).not.toContain('news from another agent');
   } finally { await next.stop(); }
 });
 
@@ -538,13 +569,14 @@ test('a manual resume that crashed before dispatch retains its admitted turn and
   } finally { await next.stop(); }
 });
 
-test('a crash that cut background work of an idle thread resumes it once the next core starts', async () => {
+test.each(['user', 'coordination'])('a crash that cut background work of an idle thread resumes it once the next core starts (turn opened by: %s)', async opener => {
   const h = await startTestCore();
   const task = { id: 'bg-3', kind: 'shell' as const, description: 'bun run test', toolId: null, startedAt: Date.now() };
   scripted(ctx => { ctx.background?.([task]); return done; });
   const client = await h.connect();
   const { threadId } = await echoThread(h, client);
-  await client.call('turns.start', { threadId, prompt: 'run the suite' });
+  if (opener === 'user') await client.call('turns.start', { threadId, prompt: 'run the suite' });
+  else await letterTurn(h, (await echoThread(h, client)).threadId, threadId, 'run the suite');
   await waitFor(() => turns(h, threadId)[0]?.status === 'done' && h.core.threads.require(threadId).status === 'idle');
   client.close();
   await crash(h);
