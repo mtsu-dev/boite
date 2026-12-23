@@ -62,7 +62,13 @@ impl Error {
             return self;
         };
         let data = json!({ "field": field, "expected": expected });
-        Self::Wrong(format!("{method}.{field}: expected {expected}"), data)
+        // These were always refused in other words.
+        let (of, is) = match method.split_once('.') {
+            Some(("projects", _)) if expected == "a boolean" => (".", MUST),
+            Some(("worktrees" | "storage", _)) if expected == "a boolean" => (" ", MUST),
+            _ => (".", ": expected "),
+        };
+        Self::Wrong(format!("{method}{of}{field}{is}{expected}"), data)
     }
 
     /// What says that a parameter is wrong, as a plain refusal.

@@ -2,7 +2,7 @@
 
 use super::{
     LONGEST_NAME, edit,
-    folders::{drafts_folder, folder, look, unfit},
+    folders::{drafts_folder, folder, look},
     icon, not_drafts, shown,
 };
 use crate::{
@@ -59,12 +59,9 @@ pub fn add(
     AddParams { path, name }: AddParams,
     also: impl FnOnce(&mut Tx, &Project) -> Result<()>,
 ) -> Result<Project> {
-    let folder = folder(&path)?;
-    if ctx.caller.is_guest() && files::holds_logins(ctx.app, &folder) {
-        let why =
-            "holds logins of this machine, and a paired device does not add boite's data folder or another of those";
-        return Err(unfit(&folder, "device-kept", format!("{} {why}.", folder.display())));
-    }
+    // Whether there is anything at a place that is not for a device stays unsaid.
+    let may_have = |folder: &Path| if ctx.caller.is_guest() { files::may_add(ctx.app, folder) } else { Ok(()) };
+    let folder = folder(&path, may_have)?;
     let name = name.unwrap_or_default();
     let name = name.trim();
     if name.encode_utf16().count() > LONGEST_NAME {

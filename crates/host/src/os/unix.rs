@@ -7,6 +7,10 @@ use super::macos as system;
 
 pub use system::{desktop, view};
 
+mod files;
+
+pub use files::{identity_of, new_file, open_file};
+
 use super::{Driven, Process, Started, Usage, short_name};
 use crate::{
     command::locate,

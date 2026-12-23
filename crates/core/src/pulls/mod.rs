@@ -5,12 +5,14 @@
 
 pub mod address;
 mod github;
+mod heads;
 mod news;
 mod patches;
 mod remarks;
 mod settled;
 mod watch;
 
+pub use heads::{Head, merged, open_heads, repository_of};
 pub use settled::due as settled;
 pub use watch::{back, due};
 
@@ -160,7 +162,7 @@ async fn latest(app: &'static App, url: &str, refresh: bool) -> Answer<LinkedPul
             return Ok(pull.link);
         }
     }
-    github::one(&address).await
+    github::one(&address).await.map(|pull| pull.link)
 }
 
 async fn page(app: &'static App, repository: &Repository) -> Answer<Page> {
@@ -228,7 +230,7 @@ async fn link(ctx: Ctx, thread: ThreadId, address: &Address) -> Result<LinkedPul
         Ok(pulls)
     };
     ctx.app.read(|view| known(view).map(drop))?;
-    let found = github::one(address).await?;
+    let found = github::one(address).await?.link;
     ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
         let mut pulls = known(tx)?;
         if let Some(link) = pulls.find(address) {
@@ -301,7 +303,7 @@ async fn of_branch(app: &'static App, thread: ThreadId, refresh: bool) -> Result
 }
 
 /// The open one, or the last.
-fn best(pulls: Vec<Pull>, branch: &str) -> Option<LinkedPullRequest> {
+fn best(pulls: impl IntoIterator<Item = Pull>, branch: &str) -> Option<LinkedPullRequest> {
     let own = pulls.into_iter().filter(|pull| !pull.foreign && pull.link.head == branch).map(|pull| pull.link);
     own.max_by_key(|link| (link.state == PullState::Open, link.number))
 }

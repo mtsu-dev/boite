@@ -92,7 +92,7 @@ pub struct Thread {
     /// Its agent wants it in Done, which waits for the user to read the answer.
     #[serde(default)]
     pub agent_done_at: Option<Time>,
-    #[serde(default, skip_serializing_if = "none")]
+    #[serde(default)]
     pub archived_at: Option<Time>,
     /// Off the lists until then.
     #[serde(default)]

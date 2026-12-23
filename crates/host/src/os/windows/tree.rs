@@ -32,11 +32,15 @@ use windows_sys::Win32::{
 
 /// What tells a folder from another that takes its place.
 pub fn identity(folder: &Path) -> io::Result<[u64; 2]> {
-    let folder = OpenOptions::new().access_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(folder)?;
+    identity_of(&OpenOptions::new().access_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(folder)?)
+}
+
+/// What tells an open file from another that takes its place.
+pub fn identity_of(file: &File) -> io::Result<[u64; 2]> {
     // SAFETY: zeros are a value of it, and the handle is open.
     let found = unsafe {
         let mut found: BY_HANDLE_FILE_INFORMATION = zeroed();
-        checked(GetFileInformationByHandle(folder.as_raw_handle(), &mut found))?;
+        checked(GetFileInformationByHandle(file.as_raw_handle(), &mut found))?;
         found
     };
     let index = u64::from(found.nFileIndexHigh) << 32 | u64::from(found.nFileIndexLow);

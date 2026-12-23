@@ -3,6 +3,7 @@
 mod awake;
 mod changes;
 pub mod desktop;
+mod files;
 mod firewall;
 mod group;
 pub mod machine;
@@ -13,12 +14,13 @@ pub mod view;
 
 pub use awake::Awake;
 pub use changes::Changes;
+pub use files::{new_file, open_file};
 pub use firewall::Firewall;
 pub use group::{Group, Orphans, Table};
 pub use machine::room;
 pub use processes::{FOLLOWS, end_process};
 pub use screen::{Screen, conpty, open};
-pub use tree::{Tree, identity};
+pub use tree::{Tree, identity, identity_of};
 
 use super::{Driven, short_name};
 use crate::{command::locate, frame::Exit};

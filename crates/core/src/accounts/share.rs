@@ -63,6 +63,11 @@ pub fn usual(variable: &str) -> Option<PathBuf> {
     if let Some(set) = env::var(variable).ok().filter(|set| !set.is_empty()) {
         return Some(set.into());
     }
+    usual_in_home(variable)
+}
+
+/// The same for someone who never set it.
+pub fn usual_in_home(variable: &str) -> Option<PathBuf> {
     let home = env::home_dir()?;
     let known: Vec<_> =
         HOMES.iter().filter(|(name, _)| *name == variable).map(|(_, inside)| home.join(inside)).collect();

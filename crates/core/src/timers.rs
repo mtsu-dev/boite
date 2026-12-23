@@ -39,8 +39,10 @@ pub enum Timer {
     Wake(ThreadId),
     /// A goal or a loop may go on.
     Activity(ThreadId),
-    /// The worktree of an archived conversation has waited long enough.
-    Worktree(ThreadId),
+    /// Some worktree may have nobody left.
+    Cleanup,
+    /// Some folder for passing work may be old enough to go.
+    Scratch,
     /// Letters have waited long enough for others to be read with them.
     Letters(ThreadId),
     /// Nobody read a letter in time.
@@ -107,10 +109,8 @@ impl Timer {
             Self::Woken(thread) => team::ask_final(tx, thread),
             Self::Permission(id) => team::permission_waits(tx, id),
             Self::Round(id) => council::due(tx, id),
-            Self::Worktree(thread) => {
-                worktrees::tidy(tx, thread);
-                Ok(())
-            }
+            Self::Cleanup => worktrees::due(tx),
+            Self::Scratch => worktrees::scratch_due(tx),
             Self::Files => attachments::review(tx),
             Self::Pull(url) => pulls::due(tx, url),
             Self::Settled(thread) => pulls::settled(tx, thread),
@@ -139,6 +139,14 @@ impl Timer {
 /// Setting a timer again moves it.
 pub fn set(tx: &mut Tx, timer: &Timer, at: Time) -> Result<()> {
     let sql = "INSERT INTO timers (what, at) VALUES (?1, ?2) ON CONFLICT (what) DO UPDATE SET at = ?2";
+    tx.execute(sql, (serde_json::to_string(timer)?, at))?;
+    tx.then(|app| app.timers.notify_one());
+    Ok(())
+}
+
+/// Has one fire no later than this.
+pub fn hasten(tx: &mut Tx, timer: &Timer, at: Time) -> Result<()> {
+    let sql = "INSERT INTO timers (what, at) VALUES (?1, ?2) ON CONFLICT (what) DO UPDATE SET at = min(at, ?2)";
     tx.execute(sql, (serde_json::to_string(timer)?, at))?;
     tx.then(|app| app.timers.notify_one());
     Ok(())

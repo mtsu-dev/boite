@@ -77,7 +77,7 @@ pub async fn create(
         let message = "A draft has no worktree: its folder is not a git repository.";
         return Err(Error::Because(message.into(), json!({ "projectId": project.id })));
     }
-    let new = New { branch: worktree.branch.clone(), title: asked.title.clone(), start: None };
+    let new = New { branch: worktree.branch.clone(), start: None };
     worktrees::add(ctx, &project, new, |tx, made| add(tx, asked, made.path.clone(), Some(made))).await
 }
 

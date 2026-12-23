@@ -1,10 +1,8 @@
 //! The two sides of a comparison: a file as it is and as it was, each cut to what a page shows.
 
-use crate::error::{Result, refuse};
 use api::git::{GitChangeStatus, GitDiff};
 use std::{
-    fs,
-    io::{self, ErrorKind},
+    io::{self, ErrorKind, Read},
     path::Path,
 };
 
@@ -13,7 +11,7 @@ pub const COMPARED: u64 = 16 << 20;
 /// How much of one side is shown.
 const SHOWN: usize = 1 << 20;
 /// Where a text would have no zero byte.
-const PROBE: usize = 8 << 10;
+const PROBE: usize = 8000;
 
 /// One side of a comparison.
 pub enum Side {
@@ -23,22 +21,29 @@ pub enum Side {
 }
 
 /// A file as it is on disk. Of a link, where it leads: following it could show a file from elsewhere.
-pub fn side(path: &Path) -> Result<Side> {
+pub fn side(path: &Path) -> io::Result<Side> {
     let read = || -> io::Result<Side> {
         let metadata = path.symlink_metadata()?;
         if metadata.is_symlink() {
             return Ok(Side::Some(path.read_link()?.to_string_lossy().as_bytes().to_vec()));
         }
-        Ok(match metadata.len() {
-            _ if !metadata.is_file() => Side::None,
-            0..=COMPARED => Side::Some(fs::read(path)?),
+        if !metadata.is_file() {
+            return Ok(Side::None);
+        }
+        let mut file = host::open_file(path, false)?;
+        Ok(match file.metadata()?.len() {
+            0..=COMPARED => {
+                let mut bytes = vec![];
+                // One more than is shown, for the page to say that there is more.
+                file.by_ref().take(SHOWN as u64 + 1).read_to_end(&mut bytes)?;
+                Side::Some(bytes)
+            }
             _ => Side::Large,
         })
     };
     match read() {
         Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(Side::None),
-        Err(error) => refuse!("{} cannot be read: {error}.", path.display()),
-        Ok(side) => Ok(side),
+        read => read,
     }
 }
 

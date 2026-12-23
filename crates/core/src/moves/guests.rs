@@ -187,7 +187,7 @@ async fn settle(
     let folder = scratch(app, id);
     fs::create_dir_all(&folder).await?;
     let data = fs::read(folder.join("work")).await.unwrap_or_default();
-    let _alone = app.repositories.lock(project.path.clone().into()).await;
+    let _alone = worktrees::gate(app, &project.path).await;
     let own: String = thread.id.as_str().chars().rev().take(8).collect();
     let branch = work::free_branch(project.path.as_ref(), work.branch.as_deref(), &own).await?;
     let path = worktrees::place(app, project, &branch).await?;
@@ -198,7 +198,7 @@ async fn settle(
     place.tree = Some(work::unpack(&place, work, &data, &folder).await?);
     thread.cwd = work::inside(&place, &work.subdirectory).await?.to_string_lossy().into_owned();
     thread.branch = Some(place.branch.clone());
-    thread.worktree_start = Some(Start { commit: place.head.clone(), fallback: None });
+    thread.worktree_start = Some(Start { commit: place.head.clone(), fallback: None, diverged: None });
     Ok(place)
 }
 

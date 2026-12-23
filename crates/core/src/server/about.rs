@@ -63,6 +63,7 @@ fn features() -> Map<String, serde_json::Value> {
         "deviceAgentSettings",
         "boiteInstructions",
         "desktopUpdates",
+        "revealMachines",
     ]
     .into_iter()
     .map(|name| (name.to_string(), true.into()))
@@ -106,8 +107,7 @@ mod tests {
 
     /// What the TypeScript core says it can do and this one cannot yet: whoever adds it names it above, and takes it
     /// from here.
-    const NOT_YET: [&str; 6] =
-        ["botDomains", "botMerge", "draftPreparation", "gatewayMove", "pluginGrants", "revealMachines"];
+    const NOT_YET: [&str; 5] = ["botDomains", "botMerge", "draftPreparation", "gatewayMove", "pluginGrants"];
 
     /// The clients show a part of the interface only to a core that says it has it, so nothing fails without the word.
     #[test]

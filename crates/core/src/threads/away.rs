@@ -12,7 +12,7 @@ use crate::{
     settings::settings,
     store::{Tx, View},
     team::far,
-    terminals,
+    terminals, tickets,
     timers::{self, Timer},
     transcripts, turns, usage, windows, workflows, worktrees,
 };
@@ -45,6 +45,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     }
     // All of them before any stops, or one that is left would go on with what became of another.
     for id in &all {
+        let was = tx.get::<Thread>(*id)?;
         let thread = tx.edit(*id, |thread: &mut Thread| {
             // One that was away already keeps its dates: nothing new was put away.
             thread.archived_at = archived.then(|| thread.archived_at.unwrap_or(now));
@@ -53,12 +54,16 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
             thread.agent_done_at = None;
             (thread.snoozed_until, thread.pending_move) = (None, None);
         })?;
-        if archived && thread.branch.is_some() {
-            timers::set(tx, &Timer::Worktree(*id), now + worktrees::REGRET)?;
+        if archived && thread.parent_thread_id.is_some() && thread.branch.is_some() {
+            worktrees::hasten(tx)?;
         }
-        counted(tx, &thread);
+        if (was.archived, was.done_at) != (thread.archived, thread.done_at) {
+            counted(tx, &thread);
+        }
     }
     if archived {
+        let folder = before.cwd.clone();
+        tx.then(move |app| tickets::forget_under(app, folder.as_ref()));
         for id in all {
             far::retire(tx, id)?;
             goals::pause(tx, id)?;

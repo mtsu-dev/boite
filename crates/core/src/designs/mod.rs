@@ -75,7 +75,7 @@ async fn at_work<T: Send + 'static>(
     thread: ThreadId,
     work: impl FnOnce(Desk) -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    let cwd = files::folder(ctx.app, thread).await?;
+    let cwd = files::folder_for(ctx, thread).await?;
     spawn_blocking(move || work(Desk { ctx, cwd })).await?
 }
 

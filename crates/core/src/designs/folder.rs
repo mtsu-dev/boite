@@ -61,7 +61,7 @@ impl Folder {
 
     pub fn read(&self) -> Result<Document> {
         let (found, metadata) = files::existing(&self.cwd, &self.of(DOCUMENT))?;
-        files::allowed(self.ctx, &found.absolute)?;
+        files::allowed(self.ctx, &self.cwd, &found.absolute)?;
         if metadata.len() > HEAVIEST {
             refuse!("The design {} is over 2 MB.", self.slug);
         }
@@ -94,7 +94,7 @@ impl Folder {
     /// The text of a page or of a style.
     pub fn text(&self, file: &str) -> Result<String> {
         let path = self.of(file);
-        files::allowed(self.ctx, &files::existing(&self.cwd, &path)?.0.absolute)?;
+        files::allowed(self.ctx, &self.cwd, &files::existing(&self.cwd, &path)?.0.absolute)?;
         text(&self.cwd, &path)
     }
 
@@ -133,7 +133,7 @@ impl Folder {
         let Ok(folder) = fs::read_dir(files::inside(&self.cwd, &self.of("assets"))?.absolute) else { return Ok(urls) };
         for name in folder.flatten().map(|file| format!("assets/{}", file.file_name().to_string_lossy())) {
             let Ok((found, metadata)) = files::existing(&self.cwd, &self.of(&name)) else { continue };
-            if metadata.is_file() && files::allowed(self.ctx, &found.absolute).is_ok() {
+            if metadata.is_file() && files::allowed(self.ctx, &self.cwd, &found.absolute).is_ok() {
                 let extension = words::extension(&name);
                 urls.insert(name, tickets::open(self.ctx.app, found.absolute, files::mime(&extension)));
             }

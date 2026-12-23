@@ -3,6 +3,7 @@
 //! The first one is the login the agent already uses on this machine. Every other has a folder of its own, which the
 //! agent takes for the person's: it keeps the login there, and finds [what they share](share) with the others.
 
+pub mod kept;
 pub mod logins;
 pub mod share;
 

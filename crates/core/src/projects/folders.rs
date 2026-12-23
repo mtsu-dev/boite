@@ -57,7 +57,7 @@ pub fn plain(path: &Path) -> Result<PathBuf> {
 }
 
 /// The folder that a path leads to, once it is there.
-pub fn folder(path: &str) -> Result<PathBuf> {
+pub fn folder(path: &str, may_have: impl Fn(&Path) -> Result<()>) -> Result<PathBuf> {
     let path = path.trim();
     if !Path::new(path).is_absolute() || path.len() > 4096 {
         const EXPECTED: &str = "an absolute path to an existing directory on this machine";
@@ -69,6 +69,7 @@ pub fn folder(path: &str) -> Result<PathBuf> {
         return Err(Error::Because(format!("projects.add.path must be {EXPECTED}{got}"), data));
     }
     let folder = plain(Path::new(path))?;
+    may_have(&folder)?;
     let reason = match fs::metadata(&folder) {
         Ok(found) if found.is_dir() => return Ok(folder),
         Ok(_) => "not-a-folder",

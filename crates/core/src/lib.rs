@@ -179,6 +179,7 @@ pub struct App {
     pulls: pulls::Kept,
     /// Whoever writes to a repository takes its turn.
     repositories: Turnstile,
+    worktrees: worktrees::State,
     /// Folders that hold too much to [copy](checkpoints) before every prompt.
     heavy: Mutex<HashSet<PathBuf>>,
     /// Conversations being made, by the name of what asked for them.
@@ -267,6 +268,7 @@ impl App {
             disks: projects::Disks::default(),
             pulls: pulls::Kept::default(),
             repositories: Turnstile::default(),
+            worktrees: worktrees::State::default(),
             heavy: Mutex::default(),
             creating: Turnstile::default(),
             asides: Mutex::default(),
@@ -324,6 +326,7 @@ impl App {
         team::recover(self)?;
         group::start(self)?;
         moves::start(self)?;
+        worktrees::start(self)?;
         timers::start(self)?;
         mochis::triggers::files::follow(self);
         old.map_or(Ok(()), Old::start)

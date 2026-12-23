@@ -30,7 +30,7 @@ use hyper::{
     },
 };
 use std::{fs, path::Path};
-use tokio::task::spawn_blocking;
+use tokio::{io::AsyncReadExt as _, task::spawn_blocking};
 
 /// Where a view opens as a page.
 pub const ROUTE: &str = "/view/";
@@ -98,8 +98,9 @@ pub async fn check(ctx: Ctx, CheckParams { thread_id, path, script, scheme }: Ch
 async fn ready(app: &'static App, thread: ThreadId, path: String, method: &'static str) -> Result<Ready> {
     let cwd = files::folder(app, thread).await?;
     spawn_blocking(move || {
-        let (found, metadata) = files::existing(&cwd, &path)?;
-        if !metadata.is_file() || !super::is_page(&found.relative) {
+        let what = format!("{method} path");
+        let (found, metadata) = files::a_file(&cwd, (&*what, &path))?;
+        if !super::is_page(&found.relative) {
             refuse!("{method} path must be an HTML file");
         }
         if metadata.len() > page::HEAVIEST as u64 {
@@ -150,8 +151,10 @@ pub async fn answer(app: &'static App, id: &str) -> Option<Response<Body>> {
     let page = match held {
         Some(page) => page,
         None => {
-            let file = tickets::given(app, id).await.filter(|file| file.mime == MIME)?;
-            tokio::fs::read(file.path).await.ok()?.into()
+            let (_, file, _) = tickets::given(app, id).await.filter(|(given, ..)| given.mime == MIME)?;
+            let mut page = vec![];
+            tokio::fs::File::from_std(file).read_to_end(&mut page).await.ok()?;
+            page.into()
         }
     };
     let mut response = Response::new(whole(page));

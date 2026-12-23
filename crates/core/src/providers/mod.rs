@@ -382,6 +382,23 @@ impl Provider {
         })
     }
 
+    /// Whether somebody signs in to it.
+    pub fn has_login(&self) -> bool {
+        self.auth.kind != AuthKind::None
+    }
+
+    /// The files that a login is in, by their paths in its folder.
+    pub fn login_files(&self) -> impl Iterator<Item = String> {
+        let own = self.profile.session.as_ref().filter(|files| !files.is_empty());
+        // A database writes beside itself.
+        let base = self
+            .auth
+            .sqlite
+            .iter()
+            .flat_map(|base| ["", "-wal", "-shm", "-journal"].map(|end| base.file.clone() + end));
+        own.unwrap_or(&self.auth.session).iter().cloned().chain(base)
+    }
+
     /// The variables it starts with, for an account whose credentials live in `folder`.
     pub fn env(&self, folder: Option<&str>) -> Env {
         let unset = self.profile.unset_env.iter().map(|name| (name.clone(), None));

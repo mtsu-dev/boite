@@ -87,7 +87,7 @@ pub async fn add(ctx: Ctx, asked: AddProjectParams) -> Result<AddedProject> {
         refuse!("This version of Boite knows no other machine: leave it out.");
     }
     spawn_blocking(move || {
-        let folder = projects::folder(&path)?.to_string_lossy().into_owned();
+        let folder = projects::folder(&path, |_| Ok(()))?.to_string_lossy().into_owned();
         // What is there already is told whatever this agent may do, and stays as it is.
         let found = ctx.app.read(|view| {
             let (thread, mochi) = caller(view, thread_id, "add projects")?;

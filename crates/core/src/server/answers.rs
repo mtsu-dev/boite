@@ -29,5 +29,7 @@ pub fn too_many() -> Response<Body> {
 }
 
 pub fn too_old() -> Response<Body> {
-    reply(StatusCode::NOT_FOUND, &json!({ "error": "This link is too old." }))
+    let mut response = Response::new(whole("unknown or expired ticket"));
+    *response.status_mut() = StatusCode::NOT_FOUND;
+    response
 }

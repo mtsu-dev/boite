@@ -21,7 +21,7 @@ const PATIENCE: Duration = Duration::from_secs(10);
 static AT_ONCE: Semaphore = Semaphore::const_new(2);
 const FAILED: [&str; 6] = ["FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"];
 
-const LINK: &str = "number url title state isDraft headRefName baseRefName isCrossRepository \
+const LINK: &str = "number url title state isDraft headRefName baseRefName isCrossRepository headRefOid \
                     headRepository { nameWithOwner }";
 const LAST: &str = "pullRequests(first: 100, orderBy: { field: UPDATED_AT, direction: DESC })";
 /// Everything a watch and a review need, in one answer. What people wrote is the bulk of it, and only asked for when
@@ -30,7 +30,7 @@ const ALL: &str = "
 query($owner: String!, $name: String!, $number: Int!, $remarks: Boolean!) {
   viewer { login }
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
-    @LINK body mergeable mergeStateStatus headRefOid updatedAt closedAt
+    @LINK body mergeable mergeStateStatus updatedAt closedAt
     mergedBy { login } mergeQueueEntry { position }
     timelineItems(last: 1, itemTypes: CLOSED_EVENT) { nodes { ... on ClosedEvent { actor { login } } } }
     commits(last: 1) { nodes { commit { statusCheckRollup {
@@ -94,6 +94,8 @@ pub struct Pull {
     pub link: LinkedPullRequest,
     /// From a fork, where a branch may have any name.
     pub foreign: bool,
+    /// The last commit of its branch.
+    pub tip: String,
 }
 
 pub async fn page(repository: &Repository) -> Answer<Page> {
@@ -120,14 +122,14 @@ async fn list(repository: &Repository, what: &str, more: &[(&str, &str)]) -> Ans
     Ok((found, pulls))
 }
 
-pub async fn one(address: &Address) -> Answer<LinkedPullRequest> {
+pub async fn one(address: &Address) -> Answer<Pull> {
     let at = Time::now();
     let query = format!(
         "query($owner: String!, $name: String!, $number: Int!) \
          {{ repository(owner: $owner, name: $name) {{ pullRequest(number: $number) {{ {LINK} }} }} }}"
     );
     let found = ask(&address.repository, &query, &[], &[("number", address.number.to_string())]).await?;
-    pull(&found["repository"]["pullRequest"], at).map(|pull| pull.link).ok_or_else(|| missing(address))
+    pull(&found["repository"]["pullRequest"], at).ok_or_else(|| missing(address))
 }
 
 /// All there is to know of it, for a watch or a review.
@@ -227,11 +229,11 @@ fn pull(node: &Value, at: Time) -> Option<Pull> {
         checked_at: at,
         error: None,
     };
-    Some(Pull { link, foreign: node["isCrossRepository"] == true })
+    Some(Pull { link, foreign: node["isCrossRepository"] == true, tip: text(&node["headRefOid"]) })
 }
 
 fn reading(node: &Value, viewer: String, at: Time, remarks: bool) -> Option<Reading> {
-    let link = pull(node, at)?.link;
+    let Pull { link, tip, .. } = pull(node, at)?;
     let rollup = &nodes(&node["commits"]).next().unwrap_or(&Value::Null)["commit"]["statusCheckRollup"];
     let (base, state) = (&node["baseRef"], text(&node["mergeStateStatus"]));
     let closer = nodes(&node["timelineItems"]).next().map(|event| text(&event["actor"]["login"]));
@@ -244,7 +246,7 @@ fn reading(node: &Value, viewer: String, at: Time, remarks: bool) -> Option<Read
     let ids = |list: &str| nodes(&node[list]).map(|node| text(&node["id"])).collect();
     required.dedup();
     Some(Reading {
-        head: text(&node["headRefOid"]),
+        head: tip,
         runs: runs(nodes(&rollup["first"]).chain(nodes(&rollup["last"]))),
         required,
         base: base_failure(&base["target"]),

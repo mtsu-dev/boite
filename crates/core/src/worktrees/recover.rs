@@ -3,7 +3,10 @@
 
 use super::{
     CHECKOUT,
-    make::{Made, New, REMOTE, add, back, commit, first_remote, is_repository},
+    base::{REMOTE, commit, remote},
+    gate, key,
+    listed::has_git,
+    make::{Made, New, add, back, hide, root},
 };
 use crate::{
     App,
@@ -23,7 +26,7 @@ use api::{
     worktrees::{FolderAction, FolderGone, RecoverParams, Start},
 };
 use serde_json::json;
-use std::path::PathBuf;
+use std::path::Path;
 use tokio::{fs, runtime::Handle};
 
 async fn is_there(folder: &str) -> bool {
@@ -33,15 +36,26 @@ async fn is_there(folder: &str) -> bool {
 /// The conversation a turn begins in, with its folder there: a worktree that went comes back from its branch.
 pub async fn ready(app: &'static App, thread: ThreadId, turn: Option<TurnId>) -> Result<Thread> {
     let thread = app.read(|view| view.get::<Thread>(thread))?;
+    let project = app.read(|view| thread.project_id.map(|project| view.get::<Project>(project)).transpose())?;
+    if let Some(project) = project.as_ref().filter(|_| thread.branch.is_some()) {
+        if app.worktrees.leaving.lock().contains(&key(&thread.cwd)) {
+            // It comes back for this turn, or is gone when the removal ends.
+            drop(gate(app, &project.path).await);
+        }
+        let root = app.read(|view| root(view, project))?;
+        if Path::new(&thread.cwd).starts_with(&root) && is_there(&thread.cwd).await {
+            // Somebody may have cleaned the folder of the project.
+            hide(project, &root).await?;
+        }
+    }
     let there = is_there(&thread.cwd).await;
     if there && thread.folder_gone.is_none() && thread.worktree_removed.is_none() {
         return Ok(thread);
     }
-    let project = app.read(|view| thread.project_id.map(|project| view.get::<Project>(project)).transpose())?;
     let back = if there { Some(None) } else { back(app, project.as_ref(), &thread).await? };
     let Some(start) = back else {
         let worktree = match &project {
-            Some(project) => is_repository(project).await,
+            Some(project) => has_git(project).await,
             None => false,
         };
         let (path, branch) = (thread.cwd.clone(), thread.branch.clone());
@@ -58,7 +72,7 @@ pub async fn ready(app: &'static App, thread: ThreadId, turn: Option<TurnId>) ->
     app.write(|tx| {
         tx.edit(thread.id, |thread: &mut Thread| {
             if let Some(commit) = start {
-                thread.worktree_start = Some(Start { commit, fallback: None });
+                thread.worktree_start = Some(Start { commit, fallback: None, diverged: None });
             }
             thread.folder_gone = None;
             thread.worktree_removed = None;
@@ -70,7 +84,7 @@ pub async fn ready(app: &'static App, thread: ThreadId, turn: Option<TurnId>) ->
 /// when the folder is not there.
 pub fn present(app: &'static App, id: ThreadId) -> Result<()> {
     let thread = app.read(|view| view.find::<Thread>(id))?;
-    match thread.filter(|thread| !thread.archived && !std::path::Path::new(&thread.cwd).is_dir()) {
+    match thread.filter(|thread| !thread.archived && !Path::new(&thread.cwd).is_dir()) {
         Some(_) => Handle::current().block_on(ready(app, id, None)).map(drop),
         None => Ok(()),
     }
@@ -176,7 +190,7 @@ async fn in_folder(ctx: Ctx, thread: &Thread, project: Option<ProjectId>) -> Res
 /// Its branch again, from here or from the remote, or a new one from what the project starts from now.
 async fn in_worktree(ctx: Ctx, thread: &Thread, project: ProjectId) -> Result<Place> {
     let project = with_folder(ctx.app, thread, project).await?;
-    if !is_repository(&project).await {
+    if !has_git(&project).await {
         let message = format!("{} is not a git repository: a worktree needs one. Choose another folder.", project.path);
         return Err(unfit(thread.id, "projectId", "a project in a git repository", message));
     }
@@ -204,17 +218,17 @@ async fn in_worktree(ctx: Ctx, thread: &Thread, project: ProjectId) -> Result<Pl
 /// Checks a branch out that only the remote has.
 async fn pull(app: &'static App, project: &Project, branch: &str, path: &str) -> Result<bool> {
     let git = Git::at(&project.path);
-    let Some(remote) = first_remote(&git).await? else { return Ok(false) };
+    let Some(remote) = remote(&git).await? else { return Ok(false) };
     let tracked = format!("refs/remotes/{remote}/{branch}");
     let wanted = format!("+refs/heads/{branch}:{tracked}");
-    let _alone = app.repositories.lock(PathBuf::from(&project.path)).await;
+    let _alone = gate(app, &project.path).await;
     let fetched = git.clone().within(REMOTE).ask(["fetch", "--quiet", "--no-tags", &remote, &wanted]).await;
     if !matches!(fetched, Ok(Some(_))) || commit(&git, &tracked).await?.is_none() {
         return Ok(false);
     }
     let start = format!("{remote}/{branch}");
     let args = ["worktree", "add", "--force", "--track", "-b", branch, path, &start];
-    Ok(git.within(CHECKOUT).ask(args).await?.is_some())
+    Ok(git.of_person().within(CHECKOUT).ask(args).await?.is_some())
 }
 
 async fn with_folder(app: &'static App, thread: &Thread, project: ProjectId) -> Result<Project> {
