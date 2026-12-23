@@ -276,6 +276,7 @@ async fn a_card_closes_with_whoever_waits_for_it() {
     asked(&mut core).await;
     core.ask::<Stop>(json!({ "threadId": thread.id })).await;
     assert_eq!(closed(&mut core).await, Answer::Expired);
+    core.rests(thread.id).await;
     // Two that ask the same wait for one answer.
     fs::write(
         folder.path().join("project/script"),

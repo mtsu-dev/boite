@@ -24,7 +24,7 @@ type About = CFDictionary<CFString, CFType>;
 /// The windows a person sees or has minimized.
 pub fn list() -> Result<Vec<Window>, Trouble> {
     allowed()?;
-    Ok(known(CGWindowListOption::ExcludeDesktopElements, 0)?.iter().filter_map(|about| window(&about)).collect())
+    Ok(known()?.iter().filter_map(|about| window(&about)).collect())
 }
 
 /// Boite sees the names and the insides of windows only with a right of its own. The system asks for it once, and a
@@ -40,8 +40,8 @@ fn allowed() -> Result<(), Trouble> {
     ))
 }
 
-fn known(which: CGWindowListOption, id: u32) -> Result<CFRetained<CFArray<About>>, Trouble> {
-    let windows = CGWindowListCopyWindowInfo(which, id).ok_or_else(|| {
+fn known() -> Result<CFRetained<CFArray<About>>, Trouble> {
+    let windows = CGWindowListCopyWindowInfo(CGWindowListOption::ExcludeDesktopElements, 0).ok_or_else(|| {
         Trouble::Unavailable("nobody is signed in to the screen of this Mac, so there are no windows to capture".into())
     })?;
     // SAFETY: the system documents this list as one of dictionaries whose keys are strings.
@@ -99,15 +99,14 @@ pub struct View {
 
 impl View {
     pub fn open(id: u64) -> Result<Self, Trouble> {
-        allowed()?;
         let view = Self { id: u32::try_from(id).map_err(|_| Trouble::Gone)? };
         view.look()?;
         Ok(view)
     }
 
+    /// Asked about alone, a window that is not drawn is as unknown as one that is gone.
     fn look(&self) -> Result<(), Trouble> {
-        let about = known(CGWindowListOption::OptionIncludingWindow, self.id)?;
-        let window = about.iter().find_map(|about| window(&about)).ok_or(Trouble::Gone)?;
+        let window = list()?.into_iter().find(|one| one.id == u64::from(self.id)).ok_or(Trouble::Gone)?;
         if window.is_minimized { Err(Trouble::Minimized) } else { Ok(()) }
     }
 

@@ -23,6 +23,7 @@ use std::{
     fmt,
     fs::{self, Permissions},
     os::unix::fs::PermissionsExt as _,
+    path::Path,
     sync::{Arc, Mutex},
 };
 use tokio::net::TcpListener;
@@ -201,7 +202,9 @@ async fn an_agent_has_the_mouse_moved_until_a_button_is_pressed() {
     let (mut core, thread) = dexter.core(&folder).await;
     button(&core, &thread).await;
     dexter.next([(vec![REST; 4], "none"), (vec![PRESS, PRESS, REST, REST], "complete")]);
-    core.turn(thread.id, "/run boite desktop point \"Press the Fine button\" --timeout 20\n/run boite desktop").await;
+    let script = "boite desktop point 'Press the Fine button' --timeout 20\nboite desktop\n";
+    fs::write(Path::new(&thread.cwd).join("script"), script).unwrap();
+    core.turn(thread.id, "/run sh script").await;
     let said = core.last_words(thread.id).await;
     holds(&said, &["complete in ", " s, 2 model steps, ", " frames (dexter-fake)\n"]);
     holds(&said, &["point: Dexter server, key saved\n"]);

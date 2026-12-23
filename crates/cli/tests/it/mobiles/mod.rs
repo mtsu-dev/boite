@@ -64,6 +64,8 @@ impl Sdk {
         let with = |text: &str| format!("sdk='{}'{text}", sh(&sdk));
         script(&sdk.join("platform-tools/adb"), &with(ADB));
         script(&sdk.join("emulator/emulator"), &with(EMULATORS));
+        // A Mac has simulators of its own.
+        script(&folder.path().join("bin/xcrun"), "echo '{\"devices\":{}}'");
         let sdk = Self(sdk);
         sdk.write("emulators", &format!("{EMULATOR}\n"));
         sdk.paint([40, 120, 200]);
