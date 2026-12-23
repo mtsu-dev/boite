@@ -8,7 +8,8 @@ use crate::{
 use api::{
     ThreadId,
     projects::Project,
-    threads, turns,
+    threads::{self, Thread},
+    turns,
     turns::TurnStatus,
     worktrees::{self, Action, Item, RemovedBecause, Worktree},
 };
@@ -201,6 +202,15 @@ async fn what_is_over_is_cleaned_up_while_nobody_looks() {
     core.stop().await;
 }
 
+/// Somebody takes the folder of a conversation away. On Windows nobody can while its agent runs.
+async fn taken(core: Core, folder: &Folder, thread: &Thread) -> Core {
+    core.stop().await;
+    fs::remove_dir_all(&thread.cwd).unwrap();
+    let core = Core::start(folder).await;
+    core.subscribe(thread.id).await;
+    core
+}
+
 #[tokio::test]
 async fn a_worktree_comes_back_for_the_next_turn_or_a_person_chooses() {
     let folder = Folder::new();
@@ -210,11 +220,11 @@ async fn a_worktree_comes_back_for_the_next_turn_or_a_person_chooses() {
     let thread = converse(&core, &project, json!({ "worktree": { "branch": "mine" } })).await.unwrap();
     assert_eq!(core.turn(thread.id, "hello").await.status, TurnStatus::Done);
 
-    fs::remove_dir_all(&thread.cwd).unwrap();
+    core = taken(core, &folder, &thread).await;
     assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
     assert!(Path::new(&thread.cwd).join("src/main.rs").exists());
 
-    fs::remove_dir_all(&thread.cwd).unwrap();
+    core = taken(core, &folder, &thread).await;
     git(&path, &["worktree", "prune"]);
     git(&path, &["branch", "-D", "mine"]);
     let again = json!({ "threadId": thread.id, "prompt": "and again" });

@@ -25,7 +25,7 @@ async fn in_worktree(core: &Core, project: &Project) -> Thread {
 async fn a_worktree_starts_from_what_the_remote_has_now() {
     let folder = Folder::new();
     let path = repository(&folder);
-    let remote = folder.path().canonicalize().unwrap().join("remote");
+    let remote = folder.path().join("remote");
     git(folder.path(), &["clone", "-q", &path.to_string_lossy(), "remote"]);
     git(&remote, &["checkout", "-q", "-b", "trunk"]);
     git(&path, &["remote", "add", "origin", &remote.to_string_lossy()]);

@@ -156,16 +156,30 @@ pub async fn news(core: &Core, folder: &Folder, thread: ThreadId) {
     read_again(core, folder, thread).await;
     let journal = folder.journal();
     journal.execute_batch("BEGIN IMMEDIATE").unwrap();
-    let told = "UPDATE documents SET data = json_set(data, '$.told', (SELECT json_group_object(key, \
+    let told = "UPDATE documents SET data = json_set(data, '$.told', json((SELECT json_group_object(key, \
                 iif(value ->> 'since' IS NULL, json(value), json_set(value, '$.since', 1))) \
-                FROM json_each(data, '$.told'))) WHERE id LIKE 'pulls/%'";
+                FROM json_each(data, '$.told')))) WHERE id LIKE 'pulls/%'";
     journal.execute_batch(&format!("{told}; COMMIT")).unwrap();
     fire(core, folder, thread, "Pull").await;
 }
 
 /// The end of the turn that `thread` was woken for, and what it was told.
 async fn woken(core: &mut Core, thread: ThreadId) -> String {
-    let Finished(turn) = core.hear::<Finished>(|told| told.0.thread_id == thread).await;
-    assert_eq!(turn.execution.operation, Some(Operation::PullRequest));
-    core.last_words(thread).await
+    let [said] = all_woken(core, [thread]).await;
+    said
+}
+
+/// The same for several at once, whichever is done first.
+async fn all_woken<const N: usize>(core: &mut Core, threads: [ThreadId; N]) -> [String; N] {
+    let mut waits = threads.to_vec();
+    while !waits.is_empty() {
+        let Finished(turn) = core.hear::<Finished>(|told| waits.contains(&told.0.thread_id)).await;
+        assert_eq!(turn.execution.operation, Some(Operation::PullRequest));
+        waits.retain(|thread| *thread != turn.thread_id);
+    }
+    let mut said = threads.map(|_| String::new());
+    for (said, thread) in said.iter_mut().zip(threads) {
+        *said = core.last_words(thread).await;
+    }
+    said
 }

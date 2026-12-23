@@ -1,6 +1,6 @@
 //! What wakes an agent that watches a pull request, and in which words.
 
-use super::{GitHub, failed, fire, link, news, pull, read_again, url, woken};
+use super::{GitHub, all_woken, failed, fire, link, news, pull, read_again, url, woken};
 use crate::{
     core::{Core, Folder, commands, shown, soon},
     team::{only_echo, spawn},
@@ -54,9 +54,9 @@ async fn what_changes_on_github_wakes_whoever_watches_it() {
     assert_eq!(github.asked(), ["pull-1"], "nobody wrote anything, so it was read once");
     github.show(&pull(1, json!({ "commits": failed("test"), "mergeable": "CONFLICTING" })));
     news(&core, &folder, one).await;
-    let said = woken(&mut core, one).await;
-    assert!(said.contains(FAILED), "both in one turn:\n{said}");
-    assert!(woken(&mut core, two).await.contains(FAILED));
+    for said in all_woken(&mut core, [one, two]).await {
+        assert!(said.contains(FAILED), "both in one turn:\n{said}");
+    }
 
     // A stop ends a watch, and so does the end of what is watched.
     core.ask::<turns::Stop>(json!({ "threadId": two })).await;
@@ -146,7 +146,7 @@ async fn a_repository_without_rules_requires_nothing() {
     core.stop().await;
 }
 
-/// A subagent that waits for its pull request has not finished: its parent hears of it once it watches no more.
+/// What a subagent says of the news of its pull request wakes its parent only once it watches no more.
 #[tokio::test]
 async fn a_subagent_that_watches_does_not_wake_its_parent() {
     let folder = Folder::new();
@@ -156,13 +156,13 @@ async fn a_subagent_that_watches_does_not_wake_its_parent() {
     let parent = core.thread(&folder).await.id;
     github.show(&pull(1, json!({})));
     let child = spawn(&core, parent, &commands([format!("pr link {}", url(1)), "pr watch".into()])).await;
-    core.hear::<Finished>(|told| told.0.thread_id == child).await;
+    core.hear::<Finished>(|told| told.0.thread_id == parent).await;
     let turns = async |core: &Core| core.open(parent).await["turns"].as_array().unwrap().len();
     let letters = |status: &str| {
         let count = "SELECT count(*) FROM letters WHERE reader = ?1 AND status = ?2";
         folder.journal().query_row(count, (parent.to_string(), status), |row| row.get::<_, u32>(0)).unwrap()
     };
-    soon("its answer is there to read", async || letters("delivered") == 1).await;
+    assert_eq!((letters("delivered"), turns(&core).await), (1, 1), "it hears of the task that is done");
 
     github.show(&pull(1, json!({ "commits": failed("test") })));
     news(&core, &folder, child).await;
@@ -171,12 +171,12 @@ async fn a_subagent_that_watches_does_not_wake_its_parent() {
         said.contains("While you watch a pull request, your answer to this update shows in your parent's"),
         "{said}"
     );
-    soon("so is the next one", async || letters("delivered") == 2).await;
-    assert_eq!(turns(&core).await, 0, "the parent was not woken");
+    soon("the next answer is there to read", async || letters("delivered") == 2).await;
+    assert_eq!(turns(&core).await, 1, "and the parent was not woken");
 
     core.ask::<pulls::Unwatch>(json!({ "threadId": child })).await;
     let Finished(turn) = core.hear::<Finished>(|told| told.0.thread_id == parent).await;
-    assert_eq!(turn.execution.operation, Some(Operation::Delegation));
+    assert_eq!((turn.execution.operation, turns(&core).await), (Some(Operation::Delegation), 2));
     assert!(core.last_words(parent).await.contains("- Checks failed on aaaaaaa:"));
     core.stop().await;
 }
@@ -210,12 +210,14 @@ async fn what_cannot_be_watched_says_why() {
     core.ask::<pulls::Watch>(asked(Some("#1"))).await;
     fs::write(&policy, r#"{ "pullRequests": false }"#).unwrap();
     github.asked();
-    assert!(why(Some("#2")).await.contains("is blocked by your organization's policy"));
+    let is_off = async || why(Some("#9")).await.contains("blocked by your organization's policy");
+    soon("the rule counts", is_off).await;
     fire(&core, &folder, id, "Pull").await;
     let is_paused = async || core.row(id).await.pull_request_watches[0].paused.is_some();
     soon("it waits", is_paused).await;
     assert_eq!(github.asked(), [""; 0], "nobody asked GitHub");
     fs::remove_file(&policy).unwrap();
+    soon("the rule is gone", async || !is_off().await).await;
     assert_eq!(core.ask::<pulls::Unwatch>(asked(Some("#1"))).await, []);
 
     // A conversation that is put away watches nothing, also once it is back.

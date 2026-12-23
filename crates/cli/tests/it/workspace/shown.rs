@@ -4,12 +4,13 @@ use super::{fetch, head};
 use crate::core::{Core, Folder, repository, write};
 use api::files::{self, Content, FileContent};
 use serde_json::json;
+#[cfg(unix)]
 use std::{fs, time::Duration};
 
 #[tokio::test]
 async fn a_file_that_cannot_be_shown_says_why() {
     let folder = Folder::new();
-    let path = repository(&folder);
+    repository(&folder);
     let core = Core::start(&folder).await;
     let id = core.thread(&folder).await.id;
     let why = async |file: &str| {
@@ -27,6 +28,7 @@ async fn a_file_that_cannot_be_shown_says_why() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
+        let path = folder.path().join("project");
         let pipe = std::process::Command::new("mkfifo").arg(path.join("pipe")).status();
         assert!(pipe.unwrap().success());
         let said = tokio::time::timeout(Duration::from_secs(5), why("pipe")).await;

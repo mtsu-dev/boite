@@ -1,6 +1,6 @@
 //! The question whether a conversation is done, once what it made is merged.
 
-use super::{GitHub, fire, link, news, own_branch, pull, repository, url, woken};
+use super::{GitHub, all_woken, fire, link, news, own_branch, pull, repository, url, woken};
 use crate::core::{Core, Folder, git, soon, write};
 use api::{
     ThreadId, projects, pulls, threads,
@@ -95,13 +95,9 @@ async fn the_end_of_a_watch_asks_too() {
     }
     github.show(&closed());
     news(&core, &folder, asked).await;
-    let said = woken(&mut core, asked).await;
-    assert!(
-        said.contains("Every pull request of this thread is now merged or closed. Run `boite thread done`"),
-        "{said}"
-    );
-    news(&core, &folder, back).await;
-    let said = woken(&mut core, back).await;
-    assert!(said.contains("- grace closed the pull request") && !said.contains("thread done"), "{said}");
+    let [asked, back] = all_woken(&mut core, [asked, back]).await;
+    let question = "Every pull request of this thread is now merged or closed. Run `boite thread done`";
+    assert!(asked.contains(question), "{asked}");
+    assert!(back.contains("- grace closed the pull request") && !back.contains("thread done"), "{back}");
     core.stop().await;
 }

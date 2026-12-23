@@ -23,12 +23,15 @@ use std::{
     path::Path,
 };
 
+/// What somebody calls a file. Windows has no name with a tab in it.
+const RENAMED: &str = if cfg!(windows) { "new  name é.txt" } else { "new\tname é.txt" };
+
 async fn add_project(core: &Core, path: &Path) -> Project {
     core.ask::<projects::Add>(json!({ "path": path })).await
 }
 
 /// A conversation with the test agent, in a worktree of its own when `worktree` says which.
-async fn converse(core: &Core, project: &Project, more: Value) -> Result<Thread, Problem> {
+pub async fn converse(core: &Core, project: &Project, more: Value) -> Result<Thread, Problem> {
     let accounts = core.call::<accounts::List>(api::Empty {}).await;
     let account = accounts.into_iter().find(|account| account.provider_id == "echo").unwrap();
     let mut params =
@@ -45,7 +48,7 @@ async fn changes_and_files_are_shown_as_they_are() {
     let id = core.thread(&folder).await.id;
 
     write(&project, "src/main.rs", "one\nTWO\nthree\n");
-    git(&project, &["mv", "old name.txt", "new\tname é.txt"]);
+    git(&project, &["mv", "old name.txt", RENAMED]);
     write(&project, "notes/deep.md", "# Notes\n");
     // Whoever only looks writes nothing: an agent may be at work with the same index.
     write(&project, ".git/index.lock", "");
@@ -55,7 +58,7 @@ async fn changes_and_files_are_shown_as_they_are() {
         status.changes.iter().map(|change| (&*change.path, change.status, change.additions)).collect();
     seen.sort_unstable_by_key(|(path, ..)| *path);
     let expected = [
-        ("new\tname é.txt", GitChangeStatus::Renamed, Some(0)),
+        (RENAMED, GitChangeStatus::Renamed, Some(0)),
         ("notes/", GitChangeStatus::Untracked, None),
         ("src/main.rs", GitChangeStatus::Modified, Some(2)),
     ];
@@ -68,7 +71,7 @@ async fn changes_and_files_are_shown_as_they_are() {
     assert_eq!((&diff["oldText"], &diff["newText"]), (&json!("one\ntwo\n"), &json!("one\nTWO\nthree\n")));
 
     let list = core.ask::<files::List>(json!({ "threadId": id })).await;
-    assert_eq!(list.iter().map(|entry| &*entry.name).collect::<Vec<_>>(), [".git", "notes", "src", "new\tname é.txt"]);
+    assert_eq!(list.iter().map(|entry| &*entry.name).collect::<Vec<_>>(), [".git", "notes", "src", RENAMED]);
 
     let read = async |path: &str| core.ask::<files::Read>(json!({ "threadId": id, "path": path })).await;
     let FileContent { content: Content::Text { .. }, .. } = read("src/main.rs").await else { panic!() };

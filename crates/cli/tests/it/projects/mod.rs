@@ -37,7 +37,7 @@ async fn an_agent_adds_a_project_and_groups_it() {
     let project = core.hear::<Added>(|added| added.0.name == "Library").await.0;
     core.finished(turn.id).await;
     let said = core.last_words(thread.id).await;
-    let path = fs::canonicalize(folder.path().join("project/lib")).unwrap();
+    let path = folder.path().join("project").join("lib");
     for expected in [
         &format!("project: {}\nname: Library\npath: {}\ngit: no\nAdded. ", project.id, path.display()),
         " \"My games\": \"Library\"\n",

@@ -184,7 +184,7 @@ fn untouched(folder: &Path, days: u64) {
 async fn old_folders_in_a_scratch_folder_go_when_nothing_is_at_stake() {
     let folder = Folder::new();
     let core = Core::start(&folder).await;
-    let scratch = fs::canonicalize(folder.path()).unwrap().join("scratch");
+    let scratch = folder.path().join("scratch");
     let make = |name: &str| -> PathBuf {
         write(&scratch.join(name), "note.txt", name);
         scratch.join(name)
