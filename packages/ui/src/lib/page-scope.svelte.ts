@@ -1,9 +1,16 @@
 import { getContext, setContext, untrack, type Snippet } from 'svelte';
+import { strings } from './strings';
 
 /** Where a settings card's rows are saved: this device, or the machine the page changes. */
 export type ScopeKind = 'device' | 'machine';
 
 const KEY = Symbol('page-scope');
+
+/** The words a page names its machine with, `{machine}` where the picker stands. */
+export function scopeWords(page: string): string {
+  return page === 'limits' ? strings.quotas.machineAccounts : page === 'archived' ? strings.settings.scopeArchives
+    : page === 'keyboard' ? strings.settings.scopeShortcuts : strings.settings.scopeMachine;
+}
 
 /**
  * The cards of one settings page and where each applies (`CardScope.svelte`).

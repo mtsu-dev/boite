@@ -4,7 +4,7 @@ import { test } from '../test/fake-client';
 import CommandPalette from '../components/CommandPalette.svelte';
 import { handleAppKey } from './app-keys';
 import { isMac } from './keybindings';
-import { holdingPaletteKeys, seedPaletteQuery, takePaletteKeys } from './palette-typeahead';
+import { holdingPaletteKeys, takePaletteKeys } from './palette-typeahead';
 
 let view: ReturnType<typeof mount> | undefined;
 afterEach(() => {
@@ -88,7 +88,6 @@ test('a palette shut from elsewhere before it drew gives the box its keyboard ba
   const { store } = await ready();
   const box = document.body.appendChild(document.createElement('textarea'));
   box.focus();
-  seedPaletteQuery('old');
   handleAppKey(chord(), { store, inShell: false, modal: false, quitHold: null });
   expect(press(document.body, 'a')).toBe(false);
   view = mount(CommandPalette, { target: document.body, props: { store } });

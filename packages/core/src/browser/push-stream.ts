@@ -169,9 +169,10 @@ export class PushStream {
     }, SCREENCAST_SETTLE_MS);
     (this.#settle as { unref?: () => void }).unref?.();
     let acked = false;
+    const jpeg = Buffer.from(frame.data, 'base64');
     this.#push({
-      surface: screencastSurface(frame),
-      jpeg: Buffer.from(frame.data, 'base64'),
+      surface: screencastSurface(frame, jpeg),
+      jpeg,
       ack: () => {
         if (acked) return;
         acked = true;

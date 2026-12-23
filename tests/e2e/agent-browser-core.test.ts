@@ -129,10 +129,12 @@ real('desktop and phone reveal background browser tabs, and their taps reach the
       await page.click(background);
       await page.waitFor(`document.querySelector('${id('agent-browser-cookies')}')?.dataset.profile === 'default'`);
       if (phone) {
-        // The agent can still change the viewport of the page both screens watch.
+        // The agent can still change the viewport of the page both screens watch. Its proportions are far from
+        // those of the browser's window and of the phone's panel: a picture drawn before the change is not taken
+        // for the new one, and the tap below does not aim at a page that is gone.
         await page.waitFor(frameShown(true), 20_000);
-        await owner.call('browser.command', {threadId: thread.id, tabId, action: {kind: 'preset', preset: 'laptop-1366x768'}});
-        await page.waitFor(`(() => {const image = document.querySelector('${id('remote-browser-frame')}'); return image && Math.abs(image.width / image.height - 1366 / 768) < .02;})()`);
+        await owner.call('browser.command', {threadId: thread.id, tabId, action: {kind: 'preset', preset: 'galaxy-s24'}});
+        await page.waitFor(`(() => {const image = document.querySelector('${id('remote-browser-frame')}'); return image && Math.abs(image.width / image.height - 360 / 780) < .02;})()`);
       }
       try { await page.waitFor(frameShown(true), 20_000); }
       catch (error) {

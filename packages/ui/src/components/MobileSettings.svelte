@@ -18,7 +18,6 @@
   import ExperimentsPage from './ExperimentsPage.svelte';
   import DiagnosticsPage from './DiagnosticsPage.svelte';
   import LimitsPage from './LimitsPage.svelte';
-  import QuotaMachineScope from './QuotaMachineScope.svelte';
   import ResourcesPage from './ResourcesPage.svelte';
   import QuietCard from './QuietCard.svelte';
   import AgentsAloneCard from './AgentsAloneCard.svelte';
@@ -45,22 +44,21 @@
   import { revealSettingsCard } from '../lib/settings-flash';
   import { phonePage } from '../lib/settings-tabs';
   import { experimentsShown } from '../lib/experiments.svelte';
-  import { PageScope, providePageScope } from '../lib/page-scope.svelte';
+  import { PageScope, providePageScope, scopeWords } from '../lib/page-scope.svelte';
   import { readTheme } from '../lib/theme';
   import { activeLocale } from '../lib/i18n.svelte';
   import { voice as voicePrefs } from '../lib/voice-prefs.svelte';
 
   /**
-   * `target` is the machine the settings bar picked, `store` this window's:
-   * the pages of one machine show the target, under the bar.
+   * `target` is the machine the header's scope line picked, `store` this window's:
+   * the pages of one machine show the target.
    */
-  let { store, target = store, bar, pick, notes, search, found, onopenthread }: {
+  let { store, target = store, pick, notes, search, found, onopenthread }: {
     store: Store;
     target?: Store;
-    bar?: Snippet;
     /** The machine picker inside a scope phrase it is given ("Agent settings apply on [studio v]"), where several machines can be picked. */
     pick?: Snippet<[string]>;
-    /** The bar without its picker, under a header that holds it. */
+    /** What that machine has to say under the header: the default one it follows. */
     notes?: Snippet;
     /** The desktop's settings search (`SettingsShell.svelte`), the home's first row. */
     search?: Snippet<[boolean]>;
@@ -104,23 +102,23 @@
     : page === 'diagnostics' ? strings.diagnostics.heading
     : page === 'experiments' ? strings.settings.tabs.experiments : strings.settings.tabs.machines;
   let detail = $derived(page !== 'home');
-  /** The pages that change one machine whole, its bar under their header. */
-  const MACHINE_PAGES = ['accounts', 'plugins', 'mcp', 'brain', 'voice', 'limits', 'resources', 'diagnostics', 'worktrees', 'archived', 'experiments'];
+  /** The pages that change one machine whole, named in their header. */
+  const MACHINE_PAGES = ['accounts', 'plugins', 'mcp', 'brain', 'voice', 'limits', 'advanced', 'resources', 'diagnostics', 'worktrees', 'archived', 'experiments'];
   /**
-   * A page of one machine's agent settings says so under its header, the machine's name the picker
-   * where there are several; other pages show their title alone. Limits names its machine in its title already.
+   * A page of one machine's agent settings says so under its title, the machine's name the picker
+   * where there are several; other pages show their title alone.
    */
   const scopeOf = (page: string, template: string): string | null => {
     if (scopes.line === 'device') return strings.settings.scopeDevice;
-    if (scopes.line !== 'machine' || page === 'limits' || (page !== 'archived' && bar && !pick)) return null;
+    if (scopes.line !== 'machine') return null;
     const shown = workspace.machines.find((m) => m.store === target);
     return shown ? fill(template, { machine: machineName(shown) }) : null;
   };
   /** The phone's pages by where they save: on a mixed one (Conversations, with the machine's card) only the card that differs tags itself (`lib/page-scope.svelte.ts`). */
   const DEVICE_PAGES = ['appearance', 'browser', 'conversations'];
   const scopes = providePageScope(new PageScope(
-    () => (page === 'limits' ? null : MACHINE_PAGES.includes(page) ? 'machine' : DEVICE_PAGES.includes(page) ? 'device' : null),
-    () => (bar ? pick : undefined)
+    () => (MACHINE_PAGES.includes(page) ? 'machine' : DEVICE_PAGES.includes(page) ? 'device' : null),
+    () => pick
   ));
 
   /**
@@ -261,19 +259,18 @@
     </div>
   {:else}
     {@const title = titleOf(shown)}
-    {@const scopeTemplate = shown === 'archived' ? strings.settings.scopeArchives : strings.settings.scopeMachine}
+    {@const scopeTemplate = scopeWords(shown)}
     {@const scope = scopeOf(shown, scopeTemplate)}
     <!-- Usage and Limits are one screen on a phone, two tabs of it. -->
     {@const quota = shown === 'usage' || shown === 'limits'}
     <header data-testid="mobile-settings-header">
       <button class="ghost icon" data-testid="mobile-settings-back" aria-label={strings.mobile.settingsBack} onclick={back}><ArrowLeft size={20} /></button>
-      <SettingsPageHeader mobile {title} page={shown} {scope} {scopeTemplate} kind={scopes.line} picker={bar ? pick : undefined} {quota}
-        heading={shown === 'limits' ? limitsHeading : undefined} actions={shown === 'voice' ? voicePolicy : undefined} />
-      {#snippet limitsHeading()}<QuotaMachineScope store={target} fallback={title} />{/snippet}
+      <SettingsPageHeader mobile {title} page={shown} {scope} {scopeTemplate} kind={scopes.line} picker={pick} {quota}
+        actions={shown === 'voice' ? voicePolicy : undefined} />
       {#snippet voicePolicy()}<PolicyLock store={target} keys={['dictation']} />{/snippet}
     </header>
     <div class="detail" data-testid="mobile-settings-detail">
-      {#if bar && MACHINE_PAGES.includes(shown)}<div class="bar">{@render (pick && shown !== 'limits' && notes ? notes : bar)()}</div>{/if}
+      {#if notes && (MACHINE_PAGES.includes(shown) || shown === 'conversations')}<div class="bar">{@render notes()}</div>{/if}
       {#key target}
       {#if quota}
         <div class="segmented" role="tablist" aria-label={strings.usage.heading} data-testid="mobile-usage-tabs">
@@ -307,9 +304,8 @@
         <div class="page index" data-testid="mobile-settings-advanced">
           <!-- The cards of System a phone carries, under the machine they change: the prompt cache and compaction. -->
           {#if target.owner}
-            {#if bar}<div class="bar inline">{@render bar()}</div>{/if}
             <CacheKeepaliveSettings store={target} />
-            <div class="card-slot" id="settings-auto-compact"><CompactionSettings store={target} /></div>
+            <CompactionSettings store={target} />
           {/if}
         </div>
       {:else if shown === 'accounts' && target.owner}
@@ -322,8 +318,8 @@
           {#snippet actions()}<CardScope />{/snippet}
           <ConversationSwitches part="conversation" phone />
         </SettingsSection>
-          <!-- How agents answer and Quiet change one machine: the first one's scope phrase holds the picker, the bar above keeps its notes. -->
-          {#if target.owner}{#if bar}<div class="bar inline">{@render (pick && notes ? notes : bar)()}</div>{/if}<AgentRepliesSettings store={target} /><QuietCard store={target} /><AgentsAloneCard store={target} />{/if}
+          <!-- How agents answer and Quiet change one machine: the header's scope line, or the first one's, holds the picker. -->
+          {#if target.owner}<AgentRepliesSettings store={target} /><QuietCard store={target} /><AgentsAloneCard store={target} />{/if}
         </div>
       {:else if shown === 'brain' && target.owner}
         <BrainPage store={target} />
@@ -416,21 +412,18 @@
   /* The header already names the screen: its first card starts close under it, its title's room and no more;
      a first card without a title (Voice's status) keeps no room for one. */
   .detail > :global(.page) { padding-top: var(--space-2); }
-  /* The detail scrolls, and only it: a page that scrolled too under Usage's tabs or a machine bar drew a second bar beside it. */
+  /* The detail scrolls, and only it: a page that scrolled too under Usage's tabs or a machine's note drew a second bar beside it. */
   .detail > :global(.page) { height: auto; overflow: visible; }
   .detail > :global(.page > :is(header + .card, .card:first-child, header + .settings-stack > .card:first-child)) { margin-top: var(--card-head); }
   .detail > :global(.page > :is(header + .card, .card:first-child, header + .settings-stack > .card:first-child):not(:has(> h2:first-child))) { margin-top: 0; }
+  /* Nothing to say, no band. */
+  .bar:not(:has(:global(.machine-bar > *))) { display: none; }
   .bar { padding: var(--space-4) var(--space-4) 0; }
-  .bar + :global(.page) { padding-top: var(--space-3); }
   .detail :global([data-testid='experiments-page'] > header) { display: none; }
-  /* Their refresh joins the bar, at the right end: alone on a row it pushed the cards down. */
+  /* Their refresh joins the header, at the right end: alone on a row it pushed the cards down. */
   .detail :global(.quota-actions) { position: absolute; top: max(8px, env(safe-area-inset-top)); right: 12px; margin: 0; }
   .detail :global(.quota-actions .refresh) { width: 44px; height: 44px; }
   .detail :global(.switch-row) { flex-wrap: wrap; gap: var(--space-3); }
   /* A row's icon leads it in the grey of the chrome's icons; the chevron at its end stays the quietest. */
   .row :global(svg.lead) { color: var(--color-muted-foreground); }
-  /* A bar inside a page, above the one card that changes a machine. */
-  .bar.inline { padding: var(--space-5) 0 0; }
-  /* Notes alone, with none to give: no band. */
-  .bar.inline:not(:has(:global(.machine-bar > *))) { display: none; }
 </style>

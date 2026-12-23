@@ -77,6 +77,11 @@ impl Git {
         Self { index: Some(index), ..self }
     }
 
+    /// The same, on the files of another folder.
+    pub fn over(self, cwd: PathBuf) -> Self {
+        Self { cwd, ..self }
+    }
+
     pub fn with_objects(self, objects: PathBuf) -> Self {
         Self { objects: Some(objects), ..self }
     }

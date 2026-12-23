@@ -389,7 +389,7 @@ test("a phone's header is back, the title, one menu of the thread's actions and 
   expect(rows).toContain('copy-thread-id');
   expect(rows).not.toContain('copy');
   menu.querySelector<HTMLElement>('[data-value=more]')!.click(); await settle();
-  expect(values(menu)).toEqual(expect.arrayContaining(['thread-pr', 'move']));
+  expect(values(menu)).toEqual(expect.arrayContaining(['thread-pr', 'thread-branch', 'move']));
   expect(values(menu)).not.toContain('copy');
   for (const tool of ['phone-browser-toggle', 'changes', 'panel']) expect(rows).not.toContain(tool);
   for (const panel of ['changes', 'phone-browser-toggle', 'agents', 'panel', 'coordination']) expect(rows).not.toContain(panel);

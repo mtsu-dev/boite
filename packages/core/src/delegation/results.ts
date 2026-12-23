@@ -1,8 +1,11 @@
-import type { AgentLetter, BackgroundTask, DelegatedAgent, ThreadSummary, MessagePart, DelegationResultPage, DelegationWaitResult, RpcParams, ThreadId, Turn, Usage } from '@boite/contracts';
+import type { AgentLetter, BackgroundTask, DelegatedAgent, ThreadSummary, MessagePart, DelegationResultPage, DelegationWaitResult, RpcEventName, RpcParams, ThreadId, Turn, Usage } from '@boite/contracts';
+import type { EventPayload } from '../bus.ts';
 import type { Core } from '../core.ts';
+import type { Journal } from '../journal.ts';
 import type { Connection } from '../router.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
 import { spoken } from '../coordination-lookup.ts';
+import { threadRevision } from '../journal/thread-versions.ts';
 import { usageGroups } from '../journal/usage-sums.ts';
 import { usageTotal } from '../usage.ts';
 import { awaitingChildResult, taskTurn } from './completion.ts';
@@ -143,6 +146,88 @@ export function resendQuietResult(core: Core, childId: ThreadId): void {
  */
 export type ResultRest = 'delegate' | 'thread';
 
+/** What a finished turn answered, as read from its rows: enough to write its result at any `max`. */
+interface TurnAnswer {
+  /** The last message that says something; null for a turn that said nothing. */
+  message: { id: string; position: number; /** Its text's first 4,001 characters. */ head: string } | null;
+  /** Lengths of the turn's text, read once a result has to be cut. */
+  size?: { own: number; before: number; total: number };
+  /** The message's first 4,001 UTF-16 units as `threads read` shows it, read once a `thread` result has to be cut. */
+  spoken?: string;
+}
+
+/**
+ * The answers read since the core started, by turn, each valid while its
+ * thread's rows stay as they were (`threadRevision`). A team view, a
+ * wait and an agent's page all show the answer of every finished child: a team
+ * of 71 read 600 MB of messages again for 30 KB of answers, on each change.
+ */
+const ANSWERS_KEPT = 2_000;
+const answers = new WeakMap<Journal, Map<string, { revision: number; answer: TurnAnswer }>>();
+
+function answersOf(journal: Journal): Map<string, { revision: number; answer: TurnAnswer }> {
+  let kept = answers.get(journal);
+  if (!kept) answers.set(journal, kept = new Map());
+  return kept;
+}
+
+/** True when the result of `turn` costs no read of its messages: kept already, or none to read. */
+function answerKept(core: Core, turn: Turn | null): boolean {
+  if (!turn || turn.status === 'queued' || turn.status === 'running') return true;
+  return answersOf(core.journal).get(turn.id)?.revision === threadRevision(core.journal.db, turn.threadId);
+}
+
+/** How long answers are read before the loop runs. */
+const READ_SLICE_MS = 16;
+
+/**
+ * Reads the answers of `turns` not kept yet, a few at a time, before a reader
+ * shows them all: after a start, a large team's are hundreds of messages.
+ */
+export async function readAnswers(core: Core, turns: Iterable<Turn | null>): Promise<void> {
+  let since = performance.now();
+  for (const turn of turns) {
+    if (answerKept(core, turn)) continue;
+    if (performance.now() - since >= READ_SLICE_MS) {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      if (core.journal.isClosed()) return;
+      since = performance.now();
+    }
+    turnResult(core, turn);
+  }
+}
+
+function turnAnswer(core: Core, turn: Turn): TurnAnswer {
+  const kept = answersOf(core.journal);
+  const revision = threadRevision(core.journal.db, turn.threadId);
+  const found = kept.get(turn.id);
+  const entry = found?.revision === revision ? found : { revision, answer: { message: lastSpoken(core, turn) } };
+  // A transaction can roll back, and its revision then name other contents: nothing read inside one is kept.
+  if (entry !== found && core.journal.db.inTransaction) return entry.answer;
+  // Set again on each read: the ones read longest ago go first.
+  kept.delete(turn.id);
+  kept.set(turn.id, entry);
+  if (kept.size > ANSWERS_KEPT) kept.delete(kept.keys().next().value!);
+  return entry.answer;
+}
+
+/** The last message of a turn that says something, of its eight newest, read one row at a time from the newest. */
+function lastSpoken(core: Core, turn: Turn): TurnAnswer['message'] {
+  // Finalized below: a cached statement left half read would hold its snapshot of the journal.
+  const statement = core.journal.db.prepare(`SELECT id, rowid AS position, substr((SELECT group_concat(substr(json_extract(value, '$.text'), 1, 4001), char(10))
+    FROM json_each(messages.parts) WHERE json_extract(value, '$.type') = 'text'), 1, 4001) AS head
+    FROM messages WHERE thread_id = ? AND turn_id = ? AND role = 'assistant'
+    AND json_extract(parts, '$[0].proof') IS NULL
+    AND NOT (json_array_length(parts) = 1 AND json_extract(parts, '$[0].type') = 'artifact')
+    ORDER BY rowid DESC LIMIT 8`);
+  try {
+    for (const row of statement.iterate(turn.threadId, turn.id) as Iterable<{ id: string; position: number; head: string | null }>) {
+      if (row.head?.trim()) return { ...row, head: row.head };
+    }
+    return null;
+  } finally { statement.finalize(); }
+}
+
 /**
  * The final answer of a finished turn, or its error, in at most `max`
  * characters. A longer answer ends on a note that names its length and the
@@ -150,38 +235,33 @@ export type ResultRest = 'delegate' | 'thread';
  */
 export function turnResult(core: Core, turn: Turn | null, rest: ResultRest = 'delegate', max = RESULT_TEXT): string | null {
   if (!turn || turn.status === 'queued' || turn.status === 'running') return null;
-  // Each message's first 4,001 characters: the answer shown is the last message that says something.
-  const rows = core.journal.db.query(`SELECT id, rowid AS position, substr((SELECT group_concat(substr(json_extract(value, '$.text'), 1, 4001), char(10))
-    FROM json_each(messages.parts) WHERE json_extract(value, '$.type') = 'text'), 1, 4001) AS answer
-    FROM messages WHERE thread_id = ? AND turn_id = ? AND role = 'assistant'
-    AND json_extract(parts, '$[0].proof') IS NULL
-    AND NOT (json_array_length(parts) = 1 AND json_extract(parts, '$[0].type') = 'artifact')
-    ORDER BY rowid DESC LIMIT 8`).all(turn.threadId, turn.id) as { id: string; position: number; answer: string | null }[];
-  for (const row of rows) {
-    const answer = row.answer?.trim();
-    if (!answer) continue;
-    // Lengths in characters (code points), as `delegation.result` counts them, summed in SQLite: the whole text never reaches here.
-    const text = `SELECT m.rowid AS position, json_extract(p.value, '$.text') AS text FROM messages m, json_each(m.parts) p
+  const answer = turnAnswer(core, turn);
+  const message = answer.message;
+  if (message === null) return turn.error ?? null;
+  const text = message.head.trim();
+  const chars = [...message.head].length;
+  // Under 4,001 characters the head is the whole text: nothing else to read.
+  if (chars <= RESULT_TEXT && text.length <= max) return text;
+  // Lengths in characters (code points), as `delegation.result` counts them, summed in SQLite: the whole text never reaches here.
+  const size = answer.size ??= core.journal.db.query(`WITH parts AS (SELECT m.rowid AS position, json_extract(p.value, '$.text') AS text FROM messages m, json_each(m.parts) p
       WHERE m.thread_id = ?1 AND m.turn_id = ?2 AND m.role = 'assistant' AND json_extract(p.value, '$.type') = 'text'
-      AND json_extract(p.value, '$.proof') IS NULL`;
-    const size = core.journal.db.query(`WITH parts AS (${text}) SELECT
+      AND json_extract(p.value, '$.proof') IS NULL) SELECT
       COALESCE(SUM(CASE WHEN position = ?3 THEN length(text) END), 0) + MAX(SUM(position = ?3) - 1, 0) AS own,
       COALESCE(SUM(CASE WHEN position < ?3 THEN length(text) + 1 END), 0) AS before,
-      COALESCE(SUM(length(text)), 0) + MAX(COUNT(*) - 1, 0) AS total FROM parts`).get(turn.threadId, turn.id, row.position) as { own: number; before: number; total: number };
-    if ([...row.answer!].length >= size.own && answer.length <= max) return answer;
-    // `delegate` counts characters from the start of the turn's answer; `thread`, UTF-16 units of the
-    // message as `threads read` shows it, errors included, so the cut is taken from that text.
-    const raw = rest === 'delegate' ? row.answer! : spoken(JSON.parse((core.journal.db.query('SELECT parts FROM messages WHERE id = ?').get(row.id) as { parts: string }).parts) as MessagePart[]).slice(0, 4001);
-    const lead = raw.length - raw.trimStart().length;
-    const note = (at: number) => rest === 'delegate'
-      ? `\n[Cut at character ${at} of ${size.total}. The rest: boite delegate result ${turn.threadId} ${turn.id} ${at}]`
-      : `\n[Cut at character ${at} of this message. The rest: boite threads read ${turn.threadId} --entry ${row.id} --offset ${at}]`;
-    let kept = raw.trim().slice(0, Math.max(0, max - note(Number.MAX_SAFE_INTEGER).length));
-    const last = kept.charCodeAt(kept.length - 1);
-    if (last >= 0xd800 && last <= 0xdbff) kept = kept.slice(0, -1);
-    return `${kept}${note(rest === 'delegate' ? size.before + lead + [...kept].length : lead + kept.length)}`;
-  }
-  return turn.error ?? null;
+      COALESCE(SUM(length(text)), 0) + MAX(COUNT(*) - 1, 0) AS total FROM parts`).get(turn.threadId, turn.id, message.position) as { own: number; before: number; total: number };
+  if (chars >= size.own && text.length <= max) return text;
+  // `delegate` counts characters from the start of the turn's answer; `thread`, UTF-16 units of the
+  // message as `threads read` shows it, errors included, so the cut is taken from that text.
+  const raw = rest === 'delegate' ? message.head
+    : answer.spoken ??= spoken(JSON.parse((core.journal.db.query('SELECT parts FROM messages WHERE id = ?').get(message.id) as { parts: string }).parts) as MessagePart[]).slice(0, 4001);
+  const lead = raw.length - raw.trimStart().length;
+  const note = (at: number) => rest === 'delegate'
+    ? `\n[Cut at character ${at} of ${size.total}. The rest: boite delegate result ${turn.threadId} ${turn.id} ${at}]`
+    : `\n[Cut at character ${at} of this message. The rest: boite threads read ${turn.threadId} --entry ${message.id} --offset ${at}]`;
+  let kept = raw.trim().slice(0, Math.max(0, max - note(Number.MAX_SAFE_INTEGER).length));
+  const last = kept.charCodeAt(kept.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) kept = kept.slice(0, -1);
+  return `${kept}${note(rest === 'delegate' ? size.before + lead + [...kept].length : lead + kept.length)}`;
 }
 
 /** What a team's children and the parent's delegation turns spent on this machine. */
@@ -234,13 +314,17 @@ export class DelegationWaits {
   #closed = false;
   /** `settling`: a child whose turn ended while its worktree is still being looked at has not answered yet. */
   readonly #core: Core;
-  readonly #agents: (threadId: ThreadId) => DelegatedAgent[];
+  /** The team's agents; without `results`, each one's `result` is left null and no answer is read. */
+  readonly #agents: (threadId: ThreadId, results: boolean) => DelegatedAgent[];
   readonly #settling: (threadId: ThreadId) => boolean;
+  /** Reads the team's answers without holding the loop, before `agents` gives them all. */
+  readonly #ready: (threadId: ThreadId) => Promise<void>;
 
-  constructor(core: Core, agents: (threadId: ThreadId) => DelegatedAgent[], settling: (threadId: ThreadId) => boolean = () => false) {
+  constructor(core: Core, agents: (threadId: ThreadId, results: boolean) => DelegatedAgent[], settling: (threadId: ThreadId) => boolean = () => false, ready: (threadId: ThreadId) => Promise<void> = () => Promise.resolve()) {
     this.#core = core;
     this.#agents = agents;
     this.#settling = settling;
+    this.#ready = ready;
   }
   get size(): number { return this.#pending.size; }
 
@@ -253,34 +337,58 @@ export class DelegationWaits {
       let off = () => {};
       let offClose = () => {};
       let settled = false;
+      let reading = false;
       const cleanup = () => { settled = true; offClose(); off(); if (timer !== undefined) clearTimeout(timer); this.#pending.delete(cancel); };
       const cancel = () => { cleanup(); reject(refused('delegation.wait: the core is stopping')); };
-      const inspect = (timedOut = false) => {
+      let expired = false;
+      /** `read`: the answers were read just now, so this look can end the wait. */
+      const inspect = (read = false) => {
         if (settled) return;
         try {
           directChildren(this.#core, params.threadId, params.agentId);
-          const agents = this.#agents(params.threadId).filter(agent => params.agentId === undefined || agent.thread.id === params.agentId);
+          const agents = this.#agents(params.threadId, read).filter(agent => params.agentId === undefined || agent.thread.id === params.agentId);
           // A child that ended its turn to wait on its background work has not answered yet.
           const waiting = (params.agentId === undefined && this.#core.council.running(params.threadId)) || agents.some(agent =>
             (agent.machine !== undefined && this.#core.delegation.remote.child(params.threadId, agent.thread.id)?.state?.restarting === true)
             || awaitingChildResult(this.#core, agent) || this.#settling(agent.thread.id));
           // A child stopped on a question or an approval waits on someone: its running turn would hold the wait to its timeout.
           const asks = agents.some(agent => agent.needsInput?.some(need => need.kind === 'permission' || need.blocking));
-          if (waiting && !asks && !timedOut) return;
+          if (waiting && !asks && !expired) return;
+          if (!read) {
+            // The loop runs while the answers are read: a child may start again meanwhile, so the wait looks again after.
+            if (reading) return;
+            reading = true;
+            this.#ready(params.threadId).then(() => { reading = false; inspect(true); }).catch((error: unknown) => { if (settled) return; cleanup(); reject(error); });
+            return;
+          }
           cleanup();
-          resolve({ state: asks ? 'needs_input' : waiting ? 'waiting_for_children' : params.agentId && agents.some(agent => agent.settlement === 'result_available') ? 'result_available' : 'settled', timedOut: timedOut && !asks, agents });
+          const state = asks ? 'needs_input' : waiting ? 'waiting_for_children' : params.agentId && agents.some(agent => agent.settlement === 'result_available') ? 'result_available' : 'settled';
+          resolve({ state, timedOut: expired && waiting && !asks, agents });
         } catch (error) { cleanup(); reject(error); }
       };
       this.#pending.add(cancel);
-      off = this.#core.bus.onCommitted(name => {
-        if (name === 'turn.finished' || name === 'delegation.changed' || name === 'thread.removed' || name === 'council.changed') inspect();
+      // One change of a team is an event for its parent and one per child: they are looked at together.
+      let queued = false;
+      off = this.#core.bus.onCommitted((name, payload) => {
+        if (queued || !this.#concerns(params.threadId, name, payload)) return;
+        queued = true;
+        queueMicrotask(() => { queued = false; if (!this.#core.journal.isClosed()) inspect(); });
       });
-      timer = setTimeout(() => inspect(true), timeout);
+      timer = setTimeout(() => { expired = true; inspect(); }, timeout);
       timer.unref?.();
       offClose = connection?.onClose?.(() => { cleanup(); reject(refused('delegation.wait: connection closed')); }) ?? (() => {});
       // Register first: completion between admission and this read cannot be missed.
       inspect();
     });
+  }
+
+  /** Whether an event can end a wait of `rootId`'s: the other teams' children finish turns all the time. */
+  #concerns(rootId: ThreadId, name: RpcEventName, payload: EventPayload): boolean {
+    // A removed child has already left the team's rows.
+    if (name === 'thread.removed') return true;
+    if (name !== 'turn.finished' && name !== 'delegation.changed' && name !== 'council.changed') return false;
+    const { threadId } = payload as { threadId: ThreadId };
+    return threadId === rootId || this.#core.journal.db.query('SELECT 1 FROM delegated_agents WHERE thread_id = ? AND root_id = ?').get(threadId, rootId) !== null;
   }
 
   close(): void { this.#closed = true; for (const cancel of [...this.#pending]) cancel(); }

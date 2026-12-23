@@ -3,6 +3,7 @@
 mod again;
 mod agents;
 mod beside;
+mod copies;
 #[cfg(target_os = "linux")]
 mod cut;
 mod elsewhere;

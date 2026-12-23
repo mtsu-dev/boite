@@ -158,7 +158,7 @@ export class CacheKeepalive {
   /** True while a delegated agent of the thread works or a workflow of it runs, otherwise why not. */
   #waiting(threadId: ThreadId): true | string {
     try {
-      if (this.#core.delegation.get(threadId).agents.some((agent) => threadActive(agent.thread.status))) return true;
+      if (this.#core.delegation.members(threadId, false).some((agent) => threadActive(agent.thread.status))) return true;
       if (this.#core.workflows.list(threadId).some((run) => run.status === 'running')) return true;
     } catch (error) {
       return `its agents could not be read: ${messageOf(error)}`;

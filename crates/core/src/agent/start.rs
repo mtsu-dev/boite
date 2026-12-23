@@ -2,6 +2,7 @@
 //! first answer comes back in a letter.
 
 use crate::{
+    contacts,
     error::{Result, refuse},
     letters, messages, mochis, projects,
     router::Ctx,
@@ -192,6 +193,7 @@ fn open(tx: &mut Tx, from: &Thread, id: ThreadId, project: &Project, prompt: Str
         project: Some(own.name),
         machine: None,
     };
+    contacts::started(tx, from.id, id)?;
     begin(tx, id, By { link, machine: None, is_mochi: from.agent_session_id.is_some() }, prompt)?;
     let thread = tx.get::<Thread>(id)?;
     mochis::reached(tx, from.id, &thread, api_mochis::Origin::Started)?;

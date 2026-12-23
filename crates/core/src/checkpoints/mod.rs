@@ -5,6 +5,7 @@
 
 mod back;
 mod heads;
+mod old;
 #[cfg(all(test, unix))]
 mod tests;
 
@@ -25,7 +26,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use tokio::{fs, time::timeout};
+use tokio::{fs, task::spawn_blocking, time::timeout};
 
 /// How many turns of a conversation keep theirs.
 const KEPT: usize = 50;
@@ -93,6 +94,15 @@ async fn repository_of(app: &App, folder: &Path, store: &Path) -> Result<Reposit
     Ok(found)
 }
 
+/// Where the copies of a folder go. One that git cannot read has some all the same, and the end of a turn says whether
+/// they will do.
+async fn repository_at(app: &App, folder: &Path, head: &Result<Option<Head>>) -> Result<Repository> {
+    match head {
+        Ok(Some(_)) => Repository::open(folder).await,
+        Ok(None) | Err(_) => Repository::own(folder, &copies(app)).await,
+    }
+}
+
 /// The turns that work now on files of a folder. A repository inside another one has its own.
 fn working(app: &App, db: &Db, root: &Path, store: &Path) -> Result<Vec<Checkpoint>> {
     let ours = copies(app);
@@ -118,12 +128,8 @@ pub async fn before(app: &'static App, thread: &Thread, turn: TurnId) {
         for last in app.read(|view| view.all(open, [thread.id], |row| row.get::<_, TurnId>(0)))? {
             after(app, last).await;
         }
-        // One that git cannot read has a copy all the same, and its end says whether that will do.
         let head = Head::read(&root).await;
-        let repository = match &head {
-            Ok(Some(_)) => Repository::open(&root).await?,
-            Ok(None) | Err(_) => Repository::own(&root, &copies(app)).await?,
-        };
+        let repository = repository_at(app, &root, &head).await?;
         let _alone = app.repositories.lock(repository.store.clone()).await;
         let before = repository.snapshot().await?;
         let (root, store) = (root.clone(), repository.store);
@@ -251,6 +257,8 @@ pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     tx.execute("DELETE FROM checkpoints WHERE thread = ?1", [thread])?;
     tx.then(move |app| {
         tokio::spawn(async move {
+            // Most have nothing there.
+            let _ = spawn_blocking(move || old::forget(&app.dir, thread)).await;
             for store in stores {
                 let _ = Git::at(store).run(["update-ref", "-d", &held(thread)]).await;
             }

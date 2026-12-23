@@ -579,6 +579,9 @@ export interface LiveTurnSettings {
 /** An unanswered live setting must release the changes queued behind it. */
 export const LIVE_SETTINGS_TIMEOUT_MS = 3_000;
 
+/** What a turn's prompt writes between Boite's own text and the request (`threads/turn-context.ts`). */
+export const REQUEST_MARK = 'User request:\n';
+
 export interface TurnHandle {
   done: Promise<TurnResult>;
   /** An internal restart can stop a native attempt while preserving a pending queued-input cancellation. */

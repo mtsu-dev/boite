@@ -64,11 +64,21 @@ jobs:
       - name: The agents the tests know
         if: ${{ !cancelled() }}
         run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.355 @openai/codex@0.179.0 @opencode/cli@2.6.6
+      # Without these, so do the tests of an agent held in (docs/internals/contacts.md) and of a program with a window.
+      - name: What closes a room, and a screen
+        if: ${{ !cancelled() }}
+        run: |
+          bash scripts/ci/ubuntu-apt.sh -qq --no-install-recommends libcap-dev \
+            xvfb dbus-daemon dbus-bin at-spi2-core openbox x11-utils x11-apps
+          bun packages/core/bin/install-linux-sandbox.ts "$RUNNER_TEMP/bin/bwrap"
+          # Ubuntu keeps namespaces from whoever is not root.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Tests
         if: ${{ !cancelled() }}
         timeout-minutes: 30
         env:
           BOITE_WIRE: ${{ runner.temp }}/wire.tsv
+          BOITE_BWRAP_PATH: ${{ runner.temp }}/bin/bwrap
         run: cargo test --locked --quiet --workspace --no-fail-fast
       - name: What the tests heard, against the contract
         if: ${{ !cancelled() }}

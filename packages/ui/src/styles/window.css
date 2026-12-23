@@ -262,6 +262,10 @@ input[type=checkbox][role=switch]:disabled { opacity: .45; cursor: not-allowed; 
   /* A sheet is the top of the ladder: the sheet fill and the one soft elevation. */
   [data-mobile-sheet='true'] { background: var(--color-sheet) !important; box-shadow: var(--elevation-soft) !important; }
   [data-mobile-sheet='true']::before { content: ''; position: absolute; top: var(--space-2); left: calc(50% - 18px); width: 36px; height: 5px; border-radius: var(--radius-full); background: var(--color-edge); pointer-events: none; }
+  /* More below its fold (lib/scroll-cue.ts): the last row fades under the sheet's own fill, in its bottom padding too.
+     The shared mask (styles/base.css) would fade the sheet itself and show the tab bar through it. */
+  [data-mobile-sheet='true'][data-more-below] { mask-image: none; }
+  [data-mobile-sheet='true'][data-more-below]::after { content: ''; position: sticky; bottom: calc(-1 * max(var(--space-3), env(safe-area-inset-bottom))); flex: none; height: var(--space-8); margin-top: calc(-1 * var(--space-8)); background: linear-gradient(transparent, var(--color-sheet) 80%); pointer-events: none; }
   /* A sheet rises from the bottom edge and goes back down, where its popover pops in place (lib/floating.ts). */
   [data-mobile-sheet='true'] { animation-name: sheet-up !important; animation-duration: var(--motion-duration) !important; animation-timing-function: var(--motion-curve) !important; }
   [data-mobile-sheet='true'].closing { animation-name: sheet-down !important; animation-duration: var(--motion-duration) !important; animation-timing-function: var(--motion-curve) !important; }

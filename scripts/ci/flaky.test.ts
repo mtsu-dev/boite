@@ -115,7 +115,7 @@ test('a retry counts only when every failed test ran again and passed', () => {
     ].join('\n'));
     const at = relative(ROOT, file).replaceAll('\\', '/');
     const real = [{ file: at, test: 'in Settings > Experiments' }, { file: at, test: 'group > nested' }];
-    const gone = { file: at, test: '(unnamed)' };
+    const gone = { file: at, test: 'gone' };
     // bun names its passing tests to a person and to CI, and only counts them to an agent.
     const { AI_AGENT: _agent, CLAUDECODE: _claude, ...plain } = process.env;
     for (const env of [plain, { ...plain, CLAUDECODE: '1' }]) {
@@ -135,6 +135,58 @@ test('a retry counts only when every failed test ran again and passed', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('a failed beforeAll or afterAll, which bun leaves unnamed, runs its whole file again', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'boite-flaky-'));
+  try {
+    const hook = join(dir, 'hook.test.ts');
+    const fine = join(dir, 'fine.test.ts');
+    writeFileSync(fine, "import { test } from 'bun:test';\ntest('fine', () => {});\n");
+    const tests = "test('one', () => {}); test('two', () => {});";
+    const { AI_AGENT: _agent, CLAUDECODE: _claude, GITHUB_ACTIONS: _actions, ...plain } = process.env;
+    const run = (body: string, failures: number, env: Record<string, string>) => {
+      rmSync(join(dir, 'runs'), { force: true });
+      writeFileSync(hook, [
+        "import { afterAll, beforeAll, describe, test } from 'bun:test';",
+        "import { appendFileSync, readFileSync } from 'node:fs';",
+        "const hook = () => {",
+        "  appendFileSync(import.meta.dir + '/runs', '.');",
+        `  if (readFileSync(import.meta.dir + '/runs', 'utf8').length <= ${failures}) throw new Error('setup');`,
+        "};",
+        body,
+      ].join('\n'));
+      const child = Bun.spawnSync([process.execPath, join(import.meta.dir, 'flaky.ts'), hook, fine], { cwd: dir, env: { ...plain, ...env }, stdout: 'pipe', stderr: 'pipe' });
+      return { code: child.exitCode, output: child.stdout.toString() + child.stderr.toString(), runs: readFileSync(join(dir, 'runs'), 'utf8').length };
+    };
+    const top = `beforeAll(hook); ${tests}`;
+    const queue = { BOITE_TEST_RETRY: 'failed' };
+    for (const body of [top, `describe('group', () => { beforeAll(hook); ${tests} });`, `afterAll(hook); ${tests}`]) {
+      const once = run(body, 1, queue);
+      expect(once.output).toContain('Failed tests passed on retry');
+      expect(once.output).toMatch(/^\s*2 pass$/m);
+      expect(once).toMatchObject({ code: 0, runs: 2 });
+    }
+    // The headers of GitHub Actions, and an agent's output, which names no passing test.
+    expect(run(top, 1, { ...queue, GITHUB_ACTIONS: 'true' })).toMatchObject({ code: 0, runs: 2 });
+    expect(run(top, 1, { ...queue, CLAUDECODE: '1' })).toMatchObject({ code: 0, runs: 2 });
+    // It gets one more run, not two, and none outside the merge queue.
+    const broken = run(top, 2, queue);
+    expect(broken.output).toContain('Failed tests failed again');
+    expect(broken).toMatchObject({ code: 1, runs: 2 });
+    expect(run(top, 1, { BOITE_TEST_RETRY: '' })).toMatchObject({ code: 1, runs: 1 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a failed hook ran again only when a test of its own group passed', () => {
+  const file = 'packages/core/test/a.test.ts';
+  const output = '(pass) other > one [1ms]\n\n 1 pass\n 0 fail\n';
+  expect(ranAgain(output, [{ file, test: 'group > (unnamed)' }], [file])).toBe(false);
+  expect(ranAgain(output, [{ file, test: 'other > (unnamed)' }], [file])).toBe(true);
+  expect(ranAgain(output, [{ file, test: '(unnamed)' }], [file])).toBe(true);
+  expect(ranAgain('\n 0 pass\n 0 fail\n', [{ file, test: '(unnamed)' }], [file])).toBe(false);
 });
 
 test('the retry pattern selects exactly the quarantined tests in bun', () => {

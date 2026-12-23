@@ -43,6 +43,7 @@ pub struct Head {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Brought {
     /// They are as git left them.
+    #[serde(alias = "incoming")]
     pub alone: HashSet<String>,
     /// Somebody else changed them as well: nobody can take back the one without the other.
     pub mixed: HashSet<String>,

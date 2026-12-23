@@ -105,7 +105,7 @@ pub struct Heard {
     bindings: Vec<Binding>,
     /// A contact asked for what it does, so it has no tools of the owner whatever it read.
     #[serde(skip)]
-    pub works_for_one: bool,
+    pub is_for_one: bool,
     /// The contacts whose card of a board its goal was. That board is gone, and nothing goes on with the goal before the
     /// owner says so.
     #[serde(skip)]
@@ -147,9 +147,8 @@ impl Heard {
             letters.iter().filter(is_read).any(|it| it.contact.is_some() && it.created_at > at)
         };
         let read_some = || self.trusted_at.map_or(!self.peers.is_empty(), read_since);
-        let any = self.works_for_one || self.tools_held.unwrap_or_else(read_some);
+        let any = self.tools_held.unwrap_or_else(read_some) || !self.boards.is_empty();
         let mut from = if self.legacy { self.holders.unwrap_or(self.peers) } else { vec![] };
-        let any = any || !self.boards.is_empty();
         from.extend(self.boards);
         let (mut shared, mut bindings) = (vec![], self.bindings);
         while let Some(Binding { job, actor, additional }) = bindings.pop() {
@@ -158,8 +157,11 @@ impl Heard {
                 shared.push(Side::of_former(job.shared_project_id, job.source, actor));
             }
         }
-        let is_plain = !any && from.is_empty() && shared.is_empty();
-        if is_plain { Ok(()) } else { Read { any, from, shared }.put(tx, thread) }
+        let is_for_one = self.is_for_one;
+        if !any && !is_for_one && from.is_empty() && shared.is_empty() {
+            return Ok(());
+        }
+        Read { any, from, shared, is_for_one }.put(tx, thread)
     }
 }
 

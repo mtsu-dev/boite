@@ -59,6 +59,15 @@ export function threadsWhere(db: Database, filter: string, ...params: string[]):
   return (db.query(`${VISIBLE_THREADS} ${filter} ORDER BY rowid`).all(...params) as ThreadRow[]).map(toThread);
 }
 
+/** Every folder a thread row names, deleted threads included, read from the index on it alone: far fewer than threads once agents retire by the thousand. */
+export function threadFolders(db: Database): string[] {
+  return (db.query('SELECT DISTINCT cwd FROM threads').all() as { cwd: string }[]).map(row => row.cwd);
+}
+
+export function threadsInFolders(db: Database, folders: readonly string[]): ThreadSummary[] {
+  return threadsWhere(db, 'AND cwd IN (SELECT value FROM json_each(?))', JSON.stringify(folders));
+}
+
 /** Only ids are needed to freeze the order of a sidebar read. The first page paints the newest rows. */
 export function recentThreadIds(db: Database): string[] {
   return (db.query(`SELECT id ${VISIBLE_THREAD_ROWS} AND archived = 0 ORDER BY updated_at DESC, id`).all() as { id: string }[]).map(row => row.id);

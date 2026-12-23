@@ -4,20 +4,18 @@
   import type { ThreadId, ThreadSummary } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { archivedThreads, archivedTime } from '../lib/archive';
-  import { projectName } from '../lib/format';
   import { severalConnected } from '../lib/machine-host';
   import { strings } from '../lib/strings';
   import { archiveCount, archiveKindOf, type ArchiveKind } from '../lib/project-threads.svelte';
   import RecentGroup from './RecentGroup.svelte';
   import WindowList from './WindowList.svelte';
 
-  let { entries, kind = 'done', scrollRoot, now, query = '', open = $bindable(false), header = true, cap, onopen, onrows }: {
+  let { entries, kind = 'done', scrollRoot, now, open = $bindable(false), header = true, cap, onopen, onrows }: {
     entries: ProjectEntry[];
     /** Done threads (marked done, PR merged) or those archived by hand. */
     kind?: ArchiveKind;
     scrollRoot?: HTMLElement;
     now: number;
-    query?: string;
     open?: boolean;
     header?: boolean;
     /** A project's own list stays short: past this many rows it scrolls in a box of its own, so 74 done threads never push the next card out of the list. */
@@ -71,8 +69,7 @@
     if (!now) return [];
     const thread = live.get(now.machine.store)?.get(entry.thread.id) ?? entry.thread;
     return thread.archived && archiveKindOf(thread) === kind ? [{ ...now, thread }] : [];
-  }).filter(({ thread, project, machine }) => !query || [thread.title, projectName(project), thread.branch, machine.label].some(value => value?.toLocaleLowerCase().includes(query)))
-    .sort((a, b) => archivedTime(b.thread) - archivedTime(a.thread)));
+  }).sort((a, b) => archivedTime(b.thread) - archivedTime(a.thread)));
   /** A machine icon on a row only once two machines are connected (lib/machine-host.ts): with one, it tells nothing apart. */
   const multi = $derived(severalConnected([...new Map(entries.map(entry => [entry.machine.id, entry.machine])).values()]));
   /** Under one project's header its name would only repeat it; the Recent list of every project names it. */

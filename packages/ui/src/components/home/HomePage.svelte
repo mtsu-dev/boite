@@ -3,6 +3,7 @@
   import { CircleAlert, WifiOff } from '@lucide/svelte';
   import Notice from '../Notice.svelte';
   import { onMount } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import { minuteClock } from '../../lib/clock.svelte';
   import { contactsOf, splitRequests } from '../../lib/contacts.svelte';
   import { count } from '../../lib/format';
@@ -11,6 +12,7 @@
   import type { Store } from '../../lib/store.svelte';
   import InfoTip from '../InfoTip.svelte';
   import AddContact from './AddContact.svelte';
+  import ContactRows from './ContactRows.svelte';
   import ContactPage from './ContactPage.svelte';
   import ContactSettings from './ContactSettings.svelte';
   import MailCard from './MailCard.svelte';
@@ -20,7 +22,8 @@
   /**
    * The Contacts page, in the main card beside the thread list, laid out like
    * a Settings page. A contact picked in the list shows its own page; with
-   * none, the page shows what waits, the two ways to add a contact, and the
+   * none, the page shows the contacts themselves on a phone, which has no
+   * column for them, then what waits, the two ways to add a contact, and the
    * Tailscale and model settings.
    */
   let { store }: { store: Store } = $props();
@@ -30,6 +33,7 @@
   const now = $derived(minuteClock.now);
   /** The phone's header already names the page; a desktop window as narrow has no such header. */
   const headed = !desktopShell();
+  const phone = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
 
   const data = $derived(view.state);
   const contact = $derived(store.contact ? data?.contacts.find(entry => entry.coreId === store.contact) ?? null : null);
@@ -65,6 +69,8 @@
           <p>{labels.intro}</p>
         </div>
       </header>
+
+      {#if phone.current}<div class="people" data-testid="home-contacts"><ContactRows {store} adds={false} /></div>{/if}
 
       <section class="card" data-testid="home-add">
         <h2>{labels.add}</h2>
@@ -111,6 +117,8 @@
   .count { margin-left: 8px; padding: 1px 8px; border-radius: var(--radius-full); background: var(--color-surface-3); color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 600; }
   .banner { max-width: var(--settings-width); margin: 0 0 16px; }
   .decided { margin-top: 4px; }
+  .people { display: flex; flex-direction: column; margin-bottom: 20px; }
+  .people:empty { display: none; }
   .decided > summary { width: max-content; }
   @media (prefers-reduced-motion: reduce) { .contacts .page { animation: none; } }
   :global(html[data-motion='reduced']) .contacts .page { animation: none; }
