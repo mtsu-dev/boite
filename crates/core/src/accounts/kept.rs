@@ -1,7 +1,11 @@
 //! Where the agents of this machine keep their logins, for those who may not read them.
 
 use super::share::{home, homes, usual_in_home};
-use crate::{App, error::Result, providers::Provider};
+use crate::{
+    App,
+    error::Result,
+    providers::{AuthKind, Provider},
+};
 use api::accounts::Account;
 use std::{
     collections::HashMap,
@@ -40,7 +44,7 @@ impl Logins {
         let roots = provider.roots.iter().filter_map(|root| provider.places.fill(root)).map(PathBuf::from);
         let roots: Vec<_> = roots.filter(|root| root.is_absolute()).collect();
         self.folders.extend(roots.iter().cloned());
-        if !provider.has_login() {
+        if provider.auth.kind == AuthKind::None {
             return;
         }
         let is_shared = |variable: &str| variable.starts_with("XDG_");
@@ -63,11 +67,21 @@ impl Logins {
     }
 
     fn files_in(&mut self, provider: &Provider, folder: &Path, with_parents: bool) {
-        let files: Vec<_> = provider.login_files().map(|file| folder.join(file)).collect();
+        let files: Vec<_> = files(provider).map(|file| folder.join(file)).collect();
         if with_parents {
             let parents = files.iter().filter_map(|file| file.parent()).filter(|parent| *parent != folder);
             self.files.extend(parents.map(PathBuf::from).collect::<Vec<_>>());
         }
         self.files.extend(files);
     }
+}
+
+/// The files that a login is in, by their paths in its folder.
+fn files(provider: &Provider) -> impl Iterator<Item = String> {
+    let (auth, own) = (&provider.auth, provider.profile.session.as_ref());
+    let own = own.filter(|files| !files.is_empty()).unwrap_or(&auth.session);
+    // A database writes beside itself.
+    let base = auth.sqlite.iter().map(|base| &base.file);
+    let beside = base.flat_map(|file| ["", "-wal", "-shm", "-journal"].map(|end| format!("{file}{end}")));
+    own.iter().cloned().chain(beside)
 }

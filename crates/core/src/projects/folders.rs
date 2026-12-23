@@ -35,6 +35,8 @@ pub struct Disks {
     stuck: Mutex<HashSet<PathBuf>>,
     /// Whether the projects with no icon were looked at.
     pub(super) swept: AtomicBool,
+    /// Those that hold too much to [copy](crate::checkpoints) before every prompt.
+    pub(crate) heavy: Mutex<HashSet<PathBuf>>,
 }
 
 /// Why a folder cannot be a project, in a form a client explains by itself.

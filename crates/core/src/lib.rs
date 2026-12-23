@@ -180,8 +180,6 @@ pub struct App {
     /// Whoever writes to a repository takes its turn.
     repositories: Turnstile,
     worktrees: worktrees::State,
-    /// Folders that hold too much to [copy](checkpoints) before every prompt.
-    heavy: Mutex<HashSet<PathBuf>>,
     /// Conversations being made, by the name of what asked for them.
     creating: Turnstile<String>,
     asides: Mutex<aside::Asides>,
@@ -269,7 +267,6 @@ impl App {
             pulls: pulls::Kept::default(),
             repositories: Turnstile::default(),
             worktrees: worktrees::State::default(),
-            heavy: Mutex::default(),
             creating: Turnstile::default(),
             asides: Mutex::default(),
             brain: tokio::sync::Mutex::default(),
