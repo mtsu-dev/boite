@@ -1,0 +1,743 @@
+# The Rust core
+
+Boite is moving from a Bun core and a Svelte interface to one native program.
+This page is the map of `crates/` and the rules its code follows. The
+TypeScript core still ships, and nothing here replaces it yet.
+
+The new core speaks the contract of `packages/contracts`, so the current
+interface and the phones connect to it unchanged. It keeps its own journal in
+its own data folder, and only ever reads the one of the current Boite, when it
+is told to [take over](#taking-over).
+
+```sh
+cargo run -p boite-cli -- core     # BOITE_UI_DIR=packages/ui/dist serves the interface, BOITE_ECHO=1 adds the test agent
+cargo test                         # the whole program at work, in seconds, without its window
+cargo test -p boite-app            # the window at work: it compiles a graphics library
+cargo clippy --workspace --all-targets
+bun scripts/port/wire.ts           # all that those tests heard, against the TypeScript contract
+bun scripts/port/suite.ts          # the end-to-end suite on this core: what passes, and the methods it lacks
+bun scripts/port/compare.ts        # what an import brought in, against the journal it came from
+bun scripts/port/ship.ts           # a release for this machine, signed, in a folder: it sends nothing
+bun bench/cores.ts <core> <core>   # two cores at the same work, side by side
+```
+
+## Map
+
+| Crate | What it holds |
+| --- | --- |
+| `api` | What crosses the wire: ids, records, methods and events, one file a domain, with a folder beside it for the records of a large one |
+| `agents` | One codec for each agent protocol: lines in, events out. No process, no file, no clock |
+| `host` | The process that owns the agents, so that they outlive the core, and the client that talks to it |
+| `browser` | A Chrome of its own: finds it, starts it, acts in its tabs and shows them. It knows nothing of Boite |
+| `core` | What Boite knows, does and tells its clients, one module a domain |
+| `client` | A connection to a core, for the commands, the app and the tests |
+| `app` | The native window: a client drawn by egui, one file a surface |
+| `cli` | The program, `boite`, and the tests that run all of it |
+
+A crate depends on those above it, never on one below. Logic that needs no
+journal is a crate or a module of its own, tested without the rest.
+
+## One request
+
+A frame arrives, `router` finds the method by name, checks who calls and runs
+the function its domain registered, in one of three kinds:
+
+| Kind | For | The answer leaves |
+| --- | --- | --- |
+| `routes.read` | the journal at one moment (`View`) | in its place among the events: the client hears all that came after, and nothing the answer already tells |
+| `routes.write` | one change of the journal (`Tx`) | when the change is true, after its events |
+| `routes.write_after` | the same, after work too long for a transaction (`attachments::settle`) | the same |
+| `routes.call` | a process, the network, a large file | when it is ready |
+
+Reads and writes run where they are called and borrow what they need. They hold
+the other requests of that client, so they take milliseconds. Above 50 the log
+says so. Anything slower is a `call`.
+
+An answer longer than `PIECE` leaves in pieces for a client that asks for them
+(`progress`). It shows how much has come, and knows a link that says nothing for
+a dead one.
+
+Who may call a method stands beside its name: the owner always, a paired device
+(`DEVICE`), an agent (`AGENT`). An agent speaks for its own conversation: the
+router refuses any other `threadId`. A test compares these with
+`packages/contracts/src/access.ts`.
+
+## One change
+
+`Tx` is a transaction. Everything a change implies happens at its commit, and
+nothing does if it fails:
+
+1. the rows are written;
+2. what is known only while the core runs moves (`tx.live`);
+3. the clients hear the events (`tx.emit`), then each changed row once, then
+   the caller has its answer;
+4. the world is acted on (`tx.then`): a process starts, a file goes.
+
+The core can stop between 3 and 4. An effect therefore never carries the only
+copy of what has to be done: it wakes something that reads the journal.
+
+An event names its `Audience`: everybody, those who have a conversation open,
+those who watch one thing. The same value is the key a client watches
+(`Tx::watch`), so a new kind of audience is one variant and no new list.
+
+## The door
+
+The core always listens on this machine. While `listenOnLan` asks for it, each
+address of the network has a listener of its own (`server/reach.rs`), and
+closing one ends the connections that came through it.
+
+- The owner's token is in `core.json`, the keys of the core in `keys.json`.
+  The journal has neither: of a token it keeps the hash.
+- A link lets one device in, once, within ten minutes. The device is a row of
+  `sessions` from then on (`devices.rs`), and removing the row ends its
+  connections.
+- What ends a caller takes its row away first, then dismisses its key in the
+  hub. A connection that was just made looks for the row again, so neither
+  order lets one through.
+- Whoever comes from elsewhere and cannot say who they are waits longer each
+  time, then is refused (`server/strangers.rs`).
+
+A data folder has one core. It holds `core.lock` for as long as it runs, and the
+next one names it and leaves.
+
+## What goes out
+
+`web.rs` alone opens a connection to somewhere else. The tests stand in for all
+of the internet there (`BOITE_WEB`). Nothing goes out for the use of Boite to be
+counted. What is sent, and how a person turns it off, is in
+[network flows](network.md).
+
+| What | When | Rule that closes it |
+|---|---|---|
+| The next version (`update/`) | every six hours, and at a click | `updates.server` |
+| Versions of the agents (`providers/updates`) | every six hours, and at a click | `updates.agents` |
+| An agent to install (`providers/installs`) | at a click | `providers.allow`, `providers.deny` |
+| Announcements | at most every six hours, for a client that asks | `updates.app`, `updates.server` |
+| Prices of the models (`prices.rs`) | once a day while somebody looks | `modelPrices` |
+| Limits of a plan (`limits/`) | while somebody looks, or work waits for them | `quotaReads` |
+| The gateway of the person (`gateway/`) | while it is on | `gateway`, `gateway.allowedBaseUrls` |
+| Notifications of a device (`push.rs`) | when a turn ends, for a device that asked | `network.push` |
+| Machines of the group (`group/`, `server/relay.rs`) | while there is a group | `network.groups` |
+| `agent-desktop`, once (`desktop/tool.rs`) | when an agent first drives its desktop | `agentDesktop` |
+| MCP servers at an address, and their sign-in (`mcp/`) | when an agent calls one, or at a click | `mcp` |
+| Notice of a mochi to an agent outside (`mochis/remote.rs`) | when an answer is ready | `mochiRemoteAccess` |
+| Dictation by a service (`speech/cloud.rs`) | when a person dictates and chose it, or as the way out of the local one | `dictation` |
+
+Programs go out by themselves: the agents to their models, `gh` for pull requests
+(`pullRequests`) and for a report (`issueReports`), `git` to the remotes of a
+folder, `tailscale` (`network.tailscaleServe`), the browser (`agentBrowser`).
+
+The rules are the administrator's, for everyone on the machine
+([admin policy](enterprise.md)). `policy::read` reads the file each time a rule is
+asked for, so an edit counts at once. A rule works in one of three ways:
+
+- It closes a method. `policy::CLOSED` says which, and the router asks before
+  anything of the method runs, whoever calls.
+- It decides a setting. `settings()` gives what the rule says in place of what the
+  person chose, so nothing that reads a setting knows about rules. The choice is
+  kept, and comes back with the file gone.
+- What goes out by itself asks `policy::check` right before it does.
+
+Something new that goes out has a line in the table, and a rule.
+
+## Several machines
+
+Machines in one group are one Boite to a person (`group/`). None of them leads:
+each keeps the list of machines and devices, and `roster::merge` makes one list
+of two in any order. What goes between them is shared with the Boite that this
+one takes over from, so its words and its signed texts change in neither.
+
+- What one machine asks of another is a line of the table in
+  `group/operations.rs`: a name, what is asked, what is answered and who answers.
+  `group/ask.rs` signs and seals it and tries every address with the same nonce,
+  so it is done once at most. An answer can get lost, so an operation has to bear
+  being asked again.
+- What waits for a machine leaves by `Timer::Visit` (`group/visits.rs`), one row
+  a machine, set by `group::call` in the change that makes something wait. A
+  visit tells the list, then what waits (`tell`), and takes the row away when
+  nothing is left. A machine that does not answer is visited less and less, and
+  at once when it says something. A group that agrees has no row and does
+  nothing.
+- A device with a key is in the list and signs in anywhere. One with a token gets
+  a ticket from its machine for another one, good once and for a minute.
+- `server/relay.rs` takes a client to a machine it does not reach: it reads the
+  `hello`, then only carries bytes, no faster than the slower side reads them.
+- A letter for another machine is a row of `letters` like any other
+  (`talk/mail.rs`). To give it again is to ask how it stands, until it was read
+  or is too old. The agents of a machine read conversations here only once a
+  person allowed it (`group/readers.rs`).
+- A child on another machine (`team/far/`) is an ordinary conversation there,
+  with the accounts, settings and limits of that machine, whose owner turned
+  `groupThreads` on. Each side has one row of it: `away` where its parent is,
+  with what that machine last said of it, and `guests` where it works.
+  `far::of` says whether a child is elsewhere and `Parent::of` whether its parent
+  is, and nothing else of a team asks. A child is written down before its machine
+  is asked for it, and the request that asked names it, so a machine that ends in
+  between neither loses it nor starts two.
+- What is new of a child goes to its parent on a visit (`far/news.rs`): `Tx`
+  stirs the row of a guest with every change of its conversation, and a row whose
+  `at` is after its `told` has news. A stop waits in the row of the child, with a
+  number: it ends nothing that its parent asked for later.
+- `boite thread new --machine` starts a conversation there that is no child
+  (`far/threads.rs`). Its first answer comes back as a letter.
+
+## What goes to another machine
+
+One move is one row of `moves`, keyed by the conversation (`moves/`). At any
+moment one machine at most may run it, whatever is cut.
+
+- `state::next` alone says what follows from what happened. The step is written
+  before it is taken, so a core that starts again goes on from the row.
+- The source gives a conversation up as it starts to send it (`Moving`), and
+  takes it back if that fails. Once it has asked the other one to publish it
+  (`Confirming`), only a signed answer ends it: an answer that is lost, or a
+  machine that is off, leaves it read-only here until `Timer::Visit` hears more.
+- The destination has one course for all that arrives (`arrivals.rs`), and keeps
+  what it answered for good, so the same question gets the same answer. What
+  comes is checked before a byte is written, and what a move that ended there
+  left goes away by `Timer::Arrival`.
+- `offer.rs`, `parcel.rs` and `brain.rs` say what crosses. The Boite before this
+  one speaks the same, so none of it changes.
+- A conversation (`sent.rs`, then `guests.rs` over there) has its files in a
+  bundle of git and three trees (`work.rs`). Those of a mochi (`mochis.rs`, then
+  `nests.rs`) go by their prints, its folder takes its place in one rename, and
+  it leaves only once the receipt names the print of what is here at that moment.
+- A move to another project of the same machine is `project.rs`, and has no row:
+  `Thread.pendingMove` waits for the turn to end.
+
+## A key for an agent
+
+An agent asks for a key on a card and gets a reference (`secrets/`). The value
+is in one type (`uses::Value`) that cannot be printed, copied or written, in
+memory only: it goes to a file that git ignores or to one command, and a core
+that starts again knows nothing of it.
+
+- Whatever an agent, a terminal or a command says goes through a `Mask` where
+  the core first hears it, so nothing behind that has to think of keys. A new
+  output takes a `Mask` of its own: a value may come in two pieces.
+- The card is a row, and closes with the turn, with its hour, or when nobody
+  waits for it any more.
+- A person answers from this machine or over HTTPS (`State::is_sealed`).
+
+## An MCP server
+
+A person sets a server up once, and every agent has its tools (`mcp/`). It is a
+row of `mcp_servers`; what opens it, a sign-in too, is in `mcp.json` alone, and
+all that a server says is masked before anybody reads it.
+
+- An agent is started with an address of the core for each server and with its
+  own token. `mcp::reaches` decides at every call, so what a person turns off is
+  refused in the middle of a turn. An agent that cannot search for a tool has
+  one entry with `search` and `call` instead (`search.rs`).
+- `link.rs` is one server at work: a program for each folder, or a session at an
+  address, however many agents there are. A program ends after ten minutes
+  without a question.
+- The document `mcp/<id>` keeps what a server said of itself and what it lists,
+  so an agent that starts wakes no program. Its `edition` changes with each
+  edit, and what was started with another one is started again.
+- `discover.rs` finds where to sign in, `oauth.rs` has a function for each step of
+  it, `signin.rs` the page that is open and `tokens.rs` what came of it. A token
+  that ends is renewed once however many calls wait for it.
+
+The other way, an agent outside Boite reaches one mochi (`mochis/remote`). It
+has a token and an address of its own, `/mcp/mochi/<id>`. What it sends is a
+fact that has a turn to itself, for the last message of that turn is the reply
+it reads. A notice tells it to look, without a word of the reply: a timer sends
+it until it arrives, to a public address that was looked up once.
+
+## The journal
+
+One SQLite file, one writer, a few readers. A record is a row with its `id` and
+its JSON document in the shape the clients receive. A list leaves the database
+as the text that was stored. What a query filters on is a column generated from
+the document (`schema.sql`).
+
+- A new field of a record is a field of its struct with `#[serde(default)]`. It
+  needs no migration.
+- `Row::written` tells the clients about a changed row. A handler never emits a
+  row's event itself.
+- What is remembered beside the rows is a document. Of most there is one for each
+  conversation, project or other, `<name>/<id>`: a type with its `Document`
+  (`store/document.rs`), which reads and writes it. Those of a conversation go
+  with it.
+- A message is a row, its parts are others. A part is stored twice when it is
+  large: `head` as a page shows it, `body` whole and compressed, read only when
+  someone opens it.
+- Until this core ships, `schema.sql` is edited in place. From its first release on
+  no step of `STEPS` (`store/mod.rs`) changes any more: another column, table or
+  index is one more file of SQL at the end of the list. A step is one transaction,
+  changes nothing but the journal, and leaves each document readable by the
+  structs of the day. A journal newer than the program is refused.
+- What has to happen at a given moment is a row of `timers` (`timers.rs`), set
+  in the change that makes it necessary. One task sleeps until the next one. A
+  core that was away fires what is overdue before anybody connects.
+
+## Taking over
+
+`boite core --import <folder>` brings in what the Boite of that data folder
+knows (`import/`). That folder is only read, so both can be tried side by side,
+and importing again brings what never came or went on there since, except what
+went on here too. What a person removed here does not come back.
+
+Accounts, projects and what is of the machine (`machine.rs`) come before the
+core serves. Conversations follow behind everything else, the last ones to move
+first, a few messages at a time. Each row passes through its Rust type, while a
+part keeps the very text it had: a field this build does not know stays in it.
+A conversation shows once all of it is there, because its own row is written
+last, with what is kept beside it (`beside.rs`). An import that was cut goes on
+at the next start with `--import`. What cannot be read stays there, and the log
+says what and how many.
+
+- What comes: conversations with their turns, messages, files, pull requests
+  and drafts, mochis, MCP servers with what opens them, the choice of dictation with its keys, teams with their tasks
+  and letters and their children on other machines, workflows, councils
+  with what was said in them, goals and loops, to-dos, incidents, settings, the agents a person described, the
+  devices that were let in, and what was spent, in deleted conversations too.
+- Nothing starts by itself. A turn, a workflow or a round of a council that ran there is stopped here, a goal or a
+  loop is paused, the routines of a mochi are off, and so are the MCP servers and the ways of outside agents to a
+  mochi, queued prompts wait for a person, and a letter that was on its way has expired.
+- What both have on the disk is left to the old one, unless `--take-identity` says that it is gone: the mochis are
+  paused, since two nights would write the same memory, and the projects keep the worktrees of archived conversations.
+- What opens the machine to others, shares something or updates what both have
+  stays off (`HELD`), and the log names it. The folder of a person's rules comes
+  in at work, but writes no link into the profiles of the agents, and pulls
+  nothing by itself, before the person says so here.
+- What does not come: deleted conversations, the letters of agents
+  outside a team, watches of pull requests, contacts,
+  where a device gets its notifications, and incognito conversations.
+
+With `--take-identity` this core also takes the key of the old one, with its
+group and the devices that have a key, so a phone and the other machines find
+the same machine. One group cannot have it twice: from then on the old Boite
+stays closed. A core that a device or a group already knows by a key of its own
+refuses. Without the option it is another machine, and only the devices that
+have a token come in.
+
+To change over: import while the old Boite runs, and look around. Then close
+it, start this core once more with `--import`, `--take-identity` and the port of the old one, and
+turn on what the log named. Each phone has to allow notifications again.
+Nothing says whether a Boite is gone for good or closed for the night, so they
+do not come. Keep the old folder: accounts with a login of their own have it
+in there, and nothing is copied out of it but files of conversations and agents.
+
+To come back: stop this core and start the old Boite. Its folder is as it was,
+and what was said here meanwhile stays here. A device that is removed in one is
+still let in by the other.
+
+## A turn
+
+`turns::start` writes the turn and `pump` begins it when its conversation is
+free. What the agent has to be told waits in the `commands` table (`tell`), and
+a bell wakes the task of that conversation (`turns/session.rs`). The task gives
+each command to the codec, commits what that changes, then writes to the agent.
+The other way, it reads what the agent wrote at most every 16 ms, has the codec
+turn the lines into events, and applies them in one change (`turns/run.rs`).
+
+The prompt of a turn is held in `commands` until its folder is ready
+(`turns::prepare`): a worktree that went is checked out again from its branch,
+and `checkpoints` notes the files as they are. Sessions read the `ready` view,
+where nothing passes a held command, so a warm agent never works before the
+copy is made.
+
+The row in `runs` says how much of the agent's output the journal has and what
+the codec needs to go on. A core that starts again asks the host which agents
+still run and continues from that byte. Text that only grows is not worth a
+write: the host keeps it until the journal has it.
+
+- One turn works in a conversation at a time, the others wait their turn. There
+  is no limit across conversations.
+- An agent stays warm after its turn. A setting that changed goes to it through
+  `Codec::adapt`, or a new process resumes its session.
+- A turn that ends badly says what that calls for (`Failure`, `turns/ends.rs`).
+  The core waits for an agent that has no room, tells a conversation again to
+  one that lost it, and leaves the rest to `turns/resume.rs` or to a person.
+- What a person adds to a turn goes to its agent (`Command::Steer`) when the
+  agent takes it (`Codec::steers`). If not, or if it gives it back
+  (`Event::Untold`), it becomes the next turn: nothing a person said is lost.
+- A person who presses stop waits for it: an agent has four seconds to end its
+  turn before its process is ended, and one that still starts is ended at once
+  (`Codec::hears`, `turns/session/due.rs`). The next prompt resumes its session.
+- What is added to a turn stands where it came: the answer goes on in another
+  message after it (`Run::turn_the_page`).
+- A prompt keeps the app it was written in (`origin.rs`), and its agent is told
+  when that changes. A turn keeps what it runs on that the one before did not
+  (`turns/switched.rs`), and no agent reads that.
+- A host that dies takes its agents with it: their turns end with the reason,
+  and the next agent brings another host.
+- A host whose core never comes back ends its agents an hour after their last
+  word (`BOITE_HOST_ALONE`, in seconds).
+- A fault in one conversation ends that conversation's turn, never the core.
+
+A client draws what an agent did without reading it: `turns.steps` gives the
+steps of a turn, and `turn.step` each one as it starts and ends. What a call is
+for is read once, when it is written (`agents/src/deeds.rs`): most agents do
+nearly everything in a shell, so the programs of a command decide, not the name
+of the tool.
+
+What the core asks a model for itself, a title or a side question, is no turn:
+`ask.rs` runs the agent's own program in an empty folder, with no tool and
+nothing kept (`Session::bare`), and ends it with the answer. The row says what is
+still to be named, so a restart goes on with it.
+
+A goal or a loop starts ordinary turns. `goals::next` alone decides what comes
+next, and is asked again after a turn, a change, the end of background work and
+at `Timer::Activity`. The first message of such a turn says which iteration it
+is: that is how its end is matched to the goal it was for.
+
+An incognito conversation is erased, with its folder in `<data>/incognito`, when
+it is archived or deleted and when a core starts or ends (`incognito.rs`).
+Claude Code, Codex and Muse Code are started so that they write nothing of it
+either. Only their process knows it then: it stays an hour for the next prompt,
+and another one is told what was said. The other agents keep what they always
+keep.
+
+Every letter is a row of `letters`, whoever writes it, and `letters::take` alone
+hands them over. `talk/` decides who may write to whom, and marks a letter stale
+after 15 minutes (`Timer::Stale`); those between a parent and its child never
+are. What an agent asks for its own conversation (`agent/`) waits for the end of
+its turn in a document: `done/<id>`, `model/<id>`, `started/<id>`.
+
+An agent that lost an answer asks again with the same request id, and gets what
+the first one made (`requests.rs`). A command that waits for an answer, a letter
+or a result looks again at each `ring` of `stirred.rs`, and at nothing else.
+
+A council is one row that `council::perform` alone writes, and `council/advance.rs`
+says what comes next without reading anything. Its members are children made like
+any other (`team::born`), read-only, and its salon is a conversation in which no
+agent works. `team/ends.rs` hands over the end of a member's turn. A round ends
+when every member is through, when the owner closes it or at `Timer::Round`, and
+goes back as one letter, `council:<id>:<round>`.
+
+## A mochi
+
+A mochi is a row of `mochis` that owns one ordinary conversation, whose row says
+`agentSessionId`. Everything it does is a turn there.
+
+- What wakes it is a fact, a row of `facts` (`facts.rs`). One of the same key
+  takes its place. `wakes::consider` alone decides whether those that wait begin a turn
+  now or at `Timer::Facts`: whoever adds a fact calls it, and so does all that
+  sets a mochi free. The facts of a turn stay until it answered, and wait again
+  if it could not.
+- A routine that is due is a fact whose text is its prompt. Its next moment is
+  `schedule::next`, and is set before anything else happens.
+- `desk.rs` turns what happens in the conversations it follows into facts. Those
+  are the only ones it hears of. It acts in all the others too, but for the
+  drafts (`resident::leads`): a mochi is given no projects.
+- Its memory, notebooks and open list are files in its folder (`folder.rs`). The
+  disk is the truth: they are read when needed and never copied in the journal.
+- `told.rs` puts who it is in front of a prompt: whole in a new session and
+  after a compaction, then only what changed.
+- What is done beside its conversation is a pass (`pass.rs`): a child with a
+  purpose, a bound of time and nobody to ask, started in the transaction that
+  needs it. A row of `passes` lives as long as it does. A routine apart may call
+  what `pass::READS` lists; the memory and the tidy have no tool at all and
+  answer with files, which the core reads, checks and writes. What a pass
+  changed in the folder by itself is put back from the hashes taken before.
+- The pass after an answer (`memory.rs`) and the one of the night (`tidy.rs`) are
+  the same: `memory::begin` starts both, on the one prompt of `task.rs`, over one
+  list of what was said. They part again in what they keep of their end.
+- `rewrite.rs` is the one way an answer becomes files: a quote nobody said is
+  dropped, and an answer that forgets most of the memory is refused whole.
+  Before a night (`Timer::Night`) writes, `copies.rs` keeps the files under
+  their hash. An undo puts them back, unless somebody wrote there since.
+- `settings.rs` holds the cards on which an agent asks to change a setting of a
+  mochi. A value is tried on the mochi before its card is drawn, and all that
+  changes a mochi calls `settings::changed`, which closes the cards it settles.
+- `decisions.rs` is the card of `boite ask --decide`: exactly what goes, and a Go
+  good once. The same card is refused while it is open and for a day after a Not
+  yet. Its answer counts for `alone.rs` as any other Go does.
+- `resident.rs` is what a mochi does in the conversations it leads, and signs.
+
+## What is not sent yet
+
+What a person writes is a row of `drafts`: the box of a conversation, or a
+conversation that does not exist yet. A client writes it whole and names the
+revision it saw. If that is not the last one it gets the last one back, and
+merges.
+
+- The prompts of a record leave by themselves (`drafts/queue.rs`): when `pump`
+  finds no turn to begin, the first ones become one, in the change that takes
+  them out of the record. Their ids go to `requests`, so a client that sends one
+  again makes no second turn.
+- A draft whose first prompt was sent becomes a conversation (`drafts/launch.rs`),
+  and its prompts leave from there.
+- A turn that runs takes them too, as soon as a call of it ends (`drafts::join`),
+  when its agent can hear them and they were written for what it runs on.
+- A conversation that is free never has a queue that could go. Whoever takes
+  away what a queue waits for calls `pump`, or holds the queue (`drafts::pause`).
+- A prompt that is refused stays first, says why, and holds the others.
+
+## Folders
+
+- Git is run by `git.rs` alone: away from the hooks of the person, in English,
+  with `-z`, paths as bytes.
+- A checkpoint is two trees in the repository's own object store, made with an
+  index of ours in `<git dir>/boite`. The person's index, branches and stash are
+  never touched. `refs/boite/turns/<conversation>` keeps the trees from `gc`.
+  A folder in no repository has one of ours, in `<data>/copies`, which goes with
+  the last conversation that used it.
+- The first command of a turn is `held` in the mailbox until its folder is there
+  (`worktrees::ready`) and its checkpoint is made (`checkpoints::before`). A core
+  that ends meanwhile starts both again.
+- A rewind takes the files back with the messages, all or none: one that changed
+  since is a refusal, and a write that fails puts back what was written.
+- A worktree goes only when nothing in it is missing elsewhere. What a person
+  removes by force is first kept as a commit under `refs/boite/kept/`.
+
+## What an agent draws
+
+- A view is a stranger's code beside the conversations of the owner. It has no
+  origin, and its policy (`artifacts/views/page.rs`) loads nothing: what it names
+  is put into it. No policy keeps a page from leading its own frame elsewhere, so
+  never give one something that only the owner may know.
+- A preview is a page of the project at an address of its own, a port and a token.
+  `beside` alone decides which files it is given.
+- A design is its folder, `.boite/designs/<slug>/`, and `Folder` is the one way
+  in. Agents write there with their own tools, so `designs::look` compares dates
+  when a tool ends, when a file is saved in Boite and when a person comes back.
+  Nothing watches the disk.
+
+## The programs of the agents
+
+- A release that Boite installs is a folder, `<data>/agents/<agent>/<version>`,
+  complete or not there: it is unpacked beside and renamed. `.in-use` names the
+  one that new processes start from. A process keeps the release it started with,
+  and one that nothing uses goes when a newer one is in use (`installs/shelf.rs`).
+- Anything that came down a line is a stranger's. Its size and digest are those
+  that were announced before it is opened, and only the files that the agent's
+  file names leave an archive (`installs/unpack.rs`).
+- `web::download` is the one way to bring a file: it goes on where it stopped and
+  gives up on silence, never on size.
+- The person's own program is updated in its place, by the npm that installed it
+  or by its own updater (`updates/own.rs`). `is_held` keeps the agent's turns
+  queued meanwhile, and one that runs stands still after its next call
+  (`turns/pause.rs`). Whether it worked is judged by the version the program says
+  it is, not by what the updater claims.
+- A launcher that starts a versioned program beside it, as Muse Code has, is
+  followed at each start (`find::behind`): an update removes the program that was
+  there before.
+- The models of an account are what its agent lists when it starts on none in
+  particular (`providers/models.rs`). Claude Code still runs a model that its list
+  dropped, and describes it only when it starts on it: `models::hold` reads the
+  one that a conversation is on, which stays as an older one through later lists.
+- What Boite sets in Codex goes with each conversation, over what the person set
+  (`codex/settings.rs`): the keys that its command line takes are frozen. A Codex
+  does not open a conversation with a key it cannot read, so a new one waits for
+  the release that `initialize` says it is.
+- `policy::read` is asked at the door of every start, never kept: an
+  administrator's edit counts at once.
+
+## The next Boite
+
+`boite install` makes a place: `releases/<version>`, and `current`, a link to the
+one in use. Only a Boite that runs from there, and that has a key compiled in,
+updates itself (`update/`). Its channel is its own: nothing the TypeScript core
+serves is read, and nothing is served yet.
+
+- `update/state.rs` says what follows what. The rest of the folder does it.
+- An offer is a signed file (`release.rs`): the channel, the target, the size and
+  digest of the archive, the journals it reads and the host it speaks to. It is
+  believed for its signature, never for its address.
+- An install asks the channel again when its offer is more than a minute old, for ten
+  seconds at most, and brings the newest. The one that was offered stands when the
+  channel says nothing better. Two releases in a row would stop Boite twice.
+- The core writes `update.json`, leaves its port and becomes `boite change`, which
+  turns the link, starts the new core and waits for its first line. The process id
+  stays, or systemd is told the new one.
+- The new core removes the note in `update::settle`. Before that line it gives the
+  host no order and moves nothing from the log into the journal's file. So a core
+  that ends or hangs before it is undone by turning the link back and, if the
+  journal changed, deleting its log. Nothing is copied, however large the journal, so
+  there is no backup to keep either.
+- What comes before `settle` in `server::run` must keep to that.
+- An update waits for the programs of agents being installed or updated, and for
+  nothing else. The update of an agent that has not begun goes on with the next
+  core (`Known::waits`), before anything of that agent starts. The host goes on
+  with the turns. A release that speaks to another host (`host::PROTOCOL`) also
+  waits for turns and terminals to end, as that host is replaced with all it runs.
+
+## What a person sets by hand
+
+- `keybindings.json` has the keys that differ. It is read whenever somebody asks,
+  and `Changes` of the host says when the person edits it. What makes no sense in
+  it is told and left there.
+- `brain/` reads the folder of rules and skills a person shares with every agent
+  ([brain](brain.md)). It is read again for each prompt, so an edit counts from
+  the next one. An agent whose protocol has no place for instructions reads them
+  ahead of its first prompt, and again when they change (`guide.rs`).
+- What is written into the profiles of the agents, for what runs outside Boite,
+  waits for the person to turn it on. A file that was there is moved beside
+  itself first, and comes back when the link goes (`brain/links.rs`).
+- `announcements.rs` reads one public file at most every six hours, while a client
+  is there to show it.
+
+## Conversations had elsewhere, and old ones
+
+- `outside.rs` lists what the agents keep on the disk of conversations that no
+  Boite holds, and brings one in as if it had been had here. Each agent's crate
+  half reads its own files (`agents/src/<agent>/past.rs`), a line at a time.
+- `transcripts/` packs the files of old conversations, then erases them, as the
+  person chose. It looks once a day (`Timer::Pack`) and touches only files that
+  an account of this core made for one conversation at rest. A file leaves once
+  its pack was read back and it did not change since.
+
+## Dictation
+
+`speech/` turns a recording into text and keeps neither. Who listens is a
+program the person named, `whisper-server` or `whisper-cli` (`local.rs`), or a
+service that has a key (`cloud.rs`). The sound reaches a program in memory, and
+leaves the machine in one function, `cloud::hear`, which asks the rule
+`dictation` of the administrator first. The choice and the keys are in
+`speech.json` alone. A server keeps its model for two and a half minutes after
+the last request.
+
+## What it cost and what went wrong
+
+- What an agent used is in its turn, and nowhere else. `usage.rs` reads a year of
+  turns from one index and sums them. A conversation that is removed leaves its
+  turns' numbers behind, without its name.
+- The prices are `prices.json`, then what `models.dev` says, once a day while
+  somebody looks. `scripts/model-rates.ts` writes the first.
+- There is one log. `log!` writes a warning, `log!(Info, ..)` another level, and a
+  line about a conversation begins with its id. Each goes to standard error, to
+  the clients, to `logs/core.ndjson` of the data folder and to the last thousand in
+  memory. No secret, no word of a person or of an agent goes in: `veil.rs` takes out
+  what looks like one, and `logs.rs` says which line may hold what.
+- What leaves the owner (an agent that reads the log, an export, an issue) also
+  goes through the `Veil`: names, paths and addresses become placeholders.
+- The hooks of a person run in the agent. Claude Code and Codex tell what came of
+  each (`Event::Hook`), which `hooks.rs` counts in memory for the settings. One
+  that ended the turn is also a line of the conversation (`Part::Hook`): the agent
+  writes nothing else of it.
+
+## What runs
+
+- `resources::start` looks at the agents once a second while a turn runs and a
+  client is there, and every five seconds while none is. It rests otherwise.
+- What an agent starts is followed only for whoever has the conversation open
+  (`processes.rs`). On Windows the job of the agent tells each start and end. On
+  Linux it is what each look finds. macOS tells nothing without a debugger.
+- `memory.rs` ends the heaviest process an agent started once a limit is passed,
+  never the agent. Only Windows also holds a conversation to its limit.
+- `awake.rs` holds the machine back from its sleep while a turn works.
+## The browser
+
+- One Chrome a profile, headless, started at the first need, on a pipe: it opens
+  no port. It ends with the core, or a minute after its last tab.
+- An action is data (`Action`), run by one function with one deadline
+  (`browser/src/act.rs`). What it waits for is an event of the page or an answer
+  of `page.js`, never a delay.
+- `page.js` is installed in a world of its own in each document, the first time
+  something is asked of it. What a page redefines does not reach it.
+- Whoever watches has a session of their own (`screen.rs`), and Chrome draws the
+  next picture once the last was taken. A frame is bytes on a socket of its own,
+  whose address works once (`core/src/browser/viewers.rs`).
+- A frame id says which page it shows and how large, so an input aimed at a page
+  that changed since is refused without anything being remembered.
+- A tab that nobody uses is frozen after 90 seconds, 5 minutes while a turn of its
+  conversation runs. It takes no processor, and wakes for the next action.
+- A download waits in `<data>/browser/downloads` under a name that says nothing,
+  until it is copied out or an hour passed.
+
+## Windows and the desktop
+
+Two things that look alike and share nothing. `boite window` looks at the
+programs of the person. `boite desktop` gives a conversation a screen of its own.
+
+- What an agent may see of a window is decided in one place, `Rights` in
+  `core/src/windows/mod.rs`. An excluded program is never shown, whatever was
+  allowed. One that the project does not allow has no title, and a picture of it
+  waits for a person to answer a card. The answer counts for the project or once.
+- A card names the program and never a title. Once it is answered, everything is
+  checked again: a window that is another program's by then is refused.
+- A picture goes to a new `.png` in the conversation's folder or its project, and
+  to the conversation as a card. Neither its bytes nor a title is ever logged.
+- `host/src/os/*/view.rs` is the only code that touches a window, and it only
+  reads: Composite on X11, `PrintWindow` on Windows. A machine that cannot, such
+  as one on Wayland, answers why.
+- Nothing is captured until a client asks for a frame of the panel, and a picture
+  serves everybody who asks within 200 ms.
+- A desktop on Linux is Xvfb, a session bus and openbox, each started once the one
+  before says it is ready (`core/src/desktop/x11.rs`). The bus starts one service,
+  the accessibility bus, when a program asks for it. On Windows the desktop is a
+  hidden one, which `boite desktop-hold` keeps and `boite desktop-run` starts each
+  program on.
+- All of it runs in the host, so it outlives the core. The document
+  `desktop/<thread>` says what to take back. It goes in the change that archives
+  the conversation, and what it named ends right after. A core that crashed in
+  between finds children that no document names, and ends them.
+- `agent-desktop` is a program of somebody else: one release, checked against the
+  digest in `core/src/desktop/tool.rs`, in `<data>/tools`.
+
+## Adding something
+
+- **A method**: declare it in `api/src/<domain>.rs`, never in the folder beside
+  it, which the test of the contract does not read. Write its function in
+  `core/src/<domain>.rs`, register it in the `routes` of that file. Remove its
+  line from `stub.rs`. Say who may call it, as `packages/contracts/src/access.ts`
+  does.
+- **An event**: a payload in the domain's `events!`, with who hears it.
+- **An agent**: a file in `agents` with `launch`, `open` and a `Codec`, and its
+  arms in `Protocol`. Tests replay lines recorded from the real program.
+- **A platform difference**: `host/src/os/`. Nothing else names an operating
+  system.
+
+## House rules
+
+The code is read far more than it is written, by people and by agents who see
+one file at a time. It should look like one person wrote it on a good day.
+
+**Say it once, plainly**
+
+- A name is the word a person would use: `Turn`, `tell`, `lost`. No `Manager`,
+  `Service`, `Helper`, `Utils`, `do_`, `handle_`, `process_`.
+- A file starts with what it is for. A comment gives a reason or a trap, never
+  what the next line does.
+- One way to do each thing. Before adding a second, change the first.
+  What is done to a text (one line, a cut, a list that fits) is in `words.rs`.
+
+**Keep it small**
+
+- A function does one thing and fits on a screen, about 40 lines. A file holds
+  one subject, about 400. Past that, look for the second subject.
+- No code for later: no option nobody sets, no trait with one implementation,
+  no layer that only forwards, no wrapper around a library that is already good.
+- A feature that costs more than it gives is a question for the owner, not a
+  thing to port by habit. The TypeScript core is the reference for what happens,
+  never for how.
+- Fifty lines beat a dependency, a good dependency beats five hundred. Its
+  licence must allow commercial use.
+
+**Let the types carry it**
+
+- A state that makes no sense cannot be written: an enum rather than two
+  booleans, an id type rather than a string.
+- `match` on our own enums has no catch-all arm where a new case must be thought
+  of.
+- `?` sends our own faults to the log. `refuse!` is for the person: a sentence
+  that says what they can do. No `unwrap` outside tests, and `expect` says why it
+  cannot fail.
+
+**Spend nothing at rest**
+
+- Nothing polls. A task waits for an event or for the one moment it is due.
+- Synchronous until something has to wait. No lock is held across an `await`, no
+  channel stands where a call would do.
+- Work is proportional to what changed, never to what exists.
+- A number in a pull request comes with its command and its date.
+
+**Test what a person would notice**
+
+- A behaviour is tested through the program, on the wire, in `cli/tests/it`,
+  with the test agent. Each test has its own folder and its own core. What tests
+  ask of a core, of its folder and of a conversation is in `it/core`.
+- A real agent is tested with no account and no network: the `Stage` of
+  `cli/tests/it/stage` is a model that says what the test wrote, behind the HTTP
+  API that agent calls. Its test skips itself, and says so, where the agent is
+  not installed.
+- The test agent does what a prompt says, a line each (`/run boite where`), or in
+  brackets as the end-to-end suite does (`[sleep:5000]`). One table in
+  `agents/src/echo/prompt.rs` turns the second into the first.
+- A codec, a parser or a calculation has unit tests, by cases.
+- A test waits for an event, never for a delay. What nobody tells of, such as a
+  file that leaves the disk, goes through `soon`.

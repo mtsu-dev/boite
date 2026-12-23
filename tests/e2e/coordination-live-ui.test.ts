@@ -10,7 +10,7 @@ test('signed agent mail opens from a compact summary and survives reload in its 
   let page: BrowserPage | undefined;
   try {
     for (let i = 0; i < 2; i++) {
-      const core = await startCore();
+      const core = await startCore({ env: { BOITE_MACHINE_NAME: i === 0 ? 'Server' : 'Build PC' } });
       cores.push(core);
       clients.push(await connect(core.url, core.token));
       // A new install keeps an agent inside its project; this mail crosses machines. Only the sender (the second
@@ -29,9 +29,8 @@ test('signed agent mail opens from a compact summary and survives reload in its 
     }
     const [recipient, sender] = clients as [CoreClient, CoreClient];
     const recipientCard = await recipient.call('collaboration.identity', {});
-    const senderCard = await sender.call('collaboration.identity', {});
-    await recipient.call('collaboration.trust', { peer: { ...senderCard, name: 'Build PC' } });
-    await sender.call('collaboration.trust', { peer: recipientCard });
+    await recipient.call('group.create', { name: 'Home' });
+    await sender.call('group.join', { invite: (await recipient.call('group.invite', {})).invite });
     await sender.call('settings.set', { browserOrigins: [cores[0]!.url] });
     const senderDevice = await sender.call('pairing.grant', {});
     const senderSession = await connect(cores[1]!.url, '', { grant: senderDevice.grant });

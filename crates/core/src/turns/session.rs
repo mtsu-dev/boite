@@ -1,0 +1,213 @@
+//! A conversation with an agent that runs: one task each, for as long as its process lives.
+//!
+//! It takes what the core [left](super::tell) for the agent, has the codec put it in the agent's words, and does the
+//! same the other way with what the agent writes. The journal hears of everything first: whatever moment the core
+//! stops at, the [next one](super::restart) goes on from there.
+
+mod agent;
+mod due;
+
+use super::{
+    Turn, active,
+    ends::{Again, End, end},
+    opening, pause,
+    resume::lose_session,
+    run::Run,
+    running, stop_all,
+};
+use crate::{
+    App, accounts, background,
+    error::{Error, Result, log},
+    guide, mcp, mochis,
+    store::{Db, Tx},
+};
+use agent::Agent;
+use agents::{Env, Protocol, Session};
+use anyhow::anyhow;
+use api::{
+    ThreadId,
+    accounts::Account,
+    threads::{BackgroundEnd, Thread},
+    turns::TurnStatus,
+};
+use futures_util::FutureExt;
+use host::Status;
+use std::{collections::HashMap, panic::AssertUnwindSafe, sync::Arc, time::Duration};
+use tokio::{sync::Notify, task::AbortHandle, time::sleep_until};
+
+/// What an agent writes within this is one change: a screen shows no more.
+const FRAME: Duration = Duration::from_millis(16);
+/// What is told to an agent at rest: it opens a turn, and starts a process if there is none.
+const OPENING: &str = "(data LIKE '{\"Prompt\"%' OR data = '\"Compact\"')";
+
+/// The conversations whose agent runs.
+pub type Sessions = HashMap<ThreadId, Followed>;
+
+/// The task of a conversation, and the bell that says something waits for its agent.
+pub struct Followed {
+    bell: Arc<Notify>,
+    task: AbortHandle,
+}
+
+impl Followed {
+    /// Nobody listens to the agent any more. The next core will.
+    pub fn leave(self) {
+        self.task.abort();
+    }
+}
+
+/// Something waits for the agent of a conversation: it is told now, and started if it has to be.
+pub fn wake(app: &'static App, thread: ThreadId) {
+    app.sessions.lock().entry(thread).or_insert_with(|| follow(app, thread, None)).bell.notify_one();
+}
+
+/// Has the agent of a conversation that changed look at it again, if there is one.
+pub fn review(tx: &mut Tx, thread: ThreadId) {
+    tx.then(move |app| {
+        if let Some(followed) = app.sessions.lock().get(&thread) {
+            followed.bell.notify_one();
+        }
+    });
+}
+
+/// Ends at once whatever works in a conversation that goes away.
+pub fn cut(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    stop_all(tx, thread)?;
+    if let Ok(Some(mut run)) = tx.find::<Run>(thread) {
+        run.interrupted = true;
+        background::cancel(tx, thread, &mut run.background)?;
+        tx.put(&run)?;
+    }
+    // Its task first, or it would take the end of its process for an accident.
+    tx.then(move |app| {
+        if let Some(followed) = app.sessions.lock().remove(&thread) {
+            followed.leave();
+        }
+    });
+    lost(tx, thread, "This conversation was deleted.", Again::IfAsked)?;
+    tx.execute("DELETE FROM commands WHERE thread = ?1", [thread]).map(drop)
+}
+
+/// Starts the task of a conversation, which stays to see it end. Whoever calls this holds the lock of the list of
+/// sessions, so there never are two of them.
+pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) -> Followed {
+    let bell = Arc::new(Notify::new());
+    let hears = bell.clone();
+    let task = tokio::spawn(async move {
+        // A bug is an error in one conversation, not the end of its task.
+        let ended = AssertUnwindSafe(serve(app, thread, &hears, left)).catch_unwind().await;
+        let ended = ended.unwrap_or_else(|_| Err(Error::Internal(anyhow!("a bug stopped it"))));
+        let closed = ended.or_else(|error| {
+            let why = error.problem().message;
+            if let Error::Internal(error) = error {
+                log!("{thread}: {error:?}");
+            }
+            app.write(|tx| lost(tx, thread, &why, Again::IfAsked))
+        });
+        // What came as it left rang a bell nobody hears any more. From here on, it starts another agent by itself.
+        app.sessions.lock().remove(&thread);
+        match closed.and_then(|()| app.read(|view| is_waiting(view, thread))) {
+            Ok(true) => wake(app, thread),
+            Ok(false) => {}
+            Err(error) => log!("{thread}: could not be closed: {error:?}"),
+        }
+    });
+    Followed { bell, task: task.abort_handle() }
+}
+
+/// The agent of a conversation is gone, and did not say why: its turn ends with the reason.
+pub fn lost(tx: &mut Tx, thread: ThreadId, why: &str, again: Again) -> Result<()> {
+    let cut = || End::Cut { why: why.into(), again };
+    let running = running(tx, thread)?;
+    let retries = tx.find::<Thread>(thread)?.is_some_and(|thread| thread.retry.is_some());
+    let waits = retries || running.as_ref().map_or(Ok(false), |turn| pause::holds(tx, turn.id))?;
+    match tx.find::<Run>(thread) {
+        Ok(Some(mut run)) => {
+            let child = run.child;
+            tx.then(move |app| app.host.discard(child));
+            background::lose(tx, thread, &mut run.background, BackgroundEnd::CoreRestarted)?;
+            if let Some(turn) = run.turn {
+                run.recall(tx)?;
+                run.end(tx, turn, cut())?;
+            }
+        }
+        Ok(None) => {}
+        Err(error) => log!("{thread}: what is known of its agent makes no sense: {error:?}"),
+    }
+    Run::forget(tx, thread)?;
+    // Its agent had not even been told.
+    if let Some(turn) = running.filter(|_| !waits)
+        && tx.get::<Turn>(turn.id)?.status == TurnStatus::Running
+    {
+        end(tx, turn.id, cut(), None)?;
+    }
+    Ok(())
+}
+
+/// Whether something waits that needs an agent. The rest is only for one that already runs.
+fn is_waiting(db: &Db, thread: ThreadId) -> Result<bool> {
+    let sql = format!("SELECT 1 FROM ready WHERE thread = ?1 AND {OPENING} LIMIT 1");
+    Ok(db.one::<i64>(&sql, [thread])?.is_some())
+}
+
+/// What the running turn of a conversation wants its agent started with.
+fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, Env)> {
+    let thread = db.get::<Thread>(thread)?;
+    let turn = active(db, thread.id)?.into_iter().next();
+    let Some(Turn { execution, .. }) = turn else { return Err(Error::missing("turn in conversation", thread.id)) };
+    let account = db.get::<Account>(execution.account_id)?;
+    let (private, instructions) = (thread.is_private(), guide::instructions(app, db, &thread)?);
+    let (servers, mochi) = (mcp::entries(app, db, &thread)?, mochis::works_in(db, &thread)?);
+    let session = Session {
+        cwd: thread.cwd,
+        model: execution.model,
+        effort: execution.effort,
+        speed: execution.speed,
+        permission_mode: execution.permission_mode,
+        resume: thread.session_id,
+        resume_at: thread.session_resume_at,
+        instructions,
+        private,
+        context: thread.context_mode,
+        mochi,
+        servers,
+        ..Session::default()
+    };
+    accounts::outfit(app, db, &account, session)
+}
+
+/// What the last agent of an incognito conversation knew left with it. The prompt that waits for the next one, the
+/// command at `place`, says it all again.
+fn retell(tx: &mut Tx, thread: ThreadId, place: i64) -> Result<()> {
+    lose_session(tx, thread)?;
+    if let Some(turn) = active(tx, thread)?.into_iter().next() {
+        let told = serde_json::to_string(&opening(tx, &turn)?)?;
+        tx.execute("UPDATE commands SET data = ?2 WHERE seq = ?1", (place, told))?;
+    }
+    Ok(())
+}
+
+async fn serve(app: &'static App, thread: ThreadId, bell: &Notify, left: Option<(Run, Status)>) -> Result<()> {
+    let agent = match left {
+        Some((run, status)) => Some(Agent::adopt(app, run, status)?),
+        None => Agent::start(app, thread)?,
+    };
+    let Some(mut agent) = agent else { return Ok(()) };
+    agent.hand_over()?;
+    while agent.exit.is_none() {
+        let (at, due) = agent.next_due();
+        tokio::select! {
+            output = agent.child.next() => {
+                sleep_until(agent.digested + FRAME).await;
+                agent.hear(output)?;
+                while let Some(output) = agent.child.try_next() {
+                    agent.hear(output)?;
+                }
+                agent.digest()?;
+            }
+            () = bell.notified() => agent.hand_over()?,
+            () = sleep_until(at) => agent.act(due)?,
+        }
+    }
+    agent.leave()
+}

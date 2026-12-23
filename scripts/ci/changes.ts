@@ -32,6 +32,8 @@ export function affectedChecks(files: string[]) {
       (/^\.github\/workflows\/[^/]+\.yml$/.test(file) && !CI_WORKFLOWS.includes(file)) ||
       (/^scripts\/ci\/[^/]+\.test\.ts$/.test(file) && file !== 'scripts/ci/changes.test.ts' && !INSTALLER_SCRIPTS.includes(file)) ||
       REPOSITORY_SCRIPTS.includes(file) ||
+      // The core and the window in Rust have their own workflow too (rust.yml).
+      /^(crates\/|Cargo\.(toml|lock)$)/.test(file) ||
       // The native Android app has its own workflow (mobile.yml); its
       // package.json is a workspace member and stays a shared input.
       (file.startsWith('apps/mobile/') && file !== 'apps/mobile/package.json')

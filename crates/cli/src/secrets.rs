@@ -1,0 +1,148 @@
+//! `boite secret`: an agent asks for a key on a card and uses it by its reference, without ever seeing it.
+
+use crate::{
+    args::Args,
+    boite::{Boite, Said},
+};
+use anyhow::{Error, Result, bail};
+use api::{
+    Time,
+    secrets::{
+        Ask, AskParams, CardStatus, CommandUse, Door, Held, Lifetime, Ran, Revoke, RevokeParams, SecretHeld, SecretRef,
+        Use, UseParams, Used, WriteUse,
+    },
+    threads::AboutParams,
+};
+use std::{env, ffi::OsString, path::absolute};
+
+pub async fn list(boite: Boite) -> Result<Said> {
+    boite.no_more_than(0)?;
+    let answer = boite.call::<Held>(AboutParams { thread_id: Some(boite.thread()?) }).await?;
+    if answer.held.is_empty() {
+        return Said::new(["no keys held; ask for one with boite secret ask".into()], &answer);
+    }
+    Said::new(answer.held.iter().map(line), &answer)
+}
+
+fn line(SecretHeld { r#ref, name, lifetime, expires_at, uses, .. }: &SecretHeld) -> String {
+    let left = expires_at.map(|end| format!(", {} minutes left", (end - Time::now()).as_secs().div_ceil(60)));
+    let used = match uses {
+        0 => "not used yet".into(),
+        1 => "used once".into(),
+        times => format!("used {times} times"),
+    };
+    format!("{ref} {name}: {}{}; {used}", note(*lifetime), left.unwrap_or_default())
+}
+
+fn note(lifetime: Lifetime) -> &'static str {
+    match lifetime {
+        Lifetime::Once => "one use, within 10 minutes and this turn",
+        Lifetime::Turn => "any number of uses until this turn ends",
+        Lifetime::Hour => "any number of uses for an hour",
+        Lifetime::Conversation => "any number of uses until revoked or this conversation is archived",
+    }
+}
+
+pub async fn revoke(boite: Boite) -> Result<Said> {
+    boite.no_more_than(1)?;
+    let (thread_id, r#ref) = (boite.thread()?, reference(&boite)?);
+    let answer = boite.call::<Revoke>(RevokeParams { thread_id, r#ref: r#ref.clone() }).await?;
+    let line = if answer.revoked { format!("revoked {ref}") } else { format!("{ref} was already erased") };
+    Said::new([line], &answer)
+}
+
+pub async fn ask(boite: Boite) -> Result<Said> {
+    boite.no_more_than(1)?;
+    let Some(reason) = boite.args.text("--why") else { bail!("this needs --why \"<reason>\"") };
+    let asked = AskParams {
+        thread_id: boite.thread()?,
+        name: boite.word(0, "a name, such as OPENAI_API_KEY")?.into(),
+        reason: reason.into(),
+        placeholder: boite.args.text("--placeholder").map(Into::into),
+        timeout_minutes: boite.args.value("--timeout")?,
+        request_id: None,
+    };
+    let answer = boite.call::<Ask>(asked).await?;
+    let outcome = match (answer.outcome, &answer.r#ref) {
+        (CardStatus::Saved, Some(r#ref)) => {
+            let note = note(answer.lifetime.unwrap_or_default());
+            vec![
+                format!("saved {ref}"),
+                format!("note: {note}, or until Boite stops; boite secret list shows it again"),
+            ]
+        }
+        (CardStatus::TimedOut, _) => vec!["timed_out".into()],
+        (CardStatus::Declined, _) => vec!["declined".into()],
+        _ => vec!["cancelled".into()],
+    };
+    Said::new(outcome, &answer)
+}
+
+pub async fn write(boite: Boite) -> Result<Said> {
+    boite.no_more_than(1)?;
+    let (Some(path), Some(key)) = (boite.args.text("--env-file"), boite.args.text("--key")) else {
+        bail!("this needs --env-file <path> and --key <VAR>")
+    };
+    let asked = WriteUse {
+        path: absolute(path)?.to_string_lossy().into_owned(),
+        key: key.into(),
+        allow_unignored: boite.args.has("--allow-unignored"),
+    };
+    let used = r#use(&boite, Door::Write(asked)).await?;
+    let line = match &used {
+        Used::Write { path, replaced: true } => format!("replaced in {path}"),
+        Used::Write { path, .. } => format!("added in {path}"),
+        Used::Run(_) | Used::Pipe(_) => bail!("the core ran something"),
+    };
+    Said::new([line], &used)
+}
+
+pub async fn run(boite: Boite) -> Result<Said> {
+    let Some(name) = boite.args.text("--as") else { bail!("this needs --as <VAR>") };
+    let asked = CommandUse { r#as: Some(name.into()), ..command(&boite.args)? };
+    ran(&r#use(&boite, Door::Run(asked)).await?)
+}
+
+pub async fn pipe(boite: Boite) -> Result<Said> {
+    let check_args = boite.args.text("--check").map(|check| vec![check.into()]);
+    let asked = CommandUse { check_args, ..command(&boite.args)? };
+    ran(&r#use(&boite, Door::Pipe(asked)).await?)
+}
+
+async fn r#use(boite: &Boite, door: Door) -> Result<Used> {
+    boite.call::<Use>(UseParams { thread_id: boite.thread()?, r#ref: reference(boite)?, r#use: door }).await
+}
+
+fn reference(boite: &Boite) -> Result<SecretRef> {
+    boite.word(0, "the reference of a key")?.parse().map_err(Error::msg)
+}
+
+/// What was typed after the reference, to run here and with what is set here.
+fn command(args: &Args) -> Result<CommandUse> {
+    let Some([command, args @ ..]) = args.words.get(1..) else { bail!("this needs a command after --") };
+    let text = |(name, value): (OsString, OsString)| Some((name.into_string().ok()?, value.into_string().ok()?));
+    Ok(CommandUse {
+        command: command.clone(),
+        args: args.to_vec(),
+        cwd: env::current_dir()?,
+        env: Some(env::vars_os().filter_map(text).collect()),
+        ..CommandUse::default()
+    })
+}
+
+/// This command says what the other one said, and ends as it did.
+fn ran(used: &Used) -> Result<Said> {
+    let (Used::Run(ran) | Used::Pipe(ran)) = used else { bail!("the core wrote something") };
+    let Ran { exit_code, stdout, stderr, truncated, timed_out } = ran;
+    let mut errors = stderr.clone();
+    for (is_so, note) in
+        [(truncated, "output cut at 1 MB per stream"), (timed_out, "the command was stopped at its deadline")]
+    {
+        if *is_so {
+            errors += &format!("boite secret: {note}\n");
+        }
+    }
+    // As `timeout` does.
+    let code = if *timed_out { 124 } else { exit_code.unwrap_or(1) };
+    Ok(Said { output: stdout.clone(), errors, code, ..Said::new([], used)? })
+}

@@ -24,7 +24,7 @@ import { INITIAL_PAGE_BYTES } from '../packages/contracts/src/index.ts';
 import { connect } from '../packages/core/src/client.ts';
 import { BrowserPage } from '../tests/e2e/lib/cdp.ts';
 import { pairingUrlOf, removeDirectory } from '../tests/e2e/lib/core.ts';
-import { startCoreWithLongThread } from '../tests/e2e/lib/long-thread.ts';
+import { fixtureMessage, startCoreWithLongThread } from '../tests/e2e/lib/long-thread.ts';
 import { startWire } from './lib/wire.ts';
 
 function flag(name: string, fallback: string): string {
@@ -50,7 +50,7 @@ const LIGHT_PAGE = { ...FIRST_PAGE, compactImages: true, compactToolParts: true 
 const PARAMS: Record<string, unknown>[] = [{}, FIRST_PAGE, ...(process.argv.includes('--base') ? [] : [
   LIGHT_PAGE,
   { ...LIGHT_PAGE, maxBytes: INITIAL_PAGE_BYTES },
-  { ...LIGHT_PAGE, maxBytes: INITIAL_PAGE_BYTES, around: 'msg_fixture0050u' },
+  { ...LIGHT_PAGE, maxBytes: INITIAL_PAGE_BYTES, around: fixtureMessage(50, 'user') },
 ])];
 const REMOTE = { client: { name: 'bench', version: '2.0.0-beta.1' }, timeoutMs: 120_000, headers: { host: 'phone.bench.test' } };
 

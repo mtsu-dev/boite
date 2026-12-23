@@ -2,15 +2,30 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GRANT_QUERY_PARAM, PAIR_QUERY_PARAM } from '../../../packages/contracts/src/index.ts';
+import corePackage from '../../../packages/core/package.json';
 import { connect } from '../../../packages/core/src/client.ts';
 import { E2E_DIR_PREFIX, killProcessTreeAsync, removeDirectory } from './cleanup.ts';
-import { suiteUiDir } from './suite-build.ts';
+import { SUITE_VERSION, suiteUiDir } from './suite-build.ts';
 
 export { killProcessTree, removeDirectory } from './cleanup.ts';
 
-const MAIN = join(import.meta.dir, '..', '..', '..', 'packages', 'core', 'src', 'main.ts');
+const ROOT = join(import.meta.dir, '..', '..', '..');
+const MAIN = join(ROOT, 'packages', 'core', 'src', 'main.ts');
 /** The default: the end to end suite proves the sources, a bench may point elsewhere. */
 export const CORE_SOURCE_COMMAND: readonly string[] = ['bun', 'run', MAIN];
+/** The Rust core, when the suite is to prove that one: `BOITE_E2E_CORE=target/debug/boite` (`scripts/port/suite.ts`). */
+const RUST_CORE = process.env.BOITE_E2E_CORE;
+const SUITE_COMMAND = RUST_CORE === undefined ? CORE_SOURCE_COMMAND : [RUST_CORE, 'core'];
+/** What a core says it is when no build is named: the number stamped on its sources. */
+export const STAMPED_CORE_VERSION: string = RUST_CORE === undefined ? corePackage.version : cargoVersion();
+/** What the suite's cores say they are. Only the TypeScript sources take the build that the suite names. */
+export const CORE_VERSION: string = RUST_CORE === undefined ? SUITE_VERSION : STAMPED_CORE_VERSION;
+
+function cargoVersion(): string {
+  const { workspace } = Bun.TOML.parse(readFileSync(join(ROOT, 'Cargo.toml'), 'utf8')) as { workspace: { package: { version: string } } };
+  return workspace.package.version;
+}
+
 const READY = /boite-core ready (\S+)/;
 const READY_TIMEOUT_MS = 30_000;
 
@@ -48,14 +63,14 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
   const proc = Bun.spawn({
     windowsHide: true,
     cmd: [
-      ...(options.command ?? CORE_SOURCE_COMMAND),
+      ...(options.command ?? SUITE_COMMAND),
       '--port',
       String(port),
       ...(options.args ?? []),
     ],
     // An inherited UI override would serve an installed app instead of this checkout. The sources serve
     // the suite's production UI once built (`prod-ui.ts`); a bundle or a compiled core serves its own.
-    env: { ...process.env, BOITE_UI_DIR: options.command === undefined ? suiteUiDir() : '', BOITE_DATA_DIR: dataDir, BOITE_DRAFTS_DIR: join(dataDir, 'Documents', 'Boite'), BOITE_ECHO: '1', BOITE_HOST_AGENTS: '0', BOITE_TELEMETRY_URL: '', BOITE_MODEL_PRICES_URL: '', BOITE_TAILNET: '0', ...options.env },
+    env: { ...process.env, BOITE_UI_DIR: options.command === undefined ? suiteUiDir() : '', BOITE_DATA_DIR: dataDir, BOITE_DRAFTS_DIR: join(dataDir, 'Documents', 'Boite'), BOITE_ECHO: '1', BOITE_HOST_AGENTS: '0', BOITE_TELEMETRY_URL: '', BOITE_MODEL_PRICES_URL: '', BOITE_TAILNET: '0', BOITE_HOST_ALONE: '10', ...options.env },
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -118,12 +133,30 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     exited: proc.exited,
     output: () => text,
     async stop(stopOptions: { keepDataDir?: boolean } = {}): Promise<void> {
+      // Its agents live in a process of their own, which a kill of the core would leave behind.
+      if (RUST_CORE !== undefined && options.command === undefined && proc.exitCode === null) {
+        const asked = fetch(`${url}/shutdown`, { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+        await asked.then(() => Promise.race([proc.exited, Bun.sleep(5000)]), () => undefined);
+      }
       // Asynchronous: a synchronous taskkill held every server of the test process.
       await killProcessTreeAsync(proc.pid);
       await proc.exited;
       if (stopOptions.keepDataDir !== true) await removeDirectory(dataDir);
     },
   };
+}
+
+/** The core whose journal a test writes in itself: always the TypeScript one, which the Rust one takes over from. */
+export function startJournalCore(options: StartCoreOptions = {}): Promise<RunningCore> {
+  return startCore({ command: CORE_SOURCE_COMMAND, ...options });
+}
+
+/** The suite's core on what a stopped `startJournalCore` left in `dataDir`, once all of it is there. */
+export async function reopenJournal(dataDir: string, options: StartCoreOptions = {}): Promise<RunningCore> {
+  if (RUST_CORE === undefined || options.command !== undefined) return startCore({ ...options, dataDir });
+  const core = await startCore({ ...options, dataDir, args: [...(options.args ?? []), '--import', dataDir] });
+  while (!/import: \d+ conversations with/.test(core.output())) await Bun.sleep(50);
+  return core;
 }
 
 /**

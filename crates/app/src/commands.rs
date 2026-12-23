@@ -1,0 +1,136 @@
+//! The commands of Boite in the box, under those the agent offers. The agent reads none of them: a goal and a loop are for
+//! the core, and the others are done here.
+
+use crate::{
+    app::{Order, Shown, View},
+    chip,
+    store::{Conversation, Message},
+    texts::{NONE, Text},
+    words::Words,
+};
+use api::{
+    messages::Role,
+    terminals::{Run, RunParams},
+};
+
+/// One of them, as the list of what a `/` can become shows it.
+pub struct Own {
+    pub name: &'static str,
+    pub takes: Text,
+    pub about: Text,
+    pub does: Does,
+}
+
+/// What comes of it once it is chosen.
+#[derive(Clone)]
+pub enum Does {
+    /// This begins the prompt.
+    Writes(String),
+    Orders(Order),
+    /// The card of a control under the box, by the name of what it sets.
+    Opens(&'static str),
+}
+
+const QUESTION: Text = Text("<question>", "<question>");
+const COMMAND: Text = Text("<command>", "<commande>");
+const ASIDE: Text =
+    Text("Ask a side question without interrupting the agent", "Poser une question de côté sans interrompre l'agent");
+const UNDO: Text = Text(
+    "Take back the last exchange and the file changes it made; its message returns to the box",
+    "Annule le dernier échange et ses modifications de fichiers ; son message revient dans la zone de message",
+);
+const RUN: Text = Text("Run a shell command here, without the agent", "Lancer une commande shell ici, sans l'agent");
+const GOAL: Text = Text("Keep working toward an objective", "Continuer à travailler vers un objectif");
+const LOOP: Text = Text(
+    "Repeat a task a set number of times or on a schedule",
+    "Répéter une tâche un nombre de fois ou selon un rythme",
+);
+const MODEL: Text = Text("Change the model", "Changer de modèle");
+const EFFORT: Text = Text("Change the reasoning level", "Changer le niveau de raisonnement");
+const MODE: Text = Text("Change the permission mode", "Changer le mode de permissions");
+
+const NO_QUESTION: Text = Text("Type a question after /btw.", "Écrivez une question après /btw.");
+const NO_COMMAND: Text = Text("Type a command after !.", "Écrivez une commande après !.");
+const NOTHING: Text = Text(
+    "Nothing to undo: wait for the agent to finish, and send or remove the queued messages first.",
+    "Rien à annuler : attendez que l’agent ait fini, et envoyez ou retirez d’abord les messages en attente.",
+);
+const NO_THREAD: Text = Text(
+    "Send a first message in this conversation first.",
+    "Envoyez d'abord un premier message dans cette conversation.",
+);
+
+/// Those that can be used where the person is.
+pub fn own(view: &View, queued: bool) -> Vec<Own> {
+    let words = view.set.words;
+    let mut list = Vec::new();
+    let mut add = |name, takes, about, does| list.push(Own { name, takes, about, does });
+    if let Some(open) = here(view) {
+        if asides(view) {
+            add("/btw", QUESTION, ASIDE, Does::Writes("/btw ".into()));
+        }
+        if let Some(order) = undo(open, queued) {
+            add("/undo", NONE, UNDO, Does::Orders(order));
+        }
+        if !open.turns.is_empty() {
+            add("!", COMMAND, RUN, Does::Writes("!".into()));
+        }
+    }
+    add("/goal", NONE, GOAL, Does::Writes("/goal ".into()));
+    add("/loop", NONE, LOOP, Does::Writes("/loop ".into()));
+    add("/model", NONE, MODEL, Does::Opens(words.model));
+    add("/effort", NONE, EFFORT, Does::Opens(words.effort));
+    add("/mode", NONE, MODE, Does::Opens(words.permission));
+    list
+}
+
+fn here<'a>(view: &View<'a>) -> Option<&'a Conversation> {
+    view.store.open.as_ref().filter(|open| view.shown == Shown::Thread(open.thread))
+}
+
+/// Whether the agent answers a question beside its turn.
+fn asides(view: &View) -> bool {
+    let Shown::Thread(thread) = view.shown else { return false };
+    let agent = view.store.thread(thread).and_then(|thread| view.store.provider(&thread.provider_id));
+    agent.is_some_and(|agent| matches!(&*agent.protocol, "claude-sdk" | "echo" | "pi" | "dsh"))
+}
+
+fn undo(open: &Conversation, queued: bool) -> Option<Order> {
+    let asked = |message: &&Message| message.head.role == Role::User;
+    let last = open.messages.iter().rfind(asked).filter(|_| open.running().is_none() && !queued)?;
+    Some(Order::Edit(last.head.id))
+}
+
+/// What a text asks for when it is one of those that are done here, or why it cannot be. Nothing for the agent.
+pub fn read(view: &View, text: &str, queued: bool) -> Option<Result<Order, Text>> {
+    let text = text.trim();
+    let open = here(view);
+    let offered = |name: &str| open.is_some_and(|open| open.commands.iter().any(|command| command.name == name));
+    if let Some(command) = text.strip_prefix('!') {
+        let Some(open) = open.filter(|open| !open.turns.is_empty()) else { return Some(Err(NO_THREAD)) };
+        let command = command.trim().to_string();
+        let run = RunParams { thread_id: open.thread, command };
+        return Some(if run.command.is_empty() { Err(NO_COMMAND) } else { Ok(Order::tell::<Run>(run)) });
+    }
+    if text == "/undo" && !offered("undo") {
+        return Some(open.and_then(|open| undo(open, queued)).ok_or(NOTHING));
+    }
+    let question = text.strip_prefix("/btw").filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))?;
+    if !asides(view) {
+        return None;
+    }
+    let question = question.trim();
+    Some(if question.is_empty() { Err(NO_QUESTION) } else { Ok(Order::Aside(question.into())) })
+}
+
+/// Opens the card of the control that sets this.
+pub fn open(view: &View, what: &str) {
+    chip::open(view.set.ctx, what);
+}
+
+impl Words {
+    /// The names of the two groups of the list.
+    pub const fn whose(&self, own: bool) -> &'static str {
+        if own { "Boite" } else { "Agent" }
+    }
+}

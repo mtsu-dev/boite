@@ -1,0 +1,273 @@
+//! Workflows: an agent plans steps that wait for each other, and the core has a subagent do each of them.
+//!
+//! A run is one row, the [`Run`] that clients see, and [`change`] is the only way to write it: whatever happened to it
+//! is followed by [`advance`](advance::advance), and what that asks for is done in the same transaction. So there is
+//! nothing else to remember, and nothing to put right after a crash: the next core has every run [advance](recover).
+//!
+//! A step at work is a [child](crate::team) of the conversation, whose end comes [here](ended) rather than in a letter.
+//! The conversation hears of a run [once it is at rest](news), and the row says what it was told.
+
+mod advance;
+mod asked;
+mod control;
+mod graph;
+mod launch;
+mod notices;
+mod open;
+mod plan;
+mod reading;
+mod templates;
+mod values;
+
+pub use notices::GUIDE;
+
+use crate::{
+    error::{Error, Result},
+    messages,
+    router::Routes,
+    store::{Db, Row, Tx},
+    team, turns,
+};
+use advance::{Act, End, executions};
+use api::{
+    RunId, ThreadId, Time,
+    team::OwnFolder,
+    threads::Thread,
+    turns::{Operation, Turn, TurnStatus},
+    workflows::{
+        Changed, Check, Control, Edit, Extend, Get, List, ListTemplates, Output, RemoveTemplate, Run, RunStatus,
+        SaveTemplate, Start, StepStatus,
+    },
+};
+use asked::begun;
+use serde::{Deserialize, Serialize};
+
+pub fn routes(routes: &mut Routes) {
+    routes.read::<List>(asked::list);
+    routes.read::<Get>(asked::get);
+    routes.call::<Check, _>(asked::check);
+    routes.call::<Start, _>(asked::start);
+    routes.call::<Extend, _>(asked::extend);
+    routes.call::<Edit, _>(asked::edit);
+    routes.call::<Control, _>(|ctx, asked| async move {
+        ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| control::control(tx, &asked))?;
+        begun(ctx.app, asked.thread_id, &asked.run_id).await
+    });
+    routes.write::<Output>(asked::output);
+    routes.read::<ListTemplates>(templates::list);
+    routes.write::<SaveTemplate>(templates::save);
+    routes.write::<RemoveTemplate>(templates::remove);
+}
+
+impl Row for Run {
+    const TABLE: &'static str = "workflows";
+    const NAME: &'static str = "workflow run";
+    type Id = RunId;
+
+    fn id(&self) -> RunId {
+        self.id
+    }
+
+    fn written(&self, _json: String, tx: &mut Tx) {
+        tx.emit(&Changed { thread_id: self.root_thread_id, run_id: self.id });
+        // The conversation of a step shows the run as well.
+        executions(self).filter_map(|one| one.thread_id).for_each(|thread_id| {
+            tx.emit(&Changed { thread_id, run_id: self.id });
+        });
+        team::changed(tx, self.root_thread_id);
+    }
+}
+
+/// Which execution a child of a conversation is.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct StepOf {
+    pub run: RunId,
+    pub key: String,
+}
+
+/// Writes a run after something happened to it, with all that follows from that.
+fn change(tx: &mut Tx, mut run: Run) -> Result<()> {
+    if run.status == RunStatus::Running
+        && let Some((by, at)) = team::paused(tx, run.root_thread_id)?
+    {
+        // Whoever may lift the pause of the team may then have the run go on.
+        let why = "Subagents are paused for this thread. Resume to continue.".into();
+        advance::pause(&mut run, by, at, Some(why));
+    }
+    let acts = advance::advance(&mut run, tx.now);
+    perform(tx, run, acts)
+}
+
+/// The row first: what stops or starts in this transaction reads it again.
+fn perform(tx: &mut Tx, mut run: Run, acts: Vec<Act>) -> Result<()> {
+    run.updated_at = tx.now;
+    tx.put(&run)?;
+    for act in acts {
+        match act {
+            Act::Start(key) => {
+                let id = run.id;
+                tx.then(move |app| drop(tokio::spawn(launch::launch(app, id, key))));
+            }
+            Act::Ask { thread, text, label } => turns::go_on(tx, thread, Operation::Delegation, text, &label)?,
+            Act::Stop(thread) => turns::stop_all(tx, thread)?,
+            Act::Tell => turns::read_letters(tx, run.root_thread_id)?,
+        }
+    }
+    Ok(())
+}
+
+fn stop_run(tx: &mut Tx, mut run: Run, reason: &str) -> Result<()> {
+    let acts = advance::stop(&mut run, reason, tx.now);
+    perform(tx, run, acts)
+}
+
+/// Ends all that a conversation has on its way. Says whether there was anything.
+pub fn stop(tx: &mut Tx, root: ThreadId, reason: &str) -> Result<bool> {
+    let open = tx.rows::<Run>("WHERE thread = ?1 AND state IN ('running', 'paused')", [root])?;
+    let any = !open.is_empty();
+    open.into_iter().try_for_each(|run| stop_run(tx, run, reason))?;
+    Ok(any)
+}
+
+/// Has the runs go on that were paused, as far as the caller may. The others stay as they are.
+pub fn resume(tx: &mut Tx, root: ThreadId) -> Result<Vec<RunId>> {
+    let mut resumed = vec![];
+    for run in tx.rows::<Run>("WHERE thread = ?1 AND state = 'paused'", [root])? {
+        let id = run.id;
+        if control::own(tx, tx.caller, &id.to_string(), root).is_err() {
+            continue;
+        }
+        match control::resume(tx, run) {
+            Ok(()) => resumed.push(id),
+            Err(Error::Refused(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(resumed)
+}
+
+/// Runs whose end the conversation has not heard of.
+const UNTOLD: &str = "WHERE thread = ?1 AND state IN ('done', 'failed') AND NOT data ->> 'delivered'";
+
+pub fn has_news(db: &Db, root: ThreadId) -> Result<bool> {
+    Ok(db.one::<i64>(&format!("SELECT 1 FROM workflows {UNTOLD} LIMIT 1"), [root])?.is_some())
+}
+
+/// What a conversation at rest has to hear of one of its runs, and what a person sees in place of that. It counts as
+/// heard from here on.
+pub fn news(tx: &mut Tx, root: ThreadId) -> Result<Option<(String, String)>> {
+    let runs = "WHERE thread = ?1 AND state IN ('running', 'done', 'failed') AND NOT data ->> 'delivered'";
+    for mut run in tx.rows::<Run>(runs, [root])? {
+        let Some(news) = notices::news(&run) else { continue };
+        let Thread { archived, retry, .. } = tx.get(root)?;
+        if archived || retry.is_some() || team::paused(tx, root)?.is_some() {
+            return Ok(None);
+        }
+        let said = notices::tell(&mut run, news);
+        tx.put(&run)?;
+        return Ok(Some(said));
+    }
+    Ok(None)
+}
+
+/// A core starts. Its runs go on, unless somebody closed the last one or it was long ago.
+pub fn recover(tx: &mut Tx, closed: bool, old: Time) -> Result<()> {
+    for mut run in tx.rows::<Run>("WHERE state = 'running'", [])? {
+        let recent = "SELECT 1 FROM runs JOIN threads ON threads.id = runs.id
+                       WHERE parent = ?1 AND runs.data ->> 'seen' > ?2 LIMIT 1";
+        let is_recent = run.updated_at > old || tx.one::<i64>(recent, (run.root_thread_id, old))?.is_some();
+        if closed || !is_recent {
+            advance::interrupt(&mut run, tx.now);
+        }
+        change(tx, run)?;
+    }
+    Ok(())
+}
+
+/// Takes over a run of the core before this one. It is over, for nobody here works on its steps.
+pub fn take_over(tx: &mut Tx, mut run: Run, why: &str) -> Result<()> {
+    if matches!(run.status, RunStatus::Running | RunStatus::Paused) {
+        advance::stop(&mut run, why, tx.now);
+    }
+    run.delivered = true;
+    tx.put(&run)
+}
+
+/// Whether a turn is the answer of a step, whatever that left running.
+pub fn has_answered(db: &Db, step: &StepOf, turn: &Turn) -> Result<bool> {
+    let Some(run) = db.find::<Run>(step.run)? else { return Ok(false) };
+    let Some((n, i)) = at_work(&run, &step.key, turn.thread_id) else { return Ok(false) };
+    if turn.status != TurnStatus::Done || run.nodes[n].instances[i].output.is_some() {
+        return Ok(turn.status == TurnStatus::Done);
+    }
+    let answer = messages::answer(db, turn.id)?.unwrap_or_default();
+    Ok(run.plan.steps[n].output.as_ref().is_some_and(|shape| values::shaped(&answer, shape).is_ok()))
+}
+
+/// The execution that this conversation works on.
+fn at_work(run: &Run, key: &str, thread: ThreadId) -> Option<(usize, usize)> {
+    current(run, key, thread).filter(|(n, i)| run.nodes[*n].instances[*i].status == StepStatus::Running)
+}
+
+/// The one that it is for, if no other conversation has taken its place.
+fn current(run: &Run, key: &str, thread: ThreadId) -> Option<(usize, usize)> {
+    advance::find(run, key).filter(|(n, i)| run.nodes[*n].instances[*i].thread_id == Some(thread))
+}
+
+/// A turn of a child is over. Says whether that was for its run: what a step does once it is over is for whoever wrote
+/// to it, as with any other child.
+pub fn ended(tx: &mut Tx, step: &StepOf, turn: &Turn, child: &Thread, own: Option<OwnFolder>) -> Result<bool> {
+    let Some(mut run) = tx.find::<Run>(step.run)? else { return Ok(false) };
+    let Some(place) = at_work(&run, &step.key, child.id) else {
+        return Ok(!is_later(&run, step, turn));
+    };
+    if team::awaits_its_work(child) {
+        return Ok(true);
+    }
+    let end = match turn.status {
+        TurnStatus::Stopped => End::Stopped,
+        TurnStatus::Error => End::Failed(turn.error.clone().unwrap_or_else(|| "The turn failed".into())),
+        TurnStatus::Done | TurnStatus::Queued | TurnStatus::Running => {
+            End::Answer(messages::answer(tx, turn.id)?.unwrap_or_default())
+        }
+    };
+    advance::ended(&mut run, place, end, tx.now);
+    run.nodes[place.0].instances[place.1].worktree = own;
+    change(tx, run)?;
+    Ok(true)
+}
+
+/// Whether a turn was asked for after the part of its conversation in the run was over.
+fn is_later(run: &Run, step: &StepOf, turn: &Turn) -> bool {
+    let all = run.nodes.iter().flat_map(|node| node.instances.iter().chain(node.previous.iter().flatten()));
+    let mut over = all.filter(|one| one.key == step.key).flat_map(|one| {
+        let before = one.previous_attempts.iter().map(|before| (Some(before.thread_id), before.finished_at));
+        before.chain([(one.thread_id, one.finished_at)])
+    });
+    let over = over.find(|(thread, _)| *thread == Some(turn.thread_id)).and_then(|(_, at)| at);
+    over.is_some_and(|at| turn.queued_at >= at)
+}
+
+/// What a step had left running ended without waking it: that is all it will say. Says whether it is one at work.
+pub fn lost(tx: &mut Tx, step: &StepOf, child: ThreadId, why: Option<String>) -> Result<bool> {
+    let Some(mut run) = tx.find::<Run>(step.run)? else { return Ok(false) };
+    let Some(place) = at_work(&run, &step.key, child) else { return Ok(false) };
+    advance::ended(&mut run, place, why.map_or(End::Stopped, End::Failed), tx.now);
+    change(tx, run)?;
+    Ok(true)
+}
+
+/// A turn begins in the conversation of a step. If the step broke, somebody sent it back to work.
+pub fn taken_up(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    let Some(step) = team::step(tx, turn.thread_id)? else { return Ok(()) };
+    let Some(mut run) = tx.find::<Run>(step.run)? else { return Ok(()) };
+    match current(&run, &step.key, turn.thread_id) {
+        Some(place) if advance::take_back(&mut run, place, tx.now) => change(tx, run),
+        _ => Ok(()),
+    }
+}
+
+/// The run that these letters name.
+fn find(db: &Db, id: &str) -> Result<Option<Run>> {
+    id.parse::<RunId>().map_or(Ok(None), |id| db.find(id))
+}

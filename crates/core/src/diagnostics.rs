@@ -1,0 +1,211 @@
+//! What Boite makes of its [log](crate::logs) when something went wrong: what the problems are, a file a developer can
+//! solve them from, and the issue it goes with. All of it passes through the [`Veil`] first.
+
+mod issue;
+mod summary;
+
+use crate::{
+    App, Caller,
+    disk::write_whole,
+    error::{Error, Result, log, refuse},
+    logs,
+    router::{Ctx, Routes},
+    settings::settings,
+    store::View,
+    threads, tickets,
+    veil::{Veil, clean},
+};
+use api::{
+    Empty, ThreadId, Time,
+    logs::{
+        Environment, Export, ExportFile, ExportParams, Exported, ExportedFile, Issue, Logs, LogsParams, Origin, Query,
+        Read, Record, Report, ReportParams, Reported, Scope, Summarize, Summary, SummaryParams,
+    },
+    threads::Thread,
+    trace::Vigil,
+};
+use parking_lot::Mutex;
+use serde_json::Value;
+use std::{collections::HashSet, fs, io, mem::replace, sync::Arc};
+use summary::Told;
+use tokio::task::spawn_blocking;
+
+/// How many lines an export has.
+const MOST: usize = 20_000;
+/// How many exports stay in the folder of the log.
+const KEPT: usize = 10;
+/// How many lines all clients together may send in a minute: what they say must not push out what the core says.
+const A_MINUTE: usize = 300;
+
+pub fn routes(routes: &mut Routes) {
+    routes.call::<Read, _>(read);
+    routes.call::<Logs, _>(lines);
+    routes.call::<Summarize, _>(|ctx, asked| async move { Ok(Told::of(ctx, asked, None, MOST).await?.summary) });
+    routes.call::<Export, _>(export);
+    routes.call::<ExportFile, _>(|ctx, _: Empty| async move {
+        let Exported { name, bytes, path, .. } = export(ctx, ExportParams::default()).await?;
+        let Some(path) = path else { refuse!("The report could not be saved on this machine.") };
+        Ok(ExportedFile { name, bytes, url: tickets::open(ctx.app, path.into(), "text/plain; charset=utf-8") })
+    });
+    routes.call::<Issue, _>(issue::issue);
+    routes.call::<Report, _>(report);
+}
+
+fn between(limit: Option<usize>, usual: usize, most: usize) -> Result<usize> {
+    let limit = limit.unwrap_or(usual);
+    if !(1..=most).contains(&limit) {
+        return Err(Error::Invalid(format!("limit: expected an integer from 1 to {most}")));
+    }
+    Ok(limit)
+}
+
+/// Whether a text is anywhere in a line. `text` is in small letters.
+fn says(record: &Record, text: &str) -> bool {
+    let line = &record.line;
+    let names = [&line.message, &line.source, &line.event].into_iter().chain(&record.provider_id).chain(&record.model);
+    let facts = line.data.iter().flat_map(|data| data.values()).map(ToString::to_string);
+    names.map(|name| name.to_lowercase()).chain(facts.map(|fact| fact.to_lowercase())).any(|it| it.contains(text))
+}
+
+async fn read(ctx: Ctx, asked: Query) -> Result<Vec<Record>> {
+    let limit = between(asked.limit, 100, 1000)?;
+    let veil = if asked.anonymize == Some(true) { Some(ctx.app.read(|view| Veil::new(ctx.app, view))?) } else { None };
+    let search = asked.search.map(|text| text.to_lowercase());
+    let wanted = move |record: &Record| {
+        let line = &record.line;
+        asked.thread_id.is_none_or(|thread| line.thread_id == Some(thread))
+            && asked.turn_id.is_none_or(|turn| line.turn_id == Some(turn))
+            && asked.level.is_none_or(|level| line.level == level)
+            && asked.min_level.is_none_or(|level| line.level >= level)
+            && asked.origin.is_none_or(|origin| record.origin == origin)
+            && asked.source.as_ref().is_none_or(|source| line.source == *source)
+            && asked.until.is_none_or(|until| line.at <= until)
+            && search.as_ref().is_none_or(|text| says(record, text))
+    };
+    let found = logs::read(asked.since.unwrap_or_default(), limit, wanted).await.into_iter().map(Arc::unwrap_or_clone);
+    Ok(match veil {
+        Some(veil) => found.map(|record| veil.record(record)).collect(),
+        None => found.collect(),
+    })
+}
+
+/// Whose lines a caller has: those of a conversation and of the ones it started, or of all of them.
+fn reach(view: &View, caller: Caller, asked: Option<ThreadId>) -> Result<Option<HashSet<ThreadId>>> {
+    if let Caller::Agent(own) = caller {
+        if !settings(view)?.agent_log_access {
+            refuse!("The owner of this machine does not let agents read its log (Settings > Diagnostics).");
+        }
+        if asked != Some(own) {
+            refuse!("An agent reads the log for its own conversation: threadId says which.");
+        }
+    }
+    asked.map(|thread| Ok(threads::family(view, thread)?.into_iter().collect())).transpose()
+}
+
+async fn lines(ctx: Ctx, asked: LogsParams) -> Result<Vec<Record>> {
+    let limit = between(asked.limit, 100, 500)?;
+    let (veil, family) =
+        ctx.app.read(|view| Ok((Veil::new(ctx.app, view)?, reach(view, ctx.caller, asked.thread_id)?)))?;
+    if asked.scope == Scope::Thread && family.is_none() {
+        return Err(Error::Invalid("scope thread: expected a threadId".into()));
+    }
+    let search = asked.search.map(|text| text.to_lowercase());
+    let wanted = move |record: &Record| {
+        let is_near = match (&family, record.line.thread_id) {
+            (Some(family), Some(thread)) => family.contains(&thread),
+            (Some(_), None) => asked.scope == Scope::App,
+            (None, _) => true,
+        };
+        is_near
+            && asked.min_level.is_none_or(|level| record.line.level >= level)
+            && asked.origin.is_none_or(|origin| record.origin == origin)
+            && search.as_ref().is_none_or(|text| says(record, text))
+    };
+    let found = logs::read(asked.since.unwrap_or_default(), limit, wanted).await;
+    Ok(found.into_iter().map(|record| veil.record(Arc::unwrap_or_clone(record))).collect())
+}
+
+async fn export(ctx: Ctx, asked: ExportParams) -> Result<Exported> {
+    let limit = between(asked.limit, MOST, MOST)?;
+    let span = SummaryParams { thread_id: asked.thread_id, since: asked.since };
+    let Told { records, summary } = Told::of(ctx, span, asked.focus_thread_id, limit).await?;
+    let app = ctx.app;
+    let is_agent = ctx.caller.is_agent();
+    let exported = spawn_blocking(move || {
+        let text = report_of(&summary, app.wake.vigil(), &records);
+        let stamp = Time::now().precise().replace(['-', ':', '.', 'Z'], "").replace(' ', "-");
+        let name = format!("boite-diagnostics-{stamp}.txt");
+        let path = logs::folder(app).join("exports").join(&name);
+        let saved = write_whole(&path, &text).and_then(|()| forget_old(app));
+        if let Err(error) = &saved {
+            log!("the report could not be saved: {error}");
+        }
+        let path = saved.is_ok().then(|| path.to_string_lossy().into_owned()).filter(|_| !is_agent);
+        Exported { name, path, bytes: text.len(), records: records.len(), text, summary }
+    });
+    Ok(exported.await?)
+}
+
+fn forget_old(app: &App) -> io::Result<()> {
+    let files = fs::read_dir(logs::folder(app).join("exports"))?;
+    // Their names begin with their time.
+    let mut files: Vec<_> = files.filter_map(|file| Some(file.ok()?.path())).collect();
+    files.sort();
+    files.iter().rev().skip(KEPT).try_for_each(fs::remove_file)
+}
+
+/// The file a developer reads.
+fn report_of(summary: &Summary, vigil: Vigil, records: &[Record]) -> String {
+    let Environment { version, channel, platform, os_release, arch, cpus, memory_mb, free_memory_mb, .. } =
+        &summary.environment;
+    let Environment { pid, started_at, trace, providers, settings, .. } = &summary.environment;
+    let mut lines = vec![
+        "Boite diagnostics".into(),
+        format!("Made {}, of what happened since {}.", summary.generated_at.precise(), summary.since.precise()),
+        "Paths, names, addresses and hosts are placeholders. The ids are real.".into(),
+        "\n## Machine".into(),
+        format!("Boite {version} ({channel}), process {pid}, started {}, processes by {trace}", started_at.precise()),
+        format!("{platform} {os_release} {arch}, {cpus} processors, {free_memory_mb} of {memory_mb} MB free"),
+        vigil.to_string(),
+        "\n## Agents".into(),
+    ];
+    lines.extend(providers.iter().map(ToString::to_string));
+    lines.push(format!("\n## Settings\n{}", Value::Object(settings.clone())));
+    lines.push(format!("\n## Problems ({} kinds)", summary.problems.len()));
+    lines.extend(summary.problems.iter().map(|trouble| trouble.to_string()));
+    lines.push(format!("\n## Conversations ({})", summary.threads.len()));
+    lines.extend(summary.threads.iter().map(|it| it.to_string()));
+    lines.push(format!("\n## Log ({} lines, the oldest first)", records.len()));
+    lines.extend(records.iter().rev().map(ToString::to_string));
+    lines.join("\n") + "\n"
+}
+
+async fn report(ctx: Ctx, asked: ReportParams) -> Result<Reported> {
+    static SAID: Mutex<(i64, usize)> = Mutex::new((0, 0));
+    if !(1..=50).contains(&asked.records.len()) {
+        return Err(Error::Invalid("records: expected 1 to 50 of them".into()));
+    }
+    let now = Time::now();
+    let accepted = {
+        let (minute, count) = &mut *SAID.lock();
+        if replace(minute, now.0 / 60_000) != now.0 / 60_000 {
+            *count = 0;
+        }
+        let accepted = asked.records.len().min(A_MINUTE.saturating_sub(*count));
+        *count += accepted;
+        accepted
+    };
+    for mut line in asked.records.into_iter().take(accepted) {
+        let is_near = line.at - now < logs::LATE && now - line.at < logs::LATE;
+        line.at = if is_near { line.at } else { now };
+        // One this core does not know, or one a guest cannot see, says nothing.
+        line.thread_id = line
+            .thread_id
+            .filter(|thread| ctx.app.read(|view| view.find::<Thread>(*thread)).is_ok_and(|thread| thread.is_some()));
+        line.turn_id = None;
+        (line.source, line.event) = (clean(&line.source, 60), clean(&line.event, 100));
+        line.data.get_or_insert_default().insert("guest".into(), ctx.caller.is_guest().into());
+        logs::keep(Origin::Ui, line);
+    }
+    Ok(Reported { accepted })
+}

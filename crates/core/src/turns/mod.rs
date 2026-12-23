@@ -1,0 +1,302 @@
+//! Turns: a prompt, and the work it starts.
+//!
+//! A turn is queued, then [begins](begin) when its conversation is free, then [ends](ends::end). What an agent has to be
+//! told waits in the journal ([`tell`]) until the [`session`] of its conversation hands it over.
+
+mod alone;
+mod begin;
+mod compact;
+mod ends;
+mod limited;
+mod now;
+mod pause;
+mod requests;
+mod restart;
+mod resume;
+mod run;
+mod session;
+mod stop;
+mod switched;
+
+pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
+pub use begin::{begin_waiting, let_go, pump};
+pub use compact::due as compact_if_full;
+pub use limited::{forget_limits, freed, moved};
+pub use now::{
+    active, has_running, is_free, is_quiet, last, last_begun, programs, running, schedule, shown_last, working,
+};
+pub use pause::{Update, paused, unpause};
+pub use requests::{REPEATED, forget_requests, made, remember, request_in};
+pub use restart::{abandon, recover};
+pub use resume::{due, forget_session, lose_session, take_up};
+pub use run::Run;
+pub use session::{Sessions, cut, review};
+pub use stop::{make_way, stop, stop_all, stop_one};
+
+use crate::{
+    attachments::{for_agent, settle},
+    error::{Result, refuse},
+    goals, messages, moves, origin,
+    providers::models,
+    router::Routes,
+    secrets::pastes,
+    snooze,
+    store::{Row, Tx},
+    talk,
+    threads::{self, UNTITLED},
+    titles,
+};
+use agents::{Command, Prompt};
+use api::{
+    MessageId, ThreadId, Time, TurnId,
+    composer::Choice,
+    messages::{Attachment, Head, Kind, MessageState, Part, Role, SentFrom},
+    scheduler,
+    threads::{Compact, Thread, ThreadStatus, TitleSource, TitleState},
+    turns::{
+        CancelRetry, Execution, Operation, Recover, Resume, Start, StartParams, Steer, SteerParams, Steered, Stop,
+        Turn, TurnStatus,
+    },
+};
+use begin::{opening, prepare, started};
+
+impl Row for Turn {
+    const TABLE: &'static str = "turns";
+    const NAME: &'static str = "turn";
+    type Id = TurnId;
+
+    fn id(&self) -> TurnId {
+        self.id
+    }
+
+    fn written(&self, _: String, tx: &mut Tx) {
+        tx.schedule_changed();
+    }
+}
+
+pub fn routes(routes: &mut Routes) {
+    routes.read::<scheduler::Get>(|view, _| schedule(view));
+    routes.write_after::<Start>(|app, asked| settle(app, &mut asked.attachments, &asked.attachment_ids), start);
+    routes.write_after::<Steer>(|app, asked| settle(app, &mut asked.attachments, &[]), steer);
+    routes.write::<Stop>(stop_one);
+    routes.write::<Compact>(compact::compact);
+    routes.write::<Recover>(resume::recover);
+    routes.write::<Resume>(resume::resume);
+    routes.write::<CancelRetry>(resume::cancel);
+}
+
+pub fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
+    let typed = asked.prompt.clone();
+    let from = origin::here(tx);
+    start_with(tx, asked, &typed, from)
+}
+
+/// The same for a prompt of which a person only `typed` a part. What an agent wrote in the rest may name a key that is
+/// gone, which is no reason to refuse.
+pub fn start_with(tx: &mut Tx, asked: StartParams, typed: &str, from: Option<SentFrom>) -> Result<Turn> {
+    // Somebody is there.
+    snooze::end(tx, asked.thread_id)?;
+    talk::resumed(tx, asked.thread_id)?;
+    say_as(tx, asked, typed, None, from)
+}
+
+/// A prompt that waited becomes a turn, which runs on what it was written for while the conversation keeps its account.
+pub fn say_on(tx: &mut Tx, asked: StartParams, choice: Option<&Choice>, from: Option<SentFrom>) -> Result<Turn> {
+    let typed = asked.prompt.clone();
+    say_as(tx, asked, &typed, choice, from)
+}
+
+fn say_as(
+    tx: &mut Tx,
+    asked: StartParams,
+    typed: &str,
+    choice: Option<&Choice>,
+    from: Option<SentFrom>,
+) -> Result<Turn> {
+    let request = asked.client_request_id.map(|request| request_in(asked.thread_id, &request));
+    if let Some(turn) = made(tx, request.as_deref())? {
+        return tx.get(turn);
+    }
+    let mut thread = tx.get::<Thread>(asked.thread_id)?;
+    if let Some(choice) = choice.filter(|choice| choice.account_id == thread.account_id).cloned() {
+        (thread.model, thread.effort, thread.speed) = (choice.model, choice.effort, choice.speed.flatten());
+    }
+    check(tx, &thread, asked.expected_selection_version)?;
+    check_images(tx, &thread, &asked.attachments)?;
+    let turn = new_turn(&thread, tx.now, None);
+    threads::forget_rewound(tx, thread.id)?;
+    self::asked(tx, thread.id, &asked.prompt)?;
+    goals::prompted(tx, thread.id, &asked.prompt)?;
+    pastes::send(tx, &thread, turn.id, typed)?;
+    let mut parts = messages::sent(asked.prompt, asked.attachments);
+    origin::sign(&mut parts, from);
+    moves::said(tx, &thread)?;
+    say(tx, &turn, Role::User, &parts)?;
+    tx.put(&turn)?;
+    remember(tx, request.as_deref(), turn.id)?;
+    pump(tx, thread.id)?;
+    tx.get(turn.id)
+}
+
+/// A person asks for something. A conversation is called by the first of it until it has a name.
+fn asked(tx: &mut Tx, thread: ThreadId, said: &str) -> Result<()> {
+    let now = tx.now;
+    let change = |thread: &mut Thread| {
+        if thread.title_source == TitleSource::Prompt && thread.last_user_message_at.is_none() {
+            if let Some(title) = titles::from_prompt(said).filter(|_| thread.title == UNTITLED) {
+                thread.title = title;
+            }
+            thread.title_state.get_or_insert(TitleState { version: 1, needs_refinement: true });
+        }
+        thread.last_user_message_at = Some(now);
+        thread.updated_at = now;
+        if thread.status == ThreadStatus::Idle || thread.status == ThreadStatus::Error {
+            thread.status = ThreadStatus::Queued;
+        }
+    };
+    tx.edit(thread, change).map(drop)
+}
+
+/// Refuses a turn that could not run.
+pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
+    // One that left is archived too, and nobody writes in it here if it is brought back.
+    moves::refuse_locked(thread)?;
+    if thread.archived {
+        refuse!("This conversation is archived. Bring it back to write in it.");
+    }
+    if thread.council_id.is_some() {
+        refuse!("a council's salon runs no agent; post to it through council.post");
+    }
+    if seen.is_some_and(|seen| seen != thread.selection_version) {
+        refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
+    }
+    db.app.providers.get(&thread.provider_id)?.runnable().map(drop)
+}
+
+fn check_images(db: &Tx, thread: &Thread, sent: &[Attachment]) -> Result<()> {
+    if sent.iter().any(|attachment| attachment.kind == Kind::Image)
+        && let provider = db.app.providers.get(&thread.provider_id)?
+        && let Some(blind) = models::blind(db, &provider, thread.account_id, thread.model.as_deref())?
+    {
+        refuse!("{blind} takes no images: send the prompt without them");
+    }
+    Ok(())
+}
+
+fn new_turn(thread: &Thread, now: Time, operation: Option<Operation>) -> Turn {
+    Turn {
+        id: TurnId::new(),
+        thread_id: thread.id,
+        status: TurnStatus::Queued,
+        queued_at: now,
+        started_at: None,
+        finished_at: None,
+        usage: None,
+        error: None,
+        checkpoint: None,
+        quiet: None,
+        switched: None,
+        queue_hold: None,
+        execution: Execution { operation, ..execution(thread) },
+    }
+}
+
+/// What a prompt runs on when it is sent now.
+pub fn execution(thread: &Thread) -> Execution {
+    Execution {
+        provider_id: thread.provider_id.clone(),
+        account_id: thread.account_id,
+        model: thread.model.clone(),
+        effort: thread.effort.clone(),
+        speed: thread.speed.clone(),
+        permission_mode: thread.permission_mode,
+        session_id: thread.session_id.clone(),
+        session_generation: thread.session_generation,
+        selection_version: thread.selection_version,
+        effective_model: None,
+        operation: None,
+        automatic: None,
+    }
+}
+
+/// Adds to the conversation what a turn is about: the words of a person, or of the core.
+fn say(tx: &mut Tx, turn: &Turn, role: Role, parts: &[Part]) -> Result<i64> {
+    say_at(tx, turn, role, parts, tx.now)
+}
+
+fn say_at(tx: &mut Tx, turn: &Turn, role: Role, parts: &[Part], created_at: Time) -> Result<i64> {
+    let (thread_id, state) = (turn.thread_id, MessageState::Complete);
+    let head = Head { id: MessageId::new(), thread_id, turn_id: turn.id, role, state, created_at };
+    messages::add(tx, head, parts)
+}
+
+/// What was asked and answered elsewhere, and when.
+pub struct Elsewhere {
+    pub asked: (Time, Vec<Part>),
+    pub answered: (Time, Vec<Part>),
+    pub ended: Time,
+}
+
+/// A turn that is over before it began.
+pub fn add_done(tx: &mut Tx, thread: &Thread, Elsewhere { asked, answered, ended }: &Elsewhere) -> Result<()> {
+    let new = new_turn(thread, asked.0, None);
+    let turn = Turn { status: TurnStatus::Done, started_at: Some(asked.0), finished_at: Some(*ended), ..new };
+    say_at(tx, &turn, Role::User, &asked.1, asked.0)?;
+    if !answered.1.is_empty() {
+        say_at(tx, &turn, Role::Assistant, &answered.1, answered.0)?;
+    }
+    tx.put(&turn)
+}
+
+/// A turn that was had elsewhere.
+pub fn add_past(tx: &mut Tx, thread: &Thread, id: TurnId, began: Time, ended: Time) -> Result<()> {
+    let new = new_turn(thread, began, None);
+    tx.put(&Turn { id, status: TurnStatus::Done, started_at: Some(began), finished_at: Some(ended), ..new })
+}
+
+fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
+    let request = request_in(asked.thread_id, &asked.client_request_id);
+    if made::<TurnId>(tx, Some(&request))?.is_some() {
+        return Ok(Steered { accepted: true });
+    }
+    let turn = tx.get::<Turn>(asked.turn_id)?;
+    if turn.status != TurnStatus::Running {
+        return Ok(Steered { accepted: false });
+    }
+    let from = origin::here(tx);
+    say_in(tx, &turn, asked.prompt, asked.attachments, from)?;
+    remember(tx, Some(&request), turn.id)?;
+    Ok(Steered { accepted: true })
+}
+
+/// Adds what a person says to a turn that runs.
+pub fn say_in(
+    tx: &mut Tx,
+    turn: &Turn,
+    prompt: String,
+    attachments: Vec<Attachment>,
+    from: Option<SentFrom>,
+) -> Result<()> {
+    let thread = tx.get(turn.thread_id)?;
+    check_images(tx, &thread, &attachments)?;
+    pastes::send(tx, &thread, turn.id, &prompt)?;
+    pastes::lend(tx, thread.id, turn.id)?;
+    let mut parts = messages::sent(prompt, attachments);
+    origin::sign(&mut parts, from);
+    let message = say(tx, turn, Role::User, &parts)?;
+    add(tx, turn.thread_id, message)
+}
+
+/// Has the agent hear in its turn what a person says in this message.
+fn add(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
+    let (text, attachments) = messages::said(tx, message)?;
+    let attachments = for_agent(tx.app, tx, attachments)?;
+    tell(tx, thread, &Command::Steer(Prompt { text, attachments, added: Some(message) }))
+}
+
+/// Leaves something for the agent of a conversation. It is told as soon as this is true, however often the core stops.
+pub fn tell(tx: &mut Tx, thread: ThreadId, command: &Command) -> Result<()> {
+    tx.execute("INSERT INTO commands (thread, data) VALUES (?1, ?2)", (thread, serde_json::to_string(command)?))?;
+    tx.then(move |app| session::wake(app, thread));
+    Ok(())
+}

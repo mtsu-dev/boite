@@ -1,0 +1,209 @@
+/**
+ * Runs the TypeScript core's own tests (`packages/core/test`, those that start a whole core) on another core, and
+ * says what became of each. No test is changed: `tests-harness.ts` takes the place of their harness.
+ *
+ *     bun scripts/port/tests.ts --core target/debug/boite [--jobs 3] [--limit 60] [--out table.tsv]
+ *         [--keep folder] [pattern]...
+ *     bun scripts/port/tests.ts --core ts [pattern]...
+ *
+ * A pattern is a part of the name of a file, or of a test. `--core ts` is the true harness on the TypeScript core: a
+ * test that is red there too says nothing of the other one. `--limit` is for how many seconds a file may run, on top
+ * of what it takes on the TypeScript core. `--keep` leaves in that folder all that each file printed.
+ *
+ * The table has a line for each test: file, test, verdict, reason.
+ * - `pass`
+ * - `fail`: the core answers something else, or too late. A bug of the core, or a sentence that changed.
+ * - `missing`: the core says that it has no such method.
+ * - `inside`: the test looks at something of the TypeScript core that the contract does not tell (`tests-answers.ts`
+ *   has what it does), puts something in its place, or starts no core. It says nothing of the other core.
+ * - `skipped`: the test skips itself here.
+ * A file that is stopped at its limit, or falls, has a line `(the file)` with `fail`. The tests after that did not run.
+ */
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+
+const ROOT = join(import.meta.dir, '..', '..');
+const CORE = join(ROOT, 'packages/core');
+const VERDICTS = ['pass', 'fail', 'missing', 'inside', 'skipped'] as const;
+/** How long a test may take that does not say so itself. */
+const TEST_MS = 15_000;
+/** How many lines the screen gets. */
+const LINES = 60;
+
+type Verdict = (typeof VERDICTS)[number];
+interface Result {
+  file: string;
+  test: string;
+  verdict: Verdict;
+  reason: string;
+}
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    core: { type: 'string', default: 'target/debug/boite' },
+    jobs: { type: 'string', default: '3' },
+    limit: { type: 'string', default: '60' },
+    out: { type: 'string' },
+    keep: { type: 'string' },
+  },
+});
+const isTypeScript = values.core === 'ts';
+
+const SECONDS = (JSON.parse(readFileSync(join(ROOT, 'scripts/ci/core-durations.json'), 'utf8')) as { seconds: Record<string, Record<string, number>> })
+  .seconds['linux-x64'] ?? {};
+const usual = (file: string): number => SECONDS[file] ?? 10;
+
+interface Run {
+  file: string;
+  /** The names of the tests to run, as an expression: all of them without. */
+  only?: string;
+}
+
+/** The files that start a core and are named, or have a test that is. The longest come first. */
+function chosen(): Run[] {
+  const runs: Run[] = [];
+  for (const file of readdirSync(join(CORE, 'test')).filter((name) => name.endsWith('.test.ts'))) {
+    const text = readFileSync(join(CORE, 'test', file), 'utf8');
+    if (!text.includes('startTestCore')) continue;
+    if (positionals.length === 0 || positionals.some((pattern) => file.includes(basename(pattern)))) runs.push({ file });
+    else {
+      const tests = positionals.filter((pattern) => text.includes(pattern));
+      if (tests.length > 0) runs.push({ file, only: tests.map((name) => name.replace(/[$()*+.?[\\\]^{|}]/g, '\\$&')).join('|') });
+    }
+  }
+  return runs.sort((a, b) => usual(b.file) - usual(a.file));
+}
+
+/** A file and its cores have a home and a temporary folder of their own, and none of the agents installed here. */
+function alone(folder: string, plays: boolean): Record<string, string> {
+  for (const name of ['home', 'bin', 'tmp']) mkdirSync(join(folder, name), { recursive: true });
+  symlinkSync(process.execPath, join(folder, 'bin/bun'));
+  writeFileSync(join(folder, 'pids'), '');
+  return {
+    PATH: `${join(folder, 'bin')}:/usr/local/bin:/usr/bin:/bin`,
+    HOME: join(folder, 'home'),
+    TMPDIR: join(folder, 'tmp'),
+    LANG: 'C.UTF-8',
+    ...(isTypeScript ? {} : { BOITE_TEST_CORE: resolve(values.core), BOITE_TEST_PIDS: join(folder, 'pids') }),
+    // The core has an agent of the test's own only where a test asks for it.
+    ...(!isTypeScript && plays ? { BOITE_TEST_PLAYS: '1' } : {}),
+  };
+}
+
+async function run({ file, only }: Run, folder: string): Promise<Result[]> {
+  const env = alone(folder, /setDriver\(|scripted\(/.test(readFileSync(join(CORE, 'test', file), 'utf8')));
+  const command = [
+    process.execPath, 'test', '--timeout', String(TEST_MS),
+    ...(isTypeScript ? [] : ['--preload', join(import.meta.dir, 'tests-harness.ts')]),
+    ...(only === undefined ? [] : ['-t', only]),
+    `./test/${file}`,
+  ];
+  // Not a pipe: a process that a test leaves behind would hold it open.
+  const log = join(folder, 'log');
+  const patience = 1000 * Math.round(Number(values.limit) + usual(file));
+  const test = Bun.spawn(command, { cwd: CORE, env, stdin: 'ignore', stdout: 'ignore', stderr: Bun.file(log), timeout: patience, killSignal: 'SIGKILL' });
+  running.add(test);
+  await test.exited;
+  running.delete(test);
+  for (const pid of readFileSync(join(folder, 'pids'), 'utf8').split('\n').filter(Boolean)) end(Number(pid));
+
+  const output = readFileSync(log, 'utf8');
+  if (values.keep !== undefined) writeFileSync(join(values.keep, `${file}.txt`), output);
+  const results = read(file, output);
+  if (test.signalCode !== null) results.push({ file, test: '(the file)', verdict: 'fail', reason: `stopped after ${patience / 1000} s` });
+  else if (results.length === 0 && only === undefined) results.push({ file, test: '(the file)', verdict: 'fail', reason: reasonOf(output.split('\n')) });
+  return results;
+}
+
+/** The files that run now. When this one is stopped, they are, and what ran so far is told. */
+const running = new Set<Bun.Subprocess>();
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    waiting.length = 0;
+    for (const test of running) test.kill('SIGKILL');
+  });
+}
+
+/** Ends a core that a stopped file left, with its agents. */
+function end(core: number): void {
+  try {
+    // Its number may be that of another program by now.
+    if (readFileSync(`/proc/${core}/environ`, 'latin1').includes('BOITE_TEST_PIDS=')) process.kill(core, 'SIGTERM');
+  } catch {
+    /* it has ended */
+  }
+}
+
+/** What bun says of each test comes after all that the test printed. */
+function read(file: string, output: string): Result[] {
+  const results: Result[] = [];
+  let said: string[] = [];
+  for (const line of output.split('\n')) {
+    const [, end, name] = /^\((pass|fail|skip|todo)\) (.*?)(?: \[[\d.]+m?s\])?$/.exec(line) ?? [];
+    if (end !== undefined && name !== undefined) {
+      const told = why(said);
+      // One that passes without what it asked for proves nothing.
+      const verdict = end === 'fail' || (end === 'pass' && told === 'inside') ? told : end === 'pass' ? 'pass' : 'skipped';
+      results.push({ file, test: name, verdict, reason: verdict === 'pass' || verdict === 'skipped' ? '' : reasonOf(said, verdict) });
+      said = [];
+    } else if (/^ {2}\^ this test timed out/.test(line)) {
+      const last = results.at(-1);
+      if (last !== undefined && last.reason === '') last.reason = line.slice(4);
+    } else said.push(line);
+  }
+  return results;
+}
+
+const MISSING = /This version of Boite has no [\w.]+\./;
+
+function why(said: string[]): Verdict {
+  // What stands behind a number is a line of the test, which bun shows.
+  const told = said.filter((line) => !/^\s*\d+ \| /.test(line));
+  if (told.some((line) => line.includes('inside: '))) return 'inside';
+  return told.some((line) => MISSING.test(line)) ? 'missing' : 'fail';
+}
+
+function reasonOf(said: string[], verdict: Verdict = 'fail'): string {
+  const told = said.filter((line) => !/^\s*\d+ \| /.test(line));
+  const named = { inside: /inside: /, missing: MISSING }[verdict as string];
+  const from = told.findIndex((line) => (named ?? /^(\w*[eE]rror|\w+): /).test(line));
+  const after = told.slice(from + 1);
+  // What was expected and what came say more than the name of the comparison.
+  const compared = named !== undefined ? [] : after.filter((line) => /^(Expected|Received|[-+] )/.test(line) && !/^[-+] (Expected|Received)/.test(line)).slice(0, 2);
+  const place = after.map((line) => /\/test\/([\w.-]+\.test\.ts:\d+)/.exec(line)?.[1]).find((found) => found !== undefined);
+  const line = [told[from], ...compared].join(' ').replace(/\s+/g, ' ').trim();
+  return `${line.slice(0, 160)}${place === undefined ? '' : ` (${place})`}`.slice(0, 200);
+}
+
+if (values.keep !== undefined) mkdirSync(values.keep, { recursive: true });
+const folder = mkdtempSync(join(tmpdir(), 'boite-tests-'));
+const started = Date.now();
+const waiting = chosen();
+const results: Result[] = [];
+await Promise.all(Array.from({ length: Number(values.jobs) }, async () => {
+  for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
+    const own = join(folder, next.file);
+    results.push(...(await run(next, own)));
+    rmSync(own, { recursive: true, force: true });
+  }
+}));
+rmSync(folder, { recursive: true, force: true });
+
+results.sort((a, b) => a.file.localeCompare(b.file));
+if (values.out !== undefined) {
+  const clean = (text: string): string => text.replace(/\s+/g, ' ');
+  writeFileSync(values.out, results.map(({ file, test, verdict, reason }) => `${[file, clean(test), verdict, reason].join('\t')}\n`).join(''));
+}
+const count = (of: Result[]): string => VERDICTS.map((verdict) => `${of.filter((one) => one.verdict === verdict).length} ${verdict}`).join(', ');
+const files = [...new Set(results.map(({ file }) => file))].map((file) => ({ file, of: results.filter((one) => one.file === file) }));
+const red = files.filter(({ of }) => of.some(({ verdict }) => verdict !== 'pass' && verdict !== 'skipped'));
+// Few enough tests to say why, or else how many of each file.
+const lines = red.length === 1 || positionals.length > 0
+  ? results.filter(({ verdict }) => verdict !== 'pass' && verdict !== 'skipped').map(({ file, test, verdict, reason }) => `${verdict} ${file} ${test}: ${reason}`)
+  : red.map(({ file, of }) => `${file}: ${count(of)}`);
+for (const line of lines.slice(0, LINES)) console.log(line);
+if (lines.length > LINES) console.log(`and ${lines.length - LINES} more, in the table (--out)`);
+console.log(`${count(results)}, in ${files.length} files and ${Math.round((Date.now() - started) / 1000)} s`);

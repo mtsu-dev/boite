@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connect } from '../../packages/core/src/client.ts';
 import { BrowserPage } from './lib/cdp.ts';
@@ -12,10 +13,10 @@ const id = (name: string) => `[data-testid="${name}"]`;
 test('Changes lists the files the conversation changed after a repository disappears on desktop and a paired phone', async () => {
   ensureProductionUi();
   const core = await startCore();
+  // Not in the data folder of the core: that one holds its keys, which a paired phone may not read.
+  const path = mkdtempSync(join(tmpdir(), 'boite-e2e-plain-folder-'));
   try {
     const owner = await connect(core.url, core.token);
-    const path = join(core.dataDir, 'plain-folder');
-    mkdirSync(path);
     const thread = await (async () => {
       try {
         const project = await owner.call('projects.add', { path });
@@ -65,5 +66,8 @@ test('Changes lists the files the conversation changed after a repository disapp
         expect(await page.evaluate('!document.body.textContent.includes("is not inside a git repository")')).toBe(true);
       } finally { await page.close(); }
     }
-  } finally { await core.stop(); }
+  } finally {
+    await core.stop();
+    rmSync(path, { recursive: true, force: true });
+  }
 }, 60_000);
