@@ -4,6 +4,7 @@ mod elsewhere;
 mod private;
 mod queue;
 mod ready;
+mod stops;
 
 use self::queue::item;
 use crate::core::{Core, Folder, soon};
