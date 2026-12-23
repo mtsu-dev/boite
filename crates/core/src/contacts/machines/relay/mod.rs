@@ -16,7 +16,7 @@ use super::{Hand, Said, ask, home_id, others};
 use crate::{
     App,
     contacts::{
-        changed, face, find, operator,
+        changed, find, operator, own_face,
         requests::{self, Kept, all, edit, keep},
     },
     error::{Error, Result},
@@ -105,7 +105,7 @@ pub fn as_ours(db: &Db, app: &App, from: &Correspondent) -> Result<Correspondent
     if from.core_id == app.keys.id {
         return Ok(from.clone());
     }
-    let machine = face(db)?.unwrap_or_else(group::own_name);
+    let machine = own_face(db)?;
     Ok(Correspondent { core_id: app.keys.id.clone(), thread_id: alias(app, from)?, machine, ..from.clone() })
 }
 

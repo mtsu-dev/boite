@@ -16,6 +16,7 @@ use api::{
     group::{self, SetBotsHome},
     mochis::{Changed, Ensure, Get, Profile, Save},
     questions::Asked,
+    threads::TrustContactHistory,
 };
 use serde_json::{Value, json};
 
@@ -231,7 +232,9 @@ async fn an_agent_asks_a_contact_through_the_machine_that_has_the_operator() {
     den.request(refused).await;
     holds(&den.hears("There is none").await, &["Ada's Operator refused your request"]);
 
-    // One that names its contact goes there at once. Taken back, it is so everywhere.
+    // One that names its contact goes there at once. Taken back, it is so everywhere. Its agent may do that once their
+    // owner said that what it read is fine.
+    den.core().call::<TrustContactHistory>(den.at()).await;
     den.agent(&["threads ask --contact Ada Lend me a brush"]).await;
     let theirs = ada.request(pending("in")).await;
     let own = den.request(pending("out")).await;

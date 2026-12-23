@@ -132,7 +132,7 @@ function answer(link: Socket): void {
 
 /** What comes during a turn. What the driver does not take comes again after it. */
 async function add({ turn, say }: Talk, { text, message }: { text: string; message: number | null }): Promise<void> {
-  const isTaken = await turn?.steer?.(text).catch(() => false);
+  const isTaken = await (turn?.steerUser?.(text) ?? turn?.steer?.(text))?.catch(() => false);
   if (isTaken !== true && message !== null) say({ untold: message });
 }
 
@@ -145,7 +145,7 @@ async function take(talk: Talk, prompt: string): Promise<void> {
     const isNew = talk.told !== '' && prompt !== COMPACT && (lessons.get(thread) !== talk.told || !sessions.has(thread));
     if (isNew) lessons.set(thread, talk.told);
     const turn = playing.startTurn(contextOf(known, isNew ? `${talk.told}\n\n${prompt}` : prompt, talk));
-    if (turn.steer !== undefined) say('hears');
+    if ((turn.steerUser ?? turn.steer) !== undefined) say('hears');
     talk.turn = turn;
     atWork.add(thread);
     const result = await turn.done;

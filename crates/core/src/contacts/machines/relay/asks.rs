@@ -6,9 +6,10 @@ use crate::{
     contacts::{
         answers::check_name,
         find,
-        machines::{Route, Said, ask, check_home, home_id, others},
+        machines::{Filed, Said, ask, check_home, home_id, others},
         notice,
         requests::{self, Kept, MOST, all, edit, keep},
+        route::Asked,
     },
     error::{Error, Result, refuse},
     group::{self, Member, ask as machines},
@@ -71,9 +72,11 @@ pub fn limit(tx: &mut Tx) -> Result<()> {
 pub async fn offer(app: &'static App, home: &Member, asked: Kept) -> Result<bool> {
     let Kept { shown: Request { id, from, text, want, git_remote, .. }, relay, .. } = asked;
     let Names { contact, target } = relay.pending_host.unwrap_or_default();
-    let route = Route::HostAsk { id: id.clone(), from, text, contact, target, want, git_remote };
-    let filed = match ask::<machines::ContactRoute>(app, home, &route).await? {
-        Said::So(filed) => filed,
+    let (action, from, text) = ("host-ask".into(), Some(from), Some(text));
+    let route =
+        Asked { action, id: Some(id.clone()), from, text, contact, target, want, git_remote, ..Asked::default() };
+    let filed: Filed = match ask::<machines::Route>(app, home, &route).await? {
+        Said::So(filed) => serde_json::from_str(filed.get())?,
         Said::No(why) => return app.write(|tx| end(tx, &id, &why)).map(|()| true),
         Said::Nothing => return Ok(false),
     };

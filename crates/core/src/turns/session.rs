@@ -9,7 +9,7 @@ mod due;
 mod over;
 
 use super::{
-    Turn, active,
+    Turn, active, compact,
     ends::{Again, End, end},
     execution, left, opening, pause,
     resume::lose_session,
@@ -20,7 +20,9 @@ use crate::{
     App, accounts, background,
     error::{Error, Result, log},
     guide, mcp, mochis,
+    settings::settings,
     store::{Db, Tx},
+    team, worktrees,
 };
 use agent::Agent;
 use agents::{Env, Protocol, Session};
@@ -33,7 +35,7 @@ use api::{
 };
 use futures_util::FutureExt;
 use host::Status;
-use std::{collections::HashMap, panic::AssertUnwindSafe, sync::Arc, time::Duration};
+use std::{collections::HashMap, panic::AssertUnwindSafe, path::Path, sync::Arc, time::Duration};
 use tokio::{sync::Notify, task::AbortHandle, time::sleep_until};
 
 /// What an agent writes within this is one change: a screen shows no more.
@@ -133,7 +135,7 @@ pub fn lost(tx: &mut Tx, thread: ThreadId, why: &str, again: Again) -> Result<()
             let child = run.child;
             tx.then(move |app| app.host.discard(child));
             let left = background::names(&run.background);
-            background::lose(tx, thread, &mut run.background, BackgroundEnd::CoreRestarted)?;
+            run.lose_work(tx, BackgroundEnd::CoreRestarted)?;
             if let Some(turn) = run.turn {
                 run.recall(tx)?;
                 run.end(tx, turn, cut())?;
@@ -169,6 +171,12 @@ fn wanted(app: &'static App, db: &Db, thread: ThreadId) -> Result<(Protocol, Ses
     let account = db.get::<Account>(execution.account_id)?;
     let (private, instructions) = (thread.is_private(), guide::instructions(app, db, &thread)?);
     let (servers, mochi) = (mcp::entries(app, db, &thread)?, mochis::works_in(db, &thread)?);
+    let settings = settings(db)?;
+    // A person goes on with it, and neither another agent nor a routine.
+    let is_led = !team::is_child(db, &thread)? && thread.agent_session_id.is_none();
+    let attaches = is_led && !private && guide::tells_of_pictures(db, &thread)?;
+    let repeated = worktrees::repeated(Path::new(&thread.cwd));
+    let (rule, summary_focus) = compact::rules(db, &thread)?;
     let session = Session {
         cwd: thread.cwd,
         model: execution.model,
@@ -182,6 +190,14 @@ fn wanted(app: &'static App, db: &Db, thread: ThreadId) -> Result<(Protocol, Ses
         context: thread.context_mode,
         mochi,
         servers,
+        title: thread.title.trim().into(),
+        repeated,
+        suggests: settings.prompt_suggestions && is_led,
+        sums_up: settings.tool_summaries,
+        attaches,
+        is_brief: settings.short_answers,
+        compact_at: rule.and_then(|rule| rule.tokens).map(|limit| u64::from(limit.0)),
+        summary_focus,
         ..Session::default()
     };
     let (protocol, mut session, env) = accounts::outfit(app, db, &account, session)?;

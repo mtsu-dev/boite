@@ -3,7 +3,9 @@
 //! here until the owner decided.
 
 use super::{
-    Known, call, changed, dashed, find, list,
+    Known, call, changed,
+    copies::{self, Through},
+    find, list,
     machines::{self, Relay},
     mail,
     notice::tell_asker,
@@ -13,9 +15,12 @@ use super::{
 use crate::{
     App,
     error::{Error, Result, refuse},
+    group,
     router::Ctx,
     store::{Db, Tx},
-    talk, timers, token, words,
+    talk,
+    team::far::dashed,
+    timers, token, words,
 };
 use api::{
     ThreadId, Time,
@@ -29,7 +34,7 @@ use api::{
 use serde::{Deserialize, Serialize};
 use std::{cmp::Reverse, collections::BTreeSet, path::Path, time::Duration};
 
-const DOCUMENT: &str = "contacts:requests";
+pub const DOCUMENT: &str = "contacts:requests";
 /// How many wait at once, for each contact and each way.
 pub const MOST: usize = 32;
 /// How long one waits for a contact that is several machines.
@@ -175,7 +180,7 @@ pub fn asker(db: &Db, app: &App, thread: ThreadId) -> Result<Correspondent> {
     if config.paused {
         refuse!("coordination paused by the owner");
     }
-    tier::check_sender(db, &thread)?;
+    tier::check_sender(db, None, &thread)?;
     mail::card(db, app, &thread)
 }
 
@@ -199,18 +204,32 @@ pub async fn ask(Ctx { app, .. }: Ctx, asked: AskParams) -> Result<Request> {
 
 /// A contact by its name, whatever its capitals and spaces, or by its id.
 pub fn named(db: &Db, name: &str) -> Result<Option<Known>> {
-    let name = name.trim().to_lowercase();
-    let is_it = |known: &Known| {
-        let own = known.name.to_lowercase();
-        known.core_id == name || own == name || dashed(&own) == name
-    };
-    Ok(list(db)?.into_iter().find(is_it))
+    Ok(list(db)?.into_iter().find(|known| is_called(known, name)))
+}
+
+fn is_called(known: &Known, name: &str) -> bool {
+    let (name, own) = (name.trim().to_lowercase(), known.name.to_lowercase());
+    known.core_id == name || own == name || dashed(&own) == name
 }
 
 pub fn contact(db: &Db, name: &str) -> Result<Known> {
-    named(db, name)?.ok_or_else(|| {
-        Error::Invalid(format!("contact: {name} is not one of this core's contacts; see boite threads contacts"))
-    })
+    if let Some(known) = named(db, name)? {
+        return Ok(known);
+    }
+    if let Some((known, through)) = elsewhere(db, name)? {
+        let machine = group::member(db, &through.machine)?.card.name;
+        refuse!(
+            "contact: {} is linked to {machine}, another machine of this group: ask from a thread there. From here a \
+             thread writes to those that boite threads list shows of {0}",
+            known.name
+        );
+    }
+    Err(Error::Invalid(format!("contact: {name} is not one of this core's contacts; see boite threads contacts")))
+}
+
+fn elsewhere(db: &Db, name: &str) -> Result<Option<(Known, Through)>> {
+    let of = |known: Known| known.through.clone().map(|through| (known, through));
+    Ok(copies::everybody(db)?.into_iter().filter(|known| is_called(known, name)).find_map(of))
 }
 
 /// The conversation that `<contact>/<id>` names.

@@ -64,7 +64,7 @@ pub use decisions::{ask as decide, decided};
 pub use desk::{answered, asked, began, pull_moved, silence, wants_permission};
 pub use facts::{Fact, hears, taken_up, tell, untold};
 pub use given::{End, over as goal_over, put_away};
-pub use guide::{ALL as GUIDE, guide};
+pub use guide::guide;
 pub use held::{Source, holds};
 pub use household::{revoke, uses};
 pub use merge::absent;

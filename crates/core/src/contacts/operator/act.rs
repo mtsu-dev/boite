@@ -7,11 +7,10 @@ use super::{
 };
 use crate::{
     contacts::{
-        self, Known, face, flags, get, machines, reach, relations,
+        self, Known, flags, get, machines, own_face, reach, relations,
         requests::{self, Kept, edit, say},
     },
     error::{Error, Result, log, refuse},
-    group,
     router::Ctx,
     store::{Db, Tx},
     threads,
@@ -174,7 +173,7 @@ pub fn cut(tx: &mut Tx, asked: CutOffParams) -> Result<CutOff> {
     let known = requests::contact(tx, &contact)?;
     let (id, name) = (&known.core_id, &known.name);
     let reason = text("reason", &reason, 500, true)?;
-    let own = face(tx)?.unwrap_or_else(group::own_name);
+    let own = own_face(tx)?;
     let why = cut_to(&format!("Access cut by {own}'s Operator: {reason}"), 500);
     let is_all = relation.is_none() && project.is_none();
     let grants = match &project {

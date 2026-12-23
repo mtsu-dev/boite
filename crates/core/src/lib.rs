@@ -71,6 +71,7 @@ mod pulls;
 mod push;
 mod requests;
 mod resources;
+mod root;
 mod router;
 mod search;
 mod secrets;
@@ -223,6 +224,7 @@ pub struct App {
     /// Rung when a [team](team) did something.
     stirred: Stirred,
     terminals: terminals::Terminals,
+    root: root::Answers,
     secrets: secrets::Secrets,
     speech: speech::Speech,
     mcp: mcp::Mcp,
@@ -320,6 +322,7 @@ impl App {
             news: Notify::new(),
             stirred: Stirred::default(),
             terminals: terminals::Terminals::default(),
+            root: root::Answers::default(),
             secrets: secrets::Secrets::default(),
             speech: speech::Speech::default(),
             mcp: mcp::Mcp::default(),
@@ -355,6 +358,8 @@ impl App {
         let survivors = desktop::recover(self, survivors)?;
         let survivors = plugins::recover(self, survivors)?;
         let survivors = providers::updates::recover(self, survivors)?;
+        asks::always::start(self)?;
+        root::start(self)?;
         turns::recover(self, survivors)?;
         secrets::recover(self)?;
         windows::recover(self)?;

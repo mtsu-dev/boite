@@ -5,9 +5,10 @@ use crate::{
     contacts::{
         answers::check_name,
         find,
-        machines::{Filed, Hand, Route, ask, home_id},
+        machines::{Filed, Hand, ask, home_id},
         operator, relations, repository,
         requests::{self, Kept, all, edit, say},
+        route::{Asked, needed},
         tier,
     },
     error::{Error, Result, log, refuse},
@@ -36,13 +37,11 @@ struct Withdrawn {
 }
 
 /// An agent of another machine asks: this one files it as its own would be, once.
-pub fn file(
-    tx: &mut Tx,
-    member: &Member,
-    Route::HostAsk { id, from, text, contact, target, want, git_remote }: Route,
-) -> Result<Filed> {
+pub fn file(tx: &mut Tx, member: &Member, asked: Asked) -> Result<Filed> {
+    let Asked { id, from, text, contact, target, want, git_remote, .. } = asked;
+    let (id, text) = (needed(id, "ask.id")?, needed(text, "ask.text")?);
     check_name("route.ask.id", &id)?;
-    let from = theirs(member, from)?;
+    let from = theirs(member, needed(from, "ask.from")?)?;
     if withdrawals(tx)?.iter().any(|one| one.from == from.core_id && one.id == id) {
         return Ok(Filed { id: Some(id), status: Some(Outcome::Cancelled), ..Filed::default() });
     }
@@ -58,7 +57,7 @@ pub fn file(
         }
         known.view(tx)?
     } else {
-        tier::check_heard(tx, from.agent.as_deref())?;
+        tier::check_heard(tx, None, from.agent.as_deref())?;
         if operator::living(tx)?.is_none() {
             return Ok(later);
         }

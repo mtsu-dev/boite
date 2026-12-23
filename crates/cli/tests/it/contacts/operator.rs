@@ -98,13 +98,8 @@ impl Side {
 
     /// What woke the Operator, once it is told of `wanted`.
     pub async fn woken(&mut self, wanted: &str) -> String {
-        loop {
-            let all = self.core().first_messages(self.operator).await;
-            if let Some(found) = all.iter().map(|one| words(&one.parts)).find(|text| text.contains(wanted)) {
-                return found;
-            }
-            self.person.core.hear::<Finished>(|_| true).await;
-        }
+        let operator = self.operator;
+        self.told(operator, wanted).await
     }
 
     /// The card that waits for the owner in the conversation of the Operator.

@@ -2,29 +2,26 @@
 
 use super::Run;
 use crate::{
-    asks, designs,
+    designs,
     error::Result,
-    guide,
     hub::{Changed, Piece},
     messages::{self, Place},
-    mochis,
     secrets::mask::{Known, Mask},
-    snooze, steps,
+    steps,
     store::{Db, Tx},
-    threads, titles,
+    titles,
     turns::alone,
     words,
 };
-use agents::Ask;
 use api::{
-    MessageId, Time, TurnId,
-    messages::{Channel, Delta, Head, MessageState, Part, Role, Text, Thinking, Tool, ToolStatus, Trigger},
-    turns::Turn,
+    MessageId, Time,
+    messages::{Channel, Delta, Head, MessageState, Part, Role, Text, Thinking, Tool, ToolStatus},
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, HashMap},
     mem::take,
+    ops::Range,
 };
 
 /// How much of the output of a call the clients are shown while it runs: the end of it.
@@ -101,7 +98,9 @@ impl Run {
         self.turn_the_page(tx)?;
         let writing = self.writing(tx)?;
         writing.parts += 1;
-        Ok(Place { message: writing.message, index: writing.parts - 1 })
+        let place = Place { message: writing.message, index: writing.parts - 1 };
+        self.begins_at(place);
+        Ok(place)
     }
 
     /// Goes on in a new message if something was added after this one. A page has its place in the answer, or after it.
@@ -231,6 +230,40 @@ impl Run {
         Ok(())
     }
 
+    /// What a few calls did together, said on each of them.
+    pub(super) fn label(&mut self, tx: &mut Tx, ids: &[String], text: &str) -> Result<()> {
+        let Some(writing) = &mut self.writing else { return Ok(()) };
+        for id in ids {
+            let Some(call) = writing.calls.get_mut(id) else { continue };
+            let summary = Some(text.to_string());
+            if let Some(tool) = &mut call.running {
+                tool.summary = summary.clone();
+            }
+            messages::edit(tx, call.place, |part| {
+                if let Part::Tool(tool) = part {
+                    tool.summary = summary;
+                }
+            })?;
+        }
+        Ok(())
+    }
+
+    /// The thought that is being written is for the person.
+    pub(super) fn aloud(&mut self, tx: &mut Tx) -> Result<()> {
+        if let Some(open) = self.writing.as_mut().and_then(|writing| writing.open.as_mut()) {
+            open.thinking = false;
+        }
+        self.settle(tx, false)
+    }
+
+    /// Forgets the calls between two places.
+    pub(super) fn drop_calls(&mut self, places: &Range<Place>) {
+        if let Some(Writing { calls, unseen, .. }) = &mut self.writing {
+            calls.retain(|_, call| !places.contains(&call.place));
+            unseen.retain(|id| calls.contains_key(id));
+        }
+    }
+
     pub fn is_calling(&self) -> bool {
         self.writing.as_ref().is_some_and(|writing| writing.calls.values().any(|call| call.running.is_some()))
     }
@@ -301,31 +334,6 @@ impl Run {
             self.preview(tx, Place { message, index }, part)?;
         }
         Ok(())
-    }
-
-    pub(super) fn part(&mut self, tx: &mut Tx, mut part: Part) -> Result<()> {
-        let place = self.next(tx)?;
-        let turn = self.turn.map_or(Ok(None), |turn| tx.find::<Turn>(turn))?;
-        // An agent takes one that the core asks for as asked by a person.
-        if let Part::Compaction { trigger, .. } = &mut part
-            && turn.is_some_and(|turn| turn.execution.automatic == Some(true))
-        {
-            *trigger = Trigger::Auto;
-        }
-        self.put(tx, place, &part)?;
-        if let Part::Compaction { .. } = part {
-            mochis::compacted(tx, self.thread)?;
-            guide::compacted(tx, self.thread)?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn ask(&mut self, tx: &mut Tx, turn: TurnId, ask: Ask) -> Result<()> {
-        let place = self.next(tx)?;
-        let part = asks::open(tx, self.thread, turn, place, ask)?;
-        self.put(tx, place, &part)?;
-        threads::count_asks(tx, self.thread)?;
-        snooze::end(tx, self.thread)
     }
 
     /// Whether its answer is being written, which its next thoughts come after.

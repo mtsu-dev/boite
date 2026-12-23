@@ -10,7 +10,7 @@ pub use away::{Live, put_away};
 pub use home::{elsewhere, look, rested, settle};
 pub use relay::{Relay, alias, as_ours, cancel, home as through, late, leave, tell_asker, tell_forward};
 
-use super::{ask::is_off_there, check, is_on};
+use super::{ask::is_off_there, check, is_on, route::Asked};
 use crate::{
     App,
     error::{Error, Result, log, refuse},
@@ -19,10 +19,8 @@ use crate::{
 };
 use api::{
     Time,
-    contacts::{Outcome, Request, Stage, Want},
-    is_false,
-    letters::Correspondent,
-    none,
+    contacts::{Outcome, Request, Stage},
+    is_false, none,
     talk::Contact,
 };
 use serde::{Deserialize, Serialize};
@@ -63,26 +61,6 @@ pub struct Handed {
     pub bot: Option<bool>,
     #[serde(default, skip_serializing_if = "none")]
     pub ok: Option<bool>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "action", rename_all = "kebab-case", rename_all_fields = "camelCase")]
-pub enum Route {
-    /// An agent there asks a contact, or whomever the Operator chooses.
-    HostAsk {
-        id: String,
-        from: Correspondent,
-        text: String,
-        #[serde(default, skip_serializing_if = "none")]
-        contact: Option<String>,
-        /// As `<contact>/<conversation>`.
-        #[serde(default, skip_serializing_if = "none")]
-        target: Option<String>,
-        #[serde(default, skip_serializing_if = "none")]
-        want: Option<Want>,
-        #[serde(default, skip_serializing_if = "none")]
-        git_remote: Option<String>,
-    },
 }
 
 /// How a request stands at the home. Without an `id` it is to be asked again.
@@ -168,10 +146,10 @@ pub async fn hear(app: &'static App, from: Member, hand: Hand) -> Result<Handed>
 }
 
 /// An agent of another machine asks through this one.
-pub async fn route(app: &'static App, from: Member, route: Route) -> Result<Filed> {
+pub fn filed(app: &'static App, from: &Member, asked: Asked) -> Result<Filed> {
     app.write(|tx| {
         check(tx)?;
-        relay::file(tx, &from, route)
+        relay::file(tx, from, asked)
     })
 }
 

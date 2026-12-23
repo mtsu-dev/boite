@@ -3,11 +3,12 @@
 use super::{living, wake};
 use crate::{
     contacts::{
-        Known, dashed,
+        Known,
         requests::{self, Kept, MOST},
     },
     error::{Error, Result, refuse},
     store::Tx,
+    team::far::dashed,
     words::start,
 };
 use api::{

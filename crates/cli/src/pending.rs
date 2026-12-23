@@ -163,7 +163,7 @@ async fn decide(boite: &Boite, decision: Decision, said: &str) -> Result<Said> {
     let waiting = boite.call::<permissions::List>(AboutParams { thread_id }).await?;
     let asked = waiting.iter().find(|asked| asked.id.to_string() == id);
     let request_id = asked.with_context(|| format!("no pending permission {id} in {typed}"))?.id;
-    let answer = permissions::AnswerParams { request_id, decision, always: false };
+    let answer = permissions::AnswerParams { request_id, decision, always: false, scope: None };
     let done = boite.call::<permissions::Answer>(answer).await?;
     Said::new([format!("{said}: {id}")], &done)
 }

@@ -1,7 +1,7 @@
 //! Reads settings, and says which one is wrong. Each has [its own rule](api::rules); what is here is about several
 //! at once.
 
-use crate::error::misread;
+use crate::{error::misread, guide};
 use api::settings::{AutoCompact, ProxyKind, ProxyMode, Settings, UserAgentMode, WorktreeStorage};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -9,18 +9,6 @@ use std::collections::{BTreeMap, HashSet};
 /// The characters of one block of the guide, and of all of them.
 const BLOCK: usize = 4_000;
 const BLOCKS: usize = 40_000;
-
-/// The blocks of the guide that a person may write their own way.
-const EDITABLE: [(&str, &str); 5] = [
-    ("every", "shortAnswers"),
-    (
-        "agent",
-        "intro where pr done panel web windows desktop visuals view decisions ask secrets state tasks projects skills",
-    ),
-    ("mochi", "intro who talk alone memory wakes threads tools settings"),
-    ("delegation", "head off brief results workflow council reminderWorkflow reminderDelegate"),
-    ("coordination", "guide contactsList contactsAsk contactsSelf contactsLimits"),
-];
 
 /// The blocks of what Boite no longer does.
 const RETIRED: [&str; 1] = ["agent.goals"];
@@ -39,6 +27,9 @@ fn wrong<T>(field: impl Into<String>, expected: &str) -> Result<T, Wrong> {
 pub fn read(chosen: &Map<String, Value>) -> Result<Settings, Wrong> {
     let mut settings: Settings = serde_path_to_error::deserialize(chosen).map_err(|error| {
         let field = error.path().to_string();
+        if field == "boiteInstructions" {
+            return Wrong { message: format!("{field} must be an object of block id to text"), field };
+        }
         if field.starts_with("titleModel") {
             let message = "titleModel must be null, or a provider and one of its models".into();
             return Wrong { message, field };
@@ -64,7 +55,7 @@ pub fn read(chosen: &Map<String, Value>) -> Result<Settings, Wrong> {
         return wrong("subscriptionProxy.kind", "douane when its mode is local");
     }
     profiles(&mut settings, chosen.contains_key("browserProfiles"))?;
-    settings.boite_instructions = instructions(settings.boite_instructions)?;
+    settings.boite_instructions = settings.boite_instructions.map(instructions).transpose()?;
     Ok(settings)
 }
 
@@ -112,12 +103,9 @@ fn profiles(settings: &mut Settings, all: bool) -> Result<(), Wrong> {
     Ok(())
 }
 
-/// Whether a person may write this block of the guide in their own words.
-pub fn is_editable(id: &str) -> bool {
-    let known = |(part, block): (&str, &str)| {
-        EDITABLE.iter().any(|(known, blocks)| *known == part && blocks.split(' ').any(|one| one == block))
-    };
-    id.split_once('.').is_some_and(known)
+/// What names one of the texts of Boite.
+pub fn a_block() -> String {
+    format!("the id of an editable block, one of {}", guide::names().collect::<Vec<_>>().join(", "))
 }
 
 fn instructions(blocks: BTreeMap<String, String>) -> Result<BTreeMap<String, String>, Wrong> {
@@ -126,8 +114,8 @@ fn instructions(blocks: BTreeMap<String, String>) -> Result<BTreeMap<String, Str
         if RETIRED.contains(&&*id) {
             continue;
         }
-        if !is_editable(&id) {
-            return wrong(format!("boiteInstructions.{id}"), "a block of the guide that can be edited");
+        if !guide::names().any(|name| name == id) {
+            return wrong(format!("boiteInstructions.{id}"), &a_block());
         }
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         if text.chars().count() > BLOCK {
@@ -136,7 +124,8 @@ fn instructions(blocks: BTreeMap<String, String>) -> Result<BTreeMap<String, Str
         kept.insert(id, text);
     }
     if kept.values().map(|text| text.chars().count()).sum::<usize>() > BLOCKS {
-        return wrong("boiteInstructions", "at most 40000 characters in all");
+        let field = "boiteInstructions".to_string();
+        return Err(Wrong { message: format!("{field} must total at most {BLOCKS} characters"), field });
     }
     Ok(kept)
 }

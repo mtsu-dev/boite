@@ -3,14 +3,16 @@
 use super::{
     Known,
     answers::bare,
-    dashed, find, machines, operator, relations,
+    find, machines, operator, relations,
     requests::{self, Kept},
 };
 use crate::{
     error::Result,
     letters, projects,
     store::{Db, Tx},
-    talk, words,
+    talk,
+    team::far::dashed,
+    words,
 };
 use api::{
     contacts::{Decider, Direction, Outcome, Outside, Request},

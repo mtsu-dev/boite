@@ -27,7 +27,7 @@ use tokio::{
 };
 
 /// Where the routes may lead to while they are open: a core that comes back on another port knows them by it.
-const DOCUMENT: &str = "contacts:funnel";
+pub const DOCUMENT: &str = "contacts:funnel";
 const ROUTES: [&str; 3] = [JOIN, LINK, group::ASK];
 /// The ports that Funnel offers besides 443.
 const PORTS: [u16; 2] = [8443, 10_000];
@@ -42,7 +42,7 @@ const REPAIR: Duration = Duration::from_secs(10 * 60);
 const GIVE_UP: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone, Default, Serialize, Deserialize)]
-struct Opened {
+pub struct Opened {
     targets: Vec<String>,
 }
 
