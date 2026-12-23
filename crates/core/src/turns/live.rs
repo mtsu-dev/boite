@@ -1,15 +1,44 @@
 //! What a person changes of a conversation while its turn runs: how hard and how fast its agent works, and what it may
-//! do alone. An agent that cannot move there stops, and goes on with the same turn.
+//! do alone.
+//!
+//! An effort and a speed reach the turn when its agent takes them on the way, or else the next one. The permissions never
+//! wait: an agent that cannot change them stops, and goes on with the same turn under the new ones.
 
-use super::{active, review, run::Run, tell};
-use crate::{asks, error::Result, messages, store::Tx};
-use agents::{Codec, Command, Out, Prompt, Session};
+use super::{active, begin::opening, review, run::Run, switched, tell};
+use crate::{asks, error::Result, store::Tx};
+use agents::{Codec, Command, Out, Session};
 use api::{
     TurnId,
     threads::Thread,
-    turns::{Began, Execution, Turn, TurnStatus},
+    turns::{Execution, StartedOn, Turn, TurnStatus},
 };
 use serde_json::to_value;
+
+/// A person chose something else than what a conversation was on `before`. A turn that runs [follows](follow) once its
+/// agent looks. One that waits begins with what was chosen when it was sent, but for what its agent may do alone.
+pub fn chosen(tx: &mut Tx, before: &Thread, thread: &Thread) -> Result<()> {
+    let is_same = (before.account_id, &before.model) == (thread.account_id, &thread.model);
+    let mode_only = is_same && (&before.effort, &before.speed) == (&thread.effort, &thread.speed);
+    for turn in active(tx, thread.id)? {
+        let (on, runs) = (&turn.execution, turn.status == TurnStatus::Running);
+        let at_work = "SELECT 1 FROM runs WHERE id = ?1 AND data ->> 'turn' = ?2";
+        if runs && tx.one::<i64>(at_work, (thread.id, turn.id))?.is_some() {
+            review(tx, thread.id);
+        } else if on.selection_version != before.selection_version {
+            // What was chosen before this was not for it either.
+        } else if runs && is_same && on.frozen_selection != Some(true) {
+            // Its agent is not told yet, so it starts on this.
+            edit(tx, turn.id, |on| {
+                (on.effort, on.speed) = (thread.effort.clone(), thread.speed.clone());
+                on.permission_mode = thread.permission_mode;
+            })?;
+            switched::say_again(tx, turn.id, Some(thread.effort.clone()))?;
+        } else if mode_only {
+            edit(tx, turn.id, |on| on.permission_mode = thread.permission_mode)?;
+        }
+    }
+    Ok(())
+}
 
 /// Has the agent of a turn go on with what the conversation has now.
 pub fn follow(run: &mut Run, codec: &mut dyn Codec, tx: &mut Tx, out: &mut Out) -> Result<()> {
@@ -39,56 +68,45 @@ pub fn follow(run: &mut Run, codec: &mut dyn Codec, tx: &mut Tx, out: &mut Out) 
     asks::settle_by_mode(tx, thread.id, mode)
 }
 
-/// The conversation was `before` until now. The turn that runs [follows](follow) once its agent looks. One that waits
-/// begins with what was chosen when it was sent, but for what its agent may do alone, if nothing else changed since.
-pub fn change(tx: &mut Tx, before: &Thread, after: &Thread) -> Result<()> {
-    let runs_on =
-        |thread: &Thread| (thread.account_id, thread.model.clone(), thread.effort.clone(), thread.speed.clone());
-    let is_only_mode = runs_on(before) == runs_on(after);
-    for turn in active(tx, after.id)? {
-        let was_next = turn.execution.selection_version == before.selection_version;
-        if turn.status == TurnStatus::Queued && is_only_mode && was_next {
-            edit(tx, turn.id, |on| on.permission_mode = after.permission_mode)?;
-        }
-    }
-    review(tx, after.id);
-    Ok(())
-}
-
 /// The agent took what it was asked to change to.
 pub fn took(run: &mut Run, tx: &mut Tx, turn: TurnId, change: impl FnOnce(&mut Session)) -> Result<()> {
     change(&mut run.session);
     let (effort, speed) = (run.session.effort.clone(), run.session.speed.clone());
-    edit(tx, turn, |on| {
-        on.started_on.get_or_insert_with(|| Began { effort: on.effort.clone(), speed: on.speed.clone() });
+    let change = |on: &mut Execution| {
+        on.started_on.get_or_insert_with(|| StartedOn { effort: on.effort.clone(), speed: on.speed.clone() });
         (on.effort, on.speed) = (effort, speed);
-    })
+    };
+    edit(tx, turn, change).map(drop)
 }
 
 /// What a turn runs on changes. Once that is all the conversation has, it is the same choice.
-fn edit(tx: &mut Tx, turn: TurnId, change: impl FnOnce(&mut Execution)) -> Result<()> {
+fn edit(tx: &mut Tx, turn: TurnId, change: impl FnOnce(&mut Execution)) -> Result<Turn> {
     let thread = tx.get::<Thread>(tx.get::<Turn>(turn)?.thread_id)?;
-    let turn = tx.edit(turn, |turn: &mut Turn| {
+    tx.edit(turn, |turn: &mut Turn| {
         let on = &mut turn.execution;
         change(on);
         let has = (on.account_id, &on.model, &on.effort, &on.speed, on.permission_mode);
         if has == (thread.account_id, &thread.model, &thread.effort, &thread.speed, thread.permission_mode) {
             on.selection_version = thread.selection_version;
         }
-    });
-    turn.map(drop)
+    })
 }
 
-/// The agent stopped for a mode that it only takes as it begins: it is told to go on, with that one.
+/// The agent stopped for permissions that it only takes as it begins, and is told to go on with those.
 pub fn go_on(tx: &mut Tx, turn: &Turn) -> Result<()> {
-    let mode = tx.get::<Thread>(turn.thread_id)?.permission_mode;
-    edit(tx, turn.id, |on| on.permission_mode = mode)?;
-    let (request, _) = messages::prompt(tx, turn.id)?;
-    let mode = to_value(mode)?;
-    let text = format!(
-        "The user set permission mode to {}. Resume where you stopped, keeping later instructions.\n\nRequest for \
-         reference:\n{request}",
-        mode.as_str().unwrap_or_default()
-    );
-    tell(tx, turn.thread_id, &Command::Prompt(Prompt { text, ..Prompt::default() }))
+    let thread = tx.get::<Thread>(turn.thread_id)?;
+    let turn = edit(tx, turn.id, |on| on.permission_mode = thread.permission_mode)?;
+    let mut command = opening(tx, &turn)?;
+    if let Command::Prompt(prompt) = &mut command
+        && thread.session_id.is_some()
+    {
+        let mode = to_value(thread.permission_mode)?;
+        prompt.text = format!(
+            "The user set permission mode to {}. Resume where you stopped, keeping later instructions.\n\nRequest for \
+             reference:\n{}",
+            mode.as_str().unwrap_or_default(),
+            prompt.text
+        );
+    }
+    tell(tx, thread.id, &command)
 }

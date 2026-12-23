@@ -2,7 +2,7 @@
 
 use super::{Asked, Codex, Prediction, State};
 use crate::{
-    Event, Out, Outcome,
+    Event, Out, Outcome, cache,
     read::{list, string, text, words},
 };
 use api::{
@@ -44,6 +44,9 @@ impl Codex {
         if is_current {
             self.turn.used = from_fn(|kind| self.turn.used[kind] + grown[kind]);
             out.event(Event::Usage(used(self.turn.used)));
+            if let Some(cached) = self.model().filter(|_| self.is_direct).and_then(cache::openai) {
+                out.event(Event::Cached(Some(cached)));
+            }
         } else if self.ended.is_some() && self.ended.as_deref() == params["turnId"].as_str() && grown != [0; 4] {
             out.event(Event::Late(used(grown)));
         }

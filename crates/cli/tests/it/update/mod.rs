@@ -11,10 +11,10 @@ use crate::{
     internet::Internet,
 };
 use api::{
-    Empty, Refresh,
+    Empty, Refresh, composer,
     messages::{self, Role},
     questions, threads,
-    turns::TurnStatus,
+    turns::{self, TurnStatus},
     update::{Cancel, Changed, Get, Install, InstallParams, Mode, Phase, Status},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -183,7 +183,8 @@ async fn a_turn_runs_through_an_update() {
     let words = (0..200).map(|word| format!("w{word}")).collect::<Vec<_>>().join(" ");
     let turn = core.prompt(thread.id, &format!("/slow 20\n{words}\n/ask done?")).await;
     core.hear::<messages::Delta>(|delta| delta.text.contains("w9 ")).await;
-    let next = core.prompt_as("once", thread.id, "and then this").await;
+    let next = json!({ "threadId": thread.id, "prompt": "and then this", "clientRequestId": "once" });
+    assert_eq!(core.ask::<composer::Enqueue>(next.clone()).await.status, composer::Standing::Queued);
     // What the Boite before this one kept of an update, and what it kept of another server.
     let backup = |name: &str, of: &str| {
         let backup = place.root.with_file_name(format!(".boite-backup-{name}"));
@@ -218,10 +219,11 @@ async fn a_turn_runs_through_an_update() {
     soon("the one before it is done", async || !watched.exists()).await;
 
     core.subscribe(thread.id).await;
-    assert_eq!(core.prompt_as("once", thread.id, "and then this").await.id, next.id);
+    assert_eq!(core.ask::<composer::Enqueue>(next).await.status, composer::Standing::Queued, "it is the same one");
     answer(&mut core, &thread, "yes").await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
-    assert_eq!(core.finished(next.id).await.status, TurnStatus::Done);
+    let next = core.hear::<turns::Finished>(|event| event.0.id != turn.id).await.0;
+    assert_eq!((next.thread_id, next.status), (thread.id, TurnStatus::Done));
     let messages = core.messages(thread.id).await;
     let said: Vec<_> = messages.iter().filter(|message| message.head.role == Role::Assistant).collect();
     let said: Vec<_> = said.iter().map(|message| crate::core::words(&message.parts)).collect();
@@ -316,10 +318,12 @@ async fn agents_end_before_a_core_that_cannot_talk_to_them() {
     assert_eq!(core.call::<Cancel>(Empty {}).await.phase, Phase::Available);
     install(&core, NEW).await;
     until(&mut core, Phase::Waiting).await;
-    let late = core.prompt(thread.id, "after that").await;
+    let late = json!({ "threadId": thread.id, "prompt": "after that", "clientRequestId": "late" });
+    assert_eq!(core.ask::<composer::Enqueue>(late).await.status, composer::Standing::Queued);
     answer(&mut core, &thread, "yes").await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
-    assert_eq!(core.finished(late.id).await.status, TurnStatus::Done);
+    let late = core.hear::<turns::Finished>(|event| event.0.id != turn.id).await.0;
+    assert_eq!((late.thread_id, late.status), (thread.id, TurnStatus::Done));
     core.follow(&place.folder).await;
     stands(&core, "it ended at once").await;
     core.stop().await;

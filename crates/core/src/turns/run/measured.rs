@@ -2,7 +2,7 @@
 
 use super::Run;
 use crate::{error::Result, store::Tx};
-use api::threads::{Breakdown, Context, Thread};
+use api::threads::{Breakdown, Context};
 
 impl Run {
     /// How full the window is, as the agent says. One that says no window means the one it had.
@@ -31,23 +31,16 @@ impl Run {
         let (tokens, before) = (after.unwrap_or_default(), before.or(known.before).filter(|_| after.is_none()));
         let pending = after.is_none().then_some(true);
         self.context_shown = tokens;
-        self.context =
-            Some(Context { tokens, window: known.window, at: tx.now, pending, before, ..Context::default() });
-        tx.edit(self.thread, |thread: &mut Thread| thread.context = self.context.clone()).map(drop)
-    }
-
-    pub(super) fn show_context(&mut self, tx: &mut Tx) -> Result<()> {
-        if let Some(context) = self.context.clone().filter(|context| context.tokens != self.context_shown) {
-            self.context_shown = context.tokens;
-            tx.edit(self.thread, |thread: &mut Thread| thread.context = Some(context))?;
-        }
-        Ok(())
+        let context = Context { tokens, window: known.window, at: tx.now, pending, before, ..Context::default() };
+        self.context = Some(context.clone());
+        self.hold(tx, context)
     }
 
     /// What the conversation has used, said while nothing tells how full it is.
     pub(super) fn billed(&mut self, tx: &mut Tx, sum: u64) -> Result<()> {
         let Some(context) = self.context.as_mut().filter(|context| context.pending.is_some()) else { return Ok(()) };
         context.billed = Some(sum);
-        tx.edit(self.thread, |thread: &mut Thread| thread.context = self.context.clone()).map(drop)
+        let context = context.clone();
+        self.hold(tx, context)
     }
 }

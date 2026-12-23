@@ -25,6 +25,19 @@ pub enum BackgroundKind {
     Other,
 }
 
+impl BackgroundKind {
+    /// What one is called that has no name.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Shell => "shell",
+            Self::Agent => "agent",
+            Self::Monitor => "monitor",
+            Self::Workflow => "workflow",
+            Self::Other => "other",
+        }
+    }
+}
+
 /// What a row says of all that runs in the background.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BackgroundWork {
@@ -73,6 +86,9 @@ pub struct BackgroundRecord {
     pub session_generation: u64,
     /// The turn that started it.
     pub parent_turn_id: Option<TurnId>,
+    /// The last turn that ended while it ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_turn_id: Option<TurnId>,
     pub state: BackgroundState,
     pub observed_at: Time,
     pub finished_at: Option<Time>,

@@ -11,7 +11,7 @@ use api::{
     messages::{Decision, Part},
     permissions, questions,
     threads::{AboutParams, PermissionMode},
-    turns::{Began, TurnStatus},
+    turns::{StartedOn, TurnStatus},
 };
 use serde_json::json;
 use std::fs;
@@ -57,10 +57,10 @@ async fn a_prompt_that_waits_runs_under_the_permissions_of_its_moment() {
     let thread = core.thread(&folder).await.id;
     let first = core.prompt(thread, "[permission]").await;
     core.hear::<permissions::Requested>(|_| true).await;
-    let next = core.prompt(thread, "[permission] and then").await;
+    core.queue_up(thread, "[permission] and then").await;
     core.change(thread, json!({ "permissionMode": "yolo" })).await;
     assert_eq!(core.finished(first.id).await.status, TurnStatus::Done);
-    let next = core.finished(next.id).await;
+    let next = core.next_end(thread).await;
     assert_eq!((next.status, next.execution.permission_mode), (TurnStatus::Done, PermissionMode::Yolo));
     core.stop().await;
 }
@@ -98,7 +98,7 @@ async fn a_running_turn_takes_what_the_person_changes() {
     core.change(thread.id, json!({ "effort": "low" })).await;
     let turn = core.prompt(thread.id, "/allow ls").await;
     let asked = core.hear::<permissions::Requested>(|_| true).await.0;
-    let waits = core.prompt(thread.id, "next").await;
+    core.queue_up(thread.id, "next").await;
     core.change(thread.id, json!({ "effort": "high" })).await;
     let thread = core.change(thread.id, json!({ "permissionMode": "yolo" })).await;
     let answered = core.hear::<permissions::Resolved>(|given| given.request_id == asked.id).await;
@@ -108,8 +108,8 @@ async fn a_running_turn_takes_what_the_person_changes() {
     let on = ended.execution;
     assert_eq!((ended.status, on.permission_mode), (TurnStatus::Done, PermissionMode::Yolo));
     assert_eq!((on.effort.as_deref(), on.selection_version), (Some("high"), thread.selection_version));
-    assert_eq!(on.started_on, Some(Began { effort: Some("low".into()), speed: None }));
-    let next = core.finished(waits.id).await.execution;
+    assert_eq!(on.started_on, Some(StartedOn { effort: Some("low".into()), speed: None }));
+    let next = core.next_end(thread.id).await.execution;
     assert_eq!((next.effort.as_deref(), next.permission_mode), (Some("low"), PermissionMode::Yolo));
     core.stop().await;
 }

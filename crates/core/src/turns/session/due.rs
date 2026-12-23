@@ -4,7 +4,10 @@ use super::agent::Agent;
 use crate::{
     error::Result,
     settings::settings,
-    turns::ends::{Again, End},
+    turns::{
+        ahead::GRACE,
+        ends::{Again, End},
+    },
 };
 use agents::Out;
 use api::threads::Thread;
@@ -54,7 +57,9 @@ impl Agent {
             }
         } else {
             (self.kill_at, self.opening) = (None, None);
-            if !self.run.background.is_empty() {
+            let is_shown = self.app.ahead.lock().shows(self.run.thread);
+            self.is_ahead = self.is_ahead || is_shown;
+            if is_shown || !self.run.background.is_empty() {
                 self.close_at = None;
             } else if self.codec.is_spent() {
                 self.close_at = Some(now);
@@ -68,7 +73,8 @@ impl Agent {
                     let warm = settings(view)?.warm_process_minutes.0;
                     Ok(if private { warm.max(ONLY_COPY) } else { warm })
                 })?;
-                self.close_at = Some(now + Duration::from_secs(60 * u64::from(minutes)));
+                let warm = Duration::from_secs(60 * u64::from(minutes));
+                self.close_at = Some(now + if self.is_ahead { warm.max(GRACE) } else { warm });
             }
         }
         Ok(())
@@ -112,7 +118,7 @@ impl Agent {
                         && let Some(turn) = self.run.turn
                     {
                         let why = format!("{step} within {} s", limit.as_secs());
-                        self.app.write(|tx| self.run.end(tx, turn, End::Cut { why, again: Again::IfAsked }))?;
+                        self.app.write(|tx| self.run.end(tx, turn, End::Cut { why, again: Again::AfterError }))?;
                     }
                     self.close();
                     self.opening = None;

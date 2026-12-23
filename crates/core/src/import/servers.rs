@@ -2,7 +2,7 @@
 //! All of them come in turned off while that Boite may still use it: a token that one of them renews is worth nothing to
 //! the other.
 
-use super::{Old, is_new};
+use super::{Old, marks::is_new};
 use crate::{
     error::Result,
     mcp::{

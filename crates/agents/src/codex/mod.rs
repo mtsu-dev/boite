@@ -82,6 +82,8 @@ pub struct Codex {
     listeners: BTreeSet<String>,
     /// The one that answers where the conversation asks for none.
     served: Option<String>,
+    /// OpenAI itself serves it.
+    is_direct: bool,
     /// It does not change a turn that runs.
     is_fixed: bool,
     /// The turn after which it was asked what the person might say, or that it cannot tell.
@@ -208,7 +210,7 @@ impl Codex {
             (Asked::Models, Ok(listed)) => self.models_listed(&listed, out),
             (Asked::Open, Ok(opened)) => {
                 let id = text(&opened["thread"]["id"]);
-                self.served = string(&opened["model"]);
+                (self.served, self.is_direct) = (string(&opened["model"]), opened["modelProvider"] == "openai");
                 (self.state, self.thread, self.session.resume_at) = (State::Ready, Some(id.clone()), None);
                 out.event(Event::Session { id, resume_at: None });
             }

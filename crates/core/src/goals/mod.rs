@@ -33,7 +33,7 @@ use api::{
 };
 use control::{control, is_over};
 use std::time::Duration;
-use words::{BLOCKED, REACHED, is_command, last_line, summary, typed};
+use words::{BLOCKED, REACHED, last_line, summary, typed};
 
 /// After a turn, the prompt a person has ready comes first.
 const PAUSE: Duration = Duration::from_millis(250);
@@ -112,10 +112,15 @@ pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
     }
 }
 
+/// Whether a conversation goes on by itself, for a goal or a loop.
+pub fn goes_on(db: &Db, id: ThreadId) -> Result<bool> {
+    let mut now = activity(db, id)?;
+    Ok(KINDS.into_iter().any(|kind| now.course(kind).is_some_and(|course| course.status == CourseStatus::Active)))
+}
+
 /// Has [`due`] ask in a moment.
 pub fn look(tx: &mut Tx, id: ThreadId) -> Result<()> {
-    let mut now = activity(tx, id)?;
-    if KINDS.into_iter().any(|kind| now.course(kind).is_some_and(|course| course.status == CourseStatus::Active)) {
+    if goes_on(tx, id)? {
         timers::set(tx, &Timer::Activity(id), tx.now + PAUSE)?;
     }
     Ok(())
@@ -240,7 +245,7 @@ pub fn prompted(tx: &mut Tx, id: ThreadId, said: &str) -> Result<()> {
     now.tasks_dismissed |= !now.tasks.is_empty() && are_done(&now.tasks);
     if let Some(goal) = &mut now.goal {
         goal.dismissed |= goal.course.status == CourseStatus::Complete;
-        if goal.blocked && !is_command(said) {
+        if goal.blocked && !messages::is_command(said) {
             goal.blocked = false;
             (goal.course.status, goal.course.error) = (CourseStatus::Active, None);
             tx.put_document(&since(id), &goal.course.iterations)?;
@@ -257,10 +262,13 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
         return Ok(());
     }
     let own = messages::activity_of(tx, turn.id)?;
-    // One of a goal or a loop that was replaced or removed meanwhile says nothing of the present one.
-    let counts = own.filter(|own| now.course(own.kind).is_some_and(|course| course.iterations == own.iteration));
+    // One of a goal or a loop that was replaced, removed or completed meanwhile says nothing of the present one.
+    let counts = own.filter(|own| {
+        let is_it = |course: &mut Course| course.iterations == own.iteration && course.status != CourseStatus::Complete;
+        now.course(own.kind).is_some_and(is_it)
+    });
     let texts = counts.map_or(Ok(vec![]), |_| messages::texts(tx, turn.id))?;
-    let goes_on = tx.get::<Thread>(id)?.retry.is_some();
+    let goes_on = turns::was_accident(tx, &tx.get(id)?)?;
     match (counts.map(|own| own.kind), &mut now) {
         (Some(ActivityKind::Loop), Activity { r#loop: Some(it), .. }) => ran(it, turn, &texts, goes_on, tx.now),
         (Some(ActivityKind::Goal), Activity { goal: Some(goal), .. })
@@ -371,6 +379,7 @@ mod tests {
             course: Course { iterations, ..begun() },
             dismissed: false,
             blocked: false,
+            retired: false,
         });
         let new = NewLoop { prompt: "look".into(), interval_ms: 1000, max_iterations: None };
         let it = run.map(|at| new_loop(new, Time(at)).unwrap());

@@ -47,9 +47,10 @@ impl Set {
             "#,
             stage.url
         );
-        fs::create_dir_all(folder.path().join("codex")).unwrap();
-        fs::create_dir_all(folder.path().join("tmp")).unwrap();
+        ["codex", "tmp"].iter().for_each(|name| fs::create_dir_all(folder.path().join(name)).unwrap());
         fs::write(folder.path().join("codex/config.toml"), config).unwrap();
+        // The core refuses an account without its login.
+        fs::write(folder.path().join("codex/auth.json"), "{}").unwrap();
         Some(Self { folder, stage })
     }
 

@@ -4,27 +4,31 @@
 //! in the same change as what it wrote, so the next core goes on from the very byte where this one stopped.
 
 mod measured;
+mod memory;
+mod named;
 mod writing;
 
 use super::{
     alone,
     ends::{End, count, end, give_back},
-    last_begun, live, tell,
+    last_begun, live,
+    resume::lose_session,
+    tell,
 };
 use crate::{
     asks, background,
     error::Result,
     files::place,
     hooks, limits, processes,
-    providers::{models, pi},
+    providers::models,
     store::{Document, Row, Tx},
     tasks,
     threads::{self, Slash},
     token,
 };
-use agents::{Ask, Codec, Command, Env, Event, Out, Outcome, Protocol, Reply, Session};
+use agents::{Ask, Cached, Codec, Command, Env, Event, Failure, Out, Outcome, Protocol, Reply, Session};
 use api::{
-    ThreadId, Time, TurnId,
+    AccountId, ThreadId, Time, TurnId,
     accounts::Account,
     branches::Checkpoint,
     close,
@@ -33,6 +37,7 @@ use api::{
     turns::{Turn, Usage},
 };
 use host::ChildId;
+use named::Early;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{mem::take, path::Path};
@@ -48,6 +53,9 @@ pub struct Run {
     #[serde(default)]
     pub token: String,
     pub protocol: Protocol,
+    /// The one it speaks for: that of its turn, or before any the one its conversation is on.
+    #[serde(default)]
+    pub account: Option<AccountId>,
     /// What it was started with, except for the conversation it resumed. A prompt that wants the same can use it.
     pub session: Session,
     /// The hash of the variables it was started with, which can hold a key.
@@ -81,9 +89,15 @@ pub struct Run {
     context: Option<Context>,
     /// The context its conversation shows.
     context_shown: u64,
+    /// When its provider last read or wrote its prompt cache in this turn, and for how long that keeps it, if it said so.
+    #[serde(default)]
+    cached: Option<(Time, Option<Cached>)>,
     /// What it is busy with, and since when.
     phase: Option<(Phase, Option<String>, Time)>,
     resume_at: Option<String>,
+    /// What it said of itself before anybody asked it something.
+    #[serde(default)]
+    early: Early,
     /// The last call that ended while no other ran, as the clients name it: this is when an agent takes what is added to
     /// its turn. The next call can have begun since.
     #[serde(skip)]
@@ -112,19 +126,20 @@ impl Row for Run {
 impl Run {
     pub fn new(
         thread: &Thread,
+        generation: u64,
         child: ChildId,
         token: String,
-        protocol: Protocol,
-        session: Session,
-        env: &Env,
+        (protocol, session, env): (Protocol, Session, &Env),
         codec: Value,
     ) -> Self {
+        let context = thread.context.clone().filter(|_| generation == thread.session_generation);
         Self {
             thread: thread.id,
             child,
-            generation: thread.session_generation,
+            generation,
             token,
             protocol,
+            account: Some(thread.account_id),
             session: lasting(session),
             env: hash(env),
             codec,
@@ -141,10 +156,12 @@ impl Run {
             writing: None,
             usage: None,
             last: None,
-            context: thread.context.clone(),
-            context_shown: thread.context.as_ref().map_or(0, |context| context.tokens),
+            context_shown: context.as_ref().map_or(0, |context| context.tokens),
+            context,
+            cached: None,
             phase: None,
             resume_at: None,
+            early: Early::default(),
         }
     }
 
@@ -171,10 +188,14 @@ impl Run {
     pub fn apply(&mut self, tx: &mut Tx, event: Event) -> Result<()> {
         let thread_id = self.thread;
         match (event, self.turn) {
+            (Event::Session { id, .. }, None) if tx.get::<Thread>(thread_id)?.session_id.is_none() => {
+                self.early.session = Some(id);
+                Ok(())
+            }
             (Event::Session { id, resume_at }, _) => self.name(tx, id, resume_at),
-            (Event::Wrote(file), _) => {
-                let id = tx.get::<Thread>(thread_id)?.session_id;
-                self.resume_at = pi::last_entry(&self.session, id.as_deref(), &file);
+            (Event::Wrote(file), _) => self.wrote(tx, &file),
+            (Event::Model(model), None) => {
+                self.early.model = Some(model);
                 Ok(())
             }
             (Event::Commands(commands), _) => {
@@ -205,6 +226,14 @@ impl Run {
             (Event::Late(usage), _) => self.last.map_or(Ok(()), |turn| count(tx, turn, Some(usage)).map(drop)),
             (Event::Context { tokens, window, breakdown }, _) => self.measured(tx, tokens, window, breakdown),
             (Event::Billed(sum), _) => self.billed(tx, sum),
+            (Event::Models(offered), _) => {
+                let account = self.its_account(tx)?;
+                account.map_or(Ok(()), |account| models::heard(tx, &account, offered, self.session.model.as_deref()))
+            }
+            (Event::Limits(used), _) => {
+                let account = self.its_account(tx)?;
+                account.map_or(Ok(()), |account| limits::heard(tx, account.id, used))
+            }
             // Between two turns there is no message to say the rest in.
             (_, None) => Ok(()),
             (Event::Text(text), _) => {
@@ -247,35 +276,16 @@ impl Run {
             (Event::Effort(effort), Some(turn)) => live::took(self, tx, turn, |session| session.effort = effort),
             (Event::Speed(speed), Some(turn)) => live::took(self, tx, turn, |session| session.speed = speed),
             (Event::Question { text, options }, _) => asks::mention(tx, thread_id, text, options),
+            (Event::Cached(life), _) => self.caches(tx.now, life),
             (Event::Model(model), Some(turn)) => {
                 tx.edit(turn, |turn: &mut Turn| turn.execution.effective_model = Some(model)).map(drop)
-            }
-            (Event::Models(offered), Some(turn)) => {
-                let execution = tx.get::<Turn>(turn)?.execution;
-                let account = tx.get::<Account>(execution.account_id)?;
-                models::heard(tx, &account, offered, execution.model.as_deref())
-            }
-            (Event::Limits(used), Some(turn)) => {
-                let account = tx.get::<Turn>(turn)?.execution.account_id;
-                limits::heard(tx, account, used)
             }
             (Event::Done(outcome), Some(turn)) => self.end(tx, turn, End::Said(outcome)),
         }
     }
 
-    /// The agent says which conversation of its own this is.
-    fn name(&mut self, tx: &mut Tx, id: String, resume_at: Option<String>) -> Result<()> {
-        let thread = tx.get::<Thread>(self.thread)?;
-        if thread.session_generation != self.generation {
-            return Ok(());
-        }
-        self.resume_at = resume_at;
-        if thread.session_id.as_ref() != Some(&id) || thread.session_resume_at.is_some() {
-            tx.edit(self.thread, |thread: &mut Thread| {
-                (thread.session_id, thread.session_resume_at) = (Some(id), None);
-            })?;
-        }
-        Ok(())
+    fn its_account(&self, tx: &Tx) -> Result<Option<Account>> {
+        self.account.map_or(Ok(None), |account| tx.find(account))
     }
 
     /// It wants to change a file, which it may where the conversation is.
@@ -306,18 +316,30 @@ impl Run {
         self.leave_calls(tx)?;
         self.writing = None;
         self.show_context(tx)?;
-        if let Some((entry, session_id)) = self.resume_at.take().zip(tx.get::<Thread>(self.thread)?.session_id) {
+        self.keep_cache(tx)?;
+        let thread = tx.get::<Thread>(self.thread)?;
+        let is_here = thread.session_generation == self.generation;
+        let session = thread.session_id.filter(|_| is_here);
+        if let Some((entry, session_id)) = self.resume_at.take().zip(session) {
             tx.edit(turn, |turn: &mut Turn| turn.checkpoint = Some(Checkpoint { session_id, entry }))?;
         }
+        self.background.iter_mut().for_each(|left| left.checkpoint_turn_id = Some(turn));
         // Whoever hears of this end asks what is left running.
         tx.put(&*self)?;
-        if tx.get::<Thread>(self.thread)?.archived {
+        if thread.archived {
             background::cancel(tx, self.thread, &mut self.background)?;
         }
         // However an agent takes it, one that was told to stop has stopped. It may not have heard of it yet.
         let untold = "SELECT 1 FROM commands WHERE thread = ?1 AND data = '\"Interrupt\"'";
         let is_asked = tx.one::<i64>(untold, [self.thread])?.is_some();
         let starts_over = take(&mut self.starts_over) && !is_asked;
+        if (self.interrupted || is_asked)
+            && !starts_over
+            && is_here
+            && let End::Said(Outcome::Failed { why: Failure::Lost, .. }) = how
+        {
+            lose_session(tx, self.thread)?;
+        }
         let how = match how {
             End::Said(Outcome::Done) => how,
             _ if starts_over => End::StartsOver,

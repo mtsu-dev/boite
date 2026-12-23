@@ -1,19 +1,19 @@
 //! What a person changes of a conversation: its title, and what runs it.
 
-use super::{left, refuse_busy, row, selection};
+use super::{Slash, row, selection};
 use crate::{
     App, context,
     error::{Error, Result},
     moves,
     providers::Provider,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     turns,
 };
 use api::{
     Json,
     accounts::Account,
     agent::Pick,
-    threads::{AfterSwitch, Switch, SwitchParams, Thread, TitleSource, TitleState, UpdateParams},
+    threads::{AfterSwitch, CommandsChanged, Switch, SwitchParams, Thread, TitleSource, TitleState, UpdateParams},
 };
 use serde_json::json;
 use tokio::runtime::Handle;
@@ -56,7 +56,7 @@ pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
     tx.put(&thread)?;
     if has_moved {
         turns::moved(tx, &thread)?;
-        turns::change(tx, &before, &thread)?;
+        turns::chosen(tx, &before, &thread)?;
     }
     let thread = tx.get::<Thread>(thread.id)?;
     row(tx, &thread)
@@ -79,7 +79,6 @@ fn choose(tx: &mut Tx, thread: &mut Thread, asked: &UpdateParams) -> Result<()> 
     }
     let provider = tx.app.providers.get(&account.provider_id)?;
     if is_other {
-        refuse_busy(tx, thread)?;
         go_to(tx, thread, &account, &provider, asked.require_saved_session)?;
     }
     let held = thread.clone();
@@ -106,9 +105,8 @@ fn choose(tx: &mut Tx, thread: &mut Thread, asked: &UpdateParams) -> Result<()> 
 
 /// Leaves the session of the conversation for one on another account.
 fn go_to(tx: &mut Tx, thread: &mut Thread, account: &Account, provider: &Provider, wants_saved: bool) -> Result<()> {
-    let next = (account.id, &*provider.id);
-    if wants_saved && !left::comes_back(tx, thread, next)? {
-        let message = "accountId: its agent can no longer take up what it knew. Look at the switch again.";
+    if wants_saved && !turns::can_come_back(tx, thread, account)? {
+        let message = "the saved session can no longer resume; review the account switch again";
         let data = json!({ "field": "accountId", "expected": "an account with a resumable session" });
         return Err(Error::Because(message.into(), data));
     }
@@ -118,12 +116,16 @@ fn go_to(tx: &mut Tx, thread: &mut Thread, account: &Account, provider: &Provide
         let from = from.map_or_else(|_| thread.provider_id.clone(), |known| known.name.clone());
         thread.context_mode = context::on(provider, thread.context_mode.take(), &from)?;
     }
+    let go_on = turns::moves(tx, thread, account)?;
+    // The next agent says which ones it has.
+    Slash::default().put(tx, thread.id)?;
+    tx.emit(&CommandsChanged { thread_id: thread.id, commands: vec![] });
     turns::review(tx, thread.id);
-    left::switch(tx, thread, next)?;
     if account.provider_id != thread.provider_id {
         thread.model = provider.default_model();
     }
     (thread.account_id, thread.provider_id) = (account.id, account.provider_id.clone());
+    go_on(thread);
     Ok(())
 }
 
@@ -145,7 +147,7 @@ pub(super) fn preview(db: &Db, asked: SwitchParams) -> Result<Switch> {
     let account = db.get::<Account>(asked.account_id)?;
     let session = match () {
         () if thread.account_id == account.id => AfterSwitch::Unchanged,
-        () if left::comes_back(db, &thread, (account.id, &account.provider_id))? => AfterSwitch::Resume,
+        () if turns::can_come_back(db, &thread, &account)? => AfterSwitch::Resume,
         () => AfterSwitch::Fresh,
     };
     Ok(Switch { session })

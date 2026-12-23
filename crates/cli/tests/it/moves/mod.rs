@@ -8,7 +8,7 @@ use crate::{
     group::{AsItIs, join},
 };
 use api::{
-    ThreadId, moves, settings,
+    ThreadId, moves, questions, settings,
     threads::{self, Thread},
     turns,
 };
@@ -297,7 +297,8 @@ async fn a_core_ends_beside_one_that_did_not_change_yet() {
 async fn a_conversation_leaves_once_its_turn_is_over() {
     let (mut near, far, thread) = pair(false, false).await.unwrap();
     let status = |row: &Value| row["machineMove"]["status"].clone();
-    let slow = near.core.prompt(thread.id, "/ask Which color?").await.id;
+    let slow = near.core.prompt(thread.id, "/ask Which color?").await;
+    near.core.hear::<questions::Asked>(|_| true).await;
     leave(&near, &far, thread.id).await;
     assert_eq!(status(&near.row(thread.id).await), "waiting");
     near.core.ask::<moves::Cancel>(json!({ "threadId": thread.id })).await;
@@ -305,12 +306,11 @@ async fn a_conversation_leaves_once_its_turn_is_over() {
 
     // A person who writes in it wants it here.
     leave(&near, &far, thread.id).await;
-    let next = near.core.prompt(thread.id, "And the door?").await.id;
+    near.core.steer(&slow, "And the door?").await;
     assert_eq!(status(&near.row(thread.id).await), Value::Null);
 
     leave(&near, &far, thread.id).await;
-    near.core.ask::<turns::Stop>(json!({ "threadId": thread.id, "expectedTurnId": next })).await;
-    near.core.ask::<turns::Stop>(json!({ "threadId": thread.id, "expectedTurnId": slow })).await;
+    near.core.ask::<turns::Stop>(json!({ "threadId": thread.id, "expectedTurnId": slow.id })).await;
     let moved = near.settled(thread.id).await;
     assert_eq!(moved["status"], "moved", "{moved}");
     // It can be put away like any other.

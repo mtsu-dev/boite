@@ -3,19 +3,23 @@
 //! Every conversation is on the list before the core serves, with the turns that are under way, so nothing looks lost.
 //! What was said in it follows behind with its other turns, or at once when somebody [asks](super::coming) for it. With
 //! the last of its words it goes on where it was: a prompt that waited is sent, a turn that was cut is taken up, a goal,
-//! a workflow or a watch goes on.
+//! a workflow or a watch goes on. What was said in one that is [in the trash](super::trash) stays there.
 //!
-//! Each of these is one change, and the [mark](super::mark) of a conversation says how far it is. So a core that stops
+//! Each of these is one change, and the [mark](super::marks) of a conversation says how far it is. So a core that stops
 //! anywhere goes on from there, and a disk that is full only makes the rest wait.
 
-use super::{DONE, Old, came, mark, moved, rows};
+use super::{
+    Old,
+    marks::{ASLEEP, DONE, OUTLINE, came, mark, moved, without_words},
+    rows,
+    trash::{is_deleted, is_known},
+};
 use crate::{
-    error::{Result, log, refuse},
+    error::{Result, log},
     messages, mochis,
     store::{Db, Tx},
     team, threads, titles, transcripts,
     turns::{self, Arrival},
-    update,
 };
 use api::{
     ThreadId, Time, TurnId,
@@ -29,14 +33,8 @@ use std::{
     time::Duration,
 };
 
-/// The mark of a conversation that is on the list, without what was said in it.
-pub const OUTLINE: Time = Time(0);
 /// How many of them one change writes.
 const OUTLINES: usize = 200;
-/// What the disk keeps free for everything else, whoever asks.
-const ROOM: u64 = 200 << 20;
-/// What it keeps free, or a twentieth of it if that is more, from what nobody waits for.
-const SPARE: u64 = 5 << 30;
 /// How long it rests when it cannot go on by itself.
 const PAUSE: Duration = Duration::from_secs(60);
 /// What was under way is taken up without asking anybody if that Boite ended this recently.
@@ -161,14 +159,12 @@ impl Old {
         let queued = "SELECT json_quote(id) FROM composer_records WHERE section = 'inputs' AND value IS NOT NULL";
         self.rows::<String>(queued, [])?.iter().try_for_each(|id| self.draft("inputs", id))?;
 
-        let left = "SELECT substr(id, 10) FROM documents WHERE id LIKE 'imported:thr%' AND data = '0'";
-        let left = self.app.read(|view| view.all(left, [], |row| row.get(0)))?;
-        let left = left.into_iter().collect::<HashSet<ThreadId>>();
+        let (left, asleep) = self.app.read(|view| without_words(view))?;
         let mut order = ids.into_iter().filter(|id| left.contains(id)).collect::<Vec<_>>();
         // The others stay as they were: those that a person sees first, first.
         order.sort_by_key(|id| !first.contains(id));
-        log!(Info, "import: the words of {} conversations are to come", order.len());
-        self.app.coming.expect(order, first);
+        log!(Info, "import: {} conversations are to come", order.len());
+        self.app.coming.expect(order, first, asleep);
         Ok(())
     }
 
@@ -210,22 +206,15 @@ impl Old {
         Ok(turns)
     }
 
-    /// Brings in what was said in every conversation, on a thread of its own. Says how many came.
+    /// Brings in what was said in every conversation that is not in the trash, on a thread of its own. Says how many
+    /// came.
     pub(super) fn follow(&self) -> Result<usize> {
         let coming = &self.app.coming;
         let (mut brought, mut has_others, mut is_told) = (0, false, false);
         loop {
             let has_spare = self.has_spare();
-            if let Some(id) = coming.next(has_spare) {
-                match self.room().and_then(|()| self.arrive(id)) {
-                    Ok(()) => brought += 1,
-                    Err(error) => {
-                        let why = error.problem().message;
-                        log!("import: it stopped, and tries again in a minute: {:?}", error.into_anyhow());
-                        coming.stop(id, why);
-                        coming.rest(PAUSE);
-                    }
-                }
+            if let Some((id, is_asked)) = coming.next(has_spare) {
+                brought += usize::from(self.take(id, is_asked));
                 continue;
             }
             // Nobody waits for these, so they hold up no conversation.
@@ -242,30 +231,31 @@ impl Old {
         self.app.write(threads::tidy)?;
         let whole = self.whole()?;
         self.app.write(|tx| tx.put_document(DONE, &whole))?;
+        log!(Info, "import: the words of {} conversations in the trash stay in that journal", coming.asleep());
         Ok(brought)
+    }
+
+    /// Brings in one, with its words unless it is in the trash and nobody `is_asked` for it. Says whether they came.
+    /// When nothing can come in, whoever waits is told why.
+    pub(super) fn take(&self, id: ThreadId, is_asked: bool) -> bool {
+        let comes = || {
+            self.room()?;
+            let comes = is_asked || !self.app.read(|view| is_deleted(view, id))?;
+            if comes { self.arrive(id) } else { self.lay_down(id) }.map(|()| comes)
+        };
+        comes().unwrap_or_else(|error| {
+            let why = error.problem().message;
+            log!("import: it stopped, and tries again in a minute: {:?}", error.into_anyhow());
+            self.app.coming.stop(Some(id), why);
+            self.app.coming.rest(PAUSE);
+            false
+        })
     }
 
     /// What was spent in conversations that are gone, and those that were packed. Whether all of it is here.
     fn others(&self) -> bool {
         let done = self.spent().and_then(|()| self.archive());
         done.inspect_err(|error| log!("import: not all is here, and it tries again in a minute: {error:?}")).is_ok()
-    }
-
-    /// Whether the disk has room for what nobody waits for.
-    pub(super) fn has_spare(&self) -> bool {
-        let chosen = update::debug("BOITE_SPARE_DISK").and_then(|bytes| bytes.parse().ok());
-        let spare = |total: u64| chosen.unwrap_or(SPARE.max(total / 20));
-        host::room(&self.app.dir).is_none_or(|(free, total)| free >= spare(total))
-    }
-
-    fn room(&self) -> Result<()> {
-        if host::room(&self.app.dir).is_some_and(|(free, _)| free < ROOM) {
-            refuse!(
-                "The disk is full, so what was said before in your conversations cannot come in. Free {} MB, and it does.",
-                ROOM >> 20
-            );
-        }
-        Ok(())
     }
 
     /// Brings in what was said in one conversation, unless it is here or on its way, and has it go on.
@@ -313,24 +303,35 @@ impl Old {
         let thread = self.app.read(|view| view.find::<Thread>(id))?;
         let beside = thread.map(|thread| self.what_is_beside(&thread)).transpose()?;
         self.app.write(|tx| {
-            beside.map_or(Ok(()), |beside| beside.take_over(tx, id))?;
+            if is_known(tx, id)? {
+                beside.map_or(Ok(()), |beside| beside.take_over(tx, id))?;
+            }
             self.came_in(tx, id, turns)
         })
     }
 
-    /// The change that has the last of a conversation. One that is in the trash has nothing to go on with.
-    fn came_in(&self, tx: &mut Tx, id: ThreadId, turns: &[Turn]) -> Result<()> {
+    /// Writes the turns of conversations, but for those that are here already.
+    pub(super) fn turns_in(&self, tx: &mut Tx, turns: &[Turn]) -> Result<()> {
         for turn in turns {
-            if tx.find::<Turn>(turn.id)?.is_some() {
-                // It is under way, and came with the row.
-            } else if turn.finished_at.is_none() && tx.find::<Thread>(turn.thread_id)?.is_none() {
+            // One that is under way came with the row. What one used that is forgotten is counted already.
+            if tx.find::<Turn>(turn.id)?.is_some() || !is_known(tx, turn.thread_id)? {
+                continue;
+            }
+            if turn.finished_at.is_none() && tx.find::<Thread>(turn.thread_id)?.is_none() {
                 let finished_at = turn.started_at.or(Some(turn.queued_at));
                 tx.put(&Turn { status: TurnStatus::Stopped, finished_at, ..turn.clone() })?;
             } else {
                 tx.put(turn)?;
             }
         }
-        let (thread, now) = (tx.find::<Thread>(id)?, tx.now);
+        Ok(())
+    }
+
+    /// The change that has the last of a conversation. One that is in the trash, or just was, has nothing to go on with.
+    fn came_in(&self, tx: &mut Tx, id: ThreadId, turns: &[Turn]) -> Result<()> {
+        self.turns_in(tx, turns)?;
+        let (now, was_asleep) = (tx.now, came(tx, id)? == Some(ASLEEP));
+        let thread = tx.find::<Thread>(id)?.filter(|_| !was_asleep);
         tx.put_document(&mark(id), &thread.as_ref().map_or(now, |thread| thread.updated_at))?;
         if thread.is_none_or(|thread| thread.archived) {
             return turns::lost(tx, id, turns::UPDATED, turns::Again::IfAsked);
@@ -379,11 +380,11 @@ fn is_next(db: &Db, id: ThreadId, there: Time, is_deleted: bool) -> Result<bool>
     let trash = "SELECT data ->> 'updatedAt', at FROM trash WHERE id = ?1";
     let trash = db.all(trash, [id], |row| Ok((row.get::<_, Time>(0)?, row.get::<_, Time>(1)?)))?.pop();
     let (here, is_untouched) = match (moved(db, id)?, trash) {
-        // One that came in the trash has the time at which it did.
-        (Some(here), _) => (here, came == here),
-        (None, Some((here, deleted))) => (here, deleted <= came),
+        // One that came in the trash has the time at which it did, or is still asleep.
+        (Some(here), _) => (here, came == here || came == OUTLINE),
+        (None, Some((here, deleted))) => (here, deleted <= came || came <= ASLEEP),
         // It was erased here.
         (None, None) => return Ok(false),
     };
-    Ok((came == OUTLINE || is_untouched) && (here < there || is_deleted != trash.is_some()))
+    Ok(is_untouched && (here < there || is_deleted != trash.is_some()))
 }

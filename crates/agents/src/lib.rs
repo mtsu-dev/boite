@@ -9,6 +9,7 @@
 //! share [`rpc`].
 
 pub mod acp;
+mod cache;
 pub mod claude;
 pub mod codex;
 mod command;
@@ -28,7 +29,7 @@ mod writing;
 use api::threads::PermissionMode;
 pub use command::{Attachment, Command, Prompt, Reply};
 pub use deeds::describe;
-pub use event::{About, Ask, Background, Event, Failure, Out, Outcome, PartEvent};
+pub use event::{About, Ask, Background, Cached, Event, Failure, Out, Outcome, PartEvent};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use session::{Bridge, Compaction, Env, Launch, Server, Session, TOKEN};
@@ -145,6 +146,14 @@ impl Protocol {
     /// The sounds it passes on to a model that listens, by the ends of their names.
     pub fn sounds(self) -> &'static [&'static str] {
         if self == Self::Codex { &codex::SOUNDS } else { &[] }
+    }
+
+    /// Whether it opens a conversation before anybody asks something in it.
+    pub fn starts_ahead(self) -> bool {
+        match self {
+            Self::Acp | Self::Claude | Self::Codex | Self::Dsh | Self::Muse | Self::Pi => true,
+            Self::Echo => false,
+        }
     }
 
     /// Whether a session has a place for [instructions](Session::instructions). They go before a prompt otherwise.

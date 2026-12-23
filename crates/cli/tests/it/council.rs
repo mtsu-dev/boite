@@ -128,6 +128,7 @@ async fn an_agent_asks_several_models_and_reads_their_answers_and_scores_at_once
     let twice = core.ask::<Write>(json!({ "councilId": council.id, "text": note, "id": "cpo_1" })).await;
     assert_eq!((post.to.as_deref(), post.round, post.seq), (Some("p2"), 2, twice.seq));
     let typed = format!("/run boite delegate council again {} Renamed all. --send-changes", council.id);
+    core.rests(id).await;
     core.prompt(id, &typed).await;
     let (council, letter) = told(&mut core, &council, 2).await;
     holds(&letter, &["Rounds: 2", "| SMALL (Score:8/10) | 8/10 | 8/10 |"]);
@@ -147,6 +148,7 @@ async fn an_agent_asks_several_models_and_reads_their_answers_and_scores_at_once
         "list" => "/run boite delegate list".into(),
         line => format!("/run boite delegate {line} {}", council.id),
     });
+    core.rests(id).await;
     core.turn(id, &lines.join("\n")).await;
     holds(
         &core.last_words(id).await,

@@ -1,3 +1,4 @@
+mod cached;
 mod levels;
 mod waits;
 use super::*;
@@ -342,10 +343,8 @@ fn a_summary_says_how_much_is_left() {
     assert!(!talk.pi.hears());
     let (events, orders) = talk.does("compact", json!({ "tokensBefore": 900, "estimatedTokensAfter": 90 }));
     let Part::Compaction { trigger, pre_tokens, background, .. } = part(&events[0]) else { panic!("{events:?}") };
-    assert_eq!(
-        (trigger, pre_tokens, background, &*orders[0]),
-        (&Trigger::Manual, &Some(900), &None, "get_session_stats")
-    );
+    assert_eq!((trigger, pre_tokens, background), (&Trigger::Manual, &Some(900), &None));
+    assert_eq!(orders, ["get_session_stats"]);
     talk.does("get_session_stats", json!({}));
 
     talk.tell(Command::Compact);

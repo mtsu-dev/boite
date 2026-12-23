@@ -5,19 +5,20 @@
 //! `/ask <question>` waits for an answer, `/allow <command>` for a permission, `/slow <ms>` goes word by word with that
 //! pause between two, `/think <text>` thinks aloud, `/tasks <one>; <two>` lists what is to be done, the first of it
 //! done, `/suggest <text>` says what could be asked next, `/context <tokens>` how full its window is, `/used <percent>`
-//! how much of its plan is used, `/wake <seconds> <prompt>` asks to be woken, `/told <text>` says what it was started
-//! with before the text, `/run <command>` says what that command prints, and `/shell <line>` what a shell makes of that
-//! line. With `/say <text>` the rest is not repeated: the last such text is the answer. A prompt that begins with
-//! `/shout ` is said in capitals.
+//! how much of its plan is used, `/cached <seconds>` for how long its provider keeps the turn, `/wake <seconds>
+//! <prompt>` asks to be woken, `/told <text>` says what it was started with before the text, `/run <command>` says what
+//! that command prints, and `/shell <line>` what a shell makes of that line. With `/say <text>` the rest is not
+//! repeated: the last such text is the answer. A prompt that begins with `/shout ` is said in capitals.
 //!
 //! It takes what is added to its turn, and repeats it once it is done with what it does. `/hear` waits for that. With
-//! `/deaf` it takes it too, and gives it back. With `/alone` it takes nothing.
+//! `/deaf` it takes it too, and gives it back. With `/alone` it takes nothing before
+//! its turn ends, nor other permissions.
 //!
 //! It fails with `/fail <message>`, `/busy <message>`, `/limit <ms until the reset>` or `/signout`, and with `/lose`
 //! for want of the conversation, unless it is told what was said in it before. After its answer, `/leave <ms> <text>`
-//! keeps something running for that long, then says the text in a turn of its own, and `/linger <ms>` takes that long
-//! to leave once its input is closed. It offers the models of `BOITE_ECHO_MODELS`, and pauses for `BOITE_ECHO_PACE`
-//! between words when nobody says `/slow`.
+//! keeps something running for that long, then says the text in a turn of its own. With `/drop <ms> <text>` that fails
+//! and it says nothing, `/quit` ends it, and `/linger <ms>` takes that long to leave once its input is closed. It offers
+//! the models of `BOITE_ECHO_MODELS`, and pauses for `BOITE_ECHO_PACE` between words when nobody says `/slow`.
 //!
 //! A prompt that quotes `"/pass <text>"` as JSON, as those of a pass over the memory of a mochi quote what was said, is
 //! answered with that text. A `~` in it is left out of the answer, which may so quote words that nobody said.
@@ -30,21 +31,24 @@
 
 mod agent;
 mod calls;
+mod lines;
 mod prompt;
 mod shapes;
 mod speech;
 
 pub use agent::run;
 
-use crate::{About, Ask, Attachment, Background, Codec, Command, Event, Failure, Launch, Out, Outcome, Reply, Session};
+use crate::{
+    About, Ask, Attachment, Background, Cached, Codec, Command, Event, Failure, Launch, Out, Outcome, Reply, Session,
+    cache,
+};
 use api::{
     accounts::{Limits, Window},
-    messages::{Part, Tool, Trigger},
-    providers::Model,
-    questions::QuestionOption,
-    threads::{self, BackgroundKind, BackgroundState, PermissionMode, Task},
+    messages::{Part, Trigger},
+    threads::{BackgroundKind, BackgroundState, PermissionMode},
     turns::Usage,
 };
+use lines::{Input, Output};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -53,107 +57,12 @@ use std::path::Path;
 const BARE: &str = "BOITE_ECHO_BARE";
 /// The instructions it is started with.
 const TOLD: &str = "BOITE_ECHO_TOLD";
+/// The one thing it can leave running.
+const LEFT: &str = "echo-left";
 /// The name of the conversation it goes on with.
 const SESSION: &str = "BOITE_ECHO_SESSION";
 /// Set for a mochi, whose first prompts are long: it says a text in fewer pieces.
 const MOCHI: &str = "BOITE_ECHO_MOCHI";
-
-/// What the core writes to it.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Input {
-    /// The line it says of the images of the next prompt.
-    See(String),
-    Prompt(String),
-    /// More for the turn that runs, and the message it is from.
-    Add {
-        text: String,
-        message: Option<i64>,
-    },
-    /// Nothing when the question was skipped.
-    Answer(Option<String>),
-    Interrupt,
-    Compact,
-}
-
-/// What it writes back.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Output {
-    Session(String),
-    Models(Vec<Model>),
-    Commands(Vec<threads::Command>),
-    Text(String),
-    Thinking(String),
-    Tool(Box<Tool>),
-    /// More of the input of a call, or of its output.
-    Typed {
-        id: String,
-        text: String,
-    },
-    Printed {
-        id: String,
-        text: String,
-    },
-    Ask {
-        id: String,
-        text: String,
-        options: Vec<QuestionOption>,
-        /// Whether only its options answer it.
-        #[serde(default)]
-        closed: bool,
-        #[serde(default)]
-        multiple: bool,
-    },
-    Allow {
-        id: String,
-        tool: String,
-        input: Value,
-        description: Option<String>,
-    },
-    Tasks(Vec<Task>),
-    Suggest(String),
-    Context(u64),
-    /// How much of its plan is used, in percent.
-    Used(f64),
-    Notice(String),
-    /// Nothing after when it will only know with its next request.
-    Compacted {
-        before: Option<u64>,
-        after: Option<u64>,
-        /// Whether the person asked for it.
-        #[serde(default)]
-        asked: bool,
-    },
-    /// What runs beside its turns.
-    Left(Option<String>),
-    /// The same, each with what it is.
-    Beside(Vec<Background>),
-    /// How one of them ended.
-    Over {
-        id: String,
-        state: BackgroundState,
-    },
-    /// It starts a turn by itself.
-    Begin(String),
-    /// This message came after its turn.
-    Untold(i64),
-    /// The words it said in a turn that does not reach its end.
-    Spent(u64),
-    /// What the turn used, where words do not stand for tokens.
-    Cost(Usage),
-    /// It takes what is added to this turn.
-    Hears,
-    Failed(String),
-    Busy(String),
-    Limit(i64),
-    Lost,
-    SignedOut,
-    Stopped,
-    Done {
-        words: u64,
-    },
-}
 
 pub fn launch(session: &Session) -> Launch {
     // From a point in it on, it goes on with a copy, which has a name of its own.
@@ -191,6 +100,9 @@ pub struct Echo {
     /// It does what it wants without asking.
     #[serde(default)]
     trusted: bool,
+    /// How long the cache of this turn lives, when its prompt says it.
+    #[serde(default)]
+    cached: Option<u32>,
 }
 
 const WINDOW: Option<u64> = Some(2000);
@@ -236,6 +148,10 @@ impl Codec for Echo {
             Output::Tasks(tasks) => Event::Tasks(tasks),
             Output::Suggest(text) => Event::Suggestion(text),
             Output::Context(tokens) => Event::Context { tokens, window: WINDOW, breakdown: None },
+            Output::Cached(seconds) => {
+                self.cached = Some(seconds);
+                return;
+            }
             Output::Used(used_percent) => {
                 let window = Window {
                     id: "session".into(),
@@ -258,7 +174,7 @@ impl Codec for Echo {
             Output::Left(work) => Event::Background(
                 work.into_iter()
                     .map(|description| Background {
-                        id: "echo-left".into(),
+                        id: LEFT.into(),
                         kind: BackgroundKind::Shell,
                         description,
                         tool_id: None,
@@ -267,6 +183,7 @@ impl Codec for Echo {
             ),
             Output::Beside(tasks) => Event::Background(tasks),
             Output::Over { id, state } => Event::Over { id, state },
+            Output::Dropped => Event::Over { id: LEFT.into(), state: BackgroundState::Error },
             Output::Begin(text) => Event::Begin { text, label: None },
             Output::Untold(message) => Event::Untold(message),
             Output::Spent(words) => self.usage(words),
@@ -292,6 +209,8 @@ impl Codec for Echo {
                 if !self.counted {
                     out.event(self.usage(words));
                 }
+                let seconds = self.cached.take().unwrap_or(cache::ANTHROPIC.seconds);
+                out.event(Event::Cached(Some(Cached { seconds, ..cache::ANTHROPIC })));
                 Event::Done(Outcome::Done)
             }
         };
@@ -345,13 +264,14 @@ impl Codec for Echo {
     }
 
     fn retune(&mut self, _: &Session, to: &Session, out: &mut Out) {
-        out.event(Event::Effort(to.effort.clone()));
-        out.event(Event::Speed(to.speed.clone()));
+        if self.hears {
+            out.events.extend([Event::Effort(to.effort.clone()), Event::Speed(to.speed.clone())]);
+        }
     }
 
     fn allow(&mut self, mode: PermissionMode, _: &mut Out) -> bool {
-        self.trusted = trusts(mode);
-        true
+        self.trusted = if self.hears { trusts(mode) } else { self.trusted };
+        self.hears
     }
 
     fn steers(&self) -> bool {
@@ -393,7 +313,8 @@ mod tests {
         echo.line(r#"{"done":{"words":2}}"#, &mut out);
         let usage = Usage { input_tokens: 2, output_tokens: 2, ..Usage::default() };
         let point = Event::Session { id: String::new(), resume_at: Some("turn-1".into()) };
-        let said = [Event::Text("one ".into()), point, Event::Usage(usage), Event::Done(Outcome::Done)];
+        let cached = Event::Cached(Some(cache::ANTHROPIC));
+        let said = [Event::Text("one ".into()), point, Event::Usage(usage), cached, Event::Done(Outcome::Done)];
         assert_eq!(out.events, said);
     }
 }

@@ -279,6 +279,8 @@ async fn an_agent_leads_its_team_from_a_terminal() {
         "delegate profiles",
         "delegate wait x",
     ];
+    // The question of its child, which it is told of once it is done.
+    core.hear::<Finished>(|event| event.0.thread_id == parent).await;
     let said = core.answer(parent, &alone(&lines)).await;
     for expected in [
         "\nIt goes on with that answer.\nstate: result_available\ntimed out: no\n",

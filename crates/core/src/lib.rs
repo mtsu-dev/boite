@@ -117,7 +117,7 @@ use error::{Error, Result};
 use find::Names;
 use host::{Host, Status};
 use hub::Hub;
-use import::{Coming, Import, Old};
+use import::{Coming, Import};
 use keys::Keys;
 use parking_lot::Mutex;
 use prices::Prices;
@@ -182,6 +182,8 @@ pub struct App {
     pools: gateway::quotas::Asking,
     desktop: Mutex<Desktop>,
     sessions: Mutex<Sessions>,
+    /// The conversations on a screen, whose agents are [ready](turns::show).
+    ahead: Mutex<turns::Ahead>,
     tickets: Mutex<Tickets>,
     designs: designs::Designs,
     panel_apps: panel_apps::Live,
@@ -282,6 +284,7 @@ impl App {
             missed: Mutex::default(),
             desktop: Mutex::default(),
             sessions: Mutex::default(),
+            ahead: Mutex::default(),
             tickets: Mutex::default(),
             hooks: hooks::Ledger::default(),
             limits: limits::Asking::default(),
@@ -332,7 +335,7 @@ impl App {
         mcp::start(self)?;
         speech::open(self);
         // Its accounts first: an agent that has one needs no other.
-        let old = import.map(|import| Old::open(self, import)).transpose()?.flatten();
+        let old = import::open(self, import)?;
         providers::reload(self)?;
         accounts::start(self)?;
         let survivors = terminals::recover(self, survivors)?;
@@ -362,7 +365,7 @@ impl App {
         panel_apps::start(self);
         mochis::triggers::files::follow(self);
         mochis::mail::start(self)?;
-        old.map_or(Ok(()), Old::start)
+        import::start(self, old)
     }
 }
 

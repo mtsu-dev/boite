@@ -18,7 +18,8 @@ use crate::{
 use agents::Ask;
 use api::{
     MessageId, Time, TurnId,
-    messages::{Channel, Delta, Head, MessageState, Part, Role, Text, Thinking, Tool, ToolStatus},
+    messages::{Channel, Delta, Head, MessageState, Part, Role, Text, Thinking, Tool, ToolStatus, Trigger},
+    turns::Turn,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -299,8 +300,13 @@ impl Run {
 
     pub(super) fn part(&mut self, tx: &mut Tx, mut part: Part) -> Result<()> {
         let place = self.next(tx)?;
+        let turn = self.turn.map_or(Ok(None), |turn| tx.find::<Turn>(turn))?;
         let measured = self.context.as_ref().filter(|context| context.pending.is_none()).map(|context| context.tokens);
-        if let Part::Compaction { pre_tokens, post_tokens, .. } = &mut part {
+        if let Part::Compaction { trigger, pre_tokens, post_tokens, .. } = &mut part {
+            // An agent takes one that the core asks for as asked by a person.
+            if turn.is_some_and(|turn| turn.execution.automatic == Some(true)) {
+                *trigger = Trigger::Auto;
+            }
             *pre_tokens = pre_tokens.or(measured);
             self.shortened(tx, *pre_tokens, *post_tokens)?;
             mochis::compacted(tx, self.thread)?;

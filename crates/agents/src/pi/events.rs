@@ -2,7 +2,7 @@
 
 use super::{Asked, Pi, State, asks::is_past};
 use crate::{
-    Background, Event, Out,
+    Background, Cached, Event, Out, cache,
     read::{list, string, text, words},
 };
 use api::{
@@ -25,6 +25,23 @@ const LAUNCHED: &str = "boite:launch-thinking-level";
 const LEVEL: &str = "boite:model-thinking-level";
 /// What pi says of an agent beside the conversation that is done.
 const REPORT: &str = "subagent-notification";
+
+/// How long the provider keeps what a request left in its prompt cache, when it says so or publishes it.
+fn kept(answer: &Value) -> Option<Cached> {
+    let used = &answer["usage"];
+    match (answer["api"].as_str()?, answer["provider"].as_str()?) {
+        ("anthropic-messages", "anthropic") => {
+            used["cacheWrite"].as_u64().filter(|written| *written > 0)?;
+            let reported = |hour| Cached { seconds: if hour > 0 { 3600 } else { 300 }, most: None, reported: true };
+            // An older pi does not tell the two apart.
+            Some(used["cacheWrite1h"].as_u64().map_or(cache::ANTHROPIC, reported))
+        }
+        ("openai-responses" | "openai-codex-responses", "openai" | "openai-codex") => {
+            cache::openai(answer["model"].as_str()?)
+        }
+        _ => None,
+    }
+}
 
 impl Pi {
     pub(super) fn event(&mut self, told: &Value, out: &mut Out) {
@@ -115,6 +132,10 @@ impl Pi {
         if self.turn.is_shorter && !cut && tokens > 0 {
             self.turn.is_shorter = false;
             out.event(Event::Context { tokens, window: self.model["contextWindow"].as_u64(), breakdown: None });
+        }
+        let kept = kept(message);
+        if kept.is_some() || counts[2] > 0 {
+            out.event(Event::Cached(kept));
         }
         // pi may ask again by itself, so this is not the end yet.
         self.turn.error = (message["stopReason"] == "error")

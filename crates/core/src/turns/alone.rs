@@ -2,7 +2,7 @@
 //! to be [woken](wake), or because a goal or a loop [is not over](go_on_alone).
 
 use super::{
-    active, asked, check, check_images, has_running, new_turn, pump, review, run::Run, running, say, shown_last,
+    active, asked, check, check_images, clock, has_running, new_turn, pump, review, run::Run, running, say, shown_last,
     started, stop,
 };
 use crate::{
@@ -119,12 +119,14 @@ pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     }
     let reader = tx.get::<Thread>(thread)?;
     // One that waits to try again will read them after that.
+    let is_new = clock::is_new(tx, &reader)?;
     if reader.retry.is_none()
         && let Some(Mail { said, letters }) = letters::take(tx, &reader, true)?
     {
         let is_family = letters.iter().any(letters::is_family);
-        let turn =
-            new_turn(&reader, tx.now, Some(if is_family { Operation::Delegation } else { Operation::Coordination }));
+        let operation = if is_family { Operation::Delegation } else { Operation::Coordination };
+        let mut turn = new_turn(&reader, tx.now, Some(operation));
+        turn.execution.opens_request = is_new.then_some(true);
         let message = say(tx, &turn, Role::System, &[Part::Text(said)])?;
         tx.put(&turn)?;
         letters::give(tx, &reader, &letters, message)?;
