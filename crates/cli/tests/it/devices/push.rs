@@ -75,13 +75,19 @@ impl Browser {
 
 /// What the push service is given next, and answers with `status`: the head of the request and its body.
 pub async fn delivery(service: &TcpListener, status: u16) -> (String, Vec<u8>) {
-    let (mut stream, _) = timeout(Duration::from_secs(20), service.accept()).await.expect("it is sent").unwrap();
-    let request = posted(&mut stream).await;
+    let (mut stream, request) = loop {
+        let (mut stream, _) = timeout(Duration::from_secs(20), service.accept()).await.expect("it is sent").unwrap();
+        let request = posted(&mut stream).await;
+        // The core may look something else up meanwhile, which finds nothing here.
+        if request.0.starts_with("POST") {
+            break (stream, request);
+        }
+    };
     stream.write_all(format!("HTTP/1.1 {status} x\r\nContent-Length: 0\r\n\r\n").as_bytes()).await.unwrap();
     request
 }
 
-/// The head of a request that has a body, and that body.
+/// The head of a request, and its body.
 pub async fn posted(stream: &mut TcpStream) -> (String, Vec<u8>) {
     let mut request = vec![];
     loop {
@@ -89,7 +95,12 @@ pub async fn posted(stream: &mut TcpStream) -> (String, Vec<u8>) {
         let Some(head) = request.windows(4).position(|end| end == b"\r\n\r\n") else { continue };
         let body = request[head + 4..].to_vec();
         let head = String::from_utf8(request[..head].to_vec()).unwrap().to_lowercase();
-        let length = head.split("content-length: ").nth(1).unwrap().lines().next().unwrap().parse::<usize>().unwrap();
+        let length = head
+            .split("content-length: ")
+            .nth(1)
+            .map_or("0", |rest| rest.lines().next().unwrap())
+            .parse::<usize>()
+            .unwrap();
         if body.len() == length {
             return (String::from_utf8(request[..request.len() - length].to_vec()).unwrap(), body);
         }

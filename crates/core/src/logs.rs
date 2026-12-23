@@ -252,11 +252,11 @@ impl Log {
         let at_hand: HashSet<_> = self.last.iter().map(|record| &*record.id).collect();
         let is_new = |record: &Record| !at_hand.contains(&*record.id) && is_asked(record);
         if self.last.front().is_none_or(|first| first.line.at + LATE > since) {
-            self.search(of_the_core(), since, limit, &is_new, &mut found);
+            self.search(of_the_core(), since, limit, is_new, &mut found);
         }
         // The app turns the pages of its own log, so its last lines can be newer than any of those.
         let mut of_the_shell = vec![];
-        self.search(numbered("shell", SHELL), since, limit, &is_new, &mut of_the_shell);
+        self.search(numbered("shell", SHELL), since, limit, is_new, &mut of_the_shell);
         found.append(&mut of_the_shell);
         found.sort_by_key(|record| std::cmp::Reverse(record.line.at));
         found.truncate(limit);

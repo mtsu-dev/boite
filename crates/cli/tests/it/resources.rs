@@ -186,7 +186,7 @@ async fn what_an_agent_started_unwatched_is_known_after_it() {
     core.turn(thread.id, &runs(&folder, "work", "", "@ping -n 4 127.0.0.1 >nul")).await;
     // The agent is gone for good: asking shows what was written down, not what still runs.
     core.stop().await;
-    let mut core = Core::start(&folder).await;
+    let core = Core::start(&folder).await;
     let known = core.call::<trace::Get>(trace::GetParams { thread_id: thread.id, limit: None }).await;
     let is_it = |it: &resources::ProcessRecord| it.command_line.as_ref().is_some_and(|it| it.contains("work."));
     assert!(known.iter().any(is_it), "{known:?}");
