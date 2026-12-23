@@ -169,7 +169,7 @@ impl Pi {
         }
         let used = &told["contextUsage"];
         if let Some(tokens) = used["tokens"].as_u64() {
-            out.event(Event::Context { tokens, window: used["contextWindow"].as_u64() });
+            out.event(Event::Context { tokens, window: used["contextWindow"].as_u64(), breakdown: None });
         }
         let outcome = self.outcome();
         if let Some(file) = string(&told["sessionFile"]).filter(|_| outcome == Outcome::Done) {

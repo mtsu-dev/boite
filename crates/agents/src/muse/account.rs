@@ -25,7 +25,7 @@ impl Muse {
         out.event(Event::Usage(self.turn.used));
         // It measures the window itself only when it knows its size.
         if let Some(tokens) = told["totalTokens"].as_u64().filter(|_| self.window.is_none()) {
-            out.event(Event::Context { tokens, window: None });
+            out.event(Event::Context { tokens, window: None, breakdown: None });
         }
     }
 }

@@ -101,7 +101,9 @@ async fn a_turn_shows_what_codex_did() {
     assert_eq!((&*thought.text, &*first.text, &*last.text), ("Let me look.", "I look.", "It says out."));
     assert_eq!((&*call.name, call.status, call.exit_code), ("Bash", ToolStatus::Done, Some(0)));
     assert_eq!(call.output.as_deref(), Some("out\n"));
-    assert_eq!(core.open(thread.id).await["context"]["tokens"], 1250);
+    let context = &core.open(thread.id).await["context"];
+    assert_eq!(context["tokens"], 1250);
+    assert_eq!(context["breakdown"], json!({ "input": 1000, "cache": 200, "output": 50 }), "what a cold cache costs");
     let tools = set.stage.asked()[0]["tools"].to_string();
     assert!(tools.contains("exec_command") && !tools.contains("multi_agent"), "subagents are of Boite: {tools}");
 

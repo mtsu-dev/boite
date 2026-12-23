@@ -98,7 +98,7 @@ fn an_edit_is_written_then_done() {
     let call = Tool { tool_id: "t1".into(), name: "Edit".into(), input: json!({}), ..Tool::default() };
     let begun = Tool { input_text: Some(Some(String::new())), ..call.clone() };
     let text = Event::Input { tool_id: "t1".into(), text: "{\"file".into() };
-    let context = |window| Event::Context { tokens: 1230, window };
+    let context = |window| Event::Context { tokens: 1230, window, breakdown: None };
     let expected = [context(None), Event::Text("I fix.".into()), Event::Tool(Box::new(begun)), text];
     assert_eq!(talk.reads(written.map(stream)), expected);
 

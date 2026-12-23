@@ -5,7 +5,7 @@ use crate::{About, Attachment, Reply};
 use api::{
     messages::{ToolStatus, Trigger},
     questions::QuestionAnswer,
-    threads::PermissionMode,
+    threads::{Breakdown, PermissionMode},
 };
 
 /// A conversation with a dsh that this test plays. It goes through a save before each line, as after a restart.
@@ -160,11 +160,15 @@ fn a_turn_tells_what_it_does_and_where_to_go_on_from() {
     let events = talk.event(&id, "assistant/message", used);
     let Event::Usage(used) = &events[0] else { panic!("{events:?}") };
     assert_eq!((used.input_tokens, used.cache_read_tokens), (82, 24));
-    assert_eq!(events[1], Event::Context { tokens: 60, window: Some(WINDOW) });
+    let breakdown = Some(Breakdown { input: 41, cache: 12, output: 7 });
+    assert_eq!(events[1], Event::Context { tokens: 60, window: Some(WINDOW), breakdown });
     talk.completes(&id);
     let (events, _) = talk.does("session/wait", json!({ "entry": "15", "tokens": 60 }));
     let there = Event::Session { id, resume_at: Some("15".into()) };
-    assert_eq!(events, [Event::Context { tokens: 60, window: Some(WINDOW) }, there, Event::Done(Outcome::Done)]);
+    assert_eq!(
+        events,
+        [Event::Context { tokens: 60, window: Some(WINDOW), breakdown: None }, there, Event::Done(Outcome::Done)]
+    );
 }
 
 #[test]
@@ -298,7 +302,7 @@ fn a_conversation_is_summed_up_when_asked() {
     else {
         panic!("{events:?}")
     };
-    assert_eq!(events[1], Event::Context { tokens: 90, window: Some(WINDOW) });
+    assert_eq!(events[1], Event::Context { tokens: 90, window: Some(WINDOW), breakdown: None });
     talk.completes(&id);
     talk.does("session/wait", json!({ "entry": "1" }));
 

@@ -648,6 +648,11 @@ merges.
   one that a conversation is on, which stays as an older one through later lists.
   A provider file that names models adds to that list; it is the whole of it only
   for an agent that lists nothing itself.
+- A model says which sounds it listens to (`Model::media`), and `drafts.media`
+  answers for the one that a draft is about to go to. Without it a sound is a file.
+- What the context of a conversation is made of (`Context::breakdown`) is kept from
+  an agent that says so: the app warns from it before a prompt that a cold cache
+  makes dear.
 - A list that an agent gives again while it runs (the skills of Codex) counts by
   the order it was asked in: an older answer is dropped, and a prompt that calls a
   skill waits for the last one.
@@ -662,6 +667,7 @@ merges.
   go on from and copies one up to there (`core/src/providers/pi.rs`). An order of
   pi comes back with its number, and a run is over at `agent_settled`, never
   before. An extension can take a prompt for itself, and then there is no run.
+  A level that pi chose by itself is not told of as a choice of the person.
 - DeepSeek Harness has one model, which the core asks in its place
   (`gateway/dsh.rs`): the agent holds no key, and an answer that the plan did not
   pay for ends its process. It starts only behind a fence of the system

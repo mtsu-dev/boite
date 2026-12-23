@@ -234,6 +234,17 @@ pub struct Context {
     /// What the conversation had used by then, as the agent counts it. A reading with the same count is an old one.
     #[serde(default, skip_serializing_if = "none")]
     pub billed: Option<u64>,
+    /// What `tokens` is made of, from an agent that says so. A conversation whose cache is cold costs more to go on with.
+    #[serde(default, skip_serializing_if = "none")]
+    pub breakdown: Option<Breakdown>,
+}
+
+/// The last request of an agent: what it read anew, what it had read before, and what it wrote.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Breakdown {
+    pub input: u64,
+    pub cache: u64,
+    pub output: u64,
 }
 
 /// What the processes of a conversation use.

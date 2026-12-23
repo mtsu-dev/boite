@@ -32,7 +32,7 @@ impl Muse {
             "session/contextUsage" => {
                 self.window = params["windowTokens"].as_u64();
                 let tokens = params["usedTokens"].as_u64().unwrap_or_default();
-                out.event(Event::Context { tokens, window: self.window });
+                out.event(Event::Context { tokens, window: self.window, breakdown: None });
             }
             "session/closed" => {
                 let reason = string(&params["reason"]).unwrap_or_else(|| "no reason given".into());

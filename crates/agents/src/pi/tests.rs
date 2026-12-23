@@ -160,7 +160,7 @@ fn a_turn_is_over_when_pi_has_settled_and_counted() {
     assert_eq!(talk.hear(settled()).1, ["get_session_stats"]);
     let stats = json!({ "contextUsage": { "tokens": 19, "contextWindow": 1000 }, "sessionFile": "/kept/t/1_n.jsonl" });
     let expected = [
-        Event::Context { tokens: 19, window: Some(1000) },
+        Event::Context { tokens: 19, window: Some(1000), breakdown: None },
         Event::Wrote("/kept/t/1_n.jsonl".into()),
         Event::Done(Outcome::Done),
     ];
@@ -360,7 +360,7 @@ fn a_summary_says_how_much_is_left() {
     let Part::Compaction { background: Some(true), .. } = part(&events[0]) else { panic!("{events:?}") };
     let answer = json!({ "role": "assistant", "usage": { "input": 80, "output": 5 }, "stopReason": "stop" });
     let (events, _) = talk.hear(json!({ "type": "message_end", "message": answer }));
-    assert_eq!(events.last(), Some(&Event::Context { tokens: 85, window: Some(1000) }));
+    assert_eq!(events.last(), Some(&Event::Context { tokens: 85, window: Some(1000), breakdown: None }));
 }
 
 #[test]

@@ -114,7 +114,7 @@ impl Pi {
         let tokens = counts.iter().sum();
         if self.turn.is_shorter && !cut && tokens > 0 {
             self.turn.is_shorter = false;
-            out.event(Event::Context { tokens, window: self.model["contextWindow"].as_u64() });
+            out.event(Event::Context { tokens, window: self.model["contextWindow"].as_u64(), breakdown: None });
         }
         // pi may ask again by itself, so this is not the end yet.
         self.turn.error = (message["stopReason"] == "error")

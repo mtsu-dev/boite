@@ -135,7 +135,7 @@ impl Claude {
 
     fn fills(&mut self, tokens: u64, out: &mut Out) {
         self.tokens = tokens;
-        out.event(Event::Context { tokens, window: self.window });
+        out.event(Event::Context { tokens, window: self.window, breakdown: None });
     }
 
     fn runs_beside(&mut self, tasks: &Value, out: &mut Out) {

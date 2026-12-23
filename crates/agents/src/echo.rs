@@ -235,7 +235,7 @@ impl Codec for Echo {
             }
             Output::Tasks(tasks) => Event::Tasks(tasks),
             Output::Suggest(text) => Event::Suggestion(text),
-            Output::Context(tokens) => Event::Context { tokens, window: WINDOW },
+            Output::Context(tokens) => Event::Context { tokens, window: WINDOW, breakdown: None },
             Output::Used(used_percent) => {
                 let window = Window {
                     id: "session".into(),
@@ -248,18 +248,12 @@ impl Codec for Echo {
                 Event::Limits(Limits { windows: vec![window], ..Limits::default() })
             }
             Output::Notice(message) => Event::part(Part::Error { message }),
-            Output::Compacted { before, after, asked } => {
-                if let Some(tokens) = after {
-                    out.event(Event::Context { tokens, window: WINDOW });
+            Output::Compacted { before: pre_tokens, after: post_tokens, asked } => {
+                if let Some(tokens) = post_tokens {
+                    out.event(Event::Context { tokens, window: WINDOW, breakdown: None });
                 }
                 let trigger = if asked { Trigger::Manual } else { Trigger::Auto };
-                Event::part(Part::Compaction {
-                    trigger,
-                    pre_tokens: before,
-                    post_tokens: after,
-                    summary: None,
-                    background: None,
-                })
+                Event::part(Part::Compaction { trigger, pre_tokens, post_tokens, summary: None, background: None })
             }
             Output::Left(work) => Event::Background(
                 work.into_iter()

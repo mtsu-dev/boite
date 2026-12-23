@@ -8,7 +8,7 @@ use crate::{
 use api::{
     hooks::{Outcome, Ran},
     messages::{Part, Tool, ToolStatus, Trigger},
-    threads::Phase,
+    threads::{Breakdown, Phase},
     turns::Usage,
 };
 use serde_json::{Value, json};
@@ -45,15 +45,21 @@ impl Dsh {
             background: (told["background"] == true).then_some(true),
         }));
         if let Some(tokens) = tokens("after") {
-            out.event(Event::Context { tokens, window: Some(WINDOW) });
+            out.event(Event::Context { tokens, window: Some(WINDOW), breakdown: None });
         }
     }
 
     fn happened(&mut self, kind: &str, data: &Value, out: &mut Out) {
         match kind {
             "assistant/message" => {
-                if let Some(tokens) = self.uses(&data["usage"], out).filter(|tokens| *tokens > 0) {
-                    out.event(Event::Context { tokens, window: Some(WINDOW) });
+                let used = self.uses(&data["usage"], out).filter(|used| used.tokens() > 0);
+                if let Some(used) = used {
+                    let breakdown = Some(Breakdown {
+                        input: used.input_tokens,
+                        cache: used.cache_read_tokens + used.cache_write_tokens,
+                        output: used.output_tokens,
+                    });
+                    out.event(Event::Context { tokens: used.tokens(), window: Some(WINDOW), breakdown });
                 }
             }
             "compaction/summary" => drop(self.uses(&data["usage"], out)),
@@ -74,7 +80,7 @@ impl Dsh {
     }
 
     /// dsh counts each request, and a turn is all of them. Gives what this one has in the window.
-    fn uses(&mut self, used: &Value, out: &mut Out) -> Option<u64> {
+    fn uses(&mut self, used: &Value, out: &mut Out) -> Option<Usage> {
         used.as_object().filter(|used| !used.is_empty())?;
         let count = |name: &str| used[name].as_u64().unwrap_or_default();
         let used = Usage {
@@ -86,7 +92,7 @@ impl Dsh {
         };
         self.turn.used = self.turn.used + used;
         out.event(Event::Usage(self.turn.used));
-        Some(used.tokens())
+        Some(used)
     }
 
     fn calls(&mut self, told: &Value, out: &mut Out) {

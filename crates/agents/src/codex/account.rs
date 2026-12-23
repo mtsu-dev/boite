@@ -7,7 +7,7 @@ use crate::{
 };
 use api::{
     providers::{Choice, Efforts, Media, Model},
-    threads,
+    threads::{self, Breakdown},
     turns::Usage,
 };
 use serde_json::{Value, json};
@@ -47,8 +47,11 @@ impl Codex {
         } else if self.ended.is_some() && self.ended.as_deref() == params["turnId"].as_str() && grown != [0; 4] {
             out.event(Event::Late(used(grown)));
         }
+        let [input, cache, _, output] = last;
+        let is_request = last != Counts::default();
+        let breakdown = is_request.then(|| Breakdown { input: input.saturating_sub(cache), cache, output });
         if let Some(tokens) = self.gauge.take(usage, params["turnId"].as_str()) {
-            out.event(Event::Context { tokens, window: usage["modelContextWindow"].as_u64() });
+            out.event(Event::Context { tokens, window: usage["modelContextWindow"].as_u64(), breakdown });
         }
     }
 

@@ -7,7 +7,7 @@ use api::{
     messages::{Part, Tool},
     providers::Model,
     questions::QuestionOption,
-    threads::{self, BackgroundKind, BackgroundState, Phase},
+    threads::{self, BackgroundKind, BackgroundState, Breakdown, Phase},
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
@@ -110,6 +110,7 @@ pub enum Event {
     Context {
         tokens: u64,
         window: Option<u64>,
+        breakdown: Option<Breakdown>,
     },
     /// What the conversation has used, said while nothing tells how full its window is: the next process knows an old
     /// count by it.

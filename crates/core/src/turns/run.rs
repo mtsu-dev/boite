@@ -28,7 +28,7 @@ use api::{
     branches::Checkpoint,
     close,
     messages::ToolStatus,
-    threads::{BackgroundRecord, CommandsChanged, Context, Phase, Progress, ProgressChanged, Thread},
+    threads::{BackgroundRecord, Breakdown, CommandsChanged, Context, Phase, Progress, ProgressChanged, Thread},
     turns::{Turn, Usage},
 };
 use host::ChildId;
@@ -202,7 +202,7 @@ impl Run {
             }
             (Event::Hook(ran), _) => hooks::ran(tx, thread_id, ran),
             (Event::Late(usage), _) => self.last.map_or(Ok(()), |turn| count(tx, turn, Some(usage)).map(drop)),
-            (Event::Context { tokens, window }, _) => self.measured(tx, tokens, window),
+            (Event::Context { tokens, window, breakdown }, _) => self.measured(tx, tokens, window, breakdown),
             (Event::Billed(sum), _) => {
                 let Some(context) = self.context.as_mut().filter(|context| context.pending.is_some()) else {
                     return Ok(());
@@ -304,9 +304,14 @@ impl Run {
     }
 
     /// How full the window is, as the agent says. One that says no window means the one it had.
-    fn measured(&mut self, tx: &mut Tx, tokens: u64, window: Option<u64>) -> Result<()> {
-        let window = window.or(self.context.as_ref().and_then(|known| known.window));
-        self.context = Some(Context { tokens, window, at: tx.now, ..Context::default() });
+    fn measured(&mut self, tx: &mut Tx, tokens: u64, window: Option<u64>, breakdown: Option<Breakdown>) -> Result<()> {
+        let known = self.context.take().unwrap_or_default();
+        let window = window.or(known.window);
+        // An agent may say the same size again without it. One that does not add up is of another count.
+        let breakdown = breakdown
+            .filter(|of| (of.input + of.cache + of.output).abs_diff(tokens) <= 1)
+            .or(known.breakdown.filter(|_| known.tokens == tokens));
+        self.context = Some(Context { tokens, window, at: tx.now, breakdown, ..Context::default() });
         // Every answer moves it a little. The row follows by steps that someone could see.
         let moved = tokens.abs_diff(self.context_shown) > window.unwrap_or(200_000) / 100;
         if moved { self.show_context(tx) } else { Ok(()) }
@@ -318,7 +323,8 @@ impl Run {
         let (tokens, before) = (after.unwrap_or_default(), before.or(known.before).filter(|_| after.is_none()));
         let pending = after.is_none().then_some(true);
         self.context_shown = tokens;
-        self.context = Some(Context { tokens, window: known.window, at: tx.now, pending, before, billed: None });
+        self.context =
+            Some(Context { tokens, window: known.window, at: tx.now, pending, before, ..Context::default() });
         tx.edit(self.thread, |thread: &mut Thread| thread.context = self.context.clone()).map(drop)
     }
 

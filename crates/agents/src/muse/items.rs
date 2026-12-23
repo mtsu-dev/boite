@@ -100,7 +100,7 @@ impl Muse {
         self.turn.writing.stop();
         let (pre_tokens, post_tokens) = (item["tokensBefore"].as_u64(), item["tokensAfter"].as_u64());
         if let Some(tokens) = post_tokens {
-            out.event(Event::Context { tokens, window: self.window });
+            out.event(Event::Context { tokens, window: self.window, breakdown: None });
         }
         let (outcome, shown) = match item["outcome"].as_str() {
             Some("noop") => (Outcome::Done, Some(nothing(&item["reason"]))),

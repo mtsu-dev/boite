@@ -184,7 +184,7 @@ fn a_turn_shows_everything_once() {
         ..Usage::default()
     };
     let task = |id: &str, text: &str, status| Task { id: id.into(), text: text.into(), status };
-    let window = Event::Context { tokens: 130, window: None };
+    let window = Event::Context { tokens: 130, window: None, breakdown: None };
     let expected = [
         busy(Phase::Thinking),
         Event::Thinking("Let me look.\n\nSo.".into()),
@@ -308,7 +308,7 @@ fn the_next_prompt_waits_for_a_summary() {
     assert_eq!(methods(&talk.tell(Command::Compact).1), ["session/compact"]);
     assert!(!talk.0.steers());
     let (events, _) = talk.hear([summary("1", "inProgress", ""), summary("1", "completed", "compacted")]);
-    let context = || Event::Context { tokens: 100, window: None };
+    let context = || Event::Context { tokens: 100, window: None, breakdown: None };
     let busy = Event::Progress { phase: Phase::Compacting, detail: None };
     assert_eq!(events, [busy, context(), part(compacted), Event::Done(Outcome::Done)]);
     assert_eq!(talk.hear([summary("1", "completed", "compacted")]).0, [], "once");

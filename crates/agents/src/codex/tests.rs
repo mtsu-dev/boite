@@ -8,7 +8,7 @@ use crate::{About, Ask, Background, Failure, PartEvent, Reply};
 use api::{
     hooks::{Outcome as Came, Ran},
     messages::{Part, Tool, ToolStatus},
-    threads::{BackgroundKind, PermissionMode},
+    threads::{BackgroundKind, Breakdown, PermissionMode},
     turns::Usage,
 };
 
@@ -174,7 +174,8 @@ fn tokens_are_counted_once() {
     };
     let mut talk = Talk::open(Session::default());
     let (events, _) = talk.hear([used(1000, 100, 9)]);
-    assert_eq!(events, [Event::Context { tokens: 101, window: Some(9) }], "what it was before this turn");
+    let breakdown = Some(Breakdown { input: 90, cache: 10, output: 1 });
+    assert_eq!(events, [Event::Context { tokens: 101, window: Some(9), breakdown }], "what it was before this turn");
     talk.tell(prompt("go"));
     talk.hear([notice("turn/started", json!({ "turn": { "id": "u" } }))]);
     let (events, _) = talk.hear([used(1200, 200, 9), used(1200, 200, 9), used(1300, 100, 9)]);
@@ -187,7 +188,7 @@ fn tokens_are_counted_once() {
     let recount = notice("thread/tokenUsage/updated", json!({ "tokenUsage": zeros }));
     let (events, _) = talk.hear([item("item/started"), used(2300, 1000, 9), recount, item("item/completed")]);
     let contexts = events.iter().filter(|event| matches!(event, Event::Context { .. })).collect::<Vec<_>>();
-    assert_eq!(contexts, [&Event::Context { tokens: 40, window: None }]);
+    assert_eq!(contexts, [&Event::Context { tokens: 40, window: None, breakdown: None }]);
     let summary = Part::Compaction {
         trigger: api::messages::Trigger::Auto,
         pre_tokens: Some(101),

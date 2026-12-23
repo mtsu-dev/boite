@@ -256,7 +256,11 @@ impl Acp {
             "usage_update" => {
                 // Some say none after a prompt that failed or was stopped.
                 if let Some(tokens) = update["used"].as_u64().filter(|tokens| *tokens > 0) {
-                    out.event(Event::Context { tokens, window: update["size"].as_u64().filter(|size| *size > 0) });
+                    out.event(Event::Context {
+                        tokens,
+                        window: update["size"].as_u64().filter(|size| *size > 0),
+                        breakdown: None,
+                    });
                 }
             }
             "session_info_update" => self.agent.news(&update["_meta"]).into_iter().for_each(|event| out.event(event)),

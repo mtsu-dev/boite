@@ -285,7 +285,7 @@ impl Dsh {
             None => return self.fail("dsh ended without a turn result".into(), out),
         };
         if let Some(tokens) = told["tokens"].as_u64().filter(|tokens| *tokens > 0) {
-            out.event(Event::Context { tokens, window: Some(WINDOW) });
+            out.event(Event::Context { tokens, window: Some(WINDOW), breakdown: None });
         }
         let entry = string(&told["entry"]).filter(|entry| entry.parse::<u64>().is_ok());
         if entry.is_some() && outcome == Outcome::Done {
