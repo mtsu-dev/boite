@@ -306,6 +306,12 @@ fn a_prompt_makes_way_between_two_calls() {
     talk.command(Command::Answer { ask: "7".into(), reply: Reply::Allow { always: false } });
     assert_eq!(yields(&mut talk), [] as [Value; 0], "what was allowed is about to run");
     talk.says(json!({ "sessionUpdate": "tool_call", "toolCallId": "c", "title": "ls", "status": "completed" }));
+    // What an agent that it started may do is not told of here.
+    let options = json!([{ "optionId": "yes", "kind": "allow_once" }]);
+    let params =
+        json!({ "sessionId": "another", "toolCall": { "toolCallId": "d", "title": "ls" }, "options": options });
+    talk.line(&json!({ "id": 7, "method": "session/request_permission", "params": params }).to_string());
+    talk.command(Command::Answer { ask: "7".into(), reply: Reply::Allow { always: false } });
     assert_eq!(only(&yields(&mut talk)).0, "session/cancel");
     assert_eq!(yields(&mut talk), [] as [Value; 0], "it was asked already");
     assert_eq!(talk.answers(json!({ "stopReason": "end_turn" })).0, [Event::Done(Outcome::Done)], "it was done anyway");
