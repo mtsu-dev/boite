@@ -5,6 +5,7 @@ use crate::{
     error::{Error, Result},
     mochis,
     settings::settings,
+    skills::{self, Reader},
     store::{Db, Document, Tx},
     talk, team, token,
 };
@@ -70,7 +71,7 @@ pub fn instructions(app: &App, db: &Db, thread: &Thread) -> Result<String> {
 fn guide(app: &App, db: &Db, thread: &Thread) -> Result<String> {
     let team = team::guide(db, thread)?.unwrap_or_default();
     if thread.agent_session_id.is_some() {
-        return Ok(mochis::guide(db)? + &team);
+        return Ok(mochis::guide(app, db)? + &team);
     }
     let shared = if mochis::works_in(db, thread)? { String::new() } else { brain::instructions(app, db, thread)? };
     if !brain::guides(db)? {
@@ -79,7 +80,9 @@ fn guide(app: &App, db: &Db, thread: &Thread) -> Result<String> {
     let incidents = if settings(db)?.incidents { INCIDENTS } else { "" };
     let own = if team::is_child(db, thread)? { "" } else { OWN };
     let talk = if talk::config(db, thread.id)?.mode == Mode::Off { "" } else { TALK };
-    Ok([INSTRUCTIONS, own, talk, incidents, &shared, &team].concat())
+    let reader = if team::council(db, thread.id)?.is_some() { Reader::Member } else { Reader::Thread };
+    let skills = skills::told(app, db, reader)? + "\n";
+    Ok([INSTRUCTIONS, own, talk, incidents, &skills, &shared, &team].concat())
 }
 
 /// The instructions that a session was given with a prompt.

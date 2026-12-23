@@ -73,6 +73,7 @@ mod secrets;
 pub mod server;
 mod settings;
 mod shared;
+mod skills;
 mod snapshot;
 mod snooze;
 mod speech;

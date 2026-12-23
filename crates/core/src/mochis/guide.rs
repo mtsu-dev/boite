@@ -1,19 +1,31 @@
 //! How a mochi works in Boite, which it is told beside its prompts whatever its person turned off: the block of its
 //! tools alone goes with the guide of Boite. A person may write each block another way, or empty it.
 
-use crate::{brain, error::Result, settings::settings, store::Db};
+use crate::{
+    App, brain,
+    error::Result,
+    settings::settings,
+    skills::{self, Reader},
+    store::Db,
+};
 
 pub const ALL: &str = include_str!("guide.md");
 /// The names of its blocks, in their order.
 const BLOCKS: [&str; 9] = ["intro", "who", "talk", "alone", "memory", "wakes", "threads", TOOLS, "settings"];
 const TOOLS: &str = "tools";
 
-pub fn guide(db: &Db) -> Result<String> {
+pub fn guide(app: &App, db: &Db) -> Result<String> {
     let (own, has_tools) = (settings(db)?.boite_instructions, brain::guides(db)?);
-    let blocks = BLOCKS.into_iter().zip(ALL.trim_end().split("\n\n"));
-    let told = blocks.filter(|(name, _)| has_tools || *name != TOOLS);
-    let told = told.map(|(name, text)| own.get(&format!("mochi.{name}")).map_or(text, |own| own.trim()));
-    let told: Vec<_> = told.filter(|text| !text.is_empty()).collect();
+    let mut told = vec![];
+    for (name, text) in BLOCKS.into_iter().zip(ALL.trim_end().split("\n\n")) {
+        let text = own.get(&format!("mochi.{name}")).map_or(text, |own| own.trim());
+        told.push(match name {
+            TOOLS if has_tools => format!("{text}\n{}", skills::told(app, db, Reader::Mochi)?).trim().into(),
+            TOOLS => skills::of_mochi(app),
+            _ => text.to_string(),
+        });
+    }
+    told.retain(|text| !text.is_empty());
     Ok(if told.is_empty() { String::new() } else { told.join("\n\n") + "\n" })
 }
 
