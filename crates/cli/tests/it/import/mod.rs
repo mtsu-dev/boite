@@ -192,7 +192,7 @@ async fn all_that_was_said_before_is_here() {
     let link = json!([{ "url": url, "host": "github.com", "repository": "o/r", "number": 7, "title": "", "state": "MERGED",
         "draft": false, "head": "a", "base": "main", "headRepository": "o/r", "checkedAt": 1 }]);
     let card = json!([{ "id": "todo", "projectId": "prj_00000000000000000001", "text": "a card", "status": "open",
-        "threadId": old, "goalThreadId": null, "createdAt": 1, "updatedAt": 1 }]);
+        "threadId": old, "goalThreadId": null, "createdAt": 1, "updatedAt": 1 }, { "id": "older", "done": true }]);
     before.keep(&format!("linked-pull-requests:{old}"), &link);
     let removed = json!({ "path": "/gone", "branch": "b", "branchDeleted": true, "reason": "clean", "removedAt": 1 });
     before.keep(&format!("worktree-removed:{old}"), &removed);

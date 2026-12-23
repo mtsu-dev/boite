@@ -20,6 +20,7 @@ use crate::{
     moves, origin, references,
     router::Routes,
     store::{Tx, View},
+    team,
     turns::{self, REPEATED},
 };
 use api::{
@@ -135,7 +136,7 @@ fn put(tx: &mut Tx, asked: PutParams) -> Result<PutAnswer> {
         queue::drop_sent(tx, &key, &mut value.input)?;
         origin::mark(tx, record.value.as_ref(), value);
         queue::choose(tx, &key, value)?;
-        if queue::is_longer(record.value.as_ref(), value) {
+        if is_longer(record.value.as_ref(), value) {
             stay(tx, &key)?;
         }
     }
@@ -155,6 +156,11 @@ fn put(tx: &mut Tx, asked: PutParams) -> Result<PutAnswer> {
                 queue::leave(tx, thread)?;
             } else if !now {
                 queue::catch_up(tx, thread)?;
+            }
+        }
+        (Section::Inputs, Ok(thread)) if before.as_ref().is_some_and(|before| !before.input.queued.is_empty()) => {
+            if !waits(tx, thread)? {
+                team::unfollowed(tx, thread)?;
             }
         }
         // One that is on its way already has nothing to be told.
@@ -182,6 +188,12 @@ fn stay(tx: &mut Tx, key: &Key) -> Result<()> {
         (Section::Inputs, Ok(thread)) => moves::queued(tx, thread),
         _ => Ok(()),
     }
+}
+
+/// Whether a prompt waits that did not before.
+fn is_longer(before: Option<&Value>, value: &Value) -> bool {
+    let known = |id: &str| before.is_some_and(|before| before.input.queued.iter().any(|item| item.id == id));
+    value.input.queued.iter().any(|item| !known(&item.id))
 }
 
 /// Refuses what could not be kept, or not be sent later.

@@ -9,7 +9,7 @@ mod next;
 mod rewound;
 mod words;
 
-pub use control::{control, controls, set};
+pub use control::{control, controls, set, set_on};
 pub use rewound::{cut, give_back};
 pub use words::{task, told};
 
@@ -32,6 +32,7 @@ use api::{
         Activity, ActivityKind, ActivityTurn, ControlActivity, Course, CourseStatus, Goal, Iteration, IterationStatus,
         Loop, SetActivity,
     },
+    composer::Choice,
     messages::Attachment,
     threads::{BackgroundKind, Thread},
     turns::{Operation, Turn, TurnStatus},
@@ -73,6 +74,14 @@ fn keep(tx: &mut Tx, kind: ActivityKind, thread: ThreadId, with: &[Attachment]) 
         return tx.execute("DELETE FROM documents WHERE id = ?1", [name]).map(drop);
     }
     tx.put_document(&name, &with)
+}
+
+/// What the turns of a goal or a loop run on, if a person wrote it for something else than what its conversation is on.
+fn written_for(kind: ActivityKind, thread: ThreadId) -> String {
+    match kind {
+        ActivityKind::Goal => format!("goal-choice/{thread}"),
+        ActivityKind::Loop => format!("loop-choice/{thread}"),
+    }
 }
 
 /// How far its goal was when it was last set going.
@@ -119,7 +128,8 @@ fn start(tx: &mut Tx, thread: &Thread, mut now: Activity, kind: ActivityKind) ->
     };
     let iteration = now.course(kind).map_or(1, |course| course.iterations + 1);
     let attachments = tx.document::<Vec<Attachment>>(&files(kind, thread.id))?;
-    let turn = match turns::go_on_alone(tx, thread, ActivityTurn { kind, iteration }, said, attachments) {
+    let choice = tx.document::<Option<Choice>>(&written_for(kind, thread.id))?;
+    let turn = match turns::go_on_alone(tx, thread, ActivityTurn { kind, iteration }, said, attachments, choice) {
         Ok(turn) => turn,
         // Its agent is not there any more, or cannot run.
         Err(error) => {
@@ -182,12 +192,30 @@ pub struct Files {
     pub r#loop: Vec<Attachment>,
 }
 
+/// What each was written for.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct Choices {
+    goal: Option<Choice>,
+    r#loop: Option<Choice>,
+}
+
 /// Takes over what a conversation was up to in the core before this one. If there is a reason `why` it waits, it goes on
 /// when a person says so.
-pub fn take_over(tx: &mut Tx, id: ThreadId, mut there: Activity, with: &Files, why: Option<&str>) -> Result<()> {
-    for (kind, files) in [(ActivityKind::Goal, &with.goal), (ActivityKind::Loop, &with.r#loop)] {
+pub fn take_over(
+    tx: &mut Tx,
+    id: ThreadId,
+    mut there: Activity,
+    with: &Files,
+    on: &Choices,
+    why: Option<&str>,
+) -> Result<()> {
+    for (kind, files, choice) in
+        [(ActivityKind::Goal, &with.goal, &on.goal), (ActivityKind::Loop, &with.r#loop, &on.r#loop)]
+    {
         if there.course(kind).is_some() {
             keep(tx, kind, id, files)?;
+            tx.put_document(&written_for(kind, id), choice)?;
         }
     }
     if why.is_some() {

@@ -141,7 +141,11 @@ impl Agent {
                     stdin += &out.stdin;
                 } else if goes_on && codec.steers() {
                     drafts::join(tx, turn_id)?;
-                } else if goes_on && !run.is_calling() && can_be_cut(tx, turn_id)? && drafts::is_due(tx, turn_id)? {
+                } else if goes_on
+                    && !run.is_calling()
+                    && can_be_cut(tx, turn_id)?
+                    && drafts::is_due(tx, turn_id, codec.sees())?
+                {
                     let mut out = Out::default();
                     codec.yields(&mut out);
                     run.yields = run.yields || !out.stdin.is_empty();

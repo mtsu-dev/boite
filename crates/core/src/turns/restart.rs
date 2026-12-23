@@ -14,7 +14,9 @@ use super::{
 use crate::{
     App, background,
     error::{Result, log},
-    goals, import, moves, pulls,
+    goals, import, moves,
+    providers::dsh,
+    pulls,
     store::Tx,
     team,
     timers::{self, Timer},
@@ -81,18 +83,23 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
         if again == Again::IfAsked {
             app.write(|tx| team::cut(tx, thread))?;
         }
-        match run.and_then(|run| Some((survivors.remove(&run.child)?, run))) {
-            Some((status, run)) => {
+        let survivor = run.as_ref().and_then(|run| survivors.remove(&run.child));
+        match (survivor, run) {
+            (Some(status), Some(run)) => {
                 if let Err(error) = Agent::has_servers(app, &run) {
                     log!("{thread}: its MCP servers are not known: {error:?}");
                 }
                 app.sessions.lock().insert(thread, follow(app, thread, Some((run, status))));
             }
             // It had nothing to do. What waits for it starts another.
-            None if idle => app.write(|tx| Run::forget(tx, thread))?,
-            None => {
+            _ if idle => app.write(|tx| Run::forget(tx, thread))?,
+            (_, run) => {
                 let why = "Boite was restarted, and the agent did not survive it.";
-                if let Err(error) = app.write(|tx| lost(tx, thread, why, again)) {
+                let unheard = run.filter(|run| again == Again::AfterCrash && run.read == 0 && !run.interrupted);
+                if let Err(error) = app.write(|tx| match unheard {
+                    Some(run) if begins_again(tx, &run)? => Ok(()),
+                    _ => lost(tx, thread, why, again),
+                }) {
                     log!("{thread}: could not be closed: {error:?}");
                 }
             }
@@ -108,6 +115,17 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
     told.into_iter().for_each(|thread| wake(app, thread));
     held.into_iter().for_each(|(thread, turn)| prepare(app, thread, turn));
     Ok(())
+}
+
+/// Starts another agent for a turn whose own may never have begun: the journal knows one before the host does, and
+/// nobody heard a word of it.
+fn begins_again(tx: &mut Tx, run: &Run) -> Result<bool> {
+    let begins = run.turn.map_or(Ok(false), |turn| resume::start_again(tx, turn))?;
+    if begins {
+        dsh::clear(run);
+        Run::forget(tx, run.thread)?;
+    }
+    Ok(begins)
 }
 
 /// A conversation of the Boite before this one goes on with all that was under way in it, as [after](recover) any other

@@ -7,6 +7,7 @@ use crate::{
     error::{Error, Result},
     files, group,
     router::{Ctx, Routes},
+    settings::experiments,
 };
 use api::{
     Audience, ThreadId, Time,
@@ -66,6 +67,7 @@ pub fn checked(cwd: &Path, surface: Surface) -> Result<Surface> {
             Surface::Browser { url, artifact: None }
         }
         Surface::Design { slug, frame_id } => {
+            experiments::refuse_without("design")?;
             if !slug.iter().chain(&frame_id).all(|name| is_name(name)) {
                 return Err(Error::Invalid("surface.slug: expected the name of a design".into()));
             }

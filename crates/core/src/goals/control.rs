@@ -1,6 +1,6 @@
 //! What a person does with a goal or a loop: sets it, pauses it, has it go on, takes it away.
 
-use super::{KINDS, due, keep, since};
+use super::{KINDS, due, keep, since, written_for};
 use crate::{
     error::{Error, Result, refuse},
     moves,
@@ -14,6 +14,7 @@ use api::{
         Activity, ActivityKind, ActivityTurn, Control, ControlParams, Controls, Course, CourseStatus, Goal, Loop,
         NewGoal, NewLoop, SetActivityParams,
     },
+    composer::Choice,
     threads::Thread,
 };
 
@@ -21,6 +22,11 @@ const DAY: u64 = 24 * 60 * 60 * 1000;
 pub(super) const RETIRED: &str = "Reviewed goals were removed. Remove this goal or start a new /goal.";
 
 pub fn set(tx: &mut Tx, asked: SetActivityParams) -> Result<Activity> {
+    set_on(tx, asked, None)
+}
+
+/// Sets what a person wrote for a `choice` of theirs: all its turns run on that, whatever the conversation is on by then.
+pub fn set_on(tx: &mut Tx, asked: SetActivityParams, choice: Option<&Choice>) -> Result<Activity> {
     let SetActivityParams { thread_id: id, goal, r#loop: repeated, attachments } = asked;
     let thread = tx.get::<Thread>(id)?;
     if thread.archived {
@@ -43,6 +49,7 @@ pub fn set(tx: &mut Tx, asked: SetActivityParams) -> Result<Activity> {
     }
     for ((kind, new), _) in KINDS.into_iter().zip(new).zip(said).filter(|(_, is_said)| *is_said) {
         keep(tx, kind, id, if new { &attachments } else { &[] })?;
+        tx.put_document(&written_for(kind, id), &choice)?;
     }
     save(tx, id, now)?;
     if new.contains(&true) && turns::is_after_error(tx, &thread)? {

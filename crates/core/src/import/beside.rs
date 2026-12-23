@@ -147,6 +147,7 @@ pub struct Beside {
     requests: Vec<(String, TurnId)>,
     activity: Option<Activity>,
     files: goals::Files,
+    choices: goals::Choices,
     config: Option<Config>,
     given: Option<team::Given>,
     /// Its children on other machines, and its parent if that is on one.
@@ -201,6 +202,7 @@ impl Old {
             requests: self.beside(format!("a request of {id}"), REQUESTS, (id, Time::now() - turns::REPEATED))?,
             activity: self.activity(id)?,
             files: self.activity_files(id)?,
+            choices: self.kept("activity-choice", id)?,
             config: self.kept("delegation", id)?,
             given: self.given(id)?,
             away: self.beside(format!("a subagent of {id} on another machine"), AWAY, [id])?,
@@ -305,7 +307,7 @@ impl Beside {
         self.started.map_or(Ok(()), |started| start::take_over(tx, id, started, why.is_none()))?;
         self.requests.iter().try_for_each(|(request, turn)| turns::remember_in(tx, id, request, *turn))?;
         self.talk.map_or(Ok(()), |(config, is_paused)| talk::take_over(tx, id, config, is_paused))?;
-        self.activity.map_or(Ok(()), |activity| goals::take_over(tx, id, activity, &self.files, why))?;
+        self.activity.map_or(Ok(()), |activity| goals::take_over(tx, id, activity, &self.files, &self.choices, why))?;
         team::take_over(tx, id, self.config, self.given)?;
         former::take_over(tx, id, self.away, self.parent, why)?;
         self.letters.iter().try_for_each(|letter| letters::take_over(tx, letter))?;

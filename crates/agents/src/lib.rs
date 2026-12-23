@@ -95,6 +95,11 @@ pub trait Codec: Send {
         None
     }
 
+    /// Whether it takes pictures, as far as it said.
+    fn sees(&self) -> bool {
+        true
+    }
+
     /// Where its turn stands between two requests, if the agent waits there to hear whether it [goes on](Self::goes_on).
     fn stands(&self) -> Option<Stand> {
         None

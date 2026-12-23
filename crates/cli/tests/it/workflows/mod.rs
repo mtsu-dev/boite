@@ -4,7 +4,7 @@ mod items;
 mod states;
 mod terminal;
 
-use crate::core::{Core, Folder, shown, words};
+use crate::core::{Core, Folder, shown, soon, words};
 use api::{
     ThreadId,
     messages::Role,
@@ -167,6 +167,8 @@ async fn a_step_that_fails_is_told_at_once_and_runs_again() {
     assert_eq!(news[0].0, "Workflow \"Test\": build failed");
     assert!(news[0].1.contains("1 failed or stopped; 1 still running"), "{}", news[0].1);
 
+    // Its agent may be slower to start than the other one was to fail.
+    soon("the other step asks", async || !core.ask::<questions::List>(json!({})).await.is_empty()).await;
     core.ask::<questions::Answer>({
         let asked = core.ask::<questions::List>(json!({})).await.remove(0);
         json!({ "threadId": asked.thread_id, "questionId": asked.id, "optionIds": [], "text": "yes" })
