@@ -42,6 +42,7 @@ import { storageCleanupOf, type Project, type StorageCleanupItem, type ThreadId,
 import type { Core } from './core.ts';
 import { stagedForRemoval } from './checkout-removal.ts';
 import { messageOf } from './errors.ts';
+import { threadFolders } from './journal/thread-rows.ts';
 import { claimsBranch, openLinkedHeads, type LinkedHead } from './linked-pull-requests.ts';
 import type { MergedPrProof } from './pull-requests.ts';
 import { occupiesCheckout } from './threads/occupancy.ts';
@@ -244,7 +245,7 @@ export class WorktreeCleanup {
 
   /** Every folder a thread stands in, archived and deleted ones included. */
   async #folders(): Promise<Folder[]> {
-    return Promise.all(this.#core.journal.threadFolders().map(async (cwd) => ({ cwd, key: await realKey(cwd) })));
+    return Promise.all(threadFolders(this.#core.journal.db).map(async (cwd) => ({ cwd, key: await realKey(cwd) })));
   }
 
   /** The threads standing in a worktree, archived and deleted ones included, as their rows are now. */

@@ -6,6 +6,7 @@ import type { Core } from './core.ts';
 import { inside, keyOf } from './checkouts.ts';
 import { finishCheckoutRecovery, type CheckoutGit, type CheckoutGitResult } from './checkout-recovery.ts';
 import { messageOf, refused } from './errors.ts';
+import { threadFolders, threadsInFolders } from './journal/thread-rows.ts';
 import { occupiesCheckout } from './threads/occupancy.ts';
 
 /** Resolve aliases, including a vanished folder through its nearest existing parent. */
@@ -33,7 +34,7 @@ interface Occupant { thread: ThreadSummary; draft: boolean }
 async function occupancy(core: Core, path: string, retiring: ThreadId | readonly ThreadId[] = []): Promise<() => Occupant | null | 'moved'> {
   const retiringIds: readonly ThreadId[] = typeof retiring === 'string' ? [retiring] : retiring;
   const key = await realKey(path);
-  const folders = (drafts: readonly ThreadSummary[]): string[] => [...core.journal.threadFolders(), ...drafts.map(thread => thread.cwd)];
+  const folders = (drafts: readonly ThreadSummary[]): string[] => [...threadFolders(core.journal.db), ...drafts.map(thread => thread.cwd)];
   const keys = new Map<string, string>();
   await Promise.all([...new Set(folders(core.drafts.threads()))].map(async cwd => { keys.set(cwd, await realKey(cwd)); }));
   return () => {
@@ -41,7 +42,7 @@ async function occupancy(core: Core, path: string, retiring: ThreadId | readonly
     if (folders(drafts).some(cwd => !keys.has(cwd))) return 'moved';
     const here = new Set([...keys].filter(([, at]) => inside(key, at)).map(([cwd]) => cwd));
     const occupants: Occupant[] = [
-      ...core.journal.listThreadsInFolders([...here]).map(thread => ({ thread, draft: false })),
+      ...threadsInFolders(core.journal.db, [...here]).map(thread => ({ thread, draft: false })),
       ...drafts.filter(thread => here.has(thread.cwd)).map(thread => ({ thread, draft: true })),
     ];
     return occupants.find(({ thread, draft }) => {
