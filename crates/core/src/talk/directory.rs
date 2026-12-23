@@ -60,6 +60,7 @@ pub fn contact(db: &Db, thread: &Thread, config: Config) -> Result<Contact> {
         branch: thread.branch.clone(),
         active_at: thread.updated_at,
         last_completed_at: last_completed(db, thread.id)?,
+        shared_thread: None,
         paused: config.paused,
     })
 }

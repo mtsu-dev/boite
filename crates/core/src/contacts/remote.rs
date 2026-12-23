@@ -164,6 +164,7 @@ pub fn theirs(known: &Known, there: Contact) -> Result<Contact> {
         project: there.project,
         agent: Some(there.agent),
         branch: there.branch,
+        shared_thread: None,
     };
     let card = checked(known, card)?;
     Ok(Contact {
@@ -278,6 +279,7 @@ fn in_touch(view: &View, thread: ThreadId) -> Result<Vec<Contact>> {
         last_completed_at: None,
         project_archived: false,
         paused: false,
+        shared_thread: None,
     });
     Ok(shown.collect())
 }

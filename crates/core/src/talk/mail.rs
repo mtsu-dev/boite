@@ -144,6 +144,7 @@ pub fn card(db: &Db, app: &App, from: &Thread) -> Result<Correspondent> {
         project: contact.project,
         agent: Some(agent(from)),
         branch: contact.branch,
+        shared_thread: None,
     })
 }
 

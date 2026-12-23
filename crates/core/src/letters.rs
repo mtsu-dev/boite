@@ -69,6 +69,7 @@ pub fn new(db: &Tx, id: String, origin: Origin, from: &Thread, to: &Thread, text
             project: None,
             agent: None,
             branch: None,
+            shared_thread: None,
         },
         to: Address { core_id, thread_id: to.id.into() },
         to_title: to.title.clone(),
@@ -83,6 +84,7 @@ pub fn new(db: &Tx, id: String, origin: Origin, from: &Thread, to: &Thread, text
         answered: None,
         contact: None,
         is_let_in: false,
+        shared_project_id: None,
     }
 }
 
