@@ -1,6 +1,7 @@
 //! The folder of a test, and the project in it.
 
 use super::PATIENCE;
+use api::ThreadId;
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -106,6 +107,12 @@ impl Folder {
             fs::read(file).is_ok_and(|bytes| bytes.windows(words.len()).any(|part| part == words.as_bytes()))
         }
         look(self.path(), words).into_iter().filter(|file| !file.starts_with(self.data())).collect()
+    }
+
+    /// Has a conversation be on a model that its account listed when it was chosen.
+    pub fn is_on(&self, thread: ThreadId, model: &str, effort: &str) {
+        let sql = "UPDATE threads SET data = json_set(data, '$.model', ?2, '$.effort', ?3) WHERE id = ?1";
+        assert_eq!(self.journal().execute(sql, [&*thread.to_string(), model, effort]).unwrap(), 1);
     }
 
     /// Has every conversation be one its agent never heard of, by the name of `session`.

@@ -50,10 +50,11 @@ pub struct Agent {
     pub show_at: Option<Instant>,
     pub close_at: Option<Instant>,
     pub kill_at: Option<Instant>,
-    /// It left something running.
-    pub is_left: bool,
-    /// Until then it may start a turn by itself, as what it left running is over.
-    pub wakes_by: Option<Instant>,
+    /// When it is given up, if it has not begun by then.
+    pub late_at: Option<Instant>,
+    pub is_late: bool,
+    /// It had something running since its last answer, of which it may have to tell.
+    pub lingers: bool,
     /// It was made ready for whoever has its conversation on a screen.
     pub is_ahead: bool,
     /// Its input is closed: it takes no other prompt.
@@ -167,8 +168,9 @@ impl Agent {
             show_at: None,
             close_at: None,
             kill_at: None,
-            is_left: false,
-            wakes_by: None,
+            late_at: None,
+            is_late: false,
+            lingers: false,
             is_ahead: false,
             closed: false,
         }
@@ -221,6 +223,7 @@ impl Agent {
                         full = true;
                         tx.execute("DELETE FROM commands WHERE seq = ?1", [seq])?;
                         background::cancel(tx, run.thread, &mut run.background)?;
+                        run.jobs.clear();
                         continue;
                     }
                     Command::Interrupt => (run.interrupted, run.starts_over) = (true, false),
@@ -324,12 +327,17 @@ impl Agent {
     }
 
     /// Makes what the codec answers true: in the journal, for the clients, then for the agent.
-    fn commit(&mut self, ask: impl FnOnce(&mut Run, &mut dyn Codec, &mut Tx) -> Result<Out>) -> Result<()> {
+    pub(super) fn commit(&mut self, ask: impl FnOnce(&mut Run, &mut dyn Codec, &mut Tx) -> Result<Out>) -> Result<()> {
         let (app, acked) = (self.app, self.acked);
         let Self { run, codec, .. } = self;
         let (saved, stdin) = app.write(|tx| {
             let Out { events, mut stdin } = ask(run, &mut **codec, tx)?;
             events.into_iter().try_for_each(|event| run.apply(tx, event))?;
+            if take(&mut run.unwanted) {
+                let mut out = Out::default();
+                codec.command(Command::Interrupt, &mut out);
+                stdin += &out.stdin;
+            }
             if let Some(boundary) = run.between.take()
                 && let Some(turn_id) = run.turn
             {

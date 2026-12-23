@@ -238,12 +238,13 @@ fn describe(entry: &mut Entry, text: String) -> anyhow::Result<String> {
         }
         Kind::Skill => heading(&text).context("expected YAML frontmatter with name and description")?,
     };
-    let value = |name: &str| values.get(name).map(|value| value.trim()).filter(|value| !value.is_empty());
+    let value = |name: &str| values.get(name).map(|value| plain(value)).filter(|value| !value.trim().is_empty());
     let named = value("name").context("name must be a nonempty string")?;
-    let description = value("description");
+    let (named, description) = (named.trim(), value("description"));
     ensure!(entry.kind == Kind::Plugin || description.is_some(), "description must be a nonempty string");
-    entry.disable_model_invocation = match value("disable-model-invocation") {
-        None => None,
+    // Between quotes it would be a text.
+    entry.disable_model_invocation = match values.get("disable-model-invocation").map(|value| value.trim()) {
+        None | Some("") => None,
         Some("true") => Some(true),
         Some("false") => Some(false),
         Some(_) => bail!("disable-model-invocation must be a boolean"),
@@ -253,12 +254,11 @@ fn describe(entry: &mut Entry, text: String) -> anyhow::Result<String> {
         bail!("manual skill name must be a nonempty command token without whitespace");
     }
     entry.name = words::start(named, NAME);
-    entry.description = words::start(description.unwrap_or_default(), DESCRIPTION);
+    entry.description = words::start(description.unwrap_or_default().trim(), DESCRIPTION);
     Ok(body.into())
 }
 
-/// The `name: value` lines between the two `---` at the top of a text, and what follows them. It knows the few ways that
-/// YAML has to write a text, each of which comes out as one line.
+/// The `name: value` lines between the two `---` at the top of a text, as they are written, and what follows them.
 fn heading(text: &str) -> Option<(BTreeMap<String, String>, &str)> {
     let mut lines = text.split_inclusive('\n');
     let first = lines.next()?;
@@ -271,7 +271,6 @@ fn heading(text: &str) -> Option<(BTreeMap<String, String>, &str)> {
     for line in lines {
         at += line.len();
         if line.trim_end() == "---" {
-            let values = values.into_iter().map(|(name, value)| (name, plain(&value))).collect();
             return Some((values, &text[at..]));
         }
         match line.split_once(':').filter(|_| !line.starts_with([' ', '\t', '#', '-'])) {
@@ -286,6 +285,7 @@ fn heading(text: &str) -> Option<(BTreeMap<String, String>, &str)> {
     None
 }
 
+/// A text in one of the few ways that YAML has to write one, on one line.
 fn plain(value: &str) -> String {
     let value = value.trim();
     let is_quoted = |quote| value.len() > 1 && value.starts_with(quote) && value.ends_with(quote);
@@ -388,7 +388,7 @@ mod tests {
         ] {
             let text = format!("---\nname: x\n{written}\n---\nThe rest\n---\n");
             let (values, body) = heading(&text).unwrap();
-            assert_eq!(values.get("description").map(String::as_str), expected, "{written}");
+            assert_eq!(values.get("description").map(|text| plain(text)).as_deref(), expected, "{written}");
             assert_eq!((&*values["name"], body), ("x", "The rest\n---\n"));
         }
         for none in ["", "# A title\n---\n", "---\nname: x\n"] {

@@ -68,7 +68,7 @@ pub fn consider(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 pub fn shown(app: &'static App, thread: ThreadId) {
     let is_left_full = app.read(|view| {
         let Some(thread) = view.find::<Thread>(thread)? else { return Ok(false) };
-        let limit = rule(view, &thread)?.and_then(|rule| rule.tokens);
+        let limit = rules(view, &thread)?.0.and_then(|rule| rule.tokens);
         let is_full = limit.is_some_and(|limit| tokens(&thread) >= Some(limit.0.into()));
         Ok(is_full && thread.status == ThreadStatus::Idle && when(view, &thread)?.is_some())
     });
@@ -98,7 +98,9 @@ fn goes_on(tx: &Tx, thread: &Thread) -> Result<bool> {
     Ok(wakes || thread.retry.is_some() || letters::waits(tx, thread.id)? || goals::goes_on(tx, thread.id)?)
 }
 
-fn rule(db: &Db, thread: &Thread) -> Result<Option<AutoCompact>> {
+/// When a conversation is made shorter, and what the person wants the summary to hold: its type may have rules of its
+/// own.
+pub fn rules(db: &Db, thread: &Thread) -> Result<(Option<AutoCompact>, Option<String>)> {
     let settings = settings(db)?;
     let own = settings.compaction_by_type;
     let own = match (thread.parent_thread_id, thread.agent_session_id) {
@@ -106,7 +108,9 @@ fn rule(db: &Db, thread: &Thread) -> Result<Option<AutoCompact>> {
         (None, Some(_)) => own.bot,
         (None, None) => own.agent,
     };
-    Ok(own.map_or(settings.auto_compact, |own| own.auto_compact))
+    let (rule, focus) = own
+        .map_or((settings.auto_compact, settings.compaction_summary), |own| (own.auto_compact, own.compaction_summary));
+    Ok((rule, focus.filter(|focus| !focus.trim().is_empty())))
 }
 
 fn tokens(thread: &Thread) -> Option<u64> {
@@ -115,7 +119,7 @@ fn tokens(thread: &Thread) -> Option<u64> {
 
 /// The moment to compact a conversation, if nothing happens in it until then.
 fn when(db: &Db, thread: &Thread) -> Result<Option<Time>> {
-    let Some(rule) = rule(db, thread)?.filter(|_| !thread.archived && thread.session_id.is_some()) else {
+    let Some(rule) = rules(db, thread)?.0.filter(|_| !thread.archived && thread.session_id.is_some()) else {
         return Ok(None);
     };
     // One that was stopped or failed is for its person to look at, and a compaction that did not free enough would be
