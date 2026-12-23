@@ -389,8 +389,14 @@ export type InviteReach = 'tailnet' | 'share' | 'internet' | 'lan';
 /** Opens a contact's page, or the page that adds one, on the machine that holds it. */
 
 export async function openContact(owner: Store, coreId: string | null): Promise<void> {
-  if (workspace.active !== owner) await workspace.select(owner);
-  owner.showHome(coreId);
+  // One selection up to the contact: the machine's own chat, shown on the way, is no page anyone went to.
+  workspace.selecting += 1;
+  try {
+    if (workspace.active !== owner) await workspace.select(owner);
+    owner.showHome(coreId);
+  } finally {
+    workspace.selecting -= 1;
+  }
 }
 
 /**

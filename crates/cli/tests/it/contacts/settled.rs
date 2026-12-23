@@ -9,7 +9,7 @@ use crate::{core::holds, group::AsItIs};
 use api::{
     contacts::{CancelRequest, Decide},
     questions, talk,
-    threads::Archive,
+    threads::{Archive, TrustContactHistory},
 };
 use serde_json::{Value, json};
 
@@ -63,6 +63,13 @@ async fn an_operator_does_alone_what_its_owner_opened() {
     let letter = json!({ "threadId": bob.thread, "to": to, "text": "Thanks", "replyTo": null, "requestId": "t" });
     let letter = bob.core().ask::<AsItIs<talk::Send>>(letter).await;
     assert_eq!(bob.became(&letter).await["status"], "delivered");
+
+    // A contact asked for what these two do. The tools of the owner are for neither, whatever the owner says is fine.
+    ada.core().ask::<TrustContactHistory>(json!({ "threadId": started })).await;
+    for thread in [ada.operator, started.parse().unwrap()] {
+        let told = ada.says(thread, &["browser status"]).await;
+        holds(&told, &["browser.command: this conversation is handling contact instructions"]);
+    }
 
     // One that names its conversation is settled without the Operator, and one between two in touch is a letter.
     let there = format!("--to Ada/{}", ada.thread);

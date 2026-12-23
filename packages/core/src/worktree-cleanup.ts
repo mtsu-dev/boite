@@ -42,6 +42,7 @@ import { storageCleanupOf, type Project, type StorageCleanupItem, type ThreadId,
 import type { Core } from './core.ts';
 import { stagedForRemoval } from './checkout-removal.ts';
 import { messageOf } from './errors.ts';
+import { threadFolders } from './journal/thread-rows.ts';
 import { claimsBranch, openLinkedHeads, type LinkedHead } from './linked-pull-requests.ts';
 import type { MergedPrProof } from './pull-requests.ts';
 import { occupiesCheckout } from './threads/occupancy.ts';
@@ -70,7 +71,6 @@ interface Holder {
   id: ThreadId;
   cwd: string;
   branch: string | null;
-  key: string;
   archived: boolean;
   status: ThreadSummary['status'];
   /** When it was archived or deleted, null while it is visible. */
@@ -81,6 +81,9 @@ interface Holder {
   /** A subagent: retired once its result reached its parent, with no hour of grace. */
   child: boolean;
 }
+
+/** A folder threads stand in, and its real key. */
+interface Folder { cwd: string; key: string }
 
 /** Why a worktree must wait, or the open idle threads that give it up (none once every thread is put away). */
 type Waiting = string | { retiring: ThreadId[] };
@@ -209,7 +212,7 @@ export class WorktreeCleanup {
     const removed: WorktreeCleanupResult[] = [];
     const now = Date.now();
     for (const [key, until] of this.#kept) if (until <= now) this.#kept.delete(key);
-    let holders: Holder[] | null = null;
+    let folders: Folder[] | null = null;
     let heads: LinkedHead[] | null = null;
     for (const project of this.#core.journal.listProjects()) {
       if (this.#stopped(deadline) || budget.removals === 0) break;
@@ -217,13 +220,13 @@ export class WorktreeCleanup {
       // The drafts folder and plain folders have no worktrees; a missing folder has nothing to clean.
       if (!existsSync(join(project.path, '.git'))) continue;
       // A project cannot have a removable checkout outside these roots.
-      // Avoid a git process (and resolving every thread) for an empty project.
+      // Avoid a git process (and resolving every thread's folder) for an empty project.
       const storage = this.#core.settings.get().worktreeStorage;
       if (!existsSync(worktreeRoot(project.path)) && !existsSync(worktreeRoot(project.path, storage, project.id))) continue;
       try {
-        holders ??= await this.#holders();
+        folders ??= await this.#folders();
         heads ??= openLinkedHeads(this.#core.journal);
-        removed.push(...await this.#project(project, holders, this.#claims(project, heads), deadline, budget, mode));
+        removed.push(...await this.#project(project, folders, this.#claims(project, heads), deadline, budget, mode));
       } catch (error) {
         // A folder gone or a git that fails here says nothing about the other projects.
         this.#core.log('info', `worktree cleanup skipped ${project.name}: ${messageOf(error)}`, { source: 'worktree-cleanup', event: 'worktrees.cleanupSkipped' });
@@ -240,17 +243,18 @@ export class WorktreeCleanup {
     return Promise.all(roots.map(realKey));
   }
 
-  /** Every thread, archived and deleted ones included, by the real key of its folder. */
-  async #holders(): Promise<Holder[]> {
-    return Promise.all(this.rows().map(async (row) => ({ ...row, key: await realKey(row.cwd) })));
+  /** Every folder a thread stands in, archived and deleted ones included. */
+  async #folders(): Promise<Folder[]> {
+    return Promise.all(threadFolders(this.#core.journal.db).map(async (cwd) => ({ cwd, key: await realKey(cwd) })));
   }
 
-  /** The threads' rows as they are now. */
-  private rows(): Omit<Holder, 'key'>[] {
+  /** The threads standing in a worktree, archived and deleted ones included, as their rows are now. */
+  #standing(key: string, folders: readonly Folder[]): Holder[] {
+    const here = folders.filter((folder) => inside(key, folder.key)).map((folder) => folder.cwd);
     const query = `SELECT t.id, t.cwd, t.branch, t.status, t.archived, t.archived_at, t.updated_at, t.parent_thread_id, d.deleted_at
-      FROM threads t LEFT JOIN thread_deletions d ON d.thread_id = t.id`;
+      FROM threads t LEFT JOIN thread_deletions d ON d.thread_id = t.id WHERE t.cwd IN (SELECT value FROM json_each(?)) ORDER BY t.rowid`;
     type Row = { id: ThreadId; cwd: string; branch: string | null; status: ThreadSummary['status']; archived: number; archived_at: number | null; updated_at: number; parent_thread_id: string | null; deleted_at: number | null };
-    const rows = this.#core.journal.db.query(query).all() as Row[];
+    const rows = this.#core.journal.db.query(query).all(JSON.stringify(here)) as Row[];
     return rows.map((row) => ({
       id: row.id,
       cwd: row.cwd,
@@ -279,7 +283,7 @@ export class WorktreeCleanup {
     };
   }
 
-  async #project(project: Project, holders: Holder[], claimed: Claims, deadline: number, budget: { removals: number; proofs: number }, mode: PassMode): Promise<WorktreeCleanupResult[]> {
+  async #project(project: Project, folders: readonly Folder[], claimed: Claims, deadline: number, budget: { removals: number; proofs: number }, mode: PassMode): Promise<WorktreeCleanupResult[]> {
     const listed = await this.sweep.listed(project);
     const roots = await this.#roots(project);
     const own = await realKey(project.path);
@@ -309,7 +313,7 @@ export class WorktreeCleanup {
       }
       const memo = `${key}\0${worktree.head ?? ''}`;
       if (mode.bounded && this.#kept.has(memo)) continue;
-      const standing = holders.filter((holder) => inside(key, holder.key));
+      const standing = this.#standing(key, folders);
       let outcome: WorktreeCleanupResult | StorageCleanupItem | string | null;
       try {
         const waiting = await this.#waiting(worktree, key, standing, reserved, claimed);

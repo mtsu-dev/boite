@@ -53,13 +53,13 @@ fn tell(app: &'static App, news: News) -> Result<()> {
         News::Pushed { whose, pid, title, restored } => {
             let thread_id = thread(&whose)?;
             let message = format!("a window of pid {pid} was pushed back; restored={restored}");
-            story::about(thread_id, Level::Info, ("process", "process.focus-pushed"), message, json!({}));
+            story::news(thread_id, Level::Info, ("process", "process.focus-pushed"), message, json!({}));
             app.hub.lock().emit(&FocusPushed { thread_id, pid, title, restored, at: Time::now() });
         }
         News::Muted { whose, pid } => {
             let thread_id = thread(&whose)?;
             let message = format!("the audio of pid {pid} is muted");
-            story::about(thread_id, Level::Info, ("process", "process.muted"), message, json!({}));
+            story::news(thread_id, Level::Info, ("process", "process.muted"), message, json!({}));
             app.hub.lock().emit(&Muted { thread_id, pid, at: Time::now() });
         }
         News::Refused { whose, all } => memory::refused(app, thread(&whose)?, all)?,

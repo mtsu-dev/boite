@@ -14,15 +14,20 @@ use api::{
     questions::{self, Asked, Question},
     settings, talk,
     threads::{self, ThreadParams, ThreadStatus},
-    turns::{Finished, Operation, TurnStatus},
+    turns::{Finished, Operation, Turn, TurnStatus},
 };
 use serde_json::{Value, json};
 
 /// Everything a turn wrote, in all its messages.
 pub async fn said(core: &mut Core, thread: ThreadId, prompt: &str) -> String {
-    let turn = core.turn(thread, prompt).await.id;
-    let messages = core.messages(thread).await;
-    let own = messages.iter().filter(|message| message.head.turn_id == turn && message.head.role != Role::User);
+    let turn = core.turn(thread, prompt).await;
+    said_in(core, &turn).await
+}
+
+/// What the agent said in a turn.
+async fn said_in(core: &Core, turn: &Turn) -> String {
+    let messages = core.messages(turn.thread_id).await;
+    let own = messages.iter().filter(|message| message.head.turn_id == turn.id && message.head.role != Role::User);
     own.map(|message| words(&message.parts)).collect::<Vec<_>>().join("\n")
 }
 

@@ -108,7 +108,7 @@ impl Old {
             Some(heard) => heard,
             None => contacts::Heard::unseen(self.beside(name, READ, [id])?),
         };
-        heard.works_for_one = !self.beside::<bool>(format!("whom {id} works for"), FOR_CONTACT, [id])?.is_empty();
+        heard.is_for_one = !self.beside::<bool>(format!("whom {id} works for"), FOR_CONTACT, [id])?.is_empty();
         Ok(heard)
     }
 }

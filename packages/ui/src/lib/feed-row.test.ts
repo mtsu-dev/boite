@@ -24,6 +24,6 @@ test('several permissions held by one thread are counted on its row, which chang
 test('the place line names the project, then the machine once there are several or while it is out of reach', () => {
   const machine = (connection: string) => ({ label: 'studio', store: { connection } });
   expect(feedWhere({ place: 'orbit', machine: machine('ready') }, false)).toEqual({ project: 'orbit', host: undefined, text: 'orbit' });
-  expect(feedWhere({ place: 'orbit', machine: machine('ready') }, true)).toMatchObject({ project: 'orbit', host: { label: 'studio', away: false }, text: 'orbit on studio' });
-  expect(feedWhere({ place: 'orbit', machine: machine('disconnected') }, false)).toMatchObject({ host: { away: true, state: 'offline' }, text: 'orbit on studio · Offline' });
+  expect(feedWhere({ place: 'orbit', machine: machine('ready') }, true)).toMatchObject({ project: 'orbit', host: { label: 'studio', away: false }, text: 'orbit · studio' });
+  expect(feedWhere({ place: 'orbit', machine: machine('disconnected') }, false)).toMatchObject({ host: { away: true, state: 'offline' }, text: 'orbit · studio · Offline' });
 });

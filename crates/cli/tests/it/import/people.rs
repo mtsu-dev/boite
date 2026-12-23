@@ -1,7 +1,10 @@
 //! The contacts of the Boite before this one, with all that is between them and the person of this machine.
 
 use super::{Before, kept::a_mochi, logged, next::all_here};
-use crate::core::{Core, Folder, soon};
+use crate::{
+    core::{Core, Folder, commands, soon},
+    talk::said,
+};
 use api::{
     Empty, Time,
     contacts::{Get, History, Outcome, Stage, Work},
@@ -111,12 +114,14 @@ async fn contacts_come_with_all_that_is_between_them() {
 async fn who_works_for_a_contact_still_has_no_tools_of_the_owner() {
     let folder = Folder::new();
     let before = Before::in_place(&folder);
-    let [own, said, started, older, plain] = [1, 2, 3, 4, 5].map(|number| before.thread(number, 900 - number));
-    a_mochi(&before, own);
+    let [own, asked, started, older, plain] = [1, 2, 3, 4, 5].map(|number| before.thread(number, 900 - number));
+    let id = a_mochi(&before, own);
+    // Nothing wakes it before it is asked.
+    before.db.execute("DELETE FROM settings WHERE key = ?1", [format!("agents:pending:{id}")]).unwrap();
     let builtin = "UPDATE agent_entities SET data = json_set(data, '$.builtin', 'contacts') WHERE kind = 'profile'";
     before.db.execute(builtin, []).unwrap();
     let gone = "thr_00000000000000000066";
-    for (thread, by, for_contact) in [(said, gone, true), (started, &*own.to_string(), false), (older, gone, false)] {
+    for (thread, by, for_contact) in [(asked, gone, true), (started, &*own.to_string(), false), (older, gone, false)] {
         let mut origin = json!({ "origin": { "threadId": by, "title": "The Operator" }, "reported": true });
         if for_contact {
             origin["fromContact"] = json!(true);
@@ -129,12 +134,14 @@ async fn who_works_for_a_contact_still_has_no_tools_of_the_owner() {
     before.keep(&format!("spawn-origin:{plain}"), &origin);
     before.left();
 
-    let core = Core::start(&folder).await;
+    let mut core = Core::start(&folder).await;
     all_here(&folder).await;
-    let held = async |thread| core.open(thread).await["contactToolsHeld"].clone();
-    for thread in [said, started, older] {
-        assert_eq!(held(thread).await, true, "{thread}");
+    let refused = "browser.command: this conversation is handling contact instructions";
+    for thread in [own, asked, started, older, plain] {
+        // It read nothing that its owner could say is fine, so no app offers that.
+        assert_eq!(core.open(thread).await["contactToolsHeld"], false, "{thread}");
+        let told = said(&mut core, thread, &commands(["browser status"])).await;
+        assert_eq!(told.contains(refused), thread != plain, "{thread}: {told}");
     }
-    assert_eq!(held(plain).await, false);
     core.stop().await;
 }

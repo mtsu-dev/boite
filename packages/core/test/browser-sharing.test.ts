@@ -600,15 +600,16 @@ real('two viewers of one tab each get frames as wide and as light as they asked'
 
 real('a recording keeps every picture of a page that draws slower than the take', async () => {
   const { agent, threadId } = browserFixture;
-  await agent.call('browser.command', { threadId, action: { kind: 'open', url: url('/ticking?hz=10') } });
+  // Skipping every second picture leaves half of them, plus the one that opens the take: 5.2 a second of 10, 1.6 of 2.5.
+  // An encoder that falls behind drops pictures by design, down to 1.9 a second of 10 on a loaded Intel macOS runner,
+  // where a page at 10 would measure the runner. Of 2.5 that runner kept 1.98 at worst, so macOS sees that skip too.
+  const { hz, least } = process.platform === 'darwin' ? { hz: 2.5, least: 1.8 } : { hz: 10, least: 6 };
+  await agent.call('browser.command', { threadId, action: { kind: 'open', url: url(`/ticking?hz=${hz}`) } });
   await agent.call('browser.command', { threadId, action: { kind: 'recording-start' } });
   await Bun.sleep(5000);
   const { recording, tabId } = await agent.call('browser.command', { threadId, action: { kind: 'recording-stop' } });
-  // The page draws 10 pictures a second: skipping every second one leaves 5. That skip lives in
-  // recorder.ts, the same on every OS. A macOS runner's encoder drops pictures by design when it
-  // falls behind (5.8 a second seen on arm64), so there the take only has to keep up with half.
   const rate = (recording!.frames ?? 0) / (recording!.durationMs / 1000);
-  expect(rate).toBeGreaterThan(process.platform === 'darwin' ? 4 : 6);
+  expect(rate).toBeGreaterThan(least);
   await agent.call('browser.command', { threadId, tabId, action: { kind: 'recording-discard', recordingId: recording!.id } });
 }, 150_000);
 

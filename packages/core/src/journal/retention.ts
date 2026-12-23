@@ -132,18 +132,24 @@ export function pruneEventsOnce(journal: Journal, now: number, limit = 5_000): b
 const MOVE_FIRST_MS = 3 * 60_000;
 /** The spacing of the compaction ticks while a step has more to do. */
 export const MOVE_EVERY_MS = 250;
+/**
+ * While a turn streams, the compaction rests this many times what its last
+ * tick took: 2% of the loop at most. It used to wait until none did, which on
+ * a machine whose agents work around the clock put it off for good.
+ */
+const MOVE_SHARE = 50;
 const MOVE_RETRY_MS = 30_000;
 const DAILY_MS = 86_400_000;
 /** A cursor at this value is a pass that finished: rows written since are in the new shape. */
 const DONE = Number.MAX_SAFE_INTEGER;
 /** The one-time passes, by the setting holding their cursor. */
-export const ONE_TIME_PASSES = ['part-blobs:moved-through', 'part-blobs:outputs-moved-through', 'part-blobs:recoded-through', 'processes:interned-through'] as const;
+export const ONE_TIME_PASSES = ['part-blobs:moved-through', 'part-blobs:outputs-moved-through', 'part-blobs:recoded-through', 'processes:interned-through', 'part-blobs:pictures-moved-through'] as const;
 const PRUNED_THROUGH = 'processes:pruned-through';
 export const PRUNED_AT = 'processes:pruned-at';
 /** Free pages an incremental vacuum leaves, for the writes to come. */
 const FREE_KEPT_BYTES = 16 * 1024 * 1024;
 
-/** What one step did: more is left, it is finished, or an open message holds it. */
+/** What one step did: more is left, it is finished, or it could not run. */
 type Step = 'more' | 'done' | 'busy';
 
 /** One pass over rows written in an older shape, resumed from a rowid kept in settings. */
@@ -153,7 +159,6 @@ async function rowPass(journal: Journal, key: string, run: (after: number) => Pa
   const through = await run(after);
   // Closed while its values were compressed on the thread pool.
   if (journal.isClosed()) return 'busy';
-  if (through === -1) return 'busy';
   journal.setSetting(key, through === null ? DONE : through);
   return through === null ? 'done' : 'more';
 }
@@ -231,6 +236,8 @@ export function compactionSteps(journal: Journal): ((now: number) => Promise<Ste
     }),
     // Command lines of trace rows written before schema 37.
     () => intern.run(size => rowPass(journal, ONE_TIME_PASSES[3], after => internOldCommandLines(journal.db, after, size))),
+    // The pictures of tool results, kept inline until they moved to `part_blobs` too, one row per tick.
+    () => rowPass(journal, ONE_TIME_PASSES[4], after => moveInlineValues(journal.db, after, isOpen)),
     // Free pages back to the disk, once the journal is in incremental auto-vacuum.
     () => vacuum.run(pages => freePages(journal, pages)),
   ];
@@ -252,8 +259,8 @@ export async function compactOnce(steps: ((now: number) => Promise<Step>)[], now
 /**
  * Brings rows written in an older shape to the current one, keeps the trace
  * bounded and gives free pages back, one paced batch per tick 250 ms apart,
- * starting a few minutes after start (`compactionSteps`). A streaming turn
- * pauses it. Each step keeps its cursor in settings, so a finished journal is
+ * starting a few minutes after start (`compactionSteps`), and further apart
+ * while a turn streams (`MOVE_SHARE`). Each step keeps its cursor in settings, so a finished journal is
  * never scanned again; once every step is done it wakes once a day for the
  * daily ones. Returns the stop.
  */
@@ -268,8 +275,8 @@ export function scheduleInlineValueMoves(journal: Journal, onError: (message: st
   const pass = async (): Promise<void> => {
     timer = null;
     if (journal.isClosed()) return;
-    if (journal.hasOpenMessages()) { arm(MOVE_RETRY_MS); return; }
     let result: Step;
+    const started = performance.now();
     try {
       journal.flushDeltas();
       result = await compactOnce(steps, Date.now());
@@ -279,7 +286,8 @@ export function scheduleInlineValueMoves(journal: Journal, onError: (message: st
       result = 'busy';
     }
     if (journal.isClosed() || stopped) return;
-    arm(result === 'more' ? MOVE_EVERY_MS : result === 'busy' ? MOVE_RETRY_MS : DAILY_MS);
+    const rest = journal.hasOpenMessages() ? (performance.now() - started) * MOVE_SHARE : 0;
+    arm(result === 'more' ? Math.max(MOVE_EVERY_MS, rest) : result === 'busy' ? MOVE_RETRY_MS : DAILY_MS);
   };
   arm(MOVE_FIRST_MS);
   return () => {

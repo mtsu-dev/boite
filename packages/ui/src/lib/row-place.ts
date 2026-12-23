@@ -29,7 +29,7 @@ export function rowPlaces<T extends Placed>(rows: readonly T[], home?: string): 
     if (!mixed && (titles.get(row.thread.title) ?? 0) < 2) return undefined;
     const project = row.project ? projectName(row.project) : undefined;
     const host = hostName(row.machine, machines, home) ?? undefined;
-    const text = [project, host?.text].filter((part): part is string => !!part).join(' ');
+    const text = [project, host?.text].filter((part): part is string => !!part).join(' · ');
     return text ? { project, host, text } : undefined;
   };
 }

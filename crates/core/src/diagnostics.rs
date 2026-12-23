@@ -228,7 +228,7 @@ async fn report(ctx: Ctx, asked: ReportParams) -> Result<Reported> {
         line.turn_id = None;
         (line.source, line.event) = (clean(&line.source, 60), clean(&line.event, 100));
         line.data.get_or_insert_default().insert("guest".into(), ctx.caller.is_guest().into());
-        logs::keep(Origin::Ui, line);
+        logs::keep(Origin::Ui, line, false);
     }
     Ok(Reported { accepted })
 }

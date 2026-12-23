@@ -30,7 +30,7 @@ test('the limits and the effort chip read in French when the app speaks French, 
   flushSync();
   const limits = document.body.textContent ?? '';
   expect(limits).toContain('5 heures');
-  expect(limits).toContain('Hebdomadaire');
+  expect(limits).toContain('Semaine');
   expect(limits).toContain('86,5 % restants');
   expect(limits).not.toMatch(/Weekly|5 hours|Fri|AM|PM/);
   unmount(component);
@@ -137,7 +137,7 @@ test('fresh cooldown keeps the quota colors and shows the reason on the badge on
   expect(badge.textContent).toBe('Cooling down');
   expect(badge.getAttribute('title')).toBe(reason);
   expect(fresh!.querySelector('[data-testid="usage-limit-account"].stale')).toBeNull();
-  expect(fresh!.querySelector('[data-testid="usage-limit-primary"]')?.getAttribute('data-tone')).toBe('ok');
+  expect(fresh!.querySelector('[data-testid="usage-limit-primary"] .window')?.getAttribute('data-tone')).toBe('ok');
   expect(fresh!.querySelector('[role="status"]')).toBeNull();
   expect(stale!.querySelector('[data-testid="usage-limit-status"]')!.textContent).toBe('Cooling down');
   expect(stale!.querySelector('[data-testid="usage-limit-account"].stale')).not.toBeNull();
@@ -147,9 +147,9 @@ test('fresh cooldown keeps the quota colors and shows the reason on the badge on
 test('the weekly window leads the card large with its reset, the others follow compact', () => {
   component = mount(UsageLimits, { target: document.body, props: { rows: [quota] } });
   flushSync();
-  const primary = document.querySelector<HTMLElement>('[data-testid="usage-limit-primary"]')!;
+  const primary = document.querySelector<HTMLElement>('[data-testid="usage-limit-primary"] .window')!;
   expect(primary.dataset.windowId).toBe('seven_day');
-  expect(primary.querySelector('.primary-left')!.textContent).toBe('60% left');
-  expect(primary.querySelector('.primary-reset')!.textContent).toContain('Resets');
+  expect(primary.querySelector('.window-left')!.textContent).toBe('60% left');
+  expect(primary.querySelector('.reset')!.textContent).toContain('Resets');
   expect([...document.querySelectorAll<HTMLElement>('.others .window')].map((window) => window.dataset.windowId)).toEqual(['five_hour']);
 });

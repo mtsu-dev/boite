@@ -260,11 +260,10 @@ test.each([
         inputTokens: 8, outputTokens: 4, cacheReadTokens: 2, cacheWriteTokens: 0, buckets: 1, costUsdEquivalent: 0.0042,
       });
     }
-    // Older cores understand interruption and can still read the rest of the handoff.
-    if (lateStop || (explicitStop && unavailable)) expect(handoff).toMatchObject({ turns: [] });
-    else if (completed && unavailable) expect(handoff).toMatchObject({
-      turns: [expect.objectContaining({ turnId: id, queuedInput: expect.objectContaining({ queuedInputInterrupted: true }) })],
-    });
+    // Older cores understand interruption and can still read the rest of the handoff. A step's parent may have a turn in it too.
+    const handed = (handoff as { turns: { threadId: string }[] } | undefined)?.turns.filter(turn => turn.threadId === threadId);
+    if (lateStop || (explicitStop && unavailable)) expect(handed).toEqual([]);
+    else if (completed && unavailable) expect(handed).toMatchObject([{ turnId: id, queuedInput: { queuedInputInterrupted: true } }]);
     if (unavailable) expect(terminalWrites).toBeGreaterThan(1);
     else if (retrySettlement) expect(terminalWrites).toBe(2);
     else if (blockedFolderCheck) expect(terminalWrites).toBe(0);

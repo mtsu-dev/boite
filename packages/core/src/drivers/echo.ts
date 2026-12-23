@@ -1,13 +1,15 @@
 import type { ImageAttachment, AgentCommand, MessageId, ToolDocument, Usage } from '@boite/contracts';
 import { newId } from '../ids.ts';
 import { answerText } from '../attachments.ts';
-import type { Driver, TitleContext, TurnContext, TurnHandle, TurnResult } from './types.ts';
+import { REQUEST_MARK, type Driver, type TitleContext, type TurnContext, type TurnHandle, type TurnResult } from './types.ts';
 import { EchoProcess } from './echo-process.ts';
 
 const CHUNK_SIZE = 16;
 const CHUNK_DELAY_MS = 5;
 /** A mochi's text comes in at most this many chunks: its first prompt, echoed whole 16 characters at a time, took 4 s. */
 const MOCHI_CHUNKS = 100;
+/** Boite's own text comes in pieces this large: a new session's guide, 16 characters at a time, is some 250 waits, which a busy runner stretches past 5 s. */
+const GUIDE_CHUNK_SIZE = 512;
 const TOOL_DELAY_MS = 5;
 /**
  * Between two pieces of a streamed tool input. Long enough that a client, a test
@@ -325,9 +327,12 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
       return;
     }
     const size = ctx.thread.agentSessionId === undefined ? CHUNK_SIZE : Math.max(CHUNK_SIZE, Math.ceil(text.length / MOCHI_CHUNKS));
-    for (let at = 0; at < text.length; at += size) {
+    const request = text.indexOf(REQUEST_MARK), guideEnd = request < 0 ? 0 : request + REQUEST_MARK.length;
+    for (let at = 0; at < text.length;) {
       if (state.stopped) return;
-      delta(text.slice(at, at + size));
+      const end = at < guideEnd ? Math.min(at + GUIDE_CHUNK_SIZE, guideEnd) : at + size;
+      delta(text.slice(at, end));
+      at = end;
       await sleep(CHUNK_DELAY_MS, state);
     }
   };

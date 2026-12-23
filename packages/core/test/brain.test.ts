@@ -436,7 +436,7 @@ test('echo with the default guide and asynchronous questions finishes without as
   const owner = await h.connect();
   const { threadId } = await echoThread(h, owner);
   const turn = await owner.call('turns.start', { threadId, prompt: 'container persistence check' });
-  // Echo streams the whole guide back at 16 characters per 5 ms: about 0.9 s here, longer on slow runners.
+  // Echo streams the whole prompt back, the guide in pieces of 512 characters and what follows it at 16 per 5 ms.
   await waitFor(() => h.core.journal.listTurns(threadId).find(t => t.id === turn.id)?.status === 'done');
   const parts = h.core.journal.listMessages(threadId).filter(m => m.role === 'assistant').flatMap(m => m.parts);
   expect(parts.some(p => p.type === 'question')).toBe(false);

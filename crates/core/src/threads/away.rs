@@ -312,8 +312,8 @@ pub fn restore(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<
 }
 
 /// Deletes what has been done for long, forgets what has been deleted for long, and says when to look again. The
-/// settings count these in days, and 0 is never. What the turns of an archived one changed is let go of after a week. Once the person chose how old conversations are [kept](transcripts), a
-/// deleted one leaves that way.
+/// settings count these in days, and 0 is never. What the turns of an archived one changed is let go of after a week.
+/// Once the person chose how old conversations are [kept](transcripts), a deleted one leaves that way.
 pub fn tidy(tx: &mut Tx) -> Result<()> {
     let settings = settings(tx)?;
     // Which files of an agent another conversation goes on from is known once all of them are here.

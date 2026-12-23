@@ -147,7 +147,8 @@ It is off by default and set on each device; the desktop app does not offer
 it. See [Phone](phone.md) for when the screen may turn off again.
 
 Add a project with the folder button at the top of the sidebar, beside New
-conversation, or with Add a project at the end of the Filter menu. Before it adds
+conversation, or with Add a project at the end of the Filter menu, under New on a
+phone. Before it adds
 your whole home folder or a disk root, Boite asks you to confirm: an agent there
 could reach every file of the machine, so a folder inside it is usually enough.
 The sidebar lists conversations by project or by recent activity: switch between
@@ -200,18 +201,20 @@ A conversation with a pull request keeps its last badge on this device. When you
 reopen Boite, the badge can appear as soon as the conversation is listed, and Boite
 updates it when it checks again.
 
-The Conversations tab on a phone shows how many conversations are at work across your
-machines. When subagents are at work too, a second, lighter number beside it
-counts them. On a desktop, the sidebar's foot shows them after Contacts: a ring
-for the conversations at work, mochis at work included, then a bot for their
-subagents. They show only while something runs; point at them to read them in
-words, or click them to see the tokens your connected machines used today, a
-curve by local hour and the share of each provider. Usage opens the full page.
-When the sidebar is too narrow for them, the
-foot drops the limits' time left first, then the subagents' number; both stay
-in the cards you see on hover. At its narrowest, it hides the figures of the
-work at hand altogether. The foot shows one card at a time: the button you last
-pointed at, or the one the keyboard reached. Escape closes it.
+The Conversations tab on a phone shows how many conversations are at work across
+your machines. When subagents are at work too, a second, lighter number beside it
+counts them.
+
+On a desktop, the sidebar's foot shows what is at work across your machines,
+after Contacts: a ring for the conversations at work, mochis at work included,
+then a bot for their subagents. They show only while something runs; point at
+them to read them in words, or click them to see the tokens your connected
+machines used today, a curve by local hour and the share of each provider. Usage
+opens the full page. When the sidebar is too narrow for them, the foot drops the
+limits' time left first, then the subagents' number; both stay in the cards you
+see on hover. At its narrowest, it hides the figures of the work at hand
+altogether. The foot shows one card at a time: the button you last pointed at,
+or the one the keyboard reached. Escape closes it.
 
 Activity lists four things: the questions and permissions that wait on you,
 failures you have not opened, the conversations their agent put in Done before you
@@ -259,8 +262,8 @@ that produced the result. Hide command folds it back up.
 ![General settings for grouping conversations, file previews and comments](images/settings-general.png)
 
 Press Ctrl+K (Cmd+K on Mac). On a phone, tap the magnifying glass in the
-conversation list or Activity and choose Search all: what you typed there is the
-first search, or tap the three dots in a conversation, then Search all.
+conversation list or Activity, or tap the three dots in a conversation, then
+Search all.
 Search by conversation title, project, model, branch or pull request number. For example,
 type `opus orchard` to find Orchard conversations that used Opus.
 You can type right after the shortcut: the keys go to the search, not to

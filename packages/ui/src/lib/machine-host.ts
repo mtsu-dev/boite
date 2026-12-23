@@ -1,21 +1,23 @@
 import { projectName } from './format';
 import type { ProjectEntry } from './project-view.svelte';
-import { fill, strings } from './i18n.svelte';
+import { strings } from './i18n.svelte';
+import type { MachineIconName } from './machine-names';
 
-export type Host = { id: string; label: string; store?: { connection: string } };
+/** What names a machine wherever it stands: its label, the icon its owner picked or its system's, and its connection. */
+type Named = { label: string; icon?: MachineIconName; store?: { connection: string; core?: { os?: string } | null } };
+export type Host = Named & { id: string };
 
 /**
- * A machine named as a place: its label, whether it is reachable, and the whole in words ("on Builder", "on Builder ·
- * Offline") for a tooltip or a plain line. `MachinePlace.svelte` draws it: one monitor glyph and "on <machine>", with
- * an unreachable state as its own small mark beside the name, never run into it.
+ * A machine named as a place: its label, its icon, whether it is reachable, and the whole in words ("Builder",
+ * "Builder · Offline") for a tooltip or a plain line. `MachinePlace.svelte` draws it: the machine's own icon and its
+ * name, with an unreachable state as its own small mark beside the name, never run into it.
  */
-export type HostMark = { label: string; state: 'ready' | 'connecting' | 'offline'; away: boolean; text: string };
+export type HostMark = { label: string; icon: MachineIconName | undefined; os: string | undefined; state: 'ready' | 'connecting' | 'offline'; away: boolean; text: string };
 
-export function hostMark(label: string, connection = 'ready'): HostMark {
-  const on = fill(strings.connection.onMachine, { name: label });
+export function hostMark({ label, icon, store }: Named, connection = store?.connection ?? 'ready'): HostMark {
   const state = connection === 'ready' ? 'ready' : connection === 'connecting' ? 'connecting' : 'offline';
   const word = state === 'connecting' ? strings.connection.connecting : state === 'offline' ? strings.connection.offline : null;
-  return { label, state, away: state !== 'ready', text: word ? `${on} · ${word}` : on };
+  return { label, icon, os: store?.core?.os, state, away: state !== 'ready', text: word ? `${label} · ${word}` : label };
 }
 
 /**
@@ -25,10 +27,10 @@ export function hostMark(label: string, connection = 'ready'): HostMark {
  */
 export function hostName(machine: Host, machines: readonly Host[], home?: string): HostMark | null {
   if (machines.length < 2) return null;
-  const connection = machine.store?.connection ?? 'ready';
-  if (connection !== 'ready') return hostMark(machine.label, connection);
+  const host = hostMark(machine);
+  if (host.away) return host;
   if (machine.id === home) return null;
-  return severalConnected(machines) ? hostMark(machine.label) : null;
+  return severalConnected(machines) ? host : null;
 }
 
 /** Whether a machine mark tells rows apart: only once two of the listed machines are connected. */

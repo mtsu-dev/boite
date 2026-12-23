@@ -108,7 +108,7 @@ function pageTools(tools: string[]): string[] {
  * `contact`, as `query` asks. A page fits `TRANSCRIPT_READ_BUDGET` with the contact card, its newest
  * entries kept. Only the rows read are loaded: a long thread's tool output is
  * never loaded whole. `held` gives the current parts of a message still
- * streaming, whose row can be up to 30 seconds behind.
+ * streaming, whose row can be minutes behind.
  */
 export function readTranscript(db: Database, threadId: string, contact: AgentContact, query: TranscriptQuery, held?: Held, sanitize?: (value: string) => string): AgentTranscript {
   return query.entry === undefined ? fitTranscript({ contact, ...transcript(db, threadId, query.limit, query.before, held, sanitize) })
@@ -123,23 +123,19 @@ export function readTranscript(db: Database, threadId: string, contact: AgentCon
  */
 export function transcript(db: Database, threadId: string, limit: number, before: number | undefined, held?: Held, sanitize?: (value: string) => string): { entries: AgentTranscriptEntry[]; more: boolean } {
   const entries: AgentTranscriptEntry[] = [];
-  const cursor = before ?? Number.MAX_SAFE_INTEGER;
-  let skip = 0;
-  // A message with neither text nor a tool (reasoning alone) is skipped, so a page may take another read.
-  for (;;) {
-    const rows = db.query('SELECT id, role, parts, created_at FROM messages WHERE thread_id = ? AND created_at <= ? ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?').all(threadId, cursor, limit, skip) as Row[];
-    for (const row of rows) {
-      if (entries.length === limit) break;
-      skip += 1;
-      if (row.created_at >= (before ?? Number.MAX_SAFE_INTEGER)) continue;
+  let more = false;
+  // The conversation's own order, walked back from its end on the thread index. An order by time reads and sorts the whole thread first.
+  const statement = db.prepare('SELECT id, role, parts, created_at FROM messages WHERE thread_id = ? AND created_at < ? ORDER BY rowid DESC');
+  try {
+    for (const row of statement.iterate(threadId, before ?? Number.MAX_SAFE_INTEGER) as Iterable<Row>) {
+      if (entries.length === limit) { more = true; break; }
       const { text, tools } = said(row, held, sanitize);
+      // A message with neither text nor a tool: reasoning alone.
       if (text.length === 0 && tools.length === 0) continue;
       const page = stretch(text, 0, TRANSCRIPT_ENTRY_TEXT);
       entries.push({ id: row.id, role: row.role, at: row.created_at, text: page.text, tools: pageTools(tools), ...(page.next === undefined ? {} : { length: text.length, next: page.next }) });
     }
-    if (entries.length === limit || rows.length < limit) break;
-  }
-  const more = entries.length === limit && db.query('SELECT 1 FROM messages WHERE thread_id = ? AND created_at <= ? LIMIT 1 OFFSET ?').get(threadId, cursor, skip) !== null;
+  } finally { statement.finalize(); }
   return { entries: entries.reverse(), more };
 }
 
