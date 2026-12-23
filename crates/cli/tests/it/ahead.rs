@@ -19,14 +19,15 @@ async fn look(core: &Core, thread_id: Option<ThreadId>, is_writing: bool) {
     core.call::<Focus>(FocusParams { thread_id, attentive: true, idle_ms: None, protected_thread_ids }).await;
 }
 
-/// How many agents this conversation has at work.
-fn at_work(folder: &Folder, thread: ThreadId) -> i64 {
-    let sql = "SELECT count(*) FROM runs WHERE id = ?1";
-    folder.journal().query_row(sql, [thread.to_string()], |row| row.get(0)).unwrap()
+/// The process of the agent this conversation has at work, if it has one.
+fn at_work(folder: &Folder, thread: ThreadId) -> Option<Value> {
+    let sql = "SELECT max(data) FROM runs WHERE id = ?1";
+    let run: Option<String> = folder.journal().query_row(sql, [thread.to_string()], |row| row.get(0)).unwrap();
+    run.map(|run| serde_json::from_str::<Value>(&run).unwrap()["child"].clone())
 }
 
 async fn ready(folder: &Folder, thread: ThreadId) -> Value {
-    soon("an agent is ready", async || at_work(folder, thread) == 1).await;
+    soon("an agent is ready", async || at_work(folder, thread).is_some()).await;
     folder.agent()
 }
 
@@ -41,7 +42,7 @@ async fn an_agent_is_ready_before_the_first_prompt_and_takes_it() {
     look(&core, Some(other), false).await;
     look(&core, Some(thread), true).await;
     let process = ready(&set.folder, thread).await;
-    assert_eq!(at_work(&set.folder, other), 0);
+    assert_eq!(at_work(&set.folder, other), None);
 
     // Nobody can tell from the conversation, and the model was asked nothing.
     assert_eq!(core.row(thread).await.session_id, None);
@@ -80,7 +81,7 @@ async fn an_agent_that_is_ready_follows_what_is_chosen() {
     let model = || scene.folder.journal().query_row(runs_on, (), |row| row.get::<_, String>(0)).unwrap();
     soon("it is told of the model", async || model() == other).await;
     scene.core.change(thread, json!({ "model": null })).await;
-    let is_another = async || at_work(&scene.folder, thread) == 1 && scene.folder.agent() != first;
+    let is_another = async || at_work(&scene.folder, thread).is_some_and(|now| now != first);
     soon("another one is ready", is_another).await;
     let second = scene.folder.agent();
     scene.core.change(thread, json!({ "effort": "high" })).await;
@@ -89,7 +90,7 @@ async fn an_agent_that_is_ready_follows_what_is_chosen() {
 
     // One that is put away needs none.
     scene.core.ask::<Archive>(json!({ "threadId": thread })).await;
-    soon("it left", async || at_work(&scene.folder, thread) == 0).await;
+    soon("it left", async || at_work(&scene.folder, thread).is_none()).await;
     scene.core.stop().await;
 }
 
@@ -99,7 +100,7 @@ async fn an_agent_that_only_repeats_is_not_made_ready() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
     look(&core, Some(thread), true).await;
-    assert_eq!(at_work(&folder, thread), 0);
+    assert_eq!(at_work(&folder, thread), None);
     core.turn(thread, "hello").await;
     look(&core, None, false).await;
     core.stop().await;
