@@ -63,16 +63,16 @@ impl Error {
         let Some((field, Some(expected))) = field(message).filter(|(field, _)| !field.starts_with(method)) else {
             return self;
         };
-        let data = json!({ "field": field, "expected": expected });
-        // These were always refused in other words.
-        let text = match method.split_once('.') {
-            Some(("projects", _)) if expected == "a boolean" => format!("{method}.{field}{MUST}{expected}"),
-            Some(("worktrees" | "storage", _)) if expected == "a boolean" => {
-                format!("{method} {field}{MUST}{expected}")
+        // These were always refused in their own way.
+        match method.split_once('.') {
+            Some(("projects", _)) if expected == "a boolean" => {
+                Self::Because(format!("{method}.{message}"), json!({ "field": field, "expected": "true or false" }))
             }
-            _ => format!("{method}.{message}"),
-        };
-        Self::Wrong(text, data)
+            Some(("worktrees" | "storage", _)) if expected == "a boolean" => {
+                Self::Wrong(format!("{method} {message}"), json!({ "field": field, "expected": expected }))
+            }
+            _ => Self::Wrong(format!("{method}.{message}"), json!({ "field": field, "expected": expected })),
+        }
     }
 
     /// What says that a parameter is wrong, as a plain refusal.
@@ -246,6 +246,14 @@ mod tests {
         );
         let because = Error::Because("client.id: expected digits".into(), json!({ "field": "client" })).problem();
         assert_eq!((because.code, because.data), (code::REFUSED, Some(json!({ "field": "client" }))));
+        let of = |method: &str| Error::Invalid("enabled must be a boolean".into()).of_call(method).problem();
+        let (project, scratch) = (of("projects.setWorktreeDefault"), of("storage.cleanup"));
+        assert_eq!(project.message, "projects.setWorktreeDefault.enabled must be a boolean");
+        assert_eq!((project.code, project.data.unwrap()["expected"].clone()), (code::REFUSED, json!("true or false")));
+        assert_eq!(
+            (scratch.code, &*scratch.message),
+            (code::INVALID_PARAMS, "storage.cleanup enabled must be a boolean")
+        );
         assert_eq!(data(Error::missing("conversation", "thr_x")), Some(json!({ "threadId": "thr_x" })));
         assert_eq!(data(Error::missing("file", "notes.md")), None);
     }
