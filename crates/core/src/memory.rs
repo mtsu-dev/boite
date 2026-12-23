@@ -221,7 +221,7 @@ fn told(app: &'static App, run: &Run, process: &Process, excess: Excess) -> Resu
                 "[Boite memory guard] Boite {fact}. Do not run it again as it was: ask it for less at a time, for \
                  example `cargo build -j 2`, close the servers you started, and run one heavy job at a time."
             );
-            tell(tx, thread, &Command::Steer(Prompt { text, attachments: vec![], added: None }))?;
+            tell(tx, thread, &Command::Steer(Prompt { text, ..Prompt::default() }))?;
         }
         Ok(())
     })

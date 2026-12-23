@@ -132,7 +132,7 @@ fn a_turn_tells_what_it_does_and_where_to_go_on_from() {
     assert_eq!(talk.tell(prompt("go")).1, [""; 0]);
     let image = Attachment::Image { mime_type: "image/png".into(), path: "/a".into(), data: "YWJj".into() };
     talk.tell(Command::Interrupt);
-    talk.tell(Command::Prompt(Prompt { text: "look".into(), attachments: vec![image], added: None }));
+    talk.tell(Command::Prompt(Prompt { text: "look".into(), attachments: vec![image], ..Prompt::default() }));
     assert_eq!(talk.does("initialize", json!({ "serverInfo": { "name": SERVER } })).1, ["session/prompt"]);
     let asked = talk.asked("session/prompt");
     let blocks =

@@ -368,7 +368,7 @@ pub fn say_in_as(
 fn add(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
     let (text, attachments) = messages::said(tx, message)?;
     let attachments = for_agent(tx.app, tx, attachments)?;
-    tell(tx, thread, &Command::Steer(Prompt { text, attachments, added: Some(message) }))
+    tell(tx, thread, &Command::Steer(Prompt { text, attachments, added: Some(message), ..Prompt::default() }))
 }
 
 /// Leaves something for the agent of a conversation. It is told as soon as this is true, however often the core stops.

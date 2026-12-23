@@ -25,6 +25,9 @@ pub enum Command {
 pub struct Prompt {
     pub text: String,
     pub attachments: Vec<Attachment>,
+    /// What is asked has no words of its own, whatever `text` says before it.
+    #[serde(default)]
+    pub wordless: bool,
     /// The message that adds it to a turn, when it did not start one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added: Option<i64>,
@@ -81,8 +84,8 @@ impl Prompt {
                 }
             }
         }
-        if !sounds.is_empty() && text.trim().is_empty() {
-            text = NOTE.into();
+        if !sounds.is_empty() && (self.wordless || text.trim().is_empty()) {
+            text += NOTE;
         }
         if !files.is_empty() {
             let more = if sounds.is_empty() { String::new() } else { format!(". {SENT}") };

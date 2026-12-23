@@ -156,5 +156,6 @@ pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     let (said, attachments) = messages::prompt(tx, turn.id)?;
     let guide = if messages::is_command(&said) { String::new() } else { guide::before_prompt(tx, turn)? };
     let text = guide + &mochis::before_prompt(tx, turn)? + &said;
-    Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx.app, tx, attachments)?, added: None }))
+    let wordless = messages::prompt_of(tx, turn.id)?.0.trim().is_empty();
+    Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx.app, tx, attachments)?, wordless, added: None }))
 }

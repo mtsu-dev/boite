@@ -74,10 +74,14 @@ fn models_come_in_pages_and_some_listen() {
     };
     let sent = |talk: &mut Talk, model: &str| {
         talk.0.session.model = Some(model.into());
-        let attachments = vec![sound("a.mp3"), sound("b.mid")];
-        let (_, sent) = talk.tell(Command::Prompt(Prompt { attachments, ..Prompt::default() }));
+        let (attachments, text) = (vec![sound("a.mp3"), sound("b.mid")], "What was said before:\n".into());
+        let (_, sent) = talk.tell(Command::Prompt(Prompt { text, attachments, wordless: true, added: None }));
         talk.hear([notice("turn/started", json!({ "turn": { "id": "u" } })), over("completed", Value::Null)]);
-        sent[0]["params"]["input"].as_array().unwrap()[1..].to_vec()
+        let [Value::Object(told), files @ ..] = &sent[0]["params"]["input"].as_array().unwrap()[..] else { panic!() };
+        let is_request =
+            told["text"].as_str().unwrap().contains("before:\nThe user's message is the attached voice note");
+        assert_eq!(is_request, model == "ear");
+        files.to_vec()
     };
     talk.hear([answer(2, json!({ "config": {} })), answer(4, json!({ "data": [] }))]);
     talk.hear([answer(6, json!({ "thread": { "id": "t" } })), answer(7, json!({ "thread": { "id": "t" } }))]);
