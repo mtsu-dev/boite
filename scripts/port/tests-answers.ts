@@ -275,6 +275,8 @@ function answers(far: Far): Answers {
     'journal.runningTurn': (id) => running(id) ?? null,
     'journal.setSetting': (key, value) => { setting(key).write(value); },
     'journal.walkTurnMessages': (threadId, turnId) => messages(threadId).filter((one) => one.turnId === turnId),
+    // A test that listens to the log of the core hears nothing, as when nothing went wrong.
+    'logs.record': () => undefined,
     'mcp.list': () => now('mcp.list', {}),
     'plugins.state': (id) => need(now('plugins.list', {}).find((one) => one.id === id), 'id', id),
     'procs.liveCount': (threadId) => processes(threadId).length,
@@ -429,8 +431,8 @@ function shown<T extends object>(record: T | undefined, path: string): T | undef
 /** The records that are told in part. A test that copies one gives it to the TypeScript core. */
 export const shownInPart = new WeakSet<object>();
 
-/** What a test may change without a word: it only spares the TypeScript core a look at the network. */
-const IGNORED = ['plugins.updateSources'];
+/** What a test may change without a word: it only spares the TypeScript core a look at the network, or listens. */
+const IGNORED = ['logs.record', 'plugins.updateSources'];
 
 /** Stands for `core`: what is answered, by its path, and `inside` for the rest. */
 export function coreOf(far: Far): unknown {
