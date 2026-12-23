@@ -248,7 +248,7 @@ async fn a_model_that_begins_to_work_in_it_ends_it() {
     core.ask::<ComputerUse>(asks(thread, "list_apps", json!({}))).await;
     let place = mac.place();
     let link = place.join("turn-ended-home/computer-use").join(mac.0.file_name().unwrap());
-    assert_eq!(link.canonicalize().unwrap(), mac.0.canonicalize().unwrap());
+    assert_eq!(host::real(link).unwrap(), host::real(&mac.0).unwrap());
     let why = refused(&core, thread, "press_key", json!({ "app": "TextEdit", "key": "Return" })).await;
     assert!(why.contains("model-turn activity (turn/started)"), "{why}");
     soon("it is gone", async || acting(&core, thread).await.is_none() && !place.exists()).await;

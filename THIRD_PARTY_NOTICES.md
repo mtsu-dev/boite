@@ -19,6 +19,10 @@ Use backend of `boite desktop`:
 - `packages/core/src/desktop/codex-computer-use/` (`detect.ts`, `app-server.ts`,
   `sky-host.ts`, `results.ts`)
 - `packages/core/src/platform/code-signature.ts`
+- `crates/api/src/desktop/computer.rs`, `crates/host/src/computer.rs` and
+  `crates/host/src/os/*/computer.rs`
+- `crates/core/src/desktop/computer/` (`answers.rs`, `codex.rs`, `sky.rs`,
+  `sky-host.mjs`)
 
 ```text
 MIT License

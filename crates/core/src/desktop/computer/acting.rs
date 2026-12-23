@@ -79,10 +79,13 @@ async fn act(app: &'static App, thread: ThreadId, own: UnboundedSender<Order>, m
                 }
                 (!is_stopped).then_some(())
             }
-            Some(Order::Rest) => match &mut broker {
-                Some(broker) => attend(&mut orders, broker.rest()).await,
-                None => Some(()),
-            },
+            Some(Order::Rest) => {
+                // A command that comes meanwhile waits for it: it is soon over.
+                if let Some(broker) = &mut broker {
+                    broker.rest().await;
+                }
+                Some(())
+            }
             Some(Order::End) | None => None,
         };
         if done.is_none() {
