@@ -13,6 +13,10 @@ use std::{
     io::{BufRead, BufReader, Write},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
 };
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
 
 /// What a program started by an agent has around it.
 struct Agent<'a> {
@@ -92,6 +96,33 @@ fn a_call_that_is_not_right_is_told_how_to_be_without_a_core() {
     let nowhere = person.run(&["where"]);
     assert_eq!(nowhere.code, Some(1));
     assert!(nowhere.errors.contains("BOITE_THREAD_ID is not set"), "{}", nowhere.errors);
+}
+
+/// A core takes a connection that only stops for one that broke, and warns of it.
+#[tokio::test]
+async fn a_call_says_goodbye_and_the_owner_reads_the_state_without_a_conversation() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let way = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let has = vec![("BOITE_TOKEN", core.token.clone())];
+    let url = format!("http://{}", way.local_addr().unwrap());
+    let mut command = Agent { folder: &folder, has }.command();
+    let ran = tokio::task::spawn_blocking(move || command.args(["state", "version", "--core", &url]).output().unwrap());
+    let (from, _) = way.accept().await.unwrap();
+    let to = TcpStream::connect(core.url.trim_start_matches("http://")).await.unwrap();
+    let ((mut said, mut heard), (mut answers, mut asks)) = (from.into_split(), to.into_split());
+    tokio::spawn(async move { tokio::io::copy(&mut answers, &mut heard).await });
+    let (mut last, mut buffer) = (vec![], vec![0; 4096]);
+    while let Ok(count @ 1..) = said.read(&mut buffer).await {
+        last = buffer[..count].to_vec();
+        asks.write_all(&last).await.unwrap();
+    }
+    let ran = ran.await.unwrap();
+    let told = String::from_utf8(ran.stdout).unwrap();
+    assert!(told.starts_with("version: "), "{told}{}", String::from_utf8_lossy(&ran.stderr));
+    // The end of a WebSocket: two bytes, under a mask of four.
+    assert_eq!(last[last.len().saturating_sub(8)..][..2], [0x88, 0x82], "{last:?}");
+    core.stop().await;
 }
 
 #[test]

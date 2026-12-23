@@ -26,7 +26,7 @@ pub async fn state(boite: Boite) -> Result<Said> {
     if !DOMAINS.split(", ").any(|known| known == domain) || words.len() > 1 {
         usage!("{USAGE}");
     }
-    let asked = StateParams { thread_id: Some(boite.thread()?), domain: domain.into() };
+    let asked = StateParams { thread_id: boite.thread, domain: domain.into() };
     let reading = boite.call::<agent::State>(asked).await?;
     let mut value = json!(reading);
     match &reading {

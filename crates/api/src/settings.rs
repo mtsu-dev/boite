@@ -20,7 +20,7 @@ use crate::{
         some, written,
     },
     team::Machine,
-    threads::ThreadParams,
+    threads::AboutParams,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -211,7 +211,7 @@ methods! {
     Follow = "settings.follow" (FollowParams) -> Settings, OWNER;
     Instruct = "settings.boiteInstruction" (InstructParams) -> Settings, OWNER;
     /// What an agent may read, and ask a person to change.
-    Read = "agent.settings" (ThreadParams) -> Reading, AGENT;
+    Read = "agent.settings" (AboutParams) -> Reading, AGENT;
     /// Puts a card in the conversation. How it went comes to the agent as a message.
     Request = "settings.request" (RequestParams) -> Requested, AGENT;
     /// An app says what it is set to, and hears what the desktop app is.

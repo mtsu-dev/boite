@@ -174,7 +174,9 @@ pub async fn go_on(boite: Boite) -> Result<Said> {
 }
 
 pub async fn skip(boite: Boite) -> Result<Said> {
-    boite.word(1, "one run id and one step that has not started")?;
+    if boite.args.words.len() != 2 {
+        usage!("workflow skip takes one run id and one step that has not started");
+    }
     control(boite, Action::Skip, 2).await
 }
 
@@ -197,8 +199,10 @@ pub async fn output(boite: Boite) -> Result<Said> {
 }
 
 fn run_id(boite: &Boite, action: &str) -> Result<String> {
-    let id = boite.args.words.first().cloned();
-    id.with_context(|| format!("workflow {action} needs a run id from boite workflow list"))
+    match boite.args.words.first() {
+        Some(id) => Ok(id.clone()),
+        None => usage!("workflow {action} needs a run id from boite workflow list"),
+    }
 }
 
 /// The JSON that was typed from a word on, or that the file of this name holds.
@@ -212,7 +216,10 @@ fn plan(boite: &Boite, from: usize, what: &str) -> Result<Value> {
         typed.to_string()
     } else {
         let path = env::current_dir()?.join(typed);
-        fs::read_to_string(&path).with_context(|| format!("{what}: {} cannot be read", path.display()))?
+        if !path.exists() {
+            bail!("{what}: {} does not exist", path.display());
+        }
+        fs::read_to_string(&path)?
     };
     serde_json::from_str(&text).map_err(|error| anyhow::anyhow!("{what}: not JSON ({error})"))
 }

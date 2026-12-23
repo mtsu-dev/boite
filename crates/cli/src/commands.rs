@@ -302,7 +302,10 @@ fn answer(mut args: Args) -> Result<Said> {
     runtime.block_on(async {
         let Reach { client, principal, is_agent, thread } = reach(&args, &called).await?;
         let agent = thread.filter(|_| is_agent);
-        (command.run)(Boite { args, client, called, principal, agent, thread }).await
+        let open = client.clone();
+        let said = (command.run)(Boite { args, client, called, principal, agent, thread }).await;
+        open.close().await;
+        said
     })
 }
 

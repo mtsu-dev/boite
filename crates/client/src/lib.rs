@@ -40,7 +40,8 @@ const LARGEST: usize = 64 << 20;
 /// A connection. Its clones share it, and it closes when the last one is gone.
 #[derive(Clone)]
 pub struct Client {
-    frames: mpsc::UnboundedSender<String>,
+    /// `None` is the end.
+    frames: mpsc::UnboundedSender<Option<String>>,
     waiting: Arc<Waiting>,
 }
 
@@ -114,7 +115,7 @@ impl Client {
         let (tell, told) = mpsc::unbounded_channel();
         let waiting = Arc::new(Waiting { calls: Mutex::new(Some(HashMap::new())), ..Waiting::default() });
         tokio::spawn(async move {
-            while let Some(frame) = sent.recv().await {
+            while let Some(Some(frame)) = sent.recv().await {
                 if to.send(Frame::text(frame)).await.is_err() {
                     return;
                 }
@@ -161,6 +162,12 @@ impl Client {
         self.send(M::NAME, to_raw_value(params), Asker::Post)
     }
 
+    /// Says goodbye, for a program about to end: a core takes a connection that only stops for one that broke.
+    pub async fn close(&self) {
+        let _ = self.frames.send(None);
+        self.frames.closed().await;
+    }
+
     fn send(&self, method: &str, params: serde_json::Result<Box<RawValue>>, asker: Asker) -> Result<u64, Problem> {
         let strange = |error| strange(method, &error);
         let id = self.waiting.asked.fetch_add(1, Relaxed);
@@ -169,7 +176,7 @@ impl Client {
         let request = Request { id: id_sent, method: method.into(), params: Some(&params), progress: false };
         let request = serde_json::to_string(&request).map_err(strange)?;
         self.waiting.calls.lock().as_mut().ok_or_else(gone)?.insert(id, asker);
-        self.frames.send(request).map_err(|_| gone())?;
+        self.frames.send(Some(request)).map_err(|_| gone())?;
         Ok(id)
     }
 }

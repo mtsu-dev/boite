@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail};
 use api::{
     Empty,
     settings::{AppSeen, Client, Get, Language, Read, Readable, Reading, Request, RequestParams, SettingAsk},
-    threads::ThreadParams,
+    threads::AboutParams,
 };
 use serde_json::{Map, Value, json};
 
@@ -65,7 +65,7 @@ async fn all(boite: &Boite, wanted: Option<&str>) -> Result<Said> {
 
 /// Those an agent may ask about, or only the ones of a page, or one.
 async fn read(boite: &Boite, wanted: Option<&str>, called: &str) -> Result<Reading> {
-    let mut reading = boite.call::<Read>(ThreadParams { thread_id: boite.thread()? }).await?;
+    let mut reading = boite.call::<Read>(AboutParams { thread_id: boite.thread }).await?;
     if let Some(name) = wanted {
         let is_page = is_page(name);
         reading.settings.retain(|setting| if is_page { setting.page == name } else { setting.key == name });
