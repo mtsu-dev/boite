@@ -65,7 +65,7 @@ features may reach [Nightly](docs/updates.md) before the next stable release.
 
 ## Development
 
-Boite has a Bun core, a Svelte 5 UI and a Tauri 2 desktop shell. Install the
+Boite has a Rust core, a Svelte 5 UI and a Tauri 2 desktop shell. Install the
 Bun version named in `package.json`, then try the UI with sample data:
 
 ```sh

@@ -47,7 +47,7 @@ journal is a crate or a module of its own, tested without the rest.
 ## One request
 
 A frame arrives, `router` finds the method by name, checks who calls and runs
-the function its domain registered, in one of three kinds:
+the function its domain registered, in one of four kinds:
 
 | Kind | For | The answer leaves |
 | --- | --- | --- |
