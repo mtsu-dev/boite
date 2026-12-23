@@ -5,8 +5,9 @@ use crate::{
     args::Args,
     ask,
     boite::{Boite, Said},
-    browser, contacts, council, delegate, design, desktop, logs, mochi, owner, panel_apps, place, plugins, projects,
-    pulls, report, resident, secrets, settings, show, state, talk, threads, todos, transcripts, view, window, workflow,
+    browser, contacts, council, delegate, design, desktop, logs, mcp, mochi, owner, panel_apps, place, plugins,
+    projects, pulls, report, resident, secrets, settings, show, state, talk, threads, todos, transcripts, view, window,
+    workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{ThreadId, agent::env as names};
@@ -229,6 +230,7 @@ const COMMANDS: &[Command] = commands! {
     "mochi new-session" "[--note <what to carry over>]" ["--note"] mochi::new_session, "start a fresh conversation once this turn ends";
     "settings mochi create" "<name> [--domain <what for>] [--instructions <text>] [--model <provider/model>] [--effort <level>]"
         ["--domain" "--instructions" "--model" "--effort"] mochi::create, "ask the user to create a mochi";
+    "mcp" "" [] mcp::run, "some of these commands as the tools of an MCP server on standard input and output, for an agent";
     "plugin add" "<url> [--ref <branch, tag or commit>] --why <reason>" ["--ref" "--why"] plugins::add, "ask the user to install a plugin, on a card that shows them its repository";
     "plugin dev" "<folder> | --remove <id>" ["--remove"] plugins::dev, "run a plugin from the folder you write it in: an edit counts at once";
     "state" "[settings [page|key]|limits|machines|updates|inbox|tasks|version|route]" [] state::read, "what the user sees in Boite, read-only";

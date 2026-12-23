@@ -11,7 +11,7 @@ mod says;
 use crate::{
     App, announcements, contacts,
     error::{Result, log},
-    mochis, providers,
+    mcp, mochis, providers,
     router::{Ctx, Routes},
     settings,
 };
@@ -106,6 +106,9 @@ fn look(app: &'static App) -> Result<Policy> {
             settings::ruled(tx, &before, &now)?;
             mochis::mail::look_again(tx)
         })?;
+        if before.forbids(Rule::Mcp) != now.forbids(Rule::Mcp) {
+            mcp::ruled(app);
+        }
     }
     Ok(now.told())
 }

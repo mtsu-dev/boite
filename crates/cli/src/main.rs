@@ -12,6 +12,7 @@ mod delegate;
 mod design;
 mod desktop;
 mod logs;
+mod mcp;
 mod mochi;
 mod owner;
 mod panel_apps;

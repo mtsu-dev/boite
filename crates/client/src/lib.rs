@@ -16,7 +16,10 @@ use api::{
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
 use serde::de::{DeserializeOwned, Error as _};
-use serde_json::value::{RawValue, to_raw_value};
+use serde_json::{
+    Value,
+    value::{RawValue, to_raw_value},
+};
 use std::{
     collections::HashMap,
     sync::{
@@ -133,6 +136,15 @@ impl Client {
         read::<M>(error.map_or(Ok(result.unwrap_or_default()), Err))
     }
 
+    /// The same for a method that is chosen while it runs.
+    pub async fn ask(&self, method: &str, params: &Value) -> Result<Value, Problem> {
+        let (answer, answered) = oneshot::channel();
+        self.send(method, to_raw_value(params), Asker::Call(answer))?;
+        let Incoming { result, error, .. } = answered.await.map_err(|_| gone())?;
+        let answer = error.map_or(Ok(result.unwrap_or_default()), Err)?;
+        serde_json::from_str(answer.get()).map_err(|error| strange(method, &error))
+    }
+
     /// Asks without waiting: the answer comes among the events, after what it already tells and before what it does
     /// not. A client that keeps a copy of a conversation needs that order.
     pub fn post<M: Method>(&self, params: &M::Params) -> Result<u64, Problem> {
@@ -168,7 +180,7 @@ impl Waiting {
     fn receive(&self, frame: Incoming, tell: &mpsc::UnboundedSender<Told>) {
         if let Some(name) = frame.method {
             let _ = tell.send(Told { name, answers: None, payload: Ok(frame.params.unwrap_or_default()) });
-        } else if let Some(id) = frame.id.as_ref().and_then(serde_json::Value::as_u64)
+        } else if let Some(id) = frame.id.as_ref().and_then(Value::as_u64)
             && let Some(asker) = self.calls.lock().as_mut().and_then(|calls| calls.remove(&id))
         {
             match asker {

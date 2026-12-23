@@ -206,8 +206,7 @@ pub struct App {
     /// Conversations being made, by the name of what asked for them.
     creating: Turnstile<String>,
     asides: Mutex<aside::Asides>,
-    /// One change at a time of the [folder of instructions](brain) and of what leads to it.
-    brain: tokio::sync::Mutex<()>,
+    brain: brain::Brain,
     /// The agents that wait for a letter in a command.
     waiting: Mutex<Vec<talk::Waiting>>,
     /// The conversations whose [name](titles) is being written.
@@ -309,7 +308,7 @@ impl App {
             heavy: Mutex::default(),
             creating: Turnstile::default(),
             asides: Mutex::default(),
-            brain: tokio::sync::Mutex::default(),
+            brain: brain::Brain::default(),
             waiting: Mutex::default(),
             naming: Mutex::default(),
             translating: Shared::default(),

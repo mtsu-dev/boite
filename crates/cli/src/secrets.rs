@@ -13,7 +13,7 @@ use api::{
     },
     threads::AboutParams,
 };
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::{Timestamp, Zoned};
 use std::{env, ffi::OsString, path::absolute};
 
 pub async fn list(boite: Boite) -> Result<Said> {
@@ -26,7 +26,7 @@ pub async fn list(boite: Boite) -> Result<Said> {
 }
 
 fn line(SecretHeld { r#ref, name, lifetime, expires_at, uses, .. }: &SecretHeld) -> String {
-    let until = expires_at.map(|end| format!(", until {}", local(end)));
+    let until = expires_at.map(|end| format!(", until {}", local(end, &Zoned::now())));
     let used = match uses {
         0 => "not used yet".into(),
         1 => "used once".into(),
@@ -36,11 +36,9 @@ fn line(SecretHeld { r#ref, name, lifetime, expires_at, uses, .. }: &SecretHeld)
 }
 
 /// When it is, for who reads it here: the day only if it is another one.
-fn local(time: Time) -> String {
-    let zone = TimeZone::system();
-    let at = Timestamp::from_millisecond(time.0).unwrap_or_default().to_zoned(zone.clone());
-    let is_today = at.date() == Timestamp::now().to_zoned(zone).date();
-    at.strftime(if is_today { "%H:%M" } else { "%Y-%m-%d %H:%M" }).to_string()
+fn local(time: Time, now: &Zoned) -> String {
+    let at = Timestamp::from_millisecond(time.0).unwrap_or_default().to_zoned(now.time_zone().clone());
+    at.strftime(if at.date() == now.date() { "%H:%M" } else { "%Y-%m-%d %H:%M" }).to_string()
 }
 
 fn note(lifetime: Lifetime) -> &'static str {
@@ -155,4 +153,18 @@ fn ran(used: &Used) -> Result<Said> {
     // As `timeout` does.
     let code = if *timed_out { 124 } else { exit_code.unwrap_or(1) };
     Ok(Said { output: stdout.clone(), errors, code, ..Said::new([], used)? })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jiff::{civil::date, tz};
+
+    #[test]
+    fn a_day_is_said_when_it_is_another_one() {
+        let zone = tz::offset(1).to_time_zone();
+        let at = |day, hour, minute| date(2026, 12, day).at(hour, minute, 26, 0).to_zoned(zone.clone()).unwrap();
+        let said = |end: Zoned| local(Time(end.timestamp().as_millisecond()), &at(8, 17, 31));
+        assert_eq!((&*said(at(8, 18, 31)), &*said(at(9, 0, 5))), ("18:31", "2026-12-09 00:05"));
+    }
 }

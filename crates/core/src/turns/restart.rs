@@ -7,7 +7,7 @@ use super::{
     ends::Again,
     last, prepare, pump, read_letters, resume,
     run::Run,
-    session::{follow, lost, wake},
+    session::{agent::Agent, follow, lost, wake},
 };
 use crate::{
     App,
@@ -72,6 +72,9 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
         let again = if recent && !closed { Again::AfterCrash } else { Again::IfAsked };
         match run.and_then(|run| Some((survivors.remove(&run.child)?, run))) {
             Some((status, run)) => {
+                if let Err(error) = Agent::has_servers(app, &run) {
+                    log!("{thread}: its MCP servers are not known: {error:?}");
+                }
                 app.sessions.lock().insert(thread, follow(app, thread, Some((run, status))));
             }
             // It had nothing to do. What waits for it starts another.
