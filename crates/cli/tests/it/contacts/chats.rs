@@ -1,13 +1,13 @@
 //! The chat between two owners, once one of them asks there for the [Operator](super::operator) of the other.
 
 use super::{
-    Person,
+    Person, meet,
     operator::{Side, operated},
 };
 use crate::{core::holds, group::AsItIs};
 use api::{
-    ThreadId,
-    contacts::{History, Say, Update, Updated},
+    ThreadId, code,
+    contacts::{History, MarkRead, Say, Update, Updated},
     questions::{Asked, List},
 };
 use serde_json::{Value, json};
@@ -186,6 +186,29 @@ async fn what_comes_while_an_operator_works_wakes_it_once() {
     holds(&woken, &[&told, "\"Can you look?\"", "\"Can you paint it?\""]);
     let said = json!(ada.core().messages(ada.operator).await).to_string();
     assert_eq!(said.matches("Incoming chat mentions").count(), 1, "{said}");
+}
+
+/// A place in the chat is a whole number that every client counts to exactly. A wrong one marks nothing as read.
+#[tokio::test]
+async fn a_place_that_is_none_is_refused() {
+    let (ada, mut bob) = (Person::new("Ada").await, Person::new("Bob").await);
+    let (ada, [ada_id, bob_id]) = meet(ada, &mut bob).await;
+    ada.say(&bob_id, "one").await;
+    bob.until(&ada_id, |one| one["latest"]["unread"] == 1).await;
+    let largest = (1_u64 << 53) - 1;
+    for wrong in [json!(null), json!(0), json!(-1), json!(1.5), json!("1"), json!(largest + 1)] {
+        // What comes after 0 is the first page.
+        let names = if wrong == 0 { vec!["before"] } else { vec!["before", "after"] };
+        for name in names {
+            let problem = bob.core.misread::<History>(json!({ "coreId": ada_id, name: wrong })).await;
+            assert_eq!(problem.code, code::INVALID_PARAMS, "{name} {wrong}: {problem:?}");
+        }
+        let problem = bob.core.misread::<MarkRead>(json!({ "coreId": ada_id, "through": wrong })).await;
+        assert_eq!(problem.code, code::INVALID_PARAMS, "through {wrong}: {problem:?}");
+    }
+    let page = bob.core.ask::<AsItIs<History>>(json!({ "coreId": ada_id, "before": largest })).await;
+    assert_eq!(page["messages"].as_array().unwrap().len(), 1);
+    bob.until(&ada_id, |one| one["latest"]["unread"] == 1).await;
 }
 
 /// One who writes too often in an hour wakes nobody any more, and is heard after it.

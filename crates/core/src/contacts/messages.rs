@@ -84,8 +84,13 @@ fn known(db: &Db, id: &str) -> Result<Known> {
     find(db, id)?.ok_or_else(|| Error::Invalid("coreId: expected a linked contact on this machine".into()))
 }
 
+/// The other side of a page may count in a language whose numbers are exact up to here only.
 fn number(seq: i64) -> Result<i64> {
-    if seq > 0 { Ok(seq) } else { Err(Error::Invalid("seq: expected a positive message number".into())) }
+    if (1..1 << 53).contains(&seq) {
+        Ok(seq)
+    } else {
+        Err(Error::Invalid("seq: expected a positive message number".into()))
+    }
 }
 
 fn name(id: &str) -> Result<&str> {
