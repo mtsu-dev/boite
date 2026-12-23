@@ -9,6 +9,7 @@ mod check;
 mod cover;
 mod discover;
 pub mod door;
+pub mod gmail;
 mod kept;
 mod landing;
 mod launch;
@@ -60,6 +61,7 @@ pub struct Mcp {
     sessions: session::Sessions,
     visits: pass::Visits,
     files: own::Files,
+    mails: gmail::Mails,
     /// Rings when an agent may not have a server any more that it had.
     cuts: watch::Sender<()>,
     /// The sign-ins that go on, or did not go through, by server.
@@ -92,8 +94,14 @@ impl Row for Server {
     }
 
     fn written(&self, _: String, tx: &mut Tx) {
-        tx.emit(&Changed {});
+        changed(tx);
     }
+}
+
+/// The servers are not what they were, or who is signed in there. Clients look again, and the mailboxes follow.
+fn changed(tx: &mut Tx) {
+    tx.emit(&Changed {});
+    tx.then(mochis::mail::follow);
 }
 
 pub fn routes(routes: &mut Routes) {
@@ -116,7 +124,7 @@ pub fn routes(routes: &mut Routes) {
             tokens::forget(&mut grant);
         }
         end(tx, &id);
-        tx.emit(&Changed {});
+        changed(tx);
         Ok(Removed { removed: true })
     });
     routes.call::<Test, _>(probe::test);
@@ -304,14 +312,14 @@ fn save(tx: &mut Tx, asked: SaveParams) -> Result<Server> {
     Ok(server)
 }
 
-/// One that comes from the Boite before this one. Its person turns it on.
-pub fn take_over(tx: &mut Tx, server: Server, own: Own) -> Result<()> {
+/// One that comes from the Boite before this one. Unless it `goes_on` here, its person turns it on.
+pub fn take_over(tx: &mut Tx, server: Server, own: Own, goes_on: bool) -> Result<()> {
     let kept = Kept { edition: tx.now.0 as u64, ..Kept::default() };
     kept.put(tx, server.id.clone())?;
     let grant = own.grant.map(|grant| Grant { is_shared: true, ..grant });
     let own = Own { grant, ..own };
     Safe::change(tx.app, |held| held.servers.insert(server.id.clone(), own))?;
-    tx.put(&Server { enabled: false, ..server })
+    tx.put(&Server { enabled: server.enabled && goes_on, ..server })
 }
 
 /// What it was started with is not what it should be any more.
@@ -330,6 +338,7 @@ fn close(app: &'static App, id: &str, mochi: Option<MochiId>) {
     app.mcp.sessions.close(id, |thread| threads.contains(&thread));
     if mochi.is_none() {
         app.mcp.visits.end(|visit| visit.server == id);
+        app.mcp.mails.leave(id);
     }
     app.mcp.cuts.send_replace(());
 }

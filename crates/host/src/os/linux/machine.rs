@@ -1,6 +1,6 @@
 //! The machine as a whole.
 
-use super::{kilobytes, line};
+use super::{super::unix::disk, kilobytes, line};
 use crate::machine::{Disk, Memory, Times};
 use std::{
     collections::BTreeMap,
@@ -67,10 +67,4 @@ pub fn disks() -> Vec<Disk> {
     let mut disks: Vec<_> = places.into_values().filter_map(disk).collect();
     disks.sort_by(|a, b| a.name.cmp(&b.name));
     disks
-}
-
-fn disk(name: String) -> Option<Disk> {
-    let found = rustix::fs::statvfs(&name).ok()?;
-    let disk = Disk { total: found.f_blocks * found.f_frsize, free: found.f_bavail * found.f_frsize, name };
-    (disk.total > 0).then_some(disk)
 }

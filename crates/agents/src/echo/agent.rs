@@ -53,6 +53,7 @@ pub fn run() {
         answers: VecDeque::new(),
         crowded: 0,
         leave: None,
+        quits: false,
         linger: Duration::ZERO,
     };
     let bare = env::var_os(BARE).is_some();
@@ -80,8 +81,16 @@ pub fn run() {
             Input::Add { message, .. } => message.into_iter().for_each(|message| say(&Output::Untold(message))),
             Input::Answer(_) | Input::Interrupt => {}
         }
+        if agent.quits {
+            return;
+        }
         if let Some((time, text)) = agent.leave.take() {
             sleep(time);
+            let Some(text) = text else {
+                say(&Output::Dropped);
+                say(&Output::Left(None));
+                continue;
+            };
             say(&Output::Left(None));
             say(&Output::Begin("It is over.".into()));
             say(&Output::Text(text));
@@ -107,8 +116,10 @@ pub struct Agent {
     answers: VecDeque<Option<String>>,
     /// How many of its turns there was no room for.
     crowded: u32,
-    /// What it does once it has answered.
-    leave: Option<(Duration, String)>,
+    /// What it leaves running once it has answered, and what it says when that is over.
+    leave: Option<(Duration, Option<String>)>,
+    /// It ends once it has answered.
+    quits: bool,
     linger: Duration,
 }
 
@@ -168,11 +179,13 @@ impl Agent {
             "/slow" => self.pace = Some(millis(100)),
             "/pause" => self.pause(millis(0))?,
             "/linger" => self.linger = millis(100),
-            "/leave" => {
+            "/leave" | "/drop" => {
                 let (time, text) = rest.split_once(' ').unwrap_or((rest, ""));
                 say(&Output::Left(Some(text.into())));
-                self.leave = Some((Duration::from_millis(time.parse().unwrap_or(100)), text.into()));
+                let text = (directive == "/leave").then(|| text.into());
+                self.leave = Some((Duration::from_millis(time.parse().unwrap_or(100)), text));
             }
+            "/quit" => self.quits = true,
             "/fail" => return Err(Output::Failed(rest.into())),
             "/busy" => return Err(Output::Busy(rest.into())),
             "/crowded" if self.crowded < rest.parse().unwrap_or(1) => {
@@ -180,10 +193,11 @@ impl Agent {
                 return Err(Output::Busy("Selected model is at capacity. Please try a different model.".into()));
             }
             "/limit" => return Err(Output::Limit(Time::now().0 + rest.parse::<i64>().unwrap_or(0))),
-            "/lose" if number == 0 => return Err(Output::Lost),
+            "/lose" if number == 0 || env::var_os(SESSION).is_some() => return Err(Output::Lost),
             "/signout" => return Err(Output::SignedOut),
             "/notice" => say(&Output::Notice(rest.into())),
             "/suggest" => say(&Output::Suggest(rest.into())),
+            "/cached" => say(&Output::Cached(rest.parse().unwrap_or(0))),
             "/context" => self.fills(rest.parse().unwrap_or(0)),
             "/compact" => {
                 let (before, after) = COMPACTED;
@@ -253,7 +267,7 @@ impl Agent {
     fn ask(&mut self, id: String, directive: &str, rest: &str) -> Doing<String> {
         let (tool, cards) = match directive {
             "/ask" => {
-                say(&Output::Ask { id, text: rest.into(), options: vec![] });
+                say(&Output::Ask { id, text: rest.into(), options: vec![], closed: false, multiple: false });
                 return Ok(format!("{}\n", self.answer()?.unwrap_or_else(|| "skipped".into())));
             }
             "/choose" => {
@@ -264,7 +278,7 @@ impl Agent {
                 };
                 let options = [("short", "Short", "one line back"), ("long", "Long", "the whole prompt back")];
                 let text = "Which shape should the echo take?".into();
-                say(&Output::Ask { id, text, options: options.map(option).into() });
+                say(&Output::Ask { id, text, options: options.map(option).into(), closed: false, multiple: false });
                 let answer = self.answer()?.map(|answer| format!("answered {answer}"));
                 return Ok(answer.unwrap_or_else(|| "question cancelled".into()));
             }

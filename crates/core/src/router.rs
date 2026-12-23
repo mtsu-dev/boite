@@ -10,14 +10,20 @@
 //! The first two are quick by contract, for the other requests of the client wait behind them.
 
 use crate::{
-    App,
+    App, contacts,
     error::{Error, Result, log, misread, refuse},
     hub::{ClientId, Frame, To},
-    mochis, policy,
+    mochis, plugins, policy,
     store::{Tx, View},
     stub,
 };
-use api::{Method, Request, SessionId, ThreadId, devices::Role, policy::Rule, secrets};
+use api::{
+    Method, Request, SessionId, ThreadId,
+    devices::Role,
+    plugins::{GetSettings, permissions::Permissions},
+    policy::Rule,
+    secrets,
+};
 use futures_util::{FutureExt, future::BoxFuture};
 use serde::Serialize;
 use serde_json::{
@@ -41,6 +47,15 @@ pub enum Caller {
     Paired(SessionId, Role),
     /// The agent of a conversation.
     Agent(ThreadId),
+    /// A program of a plugin.
+    Plugin(Plugin),
+}
+
+/// A plugin, and what it may do for as long as its token is good.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Plugin {
+    pub id: &'static str,
+    pub granted: Permissions,
 }
 
 impl Caller {
@@ -49,6 +64,8 @@ impl Caller {
             Self::Core | Self::Owner | Self::Paired(_, Role::Owner) => true,
             Self::Paired(_, Role::Device) => callers & api::DEVICE != 0,
             Self::Agent(_) => callers & api::AGENT != 0,
+            // Its permissions name what it may call and hear.
+            Self::Plugin(_) => false,
         }
     }
 
@@ -88,7 +105,20 @@ struct Call<'a> {
 struct Reply {
     id: Box<RawValue>,
     in_pieces: bool,
+    /// Whether a parameter it cannot take is a refusal like any other: see [`REFUSING`].
+    refuses: bool,
 }
+
+/// The calls whose clients take every "no" for the same one, a wrong parameter too. Each begins with one of these.
+const REFUSING: [&str; 7] = [
+    "artifacts.viewBlock",
+    "attachments.",
+    "browser.",
+    "collaboration.unarchive",
+    "projects.",
+    "secrets.",
+    "threads.snooze",
+];
 
 /// What a slow method works with.
 #[derive(Clone, Copy)]
@@ -180,7 +210,11 @@ impl Call<'_> {
 
 impl Reply {
     fn frame(&self, result: &Result<impl Serialize>) -> Frame {
-        let frame = Frame::answer(&self.id, result);
+        let refusal = result.as_ref().err().filter(|_| self.refuses).and_then(Error::as_refusal);
+        let frame = match refusal {
+            Some(refusal) => Frame::answer(&self.id, &Err::<(), _>(refusal)),
+            None => Frame::answer(&self.id, result),
+        };
         if self.in_pieces { frame.in_pieces(&self.id) } else { frame }
     }
 }
@@ -207,7 +241,7 @@ fn unread<M: Method>(text: &str) -> Error {
         return Error::Gone(format!("unknown {noun} {got}"), json!({ name: got, "field": field }));
     }
     let about = if field.is_empty() && !reason.starts_with("missing field") { M::NAME } else { field };
-    Error::Invalid(misread(about, &reason))
+    Error::Invalid(misread(about, &reason)).of_call(M::NAME)
 }
 
 /// The conversation a request is about.
@@ -223,16 +257,30 @@ fn named(params: Option<&RawValue>) -> Option<ThreadId> {
 impl App {
     /// Refuses what is not for its caller.
     fn check(&'static self, caller: Caller, route: &Route, (method, params): (&str, Option<&RawValue>)) -> Result<()> {
-        if !caller.may(route.callers) {
-            let whom = if caller.is_guest() { "for the owner only" } else { "not for you to call" };
-            refuse!("{method} is {whom}.");
+        if let Caller::Plugin(plugin) = caller {
+            // Whose settings it asks for is looked at with the answer.
+            if method != GetSettings::NAME {
+                plugins::check(plugin, method, params)?;
+            }
+        } else if !caller.may(route.callers) {
+            if !caller.is_agent() {
+                refuse!({ "method": method }, "{method} is for the owner only");
+            }
+            let guests = route.callers & api::DEVICE != 0;
+            let who = if guests { "the owner and paired devices call it" } else { "it is for the owner only" };
+            refuse!({ "method": method }, "{method} is not one of the agent's methods: {who}");
         }
         route.closed_by.map_or(Ok(()), policy::check)?;
         let Caller::Agent(own) = caller else { return Ok(()) };
-        if named(params) != Some(own) {
-            refuse!("An agent speaks for its own conversation only.");
+        let asked = named(params);
+        if asked != Some(own) {
+            let which = asked.map_or_else(|| "undefined".into(), |id| id.to_string());
+            refuse!({ "method": method, "threadId": asked }, "{method} is for thread {own}, not thread {which}");
         }
-        self.read(|view| mochis::refuse_call(view, own, method))
+        self.read(|view| {
+            mochis::refuse_call(view, own, method)?;
+            contacts::refuse_tool(view, own, method)
+        })
     }
 
     /// Answers one request of a client.
@@ -244,13 +292,17 @@ impl App {
             let masked = self.secrets.known.over(params.get()).into_owned();
             RawValue::from_string(masked).unwrap_or_else(|_| to_raw_value(&()).expect("null"))
         });
-        let reply = Reply { id, in_pieces: request.progress };
+        let refuses = REFUSING.iter().any(|calls| request.method.starts_with(calls));
+        let reply = Reply { id, in_pieces: request.progress, refuses };
         let call = Call { app: self, caller, client, reply, params: masked.as_deref().or(request.params) };
         let started = Instant::now();
         let done = match self.routes.0.get(&*request.method) {
             Some(route) => self.check(caller, route, (&request.method, request.params)).and_then(|()| {
-                tokio::task::block_in_place(|| catch_unwind(AssertUnwindSafe(|| (route.run)(&call))))
-                    .unwrap_or_else(|_| Err(panicked(&request.method)))
+                tokio::task::block_in_place(|| {
+                    self.coming.wait(call.params.map_or("", RawValue::get))?;
+                    catch_unwind(AssertUnwindSafe(|| (route.run)(&call)))
+                        .unwrap_or_else(|_| Err(panicked(&request.method)))
+                })
             }),
             None => stub::answer(&request.method)
                 .map(|answer| self.hub.lock().send(To::Client(client), call.reply.frame(&Ok(answer)))),

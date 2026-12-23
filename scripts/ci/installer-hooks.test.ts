@@ -204,6 +204,53 @@ describe.skipIf(!ready)('installer hooks', () => {
     expect(other.exitCode).toBeNull();
   }, 180_000);
 
+  // The program of the Rust core is also what an agent waits with and what
+  // listens to a dictation: the same file, held by a process that is no core.
+  test('other commands of the program get time to end and never count as the core', async () => {
+    const { base, data, other, running, exited, run } = installerFixture('commands');
+    writeFileSync(join(base, 'fake-command.ts'), FAKE_COMMAND);
+    // Bun's own `run` stands for `cli`, `speech` and the others: a word, where a core has an option or a path.
+    async function command(install: string, manner: 'leaves' | 'stays') {
+      const ready = join(install, `${manner}.txt`);
+      const child = Bun.spawn([join(install, 'boite-core.exe'), 'run', join(base, 'fake-command.ts'), ready, join(data, 'boite2', 'core.json'), manner], {
+        stdout: 'ignore', stderr: 'ignore', windowsHide: true,
+      });
+      started.push(child.pid);
+      for (const deadline = Date.now() + 20_000; !existsSync(ready);) {
+        if (Date.now() > deadline) throw new Error('the command never started');
+        await Bun.sleep(50);
+      }
+      return child;
+    }
+    const install = (at: string) => run([join(base, 'setup.exe'), '/S', `/D=${at}`]);
+
+    const working = await running('working');
+    const [leaving, staying] = [await command(working.install, 'leaves'), await command(working.install, 'stays')];
+    writeFileSync(join(data, 'boite2', 'busy'), '');
+    expect(await install(working.install)).not.toBe(0);
+    expect([working.core.exitCode, leaving.exitCode, staying.exitCode]).toEqual([null, null, null]);
+
+    rmSync(join(data, 'boite2', 'busy'), { force: true });
+    expect(await install(working.install)).toBe(0);
+    expect(await exited(working.core)).toBe(0);
+    // Ended by itself, a second after its core.
+    expect(await exited(leaving)).toBe(0);
+    expect(await exited(staying)).not.toBe(0);
+    expect(staying.exitCode).not.toBeNull();
+    expect(readFileSync(join(working.install, 'boite-core.exe'), 'utf8')).toBe('the new core\n');
+
+    // After an in-app update, which stopped the core before this installer.
+    const alone = join(base, 'alone');
+    mkdirSync(alone, { recursive: true });
+    copyFileSync(process.execPath, join(alone, 'boite-core.exe'));
+    const left = await command(alone, 'stays');
+    expect(await install(alone)).toBe(0);
+    expect(await exited(left)).not.toBe('still running');
+    expect(readFileSync(join(alone, 'boite-core.exe'), 'utf8')).toBe('the new core\n');
+    // A matching shell name in another installation stays running.
+    expect(other.exitCode).toBeNull();
+  }, 180_000);
+
   test('idle installs skip stop scripts and a stale lock takes the checked path', async () => {
     const { base, data, other, bundles, exited } = installerFixture('idle');
     // Nothing of the install runs, as after an in-app update stopped its core
@@ -463,6 +510,16 @@ const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
 } });
 await Bun.write(dir + '/core.json', JSON.stringify({ port: server.port, host: '127.0.0.1', token, pid: process.pid }));
 setInterval(() => {}, 1000);
+`;
+
+/** A command of the same program: it leaves a second after its core did, or stays. */
+const FAKE_COMMAND = `
+import { readFileSync, writeFileSync } from 'node:fs';
+const [ready, coreFile, manner] = process.argv.slice(2);
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const core = manner === 'leaves' ? JSON.parse(readFileSync(coreFile, 'utf8')).pid : 0;
+writeFileSync(ready, '');
+setInterval(() => { if (manner === 'leaves' && !alive(core)) setTimeout(() => process.exit(0), 1000); }, 100);
 `;
 
 /** What the shell and its UI do with a core that went away: start it again,

@@ -9,9 +9,9 @@ mod rules;
 mod says;
 
 use crate::{
-    App,
+    App, contacts,
     error::{Result, log},
-    mcp, providers,
+    mcp, mochis, providers,
     router::{Ctx, Routes},
     settings,
 };
@@ -24,13 +24,26 @@ use tokio::{
 
 pub use rules::{Rules, read};
 
-const CLOSED: [(&str, Rule); 26] = [
+const CLOSED: [(&str, Rule); 39] = [
+    ("agents.mail.access", Rule::MailTriggers),
+    ("agents.mail.client", Rule::MailTriggers),
+    ("agents.mail.connect", Rule::MailTriggers),
+    ("agents.mail.plan", Rule::MailTriggers),
     ("browser.command", Rule::AgentBrowser),
+    ("browser.hostAttach", Rule::AgentBrowser),
+    ("browser.hostReply", Rule::AgentBrowser),
+    ("browser.importCookies", Rule::AgentBrowser),
     ("browser.remoteFrame", Rule::AgentBrowser),
     ("browser.remoteInput", Rule::AgentBrowser),
+    ("browser.remotePasskeyCancel", Rule::AgentBrowser),
     ("browser.remoteSelection", Rule::AgentBrowser),
     ("browser.remoteStream", Rule::AgentBrowser),
     ("browser.remoteWatch", Rule::AgentBrowser),
+    ("contacts.grant", Rule::NetworkContacts),
+    ("contacts.invite", Rule::NetworkContacts),
+    ("contacts.join", Rule::NetworkContacts),
+    ("contacts.message", Rule::NetworkContacts),
+    ("contacts.sendHuman", Rule::NetworkContacts),
     ("desktop.run", Rule::AgentDesktop),
     ("desktop.start", Rule::AgentDesktop),
     ("desktop.tool", Rule::AgentDesktop),
@@ -84,7 +97,9 @@ fn look(app: &'static App) -> Result<Policy> {
         providers::reload(app)?;
         app.write(|tx| {
             tx.emit(&Changed(now.told()));
-            settings::ruled(tx, &before, &now)
+            tx.then(contacts::switched);
+            settings::ruled(tx, &before, &now)?;
+            mochis::mail::look_again(tx)
         })?;
         if before.forbids(Rule::Mcp) != now.forbids(Rule::Mcp) {
             mcp::ruled(app);
@@ -101,6 +116,15 @@ pub fn forbids(rule: Rule) -> bool {
 pub fn check(rule: Rule) -> Result<()> {
     let rules = read();
     if rules.forbids(rule) { Err(rules.refusal(rule)) } else { Ok(()) }
+}
+
+/// Refuses a gateway at an address that a rule does not allow.
+pub fn check_gateway(address: &str) -> Result<()> {
+    let rules = read();
+    match rules.gateway(address) {
+        Some(rule) => Err(rules.refusal(rule)),
+        None => Ok(()),
+    }
 }
 
 /// Refuses to have a recording leave this machine. Dictation that is off and dictation that stays here both do.

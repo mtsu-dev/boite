@@ -2,11 +2,13 @@
 //! they are told of it.
 
 use super::{
-    discover::Found,
-    end, installed, landing, oauth,
-    page::{Needs, Page, Ready, look, whole},
+    changed,
+    discover::{Found, discover},
+    end, installed, landing,
+    oauth::{self, Source},
+    page::{Needs, Page, Ready, choose, grant_for, look, whole},
     safe::{Grant, Safe},
-    tokens::{revoke, take},
+    tokens::{forget, revoke, take},
 };
 use crate::{
     App,
@@ -19,9 +21,7 @@ use crate::{
 };
 use api::{
     ById, Time,
-    mcp::{
-        Changed, Complete, CompleteParams, Disconnect, Server, SignIn, SignInState, Standing, Start, StartParams, Way,
-    },
+    mcp::{Complete, CompleteParams, Disconnect, Server, SignIn, SignInState, Standing, Start, StartParams, Way},
     policy::Rule,
 };
 use hyper::Uri;
@@ -92,7 +92,7 @@ pub fn routes(routes: &mut Routes) {
 /// A sign-in moved, and the clients look at the servers again.
 pub fn say(app: &'static App) -> Result<()> {
     app.write(|tx| {
-        tx.emit(&Changed {});
+        changed(tx);
         Ok(())
     })
 }
@@ -191,6 +191,42 @@ pub async fn start(Ctx { app, client, .. }: Ctx, StartParams { id, client: given
     };
     say(app)?;
     failed.map_or_else(|| app.read(|view| standing(view, &id)), Err)
+}
+
+/// Has a server signed in at with the client of its person, unless it has one already and this may not `replace` it.
+/// The tokens that another client got are given up.
+pub async fn keep_client(app: &'static App, id: &str, given: api::mcp::Client, replaces: bool) -> Result<bool> {
+    policy::check(Rule::Mcp)?;
+    let (server, url, _) = door(app, id)?;
+    let name = &server.name;
+    let found = discover(&url).await;
+    let found = found.map_err(|error| {
+        Error::Unavailable(format!("Could not reach the sign-in of {name}: {}", error.problem().message))
+    })?;
+    let client = choose(&found, Some(whole(given)?), None, None, "").ok().flatten();
+    let client = client
+        .ok_or_else(|| Error::Unavailable(format!("The sign-in of {name} takes no client secret Boite can send")))?;
+    let issuer = found.desk.issuer;
+    let is_kept = Safe::change(app, |held| {
+        let grant = grant_for(held, id, &url);
+        if !replaces && grant.clients.values().any(|known| known.source == Source::User) {
+            return false;
+        }
+        if grant.issuer == issuer && grant.clients.get(&issuer).is_none_or(|old| old.client_id != client.client_id) {
+            forget(grant);
+        }
+        grant.clients.insert(issuer, client);
+        true
+    })?;
+    if is_kept {
+        app.mcp.attempts.lock().remove(id);
+        app.write(|tx| {
+            end(tx, id);
+            changed(tx);
+            Ok(())
+        })?;
+    }
+    Ok(is_kept)
 }
 
 /// The person brings the address on which the page ended, for a browser that could not come back by itself.

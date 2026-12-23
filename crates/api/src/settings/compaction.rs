@@ -27,8 +27,8 @@ impl Default for AutoCompact {
     }
 }
 
-/// When a conversation may be compacted without anybody waiting for it.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+/// When a conversation may be compacted without anybody waiting for it, in the order that settings keep them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Moment {
     TurnEnd,

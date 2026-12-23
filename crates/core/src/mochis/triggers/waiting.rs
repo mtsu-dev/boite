@@ -16,6 +16,7 @@ use crate::{
 };
 use api::{
     MochiId, Time, TriggerId, TurnId,
+    mails::Mail,
     triggers::{Event, Incident, Outcome, Pull, Source, Tested, Trigger},
 };
 use serde::{Deserialize, Serialize};
@@ -135,6 +136,18 @@ pub fn caught(tx: &mut Tx, trigger: &Trigger, event: Event, requests: Vec<String
     tell(tx, trigger, format!("{KEY}{}", trigger.id), text, after)
 }
 
+/// The mails that a trigger tells of next, all of them each time. Those that wait already are left as they are.
+pub fn mail_waits(tx: &mut Tx, trigger: &Trigger, mails: Vec<Mail>, more: usize) -> Result<()> {
+    if mails.is_empty() {
+        return skip(tx, trigger);
+    }
+    let event = Event::Mail { mails, more };
+    if Held::of(tx, trigger.id)?.event.as_ref() == Some(&event) {
+        return Ok(());
+    }
+    caught(tx, trigger, event, vec![]).map(drop)
+}
+
 /// The same for a sample.
 pub fn try_out(tx: &mut Tx, trigger: &Trigger, sample: &Event) -> Result<Tested> {
     let text = prompt(trigger, sample, true)?;
@@ -235,7 +248,7 @@ fn forget_event(tx: &mut Tx, id: TriggerId) -> Result<()> {
     if held.event.is_none() { Ok(()) } else { Held { event: None, requests: vec![], ..held }.put(tx, id) }
 }
 
-/// What waited of files that are not watched any more is not told.
+/// What waited of files or mails that are not there any more is not told.
 pub fn skip(tx: &mut Tx, trigger: &Trigger) -> Result<()> {
     if Held::of(tx, trigger.id)?.is_waiting() {
         drop_all(tx, trigger)?;

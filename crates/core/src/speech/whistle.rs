@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     App,
-    error::{Result, refuse},
+    error::{Result, log, refuse},
     token,
 };
 use anyhow::anyhow;
@@ -15,10 +15,11 @@ use api::speech::Heard;
 use host::{Captured, capture, private_folder};
 use serde::Deserialize;
 use std::{
-    fs,
+    fs, mem,
     path::{Path, PathBuf},
+    time::Duration,
 };
-use tokio::process::Command;
+use tokio::{process::Command, spawn, time::sleep};
 
 /// How long a piece is, and how much of it the next one hears again.
 const PIECE: usize = 25 * sound::SECOND;
@@ -39,7 +40,19 @@ struct Folder(PathBuf);
 
 impl Drop for Folder {
     fn drop(&mut self) {
-        let _ = models::gone(&self.0);
+        let folder = mem::take(&mut self.0);
+        // On Windows a program that was just ended may hold its file a little longer.
+        if models::gone(&folder).is_err() {
+            spawn(async move {
+                for wait in [50, 200, 1000, 5000] {
+                    sleep(Duration::from_millis(wait)).await;
+                    if models::gone(&folder).is_ok() {
+                        return;
+                    }
+                }
+                log!("the recording in {} stays until the next start", folder.display());
+            });
+        }
     }
 }
 
@@ -60,7 +73,8 @@ pub async fn hear(
         let to = samples.len().min(from + PIECE);
         fs::write(&file, sound::wav(&samples[from..to]))?;
         let mut command = Command::new(program);
-        command.current_dir(&folder.0).arg("--model").arg(model).arg("--audio").arg(&file);
+        // Not from the folder of the recording, which could not go before the program did.
+        command.current_dir(&app.dir).arg("--model").arg(model).arg("--audio").arg(&file);
         command.args(["--threads", &threads().min(4).to_string()]);
         if let Some(language) = &language {
             command.args(["--audio-language", language]);

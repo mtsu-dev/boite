@@ -12,7 +12,7 @@ use api::{
         CardStatus, Held, HeldChanged, List, Listed, Pending, Protected, Requested, Resolved, SecretRef, SecretRequest,
     },
     terminals::{self, OpenParams, Printed, RunParams},
-    threads::{AboutParams, Archive, ArchiveParams, Subscribe, ThreadParams},
+    threads::{AboutParams, Archive, ArchiveParams, Subscribe, SubscribeParams},
     turns,
 };
 use client::Client;
@@ -64,7 +64,7 @@ fn script(folder: &Folder, text: &str) {
 
 /// A project whose git ignores `.env`.
 fn repository(folder: &Folder) -> PathBuf {
-    let project = folder.path().canonicalize().unwrap().join("project");
+    let project = host::real(folder.path()).unwrap().join("project");
     fs::write(project.join(".gitignore"), ".env\nbeside\n").unwrap();
     fs::write(project.join("kept.env"), "A=1\n").unwrap();
     git(&project, &["init", "-q"]);
@@ -121,13 +121,12 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
     script(&folder, USE);
     let project = repository(&folder);
     fs::create_dir(folder.path().join("beside")).unwrap();
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(folder.path().join("beside"), project.join("beside")).unwrap();
+    host::link_folder(&folder.path().join("beside"), &project.join("beside")).unwrap();
     // The one of whoever runs this may greet a new home with questions.
     let mut core = Core::start_with(&folder, [("SHELL", "/bin/sh".into())]).await;
     let thread = core.thread(&folder).await.id;
     let (witness, mut heard) = core.another().await;
-    witness.call::<Subscribe>(&ThreadParams { thread_id: thread }).await.unwrap();
+    witness.call::<Subscribe>(&SubscribeParams { thread_id: thread, channels: None }).await.unwrap();
 
     let turn = core.prompt(thread, "/run sh script").await;
     let card = give(&mut core, KEY, "turn").await;
@@ -138,8 +137,8 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
         panic!("{:?}", messages[1])
     };
     assert_eq!(status, CardStatus::Saved);
-    let said = core.last_words(thread).await;
-    let file = project.join(".env").display().to_string();
+    let said = core.last_words(thread).await.replace('\\', "/");
+    let file = project.join(".env").display().to_string().replace('\\', "/");
     for expected in [
         &format!("{}\ngot {COVERED}\nended 3\n{COVERED} was piped\n", KEY.len()),
         "error: recipient check exited with code 1; fix its configuration and retry with the same ref\n",
@@ -153,6 +152,7 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }
+    assert_eq!(said.matches("/.env is outside the folder of this conversation.\n").count(), 2, "{said}");
     let quoted = KEY.replace('\\', "\\\\").replace('"', "\\\"");
     assert_eq!(fs::read_to_string(project.join(".env")).unwrap(), format!("API_KEY=\"{quoted}\"\n"));
     assert!(core.call::<Held>(AboutParams::default()).await.held.is_empty(), "the turn is over");
@@ -340,11 +340,11 @@ async fn a_pasted_key_goes_with_the_prompt_that_names_it() {
     let running = start(&core, thread.id, "/ask ready?").await.unwrap();
     let asked = core.hear::<Asked>(|_| true).await.0;
     let next = paste(&core, json!({ "threadId": thread.id }), "turn").await;
-    let queued = start(&core, thread.id, &using(&next)).await.unwrap();
+    core.queue_up(thread.id, &using(&next)).await;
     assert!(core.call::<Held>(AboutParams { thread_id: Some(thread.id) }).await.held.is_empty());
     core.reply(&asked, "yes").await;
     core.finished(running.id).await;
-    core.finished(queued.id).await;
+    core.next_end(thread.id).await;
     assert_eq!(core.last_words(thread.id).await, "ran\n");
     assert!(core.call::<Held>(AboutParams { thread_id: Some(thread.id) }).await.held.is_empty());
     core.stop().await;

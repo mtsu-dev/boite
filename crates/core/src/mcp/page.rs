@@ -2,6 +2,7 @@
 
 use super::{
     discover::{Found, discover},
+    gmail,
     landing::{self, Landing},
     oauth::{self, Client, Method, Source},
     safe::{Grant, Held, Safe},
@@ -12,12 +13,8 @@ use crate::{
     error::{Error, Result, refuse},
     token,
 };
-use api::mcp::{Server, Way};
 use std::{collections::BTreeSet, sync::Arc};
 
-/// Mail can be read through Boite, whatever a server or a person asks for.
-const GMAIL: (&str, &str) =
-    ("https://gmailmcp.googleapis.com/mcp/v1", "https://www.googleapis.com/auth/gmail.readonly");
 /// The longest id and secret of a client.
 const LONGEST: (usize, usize) = (512, 2048);
 
@@ -112,7 +109,7 @@ pub async fn look(
 }
 
 /// What came of the sign-ins at the address of a server, and of no other that it had.
-fn grant_for<'a>(held: &'a mut Held, id: &str, url: &str) -> &'a mut Grant {
+pub fn grant_for<'a>(held: &'a mut Held, id: &str, url: &str) -> &'a mut Grant {
     let grant = held.servers.entry(id.into()).or_default().grant.get_or_insert_default();
     if grant.url != url {
         *grant = Grant { url: url.into(), ..Grant::default() };
@@ -121,7 +118,7 @@ fn grant_for<'a>(held: &'a mut Held, id: &str, url: &str) -> &'a mut Grant {
 }
 
 /// The client to go there with, in the order of the specification. `None` when Boite has to register itself.
-fn choose(
+pub fn choose(
     found: &Found,
     given: Option<api::mcp::Client>,
     saved: Option<&str>,
@@ -155,8 +152,8 @@ fn choose(
 
 /// What to ask for: what the person saved, else what the server wants, and what it missed since.
 fn scope(url: &str, saved: Option<&str>, found: &Found, wanted: Option<&str>) -> Option<String> {
-    if url == GMAIL.0 {
-        return Some(GMAIL.1.into());
+    if url == gmail::ADDRESS {
+        return Some(gmail::SCOPE.into());
     }
     let mut asked = saved.or(found.scope.as_deref()).into_iter().chain(wanted).collect::<Vec<_>>().join(" ");
     if saved.is_none() && !asked.is_empty() && found.desk.scopes.iter().any(|scope| scope == "offline_access") {
@@ -165,16 +162,4 @@ fn scope(url: &str, saved: Option<&str>, found: &Found, wanted: Option<&str>) ->
     let mut seen = BTreeSet::new();
     let words = asked.split_whitespace().filter(|word| seen.insert(*word)).collect::<Vec<_>>();
     (!words.is_empty()).then(|| words.join(" "))
-}
-
-/// What the agent is told of what such a server refuses, so that it neither tries again nor asks for more.
-pub fn is_read_only(server: &Server) -> Option<String> {
-    let is_it = matches!(&server.way, Way::Http { url, .. } if url == GMAIL.0);
-    is_it.then(|| {
-        format!(
-            "{} is read-only in Boite (gmail.readonly): sending, replying, forwarding, drafts, deleting, spam and labels \
-             are refused. Do not retry and do not ask for more access; tell the user what you would have done instead.",
-            server.name
-        )
-    })
 }

@@ -246,11 +246,11 @@ async fn a_token_that_comes_late_undoes_nothing() {
     assert_eq!(get(&back(&open, "mail")).await, 200);
     let thread = core.thread(&folder).await.id;
     let agent = Agent::new(&mut core, thread).await;
-    let held = site.tokens.lock().await;
+    let held = site.keep_next("refresh_token=renew-1");
     let person = async {
-        soon("it is renewed", async || site.asked("refresh_token=renew-1").len() == 1).await;
+        let answer = held.came().await;
         core.call::<mcp::Disconnect>(ById { id: "mail".into() }).await;
-        drop(held);
+        answer.send(()).unwrap();
     };
     let (said, ()) = tokio::join!(agent.call("mail", "look"), person);
     assert!(said.is_err(), "{said:?}");

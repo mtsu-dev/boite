@@ -27,6 +27,9 @@ async fn what_waits_leaves_by_itself_and_once() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
     let input = key(Section::Inputs, thread.id);
+    // A client sent the last one already.
+    let sent = core.prompt_as("d", thread.id, "Four").await;
+    core.finished(sent.id).await;
     let running = core.busy(thread.id).await;
     let mut other = item("c", "Three");
     other["choice"] = json!({ "providerId": "echo", "accountId": thread.account_id, "permissionMode": "default",
@@ -36,9 +39,7 @@ async fn what_waits_leaves_by_itself_and_once() {
     second["attachments"] = json!([file]);
     let queued = json!([item("a", "One"), second, other, item("d", "Four")]);
     let kept = put(&core.client, &input, 0, written("Not yet", queued)).await;
-    assert_eq!(waiting(&kept), (vec!["One", "Two", "Three", "Four"], None));
-    // A client sent the last one as well.
-    core.prompt_as("d", thread.id, "Four").await;
+    assert_eq!(waiting(&kept), (vec!["One", "Two", "Three"], None));
 
     // The core stops while they wait, and nobody is there when it is back.
     core.crash().await;
@@ -47,7 +48,7 @@ async fn what_waits_leaves_by_itself_and_once() {
     core.queue(&input, &["Three"]).await;
     let (joined, third) = (core.next_finished().await, core.next_finished().await);
     assert_eq!([joined.status, third.status], [TurnStatus::Done; 2]);
-    assert_eq!(core.said(thread.id).await, ["/busy No room.", "Four", "One\n\nTwo", "Three"]);
+    assert_eq!(core.said(thread.id).await, ["Four", "/busy No room.", "One\n\nTwo", "Three"]);
     let models = [&joined, &third].map(|turn| turn.execution.model.as_deref());
     assert_eq!(models, [thread.model.as_deref(), Some("another")], "{joined:?} {third:?}");
     assert_eq!(core.row(thread.id).await.model, thread.model);

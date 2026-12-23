@@ -33,14 +33,25 @@ impl Finished {
 
 /// The program a name stands for: the first one `PATH` leads to.
 pub fn locate(name: &str) -> Option<PathBuf> {
-    locate_on(name, &env::var_os("PATH")?)
+    places(name, &env::var_os("PATH")?).next()
 }
 
 /// The same, on a `PATH` of its own.
 pub fn locate_on(name: &str, path: &OsStr) -> Option<PathBuf> {
-    env::split_paths(path)
-        .flat_map(|folder| crate::os::names(name).map(move |name| folder.join(name)))
-        .find(|path| crate::os::is_program(path))
+    places(name, path).next()
+}
+
+/// The same for what is started with arguments of its own, which `cmd` would take apart: the scripts that start a
+/// program on Windows are passed over. The error is the first of them, if there is nothing else of that name.
+pub fn locate_program(name: &str) -> Result<PathBuf, Option<PathBuf>> {
+    let path = env::var_os("PATH").unwrap_or_default();
+    places(name, &path).find(|path| !crate::os::is_script(path)).ok_or_else(|| locate(name))
+}
+
+fn places(name: &str, path: &OsStr) -> impl Iterator<Item = PathBuf> {
+    let folders: Vec<_> = env::split_paths(path).collect();
+    let all = folders.into_iter().flat_map(move |folder| crate::os::names(name).map(move |name| folder.join(name)));
+    all.filter(|path| crate::os::is_program(path))
 }
 
 /// Runs a command to its end, which `limit` puts a term to. It reads nothing and never shows a window.

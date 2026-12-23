@@ -207,10 +207,10 @@ pub struct Former {
     pub seq: u64,
 }
 
-/// The person turns it on: that Boite may still answer there.
-pub fn take_over(tx: &mut Tx, Former { access, key, seq }: Former) -> Result<()> {
+/// Unless it `goes_on` here, the person turns it on: that Boite may still answer there.
+pub fn take_over(tx: &mut Tx, Former { access, key, seq }: Former, goes_on: bool) -> Result<()> {
     let notify = Notify { has_header: key.as_ref().is_some_and(|key| key.header.is_some()), ..access.notify };
-    let access = Access { enabled: false, has_token: key.is_some(), notify, ..access };
+    let access = Access { enabled: access.enabled && goes_on, has_token: key.is_some(), notify, ..access };
     if let Some(key) = key {
         Safe::change(tx.app, |held| held.remotes.insert(access.id, key))?;
     }

@@ -4,7 +4,7 @@
 use super::{Answer, Ear, LARGEST, READY, Trouble, answer, greeted, lines::Events};
 use crate::{
     App,
-    mcp::{check::is_sealed, cover::Cover, discover::challenge, page::is_read_only, safe::Own, tokens},
+    mcp::{check::is_sealed, cover::Cover, discover::challenge, gmail, safe::Own, tokens},
     web,
 };
 use api::mcp::{Failure, OAuth, Server, Way};
@@ -172,7 +172,7 @@ impl Address {
         let refusal = challenge(response.headers());
         let is_short = refusal.error.as_deref() == Some("insufficient_scope");
         // One that may only read is asked for nothing more: its refusal stands.
-        if response.status() == StatusCode::FORBIDDEN && is_short && is_read_only(server).is_none() {
+        if response.status() == StatusCode::FORBIDDEN && is_short && !gmail::is_one(server) {
             tokens::wants(self.app, &self.id, refusal.scope.as_deref().unwrap_or_default());
         }
         Ok(response)

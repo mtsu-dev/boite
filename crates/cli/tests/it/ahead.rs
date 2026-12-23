@@ -1,0 +1,101 @@
+//! The agent of a conversation that somebody has on a screen, before they ask it something.
+
+use crate::{
+    claude,
+    codex::Set,
+    core::{Core, Folder, soon},
+    stage::Say,
+};
+use api::{
+    ThreadId,
+    devices::{Focus, FocusParams},
+};
+use serde_json::{Value, json};
+
+/// Shows a conversation, or none.
+async fn look(core: &Core, thread_id: Option<ThreadId>, is_writing: bool) {
+    let protected_thread_ids = thread_id.filter(|_| is_writing).iter().map(ToString::to_string).collect();
+    core.call::<Focus>(FocusParams { thread_id, attentive: true, idle_ms: None, protected_thread_ids }).await;
+}
+
+/// How many agents this conversation has at work.
+fn at_work(folder: &Folder, thread: ThreadId) -> i64 {
+    let sql = "SELECT count(*) FROM runs WHERE id = ?1";
+    folder.journal().query_row(sql, [thread.to_string()], |row| row.get(0)).unwrap()
+}
+
+async fn ready(folder: &Folder, thread: ThreadId) -> Value {
+    soon("an agent is ready", async || at_work(folder, thread) == 1).await;
+    folder.agent()
+}
+
+#[tokio::test]
+async fn an_agent_is_ready_before_the_first_prompt_and_takes_it() {
+    let Some(set) = Set::open([vec![Say::Text("At once.")], vec![Say::Text("Again.")]]).await else { return };
+    let mut core = set.core().await;
+    let thread = core.thread_with(&set.folder, "codex").await.id;
+    let other = core.thread_with(&set.folder, "codex").await.id;
+
+    // Whoever only goes by starts nothing.
+    look(&core, Some(other), false).await;
+    look(&core, Some(thread), true).await;
+    let process = ready(&set.folder, thread).await;
+    assert_eq!(at_work(&set.folder, other), 0);
+
+    // Nobody can tell from the conversation, and the model was asked nothing.
+    assert_eq!(core.row(thread).await.session_id, None);
+    assert!(core.messages(thread).await.is_empty() && set.stage.asked().is_empty());
+
+    assert_eq!(core.answer(thread, "hello").await, "At once.");
+    assert_eq!(set.folder.agent(), process, "the one that was ready has it");
+    let session = core.row(thread).await.session_id;
+    assert!(session.is_some());
+
+    // The next core makes the same conversation ready again.
+    core.stop().await;
+    let mut core = set.core().await;
+    core.subscribe(thread).await;
+    look(&core, Some(thread), false).await;
+    let next = ready(&set.folder, thread).await;
+    assert_ne!(next, process);
+    assert_eq!(core.answer(thread, "and now?").await, "Again.");
+    assert_eq!((set.folder.agent(), core.row(thread).await.session_id), (next, session));
+    assert!(set.stage.heard().contains("At once."));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_that_is_ready_follows_what_is_chosen() {
+    let Some(mut scene) = claude::scene([vec![Say::Text("Careful.")]]).await else { return };
+    scene.core.keep_agents().await;
+    let thread = scene.thread.id;
+    look(&scene.core, Some(thread), true).await;
+    let first = ready(&scene.folder, thread).await;
+
+    // Claude Code can be told of a model, and not to go back to its own.
+    scene.core.change(thread, json!({ "model": "claude-sonnet-9" })).await;
+    scene.core.change(thread, json!({ "model": null })).await;
+    let is_another = async || at_work(&scene.folder, thread) == 1 && scene.folder.agent() != first;
+    soon("another one is ready", is_another).await;
+    let second = scene.folder.agent();
+    scene.core.change(thread, json!({ "effort": "high" })).await;
+    assert_eq!(scene.core.answer(thread, "go").await, "Careful.");
+    assert_eq!(scene.folder.agent(), second, "it was told of the effort");
+
+    // One that is put away needs none.
+    scene.core.change(thread, json!({ "archived": true })).await;
+    soon("it left", async || at_work(&scene.folder, thread) == 0).await;
+    scene.core.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_that_only_repeats_is_not_made_ready() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    look(&core, Some(thread), true).await;
+    assert_eq!(at_work(&folder, thread), 0);
+    core.turn(thread, "hello").await;
+    look(&core, None, false).await;
+    core.stop().await;
+}

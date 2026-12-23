@@ -13,7 +13,6 @@ use api::{
     ThreadId, Time,
     messages::Text,
     mochis::{NewSessionAnswer, NewSessionParams, When},
-    threads::Thread,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -90,10 +89,7 @@ pub fn apply(tx: &mut Tx, mochi: &Mochi) -> Result<()> {
     let notice = note.as_ref().map_or(json!({ "by": by }), |note| json!({ "by": by, "note": note }));
     let more = [("newConversation".to_string(), notice)].into_iter().collect();
     wakes::remark(tx, thread_id, Text { text: SAID.into(), more, ..Text::default() })?;
-    tx.edit(thread_id, |thread: &mut Thread| {
-        (thread.session_id, thread.session_resume_at, thread.context) = (None, None, None);
-        thread.session_generation += 1;
-    })?;
+    turns::lose_session(tx, thread_id)?;
     turns::review(tx, thread_id);
     told::begin_again(tx, thread_id, handoff(by, note.as_deref()))?;
     Sessions { began: Some((by, now)), ..Sessions::default() }.put(tx, thread_id)

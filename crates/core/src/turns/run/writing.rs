@@ -5,6 +5,7 @@ use crate::{
     asks, designs,
     error::Result,
     guide,
+    hub::{Changed, Piece},
     messages::{self, Place},
     mochis,
     secrets::mask::{Known, Mask},
@@ -16,8 +17,9 @@ use crate::{
 };
 use agents::Ask;
 use api::{
-    Json, MessageId, Time, TurnId,
-    messages::{Delta, Head, MessageState, Part, PartChanged, Role, Text, Thinking, Tool, ToolStatus},
+    MessageId, Time, TurnId,
+    messages::{Channel, Delta, Head, MessageState, Part, Role, Text, Thinking, Tool, ToolStatus, Trigger},
+    turns::Turn,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -123,9 +125,9 @@ impl Run {
 
     /// Writes a part and shows it.
     pub(super) fn put(&mut self, tx: &mut Tx, place: Place, part: &Part) -> Result<()> {
-        let shown = messages::put(tx, place, part)?;
+        let copy = messages::put(tx, place, part)?;
         let (thread_id, message_id) = (self.thread, self.message_of(tx, place)?);
-        tx.emit(&PartChanged { thread_id, message_id, part_index: place.index, part: shown });
+        messages::show(tx, (thread_id, message_id), place.index, part, &copy)?;
         self.step(tx, message_id, place.index, part);
         tx.live(move |live| drop(live.edit(thread_id).parts.remove(&(message_id, place.index))));
         Ok(())
@@ -141,7 +143,7 @@ impl Run {
     /// Shows a part that the journal does not have yet, or not as it is now.
     fn preview(&mut self, tx: &mut Tx, place: Place, part: Part) -> Result<()> {
         let (thread_id, message_id, part_index) = (self.thread, self.message_of(tx, place)?, place.index);
-        tx.emit(&PartChanged { thread_id, message_id, part_index, part: Json::new(&part) });
+        tx.stream(Piece::Part(Changed { thread_id, message_id, part_index, part: part.clone() }.into()));
         tx.live(move |live| drop(live.edit(thread_id).parts.insert((message_id, part_index), part)));
         Ok(())
     }
@@ -157,7 +159,7 @@ impl Run {
                 return Ok(());
             }
             open.text.push_str(&text);
-            tx.emit(&Delta { thread_id, message_id, part_index, text: text.clone() });
+            tx.stream(Piece::More(Channel::Text, Delta { thread_id, message_id, part_index, text: text.clone() }));
             tx.live(move |live| live.edit(thread_id).append(message_id, part_index, &text));
             return Ok(());
         }
@@ -240,7 +242,7 @@ impl Run {
             // The journal has the call without its input: from now on they see more than that.
             let ahead = is_first.then(|| Part::Tool(tool.clone()));
             let (message_id, part_index) = (self.message_of(tx, place)?, place.index);
-            tx.emit(&Delta { thread_id, message_id, part_index, text: more.clone() });
+            tx.stream(Piece::More(Channel::Tools, Delta { thread_id, message_id, part_index, text: more.clone() }));
             tx.live(move |live| match ahead {
                 Some(part) => drop(live.edit(thread_id).parts.insert((message_id, part_index), part)),
                 None => live.edit(thread_id).append(message_id, part_index, &more),
@@ -296,9 +298,16 @@ impl Run {
         Ok(())
     }
 
-    pub(super) fn part(&mut self, tx: &mut Tx, part: &Part) -> Result<()> {
+    pub(super) fn part(&mut self, tx: &mut Tx, mut part: Part) -> Result<()> {
         let place = self.next(tx)?;
-        self.put(tx, place, part)?;
+        let turn = self.turn.map_or(Ok(None), |turn| tx.find::<Turn>(turn))?;
+        // An agent takes one that the core asks for as asked by a person.
+        if let Part::Compaction { trigger, .. } = &mut part
+            && turn.is_some_and(|turn| turn.execution.automatic == Some(true))
+        {
+            *trigger = Trigger::Auto;
+        }
+        self.put(tx, place, &part)?;
         if let Part::Compaction { .. } = part {
             mochis::compacted(tx, self.thread)?;
             guide::compacted(tx, self.thread)?;

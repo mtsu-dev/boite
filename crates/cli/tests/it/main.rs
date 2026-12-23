@@ -6,17 +6,19 @@
 )]
 
 mod accounts;
-#[cfg(unix)]
 mod acp;
 mod activity;
+mod ahead;
 mod artifacts;
 mod attachments;
 mod brain;
 mod browser;
+mod choices;
 mod claude;
-#[cfg(unix)]
 mod codex;
 mod commands;
+#[cfg(unix)]
+mod contacts;
 mod conversations;
 mod core;
 mod council;
@@ -31,36 +33,34 @@ mod goals;
 mod group;
 mod import;
 mod incidents;
-#[cfg(unix)]
 mod installs;
 mod internet;
 mod letters;
 mod limits;
+mod links;
+mod live;
 mod logs;
 mod mcp;
-#[cfg(unix)]
 mod mochis;
-#[cfg(unix)]
 mod mochis_cards;
 #[cfg(unix)]
+mod mochis_mail;
 mod mochis_passes;
-#[cfg(unix)]
 mod mochis_triggers;
-#[cfg(unix)]
 mod moves;
-#[cfg(unix)]
 mod moves_mochis;
-#[cfg(unix)]
 mod muse;
 mod outside;
+mod panel_apps;
 #[cfg(unix)]
+mod plugins;
 mod policy;
-#[cfg(unix)]
 mod presence;
 mod projects;
 mod providers;
-#[cfg(unix)]
 mod pulls;
+mod reading;
+mod refusals;
 mod resources;
 mod restarts;
 mod search;
@@ -70,6 +70,7 @@ mod ship;
 mod small;
 mod speech;
 mod stage;
+mod state;
 mod steps;
 mod talk;
 mod team;
@@ -81,7 +82,6 @@ mod transcripts;
 mod turns;
 #[cfg(unix)]
 mod update;
-#[cfg(unix)]
 mod updates;
 mod usage;
 mod wakes;

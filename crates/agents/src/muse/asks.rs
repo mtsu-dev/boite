@@ -163,7 +163,7 @@ fn is_edit_inside(params: &Value, folder: &str) -> bool {
         && params["judgeEscalated"] == false
         && !path.components().any(|part| part == Component::ParentDir)
         && !path.as_os_str().is_empty()
-        && (path.is_relative() || path.starts_with(folder))
+        && Path::new(folder).join(path).starts_with(folder)
 }
 
 /// What the person answered to one question, if anything.

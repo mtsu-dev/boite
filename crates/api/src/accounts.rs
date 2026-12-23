@@ -7,11 +7,16 @@ use crate::{
     call::{events, methods},
     gateway::{Display, EntryStatus, PoolCredit},
     none,
+    rules::given,
     settings::ProxyKind,
     terminals::TerminalState,
 };
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
+use serde_json::{Number, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +42,17 @@ pub enum AccountStatus {
     Ok,
     Unauthenticated,
     Error,
+}
+
+impl fmt::Display for AccountStatus {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        to.write_str(match self {
+            Self::Unknown => "unknown",
+            Self::Ok => "ok",
+            Self::Unauthenticated => "unauthenticated",
+            Self::Error => "error",
+        })
+    }
 }
 
 /// How much of its plan an account has used.
@@ -128,10 +144,10 @@ pub struct QuotaGateway {
     pub plan: Option<String>,
     pub accounts: u32,
     pub status: EntryStatus,
-    #[serde(default, skip_serializing_if = "none")]
-    pub status_reason: Option<String>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub retry_at: Option<String>,
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "none")]
+    pub status_reason: Option<Option<String>>,
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "none")]
+    pub retry_at: Option<Option<String>>,
     pub credits: Vec<PoolCredit>,
 }
 
@@ -207,8 +223,32 @@ pub struct ConfigureQuotaParams {
 #[serde(rename_all = "camelCase")]
 pub struct SetAlertParams {
     pub account_id: String,
+    #[serde(deserialize_with = "period")]
     pub period: Period,
+    /// The highest first.
+    #[serde(deserialize_with = "shares")]
     pub thresholds: Vec<u8>,
+}
+
+fn period<'de, D: Deserializer<'de>>(from: D) -> Result<Period, D::Error> {
+    let period = Value::deserialize(from).and_then(|period| Period::deserialize(period).map_err(D::Error::custom));
+    period.map_err(|_| D::Error::custom("another value, expected one of fiveHour, weekly"))
+}
+
+/// How many shares one period can have.
+const MOST_SHARES: usize = 6;
+
+fn shares<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<u8>, D::Error> {
+    let wrong = || {
+        let what =
+            format!("another value, expected a list of at most {MOST_SHARES} whole percentages left, from 0 to 99");
+        D::Error::custom(what)
+    };
+    let mut shares = Vec::<Number>::deserialize(from).map_err(|_| wrong())?;
+    let share = |share: Number| share.as_u64().and_then(|share| u8::try_from(share).ok()).filter(|share| *share <= 99);
+    let shares = shares.drain(..).map(share).collect::<Option<BTreeSet<u8>>>();
+    let shares = shares.filter(|shares| shares.len() <= MOST_SHARES).ok_or_else(wrong)?;
+    Ok(shares.into_iter().rev().collect())
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

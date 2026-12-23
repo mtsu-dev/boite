@@ -2,7 +2,7 @@
 //! moment, and given up where it came from when nobody takes it any more.
 
 use super::{
-    end,
+    changed, end,
     link::Trouble,
     oauth::{self, Client, Tokens},
     safe::{Grant, Held, Safe},
@@ -15,7 +15,7 @@ use crate::{
 };
 use api::{
     Time,
-    mcp::{Changed, Failure, Server},
+    mcp::{Failure, Server},
     policy::Rule,
 };
 use futures_util::future::join_all;
@@ -159,7 +159,7 @@ pub fn lose(app: &'static App, id: &str, token: &str) -> Result<()> {
     app.mcp.moved.notify_one();
     app.write(|tx| {
         end(tx, id);
-        tx.emit(&Changed {});
+        changed(tx);
         Ok(())
     })
 }

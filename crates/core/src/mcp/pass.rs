@@ -5,13 +5,13 @@
 use super::{
     cover::Cover,
     door::{LULL, failure, not_here},
+    gmail,
     kept::kept,
     link::{
         LARGEST, Trouble, VERSIONS,
         address::{Address, SESSION, SILENCE, VERSION, kind, piece},
         lines::{Event, Events},
     },
-    page,
     session::{deaf, greeting},
 };
 use crate::{
@@ -230,7 +230,7 @@ async fn come_back(
     if !status.is_success() {
         if status == StatusCode::FORBIDDEN
             && asked.message["method"] == "tools/call"
-            && let Some(why) = page::is_read_only(server)
+            && let Some(why) = gmail::only_reads(server)
         {
             // The model reads why as the error of its tool, rather than a status that is tried again.
             let result = json!({ "content": [{ "type": "text", "text": why }], "isError": true });

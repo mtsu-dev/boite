@@ -8,9 +8,9 @@ mod real;
 mod remote;
 mod sessions;
 mod signin;
-mod site;
+pub mod site;
 
-use crate::core::{Core, Folder, soon};
+use crate::core::{Core, Folder, script, soon};
 #[cfg(unix)]
 use crate::{mochis::born, team::alone};
 use api::{
@@ -48,13 +48,12 @@ done
 
 /// The program above, as a person sets it up.
 async fn notes(core: &Core, folder: &Folder) -> Server {
-    let script = folder.path().join("notes.sh");
-    fs::write(&script, PROGRAM).unwrap();
+    let program = script(&folder.path().join("notes"), PROGRAM);
     let log = folder.path().join("notes.log");
     save(
         core,
         json!({
-            "name": "Notes", "transport": "stdio", "command": "sh", "args": [script], "scope": "global",
+            "name": "Notes", "transport": "stdio", "command": program, "args": [], "scope": "global",
             "projectIds": [], "enabled": true,
             "env": { "LOG": log }, "secretEnv": { "KEY": KEY },
         }),
@@ -73,7 +72,7 @@ fn log(folder: &Folder) -> Vec<String> {
 }
 
 /// The test as the agent of a conversation, which has its token.
-struct Agent {
+pub struct Agent {
     url: String,
     token: String,
     /// Its session with each server, once it said who it is.
@@ -82,7 +81,7 @@ struct Agent {
 
 impl Agent {
     /// The turn stays open, with a question that nobody answers.
-    async fn new(core: &mut Core, thread: ThreadId) -> Self {
+    pub async fn new(core: &mut Core, thread: ThreadId) -> Self {
         core.prompt(thread, "/run printenv BOITE_AGENT_TOKEN\n/ask ready?").await;
         core.hear::<api::questions::Asked>(|asked| asked.0.thread_id == thread).await;
         let token = core.last_words(thread).await.trim().into();
@@ -111,7 +110,7 @@ impl Agent {
     }
 
     /// What a tool says, or why it does not. The agent says who it is first.
-    async fn call(&self, server: &str, tool: &str) -> Result<String, String> {
+    pub async fn call(&self, server: &str, tool: &str) -> Result<String, String> {
         if !self.sessions.lock().unwrap().contains_key(server) {
             self.ask(server, "initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {} })).await;
         }

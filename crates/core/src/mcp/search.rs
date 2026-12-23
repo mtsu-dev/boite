@@ -3,9 +3,9 @@
 
 use super::{
     door::fault,
+    gmail,
     kept::kept,
     link::{Answer, Trouble, VERSIONS},
-    page,
     schema::{cut, shorten},
     session::Session,
 };
@@ -74,7 +74,7 @@ pub async fn call(session: &Arc<Session>, servers: &[Server], params: Value) -> 
             }
             match session.ask(server, "tools/call", call).await {
                 Err(Trouble::Failed { status: Some(403), text, .. }) => {
-                    Ok(refusal(&page::is_read_only(server).unwrap_or(text)))
+                    Ok(refusal(&gmail::only_reads(server).unwrap_or(text)))
                 }
                 Err(trouble @ (Trouble::Failed { .. } | Trouble::Gone { .. })) => Ok(refusal(&trouble.text())),
                 answer => answer,

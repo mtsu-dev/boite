@@ -388,7 +388,11 @@ installer, is skipped. They then find the
 `boite-core.exe` processes running that install's exact file, plus a core
 hosted by `bun.exe` when its PID matches `core.json` and its parsed arguments
 name that install's `core/main.js` and data directory. Other Bun processes
-are left alone. Accepting the interactive prompt authorizes a restart handoff
+are left alone. The program of the Rust core is also the command line of its
+agents and what listens to a dictation: a process of that file whose first
+argument is a word other than `core` is no core. It never holds an installation
+back; once the core is gone it has ten seconds to end, then it is ended, since
+it holds the file. Accepting the interactive prompt authorizes a restart handoff
 for the resident core. The installer verifies the expected PID in the reply and
 gives the core up to 60 seconds to exit. Silent and passive installations, and
 cores without handoff support, require idle admission with a 15-second exit
