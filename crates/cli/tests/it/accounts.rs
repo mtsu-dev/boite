@@ -82,6 +82,11 @@ async fn an_account_of_its_own_has_what_the_person_has() {
     let state = || serde_json::from_str::<Value>(&read(own.join("state.json"))).unwrap();
     assert_eq!(state(), json!({ "servers": { "a": 1 } }), "and nothing else of that file");
 
+    // Somebody signed in with the agent itself, outside Boite.
+    fs::write(own.join("auth.json"), "{}").unwrap();
+    let check = accounts::CheckParams { account_id: account.id, refresh: false };
+    assert_eq!(core.call::<accounts::Check>(check).await.status, AccountStatus::Ok);
+
     // The agent writes its own state, the person changes theirs, and the next start of the agent has both.
     fs::write(own.join("state.json"), r#"{"servers":{"a":1},"mine":true}"#).unwrap();
     fs::write(folder.path().join("home/.hermes.json"), r#"{"servers":{"a":1,"b":2}}"#).unwrap();
