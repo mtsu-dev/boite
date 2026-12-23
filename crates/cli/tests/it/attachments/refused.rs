@@ -7,14 +7,18 @@ use crate::{
 };
 use api::{
     ById,
-    attachments::{Begin, BeginParams, Cancel, Read, Upload, UploadParams},
+    attachments::{Begin, BeginParams, Cancel, PIECE, Read, Upload, UploadParams},
     code,
     messages::Role,
     threads::{self, ThreadParams},
     turns,
 };
 use serde_json::json;
-use std::fs;
+use std::{
+    fs::{self, File},
+    io::Read as _,
+};
+use tokio::task::spawn_blocking;
 
 #[tokio::test]
 async fn a_file_that_did_not_come_says_whether_to_send_it_again() {
@@ -55,6 +59,29 @@ async fn a_file_that_did_not_come_says_whether_to_send_it_again() {
     assert!(second.message.contains("not enough free space"), "{second:?}");
     core.call::<Cancel>(ById { id: first }).await;
     core.ask::<Begin>(most).await;
+    core.stop().await;
+}
+
+/// As on a disk so slow that its client waits no longer.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_file_that_is_taken_back_while_it_is_written_is_gone() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let id = core.call::<Begin>(begin(2 * PIECE)).await.id;
+    let incoming = folder.data().join("incoming");
+    let slow = incoming.join(&id);
+    fs::remove_file(&slow).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&slow).status().unwrap().success());
+    let take_back = async {
+        let mut disk = spawn_blocking(move || File::open(slow)).await.unwrap().unwrap();
+        core.call::<Cancel>(ById { id: id.clone() }).await;
+        spawn_blocking(move || disk.read_to_end(&mut vec![])).await.unwrap().unwrap();
+    };
+    let piece = vec![7; PIECE];
+    let (written, ()) = tokio::join!(append(&core.client, &id, 0, &piece), take_back);
+    assert_eq!(written.unwrap_err(), "id: expected an active upload on this connection");
+    assert!(inside(&incoming).is_empty());
     core.stop().await;
 }
 
