@@ -24,10 +24,12 @@ use std::{
     sync::Arc,
 };
 
-/// Makes a conversation, and does `then` with it in the same change.
+/// Makes a conversation, and does `then` with it in the same change. One that goes on on the model of another, `like`,
+/// may do so once nobody lists that model any more.
 pub async fn create(
     ctx: Ctx,
     asked: CreateParams,
+    like: Option<&Thread>,
     then: impl FnOnce(&mut Tx, ThreadId) -> Result<()>,
 ) -> Result<Json<Thread>> {
     let request = request(&asked)?;
@@ -44,12 +46,12 @@ pub async fn create(
     }
     selection::learn(ctx.app, asked.account_id, asked.model.as_deref()).await?;
     let project = ctx.app.read(|view| {
-        choice(view, view.app, &asked)?;
+        choice(view, view.app, &asked, like)?;
         view.get::<Project>(asked.project_id)
     })?;
     projects::there_is(ctx.app, &project).await?;
     let add = |tx: &mut Tx, asked, cwd, own: Option<&Made>| {
-        let thread = add(tx, asked, cwd, own)?;
+        let thread = add(tx, (asked, like), cwd, own)?;
         let id = thread.read()?.id;
         if let Some(request) = &request {
             request.remember(tx, id)?;
@@ -117,7 +119,7 @@ fn within(project: &Project, cwd: &str) -> Result<String> {
 }
 
 /// The account, the agent and the model that somebody chose for a new conversation, or why they do not fit.
-fn choice(db: &Db, app: &App, asked: &CreateParams) -> Result<(Account, Arc<Provider>, Pick)> {
+fn choice(db: &Db, app: &App, asked: &CreateParams, like: Option<&Thread>) -> Result<(Account, Arc<Provider>, Pick)> {
     let account = db.get::<Account>(asked.account_id)?;
     let provider = app.providers.get(&asked.provider_id)?;
     if account.provider_id != asked.provider_id {
@@ -126,12 +128,17 @@ fn choice(db: &Db, app: &App, asked: &CreateParams) -> Result<(Account, Arc<Prov
     }
     let model = asked.model.clone().or_else(|| provider.default_model());
     let pick = Pick { model, effort: asked.effort.clone(), speed: asked.speed.clone() };
-    let pick = selection::check(db, &provider, account.id, pick, None)?;
+    let pick = selection::check(db, &provider, account.id, pick, like)?;
     Ok((account, provider, pick))
 }
 
-pub(super) fn add(tx: &mut Tx, asked: CreateParams, cwd: String, own: Option<&Made>) -> Result<Json<Thread>> {
-    let (account, provider, pick) = choice(tx, tx.app, &asked)?;
+fn add(
+    tx: &mut Tx,
+    (asked, like): (CreateParams, Option<&Thread>),
+    cwd: String,
+    own: Option<&Made>,
+) -> Result<Json<Thread>> {
+    let (account, provider, pick) = choice(tx, tx.app, &asked, like)?;
     let title = asked.title.filter(|title| !title.trim().is_empty());
     let made_up = asked.worktree.is_some_and(|worktree| worktree.branch.is_none());
     let thread = Thread {

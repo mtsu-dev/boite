@@ -196,7 +196,7 @@ fn install(tx: &mut Tx, version: String) -> Result<Status> {
 
 async fn follow(Ctx { app, .. }: Ctx, FollowParams { channel, consent }: FollowParams) -> Result<Status> {
     if channel == Channel::Nightly && !consent {
-        let why = "core.updateChannel.consent: expected true, given once the owner confirms Switch to Nightly";
+        let why = "consent: expected true, given once the owner confirms Switch to Nightly";
         return Err(Error::Invalid(why.into()));
     }
     policy::check(Rule::UpdatesServer)?;

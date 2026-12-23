@@ -18,6 +18,11 @@ use std::fmt::Display;
 pub const PIXEL: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
+/// What a page leaves out for every interface: the bytes of files, which it fetches when it shows them.
+fn light() -> Light {
+    Light { compact_images: true, compact_files: true, ..Light::default() }
+}
+
 impl Core {
     /// Another core on the folder of one that ended, whose conversation this client hears.
     pub async fn reopen(folder: &Folder, thread: ThreadId) -> Self {
@@ -66,6 +71,11 @@ impl Core {
     /// An agent stays between two turns. Otherwise it leaves with the first one.
     pub async fn keep_agents(&self) {
         self.set(json!({ "warmProcessMinutes": 5 })).await;
+    }
+
+    /// Closes a conversation: what happens in it is news from here on.
+    pub async fn unsubscribe(&self, thread_id: ThreadId) {
+        self.call::<threads::Unsubscribe>(ThreadParams { thread_id }).await;
     }
 
     /// Hears what goes on in a conversation from here on.
@@ -162,7 +172,7 @@ impl Core {
     }
 
     async fn page(&self, thread_id: ThreadId, from: Option<usize>) -> Vec<Message> {
-        let (before, after, limit, max_bytes, light) = (None, None, Some(100), None, Light::default());
+        let (before, after, limit, max_bytes, light) = (None, None, Some(100), None, light());
         let params = messages::ListParams { thread_id, before, after, from, limit, max_bytes, light };
         self.call::<messages::List>(params).await.messages.iter().map(|message| message.read().unwrap()).collect()
     }

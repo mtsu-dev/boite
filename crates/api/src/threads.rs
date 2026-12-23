@@ -3,10 +3,12 @@
 mod background;
 mod opened;
 mod row;
+mod shape;
 
 pub use background::*;
 pub use opened::*;
 pub use row::*;
+pub use shape::*;
 
 use crate::{
     AccountId,
@@ -68,6 +70,8 @@ methods! {
     Stats = "threads.stats" (ThreadParams) -> StatsAnswer, DEVICE;
     /// A conversation and its first prompt, for a command line that knows a project and little else.
     CreateFromPrompt = "threads.createFromPrompt" (FromPromptParams) -> FromPrompt, OWNER;
+    /// The instructions and the tools that its agent was last asked with.
+    GetShape = "threads.agentShape" (ThreadParams) -> AgentShape, OWNER;
     Subscribe = "threads.subscribe" (SubscribeParams) -> Done, DEVICE;
     Unsubscribe = "threads.unsubscribe" (ThreadParams) -> Done, DEVICE;
 }

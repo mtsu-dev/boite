@@ -21,6 +21,7 @@ async fn what_waits_for_the_user_is_told_with_whom_it_is_under() {
     core.turn(quiet, "nothing to see").await;
     core.prompt(asks, "/ask which one?").await;
     core.hear::<api::questions::Asked>(|asked| asked.0.thread_id == asks).await;
+    core.unsubscribe(fails).await;
     core.turn(fails, "/fail for good").await;
 
     let rows = state(&folder, "inbox");

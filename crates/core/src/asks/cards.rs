@@ -152,12 +152,11 @@ pub fn take_back(tx: &mut Tx, question: QuestionId) -> Result<()> {
     threads::count_asks(tx, held.asked.thread_id)
 }
 
-/// The person agreed with what a card of this conversation proposes: doing it, and telling the agent, is for the caller.
+/// The person agreed with what an open card of this conversation proposes: doing it, and telling the agent, is for the
+/// caller.
 pub fn agreed(tx: &mut Tx, thread: ThreadId, question: QuestionId) -> Result<Option<SettingAsk>> {
-    let held = tx.get::<Held<Question>>(question)?;
-    if held.asked.thread_id != thread {
-        refuse!("This card is not one of that conversation.");
-    }
+    let held = tx.find::<Held<Question>>(question)?.filter(|held| held.asked.thread_id == thread);
+    let Some(held) = held else { return Ok(None) };
     settle(tx, &held, Some(QuestionAnswer { option_ids: vec!["applied".into()], ..QuestionAnswer::default() }))?;
     threads::count_asks(tx, thread)?;
     Ok(held.asked.setting)
