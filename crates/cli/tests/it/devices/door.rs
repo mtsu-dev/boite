@@ -13,6 +13,37 @@ use std::{
     net::TcpStream,
 };
 
+/// How a connection to `address` ends that says these headers and then nothing of sense: with the status of the
+/// answer, or the code of the close.
+pub fn knock(address: &str, headers: &str) -> u16 {
+    let mut stream = TcpStream::connect(address).unwrap();
+    let request = format!(
+        "GET /rpc HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
+         Sec-WebSocket-Key: MDEyMzQ1Njc4OWFiY2RlZg==\r\n{headers}\r\n\r\n"
+    );
+    stream.write_all(&[request.as_bytes(), b"\x81\x82\0\0\0\0hi"].concat()).unwrap();
+    let mut answer = [0; 2048];
+    let mut read = 0;
+    loop {
+        let head = answer[..read].windows(4).position(|end| end == b"\r\n\r\n").map(|at| at + 4);
+        match head.map(|head| (&answer[9..12], closing(&answer[head..read]))) {
+            Some((b"101", Some(code))) => return code,
+            Some((status, _)) if status != b"101" => return std::str::from_utf8(status).unwrap().parse().unwrap(),
+            _ => read += Some(stream.read(&mut answer[read..]).unwrap()).filter(|more| *more > 0).unwrap(),
+        }
+    }
+}
+
+/// The code of the close among these frames. A core that did not change yet says why in a text before it.
+fn closing(frames: &[u8]) -> Option<u16> {
+    match *frames {
+        [0x88, _, high, low, ..] => Some(u16::from_be_bytes([high, low])),
+        [_, 126, high, low, ..] => closing(frames.get(4 + usize::from(u16::from_be_bytes([high, low]))..)?),
+        [_, length, ..] => closing(frames.get(2 + usize::from(length)..)?),
+        _ => None,
+    }
+}
+
 /// The status, the headers and the text that a request is answered with.
 fn answered(core: &Core, request: &str, headers: &str) -> (String, String, String) {
     let host = core.url.trim_start_matches("http://");

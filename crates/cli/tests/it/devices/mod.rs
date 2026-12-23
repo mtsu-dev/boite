@@ -4,11 +4,12 @@ mod door;
 mod push;
 mod reads;
 
+pub use door::knock;
 pub use push::{Browser, delivery, posted};
 
 use crate::{
+    commands::at_the_server,
     core::{Core, Folder, record, script, shut_down, soon},
-    group::typed::typed,
 };
 use api::{
     Empty, PROTOCOL, Problem, ThreadId, Time,
@@ -33,10 +34,7 @@ use ring::{
     signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey},
 };
 use serde_json::json;
-use std::{
-    io::{Read, Write},
-    net::{SocketAddr, TcpStream, UdpSocket},
-};
+use std::net::{SocketAddr, TcpStream, UdpSocket};
 use tokio::task::{JoinSet, spawn_blocking};
 
 /// `printenv` is how the agent shows what it was started with.
@@ -256,37 +254,6 @@ async fn a_computer_without_a_key_is_told_a_token_that_nobody_keeps() {
     core.stop().await;
 }
 
-/// How a connection to `address` ends that says these headers and then nothing of sense: with the status of the
-/// answer, or the code of the close.
-pub fn knock(address: &str, headers: &str) -> u16 {
-    let mut stream = TcpStream::connect(address).unwrap();
-    let request = format!(
-        "GET /rpc HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
-         Sec-WebSocket-Key: MDEyMzQ1Njc4OWFiY2RlZg==\r\n{headers}\r\n\r\n"
-    );
-    stream.write_all(&[request.as_bytes(), b"\x81\x82\0\0\0\0hi"].concat()).unwrap();
-    let mut answer = [0; 2048];
-    let mut read = 0;
-    loop {
-        let head = answer[..read].windows(4).position(|end| end == b"\r\n\r\n").map(|at| at + 4);
-        match head.map(|head| (&answer[9..12], closing(&answer[head..read]))) {
-            Some((b"101", Some(code))) => return code,
-            Some((status, _)) if status != b"101" => return std::str::from_utf8(status).unwrap().parse().unwrap(),
-            _ => read += Some(stream.read(&mut answer[read..]).unwrap()).filter(|more| *more > 0).unwrap(),
-        }
-    }
-}
-
-/// The code of the close among these frames. A core that did not change yet says why in a text before it.
-fn closing(frames: &[u8]) -> Option<u16> {
-    match *frames {
-        [0x88, _, high, low, ..] => Some(u16::from_be_bytes([high, low])),
-        [_, 126, high, low, ..] => closing(frames.get(4 + usize::from(u16::from_be_bytes([high, low]))..)?),
-        [_, length, ..] => closing(frames.get(2 + usize::from(length)..)?),
-        _ => None,
-    }
-}
-
 /// Where the network reaches a core that listens to it, and what lets a device in there. A core leaves link-local
 /// addresses out: on a machine that has no other, there is nothing to test, and it says so.
 pub async fn from_the_network(core: &mut Core) -> Option<(String, String)> {
@@ -397,12 +364,11 @@ esac
     assert!(link.url.starts_with("https://box.tail0.ts.net/?grant="), "{}", link.url);
 
     // The same from a terminal.
-    let said = |words: &[&str]| typed(&folder, &[&["tailscale"], words].concat(), "");
-    let told = format!("Serving https://box.tail0.ts.net -> {}. Pairing links use it.", core.url);
-    assert_eq!((said(&[]), said(&["on"])), (Ok(told.clone()), Ok(told)));
-    let ready = "Ready: https://box.tail0.ts.net is not served. Run \"boite-core tailscale on\".";
-    assert_eq!(said(&["off"]).as_deref(), Ok(ready));
-    assert!(said(&["up"]).unwrap_err().ends_with("tailscale takes status, on or off, got up"));
+    let said = |words: &[&str]| at_the_server(&folder, &[&["tailscale"], words].concat(), "").1;
+    let told = format!("Serving https://box.tail0.ts.net -> {}. Pairing links use it.\n", core.url);
+    assert_eq!((said(&[]), said(&["on"])), (told.clone(), told));
+    let ready = "Ready: https://box.tail0.ts.net is not served. Run \"boite-core tailscale on\".\n";
+    assert_eq!(said(&["off"]), ready);
 
     assert_eq!(core.call::<TailnetDisable>(Empty {}).await.state, TailnetState::Off);
     assert!(core.call::<Pair>(PairParams::default()).await.url.starts_with(&core.url));

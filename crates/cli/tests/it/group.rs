@@ -4,7 +4,6 @@
 mod network;
 mod phones;
 mod relay;
-pub mod typed;
 
 use crate::{
     core::{Core, Folder, soon, words},
