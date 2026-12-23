@@ -108,7 +108,7 @@ pub fn link_file(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Two folders beside one another change places. On Linux nobody ever finds one missing.
 pub fn trade(one: &Path, other: &Path) -> io::Result<()> {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(not(target_os = "macos"))]
     {
         use rustix::fs::{CWD, RenameFlags, renameat_with};
         if renameat_with(CWD, one, CWD, other, RenameFlags::EXCHANGE).is_ok() {
