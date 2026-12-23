@@ -23,7 +23,7 @@ use crate::{
     mochis::{self, triggers::webhook},
     policy,
     router::Routes,
-    settings,
+    settings, speech,
     store::Tx,
     tickets, token, turns, update,
 };
@@ -191,6 +191,10 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
     // Every connection holds on to this until it said goodbye.
     let _ = timeout(Duration::from_secs(1), app.ending.closed()).await;
     drop(here);
+    if ending != Ending::All {
+        // The host goes on with the agents. A voice model is of no use to anybody, and holds gigabytes and our file.
+        speech::close(app).await;
+    }
     log!(Info, "ended: {ending:?}");
     logs::close().await;
 }
