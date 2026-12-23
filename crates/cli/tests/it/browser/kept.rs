@@ -1,8 +1,9 @@
 //! What a browser leaves behind: recipes of an agent, videos of a tab. And what a machine without one says.
 
-use super::{Typed, pages::serve, start};
+use super::{Typed, pages::serve, start, start_with};
 use crate::core::{Core, Folder};
 use api::{browser::Status, threads::ThreadParams};
+use base64::prelude::{BASE64_STANDARD, Engine};
 use serde_json::Value;
 
 const STOCK: &str = "await page.open(args[0] + '/' + args[1])\nconst said = await page.get('text', 'h1')\n\
@@ -95,5 +96,36 @@ async fn a_machine_without_a_browser_says_so() {
     let typed = Typed { folder: &folder, thread: thread_id };
     let refused = typed.run(&["open", "http://127.0.0.1:9/"], "").await.unwrap_err();
     assert!(refused.contains("the agent browser cannot start on "), "{refused}");
+    core.stop().await;
+}
+
+/// A machine with a graphics card draws each point of a page with four. Here any does.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_screenshot_of_a_sharp_screen_is_as_large_as_the_page_and_true() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::new();
+    let Some(chrome) = ::host::locate("chrome-headless-shell").or_else(|| ::browser::find().ok()) else {
+        return println!("skipped: no Chrome on this machine");
+    };
+    let sharp = folder.path().join("sharp");
+    let script = format!("#!/bin/sh\nexec '{}' \"$@\" --force-device-scale-factor=2\n", chrome.display());
+    std::fs::write(&sharp, script).unwrap();
+    std::fs::set_permissions(&sharp, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let Some(core) = start_with(&folder, [("BOITE_BROWSER", sharp.display().to_string())]).await else { return };
+    let typed = Typed { folder: &folder, thread: core.thread(&folder).await.id };
+    typed.say(&["open", "-q", &format!("{}/glass", serve())]).await;
+    typed.say(&["resize", "300", "200"]).await;
+    typed.say(&["screenshot", "page.png"]).await;
+    let taken = BASE64_STANDARD.encode(std::fs::read(folder.path().join("page.png")).unwrap());
+    let read = format!(
+        "fetch('data:image/png;base64,{taken}').then(taken => taken.blob()).then(createImageBitmap).then(taken => {{
+           const context = new OffscreenCanvas(taken.width, taken.height).getContext('2d');
+           context.drawImage(taken, 0, 0);
+           const [red, green] = context.getImageData(130, 130, 1, 1).data;
+           return [devicePixelRatio, taken.width, taken.height, red < 50, green > 200].join();
+         }})"
+    );
+    assert_eq!(typed.say(&["eval", &read]).await, "2,300,200,true,true");
     core.stop().await;
 }
