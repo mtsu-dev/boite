@@ -143,7 +143,8 @@ async fn a_large_file_goes_to_the_disk_and_not_to_memory() {
     let whole = core.call::<Begin>(begin(1)).await.id;
     append(&core.client, &whole, 0, b"a").await.unwrap();
     assert!(files.join(&whole).exists());
-    assert_eq!(other.call::<Cancel>(&ById { id: whole.clone() }).await.unwrap_err().message, foreign);
+    let denied = other.call::<Cancel>(&ById { id: whole.clone() }).await.unwrap_err();
+    assert_eq!((denied.code, denied.message), (api::code::REFUSED, foreign), "it is not the parameter that is wrong");
     let named = film.data.split(':').nth(1).unwrap().to_owned();
     for id in [&whole, &named] {
         core.call::<Cancel>(ById { id: id.clone() }).await;

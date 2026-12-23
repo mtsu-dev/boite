@@ -13,6 +13,8 @@ pub enum Error {
     Refused(String),
     /// The same, for a client that acts on it: the JSON says which refusal it is.
     Because(String, Value),
+    /// The same, in words that read like those about a parameter: it made sense, but not now or not from here.
+    Denied(String),
     NotFound(String),
     /// The same, for a client that acts on it.
     Gone(String, Value),
@@ -91,7 +93,9 @@ impl Error {
             {
                 (code::INVALID_PARAMS, message.as_str())
             }
-            Self::Refused(message) | Self::Because(message, _) => (code::REFUSED, message.as_str()),
+            Self::Refused(message) | Self::Because(message, _) | Self::Denied(message) => {
+                (code::REFUSED, message.as_str())
+            }
             Self::NotFound(message) | Self::Gone(message, _) => (code::NOT_FOUND, message.as_str()),
             Self::Unknown(message) => (code::UNKNOWN_METHOD, message.as_str()),
             Self::Unauthorized(message) | Self::Closed(message, _) => (code::UNAUTHORIZED, message.as_str()),

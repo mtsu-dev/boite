@@ -108,6 +108,10 @@ fn wait(ctx: Ctx, incoming: &mut HashMap<String, Incoming>, id: String, item: In
     }
 }
 
+fn not_here() -> Error {
+    Error::Denied("id: expected an active upload on this connection".into())
+}
+
 pub async fn append(ctx: Ctx, asked: AppendParams) -> Result<Appended> {
     in_background(move || {
         let AppendParams { id, offset, data } = asked;
@@ -117,14 +121,17 @@ pub async fn append(ctx: Ctx, asked: AppendParams) -> Result<Appended> {
             let due =
                 incoming.get(&id).filter(|item| item.client == ctx.client && item.is_due()).map(|item| item.received);
             match due {
-                None => refuse!("id: expected an active upload on this connection"),
-                Some(due) if due != offset => refuse!("offset: expected {due} and no pending write"),
+                None => return Err(not_here()),
+                Some(due) if due != offset => {
+                    return Err(Error::Denied(format!("offset: expected {due} and no pending write")));
+                }
                 // Whatever fails from here on, the file is gone.
                 Some(_) => incoming.remove(&id).expect("it was there"),
             }
         };
         let Some(piece) = piece.filter(|piece| piece.len() as u64 <= item.bytes - offset) else {
-            refuse!("data: expected a nonempty base64 chunk within the remaining size and 1 MiB");
+            let why = "data: expected a nonempty base64 chunk within the remaining size and 1 MiB";
+            return Err(Error::Denied(why.into()));
         };
         match File::options().append(true).open(&item.draft).and_then(|mut draft| draft.write_all(&piece)) {
             Err(error) if error.kind() == io::ErrorKind::StorageFull => {
@@ -152,7 +159,7 @@ pub async fn cancel(ctx: Ctx, ById { id }: ById) -> Result<Done> {
     in_background(move || {
         let mut incoming = ctx.app.incoming.lock();
         if incoming.get(&id).is_some_and(|item| item.client != ctx.client) {
-            refuse!("id: expected an active upload on this connection");
+            return Err(not_here());
         }
         let item = incoming.remove(&id);
         drop(incoming);
