@@ -33,7 +33,7 @@ use api::{
 };
 use control::{control, is_over};
 use std::time::Duration;
-use words::{BLOCKED, REACHED, is_command, last_line, summary, typed};
+use words::{BLOCKED, REACHED, last_line, summary, typed};
 
 /// After a turn, the prompt a person has ready comes first.
 const PAUSE: Duration = Duration::from_millis(250);
@@ -232,7 +232,7 @@ pub fn prompted(tx: &mut Tx, id: ThreadId, said: &str) -> Result<()> {
     now.tasks_dismissed |= !now.tasks.is_empty() && are_done(&now.tasks);
     if let Some(goal) = &mut now.goal {
         goal.dismissed |= goal.course.status == CourseStatus::Complete;
-        if goal.blocked && !is_command(said) {
+        if goal.blocked && !messages::is_command(said) {
             goal.blocked = false;
             (goal.course.status, goal.course.error) = (CourseStatus::Active, None);
             tx.put_document(&since(id), &goal.course.iterations)?;
@@ -252,7 +252,7 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
     // One of a goal or a loop that was replaced or removed meanwhile says nothing of the present one.
     let counts = own.filter(|own| now.course(own.kind).is_some_and(|course| course.iterations == own.iteration));
     let texts = counts.map_or(Ok(vec![]), |_| messages::texts(tx, turn.id))?;
-    let goes_on = tx.get::<Thread>(id)?.retry.is_some();
+    let goes_on = turns::was_accident(tx, &tx.get(id)?)?;
     match (counts.map(|own| own.kind), &mut now) {
         (Some(ActivityKind::Loop), Activity { r#loop: Some(it), .. }) => ran(it, turn, &texts, goes_on, tx.now),
         (Some(ActivityKind::Goal), Activity { goal: Some(goal), .. })

@@ -29,7 +29,7 @@ use api::{
         ToolParams, ToolPart,
     },
     threads::Thread,
-    turns::{Handover, Turn},
+    turns::{Handover, Operation, Turn},
 };
 use rusqlite::{Params, ToSql};
 use serde::de::DeserializeOwned;
@@ -150,6 +150,16 @@ pub fn answered(db: &Db, turn: TurnId) -> Result<bool> {
     let sql = "SELECT 1 FROM messages JOIN parts ON message = messages.seq WHERE turn = ?1
         AND messages.data ->> 'role' = 'assistant' AND head ->> 'type' <> 'error' LIMIT 1";
     Ok(db.one::<i64>(sql, [turn])?.is_some())
+}
+
+/// Whether the last thing its agent did in a turn was to compact, with no answer after it. A person can ask for just
+/// that too.
+pub fn ends_on_a_compaction(db: &Db, turn: &Turn) -> Result<bool> {
+    let sql = "SELECT head ->> 'type' FROM messages JOIN parts ON message = messages.seq
+        WHERE turn = ?1 AND messages.data ->> 'role' = 'assistant' AND head ->> 'type' <> 'thinking'
+        ORDER BY message DESC, idx DESC LIMIT 1";
+    let is_last = db.one::<String>(sql, [turn.id])?.is_some_and(|last| last == "compaction");
+    Ok(is_last && turn.execution.operation != Some(Operation::Compact) && !is_command(&prompt_of(db, turn.id)?.0))
 }
 
 /// What an agent answered in a turn: the last message that says something.

@@ -42,6 +42,7 @@ pub fn run() {
         answers: VecDeque::new(),
         crowded: 0,
         leave: None,
+        quits: false,
         linger: Duration::ZERO,
     };
     let bare = env::var_os(BARE).is_some();
@@ -64,8 +65,16 @@ pub fn run() {
             Input::Add { message, .. } => message.into_iter().for_each(|message| say(&Output::Untold(message))),
             Input::Answer(_) | Input::Interrupt => {}
         }
+        if agent.quits {
+            return;
+        }
         if let Some((time, text)) = agent.leave.take() {
             sleep(time);
+            let Some(text) = text else {
+                say(&Output::Dropped);
+                say(&Output::Left(None));
+                continue;
+            };
             say(&Output::Left(None));
             say(&Output::Begin("It is over.".into()));
             say(&Output::Text(text));
@@ -86,8 +95,10 @@ struct Agent {
     answers: VecDeque<Option<String>>,
     /// How many of its turns there was no room for.
     crowded: u32,
-    /// What it does once it has answered.
-    leave: Option<(Duration, String)>,
+    /// What it leaves running once it has answered, and what it says when that is over.
+    leave: Option<(Duration, Option<String>)>,
+    /// It ends once it has answered.
+    quits: bool,
     linger: Duration,
 }
 
@@ -141,11 +152,13 @@ impl Agent {
             "/slow" => self.pace = millis(100),
             "/pause" => self.pause(millis(0))?,
             "/linger" => self.linger = millis(100),
-            "/leave" => {
+            "/leave" | "/drop" => {
                 let (time, text) = rest.split_once(' ').unwrap_or((rest, ""));
                 say(&Output::Left(Some(text.into())));
-                self.leave = Some((Duration::from_millis(time.parse().unwrap_or(100)), text.into()));
+                let text = (directive == "/leave").then(|| text.into());
+                self.leave = Some((Duration::from_millis(time.parse().unwrap_or(100)), text));
             }
+            "/quit" => self.quits = true,
             "/fail" => return Err(Output::Failed(rest.into())),
             "/busy" => return Err(Output::Busy(rest.into())),
             "/crowded" if self.crowded < rest.parse().unwrap_or(1) => {

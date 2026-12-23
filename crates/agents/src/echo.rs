@@ -12,9 +12,10 @@
 //!
 //! It fails with `/fail <message>`, `/busy <message>`, `/limit <ms until the reset>` or `/signout`, and with `/lose`
 //! for want of the conversation, unless it is told what was said in it before. After its answer, `/leave <ms> <text>`
-//! keeps something running for that long, then says the text in a turn of its own, and `/linger <ms>` takes that long
-//! to leave once its input is closed. It offers the models of `BOITE_ECHO_MODELS`, and pauses for `BOITE_ECHO_PACE`
-//! between words when nobody says `/slow`, 15 ms without it.
+//! keeps something running for that long, then says the text in a turn of its own. With `/drop <ms> <text>` that fails
+//! and it says nothing, `/quit` ends it, and `/linger <ms>` takes that long to leave once its input is closed. It offers
+//! the models of `BOITE_ECHO_MODELS`, and pauses for `BOITE_ECHO_PACE` between words when nobody says `/slow`, 15 ms
+//! without it.
 //!
 //! A prompt that quotes `"/pass <text>"` as JSON, as those of a pass over the memory of a mochi quote what was said, is
 //! answered with that text. A `~` in it is left out of the answer, which may so quote words that nobody said.
@@ -41,7 +42,7 @@ use api::{
     messages::{Part, Tool, Trigger},
     providers::Model,
     questions::QuestionOption,
-    threads::{self, BackgroundKind, PermissionMode, Task},
+    threads::{self, BackgroundKind, BackgroundState, PermissionMode, Task},
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
@@ -52,6 +53,8 @@ use std::path::Path;
 const BARE: &str = "BOITE_ECHO_BARE";
 /// The instructions it is started with.
 const TOLD: &str = "BOITE_ECHO_TOLD";
+/// The one thing it can leave running.
+const LEFT: &str = "echo-left";
 
 /// What the core writes to it.
 #[derive(Debug, Serialize, Deserialize)]
@@ -111,6 +114,8 @@ enum Output {
     },
     /// What runs beside its turns.
     Left(Option<String>),
+    /// That failed.
+    Dropped,
     /// It starts a turn by itself.
     Begin(String),
     /// This message came after its turn.
@@ -233,13 +238,14 @@ impl Codec for Echo {
             Output::Left(work) => Event::Background(
                 work.into_iter()
                     .map(|description| Background {
-                        id: "echo-left".into(),
+                        id: LEFT.into(),
                         kind: BackgroundKind::Shell,
                         description,
                         tool_id: None,
                     })
                     .collect(),
             ),
+            Output::Dropped => Event::Over { id: LEFT.into(), how: BackgroundState::Error },
             Output::Begin(text) => Event::Begin { text, label: None },
             Output::Untold(message) => Event::Untold(message),
             Output::Failed(message) => failed(Failure::Other, &message),

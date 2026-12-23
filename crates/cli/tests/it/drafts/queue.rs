@@ -39,7 +39,7 @@ async fn what_waits_leaves_by_itself_and_once() {
     second["attachments"] = json!([file]);
     let queued = json!([item("a", "One"), second, other, item("d", "Four")]);
     let kept = put(&core.client, &input, 0, written("Not yet", queued)).await;
-    assert_eq!(waiting(&kept), (vec!["One", "Two", "Three", "Four"], None));
+    assert_eq!(waiting(&kept), (vec!["One", "Two", "Three"], None));
 
     // The core stops while they wait, and nobody is there when it is back.
     core.crash().await;

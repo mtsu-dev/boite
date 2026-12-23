@@ -4,7 +4,7 @@ use super::*;
 use crate::{Cached, Failure, Protocol, Reply};
 use api::{
     messages::{Document, ToolStatus},
-    threads::BackgroundKind,
+    threads::{BackgroundKind, BackgroundState},
 };
 
 /// A conversation that moves to another core after every line.
@@ -179,6 +179,12 @@ fn what_it_left_running_starts_a_turn() {
     assert_eq!(events[0], Event::Background(vec![]));
     assert!(matches!(&events[2], Event::Begin { .. }), "{events:?}");
     assert_eq!(events.last(), Some(&Event::Done(Outcome::Done)));
+
+    let states = [("completed", BackgroundState::Completed), ("failed", BackgroundState::Error)];
+    for (status, how) in states.into_iter().chain([("stopped", BackgroundState::Cancelled)]) {
+        let over = json!({ "type": "system", "subtype": "task_notification", "task_id": "b1", "status": status });
+        assert_eq!(talk.reads([over]), [Event::Over { id: "b1".into(), how }]);
+    }
 }
 
 #[test]
@@ -196,7 +202,7 @@ fn a_failure_says_what_to_do() {
         ("server_error", 529, "Overloaded", Failure::Busy, "Claude is overloaded"),
         ("invalid_request", 400, "Prompt is too long", Failure::Other, "Claude refused the request as invalid. Prompt"),
         ("new_one", 400, "", Failure::Other, "Claude stopped on an API error (new_one)."),
-        ("unknown", 400, "Autocompact is thrashing: ", Failure::Other, "Claude could not compact this conversation"),
+        ("unknown", 400, "Autocompact is thrashing: ", Failure::Full, "Claude could not compact this conversation"),
     ] {
         let mut talk = Talk::new(&Session::default());
         let prompt = talk.prompt("one");

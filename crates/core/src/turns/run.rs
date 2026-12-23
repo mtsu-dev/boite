@@ -188,6 +188,7 @@ impl Run {
                 Ok(())
             }
             (Event::Background(tasks), turn) => background::follow(tx, thread_id, turn, &mut self.background, tasks),
+            (Event::Over { id, how }, _) => background::over(tx, thread_id, &mut self.background, &id, how),
             (Event::Begin { text, label }, None) => {
                 self.turn = Some(alone::begun(tx, thread_id, text, label)?);
                 Ok(())
@@ -351,6 +352,7 @@ impl Run {
         if let Some((entry, session_id)) = self.resume_at.take().zip(tx.get::<Thread>(self.thread)?.session_id) {
             tx.edit(turn, |turn: &mut Turn| turn.checkpoint = Some(Checkpoint { session_id, entry }))?;
         }
+        self.background.iter_mut().for_each(|left| left.checkpoint_turn_id = Some(turn));
         // Whoever hears of this end asks what is left running.
         tx.put(&*self)?;
         if tx.get::<Thread>(self.thread)?.archived {

@@ -1,5 +1,6 @@
 //! What becomes of a turn that does not end well, and of what a person says too late.
 
+mod after;
 mod compact;
 mod requests;
 mod resume;
@@ -262,8 +263,8 @@ async fn an_old_prompt_asks_before_it_goes() {
     let dropped = core.turn(thread.id, "no longer").await;
     core.stop().await;
     // As if the agent had been held for an update when the core left, hours ago.
-    let long_ago = "UPDATE turns SET data = json_set(data, '$.status', 'queued',
-        '$.queuedAt', json_extract(data, '$.queuedAt') - 7200000)";
+    let long_ago = "UPDATE turns SET data = json_remove(json_set(data, '$.status', 'queued',
+        '$.queuedAt', json_extract(data, '$.queuedAt') - 7200000), '$.startedAt', '$.finishedAt')";
     folder.journal().execute(long_ago, []).unwrap();
     folder.journal().execute("DELETE FROM runs", []).unwrap();
 

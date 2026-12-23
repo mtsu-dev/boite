@@ -23,7 +23,7 @@ async fn only_what_the_account_has_can_take_over_from_a_used_up_plan() {
 
     // An ordinary failure is no reason to change.
     let failed = core.turn(thread, "/fail no").await;
-    let refused = core.refused::<Resume>(with(&failed, json!("echo"), json!("as it is"))).await;
+    let refused = core.refused::<Resume>(with(&failed, json!("another"), json!("as it is"))).await;
     assert!(refused.message.contains("after a usage limit"), "{}", refused.message);
 
     let limited = core.turn(thread, "/limit 3600000").await;

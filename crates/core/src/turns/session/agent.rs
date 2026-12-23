@@ -14,7 +14,7 @@ use crate::{
         active,
         alone::slip_letters,
         ends::{Again, End},
-        pause,
+        pause, review_loss,
         run::Run,
     },
     words,
@@ -333,7 +333,7 @@ impl Agent {
         let complaint = self.complaint.trim();
         // Not one that failed: one that nobody can say anything of, because its host went away.
         let vanished = self.run.read > 0 && exit.code.is_none() && exit.signal.is_none();
-        let again = if vanished { Again::Alone } else { Again::IfAsked };
+        let again = if vanished { Again::AfterCrash } else { Again::AfterError };
         self.app.write(|tx| {
             background::lose(tx, self.run.thread, &mut self.run.background, BackgroundEnd::SessionEnded)?;
             if let Some(turn) = self.run.turn {
@@ -350,7 +350,9 @@ impl Agent {
                 // The next prompt starts another one, and says what is wrong with it.
                 log!("{}: its agent ended with nothing asked of it: {exit:?}", self.run.thread);
             }
-            Run::forget(tx, self.run.thread)
+            let is_idle = self.run.turn.is_none();
+            Run::forget(tx, self.run.thread)?;
+            if is_idle && !self.closed { review_loss(tx, self.run.thread) } else { Ok(()) }
         })?;
         self.child.forget();
         Ok(())

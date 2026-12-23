@@ -14,7 +14,7 @@ use crate::{
     providers::updates,
     secrets::pastes,
     store::Tx,
-    tasks, workflows, worktrees,
+    tasks, team, workflows, worktrees,
 };
 use agents::{Command, Prompt};
 use api::{
@@ -60,7 +60,9 @@ fn begin(tx: &mut Tx, turn: TurnId) -> Result<()> {
     run::progress(tx, turn.thread_id, turn.id, Phase::Starting, None, tx.now);
     let mut command = opening(tx, &turn)?;
     if let Command::Prompt(prompt) = &mut command
-        && let Some(lost) = background::take_loss(tx, turn.thread_id)?
+        && hears_of_losses(tx, &turn)?
+        && !messages::is_command(&prompt.text)
+        && let Some(lost) = background::say_loss(tx, &turn)?
     {
         prompt.text = format!("{lost}\n\n{}", prompt.text);
     }
@@ -68,6 +70,16 @@ fn begin(tx: &mut Tx, turn: TurnId) -> Result<()> {
     tx.execute(held, (turn.thread_id, serde_json::to_string(&command)?, turn.id))?;
     tx.then(move |app| prepare(app, turn.thread_id, turn.id));
     Ok(())
+}
+
+/// Whether the prompt of a turn says what its agent had left running and lost. Letters and wakes are about something else,
+/// but for the task of a subagent.
+fn hears_of_losses(tx: &Tx, turn: &Turn) -> Result<bool> {
+    Ok(match turn.execution.operation {
+        None | Some(Operation::Resume) => true,
+        Some(Operation::Delegation) => team::is_child(tx, &tx.get(turn.thread_id)?)?,
+        Some(_) => false,
+    })
 }
 
 /// Makes what a prompt is held for: a folder to work in, and a copy of its files as they are. Then it is told.

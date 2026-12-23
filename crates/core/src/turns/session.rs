@@ -13,7 +13,7 @@ use super::{
     execution, opening, pause,
     resume::lose_session,
     run::Run,
-    running, stop_all,
+    running, stop_all, work_lost,
 };
 use crate::{
     App, accounts, background,
@@ -105,7 +105,7 @@ pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) 
             if let Error::Internal(error) = error {
                 log!("{thread}: {error:?}");
             }
-            app.write(|tx| lost(tx, thread, &why, Again::IfAsked))
+            app.write(|tx| lost(tx, thread, &why, Again::AfterError))
         });
         // What came as it left rang a bell nobody hears any more. From here on, it starts another agent by itself.
         app.sessions.lock().remove(&thread);
@@ -129,10 +129,13 @@ pub fn lost(tx: &mut Tx, thread: ThreadId, why: &str, again: Again) -> Result<()
         Ok(Some(mut run)) => {
             let child = run.child;
             tx.then(move |app| app.host.discard(child));
+            let left = background::names(&run.background);
             background::lose(tx, thread, &mut run.background, BackgroundEnd::CoreRestarted)?;
             if let Some(turn) = run.turn {
                 run.recall(tx)?;
                 run.end(tx, turn, cut())?;
+            } else if again == Again::AfterCrash && !left.is_empty() {
+                work_lost(tx, thread, left)?;
             }
         }
         Ok(None) => {}

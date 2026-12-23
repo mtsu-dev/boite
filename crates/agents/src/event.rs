@@ -7,7 +7,7 @@ use api::{
     messages::{Part, Tool},
     providers::Model,
     questions::QuestionOption,
-    threads::{self, BackgroundKind, Phase},
+    threads::{self, BackgroundKind, BackgroundState, Phase},
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
@@ -109,6 +109,11 @@ pub enum Event {
     Tasks(Vec<threads::Task>),
     /// What it left running, whole each time. It outlives the turn, and keeps the process open.
     Background(Vec<Background>),
+    /// How one of them ended, which comes before or after it is gone from the list.
+    Over {
+        id: String,
+        how: BackgroundState,
+    },
     /// What the person might ask next.
     Suggestion(String),
     /// What this message [added](Prompt::added) to a turn never reached the agent, which takes nothing more in that turn.
@@ -203,6 +208,8 @@ pub enum Failure {
     Busy,
     /// Telling it again what was said: it no longer has the conversation it was to resume.
     Lost,
+    /// A smaller context: what every request carries fills it, and it would fail the same way again.
+    Full,
     /// Reading the message.
     Other,
 }

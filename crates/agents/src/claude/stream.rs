@@ -10,7 +10,7 @@ use crate::{
 };
 use api::{
     messages::{Document, Part, Tool, ToolStatus, Trigger},
-    threads::{BackgroundKind, Command, Phase},
+    threads::{BackgroundKind, BackgroundState, Command, Phase},
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
@@ -106,6 +106,14 @@ impl Claude {
                     task.tool_id = call;
                     out.event(Event::Background(self.background.clone()));
                 }
+            }
+            "task_notification" => {
+                let how = match words(&line["status"]) {
+                    "completed" => BackgroundState::Completed,
+                    "failed" => BackgroundState::Error,
+                    _ => BackgroundState::Cancelled,
+                };
+                out.event(Event::Over { id: words(&line["task_id"]).into(), how });
             }
             _ => {}
         }

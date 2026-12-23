@@ -5,6 +5,7 @@
 
 use super::{
     add,
+    after::{Cause, go_on_after},
     alone::{labelled, read_letters},
     begin::can_run,
     check,
@@ -12,7 +13,7 @@ use super::{
     last, limited, made, new_turn, opening, pump, remember, run, say, tell,
 };
 use crate::{
-    accounts,
+    accounts, background,
     error::{Error, Result, log, refuse},
     goals, messages,
     providers::models,
@@ -33,10 +34,8 @@ use std::time::Duration;
 
 /// How long to leave a provider that has no room, one try after the other.
 const NO_ROOM: [Duration; 3] = [Duration::from_secs(30), Duration::from_secs(120), Duration::from_secs(300)];
-/// The same for an agent that went away.
-const CUT: [Duration; 2] = [Duration::from_secs(3), Duration::from_secs(300)];
 
-const CARRY_ON: &str = "Continue the current task from where it stopped. Verify interrupted work and give your final \
+pub const CARRY_ON: &str = "Continue the current task from where it stopped. Verify interrupted work and give your final \
                         answer if finished.";
 
 pub fn after_a_limit() -> String {
@@ -49,8 +48,11 @@ pub struct Trouble {
     /// How often its turn found no room, and in what words.
     refused: usize,
     refusal: String,
-    /// How often its agent went away.
-    cut: usize,
+    /// How often in a row it was cut, and by what the last time.
+    pub cut: usize,
+    pub cause: Option<Cause>,
+    /// The turn that looks at what its agent had left running as it ended.
+    pub review: Option<TurnId>,
     /// Its agent had lost the conversation, and another was told it.
     told_again: bool,
     /// The last reset it went on after. A plan that is still used up then is not waited for again.
@@ -88,8 +90,14 @@ pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 
 /// A turn begins, so nothing is planned for the one before.
 pub fn begun(tx: &mut Tx, turn: &Turn) -> Result<()> {
-    if turn.execution.operation != Some(Operation::Resume) {
-        forget(tx, turn.thread_id)?;
+    match turn.execution.operation {
+        None => forget(tx, turn.thread_id)?,
+        Some(Operation::Resume) => {}
+        // It is not what a person wanted next.
+        Some(_) => {
+            let Trouble { cut, review, .. } = Trouble::of(tx, turn.thread_id)?;
+            Trouble { cut, review, ..Trouble::default() }.put(tx, turn.thread_id)?;
+        }
     }
     tx.edit(turn.thread_id, |thread: &mut Thread| (thread.retry, thread.recovery) = (None, None)).map(drop)
 }
@@ -149,19 +157,17 @@ pub fn forget_session(thread: &mut Thread) {
 }
 
 /// The turn was cut short: a person can go on with it, and it goes on alone after an accident.
-pub fn after_cut(tx: &mut Tx, turn: &Turn, again: Again) -> Result<()> {
+pub fn after_cut(tx: &mut Tx, turn: &Turn, again: Again, why: &str) -> Result<()> {
     if !can_resume(turn) {
         return Ok(());
     }
     let recovery = Recovery { turn_id: turn.id, kind: RecoveryKind::Interrupted, resets_at: None, detail: None };
     tx.edit(turn.thread_id, |thread: &mut Thread| (thread.retry, thread.recovery) = (None, Some(recovery)))?;
-    if again == Again::IfAsked {
-        return Ok(());
+    match again {
+        Again::IfAsked => Ok(()),
+        Again::AfterCrash => go_on_after(tx, turn, Cause::Crash),
+        Again::AfterError => go_on_after(tx, turn, Cause::Error(why.trim().into())),
     }
-    let attempt = note(tx, turn.thread_id, |trouble| trouble.cut += 1)?.cut;
-    let Some(delay) = CUT.get(attempt - 1) else { return Ok(()) };
-    let (kind, at) = (RetryKind::AutoContinue, tx.now + *delay);
-    plan(tx, turn, Retry { kind, turn_id: turn.id, at, attempt, attempts: CUT.len(), resets_at: None })
 }
 
 /// The moment came to try again.
@@ -189,17 +195,19 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
         }
         RetryKind::UsageLimit => {
             note(tx, thread.id, |trouble| trouble.reset = retry.resets_at)?;
-            (
-                "The subscription limit reset. Continue the current task from where it stopped.",
-                "Resumed after the usage limit reset",
-            )
+            let lead = "The subscription limit reset. Continue the current task from where it stopped.".into();
+            (lead, "Resumed after the usage limit reset")
         }
-        RetryKind::AutoContinue => (
-            "Boite stopped unexpectedly and restarted. Verify interrupted commands and resume where you stopped.",
-            "Resumed after a crash",
-        ),
+        RetryKind::AutoContinue => {
+            let cause = Trouble::of(tx, thread.id)?.cause.unwrap_or(Cause::Crash);
+            if matches!(cause, Cause::Work(..)) {
+                // Its agent is told of it here.
+                background::forget_loss(tx, thread.id)?;
+            }
+            cause.words()
+        }
     };
-    take_up(tx, &thread, &turn, lead, label).map(drop)
+    take_up(tx, &thread, &turn, &lead, label).map(drop)
 }
 
 /// Another turn takes up the work of one that was cut.
@@ -213,7 +221,12 @@ pub fn take_up(tx: &mut Tx, thread: &Thread, cut: &Turn, lead: &str, label: &str
     let mut parts = vec![Part::Text(Text { activity, ..labelled(lead.into(), label) })];
     // The agent of a turn that never answered may not have heard what it was for.
     if !messages::answered(tx, cut.id)? {
-        let (text, attachments) = messages::prompt(tx, cut.id)?;
+        let (mut text, mut attachments) = messages::prompt(tx, cut.id)?;
+        for message in messages::added(tx, cut.id)? {
+            let (more, files) = messages::said(tx, message)?;
+            text += &format!("\n\n{more}");
+            attachments.extend(files);
+        }
         let mut said = messages::sent(text, attachments).into_iter();
         if let (Some(Part::Text(lead)), Some(Part::Text(prompt))) = (parts.first_mut(), said.next()) {
             lead.text += &format!("\n\n{}", prompt.text);
