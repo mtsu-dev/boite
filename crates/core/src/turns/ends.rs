@@ -8,8 +8,14 @@
 
 use super::{active, add, alone::read_letters, compact, has_running, limited, new_turn, pause, pump, resume};
 use crate::{
-    accounts::set_status, agent, artifacts::answers, asks, background, browser, checkpoints, error::Result, gateway, goals,
-    logs, messages, mochis, moves, pulls, push, secrets, store::Tx, team, titles,
+    accounts::{set_status, signed_out},
+    agent,
+    artifacts::answers,
+    asks, background, browser, checkpoints,
+    error::Result,
+    gateway, goals, logs, messages, mochis, moves, pulls, push, secrets,
+    store::Tx,
+    team, titles,
 };
 use agents::{Failure, Outcome};
 use api::{
@@ -72,7 +78,7 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
                 let what = if let Some(gateway) = gateway::of(tx, &provider)? {
                     gateway.refused()
                 } else {
-                    set_status(tx, account, AccountStatus::Unauthenticated)?;
+                    signed_out(tx, account)?;
                     format!("{} is signed out. Sign in again, then resume this conversation.", provider.name)
                 };
                 close(tx, turn, TurnStatus::Error, Some(what))

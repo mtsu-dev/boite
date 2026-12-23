@@ -38,7 +38,7 @@ async fn an_agent_finds_the_command_of_its_own_core() {
     for expected in [
         &format!("thread: {}\n", thread.id),
         &format!("cwd: {}\n", thread.cwd),
-        "agent: echo default\n",
+        "agent: echo echo\n",
         " (this thread) no-git\n",
         &format!("asked: {}\nKeep working.", asked.id),
         &format!("question {} ({}, one option, or text): Which?\n  option ", asked.id, thread.id),

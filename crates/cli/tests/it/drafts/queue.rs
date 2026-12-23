@@ -49,7 +49,7 @@ async fn what_waits_leaves_by_itself_and_once() {
     assert_eq!([joined.status, third.status], [TurnStatus::Done; 2]);
     assert_eq!(core.said(thread.id).await, ["/busy No room.", "Four", "One\n\nTwo", "Three"]);
     let models = [&joined, &third].map(|turn| turn.execution.model.as_deref());
-    assert_eq!(models, [None, Some("another")], "{joined:?} {third:?}");
+    assert_eq!(models, [thread.model.as_deref(), Some("another")], "{joined:?} {third:?}");
     assert_eq!(core.row(thread.id).await.model, thread.model);
     let answers = core.messages(thread.id).await;
     assert!(answers.iter().any(|said| words(&said.parts).contains("note.txt")), "the agent has the file");

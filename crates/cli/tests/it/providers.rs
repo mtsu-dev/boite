@@ -143,6 +143,25 @@ async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
 }
 
 #[tokio::test]
+async fn a_conversation_that_names_no_model_runs_on_the_usual_one() {
+    let folder = Folder::new();
+    let model = |id: &str, usual: bool| json!({ "id": id, "name": id, "default": usual });
+    describe(&folder, "painter", json!([]), json!({ "models": [model("tiny", false), model("broad", true)] }));
+    describe(&folder, "poet", json!([]), json!({ "models": [model("ode", false), model("haiku", false)] }));
+    let core = Core::start(&folder).await;
+    let made = core.thread_with(&folder, "painter").await;
+    assert_eq!(made.model.as_deref(), Some("broad"));
+    let poet = core.thread_with(&folder, "poet").await;
+    assert_eq!(poet.model.as_deref(), Some("ode"), "the first where none is said to be");
+
+    let moved = core.change(made.id, json!({ "accountId": poet.account_id })).await;
+    assert_eq!((moved.provider_id.as_str(), moved.model.as_deref()), ("poet", Some("ode")));
+    let chosen = core.change(poet.id, json!({ "accountId": made.account_id, "model": "tiny" })).await;
+    assert_eq!(chosen.model.as_deref(), Some("tiny"));
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn the_agent_is_asked_for_its_models_once() {
     let folder = Folder::new();
     let system = std::env::consts::OS;
