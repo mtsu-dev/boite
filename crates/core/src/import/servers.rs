@@ -1,5 +1,6 @@
-//! The MCP servers of the old Boite, the ways of outside agents to its mochis, and what wakes those. All of them come in turned off, with
-//! what opens them: that Boite may still use it, and a token that one of them renews is worth nothing to the other.
+//! The MCP servers of the old Boite, the ways of outside agents to its mochis, and what wakes those. All of them come
+//! in turned off, with what opens them: that Boite may still use it, and a token that one of them renews is worth
+//! nothing to the other.
 
 use super::{Old, is_new};
 use crate::{
@@ -13,6 +14,7 @@ use crate::{
 };
 use api::{
     MochiId,
+    mails::Mailbox,
     mcp::{Server, Values},
     remote::Access,
     triggers::Trigger,
@@ -25,9 +27,10 @@ const SERVERS: &str = "
     SELECT one.value FROM settings, json_each(settings.value) AS one WHERE settings.key = 'mcp:servers' ORDER BY one.id";
 const REMOTES: &str =
     "SELECT data FROM agent_entities WHERE kind = 'remote' AND data ->> 'agentId' = ?1 ORDER BY rowid";
-
 const TRIGGERS: &str =
     "SELECT data FROM agent_entities WHERE kind = 'trigger' AND data ->> 'agentId' = ?1 ORDER BY rowid";
+const MAILBOXES: &str =
+    "SELECT data FROM agent_entities WHERE kind = 'mailbox' AND data ->> 'agentId' = ?1 ORDER BY rowid";
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -89,6 +92,10 @@ impl Old {
             Ok(remote::Former { access, key, seq })
         };
         self.beside::<Access>(format!("a remote access of {mochi}"), REMOTES, [mochi])?.into_iter().map(bring).collect()
+    }
+
+    pub(super) fn mailboxes(&self, mochi: MochiId) -> Result<Vec<Mailbox>> {
+        self.beside(format!("a mailbox of {mochi}"), MAILBOXES, [mochi])
     }
 
     /// Each with what opens it, if it is a webhook.

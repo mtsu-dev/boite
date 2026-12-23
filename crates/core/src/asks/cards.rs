@@ -10,6 +10,7 @@ use crate::{
 };
 use api::{
     MessageId, QuestionId, ThreadId, Time, TurnId,
+    mails::AccessAsk,
     messages::{Head, MessageState, Part, Role},
     mochi_settings,
     questions::{AskAnswer, AskParams, DecisionAsk, Page, Question, QuestionAnswer, QuestionOption},
@@ -32,11 +33,13 @@ pub struct Draw {
     pub model_switch: Option<bool>,
     pub open: Option<Page>,
     pub decision: Option<DecisionAsk>,
+    pub mail_access: Option<AccessAsk>,
 }
 
 impl Draw {
     pub fn question(self, thread_id: ThreadId, turn_id: TurnId, created_at: Time) -> Question {
-        let Self { text, options, allow_text, multiple, setting, agent_setting, model_switch, open, decision } = self;
+        let Self { text, options, allow_text, multiple, .. } = self;
+        let Self { setting, agent_setting, model_switch, open, decision, mail_access, .. } = self;
         Question {
             id: QuestionId::new(),
             thread_id,
@@ -51,6 +54,7 @@ impl Draw {
             model_switch,
             open,
             decision,
+            mail_access,
             created_at,
         }
     }
@@ -72,6 +76,7 @@ pub fn part(asked: &Question, started_at: Option<Time>, finished_at: Option<Time
         agent_setting: asked.agent_setting.as_ref().map(to_value).transpose()?,
         open: asked.open.clone(),
         decision: asked.decision.as_ref().map(to_value).transpose()?,
+        mail_access: asked.mail_access.as_ref().map(to_value).transpose()?,
     })
 }
 

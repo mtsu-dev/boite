@@ -4,7 +4,7 @@
 use super::{
     Household, Mochi,
     facts::{self, Fact},
-    household, pass, pictures, profile, remote, route_named, routines, tidy, triggers, wakes,
+    household, mail, pass, pictures, profile, remote, route_named, routines, tidy, triggers, wakes,
 };
 use crate::{
     App,
@@ -161,6 +161,7 @@ pub fn leave(tx: &mut Tx, id: MochiId, machine: &str) -> Result<()> {
     for trigger in triggers::of(tx, id)? {
         triggers::forget(tx, &trigger)?;
     }
+    mail::forget_all(tx, id)?;
     tx.execute("DELETE FROM facts WHERE mochi = ?1", [id])?;
     tx.execute("DELETE FROM desk WHERE mochi = ?1", [id])?;
     timers::unset(tx, &Timer::Facts(id))?;

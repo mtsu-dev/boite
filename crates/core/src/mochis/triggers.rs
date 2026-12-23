@@ -11,7 +11,7 @@ mod waiting;
 pub mod webhook;
 
 pub use news::{of_incident, of_pull};
-pub use waiting::{began, ended, is_one, is_test, label, let_go};
+pub use waiting::{began, ended, is_one, is_test, label, let_go, mail_waits};
 
 use super::{Mochi, mail, of_thread, words::text};
 use crate::{
@@ -25,6 +25,7 @@ use crate::{
 };
 use api::{
     MochiId, ProjectId, Removed, ThreadId, Time, TriggerId,
+    mails::Mail,
     mochis::Standing,
     projects::{Project, ProjectKind},
     triggers::{
@@ -209,7 +210,7 @@ fn save(tx: &mut Tx, asked: SaveParams) -> Result<Saved> {
     let by = speaker(tx, asked.thread_id)?;
     let before = asked.id.map(|id| tx.get::<Trigger>(id)).transpose()?;
     refuse_change(tx, &own, before.as_ref(), asked.expected_revision, by.as_ref())?;
-    mail::check(tx, &own, before.as_ref(), by.is_some())?;
+    mail::may_save(tx, &own, before.as_ref(), by.is_some())?;
     let was = before.as_ref().map(|before| before.own.source.clone());
     let is_webhook = own.source == Source::Webhook;
     let mut trigger = before.unwrap_or_else(|| Trigger {
@@ -271,6 +272,14 @@ pub fn forget(tx: &mut Tx, trigger: &Trigger) -> Result<()> {
     tx.then(files::follow);
     // Last: while its secret cannot be erased, the trigger stays, and its person hears of it.
     if trigger.has_secret { Safe::change(tx.app, |held| held.triggers.remove(&id)).map(drop) } else { Ok(()) }
+}
+
+/// What waits for a trigger in its mailbox, which may be nothing any more.
+pub fn mail_came(tx: &mut Tx, id: TriggerId, mails: Vec<Mail>, more: usize) -> Result<()> {
+    match tx.find::<Trigger>(id)? {
+        Some(trigger) if trigger.own.enabled => mail_waits(tx, &trigger, mails, more),
+        _ => Ok(()),
+    }
 }
 
 fn test(tx: &mut Tx, asked: TestParams) -> Result<Tested> {

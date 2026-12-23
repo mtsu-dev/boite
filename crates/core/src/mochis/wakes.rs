@@ -70,6 +70,18 @@ pub fn is_awake(db: &Db, mochi: &Mochi) -> Result<bool> {
     Ok(!paused && mochi.profile.own.status == Standing::Active)
 }
 
+/// Whether work may begin beside its conversation, which counts in what it costs.
+pub fn may_work(tx: &mut Tx, mochi: &Mochi) -> Result<bool> {
+    if moves::leaving(tx, mochi.thread())?.is_some() || !is_awake(tx, mochi)? {
+        return Ok(false);
+    }
+    let is_spent = is_spent(tx, mochi, tx.now)?;
+    if is_spent {
+        say_spent(tx, mochi)?;
+    }
+    Ok(!is_spent)
+}
+
 fn hold(tx: &mut Tx, mochi: &Mochi) -> Result<Option<Hold>> {
     let Some(thread) = tx.find::<Thread>(mochi.thread())? else { return Ok(Some(Hold::Event)) };
     let is_leaving = moves::leaving(tx, thread.id)?.is_some();

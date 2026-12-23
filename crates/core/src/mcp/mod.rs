@@ -8,6 +8,7 @@
 mod check;
 mod discover;
 pub mod door;
+pub mod gmail;
 pub mod link;
 mod links;
 mod oauth;
@@ -80,8 +81,14 @@ impl Row for Server {
     }
 
     fn written(&self, _: String, tx: &mut Tx) {
-        tx.emit(&Changed {});
+        changed(tx);
     }
+}
+
+/// The servers are not what they were, or who is signed in there. Clients look again, and the mailboxes follow.
+fn changed(tx: &mut Tx) {
+    tx.emit(&Changed {});
+    tx.then(mochis::mail::follow);
 }
 
 pub fn routes(routes: &mut Routes) {
@@ -101,7 +108,7 @@ pub fn routes(routes: &mut Routes) {
             tokens::forget(&mut grant);
         }
         end(tx, &id);
-        tx.emit(&Changed {});
+        changed(tx);
         Ok(Removed { removed: true })
     });
     routes.call::<Test, _>(test);
