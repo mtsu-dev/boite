@@ -152,7 +152,7 @@ async fn what_waits_joins_a_turn_when_a_call_of_it_ends() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
     let input = key(Section::Inputs, thread.id);
-    let running = core.prompt(thread.id, "[permission] Then [tool:1] on [sleep:100][tool:1] at last").await;
+    let running = core.prompt(thread.id, "[permission] Then [tool:1] on\n/hear\n[tool:1] at last").await;
     let asked = core.hear::<permissions::Requested>(|_| true).await.0;
     let mut other = item("b", "For another");
     other["choice"] = json!({ "providerId": "echo", "accountId": thread.account_id, "permissionMode": "default",
