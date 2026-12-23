@@ -1,7 +1,7 @@
 //! What an agent has running, the memory it is held to, and the sleep it holds back.
 
 use crate::{
-    Audience, DEVICE, Empty, MessageId, OWNER, ThreadId, Time,
+    Audience, Empty, MessageId, OWNER, ThreadId, Time,
     call::{events, methods},
     none,
     resources::{MemoryState, ProcessRecord},
@@ -21,7 +21,7 @@ events! {
     Started = "process.started", |record| Audience::Watchers(record.0.thread_id), OWNER;
     Exited = "process.exited", |record| Audience::Watchers(record.0.thread_id), OWNER;
     MemoryEvent = "resources.memory", |_| Audience::Everyone, OWNER;
-    Noted = "thread.memory", |event| event.0.thread_id.map_or(Audience::Everyone, Audience::Watchers), DEVICE;
+    Noted = "thread.memory", |event| event.0.thread_id.map_or(Audience::Everyone, Audience::Watchers), OWNER;
 }
 
 /// How many processes of a conversation are known, the oldest forgotten first.

@@ -226,7 +226,8 @@ pub fn begin(tx: &mut Tx, mochi: &Mochi, only: Option<&Routine>) -> Result<TurnI
             Told { operation: Operation::Event, label, prompt, keys, owes: false }
         }
         Some(Waiting { key, text: prompt, .. }) => {
-            let label = Asked::of_key(&key).map_or_else(|| remote::label(tx, &key), |asked| Ok(asked.label().into()))?;
+            let label =
+                Asked::of_key(&key).map_or_else(|| remote::label(tx, &key), |asked| Ok(asked.label().into()))?;
             Told { operation: Operation::Event, label, prompt, keys: vec![key], owes: false }
         }
     };

@@ -7,7 +7,7 @@ use crate::{
     team::alone,
 };
 use api::{
-    MochiId, ThreadId,
+    MochiId, ThreadId, code,
     domains::{self, Domain, Problem},
     merges::{Block, Merge, MergeParams, Merged, Plan, Preview, PreviewParams, Previewed, Undo, UndoBlock},
     mochis::{Changed, Configure, Entrust, GetBrain, GetConfig, Profile, PutOnDesk, Save, Snapshot, Standing},
@@ -225,6 +225,10 @@ async fn one_that_works_or_waits_for_its_person_is_not_merged() {
         let told = core.refused::<Merge>(json!({ "agentIds": ids, "into": into, "name": "Both" })).await.message;
         assert!(told.contains(why), "{told}");
     }
+    let nobody = json!({ "agentIds": [bob, "agt_profile_elsewhere"], "into": bob, "name": "Both" });
+    let told = core.misread::<Merge>(nobody).await;
+    assert_eq!(told.code, code::REFUSED, "{}", told.message);
+    assert!(told.message.contains("no mochi agt_profile_elsewhere on this machine"), "{}", told.message);
     assert_eq!(snapshot(&core).await.profiles.len(), 2);
     core.stop().await;
 }

@@ -16,7 +16,7 @@ use api::{
     threads::{Thread, ThreadStatus},
 };
 use serde_json::json;
-use std::collections::HashSet;
+use std::{collections::HashSet, fmt::Display};
 
 /// Why one cannot be merged now.
 pub fn blocked(db: &Db, mochi: &Mochi) -> Result<Option<Block>> {
@@ -42,6 +42,13 @@ pub fn blocked(db: &Db, mochi: &Mochi) -> Result<Option<Block>> {
     })
 }
 
+/// One that is not on this machine, whatever its id is. A merge refuses it.
+pub fn absent(id: impl Display) -> Error {
+    let why =
+        format!("agentIds: no mochi {id} on this machine; a mochi of another machine moves here before it merges");
+    Error::Because(why, json!({ "field": "agentIds", "agentId": id.to_string() }))
+}
+
 /// The ids in order, where all of them can be merged now.
 pub fn check(db: &Db, asked: &MergeParams) -> Result<Vec<MochiId>> {
     let refused = |field: &str, why: String| Error::Because(format!("{field}: {why}"), json!({ "field": field }));
@@ -63,10 +70,7 @@ pub fn check(db: &Db, asked: &MergeParams) -> Result<Vec<MochiId>> {
             }
             Error::Because(format!("agentIds: {why}"), about)
         };
-        let Some(mochi) = db.find::<Mochi>(*id)? else {
-            let why = format!("no mochi {id} on this machine; a mochi of another machine moves here before it merges");
-            return Err(about(why, None));
-        };
+        let Some(mochi) = db.find::<Mochi>(*id)? else { return Err(absent(id)) };
         let name = mochi.name();
         if mochi.profile.own.status == Standing::Archived {
             return Err(about(format!("{name} is archived; restore it first"), None));

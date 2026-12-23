@@ -66,6 +66,7 @@ pub use given::{End, over as goal_over, put_away};
 pub use guide::{ALL as GUIDE, guide};
 pub use held::{Source, holds};
 pub use household::{revoke, uses};
+pub use merge::absent;
 pub use pass::{GUIDE as PASS, ended as pass_ended, late, refuse_call};
 pub use pictures::put as put_picture;
 pub use profile::set_limits;

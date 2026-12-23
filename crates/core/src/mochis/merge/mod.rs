@@ -16,6 +16,7 @@ mod open;
 mod rules;
 mod undo;
 
+pub use check::absent;
 pub use undo::{names, origins};
 
 use super::{

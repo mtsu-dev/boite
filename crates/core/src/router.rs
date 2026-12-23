@@ -20,6 +20,7 @@ use crate::{
 use api::{
     Method, Request, SessionId, ThreadId,
     devices::Role,
+    merges::Merge,
     plugins::{GetSettings, permissions::Permissions},
     policy::Rule,
     secrets,
@@ -110,12 +111,14 @@ struct Reply {
 }
 
 /// The calls whose clients take every "no" for the same one, a wrong parameter too. Each begins with one of these.
-const REFUSING: [&str; 7] = [
+const REFUSING: [&str; 9] = [
+    "agents.merge",
     "artifacts.viewBlock",
     "attachments.",
     "browser.",
     "collaboration.unarchive",
     "projects.",
+    "questions.ask",
     "secrets.",
     "threads.snooze",
 ];
@@ -237,6 +240,9 @@ fn unread<M: Method>(text: &str) -> Error {
     if let Some((_, got)) = reason.split_once("expected an id such as ").and_then(|(_, id)| id.split_once(", got ")) {
         let name = field.rsplit('.').next().unwrap_or(field);
         let got = got.split('"').nth(1).unwrap_or(got);
+        if M::NAME == Merge::NAME && field.starts_with("agentIds") {
+            return mochis::absent(got);
+        }
         let noun = name.trim_end_matches("Id").to_lowercase();
         return Error::Gone(format!("unknown {noun} {got}"), json!({ name: got, "field": field }));
     }
