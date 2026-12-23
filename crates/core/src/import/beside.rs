@@ -1,7 +1,10 @@
 //! What the old journal keeps beside a conversation: what was being written in it, what it goes on with by itself, its
 //! team, and the workflows and councils it ran.
 
-use super::{Old, is_due, mark};
+use super::{
+    Old,
+    marks::{is_due, mark},
+};
 use crate::{
     asks, attachments, council, drafts,
     error::{Error, Result},
@@ -52,11 +55,13 @@ const AWAY: &str = "
 
 /// The letters of a team, and those of a conversation to and from others. Nobody can say whether an uncertain one was
 /// read, so it is not read again. One that was still on its way arrives here, unless `?2` says why not, or goes on to
-/// its machine. This one has the name `?3` in those from others.
+/// its machine. This one has the name `?3` in those from others. One to a conversation in the trash is not to be had
+/// from that. A mochi could write before it had a conversation: that one is nowhere.
 macro_rules! letters {
     ($from:literal) => {
         concat!(
-            "SELECT json_set(replace(data, ?3, '\"local\"'),
+            "SELECT json_set(replace(replace(data, ?3, '\"local\"'), '\"threadId\":\"\"',
+                 '\"threadId\":\"thr_00000000000000000000\"'),
                '$.error', iif(status IN ('queued', 'received') AND ?2 IS NOT NULL, ?2, data ->> 'error'),
                '$.status', CASE WHEN status NOT IN ('queued', 'received') THEN status
                  WHEN ?2 IS NOT NULL THEN 'expired'
@@ -71,7 +76,8 @@ macro_rules! letters {
 const LETTERS: &str = letters!("delegation_messages WHERE root_id = ?1");
 const MAILS: &str = letters!(
     "coordination_letters WHERE thread_id = ?1
-       AND (direction = 'in' OR status = 'queued' AND data ->> '$.to.coreId' <> trim(?3, '\"'))"
+       AND (direction = 'in' OR status = 'queued' AND data ->> '$.to.coreId' <> trim(?3, '\"')
+         OR data ->> '$.to.threadId' IN (SELECT thread_id FROM thread_deletions))"
 );
 
 const RUNS: &str = "SELECT data FROM workflow_runs WHERE root_id = ?1 ORDER BY rowid";

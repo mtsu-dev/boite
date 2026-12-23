@@ -338,7 +338,8 @@ In the order in which it happens:
    conversation left on the disk goes now if that Boite had no time to.
    Meanwhile `core.starting.json` tells the desktop app to go on waiting.
 3. Then, on a thread of its own, what was said in each, with its other turns:
-   first those with something under way, then the last ones to move. A request
+   first those with something under way, then the last ones to move. Of one in
+   the trash come [the turns alone](#what-is-in-the-trash-there). A request
    that names a conversation which is still to come has it brought in at once,
    and waits (`coming.rs`): nothing is ever shown, or begun, without what was
    said before. Whatever ends that thread, whoever waits is told. Until all of
@@ -357,9 +358,10 @@ In the order in which it happens:
    or a copy on a disk that has no such thing, so erasing one here leaves the old
    archive whole.
 
-The document `imported:<id>` says how far each is: `0` is a row without words.
-So a core that is cut anywhere goes on at the next start, and one that has it
-all (`imported`) opens the old journal only to see that nothing was added.
+The document `imported:<id>` says how far each is (`marks.rs`): `0` is a row
+without words, `1` one in the trash whose turns are here, and a later time is all
+of it. So a core that is cut anywhere goes on at the next start, and one that has
+it all (`imported`) opens the old journal only to see that nothing was added.
 When it was, because a person had gone back, what went on only there comes, what
 was deleted, restored or packed there is so here, and what went on in both stays
 as it is here.
@@ -378,6 +380,33 @@ as it is here.
   which names the file. A new one would make this another machine for its devices
   and for the other machines, for good.
 
+### What is in the trash there
+
+What was said in deleted conversations can be most of an old journal, and
+hardly any of it is asked for again. So it stays there (`trash.rs`): the row
+comes, which the list of the trash shows, and the turns, which say what was used
+and which files of the agents are still needed. Its words, letters, workflows,
+councils and files come
+
+- when somebody takes it out of the trash: that answers once the words of the
+  conversation are here, and those of the ones deleted with it follow at once,
+  before anybody sees them without;
+- when a request names it, or a workflow or council that is under way in a
+  conversation that lives needs what it said;
+- before it is packed, where the person chose to keep old conversations that way.
+
+So the old journal is needed for as long as the trash has a conversation of that
+Boite: 30 days after it was deleted, or as many as the settings say, and for good
+where they say never. Nothing waits for them otherwise: the trash empties on its
+dates, and files are packed. Nobody has to know the date to be safe: a person
+who takes `journal.db` away earlier loses the words of these alone. Taking one
+out of the trash is then refused, with the path of the file that is missing, and
+the conversation stays in the trash until its date, so putting the file back
+puts it right without a restart. One that is packed after that goes with its
+turns and what its agent kept. A conversation that is not in the trash, and whose
+words had not come when the file went, opens without them; they come at the next
+start that finds it.
+
 ### Going back
 
 The old Boite is never written to: its journal is the same to the byte. To go
@@ -395,8 +424,9 @@ not come is the goal, workflows and councils of a deleted conversation, and
 incognito conversations, which never outlive their core.
 
 The old journal may be very large. The proposal, which nothing does yet: once
-it has all been here for 30 days, Settings offers its room, and only a person
-says yes. Nothing removes it before, and nothing removes it unasked.
+it has all been here for 30 days, and nothing in the trash has its words there,
+Settings offers its room, and only a person says yes. Nothing removes it before,
+and nothing removes it unasked.
 
 ### A trial beside it
 

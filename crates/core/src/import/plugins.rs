@@ -2,7 +2,7 @@
 //!
 //! When that Boite lives on, they come in turned off: two programs that answer for one bot would answer twice.
 
-use super::{Old, is_new};
+use super::{Old, marks::is_new};
 use crate::{
     disk::copy_folder,
     error::{Result, log},

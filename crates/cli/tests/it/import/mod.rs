@@ -7,6 +7,7 @@ mod next;
 mod person;
 #[cfg(unix)]
 mod plugins;
+mod trash;
 mod work;
 
 use crate::core::{Core, Folder, PIXEL, words};
