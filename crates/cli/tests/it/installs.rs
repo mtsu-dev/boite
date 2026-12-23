@@ -6,8 +6,11 @@ use crate::{
     providers::describe,
 };
 use api::{
-    Empty, accounts,
-    installs::{Cancel, CancelParams, Install, InstallState, Progress, ProviderParams, Uninstall},
+    Empty, Refresh, accounts,
+    installs::{
+        AgentUpdate, Cancel, CancelParams, Install, InstallState, Progress, ProviderParams, Uninstall, UpdateState,
+        Updates,
+    },
     messages::Delta,
     providers::{self, Listing},
     turns::TurnStatus,
@@ -233,14 +236,10 @@ async fn a_download_is_cancelled_or_gone_on_with_after_a_crash() {
 #[tokio::test]
 async fn nothing_is_brought_of_an_agent_that_goes() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
-    let (hold, lingers) = (folder.path().join("hold"), folder.path().join("lingers"));
+    let hold = folder.path().join("hold");
     // Its process takes a while to end.
-    let run = core::program(&format!(
-        "'{}' \"$@\"\n: > '{}'\nwhile [ -e '{}' ]; do sleep 0.1; done",
-        env!("CARGO_BIN_EXE_boite"),
-        sh(&lingers),
-        sh(&hold)
-    ));
+    let lingers = format!("while [ -e '{}' ]; do sleep 0.1; done", sh(&hold));
+    let run = core::program(&format!("'{}' \"$@\"\n{lingers}", env!("CARGO_BIN_EXE_boite")));
     for version in ["1.0.0", "1.1.0"] {
         internet.put(&format!("dl.test/kept-{version}"), zip(&[(RUN, &run, FILE)]));
     }
@@ -250,15 +249,17 @@ async fn nothing_is_brought_of_an_agent_that_goes() {
     install(&core, "kept").await;
     installed(&mut core, "kept").await;
     let thread = core.thread_with(&folder, "kept").await;
-    let turn = core.prompt(thread.id, "hello").await;
-    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
     release("1.1.0");
     core.call::<providers::Reload>(Empty {}).await;
-
+    let turn = core.prompt(thread.id, "/slow 300\nhello").await;
+    core.hear::<Delta>(|_| true).await;
     fs::write(&hold, "").unwrap();
+    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+
     let named = ProviderParams { provider_id: "kept".into() };
     let (gone, ()) = tokio::join!(core.client.call::<Uninstall>(&named), async {
-        soon("its process is about to end", async || lingers.exists()).await;
+        let is_held = |all: Vec<AgentUpdate>| all.iter().any(|one| one.state == UpdateState::Updating);
+        soon("it goes", async || is_held(core.call::<Updates>(Refresh { refresh: false }).await)).await;
         let refused = core.client.call::<Install>(&named).await;
         fs::remove_file(&hold).unwrap();
         assert_eq!(refused.unwrap_err().message, "kept is being updated or removed");
