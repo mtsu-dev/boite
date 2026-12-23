@@ -18,7 +18,7 @@ use crate::{
     portraits,
     runs::Fold,
     search::{Search, Sought},
-    store::News,
+    store::{Change, News},
     strip::Open as Unfolded,
     terminal,
     texts::Text,
@@ -133,7 +133,7 @@ impl App {
                 self.search = Some(Search::of(sought));
                 // Those that were put away are found too.
                 let params = threads::ListParams { project_id: None, include_archived: true };
-                self.link.try_ask::<threads::List>(params, |answer| News::read(answer, News::PutAway));
+                self.link.try_ask::<threads::List>(params, |answer| News::read(answer, Change::PutAway));
             }
             Order::Send(Shown::Draft(project), prompt, _) => self.begin(project, *prompt),
             // It has nowhere to go yet.
@@ -240,7 +240,7 @@ impl App {
         *parts.fold(&mut whole, |at, part| &mut at[part]) = value;
         if top != "window" {
             let params = [(top.to_string(), whole)].into_iter().collect();
-            self.link.ask::<settings::Set>(params, News::settings);
+            self.link.keep::<settings::Set>(params, |settings| Change::Settings(Box::new(settings)));
             return Some(());
         }
         let before = self.sidebar.kept.display.done;

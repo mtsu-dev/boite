@@ -1,42 +1,36 @@
 //! The window: where each surface stands, and what follows from what a person does in it.
 
 mod asking;
+mod hearing;
 mod keys;
 mod orders;
 
 pub use orders::Order;
 
 use crate::{
-    activity, back,
+    activity,
     composer::Composer,
     conversation::Timeline,
     experiments::Experiment,
-    files::Given,
     folders::Folders,
     home,
     kept::{Kept, Language, Tone},
     link::Link,
-    mochis::{self, Here, Sheet},
+    mochis::{Here, Sheet},
     pages::{Page, Pages},
-    panel::{self, Panel},
+    panel::Panel,
     pictures::{self, Picture},
-    portraits,
     rail::WIDE,
     search::Search,
     sheet::{Setter, icon_button},
     sidebar::Sidebar,
-    store::{News, Request, Store},
+    store::{Request, Store},
     terminal::Drawer,
     theme::{COLUMN, FRAME_GAP, Face, RADIUS_LG, SIDEBAR, TEXT_META, TITLEBAR, Theme, icon},
     titlebar,
     words::Words,
 };
-use api::{
-    ProjectId, ThreadId,
-    accounts::{Named, SignIn},
-    mcp::{self, SignInState},
-    questions::Question,
-};
+use api::{ProjectId, ThreadId, questions::Question};
 use egui::{
     Context, Id, Rect, Sense, StrokeKind, Ui, UiBuilder, WidgetInfo,
     accesskit::{Live, Role},
@@ -155,129 +149,6 @@ impl App {
         self.timeline.try_out(on(Experiment::Wave), on(Experiment::Score));
         // The rows ask again for what they show.
         self.store.pulls.clear();
-    }
-
-    /// What is kept beside the store: the box, a panel, a picture. Gives the rest back.
-    fn aside(&mut self, ctx: &Context, news: News) -> Option<News> {
-        let projects = match &news {
-            News::Projects(all) => &all[..],
-            News::Project(one) => std::slice::from_ref(one),
-            _ => &[],
-        };
-        projects.iter().for_each(|project| portraits::fetch_logo(ctx, &self.link, project));
-        match news {
-            News::Box(heard) => {
-                let problem = self.composer.hear(ctx, &self.link, *heard);
-                self.store.problem = problem.or(self.store.problem.take());
-            }
-            News::Aside(heard) => self.composer.aside.iter_mut().for_each(|aside| aside.hear(heard.clone())),
-            News::Picture(picture, image) => image.into_iter().for_each(|image| picture.keep(ctx, image)),
-            News::Portrait(name, image) => portraits::keep(ctx, name, image),
-            News::Shells(thread, list) => self.drawer.listed(&mut self.sidebar.kept.shells, thread, list),
-            News::Panel(heard) => self.panel.hear((&self.link, &self.store), heard),
-            News::Told(told) => {
-                let here = panel::brings(&told).filter(|(thread, _)| self.thread() == Some(*thread));
-                if let Some((thread, surface)) = here {
-                    let (layout, on) = (&mut self.sidebar.kept.panel, (&self.link, &self.store));
-                    self.panel.grant(panel::Wish::Show(surface), layout, on, thread);
-                }
-                self.panel.told((&self.link, &self.store), &told);
-            }
-            News::Browsed(folder) => self.folders.iter_mut().for_each(|folders| folders.found(folder.clone())),
-            News::Found(found) => self.search.iter_mut().for_each(|search| search.hear(found.clone())),
-            news => return Some(news),
-        }
-        None
-    }
-
-    fn hear(&mut self, ctx: &Context, news: News) {
-        let Some(news) = self.aside(ctx, news) else { return };
-        let here = |thread: &ThreadId| self.shown == Shown::Thread(*thread);
-        match &news {
-            News::Connected(_) => {
-                self.composer.drafts.again();
-                self.panel.again();
-                self.drawer.again();
-                self.store.shells.again(&self.link);
-                self.greet();
-            }
-            News::Created(thread, prompt) => {
-                let shown = Shown::Thread(thread.id);
-                if !std::mem::take(&mut self.stays) {
-                    self.visit(shown);
-                }
-                if let Some(prompt) = prompt {
-                    self.composer.drafts.of(shown).send(prompt.clone(), false);
-                }
-            }
-            News::NotSent(shown, prompt, _) => self.composer.drafts.of(*shown).back(prompt.clone()),
-            News::TakenBack(open, prompt, files) => {
-                let (shown, on_screen) = (Shown::Thread(open.thread), here(&open.thread));
-                self.composer.drafts.of(shown).restore(prompt);
-                let files = files.iter().map(|file| Given::Sent(Box::new(file.clone()))).collect();
-                self.composer.attach(&self.link, shown, files);
-                if !on_screen {
-                    return;
-                }
-            }
-            News::Again(open, prompt, files) => {
-                let on_screen = here(&open.thread);
-                back::again(&self.link, open.thread, prompt.clone(), files.clone());
-                if !on_screen {
-                    return;
-                }
-                self.timeline.go_to_end();
-            }
-            News::MochisChanged => {
-                self.mochis();
-                self.ask_sheet();
-                if self.thread().and_then(|thread| Here::of(&self.store, thread)).is_some() {
-                    self.panel.again();
-                }
-            }
-            // The page of another mochi asked for it.
-            News::Learned(fact)
-                if fact.about.is_some_and(|id| self.sheet.as_ref().and_then(Sheet::about) != Some(id)) =>
-            {
-                return;
-            }
-            News::Made(agent_id) => drop(self.obey(ctx, mochis::meet(*agent_id))),
-            News::Learned(fact) => fact.read::<mcp::List>().into_iter().for_each(|all| self.signs(all)),
-            // The page of a sign-in opens where the person began it.
-            News::Sign(sign, true) => {
-                let page = sign.url.iter().filter(|url| sign.state == SignInState::Pending && url.starts_with("http"));
-                page.for_each(|url| ctx.open_url(egui::OpenUrl::new_tab(url)));
-            }
-            // Something the page shows changed, and no event says what.
-            News::Stale => self.ask_page(),
-            News::Joined(account) => self.tell::<SignIn>(Named { account_id: account.id }),
-            // What it runs on is not what the window says.
-            News::Chosen(_, Some(_)) => self.list(),
-            News::Met(thread) => self.visit(Shown::Thread(*thread)),
-            News::Older(thread, older, _) if here(thread) => self.timeline.shifted(older.len()),
-            // An answer that comes after the person went elsewhere.
-            News::Opened(open) if !here(&open.thread) => return,
-            News::ThreadGone(thread) if here(thread) => self.shown = Shown::Nothing,
-            News::Turn(turn) if turn.finished_at.is_some() && here(&turn.thread_id) => self.panel.again(),
-            News::Turned(thread) if here(thread) => self.open(*thread, None),
-            News::Stirred(thread) if here(thread) => {
-                self.panel.again();
-                self.team(*thread);
-            }
-            News::Begun(project) => {
-                self.composer.drafts.carry(Shown::Draft(project.id));
-                self.visit(Shown::Draft(project.id));
-            }
-            _ => {}
-        }
-        let formed = if let News::Team(thread, _) = &news { Some(*thread) } else { None };
-        self.store.apply(news);
-        formed.into_iter().for_each(|thread| self.works(thread));
-        if self.shown == Shown::Nothing
-            && let Some(project) = self.store.projects.iter().max_by_key(|project| project.created_at.0)
-        {
-            self.shown = Shown::Draft(project.id);
-        }
     }
 
     fn go(&mut self, to: Shown) {

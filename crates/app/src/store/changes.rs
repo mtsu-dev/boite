@@ -1,0 +1,171 @@
+//! How the store changes: nothing else writes in it what the core says.
+
+use super::{Change, Conversation, Request, Said, Store};
+use crate::{choices, chords::Chords, facts::Fact, mochis};
+use api::{
+    ThreadId, keybindings,
+    settings::Settings,
+    steps::{Stepped, Work},
+    threads::{Thread, ThreadStatus},
+};
+use serde_json::Value;
+use std::{cmp::Reverse, collections::HashSet};
+
+impl Store {
+    /// The core is there. What was asked about its conversations is asked again.
+    pub fn connected(&mut self, machine: String) {
+        (self.connected, self.machine, self.problem) = (true, machine, None);
+        self.pulls.clear();
+        self.steps.clear();
+        self.asked.clear();
+        self.listed();
+    }
+
+    /// Puts a conversation on screen.
+    pub fn open(&mut self, conversation: Conversation) {
+        self.open = Some(conversation);
+        self.looks();
+        self.listed();
+    }
+
+    /// Hands what was said to the conversation on screen, when it was said there.
+    pub fn said(&mut self, thread: ThreadId, said: Said) {
+        let Some(open) = self.open.as_mut().filter(|open| open.thread == thread) else { return };
+        let asks = matches!(said, Said::Message(_) | Said::Part(..));
+        open.hear(said);
+        if asks && self.looks() {
+            self.listed();
+        }
+    }
+
+    pub fn apply(&mut self, change: Change) {
+        match change {
+            // No list shows any of these.
+            Change::Login(login) => return put(&mut self.logins, login, |login| login.account_id),
+            Change::Sign(sign) => return put(&mut self.signs, sign, |sign| sign.id.clone()),
+            Change::Installing(agent, state) => {
+                let known = self.providers.iter_mut().find(|known| known.id == agent);
+                return known.into_iter().for_each(|known| known.install = Some(state.clone()));
+            }
+            Change::Steps(turns) => return self.did(turns),
+            Change::Stepped(stepped) => return self.step(stepped),
+
+            Change::Lost => self.connected = false,
+            Change::Projects(projects) => (self.projects, self.listed) = (projects, true),
+            Change::Project(project) => put(&mut self.projects, project, |project| project.id),
+            Change::ProjectGone(id) => self.projects.retain(|project| project.id != id),
+            Change::Accounts(accounts) => self.accounts = accounts,
+            Change::Account(account) => put(&mut self.accounts, account, |account| account.id),
+            Change::AccountGone(id) => self.accounts.retain(|account| account.id != id),
+            Change::Providers(providers) => self.providers = providers,
+            Change::Models(agent, models) => {
+                let known = self.providers.iter_mut().find(|known| known.id == agent);
+                known.into_iter().for_each(|known| known.models.clone_from(&models));
+            }
+            Change::Settings(settings) => self.set(*settings),
+            Change::Keys(chosen) => {
+                self.chords = Chords::of(Some(&chosen));
+                self.facts.keep(Fact::of::<keybindings::Get>(Ok(chosen)));
+            }
+            Change::Mochis(known) => {
+                self.mochis = mochis::of(&known);
+                self.facts.keep(Fact::of::<api::mochis::Get>(Ok(*known)));
+            }
+            Change::Threads(threads) => self.threads = threads,
+            Change::PutAway(threads) => {
+                let known: HashSet<_> = threads.iter().map(|thread| thread.id).collect();
+                self.threads.retain(|thread| !known.contains(&thread.id));
+                self.threads.extend(threads);
+            }
+            Change::Thread(thread) => self.keep(*thread),
+            Change::ThreadGone(id) => {
+                self.threads.retain(|thread| thread.id != id);
+                self.open.take_if(|open| open.thread == id);
+            }
+            Change::Progress(changed) => {
+                let known = self.threads.iter_mut().find(|thread| thread.id == changed.thread_id);
+                known.into_iter().for_each(|thread| thread.progress = Some(changed.progress.clone()));
+            }
+            Change::Permissions(all) => {
+                self.requests.retain(|asked| !matches!(asked, Request::Permission(_)));
+                self.requests.extend(all.into_iter().map(Request::Permission));
+            }
+            Change::Questions(all) => {
+                self.requests.retain(|asked| !matches!(asked, Request::Question(_)));
+                self.requests.extend(all.into_iter().map(|asked| Request::Question(Box::new(asked))));
+            }
+            Change::Asked(asked) => put(&mut self.requests, asked, Request::which),
+            Change::Answered(which) => self.requests.retain(|asked| asked.which() != which),
+            Change::Pull(thread, badge) => drop(self.pulls.insert(thread, badge)),
+        }
+        self.listed();
+    }
+
+    /// Something of a list is no longer as it was.
+    fn listed(&mut self) {
+        self.requests.sort_by_key(|asked| Reverse(asked.since()));
+        if let Some(open) = &mut self.open {
+            open.waits = self.requests.iter().any(|asked| asked.thread() == open.thread);
+        }
+        self.version += 1;
+    }
+
+    fn set(&mut self, settings: Settings) {
+        if let Ok(Value::Object(all)) = serde_json::to_value(&settings) {
+            self.settings.extend(all);
+        }
+        self.favorites = settings.model_favorites.items.0;
+    }
+
+    /// Keeps a conversation as the core says it is, but for what the person chose since.
+    fn keep(&mut self, mut thread: Thread) {
+        if let Some((_, choice)) = self.choosing.get(&thread.id) {
+            choices::put(&mut thread, choice.clone());
+        }
+        if !matches!(thread.status, ThreadStatus::Running | ThreadStatus::Queued | ThreadStatus::Waiting) {
+            self.steps.remove(&thread.id).and_then(|_| self.pulls.remove(&thread.id));
+        }
+        // Answered elsewhere, while it was not on screen.
+        if thread.status != ThreadStatus::Waiting && self.open.as_ref().is_none_or(|open| open.thread != thread.id) {
+            self.looked(thread.id);
+        }
+        put(&mut self.threads, thread, |thread| thread.id);
+    }
+
+    /// The core took what was chosen for a conversation, or said why not.
+    pub fn chosen(&mut self, id: ThreadId, problem: Option<String>) {
+        self.choosing.retain(|thread, (left, _)| {
+            *left -= usize::from(*thread == id);
+            *left > 0
+        });
+        self.problem = problem.or(self.problem.take());
+        self.listed();
+    }
+
+    /// What turns did until now.
+    fn did(&mut self, turns: Vec<Work>) {
+        for Work { thread_id, mut steps, .. } in turns {
+            // Those that came as events since it was asked are newer.
+            let known = self.steps.entry(thread_id).or_default();
+            known.drain(..).for_each(|step| put(&mut steps, step, |step| (step.message_id, step.part_index)));
+            *known = steps;
+        }
+    }
+
+    fn step(&mut self, stepped: Stepped) {
+        if let Some(steps) = self.steps.get_mut(&stepped.thread_id) {
+            put(steps, stepped.step.clone(), |step| (step.message_id, step.part_index));
+        }
+        if let Some(team) = self.open.as_mut().and_then(|open| open.team.as_mut()) {
+            team.step(stepped);
+        }
+    }
+}
+
+/// Replaces the one with the same id, or adds it.
+pub(super) fn put<T, I: PartialEq>(list: &mut Vec<T>, item: T, id: impl Fn(&T) -> I) {
+    match list.iter_mut().find(|known| id(known) == id(&item)) {
+        Some(known) => *known = item,
+        None => list.push(item),
+    }
+}
