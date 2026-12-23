@@ -18,7 +18,7 @@ use api::{
     composer::{Choice, EnqueueParams, Enqueued, Input, Key, Queued, Record, Request, Standing, Value},
     messages::{Attachment, SentFrom},
     threads::{ArchiveParams, Thread, ThreadStatus},
-    turns::{Execution, RecoveryKind, StartParams, Turn, TurnStatus},
+    turns::{Execution, RecoveryKind, RetryKind, StartParams, Turn, TurnStatus},
 };
 use std::fmt::Display;
 
@@ -147,7 +147,8 @@ pub fn insist(value: &mut Value, seen: Option<&str>) -> bool {
 
 /// A conversation is free: its next prompts leave, unless they could only fail one after the other.
 pub fn next(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    let Some(Thread { account_id, recovery, retry: None, .. }) = tx.find(thread)? else { return Ok(()) };
+    let Some(row) = tx.find::<Thread>(thread)?.filter(|row| !is_held(row)) else { return Ok(()) };
+    let Thread { account_id, recovery, .. } = row;
     if recovery.is_some_and(|recovery| recovery.kind == RecoveryKind::UsageLimit) {
         return hold(tx, key_of(thread), "The usage limit of this account was reached. Send it again once it is back.");
     }
@@ -157,12 +158,17 @@ pub fn next(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     leave(tx, thread)
 }
 
+/// Whether another try comes before anything new. A turn that Boite would go on with by itself gives way to a person.
+fn is_held(thread: &Thread) -> bool {
+    thread.retry.as_ref().is_some_and(|retry| retry.kind != RetryKind::AutoContinue)
+}
+
 /// Makes a turn of the first prompts of a conversation with nothing to do.
 pub fn leave(tx: &mut Tx, id: ThreadId) -> Result<()> {
     // One that was deleted may be back.
     let Some(thread) = tx.find::<Thread>(id)? else { return pause(tx, id) };
     let mut record = find(tx, key_of(id))?;
-    if head(record.value.as_ref()).is_none() || thread.retry.is_some() {
+    if head(record.value.as_ref()).is_none() || is_held(&thread) {
         return Ok(());
     }
     let Some(Value { input, .. }) = &mut record.value else { return Ok(()) };

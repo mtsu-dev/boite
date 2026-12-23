@@ -193,7 +193,7 @@ impl Agent {
                 return Err(Output::Busy("Selected model is at capacity. Please try a different model.".into()));
             }
             "/limit" => return Err(Output::Limit(Time::now().0 + rest.parse::<i64>().unwrap_or(0))),
-            "/lose" if number == 0 => return Err(Output::Lost),
+            "/lose" if number == 0 || env::var_os(SESSION).is_some() => return Err(Output::Lost),
             "/signout" => return Err(Output::SignedOut),
             "/notice" => say(&Output::Notice(rest.into())),
             "/suggest" => say(&Output::Suggest(rest.into())),

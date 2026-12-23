@@ -36,7 +36,7 @@ async fn only_what_the_account_has_can_take_over_from_a_used_up_plan() {
     assert_eq!((turns(&core, thread).await.len(), core.row(thread).await.selection_version), (2, 0));
 
     // The same choice said out loud changes nothing.
-    let same = core.ask::<Resume>(with(&limited, Value::Null, Value::Null)).await;
+    let same = core.ask::<Resume>(with(&limited, json!("echo"), Value::Null)).await;
     assert_eq!((same.execution.operation, core.row(thread).await.selection_version), (Some(Operation::Resume), 0));
     let refused = core.refused::<Resume>(with(&limited, json!("another"), json!("as it is"))).await;
     assert_eq!(refused.message, "this turn already resumed on another model");

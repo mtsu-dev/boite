@@ -2,10 +2,11 @@
 
 use crate::core::{Core, Folder, soon};
 use api::{
-    messages, questions, resources,
+    composer, messages, questions, resources,
     turns::{self, TurnStatus},
 };
 use host::Host;
+use serde_json::json;
 use std::{
     io::{Read, Write},
     net::TcpStream,
@@ -108,12 +109,14 @@ async fn what_waited_when_boite_closed_is_answered_when_it_opens() {
     let thread = core.thread(&folder).await;
     core.prompt(thread.id, "/ask forever?").await;
     core.hear::<questions::Asked>(|_| true).await;
-    let waiting = core.prompt(thread.id, "/slow 200\nI waited").await;
+    let later = json!({ "threadId": thread.id, "prompt": "/slow 200\nI waited", "clientRequestId": "later" });
+    assert_eq!(core.ask::<composer::Enqueue>(later).await.status, composer::Standing::Queued);
     core.stop().await;
 
     let mut core = Core::start(&folder).await;
     core.subscribe(thread.id).await;
-    assert_eq!(core.finished(waiting.id).await.status, TurnStatus::Done);
+    let answered = core.hear::<turns::Finished>(|event| event.0.status == TurnStatus::Done).await;
+    assert_eq!(answered.0.thread_id, thread.id);
     assert_eq!(core.last_words(thread.id).await, "I waited");
     core.stop().await;
 }
@@ -121,10 +124,11 @@ async fn what_waited_when_boite_closed_is_answered_when_it_opens() {
 #[tokio::test]
 async fn a_repeated_request_is_one_turn_until_it_is_old() {
     let folder = Folder::new();
-    let core = Core::start(&folder).await;
+    let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
     let turn = core.prompt_as("once", thread.id, "hello").await;
     assert_eq!(core.prompt_as("once", thread.id, "hello").await.id, turn.id);
+    core.finished(turn.id).await;
     core.crash().await;
     folder.journal().execute_batch("UPDATE requests SET at = 0; UPDATE timers SET at = 0").unwrap();
 
