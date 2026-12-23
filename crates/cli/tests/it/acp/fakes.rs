@@ -34,7 +34,7 @@ while read -r line; do
             asked=$line
             case "$line" in
                 *"is compacting this conversation"*) speak "All that was said."; answer '{"stopReason":"end_turn"}' ;;
-                *'"slow"'*) speak "I begin." ;;
+                *'slow"'*) speak "I begin." ;;
                 *) speak "Fine."; answer '{"stopReason":"end_turn"}' ;;
             esac ;;
         session/cancel) line=$asked; answer '{"stopReason":"cancelled"}' ;;

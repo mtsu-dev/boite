@@ -2,7 +2,7 @@
 
 use super::{
     Acp, Agent, Asked, CONTROLS, State, Step, antigravity,
-    controls::{After, Next, Set},
+    controls::{After, Control, Next, Set},
     prompting::{failure, reason},
 };
 use crate::{Event, Failure, Out, Outcome, TOKEN, read::text, rpc::Fault};
@@ -14,7 +14,8 @@ impl Acp {
     pub(super) fn enter(&mut self, out: &mut Out) {
         self.state = State::Preparing;
         self.resumed = self.session.resume.is_some();
-        let resumes = self.can("/sessionCapabilities/resume");
+        // Hermes answers a resume of a conversation it lost with another one, and does not say so.
+        let resumes = self.can("/sessionCapabilities/resume") && self.agent != Agent::Hermes;
         if self.resumed && !resumes && !self.can("/loadSession") {
             // It only knows a conversation for as long as its process lives.
             return self.stays_closed(self.lost("it cannot go back to one"), out);
@@ -92,6 +93,9 @@ impl Acp {
         out.event(Event::Session { id, resume_at: None });
         self.controls.open(&told, !self.resumed, self.agent);
         self.prepare();
+        if self.session.look {
+            self.todo = vec![Step::Set(Control::Model)];
+        }
         self.meter.begin(self.session.spent.filter(|_| self.resumed));
         if !self.resumed {
             self.todo.insert(0, Step::Tell);
@@ -173,13 +177,14 @@ impl Acp {
 
     /// Says which models there are. True when a conversation that was only opened for that has to go first.
     fn tell(&mut self, out: &mut Out) -> bool {
+        out.event(Event::Offers(self.controls.known()));
         let models = self.controls.models(self.agent);
         self.controls.forget_names(self.agent);
-        if self.session.private && self.waiting.is_empty() && self.can("/sessionCapabilities/delete") {
+        if self.session.look && self.can("/sessionCapabilities/delete") {
             self.ask("session/delete", json!({}), Asked::Removal(models), out);
             return true;
         }
-        if !models.is_empty() || self.session.private && self.waiting.is_empty() {
+        if !models.is_empty() || self.session.look {
             out.event(Event::Models(models));
         }
         false
@@ -188,6 +193,7 @@ impl Acp {
     /// What another conversation says of the agent, which then has one too many.
     pub(super) fn learns(&mut self, told: &Value, out: &mut Out) {
         self.controls.learn(told, self.agent);
+        out.event(Event::Offers(self.controls.known()));
         let models = self.controls.models(self.agent);
         if self.can("/sessionCapabilities/delete") {
             let id = json!({ "sessionId": told["sessionId"] });

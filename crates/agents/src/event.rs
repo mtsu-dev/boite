@@ -109,6 +109,9 @@ pub enum Event {
     Commands(Vec<threads::Command>),
     /// The models it offers this account, when its provider's file does not say.
     Models(Vec<Model>),
+    /// What it lets a new conversation of the account choose, for one it goes on with and says nothing of:
+    /// [`Session::known`](crate::Session::known). Only its codec reads it.
+    Offers(Value),
     /// How much of the plan is used.
     Limits(Limits),
     /// The agent's own to-do list, whole each time.

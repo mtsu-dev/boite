@@ -21,7 +21,8 @@ use api::{
     threads::Thread,
 };
 use serde::{Deserialize, Serialize};
-use std::{sync::Arc, time::Duration};
+use serde_json::Value;
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use tokio::time::timeout;
 
 /// A list older than this is asked for again, behind the answer.
@@ -37,6 +38,10 @@ struct Kept {
     catalog: Option<Catalog>,
     /// What Claude Code said of the models it no longer lists, each as it was started on it.
     held: Vec<Model>,
+    /// What the codec of its agent keeps of what the agent offers.
+    offers: Value,
+    /// The models whose levels its agent was asked for since it was asked for the list: what it says none for has none.
+    asked: BTreeSet<String>,
 }
 
 impl Kept {
@@ -53,7 +58,7 @@ impl Kept {
     }
 
     /// An agent of the protocol says the levels of the model it is on alone: those it said before of the others stand. The
-    /// row that a file has for the agent's own choice comes first.
+    /// row that a file has for the agent's own choice comes first, and says nothing of which one that is.
     fn with_efforts(&self, provider: &Provider, mut listed: Vec<Model>) -> Result<Vec<Model>> {
         if provider.protocol != Some(Protocol::Acp) || listed.is_empty() {
             return Ok(listed);
@@ -62,8 +67,9 @@ impl Kept {
         for model in listed.iter_mut().filter(|model| model.effort.is_none()) {
             model.effort = before.iter().find(|before| before.id == model.id).and_then(|before| before.effort.clone());
         }
-        let own = provider.models.iter().filter(|row| listed.iter().all(|model| model.id != row.id)).cloned();
-        Ok(own.collect::<Vec<_>>().into_iter().chain(listed).collect())
+        listed.retain(|model| provider.models.iter().all(|row| row.id != model.id));
+        let own = provider.models.iter().map(|row| Model { default: false, ..row.clone() });
+        Ok(own.chain(listed).collect())
     }
 
     /// Whether the list has a model with its levels, or Claude Code said that it has none.
@@ -88,10 +94,16 @@ pub fn kept(db: &Db, account: AccountId) -> Result<Option<Catalog>> {
     Ok(Kept::of(db, account)?.catalog)
 }
 
-/// The model that the agent of an account chose for itself, as it said when it listed them.
-pub fn own(db: &Db, account: &Account) -> Result<Option<String>> {
-    let listed = kept(db, account.id)?.map_or(Ok(vec![]), |kept| kept.models.read())?;
-    Ok(listed.into_iter().find(|model| model.default && model.id != "default").map(|model| model.id))
+/// What the agent of an account said that it offers, as its codec keeps it.
+pub fn offers(db: &Db, account: &Account) -> Result<Value> {
+    Ok(Kept::of(db, account.id)?.offers)
+}
+
+/// A new conversation of an account said it.
+pub fn learned(tx: &mut Tx, account: AccountId, offers: Value) -> Result<()> {
+    let kept = Kept::of(tx, account)?;
+    let is_new = kept.offers != offers && tx.find::<Account>(account)?.is_some();
+    if is_new { Kept { offers, ..kept }.put(tx, account) } else { Ok(()) }
 }
 
 /// What sees no images, when an agent does not or this model of it.
@@ -193,19 +205,52 @@ pub async fn read(app: &'static App, account: Account, sign_in: bool) -> Result<
         if gateway::of(tx, &provider)?.map(|now| now.route()) != served.as_ref().map(|gateway| gateway.route()) {
             refuse!("{} has its models from somewhere else since. Ask for them again.", provider.name);
         }
+        // A new look: what was asked beside the list before may have changed too.
+        let kept = Kept { asked: BTreeSet::new(), ..Kept::of(tx, account.id)? };
+        kept.put(tx, account.id)?;
         keep(tx, &account, models, sign_in)
+    })
+}
+
+/// What an agent only says of a model once it is on it. Gives the list as it is then, or `None` where there is nothing to
+/// hear.
+pub async fn hold(app: &'static App, account: &Account, model: &str) -> Result<Option<Catalog>> {
+    let provider = app.providers.get(&account.provider_id)?;
+    let is_its_own = model.starts_with("claude-") && !model.contains('/');
+    match provider.protocol {
+        _ if are_named(&provider) => Ok(None),
+        Some(Protocol::Claude) if is_its_own => hold_older(app, account, model).await,
+        Some(Protocol::Acp) => hold_levels(app, account, model).await,
+        _ => Ok(None),
+    }
+}
+
+/// An agent of the protocol says the levels of the model it is on alone. Those of another take a conversation of its own.
+async fn hold_levels(app: &'static App, account: &Account, model: &str) -> Result<Option<Catalog>> {
+    let _turn = app.providers.asking.lock(account.id).await;
+    let kept = app.read(|view| Kept::of(view, account.id))?;
+    let listed = kept.catalog.as_ref().map(|list| list.models.read()).transpose()?.unwrap_or_default();
+    if kept.asked.contains(model) || !listed.iter().any(|known| known.id == model) {
+        return Ok(kept.catalog);
+    }
+    let told = ask_on(app, account, model).await?;
+    app.write(|tx| {
+        let mut kept = Kept::of(tx, account.id)?;
+        kept.asked.insert(model.into());
+        let Some(Catalog { models, probed_at }) = kept.catalog.clone() else { return Ok(None) };
+        let mut models = models.read()?;
+        let effort = told.into_iter().find(|known| known.id == model).and_then(|known| known.effort);
+        if let Some(model) = models.iter_mut().find(|known| known.id == model).filter(|_| effort.is_some()) {
+            model.effort = effort;
+        }
+        save(tx, account, kept, Catalog { models: Json::new(&models), probed_at }, false).map(Some)
     })
 }
 
 /// Claude Code still runs a model that its list dropped, and says what it takes only when it starts on it. That is read
 /// for a model some conversation is on, so that its effort and its speed can still change: any other is for the list to
-/// offer. Gives the list as it is then, or `None` where nothing is held.
-pub async fn hold(app: &'static App, account: &Account, model: &str) -> Result<Option<Catalog>> {
-    let provider = app.providers.get(&account.provider_id)?;
-    let is_its_own = model.starts_with("claude-") && !model.contains('/');
-    if provider.protocol != Some(Protocol::Claude) || are_named(&provider) || !is_its_own {
-        return Ok(None);
-    }
+/// offer.
+async fn hold_older(app: &'static App, account: &Account, model: &str) -> Result<Option<Catalog>> {
     let _turn = app.providers.asking.lock(account.id).await;
     let (kept, is_used) = app.read(|view| {
         let sql = "SELECT 1 FROM threads WHERE data ->> 'accountId' = ?1 AND data ->> 'model' = ?2 LIMIT 1";
@@ -215,8 +260,7 @@ pub async fn hold(app: &'static App, account: &Account, model: &str) -> Result<O
     if !is_used || kept.knows(model)? {
         return Ok(kept.catalog);
     }
-    let late = || Error::Refused(format!("{} did not say what {model} takes.", provider.name));
-    let listed = timeout(PATIENCE, ask(app, account, Some(model.into()))).await.map_err(|_| late())??;
+    let listed = ask_on(app, account, model).await?;
     let Some(row) = listed.into_iter().find(|known| known.id == model) else { return Ok(kept.catalog) };
     app.write(|tx| {
         let mut kept = Kept::of(tx, account.id)?;
@@ -227,10 +271,18 @@ pub async fn hold(app: &'static App, account: &Account, model: &str) -> Result<O
     })
 }
 
+/// The list of an agent that is started on a model.
+async fn ask_on(app: &'static App, account: &Account, model: &str) -> Result<Vec<Model>> {
+    let name = app.providers.get(&account.provider_id)?.name.clone();
+    let late = || Error::Refused(format!("{name} did not say what {model} takes."));
+    timeout(PATIENCE, ask(app, account, Some(model.into()))).await.map_err(|_| late())?
+}
+
 async fn ask(app: &'static App, account: &Account, model: Option<String>) -> Result<Vec<Model>> {
-    let mut agent = Apart::start(app, account, Session { model, private: true, ..Session::default() })?;
+    let mut agent = Apart::start(app, account, Session { model, private: true, look: true, ..Session::default() })?;
     loop {
         match agent.next().await? {
+            Event::Offers(offers) => app.write(|tx| learned(tx, account.id, offers))?,
             Event::Models(models) => return Ok(models),
             Event::Done(Outcome::Failed { message, .. }) => refuse!("{message}"),
             _ => {}
@@ -281,7 +333,8 @@ fn keep(tx: &mut Tx, account: &Account, models: Vec<Model>, sign_in: bool) -> Re
         Some(gateway) => gateway.join(tx, models)?,
         None => models,
     };
-    let kept = Kept::of(tx, account.id)?;
+    let mut kept = Kept::of(tx, account.id)?;
+    kept.asked.extend(models.iter().filter(|model| model.effort.is_some()).map(|model| model.id.clone()));
     let models = kept.with_efforts(&provider, models)?;
     let catalog = Catalog { models: Json::new(&kept.with_held(models)), probed_at: tx.now };
     save(tx, account, kept, catalog, sign_in)
@@ -335,7 +388,7 @@ mod tests {
     fn a_held_model_is_an_older_one_or_fills_what_the_list_does_not_say() {
         let effort = || Some(Efforts { levels: ["low", "max"].map(Choice::named).into(), default: None });
         let model = |id: &str, effort| Model { id: id.into(), effort, ..Model::default() };
-        let kept = Kept { held: ["a", "b", "c"].map(|id| model(id, effort())).into(), catalog: None };
+        let kept = Kept { held: ["a", "b", "c"].map(|id| model(id, effort())).into(), ..Kept::default() };
         let listed = vec![model("a", None), model("b", Some(Efforts { levels: vec![], default: None }))];
         let shown = kept.with_held(listed).into_iter().map(|model| {
             let levels = model.effort.map(|effort| effort.levels.len());

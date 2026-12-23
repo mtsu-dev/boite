@@ -18,13 +18,15 @@ struct Talk {
     codec: Box<dyn Codec>,
     /// The id of the last request.
     last: u64,
+    /// What it said last that the agent offers.
+    known: Value,
 }
 
 impl Talk {
     fn open(session: &Session) -> (Self, Vec<Value>) {
         let mut out = Out::default();
         let codec = Protocol::Acp.open(session, &mut out);
-        let mut talk = Self { codec, last: 0 };
+        let mut talk = Self { codec, last: 0, known: Value::Null };
         let sent = talk.turn(out).1;
         (talk, sent)
     }
@@ -53,7 +55,12 @@ impl Talk {
         let sent: Vec<Value> = out.stdin.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         let mut asked = sent.iter().filter(|sent| sent["method"].is_string()).filter_map(|sent| sent["id"].as_u64());
         self.last = asked.next_back().unwrap_or(self.last);
-        (out.events, sent)
+        let (mut offers, events): (Vec<_>, Vec<_>) =
+            out.events.into_iter().partition(|event| matches!(event, Event::Offers(_)));
+        if let Some(Event::Offers(known)) = offers.pop() {
+            self.known = known;
+        }
+        (events, sent)
     }
 
     fn command(&mut self, command: Command) -> (Vec<Event>, Vec<Value>) {
@@ -275,7 +282,7 @@ fn what_a_card_cannot_show_is_said_instead() {
     };
     let long = "\u{e9}".repeat(65_540);
     let text = says("a", json!({ "type": "content", "content": { "type": "text", "text": long } }), &mut talk);
-    let shown = text.output.unwrap();
+    let [Document::Markdown { title: None, text: shown }] = &text.documents[..] else { panic!("{text:?}") };
     assert!(shown.ends_with("\n[cut at 65536 characters]") && shown.chars().count() == 65_536 + 26, "{}", shown.len());
     let diff = says("b", json!({ "type": "diff", "path": "a.rs", "oldText": "", "newText": long }), &mut talk);
     let text = "The change is too large to show here (65540 characters).".into();
@@ -286,7 +293,8 @@ fn what_a_card_cannot_show_is_said_instead() {
         json!({ "type": "content", "content": { "type": "image", "mimeType": "image/png", "data": data } }),
         &mut talk,
     );
-    assert_eq!(image.output.unwrap(), "The image is too large to show: 3.0 MB of base64, over the 2.0 MB cap.");
+    let text = "The image is too large to show: 3.0 MB of base64, over the 2.0 MB cap.".into();
+    assert_eq!(image.documents, [Document::Markdown { title: None, text }]);
 }
 
 /// A message that waits in the composer can be told between two calls, but not in the middle of something.

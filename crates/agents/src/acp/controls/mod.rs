@@ -13,7 +13,7 @@ use crate::{
 };
 use api::providers::Model;
 use serde::{Deserialize, Serialize, Serializer};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 pub use steps::{After, Next, Set};
 
@@ -98,10 +98,41 @@ pub struct Controls {
     planned: Option<String>,
 }
 
+/// What a new conversation said of the agent, for those that say nothing.
+#[derive(Default, Serialize, Deserialize)]
+struct Known {
+    options: Vec<Offered>,
+    own_option: Option<String>,
+    /// `Some(None)` is an agent that names none, which JSON alone would lose.
+    own_listed: Vec<Option<String>>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Offered {
+    id: String,
+    kind: Kind,
+    values: Vec<Row>,
+}
+
 impl Controls {
-    pub fn new(session: &Session) -> Self {
-        let own = session.own_model.clone();
-        Self { own_option: own.clone(), own_listed: own.map(Some), ..Self::default() }
+    pub fn new(known: &Value) -> Self {
+        let Known { options, own_option, mut own_listed } = Known::deserialize(known).unwrap_or_default();
+        let option = |Offered { id, kind, values }| Choice { id, kind, current: None, values: Some(values) };
+        let choices = options.into_iter().map(option).collect::<Vec<_>>();
+        Self { has_options: !choices.is_empty(), choices, own_option, own_listed: own_listed.pop(), ..Self::default() }
+    }
+
+    /// What this conversation said, for the next ones of the account.
+    pub fn known(&self) -> Value {
+        let option = |choice: &Choice| {
+            let rows = choice.values.iter().flatten().map(|row| Row { name: String::new(), ..row.clone() });
+            Offered { id: choice.id.clone(), kind: choice.kind, values: rows.collect() }
+        };
+        json!(Known {
+            options: self.choices.iter().map(option).collect(),
+            own_option: self.own_option.clone(),
+            own_listed: self.own_listed.iter().cloned().collect(),
+        })
     }
 
     /// What a conversation says as it opens. A new one is on the agent's own model.

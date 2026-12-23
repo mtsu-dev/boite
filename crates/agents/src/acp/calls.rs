@@ -107,10 +107,10 @@ impl Card {
         };
     }
 
-    /// What it looks like now. Its text is its output, when the agent gives it no other.
+    /// What it looks like now. While it runs, its text is an output that grows.
     fn show(&self) -> Tool {
         let mut tool = Tool { documents: self.documents.clone(), ..self.tool.clone() };
-        if tool.output.is_none() {
+        if tool.output.is_none() && tool.status == ToolStatus::Running {
             tool.output = texts(&mut tool.documents);
         }
         tool.output = tool.output.map(head);

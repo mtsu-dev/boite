@@ -2,6 +2,7 @@
 
 use api::{context::ContextMode, threads::PermissionMode};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// What an agent is started with.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -32,6 +33,8 @@ pub struct Session {
     pub bare: bool,
     /// It is not to write down what is said, so no other process can go on with it. Not every agent can be asked that.
     pub private: bool,
+    /// It is only asked what it offers: no prompt comes, and it chooses nothing but the model whose levels are wanted.
+    pub look: bool,
     /// What of its own it starts with, when that is not everything.
     pub context: Option<ContextMode>,
     /// It works for a mochi, from the brain of that one: nothing that the person set up for their own conversations
@@ -39,8 +42,9 @@ pub struct Session {
     pub mochi: bool,
     /// The MCP servers it has through Boite.
     pub servers: Vec<Server>,
-    /// The model the agent chose for itself, when an earlier conversation of the account said it.
-    pub own_model: Option<String>,
+    /// What an earlier conversation of the account said that the agent offers, as [`Event::Offers`](crate::Event::Offers)
+    /// told it.
+    pub known: Value,
     /// How the names of the models begin that Boite adds to those the agent knows. It takes them without listing them.
     pub added: Option<String>,
     /// What the conversation to go on with cost so far in dollars, as far as the journal knows.

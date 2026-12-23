@@ -52,7 +52,8 @@ impl Agent {
             }
         };
         let arg = |arg: &String| match (self, arg.as_str()) {
-            (Self::Grok, "agent") => grok.split(' ').map(Into::into).collect(),
+            // One that is only asked what it offers has no mode.
+            (Self::Grok, "agent") if !session.look => grok.split(' ').map(Into::into).collect(),
             _ => vec![arg.clone()],
         };
         session.args.iter().flat_map(arg).collect()

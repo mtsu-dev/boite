@@ -68,7 +68,7 @@ fn the_models_of_an_agent_are_listed() {
             "reasoningEfforts": [{ "id": "high", "label": "High", "default": true }, { "id": "low", "label": "Low" }] } }] },
     });
     let listed = |program: &str| {
-        let (mut talk, sent) = Talk::open(&Session { private: true, ..session(program, &[]) });
+        let (mut talk, sent) = Talk::open(&Session { look: true, ..session(program, &[]) });
         assert_eq!(sent.len(), 1);
         talk.answers(json!({ "agentCapabilities": { "sessionCapabilities": { "delete": {} } } }));
         let (events, sent) = talk.answers(told.clone());
@@ -147,6 +147,39 @@ fn another_conversation_says_what_this_one_does_not() {
     let sent: Vec<_> = sent.iter().map(|sent| (sent["method"].as_str().unwrap(), sent["params"].clone())).collect();
     let set = json!({ "sessionId": "s", "configId": "e", "value": "high" });
     assert_eq!(sent, [("session/delete", json!({ "sessionId": "t" })), ("session/set_config_option", set)]);
+
+    // The next one that goes on knows it from the start, and asks for its model the way the option wants.
+    let cold =
+        Session { model: Some("other".into()), resume: Some("s".into()), known: talk.known, ..session("local", &[]) };
+    let (mut talk, _) = waits(cold.clone(), json!({ "loadSession": true }));
+    let (events, _) = talk.answers(json!({}));
+    assert_eq!(failed(&events).1, "thread.model: local offers no model other; it offers own");
+    let cold = Session { model: Some("own".into()), effort: Some("low".into()), ..cold };
+    let (mut talk, _) = waits(cold, json!({ "loadSession": true }));
+    let (_, sent) = talk.answers(json!({}));
+    assert_eq!(
+        only(&sent),
+        ("session/set_config_option", &json!({ "sessionId": "s", "configId": "m", "value": "own" }))
+    );
+}
+
+/// The levels of a model are those of the conversation that is on it.
+#[test]
+fn a_look_at_one_model_chooses_nothing_else() {
+    let levels = |current: &str, levels: &[&str]| {
+        let mode = option("mode", "mode", "build", &["build", "plan"]);
+        json!([option("m", "model", current, &["a", "b"]), option("e", "thought_level", "low", levels), mode])
+    };
+    let look = Session { look: true, model: Some("b".into()), ..session("local", &[]) };
+    let (mut talk, _) = Talk::open(&look);
+    talk.answers(json!({}));
+    let (_, sent) = talk.answers(json!({ "sessionId": "s", "configOptions": levels("a", &["low"]) }));
+    assert_eq!(only(&sent).1["value"], "b");
+    let (events, sent) = talk.answers(json!({ "configOptions": levels("b", &["low", "max"]) }));
+    assert_eq!(sent, [] as [Value; 0]);
+    let [Event::Models(models)] = &events[..] else { panic!("{events:?}") };
+    let shown = models.iter().map(|model| (&*model.id, model.default, model.effort.as_ref().map(|it| it.levels.len())));
+    assert_eq!(shown.collect::<Vec<_>>(), [("a", true, None), ("b", false, Some(2))]);
 }
 
 #[test]

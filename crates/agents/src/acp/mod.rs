@@ -131,7 +131,9 @@ pub fn launch(session: &Session) -> Launch {
 impl Acp {
     pub fn open(session: &Session, out: &mut Out) -> Self {
         let agent = Agent::of(session);
-        let mut acp = Self { agent, session: session.clone(), controls: Controls::new(session), ..Self::default() };
+        let controls = Controls::new(&session.known);
+        let session = Session { known: Value::Null, ..session.clone() };
+        let mut acp = Self { agent, session, controls, ..Self::default() };
         let hello = json!({ "protocolVersion": 1, "clientCapabilities": {}, "clientInfo": agent.client() });
         acp.rpc.ask(out, "initialize", hello, Asked::Introduction);
         acp
@@ -163,7 +165,7 @@ impl Acp {
                 self.advance(out);
             }
             (Asked::Removal(models), _) => {
-                if !models.is_empty() || self.session.private {
+                if !models.is_empty() || self.session.look {
                     out.event(Event::Models(models));
                 }
             }
@@ -270,7 +272,7 @@ impl Codec for Acp {
             speed: None,
             permission_mode: threads::PermissionMode::Default,
             instructions: String::new(),
-            own_model: None,
+            known: Value::Null,
             spent: None,
             summary: None,
             strict: false,
@@ -278,7 +280,7 @@ impl Codec for Acp {
         };
         let takes = launch(from) == launch(to) && fixed(from) == fixed(to);
         if takes {
-            self.session = Session { resume: self.session.resume.take(), ..to.clone() };
+            self.session = Session { resume: self.session.resume.take(), known: Value::Null, ..to.clone() };
         }
         takes
     }
@@ -296,7 +298,7 @@ impl Codec for Acp {
         if to.permission_mode != from.permission_mode && self.sets(Control::Mode, to, out) {
             now.permission_mode = to.permission_mode;
         }
-        self.session = Session { resume: self.session.resume.take(), ..now.clone() };
+        self.session = Session { resume: self.session.resume.take(), known: Value::Null, ..now.clone() };
         now
     }
 

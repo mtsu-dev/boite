@@ -155,7 +155,7 @@ pub fn outfit(app: &App, db: &Db, account: &Account, session: Session) -> Result
         ..session
     };
     if protocol == Protocol::Acp {
-        session.own_model = models::own(db, account)?;
+        session.known = models::offers(db, account)?;
         session.added = gateway::of(db, &provider)?.map(|gateway| gateway.prefix());
         if db.document::<Vec<String>>(COUNTS_ANEW)?.contains(&provider.id) {
             session.spent = None;

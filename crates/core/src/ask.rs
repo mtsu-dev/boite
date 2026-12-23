@@ -103,6 +103,9 @@ impl Apart {
             match said {
                 Said::Line(line) => self.codec.line(&line, &mut self.out),
                 Said::Complaint(line) => self.complaint = line,
+                Said::Ended { code: Some(code) } if !self.complaint.is_empty() => {
+                    refuse!("{} exited with code {code}: {}", self.name, self.complaint)
+                }
                 Said::Ended { .. } => refuse!("{} ended before it answered. {}", self.name, self.complaint),
             }
         }

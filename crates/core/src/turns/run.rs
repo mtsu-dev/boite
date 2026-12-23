@@ -222,6 +222,7 @@ impl Run {
                 let account = self.account.map_or(Ok(None), |account| tx.find::<Account>(account))?;
                 account.map_or(Ok(()), |account| models::heard(tx, &account, offered, self.session.model.as_deref()))
             }
+            (Event::Offers(known), _) => self.account.map_or(Ok(()), |account| models::learned(tx, account, known)),
             (Event::Limits(used), _) => {
                 let account = self.account.map_or(Ok(None), |account| tx.find::<Account>(account))?;
                 account.map_or(Ok(()), |account| limits::heard(tx, account.id, used))
