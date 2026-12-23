@@ -212,7 +212,9 @@ while a turn runs or waits, something is left running or a side question is
 open. A core that ends closes its doors first, then says goodbye to each
 connection, for one second at most.
 
-The next core asks the host what still runs and goes on with it. A turn whose
+The next core asks the host what still runs and goes on with it. A host it cannot
+speak to, since `VERSION` in `crates/host/src/frame.rs` changed, is ended with all
+it runs, and another takes its place. A turn whose
 agent is gone is taken up again when the core was away for less than an hour
 (`crates/core/src/turns/restart.rs`); after that it waits for a person. A host
 whose core never comes back ends its agents an hour after their last word.
