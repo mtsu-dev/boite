@@ -6,7 +6,7 @@ import { Database } from 'bun:sqlite';
 import { createHash, randomBytes } from 'node:crypto';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Message, ProcessRecord, RpcMethodName, RpcMethods, ThreadSummary, Turn } from '../../packages/contracts/src/index.ts';
+import type { Attachment, Message, MessagePart, ProcessRecord, RpcMethodName, RpcMethods, ThreadSummary, Turn } from '../../packages/contracts/src/index.ts';
 import type { CoreClient } from '../../packages/core/src/client.ts';
 
 /** A core as the bridge has it. */
@@ -19,6 +19,8 @@ export interface Far {
   /** What the core said of itself when it started. */
   info: CoreClient['core'];
   url: string;
+  /** Whether the agent of a running turn is at work. The one a test plays is once its driver was asked. */
+  isAtWork(thread: string): boolean;
   stop(): Promise<void>;
   /** Where a test says that contacts call this core. */
   selfUrl?: () => Promise<string>;
@@ -87,6 +89,13 @@ function answers(far: Far): Answers {
   const threads = (): ThreadSummary[] => now('threads.list', { includeArchived: true });
   const thread = (id: string): ThreadSummary | null => threads().find((one) => one.id === id) ?? null;
   const turns = (id: string): Turn[] => rows('SELECT data FROM turns WHERE thread = ? ORDER BY rowid', id);
+  const running = (id: string): Turn | undefined => turns(id).find((turn) => turn.status === 'running');
+  /** The journal has the data of a file where a client is given it apart. */
+  const whole = (threadId: string, messageId: string, part: MessagePart, partIndex: number): MessagePart => {
+    if ((part.type !== 'file' && part.type !== 'image') || part.dataDeferred !== true) return part;
+    const { dataDeferred: _, bytes: __, ...own } = part;
+    return { ...own, data: now('messages.attachment', { threadId, messageId, partIndex }).data };
+  };
   const messages = (threadId: string): Message[] => {
     const all: Message[] = [];
     for (let before: string | null | undefined; before !== null;) {
@@ -94,7 +103,7 @@ function answers(far: Far): Answers {
       all.unshift(...page.messages);
       before = page.before;
     }
-    return all;
+    return all.map((message) => ({ ...message, parts: message.parts.map((part, index) => whole(threadId, message.id, part, index)) }));
   };
   const accounts = () => now('accounts.list', {});
   const projects = () => now('projects.list', {});
@@ -189,7 +198,7 @@ function answers(far: Far): Answers {
     'journal.listProjects': projects,
     'journal.listThreads': (projectId, { includeArchived = true } = {}) => now('threads.list', { includeArchived, ...(projectId === undefined ? {} : { projectId }) }),
     'journal.listTurns': turns,
-    'journal.runningTurn': (id) => turns(id).find((turn) => turn.status === 'running') ?? null,
+    'journal.runningTurn': (id) => running(id) ?? null,
     'journal.walkTurnMessages': (threadId, turnId) => messages(threadId).filter((one) => one.turnId === turnId),
     'plugins.state': (id) => need(now('plugins.list', {}).find((one) => one.id === id), 'id', id),
     'procs.liveCount': (threadId) => processes(threadId).length,
@@ -231,8 +240,13 @@ function answers(far: Far): Answers {
     'threads.restoreDeleted': (threadId) => now('threads.restore', { threadId }),
     'threads.retitle': (threadId) => later('threads.retitle', { threadId }),
     'threads.rewind': (threadId, messageId, images, keep) => later('threads.rewind', { threadId, messageId, images, keep }),
-    'threads.startTurn': (threadId, prompt, ...more) => now('turns.start', { threadId, prompt, ...none(more, 'core.threads.startTurn') }),
-    'threads.runner.handles.has': (id) => agents(id) > 0,
+    'threads.startTurn': (threadId, input, origin, ...more) => {
+      const { prompt, attachments, ...own } = (typeof input === 'string' ? { prompt: input } : input) as { prompt: string; attachments?: Attachment[] };
+      const other = [...Object.values(own), origin?.kind === 'user' && Object.keys(origin).length === 1 ? undefined : origin, ...more];
+      return now('turns.start', { threadId, prompt, attachments, ...none(other, 'core.threads.startTurn') });
+    },
+    // An agent that waits for its next turn has a process too, which is no turn.
+    'threads.runner.handles.has': (id) => running(id) !== undefined && agents(id) > 0 && far.isAtWork(id),
     'threads.stopTurn': (threadId, ...more) => now('turns.stop', { threadId, ...none(more, 'core.threads.stopTurn') }).stopped,
     'threads.unrewind': (threadId, messageId) => later('threads.unrewind', { threadId, messageId }),
     'threads.update': (params, ...more) => now('threads.update', { ...params, ...none(more, 'core.threads.update') }),
@@ -308,14 +322,19 @@ function none(more: unknown[], path: string): object {
 /** A record that the contract tells in part only: the rest of it is inside. */
 function shown<T extends object>(record: T | undefined, path: string): T | undefined {
   const asked = (key: string | symbol): string => `${path}.${String(key)}`;
-  return record && new Proxy(record, {
+  const stand = record && new Proxy(record, {
     get: (it, key) => {
       if (typeof key === 'string' && !(key in it) && key !== 'then' && key !== 'toJSON') throw new Inside(asked(key));
       return Reflect.get(it, key) as unknown;
     },
     set: (_, key) => { throw new Inside(`${asked(key)} =`); },
   });
+  if (stand !== undefined) shownInPart.add(stand);
+  return stand;
 }
+
+/** The records that are told in part. A test that copies one gives it to the TypeScript core. */
+export const shownInPart = new WeakSet<object>();
 
 /** What a test may change without a word: it only spares the TypeScript core a look at the network. */
 const IGNORED = ['plugins.updateSources'];
@@ -330,6 +349,8 @@ export function coreOf(far: Far): unknown {
       if (typeof key === 'symbol' || key === 'then' || key === 'toJSON') return undefined;
       const next = path === '' ? key : `${path}.${key}`;
       if (next in known) return known[next];
+      if (next === 'dataDir') return far.dataDir;
+      if (next === 'version') return far.info.version;
       if (path === '' || isPart(next)) return part(next);
       throw new Inside(`core.${next}`);
     },

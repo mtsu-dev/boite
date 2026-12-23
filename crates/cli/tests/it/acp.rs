@@ -11,21 +11,19 @@ use api::{
     turns::{self, TurnStatus},
 };
 use serde_json::json;
-use std::{env, fs, os::unix::fs::PermissionsExt, path::PathBuf, time::Duration};
+use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, time::Duration};
 use tokio::time::timeout;
 
 /// OpenCode in a folder of its own, whose model is a [`Stage`].
 pub struct Scene {
     pub folder: Folder,
     pub stage: Stage,
-    path: String,
 }
 
 impl Scene {
     /// `None` where the program is not installed. Its file asks for version 2, which this build finds on the `PATH`:
     /// a script of that name starts the wanted one there, with the settings of the test.
     pub async fn open(program: &str, script: impl IntoIterator<Item = Line>) -> Option<Self> {
-        let path = env::var("PATH").unwrap_or_default();
         let real = installed(program)?;
         let (folder, stage) = (Folder::new(), Stage::open(script).await);
         fs::write(folder.path().join("project/notes.md"), "one\ntwo\n").unwrap();
@@ -45,23 +43,21 @@ impl Scene {
                 "models": { "one": model(100_000), "two": model(50_000) },
             } },
         });
-        let bin = folder.path().join("bin");
-        fs::create_dir(&bin).unwrap();
         // Version 1 would fill its new settings folder with 170 MB of packages.
         let offline = "OPENCODE_DISABLE_MODELS_FETCH=1 npm_config_registry=http://127.0.0.1:9";
         let script = format!(
             "#!/bin/sh\nexport {offline} OPENCODE_CONFIG_CONTENT='{config}'\nexec '{}' \"$@\"\n",
             real.display()
         );
-        fs::write(bin.join("opencode2"), script).unwrap();
-        fs::set_permissions(bin.join("opencode2"), PermissionsExt::from_mode(0o755)).unwrap();
-        let path = format!("{}:{path}", bin.display());
-        Some(Self { folder, stage, path })
+        let program = folder.path().join("bin/opencode2");
+        fs::write(&program, script).unwrap();
+        fs::set_permissions(program, PermissionsExt::from_mode(0o755)).unwrap();
+        Some(Self { folder, stage })
     }
 
     pub async fn core(&self) -> Core {
         let home = self.folder.path().to_string_lossy().into_owned();
-        Core::start_with(&self.folder, [("PATH", self.path.clone()), ("HOME", home)]).await
+        Core::start_with(&self.folder, [("HOME", home)]).await
     }
 
     /// A conversation whose process is kept for the next prompt.
