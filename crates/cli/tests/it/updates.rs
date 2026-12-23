@@ -42,7 +42,7 @@ fn npm(folder: &Path) {
          echo unpacking\n\
          at=\"$npm_config_prefix/lib/node_modules/@some/agent/run\"\n\
          echo \"${{4##*@}}\" > \"$at.version\"\n\
-         touch \"$at{EXE_SUFFIX}\""
+         /usr/bin/touch \"$at{EXE_SUFFIX}\""
     );
     script(Path::new(&format!("{folder}/bin/npm")), &text);
 }
