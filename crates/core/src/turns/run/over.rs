@@ -12,7 +12,7 @@ use crate::{
     },
 };
 use agents::{Failure, Outcome};
-use api::{ThreadId, TurnId, branches::Checkpoint, close, threads::Thread, turns::Turn};
+use api::{ThreadId, TurnId, branches::Checkpoint, threads::Thread, turns::Turn};
 use std::mem::take;
 
 impl Run {
@@ -78,15 +78,12 @@ impl Run {
         Ok(End::GaveWay { why })
     }
 
-    /// The process is over: nobody speaks with its token any more.
+    /// The process is over.
     pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-        if let Some(key) = tx.one::<String>("SELECT coalesce(token, '') FROM runs WHERE id = ?1", [thread])? {
+        if tx.one::<i64>("SELECT 1 FROM runs WHERE id = ?1", [thread])?.is_some() {
             tx.remove::<Self>(thread)?;
             processes::note(tx, thread, &[])?;
-            tx.then(move |app| {
-                app.hub.lock().dismiss(&key, close::UNAUTHORIZED, "The agent that had this token is gone.");
-                app.providers.ended.notify_waiters();
-            });
+            tx.then(|app| app.providers.ended.notify_waiters());
         }
         Ok(())
     }

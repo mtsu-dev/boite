@@ -1,6 +1,6 @@
 //! What is made of the output of an agent.
 
-use super::{Agent, MOUTHFUL, token_of};
+use super::{Agent, MOUTHFUL};
 use crate::{
     drafts,
     error::{Error, Result, log},
@@ -116,7 +116,7 @@ impl Agent {
             Ok((save, stdin))
         })?;
         if !stdin.is_empty() {
-            self.child.write(stdin.replace(TOKEN, &token_of(app, self.run.child)));
+            self.child.write(stdin.replace(TOKEN, &self.token));
         }
         if saved {
             self.acked = self.run.read;

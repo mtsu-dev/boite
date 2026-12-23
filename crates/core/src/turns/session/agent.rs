@@ -4,20 +4,21 @@ mod reading;
 
 use super::{OPENING, is_waiting, remind, retell, wanted};
 use crate::{
-    App, accounts, agent, attachments, background,
+    App, accounts,
+    agent::{self, door},
+    attachments, background,
     error::Result,
     memory, moves, plugins, processes,
     providers::updates,
     secrets::mask::Mask,
     settings::settings,
-    token,
     turns::{active, alone::slip_letters, left, live, run::Run},
     words,
 };
 use agents::{Codec, Command, Out, TOKEN};
 use api::{ThreadId, threads::Thread};
 use bytes::BytesMut;
-use host::{Child, ChildId, Exit, Host, Output, Spec, Status};
+use host::{Child, Exit, Host, Output, Spec, Status};
 use std::mem::{replace, take};
 use tokio::time::Instant;
 
@@ -29,6 +30,8 @@ pub struct Agent {
     pub app: &'static App,
     pub run: Run,
     pub child: Child,
+    /// What it speaks to this core with.
+    token: String,
     /// Its process, once there is one, and until then the program and all it is started with.
     pub(super) process: Result<u32, (String, String)>,
     pub(super) codec: Box<dyn Codec>,
@@ -85,7 +88,7 @@ impl Agent {
             let codec = protocol.open(&session, &mut out);
             let launch = protocol.launch(&session);
             let child = Host::new_child()?;
-            let token = token_of(app, child);
+            let token = door::open(tx, thread)?;
             let spec = Spec {
                 program: launch.program,
                 args: launch.args,
@@ -98,17 +101,16 @@ impl Agent {
             let codec_now = codec.save();
             let next = active(tx, thread)?.into_iter().next();
             let its = left::session(tx, &about, next.as_ref())?;
-            let run =
-                Run::new(&about, its.generation, child, token::hash(&token), (protocol, session, &env), codec_now);
+            let run = Run::new(&about, its.generation, child, (protocol, session, &env), codec_now);
             // The journal knows the process before there is one, so no core can lose sight of it.
             tx.put(&run)?;
-            Ok(Some((run, codec, spec)))
+            Ok(Some((run, codec, spec, token)))
         })?;
-        let Some((run, codec, spec)) = started else { return Ok(None) };
+        let Some((run, codec, spec, token)) = started else { return Ok(None) };
         let line = [std::slice::from_ref(&spec.program), &spec.args].concat().join(" ");
         let process = Err((spec.program.clone(), line));
         let child = app.host.spawn(run.child, spec);
-        let mut agent = Self { is_new: true, ..Self::new(app, run, child, process, codec) };
+        let mut agent = Self { is_new: true, ..Self::new(app, run, child, token, process, codec) };
         agent.commit(|_, _, _| Ok(out))?;
         Ok(Some(agent))
     }
@@ -116,12 +118,15 @@ impl Agent {
     /// Takes back a process the last core started.
     pub fn adopt(app: &'static App, mut run: Run, status: Status) -> Result<Self> {
         let codec = run.protocol.resume(take(&mut run.codec))?;
-        app.write(|tx| run.recall(tx))?;
+        let token = app.write(|tx| {
+            run.recall(tx)?;
+            door::open(tx, run.thread)
+        })?;
         let mut child = app.host.adopt(run.child, run.read, status.received);
         let missing = run.written.saturating_sub(status.received) as usize;
         let unsaid = &run.unsure[run.unsure.len().saturating_sub(missing)..];
-        child.write(unsaid.replace(TOKEN, &token_of(app, run.child)));
-        let mut agent = Self::new(app, run, child, Ok(status.pid), codec);
+        child.write(unsaid.replace(TOKEN, &token));
+        let mut agent = Self::new(app, run, child, token, Ok(status.pid), codec);
         agent.acked = agent.run.read;
         if status.closed {
             agent.close();
@@ -133,6 +138,7 @@ impl Agent {
         app: &'static App,
         run: Run,
         child: Child,
+        token: String,
         process: Result<u32, (String, String)>,
         codec: Box<dyn Codec>,
     ) -> Self {
@@ -140,6 +146,7 @@ impl Agent {
             app,
             run,
             child,
+            token,
             process,
             codec,
             line: BytesMut::new(),
@@ -280,9 +287,4 @@ impl Agent {
         }
         Ok(())
     }
-}
-
-/// The token of an agent, which any core of this folder finds again without having kept it.
-fn token_of(app: &App, child: ChildId) -> String {
-    token::hash(app.keys.sign(&format!("agent {child}")))
 }

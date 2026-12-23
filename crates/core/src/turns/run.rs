@@ -43,9 +43,6 @@ pub struct Run {
     pub child: ChildId,
     /// Of its conversation as it started. One that went back since has nothing more to hear from it.
     pub generation: u64,
-    /// The hash of the token it speaks to this core with.
-    #[serde(default)]
-    pub token: String,
     pub protocol: Protocol,
     /// The one it speaks for: that of its turn, or before any the one its conversation is on.
     #[serde(default)]
@@ -138,7 +135,6 @@ impl Run {
         thread: &Thread,
         generation: u64,
         child: ChildId,
-        token: String,
         (protocol, session, env): (Protocol, Session, &Env),
         codec: Value,
     ) -> Self {
@@ -146,7 +142,6 @@ impl Run {
             thread: thread.id,
             child,
             generation,
-            token,
             protocol,
             account: Some(thread.account_id),
             session: Session { resume: None, resume_at: None, ..session },
