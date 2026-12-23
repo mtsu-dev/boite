@@ -291,3 +291,28 @@ pub async fn first<T, E>(tries: Vec<impl Future<Output = Result<T, E>>>, later: 
 pub fn read<'a>(theirs: &str, kind: &str, text: &'a str) -> anyhow::Result<&'a str> {
     seal::read(theirs, kind, text).map_err(Error::into_anyhow)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Said = Result<&'static str, &'static str>;
+
+    /// An address, which may never answer.
+    async fn address(says: Option<Said>) -> Said {
+        match says {
+            Some(said) => said,
+            None => std::future::pending().await,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_address_that_never_answers_holds_nobody_up() {
+        let ask = async |says: Vec<Option<Said>>| {
+            first(says.into_iter().map(address).collect(), Duration::from_millis(1)).await
+        };
+        assert_eq!(ask(vec![None, Some(Err("no")), Some(Ok("yes"))]).await, Some(Ok("yes")));
+        assert_eq!(ask(vec![Some(Err("no")), Some(Err("never"))]).await, Some(Err("never")));
+        assert_eq!(ask(vec![]).await, None);
+    }
+}
