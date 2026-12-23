@@ -11,8 +11,8 @@ use api::{
     Time,
     mochi_settings::{self, Reading, RequestParams, Setting},
     mochis::{
-        self, Create, CreateParams, GetParams, NewSession, NewSessionParams, PutOnDesk, PutPicture, PutPictureParams,
-        SetAvatar, SetAvatarParams, WatchParams, When, Who,
+        self, Create, CreateAnswer, CreateParams, GetParams, NewSession, NewSessionParams, PutOnDesk, PutPicture,
+        PutPictureParams, SetAvatar, SetAvatarParams, WatchParams, When, Who,
     },
     notebooks::{
         AddItem, AddItemParams, CloseItem, CloseItemParams, Hit, Item, ItemState, List, ListItems, ListItemsParams,
@@ -305,8 +305,15 @@ pub async fn create(boite: Boite) -> Result<Said> {
         effort: boite.args.value("--effort")?,
         projects: None,
     };
-    let asked = boite.call::<Create>(asked).await?;
-    Said::new(["asked: the user sees a card, and their answer arrives as a message".into()], &asked)
+    let answer = boite.call::<Create>(asked).await?;
+    let lines = match &answer {
+        CreateAnswer::Asked(_) => vec!["asked: the user sees a card, and their answer arrives as a message".into()],
+        CreateAnswer::Made(made) => {
+            let to = made.thread_id.map(|thread| format!("boite send {thread} <text> writes to it"));
+            [Some(format!("created: {} ({})", made.agent.own.name, made.agent.id)), to].into_iter().flatten().collect()
+        }
+    };
+    Said::new(lines, &answer)
 }
 
 /// Its own, or those of the one that `--mochi` names.
