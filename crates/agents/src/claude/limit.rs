@@ -1,14 +1,11 @@
-//! The limit at which it sums up its conversation, and what else it has to confirm before a prompt goes to it.
+//! The limit at which it sums up its conversation.
 //!
 //! It goes by no limit but its own: the window it believes in, without the part that it keeps free for the summary. How
 //! large that part is depends on its version. The window is made for the part known so far, and the program says as it
 //! starts where it would sum up. When that is not the limit, another one starts with what this one taught.
 
-use super::{Claude, choices::name};
-use crate::{
-    Session,
-    read::{string, words},
-};
+use super::choices::name;
+use crate::{Session, read::string};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -41,13 +38,6 @@ impl Default for Known {
     fn default() -> Self {
         Self { free: FREE, limits: BTreeMap::new() }
     }
-}
-
-/// What it was asked, and answers before its next prompt.
-#[derive(Debug, Serialize, Deserialize)]
-pub enum Awaited {
-    Limit,
-    Fast,
 }
 
 /// The limit that a process was started with.
@@ -86,7 +76,7 @@ impl Limit {
     }
 
     /// Whether it does sum up there, by its own answer.
-    fn holds(&self, response: &Value) -> bool {
+    pub fn holds(&self, response: &Value) -> bool {
         let said = &response["response"];
         let threshold = said["autoCompactThreshold"].as_u64().filter(|_| said["isAutoCompactEnabled"] == true);
         let free = self.window - self.tokens;
@@ -116,19 +106,6 @@ impl Limit {
 /// Where it would sum up, among the rest. It counts nothing for that, and asks nobody.
 pub fn question() -> Value {
     json!({ "subtype": "get_context_usage", "detail": "summary" })
-}
-
-impl Claude {
-    /// It answers something, which its next prompt may have waited for.
-    pub(super) fn confirms(&mut self, response: &Value) {
-        let holds = match self.awaited.remove(words(&response["request_id"])) {
-            None => return,
-            Some(Awaited::Fast) => response["subtype"] != "error",
-            Some(Awaited::Limit) => self.limit.as_ref().is_none_or(|limit| limit.holds(response)),
-        };
-        // What it left running is worth more than either.
-        self.is_unfit = self.is_unfit || !holds && self.background.is_empty();
-    }
 }
 
 fn known() -> MutexGuard<'static, BTreeMap<String, Known>> {

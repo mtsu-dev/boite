@@ -7,7 +7,7 @@ use api::{
     messages::{Part, Tool},
     providers::Model,
     questions::QuestionOption,
-    threads::{self, BackgroundKind, BackgroundState, Breakdown, Phase},
+    threads::{self, BackgroundKind, BackgroundState, Breakdown, PermissionMode, Phase},
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
@@ -137,6 +137,8 @@ pub enum Event {
     Effort(Option<String>),
     /// The same for its speed.
     Speed(Option<String>),
+    /// It took the permission mode that it was asked to [allow](crate::Codec::allow), or `None` when it did not.
+    Mode(Option<PermissionMode>),
     Commands(Vec<threads::Command>),
     /// The models it offers this account, when its provider's file does not say.
     Models(Vec<Model>),

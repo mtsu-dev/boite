@@ -62,6 +62,12 @@ pub trait Codec: Send {
         false
     }
 
+    /// Whether it has yet to say if it took the mode it was last asked to [allow](Self::allow). It does with
+    /// [`Event::Mode`].
+    fn considers(&self) -> bool {
+        false
+    }
+
     /// Whether it is what it was asked to be, or `None` while it has not said so. Until it has, no prompt goes to it.
     /// If it is not, it is closed, and another one gets the prompt.
     fn is_fit(&self) -> Option<bool> {

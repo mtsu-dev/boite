@@ -43,7 +43,7 @@ impl Claude {
             "control_cancel_request" => self.withdrawn(words(&line["request_id"]), out),
             "control_response" => {
                 let response = &line["response"];
-                self.confirms(response);
+                self.confirms(response, out);
                 commands(&response["response"]["commands"], out);
                 if let Some(rows) = response["response"]["models"].as_array() {
                     out.event(Event::Models(models::listed(rows)));

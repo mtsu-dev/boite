@@ -1,13 +1,14 @@
 //! Claude Code, over the `stream-json` lines and the control requests its own SDK speaks.
 //!
-//! What it starts with is in [`launch`], and what it has to confirm then in [`limit`]. What it writes is read in
-//! [`stream`], the answer of its model in [`message`], what it says of itself in [`notices`], what it asks a person in
+//! What it starts with is in [`launch`], what it has to confirm then in [`limit`], and how it changes on the way in
+//! [`changes`]. What it writes is read in [`stream`], the answer of its model in [`message`], what it says of itself in [`notices`], what it asks a person in
 //! [`asks`], why it failed in [`failure`].
 //!
 //! Every prompt carries a uuid, and the program says when it takes each one up. A steer that comes too late for the
 //! running answer gets one of its own, so a turn ends with the first result that leaves no prompt waiting.
 
 mod asks;
+mod changes;
 mod choices;
 mod failure;
 mod hooks;
@@ -26,9 +27,10 @@ use api::{
     threads::{PermissionMode, Phase},
     turns::Usage,
 };
-use choices::{fast, level, mode, name};
+use changes::{Awaited, Change};
+use choices::{mode, name};
 pub use launch::launch;
-use limit::{Awaited, Limit};
+use limit::Limit;
 pub use models::start;
 pub use past::File;
 use serde::{Deserialize, Serialize};
@@ -71,8 +73,12 @@ pub struct Claude {
     limit: Option<Limit>,
     /// What it answers before its next prompt, by the names of the requests.
     awaited: BTreeMap<String, Awaited>,
-    /// It cannot be what it was asked to be.
+    /// What it was asked to change while it worked, by the names of the requests.
+    changes: BTreeMap<String, Change>,
+    /// It does not sum up where it was asked to.
     is_unfit: bool,
+    /// It did not take what it was asked to change to.
+    is_spent: bool,
     /// How it ended while its first prompt waited for that.
     last_word: Option<Value>,
 }
@@ -164,14 +170,6 @@ impl Claude {
         self.turn.get_or_insert_default().waiting.push(id);
     }
 
-    fn settle_mode(&mut self, out: &mut Out) {
-        let wanted = mode(self.mode);
-        if self.running_mode != wanted {
-            request(out, &json!({ "subtype": "set_permission_mode", "mode": wanted }));
-            self.running_mode = wanted.into();
-        }
-    }
-
     fn progress(&mut self, phase: Phase, detail: Option<String>, out: &mut Out) {
         let Some(turn) = &mut self.turn else { return };
         let progress = Some((phase, detail.clone()));
@@ -184,6 +182,8 @@ impl Claude {
     fn end(&mut self, outcome: Outcome, out: &mut Out) {
         if let Some(turn) = self.turn.take() {
             self.asks.clear();
+            // Nobody knows what it may do from here on.
+            self.is_spent |= self.is_changing_mode();
             out.event(Event::Usage(turn.usage));
             out.event(Event::Done(outcome));
         }
@@ -218,54 +218,11 @@ impl Codec for Claude {
     }
 
     fn adapt(&mut self, from: &Session, to: &Session, out: &mut Out) -> bool {
-        // What it left running is worth more than a new limit, which is for the process after that.
-        let is_free = self.background.is_empty();
-        let limit = |session: &Session| session.limit().filter(|_| is_free);
-        let fixed = |session: &Session| Session {
-            compaction: None,
-            model: None,
-            effort: None,
-            speed: None,
-            permission_mode: PermissionMode::Default,
-            ..session.clone()
-        };
-        let moves = from.model != to.model;
-        // This model may have the limit that the last one could not.
-        let may_have_it = is_free && self.limit.is_none() && matches!(Limit::of(to), Some(Ok(_)));
-        if fixed(from) != fixed(to) || limit(from) != limit(to) || moves && (to.model.is_none() || may_have_it) {
-            return false;
-        }
-        if from.limit() != to.limit() {
-            self.is_unfit = true;
-            out.event(Event::Warning(limit::WAITS.into()));
-        }
-        if let Some(model) = to.model.as_ref().filter(|_| moves) {
-            request(out, &json!({ "subtype": "set_model", "model": name(model) }));
-            if let Some(limit) = self.limit.as_mut().filter(|_| is_free) {
-                limit.moves(to);
-                self.awaited.insert(request(out, &limit::question()), Awaited::Limit);
-            }
-        }
-        let speeds_up = fast(to) && (moves || !fast(from));
-        if speeds_up || (level(from), fast(from)) != (level(to), fast(to)) {
-            // `null` gives the choice back to the program.
-            let settings = json!({ "effortLevel": level(to), "fastMode": fast(to) });
-            let id = request(out, &json!({ "subtype": "apply_flag_settings", "settings": settings }));
-            if speeds_up {
-                self.awaited.insert(id, Awaited::Fast);
-            }
-        }
-        self.ultrathink = to.effort.as_deref() == Some(ULTRATHINK);
-        self.asked = to.asked_model().map(String::from);
-        self.focus = to.focus().map(String::from);
-        if from.permission_mode != to.permission_mode {
-            self.allow(to.permission_mode, out);
-        }
-        true
+        self.moves(from, to, out)
     }
 
     fn is_fit(&self) -> Option<bool> {
-        if self.is_unfit { Some(false) } else { self.awaited.is_empty().then_some(true) }
+        if self.is_unfit || self.is_spent { Some(false) } else { self.awaited.is_empty().then_some(true) }
     }
 
     /// It says what the API refused before the line that ends the turn, and may die between the two.
@@ -284,27 +241,34 @@ impl Codec for Claude {
     fn unanswered(&self) -> Option<(String, Duration)> {
         let phase = self.turn.as_ref().and_then(|turn| turn.progress.as_ref());
         let sums_up = matches!(phase, Some((Phase::Compacting, _)));
-        let is_silent = self.is_fit().is_none() || !self.hears();
-        (is_silent && !sums_up).then(|| ("Claude Code did not start".into(), BEGINS))
+        if self.is_fit().is_none() || !self.hears() {
+            return (!sums_up).then(|| ("Claude Code did not start".into(), BEGINS));
+        }
+        self.is_changing_mode()
+            .then(|| (format!("Claude Code did not change to {}", mode(self.mode)), changes::PATIENCE))
     }
 
-    /// It reads its flags before each request. A word of the prompt cannot be taken back, and nothing but a new turn
-    /// makes it fast.
     fn retune(&mut self, from: &Session, to: &Session, out: &mut Out) {
-        if from.effort != to.effort && to.effort.as_deref() != Some(ULTRATHINK) {
-            request(out, &json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": level(to) } }));
-            out.event(Event::Effort(to.effort.clone()));
-        }
-        if from.speed != to.speed && !fast(to) {
-            request(out, &json!({ "subtype": "apply_flag_settings", "settings": { "fastMode": false } }));
-            out.event(Event::Speed(to.speed.clone()));
-        }
+        self.turns_to(from, to, out);
     }
 
     fn allow(&mut self, mode: PermissionMode, out: &mut Out) -> bool {
         self.mode = mode;
         self.settle_mode(out);
         true
+    }
+
+    fn is_spent(&self) -> bool {
+        self.is_spent
+    }
+
+    fn considers(&self) -> bool {
+        self.is_changing_mode()
+    }
+
+    /// It goes on without an answer, but another one has the turn from here on.
+    fn late(&mut self, out: &mut Out) -> bool {
+        self.hears() && self.is_fit().is_some() && self.gives_up_mode(out)
     }
 
     fn save(&self) -> Value {
