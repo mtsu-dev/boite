@@ -42,7 +42,7 @@ pub fn locate_program(name: &str) -> Result<PathBuf, Option<PathBuf>> {
 }
 
 /// All that a name stands for, the first one first.
-pub fn places(name: &str) -> impl Iterator<Item = PathBuf> + use<> {
+pub fn places(name: &str) -> impl Iterator<Item = PathBuf> {
     let folders = env::var_os("PATH").unwrap_or_default();
     let folders: Vec<_> = env::split_paths(&folders).collect();
     let all = folders.into_iter().flat_map(move |folder| crate::os::names(name).map(move |name| folder.join(name)));
