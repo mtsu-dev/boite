@@ -195,7 +195,6 @@ impl Tab {
         }
         let tell = |method: &str, params: Value| drop(tab.session.send(method, params));
         tell("Page.enable", json!({}));
-        tell("Log.enable", json!({}));
         if is_hosted {
             tell("Emulation.setFocusEmulationEnabled", json!({ "enabled": true }));
         } else {

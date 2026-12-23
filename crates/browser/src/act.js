@@ -89,6 +89,15 @@
     return inner && !inner.over ? inner : null;
   };
   const painted = () => new Promise(done => { const late = setTimeout(done, 120); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(late); done(); })); });
+  // A page takes a new size a few frames after it was told.
+  const sized = async () => {
+    for (let i = 0, seen; i < 30; i++) {
+      await painted();
+      const now = `${innerWidth} x ${innerHeight}`;
+      if (now === seen) return;
+      seen = now;
+    }
+  };
   // Where the pointer has to go for `target`, near its middle as a hand goes, where the element is what it meets.
   const point = async (target, { doing = 'clicked', force = false } = {}) => {
     const wanted = find(target), off = doing !== 'hovered' && disabled(wanted, force);
@@ -241,7 +250,7 @@
   };
 
   Object.assign(boite, {
-    point, through, into, awaited, press, hover, enter, wrote, select, choices, picker, choose, selection, editable,
+    sized, point, through, into, awaited, press, hover, enter, wrote, select, choices, picker, choose, selection, editable,
     met: (x, y) => !!watch?.met(x, y),
     unwatch: () => watch?.stop(),
   });

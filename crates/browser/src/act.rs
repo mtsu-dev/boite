@@ -158,9 +158,17 @@ async fn perform(tab: &Arc<Tab>, action: &Action) -> Result<Done> {
             done.value = Some(frame.call("scroll", &[json!(x), json!(y), json!(selector)]).await?);
         }
         Action::Wait(wait) => tab.wait(wait).await?,
-        Action::Resize { width, height } => tab.resize(Some((*width, *height)), Sizing::Pinned).await?,
-        Action::Preset { preset, orientation } => tab.resize(Some(preset.size(*orientation)), Sizing::Pinned).await?,
-        Action::ResetViewport => tab.give_back().await?,
+        Action::Resize { .. } | Action::Preset { .. } | Action::ResetViewport => {
+            match action {
+                Action::Resize { width, height } => tab.resize(Some((*width, *height)), Sizing::Pinned).await?,
+                Action::Preset { preset, orientation } => {
+                    tab.resize(Some(preset.size(*orientation)), Sizing::Pinned).await?;
+                }
+                _ => tab.give_back().await?,
+            }
+            // One that a script holds takes it later.
+            let _ = tab.main().call::<()>("sized", &[]).await;
+        }
         Action::Appearance { color_scheme } => {
             tab.color(*color_scheme).await?;
         }

@@ -3,6 +3,7 @@
 use crate::{
     Told,
     kit::Remote,
+    masks::bare,
     program::Identity,
     tab::{Page, Tab},
     wire::{Event, Session},
@@ -124,6 +125,11 @@ impl Tab {
                 if let Some(identity) = &*self.identity.lock() {
                     say(&session, identity);
                 }
+                // Chrome holds the workers of a page as it does its frames. Theirs only need to go on.
+                if target_info["type"] == "worker" {
+                    drop(session.send("Runtime.runIfWaitingForDebugger", json!({})));
+                    return Ok(());
+                }
                 prepare(&session);
                 self.apart.lock().insert(target_info["targetId"].as_str().unwrap_or_default().into(), session);
                 tokio::spawn(self.clone().follow(events));
@@ -138,7 +144,7 @@ impl Tab {
                 let Detached { session_id } = event.read()?;
                 self.apart.lock().retain(|_, session| session.id != session_id);
             }
-            "Log.entryAdded" | "Runtime.consoleAPICalled" | "Runtime.exceptionThrown" => {
+            "Runtime.consoleAPICalled" | "Runtime.exceptionThrown" => {
                 let complaint = complained(event)?;
                 self.page.send_modify(|page| page.complain(complaint));
             }
@@ -247,19 +253,8 @@ fn frame(event: &Event) -> Result<String> {
     Ok(event.read::<Of>()?.frame_id)
 }
 
-/// What a page complains of: an entry of its log, a line of its console, or what one of its scripts threw.
+/// What a page complains of: a line of its console, or what one of its scripts threw.
 fn complained(event: &Event) -> Result<Complaint> {
-    #[derive(Deserialize)]
-    struct Added {
-        entry: Entry,
-    }
-    #[derive(Deserialize)]
-    struct Entry {
-        source: String,
-        level: String,
-        text: String,
-        url: Option<String>,
-    }
     #[derive(Deserialize)]
     struct Called {
         r#type: String,
@@ -271,11 +266,6 @@ fn complained(event: &Event) -> Result<Complaint> {
         exception_details: Value,
     }
     let (kind, level, text, url) = match event.name.as_str() {
-        "Log.entryAdded" => {
-            let Added { entry } = event.read()?;
-            let kind = if entry.source == "network" { "network" } else { "console" };
-            (kind, entry.level, entry.text, entry.url)
-        }
         "Runtime.consoleAPICalled" => {
             let Called { r#type: level, args } = event.read()?;
             let said = |arg: Remote| match arg.value() {
@@ -287,7 +277,7 @@ fn complained(event: &Event) -> Result<Complaint> {
         _ => {
             let Thrown { exception_details: said } = event.read()?;
             let text = said["exception"]["description"].as_str().or(said["text"].as_str()).unwrap_or_default();
-            ("exception", "error".into(), text.into(), said["url"].as_str().map(Into::into))
+            ("exception", "error".into(), text.into(), said["url"].as_str().map(bare))
         }
     };
     Ok(complaint(kind, &level, &text, url))
@@ -304,7 +294,7 @@ pub fn prepare(session: &Session) {
     // What it keeps of the answers, for whoever reads one again.
     let kept = json!({ "maxTotalBufferSize": 8 << 20, "maxResourceBufferSize": 2 << 20, "maxPostDataSize": 64 << 10 });
     drop(session.send("Network.enable", kept));
-    let frames = json!([{ "type": "iframe" }]);
+    let frames = json!([{ "type": "iframe" }, { "type": "worker" }]);
     let attach = json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": frames });
     drop(session.send("Target.setAutoAttach", attach));
     drop(session.send("Runtime.runIfWaitingForDebugger", json!({})));

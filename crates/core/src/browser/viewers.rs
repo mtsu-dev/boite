@@ -1,6 +1,6 @@
 //! Whoever watches a tab, and acts in it: its pictures one by one, and what a person does in them.
 
-use super::{failed, limits, living, streams, tabs::Held};
+use super::{failed, in_turn, limits, living, streams, tabs::Held};
 use crate::{
     App,
     error::{Result, refuse},
@@ -43,7 +43,7 @@ const APART: Duration = Duration::from_millis(120);
 pub fn routes(routes: &mut Routes) {
     routes.call::<browser::Stream, _>(streams::offer);
     routes.call::<browser::Frame, _>(frame);
-    routes.call::<browser::Input, _>(input);
+    routes.call::<browser::Input, _>(|ctx, asked| in_turn(input(ctx, asked)));
     routes.call::<browser::Selection, _>(selection);
     routes.call::<browser::Watch, _>(stay);
 }

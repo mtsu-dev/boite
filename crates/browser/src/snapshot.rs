@@ -100,11 +100,11 @@ impl Tab {
         let changes = before.and_then(|before| difference(&before.lines, &lines));
         // One that is longer than half of the page says less than the page.
         let changes = changes.filter(|changes| is_same || changes.len() * 2 <= text.len());
-        let cut = look.max_chars.filter(|most| changes.is_none() && length(&text) > *most as usize);
+        let cut = look.max_chars.filter(|most| changes.is_none() && length(&text) > *most);
         if let Some(changes) = changes {
             (text, told["diff"]) = (changes, true.into());
         } else if let Some(most) = cut {
-            text = shortened(&lines, most as usize);
+            text = shortened(&lines, most);
         }
         if is_same {
             told["unchanged"] = true.into();

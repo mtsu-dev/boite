@@ -174,6 +174,16 @@ fn value_end(text: &str) -> usize {
     text.len()
 }
 
+/// An address without what can hold a secret: who asks, its query and its fragment.
+pub fn bare(url: &str) -> String {
+    let url = url.split(['?', '#']).next().unwrap_or_default();
+    let (scheme, rest) = url.split_once("://").map_or(("", url), |(scheme, rest)| (scheme, rest));
+    let place = rest.split('/').next().unwrap_or_default();
+    let from = place.rfind('@').map_or(0, |at| at + 1);
+    let colon = if scheme.is_empty() { "" } else { "://" };
+    format!("{scheme}{colon}{}", &rest[from..]).chars().take(2000).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,6 +224,17 @@ mod tests {
             "",
         ] {
             assert!(!is_secret(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_bare_address_holds_no_secret() {
+        for (url, told) in [
+            ("https://ada:pass@a.dev:80/x/y?token=1#z", "https://a.dev:80/x/y"),
+            ("http://a.dev?u=me@b.c/d", "http://a.dev"),
+            ("a.js", "a.js"),
+        ] {
+            assert_eq!(bare(url), told);
         }
     }
 

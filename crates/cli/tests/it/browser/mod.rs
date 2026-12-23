@@ -2,8 +2,10 @@
 //! agent sees of it, not how it is driven.
 
 mod host;
+mod kept;
 mod pages;
 mod panel;
+mod profiles;
 
 use crate::core::{Core, Folder, PATIENCE};
 use api::{
@@ -86,6 +88,8 @@ async fn an_agent_fills_a_form_and_reads_what_came_of_it() {
     let filled = typed.say(&["fill", &name, "Ada", "--json"]).await;
     assert!(filled.starts_with("✓ Done\n") && filled.contains("Ada --json"), "{filled}");
     typed.say(&["fill", "-q", &name, "Ada"]).await;
+    let began = typed.say(&["network"]).await;
+    assert!(began.starts_with("capturing this tab's calls from now on"), "{began}");
     assert_eq!(typed.say(&["check", "-q", &news]).await, "✓ Done");
     assert!(typed.say(&["select", &size, "Large"]).await.starts_with("✓ Selected Large\n"));
     // The click is over once the page has what it asked its server for.
@@ -105,10 +109,10 @@ async fn an_agent_fills_a_form_and_reads_what_came_of_it() {
     assert!(call.contains(&format!("request body:\n  {sent}\n")) && call.contains("  await page.fetch("), "{call}");
     assert!(typed.say(&["diagnostics"]).await.contains("hello Object"));
 
-    let shot = |words: &'static [&'static str]| typed.say(words);
-    let (first, second) = (shot(&["screenshot", "page.png"]).await, shot(&["screenshot", "page.png"]).await);
-    assert!(first.ends_with("page.png") && second.ends_with("page (2).png"), "{first} {second}");
-    assert!(std::fs::read(second).unwrap().starts_with(b"\x89PNG"));
+    assert!(typed.say(&["screenshot", "page.png"]).await.ends_with("page.png"));
+    assert!(std::fs::read(folder.path().join("page.png")).unwrap().starts_with(b"\x89PNG"));
+    let again = typed.run(&["screenshot", "page.png"], "").await.unwrap_err();
+    assert!(again.contains("page.png already exists; give another path"), "{again}");
 
     let second = typed.say(&["click", "text=Second page"]).await;
     assert!(second.starts_with(&format!("✓ Second\n  {site}/second\n")), "{second}");
@@ -180,7 +184,7 @@ async fn an_agent_uses_what_a_page_opens_asks_and_downloads() {
     let (site, typed) = (serve(), Typed { folder: &folder, thread: core.thread(&folder).await.id });
     let page = typed.say(&["open", &format!("{site}/around")]).await;
     let code = target(&page, "textbox \"Code\"");
-    assert!(code.starts_with("@f1e"), "{page}");
+    assert!(code.starts_with("@e1") && code.len() == 7, "{page}");
     let typed_in = typed.say(&["fill", &code, "1234"]).await;
     assert!(typed_in.starts_with("✓ Done"), "{typed_in}");
     assert!(typed.say(&["snapshot"]).await.contains("Typed 1234"));
@@ -214,7 +218,7 @@ async fn an_agent_uses_what_a_page_opens_asks_and_downloads() {
     let done = typed.say(&["download", "wait", &id]).await;
     assert!(done.contains("done  21 B  notes.txt  script") && done.contains("its bytes are a script"), "{done}");
     let refused = typed.run(&["download", "save", &id, "../notes.txt"], "").await.unwrap_err();
-    assert!(refused.contains("in this folder or under it"), "{refused}");
+    assert!(refused.contains("a download is saved under the working directory "), "{refused}");
     typed.say(&["download", "save", &id]).await;
     assert_eq!(std::fs::read_to_string(folder.path().join("notes.txt")).unwrap(), NOTES);
     assert_eq!(typed.say(&["downloads"]).await, "no download in this conversation");
@@ -292,7 +296,7 @@ async fn a_script_does_many_steps_in_one_call() {
     assert!(failed.contains(&format!("\npage now: Form  {site}/form\n")), "{failed}");
     assert!(failed.ends_with("\nerror: browser run stopped at step 2, click #nowhere"), "{failed}");
     let wrong = typed.run(&["run", "-"], "let a = 1\nnothing.here()").await.unwrap_err();
-    assert!(wrong.contains("script.js line 2: nothing is not defined"), "{wrong}");
+    assert!(wrong.contains("stdin.js line 2: nothing is not defined"), "{wrong}");
     core.stop().await;
 }
 
@@ -323,7 +327,7 @@ async fn a_tab_is_of_its_conversation_and_ends_with_the_core() {
     assert_eq!((shown.live, tab.active, tab.title.as_str()), (true, true, "Second"));
 
     let refused = Typed { folder: &folder, thread: other }.run(&["get", "title", "--tab", &tab.tab_id], "").await;
-    assert!(refused.unwrap_err().contains("no tab"));
+    assert!(refused.unwrap_err().contains("no browser tab"));
     assert!(!core.call::<Status>(ThreadParams { thread_id: other }).await.live);
     core.call::<Archive>(ArchiveParams { thread_id: one, archived: None, only_if_idle: false }).await;
     core.hear::<Changed>(|changed| changed.thread_id == one && !changed.live).await;

@@ -2,7 +2,7 @@
 //! session, the agent's, so nobody has one of their own on it, and the app answers only what a view of it can do.
 
 use crate::{
-    chrome::{Chrome, NOWHERE, Named, STARTS_WITHIN, Target, Told},
+    chrome::{About, Chrome, NOWHERE, Named, STARTS_WITHIN, Target, Told},
     screen::Picture,
     tab::Tab,
     wire::{Session, Wire},
@@ -103,10 +103,12 @@ impl Chrome {
         let chrome = self.clone();
         tokio::spawn(async move {
             // One that closes itself at once is no tab.
-            if let Ok(tab) = chrome.take(target.target_id).await {
-                tab.is_at(&target.url, &target.title);
-                chrome.told.send(Told::Opened { by, tab }).ok();
-            }
+            let Ok(tab) = chrome.take(target.target_id.clone()).await else { return };
+            // It may have gone on before it was known, and nobody tells that twice.
+            let now: Result<About> = chrome.root.ask("Target.getTargetInfo", json!({ "targetId": tab.id })).await;
+            let now = now.map_or(target, |now| now.target_info);
+            tab.is_at(&now.url, &now.title);
+            chrome.told.send(Told::Opened { by, tab }).ok();
         });
     }
 }

@@ -42,7 +42,7 @@ pub fn name_of(button: Button) -> (&'static str, u32) {
 }
 
 /// Any number from 0 to 1. A map of the standard library begins with one that nobody guesses.
-fn chance() -> f64 {
+pub fn chance() -> f64 {
     RandomState::new().build_hasher().finish() as f64 / u64::MAX as f64
 }
 

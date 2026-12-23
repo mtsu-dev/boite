@@ -1,27 +1,26 @@
 //! The requests of a page to its servers: whether some are still under way, and what each carried, so that an agent
 //! can repeat one by itself. What a password or a token was is never told.
 
+mod detail;
+
 use crate::{
-    masks::{HIDDEN, masked_address, masked_body, masked_headers},
-    tab::{Page, Tab},
+    hears::complaint,
+    masks::{bare, masked_address},
+    tab::Page,
     wire::Event,
 };
-use anyhow::{Context, Result};
-use api::{
-    Time,
-    browser::{NetworkCall, NetworkDetail},
-};
-use base64::{Engine, engine::general_purpose::STANDARD};
+use anyhow::Result;
+use api::{Time, browser::NetworkCall};
+pub use detail::detail;
 use serde::Deserialize;
-use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, VecDeque},
     time::{Duration, Instant},
 };
 
 const KEPT: usize = 300;
-/// Of a body, in characters.
-const BODY: usize = 50_000;
+/// The most requests of which the address is remembered, for when they fail.
+const ALL: usize = 500;
 
 /// The last requests of a page for what it reads. Scripts, styles, pictures and fonts are not among them.
 #[derive(Default)]
@@ -32,6 +31,16 @@ pub struct Calls {
     ended: Option<Instant>,
     /// What the last page was answered with, and its address.
     answered: Option<(String, u16)>,
+    /// The last requests of any kind.
+    all: VecDeque<Sent>,
+}
+
+struct Sent {
+    request: String,
+    url: String,
+    /// A script of the site itself, without which its page may not work. One of others, as a tracker that a network
+    /// refuses, leaves it working.
+    matters: bool,
 }
 
 struct Call {
@@ -70,6 +79,8 @@ struct Request {
     post_data: Option<String>,
     #[serde(default)]
     has_post_data: bool,
+    #[serde(default)]
+    is_same_site: bool,
 }
 
 #[derive(Deserialize)]
@@ -85,6 +96,8 @@ struct Answered {
 struct Response {
     url: String,
     status: u16,
+    #[serde(default)]
+    status_text: String,
     mime_type: String,
     headers: Headers,
 }
@@ -93,7 +106,6 @@ struct Response {
 #[serde(rename_all = "camelCase")]
 struct Ended {
     request_id: String,
-    r#type: Option<String>,
     encoded_data_length: Option<f64>,
     error_text: Option<String>,
     #[serde(default)]
@@ -106,18 +118,36 @@ impl Page {
             "Network.requestWillBeSent" => self.calls.asked(event.read()?),
             "Network.responseReceived" => {
                 let answered: Answered = event.read()?;
-                self.failed_scripts += u32::from(answered.r#type == "Script" && answered.response.status >= 400);
+                if answered.response.status >= 400 {
+                    let Response { url, status, status_text, .. } = &answered.response;
+                    self.fails(&answered.request_id, format!("HTTP {status} {status_text}").trim(), Some(url));
+                }
                 self.calls.answered(answered);
             }
             "Network.loadingFinished" | "Network.loadingFailed" => {
                 let ended: Ended = event.read()?;
-                let failed = ended.error_text.is_some() && !ended.canceled;
-                self.failed_scripts += u32::from(ended.r#type.as_deref() == Some("Script") && failed);
+                if let Some(error) = ended.error_text.as_ref().filter(|_| !ended.canceled) {
+                    self.fails(&ended.request_id, error, None);
+                }
                 self.calls.ended(&ended);
             }
             _ => {}
         }
         Ok(())
+    }
+
+    /// A script counts once, whatever its server and the browser each say of it.
+    fn fails(&mut self, request: &str, why: &str, url: Option<&str>) {
+        let sent = self.calls.all.iter_mut().rev().find(|sent| sent.request == request);
+        self.failed_scripts += u32::from(sent.as_ref().is_some_and(|sent| sent.matters));
+        let url = match (sent, url) {
+            (Some(sent), _) => {
+                sent.matters = false;
+                Some(sent.url.clone())
+            }
+            (None, url) => url.map(bare),
+        };
+        self.complain(complaint("network", "error", why, url));
     }
 }
 
@@ -128,6 +158,16 @@ impl Calls {
 
     fn asked(&mut self, asked: Asked) {
         let Asked { request_id, r#type: Some(kind), page, request, redirect_response } = asked else { return };
+        // The address of a file that is written in the page can weigh megabytes, and names no server.
+        if !request.url.starts_with("data:") && !request.url.starts_with("blob:") {
+            // One that is sent on keeps its number: its new address decides.
+            self.all.retain(|sent| sent.request != request_id);
+            if self.all.len() == ALL {
+                self.all.pop_front();
+            }
+            let matters = kind == "Script" && request.is_same_site;
+            self.all.push_back(Sent { request: request_id.clone(), url: bare(&request.url), matters });
+        }
         if !matches!(kind.as_str(), "Fetch" | "XHR" | "Document" | "EventSource") || !request.url.starts_with("http") {
             return;
         }
@@ -211,148 +251,5 @@ impl Calls {
 
     pub(crate) fn forget(&mut self) {
         self.list.retain(|call| !call.ended);
-    }
-}
-
-/// All that a request carried and brought back.
-pub async fn detail(tab: &Tab, id: &str) -> Result<NetworkDetail> {
-    let (mut told, request, page, asks, reads) = {
-        let state = tab.page();
-        let found = state.calls.list.iter().find(|call| call.said.id == id);
-        let call = found.with_context(|| format!("no call {id} in this tab's capture; browser network lists them"))?;
-        let mut notes = vec![];
-        let why = if call.redirected {
-            Some("a redirect: the next call holds the page it led to".into())
-        } else if let Some(failed) = &call.said.failed {
-            Some(format!("the call failed ({failed}) and has no body"))
-        } else if !call.ended {
-            Some("the response is still loading; read it again in a moment".into())
-        } else if call.said.r#type == "EventSource" {
-            Some("an event stream keeps no body to read".into())
-        } else {
-            None
-        };
-        notes.extend(why.clone());
-        let told = NetworkDetail {
-            call: call.said.clone(),
-            request_headers: masked_headers(&call.sent),
-            response_headers: call.received.as_ref().map(masked_headers),
-            request_body: call.body.clone(),
-            notes,
-            ..NetworkDetail::default()
-        };
-        (
-            told,
-            json!({ "requestId": call.request }),
-            call.page.clone(),
-            call.has_body && call.body.is_none(),
-            why.is_none(),
-        )
-    };
-    if asks {
-        let read: Result<Value> = tab.session.ask("Network.getRequestPostData", request.clone()).await;
-        told.request_body = read.ok().and_then(|read| read["postData"].as_str().map(Into::into));
-        if told.request_body.is_none() {
-            told.notes.push("the browser no longer holds the request body".into());
-        }
-    }
-    if reads {
-        let read: Result<Value> = tab.session.ask("Network.getResponseBody", request).await;
-        let mime = told.call.mime_type.clone().unwrap_or_default();
-        match read.map(|read| text(&read)) {
-            Ok(Ok(body)) => told.response_body = Some(cut(masked_body(&body), "response", &mut told.notes)),
-            Ok(Err(bytes)) => {
-                let mime = if mime.is_empty() { "no type" } else { &mime };
-                told.notes.push(format!("a binary body ({mime}, {bytes} bytes), not shown"));
-            }
-            Err(_) => told
-                .notes
-                .push("the browser no longer holds the response body: repeat the call, then read it sooner".into()),
-        }
-    }
-    told.request_body = told.request_body.map(|body| cut(masked_body(&body), "request", &mut told.notes));
-    repeat(&mut told, &page);
-    Ok(told)
-}
-
-/// A body as text, or how long it is when it is none.
-fn text(read: &Value) -> Result<String, usize> {
-    let body = read["body"].as_str().unwrap_or_default();
-    if read["base64Encoded"] != true {
-        return Ok(body.into());
-    }
-    let bytes = STANDARD.decode(body).unwrap_or_default();
-    String::from_utf8(bytes).map_err(|error| error.as_bytes().len())
-}
-
-fn cut(body: String, which: &str, notes: &mut Vec<String>) -> String {
-    let length = body.chars().count();
-    if length <= BODY {
-        return body;
-    }
-    notes.push(format!("the {which} body is cut at {BODY} of its {length} characters"));
-    body.chars().take(BODY).collect()
-}
-
-/// A longer body is told beside the line that repeats the request.
-const IN_LINE: usize = 4000;
-/// Those a browser sets by itself.
-const ITS_OWN: [&str; 13] = [
-    "cookie",
-    "host",
-    "origin",
-    "referer",
-    "user-agent",
-    "content-length",
-    "connection",
-    "accept-encoding",
-    "accept-language",
-    "priority",
-    "upgrade-insecure-requests",
-    "cache-control",
-    "pragma",
-];
-
-/// Writes the line of a script that makes the same request from the page.
-fn repeat(told: &mut NetworkDetail, page: &str) {
-    let mut options = vec![];
-    if told.call.method != "GET" {
-        options.push(format!("method: {}", json!(told.call.method)));
-    }
-    let own = |name: &str| ITS_OWN.contains(&name) || name.starts_with("sec-");
-    let headers = told.request_headers.iter().filter(|(name, _)| !own(name));
-    let headers: Vec<_> = headers.map(|(name, value)| format!("{}: {}", json!(name), json!(value))).collect();
-    if !headers.is_empty() {
-        options.push(format!("headers: {{ {} }}", headers.join(", ")));
-    }
-    match &told.request_body {
-        Some(body) if body.len() > IN_LINE => {
-            options.push("body: BODY".into());
-            told.notes.push("BODY stands for the request body shown above".into());
-        }
-        // As the value it is, which reads better than a text in a text.
-        Some(body) => options.push(match serde_json::from_str::<Value>(body) {
-            Ok(value) => format!("body: JSON.stringify({value})"),
-            Err(_) => format!("body: {}", json!(body)),
-        }),
-        None => {}
-    }
-    let site = |url: &str| url.split('/').take(3).collect::<Vec<_>>().join("/");
-    if site(page) != site(&told.call.url) {
-        options.push("credentials: \"include\"".into());
-        told.notes.push(
-            "the call goes to another origin than the page: page.fetch must run on a page of the same site, which open \
-             reaches first"
-                .into(),
-        );
-    }
-    let options = if options.is_empty() { String::new() } else { format!(", {{ {} }}", options.join(", ")) };
-    told.fetch = format!("await page.fetch({}{options})", json!(told.call.url));
-    if told.fetch.contains(HIDDEN) || told.request_body.as_ref().is_some_and(|body| body.contains(HIDDEN)) {
-        told.notes.push(
-            "read the hidden values in the page each time (a meta tag, a cookie the page reads, an earlier call): they \
-             change"
-                .into(),
-        );
     }
 }

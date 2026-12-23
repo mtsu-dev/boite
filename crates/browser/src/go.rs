@@ -150,6 +150,8 @@ impl Tab {
         *self.fitted.lock() = *before.fitted.lock();
         let (url, title, sizing, size, colors) = {
             let page = before.page();
+            // A picture of the tab before is none of this one.
+            self.page.send_modify(|now| now.shown = page.shown + 1);
             (page.url.clone(), page.title.clone(), page.sizing, page.size, page.colors)
         };
         if size.is_some() || sizing != Sizing::Free {

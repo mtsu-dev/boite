@@ -79,6 +79,7 @@ async fn the_desktop_app_shows_the_tabs_until_it_leaves() {
     typed.say(&["click", "-q", "text=Open a window"]).await;
     let shown =
         core.hear::<Changed>(|changed| changed.tabs.iter().any(|tab| tab.active && tab.title == "Second")).await;
+    assert_eq!(shown.tabs.len(), 2, "{shown:?}");
     let views: Vec<_> = shown.tabs.iter().filter_map(|tab| tab.view.as_ref()).collect();
     assert!(views.len() == 2 && views[0] != views[1], "{views:?}");
 

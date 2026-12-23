@@ -2,7 +2,7 @@
 //! anything else the agent is told, so that it or the person goes on. Nothing here answers a check for them: no value
 //! that a page reads is changed, no puzzle is solved and nobody else is asked.
 
-use crate::tab::Tab;
+use crate::{input::chance, tab::Tab};
 use anyhow::Result;
 use api::browser::Button;
 use serde::Deserialize;
@@ -16,6 +16,8 @@ const ANSWERS_WITHIN: Duration = Duration::from_secs(3);
 /// Shorter than an agent waits for an answer.
 const ENDS_WITHIN: Duration = Duration::from_secs(12);
 const LOOKS_AGAIN: Duration = Duration::from_millis(300);
+/// Of the pointer, on its way to a box.
+const STEPS: u32 = 6;
 const TAKE_OVER: &str = "take a screenshot, act on the page, or ask the user to take over in the panel";
 
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
@@ -103,10 +105,17 @@ impl Tab {
             _ if is_slow(&vendor) => 22.0,
             _ => 27.0,
         };
-        let (x, y) = (place.x + f64::min(left, place.width / 2.0), place.y + place.height / 2.0);
-        // From beside it, whatever was last done there.
-        *self.pointer.lock() = Some((place.x + place.width + 90.0, f64::max(2.0, place.y - 70.0)));
-        self.approach(x, y).await?;
+        let off = || chance().mul_add(6.0, -3.0);
+        let (x, y) = (place.x + f64::min(left, place.width / 2.0) + off(), place.y + place.height / 2.0 + off());
+        // From beside it, slower as it arrives: a check ignores a click that no movement led to.
+        let from = (place.x + place.width + 90.0, f64::max(2.0, place.y - 70.0));
+        for step in 0..=STEPS {
+            let left = (1.0 - f64::from(step) / f64::from(STEPS)).powi(2);
+            let at = ((from.0 - x).mul_add(left, x), (from.1 - y).mul_add(left, y));
+            self.mouse("mouseMoved", at.0, at.1, json!({})).await?;
+            sleep(Duration::from_secs_f64(chance().mul_add(0.025, 0.015))).await;
+        }
+        *self.pointer.lock() = Some((x, y));
         let is_there =
             self.sees_check(false, Some((x, y))).await?.and_then(|check| check.r#box).is_some_and(|place| place.hit);
         if !is_there {
@@ -184,9 +193,6 @@ mod tests {
             assert!(told.starts_with(said), "{told}");
         }
         let check = Check { vendor: "Cloudflare".into(), kind: Kind::Auto, r#box: None };
-        assert_eq!(
-            super::said(&check, true, Box::Left, Duration::from_millis(3249)),
-            "passed a Cloudflare check in 3.2 s"
-        );
+        assert_eq!(said(&check, true, Box::Left, Duration::from_millis(3249)), "passed a Cloudflare check in 3.2 s");
     }
 }

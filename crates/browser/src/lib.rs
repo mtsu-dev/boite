@@ -27,7 +27,7 @@ mod wire;
 
 pub use act::act;
 pub use chrome::{Begun, Chrome, Progress, Told};
-pub use program::{VARIABLE, find};
+pub use program::{Named, VARIABLE, find};
 pub use record::Take;
 pub use screen::{Picture, Screen};
 pub use tab::{Page, Past, Tab};

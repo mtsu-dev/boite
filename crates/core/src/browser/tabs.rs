@@ -19,7 +19,7 @@ use std::{
 
 pub const TABS: usize = 8;
 /// Of every conversation together: each is a process that a computer has to hold.
-const ALL: usize = 24;
+pub const ALL: usize = 24;
 /// How long a tab is of the person who acts in it, after the last thing they did.
 pub const HOLD: Duration = Duration::from_secs(15);
 
@@ -107,6 +107,18 @@ impl Browsers {
 
     pub fn all_of(&self, thread: ThreadId) -> Vec<Held> {
         self.of.lock().get(&thread).map(|of| of.tabs.clone()).unwrap_or_default()
+    }
+
+    /// Removes the tabs that are gone with their browser, and says whose they were.
+    pub fn without_lost(&self) -> Vec<ThreadId> {
+        let mut of = self.of.lock();
+        let losing = of.iter_mut().filter_map(|(thread, of)| {
+            let is_lost = |held: &&Held| held.tab.page().lost.is_some();
+            let lost: Vec<_> = of.tabs.iter().filter(is_lost).map(|held| held.tab.clone()).collect();
+            lost.iter().for_each(|tab| of.remove(tab));
+            (!lost.is_empty()).then_some(*thread)
+        });
+        losing.collect()
     }
 
     /// The conversation a tab is of.

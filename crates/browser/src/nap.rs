@@ -1,7 +1,7 @@
 //! A tab that nobody uses sleeps: its timers and what it draws stop, and it takes no processor. It wakes for whoever
 //! needs it.
 
-use crate::tab::Tab;
+use crate::{go::MOVES_WITHIN, tab::Tab};
 use anyhow::Result;
 use serde_json::json;
 use std::time::Duration;
@@ -15,14 +15,21 @@ impl Tab {
     pub async fn wake(&self) -> Result<()> {
         self.uses.send_replace(Instant::now());
         let mut asleep = self.asleep.lock().await;
-        if self.page().crashed {
+        let (crashed, document) = {
+            let page = self.page();
+            (page.crashed, page.document)
+        };
+        if crashed {
             self.session.order("Page.reload", json!({})).await?;
-            self.page.send_modify(|page| page.crashed = false);
-        }
-        if *asleep {
+            // Until the page has its new process, nobody answers what is asked of it.
+            self.until(Instant::now() + MOVES_WITHIN, |page| page.document > document).await?;
+        } else if *asleep {
             self.session.order("Page.setWebLifecycleState", json!({ "state": "active" })).await?;
+        }
+        if crashed || *asleep {
             self.session.order("Emulation.setFocusEmulationEnabled", json!({ "enabled": true })).await?;
             *asleep = false;
+            self.page.send_modify(|page| page.crashed = false);
         }
         Ok(())
     }

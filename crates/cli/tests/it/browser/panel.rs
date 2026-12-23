@@ -127,7 +127,7 @@ async fn a_person_watches_a_tab_and_acts_in_it() {
 
     // The agent keeps its hands off a page that a person uses.
     let refused = act(&core, thread, json!({ "kind": "press", "key": "a" })).await.unwrap_err();
-    assert!(refused.contains("The user is using browser tab"), "{refused}");
+    assert!(refused.contains("the user is using browser tab"), "{refused}");
 
     panel.input(json!({ "kind": "viewport", "width": 500, "height": 700, "fit": true })).await;
     panel.until(|page| page.width == 500).await;
@@ -147,7 +147,7 @@ async fn a_person_watches_a_tab_and_acts_in_it() {
     panel.input(json!({ "kind": "navigate", "url": format!("{site}/second") })).await;
     panel.until(|page| page.title == "Second").await;
     let refused = panel.try_input(&old, json!({ "kind": "tap", "x": 0.1, "y": 0.1 })).await.unwrap_err();
-    assert!(refused.contains("page changed"), "{refused}");
+    assert!(refused.contains("before interacting"), "{refused}");
     act(&core, thread, json!({ "kind": "close", "manual": true })).await.unwrap();
     while Panel::next(&mut panel.socket).await.is_some() {}
     core.stop().await;

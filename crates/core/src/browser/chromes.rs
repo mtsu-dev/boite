@@ -3,7 +3,7 @@
 use super::{
     failed, profiles,
     queue::Running,
-    tabs::{Held, TABS},
+    tabs::{ALL, Held, TABS},
 };
 use crate::{
     App,
@@ -85,7 +85,9 @@ impl App {
     pub(super) async fn close(&'static self, thread: ThreadId, held: &Held) {
         self.keep_sign_ins(&held.profile).await;
         held.tab.close().await;
-        self.browsers.of.lock().get_mut(&thread).map(|of| of.remove(&held.tab));
+        if let Some(of) = self.browsers.of.lock().get_mut(&thread) {
+            of.remove(&held.tab);
+        }
         self.tabs_changed(thread, false);
     }
 
@@ -176,13 +178,18 @@ impl App {
         loop {
             tokio::select! {
                 told = heard.recv() => match told {
+                    Some(Told::Ended) | None => {
+                        for thread in self.browsers.without_lost() {
+                            self.tabs_changed(thread, false);
+                        }
+                        break;
+                    }
                     Some(told) => {
                         if matches!(told, Told::Changed(_)) {
                             keeps = keeps.min(Instant::now() + SIGNS_IN);
                         }
                         changed.extend(self.told(&profile, &chrome, told));
                     }
-                    None => break,
                 },
                 () = sleep_until(told + PACE), if !changed.is_empty() => {
                     for thread in std::mem::take(&mut changed) {
@@ -229,8 +236,9 @@ impl App {
             Told::Opened { by, tab } => {
                 let thread = self.browsers.owner(&by);
                 let mut of = self.browsers.of.lock();
+                let is_full = of.values().map(|of| of.tabs.len()).sum::<usize>() >= ALL;
                 let conversation = thread.and_then(|thread| of.get_mut(&thread));
-                match conversation.filter(|of| of.tabs.len() < TABS) {
+                match conversation.filter(|of| of.tabs.len() < TABS && !is_full) {
                     Some(conversation) => {
                         let family = conversation.tabs.iter().find(|held| held.tab.id == by.id);
                         let family = family.map(|held| held.family.clone());

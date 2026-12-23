@@ -1,7 +1,7 @@
 //! A browser with no window: starts it, keeps the tabs it opens, and hears what happens to them.
 
 use crate::{
-    program::{IDENTITY, Identity, address, flags, last_line},
+    program::{self, IDENTITY, Identity, address, flags, last_line},
     tab::Tab,
     wire::{Event, Session, Wire},
 };
@@ -41,6 +41,7 @@ pub enum Told {
     /// A page, or none that is known, downloads a file.
     Begun(Option<Arc<Tab>>, Begun),
     Moved(Progress),
+    /// It is gone, and so is every tab of it.
     Ended,
 }
 
@@ -106,6 +107,12 @@ struct Attached {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Named {
     pub target_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct About {
+    pub target_info: Target,
 }
 
 impl Chrome {
@@ -224,7 +231,7 @@ impl Chrome {
     }
 
     /// What it is called and its version, and whether it names who made it.
-    pub fn brand(&self) -> Option<(String, String, bool)> {
+    pub fn brand(&self) -> Option<program::Named> {
         self.identity.lock().as_ref()?.brand()
     }
 
@@ -234,7 +241,6 @@ impl Chrome {
 
     /// Lets it write its profile down, then ends it.
     pub async fn end(&self) {
-        self.told.send(Told::Ended).ok();
         let _ = timeout(ENDS_WITHIN, self.root.send("Browser.close", json!({}))).await;
         // The app goes on, with none of the views.
         let Some(driven) = &self.driven else { return self.let_go() };
@@ -256,14 +262,10 @@ impl Chrome {
     }
 
     fn hear(self: &Arc<Self>, event: &Event) -> Result<()> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct About {
-            target_info: Target,
-        }
         match event.name.as_str() {
             "Target.targetCreated" if self.is_hosted() => self.window(event.read::<About>()?.target_info),
-            "Target.attachedToTarget" => self.attached(event.read()?),
+            // Whoever enters a view of the app has its session from the answer.
+            "Target.attachedToTarget" if !self.is_hosted() => self.attached(event.read()?),
             "Target.detachedFromTarget" => {
                 #[derive(Deserialize)]
                 #[serde(rename_all = "camelCase")]

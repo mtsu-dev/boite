@@ -43,19 +43,36 @@ use api::{
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    task::{Context, Poll, Waker},
+};
 use tabs::Conversation;
 
 pub fn routes(routes: &mut Routes) {
-    routes.call::<Command, _>(command);
+    routes.call::<Command, _>(|ctx, asked| in_turn(command(ctx, asked)));
     routes.call::<Status, _>(status);
     routes.call::<OpenPage, _>(pages::open);
     routes.call::<ImportCookies, _>(profiles::import);
     routes.call::<PasskeyCancel, _>(passkeys::cancel);
     routes.call::<HostAttach, _>(host::attach);
     routes.call::<HostDetach, _>(host::detach);
-    routes.call::<HostReply, _>(host::reply);
+    routes.call::<HostReply, _>(|ctx, said| in_turn(host::reply(ctx, said)));
     viewers::routes(routes);
+}
+
+/// Does the work of a call until its first wait in the call's own turn, so that what a client says first counts first.
+/// The rest runs beside the calls after it.
+fn in_turn<T>(work: impl Future<Output = T>) -> impl Future<Output = T> {
+    let mut work = Box::pin(work);
+    let begun = work.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    async move {
+        match begun {
+            Poll::Ready(done) => done,
+            Poll::Pending => work.await,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -67,7 +84,7 @@ pub struct Browsers {
     tickets: Mutex<Vec<streams::Ticket>>,
     viewers: Mutex<viewers::Viewers>,
     /// What the program that started last says it is.
-    brand: Mutex<Option<(PathBuf, (String, String, bool))>>,
+    brand: Mutex<Option<(PathBuf, ::browser::Named)>>,
 }
 
 async fn status(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<Tabs> {
@@ -96,6 +113,9 @@ async fn run(Ctx { app, caller, client }: Ctx, asked: CommandParams) -> Result<R
     limits::check(&action)?;
     if !tab_id.as_deref().is_none_or(limits::is_tab) {
         refuse!("browser tabId must come from browser status or open");
+    }
+    if matches!(action, Action::ProfileSwitch { .. }) && caller != Caller::Owner {
+        return Err(Error::Unauthorized("changing an open browser tab\u{2019}s profile is for the owner only".into()));
     }
     // Only a person has the word of a person.
     if let (Action::Close { manual } | Action::Open { manual, .. }, Caller::Agent(_)) = (&mut action, caller) {

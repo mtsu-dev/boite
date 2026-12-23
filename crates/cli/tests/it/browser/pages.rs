@@ -45,6 +45,18 @@ const NAPS: &str = r#"<!doctype html><title>Up</title><script>
   document.addEventListener('resume', () => document.title = 'Awake');
 </script>"#;
 
+/// A passkey of its own account, to make and to sign in with.
+const DOOR: &str = r#"<!doctype html><title>Door</title>
+<button onclick="ask('create', { ...asked, rp: { name: 'Shop' }, user: { id: Uint8Array.of(7), name: 'ada', displayName: 'Ada' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }] })">Register</button>
+<button onclick="ask('get', asked)">Sign in</button><p id="said"></p>
+<script>
+  const asked = { challenge: new Uint8Array(32) };
+  async function ask(what, publicKey) {
+    said.textContent = 'asked';
+    said.textContent = await navigator.credentials[what]({ publicKey }).then(({ id }) => id, ({ name }) => name);
+  }
+</script>"#;
+
 pub const NOTES: &str = "#!/bin/sh\necho hello\n";
 
 /// Serves the pages of a test, and gives their address.
@@ -82,6 +94,7 @@ fn answer(mut stream: TcpStream) -> Option<()> {
         "/second" => ("200 OK", "text/html", b"<title>Second</title><h1>Second</h1>".to_vec()),
         "/around" => ("200 OK", "text/html", AROUND.into()),
         "/inside" => ("200 OK", "text/html", INSIDE.into()),
+        "/door" => ("200 OK", "text/html", DOOR.into()),
         "/naps" => ("200 OK", "text/html", NAPS.into()),
         "/notes" => ("200 OK", "text/plain\r\nContent-Disposition: attachment; filename=\"notes.txt\"", NOTES.into()),
         "/client" => {

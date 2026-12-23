@@ -63,10 +63,11 @@ const page = {
   tabs: () => value('tabs', 'status').then(told => told.tabs),
   tab: id => step(`tab ${id}`, { action: { kind: 'activate' }, tab: id }).then(() => {}),
   fetch: async (url, init = {}) => {
+    const label = `fetch ${(init.method ?? 'GET').toUpperCase()} ${String(url).split(/[?#]/)[0]}`, id = steps + 1;
+    const refuse = why => { throw new StepError(`step ${id}, ${label}`, why); };
     if (init.body !== undefined && typeof init.body !== 'string') refuse('page.fetch takes a string body: JSON.stringify(value) for JSON');
     const expression = `(${FETCH})(${JSON.stringify(String(url))}, ${JSON.stringify(init)}, 2000000)`;
     if (expression.length > SENT) refuse(`page.fetch sends at most ${SENT} characters of address, headers and body, this one ${expression.length}: build a longer body in the page and send it from page.eval`);
-    const label = `fetch ${(init.method ?? 'GET').toUpperCase()} ${String(url).split(/[?#]/)[0]}`, id = steps + 1;
     const answer = await value(label, 'evaluate', { expression });
     if (answer?.url) tell({ to: 'site', text: answer.url });
     const why = answer?.text ?? (answer?.json === undefined ? '' : shown(answer.json));

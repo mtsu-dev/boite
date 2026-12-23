@@ -51,9 +51,11 @@ pub struct Identity {
     pub metadata: Value,
 }
 
+/// What a browser is called, its version, and whether it names who made it.
+pub type Named = (String, String, bool);
+
 impl Identity {
-    /// What the browser is called and its version, and whether it names who made it.
-    pub fn brand(&self) -> Option<(String, String, bool)> {
+    pub fn brand(&self) -> Option<Named> {
         #[derive(Clone, Deserialize)]
         struct Brand {
             brand: String,

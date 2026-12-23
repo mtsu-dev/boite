@@ -262,7 +262,7 @@
     ticked: target => ticked(find(target)),
     focus: target => find(target).focus(),
     view: () => ({ x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, scale: 1 / devicePixelRatio }),
-    reveal: (target, block = 'center') => find(target).scrollIntoView({ block, inline: block, behavior: 'instant' }),
+    reveal: (target, block = 'center') => void find(target).scrollIntoView({ block, inline: block, behavior: 'instant' }),
     scroll: (x, y, target) => { (target ? find(target) : window).scrollBy({ left: x, top: y, behavior: 'instant' }); return { x: Math.round(scrollX), y: Math.round(scrollY) }; },
     get: (what, target, attribute) => {
       if (what === 'title') return document.title;
