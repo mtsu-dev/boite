@@ -2,7 +2,7 @@
 
 use crate::{
     brain,
-    core::{Core, Folder, sh, words},
+    core::{Core, Folder, sh, soon, words},
     mochis::{back_later, born, count, missed, routine, snapshot, until, woken},
     team::alone,
 };
@@ -15,6 +15,7 @@ use api::{
     threads::Thread,
     turns::{Finished, Operation},
 };
+use client::Client;
 use serde_json::{Value, json};
 use std::fs;
 
@@ -105,6 +106,40 @@ async fn a_routine_apart_tells_its_mochi_only_what_is_new() {
         began.turn_id
             != snapshot(&core).await.routines.iter().find(|one| one.id == tray.id).unwrap().last_turn_id.unwrap()
     );
+    core.stop().await;
+}
+
+/// One over the memory reads what others wrote, and has to call nothing: whoever has its token gets in no more than a
+/// stranger.
+#[tokio::test]
+async fn the_token_of_a_pass_that_only_answers_opens_nothing() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, _) = born(&mut core, &folder, "Pixel").await;
+    let look = script(&folder, "printenv BOITE_AGENT_TOKEN > said; mv said token");
+    let look = apart(&core, id, &look).await;
+    core.ask::<Run>(run(&look, "one")).await;
+    let thread = snapshot(&core).await.status.remove(0).passes.remove(0).thread_id;
+    let path = folder.path().join("token");
+    soon("a token", async || path.exists()).await;
+    let token = fs::read_to_string(path).unwrap().trim().to_string();
+    let gets_in = async || Client::connect(&core.url, &token, "boite").await.is_ok();
+    assert!(gets_in().await, "a routine looks around");
+
+    // The same one, for another purpose.
+    let becomes = |purpose: Value| {
+        let sql = "UPDATE passes SET data = json_set(data, '$.purpose', json(?1)) WHERE id = ?2";
+        assert_eq!(folder.journal().execute(sql, [purpose.to_string(), thread.to_string()]).unwrap(), 1);
+    };
+    for purpose in [json!({ "Memory": { "said": [], "first": null } }), json!({ "Tidy": { "said": [], "until": 0 } })] {
+        becomes(purpose.clone());
+        assert!(!gets_in().await, "{purpose}");
+    }
+    becomes(json!({ "Routine": look.id }));
+    assert!(gets_in().await);
+    go(&folder);
+    until(&mut core, |shown| shown.status[0].passes.is_empty()).await;
+    assert!(Client::connect(&core.url, &token, "boite").await.is_err(), "its conversation is put away");
     core.stop().await;
 }
 

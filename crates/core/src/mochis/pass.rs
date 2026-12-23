@@ -1,9 +1,9 @@
 //! A pass: work for a mochi in a conversation beside its own, that nobody watches.
 //!
 //! It is a child, like those of a [`team`](crate::team), with a purpose. It has nobody to ask, it may
-//! [read](refuse_call) and not act, its time is bounded, and what it says at its end comes back here, once. Then its
-//! conversation is put away. What it changed in the folder of its mochi is [put back](put_back): only the core writes
-//! there for it.
+//! [read](refuse_call) and not act, or [call nothing](is_sealed) where it only answers. Its time is bounded, and what it
+//! says at its end comes back here, once. Then its conversation is put away. What it changed in the folder of its mochi
+//! is [put back](put_back): only the core writes there for it.
 
 use super::{
     Mochi, apart,
@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     context,
-    error::{Error, Result, refuse},
+    error::{Result, refuse},
     messages,
     providers::models,
     store::{Db, Row, Tx},
@@ -180,6 +180,11 @@ pub fn runs(db: &Db, thread: ThreadId) -> Result<bool> {
     Ok(db.find::<Pass>(thread)?.is_some())
 }
 
+/// Whether one runs in a conversation that is a question and its answer: its token opens nothing.
+pub fn is_sealed(db: &Db, thread: ThreadId) -> Result<bool> {
+    Ok(db.find::<Pass>(thread)?.is_some_and(|pass| !pass.purpose.acts()))
+}
+
 /// Whether one runs that writes the memory of a mochi.
 pub fn writes(db: &Db, mochi: MochiId) -> Result<bool> {
     Ok(of(db, mochi)?.iter().any(|pass| matches!(pass.purpose, Purpose::Memory { .. } | Purpose::Tidy { .. })))
@@ -201,7 +206,7 @@ pub fn reader(db: &Db, thread: ThreadId) -> Result<ThreadId> {
     }
 }
 
-/// What the agent of one may call: it looks and does not act.
+/// What the agent of a routine may call: it looks and does not act.
 const READS: &[&str] = &[
     "agents.snapshot",
     "agents.brain.get",
@@ -231,12 +236,7 @@ const READS: &[&str] = &[
 ];
 
 pub fn refuse_call(db: &Db, from: ThreadId, method: &str) -> Result<()> {
-    let Some(pass) = db.find::<Pass>(from)? else { return Ok(()) };
-    // It reads what anybody on earth may write to its mochi.
-    if matches!(pass.purpose, Purpose::Sort { .. }) {
-        return Err(Error::Unauthorized(format!("{method} is refused: who sorts a mail calls nothing and answers")));
-    }
-    if READS.contains(&method) {
+    if !runs(db, from)? || READS.contains(&method) {
         return Ok(());
     }
     let instead = match method {

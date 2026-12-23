@@ -83,7 +83,7 @@ async fn what_nobody_asked_for_waits_while_a_mochi_may_not_begin() {
     assert_eq!(core.held(own).await, [line], "it is said once");
     assert_eq!(core.row(own).await.status, ThreadStatus::Idle);
     core.pause_all(false).await;
-    let (_, told) = woken(&mut core, own, Operation::Delegation).await;
+    let (_, told) = woken(&mut core, own, Operation::Coordination).await;
     assert!(told.contains("one") && told.contains("two"), "{told}");
 
     // The budget holds it too, and neither its person nor what that person starts.
@@ -97,7 +97,7 @@ async fn what_nobody_asked_for_waits_while_a_mochi_may_not_begin() {
     core.event("door", "it opened").await;
     assert_eq!(count(&folder, WAITING), 1);
     core.budget(id, Value::Null).await;
-    let (_, told) = woken(&mut core, own, Operation::Delegation).await;
+    let (_, told) = woken(&mut core, own, Operation::Coordination).await;
     assert!(told.contains("three"), "{told}");
     let (_, told) = woken(&mut core, own, Operation::Event).await;
     assert!(told.contains("it opened"), "{told}");
@@ -171,6 +171,8 @@ async fn what_its_person_takes_back_stops_at_once() {
     let why = core.refused::<Start>(json!({ "threadId": own, "prompt": "/say Still there." })).await.message;
     assert!(why.contains("access was withdrawn from this mochi"), "{why}");
     grants(&core, json!([id])).await;
+    let (_, told) = woken(&mut core, own, Operation::Delegation).await;
+    assert!(told.contains(&child.to_string()), "it hears of what stopped once it may run: {told}");
     assert_eq!(core.answer(own, "/say Still there.").await, "Still there.");
 
     // It reads what it is, not what its person lets the others have.
@@ -236,7 +238,7 @@ async fn what_it_runs_on_stays_once_its_agent_lists_it_no_more() {
     let (id, _) = born(&mut core, &folder, "Pixel").await;
     let asked = core.settings(id, |config| config["subagents"]["profiles"] = config["allowedRoutes"].clone()).await;
     core.ask::<Configure>(asked).await;
-    let gone = ["mochis", "documents"]
+    let gone = ["mochis", "documents", "threads"]
         .map(|table| format!("UPDATE {table} SET data = replace(data, '\"model\":\"echo\"', '\"model\":\"old\"');"));
     let core = back_later(core, &folder, &gone.concat()).await;
 

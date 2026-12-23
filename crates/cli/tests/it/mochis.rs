@@ -208,10 +208,10 @@ async fn a_wake_that_fails_is_told_again_later() {
     let mut core = back_later(core, &folder, &missed(&due)).await;
     until(&mut core, |snapshot| of(snapshot).last_outcome == Some(Outcome::Error)).await;
     let waits = "SELECT count(*) FROM facts JOIN timers ON what LIKE '%Facts%' WHERE turn IS NULL AND tries = 1";
-    assert_eq!(count(&folder, waits), 1);
+    assert_eq!(count(&folder, waits), 0, "it goes on by itself first, with what it has to tell");
 
-    // It would go on by itself first.
     assert!(core.ask::<api::turns::CancelRetry>(json!({ "threadId": thread })).await.cancelled);
+    assert_eq!(count(&folder, waits), 1);
     let mut core =
         back_later(core, &folder, "UPDATE facts SET at = 0; UPDATE timers SET at = 0 WHERE what LIKE '%Facts%'").await;
     until(&mut core, |snapshot| snapshot.status[0].today.wakes == 2).await;
