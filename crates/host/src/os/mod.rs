@@ -10,6 +10,10 @@ mod linux;
 mod macos;
 #[cfg(not(target_os = "linux"))]
 pub mod mouse;
+#[cfg(any(windows, test))]
+mod orphans;
+#[cfg(any(windows, test))]
+mod quiet;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -22,7 +26,10 @@ pub use windows::*;
 
 pub mod sherpa;
 
-use crate::frame::{Exit, Process};
+use crate::{
+    frame::{Exit, Process},
+    server::Counts,
+};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     io,
@@ -137,11 +144,18 @@ pub struct Usage {
     pub memory: u64,
 }
 
+/// What a group read and wrote on the disks and over the network, or `None` where the system does not say.
+#[derive(Clone, Debug, Default)]
+pub struct Moved {
+    pub disk: Option<Counts>,
+    pub network: Option<Counts>,
+}
+
 impl Group {
     /// Ends one of its processes and what that one started. Another that has its number by now stays.
     pub fn end_one(&self, pid: u32, since: u64) {
-        let all = self.inside(&Table::read());
-        let is_it = |process: &Process| process.pid == pid && process.since == since && process.ended.is_none();
+        let all = self.running();
+        let is_it = |process: &Process| process.pid == pid && process.since == since;
         let mut doomed: Vec<_> = all.iter().filter(|process| is_it(process)).map(|process| process.pid).collect();
         let mut seen = 0;
         while let Some(parent) = doomed.get(seen).copied() {
@@ -154,11 +168,10 @@ impl Group {
     }
 }
 
-/// Starts a child that speaks through pipes. `memory` is the most its group may use.
-pub fn spawn(mut command: Command, memory: Option<u64>) -> io::Result<Started> {
+/// Starts a child that speaks through pipes, as the agent of somebody or as anything else.
+pub fn spawn(mut command: Command, agent: Option<(&Keeper, &str)>) -> io::Result<Started> {
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let (mut child, group) = Group::spawn(&mut command)?;
-    group.limit(memory);
+    let (mut child, group) = Group::spawn(&mut command, agent)?;
     Ok(Started {
         pid: child.id().unwrap_or_default(),
         group,

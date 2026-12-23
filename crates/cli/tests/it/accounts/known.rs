@@ -33,8 +33,7 @@ fn write(folder: &str, name: &str, what: &Value) {
 }
 
 async fn claude(folder: &Folder) -> Core {
-    let program = folder.path().join("claude");
-    script(&program, CLAUDE);
+    let program = script(&folder.path().join("claude"), CLAUDE);
     let profile = json!({
         "executable": [{ "kind": "file", "value": program }], "isolation": { "HERMES_HOME": "{isolationDir}" },
     });

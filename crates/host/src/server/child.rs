@@ -1,9 +1,9 @@
 //! One child of the host: what it wrote that the core has not saved, and what it uses.
 
-use super::Event;
+use super::{Event, traffic::Watched};
 use crate::{
-    frame::{Load, Status},
-    os::{Group, Screen, Usage},
+    frame::{Load, Status, Traffic},
+    os::{Group, Moved, Screen, Usage},
 };
 use bytes::Bytes;
 use std::{
@@ -23,11 +23,15 @@ const MOMENT: Duration = Duration::from_millis(400);
 pub struct Child {
     pub status: Status,
     pub group: Arc<Group>,
+    /// It is held to the bounds of agents.
+    pub is_agent: bool,
     pub screen: Option<Screen>,
     pub since: SystemTime,
     pub load: Load,
     /// When it was measured, and how long it had kept a processor by then.
     pub measured: (Instant, Duration),
+    pub disk: Watched,
+    pub network: Watched,
     pub input: Option<mpsc::UnboundedSender<Bytes>>,
     /// What it wrote and the core has not acknowledged, oldest first.
     pub unread: VecDeque<Bytes>,
@@ -54,6 +58,12 @@ impl Child {
             self.measured = (now, busy);
         }
         self.load
+    }
+
+    /// What it was seen to move on the disks and over the network.
+    pub fn traffic(&mut self, moved: Moved) -> [Option<Traffic>; 2] {
+        let now = Instant::now();
+        [self.disk.take(moved.disk, now), self.network.take(moved.network, now)]
     }
 
     pub fn write(&mut self, at: u64, bytes: Bytes) {
@@ -115,5 +125,27 @@ pub async fn feed(mut pipe: impl AsyncWrite + Unpin, mut pending: mpsc::Unbounde
         if pipe.write_all(&bytes).await.is_err() || pipe.flush().await.is_err() {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A program that says what is wrong without an end waits once nobody takes it, and holds no memory of the host.
+    #[tokio::test]
+    async fn errors_that_nobody_takes_stay_with_the_child() {
+        let (events, mut inbox) = mpsc::channel(1000);
+        let room = Arc::new(Semaphore::new(1 << 20));
+        tokio::spawn(follow(tokio::io::repeat(b'x'), events, room.clone(), |bytes, room| {
+            Event::Errors(1, bytes, room)
+        }));
+        let mut held = vec![];
+        for _ in 0..16 {
+            held.extend(inbox.recv().await);
+        }
+        assert_eq!((room.available_permits(), inbox.try_recv().is_err()), (0, true));
+        held.pop();
+        assert!(inbox.recv().await.is_some(), "it goes on where there is room");
     }
 }

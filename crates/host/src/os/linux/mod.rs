@@ -9,14 +9,18 @@ pub mod machine;
 pub mod mouse;
 mod network;
 mod sandbox;
+mod service;
+mod traffic;
 mod tree;
 pub mod view;
-pub mod work;
+mod work;
 
 pub use changes::Changes;
 pub use fence::fence;
 pub use network::adapters;
 pub use sandbox::Walls;
+pub use service::apart;
+pub use traffic::traffic;
 pub use tree::Tree;
 
 use super::{Process as Shown, unix::family::Process};
@@ -31,7 +35,10 @@ use tokio::signal::unix::{SignalKind, signal};
 
 /// How the core hears of the processes of an agent, in the words of the contract and in ours.
 pub const FOLLOWS: (&str, &str, &str) =
-    ("poll", "port-failed", "every process of an agent, when the core looks: one between two looks is missed");
+    ("poll", "port-failed", "every process of an agent, at each look: to hear of the shortest too is Windows-only");
+
+/// What counts the bytes of the disks and of the network for an agent, in the words of the contract.
+pub const METERS: [&str; 2] = ["linux-proc-io", "linux-tcp-info"];
 
 /// What holds the machine back from its sleep, the first that is allowed to. To hold back only what follows idleness
 /// is allowed to anybody, but it also keeps the screen from locking.
@@ -61,6 +68,9 @@ pub fn share_memory() {
         unsafe { mallopt(M_ARENA_MAX, 2) };
     }
 }
+
+/// What a machine that names no language is taken for.
+pub const LANGUAGE: &str = "C.UTF-8";
 
 /// The folder of a person's documents, where the desktop says that it is elsewhere than in `~/Documents`.
 pub fn documents() -> Option<PathBuf> {

@@ -146,7 +146,7 @@ impl<'a> Search<'a> {
     pub fn find(&self, profile: &Profile, places: &Places) -> Found {
         let detect = &profile.detect;
         if detect.command.as_deref().is_some_and(|name| profile.locate(name).is_err())
-            || detect.file.as_deref().is_some_and(|file| self.file(file, places).is_none())
+            || detect.file.as_deref().is_some_and(|file| self.file(profile, file, places).is_none())
         {
             return Found::default();
         }
@@ -174,44 +174,55 @@ impl<'a> Search<'a> {
     fn look(&self, profile: &Profile, place: &Place, places: &Places) -> Option<Program> {
         let path = match place.kind {
             Kind::Path => profile.locate(&place.value).ok()?,
-            Kind::File => self.file(&place.value, places)?,
-            Kind::Npm => return self.package(&place.value),
+            Kind::File => self.file(profile, &place.value, places)?,
+            Kind::Npm => return self.package(profile, &place.value),
         };
         let folders = env::var_os("PATH").map(|folders| env::split_paths(&folders).collect::<Vec<_>>());
         let is_none = stands_for_none(&path, Path::new(SHIM), &folders.unwrap_or_default());
         (!is_none).then(|| Program { path: path.to_string_lossy().into_owned(), script: None })
     }
 
-    fn file(&self, value: &str, places: &Places) -> Option<PathBuf> {
+    /// The folders of packages, first the one beside what `PATH` has of this agent, whatever put it there.
+    fn packages(&self, profile: &Profile) -> impl Iterator<Item = PathBuf> {
+        let names = profile.executable.iter().filter_map(|place| match place.kind {
+            Kind::Path => Some(place.value.as_str()),
+            Kind::Npm => place.value.split_once('#').map(|(_, name)| name),
+            Kind::File => None,
+        });
+        names.filter_map(beside).flatten().chain(self.packages.iter().cloned())
+    }
+
+    fn file(&self, profile: &Profile, value: &str, places: &Places) -> Option<PathBuf> {
         let is_there = |path: &PathBuf| path.is_file();
         let Some(inside) = value.strip_prefix("{npmRoot}/") else {
             return places.fill(value).map(PathBuf::from).filter(is_there);
         };
-        self.packages.iter().map(|folder| folder.join(inside)).find(is_there)
+        self.packages(profile).map(|folder| folder.join(inside)).find(is_there)
     }
 
     /// `package#program`, as its `package.json` says where the program is.
-    fn package(&self, value: &str) -> Option<Program> {
-        let (package, name) = value.split_once('#').map_or((value, None), |(package, name)| (package, Some(name)));
-        self.packages.iter().find_map(|packages| {
+    fn package(&self, profile: &Profile, value: &str) -> Option<Program> {
+        let (package, name) = value.split_once('#').unwrap_or((value, ""));
+        self.packages(profile).find_map(|packages| {
             let folder = packages.join(package);
             let about: Value = serde_json::from_slice(&fs::read(folder.join("package.json")).ok()?).ok()?;
-            let script = match (&about["bin"], name) {
-                (Value::Object(all), Some(name)) => all.get(name)?.as_str()?,
-                (Value::Object(all), None) => all.values().next()?.as_str()?,
-                (one, _) => one.as_str()?,
+            let script = match &about["bin"] {
+                Value::Object(all) if name.is_empty() => all.values().next()?,
+                Value::Object(all) => all.get(name)?,
+                one => one,
             };
-            // Whatever a package says of itself, only what is in it is started.
-            let script = script.trim_start_matches("./");
-            let is_inside = Path::new(script).components().all(|part| matches!(part, Component::Normal(_)));
-            if about["name"] != *package || !is_inside {
+            let script = Path::new(script.as_str()?.trim_start_matches("./"));
+            // A package may not have Boite run what is outside of it.
+            let is_inside = script.components().all(|part| matches!(part, Component::Normal(_)));
+            if !is_inside || about["name"] != package {
                 return None;
             }
             let script = folder.join(script);
             // The Node that the package was installed with, before any other.
             let own = [packages.join("../../bin/node"), packages.join("../node.exe")];
-            let node = own.into_iter().find(|node| node.is_file()).or_else(|| host::locate("node"));
-            let node = node.or_else(|| host::locate("bun"))?;
+            let is_there = |node: &PathBuf| node.is_file();
+            let node = own.into_iter().find(is_there).or_else(|| host::locate("node"));
+            let node = node.or_else(|| usual_nodes().find(is_there)).or_else(|| host::locate("bun"))?;
             let text = |path: PathBuf| path.to_string_lossy().into_owned();
             script.is_file().then(|| Program { path: text(node), script: Some(text(script)) })
         })
@@ -232,10 +243,6 @@ fn packages() -> Vec<PathBuf> {
     let var = |name| env::var_os(name).map(PathBuf::from);
     let home = env::home_dir().unwrap_or_default();
     let prefix = var("npm_config_prefix").or_else(|| var("NPM_CONFIG_PREFIX"));
-    let beside = ["npm", "node"].into_iter().filter_map(|name| {
-        let folder = host::real(host::locate(name)?).ok()?.parent()?.to_path_buf();
-        Some([folder.join("node_modules"), folder.join("../lib/node_modules")])
-    });
     let pnpm = [
         var("PNPM_HOME"),
         Some(home.join(".local/share/pnpm")),
@@ -246,13 +253,26 @@ fn packages() -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> =
         prefix.iter().flat_map(|npm| [npm.join("lib/node_modules"), npm.join("node_modules")]).collect();
     all.extend(var("APPDATA").map(|folder| folder.join("npm/node_modules")));
-    all.extend(beside.flatten());
+    all.extend(["npm", "node"].into_iter().filter_map(beside).flatten());
     all.extend(pnpm.into_iter().flatten().map(|pnpm| pnpm.join("global/5/node_modules")));
     all.push(bun.join("install/global/node_modules"));
     all.push(home.join(".npm-global/lib/node_modules"));
     all.extend(["/usr/local", "/opt/homebrew", "/usr"].map(|prefix| Path::new(prefix).join("lib/node_modules")));
     all.retain(|folder| folder.is_dir());
     all
+}
+
+/// Where Node is on most machines, for whoever starts Boite without the `PATH` of a shell.
+fn usual_nodes() -> impl Iterator<Item = PathBuf> {
+    let programs = env::var_os("ProgramFiles").map(|programs| Path::new(&programs).join("nodejs/node.exe"));
+    let unix = ["/usr/local/bin/node", "/opt/homebrew/bin/node", "/usr/bin/node"].map(PathBuf::from);
+    programs.into_iter().chain(unix)
+}
+
+/// Where the packages are, on Windows and elsewhere, of what installed the program that `PATH` has by this name.
+fn beside(name: &str) -> Option<[PathBuf; 2]> {
+    let folder = host::real(host::locate(name)?).ok()?.parent()?.to_path_buf();
+    Some([folder.join("node_modules"), folder.join("../lib/node_modules")])
 }
 
 /// npm gives every file it installs one and the same date, so the day it came here counts too. An update leaves a wrapper
@@ -362,7 +382,7 @@ mod tests {
         put("empty", json!({ "name": "empty", "bin": "gone.js" }));
         let versions = Versions::default();
         let search = Search { packages: vec![packages.clone()], ..Search::new(&versions) };
-        let script = |value: &str| search.package(value).and_then(|program| program.script);
+        let script = |value: &str| search.package(&Profile::default(), value).and_then(|program| program.script);
         let at = |package: &str| Some(packages.join(package).join("cli.js").to_string_lossy().into_owned());
         for value in ["one", "one#one"] {
             assert_eq!(script(value), at("one"), "one bin has no name to look for");

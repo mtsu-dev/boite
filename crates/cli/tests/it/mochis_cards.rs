@@ -260,7 +260,7 @@ async fn its_person_gives_it_work_accounts_a_folder_and_a_face() {
 
     let who = Who { agent_id: Some(id), thread_id: None };
     let before = core.call::<GetBrain>(who).await.path;
-    let brains = folder.path().join("brains");
+    let brains = host::real(folder.path()).unwrap().join("brains");
     let root = core.ask::<SetRoot>(json!({ "path": brains })).await;
     let after = core.call::<GetBrain>(who).await.path;
     assert!(root.custom && after.starts_with(brains.to_str().unwrap()), "{after}");

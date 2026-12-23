@@ -12,11 +12,11 @@ use api::{
     messages::Part,
     panel::{Open, OpenParams, Shown, Surface},
 };
-use std::env;
+use std::path;
 
 /// A path as the core reads it: the terminal may have moved since the conversation began.
 pub fn from_here(path: &str) -> Result<String> {
-    Ok(env::current_dir()?.join(path).to_string_lossy().into_owned())
+    Ok(path::absolute(path)?.to_string_lossy().into_owned())
 }
 
 pub async fn reveal(boite: &Boite, surface: Surface) -> Result<Shown> {

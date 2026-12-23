@@ -7,7 +7,7 @@ pub mod experiments;
 pub mod there;
 
 use crate::{
-    browser, contacts, desktop,
+    bounds, browser, contacts, desktop,
     error::{Error, Result, refuse},
     gateway, guide,
     logs::story,
@@ -216,10 +216,14 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
         updates::chosen(tx);
     }
     tx.emit(&Updated(settings.clone()));
+    let wanted = settings.clone();
+    tx.then(move |app| {
+        app.reach.asked.notify_one();
+        bounds::chosen(app, &wanted);
+    });
     if let (Value::Object(before), Value::Object(now)) = (json!(before), json!(settings)) {
         tx.then(move |_| story::settings_changed(&before, &now));
     }
-    tx.then(|app| app.reach.asked.notify_one());
     if settings.contacts != before.contacts {
         contacts::catch_up(tx)?;
         tx.then(contacts::switched);

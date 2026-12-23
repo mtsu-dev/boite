@@ -124,20 +124,27 @@ pub struct MachineSnapshot {
     pub os_label: Option<String>,
     pub cpu: Processor,
     pub memory: MachineMemory,
-    /// Null: nothing on this system tells of them.
-    pub gpus: Option<Vec<Gpu>>,
-    /// Null: no driver tells what the agents use of them.
-    pub agent_gpu: Option<Empty>,
+    /// Null where nothing reads them.
+    pub gpus: Option<Vec<MachineGpu>>,
+    /// How much of the busiest part of a card each agent takes, where the system says.
+    pub agent_gpu: Option<Vec<AgentGpu>>,
     pub volumes: Vec<Volume>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Gpu {
+pub struct MachineGpu {
     pub name: String,
     pub percent: Option<f64>,
     pub memory_used_bytes: Option<u64>,
     pub memory_total_bytes: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentGpu {
+    pub thread_id: ThreadId,
+    pub percent: f64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

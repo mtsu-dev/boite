@@ -61,6 +61,7 @@ use std::{
     io::{self, Write},
     net::IpAddr,
     path::{Path, PathBuf},
+    process,
     time::Duration,
 };
 use strangers::Strangers;
@@ -194,6 +195,11 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
     let here = Listening::open(server, listener, Door::Everybody);
     tokio::spawn(reach::follow(server, host.is_some()));
     let ending = server.ended().await;
+    // Whoever asks twice does not want to wait.
+    tokio::spawn(async {
+        host::told_to_end().await;
+        process::exit(1);
+    });
     close(app, ending, here).await;
     Ok(ending)
 }
@@ -231,7 +237,7 @@ impl Server {
         let mut ending = self.app.ending.subscribe();
         tokio::select! {
             Ok(ending) = ending.wait_for(Option::is_some) => ending.unwrap_or(Ending::All),
-            () = told_to_end() => Ending::Core,
+            is_wish = host::told_to_end() => if is_wish { Ending::All } else { Ending::Core },
         }
     }
 
@@ -440,19 +446,4 @@ impl Server {
         let is_quiet = self.app.read(|view| Ok(turns::is_quiet(view)? && turns::schedule(view)?.queued.is_empty()));
         !is_quiet.unwrap_or(false)
     }
-}
-
-/// The system asks the core to end. The agents stay for the next one: this is how a service restarts.
-async fn told_to_end() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        let mut end = signal(SignalKind::terminate()).expect("signals can be heard");
-        tokio::select! {
-            _ = end.recv() => {}
-            _ = tokio::signal::ctrl_c() => {}
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = tokio::signal::ctrl_c().await;
 }

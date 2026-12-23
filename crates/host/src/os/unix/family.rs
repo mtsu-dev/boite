@@ -111,6 +111,10 @@ impl Family {
         }
     }
 
+    pub fn pids(&self, table: &Table) -> Vec<Pid> {
+        self.members(table).into_iter().map(|process| process.pid).collect()
+    }
+
     pub fn inside(&self, table: &Table) -> Vec<Shown> {
         self.members(table).into_iter().filter_map(shown).collect()
     }

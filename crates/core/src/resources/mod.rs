@@ -1,6 +1,5 @@
 //! What agents cost. The host measures, and only when somebody asks or watches an agent work.
 
-mod bytes;
 mod machine;
 
 use crate::{
@@ -23,19 +22,28 @@ use api::{
     },
     threads::{Load, LoadChanged, Thread, ThreadStatus},
 };
-use host::{ChildId, Measure, Process, machine::moved};
+use host::{ChildId, METERS, Measure, Process, Traffic};
+use parking_lot::Mutex;
 use std::{
     cmp::Reverse,
     collections::HashMap,
     mem::replace,
     time::{Duration, Instant},
 };
-use tokio::{task::spawn_blocking, time::sleep};
+use tokio::time::sleep;
 
 /// How often the agents at work are looked at while somebody is there to see it.
 const PACE: Duration = Duration::from_secs(1);
 /// And while nobody is: often enough for the memory, which they can fill all the same.
 const UNSEEN: Duration = Duration::from_secs(5);
+/// How long what is read and written is counted after somebody asked for it.
+const WATCHED: Duration = Duration::from_secs(6);
+const NO_DISK: &str = "No current per-agent storage sample";
+const NO_NETWORK: &str = "No current per-agent network sample";
+const DISK: &str =
+    "Observed task storage reads and page-dirtying writes; short-lived tasks and final exits may be missed";
+const NETWORK: &str = "Observed TCP payload, including loopback, on uniquely owned sockets; UDP, short connections and \
+                       protocol overhead are excluded";
 /// What is measured is known. An agent of which nothing is, is not listed.
 const KNOWN: Known = Known { cpu: true, memory: true };
 
@@ -43,7 +51,18 @@ const KNOWN: Known = Known { cpu: true, memory: true };
 #[derive(Default)]
 pub struct Watched {
     machine: machine::Reading,
-    bytes: bytes::Counted,
+    until: Mutex<Option<Instant>>,
+}
+
+impl Watched {
+    /// Whether what is read and written is counted now, for whoever asks or for another client.
+    fn counts(&self, asked: bool) -> bool {
+        let (mut until, now) = (self.until.lock(), Instant::now());
+        if asked {
+            *until = Some(now + WATCHED);
+        }
+        until.is_some_and(|until| now < until)
+    }
 }
 
 pub fn routes(routes: &mut Routes) {
@@ -52,12 +71,14 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Machine, _>(|ctx, _| machine::snapshot(ctx.app));
     routes.call::<Memory, _>(|ctx, _| memory(ctx.app));
     routes.call::<KillTree, _>(|Ctx { app, .. }, asked| async move {
-        let is_asked = |agent: &Agent| agent.thread.as_ref().is_some_and(|thread| thread.id == asked.thread_id);
-        let agent = agents(app, false).await?.into_iter().find(is_asked);
-        // The turn it works on ends with it, as when an agent ends by itself.
-        agent.as_ref().inspect(|agent| app.host.kill(agent.measure.child, Duration::ZERO));
-        // One that just started was not counted yet, and is there all the same.
-        Ok(KillTreeAnswer { killed: agent.map_or(0, |agent| agent.measure.load.processes.max(1)) })
+        let Some(run) = app.read(|view| view.find::<Run>(asked.thread_id))? else {
+            return Ok(KillTreeAnswer { killed: 0 });
+        };
+        let measures = app.host.measure(vec![]).await;
+        // One that is only starting is not measured yet. The turn it works on ends with it, as when it ends by itself.
+        app.host.kill(run.child, Duration::ZERO);
+        let killed = measures.iter().find(|measure| measure.child == run.child).map_or(1, |it| it.load.processes);
+        Ok(KillTreeAnswer { killed })
     });
 }
 
@@ -76,11 +97,15 @@ impl Agent {
     }
 }
 
-/// Every agent there is, the busiest first, with the processes `inside` of it or without.
-async fn agents(app: &'static App, inside: bool) -> Result<Vec<Agent>> {
-    let inside = if inside { app.read(|view| view.rows::<Run>("", []))? } else { vec![] };
-    let looks = app.host.measure(inside.into_iter().map(|run| run.child).collect()).await;
-    let mut measures: HashMap<_, _> = looks.into_iter().map(|measure| (measure.child, measure)).collect();
+/// Every agent there is with its processes, the busiest first.
+async fn everything(app: &'static App) -> Result<Vec<Agent>> {
+    let runs = app.read(|view| view.rows::<Run>("", []))?;
+    agents(app, app.host.measure(runs.into_iter().map(|run| run.child).collect()).await)
+}
+
+/// The agents that were measured, the busiest first.
+fn agents(app: &'static App, measures: Vec<Measure>) -> Result<Vec<Agent>> {
+    let mut measures: HashMap<_, _> = measures.into_iter().map(|measure| (measure.child, measure)).collect();
     let mut agents = app.read(|view| {
         let mut agents = vec![];
         for run in view.rows::<Run>("", [])? {
@@ -144,8 +169,10 @@ async fn look(app: &'static App, guard: &mut Guard, followed: &mut Vec<ChildId>)
     let inside = before.into_iter().filter(|child| !watched.contains(child)).chain(watched.iter().copied()).collect();
     let measures = app.host.measure(inside).await;
     for measure in measures.iter().filter(|measure| !measure.inside.is_empty()) {
-        if let Some(run) = runs.iter().find(|run| run.child == measure.child) {
-            processes::follow(app, run.thread, measure)?;
+        let Some(run) = runs.iter().find(|run| run.child == measure.child) else { continue };
+        // On a full disk nothing is written down, and the memory is still looked after.
+        if let Err(error) = processes::follow(app, run.thread, measure) {
+            log!("{}: what its agent started is not written down: {error:?}", run.thread);
         }
     }
     guard.check(app, &settings, &runs, &measures).await?;
@@ -190,7 +217,7 @@ pub async fn list(app: &'static App) -> Result<Vec<ThreadResources>> {
             load_available: KNOWN,
         })
     };
-    Ok(agents(app, true).await?.into_iter().filter_map(row).collect())
+    Ok(everything(app).await?.into_iter().filter_map(row).collect())
 }
 
 /// The processes of an agent, the last that started first. Of one whose system says nothing, itself.
@@ -204,21 +231,11 @@ fn live(app: &App, thread: ThreadId, program: String, agent: &Measure) -> Vec<Pr
 }
 
 async fn usage(app: &'static App, UsageParams { watch }: UsageParams) -> Result<Snapshot> {
-    let agents = agents(app, watch).await?;
-    let bytes = &app.watched.bytes;
-    if watch {
-        let now = Instant::now();
-        let runs =
-            |agent: &Agent| agent.measure.inside.iter().filter(|it| it.ended.is_none()).map(|it| it.pid).collect();
-        let looks: Vec<(ChildId, Vec<u32>)> = agents.iter().map(|agent| (agent.measure.child, runs(agent))).collect();
-        // It opens some files for each thread there is.
-        let look = move || looks.iter().for_each(|(child, inside)| bytes.look(*child, now, || moved(inside)));
-        spawn_blocking(look).await?;
-    }
+    let host = &app.host;
+    let measures = if app.watched.counts(watch) { host.watch().await } else { host.measure(vec![]).await };
     let mut sign_ins = HashMap::new();
     let row = |agent: Agent| {
-        let (load, disk) = (agent.load(), bytes.last(agent.measure.child));
-        let network = Bytes::unknown("No current per-agent network sample");
+        let (load, Measure { disk, network, .. }) = (agent.load(), agent.measure);
         let usage = AgentUsage {
             thread_id: String::new(),
             title: "Sign-in".into(),
@@ -229,8 +246,8 @@ async fn usage(app: &'static App, UsageParams { watch }: UsageParams) -> Result<
             parent_thread_id: None,
             load,
             load_available: KNOWN,
-            disk,
-            network,
+            disk: disk.map_or_else(|| Bytes::unknown(NO_DISK), |seen| bytes(seen, METERS[0], DISK)),
+            network: network.map_or_else(|| Bytes::unknown(NO_NETWORK), |seen| bytes(seen, METERS[1], NETWORK)),
         };
         let Some(thread) = agent.thread else {
             let count = sign_ins.entry(usage.provider_id.clone()).and_modify(|count| *count += 1).or_insert(1);
@@ -248,11 +265,26 @@ async fn usage(app: &'static App, UsageParams { watch }: UsageParams) -> Result<
             ..usage
         }
     };
-    Ok(Snapshot { sampled_at: Time::now(), agents: agents.into_iter().map(row).collect() })
+    Ok(Snapshot { sampled_at: Time::now(), agents: agents(app, measures)?.into_iter().map(row).collect() })
+}
+
+/// One that ended between two looks did more than was seen, so what is known is never all.
+fn bytes(seen: Traffic, source: &str, note: &str) -> Bytes {
+    Bytes {
+        read_bytes: Some(seen.read),
+        write_bytes: Some(seen.wrote),
+        read_bytes_per_second: seen.pace.map(|[read, _]| read),
+        write_bytes_per_second: seen.pace.map(|[_, wrote]| wrote),
+        sampled_at: Some(Time::now()),
+        since: Some(Time(seen.since.cast_signed())),
+        coverage: "partial".into(),
+        source: source.into(),
+        note: note.into(),
+    }
 }
 
 async fn memory(app: &'static App) -> Result<MemoryStatus> {
-    let agents = agents(app, false).await?;
+    let agents = agents(app, app.host.measure(vec![]).await)?;
     let used = agents.iter().filter(|agent| agent.thread.is_some()).map(|agent| agent.measure.load.memory);
     let (limits, available_bytes) = memory::now(&app.read(|view| settings(view))?);
     let state = memory::state(&limits, used.clone(), available_bytes);

@@ -16,6 +16,7 @@ mod asks;
 mod attachments;
 mod awake;
 mod background;
+mod bounds;
 mod brain;
 mod browser;
 mod checkpoints;
@@ -366,6 +367,7 @@ impl App {
         let old = import::open(self, import)?;
         providers::installs::settle(&self.dir);
         providers::reload(self)?;
+        bounds::start(self)?;
         accounts::start(self)?;
         let survivors = terminals::recover(self, survivors)?;
         let survivors = desktop::recover(self, survivors)?;

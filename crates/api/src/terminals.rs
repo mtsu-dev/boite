@@ -27,11 +27,9 @@ impl TerminalId {
     /// `key` is what a client names the shells after the first by: `term-2`.
     pub fn of(thread: ThreadId, key: Option<&str>) -> Result<Self, String> {
         let Some(key) = key else { return Ok(Self::Beside(thread, 1)) };
-        let number = key.strip_prefix("term-").and_then(|number| number.parse().ok());
-        match number.filter(|number| (2..=MOST).contains(number)) {
-            Some(number) => Ok(Self::Beside(thread, number)),
-            None => Err(format!("terminalId must be term-2 to term-{MOST}, not {key:?}")),
-        }
+        let mut all = (2..=MOST).map(|number| Self::Beside(thread, number));
+        let named = all.find(|id| id.key().as_deref() == Some(key));
+        named.ok_or_else(|| format!("terminalId must be term-2 to term-{MOST}, not {key:?}"))
     }
 
     pub fn key(self) -> Option<String> {
@@ -197,7 +195,8 @@ pub struct RunStopParams {
 
 events! {
     Printed = "terminal.output", |event| Audience::Terminal(event.id), OWNER;
-    Exited = "terminal.exited", |event| Audience::Terminal(event.id), OWNER;
+    /// Every window that shows a conversation has the tab of its shell.
+    Exited = "terminal.exited", |_| Audience::Everyone, OWNER;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

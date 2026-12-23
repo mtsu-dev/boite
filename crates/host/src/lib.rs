@@ -33,16 +33,18 @@ pub mod windows;
 
 pub use client::{Child, Host, Output};
 pub use command::{Captured, Finished, capture, command, locate, locate_on, locate_program, places, run};
-pub use frame::{ChildId, Ended, Exit, Load, Measure, Process, Size, Spec, Status, VERSION as PROTOCOL};
+pub use frame::{
+    Bounds, ChildId, Ended, Exit, Load, Measure, News, Process, Size, Spec, Status, Traffic, VERSION as PROTOCOL,
+};
 pub use hand::{Handed, Recipient, hand};
 /// What `BROWSER` is set to for an agent whose links Boite shows itself: it takes one, and opens nothing.
 pub use os::NO_BROWSER;
 pub use os::{
-    Awake, Changes, Driven, FOLLOWS, Fence, Fenced, Firewall, Kind, Look, SIMULATORS, Tree, android_sdk, browsers,
-    can_write, chat_apps, conpty, dial, documents, drive, fence, git, graphics, hold, identity, identity_of, is_at,
-    is_only_name, is_private_file, keepers, launcher, link_file, link_folder, look, look_at, make_file, make_program,
-    name_locale, new_file, open_file, open_itself, path_of, place, private_file, private_folder, real, room,
-    share_memory, shell, stamp, start_key, trade, turn_into,
+    Awake, Changes, Driven, FOLLOWS, Fence, Fenced, Firewall, Kind, Look, METERS, SIMULATORS, Tree, android_sdk,
+    browsers, can_write, chat_apps, compared, conpty, dial, documents, drive, fence, git, graphics, hold, identity,
+    identity_of, is_at, is_only_name, is_private_file, keepers, launcher, link_file, link_folder, look, look_at,
+    make_file, make_program, name_locale, new_file, open_file, open_itself, path_of, place, private_file,
+    private_folder, real, room, sandbox_path, share_memory, shell, stamp, start_key, told_to_end, trade, turn_into,
 };
 pub use removal::remove_folder;
 pub use server::AHEAD;

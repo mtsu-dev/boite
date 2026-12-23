@@ -582,7 +582,8 @@ write: the host keeps it until the journal has it.
 - A host that dies takes its agents with it: their turns end with the reason,
   and the next agent brings another host.
 - A host whose core never comes back ends its agents an hour after their last
-  word (`BOITE_HOST_ALONE`, in seconds).
+  word (`BOITE_HOST_ALONE`, in seconds). With `BOITE_KEEPER=0` they end as soon
+  as the core leaves.
 - A fault in one conversation ends that conversation's turn, never the core.
 
 A client draws what an agent did without reading it: `turns.steps` gives the
@@ -624,6 +625,26 @@ any other (`team::born`), read-only, and its salon is a conversation in which no
 agent works. `team/ends.rs` hands over the end of a member's turn. A round ends
 when every member is through, when the owner closes it or at `Timer::Round`, and
 goes back as one letter, `council:<id>:<round>`.
+
+## What agents may not do to the machine
+
+Every agent, terminal and command is a child of the host (`host/src/server.rs`),
+a process apart that has one thread and no journal.
+
+- On Linux and macOS a child leads a process group, on Windows it is in a job
+  object. All of it ends together, and what a turn left running ends with it.
+- A core that a user service of systemd started asks for its host as a unit of
+  its own, with the limits of that service: a service that stops ends all that
+  is in it.
+- Agents run below the priority of what a person does. On Windows the job
+  object limits their processors and memory as well, their windows stay behind
+  the one a person works in, and what they play is muted
+  (`host/src/os/windows/{group,keeper,sound}.rs`). `core/src/bounds.rs` hands
+  the settings to the host and writes down what came of it.
+- On every system the core looks at the memory (`core/src/memory.rs`) and ends
+  what takes too much before the system does.
+- A command that somebody waits for goes through `host::capture`: at its limit
+  it ends with all that it started.
 
 ## A mochi
 

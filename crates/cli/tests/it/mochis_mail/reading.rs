@@ -20,7 +20,7 @@ use api::{
     turns::Operation,
 };
 use serde_json::{Value, json};
-use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+use std::{fs, path::Path};
 
 /// The turns that an event began. The first one of a mochi, in which it says who it is, is one too.
 pub const EVENTS: &str = "SELECT count(*) - 1 FROM turns WHERE data ->> '$.execution.operation' = 'event'";
@@ -72,7 +72,11 @@ async fn a_mail_wakes_its_mochi_once_and_as_data() {
         let said = String::from_utf8_lossy(&fs::read(&file).unwrap()).into_owned();
         let has_it = [SECRET, "access-of-", "renew-of-"].iter().any(|secret| said.contains(secret));
         assert_eq!(has_it, file.ends_with("mcp.json"), "{}", file.display());
-        assert!(!has_it || fs::metadata(&file).unwrap().permissions().mode() & 0o777 == 0o600);
+        #[cfg(unix)]
+        assert!(
+            !has_it
+                || std::os::unix::fs::PermissionsExt::mode(&file.metadata().unwrap().permissions()) & 0o777 == 0o600
+        );
     }
 }
 

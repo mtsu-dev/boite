@@ -21,30 +21,9 @@ events! {
     Started = "process.started", |record| Audience::Watchers(record.0.thread_id), OWNER;
     Exited = "process.exited", |record| Audience::Watchers(record.0.thread_id), OWNER;
     MemoryEvent = "resources.memory", |_| Audience::Everyone, OWNER;
-    FocusPushed = "process.focusPushed", |_| Audience::Everyone, OWNER;
-    Muted = "process.muted", |_| Audience::Everyone, OWNER;
+    FocusPushed = "process.focusPushed", |pushed| Audience::Watchers(pushed.thread_id), OWNER;
+    Muted = "process.muted", |muted| Audience::Watchers(muted.thread_id), OWNER;
     Noted = "thread.memory", |event| event.0.thread_id.map_or(Audience::Everyone, Audience::Watchers), OWNER;
-}
-
-/// A window that a program of an agent brought to the front was put behind again.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FocusPushed {
-    pub thread_id: ThreadId,
-    pub pid: u32,
-    pub title: String,
-    /// Whether what the person had in front is in front again.
-    pub restored: bool,
-    pub at: Time,
-}
-
-/// A program of an agent made a sound, and makes none any more.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Muted {
-    pub thread_id: ThreadId,
-    pub pid: u32,
-    pub at: Time,
 }
 
 /// How many processes of a conversation are known, the oldest forgotten first.
@@ -79,6 +58,27 @@ pub struct Started(pub ProcessRecord);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Exited(pub ProcessRecord);
+
+/// A window of an agent came to the front, and went behind all the others. `restored`: the one a person was in has the
+/// keyboard again.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FocusPushed {
+    pub thread_id: ThreadId,
+    pub pid: u32,
+    pub title: String,
+    pub restored: bool,
+    pub at: Time,
+}
+
+/// A process of an agent had a sound, and has none until it ends.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Muted {
+    pub thread_id: ThreadId,
+    pub pid: u32,
+    pub at: Time,
+}
 
 /// The memory came near its limits or left them, or something was stopped for it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -119,6 +119,10 @@ pub enum MemoryNews {
         reason: Limit,
         limit_bytes: u64,
     },
+    /// More was refused to a conversation, by a system that can.
+    ThreadCap,
+    /// The same, because of what all of them use together.
+    Budget,
     /// Its processes wait for memory, because of a limit that the system holds them to.
     Throttled {
         limit_bytes: u64,

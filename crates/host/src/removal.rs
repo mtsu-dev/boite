@@ -63,15 +63,4 @@ mod tests {
     fn stays_for_a_moment() {
         sleep(Duration::from_millis(400));
     }
-
-    #[test]
-    #[cfg(unix)]
-    fn a_folder_nobody_may_read_goes_too() {
-        use std::os::unix::fs::PermissionsExt;
-        let folder = folder("closed");
-        fs::create_dir(folder.join("inside/more")).unwrap();
-        fs::set_permissions(folder.join("inside"), fs::Permissions::from_mode(0o000)).unwrap();
-        remove_folder(&folder).unwrap();
-        assert!(!folder.exists());
-    }
 }

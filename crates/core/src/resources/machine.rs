@@ -1,12 +1,12 @@
 //! What this machine has, and how busy it is. Everyone who asks within a second is given the same reading.
 
-use super::agents;
+use super::{Agent, everything};
 use crate::{App, error::Result, server};
 use api::{
     Time,
-    resources::{Gpu, MachineMemory, MachineSnapshot, Processor, Volume},
+    resources::{AgentGpu, MachineGpu, MachineMemory, MachineSnapshot, Processor, Volume},
 };
-use host::machine::{self, Card, Times};
+use host::machine::{self, Card, Gpus, Times};
 use std::{
     env::consts::OS,
     thread::available_parallelism,
@@ -37,7 +37,9 @@ pub async fn snapshot(app: &'static App) -> Result<MachineSnapshot> {
     {
         return Ok(told.clone());
     }
-    let (percent, cards) = tokio::join!(busy(&mut last.times), machine::cards());
+    let agents = everything(app).await?;
+    let processes: Vec<_> = agents.iter().flat_map(inside).collect();
+    let (percent, gpus) = tokio::join!(busy(&mut last.times), machine::gpus(&processes));
     let memory = machine::memory();
     let disks = machine::disks().into_iter();
     let told = MachineSnapshot {
@@ -53,19 +55,33 @@ pub async fn snapshot(app: &'static App) -> Result<MachineSnapshot> {
         memory: MachineMemory {
             total_bytes: memory.map_or(0, |memory| memory.total),
             available_bytes: memory.and_then(|memory| memory.available),
-            agent_bytes: agents(app, false).await?.iter().map(|agent| agent.load().memory_bytes).sum(),
+            agent_bytes: agents.iter().map(|agent| agent.load().memory_bytes).sum(),
         },
-        gpus: cards.map(|cards| cards.into_iter().map(shown).collect()),
-        agent_gpu: None,
+        agent_gpu: gpus.as_ref().and_then(|gpus| shares(gpus, &agents)),
+        gpus: gpus.map(|gpus| gpus.cards.into_iter().map(shown).collect()),
         volumes: disks.map(|disk| Volume { name: disk.name, total_bytes: disk.total, free_bytes: disk.free }).collect(),
     };
     last.told = Some((Instant::now(), told.clone()));
     Ok(told)
 }
 
-fn shown(card: Card) -> Gpu {
+fn inside(agent: &Agent) -> impl Iterator<Item = u32> {
+    agent.measure.inside.iter().map(|process| process.pid)
+}
+
+/// How much of the busiest part of a card each conversation takes, where the system says it of its processes.
+fn shares(gpus: &Gpus, agents: &[Agent]) -> Option<Vec<AgentGpu>> {
+    let shares = gpus.shares.as_ref()?;
+    let share = |agent: &Agent| {
+        let percent = inside(agent).filter_map(|pid| shares.get(&pid)).copied().fold(0.0, f64::max);
+        Some(AgentGpu { thread_id: agent.thread.as_ref()?.id, percent })
+    };
+    Some(agents.iter().filter_map(share).collect())
+}
+
+fn shown(card: Card) -> MachineGpu {
     let Card { name, percent, used, total } = card;
-    Gpu { name, percent, memory_used_bytes: used, memory_total_bytes: total }
+    MachineGpu { name, percent, memory_used_bytes: used, memory_total_bytes: total }
 }
 
 /// How busy the processors were since the last reading.

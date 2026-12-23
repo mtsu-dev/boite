@@ -188,7 +188,12 @@ pub fn start(app: &'static App) -> Result<()> {
     fire(app)?;
     tokio::spawn(async move {
         loop {
-            if let Err(error) = wait(app).await.and_then(|()| fire(app)) {
+            let waited = wait(app).await;
+            // Whatever comes due from here on is for the next core.
+            if app.ending.borrow().is_some() {
+                return;
+            }
+            if let Err(error) = waited.and_then(|()| fire(app)) {
                 log!("timers: {error:?}");
                 sleep(LOOK).await;
             }

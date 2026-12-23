@@ -172,14 +172,14 @@ async fn accounts_of_one_login_have_the_same_conversations() {
 }
 
 /// The agent files a conversation under the name it had for the folder, and another folder may have the same.
-#[cfg(unix)]
 #[tokio::test]
 async fn a_folder_with_two_names_has_the_conversations_of_both() {
     let folder = Folder::new();
     let core = Core::start(&folder).await;
     let (real, link) = (folder.path().join("real"), folder.path().join("link"));
     fs::create_dir_all(&real).unwrap();
-    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let real = host::real(&real).unwrap();
+    host::link_folder(&real, &link).unwrap();
     let project = core.ask::<projects::Add>(json!({ "path": link })).await;
     let account = core.ask::<accounts::Add>(json!({ "providerId": "claude", "label": "mine" })).await;
     let home = Path::new(account.isolation_dir.as_ref().unwrap()).join("projects");

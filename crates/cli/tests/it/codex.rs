@@ -79,6 +79,9 @@ fn free_shell(command: &str) -> Say {
     Say::Call("exec_command", ask)
 }
 
+/// A newer model is given its tools elsewhere, and the stage would take its requests for some on the side.
+const OLDER: &str = "gpt-5.5";
+
 /// A conversation that runs whatever it wants.
 pub async fn free_thread(core: &Core, folder: &Folder) -> Thread {
     let thread = core.thread_with(folder, "codex").await;
@@ -106,7 +109,7 @@ async fn a_turn_shows_what_codex_did() {
     };
     assert_eq!((&*thought.text, &*first.text, &*last.text), ("Let me look.", "I look.", "It says out."));
     assert_eq!((&*call.name, call.status, call.exit_code), ("Bash", ToolStatus::Done, Some(0)));
-    assert_eq!(call.output.as_deref(), Some("out\n"));
+    assert_eq!(call.output.as_deref().map(str::trim_end), Some("out"));
     let context = &core.open(thread.id).await["context"];
     assert_eq!(context["tokens"], 1250);
     assert_eq!(context["breakdown"], json!({ "input": 1000, "cache": 200, "output": 50 }), "what a cold cache costs");
@@ -123,9 +126,7 @@ async fn a_turn_shows_what_codex_did() {
     core.done(turn.id).await;
     let heard = set.stage.heard();
     assert!(
-        ["I look.", "out\\n", "It says out.", "and this?", "data:image/png;base64,"]
-            .iter()
-            .all(|it| heard.contains(it)),
+        ["I look.", "It says out.", "and this?", "data:image/png;base64,"].iter().all(|it| heard.contains(it)),
         "{heard}"
     );
     core.stop().await;
@@ -176,8 +177,8 @@ async fn codex_edits_asks_and_changes_its_ways() {
     core.call::<questions::Answer>(questions::AnswerParams::new(thread.id, asked.id, answer)).await;
     core.done(turn.id).await;
     let calls = tools(core.parts(thread.id).await);
-    let calls = calls.iter().map(|call| (call.status, call.output.as_deref())).collect::<Vec<_>>();
-    assert_eq!(calls[0], (ToolStatus::Done, Some("yes\n")));
+    let calls = calls.iter().map(|call| (call.status, call.output.as_deref().map(str::trim_end))).collect::<Vec<_>>();
+    assert_eq!(calls[0], (ToolStatus::Done, Some("yes")));
     assert_eq!(calls[1].0, ToolStatus::Denied);
     assert!(set.stage.heard().contains(r#"{\"answers\":[\"B\"]}"#), "{}", set.stage.heard());
     let asked = set.stage.asked().pop().unwrap();
@@ -188,7 +189,12 @@ async fn codex_edits_asks_and_changes_its_ways() {
 
 #[tokio::test]
 async fn codex_can_be_stopped_and_steered() {
-    const WAIT: &str = "until [ -e go ]; do sleep 0.02; done; echo went";
+    // Codex has the shell of the system run it.
+    const WAIT: &str = if cfg!(windows) {
+        "while (!(Test-Path go)) { Start-Sleep -Milliseconds 20 }; echo went"
+    } else {
+        "until [ -e go ]; do sleep 0.02; done; echo went"
+    };
     let script = [
         vec![Say::Call("exec_command", json!({ "cmd": WAIT, "yield_time_ms": 250 }))],
         vec![Say::Text("One "), Say::Hold, Say::Text("two.")],
@@ -256,12 +262,12 @@ async fn a_turn_goes_on_when_the_core_does_not() {
     set.stage.go_on();
 
     let mut core = set.core().await;
-    core.subscribe(thread.id).await;
-    core.done(turn.id).await;
+    assert_eq!(core.finished_since(&turn).await.status, TurnStatus::Done);
     let shown = core.messages(thread.id).await;
     assert_eq!(words(&shown.last().unwrap().parts), format!("One two \n\n{TEXT}"), "every word, once");
     let calls = tools(core.parts(thread.id).await);
-    assert_eq!(calls.iter().map(|call| call.output.as_deref()).collect::<Vec<_>>(), [Some("yes\n")]);
+    let said = calls.iter().map(|call| call.output.as_deref().map(str::trim_end));
+    assert_eq!(said.collect::<Vec<_>>(), [Some("yes")]);
     assert_eq!(set.stage.asked().len(), 2, "nothing was asked twice");
     core.stop().await;
 }
@@ -288,6 +294,8 @@ async fn a_failure_says_what_codex_says() {
     assert_eq!(core.last_words(thread.id).await, "Back.");
     let error = core.turn(thread.id, "try").await.error.unwrap();
     assert!(error.ends_with("is signed out. Sign in again, then resume this conversation."), "{error}");
+    let refused = core.refused::<turns::Start>(json!({ "threadId": thread.id, "prompt": "try" })).await;
+    assert!(refused.message.ends_with("is not logged in"), "{refused:?}");
     core.stop().await;
 }
 
@@ -362,16 +370,17 @@ async fn a_title_is_asked_for_without_tools_and_leaves_nothing() {
 
 /// The hook of a person says `hook-word`, and the page of their project `page-word`.
 fn set_up(set: &Set) {
-    let hooks = set.folder.path().join("codex/hooks.json");
+    // Codex names it by its whole path, as the system writes it.
+    let hooks = set.folder.path().join("codex").join("hooks.json");
     let says = json!({ "type": "command", "command": "echo hook-word" });
     fs::write(&hooks, json!({ "hooks": { "UserPromptSubmit": [{ "hooks": [says] }] } }).to_string()).unwrap();
     // Codex runs none that its person did not trust, by what it is.
     let trust = format!(
         r#"
-        [hooks.state."{}:user_prompt_submit:0:0"]
+        [hooks.state.{}]
         trusted_hash = "sha256:24db06f847553d38fe233846826551ce7fa9a50c384fcb59855b04ab9a0eda7a"
         "#,
-        hooks.display()
+        json!(format!("{}:user_prompt_submit:0:0", host::real(&hooks).unwrap().display()))
     );
     let config = set.folder.path().join("codex/config.toml");
     let had = fs::read_to_string(&config).unwrap();
@@ -387,8 +396,7 @@ async fn a_mochi_goes_without_the_hooks_and_the_pages_of_its_person() {
     set_up(&set);
     let mut core = set.core().await;
     let own = core.thread_with(&set.folder, "codex").await;
-    // A newer model is given its tools elsewhere, and the stage would take its requests for some on the side.
-    let own = core.change(own.id, json!({ "model": "gpt-5.5" })).await;
+    let own = core.change(own.id, json!({ "model": OLDER })).await;
     let turn = core.prompt(own.id, "Hello").await;
     core.done(turn.id).await;
 

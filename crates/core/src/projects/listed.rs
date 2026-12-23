@@ -6,7 +6,7 @@ use super::{
     icon, not_drafts, shown,
 };
 use crate::{
-    contacts,
+    App, contacts,
     disk::key,
     error::{Result, refuse},
     files,
@@ -54,6 +54,17 @@ fn gone(db: &Db, folder: &str) -> Result<Option<Away>> {
     let paths = db.all(paths, [], |row| row.get::<_, String>(0))?;
     let path = paths.into_iter().find(|path| key(path) == key(folder));
     path.map_or(Ok(None), |path| Ok(Gone::of(db, path)?.0))
+}
+
+/// The path of a folder as the list has it, when that leads there through a link. An agent asks with the one that has
+/// none, for this is what the system says of where it is.
+pub fn listed(app: &'static App, folder: &Path) -> Result<String> {
+    let given = folder.to_string_lossy().into_owned();
+    let mut projects = app.read(|view| view.rows::<Project>("", []))?;
+    let Ok(real) = host::real(folder) else { return Ok(given) };
+    projects.retain(|project| project.path == given || host::real(Path::new(&project.path)).is_ok_and(|it| it == real));
+    let is_given = projects.iter().any(|project| project.path == given);
+    Ok(projects.pop().filter(|_| !is_given).map_or(given, |project| project.path))
 }
 
 /// A folder is one project however many times it is added. `also` is what goes with it, or nothing is added.

@@ -1,5 +1,6 @@
 //! The machine as a whole.
 
+pub use super::work::{gpus, held};
 use super::{super::unix::disk, kilobytes, line};
 use crate::machine::{Disk, Memory, Times};
 use std::{

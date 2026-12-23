@@ -19,7 +19,7 @@ mod settled;
 mod shared;
 
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, script},
     group::{AsItIs, join},
 };
 use api::{
@@ -35,8 +35,7 @@ use serde_json::{Value, json};
 use std::{fs, time::Duration};
 
 /// Tailscale as a core uses it. What it says of the machine and which routes it serves are in files beside it.
-const TAILSCALE: &str = r#"#!/bin/sh
-touch "$0.routes"
+const TAILSCALE: &str = r#"touch "$0.routes"
 without() {
   left=
   while read -r path to; do

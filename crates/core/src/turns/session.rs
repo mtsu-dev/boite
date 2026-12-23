@@ -21,6 +21,7 @@ use crate::{
     error::{Error, Result, log},
     guide, mcp, mochis, protected,
     providers::{claude, codex, dsh, pi},
+    server::Ending,
     store::{Db, Tx},
 };
 use agent::Agent;
@@ -65,7 +66,12 @@ impl Followed {
 
 /// Something waits for the agent of a conversation: it is told now, and started if it has to be.
 pub fn wake(app: &'static App, thread: ThreadId) {
-    app.sessions.lock().entry(thread).or_insert_with(|| follow(app, thread, None)).bell.notify_one();
+    let mut sessions = app.sessions.lock();
+    // The agents end with this core, and no other starts. What waits is in the journal for the next one.
+    if *app.ending.borrow() == Some(Ending::All) {
+        return;
+    }
+    sessions.entry(thread).or_insert_with(|| follow(app, thread, None)).bell.notify_one();
 }
 
 /// Has the agent of a conversation that changed look at it again, if there is one.

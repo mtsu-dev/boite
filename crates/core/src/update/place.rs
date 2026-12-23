@@ -79,7 +79,8 @@ impl About {
 impl Folder {
     fn of(program: &Path) -> Option<Self> {
         let is_set = |name| env::var_os(name).is_some_and(|value| !value.is_empty());
-        if !cfg!(unix) || !is_set("INVOCATION_ID") || is_set("BOITE_UI_DIR") || is_set("BOITE_CLI_DIR") {
+        // What systemd tells a service.
+        if !is_set("INVOCATION_ID") || is_set("BOITE_UI_DIR") || is_set("BOITE_CLI_DIR") {
             return None;
         }
         let folder = program.parent()?;

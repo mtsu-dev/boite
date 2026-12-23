@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::{
     env::consts::EXE_SUFFIX,
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Output},
 };
 
@@ -23,9 +23,14 @@ impl Package {
         fs::create_dir_all(&place).unwrap();
         let package = Self(place);
         fs::hard_link(env!("CARGO_BIN_EXE_boite"), package.program()).unwrap();
-        let command = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packages/core/shims/boite");
-        fs::copy(command, package.0.join("boite")).unwrap();
+        let command = package.command();
+        let shims = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packages/core/shims");
+        fs::copy(Path::new(shims).join(command.file_name().unwrap()), command).unwrap();
         package
+    }
+
+    fn command(&self) -> PathBuf {
+        self.0.join(if cfg!(windows) { "boite.cmd" } else { "boite" })
     }
 
     fn program(&self) -> PathBuf {
@@ -63,8 +68,7 @@ async fn its_name_is_enough_to_be_the_core() {
     };
     let expected = format!("listenOnLan {}", json!(false));
     assert_eq!(ask(program.clone(), &["cli", "settings", "listenOnLan"]), (true, expected.clone()));
-    #[cfg(unix)]
-    assert_eq!(ask(program.with_file_name("boite"), &["settings", "listenOnLan"]), (true, expected));
+    assert_eq!(ask(package.command(), &["settings", "listenOnLan"]), (true, expected));
     core.stop().await;
 }
 

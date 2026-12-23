@@ -6,16 +6,16 @@ pub mod installs;
 mod pages;
 mod programs;
 
-use crate::core::{Core, Folder, git, write};
+use crate::core::{Core, Folder, git, script, write};
 use api::{Empty, plugins};
 use client::{Client, Events};
 use serde_json::{Value, json};
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{fs, path::PathBuf};
 
 /// A program that says who runs it and how, then what `$SAYS` holds.
 const TELLER: &str = "\
 echo \"args $*\"
-echo \"in $PWD for ${BOITE_CALLER_THREAD_ID:-nobody}\"
+echo \"in $(pwd -W 2>/dev/null || pwd) for ${BOITE_CALLER_THREAD_ID:-nobody}\"
 echo \"$BOITE_PLUGIN_ID keeps $BOITE_PLUGIN_DATA\"
 echo \"agent ${BOITE_AGENT_TOKEN:-none}\"
 echo \"token $BOITE_TOKEN\"
@@ -49,18 +49,10 @@ fn written(folder: &Folder, id: &str, more: Value) -> PathBuf {
     place
 }
 
-/// A program of a test.
-fn script(folder: &Folder, name: &str, text: &str) -> String {
-    write(folder.path(), name, format!("#!/bin/sh\n{text}"));
-    let file = folder.path().join(name);
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
-    file.to_str().unwrap().into()
-}
-
 /// A Bun whose scripts are those of a shell.
 fn bun(folder: &Folder) -> (&'static str, String) {
     let skip = "while case \"$1\" in --preload) shift;; -*) ;; *) false;; esac; do shift; done\nexec sh \"$@\"\n";
-    ("BOITE_BUN", script(folder, "bun", skip))
+    ("BOITE_BUN", script(&folder.path().join("bun"), skip).to_str().unwrap().into())
 }
 
 async fn start(folder: &Folder) -> Core {

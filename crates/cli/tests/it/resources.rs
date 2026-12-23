@@ -95,13 +95,12 @@ async fn an_agent_at_work_shows_what_it_uses_and_can_be_ended() {
     let usage = core.call::<resources::Usage>(resources::UsageParams { watch: true }).await;
     let [agent] = &*usage.agents else { panic!("one agent: {usage:?}") };
     assert_eq!((&*agent.provider_id, agent.thread_id.clone()), ("echo", thread.id.to_string()));
-    let coverage = if cfg!(target_os = "linux") { "partial" } else { "unavailable" };
-    assert_eq!((&*agent.disk.coverage, &*agent.network.coverage), (coverage, "unavailable"));
+    assert_eq!([&*agent.disk.source, &*agent.network.source], host::METERS);
     assert!(agent.load_available.memory && agent.load.memory_bytes > 0, "{agent:?}");
     let memory = core.call::<resources::Memory>(api::Empty {}).await;
     assert!(memory.limits.budget_mb > 0 && memory.agent_bytes >> 20 < memory.limits.budget_mb, "{memory:?}");
     let machine = core.call::<resources::Machine>(api::Empty {}).await;
-    assert_eq!(machine.gpus.is_some(), cfg!(target_os = "linux"), "no card is not the same as nothing known");
+    assert_eq!(machine.gpus.is_some(), !cfg!(target_os = "macos"), "no card is not the same as nothing known");
     assert!(machine.cpu.cores > 0 && machine.memory.total_bytes > 0 && !machine.volumes.is_empty(), "{machine:?}");
 
     let killed = core.call::<resources::KillTree>(ThreadParams { thread_id: thread.id }).await.killed;
@@ -175,23 +174,36 @@ async fn whoever_watches_an_agent_sees_what_it_starts() {
     core.stop().await;
 }
 
-/// Only Windows can hold an agent to its cap. What asks for more is refused it, and lives on.
-#[cfg(windows)]
+/// What is on the disks has its tests where the system is asked: here a folder may be in memory.
+#[cfg_attr(windows, ignore = "the system does not count them apart")]
 #[tokio::test]
-async fn an_agent_gets_no_more_memory_than_its_cap() {
+async fn what_an_agent_moves_is_counted_while_somebody_looks() {
     let folder = Folder::new();
-    let (host, _) = Host::connect(folder.path(), boite()).await.unwrap();
-    let asks = "try { $held = [byte[]]::new(600MB); 'it is given' } catch { 'it is refused' }";
-    let args = ["-NoProfile", "-Command", asks].map(String::from).to_vec();
-    let spec = |memory| Spec { program: "powershell".into(), args: args.clone(), memory, ..Spec::default() };
-    for (cap, said) in [(None, "it is given"), (Some(400 << 20), "it is refused")] {
-        let mut agent = host.spawn(Host::new_child().unwrap(), spec(cap));
-        assert_eq!(printed(&mut agent, |_| false).await.trim(), said);
-    }
-    host.stop().await;
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = server.local_addr().unwrap().port();
+    let talk = format!("exec 3<>/dev/tcp/127.0.0.1/{port}; while printf %4096d 1 >&3; do sleep 0.1; done");
+    std::fs::write(folder.path().join("talk"), talk).unwrap();
+    let turn = core.prompt(thread.id, &format!("/run bash {}", folder.path().join("talk").display())).await;
+    let (mut reads, mut heard) = (server.accept().await.unwrap().0, tokio::io::sink());
+    tokio::spawn(async move { tokio::io::copy(&mut reads, &mut heard).await });
+
+    let first = core.call::<resources::Usage>(resources::UsageParams { watch: true }).await.agents.remove(0);
+    assert_eq!((first.disk.read_bytes, first.disk.read_bytes_per_second), (Some(0), None), "nobody looked before");
+    assert_eq!((first.disk.coverage.as_str(), first.disk.source.as_str()), ("partial", host::METERS[0]));
+    let is_counted = host::METERS[1] != "unavailable";
+    assert_eq!(first.network.coverage == "partial", is_counted, "{first:?}");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let then = core.call::<resources::Usage>(resources::UsageParams { watch: true }).await.agents.remove(0);
+    assert!(then.disk.write_bytes_per_second.is_some() && then.disk.since == first.disk.since, "{then:?}");
+    assert_eq!(then.network.write_bytes > Some(4096), is_counted, "{then:?}");
+    assert_eq!(then.network.write_bytes_per_second > Some(4096.0), is_counted, "{then:?}");
+    core.stop_turn(&turn).await;
+    core.stop().await;
 }
 
-#[cfg_attr(windows, ignore = "the system refuses it the memory first, see above")]
+#[cfg_attr(windows, ignore = "the system refuses it the memory first, see `bounds`")]
 #[tokio::test]
 async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
     let folder = Folder::new();
@@ -261,7 +273,7 @@ async fn the_machine_stays_awake_while_an_agent_works_and_not_while_it_waits() {
     let lets_go = async || while vigil(&core).await.held {};
     tokio::time::timeout(PATIENCE, lets_go()).await.expect("nobody answers: it may sleep");
     let other = core.thread(&folder).await;
-    let working = core.prompt(other.id, "/run sleep 1000").await;
+    let working = core.prompt(other.id, "/slow 1000\nA long answer.").await;
     let holds = async { while !vigil(&core).await.held {} };
     tokio::time::timeout(PATIENCE, holds).await.expect("it is held while one works");
     for (thread, turn) in [(thread, waiting), (other, working)] {

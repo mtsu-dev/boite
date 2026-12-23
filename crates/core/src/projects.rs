@@ -10,7 +10,7 @@ pub use categories::{
 };
 pub use folders::{Disks, folder, folder_of, kind, look_at, there_is};
 pub use icon::sweep as find_icons;
-pub use listed::{add, at, drafts, take_over};
+pub use listed::{add, at, drafts, listed, take_over};
 
 use crate::{
     attachments::in_background,

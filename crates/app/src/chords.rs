@@ -5,6 +5,9 @@ use crate::{texts::Text, theme::icon};
 use api::keybindings::{self, Keybindings};
 use egui::{Event, Key, Modifiers, Ui};
 
+/// What the key is called that is held for most of them.
+const COMMAND: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+
 pub struct Command {
     pub id: &'static str,
     pub name: Text,
@@ -174,9 +177,8 @@ impl Chord {
     }
 
     fn label(self, french: bool) -> String {
-        let command = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
         let shift = if french { "Maj" } else { "Shift" };
-        let held = [(self.modifiers.command, command), (self.modifiers.alt, "Alt"), (self.modifiers.shift, shift)];
+        let held = [(self.modifiers.command, COMMAND), (self.modifiers.alt, "Alt"), (self.modifiers.shift, shift)];
         let held = held.into_iter().filter(|(is, _)| *is).map(|(_, name)| name);
         let key = match self.key {
             Key::ArrowUp => "\u{2191}",
@@ -204,9 +206,9 @@ mod tests {
         ]);
         let chords = Chords::of(Some(&chosen(bindings)));
         let label = |id| chords.label(id, true);
-        assert_eq!(label("sidebar").as_deref(), Some("Ctrl B"));
+        assert_eq!(label("sidebar"), Some(format!("{COMMAND} B")));
         assert_eq!(label("settings"), None);
-        assert_eq!(label("browser").as_deref(), Some("Ctrl Maj J"), "the others stay");
+        assert_eq!(label("browser"), Some(format!("{COMMAND} Maj J")), "the others stay");
     }
 
     #[test]

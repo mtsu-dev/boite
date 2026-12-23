@@ -105,14 +105,14 @@ pub async fn add(ctx: Ctx, asked: AddProjectParams) -> Result<AddedProject> {
         return far::folders::add(ctx, thread_id, Folder { path, name }, &machine).await;
     }
     spawn_blocking(move || {
-        let folder = projects::folder(&path, |_| Ok(()))?.to_string_lossy().into_owned();
+        let path = projects::listed(ctx.app, &projects::folder(&path, |_| Ok(()))?)?;
         // What is there already is told whatever this agent may do, and stays as it is.
         let found = ctx.app.read(|view| {
             let (thread, mochi) = caller(view, thread_id, "add projects")?;
-            let Some(project) = projects::at(view, &folder)? else {
+            let Some(project) = projects::at(view, &path)? else {
                 // The folder of the drafts is there before it is a project.
-                if mochi.is_some() && projects::kind(&folder) == Some(ProjectKind::Drafts) {
-                    refuse!("{folder} is the Drafts folder: a mochi starts no thread there");
+                if mochi.is_some() && projects::kind(&path) == Some(ProjectKind::Drafts) {
+                    refuse!("{path} is the Drafts folder: a mochi starts no thread there");
                 }
                 return Ok(None);
             };

@@ -109,9 +109,11 @@ impl Claude {
             "askWhenAutoModeCannotCheck": true,
             "hooks": hooks::OURS.iter().map(|hook| hook.asked()).collect::<Map<_, _>>(),
         });
-        // Boite names its conversations itself: with a title, the program asks no model for one.
+        // Boite names its conversations itself: with a title, the program asks no model for one. It writes it in a file
+        // for as long as it runs, so that of a private one says nothing.
         if session.resume.is_none() {
-            asked["title"] = Some(&*session.title).filter(|title| !title.is_empty()).unwrap_or("Boite").into();
+            let title = Some(&*session.title).filter(|title| !title.is_empty() && !session.private);
+            asked["title"] = title.unwrap_or("Boite").into();
         }
         if session.suggests {
             asked["promptSuggestions"] = true.into();

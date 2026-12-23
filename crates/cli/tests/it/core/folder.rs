@@ -51,20 +51,30 @@ impl Folder {
         let has = |folder: &Path, name: &str| {
             ["", ".exe", ".cmd"].iter().any(|end| folder.join(format!("{name}{end}")).is_file())
         };
-        let is_plain = |folder: &PathBuf| has(folder, "git") || !AGENTS.iter().any(|name| has(folder, name));
+        let is_plain = |folder: &PathBuf| !AGENTS.iter().any(|name| has(folder, name));
         let machine = env::var_os("PATH").unwrap_or_default();
-        let folders = env::split_paths(&machine).filter(is_plain);
+        // One with Git stays all the same if no other has it.
+        let lacks_git = !env::split_paths(&machine).any(|folder| is_plain(&folder) && has(&folder, "git"));
+        let stays = |folder: &PathBuf| is_plain(folder) || lacks_git && has(folder, "git");
+        let folders = env::split_paths(&machine).filter(stays);
         env::join_paths([self.0.join("bin")].into_iter().chain(folders)).unwrap().into_string().unwrap()
     }
 
     /// Has the core find an agent of this machine, and the Node beside it.
     pub fn brings(&self, agent: &Path) {
+        let bin = self.0.join("bin");
         for program in [agent.to_path_buf(), agent.with_file_name("node")].iter().filter(|program| program.is_file()) {
-            let here = self.0.join("bin").join(program.file_stem().unwrap());
-            #[cfg(unix)]
-            std::os::unix::fs::symlink(program, here).unwrap();
-            #[cfg(windows)]
-            fs::write(here.with_extension("cmd"), format!("@\"{}\" %*\r\n", program.display())).unwrap();
+            let here = bin.join(program.file_name().unwrap());
+            match program.extension() {
+                // It names what it starts from its own folder.
+                Some(_) => fs::write(here, format!("@\"{}\" %*\r\n", program.display())).unwrap(),
+                None => host::link_file(program, &here).unwrap(),
+            }
+        }
+        // On Windows npm has the packages beside the scripts that start them, and Boite starts no script.
+        let packages = agent.with_file_name("node_modules");
+        if packages.is_dir() {
+            host::link_folder(&packages, &bin.join("node_modules")).unwrap();
         }
     }
 

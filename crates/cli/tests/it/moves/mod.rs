@@ -161,10 +161,13 @@ fn work(cwd: &Path) {
     fs::write(cwd.join("new, not added.bin"), [0, 159, 146, 150, 13, 10]).unwrap();
 }
 
-/// What git and the disk say of a folder.
+/// What git and the disk say of a folder. On Windows git ends the lines of the files it follows in its own way.
 fn state(cwd: &Path) -> (String, String, Vec<Option<Vec<u8>>>) {
     let files = ["src/main.rs", "staged.txt", "old name.txt", "new, not added.bin"];
-    let files = files.map(|name| fs::read(cwd.join(name)).ok()).to_vec();
+    let mut files = files.map(|name| fs::read(cwd.join(name)).ok()).to_vec();
+    for text in files[..2].iter_mut().flatten().filter(|_| cfg!(windows)) {
+        text.retain(|byte| *byte != b'\r');
+    }
     (git(cwd, &["status", "--porcelain=v1"]), git(cwd, &["rev-parse", "HEAD"]), files)
 }
 
@@ -195,7 +198,8 @@ async fn arrived(near: &Machine, far: &mut Machine, thread: ThreadId, moved: &Va
     assert!(said[1].0 == "assistant" && said[1].1.contains("I paint the shed"), "{said:?}");
     far.core.turn(there, "What now?").await;
     let (_, told) = far.said(there).await.pop().unwrap();
-    assert!(told.contains("This conversation moved from") && told.contains(&now["cwd"].to_string()), "{told}");
+    let there_now = now["cwd"].to_string();
+    assert!(told.contains("This conversation moved from") && told.contains(&there_now), "{there_now}: {told}");
     there
 }
 

@@ -270,6 +270,8 @@ impl Core {
     /// Ends the core as a crash would, and leaves everything else.
     pub async fn crash(mut self) {
         self.process.as_mut().expect("it is a child of the test").kill().await.unwrap();
+        // Whoever started a core reads its output to the end, and what outlives it must not hold it open.
+        assert!(timeout(PATIENCE, self.said.next_line()).await.expect("its output ends with it").unwrap().is_none());
     }
 
     /// Ends the core, the host and the agents.
@@ -318,6 +320,8 @@ pub fn shut_down(url: &str, token: &str) -> bool {
         "POST /shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n"
     );
     let mut answer = [0; 12];
+    // One that is stuck as it closes takes the connection, and never answers.
+    stream.set_read_timeout(Some(PATIENCE / 9)).unwrap();
     stream.write_all(request.as_bytes()).is_ok() && stream.read_exact(&mut answer).is_ok() && answer.ends_with(b"202")
 }
 
@@ -333,13 +337,26 @@ pub async fn soon(what: &str, mut is_so: impl AsyncFnMut() -> bool) {
 
 /// Whether a process runs, as the system says. One that ended and that nobody waited for does not.
 pub fn runs(pid: u32) -> bool {
+    let said = told(pid, "-ostat=");
+    if cfg!(windows) { said.contains(&format!(" {pid} ")) } else { said.starts_with(|state: char| state != 'Z') }
+}
+
+/// How many bytes of memory a process has, as the system says.
+pub fn memory(pid: u32) -> usize {
+    let said = told(pid, "-orss=");
+    // Windows says it last, after the number of the process: `12,345 K`.
+    let last = said.split("  ").last().unwrap_or_default();
+    last.chars().filter(char::is_ascii_digit).collect::<String>().parse::<usize>().expect(&said) << 10
+}
+
+/// A line on a process. On Windows it has all there is to know, elsewhere what is asked for.
+fn told(pid: u32, what: &str) -> String {
     let (program, args) = match cfg!(windows) {
         true => ("tasklist", ["/nh".into(), "/fi".into(), format!("pid eq {pid}")]),
-        false => ("ps", ["-ostat=".into(), "-p".into(), pid.to_string()]),
+        false => ("ps", [what.into(), "-p".into(), pid.to_string()]),
     };
     let said = std::process::Command::new(program).args(args).output().unwrap().stdout;
-    let said = String::from_utf8_lossy(&said);
-    if cfg!(windows) { said.contains(&format!(" {pid} ")) } else { said.starts_with(|state: char| state != 'Z') }
+    String::from_utf8_lossy(&said).trim().into()
 }
 
 /// Keeps what the core said for `scripts/port/wire.ts`, which holds it against the contract.

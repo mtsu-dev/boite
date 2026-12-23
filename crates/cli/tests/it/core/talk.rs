@@ -7,7 +7,7 @@ use api::{
     composer,
     messages::{self, Decision, Light, Message, Part, Role, Tool},
     permissions::{self, Permission},
-    projects,
+    projects, providers,
     questions::{self, Question, QuestionAnswer},
     threads::{self, SubscribeParams, Thread, ThreadParams, ThreadStatus, Updated},
     turns::{self, Turn, TurnStatus},
@@ -90,6 +90,13 @@ impl Core {
         self.ask::<threads::Update>(change).await.read().unwrap()
     }
 
+    /// A model of its account that a conversation does not start on.
+    pub async fn other_model(&self, thread: &Thread) -> String {
+        let asked = json!({ "providerId": thread.provider_id, "accountId": thread.account_id });
+        let models = self.ask::<providers::Probe>(asked).await.models.read().unwrap();
+        models.into_iter().find(|model| !model.default && model.id != "default").unwrap().id
+    }
+
     pub async fn prompt(&self, thread_id: ThreadId, prompt: &str) -> Turn {
         let params = turns::StartParams {
             thread_id,
@@ -165,6 +172,16 @@ impl Core {
 
     pub async fn finished(&mut self, turn: TurnId) -> Turn {
         self.hear::<turns::Finished>(|event| event.0.id == turn).await.0
+    }
+
+    /// The end of a turn that the core before this one began. It can be over before anybody asks this one.
+    pub async fn finished_since(&mut self, turn: &Turn) -> Turn {
+        self.subscribe(turn.thread_id).await;
+        let turns: Vec<Turn> = serde_json::from_value(self.open(turn.thread_id).await["turns"].take()).unwrap();
+        match turns.into_iter().find(|known| known.id == turn.id && known.finished_at.is_some()) {
+            Some(turn) => turn,
+            None => self.finished(turn.id).await,
+        }
     }
 
     /// The end of a turn that went well.

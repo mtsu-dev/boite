@@ -27,8 +27,14 @@ use windows_sys::Win32::{
 
 /// Where a path leads once each link is followed, as everybody writes it. The system says `\\?\D:\folder`, which Git
 /// and Chrome refuse and a person does not know. That form stays for what no other can name, such as `ends with a dot.`
+///
+/// `.netrc::$DATA` is `.netrc` by a name that no rule on names knows, so what has such a part leads nowhere.
 #[expect(clippy::disallowed_methods, reason = "this is what everything else goes through")]
 pub fn real(path: impl AsRef<Path>) -> io::Result<PathBuf> {
+    let is_stream = |part| matches!(part, Component::Normal(name) if name.as_encoded_bytes().contains(&b':'));
+    if path.as_ref().components().any(is_stream) {
+        return Err(io::ErrorKind::InvalidFilename.into());
+    }
     let found = path.as_ref().canonicalize()?;
     let mut parts = found.components();
     let Some(Component::Prefix(start)) = parts.next() else { return Ok(found) };
@@ -152,6 +158,9 @@ mod tests {
         let real_folder = real(&folder).unwrap();
         assert!(!real_folder.to_string_lossy().starts_with(r"\\?\"), "{}", real_folder.display());
         assert_eq!(real(folder.join(r"é b\..\É B")).unwrap(), real_folder.join("é b"));
+        fs::write(folder.join(".netrc"), "").unwrap();
+        assert_eq!(real(folder.join(".NETRC")).unwrap(), real_folder.join(".netrc"));
+        assert!(fs::exists(folder.join(".netrc::$DATA")).unwrap() && real(folder.join(".netrc::$DATA")).is_err());
         // Only that form can say this name: the plain one is the name without its dot.
         let odd = PathBuf::from(format!(r"\\?\{}\odd.", real_folder.display()));
         fs::create_dir(&odd).unwrap();

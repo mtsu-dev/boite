@@ -148,7 +148,10 @@ async fn claude_works_through_the_gateway_with_no_sign_in() {
     let Some(set) = Set::open("claude", [hello("One"), hello("Two"), hello("Three")]).await else { return };
     set.gateway.give("/v1/models", 200, listed());
     let mut core = set.core().await;
-    assert!(core.account("claude").await.is_none(), "it waits for a sign-in");
+    // Its login is in a file on Linux alone. Elsewhere only it knows whether there is one.
+    let unsigned = if cfg!(target_os = "linux") { AccountStatus::Unauthenticated } else { AccountStatus::Unknown };
+    let before = core.account("claude").await;
+    assert!(before.is_none_or(|own| own.status == unsigned), "it waits for a sign-in");
 
     let settings = set.lead(&core, "key-one").await;
     assert!(!json!(settings).to_string().contains("key-one"));
@@ -184,7 +187,7 @@ async fn claude_works_through_the_gateway_with_no_sign_in() {
 
     let off = core.call::<gateway::SetEnabled>(gateway::SetEnabledParams { enabled: false }).await;
     assert!(!off.subscription_proxy.unwrap().enabled);
-    assert_eq!(core.account("claude").await.unwrap().status, AccountStatus::Unauthenticated);
+    assert_eq!(core.account("claude").await.unwrap().status, unsigned);
 }
 
 #[tokio::test]
@@ -218,7 +221,12 @@ async fn codex_works_through_the_gateway_with_no_sign_in() {
 #[tokio::test]
 async fn opencode_has_the_models_of_the_gateway() {
     let Some(set) = Set::open("opencode", [vec![Say::Text("One")]]).await else { return };
-    let version = Command::new("opencode").arg("--version").env("HOME", set.folder.path()).output().await.unwrap();
+    let version = Command::new(host::locate("opencode").unwrap())
+        .arg("--version")
+        .env("HOME", set.folder.path())
+        .output()
+        .await
+        .unwrap();
     if !String::from_utf8_lossy(&version.stdout).trim_start_matches('v').starts_with("1.") {
         return eprintln!("skipped: this opencode is not of the first version");
     }

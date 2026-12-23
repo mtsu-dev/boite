@@ -9,10 +9,9 @@ use crate::{
     drafts,
     error::{Error, Result},
     logs::story,
-    memory, moves, plugins, processes, protected,
+    moves, plugins, processes, protected,
     providers::{dsh, updates},
     secrets::mask::Mask,
-    settings::settings,
     store::Tx,
     turns::{active, alone::slip_letters, left, live, pause, run::Run, work_replaced},
     words,
@@ -97,7 +96,7 @@ impl Agent {
                 args: launch.args,
                 env: agent::env(app, thread, &token, launch.env)?,
                 cwd: session.cwd.clone(),
-                memory: memory::quota(&settings(tx)?),
+                agent: Some(thread.to_string()),
                 ..Spec::default()
             };
             let spec = match protocol {

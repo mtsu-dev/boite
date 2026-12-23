@@ -31,8 +31,7 @@ async fn a_turn_outlives_its_core() {
     scene.core.crash().await;
 
     scene.core = start(&scene.folder, &scene.stage).await;
-    scene.core.subscribe(scene.thread.id).await;
-    let turn = scene.core.finished(turn.id).await;
+    let turn = scene.core.finished_since(&turn).await;
     assert_eq!((turn.status, turn.error), (TurnStatus::Done, None));
     let messages = scene.core.messages(scene.thread.id).await;
     assert_eq!(messages.len(), 2);
@@ -68,6 +67,10 @@ async fn an_incognito_conversation_is_written_nowhere() {
     }
     // One process for both, although none stays after a turn by default: only this one knows the conversation.
     assert_eq!(told(&scene.stage.asked()[1]).matches("My name is Ada").count(), 1);
+    // Nor by the agent while it goes on, which it could leave behind if it is ended.
+    let mut held = scene.folder.holding("My name is Ada");
+    held.retain(|file| file.components().any(|part| part.as_os_str() == ".claude"));
+    assert_eq!(held, [""; 0].map(PathBuf::from));
     let gone = threads::ThreadParams { thread_id: scene.thread.id };
     scene.core.call::<threads::Remove>(gone).await;
     scene.core.stop().await;

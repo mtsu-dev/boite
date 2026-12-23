@@ -12,6 +12,7 @@ mod afar;
 mod ahead;
 mod artifacts;
 mod attachments;
+mod bounds;
 mod brain;
 mod browser;
 #[cfg(unix)]
@@ -50,7 +51,6 @@ mod internet;
 mod letters;
 mod limits;
 mod links;
-#[cfg(unix)]
 mod live;
 mod logs;
 #[cfg(unix)]
@@ -62,7 +62,6 @@ mod mobiles;
 mod mochis;
 mod mochis_cards;
 mod mochis_held;
-#[cfg(unix)]
 mod mochis_mail;
 mod mochis_passes;
 mod mochis_triggers;
@@ -75,7 +74,6 @@ mod panel_apps;
 mod permissions;
 #[cfg(unix)]
 mod pi;
-#[cfg(unix)]
 mod plugins;
 mod pointer;
 mod policy;
@@ -110,6 +108,11 @@ mod transcripts;
 mod turns;
 #[cfg(unix)]
 mod update;
+/// Only a service of Linux takes the place of itself. The desktop app is on every system.
+#[cfg(not(unix))]
+mod update {
+    mod window;
+}
 mod updates;
 mod usage;
 mod wakes;

@@ -9,6 +9,7 @@ use crate::{
 };
 use agents::{Compaction, Env, Session};
 use api::threads::{PermissionMode, Thread};
+use std::env::var_os;
 
 /// How much of what the person allows is there when a summary beside the work begins, as with the agents that Boite
 /// sums up itself.
@@ -28,13 +29,11 @@ pub fn complete(db: &Db, provider: &Provider, thread: &Thread, session: &mut Ses
     let is_alone =
         thread.parent_thread_id.is_some() || thread.agent_session_id.is_some() || thread.council_id.is_some();
     session.suggests = settings.prompt_suggestions && !is_alone;
-    if cfg!(windows) && session.permission_mode == PermissionMode::Plan {
+    if session.permission_mode == PermissionMode::Plan {
         let is_path = |name: &str| name.eq_ignore_ascii_case("PATH");
-        let own = env.iter().rev().find(|(name, _)| is_path(name)).and_then(|(_, value)| value.clone());
-        let path = own.or_else(|| std::env::var("PATH").ok()).unwrap_or_default();
-        env.extend(
-            without_store(&path, |file| std::path::Path::new(file).is_file()).map(|path| ("PATH".into(), Some(path))),
-        );
+        let own = env.iter().rev().find(|(name, _)| is_path(name)).and_then(|(_, value)| value.clone().map(Into::into));
+        let path = own.or_else(|| var_os("PATH")).unwrap_or_default();
+        env.extend(host::sandbox_path(&path).map(|path| ("PATH".into(), Some(path))));
     }
     Ok(())
 }
@@ -54,30 +53,9 @@ fn names_provider(args: &[String]) -> bool {
     })
 }
 
-/// The first PowerShell on the `PATH` is the one that Codex runs commands in, and that of the Microsoft Store does not
-/// start in the sandbox of a session that only reads. Without the folders of the Store, it takes the one of Windows.
-fn without_store(path: &str, is_there: impl Fn(&str) -> bool) -> Option<String> {
-    let in_store = |folder: &str| folder.split(['/', '\\']).any(|part| part.eq_ignore_ascii_case("WindowsApps"));
-    let folders = || path.split(';').filter(|folder| !folder.is_empty());
-    let first = folders().find(|folder| is_there(&format!("{folder}\\pwsh.exe")))?;
-    in_store(first).then(|| folders().filter(|folder| !in_store(folder)).collect::<Vec<_>>().join(";"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_store_s_powershell_is_left_out_when_it_comes_first() {
-        let store = r"C:\Users\ada\AppData\Local\Microsoft\WindowsApps";
-        let path = format!(r"C:\Windows;{store};C:\pwsh");
-        let has =
-            |found: &'static [&str]| move |file: &str| found.iter().any(|folder| file == format!(r"{folder}\pwsh.exe"));
-        let store_first = without_store(&path, |file| file.contains("WindowsApps") || file.starts_with(r"C:\pwsh"));
-        assert_eq!(store_first.as_deref(), Some(r"C:\Windows;C:\pwsh"));
-        assert_eq!(without_store(&path, has(&[r"C:\Windows"])), None);
-        assert_eq!(without_store(&path, has(&[])), None);
-    }
 
     #[test]
     fn a_summary_begins_at_a_share_of_the_window() {

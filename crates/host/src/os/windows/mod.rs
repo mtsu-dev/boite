@@ -8,12 +8,16 @@ mod files;
 mod firewall;
 mod frames;
 mod git;
+mod gpus;
 mod group;
+mod keeper;
 mod look;
 pub mod machine;
 mod processes;
 mod sandbox;
 mod screen;
+mod shell;
+mod sound;
 mod tree;
 pub mod view;
 
@@ -24,16 +28,18 @@ pub use files::{
 };
 pub use firewall::{Firewall, adapters};
 pub use git::git;
-pub use group::{Group, Orphans, Table};
+pub use group::{Group, METERS, Orphans, Table, traffic};
+pub use keeper::Keeper;
 pub use look::{look, look_at, make_file, open_itself};
 pub use machine::room;
 pub use processes::{FOLLOWS, end_process, programs};
 pub use sandbox::{Walls, place};
 pub use screen::{Screen, conpty, open};
+pub use shell::{sandbox_path, shell};
 pub use tree::Tree;
 
 use super::{Driven, short_name};
-use crate::{command::locate, frame::Exit};
+use crate::frame::Exit;
 use anyhow::{Context, Result};
 use std::{
     env,
@@ -52,6 +58,7 @@ use std::{
 use tokio::{
     net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions},
     process::Command,
+    signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_shutdown},
 };
 use windows_sys::Win32::{
     Foundation::{ERROR_PRIVILEGE_NOT_HELD, HANDLE_FLAG_INHERIT, LocalFree, MAX_PATH, SetHandleInformation},
@@ -135,6 +142,25 @@ pub fn is_private_file(path: &Path) -> io::Result<bool> {
 /// A path as another program wrote it: programs that write bytes write UTF-8.
 pub fn path_of(bytes: &[u8]) -> PathBuf {
     String::from_utf8_lossy(bytes).into_owned().into()
+}
+
+/// A path as paths are compared.
+pub fn compared(path: &str) -> String {
+    path.to_lowercase()
+}
+
+/// Waits until this process is asked to end. Whether that is the wish of a person, at its console or by closing it, and
+/// not of the machine, which goes off.
+pub async fn told_to_end() -> bool {
+    let heard = "a console can be heard";
+    let (mut machine, mut console) = (ctrl_shutdown().expect(heard), ctrl_close().expect(heard));
+    let (mut key, mut other) = (ctrl_c().expect(heard), ctrl_break().expect(heard));
+    tokio::select! {
+        _ = machine.recv() => false,
+        _ = console.recv() => true,
+        _ = key.recv() => true,
+        _ = other.recv() => true,
+    }
 }
 
 /// A folder that is another one, elsewhere: a junction, for a link takes rights that few people have.
@@ -255,7 +281,7 @@ pub fn drive(mut command: Command) -> io::Result<Driven> {
     let ((to, orders), (from, answers)) = (inherited()?, inherited()?);
     let (reads, writes) = (orders.as_raw_handle() as usize, answers.as_raw_handle() as usize);
     command.arg(format!("--remote-debugging-io-pipes={reads},{writes}"));
-    let (child, group) = Group::spawn(&mut command)?;
+    let (child, group) = Group::spawn(&mut command, None)?;
     Ok(Driven { child, pipe: Some((Box::new(to), Box::new(from))), group })
 }
 
@@ -314,6 +340,11 @@ fn checked(done: i32) -> io::Result<()> {
 /// Starts the host so that nothing ends it with the core: no console, no pipe back, and out of the job the core may be
 /// in, where that job allows it.
 pub fn detached(program: &Path, dir: &Path) -> io::Result<()> {
+    // The output of the core stays its own: whoever reads it to its end waits for the end of the core alone.
+    for own in [io::stdin().as_raw_handle(), io::stdout().as_raw_handle(), io::stderr().as_raw_handle()] {
+        // SAFETY: one that is not there is refused, and what still inherits it gets a copy.
+        unsafe { SetHandleInformation(own, HANDLE_FLAG_INHERIT, 0) };
+    }
     let own = copy(program, &dir.join("host"));
     let start = |flags| {
         let log = fs::File::create(dir.join("host.log"))?;
@@ -346,14 +377,6 @@ fn copy(program: &Path, folder: &Path) -> io::Result<PathBuf> {
         fs::rename(half, &copy)?;
     }
     Ok(copy)
-}
-
-/// The shell of this user, and what it is started with.
-pub fn shell() -> (PathBuf, Vec<String>) {
-    match locate("pwsh").or_else(|| locate("powershell")) {
-        Some(shell) => (shell, vec!["-NoLogo".into()]),
-        None => (env::var_os("ComSpec").map_or_else(|| "cmd.exe".into(), PathBuf::from), vec![]),
-    }
 }
 
 /// The files a program of that name can be.

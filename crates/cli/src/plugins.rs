@@ -13,7 +13,7 @@ use api::{
     plugins::{AppKind, Dev, DevParams, InspectParams, Plugin, Run, RunParams, Uninstall},
     settings::{Request, RequestParams, SettingAsk},
 };
-use std::env;
+use std::{env, path};
 
 /// Runs it with its words as they were typed, and answers as it did.
 pub async fn run(boite: Boite) -> Result<Said> {
@@ -57,7 +57,7 @@ pub async fn dev(boite: Boite) -> Result<Said> {
     }
     boite.no_more_than(1)?;
     let folder = boite.word(0, "one folder holding boite-plugin.json, or --remove <id>")?;
-    let path = env::current_dir()?.join(folder).to_str().context("the folder has no name in UTF-8")?.to_string();
+    let path = path::absolute(folder)?.to_str().context("the folder has no name in UTF-8")?.to_string();
     let plugin = boite.call::<Dev>(DevParams { path: path.clone() }).await?;
     Said::new(brought(&plugin, &path), &plugin)
 }

@@ -255,7 +255,9 @@ async fn a_release_that_is_not_right_is_never_started() {
         (&[("server-release.json", fine.as_bytes())], "the archive is not a whole server"),
         (&[program, ("server-release.json", fine.as_bytes()), ("core.json", b"{}")], "no part of a server"),
     ];
-    for (files, why) in packs {
+    // Not every system has a disk that is always full.
+    let is_told = |why: &str| !why.contains("full") || fs::exists("/dev/full").unwrap();
+    for (files, why) in packs.into_iter().filter(|(_, why)| is_told(why)) {
         place.pack("stable", NEW, JOURNAL, files);
         let part = place.root.with_file_name(".server-next").join(format!("{NEW}.zip"));
         if why.contains("full") {

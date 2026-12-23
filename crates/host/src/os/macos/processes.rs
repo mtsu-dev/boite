@@ -1,6 +1,9 @@
 //! The processes of a Mac, as its library `libproc` shows them.
 
-use crate::os::{Process as Shown, unix::family::Process};
+use crate::{
+    os::{Moved, Process as Shown, unix::family::Process},
+    server::Counts,
+};
 use libc::{CTL_KERN, KERN_PROCARGS2, PROC_PIDTBSDINFO, RUSAGE_INFO_V4, SZOMB, proc_bsdinfo, rusage_info_v4};
 use rustix::process::{Pid, getpid, getsid};
 use std::{
@@ -15,7 +18,7 @@ use std::{
 
 /// How the core hears of the processes of an agent, in the words of the contract and in ours.
 pub const FOLLOWS: (&str, &str, &str) =
-    ("poll", "port-failed", "every process of an agent, when the core looks: one between two looks is missed");
+    ("poll", "port-failed", "every process of an agent, at each look: to hear of the shortest too is Windows-only");
 
 /// The longest that the words and the variables of a program can be together.
 const WORDS: usize = 1 << 20;
@@ -100,6 +103,19 @@ pub(super) fn program(pid: Pid) -> Option<PathBuf> {
     Some(OsString::from_vec(path).into())
 }
 
+/// What the processes of each of these families moved. The system counts the disks for a process, and the network for
+/// nobody but itself.
+pub fn traffic(families: &[Vec<Pid>]) -> Vec<Moved> {
+    let count = |pid: &Pid| {
+        let used = used(*pid)?;
+        Some((pid.as_raw_pid().cast_unsigned().into(), [used.ri_diskio_bytesread, used.ri_diskio_byteswritten]))
+    };
+    let disk = |family: &Vec<Pid>| {
+        Some(family.iter().filter_map(count).collect()).filter(|counts: &Counts| !counts.is_empty())
+    };
+    families.iter().map(|family| Moved { disk: disk(family), network: None }).collect()
+}
+
 /// What it used so far. The system says it only of those of the same user.
 fn used(pid: Pid) -> Option<rusage_info_v4> {
     // SAFETY: it is made of numbers, and what the system writes is as large as this version of it.
@@ -155,6 +171,7 @@ fn parse(text: &[u8]) -> Option<(Vec<String>, Vec<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     #[test]
     fn words_come_before_variables() {
@@ -172,5 +189,17 @@ mod tests {
         assert!(!own.dead && own.busy > Duration::ZERO && seen.memory > 1 << 20, "{own:?} {seen:?}");
         assert_eq!(PathBuf::from(&seen.program), crate::real(std::env::current_exe().unwrap()).unwrap());
         assert!(seen.line.is_some_and(|line| line.starts_with(&std::env::args().next().unwrap())));
+    }
+
+    #[test]
+    fn what_is_written_to_a_disk_counts() {
+        let wrote = || traffic(&[vec![getpid()]]).remove(0).disk.unwrap().values().map(|[_, wrote]| wrote).sum::<u64>();
+        let (before, path) = (wrote(), std::env::current_exe().unwrap().with_extension("written"));
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.write_all(&vec![7; 1 << 20]).unwrap();
+        file.sync_all().unwrap();
+        let after = wrote();
+        std::fs::remove_file(path).unwrap();
+        assert!(after >= before + (1 << 20), "{before} {after}");
     }
 }

@@ -17,7 +17,7 @@ use crate::{
     accounts::{set_status, signed_out},
     agent,
     artifacts::answers,
-    asks, background, browser, checkpoints, desktop, drafts,
+    asks, background, bounds, browser, checkpoints, desktop, drafts,
     error::Result,
     gateway, goals, letters,
     logs::story,
@@ -219,6 +219,7 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         }
     })?;
     titles::consider(tx, thread)?;
+    bounds::rested(tx, thread, turn.id);
     // Whoever stopped it, letters do not start it again before somebody writes.
     if status == TurnStatus::Stopped && turn.started_at.is_some() && rest.is_empty() {
         talk::stopped(tx, thread)?;

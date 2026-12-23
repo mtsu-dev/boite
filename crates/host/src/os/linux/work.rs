@@ -1,42 +1,11 @@
-//! What processes and graphics cards do right now, as the kernel counts it.
+//! What holds a group of processes back, and what the graphics cards do right now.
 
-use crate::machine::{Card, Held, Moved};
+use crate::machine::{Card, Gpus, Held};
 use std::{fs, path::Path, process::Stdio, time::Duration};
 use tokio::{process::Command, time::timeout};
 
-/// The processes and the threads that one look at a tree of them reads, at most.
-const PROCESSES: usize = 512;
-const THREADS: usize = 2048;
 /// How long the tool of NVIDIA has to answer.
 const PATIENCE: Duration = Duration::from_secs(2);
-
-/// What each thread of these processes read from the disks and wrote to them. A process takes over what a child it
-/// waited for had counted, so the count of the whole process would hold it twice.
-pub fn moved(processes: &[u32]) -> Vec<Moved> {
-    let threads = processes.iter().take(PROCESSES).flat_map(|pid| {
-        let threads = fs::read_dir(format!("/proc/{pid}/task")).into_iter().flatten().flatten();
-        threads.map(|thread| thread.path())
-    });
-    threads.take(THREADS).filter_map(|thread| of_thread(&thread)).collect()
-}
-
-fn of_thread(thread: &Path) -> Option<Moved> {
-    let since = born(thread)?;
-    let counted = fs::read_to_string(thread.join("io")).ok()?;
-    // Its number could have gone to another one in between.
-    if born(thread)? != since {
-        return None;
-    }
-    let count = |name: &str| counted.lines().find_map(|line| line.strip_prefix(name))?.trim().parse().ok();
-    let id = thread.file_name()?.to_string_lossy().parse().ok()?;
-    Some(Moved { id: (id, since), read: count("read_bytes:")?, written: count("write_bytes:")? })
-}
-
-/// When a thread started, in ticks since the machine did.
-fn born(thread: &Path) -> Option<u64> {
-    let stat = fs::read_to_string(thread.join("stat")).ok()?;
-    stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()
-}
 
 /// How the group a process is in stands to its `memory.high`, or `None` where it has none, or the kernel does not say
 /// how long its processes waited.
@@ -59,12 +28,12 @@ fn held_in(groups: &str, root: &Path) -> Option<Held> {
 }
 
 /// The driver of NVIDIA tells of its own cards, the one of AMD writes it in files, and of the others it is only known
-/// that they are there.
-pub async fn cards() -> Option<Vec<Card>> {
+/// that they are there. How much a process takes of one is not known.
+pub async fn gpus(_processes: &[u32]) -> Option<Gpus> {
     let mut cards = of_nvidia().await;
     let known = !cards.is_empty();
     cards.extend(in_files(Path::new("/sys/class/drm"), known));
-    Some(cards)
+    Some(Gpus { cards, shares: None })
 }
 
 async fn of_nvidia() -> Vec<Card> {
@@ -178,12 +147,5 @@ mod tests {
         fs::remove_file(files.join("a/b/memory.pressure")).unwrap();
         assert_eq!(held_in("0::/a/b\n", &files), None, "how often says nothing without how long");
         fs::remove_dir_all(files).unwrap();
-    }
-
-    #[test]
-    fn a_thread_tells_what_it_wrote() {
-        let own = moved(&[std::process::id()]);
-        assert!(own.iter().any(|thread| thread.id.0 == std::process::id()), "{own:?}");
-        assert!(moved(&[u32::MAX]).is_empty());
     }
 }
