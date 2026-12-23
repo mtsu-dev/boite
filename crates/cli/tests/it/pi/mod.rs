@@ -3,13 +3,17 @@
 
 mod real;
 
-use crate::core::{Core, Folder};
+use crate::{
+    core::{Core, Folder},
+    providers::describe,
+};
 use api::{
     ThreadId,
     asides::{AsideAnswered, AskAside, AskAsideParams},
     branches::{Fork, Memory},
     messages::Role,
     providers::{Probe, ProbeParams},
+    threads::Update,
     turns::TurnStatus,
 };
 use serde_json::json;
@@ -140,4 +144,20 @@ async fn a_conversation_with_pi_is_kept_continued_and_branched() {
     let started = fs::read_to_string(folder.path().join("home/started")).unwrap();
     assert!(started.lines().last().unwrap().contains("--no-session"), "{started}");
     assert!(!kept(hidden.id).exists());
+}
+
+#[tokio::test]
+async fn what_a_file_names_comes_beside_what_its_agent_lists() {
+    let folder = Folder::new();
+    let named = json!([{ "id": "default", "name": "Default" }, { "id": "a/mine", "name": "Mine" }]);
+    let more = json!({ "protocol": "pi", "models": named });
+    describe(&folder, "own", json!([{ "kind": "path", "value": "pi" }]), more);
+    let core = Core::start_with(&folder, [install(&folder, PROGRAM)]).await;
+    let thread = core.thread_with(&folder, "own").await;
+    for model in ["a/mine", "a/c", "a/mine"] {
+        assert_eq!(core.change(thread.id, json!({ "model": model })).await.model.as_deref(), Some(model));
+    }
+    let refusal = core.refused::<Update>(json!({ "threadId": thread.id, "model": "a/none" })).await.message;
+    assert_eq!(refusal, "model: own does not offer a/none.");
+    core.stop().await;
 }

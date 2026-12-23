@@ -1,4 +1,4 @@
-//! The models an account can use: those its provider's file names, or else those the agent itself lists.
+//! The models an account can use: those the agent itself lists, then those its provider's file names.
 //!
 //! An agent lists them as a conversation starts, so one is opened without a prompt and closed again. What it said is
 //! kept: the next start of Boite shows it at once.
@@ -83,17 +83,31 @@ pub fn blind(db: &Db, provider: &Provider, account: AccountId, model: Option<&st
     Ok(provider.models.iter().chain(&listed).find(blind).map(|model| model.name.clone()))
 }
 
-/// Whether the file of a provider names its models. One that only has a `default` leaves the list to the agent.
-pub fn are_named(provider: &Provider) -> bool {
-    provider.models.iter().any(|model| model.id != "default")
+/// The models that the file of a provider names. A `default` alone leaves all of it to the agent.
+fn named(provider: &Provider) -> impl Iterator<Item = &Model> {
+    provider.models.iter().filter(|model| model.id != "default")
+}
+
+/// Whether the file of a provider is the whole list: that of an agent which lists nothing itself.
+pub fn are_fixed(provider: &Provider) -> bool {
+    matches!(provider.protocol, None | Some(Protocol::Dsh | Protocol::Echo)) && named(provider).next().is_some()
 }
 
 /// The models of an account, or `None` for as long as its agent has not listed them.
 pub fn offered(db: &Db, provider: &Provider, account: AccountId) -> Result<Option<Vec<Model>>> {
-    if are_named(provider) {
+    if are_fixed(provider) {
         return Ok(Some(provider.models.clone()));
     }
-    Ok(kept(db, account)?.map(|kept| kept.models.read()).transpose()?)
+    let Some(kept) = kept(db, account)? else { return Ok(None) };
+    let mut models = kept.models.read()?;
+    let more: Vec<_> = named(provider).filter(|one| models.iter().all(|model| model.id != one.id)).cloned().collect();
+    models.extend(more);
+    Ok(Some(models))
+}
+
+/// Those of [`offered`], or what its file names while its agent has listed nothing.
+pub fn known(db: &Db, provider: &Provider, account: AccountId) -> Result<Vec<Model>> {
+    Ok(offered(db, provider, account)?.unwrap_or_else(|| named(provider).cloned().collect()))
 }
 
 pub async fn probe(ctx: Ctx, asked: ProbeParams) -> Result<Catalog> {
@@ -108,7 +122,7 @@ pub async fn probe(ctx: Ctx, asked: ProbeParams) -> Result<Catalog> {
     if provider.protocol == Some(Protocol::Dsh) {
         gateway::dsh::check(app, &provider).await?;
     }
-    if are_named(&provider) {
+    if are_fixed(&provider) {
         return Ok(Catalog { models: Json::new(&provider.models), probed_at: Time::now() });
     }
     let about = account.clone();
@@ -169,7 +183,7 @@ pub async fn read(app: &'static App, account: Account, sign_in: bool) -> Result<
 pub async fn hold(app: &'static App, account: &Account, model: &str) -> Result<Option<Catalog>> {
     let provider = app.providers.get(&account.provider_id)?;
     let is_its_own = model.starts_with("claude-") && !model.contains('/');
-    if provider.protocol != Some(Protocol::Claude) || are_named(&provider) || !is_its_own {
+    if provider.protocol != Some(Protocol::Claude) || !is_its_own {
         return Ok(None);
     }
     let _turn = app.providers.asking.lock(account.id).await;

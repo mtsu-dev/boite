@@ -99,7 +99,7 @@ async fn read_unread(app: &'static App, parent: &Thread, all: bool) -> Result<()
         let mut unread = vec![];
         for (provider, account) in providers(view, parent)? {
             if let Some(account) = account
-                && (models::offered(view, &provider, account.id)?.is_none() || all && !models::are_named(&provider))
+                && (models::offered(view, &provider, account.id)?.is_none() || all && !models::are_fixed(&provider))
             {
                 unread.push(account);
             }

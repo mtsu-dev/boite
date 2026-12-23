@@ -23,8 +23,12 @@ use tokio::runtime::Handle;
 pub(super) fn learn(app: &'static App, asked: &mut UpdateParams) -> Result<()> {
     let own = || app.read(|view| Ok(view.get::<Thread>(asked.thread_id)?.account_id));
     let account = asked.account_id.map_or_else(own, Ok)?;
-    let model = asked.model.as_ref().and_then(Option::as_deref);
-    Handle::current().block_on(selection::learn(app, account, model))
+    let pick = Pick {
+        model: asked.model.clone().flatten(),
+        effort: asked.effort.clone().flatten(),
+        speed: asked.speed.clone().flatten(),
+    };
+    Handle::current().block_on(selection::learn(app, account, &pick))
 }
 
 pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {

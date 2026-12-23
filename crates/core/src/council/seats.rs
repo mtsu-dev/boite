@@ -69,7 +69,7 @@ fn line(id: &str) -> String {
 fn placed(view: &View, known: &Models, route: &str) -> Result<String> {
     let Some((id, model)) = route.split_once('/') else { return Ok(route.into()) };
     let Some(one) = known.all().find(|choice| choice.provider_id == id) else { return Ok(route.into()) };
-    let listed = models::offered(view, &*view.app.providers.get(id)?, one.account_id)?.unwrap_or_default();
+    let listed = models::known(view, &*view.app.providers.get(id)?, one.account_id)?;
     Ok(taker(model, &listed).map_or(route.into(), |model| format!("{id}/{model}")))
 }
 

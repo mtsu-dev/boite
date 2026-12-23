@@ -51,7 +51,7 @@ pub fn models(tx: &Tx, mochi: &Mochi) -> Result<Vec<SorterModel>> {
         let accounts = tx.rows::<Account>("ORDER BY rowid", [])?;
         for account in accounts {
             let Ok(provider) = tx.app.providers.get(&account.provider_id) else { continue };
-            for model in models::offered(tx, &provider, account.id)?.unwrap_or_default() {
+            for model in models::known(tx, &provider, account.id)? {
                 asked.push((provider.id.clone(), account.id, model.id, Some(model.name)));
             }
         }
@@ -69,7 +69,7 @@ pub fn models(tx: &Tx, mochi: &Mochi) -> Result<Vec<SorterModel>> {
             continue;
         }
         let listed = || {
-            let all = models::offered(tx, &provider, sorter.account_id).ok().flatten().unwrap_or_default();
+            let all = models::known(tx, &provider, sorter.account_id).unwrap_or_default();
             all.into_iter().find(|model| model.id == sorter.model).map(|model| model.name)
         };
         let name = name.or_else(listed).unwrap_or_else(|| sorter.model.clone());

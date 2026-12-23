@@ -113,15 +113,19 @@ impl Offer<'_> {
     }
 }
 
-/// Has an agent that never listed its models do so, for a choice among them.
-pub async fn learn(app: &'static App, account: AccountId, model: Option<&str>) -> Result<()> {
-    if model.is_none() {
-        return Ok(());
-    }
+/// Has an agent that never listed its models do so, for a choice that the file of its provider does not say enough of.
+pub async fn learn(app: &'static App, account: AccountId, pick: &Pick) -> Result<()> {
+    let Some(model) = &pick.model else { return Ok(()) };
     let unread = app.read(|view| {
         let Some(account) = view.find::<Account>(account)? else { return Ok(None) };
         let provider = app.providers.get(&account.provider_id)?;
-        let is_known = models::offered(view, &provider, account.id)?.is_some() || provider.runnable().is_err();
+        let says_enough = |named: &Model| {
+            let says_all = pick.effort.is_none() || named.effort.is_some();
+            named.id == *model && says_all && (pick.speed.is_none() || !named.speeds.is_empty())
+        };
+        let is_known = provider.models.iter().any(says_enough)
+            || models::offered(view, &provider, account.id)?.is_some()
+            || provider.runnable().is_err();
         Ok((!is_known).then_some(account))
     })?;
     let Some(account) = unread else { return Ok(()) };

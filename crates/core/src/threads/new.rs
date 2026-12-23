@@ -44,7 +44,8 @@ pub async fn create(
     {
         return Ok(made);
     }
-    selection::learn(ctx.app, asked.account_id, asked.model.as_deref()).await?;
+    let pick = Pick { model: asked.model.clone(), effort: asked.effort.clone(), speed: asked.speed.clone() };
+    selection::learn(ctx.app, asked.account_id, &pick).await?;
     let project = ctx.app.read(|view| {
         choice(view, view.app, &asked, like)?;
         view.get::<Project>(asked.project_id)
