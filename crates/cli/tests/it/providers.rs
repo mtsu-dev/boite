@@ -74,7 +74,11 @@ async fn an_agent_is_found_wherever_its_file_says() {
     describe(&folder, "packed", packed, json!({ "protocol": "acp" }));
     describe(&folder, "inside", json!([{ "kind": "file", "value": "{npmRoot}/@some/packed/run.js" }]), json!({}));
     describe(&folder, "first", json!([{ "kind": "path", "value": "twin", "major": 1 }]), json!({}));
-    describe(&folder, "second", json!([{ "kind": "path", "value": "twin", "major": 2 }]), json!({}));
+    // One that cannot say its version leaves the place to the next.
+    script(&at("bin/silent"), "exit 1");
+    let after =
+        json!([{ "kind": "path", "value": "silent", "major": 2 }, { "kind": "path", "value": "twin", "major": 2 }]);
+    describe(&folder, "second", after, json!({}));
     describe(&folder, "broken", json!([{ "kind": "path", "value": "named", "major": "two" }]), json!({}));
     describe(&folder, "claude", json!([]), json!({}));
 
@@ -275,5 +279,57 @@ async fn a_list_is_read_again_behind_the_answer_once_something_of_it_changed() {
     let problem = core.refused::<providers::Probe>(asked(true)).await;
     let why = "the agent or its model configuration changed twice during discovery; refresh models";
     assert_eq!((&*problem.message, look(&core).await, count()), (why, 4, 7));
+    core.stop().await;
+}
+
+/// Its bytes and its dates are those of the one before, and the account has the file of the person only once its agent
+/// starts.
+#[cfg(unix)]
+#[tokio::test]
+async fn another_release_and_another_shared_file_give_another_list() {
+    use crate::{accounts::add, core::soon};
+    use std::os::unix::fs::symlink;
+    let folder = Folder::new();
+    let at = |inside: &str| folder.path().join(inside);
+    let config = at("home/.hermes/config");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(&config, "one\n").unwrap();
+    let text = format!(
+        "case \"$1\" in --version) exit 0;; esac\necho asked >> '{}'\nread models < \"$HERMES_HOME/config\"\n\
+         export BOITE_ECHO_MODELS=\"$models\"\nexec '{}' \"$@\"",
+        at("asked").display(),
+        env!("CARGO_BIN_EXE_boite")
+    );
+    script(&at("releases/1/reader"), &text);
+    fs::create_dir(at("releases/2")).unwrap();
+    fs::hard_link(at("releases/1/reader"), at("releases/2/reader")).unwrap();
+    let lead = |release: &str| {
+        symlink(at(release), at("bin/next")).unwrap();
+        fs::rename(at("bin/next"), at("bin/reader")).unwrap();
+    };
+    lead("releases/1/reader");
+    let more = json!({
+        "modelSources": [{ "variable": "HERMES_HOME", "path": "config" }],
+        "shared": [{ "variable": "HERMES_HOME", "paths": ["config"] }],
+        "profiles": { std::env::consts::OS: {
+            "executable": [{ "kind": "path", "value": "reader" }], "isolation": { "HERMES_HOME": "{isolationDir}" },
+        } },
+    });
+    describe(&folder, "reader", json!([]), more);
+    let mut core = alone(&folder).await;
+    let id = add(&core, "reader", true).await.id;
+    let asked = json!({ "providerId": "reader", "accountId": id, "refresh": false });
+    let look = async |core: &Core| core.ask::<providers::Probe>(asked.clone()).await.models.read().unwrap().len();
+    let count = || fs::read_to_string(at("asked")).unwrap().lines().count();
+    assert_eq!((look(&core).await, look(&core).await, count()), (1, 1, 1));
+
+    fs::write(&config, "one two\n").unwrap();
+    assert_eq!(look(&core).await, 1);
+    core.hear::<Probed>(|event| event.account_id == id && event.models.read().unwrap().len() == 2).await;
+    assert_eq!((look(&core).await, count()), (2, 2));
+
+    lead("releases/2/reader");
+    assert_eq!(look(&core).await, 2);
+    soon("the other program is asked", async || count() == 3).await;
     core.stop().await;
 }
