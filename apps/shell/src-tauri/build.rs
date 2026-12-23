@@ -19,14 +19,17 @@ fn journal_schema() {
     };
     // A nightly writes its version into that file, and all of it in another form.
     let package: serde_json::Value = serde_json::from_str(&read("package.json")).unwrap_or_else(|e| panic!("package.json: {e}"));
-    let version = match package["boite"]["core"].as_str() {
+    let core = package["boite"]["core"].as_str();
+    let version = match core {
         Some("rust") => rust_journal(&read("crates/core/src/store/mod.rs")),
         Some("ts") => read("packages/core/src/journal/schema.ts").lines()
             .find_map(|line| line.strip_prefix("export const SCHEMA_VERSION = ")?.strip_suffix(';')?.parse::<u64>().ok())
             .expect("packages/core/src/journal/schema.ts: expected `export const SCHEMA_VERSION = <number>;`"),
-        core => panic!("package.json: boite.core is rust or ts, not {core:?}"),
+        _ => panic!("package.json: boite.core is rust or ts, not {core:?}"),
     };
     println!("cargo:rustc-env=BOITE_JOURNAL_SCHEMA={version}");
+    // Which core a shell without one beside it looks for in the repository (local_core/locate.rs).
+    println!("cargo:rustc-env=BOITE_PACKED_CORE={}", core.unwrap_or_default());
 }
 
 /// `rustJournal` of scripts/ci/core-kind.ts.
