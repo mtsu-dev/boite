@@ -6,7 +6,7 @@
 
 use super::{
     Household, Mochi, desk,
-    facts::{self, Waiting},
+    facts::{self, Asked, SETTLED, Waiting},
     household, remote, routines, schedule, session, told,
     words::{fitting, list, start},
 };
@@ -44,8 +44,8 @@ enum Hold {
 /// Has a mochi told what waits for it, if this is the moment.
 pub fn consider(tx: &mut Tx, id: MochiId) -> Result<()> {
     remote::forget_closed(tx, id)?;
-    let first = "SELECT min(at) FROM facts WHERE mochi = ?1 AND wakes AND turn IS NULL";
-    let Some(at) = tx.one::<Option<Time>>(first, [id])?.flatten() else {
+    let first = format!("SELECT min(at) FROM facts WHERE mochi = ?1 AND wakes AND turn IS NULL AND {SETTLED}");
+    let Some(at) = tx.one::<Option<Time>>(&first, [id])?.flatten() else {
         return timers::unset(tx, &Timer::Facts(id));
     };
     let mochi = tx.get::<Mochi>(id)?;
@@ -163,18 +163,29 @@ struct Told {
 /// Begins a turn that tells what waits: a routine that is due, or `only` this one, and the other facts with it.
 pub fn begin(tx: &mut Tx, mochi: &Mochi, only: Option<&Routine>) -> Result<TurnId> {
     let (id, thread) = (mochi.profile.id, mochi.thread());
-    let waiting = facts::of(tx, "mochi = ?1 AND turn IS NULL", id)?;
-    let (mut from_outside, others): (Vec<_>, Vec<_>) =
-        waiting.into_iter().partition(|fact| remote::is_from_one(&fact.key));
-    // Who sent it reads the answer, so nothing else is told in that turn.
-    let told = if from_outside.is_empty() || only.is_some() {
-        together(tx, mochi, only, others)?
-    } else {
-        let Waiting { key, text: prompt, .. } = from_outside.swap_remove(0);
-        Told { operation: Operation::Event, label: remote::label(tx, &key)?, prompt, keys: vec![key] }
+    let mut waiting = vec![];
+    for fact in facts::of(tx, &format!("mochi = ?1 AND turn IS NULL AND {SETTLED}"), id)? {
+        // What became of a conversation concerns it no more once it may not work there.
+        if fact.thread.map_or(Ok(true), |thread| desk::hears(tx, id, thread))? {
+            waiting.push(fact);
+        } else {
+            tx.execute("DELETE FROM facts WHERE mochi = ?1 AND key = ?2", (id, fact.key))?;
+        }
+    }
+    let (asked, waiting): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|fact| Asked::of_key(&fact.key).is_some());
+    let (from_outside, others): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|fact| remote::is_from_one(&fact.key));
+    let is_asked = !asked.is_empty() && only.is_none();
+    // Who sent one from outside reads the answer, so nothing else is told in that turn.
+    let told = match asked.into_iter().chain(from_outside).next().filter(|_| only.is_none()) {
+        None => together(tx, mochi, only, others)?,
+        Some(Waiting { key, text: prompt, .. }) => {
+            let label =
+                Asked::of_key(&key).map_or_else(|| remote::label(tx, &key), |asked| Ok(asked.label().into()))?;
+            Told { operation: Operation::Event, label, prompt, keys: vec![key] }
+        }
     };
     let turn = turns::add_alone(tx, thread, told.operation, told.prompt, &told.label)?.id;
-    if only.is_none() {
+    if only.is_none() && !is_asked {
         Woken { day: schedule::day_of(tx.now), times: woken_today(tx, thread, tx.now)? + 1 }.put(tx, thread)?;
     }
     for key in &told.keys {
@@ -211,8 +222,13 @@ fn together(tx: &Tx, mochi: &Mochi, only: Option<&Routine>, waiting: Vec<Waiting
     let lines: Vec<_> = facts.iter().map(Waiting::line).collect();
     let taken = fitting(&lines, LONGEST);
     if taken > 0 {
-        parts.push(format!("{EVENTS}\n{}", list(&lines, LONGEST, "more, told next time")));
-        keys.extend(facts.into_iter().take(taken).map(|fact| fact.key));
+        // A routine looks for itself at what it is not told.
+        let (rest, told) = match routine {
+            Some(_) => ("other threads changed too and are not listed here: `boite threads`", lines.len()),
+            None => ("more, told next time", taken),
+        };
+        parts.push(format!("{EVENTS}\n{}", list(&lines, LONGEST, rest)));
+        keys.extend(facts.into_iter().take(told).map(|fact| fact.key));
     }
     let (operation, label) = match routine {
         Some(routine) => (Operation::Routine, format!("Routine · {}", routine.name)),

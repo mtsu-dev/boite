@@ -80,7 +80,7 @@ pub fn approve(tx: &mut Tx, asked: CardParams) -> Result<Created> {
         watch_minutes: None,
         rights: Some(first_rights()),
     };
-    let Mochi { profile, session, .. } = profile::born(tx, draft)?;
+    let Mochi { profile, session, .. } = profile::born(tx, draft, None)?;
     let (id, name, thread) = (profile.id, &profile.own.name, session.thread_id);
     let told = format!(
         "approved: the mochi \"{name}\" exists ({id}); its conversation is {thread}, and boite send {thread} <text> writes to it"

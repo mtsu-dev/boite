@@ -70,6 +70,9 @@ fn refuse_closed(mochi: Option<&Mochi>, project: &Project) -> Result<()> {
 fn may_add(db: &Db, id: ThreadId) -> Result<()> {
     let (thread, mochi) = caller(db, id, "add projects")?;
     match &mochi {
+        Some(mochi) if mochi.profile.builtin.is_some() => {
+            refuse!("{} is a built-in mochi: it adds no projects", mochi.name())
+        }
         Some(mochi) if mochi.config().add_projects != Some(true) => refuse!(
             "the owner has not let {} add projects; ask with boite settings mochi request addProjects true --why \
              <reason>",

@@ -2,9 +2,9 @@
 //! the rest. The way itself is a matter of [`moves`](crate::moves).
 
 use super::{
-    Household, Mochi,
+    Household, Mochi, builtin,
     facts::{self, Fact},
-    household, pass, pictures, profile, remote, route_named, routines, tidy, wakes,
+    household, merge, pass, pictures, profile, remote, route_named, routines, tidy, wakes,
 };
 use crate::{
     App,
@@ -51,7 +51,7 @@ pub fn profile(app: &App, mochi: &Mochi) -> parcel::Profile {
         picture: pictures::data_url(app, &avatar),
         avatar,
         status: if status == Standing::Paused { status } else { Standing::Active },
-        builtin: None,
+        builtin: mochi.profile.builtin,
         pinned,
         notify,
         watch_minutes,
@@ -111,10 +111,16 @@ pub fn left(db: &Db, app: &App, mochi: &Mochi) -> Result<Left> {
         threads: count("SELECT count(*) FROM desk WHERE mochi = ?1")?,
         remote: Some(count("SELECT count(*) FROM remotes WHERE mochi = ?1")?),
         grants: grants.iter().filter(|grant| grant.agent_ids.iter().flatten().any(|own| *own == id)).count() as u64,
-        work_folder: counted(&work_folder(app, id)),
+        work_folder: worked(app, id),
+        merged: merge::names(db, id)?,
         checks: Some(checks.collect()),
         ..Left::default()
     })
+}
+
+/// Where a mochi works, if something is there.
+pub fn worked(app: &App, id: MochiId) -> Option<WorkFolder> {
+    counted(&work_folder(app, id))
 }
 
 /// What a folder holds, if it holds something.
@@ -165,6 +171,7 @@ pub fn leave(tx: &mut Tx, id: MochiId, machine: &str) -> Result<()> {
     for kept in ["remembered", "nights"] {
         tx.execute("DELETE FROM documents WHERE id = ?1", [format!("{kept}/{id}")])?;
     }
+    merge::forget(tx, id)?;
     tx.remove::<Mochi>(id)?;
     tx.mochis_changed();
     if !tx.get::<Thread>(thread_id)?.archived {
@@ -196,6 +203,9 @@ pub fn settle(from: &Path, to: &Path) -> Result<()> {
 
 /// Whose folder goes to `folder` is asked first, so that it is made beside it.
 pub fn place(tx: &Tx, asked: &parcel::Profile) -> Result<PathBuf> {
+    if let Some(kind) = asked.builtin {
+        builtin::refuse_second(tx, kind)?;
+    }
     if let Some(mochi) = tx.find::<Mochi>(asked.id)? {
         refuse!("this machine already holds {}; it came by another move or was never removed here", mochi.name());
     }
@@ -203,12 +213,14 @@ pub fn place(tx: &Tx, asked: &parcel::Profile) -> Result<PathBuf> {
 }
 
 fn draft(app: &App, asked: &parcel::Profile, selection: Selection) -> Draft {
+    let words = asked.builtin.map(builtin::said);
+    let (domain, instructions) = words.unwrap_or_else(|| (asked.domain.clone(), asked.instructions.clone()));
     // The robot its numbers draw, when its picture did not come.
     let has_face = !asked.avatar.starts_with("img:") || pictures::has(app, &asked.avatar);
     Draft {
         name: asked.name.clone(),
-        domain: asked.domain.clone(),
-        instructions: asked.instructions.clone(),
+        domain,
+        instructions,
         avatar: if has_face { asked.avatar.clone() } else { String::new() },
         selection,
         status: asked.status,
@@ -246,8 +258,9 @@ pub fn arrive(tx: &mut Tx, parcel: &Parcel, selection: Selection, brain: PathBuf
         thread_id: ThreadId::new(),
     };
     let config = config(parcel.settings.as_ref(), &own.selection);
-    let mut mochi =
-        Mochi { profile: Profile { id, revision: 1, created_at: now, updated_at: now, own }, session, config, brain };
+    let profile =
+        Profile { id, revision: 1, created_at: now, updated_at: now, builtin: parcel.profile.builtin, own };
+    let mut mochi = Mochi { profile, session, config, brain };
     profile::begin(tx, &mut mochi)?;
     if let Some(config) = &mochi.config {
         team::configure(tx, mochi.thread(), config.subagents.clone())?;

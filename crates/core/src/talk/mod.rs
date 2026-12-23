@@ -29,7 +29,7 @@ use crate::{
 };
 use api::{
     ThreadId, Time,
-    letters::{Address, HERE, Letter, Mode},
+    letters::{Address, HERE, Letter, Mode, Origin},
     settings::Reach,
     talk::{
         Changed, Config, Configure, ConfigureParams, Get, ListArchived, ListContacts, MergeBack, Read, Relation,
@@ -177,11 +177,14 @@ fn reach(db: &Db) -> Result<Reach> {
 /// Whether an agent may read a letter now. One it may not read waits, until it goes stale.
 pub fn is_open(db: &Db, letter: &Letter) -> Result<bool> {
     let (from, to) = (letter.from.thread_id, letter.to.thread_id);
+    // A mochi reaches what it looks after, whatever that one allows to agents.
+    if letter.origin == Origin::Resident {
+        return mochis::leads(db, from, &db.get(to)?);
+    }
     let config = config(db, to)?;
     // The start of a conversation was allowed, and its answer is no new contact.
     let answers = letter.id == crate::agent::note_letter(from);
-    let is_on = config.mode != Mode::Off || mochis::leads(db, from, &db.get(to)?)?;
-    Ok(!config.paused && is_on && (answers || kept_out(db, letter, &db.get(to)?)?.is_none()))
+    Ok(!config.paused && config.mode != Mode::Off && (answers || kept_out(db, letter, &db.get(to)?)?.is_none()))
 }
 
 /// What the other end of a letter is to a conversation.
@@ -198,6 +201,8 @@ fn relation(db: &Db, own: &Thread, core: &str, other: ThreadId) -> Result<Relati
         Relation::Parent
     } else if peer.as_ref().is_some_and(|peer| peer.parent_thread_id == Some(own.id)) {
         Relation::Child
+    } else if mochis::leads(db, other, own)? {
+        Relation::Resident
     } else if peer.is_some_and(|peer| peer.project_id == own.project_id) {
         Relation::Project
     } else {

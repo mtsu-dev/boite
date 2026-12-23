@@ -20,6 +20,7 @@ use std::time::Duration;
 
 /// How long a letter waits for its reader.
 pub const FRESH: Duration = Duration::from_secs(15 * 60);
+const FROM_A_MOCHI: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// Writes a letter and has it read, as soon as its reader can or its machine answers.
 pub fn post(tx: &mut Tx, letter: Letter) -> Result<()> {
@@ -66,11 +67,13 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
                 refuse!("{why}");
             }
             mochis::reached(tx, from.id, to, api_mochis::Origin::Touched)?;
-            letters::new(tx, letters::name(), Origin::Agent, &from, to, text)
+            let origin = if mochis::leads(tx, from.id, to)? { Origin::Resident } else { Origin::Agent };
+            letters::new(tx, letters::name(), origin, &from, to, text)
         }
         None => mail::letter(tx, &from, to, text)?,
     };
-    let letter = Letter { reply_to, expires_at: tx.now + FRESH, ..letter };
+    let fresh = if letter.origin == Origin::Resident { FROM_A_MOCHI } else { FRESH };
+    let letter = Letter { reply_to, expires_at: tx.now + fresh, ..letter };
     let id = letter.id.clone();
     turns::remember(tx, Some(&key), &id)?;
     post(tx, letter.clone())?;

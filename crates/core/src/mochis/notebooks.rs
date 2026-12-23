@@ -3,7 +3,7 @@
 use super::{
     Mochi, called, desk,
     folder::{self, ARCHIVE, dated},
-    notes, session,
+    merge, notes, session,
     words::{line, start, text},
 };
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
     store::{Tx, View},
 };
 use api::{
-    ThreadId, Time,
+    Time,
     messages::Role,
     mochis::Who,
     notebooks::{
@@ -26,6 +26,8 @@ use unicode_normalization::UnicodeNormalization;
 pub const FOLDER: &str = "notebooks";
 pub const MOST: usize = 30;
 pub const LONGEST: usize = 32_000;
+/// The characters of the name of one.
+pub const NAME: usize = 40;
 const ABOUT: usize = 100;
 
 pub fn list(view: &View, who: Who) -> Result<Shelf> {
@@ -80,14 +82,11 @@ fn subject(name: &str, text: &str) -> String {
 
 /// The name a notebook has for what an agent typed: a file on any machine.
 pub fn named(typed: &str) -> Result<String> {
-    const LETTERS: usize = 40;
     let words: String = typed.trim().nfc().flat_map(char::to_lowercase).collect();
     let name = line(&words).replace(' ', "-");
     let is_plain = name.chars().all(|letter| letter.is_alphanumeric() || "-_".contains(letter));
-    if !is_plain || !name.starts_with(char::is_alphanumeric) || name.chars().count() > LETTERS {
-        refuse!(
-            "domain: a notebook's name is 1 to {LETTERS} letters, digits, - or _, starting with a letter or a digit"
-        );
+    if !is_plain || !name.starts_with(char::is_alphanumeric) || name.chars().count() > NAME {
+        refuse!("domain: a notebook's name is 1 to {NAME} letters, digits, - or _, starting with a letter or a digit");
     }
     let port = name.strip_prefix("com").or(name.strip_prefix("lpt"));
     let is_port = port.is_some_and(|port| port.len() == 1 && port.bytes().all(|byte| (b'1'..=b'9').contains(&byte)));
@@ -230,8 +229,10 @@ fn in_files(mochi: &Mochi, terms: &[Term]) -> Result<Vec<Hit>> {
 fn in_conversations(view: &View, mochi: &Mochi, terms: &[Term]) -> Result<Vec<Hit>> {
     let (own, since) = (mochi.thread(), session::since(view, mochi.thread())?);
     let watched = desk::of(view, mochi, Time::now())?;
-    let mut threads: Vec<ThreadId> = watched.iter().map(|watch| watch.thread.id).collect();
-    threads.push(own);
+    // Those of its desk, then those of the mochis it was made of.
+    let mut titles: Vec<_> = watched.into_iter().map(|watch| (watch.thread.id, watch.thread.title)).collect();
+    titles.extend(merge::former(view, mochi.profile.id)?);
+    let threads: Vec<_> = titles.iter().map(|(id, _)| *id).chain([own]).collect();
     let filter = "threads.id IN (SELECT value FROM json_each(?2))";
     let mut hits = vec![];
     for found in search::matches(view, terms, filter, serde_json::to_string(&threads)?)? {
@@ -245,8 +246,7 @@ fn in_conversations(view: &View, mochi: &Mochi, terms: &[Term]) -> Result<Vec<Hi
         if is_own && since.is_none_or(|since| found.message_created_at >= since) || !is_own && role == Speaker::User {
             continue;
         }
-        let title =
-            watched.iter().find(|watch| watch.thread.id == found.thread_id).map(|watch| watch.thread.title.clone());
+        let title = titles.iter().find(|(id, _)| *id == found.thread_id).map(|(_, title)| title.clone());
         hits.push(Hit {
             source: if is_own { Source::Conversation } else { Source::Desk },
             r#where: found.thread_id.to_string(),

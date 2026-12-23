@@ -314,6 +314,7 @@ impl App {
         team::recover(self)?;
         group::start(self)?;
         moves::start(self)?;
+        mochis::start(self)?;
         timers::start(self)?;
         old.map_or(Ok(()), Old::start)
     }

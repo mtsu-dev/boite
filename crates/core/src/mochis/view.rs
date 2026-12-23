@@ -1,7 +1,7 @@
 //! The mochis as their person sees them.
 
 use super::{
-    Household, Mochi, desk, household, memory, pass, remote, root, routines, wakes,
+    Household, Mochi, desk, household, memory, merge, pass, remote, root, routines, wakes,
     words::{line, start},
 };
 use crate::{
@@ -35,7 +35,7 @@ pub fn snapshot(view: &View, asked: GetParams) -> Result<Snapshot> {
         watches: vec![],
         account_grants: grants,
         limits,
-        entrusted: desk::entrusted(view, None)?,
+        entrusted: given::of(view, None)?,
         brain_root: root(view, view.app)?,
     };
     for mochi in mochis {
@@ -72,6 +72,7 @@ fn status(view: &View, mochi: &Mochi, routines: &[Routine], all_paused: bool, no
         memory: memory::last(view, mochi.profile.id)?,
         passes: pass::shown(&pass::of(view, mochi.profile.id)?),
         leaving: moves::leaving(view, mochi.thread())?,
+        merged: merge::origins(view, mochi)?,
     })
 }
 

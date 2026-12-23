@@ -24,7 +24,7 @@ use api::{
 use serde_json::{Value, json};
 use std::time::Duration;
 
-const MOST: usize = 50;
+pub const MOST: usize = 50;
 /// One that ran on its only date is shown for a while.
 const SPENT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const MORNING_TIME: &str = "09:00";
@@ -192,7 +192,7 @@ fn rearm(before: Option<&Routine>, routine: &mut Routine, now: Time) {
     }
 }
 
-fn arm(tx: &mut Tx, routine: &Routine) -> Result<()> {
+pub fn arm(tx: &mut Tx, routine: &Routine) -> Result<()> {
     match routine.next_at {
         Some(at) => timers::set(tx, &Timer::Routine(routine.id), at),
         None if is_spent(routine) => timers::set(tx, &Timer::Routine(routine.id), tx.now + SPENT),

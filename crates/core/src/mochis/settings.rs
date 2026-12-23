@@ -5,7 +5,7 @@
 //! mochi before its card is drawn, so that nobody is asked for what cannot be.
 
 use super::{
-    Mochi, all, alone, meant, profile, route_named, routines, schedule,
+    Mochi, all, alone, builtin, meant, profile, route_named, routines, schedule,
     words::{start, text},
 };
 use crate::{
@@ -107,6 +107,9 @@ impl State {
             Key::AutoMemory => return self.set(tx, Config { auto_memory: read_as(key, wanted)?, ..config }),
             Key::NightlyTidy => return self.set(tx, Config { nightly_tidy: read_as(key, wanted)?, ..config }),
             Key::Projects | Key::EventWakes => refuse!("{}", key.retired().unwrap_or_default()),
+            Key::AddProjects if self.mochi.profile.builtin.is_some() => {
+                refuse!("addProjects: a built-in mochi adds no projects")
+            }
             Key::AddProjects => return self.set(tx, Config { add_projects: read_as(key, wanted)?, ..config }),
             Key::DailyBudget => return self.set(tx, Config { daily_budget_usd: read_as(key, wanted)?, ..config }),
             Key::Subagents => {
@@ -114,6 +117,7 @@ impl State {
                 return self.set(tx, Config { subagents, ..config });
             }
         };
+        builtin::refuse_words(&self.mochi, &own)?;
         self.mochi.profile.own = profile::checked(tx, own, Some(&self.mochi))?;
         Ok(self)
     }

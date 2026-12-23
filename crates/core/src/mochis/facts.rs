@@ -47,6 +47,46 @@ pub struct Fact {
     pub after: Duration,
 }
 
+/// What its person did that it has to act on. Each is a turn of its own, as soon as the mochi may begin one.
+#[derive(Clone, Copy)]
+pub enum Asked {
+    Introduce,
+    Reset,
+    Instructions,
+    Merged,
+}
+
+impl Asked {
+    const ALL: [Self; 4] = [Self::Introduce, Self::Reset, Self::Instructions, Self::Merged];
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Introduce => "asked:intro",
+            Self::Reset => "asked:reset",
+            Self::Instructions => "asked:instructions",
+            Self::Merged => "asked:merged",
+        }
+    }
+
+    pub fn of_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|asked| asked.key() == key)
+    }
+
+    /// What a person reads in the place of it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Introduce => "Just created",
+            Self::Reset => "Reset",
+            Self::Instructions => "Instructions changed",
+            Self::Merged => "Just merged",
+        }
+    }
+}
+
+pub fn ask(tx: &mut Tx, mochi: MochiId, asked: Asked, text: impl Into<String>) -> Result<()> {
+    tell(tx, mochi, Fact { key: asked.key().into(), text: text.into(), ..Fact::default() })
+}
+
 pub fn tell(tx: &mut Tx, mochi: MochiId, fact: Fact) -> Result<()> {
     if !has_room(tx, mochi, &fact)? {
         return Ok(());
@@ -54,7 +94,8 @@ pub fn tell(tx: &mut Tx, mochi: MochiId, fact: Fact) -> Result<()> {
     let Fact { key, text, thread, waits, needs, after } = fact;
     let sql = "INSERT INTO facts (mochi, key, text, thread, wakes, needs, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
         ON CONFLICT (mochi, key)
-        DO UPDATE SET text = ?3, thread = ?4, wakes = ?5, needs = ?6, at = ?7, tries = 0, turn = NULL";
+        DO UPDATE SET text = ?3, thread = ?4, wakes = ?5, needs = ?6, tries = 0, turn = NULL,
+        at = CASE WHEN turn IS NULL THEN min(at, ?7) ELSE ?7 END";
     tx.execute(sql, (mochi, key, text, thread, !waits, needs, tx.now + after))?;
     consider(tx, mochi)
 }
@@ -64,6 +105,7 @@ pub struct Waiting {
     pub key: String,
     pub text: String,
     pub needs: bool,
+    pub thread: Option<ThreadId>,
 }
 
 impl Waiting {
@@ -72,10 +114,18 @@ impl Waiting {
     }
 }
 
+/// The last word of a conversation. It waits while that one is at work again, and what comes of that takes its place.
+pub fn turn_key(thread: ThreadId) -> String {
+    format!("turn:{thread}")
+}
+
+pub const SETTLED: &str = "NOT (key = 'turn:' || facts.thread AND EXISTS (SELECT 1 FROM turns
+    WHERE turns.thread = facts.thread AND turns.status IN ('queued', 'running')))";
+
 /// Those that `which` holds for, as they came.
 pub fn of(db: &Db, which: &str, id: impl ToSql) -> Result<Vec<Waiting>> {
-    let sql = format!("SELECT key, text, needs FROM facts WHERE {which} ORDER BY at, rowid");
-    db.all(&sql, [id], |row| Ok(Waiting { key: row.get(0)?, text: row.get(1)?, needs: row.get(2)? }))
+    let sql = format!("SELECT key, text, needs, thread FROM facts WHERE {which} ORDER BY at, rowid");
+    db.all(&sql, [id], |row| Ok(Waiting { key: row.get(0)?, text: row.get(1)?, needs: row.get(2)?, thread: row.get(3)? }))
 }
 
 /// What woke a mochi in one hour of the clock, by its conversation.
@@ -92,11 +142,11 @@ impl Document for Heard {
     type Id = ThreadId;
 }
 
-/// Whether a mochi can hear of one more event this hour. One that takes the place of another costs nothing, and a
-/// routine is no event.
+/// Whether a mochi can hear of one more event this hour. One that takes the place of another costs nothing, and what a
+/// routine or its person asks is no event.
 fn has_room(tx: &mut Tx, id: MochiId, fact: &Fact) -> Result<bool> {
     let known = "SELECT 1 FROM facts WHERE mochi = ?1 AND key = ?2 AND wakes AND turn IS NULL";
-    let is_free = fact.waits || routines::of_key(&fact.key).is_some();
+    let is_free = fact.waits || routines::of_key(&fact.key).is_some() || Asked::of_key(&fact.key).is_some();
     if is_free || tx.one::<i64>(known, (id, &fact.key))?.is_some() {
         return Ok(true);
     }

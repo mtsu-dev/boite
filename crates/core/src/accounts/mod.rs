@@ -9,7 +9,7 @@ pub mod share;
 use crate::{
     App,
     error::{Error, Result, log, refuse},
-    gateway, limits,
+    gateway, limits, mochis,
     providers::{AuthKind, Provider, behind, models},
     router::{Ctx, Routes},
     store::{Db, Row, Tx},
@@ -246,6 +246,7 @@ async fn remove(ctx: Ctx, Named { account_id }: Named) -> Result<Done> {
                     account.label
                 );
             }
+            mochis::part_with(tx, account_id)?;
             if account.isolation_dir.is_none() {
                 let mut removed: BTreeSet<String> = tx.document(REMOVED)?;
                 removed.insert(account.provider_id);

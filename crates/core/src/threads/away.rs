@@ -8,7 +8,7 @@ use crate::{
     artifacts::previews,
     asks, attachments, browser, checkpoints, council, desktop,
     error::{Error, Result, refuse},
-    goals, incognito, messages, moves, secrets,
+    goals, incognito, messages, mochis, moves, secrets,
     settings::settings,
     store::{Tx, View},
     team::far,
@@ -33,6 +33,9 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     let all = if archived { family(tx, thread_id)? } else { vec![thread_id] };
     if only_if_idle {
         all.iter().try_for_each(|id| refuse_busy(tx, &tx.get(*id)?))?;
+    }
+    if !archived {
+        mochis::bring_back(tx, thread_id)?;
     }
     let before = tx.get::<Thread>(thread_id)?;
     if archived {
@@ -61,6 +64,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     if archived {
         for id in all {
             far::retire(tx, id)?;
+            mochis::put_away(tx, id)?;
             goals::pause(tx, id)?;
             workflows::stop(tx, id, "The thread was archived.")?;
             council::stop_round(tx, id, "The thread that started it was archived.")?;
@@ -98,6 +102,9 @@ pub fn remove(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<D
     let thread = tx.get::<Thread>(thread_id)?;
     if thread.parent_thread_id.is_some() {
         refuse!("This conversation belongs to another one. Delete that one instead.");
+    }
+    if thread.agent_session_id.is_some() {
+        refuse!("A mochi's thread goes when the mochi is archived.");
     }
     moves::refuse_leaving(&thread)?;
     delete(tx, thread_id)?;

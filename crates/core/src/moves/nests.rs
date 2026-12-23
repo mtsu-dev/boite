@@ -147,9 +147,6 @@ fn listed(folder: &Path, parcel: &Parcel, known: &Manifest) -> Result<Result<Man
 }
 
 async fn arrive(app: &'static App, id: &str, from: &Member, parcel: Parcel) -> Result<Answer> {
-    if let Some(kind) = &parcel.profile.builtin {
-        refuse!("{} is the {kind} mochi that comes with Boite, and this version has none", parcel.profile.name);
-    }
     let folder = scratch(app, id);
     let list = match listed(&folder, &parcel, &Manifest::default())? {
         Ok(list) => list,

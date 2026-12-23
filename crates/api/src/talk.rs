@@ -135,6 +135,8 @@ pub enum Relation {
     Started,
     Parent,
     Child,
+    /// A mochi that looks after this one.
+    Resident,
     Project,
     OtherProject,
     /// It is at another machine of the group.

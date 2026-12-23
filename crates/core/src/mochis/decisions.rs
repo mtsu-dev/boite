@@ -33,6 +33,13 @@ impl Document for Later {
     type Id = ThreadId;
 }
 
+/// A mochi has the answers that another one had.
+pub fn gather(tx: &mut Tx, thread: ThreadId, from: ThreadId) -> Result<()> {
+    let (Later(mut held), Later(more)) = (Later::of(tx, thread)?, Later::of(tx, from)?);
+    held.extend(more);
+    Later(held).put(tx, thread)
+}
+
 /// Whether two cards ask the same, whatever their titles and what they have a person look at.
 fn is_same(one: &DecisionAsk, other: &DecisionAsk) -> bool {
     one.lines == other.lines && one.not_done == other.not_done

@@ -6,6 +6,7 @@
 use crate::{
     council,
     error::Result,
+    messages,
     store::{Db, Tx},
     talk, team,
     timers::{self, Timer},
@@ -17,6 +18,7 @@ use api::{
     messages::Text,
     none,
     threads::Thread,
+    turns::{Operation, Turn},
 };
 use rusqlite::Params;
 use serde::Serialize;
@@ -172,6 +174,15 @@ pub fn ready(tx: &Tx, reader: &Thread) -> Result<Vec<Letter>> {
         }
     }
     Ok(ready)
+}
+
+/// Those that a turn began with.
+pub fn read_in(db: &Db, turn: &Turn) -> Result<Vec<Letter>> {
+    if turn.execution.operation != Some(Operation::Delegation) {
+        return Ok(vec![]);
+    }
+    let (prompt, _) = messages::prompt_of(db, turn.id)?;
+    all(db, "WHERE reader = ?1 AND status = 'delivered' AND instr(?2, id) > 0", (turn.thread_id, prompt))
 }
 
 /// The agent they are for has these letters.

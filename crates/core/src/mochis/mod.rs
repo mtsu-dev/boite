@@ -11,15 +11,19 @@
 mod alone;
 mod apart;
 pub mod away;
+mod builtin;
 mod cards;
 mod checks;
 mod copies;
 mod decisions;
 mod desk;
+mod domains;
 mod facts;
 mod folder;
+mod given;
 mod followed;
 mod memory;
+mod merge;
 pub mod moved;
 mod notebooks;
 mod notes;
@@ -48,6 +52,7 @@ pub use alone::said_go;
 pub use cards::declined;
 pub use decisions::{ask as decide, decided};
 pub use desk::{answered, asked, began, pull_moved, silence, wants_permission};
+pub use given::{End, over as goal_over, put_away};
 pub use pass::{GUIDE as PASS, ended as pass_ended, late, refuse_call};
 pub use pictures::put as put_picture;
 pub use profile::{check_pick, may_run, set_limits};
@@ -58,16 +63,17 @@ pub use told::{before_prompt, compacted};
 pub use wakes::consider;
 
 use crate::{
+    App,
     error::{Error, Result, refuse},
     router::Routes,
     store::{Db, Row, Tx},
     words,
 };
 use api::{
-    MochiId, ThreadId, Time, mochi_settings as setting,
+    AccountId, MochiId, ThreadId, Time, mochi_settings as setting,
     mochis::{
-        Approve, Changed, Config, Configure, Create, Entrust, Get, GetBrain, GetConfig, GetPicture, Grant, Limits,
-        NewSession, Open, Origin, Profile, PutOnDesk, PutPicture, Root, Save, SaveBrain, Selection, Session, SetAvatar,
+        Approve, Changed, Config, Configure, Create, Draft, Ensure, Entrust, Get, GetBrain, GetConfig, GetPicture, Grant, Limits,
+        NewSession, Open, Origin, Profile, PutOnDesk, PutPicture, Reset, Root, Save, SaveBrain, Selection, Session, SetAvatar,
         SetGrants, SetLimits, SetRoot, Standing, Tell, Who,
     },
     notebooks::{self as notebook, Note},
@@ -109,6 +115,11 @@ impl Mochi {
         &self.profile.own.name
     }
 
+    /// Its settings, once somebody changed one.
+    fn own_config(&self) -> Option<Config> {
+        self.config.clone()
+    }
+
     pub fn thread(&self) -> ThreadId {
         self.session.thread_id
     }
@@ -144,6 +155,8 @@ fn route_named(id: &str, name: &str, route: &Selection) -> team::Profile {
 pub fn routes(routes: &mut Routes) {
     routes.read::<Get>(view::snapshot);
     routes.write::<Save>(profile::save);
+    routes.call::<Ensure, _>(builtin::ensure);
+    routes.call::<Reset, _>(builtin::reset);
     routes.call::<Create, _>(cards::create);
     routes.write::<Approve>(cards::approve);
     routes.write::<Open>(|tx, asked| profile::open(tx, asked.agent_id));
@@ -152,7 +165,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<SetAvatar>(pictures::wear);
     routes.read::<GetConfig>(|view, asked| Ok(view.get::<Mochi>(asked.agent_id)?.config()));
     routes.write::<Configure>(profile::configure);
-    routes.write::<SetLimits>(profile::set_limits);
+    routes.write::<SetLimits>(set_limits);
     routes.write::<SetGrants>(profile::set_grants);
     routes.write::<NewSession>(session::ask);
     routes.read::<GetBrain>(|view, who| folder::read(&called(view, who)?.brain));
@@ -160,9 +173,12 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<SetRoot>(folder::move_all);
     routes.write::<Note>(folder::note);
     routes.write::<PutOnDesk>(desk::watch);
-    routes.write::<Entrust>(desk::entrust);
+    routes.write::<Entrust>(given::entrust);
     routes.write::<Tell>(facts::from_outside);
     remote::routes(routes);
+    merge::routes(routes);
+    routes.read::<api::domains::List>(domains::list);
+    routes.write::<api::domains::Save>(domains::save);
     routes.write::<routine::Save>(routines::save);
     routes.write::<routine::Remove>(routines::remove);
     routes.write::<routine::Run>(routines::run);
@@ -235,7 +251,22 @@ pub fn reached(tx: &mut Tx, from: ThreadId, to: &Thread, how: Origin) -> Result<
 
 /// Whether one conversation is that of a mochi, which leads the other, whatever that one allows to agents.
 pub fn leads(db: &Db, from: ThreadId, to: &Thread) -> Result<bool> {
-    Ok(of_thread(db, from)?.is_some() && resident::leads(db, to)?)
+    of_thread(db, from)?.map_or(Ok(false), |mochi| resident::leads(db, &mochi, to))
+}
+
+/// The core starts, and no conversation goes on yet.
+pub fn start(app: &'static App) -> Result<()> {
+    merge::start(app)?;
+    builtin::start(app)
+}
+
+/// The conversation of an archived mochi comes back with it.
+pub fn bring_back(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let is_away = |mochi: &Mochi| mochi.profile.own.status == Standing::Archived && mochi.profile.builtin.is_none();
+    let Some(mochi) = of_thread(tx, thread)?.filter(is_away) else { return Ok(()) };
+    let own = Draft { status: Standing::Active, ..mochi.profile.own.clone() };
+    let config = mochi.own_config();
+    profile::rewrite(tx, mochi, own, config).map(drop)
 }
 
 /// The mochi that lives in a conversation.
@@ -313,6 +344,21 @@ struct Household {
     root: Option<PathBuf>,
 }
 
+/// An account goes, unless a mochi may run on it. Nobody is granted it any more.
+pub fn part_with(tx: &mut Tx, account: AccountId) -> Result<()> {
+    for mochi in all(tx)? {
+        let Config { default_route, allowed_routes, subagents, .. } = mochi.config();
+        let mut routes = allowed_routes.iter().chain(&subagents.profiles).map(|route| route.account_id);
+        if default_route.account_id == account || routes.any(|id| id == account) {
+            refuse!("This account is used by a mochi: {}. Choose another one in its settings first.", mochi.name());
+        }
+    }
+    let mut household = household(tx)?;
+    let before = household.grants.len();
+    household.grants.retain(|grant| grant.account_id != account);
+    if household.grants.len() < before { put_household(tx, &household) } else { Ok(()) }
+}
+
 fn household(db: &Db) -> Result<Household> {
     db.document("mochis")
 }
@@ -322,7 +368,7 @@ fn put_household(tx: &mut Tx, household: &Household) -> Result<()> {
     tx.put_document("mochis", household)
 }
 
-fn root(db: &Db, app: &crate::App) -> Result<Root> {
+fn root(db: &Db, app: &App) -> Result<Root> {
     let chosen = household(db)?.root;
     let custom = chosen.is_some();
     let path = chosen.unwrap_or_else(|| app.dir.join("agent-workspaces"));

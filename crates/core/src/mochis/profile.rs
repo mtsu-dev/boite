@@ -1,36 +1,44 @@
 //! What a person says of a mochi: who it is, what it runs on, what it may spend.
 
-use super::{Mochi, household, pass, pictures, put_household, routines, settings, tidy, wakes, words::text};
+use super::{
+    Mochi, builtin,
+    facts::{self, Asked},
+    household, pass, pictures, put_household, routines, settings, tidy, wakes,
+    words::text,
+};
 use crate::{
     error::{Error, Result, refuse},
     providers::models,
     store::{Db, Tx},
-    team, threads, turns,
+    team, threads,
 };
 use api::{
     MochiId, MochiSessionId, ThreadId,
     accounts::Account,
     mochis::{
-        Config, ConfigureParams, Draft, Grant, GrantsParams, Limits, Notify, Opened, Profile, Rights, SaveParams,
+        Builtin, Config, ConfigureParams, Draft, Grant, GrantsParams, Limits, Notify, Opened, Profile, Rights, SaveParams,
         Selection, Session, Standing,
     },
     providers::Model,
     threads::{ArchiveParams, PermissionMode, Thread, TitleSource, UpdateParams},
-    turns::Operation,
 };
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 
-const INTRODUCE: &str = "You were just created. Introduce yourself to the user in two sentences. Read your instructions and create the routines they call for (for example \"check every day\" means a daily routine, with `boite mochi schedule`; one that only watches for something gets a \"check\"). For projects named in your instructions, brain or the user's request only, review the last four weeks of work: their threads (`boite threads`), pull requests and CI; check that something is still open before you call it open. Propose one to three routines that would save the user time, one line each, and create none of them until the user says which. End with what you will do and when.";
+pub const INTRODUCE: &str = "You were just created. Introduce yourself to the user in two sentences. Read your instructions and create the routines they call for (for example \"check every day\" means a daily routine, with `boite mochi schedule`; one that only watches for something gets a \"check\"). For projects named in your instructions, brain or the user's request only, review the last four weeks of work: their threads (`boite threads`), pull requests and CI; check that something is still open before you call it open. Propose one to three routines that would save the user time, one line each, and create none of them until the user says which. End with what you will do and when.";
 const INSTRUCTIONS_CHANGED: &str = "The user changed your instructions. Check that your routines still match them (`boite mochi routines`, `boite mochi schedule`, `boite mochi unschedule`) and tell the user in one or two lines what changes for them.";
 
 const ROUTES: usize = 32;
 const GRANTS: usize = 200;
+/// The lines of a list of rights.
+pub const RIGHTS: usize = 8;
+/// The dollars a day that a budget may be.
+pub const BUDGET: f64 = 10_000.0;
 
 pub fn save(tx: &mut Tx, asked: SaveParams) -> Result<Profile> {
     let Some(id) = asked.id else {
         let draft = read(json!({ "status": "active", "rights": first_rights() }), asked.value)?;
-        return Ok(born(tx, draft)?.profile);
+        return Ok(born(tx, draft, None)?.profile);
     };
     let before = tx.get::<Mochi>(id)?;
     let Some(seen) = asked.expected_revision else {
@@ -43,6 +51,7 @@ pub fn save(tx: &mut Tx, asked: SaveParams) -> Result<Profile> {
 pub fn change(tx: &mut Tx, before: Mochi, seen: u64, given: Map<String, Value>) -> Result<Profile> {
     let draft = read(serde_json::to_value(&before.profile.own)?, given)?;
     refuse_older(&before, seen)?;
+    builtin::refuse_words(&before, &draft)?;
     let draft = checked(tx, draft, Some(&before))?;
     if let Some(config) = &before.config
         && draft.selection != before.profile.own.selection
@@ -114,7 +123,6 @@ pub fn checked(tx: &Tx, draft: Draft, before: Option<&Mochi>) -> Result<Draft> {
 
 /// Each line once, and nothing when there is none.
 fn rights(rights: Option<Rights>) -> Result<Option<Rights>> {
-    const LINES: usize = 8;
     let tidy = |lines: Vec<String>| {
         let mut kept: Vec<String> = vec![];
         for line in lines {
@@ -123,8 +131,8 @@ fn rights(rights: Option<Rights>) -> Result<Option<Rights>> {
                 kept.push(line);
             }
         }
-        if kept.len() > LINES {
-            refuse!("rights: expected at most {LINES} lines in each list");
+        if kept.len() > RIGHTS {
+            refuse!("rights: expected at most {RIGHTS} lines in each list");
         }
         Ok(kept)
     };
@@ -163,13 +171,13 @@ pub fn on(chosen: team::Chosen, permission_mode: PermissionMode) -> Selection {
 }
 
 /// A new one, in a conversation where it introduces itself.
-pub fn born(tx: &mut Tx, draft: Draft) -> Result<Mochi> {
+pub fn born(tx: &mut Tx, draft: Draft, builtin: Option<Builtin>) -> Result<Mochi> {
     let own = checked(tx, draft, None)?;
     let (id, now) = (MochiId::new(), tx.now);
     let brain = super::folder::place(tx, id, &own.name)?;
     super::folder::create(&brain)?;
     let mut mochi = Mochi {
-        profile: Profile { id, revision: 1, created_at: now, updated_at: now, own },
+        profile: Profile { id, revision: 1, created_at: now, updated_at: now, builtin, own },
         session: Session {
             id: MochiSessionId::new(),
             revision: 1,
@@ -182,9 +190,11 @@ pub fn born(tx: &mut Tx, draft: Draft) -> Result<Mochi> {
         brain,
     };
     begin(tx, &mut mochi)?;
-    routines::morning(tx, id, None)?;
+    if builtin.is_none() {
+        routines::morning(tx, id, None)?;
+    }
     tidy::arm(tx)?;
-    turns::go_on(tx, mochi.thread(), Operation::Event, INTRODUCE.into(), "Just created")?;
+    facts::ask(tx, id, Asked::Introduce, INTRODUCE)?;
     Ok(mochi)
 }
 
@@ -256,7 +266,7 @@ pub fn rewrite(tx: &mut Tx, mut mochi: Mochi, own: Draft, config: Option<Config>
         threads::update(tx, change)?;
     }
     if own.instructions != before.instructions && !archived {
-        turns::go_on(tx, thread_id, Operation::Event, INSTRUCTIONS_CHANGED.into(), "Instructions changed")?;
+        facts::ask(tx, mochi.profile.id, Asked::Instructions, INSTRUCTIONS_CHANGED)?;
     }
     wakes::consider(tx, mochi.profile.id)?;
     Ok(mochi.profile)
@@ -315,7 +325,6 @@ pub fn configure(tx: &mut Tx, asked: ConfigureParams) -> Result<Profile> {
 /// What a person said of what one runs on and may spend, if it can be.
 pub fn checked_config(tx: &Tx, mochi: &Mochi, mut config: Config) -> Result<Config> {
     const LEAST: f64 = 0.01;
-    const MOST: f64 = 10_000.0;
     let before = mochi.config();
     config.default_route = runnable(tx, config.default_route, Some(&before.default_route))?;
     if config.allowed_routes.len() > ROUTES {
@@ -343,13 +352,13 @@ pub fn checked_config(tx: &Tx, mochi: &Mochi, mut config: Config) -> Result<Conf
     if !allows(tx, mochi, &config, &config.default_route)? {
         refuse!("defaultRoute: default model must be in allowedRoutes");
     }
-    if config.daily_budget_usd.is_some_and(|budget| !(LEAST..=MOST).contains(&budget)) {
-        refuse!("dailyBudgetUsd: expected dollars a day from {LEAST} to {MOST}, or null for no cap");
+    if config.daily_budget_usd.is_some_and(|budget| !(LEAST..=BUDGET).contains(&budget)) {
+        refuse!("dailyBudgetUsd: expected dollars a day from {LEAST} to {BUDGET}, or null for no cap");
     }
     config.daily_budget_usd = config.daily_budget_usd.map(|budget| (budget * 100.0).round() / 100.0);
     config.auto_memory = Some(config.auto_memory != Some(false));
     config.nightly_tidy = config.nightly_tidy.or(before.nightly_tidy);
-    config.add_projects = config.add_projects.or(before.add_projects);
+    config.add_projects = config.add_projects.or(before.add_projects).filter(|_| mochi.profile.builtin.is_none());
     Ok(config)
 }
 

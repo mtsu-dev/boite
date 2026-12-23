@@ -35,7 +35,7 @@ use serde_json::json;
 use talk::Talk;
 
 /// How many one mochi has.
-const MOST: usize = 4;
+pub const MOST: usize = 4;
 
 impl Row for Access {
     const TABLE: &'static str = "remotes";

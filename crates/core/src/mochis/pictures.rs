@@ -1,6 +1,6 @@
 //! The pictures that mochis wear, each a file named after its bytes. A robot needs none.
 
-use super::{all, meant, profile};
+use super::{Mochi, all, meant, profile};
 use crate::{
     App, disk,
     error::{Error, Result, refuse},
@@ -53,6 +53,25 @@ pub async fn put(ctx: Ctx, asked: PutPictureParams) -> Result<Picture> {
 pub async fn get(ctx: Ctx, asked: Picture) -> Result<PictureData> {
     let found = data_url(ctx.app, &asked.avatar);
     Ok(PictureData { data_url: found.ok_or_else(|| Error::missing("picture", &asked.avatar))? })
+}
+
+/// The face that a mochi has, for another to wear: one that nobody chose is drawn from its id.
+pub fn face(mochi: &Mochi) -> String {
+    let avatar = &mochi.profile.own.avatar;
+    if avatar.is_empty() { robot(&mochi.profile.id.to_string()) } else { avatar.clone() }
+}
+
+/// The robot that every client draws for these words.
+pub fn robot(seed: &str) -> String {
+    const EYES: [(u8, u8); 8] = [(0, 1), (1, 2), (4, 4), (5, 3), (6, 2), (7, 6), (7, 10), (8, 7)];
+    const HATS: [u8; 8] = [0, 3, 5, 2, 4, 6, 7, 9];
+    let mut hash = seed.chars().fold(2_166_136_261_u32, |hash, letter| (hash ^ letter as u32).wrapping_mul(16_777_619));
+    let mut pick = |most: u32| {
+        hash = (hash ^ (hash >> 13)).wrapping_mul(1_274_126_177);
+        (hash as i32).unsigned_abs() % most
+    };
+    let (shape, color, (eyes, mouth), hat) = (pick(6), pick(9), EYES[pick(8) as usize], HATS[pick(8) as usize]);
+    format!("bot:d.{shape}.{color}.{eyes}.{hat}.{mouth}.1.0")
 }
 
 pub fn data_url(app: &App, avatar: &str) -> Option<String> {

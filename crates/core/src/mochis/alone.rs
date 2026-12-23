@@ -33,6 +33,13 @@ fn plain(typed: &str) -> String {
     line(typed).to_lowercase()
 }
 
+/// A mochi has what another one was refused, and no Go of it: that was for what the other one asked.
+pub fn gather(tx: &mut Tx, thread: ThreadId, from: ThreadId) -> Result<()> {
+    let (mut proposals, more) = (Proposals::of(tx, thread)?, Proposals::of(tx, from)?);
+    proposals.refused.extend(more.refused);
+    proposals.put(tx, thread)
+}
+
 /// A person answered Go to a question.
 pub fn said_go(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     if of_thread(tx, thread)?.is_none() {

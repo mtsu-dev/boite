@@ -24,11 +24,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const INSTRUCTIONS: &str = "AGENTS.md";
+pub const INSTRUCTIONS: &str = "AGENTS.md";
 pub const MEMORY: &str = "MEMORY.md";
 /// What left its memory or its open list.
 pub const ARCHIVE: &str = "memories-archive.md";
-const FIRST_INSTRUCTIONS: &str = "# Individual brain\n\nKeep reusable procedures in skills/. Durable facts go to MEMORY.md through boite mochi remember.\n";
+pub const FIRST_INSTRUCTIONS: &str = "# Individual brain\n\nKeep reusable procedures in skills/. Durable facts go to MEMORY.md through boite mochi remember.\n";
+/// How the archive begins.
+pub const OLDER: &str = "# Older notes\n\nWhat left this mochi's memory and open list, dated. Read it when it matters; nothing here is sent by itself.\n\n";
 /// What a session begins with of its memory: a longer one would be cut.
 pub const LONGEST_MEMORY: usize = 16_000;
 
@@ -128,9 +130,8 @@ pub fn put_away(tx: &mut Tx, mochi: &Mochi, lines: &[String]) -> Result<PathBuf>
 
 /// The archive with more lines at its end.
 pub fn with_older(before: &str, lines: &[String]) -> String {
-    const HEADER: &str = "# Older notes\n\nWhat left this mochi's memory and open list, dated. Read it when it matters; nothing here is sent by itself.\n\n";
     let gap = if before.is_empty() || before.ends_with('\n') { "" } else { "\n" };
-    let before = if before.is_empty() { HEADER } else { before };
+    let before = if before.is_empty() { OLDER } else { before };
     format!("{before}{gap}{}\n", lines.join("\n"))
 }
 

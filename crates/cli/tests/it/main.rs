@@ -9,6 +9,8 @@ mod artifacts;
 mod attachments;
 mod brain;
 mod browser;
+#[cfg(unix)]
+mod builtins;
 mod claude;
 mod codex;
 mod commands;
@@ -22,6 +24,7 @@ mod drafts;
 mod echo;
 mod far;
 mod gateway;
+mod given;
 mod goals;
 mod group;
 mod import;
@@ -34,6 +37,8 @@ mod limits;
 mod logs;
 #[cfg(unix)]
 mod mcp;
+#[cfg(unix)]
+mod merges;
 #[cfg(unix)]
 mod mochis;
 #[cfg(unix)]
