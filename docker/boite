@@ -1,3 +1,4 @@
 #!/bin/sh
-# The `boite` CLI inside the server image: the bundled core answers it.
+# The `boite` CLI inside the server image: the core of the image answers it.
+[ ! -x /app/boite-core ] || exec /app/boite-core cli "$@"
 exec bun /app/packages/core/dist/main.js cli "$@"

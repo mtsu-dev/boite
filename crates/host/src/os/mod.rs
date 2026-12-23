@@ -14,6 +14,8 @@ mod windows;
 #[cfg(windows)]
 pub use windows::*;
 
+pub mod sherpa;
+
 use crate::frame::{Exit, Process};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},

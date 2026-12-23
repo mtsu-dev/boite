@@ -3,53 +3,52 @@
 use crate::{
     order::{Awaited, State},
     team,
-    texts::Text,
-    words::{Counted, Words},
+    texts::{RUNNING, Text},
+    wave::Kind,
+    words::Words,
 };
-use api::{messages::Role, providers::Choice, pulls::PullState, steps::Deed, threads::PermissionMode};
+use api::{messages::Role, providers::Choice, pulls::PullState, steps::Deed, threads::Phase};
+
+/// The conversations of a project that are counted beside its name.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Counted {
+    Waiting,
+    Failed,
+    Working,
+    Done,
+    Archived,
+}
 
 impl Words {
-    pub fn new_in(&self, project: &str) -> String {
-        self.either(format!("New conversation in {project}"), format!("Nouvelle conversation dans {project}"))
-    }
-
-    pub fn delete_named(&self, title: &str) -> String {
-        self.either(format!("Delete \"{title}\""), format!("Supprimer « {title} »"))
-    }
-
-    pub fn actions_of(&self, project: &str) -> String {
-        self.either(format!("Actions of {project}"), format!("Actions de {project}"))
-    }
-
     /// An account by its name. The core calls the first one "Default", in English.
     pub fn account<'a>(&self, label: &'a str) -> &'a str {
         if label == "Default" { self.say(Text("Default", "Par défaut")) } else { label }
     }
 
     pub fn idle(&self, count: usize) -> String {
-        let s = if count == 1 { "" } else { "s" };
+        let s = plural(count);
         self.either(format!("{count} inactive project{s}"), format!("{count} projet{s} inactif{s}"))
     }
 
     /// A word for how a conversation stands, unless the time says it all.
     pub fn state(&self, state: State) -> Option<&'static str> {
-        let (english, french) = match state {
-            State::Waits => ("Needs you", "Vous attend"),
-            State::Failed => ("Failed", "Échec"),
-            State::Stopped => ("Stopped", "Arrêté"),
-            State::Works => ("Working", "En cours"),
-            State::Awaits(Awaited::Crew) => ("Subagents", "Sous-agents"),
-            State::Awaits(Awaited::Monitor) => ("Monitoring", "Surveille"),
-            State::Awaits(Awaited::Checks) => ("CI running", "CI en cours"),
-            State::Awaits(Awaited::Shell) => ("Command", "Commande"),
-            State::Awaits(Awaited::Agent) => ("Agent", "Agent"),
-            State::Awaits(Awaited::Workflow) => ("Workflow", "Workflow"),
-            State::Awaits(Awaited::Other) => ("Background", "Arrière-plan"),
-            State::Queued => ("Queued", "En attente"),
-            State::New => ("Done", "Terminé"),
+        let text = match state {
+            State::Waits => Text("Needs you", "Vous attend"),
+            State::Failed => Text("Failed", "Échec"),
+            State::Stopped => Text("Stopped", "Arrêté"),
+            State::Works => Text("Working", "En cours"),
+            State::Awaits(Awaited::Crew) => Text("Subagents", "Sous-agents"),
+            State::Awaits(Awaited::Monitor) => Text("Monitoring", "Surveille"),
+            State::Awaits(Awaited::Checks) => Text("CI running", "CI en cours"),
+            State::Awaits(Awaited::Shell) => Text("Command", "Commande"),
+            State::Awaits(Awaited::Agent) => Text("Agent", "Agent"),
+            State::Awaits(Awaited::Workflow) => Text("Workflow", "Workflow"),
+            State::Awaits(Awaited::Other) => Text("Background", "Arrière-plan"),
+            State::Queued => Text("Queued", "En attente"),
+            State::New => Text("Done", "Terminé"),
             State::Rests => return None,
         };
-        Some(if self.french { french } else { english })
+        Some(self.say(text))
     }
 
     /// How many subagents are at work, or wait for the person.
@@ -86,15 +85,6 @@ impl Words {
         self.either(format!("Pull request {number} {english}"), format!("Pull request {number} {french}"))
     }
 
-    /// What to do for a conversation that waits: with the question, or with the command.
-    pub fn answer_what(&self, asked: &str) -> String {
-        self.either(format!("Answer: {asked}"), format!("Répondre : {asked}"))
-    }
-
-    pub fn allow_what(&self, call: &str) -> String {
-        self.either(format!("Allow or deny: {call}"), format!("Autoriser ou refuser : {call}"))
-    }
-
     /// When a mochi wakes by itself, and for what.
     pub fn next_wake(&self, at: api::Time, what: &str) -> String {
         let (when, what) = (self.due(at), what.trim_end_matches(['.', ' ']));
@@ -115,75 +105,24 @@ impl Words {
         }
     }
 
-    /// What an agent does in each of them.
-    pub fn mode_line(&self, mode: PermissionMode) -> &'static str {
-        let (english, french) = match mode {
-            PermissionMode::Default => {
-                ("Reads freely, asks before edits and commands", "Lit librement, demande avant d'écrire ou d'exécuter")
-            }
-            PermissionMode::AcceptEdits => {
-                ("Edits files freely, asks before commands", "Modifie librement, demande avant les commandes")
-            }
-            PermissionMode::BypassPermissions => {
-                ("Runs all but what the agent flags as risky", "Lance tout, sauf ce que l'agent juge risqué")
-            }
-            PermissionMode::Yolo => {
-                ("Approves every request, even the risky ones", "Approuve tout, même ce qui est risqué")
-            }
-            PermissionMode::Plan => ("Plans only, changes nothing", "Planifie seulement, ne change rien"),
-            PermissionMode::DontAsk => {
-                ("Refuses anything that needs asking", "Refuse tout ce qui demanderait une autorisation")
-            }
-        };
-        if self.french { french } else { english }
-    }
-
     /// The name of a level of effort or of a speed, which the agents only name in English.
     pub fn level<'a>(&self, level: &'a Choice) -> &'a str {
-        let (english, french) = match &*level.id {
-            "none" => ("None", "Aucun"),
-            "off" => ("Off", "Désactivé"),
-            "minimal" => ("Minimal", "Minimal"),
-            "low" => ("Low", "Faible"),
-            "medium" => ("Medium", "Moyen"),
-            "high" => ("High", "Élevé"),
-            "xhigh" => ("Extra high", "Très élevé"),
-            "max" => ("Max", "Max"),
-            "ultra" | "ultrathink" => ("Ultra", "Ultra"),
-            "fast" | "priority" => ("Fast", "Rapide"),
-            "ultrafast" => ("Ultrafast", "Ultra rapide"),
-            "flex" => ("Economy", "Économique"),
+        let text = match &*level.id {
+            "none" => Text("None", "Aucun"),
+            "off" => Text("Off", "Désactivé"),
+            "minimal" => Text("Minimal", "Minimal"),
+            "low" => Text("Low", "Faible"),
+            "medium" => Text("Medium", "Moyen"),
+            "high" => Text("High", "Élevé"),
+            "xhigh" => Text("Extra high", "Très élevé"),
+            "max" => Text("Max", "Max"),
+            "ultra" | "ultrathink" => Text("Ultra", "Ultra"),
+            "fast" | "priority" => Text("Fast", "Rapide"),
+            "ultrafast" => Text("Ultrafast", "Ultra rapide"),
+            "flex" => Text("Economy", "Économique"),
             _ => return &level.label,
         };
-        if self.french { french } else { english }
-    }
-
-    /// The same after the name of what it sets.
-    pub fn in_a_line(&self, level: &str) -> String {
-        self.either(level.into(), level.to_lowercase())
-    }
-
-    pub fn switch_to(&self, agent: &str) -> String {
-        self.either(format!("Switch this conversation to {agent}?"), format!("Passer cette conversation à {agent} ?"))
-    }
-
-    pub fn switch_keeps(&self, agent: &str) -> String {
-        self.either(
-            format!(
-                "{agent} starts a new session that receives about 20K tokens of this conversation: its last compaction \
-                 summary, or excerpts of the opening, then the latest exchanges. The rest stays in the history, but \
-                 {agent} does not read it. Nothing is compacted."
-            ),
-            format!(
-                "{agent} démarre une nouvelle session qui reçoit environ 20 000 jetons de cette conversation : son dernier \
-                 résumé de compaction, ou des extraits du début, puis les derniers échanges. Le reste reste dans \
-                 l'historique, mais {agent} ne le lit pas. Rien n'est compacté."
-            ),
-        )
-    }
-
-    pub fn room_left(&self, percent: u32) -> String {
-        self.either(format!("{percent}% context left"), format!("{percent} % de contexte restant"))
+        self.say(text)
     }
 
     /// A number whose thousands are apart.
@@ -199,33 +138,13 @@ impl Words {
         said
     }
 
-    pub fn not_sent(&self, why: &str) -> String {
-        self.either(format!("Not sent: {why}"), format!("Non envoyé : {why}"))
-    }
-
     pub fn files(&self, count: usize) -> String {
-        let s = if count == 1 { "" } else { "s" };
+        let s = plural(count);
         self.either(format!("{count} file{s}"), format!("{count} fichier{s}"))
     }
 
-    pub fn message(&self, name: &str) -> String {
-        self.either(format!("Message {name}"), format!("Message à {name}"))
-    }
-
-    pub fn reply(&self, name: &str) -> String {
-        self.either(format!("Reply to {name}"), format!("Répondre à {name}"))
-    }
-
-    pub fn decline(&self, name: &str) -> String {
-        self.either(format!("Or decline, tell {name} what to do"), format!("Ou refusez, dites à {name} quoi faire"))
-    }
-
-    pub fn exit(&self, code: i32) -> String {
-        self.either(format!("Exit code {code}"), format!("Code de sortie {code}"))
-    }
-
     pub fn issues(&self, count: usize) -> String {
-        let s = if count == 1 { "" } else { "s" };
+        let s = plural(count);
         self.either(format!("{count} unsuccessful call{s}"), format!("{count} appel{s} non abouti{s}"))
     }
 
@@ -238,18 +157,18 @@ impl Words {
     }
 
     pub fn tried(&self, count: usize) -> String {
-        let s = if count == 1 { "" } else { "s" };
+        let s = plural(count);
         self.either(format!("Attempted {count} call{s}"), format!("Tentative de {count} appel{s}"))
     }
 
     pub fn subagents(&self, count: usize) -> String {
-        let s = if count == 1 { "" } else { "s" };
+        let s = plural(count);
         self.either(format!("{count} subagent{s}"), format!("{count} sous-agent{s}"))
     }
 
     /// How many of them are so.
     pub fn count(&self, state: team::State, count: usize) -> String {
-        let s = if count == 1 { "" } else { "s" };
+        let s = plural(count);
         let (english, french) = match state {
             team::State::Works => ("working", "au travail".into()),
             team::State::Waits if count == 1 => ("needs you", "vous attend".into()),
@@ -269,26 +188,22 @@ impl Words {
     }
 
     pub fn more_lines(&self, count: usize) -> String {
-        let s = if count == 1 { "" } else { "s" };
+        let s = plural(count);
         self.either(format!("Show {count} more line{s}"), format!("Voir {count} ligne{s} de plus"))
     }
 
     pub fn more_files(&self, count: usize) -> String {
-        let s = if count == 1 { "" } else { "s" };
+        let s = plural(count);
         self.either(format!("{count} more file{s}"), format!("{count} autre{s} fichier{s}"))
     }
 
     pub fn lines(&self, count: u32) -> String {
-        let s = if count == 1 { "" } else { "s" };
+        let s = plural(count as usize);
         self.either(format!("{count} line{s}"), format!("{count} ligne{s}"))
     }
 
-    pub fn more(&self, count: usize) -> String {
-        self.either(format!("Show {count} more"), format!("Voir {count} de plus"))
-    }
-
     pub fn deeds(&self, deed: Deed, count: usize) -> String {
-        let s = if count == 1 { "" } else { "s" };
+        let s = plural(count);
         let (english, french) = match deed {
             Deed::Command => (format!("Ran {count} command{s}"), format!("{count} commande{s} exécutée{s}")),
             Deed::Read => (format!("Read {count} file{s}"), format!("{count} fichier{s} lu{s}")),
@@ -305,20 +220,149 @@ impl Words {
 
     /// Several things that were done, in one sentence.
     pub fn sentence(&self, clauses: &[String]) -> String {
-        let mut said = String::new();
-        for (at, clause) in clauses.iter().enumerate() {
-            match at {
-                0 => {
-                    said += clause;
-                    continue;
-                }
-                _ if at + 1 == clauses.len() => said += if self.french { " et " } else { " and " },
-                _ => said += ", ",
-            }
-            said += &clause.to_lowercase();
-        }
-        said
+        let after = |(at, clause): (usize, &String)| if at == 0 { clause.clone() } else { clause.to_lowercase() };
+        self.list(&clauses.iter().enumerate().map(after).collect::<Vec<_>>())
     }
+
+    /// Several names, the last after an "and".
+    pub fn list(&self, names: &[impl AsRef<str>]) -> String {
+        let names: Vec<_> = names.iter().map(AsRef::as_ref).collect();
+        match &*names {
+            [] => String::new(),
+            [one] => one.to_string(),
+            [first @ .., last] => format!("{}{}{last}", first.join(", "), if self.french { " et " } else { " and " }),
+        }
+    }
+
+    pub fn open_card(&self, name: &str, key: Option<&str>) -> String {
+        match key {
+            Some(key) => {
+                self.either(format!("Open {name}, or press {key}"), format!("Ouvrir {name}, ou appuyer sur {key}"))
+            }
+            None => self.either(format!("Open {name}"), format!("Ouvrir {name}")),
+        }
+    }
+
+    /// How the checks of a pull request go.
+    pub fn checks_of(&self, total: usize, running: usize, failed: usize) -> String {
+        let said = [
+            (total, "checks"),
+            (running, self.say(RUNNING)),
+            (failed, if self.french { "en échec" } else { "failing" }),
+        ];
+        let said = said.into_iter().filter(|(count, _)| *count > 0).map(|(count, what)| format!("{count} {what}"));
+        said.collect::<Vec<_>>().join(", ")
+    }
+
+    pub fn iterations(&self, count: u32) -> String {
+        let s = if count > 1 { "s" } else { "" };
+        self.either(format!("{count} iteration{s}"), format!("{count} itération{s}"))
+    }
+
+    pub fn ahead(&self, ahead: u32, behind: u32) -> String {
+        let said = [
+            (ahead, if self.french { "en avance" } else { "ahead" }),
+            (behind, if self.french { "en retard" } else { "behind" }),
+        ];
+        let said = said.into_iter().filter(|(count, _)| *count > 0).map(|(count, what)| format!("{count} {what}"));
+        said.collect::<Vec<_>>().join(", ")
+    }
+
+    /// A count in few signs: `950`, `12.3K`, `1.2M`.
+    pub fn short(&self, count: u64) -> String {
+        let (value, unit) = match count {
+            ..1_000 => return count.to_string(),
+            1_000..999_950 => (count as f64 / 1e3, self.either("K".to_string(), " k".into())),
+            _ => (count as f64 / 1e6, self.either("M".to_string(), " M".into())),
+        };
+        let value = format!("{value:.1}");
+        let value = value.strip_suffix(".0").unwrap_or(&value);
+        if self.french { value.replace('.', ",") + &unit } else { value.to_string() + &unit }
+    }
+
+    pub fn set_to(&self, what: &str, value: &str) -> String {
+        self.either(format!("{what}: {value}"), format!("{what} : {value}"))
+    }
+
+    pub fn go_to_message(&self, number: usize, said: &str) -> String {
+        self.either(format!("Go to message {number}: {said}"), format!("Aller au message {number} : {said}"))
+    }
+
+    /// What a turn used: what went in, what came out, and what the provider remembered.
+    pub fn used(&self, usage: &api::turns::Usage) -> [String; 3] {
+        let [read, wrote, kept, keeps] =
+            [usage.input_tokens, usage.output_tokens, usage.cache_read_tokens, usage.cache_write_tokens]
+                .map(|count| self.short(count));
+        [
+            self.either(format!("{read} input tokens"), format!("{read} jetons en entrée")),
+            self.either(format!("{wrote} output tokens"), format!("{wrote} jetons en sortie")),
+            self.either(
+                format!("{kept} read from the cache, {keeps} written to it"),
+                format!("{kept} lus depuis le cache, {keeps} écrits dedans"),
+            ),
+        ]
+    }
+
+    pub fn cost(&self, dollars: f64) -> String {
+        let dollars = format!("{dollars:.2}");
+        self.either(format!("${dollars} at API prices"), format!("{} $ au prix de l'API", dollars.replace('.', ",")))
+    }
+
+    /// What a step did once it is over, and what it does until then.
+    pub fn verb(&self, kind: Kind, deed: Option<Deed>, over: bool) -> &'static str {
+        let usual = match kind {
+            Kind::Think => {
+                return self.tense(["Thought", "Thinking", "Réflexion", "Réfléchit"], over);
+            }
+            Kind::Wait => {
+                return self.tense(["Asked you", "Waiting for you", "Vous a demandé", "Vous attend"], over);
+            }
+            Kind::Read => Deed::Read,
+            Kind::Edit => Deed::Edit,
+            Kind::Run => Deed::Other,
+        };
+        self.did(deed.unwrap_or(usual), over)
+    }
+
+    pub fn did(&self, deed: Deed, over: bool) -> &'static str {
+        let forms = match deed {
+            Deed::Command => ["Ran", "Running", "A exécuté", "Exécute"],
+            Deed::Read => ["Read", "Reading", "A lu", "Lit"],
+            Deed::Edit => ["Edited", "Editing", "A modifié", "Modifie"],
+            Deed::Search => ["Searched", "Searching", "A cherché", "Cherche"],
+            Deed::Web => ["Fetched", "Fetching", "A récupéré", "Récupère"],
+            Deed::Agent => ["Delegated", "Delegating", "A délégué", "Délègue"],
+            Deed::Other => ["Used", "Using", "A utilisé", "Utilise"],
+        };
+        self.tense(forms, over)
+    }
+
+    const fn tense(&self, [did, does, a_fait, fait]: [&'static str; 4], over: bool) -> &'static str {
+        match (self.french, over) {
+            (false, true) => did,
+            (false, false) => does,
+            (true, true) => a_fait,
+            (true, false) => fait,
+        }
+    }
+
+    pub fn phase(&self, phase: Phase) -> Option<&'static str> {
+        let text = match phase {
+            Phase::Starting => Text("Starting agent", "Démarrage de l'agent"),
+            Phase::Thinking => Text("Thinking", "Réflexion"),
+            Phase::Compacting => Text("Compacting context", "Compactage du contexte"),
+            Phase::Retrying => Text("Retrying request", "Nouvel essai"),
+            Phase::Tool => Text("Running tool", "Outil en cours"),
+            Phase::Waiting => Text("Waiting for provider", "En attente du fournisseur"),
+            Phase::Working => return None,
+        };
+        Some(self.say(text))
+    }
+}
+
+/// The letter that both languages add to a word for more than one.
+fn plural(count: usize) -> &'static str {
+    if count == 1 { "" } else { "s" }
 }
 
 #[cfg(test)]
@@ -330,5 +374,14 @@ mod tests {
         let (english, french) = (Words::of("en"), Words::of("fr"));
         assert_eq!(french.deeds(Deed::Command, 2), "2 commandes exécutées");
         assert_eq!(english.deeds(Deed::Read, 1), "Read 1 file");
+    }
+
+    #[test]
+    fn a_large_count_is_said_in_few_signs() {
+        let said = |count| (Words::of("en").short(count), Words::of("fr").short(count));
+        assert_eq!(said(950), ("950".into(), "950".into()));
+        assert_eq!(said(12_340), ("12.3K".into(), "12,3 k".into()));
+        assert_eq!(said(200_000), ("200K".into(), "200 k".into()));
+        assert_eq!(said(1_250_000), ("1.2M".into(), "1,2 M".into()));
     }
 }

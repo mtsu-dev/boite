@@ -1,14 +1,17 @@
 //! The one thread that talks to the core. The window asks through it, and it hands over what the core says as [`News`]
 //! already decoded, in the order it was said.
 
-use crate::{panel, store::News, terminal::Shells};
-use anyhow::{Context, Result};
+use crate::{
+    store::{Change, News},
+    terminal::Shells,
+};
+use anyhow::Result;
 use api::{Method, Problem, code};
 use client::{Client, Events, Told};
 use serde::Deserialize;
 use std::{
     collections::HashMap,
-    env, fs,
+    fs,
     path::PathBuf,
     sync::{
         Arc,
@@ -73,6 +76,15 @@ impl Link {
         self.try_ask::<M>(params, |answer| News::or_refused(answer, news));
     }
 
+    /// The same for what only the store has to know.
+    pub fn keep<M: Method<Params: Send + 'static>>(
+        &self,
+        params: M::Params,
+        change: impl FnOnce(M::Answer) -> Change + Send + 'static,
+    ) {
+        self.ask::<M>(params, |answer| change(answer).into());
+    }
+
     /// The same when there is something else to do about a refusal.
     pub fn try_ask<M: Method<Params: Send + 'static>>(
         &self,
@@ -114,7 +126,7 @@ async fn run(folder: PathBuf, mut asks: UnboundedReceiver<Ask>, news: Teller, sh
             if talk(&client, events, &mut asks, &news, &shells).await.is_none() {
                 return;
             }
-            news.tell(News::Lost);
+            news.tell(Change::Lost.into());
             wait = SOON;
         }
         let again = Instant::now() + wait;
@@ -167,10 +179,8 @@ async fn talk(
                         if draws {
                             (news.wake)();
                         }
-                    } else if let Some(heard) = News::hear(&told) {
+                    } else if let Some(heard) = News::hear(told) {
                         news.tell(heard);
-                    } else if panel::follows(&told) {
-                        news.tell(News::Told(told));
                     }
                 }
             }
@@ -188,15 +198,5 @@ fn away() -> Problem {
 
 /// The data folder of the core, as the command line finds it.
 pub fn folder() -> Result<PathBuf> {
-    if let Some(folder) = env::var_os("BOITE_DATA_DIR") {
-        return Ok(folder.into());
-    }
-    let home = env::home_dir().context("this user has no home folder: set BOITE_DATA_DIR")?;
-    Ok(match env::consts::OS {
-        "windows" => {
-            env::var_os("LOCALAPPDATA").map_or_else(|| home.join("AppData/Local"), PathBuf::from).join("Boite3")
-        }
-        "macos" => home.join("Library/Application Support/Boite3"),
-        _ => env::var_os("XDG_DATA_HOME").map_or_else(|| home.join(".local/share"), PathBuf::from).join("boite3"),
-    })
+    client::folder::data(None, false)
 }

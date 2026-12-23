@@ -163,6 +163,3 @@ impl Choice {
         Self { id: id.into(), label, description: None }
     }
 }
-
-// For the callers that have not moved yet.
-pub type RemoveLocalParams = ProviderParams;

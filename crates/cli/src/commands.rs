@@ -16,7 +16,8 @@ use serde::Deserialize;
 use std::{
     env, fs,
     io::{self, Write},
-    path::PathBuf,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::Path,
     process::ExitCode,
 };
 
@@ -306,14 +307,18 @@ async fn connect(args: &Args) -> Result<(Client, Option<ThreadId>)> {
     }
     #[derive(Deserialize)]
     struct Record {
+        #[serde(default)]
+        host: String,
         port: u16,
         token: String,
     }
-    let file = args.text("--data-dir").map_or_else(crate::data_dir, |dir| Ok(PathBuf::from(dir)))?.join("core.json");
+    let file = client::folder::data(args.text("--data-dir").map(Path::new), false)?.join("core.json");
     let record = fs::read(&file).with_context(|| format!("no core has run here: {} cannot be read", file.display()))?;
-    let Record { port, token } =
+    let Record { host, port, token } =
         serde_json::from_slice(&record).with_context(|| format!("{} is damaged", file.display()))?;
-    let (client, ..) = Client::connect(&format!("http://127.0.0.1:{port}"), &token, "cli").await?;
+    // One that listens on every address does so on this one.
+    let host = host.parse::<IpAddr>().ok().filter(|host| !host.is_unspecified()).unwrap_or(Ipv4Addr::LOCALHOST.into());
+    let (client, ..) = Client::connect(&format!("http://{}", SocketAddr::new(host, port)), &token, "cli").await?;
     Ok((client, None))
 }
 

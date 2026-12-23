@@ -9,7 +9,7 @@ use crate::{
     app::Order,
     form::{Field, Form, button, button_wide},
     sheet::Look,
-    texts::Text,
+    texts::{CANCEL, SAVE, Text},
     words::Words,
 };
 use api::{
@@ -54,8 +54,6 @@ const NO_ADDRESS: Text = Text(
     "{} must be a full address, such as https://example.com/mcp.",
     "{} doit être une adresse complète, comme https://example.com/mcp.",
 );
-const CANCEL: Text = Text("Cancel", "Annuler");
-const SAVE: Text = Text("Save", "Enregistrer");
 
 #[derive(Default)]
 pub struct Edit {
@@ -221,7 +219,9 @@ impl Edit {
         if let Some(everywhere) = form.pick(words.say(WHERE), "", &ways, self.projects.is_none()) {
             self.projects = (!everywhere).then(Vec::new);
         }
-        let Some(chosen) = &mut self.projects else { return };
+        let Some(chosen) = &mut self.projects else {
+            return;
+        };
         if store.projects.is_empty() {
             form.note(words.say(NO_PROJECT), form.view.set.theme.muted);
         }

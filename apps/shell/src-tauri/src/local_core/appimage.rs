@@ -4,6 +4,7 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
+/// What the TypeScript core has beside it. The Rust core has none of them.
 const WORKERS: [&str; 2] = ["artifact-retention-worker.js", "linux-tcp-worker.js"];
 
 /// Deploy and reuse the release's core and lazy resources outside the AppImage.
@@ -42,9 +43,12 @@ fn deploy(root: &Path, key: &str, program: &Path, resources: &Path) -> io::Resul
     fs::DirBuilder::new().mode(0o700).create(&staging)?;
     let result = (|| {
         fs::copy(program, staging.join("boite-core"))?;
-        fs::copy(program.with_file_name("boite-launch"), staging.join("boite-launch"))?;
         fs::copy(resources.join("boite"), staging.join("boite"))?;
-        for name in WORKERS { fs::copy(resources.join(name), staging.join(name))?; }
+        let launcher = program.with_file_name("boite-launch");
+        if launcher.exists() || WORKERS.iter().any(|name| resources.join(name).exists()) {
+            fs::copy(launcher, staging.join("boite-launch"))?;
+            for name in WORKERS { fs::copy(resources.join(name), staging.join(name))?; }
+        }
         fs::metadata(resources.join("ui/index.html"))?;
         copy_tree(&resources.join("ui"), &staging.join("ui"))?;
         match fs::rename(&staging, &destination) {
@@ -104,6 +108,19 @@ mod tests {
         assert_eq!(fs::read(deployed.join("boite")).unwrap(), b"CLI");
         assert_eq!(fs::read(deployed.join(WORKERS[0])).unwrap(), b"worker");
         assert_eq!(fs::read(deployed.join("ui/assets/front.js")).unwrap(), b"UI");
+        fs::remove_dir_all(scratch).unwrap();
+    }
+
+    #[test]
+    fn a_core_with_nothing_beside_it_is_deployed_alone() {
+        let scratch = std::env::temp_dir().join(format!("boite-appimage-alone-{}", std::process::id()));
+        let mount = scratch.join("mount");
+        fs::create_dir_all(mount.join("ui")).unwrap();
+        for name in ["boite-core", "boite", "ui/index.html"] { fs::write(mount.join(name), name).unwrap(); }
+        let deployed = deploy(&scratch.join("data"), "package", &mount.join("boite-core"), &mount).unwrap();
+        let mut names: Vec<_> = fs::read_dir(&deployed).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        names.sort();
+        assert_eq!(names, ["boite", "boite-core", "ui"]);
         fs::remove_dir_all(scratch).unwrap();
     }
 }

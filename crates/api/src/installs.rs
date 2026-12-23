@@ -152,7 +152,3 @@ pub struct UpdatesChanged(pub Vec<AgentUpdate>);
 pub struct CatalogsDropped {
     pub provider_ids: Vec<String>,
 }
-
-// For the callers that have not moved yet.
-pub type UpdatesParams = Refresh;
-pub type Named = ProviderParams;

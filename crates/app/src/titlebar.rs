@@ -10,12 +10,16 @@ use crate::{
     sheet::{Look, icon_button, meta, press},
     sidebar::Sidebar,
     store::Request,
+    texts::{ADD_PROJECT, BACK, DISPLAY, FORWARD, NEW_CONVERSATION, Text},
     theme::{FRAME_GAP, Face, TITLEBAR, Theme, icon},
     times::elapsed,
 };
 use api::{Time, threads::Thread};
 use egui::{FontId, Id, Rect, Ui, pos2, vec2};
 
+const SIDEBAR: Text = Text("Toggle the sidebar", "Afficher ou masquer la barre latérale");
+const SEARCH: Text = Text("Search", "Rechercher");
+const PANEL: Text = Text("Panel", "Panneau");
 const MIDDLE: f32 = TITLEBAR / 2.0;
 const TEXT: f32 = 14.0;
 
@@ -27,14 +31,14 @@ pub fn tools(ui: &Ui, view: &View, sidebar: &mut Sidebar, (back, forth): (bool, 
             orders.push(order);
         }
     };
-    button(24.0, icon::ARROW_LEFT, words.back, back, Order::Back);
-    button(58.0, icon::ARROW_RIGHT, words.forward, forth, Order::Forward);
-    button(228.0, icon::SEARCH, words.search, true, Order::Seek(Sought::Conversation));
-    button(262.0, icon::FOLDER_PLUS, words.add_project, true, Order::Browse(None));
+    button(24.0, icon::ARROW_LEFT, words.say(BACK), back, Order::Back);
+    button(58.0, icon::ARROW_RIGHT, words.say(FORWARD), forth, Order::Forward);
+    button(228.0, icon::SEARCH, words.say(SEARCH), true, Order::Seek(Sought::Conversation));
+    button(262.0, icon::FOLDER_PLUS, words.say(ADD_PROJECT), true, Order::Browse(None));
     if let Some(next) = view.next() {
-        button(296.0, icon::PLUS, words.new_conversation, true, Order::Show(next));
+        button(296.0, icon::PLUS, words.say(NEW_CONVERSATION), true, Order::Show(next));
     }
-    let options = menu::small(ui, set, Id::unique("options"), pos2(194.0, MIDDLE), icon::FILTER, words.display);
+    let options = menu::small(ui, set, Id::unique("options"), pos2(194.0, MIDDLE), icon::FILTER, words.say(DISPLAY));
     sidebar.options(&options, set);
 }
 
@@ -43,20 +47,24 @@ pub fn tools(ui: &Ui, view: &View, sidebar: &mut Sidebar, (back, forth): (bool, 
 pub fn place(ui: &mut Ui, view: &View, sidebar: &mut Sidebar, page: Rect, orders: &mut Vec<Order>) {
     let (set, theme) = (view.set, view.set.theme);
     let panel = if sidebar.kept.hidden { icon::PANEL_OPEN } else { icon::PANEL_CLOSE };
-    if icon_button(ui, set, pos2(page.left() + 22.0, MIDDLE), panel, 16.0, set.words.sidebar, true) {
+    if icon_button(ui, set, pos2(page.left() + 22.0, MIDDLE), panel, 16.0, set.words.say(SIDEBAR), true) {
         sidebar.kept.hidden = !sidebar.kept.hidden;
     }
     // The button of the panel stays where it is when the page makes room for it.
     let edge = ui.ctx().content_rect().right() - FRAME_GAP - 22.0;
     let end = page.right().min(edge - 12.0) - 12.0;
-    let Shown::Thread(thread) = view.shown else { return };
+    let Shown::Thread(thread) = view.shown else {
+        return;
+    };
     if let Some(here) = view.mochi() {
         return mochis::head::show(ui, view, &here, sidebar, (page.left() + 47.0, end, edge), orders);
     }
-    if icon_button(ui, set, pos2(edge, MIDDLE), icon::SIDE_OPEN, 16.0, set.words.panel(), true) {
+    if icon_button(ui, set, pos2(edge, MIDDLE), icon::SIDE_OPEN, 16.0, set.words.say(PANEL), true) {
         orders.push(Order::Panel(Wish::Toggle));
     }
-    let Some(thread) = view.store.thread(thread) else { return };
+    let Some(thread) = view.store.thread(thread) else {
+        return;
+    };
     let mut left = page.left() + 47.0;
     let parent = thread.parent_thread_id.and_then(|id| view.store.thread(id)).map(|parent| &*parent.title);
     let project = thread.project_id.and_then(|id| view.store.project(id)).map(|project| &*project.name);

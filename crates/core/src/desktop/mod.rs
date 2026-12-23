@@ -230,8 +230,7 @@ type Made = (String, (u32, u32), BTreeMap<String, String>);
 async fn hidden(app: &'static App, folder: &Path, id: &str, parts: &mut Vec<host::Child>) -> anyhow::Result<Made> {
     let name = format!("boite-{id}");
     let args = vec!["desktop-hold".into(), name.clone()];
-    let program = app.program.to_string_lossy().into_owned();
-    let spec = Spec { program, args, cwd: folder.to_string_lossy().into_owned(), ..Spec::default() };
+    let spec = Spec { args, cwd: folder.to_string_lossy().into_owned(), ..Spec::default() };
     parts.push(app.host.spawn(Host::new_child()?, spec));
     let size = ready(parts, "the hidden desktop", |line| {
         let (width, height) = line.split_once('x')?;

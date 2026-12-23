@@ -82,7 +82,9 @@ pub fn lines(live: &Live, theme: &Theme, drawn: &Drawn) -> Vec<Vec<Cell>> {
 /// The ink of a cell and its ground, which is see-through where there is none.
 fn inks(theme: &Theme, colors: &Colors, cell: &Indexed<&Letter>, drawn: &Drawn, selected: bool) -> (Color32, Color32) {
     let ground = colours::ground(theme);
-    let solid = |under: Color32| if under == Color32::TRANSPARENT { ground } else { under };
+    let solid = |under: Color32| {
+        if under == Color32::TRANSPARENT { ground } else { under }
+    };
     let mut ink = colours::resolve(theme, colors, cell.fg, cell.flags);
     let mut under = match cell.bg {
         Color::Named(NamedColor::Background) => Color32::TRANSPARENT,

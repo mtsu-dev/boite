@@ -6,6 +6,7 @@ use crate::{
     sheet::{Look, Setter, icon_button, meta, press},
     strip::Stage,
     team::{Member, State, Team},
+    texts::{FAILED, STOPPED, Text},
     theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
     wave::{self, Bar, End, Scale, Step, TURN},
     work::{Course, Work},
@@ -16,6 +17,10 @@ use egui::{
     text::LayoutJob, vec2,
 };
 use std::{sync::Arc, time::Duration};
+
+const OPEN_SCORE: Text = Text("Open the score", "Ouvrir la partition");
+const CLOSE_SCORE: Text = Text("Close the score", "Fermer la partition");
+const NOT_BEGUN: Text = Text("Not started", "Pas commencé");
 
 /// More than this many agents have thinner lines, and in the conversation only those that are not done have one.
 const MANY: usize = 10;
@@ -166,9 +171,9 @@ impl Score {
         let words = set.job(job);
         let chip = Rect::from_min_size(at, vec2(words.size().x + 40.0, LINE));
         let (name, sign) = if self.open {
-            (set.words.close_score, icon::CHEVRON_UP)
+            (set.words.say(CLOSE_SCORE), icon::CHEVRON_UP)
         } else {
-            (set.words.open_score, icon::CHEVRON_DOWN)
+            (set.words.say(OPEN_SCORE), icon::CHEVRON_DOWN)
         };
         let pressed =
             press(ui, on.id().with("team"), chip, &format!("{}, {name}", words.text()), Look::Bare, set.theme);
@@ -206,15 +211,15 @@ impl Score {
         let said = |text: &str| set.line(text, Theme::text(Face::Text, TEXT_BODY, set.theme.foreground), width);
         let does = |step: Option<&Step>| step.map(|step| words.verb(step.kind, None, step.end != End::Open));
         match at {
-            Some(at) if at < line.from => quiet(words.not_begun),
+            Some(at) if at < line.from => quiet(words.say(NOT_BEGUN)),
             Some(at) if at < line.to => {
                 let step = line.steps.iter().rfind(|step| step.start <= at && at <= step.start + step.seconds + 1.0);
                 said(does(step).unwrap_or_default())
             }
             _ => match member.state {
                 State::Done => quiet(&words.done_in(line.to - line.from)),
-                State::Stopped => quiet(words.stopped),
-                State::Failed => said(if member.said.is_empty() { words.failed } else { &member.said }),
+                State::Stopped => quiet(words.say(STOPPED)),
+                State::Failed => said(if member.said.is_empty() { words.say(FAILED) } else { &member.said }),
                 State::Waits => said(&format!("{}, {}", words.verb(wave::Kind::Wait, None, false), member.said)),
                 State::Works => said(does(line.steps.last()).unwrap_or_default()),
             },
@@ -254,7 +259,7 @@ impl Score {
             pos2(place.right() - 25.0, place.top() + 19.0),
             icon::CLOSE,
             16.0,
-            set.words.close_score,
+            set.words.say(CLOSE_SCORE),
             true,
         ) {
             orders.push(Order::Score);
@@ -335,7 +340,9 @@ impl Line {
     fn of(team: &Team, member: &Member, now: Time) -> Self {
         let mut line = Self { from: f32::MAX, to: 0.0, steps: Vec::new() };
         for turn in &member.turns {
-            let Some(start) = turn.started_at else { continue };
+            let Some(start) = turn.started_at else {
+                continue;
+            };
             let work = Work::of(turn.steps.clone(), Course::of(turn.status, start, turn.finished_at), now);
             let by = (start.0 - team.from.0) as f32 / 1000.0;
             line.from = line.from.min(by);

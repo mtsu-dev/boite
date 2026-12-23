@@ -78,6 +78,6 @@ impl Order {
 
     /// A step of the sign-in of an MCP server.
     pub fn sign<M: Method<Params: Clone + Sync, Answer = SignIn>>(params: M::Params) -> Self {
-        Self::ask::<M>(params, |sign| News::Sign(sign, true))
+        Self::ask::<M>(params, News::Sign)
     }
 }

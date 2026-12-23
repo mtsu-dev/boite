@@ -127,6 +127,3 @@ pub struct Changed {
     #[serde(default, skip_serializing_if = "is_false")]
     pub show: bool,
 }
-
-// For the callers that have not moved yet.
-pub type StatusParams = ThreadParams;

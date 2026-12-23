@@ -11,6 +11,7 @@ agents.workspace = true
 anyhow.workspace = true
 api = { workspace = true, features = ["sql"] }
 base64.workspace = true
+blake2.workspace = true
 browser.workspace = true
 bytes.workspace = true
 flate2.workspace = true
