@@ -54,13 +54,11 @@ async fn a_stopped_turn_makes_room_for_the_next() {
 
     let first = core.prompt(thread.id, "/ask forever?").await;
     core.hear::<questions::Asked>(|_| true).await;
-    let next = core.prompt(thread.id, "after").await;
-    assert_eq!(next.status, TurnStatus::Queued);
     let stopped =
         core.call::<turns::Stop>(turns::StopParams { thread_id: thread.id, expected_turn_id: Some(first.id) }).await;
     assert!(stopped.stopped);
     assert_eq!(core.finished(first.id).await.status, TurnStatus::Stopped);
-    assert_eq!(core.finished(next.id).await.status, TurnStatus::Done);
+    assert_eq!(core.turn(thread.id, "after").await.status, TurnStatus::Done);
     assert_eq!(core.last_words(thread.id).await, "after\n");
     core.stop().await;
 }

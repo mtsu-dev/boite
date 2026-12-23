@@ -1,12 +1,16 @@
 //! What becomes of a turn that does not end well, and of what a person says too late.
 
+mod compact;
+mod requests;
+mod resume;
+
 use crate::core::{Core, Folder, shown, words};
 use api::{
     ThreadId, TurnId,
     accounts::{self, AccountStatus},
     messages::{PartChanged, Role},
     settings,
-    threads::{Compact, CompactParams, Thread, ThreadParams, ThreadStatus, Updated},
+    threads::{Thread, ThreadParams, ThreadStatus, Updated},
     turns::{
         CancelRetry, Held, HoldReason, Operation, Recover, RecoverParams, RecoveryKind, Resume, ResumeParams,
         RetryKind, Started, Steer, SteerParams, Stop, StopParams, Turn, TurnStatus,
@@ -107,6 +111,7 @@ async fn an_agent_that_lost_the_conversation_is_told_it_again() {
         prompt: "and more".into(),
         attachments: vec![],
         client_request_id: "more".into(),
+        expected_selection_version: None,
     };
     assert!(core.call::<Steer>(more).await.accepted);
     let turn = core.finished(turn.id).await;
@@ -266,6 +271,7 @@ async fn what_is_added_too_late_is_the_next_turn() {
         prompt: "and four".into(),
         attachments: vec![],
         client_request_id: "late".into(),
+        expected_selection_version: None,
     };
     assert!(core.call::<Steer>(steer).await.accepted);
     core.finished(turn.id).await;
@@ -275,28 +281,5 @@ async fn what_is_added_too_late_is_the_next_turn() {
     let messages = core.messages(thread.id).await;
     assert_eq!(messages.iter().filter(|message| message.head.role == Role::User).count(), 2);
     assert_eq!(messages.last().unwrap().head.turn_id, next.id);
-    core.stop().await;
-}
-
-#[tokio::test]
-async fn a_full_window_is_compacted() {
-    let folder = Folder::new();
-    let mut core = Core::start(&folder).await;
-    let thread = core.thread(&folder).await;
-    let rule = json!({ "autoCompact": { "tokens": 1000, "moments": [] } }).as_object().unwrap().clone();
-    core.call::<settings::Set>(rule).await;
-    let turn = core.turn(thread.id, "/context 1000\nlong").await;
-    let next = core.hear::<Started>(|Started(next)| next.id != turn.id).await.0;
-    let automatic = core.finished(next.id).await.execution;
-    assert_eq!((automatic.operation, automatic.automatic), (Some(Operation::Compact), Some(true)));
-    assert_eq!(core.row(thread.id).await.context.unwrap().tokens, 10);
-
-    let asked = CompactParams { thread_id: thread.id, expected_selection_version: None };
-    let turn = core.call::<Compact>(asked).await;
-    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
-    let messages = core.messages(thread.id).await;
-    let [.., asked, answer] = &messages[..] else { panic!("{messages:?}") };
-    assert_eq!(json!(asked.parts[0])["displayText"], "Compact context");
-    assert_eq!(json!(answer.parts[0])["type"], "compaction");
     core.stop().await;
 }

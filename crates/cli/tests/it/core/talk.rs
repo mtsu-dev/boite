@@ -134,8 +134,9 @@ impl Core {
 
     /// Something more for a turn that runs, which takes it.
     pub async fn steer(&self, turn: &Turn, prompt: &str) {
+        let request = prompt.replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
         let more =
-            json!({ "threadId": turn.thread_id, "turnId": turn.id, "prompt": prompt, "clientRequestId": prompt });
+            json!({ "threadId": turn.thread_id, "turnId": turn.id, "prompt": prompt, "clientRequestId": request });
         assert!(self.ask::<turns::Steer>(more).await.accepted);
     }
 
