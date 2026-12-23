@@ -28,6 +28,8 @@ enum Page {
     /// Nothing comes after so many bytes, for as long as this is the page.
     Stuck(Vec<u8>, usize),
     Moved(String),
+    /// Who goes on from the middle is told to come back later, once.
+    Busy(Vec<u8>),
 }
 
 impl Internet {
@@ -60,6 +62,10 @@ impl Internet {
 
     pub fn stick(&self, address: &str, body: &[u8], after: usize) {
         self.page(address, Page::Stuck(body.into(), after));
+    }
+
+    pub fn busy(&self, address: &str, body: impl Into<Vec<u8>>) {
+        self.page(address, Page::Busy(body.into()));
     }
 
     pub fn move_to(&self, address: &str, to: &str) {
@@ -100,7 +106,12 @@ impl Internet {
                 let answer = format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\n\r\n");
                 return stream.write_all(answer.as_bytes()).await.ok();
             }
-            Some(Page::Whole(body)) => (body.clone(), body.len()),
+            Some(Page::Busy(body)) if from > 0 => {
+                self.put(&address, body);
+                stream.write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n").await.ok()?;
+                return None;
+            }
+            Some(Page::Whole(body) | Page::Busy(body)) => (body.clone(), body.len()),
             Some(Page::Cut(body, after)) => {
                 self.put(&address, body.clone());
                 (body, after)
@@ -112,7 +123,8 @@ impl Internet {
         } else {
             ("200 OK", String::new())
         };
-        let answer = format!("HTTP/1.1 {status}\r\n{range}Content-Length: {}\r\n\r\n", body.len() - from);
+        let kind = if body.starts_with(b"{") { "Content-Type: application/json\r\n" } else { "" };
+        let answer = format!("HTTP/1.1 {status}\r\n{range}{kind}Content-Length: {}\r\n\r\n", body.len() - from);
         stream.write_all(answer.as_bytes()).await.ok()?;
         stream.write_all(&body[from.min(until)..until]).await.ok()?;
         stream.flush().await.ok()?;

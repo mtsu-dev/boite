@@ -7,12 +7,12 @@ mod listed;
 pub use categories::{
     CATEGORIES, add_category, order_categories, remove_category, rename_category, same, set_category,
 };
-pub use folders::{folder, folder_of, kind};
-pub use listed::{add, at, drafts, listed};
+pub use folders::{folder, folder_of, kind, refuse_gone};
+pub use listed::{add, at, drafts, listed, take_over};
 
 use crate::{
     App,
-    error::{Error, Result, refuse},
+    error::{Error, Result, log, refuse},
     find, icons,
     mochis::triggers,
     router::Routes,
@@ -69,7 +69,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Archive>(|tx, ArchiveParams { project_id, archived }| {
         let archived = archived.unwrap_or(true);
         if archived {
-            not_drafts(tx, project_id)?;
+            not_drafts(tx, project_id, "cannot be archived: a thread with no folder lands in it")?;
         }
         edit(tx, project_id, |project| project.archived = archived.then_some(true))
     });
@@ -98,7 +98,9 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Drafts, _>(|ctx, _| async move { spawn_blocking(move || drafts(ctx)).await? });
     routes.read::<Icon>(|view, ProjectParams { project_id }| {
         let project = view.get::<Project>(project_id)?;
-        let Some(ProjectIcon::Image { version }) = project.icon else { refuse!("{} has no image.", project.name) };
+        let Some(ProjectIcon::Image { version }) = project.icon else {
+            refuse!({ "field": "projectId" }, "{} has no image.", project.name);
+        };
         Ok(IconImage { version, data_url: Image::of(view, project_id)?.0 })
     });
     routes.call::<RefreshIcon, _>(|ctx, ProjectParams { project_id }| async move {
@@ -178,21 +180,25 @@ pub fn edit(tx: &mut Tx, id: ProjectId, change: impl FnOnce(&mut Project)) -> Re
 fn named(name: &str, longest: usize) -> Result<String> {
     let name = name.trim();
     if name.is_empty() || name.encode_utf16().count() > longest {
-        refuse!("A name has 1 to {longest} letters.");
+        refuse!("name: expected 1 to {longest} characters");
     }
     Ok(name.into())
 }
 
-fn not_drafts(db: &Db, id: ProjectId) -> Result<Project> {
+/// `why` is what cannot be done to the drafts.
+fn not_drafts(db: &Db, id: ProjectId, why: &str) -> Result<Project> {
     let project = db.get::<Project>(id)?;
     if project.kind == Some(ProjectKind::Drafts) {
-        refuse!("The drafts stay as they are: a conversation with no project lands there.");
+        refuse!(
+            { "field": "projectId", "projectId": id, "expected": "a project other than the drafts" },
+            "the drafts project {why}"
+        );
     }
     Ok(project)
 }
 
 fn rename(tx: &mut Tx, RenameParams { project_id, name }: RenameParams) -> Result<Project> {
-    not_drafts(tx, project_id)?;
+    not_drafts(tx, project_id, "has a localized system name")?;
     let name = named(&name, LONGEST_NAME)?;
     edit(tx, project_id, |project| project.name = name)
 }
@@ -204,6 +210,15 @@ struct Image(String);
 impl Document for Image {
     const NAME: &'static str = "icon";
     type Id = ProjectId;
+}
+
+/// The same for each project that came without one.
+pub fn find_icons(app: &'static App) -> Result<()> {
+    let without = "SELECT id FROM projects WHERE data ->> 'icon' IS NULL AND data ->> 'kind' IS NULL";
+    for id in app.read(|view| view.all(without, [], |row| row.get(0)))? {
+        find_icon(app, id).map(drop).unwrap_or_else(|error| log!("{id}: icon: {error:?}"));
+    }
+    Ok(())
 }
 
 fn find_icon(app: &'static App, id: ProjectId) -> Result<Project> {

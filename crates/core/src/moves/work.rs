@@ -294,10 +294,11 @@ pub async fn is_untouched(place: &Place) -> bool {
     let git = Git::at(&place.path);
     let now = async {
         let branch = git.ask(["symbolic-ref", "--quiet", "--short", "HEAD"]).await?;
-        Ok::<_, Error>((branch, Repository::open(&place.path).await?.snapshot().await?))
+        let head = git.ask(["rev-parse", "--verify", "--quiet", "HEAD"]).await?;
+        Ok::<_, Error>((branch, head, Repository::open(&place.path).await?.snapshot().await?.tree))
     };
-    now.await.is_ok_and(|(branch, now)| {
-        branch.as_ref() == Some(&place.branch) && now.head.as_ref() == Some(&place.head) && place.tree == Some(now.tree)
+    now.await.is_ok_and(|(branch, head, tree)| {
+        branch.as_ref() == Some(&place.branch) && head.as_ref() == Some(&place.head) && place.tree == Some(tree)
     })
 }
 

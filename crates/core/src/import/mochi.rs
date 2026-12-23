@@ -1,16 +1,61 @@
 //! A mochi, which comes in with its conversation. Its folder stays where it is.
 
 use super::Old;
-use crate::{error::Result, mochis::Former};
+use crate::{
+    error::Result,
+    mochis::{Fact, Former},
+};
 use api::{
-    MochiSessionId,
+    MochiSessionId, ThreadId,
     mochis::{Grant, Profile, Session},
 };
+use serde::Deserialize;
 use std::path::PathBuf;
 
 const ENTITY: &str = "SELECT data FROM agent_entities WHERE kind = ?1 AND id = ?2";
 const ROUTINES: &str =
     "SELECT data FROM agent_entities WHERE kind = 'routine' AND data ->> 'agentId' = ?1 ORDER BY rowid";
+
+/// What waits for a mochi there: what happened, and the turns that something else asked for.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Pending {
+    facts: Vec<Held>,
+    events: Vec<Turn>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Held {
+    key: String,
+    text: String,
+    #[serde(default)]
+    thread_ids: Vec<ThreadId>,
+    /// Without it, it waits for the next turn.
+    #[serde(default)]
+    urgent: bool,
+    #[serde(default)]
+    quiet: bool,
+    #[serde(default)]
+    needs: bool,
+}
+
+#[derive(Deserialize)]
+struct Turn {
+    key: String,
+    prompt: String,
+}
+
+impl Pending {
+    fn all(self) -> Vec<Fact> {
+        let facts = self.facts.into_iter().map(|Held { key, text, thread_ids, urgent, quiet, needs }| {
+            let thread = thread_ids.first().copied();
+            Fact { key, text, thread, waits: quiet || !urgent, needs, ..Fact::default() }
+        });
+        let turns = self.events.into_iter().map(|Turn { key, prompt: text }| Fact { key, text, ..Fact::default() });
+        facts.chain(turns).collect()
+    }
+}
 
 impl Old {
     /// The one whose session this is.
@@ -31,6 +76,8 @@ impl Old {
             grants: self.setting::<Vec<Grant>>("agents:account-grants")?,
             remotes: self.remotes(id)?,
             triggers: self.triggers(id)?,
+            mailboxes: self.mailboxes(id)?,
+            facts: self.kept::<Pending>("agents:pending", id)?.all(),
         }))
     }
 }

@@ -25,8 +25,7 @@ async fn a_turn_outlives_its_core() {
     scene.core.crash().await;
 
     scene.core = start(&scene.folder, &scene.stage).await;
-    let me = threads::ThreadParams { thread_id: scene.thread.id };
-    scene.core.call::<threads::Subscribe>(me).await;
+    scene.core.subscribe(scene.thread.id).await;
     scene.reply(&asked, &["1"], None).await;
     scene.core.hear::<Delta>(|delta| delta.text.contains("four")).await;
     scene.core.crash().await;

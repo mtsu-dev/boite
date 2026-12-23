@@ -3,9 +3,12 @@
 //! Only this file can read a [`Value`]. All it may go wrong with is checked before the value moves, so that a use
 //! that is refused costs nothing.
 
+mod handed;
+
 use super::{
     Loan,
     mask::{Known, Mask},
+    wrong,
 };
 use crate::{
     error::{Error, Result, refuse},
@@ -13,6 +16,9 @@ use crate::{
     router::Ctx,
 };
 use api::secrets::{CommandUse, Ran, Typed, WriteUse};
+use handed::handed;
+use host::{Captured, Recipient};
+use serde_json::json;
 use std::{
     io::{Read, Seek, Write},
     path::{Path, PathBuf},
@@ -21,7 +27,7 @@ use std::{
 use tokio::process::Command;
 use zeroize::Zeroizing;
 
-const LARGEST: usize = 16 << 10;
+pub const LARGEST: usize = 16 << 10;
 /// What is kept of each output of a command.
 const KEPT: usize = 1 << 20;
 const PATIENCE: Duration = Duration::from_secs(10 * 60);
@@ -31,12 +37,9 @@ const LONGEST: Duration = Duration::from_secs(60 * 60);
 pub struct Value(Zeroizing<String>);
 
 impl Value {
-    pub fn new(typed: Typed) -> Result<Self> {
-        let value = typed.open();
-        if value.is_empty() || value.len() > LARGEST {
-            refuse!("A key has 1 to {LARGEST} bytes.");
-        }
-        Ok(Self(value))
+    /// Nothing for one of no length or of too much.
+    pub fn new(typed: Typed) -> Option<Self> {
+        Some(typed.open()).filter(|value| (1..=LARGEST).contains(&value.len())).map(Self)
     }
 
     /// From here on, whoever prints it prints its `name`.
@@ -49,9 +52,10 @@ impl Value {
 pub async fn write(cwd: &Path, asked: WriteUse, loan: Loan) -> Result<(PathBuf, bool)> {
     let WriteUse { path, key, allow_unignored } = asked;
     if !is_variable(&key) {
-        refuse!("{key:?} cannot be the name of a variable: it takes letters, digits and _.");
+        return Err(not_a_variable("key"));
     }
     let file = inside(cwd, &path)?;
+    let shown = shown(cwd, &file);
     let folder = file.parent().expect("a file has a folder");
     // As a path, whatever it starts with.
     let name = Path::new(".").join(file.file_name().expect("and a name"));
@@ -62,15 +66,20 @@ pub async fn write(cwd: &Path, asked: WriteUse, loan: Loan) -> Result<(PathBuf, 
         Ok(git.finish(args, &[]).await?.status.success())
     };
     if is_so(&["ls-files", "--error-unmatch", "--"]).await? {
-        refuse!("Git tracks {path}, so the key would be committed.");
+        let why = format!("{shown} is tracked by git, so the value would be committed");
+        return Err(wrong("path", "a file git does not track", why));
     }
     // This command knows no other kind of path, and fails when it is told to take them as they are.
     if !allow_unignored && !is_so(&["--no-literal-pathspecs", "check-ignore", "-q", "--"]).await? {
-        refuse!("Git does not ignore {path}: add it to .gitignore, or pass --allow-unignored.");
+        let why = format!("git does not ignore {shown}; add it to .gitignore or pass --allow-unignored");
+        return Err(wrong("path", "a file git check-ignore ignores", why));
     }
     match put(&file, &key, loan) {
         // The system has something against a file of the person.
-        Err(Error::Internal(error)) => refuse!("{path} could not be written: {error}."),
+        Err(Error::Internal(error)) => {
+            let expected = "a regular file inside the folder, not a link";
+            Err(wrong("path", expected, format!("could not open {shown} ({error})")))
+        }
         put => Ok((file, put?)),
     }
 }
@@ -78,7 +87,7 @@ pub async fn write(cwd: &Path, asked: WriteUse, loan: Loan) -> Result<(PathBuf, 
 fn put(file: &Path, key: &str, loan: Loan) -> Result<bool> {
     let mut file = host::private_file(file)?;
     if !file.metadata()?.is_file() {
-        refuse!("It is not a file.");
+        return Err(wrong("path", "a file", "it is not a file"));
     }
     let mut before = Zeroizing::new(String::new());
     file.read_to_string(&mut before)?;
@@ -145,6 +154,10 @@ fn quoted(value: &str) -> Zeroizing<String> {
     quoted
 }
 
+pub fn not_a_variable(field: &str) -> Error {
+    wrong(field, "^[A-Za-z_][A-Za-z0-9_]{0,127}$", "expected an env variable name, letters, digits and _")
+}
+
 fn is_variable(name: &str) -> bool {
     let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
     (1..=128).contains(&name.len()) && name.chars().all(is_word) && !name.starts_with(|c: char| c.is_ascii_digit())
@@ -152,35 +165,60 @@ fn is_variable(name: &str) -> bool {
 
 /// Where a file is or will be. Every link on the way is followed, and may not lead out of the folder.
 fn inside(cwd: &Path, path: &str) -> Result<PathBuf> {
-    let wanted = cwd.join(path);
+    let (root, wanted) = (root("path", cwd)?, cwd.join(path));
     let (Some(folder), Some(name)) = (wanted.parent(), wanted.file_name()) else {
-        refuse!("{path:?} is not a file.");
+        let expected = cwd.to_string_lossy();
+        return Err(wrong("path", expected, "expected a file inside the conversation's folder"));
     };
-    let Ok(folder) = host::real(folder) else { refuse!("The folder of {path} does not exist.") };
+    let Ok(folder) = host::real(folder) else {
+        let expected = format!("an existing folder inside {}", root.display());
+        return Err(wrong("path", expected, format!("the folder of {path} does not exist")));
+    };
     let file = match folder.join(name) {
         file if file.is_file() => host::real(&file)?,
         // To open one that leads nowhere would make what it leads to, wherever that is.
-        file if file.is_symlink() => refuse!("{path} is a link, and not to a file."),
-        file if file.exists() => refuse!("{path} is not a file."),
+        file if file.exists() => return Err(wrong("path", "a file", format!("{path} is not a file"))),
+        file if file.is_symlink() => {
+            return Err(wrong("path", "a file or no file", format!("{path} is a link to a missing file")));
+        }
         file => file,
     };
-    if !file.starts_with(host::real(cwd)?) {
-        refuse!("{path} is outside the folder of this conversation.");
+    if !file.starts_with(&root) {
+        let expected = format!("a file inside {}", root.display());
+        return Err(wrong("path", expected, format!("{path} is outside the conversation's folder")));
     }
     Ok(file)
 }
 
+/// The folder of a conversation, without its links.
+fn root(field: &str, cwd: &Path) -> Result<PathBuf> {
+    host::real(cwd).map_err(|_| {
+        let expected = cwd.to_string_lossy();
+        wrong(field, &*expected, format!("the conversation's folder {expected} does not exist"))
+    })
+}
+
+/// A file as somebody in this folder calls it.
+fn shown(cwd: &Path, file: &Path) -> String {
+    let name = host::real(cwd).ok().and_then(|root| Some(file.strip_prefix(root).ok()?.to_path_buf()));
+    name.as_deref().unwrap_or(file).to_string_lossy().replace('\\', "/")
+}
+
 /// Where a command runs, which is in the folder of its conversation.
 fn folder(cwd: &Path, asked: &Path) -> Result<PathBuf> {
-    let asked = cwd.join(asked);
-    let Ok(folder) = host::real(&asked) else { refuse!("{} does not exist.", asked.display()) };
-    if !folder.starts_with(host::real(cwd)?) {
-        refuse!(
-            "{} is outside the folder of this conversation. Run it from {}, and name a program elsewhere by its whole \
-             path. The key was not used.",
-            asked.display(),
-            cwd.display()
+    let root = root("cwd", cwd)?;
+    let (home, given) = (root.display().to_string(), asked.display());
+    let expected = format!("a folder inside {home}");
+    let Ok(folder) = host::real(cwd.join(asked)) else {
+        return Err(wrong("cwd", expected, format!("{given} does not exist")));
+    };
+    if !folder.starts_with(root) {
+        // The usual cause is a shell left in a scratch folder: the command itself may stay there.
+        let why = format!(
+            "{given} is outside the conversation's folder {home}; run it from {home} (cd there first), naming a program \
+             or script elsewhere by absolute path. The ref was not used"
         );
+        return Err(wrong("cwd", expected, why));
     }
     Ok(folder)
 }
@@ -189,13 +227,14 @@ fn folder(cwd: &Path, asked: &Path) -> Result<PathBuf> {
 pub async fn run(ctx: Ctx, cwd: &Path, asked: CommandUse, loan: Loan) -> Result<Ran> {
     let limit = asked.timeout_ms.map_or(PATIENCE, Duration::from_millis);
     if asked.command.trim().is_empty() {
-        refuse!("There is no command to run.");
+        return Err(wrong("command", "a program name or path", "expected the program to run"));
     }
-    if let Some(name) = asked.r#as.as_ref().filter(|name| !is_variable(name)) {
-        refuse!("{name:?} cannot be the name of a variable: it takes letters, digits and _.");
+    if asked.r#as.as_ref().is_some_and(|name| !is_variable(name)) {
+        return Err(not_a_variable("as"));
     }
     if !(Duration::from_secs(1)..=LONGEST).contains(&limit) {
-        refuse!("A command gets 1 second to 1 hour.");
+        let most = LONGEST.as_millis();
+        return Err(wrong("timeoutMs", format!("1000..{most}"), format!("expected 1000 to {most}")));
     }
     let folder = folder(cwd, &asked.cwd)?;
     let command = |args: &[String]| {
@@ -207,16 +246,26 @@ pub async fn run(ctx: Ctx, cwd: &Path, asked: CommandUse, loan: Loan) -> Result<
         command
     };
     let left = ctx.app.hub.lock().departure(ctx.client);
+    let home = root("cwd", cwd)?;
+    let launcher = host::launcher().filter(|_| asked.r#as.is_none());
+    let to = |args| Recipient { home: &home, folder: &folder, program: &asked.command, args, env: asked.env.as_ref() };
+    loan.is_for(&json!([asked.command, asked.args, folder]))?;
     let work = async {
         if let Some(args) = &asked.check_args {
-            let checked = capture(ctx, command(args), &[], limit, || {}).await?;
-            match checked.exit_code {
-                Some(0) => {}
-                code => {
-                    let how = code.map_or_else(|| "was stopped".into(), |code| format!("ended with code {code}"));
-                    refuse!("The check of {} {how}. The key was not used: try again with it.", asked.command);
-                }
+            let checked = match launcher {
+                Some(os) => handed(ctx, os, &to(args), limit, None).await?,
+                None => capture(ctx, command(args), &[], limit, || {}).await?,
+            };
+            if checked.exit_code != Some(0) {
+                let how = how(checked.exit_code, checked.timed_out);
+                refuse!(
+                    { "field": "checkArgs", "expected": "a recipient check that exits successfully" },
+                    "recipient check {how}; fix its configuration and retry with the same ref"
+                );
             }
+        }
+        if let Some(os) = launcher {
+            return handed(ctx, os, &to(&asked.args), limit, Some(&loan)).await;
         }
         let mut command = command(&asked.args);
         let input = match &asked.r#as {
@@ -245,22 +294,34 @@ async fn capture(ctx: Ctx, command: Command, input: &[u8], limit: Duration, star
     });
     let ran = ran.await.map_err(|error| match error {
         error if has_started => error.into(),
-        error => Error::Refused(format!("{error:#}. The key was not used.")),
+        error => wrong("command", "a program the conversation can run", format!("{error:#}; the ref was not used")),
     })?;
-    let known = &ctx.app.secrets.known;
+    Ok(said(&ctx.app.secrets.known, ran))
+}
+
+fn how(exit_code: Option<i32>, timed_out: bool) -> String {
+    match exit_code {
+        _ if timed_out => "timed out".into(),
+        None => "was stopped".into(),
+        Some(code) => format!("exited with code {code}"),
+    }
+}
+
+/// What a command said, without the values that this core knows.
+fn said(known: &Known, ran: Captured) -> Ran {
     let text = |bytes: Vec<u8>| {
         let mut mask = Mask::default();
         let text = mask.over(known, String::from_utf8_lossy(&Zeroizing::new(bytes)));
         // Where it was cut, there may be the start of a value.
         if ran.is_cut || ran.status.is_none() { text } else { text + &mask.rest(known) }
     };
-    Ok(Ran {
+    Ran {
         exit_code: ran.status.and_then(|status| status.code()),
         stdout: text(ran.stdout),
         stderr: text(ran.stderr),
         truncated: ran.is_cut,
         timed_out: ran.status.is_none(),
-    })
+    }
 }
 
 #[cfg(test)]

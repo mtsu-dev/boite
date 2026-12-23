@@ -11,8 +11,7 @@ use crate::{
     theme::icon,
 };
 use api::{
-    ThreadId,
-    letters::Letter,
+    letters::{End, Letter},
     talk::{Changed, Get, Talk},
     threads::ThreadParams,
 };
@@ -24,7 +23,7 @@ const SENT_TO: Text = Text("Sent to", "Envoyé à");
 
 /// A conversation this one writes with, and what went between them: true for what was sent.
 struct Other<'a> {
-    thread: ThreadId,
+    thread: &'a End,
     title: &'a str,
     letters: Vec<(&'a Letter, bool)>,
 }
@@ -68,9 +67,9 @@ impl Pane for Letters {
             for letter in talk.messages.iter().rev().map(|seen| &seen.letter) {
                 let mine = letter.from.thread_id == talk.own.thread_id;
                 let (other, title) = if mine {
-                    (letter.to.thread_id, &letter.to_title)
+                    (&letter.to.thread_id, &letter.to_title)
                 } else {
-                    (letter.from.thread_id, &letter.from.title)
+                    (&letter.from.thread_id, &letter.from.title)
                 };
                 match others.iter_mut().find(|known| known.thread == other) {
                     Some(known) => known.letters.push((letter, mine)),
@@ -81,6 +80,7 @@ impl Pane for Letters {
                 if !rows.section(title, letters.len()) {
                     continue;
                 }
+                let here = thread.thread().filter(|id| view.store.thread(*id).is_some());
                 for (letter, mine) in letters {
                     let (mark, way) = if mine {
                         (icon::ARROW_UP, words.say(SENT_TO))
@@ -92,7 +92,7 @@ impl Pane for Letters {
                         title: way.into(),
                         after: title.into(),
                         end: words.ago(letter.created_at),
-                        order: view.store.thread(thread).map(|_| Order::Show(Shown::Thread(thread))),
+                        order: here.map(|id| Order::Show(Shown::Thread(id))),
                         tip: format!("{way} {title}, {}", words.moment(letter.created_at)),
                         ..Row::default()
                     });

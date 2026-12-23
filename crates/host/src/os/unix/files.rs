@@ -27,6 +27,12 @@ pub fn is_at(file: &fs::File, path: &Path) -> bool {
     file.metadata().is_ok_and(|own| identity(path).is_ok_and(|there| there == [own.dev(), own.ino()]))
 }
 
+/// Whether an open file is the one at this path, and has no other name.
+pub fn is_only_name(file: &fs::File, path: &Path) -> bool {
+    let (Ok(open), Ok(named)) = (file.metadata(), fs::symlink_metadata(path)) else { return false };
+    open.nlink() == 1 && (open.dev(), open.ino()) == (named.dev(), named.ino())
+}
+
 /// Makes this process the only one to have a file, until it closes it. Whether it could.
 pub fn hold(file: &fs::File) -> bool {
     file.try_lock().is_ok()
@@ -89,10 +95,10 @@ pub fn make_program(path: &Path) -> io::Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755))
 }
 
-/// How many bytes this user can still write where `path` is.
-pub fn room(path: &Path) -> Option<u64> {
+/// How many bytes this user can still write where `path` is, and how many that disk has.
+pub fn room(path: &Path) -> Option<(u64, u64)> {
     let found = rustix::fs::statvfs(path).ok()?;
-    Some(found.f_bavail * found.f_frsize)
+    Some((found.f_bavail * found.f_frsize, found.f_blocks * found.f_frsize))
 }
 
 /// A path as another program wrote it, whatever its bytes.

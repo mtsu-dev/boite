@@ -10,7 +10,7 @@ use api::{
     ThreadId,
     agent::SpawnThread,
     messages::{Message, Role},
-    questions,
+    providers, questions,
     settings::{self, SettingAsk},
     team::{self, Child, Need},
     threads::{self, Thread, ThreadStatus},
@@ -182,12 +182,16 @@ async fn a_machine_that_did_not_change_yet_has_a_child_here() {
 #[tokio::test]
 async fn a_conversation_is_started_on_another_machine() {
     let folders = [Folder::new(), Folder::new()];
+    for folder in &folders {
+        folder.offers("swift", &["one"]);
+    }
     let mut it = far(alone(&folders[0]).await, alone(&folders[1]).await, &folders).await;
     for core in [&it.near, &it.far] {
         core.ask::<settings::Set>(json!({ "coordinationReach": "group" })).await;
+        core.ask::<providers::SetEnabled>(json!({ "providerId": "swift", "enabled": true })).await;
     }
-    let fast = json!({ "threadId": it.parent, "model": "echo", "speed": "fast" });
-    it.near.ask::<threads::Update>(fast).await;
+    it.parent = it.near.thread_with(&folders[0], "swift").await.id;
+    it.near.change(it.parent, json!({ "model": "one", "speed": "fast" })).await;
     let new = json!({ "threadId": it.parent, "project": "project", "prompt": "The shed is blue", "requestId": "1",
                       "machine": it.machine });
     let why = it.near.refused::<SpawnThread>(new.clone()).await.message;
@@ -199,7 +203,7 @@ async fn a_conversation_is_started_on_another_machine() {
     assert!(said.contains("\nchange: groupBots false -> true on "), "{said}");
     let started = it.near.ask::<SpawnThread>(new.clone()).await;
     let Thread { id, speed, .. } = started.thread.read().unwrap();
-    assert_eq!((&started.address.core_id, started.address.thread_id), (&it.machine, id));
+    assert_eq!((&started.address.core_id, &started.address.thread_id), (&it.machine, &id.into()));
     assert_eq!(speed.as_deref(), Some("fast"), "as fast as the one that started it");
     assert_eq!(it.near.ask::<SpawnThread>(new).await.address, started.address, "the same request is one of them");
     it.woken("The shed is blue").await;

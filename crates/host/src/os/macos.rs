@@ -23,6 +23,11 @@ pub fn apart() -> Option<std::process::Command> {
     None
 }
 
+/// Nothing here keeps conversations apart.
+pub fn launcher() -> Option<&'static str> {
+    None
+}
+
 /// The system does that well by itself.
 pub fn share_memory() {}
 

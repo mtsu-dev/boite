@@ -218,14 +218,15 @@ fn date(path: &str) -> Option<Time> {
     Some(Time(since.as_millis() as i64))
 }
 
-/// Asks a program for its version. It is remembered even when it would not say, until its file changes.
-pub async fn ask((program, args): Unsure) -> (String, Version) {
+/// Asks a program for its version, which is remembered even when it would not say, until its file changes. `None` when it
+/// does not answer in time.
+pub async fn ask((program, args): Unsure) -> Option<(String, Version)> {
     let shown = program.shown().to_string();
     let date = date(&shown).unwrap_or(Time(0));
     let version = ["--version".to_string()];
     let args = if args.is_empty() { &version[..] } else { &args };
     let args: Vec<&str> = program.script.iter().chain(args).map(String::as_str).collect();
-    let said = host::command(&env::temp_dir(), &behind(&program.path), &args, Duration::from_secs(20)).await;
-    let text = said.ok().and_then(|said| version_in(&said.stdout).or_else(|| version_in(&said.stderr)));
-    (shown, Version { date, text })
+    let said = host::command(&env::temp_dir(), &behind(&program.path), &args, Duration::from_secs(20)).await.ok()?;
+    let text = version_in(&said.stdout).or_else(|| version_in(&said.stderr));
+    Some((shown, Version { date, text }))
 }

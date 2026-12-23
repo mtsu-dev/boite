@@ -3,7 +3,7 @@
 use crate::error::{self, refuse};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::{
     Request, Response, StatusCode, Uri,
     body::Incoming,
@@ -45,7 +45,12 @@ pub async fn send(request: Request<Vec<u8>>) -> Result<Response<Bytes>> {
 
 /// What another machine of the owner answers, whatever its status.
 pub async fn member(request: Request<Vec<u8>>, limit: Duration, largest: usize) -> Result<Response<Bytes>> {
-    whole(dial(request), limit, largest).await
+    whole(dial(request, None), limit, largest).await
+}
+
+/// What a server that runs on this machine answers, whatever its status.
+pub async fn here(request: Request<Vec<u8>>) -> Result<Response<Bytes>> {
+    member(request, LIMIT, LARGEST).await
 }
 
 /// The same as [`send`] for what is only read, wherever its address leads.
@@ -70,10 +75,13 @@ pub async fn whole(
 ) -> Result<Response<Bytes>> {
     let answer = timeout(limit, async {
         let (head, body) = answer.await?.into_parts();
-        let body = Limited::new(body, largest).collect().await.map_err(|error| anyhow!(error))?;
+        let body = Limited::new(body, largest).collect().await.map_err(|error| {
+            // Boxed, nobody could tell it from the others.
+            error.downcast::<LengthLimitError>().map_or_else(|error| anyhow!(error), |error| anyhow!(*error))
+        })?;
         Ok(Response::from_parts(head, body.to_bytes()))
     });
-    answer.await.map_err(|_| anyhow!("it took too long")).flatten()
+    answer.await.map_err(|late| anyhow!(late).context("it took too long")).flatten()
 }
 
 /// The text at an address.
@@ -114,7 +122,9 @@ pub async fn download(
             file.set_len(0).await?;
             return Err(anyhow!("{server} does not go on from the middle").into());
         }
-        status if status.is_client_error() => refuse!("{server} does not have it any more ({status})"),
+        status if status.is_client_error() && !is_later(status) => {
+            refuse!("{server} does not have it any more ({status})")
+        }
         status => return Err(anyhow!("{server} answers {status}").into()),
     }
     let mut body = answer.into_body();
@@ -135,7 +145,17 @@ pub async fn download(
     Ok(())
 }
 
-/// Asks for a file from byte `at`, wherever its address leads. Also tells which server answers.
+/// Whether a server only asks to come back later.
+fn is_later(status: StatusCode) -> bool {
+    matches!(status, StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS)
+}
+
+/// What there is at an address, wherever it leads, as soon as the server begins to answer.
+pub async fn follow(from: &str, silence: Duration) -> Result<Response<Incoming>> {
+    Ok(rest(from, 0, silence).await?.1)
+}
+
+/// The same, from byte `at` if it says so. Also tells which server answers.
 async fn rest(from: &str, at: u64, silence: Duration) -> Result<(String, Response<Incoming>)> {
     let mut from: Uri = from.parse()?;
     for _ in 0..5 {
@@ -212,10 +232,11 @@ fn bare(mut request: Request<Vec<u8>>) -> Result<(Request<Vec<u8>>, Uri)> {
     Ok((request, to))
 }
 
-/// The answer of another machine of the owner, as it comes.
-pub async fn dial(request: Request<Vec<u8>>) -> Result<Response<Incoming>> {
+/// The answer of another machine of the owner, or of somebody else's, as it comes: from where its name leads, or `at`
+/// the address that is known of it.
+pub async fn dial(request: Request<Vec<u8>>, at: Option<SocketAddr>) -> Result<Response<Incoming>> {
     let (request, to) = bare(request)?;
-    ask(connect(&to, None).await?, request).await
+    ask(connect(&to, at).await?, request).await
 }
 
 /// Something that bytes come from and go to.
@@ -247,7 +268,8 @@ pub async fn public(host: &str, port: u16) -> Result<Option<SocketAddr>> {
     Ok(all.first().copied().filter(|_| all.iter().all(|at| is_public(at.ip()))))
 }
 
-fn is_public(address: IpAddr) -> bool {
+/// Whether it is an address of the internet.
+pub fn is_public(address: IpAddr) -> bool {
     const PRIVATE: [([u8; 4], u32); 15] = [
         ([0, 0, 0, 0], 8),
         ([10, 0, 0, 0], 8),

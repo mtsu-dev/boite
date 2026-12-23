@@ -181,7 +181,7 @@ fn draw(id: HWND) -> Result<Picture, Trouble> {
 pub fn cut(all: &[u8], line: usize, (left, top): (u32, u32), (width, height): (u32, u32)) -> Vec<u8> {
     let rows = all.chunks_exact(line).skip(top as usize).take(height as usize);
     let seen = rows.flat_map(|row| row.as_chunks::<4>().0.iter().skip(left as usize).take(width as usize));
-    seen.flat_map(|pixel| [pixel[2], pixel[1], pixel[0]]).collect()
+    seen.flat_map(|&[blue, green, red, _]| [red, green, blue]).collect()
 }
 
 /// Pixels in memory that a window can draw on.

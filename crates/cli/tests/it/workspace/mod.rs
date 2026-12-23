@@ -4,12 +4,12 @@ mod copies;
 
 use crate::core::{Core, Folder, git, repository, write};
 use api::{
-    Problem, ThreadId, accounts,
+    Problem, ThreadId, accounts, code,
     files::{self, Content, FileContent},
     git::{self, GitChangeStatus},
     projects::{self, Project},
     threads::{self, Thread},
-    turns::TurnStatus,
+    turns::{self, TurnStatus},
     worktrees::{self, Action, Worktree},
 };
 use serde_json::{Value, json};
@@ -208,14 +208,18 @@ async fn a_worktree_comes_back_for_the_next_turn_or_a_person_chooses() {
     remove_folder(&core, &thread).await;
     git(&path, &["worktree", "prune"]);
     git(&path, &["branch", "-D", "mine"]);
-    let turn = core.turn(thread.id, "and again").await;
-    assert!(turn.status == TurnStatus::Error && turn.error.unwrap().contains(&thread.cwd));
+    let again = json!({ "threadId": thread.id, "prompt": "and again" });
+    let refused = core.refused::<turns::Start>(again).await;
+    let gone = json!({ "threadId": thread.id, "cwd": thread.cwd, "reason": "cwd-gone", "field": "cwd",
+        "expected": "an existing folder" });
+    assert_eq!((refused.code, refused.data), (code::REFUSED, Some(gone)));
     let row = core.hear::<threads::Updated>(|row| row.0.read().unwrap().folder_gone.is_some()).await.0.read().unwrap();
     let gone = row.folder_gone.unwrap();
-    assert_eq!((gone.path, gone.turn_id, gone.worktree), (thread.cwd.clone(), Some(turn.id), true));
+    assert_eq!((gone.path, gone.turn_id, gone.worktree), (thread.cwd.clone(), None, true));
 
-    let recover = |action: &str| json!({ "threadId": thread.id, "action": action });
-    core.refused::<worktrees::RecoverFolder>(recover("check")).await;
+    let recover = |action: &str| json!({ "threadId": thread.id, "action": action, "projectId": thread.project_id });
+    let still = core.ask::<worktrees::RecoverFolder>(recover("check")).await.read().unwrap();
+    assert!(still.folder_gone.is_some(), "it waits for as long as nothing is there");
     let row = core.ask::<worktrees::RecoverFolder>(recover("folder")).await.read().unwrap();
     assert_eq!((Path::new(&row.cwd), row.folder_gone), (&*path, None));
     assert_eq!(core.turn(thread.id, "here now").await.status, TurnStatus::Done);

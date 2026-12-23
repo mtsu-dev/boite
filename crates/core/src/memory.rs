@@ -147,6 +147,12 @@ impl Guard {
         if state == MemoryState::Ok || self.rests.is_some_and(|until| until > now) {
             return Ok(());
         }
+        // Before anything that an agent runs.
+        let is_short = free.is_some_and(|free| free < limits.memory_reserve_mb * MB);
+        if is_short && crate::browser::gives_memory(app).await {
+            self.rests = Some(now + REST);
+            return Ok(());
+        }
         let Some(excess) = excess(&limits, &used, free, |child| self.left_alone.contains_key(&child)) else {
             return Ok(());
         };

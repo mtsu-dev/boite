@@ -59,6 +59,13 @@ pub struct PullRequestWatch {
     pub paused: Option<Paused>,
 }
 
+impl PullRequestWatch {
+    /// Whether its checks, or the queue it stands in, still have to say how it goes.
+    pub fn waits(&self) -> bool {
+        self.seen.as_ref().is_none_or(|seen| seen.checks.running > 0 || seen.queue.is_some())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Seen {

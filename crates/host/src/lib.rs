@@ -11,12 +11,14 @@
 //! - [`windows`] are what the programs of this machine show, and pictures of them.
 //! - [`speech`] is what listens to a dictation, a process that lives as long as its model is wanted.
 //! - [`command`] runs a short command such as `git status`, directly, with no host involved.
+//! - [`hand`] gives a secret to a program where the system keeps each conversation in a box.
 //! - `os` is the only place that differs from one system to another.
 
 mod client;
 mod command;
 pub mod desktop;
 mod frame;
+mod hand;
 pub mod machine;
 #[expect(unsafe_code, reason = "what only the system has is behind its C interface; each block says why it is sound")]
 mod os;
@@ -30,12 +32,13 @@ pub use command::{Captured, Finished, capture, command, locate, locate_program, 
 pub use frame::{
     Bounds, ChildId, Ended, Exit, Load, Measure, News, Process, Size, Spec, Status, Traffic, VERSION as PROTOCOL,
 };
+pub use hand::{Handed, Recipient, hand};
 /// What `BROWSER` is set to for an agent whose links Boite shows itself: it takes one, and opens nothing.
 pub use os::NO_BROWSER;
 pub use os::{
     Awake, Changes, Driven, FOLLOWS, Firewall, METERS, Tree, browsers, can_write, chat_apps, compared, conpty, dial,
-    drive, graphics, hold, identity, is_at, link_file, link_folder, make_program, path_of, private_file,
-    private_folder, real, room, share_memory, shell, start_key, told_to_end, trade, turn_into,
+    drive, graphics, hold, identity, is_at, is_only_name, keepers, launcher, link_file, link_folder, make_program,
+    path_of, private_file, private_folder, real, room, share_memory, shell, start_key, told_to_end, trade, turn_into,
 };
 pub use removal::remove_folder;
 pub use server::AHEAD;

@@ -12,8 +12,8 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{ERROR_ACCESS_DENIED, ERROR_DIR_NOT_EMPTY, ERROR_SHARING_VIOLATION},
     Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, GetFileInformationByHandle, LOCKFILE_EXCLUSIVE_LOCK,
-        LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
+        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        GetFileInformationByHandle, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
     },
     System::IO::OVERLAPPED,
 };
@@ -46,13 +46,24 @@ pub fn is_at(file: &File, path: &Path) -> bool {
     number(file).is_ok_and(|own| identity(path).is_ok_and(|there| there == own))
 }
 
-fn number(file: &File) -> io::Result<[u64; 2]> {
+/// Whether an open file is the one at this path, and has no other name.
+pub fn is_only_name(file: &File, path: &Path) -> bool {
+    let named = OpenOptions::new().access_mode(0).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path);
+    let is_it = |named: File| number(file).is_ok_and(|own| number(&named).is_ok_and(|there| there == own));
+    about(file).is_ok_and(|found| found.nNumberOfLinks == 1) && named.is_ok_and(is_it)
+}
+
+fn about(file: &File) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
     // SAFETY: zeros are a value of it, and the handle is open.
-    let found = unsafe {
+    unsafe {
         let mut found: BY_HANDLE_FILE_INFORMATION = zeroed();
         checked(GetFileInformationByHandle(file.as_raw_handle(), &mut found))?;
-        found
-    };
+        Ok(found)
+    }
+}
+
+fn number(file: &File) -> io::Result<[u64; 2]> {
+    let found = about(file)?;
     let index = u64::from(found.nFileIndexHigh) << 32 | u64::from(found.nFileIndexLow);
     Ok([found.dwVolumeSerialNumber.into(), index])
 }

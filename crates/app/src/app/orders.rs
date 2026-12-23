@@ -349,6 +349,7 @@ impl App {
             permission_mode: Some(permission_mode),
             incognito: false,
             context: None,
+            client_request_id: None,
             subscribe: false,
         };
         self.link.try_ask::<threads::Create>(params, move |answer| {

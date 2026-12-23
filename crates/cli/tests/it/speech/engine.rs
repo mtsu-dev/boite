@@ -7,6 +7,7 @@ use crate::{
 };
 use api::{
     Empty,
+    core::Restart,
     devices::{Pair, PairParams},
     speech::{
         Cancel, CancelParams, Heard, Install, InstallCancel, InstallParams, ReadConfig, Status, StreamChunk,
@@ -107,8 +108,11 @@ async fn a_process_of_its_own_holds_the_model() {
     assert!(now.ready && now.error.is_none());
     heard(&core, dictation(&now, "five")).await;
     let cohere = *shelf.loads("cohere").last().unwrap();
-    core.stop().await;
+    // Even with one that leaves its agents to the next.
+    core.call::<Restart>(Empty {}).await;
+    core.ended().await;
     soon("its process ends with the core", async || !runs(cohere)).await;
+    Core::start(&shelf.folder).await.stop().await;
 }
 
 #[tokio::test]

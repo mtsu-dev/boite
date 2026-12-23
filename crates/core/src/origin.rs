@@ -1,7 +1,7 @@
 //! The app a person writes in. Each prompt keeps it, and the agent is told when it changes: "this screen" is not the
 //! same one on a phone.
 
-use crate::{Caller, brain, error::Result, server::machine_name, store::Tx};
+use crate::{Caller, brain, error::Result, plugins, server::machine_name, store::Tx};
 use api::{
     composer::Value,
     core::Named,
@@ -43,9 +43,10 @@ pub fn mark(tx: &Tx, before: Option<&Value>, value: &mut Value) {
     }
 }
 
-pub fn sign(parts: &mut [Part], from: Option<SentFrom>) {
+pub fn sign(tx: &Tx, parts: &mut [Part], from: Option<SentFrom>) {
     if let Some(Part::Text(text)) = parts.first_mut() {
         text.sent_from = from;
+        text.more.extend(plugins::actor(tx).map(|by| ("byPlugin".into(), json!(by))));
     }
 }
 

@@ -19,19 +19,19 @@ const LONGEST_RULES: usize = 4000;
 
 /// What a request comes to on an agent, or `None` for everything it has.
 pub fn resolve(provider: &Provider, asked: Option<Asked>) -> Result<Option<ContextMode>> {
-    let asked = match asked {
-        None => return Ok(None),
-        Some(Asked::Preset(preset)) => Parts { preset: Some(preset), ..Parts::default() },
-        Some(Asked::Parts(parts)) => *parts,
-    };
-    let context = read(asked)?;
+    let context = asked.map(read).transpose()?.flatten();
     if let Some(context) = &context {
         check(provider, context)?;
     }
     Ok(context)
 }
 
-fn read(asked: Parts) -> Result<Option<ContextMode>> {
+/// The same whatever the agent is.
+pub fn read(asked: Asked) -> Result<Option<ContextMode>> {
+    let asked = match asked {
+        Asked::Preset(preset) => Parts { preset: Some(preset), ..Parts::default() },
+        Asked::Parts(parts) => *parts,
+    };
     let preset = asked.preset.as_deref().unwrap_or(FULL);
     let Some((_, mut kept, tools)) = PRESETS.into_iter().find(|(name, ..)| *name == preset) else {
         refuse!("context.preset: expected full, light, neutral");

@@ -6,14 +6,15 @@ pub mod experiments;
 pub mod there;
 
 use crate::{
-    bounds,
+    bounds, browser, contacts,
     error::{Error, Result, refuse},
-    gateway,
+    gateway, plugins,
     policy::{self, Rules},
     router::Routes,
     store::{Db, Tx},
     threads, transcripts, turns,
 };
+use agents::Protocol;
 use api::{
     rules::SyncKey,
     settings::{Follow, FollowParams, Get, Instruct, InstructParams, ProxyMode, Set, Settings, Updated},
@@ -87,24 +88,40 @@ fn under(db: &Db, rules: &Rules) -> Result<Settings> {
     }
 }
 
+/// A client marks the setting, whichever part of it is wrong.
+fn refused(wrong: check::Wrong) -> Error {
+    let name = wrong.field.split(['.', '[']).next().unwrap_or_default();
+    Error::Wrong(wrong.message, json!({ "field": name }))
+}
+
 pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
     if let Some((name, _)) = change.iter().find(|(name, value)| !experiments::runs(name) && **value == json!(true)) {
         refuse!("{name} is an experiment, which this build of Boite does not have.");
     }
     // A client gives back what it was told, which here says nothing of what the person chose.
     change.retain(|name, _| experiments::runs(name) && !RETIRED.contains(&&**name));
-    let wanted = check::read(&change).map_err(|wrong| Error::Invalid(wrong.message))?;
+    let mut wanted = check::read(&change).map_err(refused)?;
     if let Some(folder) = check::folder(&wanted)
         && !Path::new(folder).is_absolute()
     {
         refuse!("{folder} is not the path of a folder on this machine.");
     }
     if let Some(titles) = &wanted.title_model {
-        tx.app.providers.get(&titles.provider_id.0)?;
+        let id = &titles.provider_id.0;
+        let writes =
+            tx.app.providers.get(id).is_ok_and(|provider| provider.protocol.is_some_and(Protocol::answers_bare));
+        if !writes {
+            let data = json!({ "field": "titleModel", "expected": "a provider whose summary has titles: true" });
+            let why = format!("titleModel names {id}, which is not a loaded provider that writes titles");
+            return Err(Error::Wrong(why, data));
+        }
     }
-    if wanted.subscription_proxy.as_ref().is_some_and(|proxy| proxy.mode == Some(ProxyMode::Local)) {
-        refuse!("This build of Boite cannot run a gateway itself. Give the address of one that runs.");
+    if let Some(proxy) = wanted.subscription_proxy.as_mut().filter(|proxy| proxy.mode == Some(ProxyMode::Local)) {
+        *proxy = gateway::local::here(proxy.enabled, plugins::douane_port(tx)?)?;
+        change.insert("subscriptionProxy".into(), json!(proxy));
+        gateway::local::prepare(tx);
     }
+    tx.then(|app| app.panel_apps.ring());
     let before = settings(tx)?;
     // Two machines may change the list at once: the later one stays.
     if wanted.model_favorites.at < before.model_favorites.at {
@@ -152,9 +169,15 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
         app.reach.asked.notify_one();
         bounds::chosen(app, &wanted);
     });
+    if settings.contacts != before.contacts {
+        tx.then(contacts::switched);
+    }
     asked::changed(tx)?;
     there::changed(tx, before, settings)?;
     threads::tidy(tx)?;
+    if json!(settings.browser_profiles) != json!(before.browser_profiles) {
+        browser::settled(tx);
+    }
     let kept = |settings: &Settings| json!([settings.transcript_storage, settings.thread_deletion_retention_days]);
     if kept(settings) == kept(before) { Ok(()) } else { transcripts::chosen(tx, Duration::ZERO) }
 }

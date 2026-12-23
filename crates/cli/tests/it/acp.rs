@@ -84,7 +84,7 @@ async fn hear(core: &mut Core, words: &str) {
     timeout(PATIENCE, heard).await.unwrap_or_else(|_| panic!("it never said {words}"));
 }
 
-const SHELL: &str = "bash|shell";
+pub const SHELL: &str = "bash|shell";
 
 /// It thinks, speaks, calls and speaks again.
 async fn answers(program: &str) {

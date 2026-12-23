@@ -11,7 +11,7 @@ mod sync;
 use crate::{
     App, accounts,
     error::{Error, Result, log, refuse},
-    git,
+    git, plugins,
     router::{Ctx, Routes},
     store::Db,
     threads,
@@ -51,7 +51,7 @@ struct Known {
 }
 
 pub fn routes(routes: &mut Routes) {
-    routes.call::<Commands, _>(|ctx, _| async move { spawn_blocking(move || commands(ctx.app)).await? });
+    routes.call::<Commands, _>(|ctx, _| async move { spawn_blocking(move || menu(ctx.app)).await? });
     routes.call::<Get, _>(|ctx, _| status(ctx.app));
     routes.call::<Configure, _>(configure);
     routes.call::<Sync, _>(|ctx, _| async move {
@@ -116,6 +116,17 @@ fn listed(app: &App, db: &Db, thread: &Thread) -> Result<HashSet<PathBuf>> {
     let own = [home.join("skills"), Path::new(&thread.cwd).join(".claude/skills")];
     let skills = own.iter().filter_map(|folder| fs::read_dir(folder).ok()).flatten().flatten();
     Ok(skills.filter_map(|skill| host::real(skill.path().join("SKILL.md")).ok()).collect())
+}
+
+/// What the composer offers beside the commands of the agent: the skills of the folder, then what plugins bring.
+fn menu(app: &'static App) -> Result<Vec<Command>> {
+    let mut all = commands(app)?;
+    for own in app.read(|view| plugins::slash_commands(app, view))? {
+        if !all.iter().any(|command| command.name == own.name) {
+            all.push(own);
+        }
+    }
+    Ok(all)
 }
 
 /// The skills that a person calls, which need no more than a folder. One that cannot be read has none.

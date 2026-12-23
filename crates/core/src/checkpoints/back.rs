@@ -1,0 +1,184 @@
+//! Taking the files of some turns back, all of them or none.
+
+use super::{Checkpoint, KEPT, after, changed, copies, heads::Head, repository_of, working};
+use crate::{
+    App,
+    error::{Error, Result, refuse},
+    snapshot::{CONFLICT, Change, LARGE, Repository, Snapshot, Undo, conflict, refuse_vast},
+};
+use api::{
+    Problem, TurnId,
+    branches::{Files, FilesStatus, GitFiles},
+    threads::Thread,
+};
+use serde_json::json;
+use std::{
+    collections::{BTreeMap, btree_map::Entry},
+    path::Path,
+};
+use tokio::fs;
+
+/// How many files that stay are named.
+const NAMED: usize = 20;
+/// How a client knows that files stayed as they are because somebody else changes them.
+const BUSY: &str = "busy";
+
+/// Puts the files that some turns of a conversation changed, the oldest first, back as they were before them. Says what
+/// became of them, nothing in an incognito one, and how to undo it. It is refused where that would lose what somebody
+/// else did, and the files stay where nobody knows how. `inside` a turn, there is no copy.
+pub async fn rewind(
+    app: &'static App,
+    thread: &Thread,
+    turns: &[TurnId],
+    inside: bool,
+) -> Result<(Option<Files>, Option<Undo>)> {
+    if thread.is_private() {
+        return Ok((None, None));
+    }
+    let taken = async {
+        if inside {
+            refuse!("There is no copy of the files from the middle of a turn.");
+        }
+        take_back(app, Path::new(&thread.cwd), turns).await
+    };
+    match taken.await {
+        Ok((undo, git)) => {
+            let files = Files { git, ..undo.as_ref().map(restored).unwrap_or_default() };
+            Ok((Some(files), undo))
+        }
+        Err(error) => {
+            let Problem { message, data, .. } = error.problem();
+            let reason = data.as_ref().and_then(|data| data["reason"].as_str());
+            if reason == Some(CONFLICT) {
+                return Err(error);
+            }
+            let busy = (reason == Some(BUSY)).then_some(true);
+            let files = Files { status: FilesStatus::Unavailable, reason: Some(message), busy, ..Files::default() };
+            Ok((Some(files), None))
+        }
+    }
+}
+
+pub fn restored(undo: &Undo) -> Files {
+    Files { status: FilesStatus::Restored, count: undo.count, ..Files::default() }
+}
+
+pub(super) type Taken = (Option<Undo>, Option<GitFiles>);
+
+async fn take_back(app: &'static App, folder: &Path, turns: &[TurnId]) -> Result<Taken> {
+    if !fs::try_exists(folder).await? {
+        refuse!("The working directory {} is not there any more.", folder.display());
+    }
+    // One that was cut this very moment is still being noted.
+    if let Some(last) = turns.last() {
+        after(app, *last).await;
+    }
+    let noted = app.read(|view| turns.iter().map(|turn| view.find::<Checkpoint>(*turn)).collect::<Result<Vec<_>>>())?;
+    let Some(noted) = noted.into_iter().collect::<Option<Vec<_>>>() else {
+        if !matches!(Head::read(folder).await, Ok(Some(_))) {
+            refuse_vast(folder, &copies(app))?;
+        }
+        refuse!("These turns have no copy of the files they started from: the last {KEPT} of a conversation keep one.");
+    };
+    let Some(first) = noted.first() else { return Ok((None, None)) };
+    if first.root != folder {
+        refuse!("The conversation works in another folder since these turns.");
+    }
+    let repository = first.repository(app).await?;
+    // Whatever begins to work here from now on waits for its own copy, so for this.
+    let _alone = app.repositories.lock(repository.store.clone()).await;
+    refuse_busy(app, &repository)?;
+    taken_back(&repository, &noted).await
+}
+
+fn refuse_busy(app: &'static App, repository: &Repository) -> Result<()> {
+    let (root, store) = (&repository.root, &repository.store);
+    let busy = app.read(|view| {
+        // One whose folder is too large to have a copy works there as well.
+        let here = "SELECT 1 FROM threads WHERE data ->> 'cwd' = ?1 AND data ->> 'status' IN ('running', 'waiting')";
+        let is_here = view.one::<i64>(here, [root.to_string_lossy()])?.is_some();
+        Ok(is_here || !working(app, view, root, store)?.is_empty())
+    })?;
+    if busy {
+        return Err(Error::Because("An agent is working in this folder.".into(), json!({ "reason": BUSY })));
+    }
+    Ok(())
+}
+
+/// Who changed a file in the turns that go.
+#[derive(Clone, Copy, PartialEq)]
+enum By {
+    Turn,
+    Git,
+    Both,
+}
+
+pub(super) async fn taken_back(repository: &Repository, noted: &[Checkpoint]) -> Result<Taken> {
+    // By file: what it was before the first turn that changed it, and after the last.
+    let mut files = BTreeMap::<String, (Option<Change>, By)>::new();
+    let mut last = None::<&Snapshot>;
+    for Checkpoint { store, before, after, brought, reason, .. } in noted {
+        if let Some(reason) = reason {
+            refuse!("{reason}");
+        }
+        let Some(after) = after else { refuse!("Nobody noted the files the last turn ended with.") };
+        if *store != repository.store {
+            refuse!("The folder became another repository during these turns.");
+        }
+        if let Some(last) = last {
+            let between = changed(repository, last, before).await?;
+            if let Some(name) = between.keys().filter(|name| files.contains_key(*name)).min() {
+                return Err(conflict(name, "between these turns"));
+            }
+        }
+        for (name, change) in changed(repository, before, after).await? {
+            let by = match () {
+                () if brought.mixed.contains(&name) => By::Both,
+                () if brought.alone.contains(&name) => By::Git,
+                () => By::Turn,
+            };
+            match files.entry(name) {
+                Entry::Vacant(new) => drop(new.insert((change, by))),
+                Entry::Occupied(mut known) => {
+                    let (before, was_by) = known.get_mut();
+                    *before = before.take().zip(change).map(|(before, change)| Change { to: change.to, ..before });
+                    *was_by = if *was_by == by { by } else { By::Both };
+                }
+            }
+        }
+        last = Some(after);
+    }
+    files.retain(|_, (change, _)| change.as_ref().is_none_or(|change| change.from != change.to));
+
+    let (mut back, mut git) = (vec![], GitFiles::default());
+    for (name, (change, by)) in files {
+        match (by, change) {
+            (By::Git, _) => git.kept += 1,
+            (By::Both, _) => {
+                git.refused += 1;
+                git.refused_paths.extend((git.refused <= NAMED).then_some(name));
+            }
+            (By::Turn, Some(change)) => back.push(Change { from: change.to, to: change.from, ..change }),
+            (By::Turn, None) => {
+                let sizes = noted.iter().flat_map(|noted| [Some(&noted.before), noted.after.as_ref()]).flatten();
+                if sizes.filter_map(|snapshot| snapshot.large.get(&name)).any(|(size, _)| *size > LARGE) {
+                    refuse!("{name} had a version over the {} MiB checkpoint limit, which has no copy.", LARGE >> 20);
+                }
+                refuse!("{name} is converted by a filter of git, and has no copy.");
+            }
+        }
+    }
+    let git = (git.kept + git.refused > 0).then_some(git);
+    match last {
+        Some(last) if !back.is_empty() => Ok((Some(repository.make(&last.tree, &back).await?), git)),
+        _ => Ok((None, git)),
+    }
+}
+
+/// Puts back what a rewind changed, or the other way round, unless the files changed since.
+pub async fn undo(app: &'static App, undo: &Undo) -> Result<Undo> {
+    let repository = repository_of(app, &undo.root, &undo.store).await?;
+    let _alone = app.repositories.lock(repository.store.clone()).await;
+    refuse_busy(app, &repository)?;
+    repository.undo(undo).await
+}

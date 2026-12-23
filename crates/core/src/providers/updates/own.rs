@@ -146,7 +146,7 @@ async fn until_free(app: &'static App, id: &str) -> Result<()> {
             if late {
                 turns::unpause(tx, id, Update::Late)?;
             }
-            Ok((turns::working(tx, id)?, turns::let_go(tx, id)?, !turns::paused(tx, id)?.is_empty()))
+            Ok((turns::working(tx, id)?, turns::let_go(tx, "providerId", id)?, !turns::paused(tx, id)?.is_empty()))
         })?;
         if threads.is_empty() && all == 0 {
             return Ok(());

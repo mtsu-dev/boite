@@ -9,6 +9,7 @@ on:
   pull_request:
     paths:
       - crates/**
+      - .cargo/**
       - Cargo.*
       - .github/workflows/rust.yml
   workflow_dispatch:
@@ -106,6 +107,11 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: cargo test --locked --quiet --workspace --no-fail-fast
+      # A clean Windows has no Visual C++ runtime, and the runner does (.cargo/config.toml).
+      - name: Asks for no Visual C++ runtime
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: bash
+        run: test -f target/debug/boite.exe && ! grep -aiqE '(vcruntime|msvcp)[0-9]+' target/debug/boite.exe
 
   macos:
     name: Rust core (macOS arm64)

@@ -18,7 +18,7 @@ pub mod view;
 
 pub use awake::Awake;
 pub use changes::Changes;
-pub use files::{hold, identity, is_at, is_held, open_up, real};
+pub use files::{hold, identity, is_at, is_held, is_only_name, open_up, real};
 pub use firewall::Firewall;
 pub use group::{Group, METERS, Orphans, Table, traffic};
 pub use keeper::Keeper;
@@ -58,6 +58,24 @@ use windows_sys::Win32::{
 };
 
 pub type Stream = NamedPipeClient;
+
+/// Nothing here keeps conversations apart.
+pub fn launcher() -> Option<&'static str> {
+    None
+}
+
+/// What the launcher of another system says of itself.
+pub struct Report;
+
+impl Report {
+    pub fn open(_: &mut Command) -> io::Result<Self> {
+        Ok(Self)
+    }
+
+    pub fn read(self) -> String {
+        String::new()
+    }
+}
 
 /// Quoted for Python, which is what reads it: a link holds `&`, and `cmd` would take what follows for a command.
 pub const NO_BROWSER: &str = r#"'C:\Windows\System32\cmd.exe' /d /c exit 0 '"%s"'"#;
@@ -170,6 +188,11 @@ fn pipe(dir: &Path) -> io::Result<String> {
 /// Where the chat apps of this machine listen for what a person is doing.
 pub fn chat_apps() -> Vec<PathBuf> {
     (0..10).map(|number| format!(r"\\.\pipe\discord-ipc-{number}").into()).collect()
+}
+
+/// There was no such program here: an agent ended with its core.
+pub fn keepers() -> PathBuf {
+    env::temp_dir()
 }
 
 /// Speaks to a program that listens at a path of its own.

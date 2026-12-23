@@ -17,7 +17,7 @@ pub fn describe(folder: &Folder, id: &str, executable: Value, more: Value) {
     let mut file = json!({
         "schemaVersion": 1, "id": id, "name": id, "shortName": id, "protocol": "echo",
         "models": [{ "id": "default", "name": "Default" }], "capabilities": can, "auth": { "kind": "none" },
-        "profiles": { std::env::consts::OS: { "executable": executable } },
+        "roots": ["{isolationDir}"], "profiles": { std::env::consts::OS: { "executable": executable } },
     });
     for (name, value) in more.as_object().unwrap() {
         file[name] = value.clone();
@@ -67,7 +67,8 @@ async fn an_agent_is_found_wherever_its_file_says() {
     );
     describe(&folder, "placed", json!([{ "kind": "file", "value": placed_in("{home}/tools/placed") }]), json!({}));
     describe(&folder, "kept", json!([{ "kind": "file", "value": placed_in("{agentsDir}/kept") }]), json!({}));
-    describe(&folder, "packed", json!([{ "kind": "npm", "value": "@some/packed#packed" }]), json!({}));
+    let packed = json!([{ "kind": "npm", "value": "@some/packed#packed" }]);
+    describe(&folder, "packed", packed, json!({ "protocol": "acp" }));
     describe(&folder, "inside", json!([{ "kind": "file", "value": "{npmRoot}/@some/packed/run.js" }]), json!({}));
     describe(&folder, "first", json!([{ "kind": "path", "value": "twin", "major": 1 }]), json!({}));
     describe(&folder, "second", json!([{ "kind": "path", "value": "twin", "major": 2 }]), json!({}));
@@ -84,7 +85,10 @@ async fn an_agent_is_found_wherever_its_file_says() {
     let system = std::env::consts::OS;
     assert_eq!(
         refused,
-        [(&*format!("profiles.{system}.executable[0].major"), "u32"), ("id", "an id no other agent uses")]
+        [
+            (&*format!("profiles.{system}.executable[0].major"), "a positive whole number of bytes"),
+            ("id", "an id no shipped provider already uses")
+        ]
     );
 
     if !runs(&listing, "second") {
@@ -126,6 +130,8 @@ async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
     let start = json!({ "threadId": thread.id, "prompt": "again" });
     let refused = core.refused::<api::turns::Start>(start).await;
     assert!(refused.message.contains("turned off"), "{}", refused.message);
+    let can = core.ask::<api::capabilities::Get>(json!({ "threadId": thread.id })).await;
+    assert_eq!(can.images.reason, Some(api::capabilities::Reason::ProviderDisabled));
     core.call::<providers::SetEnabled>(switch(true)).await;
     assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
 
@@ -141,8 +147,9 @@ async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
 async fn a_conversation_that_names_no_model_runs_on_the_usual_one() {
     let folder = Folder::new();
     let model = |id: &str, usual: bool| json!({ "id": id, "name": id, "default": usual });
-    describe(&folder, "painter", json!([]), json!({ "models": [model("tiny", false), model("broad", true)] }));
-    describe(&folder, "poet", json!([]), json!({ "models": [model("ode", false), model("haiku", false)] }));
+    let boite = json!([{ "kind": "file", "value": env!("CARGO_BIN_EXE_boite") }]);
+    describe(&folder, "painter", boite.clone(), json!({ "models": [model("tiny", false), model("broad", true)] }));
+    describe(&folder, "poet", boite, json!({ "models": [model("ode", false), model("haiku", false)] }));
     let core = Core::start(&folder).await;
     let made = core.thread_with(&folder, "painter").await;
     assert_eq!(made.model.as_deref(), Some("broad"));

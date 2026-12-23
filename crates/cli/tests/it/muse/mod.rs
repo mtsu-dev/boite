@@ -62,7 +62,7 @@ while read -r line; do
                         "availableChoices":[{"choiceId":"yes","decision":"approved","scope":"once"}],
                         "subject":{"kind":"fileAccess","path":"a.txt","access":"write"}' | tr -d '\n'
                     echo ;;
-                *wait*) speak 1 "I wait." ;;
+                *'wait"'*) speak 1 "I wait." ;;
                 *) speak 1 "Fine."; finish completed ;;
             esac ;;
         approval/decide)

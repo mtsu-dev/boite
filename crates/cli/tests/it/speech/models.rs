@@ -177,10 +177,11 @@ async fn a_model_on_its_way_is_given_up_or_gone_on_with() {
     let core = internet.core(&folder).await;
     let half = status(&core).await.models.models.pop().unwrap();
     assert_eq!((&half.id, half.installed), (&id, false));
-    internet.put(TINY, model(1));
+    internet.busy(TINY, model(1));
     core.ask::<Install>(json!({ "model": id })).await;
     assert_eq!(landed(&core).await.error, None);
-    assert!(internet.asked(TINY).last() > Some(&0), "it goes on from where it was");
+    let [.., told_to_wait, came] = internet.asked(TINY)[..] else { panic!("it asks once more") };
+    assert!(told_to_wait > 0 && came == told_to_wait, "it goes on from where it was: {told_to_wait}, {came}");
     assert_eq!(fs::read(folder.data().join(format!("speech/custom/{id}.bin"))).unwrap(), model(1));
     core.stop().await;
 }

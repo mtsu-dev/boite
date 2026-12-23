@@ -4,8 +4,8 @@
 use super::{file, reload};
 use crate::{
     App,
-    disk::write_whole,
-    error::{Error, Result, refuse},
+    disk::{write_private, write_whole},
+    error::{Error, Result, log, refuse},
     router::Ctx,
     token, words,
 };
@@ -22,6 +22,20 @@ use tokio::task::spawn_blocking;
 
 fn folder(app: &App) -> PathBuf {
     app.dir.join("providers")
+}
+
+/// What only this installation knows, so that nothing told of a file says what is in it.
+pub fn key(app: &App) -> String {
+    let path = app.dir.join("descriptor-revision.key");
+    let kept = fs::read_to_string(&path).unwrap_or_default();
+    if file::is_digest(kept.trim()) {
+        return kept.trim().into();
+    }
+    let key = token::hash(token::new());
+    if let Err(error) = write_private(&path, key.as_bytes()) {
+        log!("{} cannot be kept, so the clients read the models again after each start: {error}", path.display());
+    }
+    key
 }
 
 /// Each file there, with its text, by name.
@@ -42,7 +56,11 @@ pub async fn add(ctx: Ctx, asked: LocalAgent) -> Result<Added> {
         let id = id(&agent.name);
         let path = folder(ctx.app).join(format!("{id}.json"));
         if ctx.app.providers.get(&id).is_ok() || path.exists() {
-            return Err(Error::Invalid(format!("There already is an agent with the id {id}: choose another name.")));
+            let data = json!({ "field": "name", "providerId": id, "expected": "a name no other agent has" });
+            return Err(Error::Wrong(
+                format!("There already is an agent with the id {id}: choose another name."),
+                data,
+            ));
         }
         write_whole(&path, describe(&id, &agent))?;
         let Listing { loaded, rejected } = reload(ctx.app)?;
@@ -56,7 +74,10 @@ pub async fn remove(ctx: Ctx, asked: ProviderParams) -> Result<Listing> {
     spawn_blocking(move || {
         let provider = ctx.app.providers.get(&asked.provider_id)?;
         let Some(path) = &provider.own else {
-            refuse!("{} comes with Boite and cannot be removed. Turn it off instead.", provider.name);
+            refuse!(
+                { "field": "providerId", "providerId": provider.id },
+                "{} comes with Boite and cannot be removed. Turn it off instead.", provider.name
+            );
         };
         let busy = "SELECT 1 FROM turns WHERE (status = 'queued' OR status = 'running')
                     AND provider = ?1 LIMIT 1";
@@ -87,24 +108,31 @@ fn checked(asked: LocalAgent) -> Result<LocalAgent> {
         host::locate_program(&command).map(drop)
     };
     if let Err(script) = found {
-        return Err(Error::Invalid(match script {
+        let why = match script {
             Some(script) => {
                 let script = script.display();
                 format!("{command} on PATH is the launcher script {script}: enter the program it starts.")
             }
             None => format!("Boite cannot find {command} on this machine."),
-        }));
+        };
+        return Err(Error::Wrong(why, json!({ "field": "command", "expected": "a program of this machine" })));
     }
-    if !args.iter().all(|arg| is_line(arg)) {
-        return invalid("args", "texts of one line, none of them empty");
+    if let Some(at) = args.iter().position(|arg| !is_line(arg)) {
+        return invalid(&format!("args[{at}]"), "a text of one line that is not empty");
     }
     let is_name = |name: &str| {
         !name.starts_with(|first: char| first.is_ascii_digit())
-            && !name.is_empty()
+            // An object of a script loses it.
+            && !["", "__proto__"].contains(&name)
             && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
     };
     if let Some(name) = env.keys().find(|name| !is_name(name)) {
-        return invalid(&format!("env.{name}"), "a name of letters, digits and _, which does not start with a digit");
+        let (field, expected) =
+            (format!("env.{name}"), "a name of letters, digits and _, which does not start with a digit");
+        return Err(Error::Wrong(
+            format!("{field}: expected {expected}"),
+            json!({ "field": field, "expected": expected }),
+        ));
     }
     if let Some((name, _)) = env.iter().find(|(_, value)| value.is_empty() || value.contains('\0')) {
         return invalid(&format!("env.{name}"), "a text that is not empty");

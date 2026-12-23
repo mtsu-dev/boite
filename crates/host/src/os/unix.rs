@@ -41,7 +41,7 @@ use std::{
     process::{ExitStatus, Stdio},
     time::Duration,
 };
-pub use system::{Changes, FOLLOWS, METERS, Orphans, Tree, graphics, machine, share_memory, start_key};
+pub use system::{Changes, FOLLOWS, METERS, Orphans, Tree, graphics, launcher, machine, share_memory, start_key};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream, unix::pipe},
@@ -103,6 +103,12 @@ pub fn chat_apps() -> Vec<PathBuf> {
     let folders = FOLDERS.iter().map(|folder| base.join(folder));
     let paths = folders.flat_map(|folder| (0..10).map(move |number| folder.join(format!("discord-ipc-{number}"))));
     paths.filter(|path| path.exists()).collect()
+}
+
+/// Where the program listens in which a Boite of before this one keeps its agents.
+pub fn keepers() -> PathBuf {
+    let named = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|folder| folder.is_absolute());
+    named.map_or_else(|| env::temp_dir().join(format!("boite-{}", getuid().as_raw())), |folder| folder.join("boite"))
 }
 
 /// Speaks to a program that listens at a path of its own.
@@ -320,6 +326,29 @@ pub fn open(mut command: Command, size: Size) -> io::Result<Started> {
         screen: Some(screen),
         exit: Box::pin(async move { child.wait().await.map(exit).unwrap_or_default() }),
     })
+}
+
+/// What a launcher says of itself, on descriptor 3 of its own.
+pub struct Report(io::PipeReader);
+
+impl Report {
+    pub fn open(command: &mut Command) -> io::Result<Self> {
+        let (report, end) = io::pipe()?;
+        ioctl_fionbio(&report, true)?;
+        let end = fcntl_dupfd_cloexec(end, 10)?;
+        // SAFETY: as for the browser below.
+        unsafe {
+            command.pre_exec(move || Ok(dup2(&end, &mut ManuallyDrop::new(OwnedFd::from_raw_fd(3)))?));
+        }
+        Ok(Self(report))
+    }
+
+    /// The little there is by now: what the launcher started may keep the other end open.
+    pub fn read(mut self) -> String {
+        let mut said = [0; 3];
+        let read = io::Read::read(&mut self.0, &mut said).unwrap_or(0);
+        String::from_utf8_lossy(&said[..read]).into_owned()
+    }
 }
 
 /// Starts a browser, which reads its orders from descriptor 3 and answers on descriptor 4.

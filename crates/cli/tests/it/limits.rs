@@ -1,5 +1,7 @@
 //! How much of a plan is left: the programs are scripts, and the whole internet is a [`Stage`].
 
+mod others;
+
 use crate::{
     core::{Core, Folder, script},
     stage::Stage,
@@ -212,8 +214,8 @@ async fn an_account_of_the_gateway_tells_when_it_is_nearly_used_up() {
         period: Period::Weekly,
         thresholds,
     };
-    let wrong = core.client.call::<accounts::SetAlert>(&alert(vec![20, 20])).await.unwrap_err();
-    assert!(wrong.message.contains("different"), "{}", wrong.message);
+    let wrong = core.client.call::<accounts::SetAlert>(&alert(vec![20, 100])).await.unwrap_err();
+    assert_eq!(wrong.message, "thresholds must be a list of at most 6 whole percentages left, from 0 to 99");
     let quotas = core.call::<accounts::SetAlert>(alert(vec![20, 70])).await;
     assert_eq!(quotas[0].alerts, Some([(Period::Weekly, vec![70, 20])].into()));
 
@@ -249,6 +251,10 @@ async fn a_conversation_held_by_a_limit_goes_on_where_there_is_room() {
     assert_eq!(row.recovery.unwrap().detail, None, "nobody knows when, and nobody chose anything");
 
     let claude_account = core.account("claude").await.unwrap().id;
+    let model = |id: &str| json!({ "id": id, "name": id });
+    let listed = json!({ "catalog": { "models": [model("sonnet"), model("opus")], "probedAt": Time::now() } });
+    let sql = "INSERT INTO documents (id, data) VALUES ('models/' || ?1, ?2) ON CONFLICT DO UPDATE SET data = ?2";
+    machine.folder.journal().execute(sql, [claude_account.to_string(), listed.to_string()]).unwrap();
     let preview = threads::SwitchParams { thread_id: thread.id, account_id: claude_account };
     assert_eq!(core.call::<threads::PreviewAccountSwitch>(preview).await.session, threads::AfterSwitch::Fresh);
     let change = |what: Value| {

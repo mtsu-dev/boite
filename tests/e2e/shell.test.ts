@@ -1521,7 +1521,7 @@ shellTest(
     // Adoption requires the installed bundle's identity. A source core has
     // no bundle hash and is intentionally replaced by a split-bundle shell.
     const command = [join(dirname(EXE), `boite-core${CORE_SUFFIX}`)];
-    if (process.platform === 'win32') command.push(join(dirname(EXE), 'core', 'main.js'));
+    if (process.platform === 'win32' && !RUST_CORE) command.push(join(dirname(EXE), 'core', 'main.js'));
     const adopted = await startCore({ command });
     const debugPort = await freePort();
     let shell = 0;

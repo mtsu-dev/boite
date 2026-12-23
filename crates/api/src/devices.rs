@@ -106,7 +106,7 @@ pub struct NetworkChanged {
     pub addresses: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FocusParams {
     pub thread_id: Option<ThreadId>,
@@ -116,6 +116,9 @@ pub struct FocusParams {
     /// Milliseconds since a hand touched it.
     #[serde(default, skip_serializing_if = "none")]
     pub idle_ms: Option<f64>,
+    /// The conversations with something written there and not sent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub protected_thread_ids: Vec<String>,
 }
 
 /// Where Tailscale stands on this machine.
