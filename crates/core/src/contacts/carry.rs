@@ -102,7 +102,7 @@ pub async fn deliver(app: &'static App, from: &Member, asked: Asked) -> Result<B
         let known = contact(tx, &letter.to.core_id, asked.admission)?;
         let is_human = letter.origin == Origin::ContactHuman;
         if !is_human {
-            tier::check_heard(tx, &known, source.agent.as_deref())?;
+            tier::check_heard(tx, Some(&known), source.agent.as_deref())?;
         }
         mail::check_times(tx.now, &letter, talk::FRESH)?;
         let mailbox = mailboxes::open(tx, source.clone(), &known, letter.created_at)?;

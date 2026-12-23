@@ -1,8 +1,8 @@
 //! What a client shows of the contacts, and what it takes to know.
 
 use super::{
-    Known, SETTINGS, elsewhere, flags, funnel, held, invite, is_carried, is_on, lan, list, messages, relations,
-    requests, shares,
+    Known, SETTINGS, elsewhere, flags, funnel, held, invite, is_carried, is_on, lan, list, messages, operator,
+    relations, requests, shares,
 };
 use crate::{App, devices::tailscale, error::Result, group, store::Db};
 use api::{
@@ -50,7 +50,7 @@ pub async fn state(app: &'static App) -> Result<State> {
             internet: true,
             funnel: funnel::shown(app),
             lan: lan::state(app),
-            bot: None,
+            bot: operator::living(view)?.map(Into::into),
             relations: relations::all(view)?,
             flags: flags::shown(view)?,
             mail: held::letters(view)?,

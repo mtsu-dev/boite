@@ -1,7 +1,7 @@
 //! A conversation here writes to a contact that another machine of the group is linked to, and that has nothing of this
 //! one. That machine keeps a [mailbox](super::mailboxes) for it: the contact reads who writes, and answers there.
 
-use super::{Known, ask::why_off, carry, copies::Through, elsewhere, mail, operations::Deliver};
+use super::{Known, ask::why_off, carry, copies::Through, elsewhere, machines, mail, operations::Deliver};
 use crate::{
     App,
     error::{Error, Result, refuse},
@@ -9,6 +9,7 @@ use crate::{
 };
 use api::{
     DONE, Time,
+    contacts::Want,
     letters::{Correspondent, Letter, LetterStatus},
     none,
 };
@@ -40,6 +41,17 @@ pub struct Asked {
     /// When the contact came in at the machine that is linked to it. One that was removed and came back is another.
     #[serde(skip_serializing_if = "none")]
     pub admission: Option<Time>,
+    /// What an agent asks through the home of the mochis, and whom, as it says it.
+    #[serde(skip_serializing_if = "none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "none")]
+    pub contact: Option<String>,
+    #[serde(skip_serializing_if = "none")]
+    pub target: Option<String>,
+    #[serde(skip_serializing_if = "none")]
+    pub want: Option<Want>,
+    #[serde(skip_serializing_if = "none")]
+    pub git_remote: Option<String>,
 }
 
 /// The contact is away, and the machine that is linked to it does not wait for it.
@@ -100,7 +112,8 @@ pub async fn hear(app: &'static App, from: Member, asked: Asked) -> Result<Box<R
         "return" => back(app, &from, asked).await,
         // What it says of its contacts has that too.
         "revoke" => Ok(to_raw_value(&DONE)?),
-        "ask" | "host-ask" | "held-ask" => {
+        "host-ask" => Ok(to_raw_value(&machines::filed(app, &from, asked)?)?),
+        "ask" | "held-ask" => {
             refuse!("route.{}: this machine has no mochi that asks contacts for others", asked.action)
         }
         _ => refuse!("route.action: expected contacts, lookup, ask, host-ask, held-ask, deliver or return"),

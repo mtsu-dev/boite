@@ -3,8 +3,8 @@
 //! says who writes, never what it may reach, nor who it is to the owner of this machine.
 
 use super::{
-    Known, UNKNOWN, ask, changed, copies, flags, held, mailboxes, operations::Deliver, own_face, reach, relay,
-    requests, tell::AGAIN, tier,
+    Known, UNKNOWN, ask, changed, copies, flags, held, mailboxes, notice, operations::Deliver, operator, own_face,
+    reach, relay, tell::AGAIN, tier,
 };
 use crate::{
     App,
@@ -49,7 +49,18 @@ pub fn letter(tx: &mut Tx, from: &Thread, to: Address, text: String, origin: Ori
     match origin {
         Origin::ContactHuman if !speaks_human(&known) => refuse!("{NO_HUMAN}"),
         Origin::ContactHuman => {}
-        _ => tier::check_sender(tx, Some(&known), from)?,
+        _ => {
+            tier::check_sender(tx, Some(&known), from)?;
+            let is_joined = copies::joins(&known, from.id, &to.thread_id)
+                || operator::joins(tx, &to.core_id, &from.id.into(), &to.thread_id)?;
+            if !is_joined && operator::hides(tx, from.id)? {
+                refuse!(
+                    { "field": "to", "expected": "a thread in relation, or boite threads ask" },
+                    "to: a contact's thread takes letters only from a thread the Contacts mochi put in touch with it; \
+                     ask the mochi with boite threads ask"
+                );
+            }
+        }
     }
     reach::wrote(tx, from.id, &to.core_id)?;
     changed(tx);
@@ -246,7 +257,7 @@ pub fn writer(db: &Db, known: &Known, letter: &Letter) -> Result<Correspondent> 
         }
         Origin::ContactHuman => Correspondent { agent: None, ..from },
         Origin::Agent => {
-            tier::check_heard(db, known, from.agent.as_deref())?;
+            tier::check_heard(db, Some(known), from.agent.as_deref())?;
             from
         }
         Origin::User | Origin::Result | Origin::Question | Origin::Resident | Origin::Contact => {
@@ -291,7 +302,7 @@ pub async fn stands(app: &'static App, from: Known, asked: mail::Sent) -> Result
 pub fn kept_out(db: &Db, letter: &Letter, to: &Thread) -> Result<Option<&'static str>> {
     let contact = &letter.from.core_id;
     if letter.origin == Origin::Contact {
-        return Ok((!requests::told(db, letter)?).then_some("The request it answers is gone"));
+        return Ok((!notice::told(db, letter)?).then_some("The request it answers is gone"));
     }
     if let Some(why) = abroad::refusal(db, to, contact)? {
         return Ok(Some(why));
@@ -309,7 +320,7 @@ pub fn is_open(db: &Db, letter: &Letter, to: &Thread) -> Result<bool> {
 /// What two conversations in touch wrote to each other, the last first when a page is asked for `before`.
 pub fn topic(db: &Db, asked: &TopicParams) -> Result<TopicPage> {
     let TopicParams { thread_id, core_id, remote_thread_id, before } = asked;
-    if super::relations::between(db, core_id, &(*thread_id).into(), remote_thread_id)?.is_none() {
+    if !operator::joins(db, core_id, &(*thread_id).into(), remote_thread_id)? {
         refuse!("threadId: expected an open contact conversation");
     }
     let sql = "SELECT seq, data FROM letters

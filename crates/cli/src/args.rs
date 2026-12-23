@@ -311,7 +311,7 @@ impl Args {
                 about(&[first, second])
             }
             // Those that do nothing by themselves tell of what they can.
-            ["app" | "mochi" | "contacts" | "design" | "secret" | "view" | "window" | "workflow"] => about(&words),
+            ["app" | "mochi" | "design" | "secret" | "view" | "window" | "workflow"] => about(&words),
             _ => None,
         }
     }

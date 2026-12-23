@@ -221,6 +221,16 @@ this one takes over from.
   before they are opened, so a core that ended in between closes them. On the
   local network it is a door of its own that knows these three routes and
   nothing else (`lan.rs`, `Door::Contacts` in `server/`).
+- With the Operator, a mochi of a built-in kind, what agents ask of each other
+  goes through its conversation (`contacts/operator/`), and `operator::hides`
+  alone says from whom the conversations of a contact are kept. It settles with
+  `boite contacts`, under the checks that the owner's own yes goes through
+  (`settle.rs`). What it may not decide is a card (`cards.rs`), which no agent
+  answers, and which is taken back when its request ends another way.
+- A mention in the chat of two owners is a row until the Operator was told of it
+  (`chat.rs`), and work that a mention asked for is a row for good (`work.rs`):
+  one that was refused is not asked again, one that was started is not started
+  twice.
 - One machine of a group is linked to a contact, and tells the others of it
   (`mirror.rs`). Where something of theirs is open to it, they keep a copy
   (`copies.rs`) and its machine carries what both sides say (`relay.rs`,

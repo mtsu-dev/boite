@@ -3,10 +3,10 @@
 //! letter of its core then.
 
 use super::{
-    Known, get, mail,
+    Known, get, machines, mail,
     notice::tell_asker,
     operations::{Answer as Answers, Ask as Asks, Cancel, Relation as Ends},
-    own_face, relations, remote, repository,
+    operator, own_face, relations, remote, repository,
     requests::{self, Kept, MOST, all, edit, keep},
     sync::Heard,
     tier,
@@ -19,7 +19,7 @@ use crate::{
 };
 use api::{
     Time,
-    contacts::{Decider, Direction, Near, Outcome, Project, Request, Target, Want},
+    contacts::{Decider, Direction, Near, Outcome, Project, Request, Stage, Target, Want},
     is_false,
     letters::{Correspondent, End, Mode},
     none,
@@ -88,7 +88,7 @@ fn is_name(id: &str) -> bool {
     (1..=100).contains(&id.len()) && id.bytes().all(|it| it.is_ascii_alphanumeric() || b"-_".contains(&it))
 }
 
-fn check_name(field: &str, id: &str) -> Result<()> {
+pub fn check_name(field: &str, id: &str) -> Result<()> {
     if is_name(id) {
         return Ok(());
     }
@@ -105,7 +105,10 @@ pub async fn tell(app: &'static App, known: &Known) -> Result<bool> {
             app.read(|view| Ok(queued(view)?.find(|now| now.pending_send && now.shown.id == one.shown.id)))?;
         let Some(request) = request else { continue };
         let said = match request.shown.direction {
-            Direction::Out => super::ask::ask::<Asks>(app, known, &asks(&request)).await.map(drop),
+            Direction::Out => {
+                let ask = app.read(|view| asks(view, app, &request))?;
+                super::ask::ask::<Asks>(app, known, &ask).await.map(drop)
+            }
             Direction::In => {
                 let answer = app.read(|view| answer(view, app, known, &request))?;
                 super::ask::ask::<Answers>(app, known, &answer).await.map(drop)
@@ -145,15 +148,15 @@ fn heard<T>(said: Result<T>) -> Option<Option<String>> {
     }
 }
 
-fn asks(Kept { shown, .. }: &Kept) -> Ask {
-    Ask {
+fn asks(db: &Db, app: &App, Kept { shown, .. }: &Kept) -> Result<Ask> {
+    Ok(Ask {
         id: shown.id.clone(),
-        from: shown.from.clone(),
+        from: machines::as_ours(db, app, &shown.from)?,
         text: shown.text.clone(),
         git_remote: shown.git_remote.clone(),
         want: shown.want,
         target: shown.target.clone().map(|target| Target { title: None, ..target }),
-    }
+    })
 }
 
 fn answer(db: &Db, app: &App, known: &Known, Kept { shown, remote_id, .. }: &Kept) -> Result<Answer> {
@@ -236,21 +239,27 @@ pub async fn asked(app: &'static App, from: Known, ask: Ask) -> Result<Named> {
         if requests.iter().filter(theirs).any(|one| one.remote_id.as_ref() == Some(&id)) {
             return Ok(Named { id });
         }
-        tier::check_heard(tx, &known, card.agent.as_deref())?;
+        tier::check_heard(tx, Some(&known), card.agent.as_deref())?;
         if requests.iter().filter(theirs).filter(|one| one.shown.status == Outcome::Pending).count() >= MOST {
             refuse!("at most {MOST} of your requests may wait here; wait for the owner to answer");
         }
         let git_remote = git_remote.map(|remote| repository::checked(&remote, "ask.gitRemote")).transpose()?;
-        // Only a mochi puts two conversations in touch, and this Boite has none that does. With one, a request has
-        // `Stage::Bot` here and waits for it.
-        if matches!(want, Some(Want::Talk | Want::Thread)) {
+        // Only a mochi puts two conversations in touch.
+        let has_mochi = operator::living(tx)?.is_some();
+        if !has_mochi && matches!(want, Some(Want::Talk | Want::Thread)) {
             let own = own_face(tx)?;
             refuse!("{own} has no Operator to put threads in touch; its owner opens Contacts in the app to create it");
         }
         let text = words::text("ask.text", &text, LONGEST, true)?;
-        let shown = Request { want, target, git_remote, ..requests::new(tx, Direction::In, &known, card, text) };
-        requests.push(Kept { pending_send: false, remote_id: Some(id.clone()), ..Kept::new(shown) });
+        let new = requests::new(tx, Direction::In, Some(&known), card, text);
+        let (stage, approved) = (has_mochi.then_some(Stage::Bot), (has_mochi && !known.trusted).then_some(false));
+        let shown = Request { want, target, stage, approved, git_remote, ..new };
+        let kept = Kept { pending_send: false, remote_id: Some(id.clone()), ..Kept::new(shown) };
+        requests.push(kept.clone());
         keep(tx, requests)?;
+        if has_mochi && let Some(aimed) = operator::route(tx, &kept.shown.id)? {
+            operator::asked(tx, &known, &kept.shown, &aimed)?;
+        }
         Ok(Named { id })
     })
 }
@@ -271,6 +280,7 @@ pub async fn cancelled(app: &'static App, from: Known, Named { id }: Named) -> R
             (request.shown.status, request.shown.decided_at) = (Outcome::Cancelled, Some(now));
             (request.shown.stage, request.shown.plan) = (None, None);
         })?;
+        operator::withdraw(tx, &request.shown.id)?;
         Ok(Over { ok: true, cancelled: true })
     })
 }
@@ -336,7 +346,7 @@ fn settled(tx: &mut Tx, known: &Known, before: &Kept, answer: Answer) -> Result<
     let is_met = answer.relation.is_some();
     if let Some(Touch { id, thread }) = answer.relation {
         let (thread, id) = (mail::checked(&known.core_id, &known.name, thread)?, Some(id));
-        let near = Near { thread_id: shown.from.thread_id.clone(), title: shown.from.title.clone() };
+        let near = Near { thread_id: machines::alias(tx.app, &shown.from)?, title: shown.from.title.clone() };
         match relations::add(tx, known, id, near, thread, shown.id.clone()) {
             Ok(relation) => shown.relation = Some(relation),
             // What was accepted is, all the same.

@@ -56,6 +56,7 @@ use bridge::Carriers;
 use futures_util::future::join_all;
 use parking_lot::Mutex;
 use roster::{Admission, Card, Served};
+use serde_json::json;
 use std::{
     collections::{BTreeMap, HashMap},
     env,
@@ -213,6 +214,7 @@ fn keep(tx: &mut Tx, roster: Option<&Roster>) -> Result<()> {
     for other in links::machines(tx, app)? {
         timers::set(tx, &Timer::Visit(other.card.core_id), tx.now)?;
     }
+    contacts::machines::settle(tx)?;
     if roster.is_none() {
         tx.put_document(SEEN, &BTreeMap::<String, Time>::new())?;
     }
@@ -380,8 +382,9 @@ fn remove(tx: &mut Tx, MachineParams { core_id }: MachineParams) -> Result<Group
 type Role = fn(&mut Roster) -> (&mut Option<MachineId>, &mut Option<u64>);
 
 fn entrust(tx: &mut Tx, to: Option<String>, role: Role) -> Result<Group> {
-    if let Some(id) = &to {
-        member(tx, id)?;
+    if to.as_ref().is_some_and(|id| member(tx, id).is_err()) {
+        let why = "coreId: expected the id of a machine of this group, or null";
+        return Err(Error::Wrong(why.into(), json!({ "field": "coreId" })));
     }
     let to = to.map(MachineId);
     let roster = change(tx, |_, roster, _| {

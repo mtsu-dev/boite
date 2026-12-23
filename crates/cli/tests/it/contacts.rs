@@ -1,12 +1,16 @@
 //! The Boites of two people. Each exchange also runs with the Boite that this one takes over from at either end: the
 //! machines of two people do not change on the same day.
 
+mod chats;
 mod former;
 mod held;
 mod letters;
+mod machines;
 mod mailboxes;
 mod network;
+mod operator;
 mod relay;
+mod settled;
 
 use crate::{
     core::{Core, Folder},

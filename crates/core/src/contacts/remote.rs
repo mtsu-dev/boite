@@ -7,7 +7,7 @@ use super::{
     copies, is_on,
     mail::checked,
     operations::{Directory, Read, Search},
-    own_face, reach, relations, relay,
+    operator, own_face, reach, relations, relay,
 };
 use crate::{
     App,
@@ -205,9 +205,14 @@ pub fn people(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<V
     if config.mode == Mode::Off || !config.remote || !is_on(view) {
         return Ok(vec![]);
     }
+    let is_kept_out = operator::hides(view, thread_id)?;
     let listed = |known: Known| {
         let relations = relations::destinations(view, thread_id, &known)?;
-        let shown = super::shown(view.app, view, &known)?;
+        let mut shown = super::shown(view.app, view, &known)?;
+        if is_kept_out {
+            // It asks for what it needs, and the Operator knows where that is.
+            shown.offers.clear();
+        }
         Ok(contacts::Listed {
             name: shown.name,
             core_id: shown.core_id,
@@ -237,6 +242,11 @@ pub fn reached(view: &View, thread: ThreadId) -> Result<Vec<Known>> {
     why.map(|()| all)
 }
 
+/// Those whose conversations it may look through. Where there is an Operator, that is what the Operator is for.
+fn browsed(view: &View, thread: ThreadId) -> Result<Vec<Known>> {
+    if operator::hides(view, thread)? { Ok(vec![]) } else { reached(view, thread) }
+}
+
 /// What came of asking several: what each has, and the names of those that did not say all.
 struct Found<T> {
     said: Vec<(Known, Vec<T>)>,
@@ -249,7 +259,7 @@ where
 {
     let all = join_all(contacts.iter().map(|known| ask::<O>(app, known, asked))).await;
     // Who may be asked can have changed while they answered.
-    let still = app.read(|view| reached(view, thread))?;
+    let still = app.read(|view| browsed(view, thread))?;
     let mut found = Found { said: vec![], unavailable: vec![] };
     for (known, answer) in contacts.into_iter().zip(all) {
         if !still.iter().any(|other| other.core_id == known.core_id) {
@@ -276,10 +286,7 @@ where
 
 /// The conversations of contacts that one here may write to.
 pub async fn directory(app: &'static App, thread: ThreadId) -> Result<(Vec<Contact>, Vec<String>)> {
-    let contacts = app.read(|view| reached(view, thread))?;
-    if contacts.is_empty() {
-        return Ok((vec![], vec![]));
-    }
+    let contacts = app.read(|view| browsed(view, thread))?;
     let asked = Asked { partial: Some(1), words: None };
     let Found { said, mut unavailable } = everywhere::<Directory, Contact>(app, thread, &asked, contacts).await?;
     let mut agents = vec![];
@@ -290,36 +297,12 @@ pub async fn directory(app: &'static App, thread: ThreadId) -> Result<(Vec<Conta
         }
     }
     // One in touch with another is so whatever is opened, and whether its machine answers or not.
-    for one in app.read(|view| in_touch(view, thread))? {
+    for one in app.read(|view| operator::in_touch(view, thread))? {
         if !agents.iter().any(|known| known.core_id == one.core_id && known.thread_id == one.thread_id) {
             agents.push(one);
         }
     }
     Ok((agents, unavailable))
-}
-
-fn in_touch(view: &View, thread: ThreadId) -> Result<Vec<Contact>> {
-    let reached = reached(view, thread)?;
-    let theirs = relations::all(view)?
-        .into_iter()
-        .filter(|one| one.local.thread_id == thread && reached.iter().any(|known| known.core_id == one.core_id));
-    let shown = theirs.map(|one| Contact {
-        core_id: one.remote.core_id,
-        thread_id: one.remote.thread_id,
-        title: one.remote.title,
-        machine: one.contact,
-        resources: one.remote.resources,
-        status: one.remote.status,
-        mode: one.remote.mode,
-        project: one.remote.project,
-        agent: one.remote.agent.unwrap_or_default(),
-        branch: one.remote.branch,
-        active_at: Some(one.created_at),
-        last_completed_at: None,
-        project_archived: false,
-        paused: false,
-    });
-    Ok(shown.collect())
 }
 
 pub fn check_match(found: &Match) -> Result<()> {
@@ -332,7 +315,7 @@ pub fn check_match(found: &Match) -> Result<()> {
 
 /// Those that have some words.
 pub async fn search(app: &'static App, thread: ThreadId, words: &[String]) -> Result<(Vec<Match>, Vec<String>)> {
-    let contacts = app.read(|view| reached(view, thread))?;
+    let contacts = app.read(|view| browsed(view, thread))?;
     if contacts.is_empty() {
         return Ok((vec![], vec![]));
     }
@@ -352,10 +335,21 @@ pub async fn search(app: &'static App, thread: ThreadId, words: &[String]) -> Re
     Ok((matches, unavailable))
 }
 
+fn may_look(view: &View, thread: ThreadId) -> Result<()> {
+    if operator::hides(view, thread)? {
+        refuse!(
+            { "field": "target" },
+            "target: only the Contacts mochi reads a contact's threads; ask it with boite threads ask"
+        );
+    }
+    Ok(())
+}
+
 /// What was said in one, if its owner lets others read it.
 pub async fn look(app: &'static App, thread: ThreadId, core_id: &str, asked: read::Query) -> Result<Transcript> {
     let known = app.read(|view| {
         super::check(view)?;
+        may_look(view, thread)?;
         let known = copies::met(view, core_id)?.ok_or_else(|| Error::Invalid(UNKNOWN.into()))?;
         Ok(known.asked_by(thread))
     })?;
@@ -367,7 +361,7 @@ pub async fn look(app: &'static App, thread: ThreadId, core_id: &str, asked: rea
     // What it takes to ask has to be there still when the answer is.
     app.read(|view| match abroad::held(view, &view.get(thread)?, core_id)? {
         Some(why) => refuse!("target: {why}"),
-        None => super::check(view),
+        None => super::check(view).and_then(|()| may_look(view, thread)),
     })?;
     if found.contact.thread_id != wanted {
         refuse!("{} did not answer the read", known.name);

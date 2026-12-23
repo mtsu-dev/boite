@@ -54,8 +54,8 @@ pub fn check_sender(db: &Db, contact: Option<&Known>, thread: &Thread) -> Result
 }
 
 /// Somebody else's agent writes to one of this machine.
-pub fn check_heard(db: &Db, contact: &Known, agent: Option<&str>) -> Result<()> {
-    let (theirs, least) = (tier(agent.unwrap_or_default()), least(db, Some(contact))?);
+pub fn check_heard(db: &Db, contact: Option<&Known>, agent: Option<&str>) -> Result<()> {
+    let (theirs, least) = (tier(agent.unwrap_or_default()), least(db, contact)?);
     if theirs > least {
         let agent = agent.unwrap_or("an unknown model");
         refuse!("from.agent: {agent} is tier {theirs}; this owner takes tier {least} or better from contacts");

@@ -104,6 +104,7 @@ fn look(app: &'static App) -> Result<Policy> {
         app.write(|tx| {
             tx.emit(&Changed(now.told()));
             announcements::ruled(tx)?;
+            contacts::catch_up(tx)?;
             tx.then(contacts::switched);
             if now.forbids(Rule::AgentDesktop) {
                 tx.then(desktop::computer::end_all);

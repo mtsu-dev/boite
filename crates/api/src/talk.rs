@@ -207,7 +207,7 @@ pub enum Relation {
 }
 
 /// A conversation as the agents of others see it.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Contact {
     pub core_id: String,

@@ -16,6 +16,7 @@ mod logs;
 mod mcp;
 mod mochi;
 mod msys;
+mod operator;
 mod owner;
 mod panel_apps;
 mod pending;

@@ -5,8 +5,8 @@ use crate::{
     args::{Args, Usage, wrong},
     ask,
     boite::{Boite, Said},
-    browser, council, delegate, design, desktop, device, help, logs, mcp, mochi, msys, panel_apps, pending, place,
-    plugins, projects, pulls,
+    browser, council, delegate, design, desktop, device, help, logs, mcp, mochi, msys, operator, panel_apps, pending,
+    place, plugins, projects, pulls,
     reach::{Reach, reach},
     report, route, secrets, send, server, settings, show, state, talk, thread, threads, todos, transcripts, view,
     window, workflow,
@@ -65,6 +65,20 @@ const COMMANDS: &[Command] = commands! {
     "threads log" talk::log;
     "threads wait" talk::wait;
     "threads job-wake" threads::job_wake;
+    "contacts" operator::see;
+    "contacts view|list" operator::see;
+    "contacts chat" operator::chat;
+    "contacts reply" operator::reply;
+    "contacts work" operator::work;
+    "contacts forward" operator::forward;
+    "contacts connect" operator::connect;
+    "contacts start" operator::start;
+    "contacts share" operator::share;
+    "contacts ask-owner" operator::ask_owner;
+    "contacts refuse" operator::refuse;
+    "contacts cut" operator::cut;
+    "contacts deliver" operator::deliver;
+    "contacts block" operator::block;
     "thread new" route::new;
     "thread model" route::model;
     "thread move" route::go;
@@ -261,6 +275,7 @@ const COMMANDS: &[Command] = commands! {
 /// The families whose second word is always one of their actions: what is said when it is missing, and when it is none.
 const ACTIONS: &[(&str, &str, &str)] = &[
     ("app", "", "unknown app action {}"),
+    ("contacts", "", CONTACTS),
     ("delegate", delegate::NEEDS, delegate::EXPECTS),
     ("design", "", "design: unknown action {}. Run 'boite design help'."),
     ("device", "", "boite device <command> [args] [--json]"),
@@ -281,6 +296,8 @@ const ACTIONS: &[(&str, &str, &str)] = &[
     ("window", "", "unknown window command {}"),
     ("workflow", "", "workflow: unknown action {}"),
 ];
+const CONTACTS: &str = "contacts expects chat, reply, work, forward, connect, start, share, ask-owner, refuse, cut, \
+                        deliver, block or help";
 const ISSUE: &str = "issue expects draft or submit; boite logs help shows the flags";
 const MOCHI: &str = "mochi expects memory, remember, recall, open, tidy, routines, checkpoints, triggers, trigger, \
                      untrigger, trigger-test, mail, notice, schedule, unschedule, watch, unwatch or new-session; boite \

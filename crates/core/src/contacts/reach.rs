@@ -2,7 +2,7 @@
 //! [touch](super::relations) with one of its own, and for a week those that wrote to it. Whatever it asks for that is
 //! none of these gets the same answer as what does not exist.
 
-use super::{Known, call, change, copies, get, list, relations, relay, shown};
+use super::{Known, call, change, copies, get, list, operator, relay, shown};
 use crate::{
     error::{Error, Result},
     group, letters,
@@ -155,6 +155,15 @@ fn granted<'a>(known: &'a Known, thread: &Thread) -> Option<&'a Grant> {
     known.grants.iter().find(|grant| grant.machine.is_none() && grant.project_id == project)
 }
 
+/// What a project that is open is called, whatever machine of the group has it.
+pub fn granted_name(db: &Db, grant: &Grant) -> Result<String> {
+    if let Some(name) = &grant.name {
+        return Ok(name.clone());
+    }
+    let project = grant.project_id.parse().ok().map(|id: ProjectId| db.find::<Project>(id)).transpose()?.flatten();
+    Ok(project.map_or_else(|| grant.project_id.clone(), |project| project.name))
+}
+
 /// Whether its agents see that a conversation is there.
 pub fn is_open(known: &Known, thread: &Thread) -> bool {
     granted(known, thread).is_some()
@@ -170,10 +179,9 @@ pub fn may_reach(db: &Db, known: &Known, thread: &Thread, from: &End) -> Result<
     if thread.archived {
         return Ok(false);
     }
-    let is_in_touch = copies::joins(known, thread.id, from);
     if is_open(known, thread)
-        || is_in_touch
-        || relations::between(db, &known.core_id, &thread.id.into(), from)?.is_some()
+        || copies::joins(known, thread.id, from)
+        || operator::joins(db, &known.core_id, &thread.id.into(), from)?
     {
         return Ok(true);
     }

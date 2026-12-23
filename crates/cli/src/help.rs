@@ -23,6 +23,7 @@ const FAMILIES: &[(&str, &str)] = &[
     ("report", INCIDENTS),
     ("incidents", INCIDENTS),
     ("app", include_str!("help/app.txt")),
+    ("contacts", include_str!("help/contacts.txt")),
     ("transcripts", include_str!("help/transcripts.txt")),
     ("mochi mail", include_str!("help/mail.txt")),
 ];
@@ -122,9 +123,6 @@ mod tests {
         words.split(' ').map(ToString::to_string).collect()
     }
 
-    /// Those that are on their way.
-    const NOT_YET: [&str; 1] = ["contacts"];
-
     #[test]
     fn every_line_is_a_command_that_exists() {
         assert!(USAGE.len() <= 21_200, "{} bytes", USAGE.len());
@@ -133,7 +131,7 @@ mod tests {
             let written = line.split("  ").next().unwrap_or_default();
             let mut words = written.split(' ').take_while(|word| !word.starts_with(['<', '[', '-', '(']));
             let (family, action) = (words.next().unwrap_or_default(), words.next());
-            for family in family.split('|').filter(|family| !NOT_YET.contains(family) && !family.starts_with("usage")) {
+            for family in family.split('|').filter(|family| !family.starts_with("usage")) {
                 for action in action.map_or(vec![None], |all| all.split('|').map(Some).collect()) {
                     let typed: Vec<_> = [family].into_iter().chain(action).collect();
                     assert!(is_command(&of(&typed.join(" "))), "boite {}", typed.join(" "));
