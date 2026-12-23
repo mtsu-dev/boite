@@ -181,12 +181,15 @@ async fn each_program_that_runs_is_named_and_no_console_is_one() {
     let folder = Folder::new();
     let (host, _) = Host::connect(folder.path(), boite()).await.unwrap();
     let starts =
-        "for i in 1 2 3 4 5 6 7 8 9; do cmd //c exit; ping -n 1 127.0.0.1 >/dev/null; done; echo; exec sleep 1001";
+        "for i in 1 2 3 4 5 6 7 8 9; do cmd /c exit; ping -n 1 127.0.0.1 >/dev/null; done; echo; exec sleep 1001";
     let mut agent = script(&host, &folder, starts);
     printed(&mut agent, |text| text.ends_with('\n')).await;
     let inside = host.measure(vec![agent.id]).await.remove(0).inside;
     let all: Vec<_> = inside.iter().map(|it| (it.pid, &*it.program, it.line.as_deref(), it.ended)).collect();
-    let is_named = |name: &str| name.ends_with(".exe") && !name.to_lowercase().ends_with(r"\conhost.exe");
+    let is_named = |name: &str| {
+        let name = name.to_lowercase();
+        name.ends_with(".exe") && !name.ends_with(r"\conhost.exe")
+    };
     let is_told = all.iter().all(|(_, name, line, _)| is_named(name) && line.is_some_and(|line| !line.is_empty()));
     assert!(is_told && all.len() > 18, "{all:#?}");
     agent.kill(Duration::ZERO);

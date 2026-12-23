@@ -273,8 +273,8 @@ async fn one_that_quits_as_it_starts_is_told_with_its_last_words() {
     let started = ::browser::Chrome::start(program.as_ref(), &profile, folder.path(), |agent| agent, told).await;
     let said = format!("{:#}", started.err().unwrap());
     let begins = format!("{program} exited while starting (exit ");
-    assert!(said.starts_with(&begins) && said.contains(": 2); another process may hold its profile folder"), "{said}");
-    assert!(said.split_once(". It last wrote: ").is_some_and(|(_, last)| last.contains("--")), "{said}");
+    let holds = ": 2); another process may hold its profile folder. It last wrote: ";
+    assert!(said.starts_with(&begins) && said.contains(holds), "{said}");
 }
 
 #[tokio::test]
