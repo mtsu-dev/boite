@@ -142,6 +142,12 @@ impl Git {
         Ok(!self.run(["status", "--porcelain", "-z"]).await?.is_empty())
     }
 
+    /// The same, or something that git was told to leave out of what it says: it removes that without a word.
+    pub async fn has_own_files(&self) -> Result<bool> {
+        let all = ["status", "--porcelain", "-z", "--untracked-files=normal", "--ignored=matching"];
+        Ok(!self.run(all).await?.is_empty())
+    }
+
     fn complaint(&self, output: &Output) -> Error {
         let said = String::from_utf8_lossy(&output.stderr);
         if said.contains("not a git repository") {

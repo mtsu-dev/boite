@@ -357,6 +357,7 @@ impl App {
         brain::start(self)?;
         push::start(self);
         team::recover(self)?;
+        team::sweep(self)?;
         group::start(self)?;
         contacts::start(self)?;
         moves::start(self)?;

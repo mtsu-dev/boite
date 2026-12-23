@@ -7,7 +7,7 @@ use crate::{
 };
 use api::{
     Empty, code,
-    group::MachineParams,
+    group::{MachineParams, Remove},
     messages::{Message, Role},
     talk::{
         Carried, Carry, Check, Forward, ForwardParams, Identity, Peer, Peers, Read, Register, RegisterParams, Reply,
@@ -240,4 +240,26 @@ async fn an_app_carries_within_a_group_when_nothing_else_does() {
     };
     let (read, _guest) = tokio::join!(host.client.call::<Read>(&page), brought);
     assert_eq!(read.unwrap().entries[0].text, "I paint the shed");
+}
+
+/// What two machines had by hand would outlive their group, so the group takes its place, and what each may read with it.
+#[tokio::test]
+async fn a_link_ends_once_its_machine_is_in_the_group() {
+    let folders = [Folder::new(), Folder::new()];
+    let (mut near, mut far) = (Core::start(&folders[0]).await, Core::start(&folders[1]).await);
+    let [_, far_id] = link(&near, &far, |card| card).await;
+    let peer = Peer { read_threads: Some(true), ..far.call::<Identity>(Empty {}).await };
+    near.call::<Trust>(TrustParams { peer }).await;
+    let (near_id, _) = join(&mut near, &mut far).await;
+    for core in [&near, &far] {
+        assert!(core.call::<Peers>(Empty {}).await.is_empty());
+    }
+    let ends = [End::new(&mut near, &folders[0], &near_id).await, End::new(&mut far, &folders[1], &far_id).await];
+    let page = |from: usize, of: usize| json!({ "threadId": ends[from].thread, "target": ends[of].address() });
+    assert_eq!(far.ask::<Read>(page(1, 0)).await.entries[0].text, "I paint the shed");
+    let refused = near.refused::<Read>(page(0, 1)).await.message;
+    assert!(refused.contains("not allowed to read"), "{refused}");
+
+    near.call::<Remove>(MachineParams { core_id: far_id }).await;
+    far.refused::<Read>(page(1, 0)).await;
 }

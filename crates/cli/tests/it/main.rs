@@ -13,6 +13,7 @@ mod artifacts;
 mod attachments;
 mod brain;
 mod browser;
+mod children;
 mod choices;
 mod claude;
 mod codex;
@@ -42,6 +43,8 @@ mod limits;
 mod links;
 mod live;
 mod logs;
+#[cfg(unix)]
+mod mail;
 mod mcp;
 mod mochis;
 mod mochis_cards;

@@ -1,7 +1,7 @@
 //! What changes while Codex works, and what it says beside the work.
 
 use super::*;
-use api::{accounts::Window, providers::Media};
+use api::accounts::Window;
 
 fn listed(id: &str, kinds: Value) -> Value {
     json!({ "id": id, "displayName": id, "inputModalities": kinds })
@@ -64,7 +64,7 @@ fn models_come_in_pages_and_some_listen() {
     let (events, _) = talk.hear([last]);
     let [Event::Models(models)] = &events[..] else { panic!("{events:?}") };
     let shown: Vec<_> = models.iter().map(|model| (&*model.id, &*model.media)).collect();
-    assert_eq!(shown, [("ear", &[Media::Audio][..]), ("deaf", &[])]);
+    assert_eq!(shown, [("ear", &["audio".to_string()][..]), ("deaf", &[])]);
 
     let sound = |name: &str| crate::Attachment::File {
         mime_type: "audio/mpeg".into(),

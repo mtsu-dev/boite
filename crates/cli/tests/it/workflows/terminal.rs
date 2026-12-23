@@ -33,7 +33,7 @@ async fn an_agent_plans_and_changes_its_plan_from_a_terminal() {
     for expected in [
         "plan: valid\ncolumn 1: look\ncolumn 2: build\ncolumn 3: clean\n",
         &format!(
-            "run: {id}\nname: Ship\nstatus: running\nexecutions: 1/24\n[>] look running echo/echo\n[ ] build waiting\n[ ] clean waiting\nThe results arrive as one message"
+            "run: {id}\nname: Ship\nstatus: running\nexecutions: 1/24\n[>] look running echo/echo\n[ ] build waiting\n[ ] clean waiting\nshown to the user: yes\nThe results arrive as one message"
         ),
         &format!("\n{id} running \"Ship\" 0/3 steps\n"),
     ] {
@@ -103,6 +103,19 @@ async fn a_plan_is_kept_for_its_project_and_runs_by_its_name() {
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }
+
+    let run = core.ask::<workflows::List>(json!({ "threadId": thread })).await.remove(0);
+    assert_eq!(run.template_id.as_ref(), Some(&kept.id));
+    when(&mut core, &run, |run| run.delivered).await;
+    let said = typed(&mut core, thread, &[format!("save Again {}", run.id)]).await;
+    assert!(said.contains("name: Again\n"), "{said}");
+    let mut kept_too = core.ask::<workflows::ListTemplates>(json!({ "threadId": thread })).await;
+    let again = kept_too.remove(0);
+    assert_eq!((again.plan.steps[0].task.as_str(), kept_too.len()), ("first", 1));
+    core.ask::<workflows::RemoveTemplate>(json!({ "threadId": thread, "templateId": again.id })).await;
+    let gone = json!({ "threadId": thread, "plan": run.plan, "requestId": "gone", "templateId": again.id });
+    let refused = core.refused::<workflows::Start>(gone).await;
+    assert_eq!(refused.message, format!("templateId: no template {}", again.id));
 
     // Its owner may change one, and every window hears of it.
     let asked = |plan: String| json!({ "threadId": thread, "name": "Nightly", "plan": serde_json::from_str::<Value>(&plan).unwrap() });

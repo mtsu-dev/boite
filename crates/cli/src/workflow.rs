@@ -5,6 +5,7 @@ mod told;
 use crate::boite::{Boite, Said, word};
 use anyhow::{Context, Result, bail};
 use api::{
+    panel::{Open, OpenParams, Surface},
     threads::ThreadParams,
     workflows::{
         Action, Check, CheckParams, Control, ControlParams, Edit, EditParams, Extend, ExtendParams, Get, GetParams,
@@ -18,7 +19,7 @@ pub use told::row;
 use told::{brief, execution, head, lines, short, step};
 
 /// The whole manual of plans: whoever writes one may never have seen Boite before.
-const HELP: &str = r#"A workflow is a JSON plan the core runs for you: every step is a child
+pub const HELP: &str = r#"A workflow is a JSON plan the core runs for you: every step is a child
 agent, a step starts as soon as the steps it depends on end, and the results
 come back to you in one message. Delegation need not be enabled. If it is
 enabled and paused, the pause blocks plan checks and new runs.
@@ -100,13 +101,9 @@ started yet (outside loops):
             on a step still to end, it will not hold
 A held checkpoint keeps the run open, so continue it even with nothing after it."#;
 
+/// Whatever comes after `workflow` that is no command of it.
 pub async fn help(boite: Boite) -> Result<Said> {
-    match &boite.args.words[..] {
-        [] => {}
-        [word] if word == "help" => {}
-        [word, ..] => bail!("workflow: unknown action {word}; boite workflow help"),
-    }
-    Said::new([HELP.to_string()], &json!({ "help": HELP }))
+    bail!("workflow: unknown action {}; boite workflow help", boite.word(0, "an action: boite workflow help")?)
 }
 
 pub async fn check(boite: Boite) -> Result<Said> {
@@ -119,7 +116,7 @@ pub async fn check(boite: Boite) -> Result<Said> {
 
 pub async fn run(boite: Boite) -> Result<Said> {
     let plan = plan(&boite, 0, "workflow run")?;
-    begin(boite, plan).await
+    begin(boite, plan, None).await
 }
 
 /// Runs a plan that was kept.
@@ -129,7 +126,7 @@ pub async fn start(boite: Boite) -> Result<Said> {
     let is = |one: &&Template| one.id == name || one.name.to_lowercase() == name.to_lowercase();
     let template = all.iter().find(is);
     let template = template.with_context(|| format!("no template {name:?}; boite workflow templates lists them"))?;
-    begin(boite, json!(template.plan)).await
+    begin(boite, json!(template.plan), Some(template.id.clone())).await
 }
 
 async fn kept(boite: &Boite) -> Result<Vec<Template>> {
@@ -147,16 +144,33 @@ pub async fn templates(boite: Boite) -> Result<Said> {
 }
 
 pub async fn save(boite: Boite) -> Result<Said> {
-    let (name, plan) = (boite.word(0, "a name for the plan")?.into(), plan(&boite, 1, "workflow save")?);
-    let asked = SaveTemplateParams { thread_id: boite.thread()?, name, plan, template_id: None };
+    let (thread_id, name) = (boite.thread()?, boite.word(0, "a name for the plan, then a plan or a run")?.to_string());
+    let plan = match &boite.args.words[1..] {
+        [run_id] if run_id.starts_with("wfr_") => {
+            json!(boite.call::<Get>(GetParams { thread_id, run_id: run_id.clone() }).await?.plan)
+        }
+        _ => plan(&boite, 1, "workflow save")?,
+    };
+    // A person refreshes a plan by its name: it is said, so that none goes unnoticed.
+    let earlier = kept(&boite).await?.into_iter().find(|one| one.name == name.trim());
+    let asked = SaveTemplateParams { thread_id, name, plan, template_id: None };
     let template = boite.call::<SaveTemplate>(asked).await?;
-    Said::new([format!("template: {}", template.id), format!("name: {}", template.name)], &template)
+    let mut lines = vec![format!("template: {}", template.id), format!("name: {}", template.name)];
+    let replaced =
+        |one: Template| format!("replaced: the plan of {} steps saved under this name", one.plan.steps.len());
+    lines.extend(earlier.map(replaced));
+    Said::new(lines, &template)
 }
 
-async fn begin(boite: Boite, plan: Value) -> Result<Said> {
-    let asked = StartParams { thread_id: boite.thread()?, plan, request_id: boite.request_id() };
+async fn begin(boite: Boite, plan: Value, template_id: Option<String>) -> Result<Said> {
+    let asked = StartParams { thread_id: boite.thread()?, plan, request_id: boite.request_id(), template_id };
     let run = boite.call::<Start>(asked).await?;
+    // It runs whether or not anybody looks at it.
+    let surface = Surface::Workflow { run_id: Some(run.id.to_string()) };
+    let shown = boite.call::<Open>(OpenParams { thread_id: boite.thread()?, surface }).await;
     let mut lines = lines(&run);
+    let is_shown = shown.is_ok_and(|shown| shown.shown);
+    lines.push(format!("shown to the user: {}", if is_shown { "yes" } else { "no" }));
     lines.push(
         "The results arrive as one message when the run ends. Do other work or end your turn; do not poll.".into(),
     );

@@ -87,8 +87,6 @@ pub enum Output {
         id: String,
         state: BackgroundState,
     },
-    /// That failed.
-    Dropped,
     /// It starts a turn by itself.
     Begin(String),
     /// This message came after its turn.

@@ -21,7 +21,7 @@ use crate::{
     error::Result,
     gateway, goals, letters, logs, messages, mochis, moves, pulls, push, secrets,
     store::Tx,
-    team, titles,
+    talk, team, titles,
 };
 use agents::{Failure, Outcome};
 use api::{
@@ -205,6 +205,10 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         }
     })?;
     titles::consider(tx, thread)?;
+    // Whoever stopped it, letters do not start it again before somebody writes.
+    if status == TurnStatus::Stopped && turn.started_at.is_some() && rest.is_empty() {
+        talk::stopped(tx, thread)?;
+    }
     compact::consider(tx, thread)?;
     // Before the next one starts, on what was chosen for it. A turn that only changed its model is not over for anybody.
     if agent::rested(tx, &turn)? {
@@ -242,11 +246,9 @@ fn carry_over(tx: &mut Tx, thread: ThreadId, how: TurnStatus) -> Result<()> {
         if how == TurnStatus::Stopped && !is_letters {
             continue;
         }
-        let mut next = new_turn(&thread, tx.now, None);
+        let operation = if is_letters { Some(letters::back(tx, message)?) } else { None };
+        let mut next = new_turn(&thread, tx.now, operation);
         next.queued_at = messages::move_to(tx, message, next.id)?;
-        if is_letters {
-            next.execution.operation = Some(letters::operation(&letters::of_turn(tx, next.id)?));
-        }
         tx.put(&next)?;
     }
     Ok(())

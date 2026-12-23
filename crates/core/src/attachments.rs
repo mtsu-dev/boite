@@ -40,7 +40,6 @@ use api::{
     composer::Named,
     messages::{Attachment, File, Image, Kind, Outline, Part},
     projects::Project,
-    providers::Media,
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
 use serde_json::json;
@@ -73,7 +72,8 @@ pub fn routes(routes: &mut Routes) {
     routes.read::<Hears>(|view, HearsParams { provider_id, account_id, model }| {
         let (provider, account) = chosen(view, &provider_id, account_id)?;
         let listed = models::known(view, &provider, account.id)?;
-        let hears = listed.iter().any(|one| Some(&one.id) == model.as_ref() && one.media.contains(&Media::Audio));
+        let hears =
+            listed.iter().any(|one| Some(&one.id) == model.as_ref() && one.media.iter().any(|takes| takes == "audio"));
         let sounds = provider.protocol.filter(|_| hears).map_or(&[][..], Protocol::sounds);
         Ok(Heard { audio: sounds.iter().map(|sound| sound.to_string()).collect() })
     });

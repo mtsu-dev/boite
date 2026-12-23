@@ -6,7 +6,7 @@ use crate::{
     read::{list, string, text, words},
 };
 use api::{
-    providers::{Choice, Efforts, Media, Model},
+    providers::{Choice, Efforts, Model},
     threads::{self, Breakdown},
     turns::Usage,
 };
@@ -158,7 +158,7 @@ fn model(model: &Value) -> Model {
         effort: (!levels.is_empty()).then_some(Efforts { levels, default }),
         speeds: speeds.into_iter().find(|speeds| !speeds.is_empty()).unwrap_or_default(),
         images: takes("image").filter(|takes| !takes),
-        media: takes("audio").filter(|takes| *takes).map(|_| Media::Audio).into_iter().collect(),
+        media: takes("audio").filter(|takes| *takes).map(|_| "audio".into()).into_iter().collect(),
         ..Model::default()
     }
 }

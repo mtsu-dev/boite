@@ -2,6 +2,7 @@
 
 use super::agent::Agent;
 use crate::{
+    background,
     error::Result,
     settings::settings,
     turns::{
@@ -11,7 +12,7 @@ use crate::{
 };
 use agents::Out;
 use api::threads::Thread;
-use std::time::Duration;
+use std::{mem, time::Duration};
 use tokio::time::Instant;
 
 /// How often the clients see the output of a call that runs, which a person watches rather than reads.
@@ -46,6 +47,10 @@ impl Agent {
         if self.closed {
             return Ok(());
         }
+        let is_left = !self.run.background.is_empty();
+        if mem::replace(&mut self.is_left, is_left) && !is_left && self.run.turn.is_none() {
+            self.wakes_by = Some(now + background::GRACE);
+        }
         if self.run.turn.is_some() {
             self.close_at = None;
             let step = self.codec.unanswered();
@@ -59,7 +64,7 @@ impl Agent {
             (self.kill_at, self.opening) = (None, None);
             let is_shown = self.app.ahead.lock().shows(self.run.thread);
             self.is_ahead = self.is_ahead || is_shown;
-            if is_shown || !self.run.background.is_empty() {
+            if is_shown || is_left {
                 self.close_at = None;
             } else if self.codec.is_spent() {
                 self.close_at = Some(now);
@@ -74,7 +79,8 @@ impl Agent {
                     Ok(if private { warm.max(ONLY_COPY) } else { warm })
                 })?;
                 let warm = Duration::from_secs(60 * u64::from(minutes));
-                self.close_at = Some(now + if self.is_ahead { warm.max(GRACE) } else { warm });
+                let at = now + if self.is_ahead { warm.max(GRACE) } else { warm };
+                self.close_at = Some(self.wakes_by.map_or(at, |by| at.max(by)));
             }
         }
         Ok(())

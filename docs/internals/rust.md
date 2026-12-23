@@ -728,7 +728,7 @@ merges.
   MCP server, on Windows a package that a small program in JavaScript holds. Both
   speak through the same words (`Said`), so whoever starts one reads the other.
 - An agent that an agent starts by its own means is told of by the call that did
-  it (`team/natives.rs`), or is a program of its own that its command line gives
+  it (`team/native.rs`), or is a program of its own that its command line gives
   away (`team/programs.rs`). Boite shows how it does and can do nothing with it.
 - `policy::read` is asked at the door of every start, never kept: an
   administrator's edit counts at once.

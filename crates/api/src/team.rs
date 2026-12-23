@@ -1,10 +1,8 @@
 //! Teams: a conversation, and the subagents its agent gave work to.
 
 mod child;
-mod native;
 
 pub use child::*;
-pub use native::*;
 
 use crate::{
     AGENT, AccountId,
@@ -13,12 +11,36 @@ use crate::{
     call::{events, methods},
     context::Asked,
     letters::Letter,
+    messages::NativeUpdate,
     none,
-    providers::Choice,
+    providers::{Alias, Choice},
     threads::ThreadParams,
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
+
+/// An agent that runs inside another one, or that a command of it started.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Native {
+    #[serde(flatten)]
+    pub told: NativeUpdate,
+    pub tool_id: String,
+    pub started_at: Time,
+    /// Its own process tells of it, not the agent that started it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub source: Option<NativeSource>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub finished_at: Option<Time>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NativeSource {
+    Process,
+}
 
 /// The profile of a child that runs on what its parent does.
 pub const CONVERSATION: &str = "conversation";
@@ -78,7 +100,8 @@ pub struct Team {
     pub settlement: Settlement,
     pub config: Config,
     pub agents: Vec<Child>,
-    pub native_agents: Vec<NativeAgent>,
+    /// Those that the agent of the conversation started by itself.
+    pub native_agents: Vec<Native>,
     /// The latest letters, oldest first.
     pub messages: Vec<Letter>,
     pub turns_used: u32,
@@ -195,8 +218,12 @@ pub struct ModelChoice {
     pub name: String,
     pub efforts: Vec<String>,
     pub default_effort: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub speeds: Vec<Choice>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<Alias>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<String>,
     /// The one of the conversation that asks.
     pub current: bool,
 }

@@ -1,5 +1,6 @@
 mod asks;
 mod gauge;
+mod inside;
 mod live;
 mod opens;
 

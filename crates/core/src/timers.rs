@@ -9,7 +9,7 @@ use crate::{
     goals, group, letters, limits, mochis, moves,
     providers::updates,
     pulls, secrets, snooze,
-    store::Tx,
+    store::{Db, Tx},
     team, threads, transcripts, turns, update, worktrees,
 };
 use api::{CouncilId, MailboxId, MochiId, RemoteId, RequestId, RoutineId, ThreadId, Time, TurnId};
@@ -45,6 +45,8 @@ pub enum Timer {
     Worktree(ThreadId),
     /// Letters have waited long enough for others to be read with them.
     Letters(ThreadId),
+    /// Some letters were done with long ago.
+    OldLetters,
     /// Nobody read a letter in time.
     Stale(String),
     /// A turn of a subagent is over, and its parent does not know how it went yet.
@@ -109,6 +111,7 @@ impl Timer {
             Self::Wake(thread) => turns::wake(tx, thread),
             Self::Activity(thread) => goals::due(tx, thread),
             Self::Letters(thread) => turns::read_letters(tx, thread),
+            Self::OldLetters => letters::tidy(tx),
             Self::Stale(letter) => letters::expire(tx, &letter),
             Self::Result(turn) => team::settle(tx, turn),
             Self::Woken(thread) => turns::not_woken(tx, thread),
@@ -153,10 +156,13 @@ pub fn set(tx: &mut Tx, timer: &Timer, at: Time) -> Result<()> {
     Ok(())
 }
 
+pub fn is_set(db: &Db, timer: &Timer) -> Result<bool> {
+    Ok(db.one::<i64>("SELECT 1 FROM timers WHERE what = ?1", [serde_json::to_string(timer)?])?.is_some())
+}
+
 /// Sets one that is not set.
 pub fn set_first(tx: &mut Tx, timer: &Timer, at: Time) -> Result<()> {
-    let is_set = tx.one::<i64>("SELECT 1 FROM timers WHERE what = ?1", [serde_json::to_string(timer)?])?.is_some();
-    if is_set { Ok(()) } else { set(tx, timer, at) }
+    if is_set(tx, timer)? { Ok(()) } else { set(tx, timer, at) }
 }
 
 /// What a timer was for is done.

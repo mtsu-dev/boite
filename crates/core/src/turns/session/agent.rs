@@ -53,6 +53,10 @@ pub struct Agent {
     /// What it has yet to answer before its first turn, and until when that is waited for.
     pub opening: Option<(String, Instant)>,
     pub kill_at: Option<Instant>,
+    /// It left something running.
+    pub is_left: bool,
+    /// Until then it may start a turn by itself, as what it left running is over.
+    pub wakes_by: Option<Instant>,
     /// It was made ready for whoever has its conversation on a screen.
     pub is_ahead: bool,
     /// Its input is closed: it takes no other prompt.
@@ -162,6 +166,8 @@ impl Agent {
             close_at: None,
             opening: None,
             kill_at: None,
+            is_left: false,
+            wakes_by: None,
             is_ahead: false,
             closed: false,
         }

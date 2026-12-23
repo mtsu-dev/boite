@@ -21,7 +21,6 @@ use crate::{
     secrets::{CardStatus, Lifetime},
     settings::Language,
     steps::Deed,
-    team::NativeUpdate,
     windows,
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -251,12 +250,38 @@ pub struct Tool {
     /// How many it read or changed, for the copies that leave them out.
     #[serde(default, skip_serializing_if = "none")]
     pub lines: Option<u32>,
-    /// What it says of the agents it started or looked at, when it says so in as many words.
-    #[serde(default, skip_serializing_if = "none")]
-    pub native_agents: Option<Vec<NativeUpdate>>,
     /// Only on a command the person ran.
     #[serde(default, skip_serializing_if = "none")]
     pub user_run: Option<UserRun>,
+    /// What this call tells of the agents inside the agent, where it names them.
+    #[serde(default, skip_serializing_if = "none")]
+    pub native_agents: Option<Vec<NativeUpdate>>,
+}
+
+/// What an agent tells of one that runs inside it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NativeUpdate {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub task: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub model: Option<String>,
+    pub status: NativeStatus,
+    #[serde(default, skip_serializing_if = "none")]
+    pub result: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NativeStatus {
+    Running,
+    Done,
+    Error,
+    Stopped,
+    /// Nobody tells of it any more.
+    Unknown,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

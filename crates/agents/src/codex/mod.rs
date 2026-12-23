@@ -4,11 +4,11 @@
 //! turn has its name.
 
 mod account;
-mod agents;
 mod asks;
 pub mod computer;
 mod gauge;
 mod hooks;
+mod inside;
 mod items;
 mod limits;
 mod opening;
@@ -258,7 +258,7 @@ impl Codex {
             return;
         }
         let is_current = running.is_some() && is_ours(&params["turnId"], running);
-        agents::keep(&mut self.agents, &params["item"]);
+        inside::keep(&mut self.agents, &params["item"]);
         match method {
             "account/rateLimits/updated" => self.limits(&params["rateLimits"], out),
             "thread/prediction/updated" => self.predicted(params, out),

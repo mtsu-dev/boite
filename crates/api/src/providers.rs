@@ -134,19 +134,23 @@ pub struct Model {
     /// `false` for one that sees none, whatever its agent does.
     #[serde(default, skip_serializing_if = "none")]
     pub images: Option<bool>,
-    /// What else it takes as it is, where the others read a file.
+    /// The names it had before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub media: Vec<Media>,
+    pub aliases: Vec<Alias>,
+    /// What it hears or watches, beside what it reads: `audio`, `video`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<String>,
     /// One that hands each request to another model, which is not known before.
     #[serde(default, rename = "virtual", skip_serializing_if = "none")]
     pub routes: Option<bool>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Media {
-    Audio,
-    Video,
+/// An older name of a model, which may have said how hard it thinks.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Alias {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub effort: Option<String>,
 }
 
 /// How hard a model can be asked to think.
@@ -166,6 +170,15 @@ pub struct Choice {
 }
 
 impl Choice {
+    /// What an agent reads: the id, after the label if that says something else.
+    pub fn shown(&self) -> String {
+        match (self.id.trim(), self.label.trim()) {
+            ("", label) => label.into(),
+            (id, label) if label.is_empty() || label.eq_ignore_ascii_case(id) => id.into(),
+            (id, label) => format!("{label} ({id})"),
+        }
+    }
+
     /// One that its agent gave no label.
     pub fn named(id: &str) -> Self {
         let label = match id {

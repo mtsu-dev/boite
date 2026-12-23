@@ -1,6 +1,6 @@
 //! What Codex does in a turn, as the parts of a message: text, reasoning, cards, tasks.
 
-use super::{Codex, State, agents, asks::options};
+use super::{Codex, State, asks::options, inside};
 use crate::{
     Background, Event, Out,
     read::{list, text, words},
@@ -151,24 +151,22 @@ pub(super) fn card(item: &Value, is_over: bool) -> Option<Tool> {
             (named("mcp"), item["arguments"].clone(), output)
         }
         "dynamicToolCall" => (named("tool"), item["arguments"].clone(), shown(&item["contentItems"])),
-        "collabAgentToolCall" => {
-            let (action, prompt, model) = (&item["tool"], &item["prompt"], &item["model"]);
-            let input = json!({ "action": action, "agents": agents::named(item), "prompt": prompt, "model": model });
-            ("Agent".into(), input, shown(&item["agentsStates"]))
-        }
-        "subAgentActivity" => ("Agent".into(), json!({ "action": item["kind"], "agent": item["agentPath"] }), None),
         "sleep" => ("Sleep".into(), json!({ "durationMs": item["durationMs"] }), None),
+        "collabAgentToolCall" | "subAgentActivity" => return Some(inside::card(item, is_over)),
         _ => return None,
     };
-    let status = match item["status"].as_str() {
+    let status = status(item, is_over);
+    let exit_code = item["exitCode"].as_i64().and_then(|code| code.try_into().ok());
+    Some(Tool { tool_id: text(&item["id"]), name, input, output, status, exit_code, ..Tool::default() })
+}
+
+pub(super) fn status(item: &Value, is_over: bool) -> ToolStatus {
+    match item["status"].as_str() {
         Some("completed") => ToolStatus::Done,
         Some("failed") => ToolStatus::Error,
         Some("declined") => ToolStatus::Denied,
         // A pause has no status, and what an agent did is over once it is told.
         None if is_over || item["type"] == "subAgentActivity" => ToolStatus::Done,
         _ => ToolStatus::Running,
-    };
-    let exit_code = item["exitCode"].as_i64().and_then(|code| code.try_into().ok());
-    let (tool_id, native_agents) = (text(&item["id"]), agents::told(item));
-    Some(Tool { tool_id, name, input, output, status, exit_code, native_agents, ..Tool::default() })
+    }
 }

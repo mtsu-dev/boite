@@ -27,7 +27,7 @@ use std::time::Duration;
 /// How many of those that ended are remembered.
 const KEPT: usize = 100;
 /// How long an agent has to go on by itself once what it left running is over.
-const GRACE: Duration = Duration::from_secs(30);
+pub const GRACE: Duration = Duration::from_secs(30);
 
 #[derive(Default, Serialize, Deserialize)]
 struct Ended(Vec<BackgroundRecord>);
