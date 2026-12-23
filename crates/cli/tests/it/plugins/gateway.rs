@@ -16,6 +16,7 @@ use std::{
     env,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
+    sync::LazyLock,
 };
 
 /// Its program is a line that starts these tests again, for this one alone.
@@ -125,10 +126,15 @@ pub fn listed(folder: &Folder, internet: &Internet, version: &str) -> (&'static 
     ("BOITE_RECOMMENDED", folder.path().join("list.json").to_str().unwrap().to_string())
 }
 
+/// Has the port of Douane be taken for as long as any test here runs, be it by the one of whoever runs them.
+fn take_port() {
+    static TAKEN: LazyLock<Option<TcpListener>> = LazyLock::new(|| TcpListener::bind("127.0.0.1:8787").ok());
+    LazyLock::force(&TAKEN);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_gateway_serves_the_agents_of_this_machine() {
-    // The port of Douane is taken, be it by the one of whoever runs this.
-    let _taken = TcpListener::bind("127.0.0.1:8787");
+    take_port();
     let (folder, internet) = (Folder::new(), Internet::new().await);
     let list = |version: &str| listed(&folder, &internet, version);
     let own = list("1.0.0");
@@ -196,7 +202,7 @@ async fn a_gateway_serves_the_agents_of_this_machine() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_logins_of_this_machine_move_into_it() {
-    let _taken = TcpListener::bind("127.0.0.1:8787");
+    take_port();
     let (folder, internet) = (Folder::new(), Internet::new().await);
     let own = listed(&folder, &internet, "1.0.0");
     let place = |name: &str| folder.path().join(name).to_str().unwrap().to_string();
