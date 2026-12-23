@@ -39,7 +39,9 @@ async fn failed(folder: &Folder) -> (Core, Thread) {
     core.call::<Update>(title).await;
     let file = folder.path().join("project").join("notes.txt");
     let turn = core.prompt(thread.id, &format!("broken\n/fail {KEY} is no key for {}", file.display())).await;
-    let line = core.hear::<Line>(|line| line.event == "turn.failed").await;
+    // The first line that is told of it: how a turn went is in the log alone, and a client shows an error it hears of.
+    let line = core.hear::<Line>(|line| line.thread_id == Some(thread.id)).await;
+    assert_eq!(line.event, "turn.failed");
     assert_eq!((line.level, line.thread_id, line.turn_id), (Level::Error, Some(thread.id), Some(turn.id)));
     assert!(line.message.contains("notes.txt") && !line.message.contains("BBBB"), "{}", line.message);
     (core, thread)
