@@ -5,7 +5,7 @@
 
 use super::{
     add,
-    after::{Cause, go_on_after},
+    after::{Cause, go_on_after, look_for_folder},
     alone::labelled,
     begin::can_run,
     check,
@@ -201,7 +201,11 @@ pub fn after_cut(tx: &mut Tx, turn: &Turn, again: Again, why: &str) -> Result<()
     match again {
         Again::IfAsked => Ok(()),
         Again::AfterCrash => go_on_after(tx, turn, Cause::Crash),
-        Again::AfterError => go_on_after(tx, turn, Cause::Error(why.trim().into())),
+        Again::AfterError => {
+            let failed = turn.clone();
+            tx.then(move |app| drop(tokio::spawn(look_for_folder(app, failed))));
+            go_on_after(tx, turn, Cause::Error(why.trim().into()))
+        }
     }
 }
 

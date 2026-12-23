@@ -4,6 +4,8 @@ mod after;
 mod clock;
 mod compact;
 mod copies;
+#[cfg(unix)]
+mod gone;
 mod left;
 mod live;
 mod requests;

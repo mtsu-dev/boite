@@ -5,13 +5,15 @@ use super::{
     alone::add,
     is_free, last_work, pump,
     resume::{CARRY_ON, Trouble, note, plan},
+    stop,
 };
 use crate::{
-    background,
-    error::Result,
+    App, background,
+    error::{Error, Result, log},
     store::{Db, Document, Tx},
     team,
     words::start,
+    worktrees,
 };
 use api::{
     ThreadId,
@@ -170,4 +172,26 @@ pub fn review_loss(tx: &mut Tx, id: ThreadId) -> Result<()> {
     tx.edit(review.id, |turn: &mut Turn| turn.execution.background_recovery = Some(true))?;
     note(tx, id, |trouble| trouble.review = Some(review.id))?;
     pump(tx, id)
+}
+
+/// An agent fails in a folder that is gone, and would again: a person says first where it goes on.
+pub async fn look_for_folder(app: &'static App, turn: Turn) {
+    let thread = turn.thread_id;
+    let Err(Error::Because(_, why)) = worktrees::ready(app, thread, Some(turn.id)).await else { return };
+    if why["reason"] != "cwd-gone" {
+        return;
+    }
+    let left = app.write(|tx| {
+        if tx.get::<Thread>(thread)?.retry.is_some_and(|retry| retry.turn_id == turn.id) {
+            stop::stay(tx, turn.id)?;
+        }
+        tx.edit(thread, |thread: &mut Thread| {
+            if let Some(recovery) = thread.recovery.as_mut().filter(|recovery| recovery.turn_id == turn.id) {
+                recovery.detail = Some("the working directory is unavailable".into());
+            }
+        })
+    });
+    if let Err(error) = left {
+        log!("{thread}: {error:?}");
+    }
 }

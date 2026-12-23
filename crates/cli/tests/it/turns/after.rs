@@ -25,7 +25,7 @@ async fn later(core: Core, folder: &Folder, thread: ThreadId) -> Core {
 }
 
 /// Its turn of this number once that is over, what its agent was told and what a person reads of it.
-async fn nth(core: &Core, thread: ThreadId, number: usize) -> (Turn, String, String) {
+pub(super) async fn nth(core: &Core, thread: ThreadId, number: usize) -> (Turn, String, String) {
     let known = async || super::turns(core, thread).await.into_iter().nth(number - 1);
     soon("the turn is over", async || known().await.is_some_and(|turn| turn.finished_at.is_some())).await;
     let turn = known().await.unwrap();
