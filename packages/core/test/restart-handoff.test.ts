@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Message, Turn } from '@boite/contracts';
+import { DEFAULT_DELEGATION_CONFIG, type Message, type Turn } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import { Core } from '../src/core.ts';
 import { setDriver } from '../src/drivers/index.ts';
@@ -540,6 +540,24 @@ test('a restart resumes a turn whoever opened it, without passing their words of
   } finally { restore(); await (next ?? h).stop(); if (next) await h.stop().catch(() => undefined); }
 });
 
+test('cut again, a resume quotes a wake its agent scheduled, and never a note of Boite\'s', async () => {
+  const h = await startTestCore();
+  try {
+    const client = await h.connect();
+    holdAccountTurns(h);
+    const again = async (display?: string) => {
+      const { threadId } = await echoThread(h, client);
+      const turn = h.core.threads.startTurn(threadId, { prompt: 'Look at the build again.', display }, { kind: 'resume', reason: 'carry-on' });
+      return h.core.threads.handoff.continuation(turn).prompt;
+    };
+    const { wake, ...notes } = RESUME_TEXT;
+    const labels = Object.values(notes).flatMap(note => 'label' in note ? [note.label] : []);
+    expect(labels.length).toBeGreaterThan(5);
+    for (const label of [undefined, 'Resumed interrupted work', ...labels]) expect([label, await again(label)]).toEqual([label, RESUME_TEXT.handoff.prompt]);
+    expect(await again(wake.label)).toEndWith('<interrupted-user-messages>\nLook at the build again.\n</interrupted-user-messages>');
+  } finally { await h.stop(); }
+});
+
 test('a tool call still running after the grace is stopped, and its thread resumes', async () => {
   HANDOFF.graceMs = 150;
   let stops = 0;
@@ -653,7 +671,7 @@ test('an agent that dies in its tool call during the grace is stopped without an
   } finally { await (next ?? h).stop(); if (next) await h.stop().catch(() => undefined); }
 });
 
-test('a queued turn runs once on the next core, and a turn the user stopped does not resume', async () => {
+test('a queued turn runs once on the next core, and a turn the user stopped, by its thread or its team, does not resume', async () => {
   let stops = 0;
   const h = await startTestCore({ onShutdown: () => { stops += 1; } });
   let next: Next | undefined;
@@ -665,11 +683,19 @@ test('a queued turn runs once on the next core, and a turn the user stopped does
     const running = client.next('message.part', event => event.threadId === busy.threadId && event.part.type === 'tool');
     await client.call('turns.start', { threadId: busy.threadId, prompt: '[tool:60000] mine to stop' });
     await running;
+    const lead = await echoThread(h, client, 'its team stopped by the user');
+    await client.call('delegation.configure', { threadId: lead.threadId, config: { ...DEFAULT_DELEGATION_CONFIG, enabled: true } });
+    await client.call('delegation.spawn', { threadId: lead.threadId, task: '[tool:60000] a part of the work', requestId: 'worker' });
+    await client.call('threads.subscribe', { threadId: lead.threadId });
+    const woken = client.next('message.part', event => event.threadId === lead.threadId && event.part.type === 'tool');
+    h.core.threads.startTurn(lead.threadId, '[tool:60000] a result of the team', { kind: 'delegation' });
+    await woken;
     holdAccountTurns(h, waiting.accountId);
     const queued = await client.call('turns.start', { threadId: waiting.threadId, prompt: 'runs after the restart' });
 
     expect((await ask(h)).status).toBe(202);
     await client.call('turns.stop', { threadId: busy.threadId });
+    await client.call('delegation.stop', { threadId: lead.threadId });
     await waitFor(() => stops === 1);
     client.close();
     await exit(h);
@@ -681,7 +707,7 @@ test('a queued turn runs once on the next core, and a turn the user stopped does
     expect(core.journal.listTurns(waiting.threadId)).toHaveLength(1);
     expect(textOf(messagesOf(core, core.journal.getTurn(queued.id)!).find(message => message.role === 'assistant'))).toContain('runs after the restart');
     // Stopped by the user during the grace: his to send again.
-    expect(core.journal.listTurns(busy.threadId)).toHaveLength(1);
+    expect([busy, lead].map(({ threadId }) => core.journal.listTurns(threadId).map(turn => turn.status))).toEqual([['stopped'], ['stopped']]);
   } finally { await (next ?? h).stop(); if (next) await h.stop().catch(() => undefined); }
 });
 

@@ -47,6 +47,13 @@ export function endRestart(core: Core, childId: string): void {
   } catch (error) { core.log('warn', `subagent ${childId}: its restart records were not cleared: ${messageOf(error)}`); }
 }
 
+/** Stopping a team ends the turn its mail opened in the parent. The Stop commits first, so a restart under way does not carry that turn on. */
+export function stopMailTurn(core: Core, turn: Turn | null): boolean {
+  if (turn?.execution?.operation !== 'delegation' || !['queued', 'running'].includes(turn.status)) return false;
+  core.threads.handoff.recordUserStop(turn.id);
+  return core.scheduler.stop(turn.threadId);
+}
+
 /**
  * The previous core cut these children, but this one does not carry its
  * handoff on (older than an hour, unreadable): none of them resumes, and their

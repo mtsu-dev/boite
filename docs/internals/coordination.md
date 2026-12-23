@@ -84,7 +84,9 @@ Coordination settings hold contacts and permissions. Pause suspends
 automatic coordination; Resume enables it again. Stop pauses coordination too.
 A failed turn does not: another agent's message wakes the thread to resume, and
 a message that arrived during the failed turn reaches it right after. Each
-message starts at most one turn, so a provider that keeps failing cannot loop.
+message starts at most one turn, and a failed one
+[resumes](restart-handoff.md#turns-that-stop-before-their-answer) twice at
+most, so a provider that keeps failing cannot loop.
 A core restart pauses conversations with unfinished turns or pending messages;
 idle conversations without pending work remain reachable. A pause the core
 applied by itself ends with your next message in that conversation, with a turn

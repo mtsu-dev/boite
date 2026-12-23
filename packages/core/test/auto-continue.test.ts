@@ -107,18 +107,19 @@ test.each(['native', 'cold', 'lost'] as const)('a turn that ends on an API error
   } finally { fail.resolve(failed()); await h.stop(); }
 });
 
-test('two resumes in a row that fail again end the row: the last failure stays for the user', async () => {
+test.each(['user', 'coordination'])('two resumes in a row that fail again end the row: the last failure stays for the user (turn opened by: %s)', async opener => {
   const h = await startTestCore();
   const asked = scripted(failed());
   try {
     const client = await h.connect();
     const { threadId } = await echoThread(h, client);
-    await client.call('turns.start', { threadId, prompt: 'deploy' });
+    if (opener === 'user') await client.call('turns.start', { threadId, prompt: 'deploy' });
+    else await letterTurn(h, (await echoThread(h, client)).threadId, threadId, 'deploy');
     await waitFor(() => turns(h, threadId).length === 3 && turns(h, threadId)[2]!.status === 'error');
     // Long enough for a third resume to have gone out if one were planned.
     await Bun.sleep(150);
     expect(asked).toHaveLength(3);
-    expect(turns(h, threadId).map(turn => [turn.status, turn.execution?.operation ?? 'user'])).toEqual([['error', 'user'], ['error', 'resume'], ['error', 'resume']]);
+    expect(turns(h, threadId).map(turn => [turn.status, turn.execution?.operation ?? 'user'])).toEqual([['error', opener], ['error', 'resume'], ['error', 'resume']]);
     expect(h.core.threads.list({ includeArchived: true }).find(thread => thread.id === threadId)?.retry).toBeNull();
     expect((await client.call('threads.get', { threadId })).recovery).toMatchObject({
       kind: 'interrupted', turnId: turns(h, threadId)[2]!.id, detail: 'automatic recovery attempts ran out',

@@ -21,7 +21,7 @@ import { Retirements } from './delegation/retirement.ts';
 import { pauseHold, pauseOver } from './delegation/pauses.ts';
 import { resumeChildren } from './delegation/resume.ts';
 import { ModelSwitches } from './delegation/model-switch.ts';
-import { carryChildTurn, crashPendingRoots, dropRestartCuts, endRestart, resumeRestartCuts } from './delegation/restart.ts';
+import { carryChildTurn, crashPendingRoots, dropRestartCuts, endRestart, resumeRestartCuts, stopMailTurn } from './delegation/restart.ts';
 import { delegationPrompt, mailOrigin, subagentRole, teamInstructions } from './delegation/guide.ts';
 import { RemoteDelegation } from './delegation/remote.ts';
 import { childBusy, childQuestions, childSnapshot, localMember, teamState } from './delegation/members.ts';
@@ -751,8 +751,7 @@ export class Delegation {
     for (const id of ids) if (this.#halt(id, targeted)) stopped++;
     if (!thread.parentThreadId && !agentId) {
       stopped += this.remote.stopAll(root.id);
-      const turn = this.#lastTurn(root.id);
-      if (turn?.execution?.operation === 'delegation' && ['queued', 'running'].includes(turn.status) && this.#core.scheduler.stop(root.id)) stopped++;
+      if (stopMailTurn(this.#core, this.#lastTurn(root.id))) stopped++;
     }
     this.#changed(root.id);
     return stopped;

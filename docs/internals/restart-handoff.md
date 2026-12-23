@@ -209,15 +209,15 @@ deleted or non-runnable threads are excluded; failed admission logs its reason.
 This protects admission identity, not exactly-once execution of arbitrary shell
 side effects. The agent must inspect what completed before relying on it.
 
-Delegated and workflow children are cut the same way but never counted as
-finished: a cut child sends its parent no result and a cut workflow step waits
-again with "Interrupted by a core restart", its run still running. Once the
-next core listens, each cut child gets the continuation above with its task
-from the parent, and each run launches its waiting steps again. A child the
-owner stopped, steered or archived meanwhile, or whose team was paused, stays
-as it is. After a crash, or when the record is past its hour, recovery
-pauses the team and the runs instead, marked as held by a restart: the parent
-agent resumes them with `boite delegate resume`
+Delegated and workflow children, a child whose parent is on another machine
+included, are cut the same way but never counted as finished: a cut child sends
+its parent no result and a cut workflow step waits again with "Interrupted by a
+core restart", its run still running. Once the next core listens, each cut child
+gets the continuation above with its task from the parent, and each run launches
+its waiting steps again. A child the owner stopped, steered or archived
+meanwhile, or whose team was paused, stays as it is. After a crash, or when the
+record is past its hour, recovery pauses the team and the runs instead, marked
+as held by a restart: the parent agent resumes them with `boite delegate resume`
 ([delegation](delegation.md#stop-pause-and-resume),
 [workflows](workflows.md#failure-stop-and-restart)).
 The next core also attempts delivery of pending summaries for successful and
@@ -227,10 +227,10 @@ started, it queues that same turn with its stored ID and prompt.
 A conversation's running turn resumes whoever opened it. Another agent's
 letter, a child's result, a routine, an event or pull request news reaches the
 agent once: nothing sends it again. The agent's session holds it, and the
-continuation quotes only messages of the user's. Compactions and cache pings
-are excluded. A mochi's thread resumes like any conversation; a wake that was
-waiting for its thread to be free survives the restart
-([mochis](mochis.md#wakes)).
+continuation quotes only messages of the user's and a wake the agent scheduled
+for itself. Compactions and cache pings are excluded. A mochi's thread resumes
+like any conversation; a wake that was waiting for its thread to be free
+survives the restart ([mochis](mochis.md#wakes)).
 Native processes and terminals follow the ordinary [shutdown limits](trace.md#linux-and-macos).
 
 ## Turns that stop before their answer

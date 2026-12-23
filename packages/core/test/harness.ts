@@ -188,8 +188,9 @@ export async function letterTurn(harness: TestCore, from: string, to: string, te
   const { coordination, journal } = harness.core;
   for (const id of [from, to]) coordination.configure(id, { mode: 'brief', resources: '', remote: false, paused: false });
   await coordination.send({ threadId: from, to: coordination.get(to).self, text, requestId: crypto.randomUUID() });
-  await waitFor(() => journal.lastTurn(to)?.execution?.operation === 'coordination');
-  return journal.lastTurn(to)!;
+  const opened = () => journal.listTurns(to).findLast(turn => turn.execution?.operation === 'coordination');
+  await waitFor(() => opened() !== undefined);
+  return opened()!;
 }
 
 /** A new client on an echo thread it already follows, the opening of many echo tests. */

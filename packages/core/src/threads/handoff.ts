@@ -33,7 +33,6 @@ const KEY = 'restart-handoff';
 const REFUSAL_RETRIES = 3;
 const REQUEST_START = '\n\nThe request that turn was answering, as conversation history:\n\n<interrupted-user-messages>\n';
 const REQUEST_END = '\n</interrupted-user-messages>';
-const RESTART_NOTES = [RESUME_TEXT.handoff.prompt, RESUME_TEXT.crash.prompt];
 
 export interface HandoffResult {
   usage: Usage | null;
@@ -492,11 +491,12 @@ export class RestartHandoff {
   continuation(turn: Turn, lead: string = RESUME_TEXT.handoff.prompt, options?: { includeSystemOpening: boolean }): TurnInput {
     const journal = this.#core.journal;
     const { opening, requests, resumeSourceTurnId, requestTurnId, attachmentMessages } = this.#request(turn, options?.includeSystemOpening === true);
-    const previous = opening?.parts.find(part => part.type === 'text')?.text;
+    const first = opening?.parts.find(part => part.type === 'text');
+    const previous = first?.text;
     const kept = previous?.includes(REQUEST_START) && previous.endsWith(REQUEST_END)
       ? previous.slice(previous.indexOf(REQUEST_START) + REQUEST_START.length, -REQUEST_END.length)
-      // The note of a resume that had no request of the user's to quote is not one.
-      : RESTART_NOTES.some(note => previous?.startsWith(note)) ? undefined : previous;
+      // A resume that quotes no request opens on a note of Boite's, unless its agent scheduled that wake.
+      : turn.execution?.operation === 'resume' && first?.displayText !== RESUME_TEXT.wake.label ? undefined : previous;
     // Unlike old history, the active request must keep every requirement and
     // in-turn correction. The source is already stored without attachment blobs.
     const text = [kept, ...requests.map(message => message.parts.map(part =>
@@ -604,8 +604,10 @@ export class RestartHandoff {
       if (was === 'running') return 'composer';
       return admittedComposerTurn(this.#core, threadId, turnId) ? 'resume' : null;
     }
-    if (was === 'running') return operation === 'compact' || operation === 'keepalive' ? null : 'resume';
-    return operation === undefined || operation === 'resume' ? 'resume' : null;
+    if (operation === undefined || operation === 'resume') return 'resume';
+    if (was === 'queued' || operation === 'compact' || operation === 'keepalive') return null;
+    // A child whose parent is on another machine: delegation goes on with what that parent asked, its brief along (`carryChildTurn`).
+    return operation !== 'background' && this.#core.delegation.remote.parentOf(threadId) ? null : 'resume';
   }
 
   #stopWhenBetweenTools(turnId: TurnId, threadId: ThreadId): void {
