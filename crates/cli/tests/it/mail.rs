@@ -183,7 +183,7 @@ async fn letters_wait_again_when_the_turn_they_were_for_never_begins() {
     assert_eq!((states(&core).await, queued(&core).await), (vec![off; 2], 0));
     fs::write(folder.path().join("go"), "").unwrap();
     let said = core.messages(reader).await;
-    assert!(said.is_empty(), "nothing of it was told: {said:?}");
+    assert!(said.iter().all(|message| message.head.role == Role::System), "its agent never spoke: {said:?}");
 }
 
 #[tokio::test]

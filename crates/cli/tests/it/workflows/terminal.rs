@@ -106,6 +106,7 @@ async fn a_plan_is_kept_for_its_project_and_runs_by_its_name() {
 
     let run = core.ask::<workflows::List>(json!({ "threadId": thread })).await.remove(0);
     assert_eq!(run.template_id.as_ref(), Some(&kept.id));
+    when(&mut core, &run, |run| run.delivered).await;
     let said = typed(&mut core, thread, &[format!("save Again {}", run.id)]).await;
     assert!(said.contains("name: Again\n"), "{said}");
     let mut kept_too = core.ask::<workflows::ListTemplates>(json!({ "threadId": thread })).await;

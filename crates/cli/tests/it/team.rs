@@ -91,6 +91,7 @@ async fn a_child_asks_its_parent_and_says_what_it_found() {
 #[tokio::test]
 async fn children_run_on_what_the_owner_allows() {
     let folder = Folder::new();
+    folder.offers("pair", &["one"]);
     let core = alone(&folder).await;
     let parent = core.thread(&folder).await;
     let models = core.ask::<team::ListModels>(json!({ "threadId": parent.id })).await;
@@ -116,10 +117,11 @@ async fn children_run_on_what_the_owner_allows() {
     // To name what the conversation runs on is no other choice.
     let same = json!({ "threadId": parent.id, "task": "x", "requestId": "same", "model": "echo/echo" });
     core.ask::<team::Spawn>(same).await;
-    core.change(parent.id, json!({ "model": "former" })).await;
     let limited = json!({ "enabled": true, "paused": false, "profiles": [], "anyModel": false });
     core.ask::<team::Configure>(json!({ "threadId": parent.id, "config": limited })).await;
-    let why = core.refused::<team::Spawn>(task("model", "echo")).await.message;
+    core.call::<providers::SetEnabled>(SetEnabledParams { provider_id: "pair".into(), enabled: true }).await;
+    core.thread_with(&folder, "pair").await;
+    let why = core.refused::<team::Spawn>(task("model", "pair/one")).await.message;
     assert!(
         why.starts_with("the owner limited subagents to this conversation's model and the profiles (conversation)"),
         "{why}"
