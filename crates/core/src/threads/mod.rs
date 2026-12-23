@@ -38,9 +38,9 @@ use api::{
     capabilities::Get as Capabilities,
     merge,
     threads::{
-        Archive, BackgroundWait, Command, Create, CreateFromPrompt, Get, List, ListChanges, ListParams, MarkRead,
-        MarkReadParams, Pin, PinParams, PreviewAccountSwitch, Remove, Retitle, Snooze, Stats, StatsAnswer, Subscribe,
-        Thread, ThreadParams, ThreadStatus, Unsubscribe, Update, Updated,
+        Archive, BackgroundWait, Command, CommandsChanged, Create, CreateFromPrompt, Get, List, ListChanges,
+        ListParams, MarkRead, MarkReadParams, Pin, PinParams, PreviewAccountSwitch, Remove, Retitle, Snooze, Stats,
+        StatsAnswer, Subscribe, Thread, ThreadParams, ThreadStatus, Unsubscribe, Update, Updated,
     },
     trash::{Deleted, Restore},
 };
@@ -132,7 +132,7 @@ fn list(view: &View, ListParams { project_id, include_archived }: ListParams) ->
 
 /// The slash commands an agent said it has.
 #[derive(Default, Serialize, Deserialize)]
-pub struct Slash(pub Vec<Command>);
+struct Slash(Vec<Command>);
 
 impl Document for Slash {
     const NAME: &'static str = "commands";
@@ -141,6 +141,16 @@ impl Document for Slash {
 
 pub fn commands(db: &Db, thread: ThreadId) -> Result<Vec<Command>> {
     Ok(Slash::of(db, thread)?.0)
+}
+
+/// The agent says what it has now. Whoever has the conversation open hears only of a change.
+pub fn offers(tx: &mut Tx, thread_id: ThreadId, told: Vec<Command>) -> Result<()> {
+    if commands(tx, thread_id)? != told {
+        let slash = Slash(told);
+        slash.put(tx, thread_id)?;
+        tx.emit(&CommandsChanged { thread_id, commands: slash.0 });
+    }
+    Ok(())
 }
 
 /// A row as the clients receive it.

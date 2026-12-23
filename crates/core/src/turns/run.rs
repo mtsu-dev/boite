@@ -21,10 +21,8 @@ use crate::{
     files::place,
     hooks, limits, processes,
     providers::models,
-    store::{Document, Row, Tx},
-    tasks,
-    threads::{self, Slash},
-    token,
+    store::{Row, Tx},
+    tasks, threads, token,
 };
 use agents::{Ask, Cached, Codec, Command, Env, Event, Failure, Out, Outcome, Protocol, Reply, Session};
 use api::{
@@ -33,7 +31,7 @@ use api::{
     branches::Checkpoint,
     close,
     messages::ToolStatus,
-    threads::{BackgroundRecord, CommandsChanged, Context, Phase, Progress, ProgressChanged, Thread},
+    threads::{BackgroundRecord, Context, Phase, Progress, ProgressChanged, Thread},
     turns::{Turn, Usage},
 };
 use host::ChildId;
@@ -198,12 +196,7 @@ impl Run {
                 self.early.model = Some(model);
                 Ok(())
             }
-            (Event::Commands(commands), _) => {
-                let slash = Slash(commands);
-                slash.put(tx, thread_id)?;
-                tx.emit(&CommandsChanged { thread_id, commands: slash.0 });
-                Ok(())
-            }
+            (Event::Commands(commands), _) => threads::offers(tx, thread_id, commands),
             (Event::Background(tasks), turn) => background::follow(tx, thread_id, turn, &mut self.background, tasks),
             (Event::Over { id, state }, _) => background::over(tx, thread_id, &mut self.background, &id, state),
             (Event::Begin { text, label }, None) => {
