@@ -79,6 +79,22 @@ pub fn stop_children(tx: &mut Tx, root: ThreadId) -> Result<u32> {
     Ok(stopped)
 }
 
+/// What its parent wrote to a child before somebody stopped it is not read any more, or the child would start again for
+/// it. Where the whole team is paused it waits for the end of that.
+pub fn unread(tx: &mut Tx, child: ThreadId) -> Result<()> {
+    if !is_child(tx, &tx.get(child)?)? {
+        return Ok(());
+    }
+    let waiting = "WHERE reader = ?1 AND (status = 'received' OR status = 'uncertain' AND message IN
+                     (SELECT seq FROM messages JOIN turns ON turns.id = turn
+                       WHERE turns.thread = ?1 AND turns.status = 'queued')) ORDER BY seq";
+    let waiting = letters::all(tx, waiting, [child])?;
+    waiting
+        .iter()
+        .filter(|letter| letters::is_family(letter))
+        .try_for_each(|letter| letters::reject(tx, letter, "Agent stopped"))
+}
+
 fn stop_round(tx: &mut Tx, root: ThreadId) -> Result<bool> {
     council::stop_round(tx, root, "Stopped with the subagents of the thread that started it.")
 }
@@ -99,6 +115,7 @@ pub fn let_read(tx: &mut Tx, root: ThreadId) -> Result<()> {
 /// A conversation is stopped, and by whom: a person who stops a parent wants its team to stop too. Says whether it
 /// had something to do.
 pub fn stopped(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
+    unread(tx, thread)?;
     let is_live = is_live(tx, thread)?;
     let had_runs = workflows::stop(tx, thread, "Stopped with its thread")?;
     let had_round = stop_round(tx, thread)?;
@@ -113,6 +130,7 @@ pub fn stopped(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
 /// A parent goes away with children at work, or with news of them: what they left does not go on by itself once it is
 /// back.
 pub fn left(tx: &mut Tx, parent: ThreadId) -> Result<()> {
+    unread(tx, parent)?;
     if is_live(tx, parent)? { pause(tx, parent, PauseOrigin::Stop) } else { Ok(()) }
 }
 
@@ -143,6 +161,7 @@ pub fn stop(tx: &mut Tx, MemberParams { thread_id, agent_id }: MemberParams) -> 
         Some(one) => {
             let works = is_at_work(&one) || !turns::active(tx, one.id)?.is_empty();
             agent::stays(tx, one.id)?;
+            unread(tx, one.id)?;
             turns::stop_all(tx, one.id)?;
             u32::from(works)
         }

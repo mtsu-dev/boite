@@ -192,6 +192,32 @@ async fn a_stop_where_no_child_works_pauses_nobody() {
     assert!(team_of(&core, parent).await.config.paused);
 }
 
+/// Whoever stops a child: what its parent wrote to it before that does not start it again.
+#[tokio::test]
+async fn a_child_that_is_stopped_does_not_go_on_for_what_it_did_not_read() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    for is_owner in [false, true] {
+        let child = spawn(&core, parent, "/alone\n/allow rest").await;
+        core.hear::<Requested>(|event| event.0.thread_id == child).await;
+        let more = json!({ "threadId": parent, "toThreadId": child, "text": "and the tests?",
+                           "requestId": format!("more {is_owner}") });
+        let sent = core.ask::<team::Send>(more).await;
+        assert_eq!(sent.status, LetterStatus::Received);
+        if is_owner {
+            core.ask::<turns::Stop>(json!({ "threadId": child })).await;
+        } else {
+            core.ask::<team::StopTeam>(json!({ "threadId": parent, "agentId": child })).await;
+        }
+        let cut = core.hear::<Finished>(|event| event.0.thread_id == child).await.0;
+        assert_eq!((cut.status, core.row(child).await.status), (TurnStatus::Stopped, ThreadStatus::Idle));
+        let letters = team_of(&core, parent).await.messages;
+        let letter = letters.iter().find(|letter| letter.id == sent.id).unwrap();
+        assert_eq!((letter.status, letter.error.as_deref()), (LetterStatus::Rejected, Some("Agent stopped")));
+    }
+}
+
 #[tokio::test]
 async fn a_child_goes_on_though_its_stop_is_still_on_its_way() {
     let folder = Folder::new();

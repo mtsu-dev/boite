@@ -1,5 +1,5 @@
 //! Children elsewhere whose plan is used up: they wait there for a day, while the machine of their parent may be off.
-//! And what a stop does where somebody has yet to hear of it.
+//! And what a stop does where somebody has yet to hear of it, or of what came before it.
 
 use super::{Far, far, id};
 use crate::{
@@ -10,7 +10,8 @@ use crate::{
 use api::{
     ThreadId, Time,
     team::{self, Child},
-    threads, turns,
+    threads::{self, ThreadStatus},
+    turns,
 };
 use serde_json::json;
 
@@ -67,6 +68,26 @@ async fn a_stop_says_that_a_machine_did_not_hear_it() {
     let far = Core::start(&folders[1]).await;
     soon("that machine hears it", async || archive().await.is_null()).await;
     soon("the child rests", async || far.row(child).await.archived).await;
+}
+
+/// What a child elsewhere has yet to read does not start it again once it is stopped.
+#[tokio::test]
+async fn a_child_elsewhere_that_is_stopped_reads_nothing_more() {
+    let folders = [Folder::new(), Folder::new()];
+    let it = far(alone(&folders[0]).await, alone(&folders[1]).await, &folders).await;
+    it.let_in().await;
+    let child = it.spawn("/alone\n/allow rest").await;
+    soon("it works", async || it.far.row(child).await.status == ThreadStatus::Waiting).await;
+    let more = json!({ "threadId": it.parent, "toThreadId": child, "text": "and the tests?", "requestId": "more" });
+    it.near.ask::<AsItIs<team::Send>>(more).await;
+    let status = || {
+        let sql = "SELECT data ->> '$.status' FROM letters WHERE data ->> '$.text' = 'and the tests?'";
+        folders[1].journal().query_row(sql, [], |row| row.get::<_, String>(0)).unwrap_or_default()
+    };
+    soon("it has the letter", async || status() == "received").await;
+    it.near.ask::<AsItIs<team::StopTeam>>(json!({ "threadId": it.parent, "agentId": child })).await;
+    soon("it rests", async || it.far.row(child).await.status == ThreadStatus::Idle).await;
+    assert_eq!(status(), "rejected");
 }
 
 /// A core that starts again when all that it waited for is due.
