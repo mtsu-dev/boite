@@ -29,10 +29,12 @@ async fn the_server_of_antigravity_unpacks_in_a_folder_that_goes_with_it() {
     let folder = Folder::new();
     script(&folder.data().join("agents/antigravity/1.0.0/agy_acp_server.par"), SERVER);
     write(&folder.data(), "agents/antigravity/.in-use", r#"{ "version": "1.0.0", "installedAt": 1 }"#);
-    let certificates = folder.path().join("trusted.crt");
+    let certificates = folder.path().join("trusted.crt").to_string_lossy().into_owned();
     write(folder.path(), "trusted.crt", "");
+    // What the machine names already stays.
+    let trusted = std::env::var("SSL_CERT_FILE").unwrap_or(certificates.clone());
     let env = [
-        ("NIX_SSL_CERT_FILE", certificates.to_string_lossy().into_owned()),
+        ("NIX_SSL_CERT_FILE", certificates),
         ("GEMINI_API_KEY", "the person's own".to_string()),
     ];
     let mut core = Core::start_with(&folder, env).await;
@@ -64,7 +66,7 @@ async fn the_server_of_antigravity_unpacks_in_a_folder_that_goes_with_it() {
     let unpacks = home.join("tmp/run-").to_string_lossy().into_owned();
     for start in &starts {
         assert!(start[0].starts_with(&unpacks), "{start:?}");
-        assert_eq!(start[1..], [&*certificates.to_string_lossy(), ""], "the key of the person stays theirs");
+        assert_eq!(start[1..], [&*trusted, ""], "the key of the person stays theirs");
     }
     soon("nothing is left of what was unpacked", async || fs::read_dir(home.join("tmp")).unwrap().next().is_none())
         .await;

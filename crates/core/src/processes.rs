@@ -26,8 +26,9 @@ use serde::{Deserialize, Serialize};
 
 /// How much of its command line a process keeps: enough to tell two of them apart.
 const LINE: usize = 400;
-/// How far apart, in milliseconds, two readings of one start may be: the clock of the machine was set in between.
-const DRIFT: u64 = 2000;
+/// How far apart, in milliseconds, two readings of one start may be: the clock of the machine was set in between, or the
+/// system counts from a second that it rounds.
+pub const DRIFT: u64 = 2000;
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<Get, _>(|Ctx { app, .. }, asked| async move {

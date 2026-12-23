@@ -2,7 +2,7 @@
 
 use crate::{
     error::Result,
-    processes::Trace,
+    processes::{DRIFT, Trace},
     store::{Db, Document},
     turns::Run,
 };
@@ -70,7 +70,7 @@ fn among(records: &[ProcessRecord], is_live: bool) -> Vec<NativeAgent> {
         let Program { name, model, effort } = read(record)?;
         let was_there = |parent: &&ProcessRecord| {
             Some(parent.pid) == record.parent_pid
-                && parent.started_at <= record.started_at
+                && parent.started_at.0 <= record.started_at.0 + DRIFT.cast_signed()
                 && parent.exited_at.is_none_or(|at| at >= record.started_at)
         };
         records.iter().find(was_there).filter(|parent| read(parent).is_none())?;
@@ -195,7 +195,7 @@ mod tests {
             thread_id: ThreadId::new(),
             exe: exe.into(),
             command_line: Some(line.into()),
-            started_at: Time(2),
+            started_at: Time(2_000),
             exited_at: None,
             exit_code: None,
             cpu_ms: None,
@@ -205,7 +205,7 @@ mod tests {
     }
 
     fn shell() -> ProcessRecord {
-        ProcessRecord { parent_pid: None, started_at: Time(1), ..record(1, "bash", "bash review.sh") }
+        ProcessRecord { parent_pid: None, started_at: Time(1_000), ..record(1, "bash", "bash review.sh") }
     }
 
     /// They are kept with the last one first.
@@ -218,7 +218,8 @@ mod tests {
     fn a_program_that_is_given_work_is_an_agent() {
         const CLAUDE: &str = r#"claude.exe --print --model opus --effort xhigh "Review""#;
         let node = |pid, script: &str| record(pid, "/usr/bin/node", &format!("node {script}"));
-        let over = |code, record: ProcessRecord| ProcessRecord { exited_at: Some(Time(10)), exit_code: code, ..record };
+        let over =
+            |code, record: ProcessRecord| ProcessRecord { exited_at: Some(Time(10_000)), exit_code: code, ..record };
         let codex = r#"/opt/node_modules/@openai/codex/bin/codex.js exec --model reviewer -c model_reasoning_effort="high" "Review""#;
         let pi =
             "/opt/node_modules/@earendil-works/pi-coding-agent/dist/cli.js --print --model reviewer --thinking=high";
@@ -254,9 +255,9 @@ mod tests {
             is("DeepSeek Harness", "", "", NativeStatus::Running),
         ];
         assert_eq!(agents.iter().map(brief).collect::<Vec<_>>(), expected);
-        assert_eq!((agents[2].finished_at, agents[0].finished_at), (Some(Time(10)), None));
+        assert_eq!((agents[2].finished_at, agents[0].finished_at), (Some(Time(10_000)), None));
         assert!(
-            agents[0].told.id.starts_with("process:thr_") && agents[0].told.id.ends_with(":2:2"),
+            agents[0].told.id.starts_with("process:thr_") && agents[0].told.id.ends_with(":2:2000"),
             "{}",
             agents[0].told.id
         );
@@ -267,11 +268,11 @@ mod tests {
     #[test]
     fn neither_the_agent_itself_nor_a_word_of_one_nor_a_look_at_one_is() {
         let work = "claude --print";
-        let root = ProcessRecord { parent_pid: Some(0), started_at: Time(1), ..record(1, "claude", work) };
-        let shell = ProcessRecord { pid: 3, started_at: Time(2), ..record(3, "pwsh.exe", "pwsh.exe review.ps1") };
+        let root = ProcessRecord { parent_pid: Some(0), started_at: Time(1_000), ..record(1, "claude", work) };
+        let shell = ProcessRecord { pid: 3, started_at: Time(2_000), ..record(3, "pwsh.exe", "pwsh.exe review.ps1") };
         let under = |pid, exe: &str, line: &str| ProcessRecord {
             parent_pid: Some(3),
-            started_at: Time(3),
+            started_at: Time(3_000),
             ..record(pid, exe, line)
         };
         let child = under(4, "claude", work);
@@ -284,9 +285,12 @@ mod tests {
         let search = under(6, "rg", r#"rg "claude --print""#);
         let text = under(7, "node", "node -e claude-code/cli.js --print");
         assert_eq!(ids(seen(vec![root, wrapper, shell.clone(), child.clone(), look, search, text])), ["4"]);
+        // Its parent was written down by another clock than its own.
+        let rounded = ProcessRecord { started_at: Time(3_900), ..shell.clone() };
+        assert_eq!(ids(seen(vec![rounded, child.clone()])), ["4"]);
         // The number of its parent was given again, or its parent was gone before it started.
-        let later = ProcessRecord { started_at: Time(4), ..shell.clone() };
-        let gone = ProcessRecord { exited_at: Some(Time(2)), ..shell };
+        let later = ProcessRecord { started_at: Time(6_000), ..shell.clone() };
+        let gone = ProcessRecord { exited_at: Some(Time(2_500)), ..shell };
         assert!(seen(vec![child.clone(), later]).is_empty());
         assert!(seen(vec![gone, child]).is_empty());
     }
