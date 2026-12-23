@@ -68,7 +68,7 @@ impl App {
 
     pub(super) fn mochis(&self) {
         // Of one desk at most, that of the mochi in view.
-        let here = self.thread().and_then(|thread| Here::of(&self.store, thread)).map(|here| here.profile.id);
+        let here = self.shown.thread().and_then(|thread| Here::of(&self.store, thread)).map(|here| here.profile.id);
         let params = mochis::GetParams { desk: Some(here), ..Default::default() };
         self.link.keep::<mochis::Get>(params, |known| Change::Mochis(Box::new(known)));
     }

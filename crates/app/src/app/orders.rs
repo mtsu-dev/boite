@@ -56,8 +56,9 @@ pub enum Order {
     /// Asks something beside the turn, or puts its answer away.
     Aside(String),
     Unaside,
-    /// Why nothing came of what the person asked.
+    /// Why nothing came of what the person asked, until they put it away.
     Say(Text),
+    Dismiss,
     /// Asks which files go with the prompt, or which folder of them.
     Files {
         folder: bool,
@@ -149,13 +150,14 @@ impl App {
             Order::Models(agent, refresh) => self.models(agent, refresh),
             Order::Star(agent, model, name) => self.star(agent, model, name),
             Order::Aside(question) => {
-                let thread = self.thread()?;
+                let thread = self.shown.thread()?;
                 self.obey(ctx, Order::Unaside);
                 self.store.problem = None;
                 self.composer.aside = Some(Aside::ask(&self.link, thread, question));
             }
             Order::Unaside => self.composer.aside.take()?.leave(&self.link),
             Order::Say(text) => self.store.problem = Some(self.words.say(text).into()),
+            Order::Dismiss => self.store.problem = None,
             Order::Files { folder } => self.composer.choose(&self.link, self.shown, folder),
             Order::Attach(given) => self.composer.attach(&self.link, self.shown, given),
             Order::TakeOut(number) => {
@@ -208,12 +210,12 @@ impl App {
                 self.pages.goal = key;
                 self.visit(Shown::Settings(page));
             }
-            Order::Edit(message) => back::take(&self.link, self.thread()?, message, true),
+            Order::Edit(message) => back::take(&self.link, self.shown.thread()?, message, true),
             Order::Again(turn) => {
                 let prompt = self.store.open.as_ref()?.prompt(turn)?;
-                back::take(&self.link, self.thread()?, prompt, false);
+                back::take(&self.link, self.shown.thread()?, prompt, false);
             }
-            Order::PutBack(message) => back::give(&self.link, self.thread()?, message),
+            Order::PutBack(message) => back::give(&self.link, self.shown.thread()?, message),
             Order::Score => self.timeline.score.iter_mut().for_each(|score| score.open = !score.open),
             Order::Panel(wish) => self.grant(wish)?,
             Order::Terminal(wish) => self.terminal(ctx, wish),
@@ -261,7 +263,7 @@ impl App {
     }
 
     fn grant(&mut self, wish: panel::Wish) -> Option<()> {
-        let thread = self.thread()?;
+        let thread = self.shown.thread()?;
         self.panel.grant(wish, &mut self.sidebar.kept.panel, (&self.link, &self.store), thread);
         self.remember();
         Some(())

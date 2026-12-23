@@ -1,6 +1,6 @@
 //! What the keyboard does in the window, besides writing.
 
-use super::{App, Order, Shown, View};
+use super::{App, Order, Shown};
 use crate::{
     chip, composer,
     naming::Named,
@@ -23,8 +23,7 @@ impl App {
     pub(super) fn keys(&mut self, ui: &Ui, set: &Setter, orders: &mut Vec<Order>) {
         let held = terminal::held(ui.ctx());
         if let Some(shell) = held {
-            let view = View { set, store: &self.store, shown: self.shown, wave: false };
-            Drawer::keys(ui, &view, shell, orders);
+            Drawer::keys(ui, &self.view(set), shell, orders);
         }
         // The one of a shell that has the keyboard comes before those of the window.
         if let Some(id) = self.store.chords.pressed(ui, held.is_some()) {
@@ -64,7 +63,7 @@ impl App {
     /// Does what one of the commands is for, by its name.
     pub(super) fn run(&mut self, ctx: &Context, id: &str) -> Option<()> {
         let set = Setter { ctx, theme: Theme::of(ctx), words: self.words };
-        let view = View { set: &set, store: &self.store, shown: self.shown, wave: false };
+        let view = self.view(&set);
         let panel = |surface| Order::Panel(Wish::Key(surface));
         let theme = |name: &str| Order::Set("window.look.theme", name.into());
         let order = match id {
@@ -111,7 +110,7 @@ impl App {
         };
         // What is about a conversation is nothing where there is none.
         let here = matches!(order, Order::Panel(_) | Order::Terminal(_));
-        (!here || self.thread().is_some()).then(|| self.obey(ctx, order)).flatten()
+        (!here || self.shown.thread().is_some()).then(|| self.obey(ctx, order)).flatten()
     }
 
     /// The same for what is in the box.
@@ -127,7 +126,7 @@ impl App {
 
     /// The same for what changes the conversation on screen.
     fn of_thread(&self, id: &str) -> Option<Order> {
-        let thread = self.store.thread(self.thread()?)?;
+        let thread = self.store.thread(self.shown.thread()?)?;
         let thread_id = thread.id;
         Some(match id {
             "find" => Order::Seek(Sought::Here),
@@ -177,8 +176,8 @@ impl App {
     fn step(&mut self, ctx: &Context, id: &str) -> Option<()> {
         let (among, way) = id.rsplit_once('-')?;
         let set = &Setter { ctx, theme: Theme::of(ctx), words: self.words };
-        let mut threads = self.sidebar.rows(&View { set, store: &self.store, shown: self.shown, wave: self.wave() });
-        let from = self.thread();
+        let mut threads = self.sidebar.rows(&self.view(set));
+        let from = self.shown.thread();
         let of = |id: ThreadId| self.store.thread(id).and_then(|thread| thread.project_id);
         let needs = |id: ThreadId| {
             let stands = self.store.thread(id).is_some_and(|thread| state(thread).0.needs());

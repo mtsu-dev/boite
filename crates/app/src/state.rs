@@ -62,14 +62,16 @@ pub fn mark(ui: &Ui, set: &Setter, state: State, center: Pos2) {
 
 /// Draws how a conversation stands to the left of a point, and says where that begins.
 pub fn show(ui: &Ui, view: &View, thread: &Thread, row: &Row, right: Pos2) -> f32 {
-    let View { set, store, wave, .. } = *view;
+    let View { set, store, .. } = *view;
     let ink = color(set.theme, row.state);
     let said = meta(set, said(set, row, spoken(thread)), ink);
     let left = right.x - said.size().x;
     ui.painter().galley(pos2(left, right.y - said.size().y / 2.0), said, ink);
-    if wave && row.state == State::Works {
-        let known = store.steps.get(&thread.id).map_or(&[][..], |steps| steps);
-        signs::show(ui, set.theme, thread, known, pos2(left - 7.0, right.y));
+    // Its steps are only asked for when a wave shows them.
+    if row.state == State::Works
+        && let Some(steps) = store.steps.get(&thread.id)
+    {
+        signs::show(ui, set.theme, thread, steps, pos2(left - 7.0, right.y));
         return left - 7.0 - signs::WIDTH;
     }
     if matches!(row.state, State::New | State::Rests) {

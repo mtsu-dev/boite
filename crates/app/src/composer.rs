@@ -109,7 +109,7 @@ impl Composer {
     }
 
     pub fn show(&mut self, ui: &mut Ui, view: &View, area: Rect, orders: &mut Vec<Order>) {
-        let View { set, store, shown, .. } = *view;
+        let View { set, store, shown } = *view;
         let theme = set.theme;
         let asked = store.open.as_ref().filter(|open| Shown::Thread(open.thread) == shown);
         let asked = asked.and_then(|open| store.request(open.thread));
@@ -270,7 +270,7 @@ impl Composer {
             put_caret(ui.ctx(), if sign == "/" { 1 } else { written.text.chars().count() });
             ui.memory_mut(|memory| memory.request_focus(field()));
         }
-        let thread = if let Shown::Thread(id) = view.shown { view.store.thread(id) } else { None };
+        let thread = view.thread();
         let mut end = at.right - 32.0 - 8.0;
         if let Some(thread) = thread {
             end = context::show(ui, view, thread, (pos2(end, at.middle), top, at.rect.width() < SNUG), orders);
@@ -294,7 +294,7 @@ impl Composer {
         (end, entered): (Pos2, bool),
         orders: &mut Vec<Order>,
     ) {
-        let View { set, store, shown, .. } = *view;
+        let View { set, store, shown } = *view;
         let written = self.drafts.of(shown);
         if let Some(Request::Question(asked)) = asked
             && written.files.is_empty()
@@ -358,7 +358,7 @@ fn answer(asked: &Question, option_ids: Vec<String>, text: Option<String>) -> Or
 /// What the box says while it is empty.
 fn hint(view: &View, asked: Option<&Request>, chosen: Option<&Choice>) -> String {
     let (store, words) = (view.store, view.set.words);
-    let thread = if let Shown::Thread(id) = view.shown { store.thread(id) } else { None };
+    let thread = view.thread();
     let agent = match (thread, chosen) {
         (Some(thread), _) => thread.provider_id.clone(),
         (None, Some(choice)) => choice.provider_id.clone(),

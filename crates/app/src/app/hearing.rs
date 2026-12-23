@@ -172,7 +172,7 @@ impl App {
     fn mochis_changed(&mut self) {
         self.mochis();
         self.ask_sheet();
-        if self.thread().and_then(|thread| Here::of(&self.store, thread)).is_some() {
+        if self.shown.thread().and_then(|thread| Here::of(&self.store, thread)).is_some() {
             self.panel.again();
         }
     }
