@@ -13,14 +13,20 @@ use api::{
     turns::Finished,
 };
 
-use pages::{NOTES, serve};
+use pages::NOTES;
+pub use pages::serve;
 use serde_json::{Value, json};
 use std::{process::Stdio, time::Duration};
 use tokio::{io::AsyncWriteExt, process::Command, time::timeout};
 
 /// A core with a browser, or `None` on a machine that has none.
 async fn start(folder: &Folder) -> Option<Core> {
-    let mut env = vec![("HOME", folder.path().to_string_lossy().into_owned())];
+    start_with(folder, []).await
+}
+
+pub async fn start_with<const N: usize>(folder: &Folder, own: [(&str, String); N]) -> Option<Core> {
+    let mut env = Vec::from(own);
+    env.push(("HOME", folder.path().to_string_lossy().into_owned()));
     // One made for tests, before the one of a person.
     env.extend(
         host::locate("chrome-headless-shell").map(|path| ("BOITE_BROWSER", path.to_string_lossy().into_owned())),
@@ -35,9 +41,9 @@ async fn start(folder: &Folder) -> Option<Core> {
 }
 
 /// `boite browser` as the owner types it for a conversation, in the folder of the test.
-struct Typed<'a> {
-    folder: &'a Folder,
-    thread: ThreadId,
+pub struct Typed<'a> {
+    pub folder: &'a Folder,
+    pub thread: ThreadId,
 }
 
 impl Typed<'_> {
@@ -60,7 +66,7 @@ impl Typed<'_> {
         if ran.status.success() { Ok(said) } else { Err(format!("{said}\n{error}")) }
     }
 
-    async fn say(&self, words: &[&str]) -> String {
+    pub async fn say(&self, words: &[&str]) -> String {
         self.run(words, "").await.unwrap_or_else(|error| panic!("{words:?}: {error}"))
     }
 }
@@ -168,7 +174,7 @@ async fn an_agent_puts_a_page_before_the_eyes_of_a_person() {
 }
 
 /// The id of the download that an action began.
-fn download(said: &str) -> String {
+pub fn download(said: &str) -> String {
     format!("dl-{}", &said.split("dl-").nth(1).unwrap_or_else(|| panic!("{said}"))[..12])
 }
 
@@ -213,8 +219,9 @@ async fn an_agent_uses_what_a_page_opens_asks_and_downloads() {
 
     let id = download(&typed.say(&["click", "-q", "text=Client"]).await);
     let sealed = typed.say(&["download", "wait", &id]).await;
-    assert!(sealed.contains("no agent reads") && !sealed.contains("GOCSPX"), "{sealed}");
-    typed.run(&["download", "save", &id], "").await.unwrap_err();
+    assert!(sealed.contains("done") && !sealed.contains("GOCSPX"), "{sealed}");
+    let refused = typed.run(&["download", "save", &id], "").await.unwrap_err();
+    assert!(refused.contains("no agent reads") && refused.contains("boite mochi mail client"), "{refused}");
     core.stop().await;
 
     // A cookie that ends with the browser is most often a sign-in, and a person signs in once.

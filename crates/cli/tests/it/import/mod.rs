@@ -293,6 +293,9 @@ async fn a_mochi_comes_in_with_its_conversation_and_its_routines_wait() {
     before.keep(&format!("agents:remote-log:{remote}"), &json!({ "seq": 7, "requests": [], "items": [] }));
     let opens = json!({ remote: { "token": "a".repeat(64), "notifyHeader": "X-Key: hidden-4242" } });
     std::fs::write(before.folder.join("mochi-remote-secrets.json"), opens.to_string()).unwrap();
+    let gmail = json!({ "agentId": id, "provider": "google", "serverId": "gmail", "connector": "Gmail",
+        "status": "connected", "hasClient": true, "connectedAt": 5 });
+    entity("mailbox", "agt_mailbox_0000000000000000001", gmail);
 
     let mut core = before.taken_over(&folder, other).await;
     let shown = core.call::<mochis::Get>(mochis::GetParams::default()).await;
@@ -309,6 +312,9 @@ async fn a_mochi_comes_in_with_its_conversation_and_its_routines_wait() {
     assert_eq!((ink.enabled, ink.next_at), (false, None), "the old Boite may still run it");
     let bot = &shown.remote_accesses[0];
     assert!(!bot.enabled && bot.has_token && bot.notify.has_header, "it waits too: {bot:?}");
+    let mailbox = &shown.mailboxes[0];
+    let kept = (mailbox.agent_id, mailbox.status, mailbox.connected_at);
+    assert_eq!(kept, (pixel.id, api::mails::Access::Waiting, Some(api::Time(5))), "its person connects it again");
     let opens = std::fs::read_to_string(folder.data().join("mcp.json")).unwrap();
     assert!(opens.contains("hidden-4242") && !opens.contains(&"a".repeat(64)), "only the hash of its token is kept");
     let config = core.call::<mochis::GetConfig>(mochis::MochiParams { agent_id: pixel.id }).await;

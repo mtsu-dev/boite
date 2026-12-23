@@ -15,10 +15,13 @@ use serde_json::{Value, json};
 use std::{
     convert::Infallible,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
+    sync::{oneshot, watch},
+    time::timeout,
 };
 
 /// What a site was asked.
@@ -38,6 +41,10 @@ impl Asked {
     pub fn json(&self) -> Value {
         serde_json::from_str(&self.body).unwrap_or_default()
     }
+
+    fn has(&self, words: &str) -> bool {
+        self.what.contains(words) || self.body.contains(words)
+    }
 }
 
 /// An answer: its status, a header, and its body.
@@ -47,26 +54,57 @@ pub type Said = (u16, (&'static str, String), String);
 pub struct Site {
     pub address: String,
     pub asked: Arc<Mutex<Vec<Asked>>>,
+    heard: watch::Receiver<usize>,
+    next: Arc<Mutex<Option<Next>>>,
+}
+
+/// The next request with some words in it, which waits for its answer.
+struct Next {
+    words: &'static str,
+    came: oneshot::Sender<()>,
+    goes: oneshot::Receiver<()>,
+}
+
+pub struct Kept {
+    came: oneshot::Receiver<()>,
+    goes: oneshot::Sender<()>,
+}
+
+impl Kept {
+    /// The site was asked, and answers when it is let go.
+    pub async fn came(self) -> oneshot::Sender<()> {
+        timeout(Duration::from_secs(30), self.came).await.expect("nobody asked").unwrap();
+        self.goes
+    }
 }
 
 impl Site {
     pub async fn open(answer: impl Fn(&Asked) -> Said + Send + Sync + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let site = Self { address: listener.local_addr().unwrap().to_string(), asked: Arc::default() };
-        let (answer, all) = (Arc::new(answer), site.asked.clone());
+        let (tell, heard) = watch::channel(0);
+        let address = listener.local_addr().unwrap().to_string();
+        let site = Self { address, asked: Arc::default(), heard, next: Arc::default() };
+        let stage = Arc::new((answer, site.asked.clone(), site.next.clone(), tell));
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                let (answer, all) = (answer.clone(), all.clone());
+                let stage = stage.clone();
                 let service = service_fn(move |request: Request<Incoming>| {
-                    let (answer, all) = (answer.clone(), all.clone());
+                    let stage = stage.clone();
                     async move {
+                        let (answer, all, next, tell) = &*stage;
                         let headers = request.headers().clone();
                         let host = headers.get("host").map_or("", |host| host.to_str().unwrap());
                         let what = format!("{} {host}{}", request.method(), request.uri());
                         let body = request.into_body().collect().await.unwrap().to_bytes();
                         let asked = Asked { what, headers, body: String::from_utf8_lossy(&body).into() };
+                        all.lock().unwrap().push(asked.clone());
+                        tell.send_modify(|count| *count += 1);
+                        let kept = next.lock().unwrap().take_if(|next| asked.has(next.words));
+                        if let Some(Next { came, goes, .. }) = kept {
+                            came.send(()).unwrap();
+                            goes.await.ok();
+                        }
                         let (status, (name, value), body) = answer(&asked);
-                        all.lock().unwrap().push(asked);
                         let answer = Response::builder().status(status).header(name, value);
                         Ok::<_, Infallible>(answer.body(Full::new(Bytes::from(body))).unwrap())
                     }
@@ -80,7 +118,24 @@ impl Site {
     /// What was asked so far with these words in its address or its body.
     pub fn asked(&self, words: &str) -> Vec<Asked> {
         let asked = self.asked.lock().unwrap();
-        asked.iter().filter(|asked| asked.what.contains(words) || asked.body.contains(words)).cloned().collect()
+        asked.iter().filter(|asked| asked.has(words)).cloned().collect()
+    }
+
+    /// Once it was asked so many times with these words.
+    pub async fn until(&self, words: &str, times: usize) {
+        let mut heard = self.heard.clone();
+        let asked = heard.wait_for(|_| self.asked(words).len() >= times);
+        timeout(Duration::from_secs(30), asked)
+            .await
+            .unwrap_or_else(|_| panic!("not asked {times} times: {words}"))
+            .unwrap();
+    }
+
+    /// Has the next request with these words wait for its answer.
+    pub fn keep_next(&self, words: &'static str) -> Kept {
+        let ((came, comes), (go, goes)) = (oneshot::channel(), oneshot::channel());
+        *self.next.lock().unwrap() = Some(Next { words, came, goes });
+        Kept { came: comes, goes: go }
     }
 }
 
