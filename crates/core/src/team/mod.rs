@@ -18,7 +18,7 @@ mod spawn;
 mod view;
 
 pub use asking::{asked, closed, count, permission, permission_waits, send};
-pub use ends::{ask_final, ended, recover, settle, work_ended};
+pub use ends::{ask_final, ended, recover, settle, unwatched, work_ended};
 pub use guide::guide;
 pub use models::{Chosen, choose_for, known};
 pub use pause::{let_read, stopped, unpause, wrote_since};
@@ -124,6 +124,11 @@ pub fn council(db: &Db, child: ThreadId) -> Result<Option<CouncilId>> {
 pub fn is_unattended(db: &Db, child: ThreadId) -> Result<bool> {
     let given = Given::of(db, child)?;
     Ok(given.pass || given.council.is_some())
+}
+
+/// Whether whoever a conversation works for reads one answer of it: a run, a council or a mochi.
+pub fn answers_once(db: &Db, child: ThreadId) -> Result<bool> {
+    Ok(is_unattended(db, child)? || step(db, child)?.is_some())
 }
 
 /// Whether a conversation may have children at all.

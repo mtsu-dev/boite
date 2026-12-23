@@ -1,0 +1,107 @@
+//! The question whether a conversation is done, once what it made is merged.
+
+use super::{GitHub, fire, link, news, own_branch, pull, repository, url, woken};
+use crate::core::{Core, Folder, git, soon, write};
+use api::{
+    ThreadId, projects, pulls, threads,
+    turns::{Operation, Turn},
+};
+use serde_json::{Value, json};
+
+/// How often a conversation was woken for its pull requests.
+async fn times(core: &Core, thread: ThreadId) -> usize {
+    let turns: Vec<Turn> = serde_json::from_value(core.open(thread).await["turns"].clone()).unwrap();
+    turns.iter().filter(|turn| turn.execution.operation == Some(Operation::PullRequest)).count()
+}
+
+/// A minute passes, and the core looks whether there is something to ask.
+async fn look(core: &Core, folder: &Folder, thread: ThreadId) {
+    let next = || {
+        let row = "SELECT at FROM timers WHERE what = ?1";
+        let what = json!({ "Settled": thread }).to_string();
+        folder.journal().query_row(row, [what], |row| row.get::<_, i64>(0)).unwrap()
+    };
+    fire(core, folder, thread, "Settled").await;
+    soon("it looks again in a minute", async || next() > 0).await;
+}
+
+#[tokio::test]
+async fn a_conversation_whose_branch_is_merged_is_asked_whether_it_is_done() {
+    let folder = Folder::new();
+    let github = GitHub::new(&folder);
+    let mut core = github.core(&folder).await;
+    let project = repository(&core, &folder).await;
+    let (asked, left) = (own_branch(&core, &project, "one").await, own_branch(&core, &project, "two").await);
+    let tip = git(asked.cwd.as_ref(), &["rev-parse", "HEAD"]).trim().to_string();
+    let merged = |tip: &str| pull(1, json!({ "headRefName": "one", "headRefOid": tip, "state": "MERGED" }));
+    github.show(&pull(1, json!({ "headRefName": "one", "headRefOid": tip })));
+    github.show(&pull(2, json!({})));
+    for (thread, number) in [(&asked, 1), (&left, 2)] {
+        core.turn(thread.id, "work").await;
+        link(&core, thread.id, number).await;
+    }
+
+    // What is only there is not merged: a file that nobody committed, or another commit.
+    write(asked.cwd.as_ref(), "new", "words");
+    github.show(&merged(&tip));
+    core.ask::<pulls::Linked>(json!({ "threadId": asked.id, "refresh": true })).await;
+    look(&core, &folder, asked.id).await;
+    std::fs::remove_file(std::path::Path::new(&asked.cwd).join("new")).unwrap();
+    github.show(&merged("bbbbbbbbbbbb"));
+    github.asked();
+    look(&core, &folder, asked.id).await;
+    soon("GitHub is asked for its last commit", async || !github.asked().is_empty()).await;
+    assert_eq!(times(&core, asked.id).await, 0);
+
+    github.show(&merged(&tip));
+    look(&core, &folder, asked.id).await;
+    let said = woken(&mut core, asked.id).await;
+    let question = "Boite: every pull request of this thread is now merged or closed (#1 merged).\nRun `boite";
+    assert!(said.contains(question), "{said}");
+    look(&core, &folder, asked.id).await;
+
+    // The project may not want it.
+    let switch = json!({ "projectId": project.id, "enabled": false });
+    assert_eq!(core.ask::<projects::SetAutoArchiveMergedPr>(switch).await.auto_archive_merged_pr, Some(false));
+    core.ask::<pulls::Watch>(json!({ "threadId": left.id })).await;
+    github.show(&closed());
+    news(&core, &folder, left.id).await;
+    let said = woken(&mut core, left.id).await;
+    assert!(said.contains("- grace closed the pull request") && !said.contains("thread done"), "{said}");
+    assert_eq!(times(&core, asked.id).await, 1, "it is asked once");
+    core.stop().await;
+}
+
+fn closed() -> Value {
+    let by = json!({ "nodes": [{ "actor": { "login": "grace" } }] });
+    pull(2, json!({ "state": "CLOSED", "mergedBy": null, "closedAt": "2026-12-02T10:00:00Z", "timelineItems": by }))
+}
+
+/// The turn that tells how a watch ended asks as well, unless a person brought the conversation back since.
+#[tokio::test]
+async fn the_end_of_a_watch_asks_too() {
+    let folder = Folder::new();
+    let github = GitHub::new(&folder);
+    let mut core = github.core(&folder).await;
+    let project = repository(&core, &folder).await;
+    let (asked, back) = (own_branch(&core, &project, "one").await.id, own_branch(&core, &project, "two").await.id);
+    github.show(&pull(2, json!({})));
+    for archived in [true, false] {
+        core.ask::<threads::Archive>(json!({ "threadId": back, "archived": archived })).await;
+    }
+    for thread in [asked, back] {
+        core.subscribe(thread).await;
+        core.ask::<pulls::Watch>(json!({ "threadId": thread, "url": url(2) })).await;
+    }
+    github.show(&closed());
+    news(&core, &folder, asked).await;
+    let said = woken(&mut core, asked).await;
+    assert!(
+        said.contains("Every pull request of this thread is now merged or closed. Run `boite thread done`"),
+        "{said}"
+    );
+    news(&core, &folder, back).await;
+    let said = woken(&mut core, back).await;
+    assert!(said.contains("- grace closed the pull request") && !said.contains("thread done"), "{said}");
+    core.stop().await;
+}

@@ -58,6 +58,7 @@ pub fn new(db: &Tx, id: String, origin: Origin, from: &Thread, to: &Thread, text
         id,
         origin,
         checkpoint: None,
+        quiet: None,
         from: Correspondent {
             core_id: core_id.clone(),
             thread_id: from.id,

@@ -8,7 +8,7 @@ use crate::{
     artifacts::previews,
     asks, attachments, browser, checkpoints, council, desktop,
     error::{Error, Result, refuse},
-    goals, incognito, letters, messages, moves, secrets,
+    goals, incognito, letters, messages, moves, pulls, secrets,
     settings::settings,
     store::{Tx, View},
     team::far,
@@ -74,6 +74,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
             close_all(tx, id)?;
         }
     } else {
+        pulls::restored(tx, &before)?;
         turns::read_letters(tx, thread_id)?;
     }
     tidy(tx)?;

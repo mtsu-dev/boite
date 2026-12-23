@@ -153,6 +153,12 @@ pub fn has_news(db: &Db, root: ThreadId) -> Result<bool> {
     Ok(db.one::<i64>(&format!("SELECT 1 FROM workflows {UNTOLD} LIMIT 1"), [root])?.is_some())
 }
 
+/// Whether a run of a conversation goes on, or ended without the conversation having heard of it.
+pub fn is_at_work(db: &Db, root: ThreadId) -> Result<bool> {
+    let runs = "SELECT 1 FROM workflows WHERE thread = ?1 AND state = 'running' LIMIT 1";
+    Ok(db.one::<i64>(runs, [root])?.is_some() || has_news(db, root)?)
+}
+
 /// What a conversation at rest has to hear of one of its runs, and what a person sees in place of that. It counts as
 /// heard from here on.
 pub fn news(tx: &mut Tx, root: ThreadId) -> Result<Option<(String, String)>> {

@@ -212,6 +212,7 @@ pub async fn receive(app: &'static App, from: Member, letter: Letter) -> Result<
         let kept = Letter {
             origin: Origin::Agent,
             checkpoint: None,
+            quiet: None,
             from: Correspondent { machine: from.card.name.clone(), ..letter.from },
             to: Address { core_id: HERE.into(), thread_id: to.id },
             to_title: to.title,

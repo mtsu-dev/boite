@@ -1,18 +1,18 @@
 //! How a child ends, and how its parent hears of it: once, whatever happens to the core in between.
 
-use super::{Given, Left, Parent, awaits_its_work, is_held, post, view};
+use super::{Given, Left, Parent, awaits_its_work, changed, is_held, post, view};
 use crate::{
     App, asks, background, council,
     error::{Result, log},
-    mochis,
+    letters, mochis,
     store::{Document, Tx},
     timers::{self, Timer},
     turns, words, workflows, worktrees,
 };
 use api::{
     ThreadId, TurnId,
-    letters::Origin,
-    threads::{BackgroundEnd, BackgroundRecord, BackgroundWait, Interruption, Thread},
+    letters::{LetterStatus, Origin},
+    threads::{BackgroundEnd, BackgroundRecord, BackgroundWait, Interruption, Thread, ThreadStatus},
     turns::{Operation, Turn, TurnStatus},
 };
 use std::time::Duration;
@@ -172,6 +172,37 @@ fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
     let text = format!("{head}\n{answer}{tail}");
     let mut letter = parent.letter(tx, format!("result:{}", turn.id), Origin::Result, child, text);
     letter.checkpoint = awaits_its_work(child).then_some(true);
+    match &parent {
+        Parent::Here(parent) if is_quiet(turn, child) => {
+            (letter.quiet, letter.status) = (Some(true), LetterStatus::Delivered);
+            letters::write(tx, &letter)?;
+            changed(tx, parent.id);
+            Ok(())
+        }
+        _ => post(tx, &letter),
+    }
+}
+
+/// Whether an answer is only shown in the conversation of its parent, whose agent is not woken for it: what a child says
+/// of news of the pull requests that it goes on watching.
+fn is_quiet(turn: &Turn, child: &Thread) -> bool {
+    let of_its_own = matches!(turn.execution.operation, Some(Operation::PullRequest | Operation::Background));
+    of_its_own && turn.status == TurnStatus::Done && !child.pull_request_watches.is_empty()
+}
+
+/// A child at rest watches nothing any more, and no turn follows from that: if only the conversation of its parent has
+/// its last answer, the agent of its parent gets it too.
+pub fn unwatched(tx: &mut Tx, id: ThreadId) -> Result<()> {
+    let child = tx.get::<Thread>(id)?;
+    let Some(Parent::Here(parent)) = Parent::of(tx, &child)? else { return Ok(()) };
+    if child.archived || child.status != ThreadStatus::Idle || !child.pull_request_watches.is_empty() {
+        return Ok(());
+    }
+    let last = "WHERE sender = ?1 AND reader = ?2 AND id LIKE 'result:%' ORDER BY seq DESC LIMIT 1";
+    let Some(last) = letters::all(tx, last, (id, parent.id))?.pop().filter(|last| last.quiet == Some(true)) else {
+        return Ok(());
+    };
+    let letter = letters::new(tx, format!("{}:watch-ended", last.id), Origin::Result, &child, &parent, last.text);
     post(tx, &letter)
 }
 
