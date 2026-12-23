@@ -51,13 +51,19 @@ async function check(what: string, work: () => Promise<string>): Promise<void> {
 }
 
 /** What holds the agents of a core, and may be no child of the core that runs. */
-const HOLDS = /boite-core.* (--keeper|host|echo)\b/;
+const HOLDS = /boite-(core|host).* (--keeper|host|echo)\b/;
+/** The hosts seen on Windows, where a tree of processes begins at a pid that is known. */
+const hosts = new Set<number>();
+/** What Windows starts for each session, and the app never does: a machine of GitHub had them in the tree of the app. */
+const OF_WINDOWS = /^(winlogon|fontdrvhost|dwm|LogonUI)\.exe$/i;
 
 /** The processes of the app, by pid. */
 async function family({ shellPid, core }: Running): Promise<Map<number, string>> {
   if (windows) {
-    const trees = await Promise.all([shellPid, core.pid].map(pid => windowsProcessTree(pid)));
-    return new Map(trees.flat().map(one => [one.ProcessId, one.CommandLine ?? one.Name]));
+    const trees = await Promise.all([shellPid, core.pid, ...hosts].map(pid => windowsProcessTree(pid)));
+    const found = trees.flat().filter(({ Name }) => !OF_WINDOWS.test(Name));
+    for (const { Name, ProcessId } of found) if (Name.startsWith('boite-host')) hosts.add(ProcessId);
+    return new Map(found.map(one => [one.ProcessId, one.CommandLine ?? one.Name]));
   }
   const { rows } = processTree(await run(['ps', '-A', '-o', TREE_COLUMNS]), ({ pid, command }) => pid === shellPid || pid === core.pid || HOLDS.test(command));
   return new Map(rows.map(({ pid, command }) => [pid, command]));
