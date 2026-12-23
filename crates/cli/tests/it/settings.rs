@@ -11,11 +11,7 @@ use api::{
 };
 use client::Client;
 use serde_json::{Map, Value, json};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-    path::Path,
-};
+use std::{collections::BTreeSet, fs, path::Path};
 
 async fn set(core: &Core, change: Value) -> Result<Settings, String> {
     let change: Map<String, Value> = serde_json::from_value(change).unwrap();
@@ -145,11 +141,10 @@ fn the_settings_are_those_of_the_typescript_contract() {
     let name =
         |line: &str| line.strip_prefix("  ")?.split_once(':').map(|(name, _)| name.trim_end_matches('?').to_string());
     let theirs: BTreeSet<_> = lines.filter_map(name).filter(|name| name.chars().all(char::is_alphanumeric)).collect();
-    let ours = Settings {
-        discord_presence: Some(true),
-        boite_instructions: Some(BTreeMap::new()),
-        ..serde_json::from_value(json!({ "transcriptStorage": { "mode": "classic" } })).unwrap()
-    };
+    let rare = json!({
+        "transcriptStorage": { "mode": "classic" }, "browserBuiltinProfiles": { "default": {} }, "boiteInstructions": {},
+    });
+    let ours = Settings { discord_presence: Some(true), ..serde_json::from_value(rare).unwrap() };
     let ours: BTreeSet<_> = told(&ours).as_object().unwrap().keys().cloned().collect();
     assert_eq!(ours, theirs);
 }

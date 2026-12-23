@@ -41,7 +41,8 @@ async fn it_serves_with_the_list_and_what_is_under_way() {
     assert_eq!(core.threads().await.len(), 7);
     soon("it goes on", async || count("SELECT count(*) FROM turns WHERE status = 'done'") == 1).await;
     let said = core.last_words(busy).await;
-    assert!(said.trim_end().ends_with("\nwhat waited"), "{said}");
+    // It may begin before the test says how the answers are to be.
+    assert!(said.trim_end().ends_with("what waited"), "{said}");
     assert_eq!(to_come(&folder), 6, "nothing else is written on such a disk");
 
     is_whole(&core, opened, 5, WORDS as usize).await;
