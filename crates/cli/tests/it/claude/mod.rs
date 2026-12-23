@@ -207,10 +207,9 @@ async fn a_plan_is_accepted() {
 
 #[tokio::test]
 async fn it_stops_and_goes_on_in_the_same_process() {
-    let long = Say::Wait(Duration::from_secs(60));
     let script = [
         vec![bash("echo $PPID")],
-        vec![Say::Text("I count: one, "), pause(), Say::Text("two, "), long, Say::Text("three.")],
+        vec![Say::Text("I count: one, "), pause(), Say::Text("two, "), Say::Hold, Say::Text("three.")],
         vec![bash("echo $PPID")],
         vec![Say::Text("Here again.")],
     ];

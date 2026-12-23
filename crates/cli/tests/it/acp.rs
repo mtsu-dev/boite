@@ -181,7 +181,7 @@ fn processes(scene: &Scene) -> Vec<PathBuf> {
 }
 
 async fn stops(program: &str) {
-    let slow = vec![Say::Text("one two "), Say::Wait(Duration::from_secs(60)), Say::Text("never")];
+    let slow = vec![Say::Text("one two "), Say::Hold, Say::Text("never")];
     let Some(scene) = Scene::open(program, [slow, vec![Say::Text("again")]]).await else { return };
     let mut core = scene.core().await;
     let thread = scene.warm(&core).await;
@@ -212,7 +212,7 @@ async fn opencode_2_is_stopped_as_well() {
 #[tokio::test]
 async fn a_turn_goes_on_when_the_core_crashes() {
     let input = json!({ "command": "echo out", "description": "Say out" });
-    let slow = vec![Say::Text("one two "), Say::Wait(Duration::from_secs(3)), Say::Text("three")];
+    let slow = vec![Say::Text("one two "), Say::Hold, Say::Text("three")];
     let Some(scene) = Scene::open("opencode", [vec![Say::Text("I look. "), Say::Call(SHELL, input)], slow]).await
     else {
         return;
@@ -231,6 +231,7 @@ async fn a_turn_goes_on_when_the_core_crashes() {
     core.allow(asked.id).await;
     hear(&mut core, "one two").await;
     core.crash().await;
+    scene.stage.go_on();
 
     let mut core = scene.core().await;
     core.subscribe(thread).await;
@@ -322,6 +323,7 @@ async fn a_model_changes_between_two_prompts() {
 }
 
 async fn takes_more_words(program: &str) {
+    // Nothing says when the agent has taken what is added.
     let slow = vec![Say::Text("one two "), Say::Wait(Duration::from_secs(1))];
     let Some(scene) = Scene::open(program, [slow, vec![Say::Text("three")]]).await else { return };
     let mut core = scene.core().await;

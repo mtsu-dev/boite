@@ -13,7 +13,7 @@ use api::{
     turns::{self, TurnStatus},
 };
 use serde_json::json;
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, path::PathBuf};
 
 /// The real Muse in folders of its own, and the model it asks.
 struct Set {
@@ -157,10 +157,10 @@ async fn muse_asks_and_changes_its_ways() {
 #[tokio::test]
 async fn muse_can_be_stopped_and_steered() {
     let script = [
-        vec![Say::Text("One "), Say::Wait(Duration::from_secs(60)), Say::Text("two.")],
+        vec![Say::Text("One "), Say::Hold, Say::Text("two.")],
         vec![shell("until [ -e go ]; do sleep 0.02; done; echo went")],
         vec![Say::Text("Fine.")],
-        vec![Say::Text("One "), Say::Wait(Duration::from_millis(1500)), Say::Text("two.")],
+        vec![Say::Text("One "), Say::Hold, Say::Text("two.")],
         vec![Say::Text("Hurried.")],
     ];
     let Some(set) = Set::open(script).await else { return };
@@ -182,6 +182,7 @@ async fn muse_can_be_stopped_and_steered() {
     let turn = core.prompt(thread.id, "count").await;
     core.writes().await;
     core.steer(&turn, "hurry").await;
+    set.stage.go_on();
     core.done(turn.id).await;
     let answer = core.messages(thread.id).await.into_iter().rfind(|said| said.head.role == Role::Assistant).unwrap();
     assert_eq!(words(&answer.parts), "One \n\ntwo.\n\nHurried.");
@@ -193,10 +194,7 @@ async fn muse_can_be_stopped_and_steered() {
 #[tokio::test]
 async fn a_turn_goes_on_when_the_core_does_not() {
     const TEXT: &str = "One two three four five six seven eight nine ten.";
-    let script = [
-        vec![protected("one\n")],
-        vec![Say::Text("One two "), Say::Wait(Duration::from_millis(1500)), Say::Text(TEXT)],
-    ];
+    let script = [vec![protected("one\n")], vec![Say::Text("One two "), Say::Hold, Say::Text(TEXT)]];
     let Some(set) = Set::open(script).await else { return };
     let mut core = set.core().await;
     let thread = set.thread(&core, PermissionMode::Default).await;
@@ -210,6 +208,7 @@ async fn a_turn_goes_on_when_the_core_does_not() {
     core.allow(asked.id).await;
     core.writes().await;
     core.crash().await;
+    set.stage.go_on();
 
     let mut core = set.core().await;
     core.subscribe(thread.id).await;

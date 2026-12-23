@@ -15,7 +15,7 @@ use api::{
     turns::{self, TurnStatus},
 };
 use serde_json::json;
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, path::PathBuf};
 
 /// Codex in folders of its own, and the model it asks.
 pub struct Set {
@@ -169,7 +169,7 @@ async fn codex_can_be_stopped_and_steered() {
     const WAIT: &str = "until [ -e go ]; do sleep 0.02; done; echo went";
     let script = [
         vec![Say::Call("exec_command", json!({ "cmd": WAIT, "yield_time_ms": 250 }))],
-        vec![Say::Text("One "), Say::Wait(Duration::from_secs(60)), Say::Text("two.")],
+        vec![Say::Text("One "), Say::Hold, Say::Text("two.")],
         vec![shell(WAIT)],
         vec![Say::Text("Fine.")],
     ];
@@ -218,10 +218,7 @@ async fn what_codex_did_not_take_is_the_next_turn() {
 #[tokio::test]
 async fn a_turn_goes_on_when_the_core_does_not() {
     const TEXT: &str = "One two three four five six seven eight nine ten.";
-    let script = [
-        vec![free_shell("echo yes")],
-        vec![Say::Text("One two "), Say::Wait(Duration::from_millis(1500)), Say::Text(TEXT)],
-    ];
+    let script = [vec![free_shell("echo yes")], vec![Say::Text("One two "), Say::Hold, Say::Text(TEXT)]];
     let Some(set) = Set::open(script).await else { return };
     let mut core = set.core().await;
     let thread = core.thread_with(&set.folder, "codex").await;
@@ -234,6 +231,7 @@ async fn a_turn_goes_on_when_the_core_does_not() {
     core.allow(asked.id).await;
     core.writes().await;
     core.crash().await;
+    set.stage.go_on();
 
     let mut core = set.core().await;
     core.subscribe(thread.id).await;
