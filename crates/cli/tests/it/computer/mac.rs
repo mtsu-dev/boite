@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
 
 /// It writes down all it is told. It is slow to begin while there is a file `slow`, and `fails` says how often it does
-/// not end a turn.
+/// not end a turn. What it sees is one long line, which comes in pieces.
 const CODEX: &str = r#"
 printf '%s\n' "args $*" "home $CODEX_HOME" >> "$here/told"
 cp "$CODEX_HOME/config.toml" "$here/settings"
@@ -38,7 +38,7 @@ while IFS= read -r line; do
         *) say "{\"id\":$id,\"result\":{\"exitCode\":0}}" ;;
       esac ;;
     *'"list_apps"'*) text 'TextEdit\nCalculator' ;;
-    *'"get_app_state"'*) text '3 button Seven' ",{\"type\":\"image\",\"data\":\"$picture\",\"mimeType\":\"image/png\"}" ;;
+    *'"get_app_state"'*) printf '%200000s' ''; text '3 button Seven' ",{\"type\":\"image\",\"data\":\"$picture\",\"mimeType\":\"image/png\"}" ;;
     *'"press_key"'*) say '{"method":"turn/started","params":{}}' ;;
     *'"click"'*)
       asked=$id
