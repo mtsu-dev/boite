@@ -22,7 +22,7 @@ impl Tab {
         if crashed {
             self.session.order("Page.reload", json!({})).await?;
             // Until the page has its new process, nobody answers what is asked of it.
-            self.until(Instant::now() + MOVES_WITHIN, |page| page.document > document).await?;
+            self.until(Instant::now().into_std() + MOVES_WITHIN, |page| page.document > document).await?;
         } else if *asleep {
             self.session.order("Page.setWebLifecycleState", json!({ "state": "active" })).await?;
         }
