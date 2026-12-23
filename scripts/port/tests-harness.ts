@@ -82,7 +82,9 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
     const turn = core.journal.lastTurn(id);
     if (thread === null || turn === null) return undefined;
     const prompt = Array.from(core.journal.walkTurnMessages(id, turn.id)).filter((message) => message.role === 'user');
-    return { thread, turn, hasFiles: prompt.some(({ parts }) => parts.some(({ type }) => type !== 'text')) };
+    const card = (text: string): string | undefined => core.threads.listQuestions(id).find((one) => one.text === text)?.id
+      ?? core.threads.listPermissions(id).find((one) => one.toolName === text)?.id;
+    return { thread, turn, card, hasFiles: prompt.some(({ parts }) => parts.some(({ type }) => type !== 'text')) };
   });
   const log = join(dataDir, 'core.log');
   const began = { ...process.env };
@@ -148,10 +150,10 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
 
   const far: Far = {
     dataDir,
-    now(method, params) {
+    now(method, params, as = token) {
       // One that ends as it was asked to has no answers left, where the true one still is in the test's own process.
       if (isStopped || program.exitCode === 0) throw new Inside(`${method} of a core that has stopped`);
-      return askNow({ url, token, method, params }) as never;
+      return askNow({ url, token: as, method, params }) as never;
     },
     client: open,
     info: setup.core,
