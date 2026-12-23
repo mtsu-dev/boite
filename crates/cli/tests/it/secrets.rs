@@ -1,5 +1,4 @@
 //! What an agent does with a key that a person lends it, and where that key never shows.
-#![cfg(unix)]
 
 use crate::{
     core::{Core, Folder, git},
@@ -122,8 +121,10 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
     script(&folder, USE);
     let project = repository(&folder);
     fs::create_dir(folder.path().join("beside")).unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(folder.path().join("beside"), project.join("beside")).unwrap();
-    let mut core = Core::start(&folder).await;
+    // The one of whoever runs this may greet a new home with questions.
+    let mut core = Core::start_with(&folder, [("SHELL", "/bin/sh".into())]).await;
     let thread = core.thread(&folder).await.id;
     let (witness, mut heard) = core.another().await;
     witness.call::<Subscribe>(&ThreadParams { thread_id: thread }).await.unwrap();
