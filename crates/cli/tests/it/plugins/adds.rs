@@ -222,6 +222,10 @@ async fn what_a_plugin_does_bears_its_name() {
 
     let card = serde_json::from_value(json!({ "threadId": id, "text": "Water the plants" })).unwrap();
     assert_eq!(json!(plugin.call::<todos::Add>(&card).await.unwrap())["plugin"], by);
+    crate::talk::write(&core, model.id, "and what about").await;
+    let asked = serde_json::from_value(json!({ "threadId": model.id })).unwrap();
+    let why = plugin.call::<threads::Archive>(&asked).await.unwrap_err().message;
+    assert_eq!(why, "threadId: unsent input is still open on a device; expected an idle conversation family");
     let row = json!(plugin.call::<threads::Archive>(&archive).await.unwrap());
     assert_eq!((&row["archived"], &row["archiveReason"]["type"]), (&json!(true), &json!("plugin")), "{row}");
     assert_eq!(row["archiveReason"]["pluginName"], "HELLO");

@@ -7,7 +7,7 @@ use super::{family, new::created, row, shown};
 use crate::{
     agent::{self, door},
     artifacts::previews,
-    asks, attachments, browser, checkpoints, contacts, council, desktop,
+    asks, attachments, browser, checkpoints, contacts, council, desktop, drafts,
     error::{Error, Result, refuse},
     goals, import, incognito, letters, messages, mobiles,
     mochis::{self, afar},
@@ -153,6 +153,8 @@ pub fn refuse_at_work(tx: &Tx, root: ThreadId, thread: &Thread) -> Result<()> {
         "a workflow is still running"
     } else if tx.app.asides.lock().contains_key(&id) {
         "a side question is still open"
+    } else if plugins::actor(tx).is_some() && drafts::is_unsent(tx, id)? {
+        "unsent input is still open on a device"
     } else if counts("SELECT 1 FROM permissions WHERE thread = ?1 UNION ALL SELECT 1 FROM questions WHERE thread = ?1")?
     {
         "a permission or question is still waiting for an answer"
