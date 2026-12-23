@@ -33,10 +33,7 @@ async fn the_server_of_antigravity_unpacks_in_a_folder_that_goes_with_it() {
     write(folder.path(), "trusted.crt", "");
     // What the machine names already stays.
     let trusted = std::env::var("SSL_CERT_FILE").unwrap_or(certificates.clone());
-    let env = [
-        ("NIX_SSL_CERT_FILE", certificates),
-        ("GEMINI_API_KEY", "the person's own".to_string()),
-    ];
+    let env = [("NIX_SSL_CERT_FILE", certificates), ("GEMINI_API_KEY", "the person's own".to_string())];
     let mut core = Core::start_with(&folder, env).await;
     let account = core.account("antigravity").await.expect("it has one that waits for its sign-in");
     let home = std::path::PathBuf::from(account.isolation_dir.unwrap());
