@@ -15,7 +15,9 @@ mod review;
 mod watch;
 mod work;
 
-pub use agents::{ELSEWHERE, address, admit, directory, has_one, is_over, parted, read, refuse_plain, search, sender};
+pub use agents::{
+    ELSEWHERE, address, admit, belongs, directory, has_one, is_over, parted, read, refuse_plain, search, sender,
+};
 pub use closed::{Side, bound, caught, check_files, may_call, refuse_pieces, strayed};
 pub use hear::hear;
 pub use owner::{forget, settle};

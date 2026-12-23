@@ -53,9 +53,11 @@ pub fn refusal(db: &Db, thread: &Thread, machine: &str) -> Result<Option<&'stati
     })
 }
 
-/// The same for what goes from here, which the owner of this machine allows or not.
+/// The same for what goes from here, which the owner of this machine allows or not. Two projects that belong together
+/// have their own rule: the setting keeps no conversation of the one from the contact that has the other.
 pub fn held(db: &Db, thread: &Thread, machine: &str) -> Result<Option<&'static str>> {
     match reach(db, thread.id)? {
+        _ if contacts::belongs(db, thread.id, machine)? => refusal(db, thread, machine),
         Reach::Project => Ok(Some(out_of_reach!("project", "another machine", "group"))),
         Reach::Machine => Ok(Some(out_of_reach!("machine", "another machine", "group"))),
         Reach::Group => refusal(db, thread, machine),
