@@ -21,7 +21,7 @@ use crate::{
         ends::LONGEST,
         is_at_work, models,
         spawn::{self, For},
-        view,
+        unread, view,
     },
     threads, turns,
 };
@@ -267,6 +267,7 @@ fn halt(tx: &mut Tx, child: ThreadId, seq: i64, silent: bool, step: bool) -> Res
     let last = if step { turns::last(tx, child)? } else { None };
     let ended = last.map(|turn| (seq, turn.id)).or(guest.ended);
     tx.put(&Guest { stop: seq, silent, ended, ..guest })?;
+    unread(tx, child)?;
     turns::stop_all(tx, child)?;
     Ok(works)
 }

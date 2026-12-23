@@ -7,6 +7,8 @@ use crate::{
 };
 use api::{
     ById, Empty, Time,
+    core::Hello,
+    devices::{Pair, PairParams},
     group::{Get, GetTicket, Invite, Join, JoinParams, RevokeDevice, TicketParams},
     push::{self, Kind},
 };
@@ -60,4 +62,22 @@ async fn news_reach_a_phone_through_the_machine_it_listens_to() {
     guest.turn(thread, "Say this back").await;
     let news = browser.open(&delivery(&service, 201).await.1);
     assert_eq!((news.thread_id, news.core, news.kind), (Some(thread), Some(own), Some(Kind::Finished)));
+}
+
+/// A phone without a key hears of every machine through the one that has its page.
+#[tokio::test]
+async fn an_older_phone_is_notified_where_it_was_paired() {
+    let folders = [Folder::new(), Folder::new()];
+    let (mut core, mut other) = (Core::start(&folders[0]).await, Core::start(&folders[1]).await);
+    let (_, elsewhere) = join(&mut core, &mut other).await;
+    let link = core.call::<Pair>(PairParams::default()).await;
+    let hello = Hello { device: None, nonce: None, ..Phone::new().offer(&link.grant) };
+    let (client, ..) = Client::open(&core.url, &hello).await.unwrap();
+    let ticket = client.call::<GetTicket>(&TicketParams { core_id: elsewhere, url: None }).await.unwrap().ticket;
+    let hello = Hello { grant: None, ticket: Some(ticket), ..hello };
+    let (there, ..) = Client::open(&other.url, &hello).await.unwrap();
+    let browser = Browser::new();
+    let why = there.call::<push::Subscribe>(&browser.subscription()).await.unwrap_err();
+    assert!(why.message.contains("the machine it was paired with"), "{}", why.message);
+    client.call::<push::Subscribe>(&browser.subscription()).await.unwrap();
 }

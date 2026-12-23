@@ -202,6 +202,18 @@ pub fn family(db: &Db, thread: ThreadId) -> Result<Vec<ThreadId>> {
     }
 }
 
+/// A conversation and those that were put away with it: they come back as they were. One that was done before stays so.
+fn left_with(db: &Db, thread: &Thread) -> Result<Vec<ThreadId>> {
+    let mut all = vec![thread.id];
+    for id in family(db, thread.id)?.into_iter().filter(|id| *id != thread.id) {
+        let child = db.get::<Thread>(id)?;
+        if child.archived_at == thread.archived_at {
+            all.push(id);
+        }
+    }
+    Ok(all)
+}
+
 fn refuse_busy(db: &Db, thread: &Thread) -> Result<()> {
     if is_busy(db, thread.id)? {
         refuse!(

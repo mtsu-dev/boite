@@ -1,7 +1,7 @@
 //! Permissions: an agent asks before it acts.
 
 use crate::{
-    Audience::Everyone,
+    Audience::Watchers,
     DEVICE, Done, RequestId, ThreadId, Time, TurnId,
     call::{events, methods},
     messages::Decision,
@@ -53,8 +53,8 @@ pub enum Scope {
 }
 
 events! {
-    Requested = "permission.requested", |_| Everyone, DEVICE;
-    Resolved = "permission.resolved", |_| Everyone, DEVICE;
+    Requested = "permission.requested", |event| Watchers(event.0.thread_id), DEVICE;
+    Resolved = "permission.resolved", |event| Watchers(event.thread_id), DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

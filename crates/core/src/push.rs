@@ -91,7 +91,11 @@ fn change(tx: &mut Tx, id: SessionId, push: Option<Subscription>) -> Result<Done
 }
 
 fn subscribe(tx: &mut Tx, push: Subscription) -> Result<Done> {
-    let own = devices::own(tx, tx.caller)?.session.id;
+    let paired = devices::own(tx, tx.caller)?;
+    if let Some(home) = group::notified_by(tx, tx.app, &paired)? {
+        refuse!("notifications of this device come through {home}, the machine it was paired with: enable them there");
+    }
+    let own = paired.session.id;
     let known = push.endpoint.parse::<Uri>().ok().filter(|to| {
         let bare = to.authority().is_some_and(|authority| Some(authority.as_str()) == to.host());
         let service = to.host().unwrap_or_default();

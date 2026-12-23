@@ -69,6 +69,8 @@ async fn a_card_changes_a_setting_of_a_mochi_once_its_person_agrees() {
     }
     assert_eq!(count(&folder, "SELECT count(*) FROM questions"), 0, "nobody is asked for what cannot be");
 
+    // The page of a mochi shows its cards, and opens no conversation for that.
+    core.unsubscribe(thread).await;
     // The card changes nothing. Its person does, there or in the settings, and the agent hears how it went.
     let card = raised(&mut core, thread, "settings mochi request notify morning-only --why Quieter").await;
     let said = core.last_words(thread).await;

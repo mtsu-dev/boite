@@ -80,7 +80,10 @@ copy of what has to be done: it wakes something that reads the journal.
 
 An event names its `Audience`: everybody, those who have a conversation open,
 those who watch one thing. The same value is the key a client watches
-(`Tx::watch`), so a new kind of audience is one variant and no new list.
+(`Tx::watch`), so a new kind of audience is one variant and no new list. What an
+agent asks a person goes to those who have its conversation open, or that of its
+parent (`asks::hearers`). The question of a mochi goes to everybody, for its page
+shows it. Any other client reads them with `permissions.list` and `questions.list`.
 
 ## The door
 
@@ -651,6 +654,11 @@ hands them over. `talk/` decides who may write to whom, and marks a letter stale
 after 15 minutes (`Timer::Stale`); those between a parent and its child never
 are. What an agent asks for its own conversation (`agent/`) waits for the end of
 its turn in a document: `done/<id>`, `model/<id>`, `started/<id>`.
+
+A team whose child was at work when somebody closed the core, or when it went away
+for over an hour, is paused (`team::cut`), as a workflow is. Its parent is not woken
+to hear that the child was cut: it reads that with the next prompt of a person.
+After any other restart the children go on.
 
 An agent that lost an answer asks again with the same request id, and gets what
 the first one made (`requests.rs`). A command that waits for an answer, a letter

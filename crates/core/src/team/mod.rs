@@ -27,7 +27,7 @@ pub use ends::{ended, not_woken, recover, settle, wakes_by, work_ended};
 pub use guide::{guide, is_wanted, reminder};
 pub use models::{known, known_deep, levels};
 pub use over::{back, keep, look, sweep};
-pub use pause::{go_on, left, let_read, stopped, take_up, unpause, wrote_since};
+pub use pause::{cut, go_on, left, let_read, stopped, take_up, unpause, unread, wrote_since};
 pub use spawn::{For, OFF, Ready, Wanted, born, prepare, ready};
 pub use view::{Used, answer, folder, result_ref, settlement, used};
 
@@ -274,10 +274,11 @@ pub fn is_awaiting(db: &Db, root: ThreadId) -> Result<bool> {
     Ok(db.rows::<Thread>(children, [root])?.iter().any(is_at_work))
 }
 
-/// Whether an agent is not to be woken by its team.
+/// Whether an agent is not to be told what its team wrote. After a restart it hears it once somebody has it work.
 pub fn is_held(db: &Db, reader: &Thread) -> Result<bool> {
-    let config = Config::of(db, reader.parent_thread_id.unwrap_or(reader.id))?;
-    Ok(config.paused || !config.enabled)
+    let Config { enabled, paused, paused_by, .. } = Config::of(db, reader.parent_thread_id.unwrap_or(reader.id))?;
+    let hears = paused_by == Some(PauseOrigin::Restart) && reader.status == ThreadStatus::Running;
+    Ok(paused && !hears || !enabled)
 }
 
 /// Writes a letter and has it read, as soon as its reader can.

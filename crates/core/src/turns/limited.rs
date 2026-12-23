@@ -29,10 +29,7 @@ const SAME_RESET: u64 = 120_000;
 /// How long whoever pays has to say how things stand, before it is asked again.
 const ASKED: Duration = Duration::from_secs(60);
 const NO_QUOTA: &str = "The selected account or model has no confirmed quota left.";
-/// How often the machine of a parent is asked whether a subagent here is to go on.
-const TRIES: usize = 3;
 const UNWANTED: &str = "the parent no longer accepts the subagent resume";
-const UNHEARD: &str = "its parent could not be reached to confirm the resume";
 
 /// The plan is used up until `resets_at`: the conversation can go on then, by itself if the settings say so.
 pub fn after_limit(tx: &mut Tx, turn: &Turn, resets_at: Option<Time>) -> Result<()> {
@@ -132,7 +129,7 @@ pub fn back(tx: &mut Tx, thread: &Thread, turn: &Turn) -> Result<()> {
     Ok(())
 }
 
-/// What the parent says. `None` is a machine that did not answer.
+/// What the parent says. `None` is a machine that did not answer: it may be off for the night, and is asked again.
 fn heard(tx: &mut Tx, thread: ThreadId, turn: TurnId, is_wanted: Option<bool>) -> Result<()> {
     let Some(thread) = tx.find::<Thread>(thread)? else { return Ok(()) };
     // It was stopped, or somebody went on with it.
@@ -140,24 +137,19 @@ fn heard(tx: &mut Tx, thread: ThreadId, turn: TurnId, is_wanted: Option<bool>) -
         return Ok(());
     }
     let turn = tx.get::<Turn>(turn)?;
-    let why = match is_wanted {
-        Some(true) => return go_on(tx, &thread, &turn),
-        Some(false) => UNWANTED,
-        None if note(tx, thread.id, |trouble| trouble.unheard += 1)?.unheard < TRIES => return Ok(()),
-        None => UNHEARD,
-    };
-    rest(tx, &thread, &turn, why)
+    match is_wanted {
+        Some(true) => go_on(tx, &thread, &turn),
+        Some(false) => rest(tx, &thread, &turn, UNWANTED),
+        None => Ok(()),
+    }
 }
 
 fn go_on(tx: &mut Tx, thread: &Thread, turn: &Turn) -> Result<()> {
     let is_chosen = Trouble::of(tx, thread.id)?.first == First::Room;
     let resets_at = thread.retry.as_ref().and_then(|retry| retry.resets_at);
-    note(tx, thread.id, |trouble| {
-        trouble.unheard = 0;
-        if !is_chosen {
-            trouble.reset = resets_at;
-        }
-    })?;
+    if !is_chosen {
+        note(tx, thread.id, |trouble| trouble.reset = resets_at)?;
+    }
     give_up(tx, thread.id)?;
     let (lead, label) = if is_chosen {
         (after_a_limit(), "Resumed with the selected account or model")

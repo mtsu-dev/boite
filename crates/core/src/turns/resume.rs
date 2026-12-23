@@ -66,8 +66,6 @@ pub struct Trouble {
     /// The last reset it went on after. A plan that is still used up then is not waited for again.
     pub reset: Option<Time>,
     pub first: First,
-    /// How often the machine of its parent did not answer whether it is to go on.
-    pub unheard: usize,
 }
 
 /// What has to be known before a conversation goes on after a limit.

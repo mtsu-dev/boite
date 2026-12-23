@@ -36,6 +36,8 @@ pub enum Audience {
     Members(crate::ProjectId),
     /// The clients that have this conversation open.
     Watchers(ThreadId),
+    /// The clients that have this conversation open, or its parent, which comes last.
+    Family(ThreadId, ThreadId),
     /// The clients that have this terminal open.
     Terminal(crate::terminals::TerminalId),
 }
