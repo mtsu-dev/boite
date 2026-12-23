@@ -11,7 +11,7 @@ use super::{
 use crate::{
     App, asks,
     error::{Error, Result, log, refuse},
-    mochis,
+    mochis, protected,
     store::{Db, Document, Tx},
     talk,
     team::{self, far},
@@ -39,7 +39,7 @@ pub struct Change {
     /// Does not wait for the turn of the target to end by itself.
     pub now: bool,
     /// The turn it stopped, which goes on afterwards.
-    stopped: Option<TurnId>,
+    pub stopped: Option<TurnId>,
     /// Why the last turn of a subagent that is to go on was cut, once it only waits for this.
     #[serde(default)]
     resumes: Option<String>,
@@ -112,9 +112,14 @@ pub fn change(
     if running(tx, source)?.is_none_or(|turn| turn.status != TurnStatus::Running) {
         refuse!("threadId: request a model during a running turn");
     }
+    if turns::is_stopping(tx, source)? {
+        refuse!("threadId: this turn is stopping; ask again in the next one");
+    }
     for thread in [&from, &to] {
-        // One that works for another machine runs on what was chosen there.
-        if far::guest(tx, thread.id)?.is_some() {
+        // Whoever has one work, on another machine or for one answer, chose what it runs on.
+        let id = thread.id;
+        let is_theirs = far::guest(tx, id)?.is_some() || team::is_unattended(tx, id)? || protected::is_bound(tx, id)?;
+        if thread.archived || is_theirs {
             refuse!("threadId: expected an open local conversation or delegate");
         }
         let Some(turn) = running(tx, thread.id)? else { continue };
@@ -162,9 +167,15 @@ pub fn change(
     if !now {
         return Ok(ModelSet { running: runs, ..said(&to, account, pick, Applies::TurnEnd) });
     }
+    let stopping = (stopped.is_none() && turns::is_stopping(tx, target)?).then_some(true);
     advance(tx, target)?;
-    let asked = pending(tx, target)?.and_then(|change| change.card).map(|_| true);
-    Ok(ModelSet { running: runs, asked, ..said(&to, account, pick, Applies::Now) })
+    let held = pending(tx, target)?;
+    let is_on = |thread: &Thread| thread.account_id == account.id && picked(thread).model == pick.model;
+    if held.is_none() && !is_on(&tx.get(target)?) {
+        refuse!("model: the switch could not apply; boite thread model --thread <id> shows the current model");
+    }
+    let asked = held.and_then(|change| change.card).map(|_| true);
+    Ok(ModelSet { running: runs, asked, stopping, ..said(&to, account, pick, Applies::Now) })
 }
 
 /// A turn starts in a conversation: what was to change before it comes too late.
@@ -263,8 +274,10 @@ fn advance(tx: &mut Tx, target: ThreadId) -> Result<bool> {
         change.approved = true;
     }
     match turn {
-        // Somebody else said something that runs first.
-        Some(turn) if turn.status == TurnStatus::Queued => Some(change).put(tx, target).map(|()| false),
+        // Somebody else said something that runs first, or already stops it: it is theirs to have it go on.
+        Some(turn) if turn.status == TurnStatus::Queued || turns::is_stopping(tx, target)? => {
+            Some(change).put(tx, target).map(|()| false)
+        }
         Some(turn) => {
             change.stopped = Some(turn.id);
             Some(change).put(tx, target)?;

@@ -6,6 +6,7 @@ use crate::{
     error::Result,
     providers::{AuthKind, models},
     store::Tx,
+    turns,
 };
 use api::{QuestionId, accounts::Account, agent::Pick, providers::Model, questions::QuestionOption, threads::Thread};
 use std::time::Duration;
@@ -42,6 +43,7 @@ pub fn draw(
     let (place, when) = (
         if from.id == to.id { "this conversation".into() } else { format!("\"{}\" ({})", to.title, to.id) },
         match (change.now, runs) {
+            (true, true) if turns::is_stopping(tx, to.id)? => "once its stopping turn ends",
             (true, true) => "now, stopping its running turn and continuing it on the new model",
             (true, false) => "now",
             _ => "from the next turn",
@@ -67,6 +69,9 @@ pub fn draw(
         let (old, new) = (label(&to.provider_id, &before), label(&account.provider_id, pick));
         format!("Switch {place} from {old} to {new}{on} {when}?")
     };
+    if change.stopped.is_some() {
+        text.push_str(" Its turn already stopped for this switch and goes on once you answer.");
+    }
     if moves {
         text.push_str(
             " A new session starts on that account with context from this conversation, and its usage counts there.",
@@ -88,7 +93,7 @@ pub fn draw(
     };
     let mut options = vec![option("refuse", "Keep current settings", None), option("once", "Approve once", None)];
     if (from.id == to.id || to.parent_thread_id == Some(from.id)) && !warm && !slower && !moves {
-        let about = "Only for this agent and target, until you pick again.";
+        let about = "Only for this agent and target, until you pick again or Boite restarts.";
         options.push(option("allow", "Allow future model and effort changes", Some(about)));
     }
     asks::draw(tx, from.id, Draw { text, options, model_switch: Some(true), ..Draw::default() })

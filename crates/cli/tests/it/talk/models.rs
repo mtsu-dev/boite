@@ -10,6 +10,7 @@ use api::{
     providers::{SetEnabled, SetEnabledParams},
     questions::{Asked, Question},
     talk, team,
+    threads::Archive,
     turns::{Finished, Started, Turn, TurnStatus},
 };
 use serde_json::json;
@@ -96,7 +97,12 @@ async fn a_switch_at_once_leaves_a_subagent_at_rest_where_it_is() {
     core.hear::<Finished>(|event| event.0.thread_id == id).await;
     let told = said(&mut core, id, &commands(["thread model lister/large --now"])).await;
     holds(&told, &["now: expected a direct delegate of this thread as the target"]);
-    let card = at_once(&mut core, id, &format!("thread model lister/large --thread {child} --now")).await;
+    // One that is done is put away. Its owner has it stay.
+    let wanted = format!("thread model lister/large --thread {child} --now");
+    let told = said(&mut core, id, &commands([&wanted])).await;
+    holds(&told, &["threadId: expected an open local conversation or delegate"]);
+    core.ask::<Archive>(json!({ "threadId": child, "archived": false })).await;
+    let card = at_once(&mut core, id, &wanted).await;
     holds(&card.text, &[" to lister/large (default effort) now?"]);
     let before = last(&folder, child).id;
     decide(&core, &card, "once").await;
