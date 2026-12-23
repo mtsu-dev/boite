@@ -233,6 +233,8 @@ describe('bun run dev:instance', () => {
     const state = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
     await instance(box, 'stop');
     // The core crashed, its core.json stayed, and its pid and the shell's went to two unrelated processes.
+    // macOS says when a process began to the second, and the Rust core comes and goes within one.
+    if (process.platform === 'darwin') await Bun.sleep(1000);
     const reused = [0, 1].map(() => Bun.spawn([process.execPath, '-e', 'setInterval(() => {}, 1000)'], { stdout: 'ignore', stderr: 'ignore', windowsHide: true }));
     spawned.push(...reused);
     const core = JSON.parse(readFileSync(join(box.devDir, 'core.json'), 'utf8')) as Record<string, unknown>;
