@@ -296,6 +296,8 @@ says what and how many.
 - Nothing starts by itself. A turn, a workflow or a round of a council that ran there is stopped here, a goal or a
   loop is paused, the routines of a mochi are off, and so are the MCP servers and the ways of outside agents to a
   mochi, queued prompts wait for a person, and a letter that was on its way has expired.
+- What both have on the disk is left to the old one, unless `--take-identity` says that it is gone: the mochis are
+  paused, since two nights would write the same memory, and the projects keep the worktrees of archived conversations.
 - What opens the machine to others, shares something or updates what both have
   stays off (`HELD`), and the log names it. The folder of a person's rules comes
   in at work, but writes no link into the profiles of the agents, and pulls

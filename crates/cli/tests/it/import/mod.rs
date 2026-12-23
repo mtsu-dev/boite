@@ -302,6 +302,9 @@ async fn a_mochi_comes_in_with_its_conversation_and_its_routines_wait() {
     assert_eq!((shown.sessions.len(), shown.sessions[0].thread_id), (1, own));
     let is_unread = |thread: &Thread| thread.id == unread;
     assert!(!core.threads().await.iter().any(is_unread), "a mochi that cannot be read stays there whole");
+    assert!(shown.limits.paused, "no night of one starts here: the old Boite has them, in the same folders");
+    let [project] = &core.call::<projects::List>(Empty {}).await[..] else { panic!("one project came in") };
+    assert_eq!(project.auto_remove_worktrees, Some(false), "both have the same worktrees");
     let ink = shown.routines.iter().find(|routine| routine.name == "Ink").expect("its routine");
     assert_eq!((ink.enabled, ink.next_at), (false, None), "the old Boite may still run it");
     let bot = &shown.remote_accesses[0];
