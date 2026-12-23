@@ -27,3 +27,10 @@ export function rustJournal(store = readFileSync(join(root, 'crates/core/src/sto
   if (!steps) throw new Error('crates/core/src/store/mod.rs: expected `const STEPS: &[&str] = &[...];`');
   return 1000 + steps.split('include_str!(').length - 1;
 }
+
+/** How the Rust core talks to the process its agents run in, which a server bundle says of itself. */
+export function hostProtocol(frame = readFileSync(join(root, 'crates/host/src/frame.rs'), 'utf8')): number {
+  const version = /^pub const VERSION: u32 = (\d+);$/m.exec(frame)?.[1];
+  if (!version) throw new Error('crates/host/src/frame.rs: expected `pub const VERSION: u32 = <number>;`');
+  return Number(version);
+}
