@@ -58,7 +58,7 @@ impl Screen {
 }
 
 /// Starts a child in a terminal of its own.
-pub fn open(command: Command, size: Size, memory: Option<u64>) -> io::Result<Started> {
+pub fn open(command: Command, size: Size) -> io::Result<Started> {
     let (typed, input) = pipe()?;
     let (output, shown) = pipe()?;
     let mut console: HPCON = 0;
@@ -69,7 +69,6 @@ pub fn open(command: Command, size: Size, memory: Option<u64>) -> io::Result<Sta
     let screen = Screen(Arc::new(Mutex::new(Some(console))));
     let started = start(command.as_std(), console).and_then(|(pid, process)| {
         let group = Group::new()?;
-        group.limit(memory);
         group.take(process.as_raw_handle())?;
         Ok((pid, process, group))
     });

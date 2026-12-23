@@ -3,9 +3,12 @@
 use super::events::{CREATED, LOST, MOVED, REMOVED, RENAMED, Stream, WRITTEN};
 use crate::os::{Enters, came::add};
 use std::{
+    fs::{self, Metadata},
     io,
+    os::unix::fs::MetadataExt,
     path::Path,
     sync::mpsc::{Receiver, channel},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
@@ -48,10 +51,22 @@ impl Tree {
     /// The system watches a folder with all in it, however many there are.
     pub fn open(root: &Path, enters: Enters, _most: usize) -> io::Result<Self> {
         let (tell, heard) = unbounded_channel();
-        let at = root.to_path_buf();
+        let (at, since) = (root.to_path_buf(), SystemTime::now());
+        // The system tells late, so of what was done before anybody asked too. That is over for whoever asks now.
+        let is_old = move |path: &Path, what: u32| {
+            let changed = |file: &Metadata| UNIX_EPOCH + Duration::new(file.ctime() as u64, file.ctime_nsec() as u32);
+            fs::symlink_metadata(path).is_ok_and(|file| match file.created() {
+                // What is written into a folder changes the folder too, which is no newer for it.
+                Ok(made) if file.is_dir() && what & RENAMED == 0 => made < since,
+                _ => changed(&file) < since,
+            })
+        };
         let hear = move |told: Vec<(String, u32)>| {
             let mut found = vec![];
             for (path, what) in told {
+                if what & (LOST | MOVED) == 0 && is_old(&at.join(&path), what) {
+                    continue;
+                }
                 if what & (LOST | MOVED) != 0 {
                     let moved = || io::Error::from(io::ErrorKind::NotFound);
                     let lost = || io::Error::other("too many changes at once");

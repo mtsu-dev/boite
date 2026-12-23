@@ -6,6 +6,7 @@ pub mod experiments;
 pub mod there;
 
 use crate::{
+    bounds,
     error::{Error, Result, refuse},
     gateway,
     policy::{self, Rules},
@@ -146,7 +147,11 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
         gateway::changed(tx, before.subscription_proxy.as_ref(), settings.subscription_proxy.as_ref())?;
     }
     tx.emit(&Updated(settings.clone()));
-    tx.then(|app| app.reach.asked.notify_one());
+    let wanted = settings.clone();
+    tx.then(move |app| {
+        app.reach.asked.notify_one();
+        bounds::chosen(app, &wanted);
+    });
     asked::changed(tx)?;
     there::changed(tx, before, settings)?;
     threads::tidy(tx)?;

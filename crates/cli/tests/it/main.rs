@@ -10,6 +10,7 @@ mod acp;
 mod activity;
 mod artifacts;
 mod attachments;
+mod bounds;
 mod brain;
 mod browser;
 mod claude;

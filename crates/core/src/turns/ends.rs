@@ -11,7 +11,7 @@ use crate::{
     accounts::{set_status, signed_out},
     agent,
     artifacts::answers,
-    asks, background, checkpoints,
+    asks, background, bounds, checkpoints,
     error::Result,
     gateway, goals, logs, messages, mochis, moves, pulls, push, secrets,
     store::Tx,
@@ -159,6 +159,7 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         }
     })?;
     titles::consider(tx, thread)?;
+    bounds::rested(tx, thread, turn.id);
     // Before the next one starts, on what was chosen for it. A turn that only changed its model is not over for anybody.
     if agent::rested(tx, &turn)? {
         return Ok(());

@@ -13,12 +13,12 @@ use crate::{
 use api::{
     Audience, ThreadId, Time,
     resources::{
-        AgentUsage, Bytes, KillTree, KillTreeAnswer, List, Machine, MachineMemory, MachineSnapshot, Memory,
-        MemoryStatus, ProcessRecord, Processor, Snapshot, ThreadResources, Usage, Volume,
+        AgentGpu, AgentUsage, Bytes, KillTree, KillTreeAnswer, List, Machine, MachineGpu, MachineMemory,
+        MachineSnapshot, Memory, MemoryStatus, ProcessRecord, Processor, Snapshot, ThreadResources, Usage, Volume,
     },
     threads::{Load, LoadChanged, Thread},
 };
-use host::{ChildId, Measure, Process, machine};
+use host::{ChildId, METERS, Measure, Process, Traffic, machine};
 use std::{
     cmp::Reverse, collections::HashMap, env::consts::OS, mem::replace, thread::available_parallelism, time::Duration,
 };
@@ -37,10 +37,14 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Machine, _>(|ctx, _| snapshot(ctx.app));
     routes.call::<Memory, _>(|ctx, _| memory(ctx.app));
     routes.call::<KillTree, _>(|Ctx { app, .. }, asked| async move {
-        let agent = measured(app, false).await?.into_iter().find(|agent| agent.thread.id == asked.thread_id);
-        // The turn it works on ends with it, as when an agent ends by itself.
-        agent.as_ref().inspect(|agent| app.host.kill(agent.measure.child, Duration::ZERO));
-        Ok(KillTreeAnswer { killed: agent.map_or(0, |agent| agent.measure.load.processes) })
+        let Some(run) = app.read(|view| view.find::<Run>(asked.thread_id))? else {
+            return Ok(KillTreeAnswer { killed: 0 });
+        };
+        let measures = app.host.measure(vec![]).await;
+        // One that is only starting is not measured yet. The turn it works on ends with it, as when it ends by itself.
+        app.host.kill(run.child, Duration::ZERO);
+        let killed = measures.iter().find(|measure| measure.child == run.child).map_or(1, |it| it.load.processes);
+        Ok(KillTreeAnswer { killed })
     });
 }
 
@@ -51,14 +55,15 @@ struct Agent {
     measure: Measure,
 }
 
-/// Every agent there is, the busiest first, with the processes `inside` of it or without.
-async fn measured(app: &'static App, inside: bool) -> Result<Vec<Agent>> {
-    let inside = match inside {
-        true => app.read(|view| view.rows::<Run>("", []))?.into_iter().map(|run| run.child).collect(),
-        false => vec![],
-    };
-    let mut measures: HashMap<_, _> =
-        app.host.measure(inside).await.into_iter().map(|measure| (measure.child, measure)).collect();
+/// Every agent there is with its processes, the busiest first.
+async fn everything(app: &'static App) -> Result<Vec<Agent>> {
+    let runs = app.read(|view| view.rows::<Run>("", []))?;
+    agents(app, app.host.measure(runs.into_iter().map(|run| run.child).collect()).await)
+}
+
+/// The agents that were measured, the busiest first.
+fn agents(app: &'static App, measures: Vec<Measure>) -> Result<Vec<Agent>> {
+    let mut measures: HashMap<_, _> = measures.into_iter().map(|measure| (measure.child, measure)).collect();
     let mut agents = app.read(|view| {
         let mut agents = vec![];
         for run in view.rows::<Run>("", [])? {
@@ -157,7 +162,7 @@ async fn list(app: &'static App) -> Result<Vec<ThreadResources>> {
         live: live(app, thread.id, program, &measure),
         load: shown(measure.load),
     };
-    Ok(measured(app, true).await?.into_iter().map(row).collect())
+    Ok(everything(app).await?.into_iter().map(row).collect())
 }
 
 /// The processes of an agent, the last that started first. Of one whose system says nothing, itself.
@@ -180,19 +185,40 @@ async fn usage(app: &'static App) -> Result<Snapshot> {
         project_id: thread.project_id,
         parent_thread_id: thread.parent_thread_id,
         load: shown(measure.load),
-        disk: Bytes::default(),
-        network: Bytes::default(),
+        disk: bytes(measure.disk, METERS[0], "What its processes moved on the disks since somebody looks."),
+        network: bytes(measure.network, METERS[1], "What went through its TCP connections since somebody looks."),
     };
-    Ok(Snapshot { sampled_at: Time::now(), agents: measured(app, false).await?.into_iter().map(row).collect() })
+    Ok(Snapshot {
+        sampled_at: Time::now(),
+        agents: agents(app, app.host.watch().await)?.into_iter().map(row).collect(),
+    })
 }
 
-async fn agent_bytes(app: &'static App) -> Result<u64> {
-    Ok(measured(app, false).await?.iter().map(|agent| agent.measure.load.memory).sum())
+fn bytes(seen: Option<Traffic>, source: &str, note: &str) -> Bytes {
+    let Some(seen) = seen else {
+        let [coverage, source] = ["unavailable"; 2].map(Into::into);
+        return Bytes { coverage, source, note: "Nothing of this machine counts it.".into(), ..Bytes::default() };
+    };
+    Bytes {
+        read_bytes: Some(seen.read),
+        write_bytes: Some(seen.wrote),
+        read_bytes_per_second: seen.pace.map(|[read, _]| read),
+        write_bytes_per_second: seen.pace.map(|[_, wrote]| wrote),
+        sampled_at: Some(Time::now()),
+        since: Some(Time(seen.since.cast_signed())),
+        // One that ended between two looks did more than was seen.
+        coverage: "partial".into(),
+        source: source.into(),
+        note: note.into(),
+    }
 }
 
 async fn snapshot(app: &'static App) -> Result<MachineSnapshot> {
     let before = machine::times();
-    sleep(GLANCE).await;
+    let agents = everything(app).await?;
+    let inside = |agent: &Agent| agent.measure.inside.iter().map(|process| process.pid).collect::<Vec<_>>();
+    let processes = agents.iter().flat_map(inside).collect::<Vec<_>>();
+    let (gpus, ()) = tokio::join!(machine::gpus(&processes), sleep(GLANCE));
     let percent = before.zip(machine::times()).and_then(|(before, now)| {
         let (idle, total) = (now.idle.saturating_sub(before.idle), now.total.saturating_sub(before.total));
         (total > 0).then(|| (1000.0 * (1.0 - idle as f64 / total as f64)).round().max(0.0) / 10.0)
@@ -212,16 +238,25 @@ async fn snapshot(app: &'static App) -> Result<MachineSnapshot> {
         memory: MachineMemory {
             total_bytes: memory.map_or(0, |memory| memory.total),
             available_bytes: memory.and_then(|memory| memory.available),
-            agent_bytes: agent_bytes(app).await?,
+            agent_bytes: agents.iter().map(|agent| agent.measure.load.memory).sum(),
         },
-        gpus: None,
-        agent_gpu: None,
+        agent_gpu: gpus.as_ref().and_then(|gpus| gpus.shares.as_ref()).map(|shares| {
+            let share =
+                |agent: &Agent| inside(agent).iter().filter_map(|pid| shares.get(pid)).copied().fold(0.0, f64::max);
+            agents.iter().map(|agent| AgentGpu { thread_id: agent.thread.id, percent: share(agent) }).collect()
+        }),
+        gpus: gpus.map(|gpus| gpus.cards.into_iter().map(gpu).collect()),
         volumes: disks.map(|disk| Volume { name: disk.name, total_bytes: disk.total, free_bytes: disk.free }).collect(),
     })
 }
 
+fn gpu(card: machine::Gpu) -> MachineGpu {
+    let machine::Gpu { name, percent, used, total } = card;
+    MachineGpu { name, percent, memory_used_bytes: used, memory_total_bytes: total }
+}
+
 async fn memory(app: &'static App) -> Result<MemoryStatus> {
-    let agents = measured(app, false).await?;
+    let agents = agents(app, app.host.measure(vec![]).await)?;
     let used = agents.iter().map(|agent| agent.measure.load.memory);
     let (limits, available_bytes) = memory::now(&app.read(|view| settings(view))?);
     let state = memory::state(&limits, used.clone(), available_bytes);

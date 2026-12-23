@@ -5,9 +5,9 @@
 //! agent is told why. An agent itself is never ended.
 //!
 //! This is a look at a time, not a wall. What fills the memory faster than the next look comes is not stopped here:
-//! only Windows holds a conversation to its limit by itself (see [`Spec::memory`](host::Spec::memory)). Nothing is
-//! protected on a system that does not say what a process uses, and what runs on after a turn is looked at only while
-//! some other turn works.
+//! only Windows refuses it more by itself, at the [walls]. Nothing is protected on
+//! a system that does not say what a process uses, and what runs on after a turn is looked at only while some other
+//! turn works.
 
 use crate::{
     App,
@@ -16,7 +16,7 @@ use crate::{
 };
 use agents::{Command, Prompt};
 use api::{
-    Time,
+    ThreadId, Time,
     resources::{MemoryLimits, MemoryState},
     settings::Settings,
     trace::{Limit, MemoryEvent, MemoryNews},
@@ -57,9 +57,13 @@ pub fn now(settings: &Settings) -> (MemoryLimits, Option<u64>) {
     (limits(settings, machine.map_or(0, |memory| memory.total / MB)), machine.and_then(|memory| memory.available))
 }
 
-/// The most memory one conversation may use, for the systems that hold it to that themselves.
-pub fn quota(settings: &Settings) -> Option<u64> {
-    Some(now(settings).0.thread_memory_cap_mb * MB).filter(|most| *most > 0)
+/// Where a system that can refuses more memory to one conversation, and to all of them. A tenth further than where the
+/// guard acts, which can tell why and picks what is ended.
+pub fn walls(settings: &Settings) -> [Option<u64>; 2] {
+    let (limits, _) = now(settings);
+    let whole = machine::memory().map_or(0, |memory| memory.total);
+    let wall = |megabytes: u64| Some(megabytes * MB / 10 * 11).filter(|most| *most > 0);
+    [wall(limits.thread_memory_cap_mb), wall(limits.budget_mb).map(|most| most.min(whole / 10 * 9))]
 }
 
 /// A limit that was passed, in bytes, and the agent that has to give something back.
@@ -171,15 +175,7 @@ impl Guard {
             return;
         }
         self.critical = is_over;
-        app.hub.lock().emit(&MemoryEvent {
-            thread_id: None,
-            pid: None,
-            exe: None,
-            bytes: None,
-            state,
-            at: Time::now(),
-            what: MemoryNews::Pressure,
-        });
+        app.hub.lock().emit(&event(None, state, MemoryNews::Pressure));
     }
 }
 
@@ -190,30 +186,53 @@ fn told(app: &'static App, run: &Run, process: &Process, excess: Excess) -> Resu
         Limit::Budget => "the agents used more than their share of the memory together",
         Limit::Machine => "this machine had less memory left than it keeps free",
     };
-    let thread = run.thread;
     let name = process.program.rsplit(['/', '\\']).next().unwrap_or_default();
     let fact = format!(
-        "stopped {name} (process {}, {} MB): {why} ({} MB)",
+        "Boite stopped {name} (process {}, {} MB): {why} ({} MB)",
         process.pid,
         process.memory / MB,
         excess.bytes / MB
     );
-    log!("{thread}: {fact}");
-    app.write(|tx| {
-        tx.emit(&MemoryEvent {
-            thread_id: Some(thread),
+    let what = MemoryNews::Killed { reason: excess.limit, limit_bytes: excess.bytes };
+    tell_both(
+        app,
+        run,
+        &fact,
+        MemoryEvent {
             pid: Some(process.pid),
             exe: Some(process.program.clone()),
             bytes: Some(process.memory),
-            state: MemoryState::Critical,
-            at: tx.now,
-            what: MemoryNews::Killed { reason: excess.limit, limit_bytes: excess.bytes },
-        });
+            ..event(Some(run.thread), MemoryState::Critical, what)
+        },
+    )
+}
+
+/// The system refused memory to what an agent runs, at one of the [walls].
+pub fn refused(app: &'static App, thread: ThreadId, all: bool) -> Result<()> {
+    let (what, who) = if all {
+        (MemoryNews::Budget, "the agents reached the memory they may use together")
+    } else {
+        (MemoryNews::ThreadCap, "this conversation reached the memory it may use")
+    };
+    let Some(run) = app.read(|view| view.find::<Run>(thread))? else { return Ok(()) };
+    let event = event(Some(thread), MemoryState::Critical, what);
+    tell_both(app, &run, &format!("Memory was refused to a program of yours: {who}"), event)
+}
+
+fn event(thread_id: Option<ThreadId>, state: MemoryState, what: MemoryNews) -> MemoryEvent {
+    MemoryEvent { thread_id, pid: None, exe: None, bytes: None, state, at: Time::now(), what }
+}
+
+fn tell_both(app: &'static App, run: &Run, fact: &str, event: MemoryEvent) -> Result<()> {
+    let thread = run.thread;
+    log!("{thread}: {fact}");
+    app.write(|tx| {
+        tx.emit(&event);
         let works = tx.find::<Run>(thread)?.is_some_and(|now| now.child == run.child && now.turn.is_some());
         if works {
             let text = format!(
-                "[Boite memory guard] Boite {fact}. Do not run it again as it was: ask it for less at a time, for \
-                 example `cargo build -j 2`, close the servers you started, and run one heavy job at a time."
+                "[Boite memory guard] {fact}. Do not run it again as it was: ask it for less at a time, for example \
+                 `cargo build -j 2`, close the servers you started, and run one heavy job at a time."
             );
             tell(tx, thread, &Command::Steer(Prompt { text, attachments: vec![], added: None }))?;
         }
@@ -260,7 +279,7 @@ mod tests {
     #[test]
     fn an_agent_is_never_what_is_ended() {
         let process = |pid, since, mb| Process { pid, since, memory: mb * MB, ..Process::default() };
-        let agent = |inside| Measure { child: 1, pid: 10, since: 50_000, load: host::Load::default(), inside };
+        let agent = |inside| Measure { child: 1, pid: 10, since: 50_000, inside, ..Measure::default() };
         let over = |limit| Excess { child: 1, limit, bytes: 800 * MB };
         // Its launcher, then the real one, then a build and what that started.
         let busy = agent(vec![

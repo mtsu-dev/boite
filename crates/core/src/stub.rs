@@ -8,8 +8,7 @@
 //! - `threads.agentShape`, `journal.inspect`: tools for whoever repairs Boite, and `boite journal-check` with them.
 //! - `announcements.translate`: the news stay in the language they were written in.
 //!
-//! `thread.memory`, `process.muted` and `process.focusPushed` are never told: nothing here stops, mutes or moves the
-//! programs of an agent. Neither is `hooks.changed`: each agent runs its hooks by itself, and says nothing of a run.
+//! `hooks.changed` is never told: each agent runs its hooks by itself, and says nothing of a run.
 
 use crate::error::{Error, Result, log};
 use serde_json::value::RawValue;

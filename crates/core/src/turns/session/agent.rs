@@ -4,10 +4,9 @@ use super::{OPENING, due::PATIENCE, is_waiting, retell, wanted};
 use crate::{
     App, agent, attachments, background, drafts,
     error::{Error, Result},
-    memory, moves, processes,
+    moves, processes,
     providers::updates,
     secrets::mask::Mask,
-    settings::settings,
     store::Tx,
     token,
     turns::{
@@ -88,7 +87,7 @@ impl Agent {
                 args: launch.args,
                 env: agent::env(app, thread, &token, [launch.env, env.clone()].concat())?,
                 cwd: session.cwd.clone(),
-                memory: memory::quota(&settings(tx)?),
+                agent: Some(thread.to_string()),
                 ..Spec::default()
             };
             let codec_now = codec.save();

@@ -69,8 +69,8 @@ pub struct AgentUsage {
     pub network: Bytes,
 }
 
-/// What an agent read and wrote. Nothing here measures it yet, which is what the default says.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// What an agent read and wrote since somebody began to look, as far as the system counts it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bytes {
     pub read_bytes: Option<u64>,
@@ -84,22 +84,6 @@ pub struct Bytes {
     pub note: String,
 }
 
-impl Default for Bytes {
-    fn default() -> Self {
-        Self {
-            read_bytes: None,
-            write_bytes: None,
-            read_bytes_per_second: None,
-            write_bytes_per_second: None,
-            sampled_at: None,
-            since: None,
-            coverage: "unavailable".into(),
-            source: "unavailable".into(),
-            note: "This core does not measure it.".into(),
-        }
-    }
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MachineSnapshot {
@@ -109,10 +93,27 @@ pub struct MachineSnapshot {
     pub os_label: Option<String>,
     pub cpu: Processor,
     pub memory: MachineMemory,
-    /// Null: this core has no reader for them.
-    pub gpus: Option<Empty>,
-    pub agent_gpu: Option<Empty>,
+    /// Null where nothing reads them.
+    pub gpus: Option<Vec<MachineGpu>>,
+    /// How much of the busiest part of a card each agent takes, where the system says.
+    pub agent_gpu: Option<Vec<AgentGpu>>,
     pub volumes: Vec<Volume>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MachineGpu {
+    pub name: String,
+    pub percent: Option<f64>,
+    pub memory_used_bytes: Option<u64>,
+    pub memory_total_bytes: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentGpu {
+    pub thread_id: ThreadId,
+    pub percent: f64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

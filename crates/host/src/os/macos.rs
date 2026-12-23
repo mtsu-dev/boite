@@ -12,11 +12,22 @@ pub use processes::*;
 
 use std::{future::pending, io};
 
+/// What counts the bytes of the disks and of the network for an agent, in the words of the contract.
+pub const METERS: [&str; 2] = ["macos-rusage", "unavailable"];
+
 /// What holds the machine back from its sleep, the first that is allowed to.
 pub const AWAKE: &[&[&str]] = &[&["caffeinate", "-i"]];
 
+/// Nothing here ends a process with the one that started it.
+pub fn apart() -> Option<std::process::Command> {
+    None
+}
+
 /// The system does that well by itself.
 pub fn share_memory() {}
+
+/// What a machine that names no language is taken for. This system has no `C.UTF-8` before its version 26.
+pub const LANGUAGE: &str = "en_US.UTF-8";
 
 pub const BROWSERS: &[&str] = &[
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",

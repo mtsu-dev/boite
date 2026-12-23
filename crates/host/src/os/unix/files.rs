@@ -100,6 +100,11 @@ pub fn path_of(bytes: &[u8]) -> PathBuf {
     OsStr::from_bytes(bytes).into()
 }
 
+/// A path as paths are compared. Two that differ in their capitals may be two files here.
+pub fn compared(path: &str) -> String {
+    path.into()
+}
+
 /// Only on Windows does a process keep the folder it works in from being removed.
 pub fn is_held(_error: &io::Error) -> bool {
     false
@@ -123,4 +128,19 @@ pub fn disk(name: String) -> Option<Disk> {
     let found = rustix::fs::statvfs(&name).ok()?;
     let disk = Disk { total: found.f_blocks * found.f_frsize, free: found.f_bavail * found.f_frsize, name };
     (disk.total > 0).then_some(disk)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::remove_folder;
+
+    #[test]
+    fn a_folder_nobody_may_read_goes_too() {
+        let folder = std::env::temp_dir().join(format!("boite-closed-{}", std::process::id()));
+        fs::create_dir_all(folder.join("inside/more")).unwrap();
+        fs::set_permissions(folder.join("inside"), fs::Permissions::from_mode(0o000)).unwrap();
+        remove_folder(&folder).unwrap();
+        assert!(!folder.exists());
+    }
 }

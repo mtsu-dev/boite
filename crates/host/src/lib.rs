@@ -27,13 +27,15 @@ pub mod windows;
 
 pub use client::{Child, Host, Output};
 pub use command::{Captured, Finished, capture, command, locate, locate_program, run};
-pub use frame::{ChildId, Ended, Exit, Load, Measure, Process, Size, Spec, Status, VERSION as PROTOCOL};
+pub use frame::{
+    Bounds, ChildId, Ended, Exit, Load, Measure, News, Process, Size, Spec, Status, Traffic, VERSION as PROTOCOL,
+};
 /// What `BROWSER` is set to for an agent whose links Boite shows itself: it takes one, and opens nothing.
 pub use os::NO_BROWSER;
 pub use os::{
-    Awake, Changes, Driven, FOLLOWS, Firewall, Tree, browsers, can_write, chat_apps, conpty, dial, drive, graphics,
-    hold, identity, is_at, link_file, link_folder, make_program, path_of, private_file, private_folder, real, room,
-    share_memory, shell, start_key, trade, turn_into,
+    Awake, Changes, Driven, FOLLOWS, Firewall, METERS, Tree, browsers, can_write, chat_apps, compared, conpty, dial,
+    drive, graphics, hold, identity, is_at, link_file, link_folder, make_program, path_of, private_file,
+    private_folder, real, room, share_memory, shell, start_key, told_to_end, trade, turn_into,
 };
 pub use removal::remove_folder;
 pub use server::AHEAD;

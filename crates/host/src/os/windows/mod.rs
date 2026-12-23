@@ -5,10 +5,13 @@ mod changes;
 pub mod desktop;
 mod files;
 mod firewall;
+mod gpus;
 mod group;
+mod keeper;
 pub mod machine;
 mod processes;
 mod screen;
+mod sound;
 mod tree;
 pub mod view;
 
@@ -16,7 +19,8 @@ pub use awake::Awake;
 pub use changes::Changes;
 pub use files::{hold, identity, is_at, is_held, open_up, real};
 pub use firewall::Firewall;
-pub use group::{Group, Orphans, Table};
+pub use group::{Group, METERS, Orphans, Table, traffic};
+pub use keeper::Keeper;
 pub use machine::room;
 pub use processes::{FOLLOWS, end_process};
 pub use screen::{Screen, conpty, open};
@@ -40,6 +44,7 @@ use std::{
 use tokio::{
     net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions},
     process::Command,
+    signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_shutdown},
 };
 use windows_sys::Win32::{
     Foundation::{ERROR_PRIVILEGE_NOT_HELD, HANDLE_FLAG_INHERIT, LocalFree, MAX_PATH, SetHandleInformation},
@@ -92,6 +97,25 @@ pub fn private_file(path: &Path) -> io::Result<fs::File> {
 /// A path as another program wrote it: programs that write bytes write UTF-8.
 pub fn path_of(bytes: &[u8]) -> PathBuf {
     String::from_utf8_lossy(bytes).into_owned().into()
+}
+
+/// A path as paths are compared.
+pub fn compared(path: &str) -> String {
+    path.to_lowercase()
+}
+
+/// Waits until this process is asked to end. Whether that is the wish of a person, at its console or by closing it, and
+/// not of the machine, which goes off.
+pub async fn told_to_end() -> bool {
+    let heard = "a console can be heard";
+    let (mut machine, mut console) = (ctrl_shutdown().expect(heard), ctrl_close().expect(heard));
+    let (mut key, mut other) = (ctrl_c().expect(heard), ctrl_break().expect(heard));
+    tokio::select! {
+        _ = machine.recv() => false,
+        _ = console.recv() => true,
+        _ = key.recv() => true,
+        _ = other.recv() => true,
+    }
 }
 
 /// A folder that is another one, elsewhere: a junction, for a link takes rights that few people have.
@@ -200,7 +224,7 @@ pub fn drive(mut command: Command) -> io::Result<Driven> {
     let ((to, orders), (from, answers)) = (inherited()?, inherited()?);
     let (reads, writes) = (orders.as_raw_handle() as usize, answers.as_raw_handle() as usize);
     command.arg(format!("--remote-debugging-io-pipes={reads},{writes}"));
-    let (child, group) = Group::spawn(&mut command)?;
+    let (child, group) = Group::spawn(&mut command, None)?;
     Ok(Driven { child, pipe: Some((Box::new(to), Box::new(from))), group })
 }
 

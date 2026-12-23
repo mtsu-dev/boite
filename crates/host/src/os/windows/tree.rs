@@ -1,6 +1,6 @@
 //! What changes in a folder and in all that are in it.
 
-use super::checked;
+use super::{checked, is_at};
 use crate::os::{Enters, came::add};
 use std::{
     fs::{File, OpenOptions},
@@ -17,7 +17,7 @@ use std::{
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use windows_sys::Win32::{
-    Foundation::WAIT_OBJECT_0,
+    Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT},
     Storage::FileSystem::{
         FILE_ACTION_ADDED, FILE_ACTION_REMOVED, FILE_ACTION_RENAMED_NEW_NAME, FILE_ACTION_RENAMED_OLD_NAME,
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_DIR_NAME,
@@ -25,9 +25,13 @@ use windows_sys::Win32::{
     },
     System::{
         IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
-        Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects},
+        Threading::{CreateEventW, SetEvent, WaitForMultipleObjects},
     },
 };
+
+/// How often to look whether the folder is still there, in milliseconds: when it gets another name, or when one above it
+/// does, the system says nothing.
+const LOOK: u32 = 1000;
 
 /// Tells which files of a folder change, by their paths in it. A thread listens for as long as this lives.
 pub struct Tree {
@@ -70,7 +74,7 @@ impl Drop for Tree {
     }
 }
 
-fn event() -> io::Result<OwnedHandle> {
+pub(super) fn event() -> io::Result<OwnedHandle> {
     // SAFETY: what it gives is ours to close.
     unsafe {
         let event = CreateEventW(null(), 0, 0, null());
@@ -101,14 +105,23 @@ fn listen(
             checked(ReadDirectoryChangesW(handle, at, size, 1, what, std::ptr::null_mut(), &mut reading, None))?;
             let _ = began.send(());
             let either = [ready.as_raw_handle(), stop.as_raw_handle()];
-            let is_stopped = WaitForMultipleObjects(2, either.as_ptr(), 0, INFINITE) != WAIT_OBJECT_0;
-            if is_stopped {
+            let mut told = WAIT_TIMEOUT;
+            let mut is_there = true;
+            while told == WAIT_TIMEOUT && is_there {
+                told = WaitForMultipleObjects(2, either.as_ptr(), 0, LOOK);
+                is_there = is_at(folder, root);
+            }
+            let is_stopped = !matches!(told, WAIT_OBJECT_0 | WAIT_TIMEOUT);
+            if told != WAIT_OBJECT_0 {
                 CancelIoEx(handle, &reading);
             }
             let mut length = 0;
             let read = checked(GetOverlappedResult(handle, &reading, &mut length, 1));
             if is_stopped {
                 return Ok(());
+            }
+            if !is_there {
+                return Err(io::Error::other("the folder is not where it was"));
             }
             read.map(|()| length as usize)?
         };

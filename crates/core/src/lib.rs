@@ -16,6 +16,7 @@ mod asks;
 mod attachments;
 mod awake;
 mod background;
+mod bounds;
 mod brain;
 mod browser;
 mod checkpoints;
@@ -299,6 +300,7 @@ impl App {
         // Its accounts first: an agent that has one needs no other.
         let old = import.map(|import| Old::open(self, import)).transpose()?;
         providers::reload(self)?;
+        bounds::start(self)?;
         let survivors = terminals::recover(self, survivors)?;
         let survivors = desktop::recover(self, survivors)?;
         let survivors = providers::updates::recover(self, survivors)?;

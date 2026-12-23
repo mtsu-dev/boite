@@ -39,10 +39,10 @@ pub async fn look(app: &'static App, id: RoutineId) {
         let asked = app.read(|view| {
             let Some(routine) = view.find::<Routine>(id)? else { return Ok(None) };
             let mochi = view.get::<Mochi>(routine.agent_id)?;
-            Ok(routine.check.zip(Some(view.get::<Thread>(mochi.thread())?.cwd)))
+            Ok(routine.check.zip(Some(view.get::<Thread>(mochi.thread())?)))
         })?;
-        let Some((command, cwd)) = asked else { return Ok(()) };
-        let found = run(app, &command, cwd).await?;
+        let Some((command, thread)) = asked else { return Ok(()) };
+        let found = run(app, &command, thread).await?;
         app.write(|tx| routines::looked(tx, id, &found))
     };
     if let Err(error) = looked.await {
@@ -50,8 +50,9 @@ pub async fn look(app: &'static App, id: RoutineId) {
     }
 }
 
-async fn run(app: &App, command: &str, cwd: String) -> Result<Found> {
-    let mut errand = Errand::start(app, Spec { cwd, ..terminals::command(command) })?;
+async fn run(app: &App, command: &str, thread: Thread) -> Result<Found> {
+    let spec = Spec { cwd: thread.cwd, agent: Some(thread.id.to_string()), ..terminals::command(command) };
+    let mut errand = Errand::start(app, spec)?;
     let mut said = [String::new(), String::new()];
     let whole = async {
         loop {

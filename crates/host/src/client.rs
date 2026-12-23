@@ -4,7 +4,7 @@
 //! children with it, and the next child to start gets another one.
 
 use crate::{
-    frame::{self, ChildId, Exit, Measure, News, Order, Size, Spec, Status, VERSION},
+    frame::{self, Bounds, ChildId, Exit, Measure, News, Order, Size, Spec, Status, VERSION},
     os,
 };
 use anyhow::{Context, Error, Result, anyhow, bail};
@@ -23,6 +23,7 @@ use tokio::{
         mpsc::{self, error::TryRecvError},
         oneshot,
     },
+    task::spawn_blocking,
     time::{sleep, timeout},
 };
 
@@ -50,6 +51,10 @@ struct Hearers {
     children: HashMap<ChildId, mpsc::UnboundedSender<Output>>,
     /// Who asked for a measure, in the order they did.
     measures: VecDeque<oneshot::Sender<Vec<Measure>>>,
+    /// Who hears what is about no child in particular.
+    notes: Option<mpsc::UnboundedSender<News>>,
+    /// What every host is told first.
+    bounds: Bounds,
 }
 
 /// What a child says. The last thing is always how it ended.
@@ -117,15 +122,43 @@ impl Host {
     /// What each child that runs uses, with everything it started, and the processes of those `inside`. Empty when the
     /// host is away.
     pub async fn measure(&self, inside: Vec<ChildId>) -> Vec<Measure> {
+        self.look(inside, false).await
+    }
+
+    /// The same with what they move on the disks and over the network, of which only what passes between two of these
+    /// is known. It costs more than the rest together.
+    pub async fn watch(&self) -> Vec<Measure> {
+        self.look(vec![], true).await
+    }
+
+    async fn look(&self, inside: Vec<ChildId>, traffic: bool) -> Vec<Measure> {
         let (asks, measured) = oneshot::channel();
         {
             // Held while the order leaves, for the answers come in the order of the questions.
             let mut hearers = self.children.lock();
-            if self.orders.send((Order::Measure { inside }, Bytes::new())).is_ok() {
+            if self.orders.send((Order::Measure { inside, traffic }, Bytes::new())).is_ok() {
                 hearers.measures.push_back(asks);
             }
         }
         measured.await.unwrap_or_default()
+    }
+
+    /// Holds the children that are agents to this, those of a later host too.
+    pub fn bound(&self, bounds: Bounds) {
+        self.children.lock().bounds = bounds;
+        let _ = self.orders.send((Order::Bound(bounds), Bytes::new()));
+    }
+
+    /// Ends what an agent left running with nobody above it, where the system tells.
+    pub fn tidy(&self, child: ChildId) {
+        let _ = self.orders.send((Order::Tidy { child }, Bytes::new()));
+    }
+
+    /// What came of those bounds, from now on.
+    pub fn notes(&self) -> mpsc::UnboundedReceiver<News> {
+        let (tell, notes) = mpsc::unbounded_channel();
+        self.children.lock().notes = Some(tell);
+        notes
     }
 
     /// Ends a child and everything it started: politely, then by force after `grace`.
@@ -192,6 +225,11 @@ impl Children {
                 Ok(Some((News::Hello { .. }, _))) => continue,
                 Ok(None) => return anyhow!("the host ended"),
                 Err(error) => return error.context("the host cannot be understood"),
+                // What is about no child in particular.
+                Ok(Some((news, _))) => {
+                    let _ = self.lock().notes.as_ref().map(|notes| notes.send(news));
+                    continue;
+                }
             };
             if let Some(to) = self.lock().children.get(&child) {
                 let _ = to.send(output);
@@ -290,7 +328,9 @@ impl Link {
         };
         let (stream, left) = greet(&self.dir, &self.program).await?;
         // The same host on another connection may still have children nobody follows any more.
-        Ok((stream, left.into_iter().flat_map(|status| discard(status.child)).chain([order]).collect()))
+        let left = left.into_iter().flat_map(|status| discard(status.child));
+        let bounds = Order::Bound(self.children.lock().bounds);
+        Ok((stream, left.chain([(bounds, Bytes::new()), order]).collect()))
     }
 }
 
@@ -325,7 +365,9 @@ async fn hello(stream: &mut os::Stream) -> Result<(u32, Vec<Status>)> {
 
 /// Starts a host, and waits until it answers.
 async fn start(dir: &Path, program: &Path) -> Result<os::Stream> {
-    os::detached(program, dir).with_context(|| format!("could not start {}", program.display()))?;
+    let (own, folder) = (program.to_path_buf(), dir.to_path_buf());
+    let started = spawn_blocking(move || os::detached(&own, &folder)).await?;
+    started.with_context(|| format!("could not start {}", program.display()))?;
     for _ in 0..600 {
         sleep(Duration::from_millis(5)).await;
         if let Ok(stream) = os::connect(dir).await {

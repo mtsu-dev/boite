@@ -93,7 +93,7 @@ pub async fn capture(
     let program = command.as_std().get_program().to_string_lossy().into_owned();
     command.stdin(if input.is_empty() { Stdio::null() } else { Stdio::piped() });
     command.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-    let (mut child, group) = Group::spawn(&mut command).with_context(|| format!("could not run {program}"))?;
+    let (mut child, group) = Group::spawn(&mut command, None).with_context(|| format!("could not run {program}"))?;
     let mut group = Leash(Some(group));
     started();
     let (out, err) = (child.stdout.take().expect("it is piped"), child.stderr.take().expect("it is piped"));

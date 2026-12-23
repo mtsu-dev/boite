@@ -12,10 +12,10 @@ pub use family::Table;
 pub use files::*;
 pub use system::{desktop, view};
 
-use super::{Driven, Process, Started, Usage, short_name};
+use super::{Driven, Moved, Process, Started, Usage, short_name};
 use crate::{
     command::locate,
-    frame::{Exit, Size},
+    frame::{Bounds, Exit, News, Size},
 };
 use anyhow::{Context, Result};
 use family::{Family, lead};
@@ -27,7 +27,8 @@ use rustix::{
     termios::{Winsize, tcsetwinsize},
 };
 use std::{
-    env, fs, io,
+    env, fs,
+    io::{self, Write as _},
     mem::ManuallyDrop,
     os::{
         fd::{BorrowedFd, FromRawFd, OwnedFd},
@@ -40,11 +41,12 @@ use std::{
     process::{ExitStatus, Stdio},
     time::Duration,
 };
-pub use system::{Changes, FOLLOWS, Orphans, Tree, graphics, machine, share_memory, start_key};
+pub use system::{Changes, FOLLOWS, METERS, Orphans, Tree, graphics, machine, share_memory, start_key};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream, unix::pipe},
     process::{Child, Command},
+    signal::unix::{SignalKind, signal},
     task::spawn_blocking,
     time::{sleep, timeout},
 };
@@ -150,12 +152,52 @@ impl Listener {
     }
 }
 
-/// Starts the host so that nothing ends it with the core: its own session, no pipe back.
+/// Starts the host so that nothing ends it with the core: its own session, no pipe back, and out of its service. It takes
+/// the time that others need to answer.
 pub fn detached(program: &Path, dir: &Path) -> io::Result<()> {
-    let log = fs::File::create(dir.join("host.log"))?;
+    let mut log = fs::File::create(dir.join("host.log"))?;
+    if let Some(mut apart) = system::apart() {
+        let said = apart.arg(program).arg("host").arg(dir).stdin(Stdio::null()).output();
+        let why = match said {
+            Ok(said) if said.status.success() => return Ok(()),
+            Ok(said) => String::from_utf8_lossy(&said.stderr).into_owned(),
+            Err(error) => error.to_string(),
+        };
+        // It works all the same, for as long as that service does.
+        writeln!(log, "the agents end with the service of this core: {why}")?;
+    }
     let mut command = std::process::Command::new(program);
     command.arg("host").arg(dir).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
+    // A desktop starts its programs without a language, and those of an agent would print `?` for what is not English.
+    let named = |name| env::var_os(name).is_some_and(|value| !value.is_empty());
+    if !["LANG", "LC_ALL", "LC_CTYPE"].into_iter().any(named) {
+        command.env("LANG", system::LANGUAGE);
+    }
     lead(&mut command).spawn().map(drop)
+}
+
+/// Waits until this process is asked to end. Whether that is the wish of a person, at its terminal or by closing it,
+/// and not of a service, which starts it again.
+pub async fn told_to_end() -> bool {
+    let on = |kind| signal(kind).expect("signals can be heard");
+    let (mut service, mut key, mut terminal) =
+        (on(SignalKind::terminate()), on(SignalKind::interrupt()), on(SignalKind::hangup()));
+    tokio::select! {
+        _ = service.recv() => false,
+        _ = key.recv() => true,
+        _ = terminal.recv() => true,
+    }
+}
+
+/// These systems hold a program to nothing that another asks for. What takes too much memory is ended by the core.
+pub struct Keeper;
+
+impl Keeper {
+    pub fn new(_tell: impl Fn(News)) -> io::Result<Self> {
+        Ok(Self)
+    }
+
+    pub fn hold(&self, _bounds: Bounds) {}
 }
 
 /// A child and everything it started, as one thing.
@@ -166,14 +208,16 @@ pub struct Group {
 }
 
 impl Group {
-    pub fn spawn(command: &mut Command) -> io::Result<(Child, Self)> {
+    pub fn spawn(command: &mut Command, _agent: Option<(&Keeper, &str)>) -> io::Result<(Child, Self)> {
         lead(command.as_std_mut());
         let (child, family) = Family::spawn(command)?;
         Ok((child, Self { family, polite: Signal::TERM }))
     }
 
-    /// Only a job of Windows can hold a group to it. Here the core looks, and ends what takes too much.
-    pub fn limit(&self, _memory: Option<u64>) {}
+    pub fn hold(&self, _bounds: Bounds) {}
+
+    /// Only Windows says which process started another that is gone.
+    pub fn tidy(&self) {}
 
     /// Asks it to end, and ends it if it has not after `grace`.
     pub fn kill(&self, grace: Duration) {
@@ -200,6 +244,15 @@ impl Group {
     pub fn inside(&self, table: &Table) -> Vec<Process> {
         self.family.inside(table)
     }
+
+    pub fn running(&self) -> Vec<Process> {
+        self.inside(&Table::read())
+    }
+}
+
+/// What each of these groups moved. One reading of the machine serves them all.
+pub fn traffic(groups: &[&Group], table: &Table) -> Vec<Moved> {
+    system::traffic(&groups.iter().map(|group| group.family.pids(table)).collect::<Vec<_>>())
 }
 
 pub fn end_process(pid: u32) {
@@ -241,7 +294,7 @@ impl Awake {
 }
 
 /// Starts a child in a terminal of its own.
-pub fn open(mut command: Command, size: Size, _memory: Option<u64>) -> io::Result<Started> {
+pub fn open(mut command: Command, size: Size) -> io::Result<Started> {
     let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
     fcntl_setfd(&master, FdFlags::CLOEXEC)?;
     ioctl_fionbio(&master, true)?;
@@ -284,7 +337,7 @@ pub fn drive(mut command: Command) -> io::Result<Driven> {
             Ok(())
         });
     }
-    let (child, group) = Group::spawn(&mut command)?;
+    let (child, group) = Group::spawn(&mut command, None)?;
     let (to, from) = (pipe::Sender::from_owned_fd(to.into())?, pipe::Receiver::from_owned_fd(from.into())?);
     Ok(Driven { child, pipe: Some((Box::new(to), Box::new(from))), group })
 }
