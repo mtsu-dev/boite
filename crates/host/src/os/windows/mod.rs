@@ -24,7 +24,9 @@ use super::{Driven, short_name};
 use crate::{command::locate, frame::Exit};
 use anyhow::{Context, Result};
 use std::{
-    env, fs, io,
+    env,
+    ffi::OsString,
+    fs, io,
     os::windows::{io::AsRawHandle, process::CommandExt},
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
@@ -109,7 +111,15 @@ pub fn path_of(bytes: &[u8]) -> PathBuf {
 /// A folder that is another one, elsewhere: a junction, for a link takes rights that few people have.
 pub fn link_folder(from: &Path, to: &Path) -> io::Result<()> {
     let mut command = std::process::Command::new("cmd");
-    command.args(["/d", "/c", "mklink", "/J"]).arg(to).arg(from).creation_flags(CREATE_NO_WINDOW);
+    // Between quotes, or a name with an `&` would be a command of its own.
+    let quoted = |path: &Path| {
+        let mut text = OsString::from("\"");
+        text.push(path);
+        text.push("\"");
+        text
+    };
+    command.args(["/d", "/c", "mklink", "/J"]).raw_arg(quoted(to)).raw_arg(quoted(from));
+    command.creation_flags(CREATE_NO_WINDOW);
     let made = command.stdin(Stdio::null()).output()?;
     if made.status.success() { Ok(()) } else { Err(io::Error::other(String::from_utf8_lossy(&made.stderr))) }
 }
