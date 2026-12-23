@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     asks::{self, Draw},
-    error::{Error, Result, refuse},
+    error::{Error, Result},
     group::Member,
     mochis,
     plugins::source,
@@ -18,7 +18,7 @@ use crate::{
     store::{Db, Tx},
 };
 use api::{
-    ThreadId,
+    Problem, ThreadId,
     plugins::InspectParams,
     questions::{QuestionAnswer, QuestionOption},
     settings::{AppSeen, PluginAsk, Read, Readable, Reading, Request, RequestParams, Requested, SettingAsk},
@@ -175,6 +175,10 @@ fn draw(tx: &mut Tx, asked: RequestParams, there: Option<&(Member, Stand)>) -> R
         (Some(key), Some(value), None, None) => change(tx, asked.thread_id, &key, value, there)?,
         (None, None, Some(page), None) => open(page, asked.section)?,
         (None, None, Some(page), Some(plugin)) if page == "plugins" => preview(tx, asked.thread_id, &plugin)?,
+        (None, None, Some(_), Some(_)) => {
+            let told = json!({ "field": "page", "expected": ["plugins"] });
+            return no("a plugin card opens the plugins page".into(), told);
+        }
         (Some(_), None, None, None) => return no("a change needs a value".into(), json!({ "field": "value" })),
         _ => {
             let told = json!({ "field": "key", "expected": "key or page" });
@@ -306,13 +310,19 @@ fn open(page: String, section: Option<String>) -> Result<SettingAsk> {
 
 /// The card of a plugin. An address that its page would refuse never comes on one.
 fn preview(db: &Db, thread: ThreadId, InspectParams { url, at }: &InspectParams) -> Result<SettingAsk> {
-    let read = source::asked(url, at.as_deref())?;
+    let read = source::asked(url, at.as_deref()).or_else(|error| {
+        let Problem { message, data, .. } = error.problem();
+        let mut told = data.unwrap_or_default();
+        told["field"] = json!(format!("plugin.{}", told["field"].as_str().unwrap_or("url")));
+        no(message, told)
+    })?;
     let is_same = |setting: &SettingAsk| match setting {
         SettingAsk::Open { plugin: Some(open), .. } => source::is_same(&open.url, &read.url),
         _ => false,
     };
     if asks::questions(db, Some(thread))?.iter().filter_map(|open| open.setting.as_ref()).any(is_same) {
-        refuse!("A card about the plugin at {} already waits in this conversation.", read.url);
+        let why = format!("A card about the plugin at {} already waits in this conversation.", read.url);
+        return no(why, json!({ "field": "plugin.url", "url": read.url }));
     }
     let page = read.has_path.then(|| url.trim().split(['?', '#']).next().unwrap_or_default().to_string());
     let plugin = PluginAsk { at: Some(read.at).filter(|at| at != "HEAD"), url: read.url, page };

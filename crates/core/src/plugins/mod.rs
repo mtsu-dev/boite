@@ -30,7 +30,7 @@ mod updates;
 
 use crate::{
     App,
-    error::{Result, log},
+    error::{Error, Result, log},
     router::Routes,
     store::{Db, Document, Tx},
 };
@@ -39,6 +39,7 @@ use api::plugins::{
     Install, Interfaces, List, Run, SetEnabled, SetGrants, SetSettings, Uninstall,
 };
 use parking_lot::{Mutex, MutexGuard};
+use serde_json::json;
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
@@ -53,6 +54,11 @@ pub use command::NAMED;
 pub use gateway::recover;
 pub use manifest::{is_id, is_name};
 pub use pools::is_held;
+
+/// Refuses a value of a call in words that do not begin with its name: whoever shows the refusal there reads the name.
+fn unfit(field: &str, expected: &str, why: String) -> Error {
+    Error::Wrong(why, json!({ "field": field, "expected": expected }))
+}
 
 /// The Bun that Boite runs scripts with, and what it is told first.
 pub async fn bun(app: &'static App) -> Result<(PathBuf, [String; 2])> {
