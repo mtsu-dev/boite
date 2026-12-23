@@ -9,13 +9,14 @@ use crate::{
     brain,
     devices::{self, Paired},
     error::{Result, log},
-    gateway, group, limits, moves, providers, settings,
+    gateway, group, limits, mochis, moves, providers, settings,
     store::Tx,
     token, transcripts,
 };
 use api::{
     AccountId, Time,
     brain::{AutoPull, Config},
+    mochis::Limits,
 };
 use serde_json::{Map, Value, json, value::RawValue};
 use std::{collections::BTreeMap, fs};
@@ -72,6 +73,9 @@ impl Old {
             let pulls = config.auto_pull.take().filter(|pull| *pull != AutoPull::default());
             held.extend(pulls.map(|_| "brain.autoPull"));
         }
+        if self.lives_on {
+            held.extend(["autoRemoveWorktrees", "mochis"]);
+        }
         let switches = self.setting::<BTreeMap<String, bool>>("provider-switches")?;
         let asked = self.setting::<BTreeMap<AccountId, bool>>("quota-accounts")?;
         let unasked = asked.into_iter().filter(|(_, is_on)| !is_on).map(|(id, _)| id).collect::<Vec<_>>();
@@ -86,6 +90,10 @@ impl Old {
                 under(tx, limits::OFF, json!(unasked))?;
                 under(tx, brain::KEPT, json!(folder))?;
                 under(tx, gateway::KEY, key)?;
+                if self.lives_on {
+                    // Their folders are the same: two nights at once would write the same memory.
+                    mochis::set_limits(tx, Limits { paused: true })?;
+                }
                 self.agents()?;
                 if !held.is_empty() {
                     log!("import: these settings stay off until you turn them on here: {}", held.join(", "));

@@ -66,6 +66,8 @@ pub struct Old {
     db: Connection,
     accounts: HashMap<AccountId, AccountId>,
     projects: HashMap<ProjectId, ProjectId>,
+    /// Whether that Boite may still be at work, in the very folders this one has now.
+    lives_on: bool,
     /// How much was written since the log was last emptied.
     logged: Cell<usize>,
     said: Cell<usize>,
@@ -88,7 +90,8 @@ impl Old {
         }
         db.busy_timeout(Duration::from_secs(5))?;
         let (accounts, projects, logged, said, unread) = Default::default();
-        let mut old = Self { app, folder: folder.into(), db, accounts, projects, logged, said, unread };
+        let lives_on = !identity;
+        let mut old = Self { app, folder: folder.into(), db, accounts, projects, lives_on, logged, said, unread };
         (old.accounts, old.projects) = (old.accounts()?, old.projects()?);
         old.machine()?;
         if identity {
@@ -197,7 +200,10 @@ impl Old {
             for ((project, todos), incidents) in projects.into_iter().zip(todos).zip(incidents) {
                 let mut known = tx.one("SELECT id FROM projects WHERE data ->> 'path' = ?1", [&project.path])?;
                 if is_new(tx, project.id)? && known.is_none() {
-                    tx.put(&Project { kind: projects::kind(&project.path), ..project.clone() })?;
+                    // A conversation that is over here may be at work there, in the same worktree.
+                    let auto_remove_worktrees = if self.lives_on { Some(false) } else { project.auto_remove_worktrees };
+                    let kind = projects::kind(&project.path);
+                    tx.put(&Project { kind, auto_remove_worktrees, ..project.clone() })?;
                     todos::take_over(tx, project.id, todos)?;
                     incidents::take_over(tx, project.id, incidents)?;
                     known = Some(project.id);
