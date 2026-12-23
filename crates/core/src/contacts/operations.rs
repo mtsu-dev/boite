@@ -1,11 +1,19 @@
 //! All that a contact may ask of this machine, and this one of it. Nothing that the machines of one owner ask of each
 //! other is here: whoever asks is somebody else.
 
-use super::{Known, messages, sync};
+use super::{Known, answers, mail, messages, relations, remote, sync};
 use crate::{
     App,
     error::{Error, Result},
     group::ask::{Operation, operations},
+    talk::{
+        mail::{Receipt, Sent},
+        read::Query,
+    },
+};
+use api::{
+    letters::Letter,
+    talk::{Contact, Match, Transcript},
 };
 use serde_json::value::{RawValue, to_raw_value};
 
@@ -18,6 +26,27 @@ operations! {
     Private = "contact.message", messages::Carried => messages::Receipt, messages::receive;
     /// One that their mochis may read.
     Shared = "contact.chat", messages::Carried => messages::Receipt, messages::receive_shared;
+
+    /// The conversations of the projects that are open to it.
+    Directory = "directory", remote::Asked => remote::Listed<Contact>, remote::listed;
+    /// Those of them that have some words.
+    Search = "search", remote::Asked => remote::Listed<Match>, remote::searched;
+    /// What was said in one.
+    Read = "read", Query => Transcript, remote::shown;
+    /// A letter for one. Again, for how it stands.
+    Deliver = "deliver", Letter => Receipt, mail::receive;
+    /// The same for a core that sends each only once.
+    #[expect(dead_code, reason = "this one sends it again")]
+    Stands = "receipt", Sent => Receipt, mail::stands;
+
+    /// An agent wants a conversation, or a project.
+    Ask = "contact.ask", answers::Ask => answers::Named, answers::asked;
+    /// What became of that.
+    Answer = "contact.answer", answers::Answer => sync::Heard, answers::answered;
+    /// It is not wanted any more.
+    Cancel = "contact.cancel", answers::Named => answers::Over, answers::cancelled;
+    /// Two conversations are not in touch any more.
+    Relation = "contact.relation", relations::Told => sync::Heard, relations::ended;
 }
 
 fn unknown(operation: &str) -> Error {

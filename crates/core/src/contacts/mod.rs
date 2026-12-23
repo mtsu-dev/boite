@@ -4,44 +4,76 @@
 //! One of the two is called and the other calls: a machine that is shared in Tailscale is reached and reaches nobody.
 //! The [link](link) that the caller keeps open carries what [both ask](ask) of each other, signed and sealed as between
 //! the machines of a group. Whoever comes in had an [invitation](invite), and [spent](join) it.
+//!
+//! What a contact [reaches](reach) is a project that was opened to it, or a conversation that one of its own was put in
+//! [touch](relations) with. The rest it [asks](requests) for. Its [letters](mail) wait for the owner, and what an agent
+//! read of them [holds](held) the tools of the owner back.
 
+mod answers;
 mod ask;
 mod call;
+mod decide;
+mod edit;
 mod fingerprint;
+mod flags;
+mod funnel;
+mod held;
 mod hello;
 mod invite;
 mod join;
+mod lan;
 mod link;
+mod mail;
 mod messages;
+mod notice;
 mod operations;
+mod public;
+mod reach;
+mod relations;
+mod remote;
+mod repository;
+mod requests;
+mod rules;
+mod shares;
 mod sync;
 mod tell;
+mod tier;
 
 pub use ask::hear;
+pub use held::{hold, read, refuse_letter, refuse_tool, refuse_turn};
 pub use hello::greet;
 pub use invite::{due, is_awaited};
 pub use join::{ROUTE as JOIN, welcome};
+pub use lan::{doors, is_awaited as is_awaited_near, lets_in};
 pub use link::ROUTE as LINK;
+pub use mail::{is_open, is_outside, kept_out, letter};
+pub use reach::closed;
+pub use relations::left;
+pub use remote::{directory, look, search};
+pub use requests::{late, of_thread as requests};
 
 use crate::{
     App,
     devices::tailscale,
-    error::{Error, Result, refuse},
+    error::{Error, Result, log},
     group, policy,
     router::{Ctx, Routes},
     settings::settings,
     store::{Db, Tx},
+    team::far::dashed,
     words,
 };
 use api::{
-    DONE, Done, Time,
+    Time,
     contacts::{
-        CancelInvites, CancelMessage, Configure, Contact, ContactParams, Get, History, Invite, Join, Lan, LanBlock,
-        Link, MarkRead, Own, Reachable, Remove, Role, Say, SettingsParams, State, Tailscale, Update, UpdateParams,
-        Updated,
+        CancelInvites, CancelMessage, CancelRequest, CloseProject, Configure, Contact, CutRelation, Decide, DecideMail,
+        Get, History, Invite, Join, Link, MarkRead, OpenProject, Own, Remove, Role, Say, SendHuman, SettingsParams,
+        State, TailscaleKey, TopicHistory, Update, Updated,
     },
     policy::Rule,
     rules::MachineId,
+    talk::{Ask, People},
+    threads::TrustContactHistory,
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -58,10 +90,11 @@ const DOCUMENT: &str = "contacts";
 const SETTINGS: &str = "contacts:settings";
 /// How many contacts a machine has at most.
 const MOST: usize = 32;
-/// How long this machine keeps the name it was told to have in its tailnet.
+/// How long what Tailscale says of this machine is good for.
 const NAMED: Duration = Duration::from_secs(60);
 /// What a person reads, and what the machine of a contact recognises: whatever waits for it goes on waiting then.
 const OFF: &str = "contacts are off on this machine (Settings > Experiments in Nightly and Dev builds); ask the owner to turn them on with: boite settings request contacts true --why \"<reason>\"";
+const GONE: &str = "Contact removed";
 const UNKNOWN: &str = "coreId: expected the core id of one of this core's contacts";
 
 /// A contact as this machine keeps it: with its keys, and how far behind it is.
@@ -102,8 +135,12 @@ pub struct Live {
     peers: Mutex<HashMap<String, Peer>>,
     /// Those this machine is going to: each has its place among the contacts already.
     joining: Mutex<HashSet<String>>,
-    /// The name of this machine in its tailnet, and when that was asked.
-    name: tokio::sync::Mutex<Option<(Instant, Option<String>)>>,
+    /// What Tailscale said last of this machine, and when.
+    own: tokio::sync::Mutex<Option<(Instant, tailscale::Own)>>,
+    shares: shares::Live,
+    public: public::Live,
+    funnel: funnel::Live,
+    held: lan::Held,
 }
 
 #[derive(Default)]
@@ -125,27 +162,40 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Invite, _>(invite::make);
     routes.write::<CancelInvites>(|tx, _| invite::cancel(tx));
     routes.call::<Join, _>(join::enter);
-    routes.call::<Update, _>(update);
-    routes.write::<Remove>(remove);
+    routes.call::<TailscaleKey, _>(shares::set);
+    routes.call::<Update, _>(edit::update);
+    routes.write::<Remove>(edit::remove);
     routes.write::<Configure>(|tx, SettingsParams { settings }| {
         if !(1..=3).contains(&settings.min_tier) {
             return Err(Error::Invalid("settings.minTier: expected 1, 2 or 3".into()));
         }
         tx.put_document(SETTINGS, &settings)?;
-        tx.emit(&Updated {});
+        changed(tx);
         Ok(settings)
     });
     routes.read::<History>(messages::history);
     routes.write::<Say>(messages::say);
     routes.write::<MarkRead>(messages::read);
     routes.write::<CancelMessage>(messages::cancel);
+    routes.write::<OpenProject>(reach::open);
+    routes.write::<CloseProject>(reach::close);
+    routes.write::<Decide>(decide::decide);
+    routes.write::<DecideMail>(held::decide);
+    routes.write::<CancelRequest>(decide::cancel);
+    routes.write::<CutRelation>(relations::cut);
+    routes.read::<TopicHistory>(|view, asked| mail::topic(view, &asked));
+    routes.write::<SendHuman>(mail::by_hand);
+    routes.write::<TrustContactHistory>(held::trust);
+    routes.read::<People>(remote::people);
+    routes.call::<Ask, _>(requests::ask);
 }
 
-/// The core starts: the contacts are called again.
+/// The core starts: the contacts are called again, and find it where they did.
 pub fn start(app: &'static App) -> Result<()> {
     app.write(|tx| {
         due(tx)?;
         tx.then(link::settle);
+        tx.then(funnel::settle);
         Ok(())
     })
 }
@@ -154,6 +204,7 @@ pub fn start(app: &'static App) -> Result<()> {
 pub fn switched(app: &'static App) {
     link::settle(app);
     link::call_all(app);
+    funnel::settle(app);
     app.reach.asked.notify_one();
     app.hub.lock().emit(&Updated {});
 }
@@ -161,6 +212,16 @@ pub fn switched(app: &'static App) {
 /// Whether contacts are allowed here: by the owner, who has to turn them on, and by the administrator.
 fn is_on(db: &Db) -> bool {
     !policy::forbids(Rule::NetworkContacts) && settings(db).is_ok_and(|settings| settings.contacts)
+}
+
+/// Whether there is anybody to write to.
+pub fn has_some(db: &Db) -> Result<bool> {
+    Ok(is_on(db) && !list(db)?.is_empty())
+}
+
+/// Whether the administrator lets the network carry it that a contact came by.
+fn is_carried(known: &Known) -> bool {
+    !known.lan || !policy::forbids(Rule::NetworkLan)
 }
 
 fn check(db: &Db) -> Result<()> {
@@ -185,13 +246,26 @@ pub fn is_one(app: &'static App, id: &str) -> bool {
     app.read(|view| knows(view, id)).unwrap_or_default()
 }
 
+/// Whether this is the core of a contact.
 pub fn knows(db: &Db, id: &str) -> Result<bool> {
     Ok(find(db, id)?.is_some())
 }
 
+/// There is something new to see of the contacts.
+pub fn changed(tx: &mut Tx) {
+    tx.emit(&Updated {});
+}
+
+/// There is something new for one of them.
+pub fn call(tx: &mut Tx, id: &str) -> Result<()> {
+    let id = id.to_owned();
+    tx.then(move |app| tell::news(app, &id));
+    Ok(())
+}
+
 fn keep(tx: &mut Tx, list: &[Known]) -> Result<()> {
     tx.put_document(DOCUMENT, &list)?;
-    tx.emit(&Updated {});
+    changed(tx);
     tx.then(link::settle);
     Ok(())
 }
@@ -265,104 +339,57 @@ fn shown(app: &App, db: &Db, known: &Known) -> Result<Contact> {
     let is_open = app.contacts.peers.lock().get(&known.core_id).is_some_and(|peer| peer.link.is_some());
     let link = match known.role {
         _ if is_open => Link::Connected,
-        Role::Guest if is_on(db) => Link::Connecting,
+        Role::Guest if is_on(db) && is_carried(known) => Link::Connecting,
         Role::Guest | Role::Host => Link::Offline,
     };
     Ok(Contact { link, latest: messages::latest(db, &known.core_id)?, ..known.shown.clone() })
 }
 
+/// This machine answers at another address: those who call it hear of that while they still can.
+pub fn moved(app: &'static App) {
+    let told =
+        app.write(|tx| if list(tx)?.iter().any(|known| known.role == Role::Host) { tell_all(tx) } else { Ok(()) });
+    if let Err(error) = told {
+        log!("contacts: nobody was told where this machine is now: {:#}", error.into_anyhow());
+    }
+}
+
+/// The port that this core listens on.
+fn port(app: &App) -> u16 {
+    app.url.rsplit(':').next().and_then(|port| port.parse().ok()).unwrap_or_default()
+}
+
 async fn state(app: &'static App) -> Result<State> {
-    let fqdn = name(app).await;
+    let tailscale = shares::state(app).await;
     app.read(|view| {
         let contacts = list(view)?.iter().map(|known| shown(app, view, known)).collect::<Result<_>>()?;
         Ok(State {
             own: Own { core_id: MachineId(app.keys.id.clone()), machine: group::own_name() },
             contacts,
-            requests: vec![],
+            requests: requests::shown(view)?,
             settings: view.document(SETTINGS)?,
-            tailscale: Tailscale { fqdn, api_key: false, policy: Reachable::Unknown, policy_fix: None },
+            tailscale,
             invitations: invite::open(view, Time::now())?.len(),
             internet: true,
-            lan: Lan { url: None, blocked: Some(LanBlock::None) },
+            funnel: funnel::shown(app),
+            lan: lan::state(app),
+            bot: None,
+            relations: relations::all(view)?,
+            flags: flags::shown(view)?,
+            mail: held::letters(view)?,
         })
     })
 }
 
-/// The name that this machine has in its tailnet.
-async fn name(app: &'static App) -> Option<String> {
-    let mut known = app.contacts.name.lock().await;
+/// This machine in its tailnet, as it was a minute ago at most.
+async fn own(app: &App) -> tailscale::Own {
+    let mut known = app.contacts.own.lock().await;
     match &*known {
-        Some((at, name)) if at.elapsed() < NAMED => name.clone(),
+        Some((at, own)) if at.elapsed() < NAMED => own.clone(),
         _ => {
-            let name = tailscale::name(app).await;
-            *known = Some((Instant::now(), name.clone()));
-            name
+            let own = tailscale::own(app).await;
+            *known = Some((Instant::now(), own.clone()));
+            own
         }
     }
-}
-
-async fn update(
-    Ctx { app, .. }: Ctx,
-    UpdateParams { core_id: id, name, trusted, url }: UpdateParams,
-) -> Result<Contact> {
-    let before = app.read(|view| {
-        if trusted == Some(true) || url.is_some() {
-            check(view)?;
-        }
-        get(view, &id)
-    })?;
-    let name = name.map(|name| words::text("name", &name, 100, true)).transpose()?;
-    let url = match url {
-        Some(_) if before.role == Role::Host => return Err(Error::Refused(CALLED.into())),
-        Some(url) => {
-            let url = invite::origin(&url, "url")?;
-            invite::check_name(&url, "url").await?;
-            Some(url)
-        }
-        None => None,
-    };
-    let known = app.write(|tx| {
-        if url.is_some() {
-            check(tx)?;
-        }
-        let is_other = |other: &&Known| other.core_id != id;
-        if let Some(name) = &name
-            && list(tx)?.iter().filter(is_other).any(|other| other.name.to_lowercase() == name.to_lowercase())
-        {
-            return Err(Error::Invalid("name: expected a name no other contact has".into()));
-        }
-        let known = change(tx, &id, |known| {
-            if let Some(url) = &url {
-                // The other side may have taken the call meanwhile.
-                if known.role == Role::Host {
-                    refuse!("{CALLED}");
-                }
-                let before = known.url.replace(url.clone());
-                known.announced = known.announced.take().or(before);
-                known.lan = false;
-            }
-            known.name = name.unwrap_or_else(|| known.name.clone());
-            known.trusted = trusted.unwrap_or(known.trusted);
-            Ok(())
-        })?;
-        if url.is_some() {
-            let id = id.clone();
-            tx.then(move |app| link::call_again(app, &id));
-        }
-        Ok(known)
-    })?;
-    app.read(|view| shown(app, view, &known))
-}
-
-const CALLED: &str =
-    "url: this contact dials this core, which keeps no address for it; change it on the contact's side";
-
-fn remove(tx: &mut Tx, ContactParams { core_id: id }: ContactParams) -> Result<Done> {
-    get(tx, &id)?;
-    let mut list = list(tx)?;
-    list.retain(|contact| contact.core_id != id);
-    keep(tx, &list)?;
-    messages::forget(tx, &id)?;
-    tx.then(move |app| link::close(app, &id));
-    Ok(DONE)
 }

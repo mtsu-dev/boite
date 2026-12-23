@@ -54,7 +54,7 @@ impl End {
     }
 
     pub fn address(&self) -> Address {
-        Address { core_id: self.core.clone(), thread_id: self.thread }
+        Address { core_id: self.core.clone(), thread_id: self.thread.into() }
     }
 }
 

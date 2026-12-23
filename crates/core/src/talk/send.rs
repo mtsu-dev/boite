@@ -2,6 +2,7 @@
 
 use super::{abroad, changed, config, mail, refusal};
 use crate::{
+    contacts,
     error::{Result, refuse},
     group, letters, mochis,
     store::{Db, Tx},
@@ -11,7 +12,7 @@ use crate::{
 };
 use api::{
     ThreadId,
-    letters::{Address, HERE, Letter, Mode, Origin},
+    letters::{Address, End, HERE, Letter, Mode, Origin},
     mochis as api_mochis,
     talk::{LONGEST, MergeBackParams, SendParams},
     threads::Thread,
@@ -23,42 +24,53 @@ pub const FRESH: Duration = Duration::from_secs(15 * 60);
 
 /// Writes a letter and has it read, as soon as its reader can or its machine answers.
 pub fn post(tx: &mut Tx, letter: Letter) -> Result<()> {
-    let (from, Address { core_id, thread_id: to }, expires) = (letter.from.thread_id, &letter.to, letter.expires_at);
+    let (from, Address { core_id, thread_id: to }) = (letter.from.thread_id.thread(), &letter.to);
     letters::write(tx, &letter)?;
-    timers::set(tx, &Timer::Stale(letter.id), expires)?;
-    changed(tx, from);
+    timers::set(tx, &Timer::Stale(letter.id.clone()), letter.expires_at)?;
+    from.into_iter().for_each(|from| changed(tx, from));
     if core_id != HERE {
-        return group::call(tx, core_id);
+        return if letter.contact.is_some() { contacts::call(tx, core_id) } else { group::call(tx, core_id) };
     }
-    changed(tx, *to);
-    turns::read_letters(tx, *to)
+    let Some(to) = to.thread() else { return Ok(()) };
+    changed(tx, to);
+    turns::read_letters(tx, to)
 }
 
-pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
+/// By the agent of a conversation, or by its owner to the agent of somebody else.
+pub fn send(tx: &mut Tx, asked: SendParams, origin: Origin) -> Result<Letter> {
     let SendParams { thread_id, to, text, reply_to, request_id } = asked;
     let text = words::text("text", &text, LONGEST, true)?;
     words::text("requestId", &request_id, 128, true)?;
     let (key, to) = (format!("{thread_id}:{request_id}"), abroad::address(tx.app, to));
     if let Some(made) = turns::made::<String>(tx, Some(&key))? {
         return match letters::find(tx, &made)? {
-            Some(letter) if letter.text == text && letter.to == to && letter.reply_to == reply_to => Ok(letter),
+            Some(letter)
+                if letter.text == text && letter.to == to && letter.reply_to == reply_to && letter.origin == origin =>
+            {
+                Ok(letter)
+            }
             _ => refuse!("requestId already used for different content"),
         };
     }
     let from = tx.get::<Thread>(thread_id)?;
-    let peer = if to.core_id == HERE { Some(tx.get::<Thread>(to.thread_id)?) } else { None };
-    if from.id == to.thread_id {
+    let peer = to.thread_id.thread().filter(|_| to.core_id == HERE).map(|id| tx.get::<Thread>(id)).transpose()?;
+    if to.thread_id == from.id {
         refuse!("an agent cannot message itself");
     }
     // Those have rules of their own, and one inbox.
-    if peer.as_ref().is_some_and(|to| from.parent_thread_id == Some(to.id) || to.parent_thread_id == Some(from.id)) {
-        return team::send(tx, api::team::SendParams { thread_id, to_thread_id: to.thread_id, text, request_id });
+    if let Some(to) = &peer
+        && (from.parent_thread_id == Some(to.id) || to.parent_thread_id == Some(from.id))
+    {
+        return team::send(tx, api::team::SendParams { thread_id, to_thread_id: to.id, text, request_id });
     }
     if config(tx, from.id)?.paused {
         refuse!("coordination paused by the owner");
     }
+    if tx.caller.is_agent() {
+        contacts::refuse_letter(tx, from.id, &to.core_id)?;
+    }
     if let Some(name) = &reply_to {
-        answers(tx, name, from.id, to.thread_id)?;
+        answers(tx, name, from.id, &to.thread_id)?;
     }
     let letter = match &peer {
         Some(to) => {
@@ -68,9 +80,12 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
             mochis::reached(tx, from.id, to, api_mochis::Origin::Touched)?;
             letters::new(tx, letters::name(), Origin::Agent, &from, to, text)
         }
+        None if contacts::knows(tx, &to.core_id)? => contacts::letter(tx, &from, to, text, origin)?,
         None => mail::letter(tx, &from, to, text)?,
     };
-    let letter = Letter { reply_to, expires_at: tx.now + FRESH, ..letter };
+    // A contact that is several machines has longer.
+    let expires_at = if letter.contact.is_some() { letter.expires_at } else { tx.now + FRESH };
+    let letter = Letter { reply_to, expires_at, ..letter };
     let id = letter.id.clone();
     turns::remember(tx, Some(&key), &id)?;
     post(tx, letter.clone())?;
@@ -78,11 +93,13 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
 }
 
 /// A letter answers one that came from the same conversation.
-fn answers(db: &Db, name: &str, from: ThreadId, to: ThreadId) -> Result<()> {
+fn answers(db: &Db, name: &str, from: ThreadId, to: &End) -> Result<()> {
     let before = letters::find(db, name)?.map(|it| (it.from.thread_id, it.to.thread_id));
-    match before.filter(|(writer, reader)| [writer, reader].contains(&&from)) {
+    match before.filter(|(writer, reader)| *writer == from || *reader == from) {
         None => refuse!("replyTo must name a message in this thread"),
-        Some(ends) if ends != (to, from) => refuse!("replyTo must name an incoming message from this recipient"),
+        Some((writer, reader)) if writer != *to || reader != from => {
+            refuse!("replyTo must name an incoming message from this recipient")
+        }
         Some(_) => Ok(()),
     }
 }
@@ -105,6 +122,6 @@ pub fn merge_back(tx: &mut Tx, asked: MergeBackParams) -> Result<Letter> {
     if own.mode == Mode::Off || other.mode == Mode::Off || own.paused {
         refuse!("fork return requires enabled coordination on both threads and an unpaused sender");
     }
-    let to = Address { core_id: HERE.into(), thread_id: source.id };
-    send(tx, SendParams { thread_id, to, text, reply_to: None, request_id })
+    let to = Address { core_id: HERE.into(), thread_id: source.id.into() };
+    send(tx, SendParams { thread_id, to, text, reply_to: None, request_id }, Origin::Agent)
 }

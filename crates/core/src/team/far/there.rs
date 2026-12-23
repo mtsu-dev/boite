@@ -240,13 +240,14 @@ pub async fn say(ctx: Ctx, away: Away, asked: SendParams) -> Result<Letter> {
         })?;
         let from = tx.get::<Thread>(root)?;
         let letter = Letter {
-            to: Address { core_id: now.machine.clone(), thread_id: child },
+            to: Address { core_id: now.machine.clone(), thread_id: child.into() },
             to_title: now.thread().transpose()?.map_or(now.title, |thread| thread.title),
+            to_project: now.state.as_ref().and_then(|state| state.project.clone()),
             to_machine: now.name,
             // That machine has it, and has its agent read it.
             status: LetterStatus::Delivered,
             answered: receipt.answered,
-            ..letters::new(tx, letters::name(), origin, &from, &from, text)
+            ..letters::of_team(tx, letters::name(), origin, &from, &from, text)?
         };
         letters::write(tx, &letter)?;
         turns::remember(tx, Some(&key), &letter.id)?;

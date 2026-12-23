@@ -306,11 +306,11 @@ pub async fn letter(app: &'static App, from: Member, words: Words) -> Result<Rec
         if to.archived {
             refuse!("delegation messages require unarchived threads");
         }
-        let letter = letters::new(tx, name, origin, &to, &to, text);
+        let letter = letters::of_team(tx, name, origin, &to, &to, text)?;
         let from = Correspondent {
             core_id: guest.machine,
             machine: guest.name,
-            thread_id: parent,
+            thread_id: parent.into(),
             title: guest.title,
             status: ThreadStatus::Idle,
             project: Some(guest.project),

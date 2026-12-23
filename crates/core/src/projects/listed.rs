@@ -6,6 +6,7 @@ use super::{
     named, not_drafts,
 };
 use crate::{
+    contacts,
     error::{Result, log, refuse},
     files,
     mochis::triggers,
@@ -148,6 +149,7 @@ pub(super) fn remove(tx: &mut Tx, ProjectParams { project_id }: ProjectParams) -
     }
     let path = project.path.clone();
     Gone(Some(Away { open, project })).put(tx, path)?;
+    contacts::closed(tx, project_id)?;
     tx.remove::<Project>(project_id)?;
     tx.then(triggers::files::follow);
     tx.emit(&Removed { project_id });

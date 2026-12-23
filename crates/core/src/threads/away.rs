@@ -6,7 +6,7 @@
 use super::{family, new::created, refuse_busy, row, shown};
 use crate::{
     artifacts::previews,
-    asks, attachments, browser, checkpoints, council, desktop,
+    asks, attachments, browser, checkpoints, contacts, council, desktop,
     error::{Error, Result, refuse},
     goals, incognito, messages, moves, secrets,
     settings::settings,
@@ -62,6 +62,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
         for id in all {
             team::left(tx, id)?;
             far::retire(tx, id)?;
+            contacts::left(tx, id)?;
             goals::pause(tx, id)?;
             workflows::stop(tx, id, "The thread was archived.")?;
             council::stop_round(tx, id, "The thread that started it was archived.")?;
@@ -152,6 +153,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
         // Or it would leave again the moment it comes back.
         let thread = Thread { archived, done_at: None, snoozed_until: None, ..tx.get(id)? };
         far::removed(tx, id)?;
+        contacts::left(tx, id)?;
         if incognito {
             erase(tx, id)?;
         } else {

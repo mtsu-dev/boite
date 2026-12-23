@@ -59,7 +59,7 @@ pub fn asked(tx: &mut Tx, question: &Question) -> Result<()> {
         start(&question.text, 2500),
         start(&options, 800),
     );
-    let letter = parent.letter(tx, letter_id(question.id), Origin::Question, &child, text);
+    let letter = parent.letter(tx, letter_id(question.id), Origin::Question, &child, text)?;
     post(tx, &letter)?;
     parent.sees(tx, id)
 }
@@ -74,7 +74,7 @@ pub fn permission_waits(tx: &mut Tx, id: RequestId) -> Result<()> {
          conversation; tell them if your work depends on it. Your messages reach it once it runs again.",
         child.title, child.id, asked.tool_name
     );
-    let letter = parent.letter(tx, letter_id(id), Origin::Question, &child, text);
+    let letter = parent.letter(tx, letter_id(id), Origin::Question, &child, text)?;
     post(tx, &letter)
 }
 
@@ -172,7 +172,7 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
             refuse!("delegation messages require unarchived threads");
         }
         may_write(tx, from.id)?;
-        let letter = parent.letter(tx, letters::name(), origin, &from, text);
+        let letter = parent.letter(tx, letters::name(), origin, &from, text)?;
         turns::remember(tx, Some(&key), &letter.id)?;
         post(tx, &letter)?;
         return Ok(letter);
@@ -194,7 +194,7 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
     }
     let root = from.parent_thread_id.unwrap_or(from.id);
     may_write(tx, root)?;
-    let letter = letters::new(tx, letters::name(), origin, &from, &to, text);
+    let letter = letters::of_team(tx, letters::name(), origin, &from, &to, text)?;
     turns::remember(tx, Some(&key), &letter.id)?;
     let letter = if is_to_child {
         give(tx, to.id, letter)?

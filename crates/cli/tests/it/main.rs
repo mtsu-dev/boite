@@ -42,6 +42,8 @@ mod limits;
 mod links;
 mod logs;
 #[cfg(unix)]
+mod mail;
+#[cfg(unix)]
 mod mcp;
 #[cfg(unix)]
 mod mochis;

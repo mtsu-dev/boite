@@ -1,14 +1,15 @@
 //! What becomes of a child between its turns, and when its parent hears of it.
 
 use crate::{
-    core::{Core, Folder, holds, shown},
+    core::{Core, Folder, holds, shown, soon},
     team::{alone, spawn},
 };
 use api::{
-    ThreadId,
+    ThreadId, council,
     letters::LetterStatus,
     messages::Role,
     permissions::Requested,
+    questions::Asked,
     talk,
     team::{self, Settlement, Team},
     threads::{self, ThreadStatus, Updated},
@@ -205,4 +206,56 @@ async fn a_child_goes_on_though_its_stop_is_still_on_its_way() {
     assert_eq!(cut.status, TurnStatus::Stopped);
     let next = core.hear::<Finished>(|event| event.0.thread_id == child).await.0;
     assert_eq!((next.status, next.execution.operation), (TurnStatus::Done, Some(Operation::Resume)));
+}
+
+#[tokio::test]
+async fn what_its_owner_asks_a_member_outlives_the_council() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    let asked = json!({ "threadId": parent, "request": "Is it good?", "models": ["echo/echo:low", "echo/echo:high"] });
+    let council = core.ask::<council::Start>(asked).await;
+    core.hear::<Finished>(|event| event.0.thread_id == parent).await;
+    let member = council.members[0].thread_id.unwrap();
+    core.subscribe(member).await;
+    let turn = core.prompt(member, "/ask why so?").await;
+    let question = core.hear::<Asked>(|_| true).await.0;
+    let closed = core.ask::<council::Stop>(json!({ "councilId": council.id })).await;
+    assert_eq!(closed.status, council::Status::Done);
+    core.reply(&question, "it is late").await;
+    core.done(turn.id).await;
+}
+
+#[tokio::test]
+async fn a_child_that_reached_its_limit_has_its_result_once_it_went_on() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    let mut limited = vec![];
+    for task in ["one\n/limit 3600000", "two\n/limit 3600000"] {
+        let child = spawn(&core, parent, task).await;
+        let end = core.hear::<Finished>(|event| event.0.thread_id == child).await.0;
+        assert_eq!(end.status, TurnStatus::Error);
+        limited.push(child);
+    }
+    let [patient, given_up] = limited[..] else { unreachable!() };
+    let about = json!({ "threadId": parent, "timeoutMs": 0 });
+    let waited = core.ask::<team::Wait>(about).await;
+    assert!(waited.timed_out && waited.agents.iter().all(|child| child.result.is_none()));
+    assert!(team_of(&core, parent).await.messages.is_empty(), "nobody is told of a limit that ends");
+
+    // Whoever stops one that waits has its failure at once.
+    core.ask::<turns::Stop>(json!({ "threadId": given_up })).await;
+    let told = team_of(&core, parent).await.messages;
+    assert_eq!(told.len(), 1);
+    assert!(told[0].text.contains(": error\n"), "{}", told[0].text);
+
+    core.stop().await;
+    folder.journal().execute("UPDATE timers SET at = 0", []).unwrap();
+    let core = Core::start(&folder).await;
+    core.subscribe(patient).await;
+    soon("its result", async || team_of(&core, parent).await.messages.len() == 2).await;
+    let end = core.messages(patient).await.last().unwrap().head.turn_id;
+    let told = team_of(&core, parent).await.messages;
+    assert!(told.iter().any(|letter| letter.id == format!("result:{end}")), "the turn it went on in");
 }

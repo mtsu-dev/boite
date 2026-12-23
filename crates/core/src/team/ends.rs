@@ -169,7 +169,7 @@ fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
     let room = LONGEST.saturating_sub(head.chars().count() + tail.chars().count() + 1);
     let answer = view::start(&view::answer(tx, turn)?, turn, room);
     let text = format!("{head}\n{answer}{tail}");
-    let mut letter = parent.letter(tx, format!("result:{}", turn.id), Origin::Result, child, text);
+    let mut letter = parent.letter(tx, format!("result:{}", turn.id), Origin::Result, child, text)?;
     letter.checkpoint = awaits_its_work(child).then_some(true);
     if matches!(parent, Parent::Here(_)) && is_quiet(turn, child) {
         (letter.quiet, letter.status) = (Some(true), LetterStatus::Delivered);
@@ -195,7 +195,7 @@ pub fn say_aloud(tx: &mut Tx, child: &Thread) -> Result<()> {
         return Ok(());
     };
     let Some(parent) = Parent::of(tx, child)? else { return Ok(()) };
-    let letter = parent.letter(tx, format!("{}:watch-ended", last.id), Origin::Result, child, last.text);
+    let letter = parent.letter(tx, format!("{}:watch-ended", last.id), Origin::Result, child, last.text)?;
     post(tx, &letter)
 }
 
@@ -265,7 +265,7 @@ fn interrupted(tx: &mut Tx, child: &Thread, names: &str, reason: Interruption, t
         child.title
     );
     if tells {
-        let letter = parent.letter(tx, format!("interrupted:{}", turn.id), Origin::Result, &child, text);
+        let letter = parent.letter(tx, format!("interrupted:{}", turn.id), Origin::Result, &child, text)?;
         post(tx, &letter)?;
     }
     parent.sees(tx, id)

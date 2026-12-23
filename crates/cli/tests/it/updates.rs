@@ -42,7 +42,7 @@ fn npm(folder: &Path) {
     script(Path::new(&format!("{folder}/bin/npm")), &text);
 }
 
-async fn start(folder: &Folder, internet: &Internet) -> Core {
+pub async fn start(folder: &Folder, internet: &Internet) -> Core {
     let at = |inside: &str| folder.path().join(inside).to_string_lossy().into_owned();
     let env = [
         ("HOME", at("home")),
@@ -51,6 +51,23 @@ async fn start(folder: &Folder, internet: &Internet) -> Core {
         ("BOITE_WEB", internet.address.clone()),
     ];
     Core::start_with(folder, env).await
+}
+
+/// A core whose agent `theirs` is being updated until there is a file `go`: its turns wait.
+pub async fn busy_with_an_update(folder: &Folder, internet: &Internet) -> Core {
+    script(&folder.path().join("npm/lib/node_modules/@some/agent/run"), &agent("1.0.0"));
+    npm(folder.path());
+    let profile = json!({
+        "executable": [{ "kind": "file", "value": "{npmRoot}/@some/agent/run" }],
+        "update": { "args": ["update"], "latestNpm": "@some/agent" },
+    });
+    describe(folder, "theirs", json!([]), json!({ "profiles": { std::env::consts::OS: profile } }));
+    internet.put("registry.npmjs.org/@some%2Fagent/latest", r#"{ "version": "2.0.0" }"#);
+    let core = start(folder, internet).await;
+    refresh(&core).await;
+    core.call::<Update>(named("theirs")).await;
+    soon("npm is started", async || folder.path().join("npm.log").exists()).await;
+    core
 }
 
 async fn refresh(core: &Core) -> Vec<AgentUpdate> {

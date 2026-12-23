@@ -33,16 +33,17 @@ impl Parent {
     }
 
     /// What `child` writes to it.
-    pub fn letter(&self, tx: &Tx, id: String, origin: Origin, child: &Thread, text: String) -> Letter {
+    pub fn letter(&self, tx: &Tx, id: String, origin: Origin, child: &Thread, text: String) -> Result<Letter> {
         match self {
-            Self::Here(parent) => letters::new(tx, id, origin, child, parent, text),
-            Self::Elsewhere(guest) => Letter {
-                to: Address { core_id: guest.machine.clone(), thread_id: guest.parent },
+            Self::Here(parent) => letters::of_team(tx, id, origin, child, parent, text),
+            Self::Elsewhere(guest) => Ok(Letter {
+                to: Address { core_id: guest.machine.clone(), thread_id: guest.parent.into() },
                 to_title: guest.title.clone(),
+                to_project: Some(guest.project.clone()),
                 to_machine: guest.name.clone(),
                 status: LetterStatus::Queued,
-                ..letters::new(tx, id, origin, child, child, text)
-            },
+                ..letters::of_team(tx, id, origin, child, child, text)?
+            }),
         }
     }
 

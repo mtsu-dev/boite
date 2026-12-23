@@ -8,6 +8,7 @@ use crate::{
 };
 use api::{
     ThreadId, Time,
+    letters::End,
     messages::{Head, Part, Tool},
     talk::{Contact, ENTRIES, ENTRY, ENTRY_PAGE, Entry, Page, Transcript},
 };
@@ -23,7 +24,7 @@ const PAGE: usize = 16_384;
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Query {
-    pub thread_id: ThreadId,
+    pub thread_id: End,
     #[serde(flatten)]
     pub page: Page,
 }
@@ -44,17 +45,18 @@ pub fn check(Page { limit, entry, offset, tool, .. }: &Page, is_own: bool) -> Re
 
 pub fn read(view: &View, own: ThreadId, target: ThreadId, asked: &Page) -> Result<Transcript> {
     check(asked, own == target)?;
-    transcript(view, readable(view, own, target)?, asked)
+    transcript(view, readable(view, own, target)?, asked, |text| text)
 }
 
-pub fn transcript(db: &Db, contact: Contact, asked: &Page) -> Result<Transcript> {
+/// A page of one of this machine. `veil` has each text whole, before anything of it is cut.
+pub fn transcript(db: &Db, contact: Contact, asked: &Page, veil: fn(String) -> String) -> Result<Transcript> {
     let Page { limit, before, entry, offset, tool } = asked;
-    let target = contact.thread_id;
+    let Some(target) = contact.thread_id.thread() else { refuse!("target: no reachable thread has this address") };
     if let Some(entry) = entry {
-        let found = one(db, target, entry, offset.unwrap_or(0), tool.as_deref())?;
+        let found = one(db, target, entry, offset.unwrap_or(0), tool.as_deref(), veil)?;
         return Ok(Transcript { contact, entries: vec![found], more: false });
     }
-    let (entries, more) = page(db, target, limit.unwrap_or(ENTRIES) as usize, *before)?;
+    let (entries, more) = page(db, target, limit.unwrap_or(ENTRIES) as usize, *before, veil)?;
     let mut page = Transcript { contact, entries, more };
     while page.entries.len() > 1 && serde_json::to_string(&page)?.encode_utf16().count() > PAGE {
         page.entries.remove(0);
@@ -64,7 +66,13 @@ pub fn transcript(db: &Db, contact: Contact, asked: &Page) -> Result<Transcript>
 }
 
 /// The last messages before a moment that say something, the oldest first, and whether there are others.
-fn page(db: &Db, thread: ThreadId, limit: usize, before: Option<Time>) -> Result<(Vec<Entry>, bool)> {
+fn page(
+    db: &Db,
+    thread: ThreadId,
+    limit: usize,
+    before: Option<Time>,
+    veil: fn(String) -> String,
+) -> Result<(Vec<Entry>, bool)> {
     let sql = "SELECT seq, data FROM messages WHERE thread = ?1 AND (?2 IS NULL OR data ->> 'createdAt' < ?2)
                 ORDER BY seq DESC LIMIT ?3";
     // Some say nothing that shows.
@@ -72,7 +80,7 @@ fn page(db: &Db, thread: ThreadId, limit: usize, before: Option<Time>) -> Result
         db.all(sql, (thread, before, 4 * limit as i64 + 1), |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?;
     let (mut entries, read) = (vec![], rows.len());
     for (at, (message, head)) in rows.into_iter().enumerate() {
-        let (text, tools) = said(db, message)?;
+        let (text, tools) = said(db, message, veil)?;
         if text.is_empty() && tools.is_empty() {
             continue;
         }
@@ -87,12 +95,19 @@ fn page(db: &Db, thread: ThreadId, limit: usize, before: Option<Time>) -> Result
     Ok((entries, read > 4 * limit))
 }
 
-fn one(db: &Db, thread: ThreadId, id: &str, offset: usize, tool: Option<&str>) -> Result<Entry> {
+fn one(
+    db: &Db,
+    thread: ThreadId,
+    id: &str,
+    offset: usize,
+    tool: Option<&str>,
+    veil: fn(String) -> String,
+) -> Result<Entry> {
     let sql = "SELECT seq, data FROM messages WHERE id = ?1 AND thread = ?2";
     let found = db.all(sql, (id, thread), |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?.pop();
     let Some((message, head)) = found else { refuse!("entry: {id} is not an entry of this thread") };
     let head = serde_json::from_str::<Head>(&head)?;
-    let (text, tools) = said(db, message)?;
+    let (text, tools) = said(db, message, veil)?;
     let Some(tool) = tool else { return cut(&head, &text, tools, Some(offset), ENTRY_PAGE) };
     let call = messages::parts(db, message)?.into_iter().find_map(|part| match part {
         Part::Tool(call) if call.tool_id == tool => Some(call),
@@ -104,13 +119,13 @@ fn one(db: &Db, thread: ThreadId, id: &str, offset: usize, tool: Option<&str>) -
 }
 
 /// What a message says and the tools it names.
-fn said(db: &Db, message: i64) -> Result<(String, Vec<String>)> {
+fn said(db: &Db, message: i64, veil: fn(String) -> String) -> Result<(String, Vec<String>)> {
     let (mut texts, mut tools) = (vec![], vec![]);
     for part in messages::parts(db, message)? {
         match part {
             Part::Text(text) => texts.push(text.text),
             Part::Error { message, .. } => texts.push(format!("[error] {message}")),
-            Part::Tool(tool) => tools.push(tool.name),
+            Part::Tool(tool) => tools.push(veil(tool.name)),
             _ => {}
         }
     }
@@ -118,7 +133,7 @@ fn said(db: &Db, message: i64) -> Result<(String, Vec<String>)> {
     if early > 0 {
         tools.splice(..early, [format!("+{early} earlier")]);
     }
-    Ok((texts.join("\n").trim().into(), tools))
+    Ok((veil(texts.join("\n").trim().into()), tools))
 }
 
 /// As much of a text as fits from a place on, counted as JavaScript counts it.

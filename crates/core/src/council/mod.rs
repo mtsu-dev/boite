@@ -115,10 +115,17 @@ fn perform(tx: &mut Tx, council: &mut Council, acts: Vec<Act>, changes: Option<&
         match act {
             Act::Ask(at) => ask(tx, council, &council.members[at], changes)?,
             Act::Stop(thread) => turns::stop_all(tx, thread)?,
+            Act::Tidy(thread) => tidy(tx, thread)?,
             Act::Tell(since) => tell(tx, council, since)?,
         }
     }
     tx.get(council.id)
+}
+
+/// Nobody reads what a member still does by itself.
+fn tidy(tx: &mut Tx, member: ThreadId) -> Result<()> {
+    let is_of_a_person = |turn: &Turn| turn.execution.operation.is_none();
+    if turns::active(tx, member)?.iter().any(is_of_a_person) { Ok(()) } else { turns::stop_all(tx, member) }
 }
 
 fn advance(tx: &mut Tx, mut council: Council) -> Result<Council> {
@@ -153,7 +160,7 @@ fn tell(tx: &mut Tx, council: &Council, since: Time) -> Result<()> {
     };
     let whole = council.members.iter().map(whole).collect::<Result<Vec<_>>>()?;
     let text = words::letter(council, &posts(tx, council.id)?, &whole);
-    letters::write(tx, &letters::new(tx, letter(council), Origin::Result, &salon, &parent, text))?;
+    letters::write(tx, &letters::of_team(tx, letter(council), Origin::Result, &salon, &parent, text)?)?;
     turns::read_letters(tx, parent.id)
 }
 
@@ -220,12 +227,16 @@ pub fn due(tx: &mut Tx, id: CouncilId) -> Result<()> {
 
 /// Ends the round under way without those that are not through with it.
 fn close(tx: &mut Tx, mut council: Council, why: &str) -> Result<Council> {
+    let mut late = vec![];
     for at in 0..council.members.len() {
         if council.members[at].pending {
             settle(tx, &mut council, at, Some(why.into()))?;
+            late.extend(council.members[at].thread_id);
         }
     }
-    advance(tx, council)
+    let council = advance(tx, council)?;
+    late.into_iter().try_for_each(|member| turns::stop_all(tx, member))?;
+    Ok(council)
 }
 
 /// The answer of a member is all that it wrote in the round. The salon says why if that is not what was asked.

@@ -235,7 +235,7 @@ async fn a_child_has_a_worktree_for_as_long_as_there_is_something_in_it() {
     let writer = spawn_with(&core, parent, "/shell echo mind the tests > notes.txt", own.clone()).await;
     core.hear::<Finished>(|event| event.0.thread_id == parent).await;
     let (_, agents) = wait(&core, parent).await;
-    let kept = agents.into_iter().find(|child| child.thread.id == writer).unwrap().worktree.unwrap();
+    let kept = agents.into_iter().find(|child| child.thread.read().unwrap().id == writer).unwrap().worktree.unwrap();
     assert_eq!((kept.state, kept.commits, kept.dirty), (FolderState::Kept, Some(0), Some(true)));
     assert!(Path::new(&kept.path).join("notes.txt").exists());
 

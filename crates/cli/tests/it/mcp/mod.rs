@@ -3,7 +3,7 @@
 
 mod real;
 mod remote;
-mod site;
+pub mod site;
 
 use crate::{
     core::{Core, Folder},

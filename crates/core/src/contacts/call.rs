@@ -1,14 +1,18 @@
 //! This machine calls a contact, and calls again each time it is cut off, for as long as they are contacts.
 
-use super::{Known, ask, find, hello, invite, is_on, link};
+use super::{
+    Known, ask, find, hello, invite, is_carried, is_on, lan, link,
+    public::{self, Place},
+};
 use crate::{
     App,
     error::{Error, log},
-    web,
+    policy, web,
 };
-use api::contacts::Role;
+use api::{contacts::Role, policy::Rule};
 use parking_lot::Mutex;
 use std::{
+    net::SocketAddr,
     pin::Pin,
     sync::Arc,
     task::{Context, Poll, ready},
@@ -92,7 +96,7 @@ pub async fn keep(app: &'static App, id: String) {
 
 fn to_call(app: &'static App, id: &str) -> Option<Known> {
     let known = app.read(|view| Ok(find(view, id)?.filter(|_| is_on(view))));
-    known.ok().flatten().filter(|known| known.role == Role::Guest && known.url.is_some())
+    known.ok().flatten().filter(|known| known.role == Role::Guest && known.url.is_some() && is_carried(known))
 }
 
 async fn call(app: &'static App, known: &Known) -> Result<WebSocket<Overheard>, Failed> {
@@ -100,9 +104,7 @@ async fn call(app: &'static App, known: &Known) -> Result<WebSocket<Overheard>, 
     let heard = Arc::new(Mutex::new(vec![]));
     let dial = async {
         let url = known.url.as_deref().unwrap_or_default();
-        // It may have left the tailnet since it was written down.
-        invite::check_name(url, "contact.url").await.map_err(Error::into_anyhow)?;
-        let stream = web::connect(&url.parse()?, None).await?;
+        let stream = web::connect(&url.parse()?, place(app, known).await?).await?;
         let stream = Overheard { stream, heard: heard.clone() };
         let options = Options::default().with_limits(link::LARGEST, link::LARGEST).without_compression();
         let to = format!("{}{}", url.replacen("http", "ws", 1), link::ROUTE).parse()?;
@@ -124,6 +126,21 @@ async fn call(app: &'static App, known: &Known) -> Result<WebSocket<Overheard>, 
         return Err(Failed::Late);
     }
     Err(Failed::Refused)
+}
+
+/// Where to call a contact, if its name does not lead there yet. It may have left the tailnet since it was written
+/// down, and this machine the network that both were in.
+pub async fn place(app: &App, known: &Known) -> anyhow::Result<Option<SocketAddr>> {
+    let url = known.url.as_deref().unwrap_or_default();
+    if known.lan {
+        policy::check(Rule::NetworkLan).map_err(Error::into_anyhow)?;
+    }
+    if known.lan && lan::is_local(url) {
+        lan::check(url, "contact.url").map_err(Error::into_anyhow)?;
+        return Ok(None);
+    }
+    invite::check_name(url, "contact.url").await.map_err(Error::into_anyhow)?;
+    Ok(if let Place::At(at) = public::place(app, &url.parse()?).await { Some(at) } else { None })
 }
 
 /// A stream whose first words are remembered: a refusal says in them what the WebSocket library leaves out.

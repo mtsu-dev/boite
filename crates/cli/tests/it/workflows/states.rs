@@ -1,9 +1,10 @@
 //! A run that waits for somebody, or has done all it may, and what can be done to it and around it then.
 
 use super::{control, run, start, states, when};
-use crate::core::{Folder, commands, holds};
+use crate::core::{Folder, commands, git, holds, repository, shown, soon};
 use api::{
-    turns::Finished,
+    threads::{BackgroundWait, Updated},
+    turns::{self, Finished},
     workflows::{RunStatus, StepStatus},
 };
 use serde_json::json;
@@ -55,4 +56,35 @@ async fn a_loop_that_ran_out_of_rounds_has_one_more_for_each_retry() {
     }
     let stopped = control(&core, &run, "stop", None).await;
     assert_eq!(stopped.status, RunStatus::Stopped);
+}
+
+#[tokio::test]
+async fn what_a_step_left_running_ends_with_whoever_stops_it() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let steps = json!([
+        { "id": "watch", "task": "/leave 600000 it passed\nit is on its way", "worktree": true },
+        { "id": "end", "after": ["watch"], "task": "end" },
+    ]);
+    let run = run(&core, thread, steps).await;
+    for whole in [false, true] {
+        let waits = |event: &Updated| matches!(shown(event).background_wait, Some(BackgroundWait::Waiting { .. }));
+        let step = shown(&core.hear::<Updated>(waits).await).id;
+        assert_eq!(states(&when(&mut core, &run, |_| true).await)[0].1, StepStatus::Running, "that was no answer");
+        if whole {
+            control(&core, &run, "stop", None).await;
+        } else {
+            core.ask::<turns::Stop>(json!({ "threadId": step })).await;
+        }
+        let over = when(&mut core, &run, |run| run.status != RunStatus::Running).await;
+        assert_eq!(states(&over), [("watch", StepStatus::Stopped, 0), ("end", StepStatus::Waiting, 0)]);
+        assert_eq!(over.status, if whole { RunStatus::Stopped } else { RunStatus::Failed });
+        soon("its agent is gone", async || core.row(step).await.background_work.is_none()).await;
+        soon("its worktree is gone", async || !git(&path, &["branch"]).contains("sub-")).await;
+        if !whole {
+            control(&core, &run, "retry", None).await;
+        }
+    }
 }

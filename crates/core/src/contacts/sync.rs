@@ -1,7 +1,7 @@
 //! What the two sides tell each other whenever it changes: what they call themselves, what their Boite can do, where
 //! this one answers now, and which projects are open.
 
-use super::{DOCUMENT, Known, change, face, get, invite, list};
+use super::{DOCUMENT, Known, change, face, funnel, get, invite, lan, list, own, reach};
 use crate::{
     App,
     error::{Error, Result},
@@ -12,10 +12,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+/// Where the address is that a refusal names.
+const FIELD: &str = "sync.origin";
 /// How many projects one side opens to the other.
 const OFFERS: usize = 256;
 /// What this Boite does with a contact. A name says one thing for ever: the other side does without what is not here.
-const ABLE: [&str; 2] = ["directMessages", "operatorChat"];
+/// `contactsBot` is a Boite that tells a conversation from a project in what it is asked, with a mochi or without.
+const ABLE: [&str; 4] = ["directMessages", "operatorChat", "humanLetters", "contactsBot"];
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct News {
@@ -52,17 +55,21 @@ pub struct Heard {
 
 /// What this machine has to tell a contact.
 pub async fn news(app: &'static App, known: &Known) -> Result<News> {
-    let url = match known.role {
-        // Its share stands already.
-        Role::Host if !known.lan => invite::own_url(app, super::name(app).await, false).ok(),
-        Role::Host | Role::Guest => None,
+    let origin = match known.role {
+        Role::Host => Some(Origin {
+            // Its share stands already.
+            url: invite::own_url(app, &own(app).await, false).ok(),
+            internet: funnel::shown(app).map(|funnel| funnel.url),
+            lan: lan::url(app).filter(|_| known.lan),
+        }),
+        Role::Guest => None,
     };
-    let group = app.read(|view| face(view))?;
+    let (group, offers) = app.read(|view| Ok((face(view)?, reach::offers(view, &app.keys.id, known)?)))?;
     Ok(News {
-        offers: vec![],
+        offers,
         capabilities: ABLE.iter().map(|name| (name.to_string(), 1.into())).collect(),
         bot: None,
-        origin: url.map(|url| Origin { url: Some(url), ..Origin::default() }),
+        origin,
         machine: group.is_none().then(group::own_name),
         group,
     })
@@ -117,11 +124,12 @@ pub async fn hear(app: &'static App, from: Known, news: News) -> Result<Heard> {
 /// written another one since.
 fn moved(known: &Known, origin: Origin) -> Option<String> {
     let url = match known.url.as_deref()? {
-        _ if known.lan => origin.lan,
-        url if url.starts_with("https:") => origin.internet,
-        _ => origin.url,
+        // Nobody else is moved into a local network.
+        url if known.lan && lan::is_local(url) => lan::origin(&origin.lan?, FIELD),
+        url if url.starts_with("https:") => invite::origin(&origin.internet?, FIELD),
+        _ => invite::origin(&origin.url?, FIELD),
     };
-    let url = invite::origin(&url?, "sync.origin").ok()?;
+    let url = url.ok()?;
     let told = known.announced.as_ref().or(known.url.as_ref());
     (told != Some(&url)).then_some(url)
 }
