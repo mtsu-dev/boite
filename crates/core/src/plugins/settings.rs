@@ -162,6 +162,11 @@ pub fn values(declared: &[Setting], chosen: &Values) -> Values {
     declared.iter().map(value).collect()
 }
 
+/// The settings show it at the field of that setting.
+fn wrong(key: &str, text: String, expected: &str) -> Error {
+    Error::Wrong(text, json!({ "field": format!("values.{key}"), "expected": expected }))
+}
+
 /// What is kept once `change` is made: all of it is right, or nothing changes.
 pub fn changed(id: &str, declared: &[Setting], chosen: &Values, change: &Value) -> Result<Values> {
     let Some(change) = change.as_object() else {
@@ -174,10 +179,10 @@ pub fn changed(id: &str, declared: &[Setting], chosen: &Values, change: &Value) 
                 [] => format!("none: {id} declares no settings"),
                 keys => format!("one of {}", keys.join(", ")),
             };
-            return Err(Error::Invalid(format!("{id} declares no setting {key}; expected {expected}")));
+            return Err(wrong(key, format!("{id} declares no setting {key}; expected {expected}"), &expected));
         };
         if let Some(expected) = problem(setting, value) {
-            return Err(Error::Invalid(format!("{id} setting {key} must be {expected}, got {value}")));
+            return Err(wrong(key, format!("{id} setting {key} must be {expected}, got {value}"), &expected));
         }
     }
     let mut kept = chosen.clone();

@@ -9,7 +9,7 @@ use crate::{
 };
 use api::plugins::{Manifest, Values, permissions::Permission};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -105,7 +105,8 @@ pub fn ticked(grants: &Value, manifest: &Manifest) -> Result<Vec<Permission>> {
     for (at, grant) in grants.iter().enumerate() {
         let known = asked.iter().find(|one| grant.as_str() == Some(one.name()));
         let Some(one) = known.filter(|one| !ticked.contains(*one)) else {
-            return Err(Error::Invalid(format!("grants[{at}] must be one of {expected}; got {grant}")));
+            let text = format!("grants[{at}] must be one of {expected}; got {grant}");
+            return Err(Error::Wrong(text, json!({ "field": format!("grants[{at}]"), "expected": expected })));
         };
         ticked.push(*one);
     }

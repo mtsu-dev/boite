@@ -12,6 +12,15 @@ pub enum Act {
     Uninstall,
 }
 
+impl Act {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Install => "install",
+            Self::Uninstall => "uninstall",
+        }
+    }
+}
+
 pub enum Hold {
     Alone(Act),
     Shared(usize),
@@ -39,7 +48,13 @@ impl Drop for Held {
 pub fn alone(app: &'static App, id: &str, act: Act, before: &str) -> Result<Held> {
     match app.plugins.lock().holds.entry(id.into()) {
         Entry::Vacant(free) => drop(free.insert(Hold::Alone(act))),
-        Entry::Occupied(_) => refuse!("Wait for the current plugin operation before {before}."),
+        Entry::Occupied(held) => {
+            let by = match held.get() {
+                Hold::Alone(act) => act.name(),
+                Hold::Shared(_) => "command",
+            };
+            refuse!({ "id": id, "operation": by }, "Wait for the current plugin operation before {before}.")
+        }
     }
     Ok(Held { app, id: id.into() })
 }
@@ -47,8 +62,10 @@ pub fn alone(app: &'static App, id: &str, act: Act, before: &str) -> Result<Held
 pub fn shared(app: &'static App, id: &str) -> Result<Held> {
     match app.plugins.lock().holds.entry(id.into()).or_insert(Hold::Shared(0)) {
         Hold::Shared(many) => *many += 1,
-        Hold::Alone(Act::Install) => refuse!("Wait for {id} to be installed."),
-        Hold::Alone(Act::Uninstall) => refuse!("Wait for {id} to be uninstalled."),
+        Hold::Alone(act) => {
+            let act = act.name();
+            refuse!({ "id": id, "operation": act }, "Wait for {id} to be {act}ed.")
+        }
     }
     Ok(Held { app, id: id.into() })
 }

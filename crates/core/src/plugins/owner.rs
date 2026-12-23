@@ -23,6 +23,7 @@ use api::{
     },
 };
 use futures_util::future::join_all;
+use serde_json::json;
 
 pub async fn list(Ctx { app, .. }: Ctx, _: Empty) -> Result<Vec<Plugin>> {
     shown::all(app)
@@ -158,7 +159,8 @@ pub async fn check_updates(Ctx { app, .. }: Ctx, CheckParams { id }: CheckParams
             let all = updates::sourced();
             let all = if all.is_empty() { "none".into() } else { all.join(", ") };
             let expected = format!("a recommended plugin that names an update source: {all}");
-            return Err(Error::Invalid(format!("plugin {id} has no update source; expected {expected}")));
+            let text = format!("plugin {id} has no update source; expected {expected}");
+            return Err(Error::Wrong(text, json!({ "field": "id", "expected": expected })));
         }
     }
     join_all(ids.iter().map(|id| updates::check(app, id))).await;
