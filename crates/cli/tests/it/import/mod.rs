@@ -157,7 +157,7 @@ async fn all_that_was_said_before_is_here() {
     let folder = Folder::new();
     let before = Before::new(&folder);
     let (recent, old) = (before.thread(1, 900), before.thread(2, 500));
-    before.set(old, "archived = 1, title = 'Old'");
+    before.set(old, "archived = 1, title = 'Old', provider_id = 'claude', model = 'claude/claude-next'");
     before.set(recent, "pinned = 1, session_id = 'session'");
     // These are not for a person to read.
     let hidden = [before.thread(3, 1000), before.thread(4, 1000), before.thread(5, 1000)];
@@ -212,6 +212,7 @@ async fn all_that_was_said_before_is_here() {
 
     let threads = core.threads().await;
     assert_eq!(threads.iter().map(|thread| thread.id).collect::<Vec<_>>(), [recent, old]);
+    assert_eq!(threads[1].model.as_deref(), Some("claude-next"), "the name that its provider lists");
     let thread = &threads[0];
     assert_eq!((thread.account_id, thread.project_id, thread.pinned), (echo[0].id, Some(project.id), true));
     assert_eq!(json!([thread.status, thread.last_user_message_at]), json!(["idle", 2]));

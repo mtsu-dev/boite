@@ -83,13 +83,16 @@ pub const HELPERS: &str = "
 /// Who ever worked for a conversation.
 pub const CHILDREN: &str = "SELECT json_quote(id) FROM threads WHERE parent_thread_id = ?1";
 
-/// The salon of a council is a child here, of the conversation that started it.
+/// The salon of a council is a child here, of the conversation that started it. A model of Claude once had the name of
+/// its provider in front, which nobody lists any more.
 pub const THREAD: &str = "
     SELECT json_object('id', id, 'projectId', project_id, 'councilId', debate_id, 'parentThreadId',
       coalesce(parent_thread_id, (SELECT parent_thread_id FROM debates WHERE debates.id = debate_id)),
       'forkOrigin', json(fork_origin), 'title', title, 'titleSource', title_source, 'titleState', json(title_state),
       'agentSessionId', agent_session_id, 'providerId', provider_id,
-      'accountId', account_id, 'model', model, 'effort', effort, 'speed', speed, 'permissionMode', permission_mode,
+      'accountId', account_id,
+      'model', iif(provider_id = 'claude' AND model GLOB 'claude/claude-*', substr(model, 8), model),
+      'effort', effort, 'speed', speed, 'permissionMode', permission_mode,
       'cwd', cwd, 'branch', branch, 'worktreeStart', json(worktree_start),
       'worktreeRemoved', json((SELECT value FROM settings WHERE key = 'worktree-removed:' || id)),
       'createdBy', json((SELECT value FROM settings WHERE key = 'created-by:' || id)),
