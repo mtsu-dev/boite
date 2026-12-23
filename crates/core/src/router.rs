@@ -126,7 +126,7 @@ struct Reply {
 }
 
 /// The calls whose clients take every "no" for the same one, a wrong parameter too. Each begins with one of these.
-const REFUSING: [&str; 10] = [
+const REFUSING: [&str; 11] = [
     "agents.merge",
     "artifacts.viewBlock",
     "attachments.",
@@ -137,6 +137,7 @@ const REFUSING: [&str; 10] = [
     "questions.ask",
     "secrets.",
     "threads.snooze",
+    "transcripts.",
 ];
 
 /// What a slow method works with.
