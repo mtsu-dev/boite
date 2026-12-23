@@ -3,7 +3,7 @@
 
 use super::{Agent, antigravity::payload};
 use crate::{Background, Event, Out, read::words};
-use api::threads::BackgroundKind;
+use api::threads::{BackgroundKind, BackgroundState};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -34,6 +34,8 @@ impl Work {
         let known = self.0.iter().position(|call| call.id == id);
         if let "completed" | "failed" = status {
             if known.map(|at| self.0.remove(at)).is_some_and(|call| call.is_left && call.runs) {
+                let state = if status == "completed" { BackgroundState::Completed } else { BackgroundState::Error };
+                out.event(Event::Over { id: id.into(), state });
                 self.show(out);
             }
             return;

@@ -18,7 +18,7 @@ use api::{
         BackgroundChanged, BackgroundEnd, BackgroundRecord, BackgroundState, BackgroundTask, BackgroundWork,
         Interruption, Thread,
     },
-    turns::Turn,
+    turns::{Turn, TurnStatus},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -37,11 +37,28 @@ impl Document for Ended {
     type Id = ThreadId;
 }
 
-/// What the next prompt has to say of what ended with its agent. It is said again if the turn that said it fails.
+/// What the next prompts have to say of what ended with an agent.
 #[derive(Default, Serialize, Deserialize)]
 struct Lost {
-    waits: Option<String>,
-    said: Option<(TurnId, String)>,
+    #[serde(default)]
+    losses: Vec<Loss>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Loss {
+    text: String,
+    /// The message that shows it, and what that says.
+    shown: Option<(i64, String)>,
+    /// The turn that says it now. It is said again when that one fails.
+    said: Option<TurnId>,
+    /// Its message went with this prompt, which failed. The same prompt again says it again, any other one drops it.
+    again: Option<String>,
+}
+
+impl Loss {
+    fn waits(&self) -> bool {
+        self.said.is_none() && self.again.is_none()
+    }
 }
 
 impl Document for Lost {
@@ -156,49 +173,95 @@ pub fn lose(tx: &mut Tx, thread: ThreadId, known: &mut Vec<BackgroundRecord>, wh
     }
     let names = known.iter().map(|record| format!("\"{}\"", record.task.description)).collect::<Vec<_>>().join(", ");
     let text = format!("Background work did not finish before the agent process exited: {names}.");
-    leave(tx, thread, &format!("[Boite: {text} Check the work before rerunning it.]"))?;
-    if let Some(turn) =
-        tx.one::<TurnId>("SELECT turn FROM messages WHERE thread = ?1 ORDER BY seq DESC LIMIT 1", [thread])?
-    {
-        let (id, role, state) = (MessageId::new(), Role::System, MessageState::Complete);
-        let head = Head { id, thread_id: thread, turn_id: turn, role, state, created_at: tx.now };
-        let more = [("backgroundLost".to_string(), json!(true))].into_iter().collect();
-        messages::add(tx, head, &[Part::Text(Text { text, more, ..Text::default() })])?;
-    }
+    let last = "SELECT turn FROM messages WHERE thread = ?1 ORDER BY seq DESC LIMIT 1";
+    let shown = tx.one::<TurnId>(last, [thread])?.map(|turn| show(tx, thread, turn, &text)).transpose()?;
+    owe(tx, thread, format!("[Boite: {text} Check the work before rerunning it.]"), shown.map(|at| (at, text)))?;
     let how = if why == BackgroundEnd::CoreRestarted { BackgroundState::Cancelled } else { BackgroundState::Ended };
     finish(tx, thread, std::mem::take(known), how, Some(why))?;
     tell(tx, thread, known)
 }
 
+fn show(tx: &mut Tx, thread_id: ThreadId, turn_id: TurnId, text: &str) -> Result<i64> {
+    let (id, role, state) = (MessageId::new(), Role::System, MessageState::Complete);
+    let head = Head { id, thread_id, turn_id, role, state, created_at: tx.now };
+    let more = [("backgroundLost".to_string(), json!(true))].into_iter().collect();
+    messages::add(tx, head, &[Part::Text(Text { text: text.into(), more, ..Text::default() })])
+}
+
 /// The next prompt of a conversation begins with this.
 pub fn leave(tx: &mut Tx, thread: ThreadId, text: &str) -> Result<()> {
+    owe(tx, thread, text.into(), None)
+}
+
+fn owe(tx: &mut Tx, thread: ThreadId, text: String, shown: Option<(i64, String)>) -> Result<()> {
     let mut lost = Lost::of(tx, thread)?;
-    lost.waits = Some(lost.waits.map_or_else(|| text.into(), |before| format!("{before}\n\n{text}")));
+    lost.losses.push(Loss { text, shown, said: None, again: None });
     lost.put(tx, thread)
 }
 
 /// What the prompt of this turn has to say of it.
 pub fn say_loss(tx: &mut Tx, turn: &Turn) -> Result<Option<String>> {
-    let Some(text) = Lost::of(tx, turn.thread_id)?.waits else { return Ok(None) };
-    Lost { waits: None, said: Some((turn.id, text.clone())) }.put(tx, turn.thread_id)?;
-    Ok(Some(text))
+    let mut lost = Lost::of(tx, turn.thread_id)?;
+    if lost.losses.is_empty() {
+        return Ok(None);
+    }
+    let prompt = messages::said(tx, messages::opening(tx, turn.id)?)?.0;
+    lost.losses.retain(|loss| loss.again.as_ref().is_none_or(|again| *again == prompt));
+    for loss in &mut lost.losses {
+        loss.said = Some(turn.id);
+        if let (Some(_), Some((at, text))) = (loss.again.take(), &mut loss.shown) {
+            *at = show(tx, turn.thread_id, turn.id, text)?;
+        }
+    }
+    let said = lost.losses.iter().map(|loss| &*loss.text).collect::<Vec<_>>().join("\n\n");
+    lost.put(tx, turn.thread_id)?;
+    Ok((!said.is_empty()).then_some(said))
 }
 
 /// Whether the next prompt has something to say of it.
 pub fn owes_loss(db: &Db, thread: ThreadId) -> Result<bool> {
-    Ok(Lost::of(db, thread)?.waits.is_some())
+    Ok(Lost::of(db, thread)?.losses.iter().any(Loss::waits))
+}
+
+/// Messages of a conversation were taken out, from this prompt on. What a person no longer reads there is not said
+/// either, unless they only try once more what an agent ended over.
+pub fn cut(tx: &mut Tx, thread: ThreadId, prompt: i64) -> Result<()> {
+    let mut lost = Lost::of(tx, thread)?;
+    if lost.losses.is_empty() {
+        return Ok(());
+    }
+    let turn = tx.get::<Turn>(messages::head(tx, prompt)?.turn_id)?;
+    let after = "SELECT 1 FROM messages WHERE thread = ?1 AND seq > ?2 AND turn <> ?3";
+    let is_last = tx.one::<i64>(after, (turn.thread_id, prompt, turn.id))?.is_none();
+    let failed = (is_last && turn.status == TurnStatus::Error).then_some(turn.id);
+    let asked = messages::said(tx, prompt)?.0;
+    let mut kept = vec![];
+    for mut loss in lost.losses {
+        let shown = loss.shown.as_ref().map(|(at, _)| messages::head(tx, *at)).transpose()?;
+        match shown.filter(|head| head.thread_id != thread) {
+            None => kept.push(loss),
+            Some(head) if Some(head.turn_id) == failed => {
+                loss.again = Some(asked.clone());
+                kept.push(loss);
+            }
+            Some(_) => {}
+        }
+    }
+    lost.losses = kept;
+    lost.put(tx, thread)
 }
 
 /// A turn is over. What it had to say of a loss was heard only if it went well.
 pub fn turn_over(tx: &mut Tx, turn: &Turn, went_well: bool) -> Result<()> {
-    let thread = turn.thread_id;
-    let Lost { waits, said: Some((by, text)) } = Lost::of(tx, thread)? else { return Ok(()) };
-    if by != turn.id {
+    let mut lost = Lost::of(tx, turn.thread_id)?;
+    if lost.losses.iter().all(|loss| loss.said != Some(turn.id)) {
         return Ok(());
     }
-    let waits =
-        if went_well { waits } else { Some(text + &waits.map(|more| format!("\n\n{more}")).unwrap_or_default()) };
-    Lost { waits, said: None }.put(tx, thread)
+    if went_well {
+        lost.losses.retain(|loss| loss.said != Some(turn.id));
+    }
+    lost.losses.iter_mut().filter(|loss| loss.said == Some(turn.id)).for_each(|loss| loss.said = None);
+    lost.put(tx, turn.thread_id)
 }
 
 /// There is nothing to say of it any more.
@@ -244,7 +307,10 @@ fn tell(tx: &mut Tx, thread_id: ThreadId, running: &[BackgroundRecord]) -> Resul
     let since = running.iter().map(|record| record.task.started_at).min();
     let work = since.map(|since| BackgroundWork { kinds, since });
     if tx.get::<Thread>(thread_id)?.background_work != work {
-        tx.edit(thread_id, |thread: &mut Thread| thread.background_work = work)?;
+        tx.edit(thread_id, |thread: &mut Thread| {
+            thread.background_work = work;
+            turns::rest(thread);
+        })?;
     }
     let tasks = running.iter().map(|record| record.task.clone()).collect();
     let history = [ended(tx, thread_id)?, running.to_vec()].concat();

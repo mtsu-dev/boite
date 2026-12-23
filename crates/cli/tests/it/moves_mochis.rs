@@ -6,7 +6,7 @@ use crate::{
     moves::Machine,
 };
 use api::{
-    MochiId, ThreadId, messages,
+    MochiId, ThreadId,
     mochis::{Changed, GetBrain, Status},
     moves, threads, turns,
 };
@@ -95,9 +95,9 @@ async fn go(near: &mut Machine, far: &mut Machine, id: MochiId, thread: ThreadId
     let there: ThreadId = moved.thread_id.parse().unwrap();
     far.core.subscribe(there).await;
     far.core.turn(there, "What now?").await;
-    // The Boite before this one lists nothing without a place to begin.
-    let said = far.core.ask::<messages::List>(json!({ "threadId": there, "from": 0 })).await.messages;
-    let told = json!(said.last()).to_string();
+    // As it is: the Boite before this one does not say on what the turns ran that came with a conversation.
+    let opened = far.core.open(there).await;
+    let told = opened["messages"].as_array().unwrap().last().unwrap().to_string();
     assert!(told.contains("You moved from"), "{told}");
     there
 }

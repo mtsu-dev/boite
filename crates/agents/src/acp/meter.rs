@@ -47,6 +47,7 @@ impl Meter {
     pub fn spend(&mut self, told: &Value, out: &mut Out) {
         let count = |name: &str| told[name].as_u64().unwrap_or_default();
         let usage = &mut self.usage;
+        let before = usage.cost_usd_equivalent;
         usage.input_tokens += count("inputTokens");
         usage.output_tokens += count("outputTokens");
         usage.cache_read_tokens += count("cachedReadTokens");
@@ -55,6 +56,10 @@ impl Meter {
         let began_again = self.total.is_some_and(|total| total < self.before);
         usage.cost_usd_equivalent =
             self.total.filter(|_| self.costed).map(|total| if began_again { total } else { total - self.before });
+        // Some say at once what the prompt cost.
+        if let Some(cost) = told["cost"].as_f64() {
+            usage.cost_usd_equivalent = Some(before.unwrap_or_default() + cost);
+        }
         if began_again && self.guessed {
             out.event(Event::CountsAnew);
         }

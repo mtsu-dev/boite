@@ -3,7 +3,7 @@
 use super::{
     active,
     ends::{End, end},
-    live, pause, resume, tell,
+    pause, resume, tell,
 };
 use crate::{drafts, error::Result, goals, mochis, pulls, store::Tx, talk, team, wakes};
 use agents::{Command, Outcome};
@@ -32,13 +32,17 @@ pub fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopPar
 /// Ends a turn, or has the agent that works on it do so.
 pub fn stop(tx: &mut Tx, turn: &Turn) -> Result<()> {
     pause::forget(tx, turn.id)?;
-    live::forget(tx, turn.id)?;
     let at_work = "SELECT 1 FROM runs WHERE id = ?1 AND data ->> 'turn' = ?2";
     if tx.one::<i64>(at_work, (turn.thread_id, turn.id))?.is_some() {
         return tell(tx, turn.thread_id, &Command::Interrupt);
     }
     resume::give_up(tx, turn.thread_id)?;
     end(tx, turn.id, End::Said(Outcome::Stopped), None)
+}
+
+/// Ends what the agent of a conversation left running.
+pub fn stop_background(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    if tx.get::<Thread>(thread)?.background_work.is_some() { tell(tx, thread, &Command::Interrupt) } else { Ok(()) }
 }
 
 /// Ends what goes on in a conversation without a turn.

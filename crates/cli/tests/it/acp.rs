@@ -1,6 +1,7 @@
 //! The agents of the Agent Client Protocol: the real OpenCode, with a model on the [`Stage`].
 
 mod fakes;
+mod native;
 mod plans;
 
 use crate::{
@@ -92,7 +93,7 @@ async fn hear(core: &mut Core, words: &str) {
     timeout(PATIENCE, heard).await.unwrap_or_else(|_| panic!("it never said {words}"));
 }
 
-const SHELL: &str = "bash|shell";
+pub const SHELL: &str = "bash|shell";
 
 /// It thinks, speaks, calls and speaks again.
 async fn answers(program: &str) {
@@ -282,7 +283,12 @@ async fn is_told_again(program: &str) {
 
     let mut core = scene.core().await;
     core.subscribe(thread).await;
-    let turn = core.turn(thread, "more").await;
+    let mut turn = core.turn(thread, "more").await;
+    if program == "opencode" {
+        // It only says that something failed, which may be over the next time.
+        assert!(turn.error.is_some_and(|why| why.contains("The session is kept")));
+        turn = core.turn(thread, "more").await;
+    }
     assert_eq!((turn.status, &turn.error), (TurnStatus::Done, &None));
     let heard = scene.stage.asked().pop().unwrap()["messages"].to_string();
     assert!(heard.contains("hello") && heard.contains("first") && heard.contains("more"), "{heard}");

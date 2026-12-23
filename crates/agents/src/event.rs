@@ -4,6 +4,7 @@ use crate::Prompt;
 use api::{
     accounts::Limits,
     hooks::Ran,
+    logs::Level,
     messages::{Part, Tool},
     providers::Model,
     questions::QuestionOption,
@@ -112,6 +113,10 @@ pub enum Event {
     /// What it lets a new conversation of the account choose, for one it goes on with and says nothing of:
     /// [`Session::known`](crate::Session::known). Only its codec reads it.
     Offers(Value),
+    /// It took what [`Codec::adapt_now`](crate::Codec::adapt_now) could not answer for: that is to be asked again.
+    Adapted,
+    /// Something went another way than it was asked to, and whoever reads the log has to know.
+    Log(Level, String),
     /// How much of the plan is used.
     Limits(Limits),
     /// The agent's own to-do list, whole each time.

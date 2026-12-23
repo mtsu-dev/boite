@@ -6,13 +6,14 @@ use super::{
     prompting::{failure, reason},
 };
 use crate::{Event, Failure, Out, Outcome, TOKEN, read::text, rpc::Fault};
+use api::logs::Level;
 use serde_json::{Value, json};
 use std::mem::take;
 
 impl Acp {
     /// Goes on with the conversation of the thread, or starts one.
     pub(super) fn enter(&mut self, out: &mut Out) {
-        self.state = State::Preparing;
+        self.state = State::Opening;
         self.resumed = self.session.resume.is_some();
         // Hermes answers a resume of a conversation it lost with another one, and does not say so.
         let resumes = self.can("/sessionCapabilities/resume") && self.agent != Agent::Hermes;
@@ -57,6 +58,21 @@ impl Acp {
         self.finish(outcome, out);
     }
 
+    /// Says which conversation this is.
+    pub(super) fn name(&mut self, out: &mut Out) {
+        if take(&mut self.unnamed) {
+            out.event(Event::Session { id: self.id().into(), resume_at: None });
+        }
+    }
+
+    fn id(&self) -> &str {
+        self.session.resume.as_deref().unwrap_or_default()
+    }
+
+    fn warn(&self, what: &str, out: &mut Out) {
+        out.event(Event::Log(Level::Warn, format!("acp: {} {what}", self.session.name)));
+    }
+
     fn lost(&self, reason: &str) -> Outcome {
         let message = format!(
             "{} no longer has this conversation ({reason}). Send the message again: Boite starts a new session that \
@@ -70,12 +86,14 @@ impl Acp {
         let told = match told {
             // It says nothing when it does not know a conversation.
             Ok(told) if self.resumed && self.agent == Agent::Hermes && told["modes"].is_null() => {
+                self.warn(&format!("answered session/load {} with no session", self.id()), out);
                 return self.stays_closed(self.lost("it answered the load with no session"), out);
             }
             Ok(told) => told,
             Err(fault) if !self.resumed => return self.stays_closed(failure(&fault), out),
             Err(fault) => {
                 let reason = reason(&fault);
+                self.warn(&format!("refused to load the session {}: {reason}", self.id()), out);
                 let why = match fault.code {
                     -32000 | -32800 => Failure::Other,
                     _ if is_gone(&fault) => return self.stays_closed(self.lost(&reason), out),
@@ -89,8 +107,12 @@ impl Acp {
                 return self.stays_closed(Outcome::Failed { why, message }, out);
             }
         };
-        let id = self.session.resume.get_or_insert_with(|| text(&told["sessionId"])).clone();
-        out.event(Event::Session { id, resume_at: None });
+        self.session.resume.get_or_insert_with(|| text(&told["sessionId"]));
+        self.unnamed = true;
+        // One that dies with its process is told again to the next, which is to know of no other.
+        if self.can("/loadSession") || self.can("/sessionCapabilities/resume") || self.session.look {
+            self.name(out);
+        }
         self.controls.open(&told, !self.resumed, self.agent);
         self.prepare();
         if self.session.look {
@@ -126,11 +148,15 @@ impl Acp {
                         }
                     }
                 }
-                Step::Set(control) => match self.controls.next(control, &self.session, self.agent) {
-                    Next::Nothing => {}
-                    Next::Ask(set) => return self.request(set, out),
-                    Next::Refuse(why) => self.refused(why, out),
-                },
+                Step::Set(control) => {
+                    let next = self.controls.next(control, &self.session, self.agent);
+                    self.controls.tell(out);
+                    match next {
+                        Next::Nothing => {}
+                        Next::Ask(set) => return self.request(set, out),
+                        Next::Refuse(why) => self.refused(why, out),
+                    }
+                }
                 Step::Tell => {
                     if self.tell(out) {
                         return;
@@ -150,7 +176,9 @@ impl Acp {
     }
 
     pub(super) fn set(&mut self, set: Set, told: Result<Value, Fault>, out: &mut Out) {
-        match self.controls.answered(set, told, &self.session, self.agent) {
+        let after = self.controls.answered(set, told, &self.session, self.agent);
+        self.controls.tell(out);
+        match after {
             After::Go => self.advance(out),
             After::Ask(set) => self.request(set, out),
             // Nobody waits for it any more.
@@ -205,8 +233,8 @@ impl Acp {
     }
 }
 
-/// Whether the agent lost the conversation. All that OpenCode 1 says of it is that its `session` service failed.
-fn is_gone(fault: &Fault) -> bool {
+/// Whether the agent lost the conversation. What it only failed to read may be there the next time.
+pub fn is_gone(fault: &Fault) -> bool {
     let is_named = |text: &str| {
         let text = text.to_lowercase();
         let gone =
@@ -219,7 +247,6 @@ fn is_gone(fault: &Fault) -> bool {
         before || after("session") || after("conversation")
     };
     matches!(fault.code, -32002 | -32601)
-        || fault.data["service"] == "session"
         || is_named(&fault.message)
         || fault.data["details"].as_str().is_some_and(is_named)
 }

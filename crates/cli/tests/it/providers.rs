@@ -127,6 +127,8 @@ async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
     let start = json!({ "threadId": thread.id, "prompt": "again" });
     let refused = core.refused::<api::turns::Start>(start).await;
     assert!(refused.message.contains("turned off"), "{}", refused.message);
+    let can = core.ask::<api::capabilities::Get>(json!({ "threadId": thread.id })).await;
+    assert_eq!(can.images.reason, Some(api::capabilities::Reason::ProviderDisabled));
     core.call::<providers::SetEnabled>(switch(true)).await;
     assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
 
@@ -139,8 +141,9 @@ async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
 async fn a_conversation_that_names_no_model_runs_on_the_usual_one() {
     let folder = Folder::new();
     let model = |id: &str, usual: bool| json!({ "id": id, "name": id, "default": usual });
-    describe(&folder, "painter", json!([]), json!({ "models": [model("tiny", false), model("broad", true)] }));
-    describe(&folder, "poet", json!([]), json!({ "models": [model("ode", false), model("haiku", false)] }));
+    let boite = json!([{ "kind": "file", "value": env!("CARGO_BIN_EXE_boite") }]);
+    describe(&folder, "painter", boite.clone(), json!({ "models": [model("tiny", false), model("broad", true)] }));
+    describe(&folder, "poet", boite, json!({ "models": [model("ode", false), model("haiku", false)] }));
     let core = Core::start(&folder).await;
     let made = core.thread_with(&folder, "painter").await;
     assert_eq!(made.model.as_deref(), Some("broad"));

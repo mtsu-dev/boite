@@ -35,7 +35,8 @@ pub fn after_limit(tx: &mut Tx, turn: &Turn, resets_at: Option<Time>) -> Result<
     if !can_resume(turn) {
         return Ok(());
     }
-    let recovery = Recovery { turn_id: turn.id, kind: RecoveryKind::UsageLimit, resets_at, detail: None };
+    let recovery =
+        Recovery { turn_id: turn.id, kind: RecoveryKind::UsageLimit, resets_at: Some(resets_at), detail: None };
     tx.edit(turn.thread_id, |thread: &mut Thread| thread.recovery = Some(recovery))?;
     if !settings(tx)?.auto_resume_limited_threads {
         return Ok(());
@@ -54,7 +55,7 @@ fn wait_for(tx: &mut Tx, turn: &Turn, reset: Time) -> Result<()> {
     }
     tx.edit(turn.thread_id, |thread: &mut Thread| {
         if let Some(recovery) = &mut thread.recovery {
-            (recovery.resets_at, recovery.detail) = (Some(reset), None);
+            (recovery.resets_at, recovery.detail) = (Some(Some(reset)), None);
         }
     })?;
     let (kind, resets_at) = (RetryKind::UsageLimit, Some(reset));

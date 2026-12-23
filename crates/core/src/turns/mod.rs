@@ -7,6 +7,7 @@ mod after;
 mod ahead;
 mod alone;
 mod begin;
+mod clock;
 mod compact;
 mod ends;
 mod left;
@@ -27,6 +28,7 @@ use after::{review_loss, work_lost};
 pub use ahead::{Ahead, changed, show};
 pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
 pub use begin::{begin_waiting, let_go, pump};
+pub use clock::{rest, stand};
 pub use compact::due as compact_if_full;
 pub use left::{can_come_back, kept, moves, session as session_of};
 pub use limited::{forget_limits, freed, moved};
@@ -40,10 +42,10 @@ pub use requests::{
     REPEATED, content, forget_requests, made, made_saying, remember, remember_saying, request_in, reused,
 };
 pub use restart::{abandon, recover};
-pub use resume::{due, forget_session, lose_session, take_up};
+pub use resume::{due, forget_session, lose_session, resume as resume_failed, take_up};
 pub use run::Run;
 pub use session::{Sessions, cut, review};
-pub use stop::{make_way, stop, stop_all, stop_one};
+pub use stop::{make_way, stop, stop_all, stop_background, stop_one};
 
 use crate::{
     accounts,
@@ -91,8 +93,8 @@ impl Row for Turn {
 pub fn routes(routes: &mut Routes) {
     routes.read::<scheduler::Get>(|view, _| schedule(view));
     let ready = |app, asked: &mut StartParams| {
-        settle(app, &mut asked.attachments, &asked.attachment_ids)?;
-        worktrees::check_folder(app, asked.thread_id)
+        worktrees::present(app, asked.thread_id)?;
+        settle(app, &mut asked.attachments, &asked.attachment_ids)
     };
     routes.write_after::<Start>(ready, start_now);
     routes.write_after::<Steer>(|app, asked| settle(app, &mut asked.attachments, &[]), steer);
@@ -205,7 +207,7 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
     // One that left is archived too, and nobody writes in it here if it is brought back.
     moves::refuse_locked(thread)?;
     if thread.archived {
-        refuse!("This conversation is archived. Bring it back to write in it.");
+        refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to write in it.");
     }
     if thread.council_id.is_some() {
         refuse!("a council's salon runs no agent; post to it through council.post");
@@ -213,6 +215,7 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
     if seen.is_some_and(|seen| seen != thread.selection_version) {
         refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
     }
+    threads::refuse_accountless(db, thread)?;
     db.app.providers.get(&thread.provider_id)?.runnable().map(drop)
 }
 
@@ -252,6 +255,7 @@ fn new_turn(thread: &Thread, now: Time, operation: Option<Operation>) -> Turn {
         checkpoint: None,
         quiet: None,
         switched: None,
+        waited: None,
         queue_hold: None,
         execution: Execution { operation, ..execution(thread) },
     }
@@ -272,6 +276,10 @@ pub fn execution(thread: &Thread) -> Execution {
         effective_model: None,
         operation: None,
         automatic: None,
+        opens_request: None,
+        background_recovery: None,
+        queued_input_session: None,
+        queued_input_interrupted: None,
         started_on: None,
     }
 }
@@ -326,6 +334,7 @@ fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
     if turn.status != TurnStatus::Running || !is_for_it {
         return Ok(Steered { accepted: false });
     }
+    moves::said(tx, &thread)?;
     let from = origin::here(tx);
     say_in(tx, &turn, asked.prompt, asked.attachments, from)?;
     remember_saying(tx, Some(&request), turn.id, Some(&said))?;

@@ -2,7 +2,7 @@
 
 mod reading;
 
-use super::{OPENING, due::PATIENCE, is_waiting, retell, wanted};
+use super::{OPENING, is_waiting, remind, retell, wanted};
 use crate::{
     App, agent, attachments, background,
     error::Result,
@@ -11,21 +11,12 @@ use crate::{
     secrets::mask::Mask,
     settings::settings,
     token,
-    turns::{
-        active,
-        alone::slip_letters,
-        ends::{Again, End},
-        left, live, review_loss,
-        run::Run,
-    },
+    turns::{active, alone::slip_letters, left, live, run::Run},
     words,
 };
 use agents::{Codec, Command, Out, TOKEN};
-use api::{
-    ThreadId,
-    threads::{BackgroundEnd, Thread},
-};
-use bytes::{Buf, BytesMut};
+use api::{ThreadId, threads::Thread};
+use bytes::BytesMut;
 use host::{Child, ChildId, Exit, Host, Output, Spec, Status};
 use std::mem::{replace, take};
 use tokio::time::Instant;
@@ -39,15 +30,15 @@ pub struct Agent {
     pub run: Run,
     pub child: Child,
     /// Its process, once there is one, and until then the program and all it is started with.
-    process: Result<u32, (String, String)>,
+    pub(super) process: Result<u32, (String, String)>,
     pub(super) codec: Box<dyn Codec>,
     /// Output that is not a whole line yet.
-    line: BytesMut,
+    pub(super) line: BytesMut,
     /// How much of `line` is known to have no newline.
     scanned: usize,
     /// The end of what it said on its error stream.
-    complaint: String,
-    mask: Mask,
+    pub(super) complaint: String,
+    pub(super) mask: Mask,
     /// How much of its output the host may forget.
     acked: u64,
     pub exit: Option<Exit>,
@@ -85,6 +76,8 @@ impl Agent {
                 && about.session_id.is_some()
             {
                 retell(tx, thread, first)?;
+            } else if let Some(first) = first {
+                remind(tx, thread, first)?;
             }
             let (protocol, session, env) = wanted(app, tx, thread)?;
             let codec = protocol.open(&session, &mut out);
@@ -168,16 +161,19 @@ impl Agent {
         self.commit(|run, codec, tx| {
             let mut out = Out::default();
             let thread = tx.get::<Thread>(run.thread)?;
-            // Put away, without its folder, or gone back to before what this one knows.
             let next = active(tx, run.thread)?.into_iter().next();
             let its = left::session(tx, &thread, next.as_ref())?;
-            let moved = run.turn.is_none() && its.generation != run.generation;
-            full = full || thread.archived || moves::is_locked(&thread) || thread.worktree_removed.is_some() || moved;
-            if moved && run.account != Some(thread.account_id) {
+            let rests = run.turn.is_none() && run.background.is_empty();
+            // Put away, without its folder, or gone back to before what this one knows. When its conversation went to
+            // another folder, what it left running in this one goes on until that needs an agent.
+            let is_old = run.turn.is_none() && its.generation != run.generation;
+            if is_old && run.account != Some(thread.account_id) {
                 // Nobody would hear how it went.
                 background::cancel(tx, run.thread, &mut run.background)?;
             }
-            let rests = run.turn.is_none() && run.background.is_empty();
+            let stays = !run.background.is_empty() && thread.cwd != run.session.cwd;
+            full = full || thread.archived || moves::is_locked(&thread) || thread.worktree_removed.is_some();
+            full = full || is_old && !stays;
             // The update waits for a turn that began before it.
             full = full || rests && updates::is_held(tx.app, &thread.provider_id) && !is_waiting(tx, run.thread)?;
             // The person removed it.
@@ -189,7 +185,8 @@ impl Agent {
                 let mut command = serde_json::from_str(&data)?;
                 match &command {
                     Command::Prompt(_) | Command::Compact => {
-                        full = full || codec.is_worn() || !run.takes(codec, wanted(app, tx, run.thread)?, &mut out);
+                        full = full || is_old || codec.is_worn();
+                        full = full || !run.takes(codec, wanted(app, tx, run.thread)?, &mut out);
                         if full {
                             // Another process will have it.
                             break;
@@ -204,7 +201,7 @@ impl Agent {
                         background::cancel(tx, run.thread, &mut run.background)?;
                         continue;
                     }
-                    Command::Interrupt => run.interrupted = true,
+                    Command::Interrupt => (run.interrupted, run.starts_over) = (true, false),
                     // It stays, for the turn or for the next.
                     Command::Steer(_) if run.turn.is_none() || !codec.steers() => continue,
                     Command::Steer(_) | Command::Answer { .. } => {}
@@ -224,7 +221,7 @@ impl Agent {
                 && live::follow(tx, run, codec, turn, &mut out)?
             {
                 codec.command(Command::Interrupt, &mut out);
-                run.interrupted = true;
+                (run.interrupted, run.starts_over) = (true, true);
             }
             // Somebody has the conversation on a screen, and chose something else for it.
             if app.ahead.lock().take(run.thread) && run.turn.is_none() && run.background.is_empty() {
@@ -250,7 +247,7 @@ impl Agent {
         })
     }
 
-    pub fn hear(&mut self, output: Output) -> Result<()> {
+    pub async fn hear(&mut self, output: Output) -> Result<()> {
         match output {
             Output::Started { pid } => {
                 if let Err((program, line)) = replace(&mut self.process, Ok(pid)) {
@@ -262,7 +259,7 @@ impl Agent {
                 let sure = self.run.unsure.len().saturating_sub(self.run.written.saturating_sub(received) as usize);
                 self.run.unsure.drain(..sure);
                 if self.line.len() > MOUTHFUL {
-                    self.digest()?;
+                    self.digest().await?;
                 }
             }
             Output::Errors(bytes) => {
@@ -275,52 +272,6 @@ impl Agent {
                 self.exit = Some(Exit::default());
             }
         }
-        Ok(())
-    }
-
-    /// Lets the agent end by itself, which is how it saves its conversation.
-    pub fn close(&mut self) {
-        if !self.closed {
-            self.closed = true;
-            self.close_at = None;
-            self.kill_at = Some(Instant::now() + PATIENCE);
-            self.child.close_input();
-        }
-    }
-
-    /// The process is over: so is its turn, if it did not say so itself.
-    pub fn leave(mut self) -> Result<()> {
-        if !self.line.is_empty() {
-            let line = self.line.copy_to_bytes(self.line.len());
-            self.read(&line)?;
-        }
-        let exit = self.exit.unwrap_or_default();
-        self.complaint += &self.mask.rest(&self.app.secrets.known);
-        let complaint = self.complaint.trim();
-        // Not one that failed: one that nobody can say anything of, because its host went away.
-        let vanished = self.run.read > 0 && exit.code.is_none() && exit.signal.is_none();
-        let again = if vanished { Again::AfterCrash } else { Again::AfterError };
-        self.app.write(|tx| {
-            background::lose(tx, self.run.thread, &mut self.run.background, BackgroundEnd::SessionEnded)?;
-            if let Some(turn) = self.run.turn {
-                let how = exit.code.map(|code| format!("code {code}"));
-                let why = match how.or_else(|| exit.signal.map(|signal| format!("signal {signal}"))) {
-                    Some(how) if complaint.is_empty() => {
-                        format!("The agent exited with {how} before its answer ended.")
-                    }
-                    Some(how) => format!("The agent exited with {how}: {complaint}"),
-                    None => format!("The agent could not run: {complaint}"),
-                };
-                self.run.end(tx, turn, End::Cut { why, again })?;
-            }
-            if let Ok(pid) = self.process {
-                processes::end(tx, self.run.thread, pid, exit.code)?;
-            }
-            let is_idle = self.run.turn.is_none();
-            Run::forget(tx, self.run.thread)?;
-            if is_idle && !self.closed { review_loss(tx, self.run.thread) } else { Ok(()) }
-        })?;
-        self.child.forget();
         Ok(())
     }
 }

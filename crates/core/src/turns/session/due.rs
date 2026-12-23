@@ -1,8 +1,8 @@
 //! What has to happen to an agent at some moment, if nothing else does before.
 
 use super::agent::Agent;
-use crate::{error::Result, settings::settings, turns::ahead::GRACE};
-use api::threads::Thread;
+use crate::{App, error::Result, settings::settings, turns::ahead::GRACE};
+use api::{ThreadId, threads::Thread};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -54,12 +54,21 @@ impl Agent {
                 self.close_at = None;
             } else if self.close_at.is_none() {
                 let minutes = self.app.read(|view| {
-                    let private = view.get::<Thread>(self.run.thread)?.is_private();
+                    let thread = view.get::<Thread>(self.run.thread)?;
+                    if thread.session_generation != self.run.generation {
+                        return Ok(0);
+                    }
+                    let private = thread.is_private();
                     let warm = settings(view)?.warm_process_minutes.0;
                     Ok(if private { warm.max(ONLY_COPY) } else { warm })
                 })?;
                 let warm = Duration::from_secs(60 * u64::from(minutes));
-                self.close_at = Some(now + if self.is_ahead { warm.max(GRACE) } else { warm });
+                let is_kept = self.is_ahead || self.run.is_kept;
+                if warm.is_zero() && !is_kept {
+                    self.close();
+                    return Ok(());
+                }
+                self.close_at = Some(now + if is_kept { warm.max(GRACE) } else { warm });
             }
         }
         Ok(())
@@ -91,7 +100,12 @@ impl Agent {
                 // A prompt of this very moment still finds it ready.
                 self.hand_over()?;
                 if self.run.turn.is_none() {
-                    self.close();
+                    if is_held(self.app, self.run.thread)? {
+                        // Its bell rings once the prompt can go.
+                        self.close_at = None;
+                    } else {
+                        self.close();
+                    }
                 }
             }
             Due::Kill => {
@@ -101,4 +115,10 @@ impl Agent {
         }
         Ok(())
     }
+}
+
+/// Whether a prompt is on its way to the agent, and waits for its folder or for the copy of its files.
+fn is_held(app: &'static App, thread: ThreadId) -> Result<bool> {
+    let held = "SELECT 1 FROM commands WHERE thread = ?1 AND held IS NOT NULL LIMIT 1";
+    app.read(|view| Ok(view.one::<i64>(held, [thread])?.is_some()))
 }

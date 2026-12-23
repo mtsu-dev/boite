@@ -156,6 +156,7 @@ pub fn review_loss(tx: &mut Tx, id: ThreadId) -> Result<()> {
     let text = "Review the unfinished background work Boite reports. Check its state, restart it where appropriate, or \
                 report what did not finish.";
     let review = add(tx, id, Operation::Resume, text.into(), "Background work recovery")?;
+    tx.edit(review.id, |turn: &mut Turn| turn.execution.background_recovery = Some(true))?;
     note(tx, id, |trouble| trouble.review = Some(review.id))?;
     pump(tx, id)
 }

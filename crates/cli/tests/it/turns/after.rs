@@ -4,6 +4,7 @@ use super::wind;
 use crate::core::{Core, Folder, soon, words};
 use api::{
     ThreadId,
+    branches::{PointParams, Rewind, RewindParams},
     messages::Role,
     threads::ThreadParams,
     turns::{CancelRetry, Operation, Retry, RetryKind, Turn, TurnStatus},
@@ -118,6 +119,7 @@ async fn work_that_ended_with_its_agent_is_looked_at_once() {
     core.turn(thread, quits).await;
     let (turn, told, label) = nth(&core, thread, 2).await;
     assert_eq!((turn.execution.operation, &*label), (Some(Operation::Resume), "Background work recovery"));
+    assert_eq!(turn.execution.background_recovery, Some(true));
     assert!(told.starts_with("Review the unfinished background work Boite reports."), "{told}");
     let answer = core.last_words(thread).await;
     let lost = "[Boite: Background work did not finish before the agent process exited: \"the build\". Check the work \
@@ -141,5 +143,38 @@ async fn work_that_a_crash_cut_is_looked_at() {
     assert!(told.starts_with(lead), "{told}");
     assert_eq!(label, "Resumed after background work was interrupted");
     assert!(!core.last_words(thread).await.contains("[Boite:"), "it is told of it once");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn lost_work_follows_the_prompt_that_is_tried_again() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let lost = "Background work did not finish before the agent process exited: \"the build\".";
+    let prompt = "Build it.\n/leave 60000 the build\n/quit\n/fail No.";
+    // What the conversation and its agent say of a prompt that is new in it.
+    let said = async |core: &mut Core, prompt: &str| {
+        core.turn(thread, prompt).await;
+        core.messages(thread).await.into_iter().map(|said| (said.head.role, words(&said.parts))).collect::<Vec<_>>()
+    };
+    let is_shown = async |core: &Core| soon("it says so", async || core.last_words(thread).await == lost).await;
+    let take_out = async |core: &Core| {
+        let message_id = core.messages(thread).await[0].head.id;
+        let point = PointParams { thread_id: thread, message_id };
+        core.call::<Rewind>(RewindParams { point, keep: false }).await;
+    };
+
+    core.turn(thread, prompt).await;
+    is_shown(&core).await;
+    take_out(&core).await;
+    let again = said(&mut core, prompt).await;
+    assert_eq!(again[1], (Role::System, lost.into()), "it is shown again: {again:?}");
+    assert!(again[2].1.starts_with(&format!("[Boite: {lost}")), "and told: {again:?}");
+
+    is_shown(&core).await;
+    take_out(&core).await;
+    let other = said(&mut core, "something else").await;
+    assert_eq!(other[1..], [(Role::Assistant, "something else".into())], "{other:?}");
     core.stop().await;
 }

@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 const LEVELS: [&str; 7] = ["minimal", "extra-low", "low", "medium", "high", "xhigh", "max"];
 
 /// The model and the effort that a name says.
-fn split(id: &str) -> Option<(&str, &'static str)> {
+pub fn split(id: &str) -> Option<(&str, &'static str)> {
     let level = |level: &&'static str| Some((id.strip_suffix(*level)?.strip_suffix('-')?, *level));
     // `extra-low` ends like `low`.
     let found = ["extra-low"].iter().chain(&LEVELS).find_map(level)?;

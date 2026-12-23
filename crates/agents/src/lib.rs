@@ -18,6 +18,7 @@ mod event;
 mod hooks;
 mod look;
 pub mod muse;
+pub mod opencode;
 pub mod past;
 mod read;
 pub mod rpc;

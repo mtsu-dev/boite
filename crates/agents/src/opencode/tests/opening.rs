@@ -1,0 +1,114 @@
+use super::*;
+
+#[test]
+fn a_conversation_opens_once_its_agents_are_read() {
+    let mut scene = Scene::new(None, &[]);
+    let headers = json!([{ "name": "Authorization", "value": "Bearer x" }]);
+    let server = json!({ "type": "http", "name": "docs", "url": "http://127.0.0.1:1/mcp", "headers": headers });
+    let number = scene.asks("session/new", json!({ "cwd": "/work", "mcpServers": [server] }));
+    let Do::Start(start) = scene.todo.remove(0) else { panic!("it starts the server first") };
+    let config: Value = serde_json::from_str(&start.config(None).unwrap()).unwrap();
+    assert_eq!(
+        config["mcp"]["docs"],
+        json!({ "type": "remote", "url": "http://127.0.0.1:1/mcp", "headers": { "Authorization": "Bearer x" },
+            "oauth": false, "enabled": true })
+    );
+
+    scene.does(|bridge, steps| bridge.started(Ok(()), steps));
+    let body = scene.told(OWN, json!({ "id": "ses_1" }));
+    assert_eq!(body, Some(json!({ "location": { "directory": "/work" } })));
+    // The first list comes before OpenCode has read the folder.
+    scene.told("/api/agent", json!([]));
+    assert_eq!(scene.call("/api/agent").after, Duration::ZERO);
+    scene.does(|bridge, steps| bridge.told(To::Part(AGENTS), Ok(json!({ "data": [] })), steps));
+    assert_eq!(scene.call("/api/agent").after, Duration::from_millis(250));
+    let agents = json!([{ "id": "build", "name": "Build", "mode": "primary" }, { "id": "general", "mode": "subagent" },
+        { "id": "title", "mode": "primary", "hidden": true }, { "id": "plan", "name": "Plan", "mode": "primary" }]);
+    scene.does(|bridge, steps| bridge.told(To::Part(AGENTS), Ok(json!({ "data": agents })), steps));
+    let limit = json!({ "context": 1000, "input": 800 });
+    let model = json!({ "providerID": "go", "id": "pickle", "name": "Pickle", "limit": limit });
+    scene.told("/api/model", json!([model, { "providerID": "go", "id": "old", "enabled": false }]));
+    scene.told("/api/model/default", json!({ "providerID": "go", "id": "pickle" }));
+    assert!(scene.said().is_empty(), "it still waits for the commands");
+    scene.told("/api/command", json!([{ "name": "review", "description": "Review it" }]));
+
+    let said = scene.said();
+    let names: Vec<_> = list(&said[0]["availableCommands"]).map(|command| words(&command["name"])).collect();
+    assert_eq!(names, ["compact", "review"]);
+    assert_eq!((&said[1]["id"], &said[1]["result"]["sessionId"]), (&json!(number), &json!("ses_1")));
+    let options = &said[1]["result"]["configOptions"];
+    let values = |at: usize| list(&options[at]["options"]).map(|it| text(&it["value"])).collect::<Vec<_>>();
+    assert_eq!((values(0), values(1)), (vec!["go/pickle".to_string()], vec!["default".to_string()]));
+    assert_eq!((values(2), &options[2]["currentValue"]), (vec!["build".into(), "plan".into()], &json!("build")));
+    let window = |place: &str| Do::Remember(place.into(), 800);
+    assert_eq!(scene.todo, [window("ses_1"), window("/work")], "what a request may hold is less than the window");
+}
+
+#[test]
+fn a_choice_is_the_conversations_once_the_server_took_it() {
+    let mut scene = Scene::open();
+    let set = |option: &str, value: &str| json!({ "sessionId": "ses_1", "configId": option, "value": value });
+    scene.asks("session/set_config_option", set("thought_level", "high"));
+    let body = scene.told(&format!("{OWN}/model"), Value::Null);
+    assert_eq!(body, Some(json!({ "model": { "providerID": "go", "id": "pickle", "variant": "high" } })));
+    assert_eq!(scene.said()[0]["result"]["configOptions"][1]["currentValue"], "high");
+    scene.asks("session/set_mode", json!({ "modeId": "plan" }));
+    scene.fails(&format!("{OWN}/agent"));
+    assert_eq!(scene.said()[0]["error"]["message"], "no");
+    let number = scene.asks("session/set_config_option", set("model", "pickle"));
+    assert_eq!(scene.answer(number)["error"]["message"], "OpenCode model must be provider/model, received pickle");
+}
+
+/// A second conversation only says what a new one starts with.
+#[test]
+fn an_example_leaves_the_conversation_alone() {
+    let mut scene = Scene::open();
+    let number = scene.asks("session/new", json!({ "cwd": "/work" }));
+    let Call { to, .. } = scene.call("/api/session");
+    scene.does(|bridge, steps| bridge.told(to, Ok(json!({ "data": { "id": "ses_2" } })), steps));
+    for (part, told) in [json!([]), json!({}), json!([{ "id": "build" }]), json!([])].into_iter().enumerate() {
+        scene.does(|bridge, steps| bridge.told(To::Part(part), Ok(json!({ "data": told })), steps));
+    }
+    let said = scene.said();
+    assert_eq!((said.len(), &said[0]["result"]["sessionId"]), (1, &json!("ses_2")), "{number}");
+    scene.todo.clear();
+    scene.asks("session/delete", json!({ "sessionId": "ses_2" }));
+    assert_eq!(scene.call("/api/session/ses_2").method, "DELETE");
+    scene.prompts("go on");
+    scene.call(&format!("{OWN}/prompt"));
+}
+
+#[test]
+fn a_server_that_does_not_start_says_why() {
+    let mut scene = Scene::new(None, &[]);
+    let number = scene.asks("session/load", json!({ "sessionId": "ses_1" }));
+    scene.does(|bridge, steps| bridge.started(Err("it left".into()), steps));
+    assert_eq!(scene.answer(number)["error"]["message"], "it left");
+    scene.asks("session/load", json!({ "sessionId": "ses_1" }));
+    assert!(matches!(scene.todo.last(), Some(Do::Start(_))), "the next one tries again");
+}
+
+/// OpenCode sums up when less than the buffer is left, so the limit takes a window that only a server can say.
+#[test]
+fn the_limit_of_a_conversation_is_that_of_its_server() {
+    let start = |buffer| Do::Start(Start { buffer, ..Start::default() });
+    // The model may read 800 tokens, and not 600.
+    let mut scene = Scene::new(Some(500), &[("/work", 600)]);
+    scene.asks("session/new", json!({ "cwd": "/work" }));
+    assert_eq!(scene.todo.remove(0), start(Some(100)));
+    scene.does(|bridge, steps| bridge.started(Ok(()), steps));
+    scene.opens();
+    scene.todo.clear();
+    scene.prompts("one");
+    assert_eq!(scene.todo, [start(Some(300))], "no word goes before the server has the limit");
+    scene.todo.clear();
+    scene.does(|bridge, steps| bridge.started(Ok(()), steps));
+    scene.call(&format!("{OWN}/prompt"));
+
+    // One at the window is none, and what is known of the conversation comes before what is of its folder.
+    for (limit, buffer) in [(Some(800), None), (Some(700), Some(100)), (None, None)] {
+        let mut scene = Scene::new(limit, &[("/work", 600), ("ses_1", 800)]);
+        scene.asks("session/load", json!({ "sessionId": "ses_1" }));
+        assert_eq!(scene.todo, [start(buffer)]);
+    }
+}

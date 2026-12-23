@@ -22,7 +22,8 @@ use crate::{
 };
 use agent::Agent;
 use antigravity::output::Output;
-use api::{providers::Model, threads};
+pub use antigravity::{failure::moment, models::split as leveled};
+use api::{logs::Level, providers::Model, threads};
 use calls::{Asking, Cards};
 use controls::{Control, Controls, Set};
 use meter::Meter;
@@ -57,8 +58,10 @@ enum Asked {
 enum State {
     /// No conversation is open. The next prompt opens one.
     Closed,
-    /// The agent has something to do before a prompt can go: to open the conversation, or to change a control.
+    /// The conversation opens. What the agent says of one it knows was said before.
     #[default]
+    Opening,
+    /// It is open, and has a control to change before a prompt can go.
     Preparing,
     Ready,
     Answering,
@@ -98,6 +101,8 @@ pub struct Acp {
     learned: bool,
     /// The conversation was there before this process.
     resumed: bool,
+    /// Which conversation this is was not said yet.
+    unnamed: bool,
     /// What the agent has not been given yet: a prompt, or words it cannot be given while it answers.
     waiting: Vec<Prompt>,
     asks: BTreeMap<String, Asking>,
@@ -119,6 +124,8 @@ pub struct Acp {
     output: Output,
     /// How the prompt ended, while what the agent wrote down of it is looked up.
     ending: Ending,
+    /// The effort it was asked for in the middle of a prompt, and did not answer yet.
+    changing: Option<String>,
     /// It refused what it was told in the middle of a prompt.
     deaf: bool,
     worn: bool,
@@ -159,8 +166,13 @@ impl Acp {
             (Asked::Introduction, Err(fault)) => self.stays_closed(prompting::failure(&fault), out),
             (Asked::Conversation, told) => self.opened(told, out),
             (Asked::Example, told) => {
-                if let Ok(told) = told {
-                    self.learns(&told, out);
+                match told {
+                    Ok(told) => self.learns(&told, out),
+                    Err(fault) => {
+                        let (name, why) = (&self.session.name, prompting::reason(&fault));
+                        let text = format!("acp: {name} refused the session that reads its own model: {why}");
+                        out.event(Event::Log(Level::Warn, text));
+                    }
                 }
                 self.advance(out);
             }
@@ -172,14 +184,24 @@ impl Acp {
             (Asked::Set(set), told) => self.set(set, told, out),
             // Nothing waits for it, and what it refuses is asked again before the next prompt.
             (Asked::Meanwhile(set), told) => {
+                let took = told.is_ok() && set.control == Control::Effort;
                 self.controls.answered(set, told, &self.session, self.agent);
+                self.controls.tell(out);
+                if took && self.changing.take().is_some() {
+                    out.event(Event::Adapted);
+                }
             }
             (Asked::Prompt, Ok(told)) => self.prompted(told, out),
             (Asked::Prompt, Err(fault)) => self.unanswered(&fault, out),
             (Asked::Steer(_), Ok(told)) if told["outcome"] != "promptRequired" => {}
             (Asked::Steer(prompt), told) => {
-                // An older Grok has no way to hear it. It is not asked again.
-                self.deaf |= told.is_err() && self.agent == Agent::Grok;
+                if let Err(fault) = told {
+                    // An older Grok has no way to hear it. It is not asked again.
+                    self.deaf |= self.agent == Agent::Grok;
+                    let (name, why) = (&self.session.name, prompting::reason(&fault));
+                    let text = format!("acp: {name} takes no words before the end of its answer: {why}");
+                    out.event(Event::Log(Level::Warn, text));
+                }
                 self.waiting.push(prompt);
             }
         }
@@ -203,14 +225,17 @@ impl Acp {
         }
     }
 
-    /// Changes a control while the agent answers. Says whether it can.
-    fn sets(&mut self, control: Control, wanted: &Session, out: &mut Out) -> bool {
-        let Some(set) = self.controls.meanwhile(control, wanted, self.agent) else { return false };
+    /// Changes a control while the agent answers. Says whether it can, and whether it is so already.
+    fn sets(&mut self, control: Control, wanted: &Session, out: &mut Out) -> Option<bool> {
+        let set = self.controls.meanwhile(control, wanted, self.agent);
+        self.controls.tell(out);
+        let set = set?;
+        let is_so = set.is_none();
         if let Some(set) = set {
             let (method, params) = set.request();
             self.ask(method, params, Asked::Meanwhile(set), out);
         }
-        true
+        Some(is_so)
     }
 
     fn cancel(&mut self, state: State, out: &mut Out) {
@@ -228,7 +253,13 @@ impl Codec for Acp {
             Some(Message::Request { id, method, params }) if method == "session/request_permission" => {
                 self.permission(id, &params, out);
             }
+            Some(Message::Request { id, method, params }) if method == "_boite/question" => {
+                self.question(id, &params, out);
+            }
             Some(Message::Request { id, .. }) => refuse(out, &id, -32601, "Boite does not do this."),
+            Some(Message::Notice { method, params }) if method == "$/cancel_request" => {
+                self.withdraw(&params["requestId"], out);
+            }
             Some(Message::Answer { to, result }) => self.answered(to, result, out),
             Some(Message::Notice { .. }) | None => {}
         }
@@ -291,11 +322,16 @@ impl Codec for Acp {
         if self.state != State::Answering || self.agent == Agent::Grok || from.strict {
             return now;
         }
-        let has_effort = to.effort.as_ref().is_some_and(|effort| !effort.is_empty());
-        if to.effort != from.effort && has_effort && self.sets(Control::Effort, to, out) {
-            now.effort.clone_from(&to.effort);
+        let effort = to.effort.clone().filter(|effort| !effort.is_empty() && to.effort != from.effort);
+        // The turn is on it once the agent took it.
+        if effort.is_some() && self.changing != effort {
+            match self.sets(Control::Effort, to, out) {
+                Some(true) => now.effort.clone_from(&effort),
+                Some(false) => self.changing = effort,
+                None => {}
+            }
         }
-        if to.permission_mode != from.permission_mode && self.sets(Control::Mode, to, out) {
+        if to.permission_mode != from.permission_mode && self.sets(Control::Mode, to, out).is_some() {
             now.permission_mode = to.permission_mode;
         }
         self.session = Session { resume: self.session.resume.take(), known: Value::Null, ..now.clone() };

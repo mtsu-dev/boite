@@ -25,10 +25,23 @@ fn folder(app: &App) -> PathBuf {
     app.dir.join("providers")
 }
 
-/// Each file there, with its text, by name.
+/// Where an older Boite put the file of an agent aside while it removed it.
+fn aside(file: &Path) -> PathBuf {
+    file.with_extension("json.removing")
+}
+
+/// Each file there, with its text, by name. One that was left aside, by a removal that did not go through, comes back.
 pub fn files(app: &App) -> impl Iterator<Item = (PathBuf, String)> + use<> {
+    let is = |path: &Path, ending: &str| path.extension().is_some_and(|found| found == ending);
     let all = fs::read_dir(folder(app)).into_iter().flatten().flatten().map(|file| file.path());
-    let mut all: Vec<_> = all.filter(|path| path.extension().is_some_and(|ending| ending == "json")).collect();
+    let mut all: Vec<_> = all
+        .map(|path| {
+            let file = path.with_extension("");
+            let is_left = is(&path, "removing") && is(&file, "json") && !file.exists();
+            if is_left && fs::rename(&path, &file).is_ok() { file } else { path }
+        })
+        .filter(|path| is(path, "json"))
+        .collect();
     all.sort();
     all.into_iter().map(|path| {
         // One that cannot be read is refused like one that says nothing.
@@ -94,6 +107,8 @@ pub async fn remove(ctx: Ctx, asked: ProviderParams) -> Result<Listing> {
         if ctx.app.read(|view| view.one::<i64>(busy, [&id]))?.is_some() {
             refuse!({ "providerId": id }, "a turn of {} is still running: stop it first", provider.name);
         }
+        let aside = aside(path);
+        let path = if path.exists() { path } else { &aside };
         let text = fs::read(path)?;
         fs::remove_file(path)?;
         let listing = reload(ctx.app);

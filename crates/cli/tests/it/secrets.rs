@@ -13,7 +13,7 @@ use api::{
         CardStatus, Held, HeldChanged, List, Listed, Pending, Protected, Requested, Resolved, SecretRef, SecretRequest,
     },
     terminals::{self, OpenParams, Printed, RunParams},
-    threads::{AboutParams, Archive, ArchiveParams, Subscribe, ThreadParams},
+    threads::{AboutParams, Archive, ArchiveParams, Subscribe, SubscribeParams},
     turns,
 };
 use client::Client;
@@ -126,7 +126,7 @@ async fn an_agent_uses_a_key_that_shows_nowhere() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
     let (witness, mut heard) = core.another().await;
-    witness.call::<Subscribe>(&ThreadParams { thread_id: thread }).await.unwrap();
+    witness.call::<Subscribe>(&SubscribeParams { thread_id: thread, channels: None }).await.unwrap();
 
     let turn = core.prompt(thread, "/run sh script").await;
     let card = give(&mut core, KEY, "turn").await;
@@ -320,11 +320,11 @@ async fn a_pasted_key_goes_with_the_prompt_that_names_it() {
     let running = start(&core, thread.id, "/ask ready?").await.unwrap();
     let asked = core.hear::<Asked>(|_| true).await.0;
     let next = paste(&core, json!({ "threadId": thread.id }), "turn").await;
-    let queued = start(&core, thread.id, &using(&next)).await.unwrap();
+    core.queue_up(thread.id, &using(&next)).await;
     assert!(core.call::<Held>(AboutParams { thread_id: Some(thread.id) }).await.held.is_empty());
     core.reply(&asked, "yes").await;
     core.finished(running.id).await;
-    core.finished(queued.id).await;
+    core.next_end(thread.id).await;
     assert_eq!(core.last_words(thread.id).await, "ran\n");
     assert!(core.call::<Held>(AboutParams { thread_id: Some(thread.id) }).await.held.is_empty());
     core.stop().await;

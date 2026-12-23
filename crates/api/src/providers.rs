@@ -125,7 +125,7 @@ pub struct Model {
     #[serde(default)]
     pub default: bool,
     /// Kept for the conversations that use it.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub legacy: bool,
     #[serde(default, skip_serializing_if = "none")]
     pub effort: Option<Efforts>,

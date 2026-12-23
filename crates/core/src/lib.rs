@@ -54,6 +54,7 @@ mod memory;
 mod messages;
 mod mochis;
 mod moves;
+pub mod opencode;
 mod origin;
 mod outside;
 mod panel;
@@ -182,13 +183,15 @@ pub struct App {
     repositories: Turnstile,
     /// Folders that hold too much to [copy](checkpoints) before every prompt.
     heavy: Mutex<HashSet<PathBuf>>,
+    /// Conversations being made, by the name of what asked for them.
+    creating: Turnstile<String>,
     asides: Mutex<aside::Asides>,
     /// One change at a time of the [folder of instructions](brain) and of what leads to it.
     brain: tokio::sync::Mutex<()>,
     /// The agents that wait for a letter in a command.
     waiting: Mutex<Vec<talk::Waiting>>,
     /// The conversations whose [name](titles) is being written.
-    naming: Mutex<HashSet<ThreadId>>,
+    naming: Mutex<HashSet<(ThreadId, bool)>>,
     /// Rung when a [timer](timers) is set.
     timers: Notify,
     /// Rung when there is something to [notify](push) of, or fewer eyes on a conversation.
@@ -267,6 +270,7 @@ impl App {
             pulls: pulls::Kept::default(),
             repositories: Turnstile::default(),
             heavy: Mutex::default(),
+            creating: Turnstile::default(),
             asides: Mutex::default(),
             brain: tokio::sync::Mutex::default(),
             waiting: Mutex::default(),

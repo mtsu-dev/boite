@@ -5,30 +5,28 @@
 
 mod memory;
 mod meter;
+mod over;
 mod writing;
 
 use super::{
     alone,
-    ends::{End, end, give_back},
-    last_begun, left,
-    resume::lose_session,
+    ends::{End, give_back},
+    last_begun, left, session,
 };
 use crate::{
     accounts, asks, background,
     error::Result,
-    hooks, limits, processes,
+    hooks, limits, logs,
     providers::models,
-    store::{Document, Row, Tx},
+    store::{Row, Tx, document::Document},
     tasks,
     threads::{self, Slash},
     token,
 };
-use agents::{Cached, Codec, Env, Event, Failure, Out, Outcome, Protocol, Session};
+use agents::{Cached, Codec, Env, Event, Out, Protocol, Session};
 use api::{
     AccountId, ThreadId, Time, TurnId,
     accounts::Account,
-    branches::Checkpoint,
-    close,
     messages::ToolStatus,
     threads::{BackgroundRecord, CommandsChanged, Context, Phase, Progress, ProgressChanged, Thread},
     turns::{Turn, Usage},
@@ -72,6 +70,18 @@ pub struct Run {
     #[serde(default)]
     pub chosen: u64,
     pub interrupted: bool,
+    /// It was, so that it goes on with the same turn under other permissions.
+    #[serde(default)]
+    pub starts_over: bool,
+    /// It was asked to stop where it is, for a message that waits.
+    #[serde(default)]
+    pub yields: bool,
+    /// It did, or said that it could not, and that message is about to come.
+    #[serde(default)]
+    pub is_kept: bool,
+    /// The last turn it stopped for one, all of which it was told.
+    #[serde(default)]
+    pub received: Option<TurnId>,
     /// What it left running, which keeps it open.
     #[serde(default)]
     pub background: Vec<BackgroundRecord>,
@@ -92,10 +102,13 @@ pub struct Run {
     /// What it said of itself before anybody asked it something.
     #[serde(default)]
     early: Early,
-    /// The last call that ended while no other ran, as the clients name it: this is when an agent takes what is added to
-    /// its turn. The next call can have begun since.
+    /// The calls that just ended, as the clients name them.
     #[serde(skip)]
-    pub between: Option<String>,
+    pub ended: Vec<String>,
+    /// One of them ended while no other ran: this is when an agent takes what is added to its turn. The next call can
+    /// have begun since.
+    #[serde(skip)]
+    pub between: bool,
 }
 
 /// The conversation an agent opened [ahead](super::ahead) of its first prompt, and what it runs on. Neither is worth
@@ -145,8 +158,13 @@ impl Run {
             seen: Time::now(),
             turn: None,
             chosen: 0,
-            between: None,
+            ended: vec![],
+            between: false,
+            yields: false,
+            is_kept: false,
+            received: None,
             interrupted: false,
+            starts_over: false,
             background: vec![],
             writing: None,
             usage: None,
@@ -223,6 +241,15 @@ impl Run {
                 account.map_or(Ok(()), |account| models::heard(tx, &account, offered, self.session.model.as_deref()))
             }
             (Event::Offers(known), _) => self.account.map_or(Ok(()), |account| models::learned(tx, account, known)),
+            // It answers for the turn once it is asked again.
+            (Event::Adapted, _) => {
+                session::review(tx, thread_id);
+                Ok(())
+            }
+            (Event::Log(level, text), _) => {
+                logs::agent(level, Some(thread_id), text);
+                Ok(())
+            }
             (Event::Limits(used), _) => {
                 let account = self.account.map_or(Ok(None), |account| tx.find::<Account>(account))?;
                 account.map_or(Ok(()), |account| limits::heard(tx, account.id, used))
@@ -280,6 +307,7 @@ impl Run {
     /// It has a prompt to work on.
     pub fn takes_up(&mut self, tx: &mut Tx, turn: Option<&Turn>) -> Result<()> {
         self.turn = turn.map(|turn| turn.id);
+        (self.yields, self.is_kept) = (false, false);
         self.chosen = tx.get::<Thread>(self.thread)?.selection_version;
         self.account = turn.map(|turn| turn.execution.account_id).or(self.account);
         let Early { session, model } = take(&mut self.early);
@@ -315,54 +343,6 @@ impl Run {
         if let Some(turn) = self.turn {
             progress(tx, self.thread, turn, phase, detail, since);
         }
-    }
-
-    /// The process has nothing more to say in this turn, whether it said so or not.
-    pub fn end(&mut self, tx: &mut Tx, turn: TurnId, how: End) -> Result<()> {
-        self.leave_calls(tx)?;
-        self.writing = None;
-        self.show_context(tx)?;
-        self.keep_cache(tx)?;
-        let thread = tx.get::<Thread>(self.thread)?;
-        let is_here = thread.session_generation == self.generation;
-        let session = thread.session_id.filter(|_| is_here);
-        if let Some((entry, session_id)) = self.resume_at.take().zip(session) {
-            tx.edit(turn, |turn: &mut Turn| turn.checkpoint = Some(Checkpoint { session_id, entry }))?;
-        }
-        self.background.iter_mut().for_each(|left| left.checkpoint_turn_id = Some(turn));
-        // Whoever hears of this end asks what is left running.
-        tx.put(&*self)?;
-        if thread.archived {
-            background::cancel(tx, self.thread, &mut self.background)?;
-        }
-        // However an agent takes it, one that was told to stop has stopped. It may not have heard of it yet.
-        let untold = "SELECT 1 FROM commands WHERE thread = ?1 AND data = '\"Interrupt\"'";
-        let stops = self.interrupted || tx.one::<i64>(untold, [self.thread])?.is_some();
-        if stops
-            && is_here
-            && let End::Said(Outcome::Failed { why: Failure::Lost, .. }) = how
-        {
-            lose_session(tx, self.thread)?;
-        }
-        let how = match how {
-            End::Said(Outcome::Failed { .. }) | End::Cut { .. } if stops => End::Said(Outcome::Stopped),
-            how => how,
-        };
-        (self.turn, self.phase, self.interrupted) = (None, None, false);
-        end(tx, turn, how, self.usage.take())
-    }
-
-    /// The process is over: nobody speaks with its token any more.
-    pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-        if let Some(key) = tx.one::<String>("SELECT coalesce(token, '') FROM runs WHERE id = ?1", [thread])? {
-            tx.remove::<Self>(thread)?;
-            processes::note(tx, thread, &[])?;
-            tx.then(move |app| {
-                app.hub.lock().dismiss(&key, close::UNAUTHORIZED, "The agent that had this token is gone.");
-                app.providers.ended.notify_waiters();
-            });
-        }
-        Ok(())
     }
 }
 

@@ -1,10 +1,13 @@
 //! What only one agent does. Everything else in this folder holds for all of them.
 
 use super::antigravity::{self, payload};
-use crate::{Event, Prompt, Session};
+use crate::{
+    Background, Event, Prompt, Session,
+    read::{text, words},
+};
 use api::{
     messages::{Part, Trigger},
-    threads::{PermissionMode, Phase},
+    threads::{BackgroundKind, PermissionMode, Phase},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -74,17 +77,20 @@ impl Agent {
         matches!(self, Self::Grok | Self::OpenCode2)
     }
 
-    pub fn steer(self, Prompt { text, attachments, .. }: &Prompt) -> Option<(&'static str, Value)> {
+    pub fn steer(self, prompt: &Prompt) -> Option<(&'static str, Value)> {
         match self {
-            _ if !attachments.is_empty() => None,
-            Self::Grok => Some(("_x.ai/interject", json!({ "text": text }))),
-            Self::OpenCode2 => Some(("_session/steering", json!({ "prompt": [{ "type": "text", "text": text }] }))),
+            Self::OpenCode2 => Some(("_session/steering", json!({ "prompt": blocks(prompt) }))),
+            _ if !prompt.attachments.is_empty() => None,
+            Self::Grok => Some(("_x.ai/interject", json!({ "text": prompt.text }))),
             Self::Antigravity | Self::Hermes | Self::Other => None,
         }
     }
 
     /// What OpenCode 2 tells of its work beside the protocol.
     pub fn news(self, meta: &Value) -> Option<Event> {
+        if let Some(all) = meta["opencode/background"].as_array() {
+            return Some(Event::Background(all.iter().map(background).collect()));
+        }
         let compaction = &meta["opencode/compaction"];
         let progress = |phase, detail| Some(Event::Progress { phase, detail });
         match compaction["status"].as_str() {
@@ -120,4 +126,21 @@ impl Agent {
         let bytes = || bytes().map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
         text.map(Into::into).or_else(bytes).unwrap_or_else(|| given.to_string())
     }
+}
+
+/// Something that the [bridge](crate::opencode) of OpenCode 2 left running.
+fn background(told: &Value) -> Background {
+    let kind = match words(&told["kind"]) {
+        "shell" => BackgroundKind::Shell,
+        "agent" => BackgroundKind::Agent,
+        _ => BackgroundKind::Other,
+    };
+    Background { id: text(&told["id"]), kind, description: text(&told["description"]), tool_id: None }
+}
+
+/// A prompt as the protocol has it.
+pub fn blocks(prompt: &Prompt) -> Vec<Value> {
+    let (text, images) = prompt.clone().split();
+    let image = |(mime_type, data)| json!({ "type": "image", "mimeType": mime_type, "data": data });
+    [json!({ "type": "text", "text": text })].into_iter().chain(images.into_iter().map(image)).collect()
 }

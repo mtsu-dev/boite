@@ -163,6 +163,7 @@ pub fn born(
         speed: chosen.speed,
         permission_mode: mode,
         incognito_parent: parent.incognito,
+        parent_is_bot: is_here && parent.agent_session_id.is_some(),
         branch,
         context_mode,
         ..threads::blank(tx.now, &account, cwd)

@@ -20,6 +20,7 @@ mod resident;
 mod secrets;
 mod settings;
 mod show;
+mod state;
 mod talk;
 mod threads;
 mod todos;
@@ -28,7 +29,7 @@ mod window;
 mod workflow;
 
 use anyhow::Result;
-use boite_core::update;
+use boite_core::{opencode, update};
 use std::{env, path::Path, process::ExitCode};
 use tokio::runtime::Builder;
 
@@ -60,6 +61,11 @@ fn main() -> ExitCode {
             agents::echo::run();
             Ok(())
         }
+        // What the core starts in the place of OpenCode 2, which it leads through its server.
+        ["opencode", ref args @ ..] => match opencode::run(args) {
+            Ok(code) => std::process::exit(code),
+            Err(error) => Err(error),
+        },
         // What the core starts to listen to a dictation.
         ["speech", library, model, voice, threads] => host::speech::run(library, model, voice, threads),
         // What the core starts to have a hidden desktop on Windows, and each program on it.

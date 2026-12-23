@@ -254,12 +254,12 @@ fn apply(tx: &mut Tx, to: &Thread, change: Change) -> Result<bool> {
             thread_id: target,
             title: None,
             account_id: Some(change.account),
+            require_saved_session: false,
             expected_selection_version: None,
             model: Some(model),
             effort: Some(effort),
             speed: Some(speed),
             permission_mode: None,
-            require_saved_session: false,
         };
         match threads::update(tx, moves) {
             Err(Error::Internal(error)) => return Err(Error::Internal(error)),

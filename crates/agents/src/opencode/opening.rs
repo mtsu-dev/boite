@@ -1,0 +1,149 @@
+//! How a conversation of the server is opened: the server itself, the conversation, then all it offers.
+
+use super::{
+    Bridge, Call, Do, PATIENCE, Server, Start, Steps, To, config,
+    controls::{Controls, primary},
+    cost, encode,
+};
+use crate::{
+    read::{text, words},
+    rpc::{Fault, answer},
+};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+/// A folder that OpenCode did not know yet has no agent for a moment. What it waits before it asks for them again.
+const AGAIN: [u64; 6] = [0, 250, 500, 1000, 1000, 2000];
+
+#[derive(Debug)]
+pub(super) struct Opening {
+    request: Value,
+    /// The conversation to go on with.
+    known: Option<String>,
+    session: Value,
+    /// The models, the one it takes by itself, the agents and the commands.
+    parts: [Option<Value>; 4],
+    tries: usize,
+}
+
+const PARTS: [&str; 4] = ["model", "model/default", "agent", "command"];
+const AGENTS: usize = 2;
+
+impl Bridge {
+    pub(super) fn open(&mut self, request: Value, params: &Value, steps: &mut Steps) {
+        let known = params["sessionId"].as_str().map(String::from);
+        let guess = known.as_ref().and_then(|id| self.windows.get(id)).or_else(|| self.windows.get(&self.cwd));
+        let buffer = buffer(self.limit, guess.copied());
+        self.opening = Some(Opening { request, known, session: Value::Null, parts: Default::default(), tries: 0 });
+        match self.server {
+            Server::On => self.ask_session(steps),
+            Server::Starting => {}
+            Server::Off => {
+                self.servers = config::servers(&params["mcpServers"]);
+                self.start(buffer, steps);
+            }
+        }
+    }
+
+    pub(super) fn start(&mut self, buffer: Option<u64>, steps: &mut Steps) {
+        (self.server, self.buffer) = (Server::Starting, buffer);
+        steps.todo.push(Do::Start(Start { servers: self.servers.clone(), buffer }));
+    }
+
+    /// The server takes calls, or could not be started.
+    pub fn started(&mut self, result: Result<(), String>, steps: &mut Steps) {
+        self.server = if result.is_ok() { Server::On } else { Server::Off };
+        match result {
+            Ok(()) if self.opening.is_some() => self.ask_session(steps),
+            Ok(()) => self.go(steps),
+            Err(message) => {
+                let fault = Fault { code: -32603, message, data: Value::Null };
+                match self.opening.take() {
+                    Some(opening) => steps.fail(&opening.request, &fault),
+                    None => self.give_up(&fault, steps),
+                }
+            }
+        }
+    }
+
+    fn ask_session(&self, steps: &mut Steps) {
+        match self.opening.as_ref().and_then(|opening| opening.known.as_ref()) {
+            Some(known) => steps.call("GET", format!("/api/session/{}", encode(known)), None, To::Session),
+            None => {
+                let place = json!({ "location": { "directory": self.cwd } });
+                steps.call("POST", "/api/session".into(), Some(place), To::Session);
+            }
+        }
+    }
+
+    fn ask_part(&self, part: usize, wait: u64, steps: &mut Steps) {
+        let path = format!("/api/{}?location%5Bdirectory%5D={}", PARTS[part], encode(&self.cwd));
+        let after = Duration::from_millis(wait);
+        let call = Call { method: "GET", path, body: None, to: To::Part(part), after, patience: PATIENCE };
+        steps.todo.push(Do::Call(call));
+    }
+
+    pub(super) fn opens(&mut self, part: Option<usize>, result: Result<Value, Fault>, steps: &mut Steps) {
+        let Some(opening) = &mut self.opening else { return };
+        let told = match result {
+            Ok(mut told) => told["data"].take(),
+            Err(fault) => {
+                let request = opening.request.clone();
+                self.opening = None;
+                return steps.fail(&request, &fault);
+            }
+        };
+        let Some(part) = part else {
+            if words(&told["id"]).is_empty() {
+                let message = "OpenCode session.id must be a nonempty string".into();
+                steps.fail(&opening.request, &Fault { code: -32603, message, data: Value::Null });
+                self.opening = None;
+                return;
+            }
+            opening.session = told;
+            return (0..PARTS.len()).for_each(|part| self.ask_part(part, 0, steps));
+        };
+        // There is always one, so none is one that it did not read yet.
+        if part == AGENTS && primary(&told).is_empty() && opening.tries < AGAIN.len() {
+            opening.tries += 1;
+            let wait = AGAIN[opening.tries - 1];
+            return self.ask_part(part, wait, steps);
+        }
+        opening.parts[part] = Some(told);
+        if opening.parts.iter().all(Option::is_some) {
+            self.opened(steps);
+        }
+    }
+
+    fn opened(&mut self, steps: &mut Steps) {
+        let Some(Opening { request, known, session, parts, .. }) = self.opening.take() else { return };
+        let [models, preferred, agents, commands] = parts.map(Option::unwrap_or_default);
+        let controls = Controls::new(&session, &models, &preferred, primary(&agents), &commands);
+        let id = text(&session["id"]);
+        let told = json!({ "sessionId": id, "configOptions": controls.options() });
+        // A second one only says what a new conversation would start with.
+        if self.conversation.is_empty() || known.is_some() {
+            (self.conversation, self.controls, self.cost) = (id, controls, cost(&session));
+            self.remember(steps);
+            let commands = self.controls.commands();
+            self.tell(json!({ "sessionUpdate": "available_commands_update", "availableCommands": commands }), steps);
+        }
+        answer(&mut steps.out, &request, told);
+    }
+
+    /// The next process here starts with what this one learned.
+    pub(super) fn remember(&mut self, steps: &mut Steps) {
+        let Some(window) = self.controls.ceiling() else { return };
+        for place in [&self.conversation, &self.cwd] {
+            if self.windows.insert(place.clone(), window) != Some(window) {
+                steps.todo.push(Do::Remember(place.clone(), window));
+            }
+        }
+    }
+}
+
+/// What has to stay free in the window for a conversation to be summed up at the limit. Without one, OpenCode decides.
+pub fn buffer(limit: Option<u64>, window: Option<u64>) -> Option<u64> {
+    let (limit, window) = (limit?, window?);
+    (limit < window).then(|| window - limit)
+}

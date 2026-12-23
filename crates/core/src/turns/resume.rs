@@ -284,7 +284,7 @@ pub fn resume(tx: &mut Tx, asked: ResumeParams) -> Result<Turn> {
     accounts::check_login(tx, thread.account_id)?;
     let cut = last(tx, thread.id)?.filter(|turn| turn.id == asked.turn_id && turn.status == TurnStatus::Error);
     let Some(cut) = cut.filter(can_resume) else {
-        let data = json!({ "field": "turnId", "threadId": thread.id });
+        let data = json!({ "field": "turnId", "threadId": thread.id, "turnId": asked.turn_id });
         return Err(Error::Because("turnId must name the latest interrupted turn of this thread".into(), data));
     };
     let limited = thread.recovery.as_ref().is_some_and(|recovery| recovery.kind == RecoveryKind::UsageLimit);

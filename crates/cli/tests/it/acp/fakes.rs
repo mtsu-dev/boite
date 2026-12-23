@@ -8,14 +8,16 @@ use api::{
     ThreadId, code,
     composer::Put,
     messages::Part,
-    providers::{AddLocal, RemoveLocal},
+    providers::{AddLocal, Reload, RemoveLocal},
     threads::Compact,
     turns::{self, TurnStatus},
 };
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt};
+use tokio::task::spawn_blocking;
 
-/// Writes down each line it hears beside it. It has no command, and one that is `slow` only ends when it is told to.
+/// Writes down each line it hears beside it. It has no command, and one that is `slow` only ends when it is told to: with
+/// a `step`, it first runs a tool until the test writes in its pipe.
 const AGENT: &str = r#"
 text() { rest=${line#*\"$1\":\"}; echo "${rest%%\"*}"; }
 say() { printf '{"jsonrpc":"2.0",%s}\n' "$1"; }
@@ -23,6 +25,7 @@ answer() { rest=${line#*\"id\":}; say "\"id\":${rest%%[,\}]*},\"result\":$1"; }
 tell() { say "\"method\":\"session/update\",\"params\":{\"sessionId\":\"s\",\"update\":{\"sessionUpdate\":$1}}"; }
 speak() { tell "\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"$1\"}"; }
 echo "started $*" >> "$0.heard"
+[ -p "$0.step" ] || mkfifo "$0.step"
 while read -r line; do
     printf '%s\n' "$line" >> "$0.heard"
     case "$(text method)" in
@@ -34,6 +37,11 @@ while read -r line; do
             asked=$line
             case "$line" in
                 *"is compacting this conversation"*) speak "All that was said."; answer '{"stopReason":"end_turn"}' ;;
+                *'slow step"'*)
+                    speak "I begin."
+                    tell '"tool_call","toolCallId":"t","title":"Step","kind":"execute","status":"in_progress"'
+                    read -r _ < "$0.step"
+                    tell '"tool_call_update","toolCallId":"t","status":"completed"' ;;
                 *'slow"'*) speak "I begin." ;;
                 *) speak "Fine."; answer '{"stopReason":"end_turn"}' ;;
             esac ;;
@@ -95,12 +103,15 @@ async fn an_agent_that_cannot_compact_sums_up_and_begins_anew() {
 #[tokio::test]
 async fn a_prompt_that_takes_no_words_ends_for_the_message_that_waits() {
     let mut scene = Scene::open().await;
-    let slow = scene.core.prompt(scene.thread, "slow").await;
+    let slow = scene.core.prompt(scene.thread, "slow step").await;
     scene.core.writes().await;
     let queued = json!([{ "id": "next", "text": "now", "attachments": [] }]);
     let input = json!({ "text": "", "attachments": [], "queued": queued, "paused": false });
     let put = json!({ "section": "inputs", "id": scene.thread, "expectedRevision": 0, "value": { "input": input } });
     assert!(scene.core.ask::<Put>(put).await.accepted);
+    assert_eq!(scene.count("session/cancel"), 0, "not in the middle of a call");
+    let step = scene.folder.path().join("bin/fake.step");
+    spawn_blocking(|| fs::write(step, "\n")).await.unwrap().unwrap();
     assert_eq!(scene.core.finished(slow.id).await.status, TurnStatus::Stopped);
     let next = scene.core.hear::<turns::Finished>(|_| true).await.0;
     assert_eq!((next.status, &*scene.core.last_words(scene.thread).await), (TurnStatus::Done, "Fine."));
@@ -179,8 +190,15 @@ async fn a_command_of_a_person_is_an_agent_until_it_is_removed() {
     core.stop_turn(&slow).await;
     assert_eq!(heard(&folder, "mine")[0], "started two words $HOME");
 
+    // An older Boite stopped while it removed the agent, and left its file aside.
+    let aside = file.with_extension("json.removing");
+    fs::rename(&file, &aside).unwrap();
+    assert!(
+        core.ask::<Reload>(json!({})).await.loaded.iter().any(|one| one.text().contains("\"mine\"")) && file.exists()
+    );
+    fs::rename(&file, &aside).unwrap();
     let left = core.ask::<RemoveLocal>(json!({ "providerId": "mine" })).await;
-    assert!(!json!(left).to_string().contains("\"mine\"") && !file.exists());
+    assert!(!json!(left).to_string().contains("\"mine\"") && !file.exists() && !aside.exists());
     soon("its idle process left", async || heard(&folder, "mine").last().unwrap() == "ended").await;
     let gone = core.refused::<RemoveLocal>(json!({ "providerId": "mine" })).await;
     assert_eq!((gone.code, &*gone.message), (code::NOT_FOUND, "unknown provider mine"));

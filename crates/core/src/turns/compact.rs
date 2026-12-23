@@ -139,7 +139,18 @@ fn goes_on(tx: &Tx, thread: &Thread) -> Result<bool> {
     Ok(wakes || thread.retry.is_some() || letters::waits(tx, thread.id)? || goals::goes_on(tx, thread.id)?)
 }
 
+/// How full an agent that sums up by itself may let its window become, and whether it may do so beside its answer.
+pub fn limits(db: &Db, thread: &Thread) -> Result<(Option<u64>, bool)> {
+    let (rule, beside) = rules(db, thread)?;
+    Ok((rule.and_then(|rule| rule.tokens).map(|limit| limit.0.into()), beside))
+}
+
 fn rule(db: &Db, thread: &Thread) -> Result<Option<AutoCompact>> {
+    Ok(rules(db, thread)?.0)
+}
+
+/// The rule for a conversation, whose kind may have one of its own, and whether it is summed up beside its work.
+fn rules(db: &Db, thread: &Thread) -> Result<(Option<AutoCompact>, bool)> {
     let settings = settings(db)?;
     let own = settings.compaction_by_type;
     let own = match (thread.parent_thread_id, thread.agent_session_id) {
@@ -147,7 +158,8 @@ fn rule(db: &Db, thread: &Thread) -> Result<Option<AutoCompact>> {
         (None, Some(_)) => own.bot,
         (None, None) => own.agent,
     };
-    Ok(own.map_or(settings.auto_compact, |own| own.auto_compact))
+    let common = (settings.auto_compact, settings.background_compaction);
+    Ok(own.map_or(common, |own| (own.auto_compact, own.background_compaction)))
 }
 
 fn tokens(thread: &Thread) -> Option<u64> {

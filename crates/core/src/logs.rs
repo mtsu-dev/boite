@@ -16,7 +16,7 @@
 
 use crate::{App, token, veil};
 use api::{
-    Time, TurnId,
+    ThreadId, Time, TurnId,
     logs::{Data, Level, Line, LogFile, Origin, Record},
     threads::Thread,
     turns::{Turn, TurnStatus},
@@ -111,6 +111,13 @@ pub fn write(level: Level, module: &str, line: u32, text: fmt::Arguments) {
         Origin::Core,
         Line { level, at, source, event, message, thread_id, turn_id: None, duration_ms: None, data: None },
     );
+}
+
+/// What an agent did another way than it was asked to.
+pub fn agent(level: Level, thread_id: Option<ThreadId>, message: String) {
+    let (at, source, event) = (Time::now(), "agents".into(), "agent".into());
+    let line = Line { level, at, source, event, message, thread_id, turn_id: None, duration_ms: None, data: None };
+    keep(Origin::Core, line);
 }
 
 /// How a turn went, which is where most stories begin.

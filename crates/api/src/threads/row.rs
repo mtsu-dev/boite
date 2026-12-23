@@ -2,7 +2,7 @@
 
 use super::{BackgroundWait, BackgroundWork};
 use crate::{
-    AccountId, CouncilId, MochiSessionId, ProjectId, ThreadId, Time, TurnId,
+    AccountId, CouncilId, MessageId, MochiSessionId, ProjectId, ThreadId, Time, TurnId,
     activity::Controls,
     branches::ForkOrigin,
     context::ContextMode,
@@ -77,6 +77,14 @@ pub struct Thread {
     pub status: ThreadStatus,
     #[serde(default)]
     pub running_since: Option<Time>,
+    /// When what goes on now was asked for. The turns that Boite adds to carry it on do not change it.
+    #[serde(default)]
+    pub request_since: Option<Time>,
+    /// For how many milliseconds the turn that runs stood on a person, until `waiting_since`.
+    #[serde(default)]
+    pub waited: Option<u64>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub waiting_since: Option<Time>,
     #[serde(default)]
     pub context: Option<Context>,
     #[serde(default)]
@@ -84,6 +92,9 @@ pub struct Thread {
     #[serde(default)]
     pub open_questions: u32,
     pub unread: bool,
+    /// The first answer that came while nobody watched, where whoever opens it begins to read.
+    #[serde(default, skip_serializing_if = "none")]
+    pub first_unread_message_id: Option<MessageId>,
     pub archived: bool,
     pub pinned: bool,
     #[serde(default, skip_serializing_if = "none")]
@@ -117,11 +128,17 @@ pub struct Thread {
     /// The conversation it works for is: it leaves with that one, and no notification or search tells of it.
     #[serde(default)]
     pub incognito_parent: bool,
+    /// The conversation it works for is that of a mochi, whose sidebar shows the work of its subagents by project.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub parent_is_bot: bool,
     #[serde(default)]
     pub activity_controls: Option<Controls>,
     /// A subagent has answered, and what it left running is to wake it. Or was.
     #[serde(default)]
     pub background_wait: Option<BackgroundWait>,
+    /// The last of its interruptions that a person was told of and put away.
+    #[serde(default)]
+    pub interruption_read_at: Option<Time>,
     /// Its subagents that asked something nobody answered yet.
     #[serde(default)]
     pub subagent_questions: Vec<Asking>,

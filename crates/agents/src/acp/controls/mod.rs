@@ -8,13 +8,13 @@ mod steps;
 
 use super::{Agent, antigravity};
 use crate::{
-    Session,
+    Event, Out, Session,
     read::{list, string},
 };
-use api::providers::Model;
+use api::{logs::Level, providers::Model};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, mem::take};
 pub use steps::{After, Next, Set};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -96,6 +96,12 @@ pub struct Controls {
     refused: BTreeSet<String>,
     /// The effort that goes with the model of Antigravity that was chosen, in its own words.
     planned: Option<String>,
+    /// It was said once that no mode, or no level, is the one that is wanted.
+    said_mode: bool,
+    said_level: bool,
+    /// What the log has to hold, until it is [told](Self::tell).
+    #[serde(skip)]
+    notes: Vec<String>,
 }
 
 /// What a new conversation said of the agent, for those that say nothing.
@@ -198,8 +204,15 @@ impl Controls {
         }
     }
 
-    pub fn moved(&mut self, told: &Value) {
-        self.mode = string(&told["currentModeId"]).or(self.mode.take());
+    pub fn moved(&mut self, told: &Value, out: &mut Out) {
+        if let Some(mode) = string(&told["currentModeId"]) {
+            out.event(Event::Log(Level::Info, format!("acp: the agent switched to the session mode {mode}")));
+            self.mode = Some(mode);
+        }
+    }
+
+    pub fn tell(&mut self, out: &mut Out) {
+        take(&mut self.notes).into_iter().for_each(|note| out.event(Event::Log(Level::Warn, format!("acp: {note}"))));
     }
 
     fn choice(&self, kind: Kind) -> Option<&Choice> {
@@ -251,7 +264,7 @@ impl Controls {
             choice.values.iter_mut().flatten().for_each(|row| row.name.clear());
         }
         self.listed.iter_mut().flat_map(|listed| &mut listed.models).flatten().for_each(|model| {
-            *model = Model { id: std::mem::take(&mut model.id), ..Model::default() };
+            *model = Model { id: take(&mut model.id), ..Model::default() };
         });
     }
 

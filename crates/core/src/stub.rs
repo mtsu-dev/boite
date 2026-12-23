@@ -5,7 +5,7 @@
 //! - `drafts.prepare` and `drafts.release`: a conversation and its worktree of 2,000 files take 100 ms, so nothing is
 //!   made before it is asked for. No client asks without the feature `draftPreparation`.
 //! - `composer.revision`: a size told ahead of a large box. `composer.updated` always carries the whole box.
-//! - `threads.agentShape`, `journal.inspect`: tools for whoever repairs Boite, and `boite journal-check` with them.
+//! - `journal.inspect`: a tool for whoever repairs Boite, and `boite journal-check` with it.
 //! - `announcements.translate`: the news stay in the language they were written in.
 //!
 //! `thread.memory`, `process.muted` and `process.focusPushed` are never told: nothing here stops, mutes or moves the
@@ -29,7 +29,7 @@ const ANSWERS: &[(&str, &str)] = &[
 const TELEMETRY: &str = r#"{"mode":"off","configured":false,"pendingDeletion":false}"#;
 
 /// What a client expects of a conversation's row and this core does not keep yet.
-pub const THREAD: &str = concat!(r#"{"requestSince":null"#, r#","waited":null"#, r#","pendingAnswers":[]"#, "}");
+pub const THREAD: &str = r#"{"pendingAnswers":[]}"#;
 
 /// The same, of one that it opens.
 pub const SNAPSHOT: &str =

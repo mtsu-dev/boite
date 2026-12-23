@@ -3,12 +3,14 @@
 //! An agent lists them as a conversation starts, so one is opened without a prompt and closed again. What it said is
 //! kept: the next start of Boite shows it at once.
 
+mod kept;
+
 use super::Provider;
 use crate::{
     App,
     ask::Apart,
     error::{Error, Result, log, refuse},
-    gateway,
+    gateway, logs,
     router::Ctx,
     store::{Db, Document, Tx},
 };
@@ -20,7 +22,7 @@ use api::{
     providers::{Catalog, Model, ProbeParams, Probed},
     threads::Thread,
 };
-use serde::{Deserialize, Serialize};
+use kept::Kept;
 use serde_json::Value;
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use tokio::time::timeout;
@@ -29,61 +31,6 @@ use tokio::time::timeout;
 const OLD: Duration = Duration::from_secs(6 * 60 * 60);
 /// How long an agent has to list its models. Some unpack themselves first.
 const PATIENCE: Duration = Duration::from_secs(60);
-
-/// What is kept for an account. A list alone, as it was kept while every model of Claude Code started at `high`, is not
-/// read: nothing in it tells that level from one that a gateway named.
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Kept {
-    catalog: Option<Catalog>,
-    /// What Claude Code said of the models it no longer lists, each as it was started on it.
-    held: Vec<Model>,
-    /// What the codec of its agent keeps of what the agent offers.
-    offers: Value,
-    /// The models whose levels its agent was asked for since it was asked for the list: what it says none for has none.
-    asked: BTreeSet<String>,
-}
-
-impl Kept {
-    /// A list with the held ones: at the end as older ones, or for what the list does not say of them.
-    fn with_held(&self, mut listed: Vec<Model>) -> Vec<Model> {
-        for held in self.held.iter().cloned() {
-            match listed.iter_mut().find(|model| model.id == held.id) {
-                Some(model) if model.effort.is_none() => (model.effort, model.speeds) = (held.effort, held.speeds),
-                Some(_) => {}
-                None => listed.push(Model { legacy: true, ..held }),
-            }
-        }
-        listed
-    }
-
-    /// An agent of the protocol says the levels of the model it is on alone: those it said before of the others stand. The
-    /// row that a file has for the agent's own choice comes first, and says nothing of which one that is.
-    fn with_efforts(&self, provider: &Provider, mut listed: Vec<Model>) -> Result<Vec<Model>> {
-        if provider.protocol != Some(Protocol::Acp) || listed.is_empty() {
-            return Ok(listed);
-        }
-        let before = self.catalog.as_ref().map(|kept| kept.models.read()).transpose()?.unwrap_or_default();
-        for model in listed.iter_mut().filter(|model| model.effort.is_none()) {
-            model.effort = before.iter().find(|before| before.id == model.id).and_then(|before| before.effort.clone());
-        }
-        listed.retain(|model| provider.models.iter().all(|row| row.id != model.id));
-        let own = provider.models.iter().map(|row| Model { default: false, ..row.clone() });
-        Ok(own.chain(listed).collect())
-    }
-
-    /// Whether the list has a model with its levels, or Claude Code said that it has none.
-    fn knows(&self, model: &str) -> Result<bool> {
-        let listed = self.catalog.as_ref().map(|list| list.models.read()).transpose()?.unwrap_or_default();
-        let is_told = |known: &Model| known.id == model && known.effort.is_some();
-        Ok(listed.iter().any(is_told) || self.held.iter().any(|held| held.id == model))
-    }
-}
-
-impl Document for Kept {
-    const NAME: &'static str = "models";
-    type Id = AccountId;
-}
 
 /// Forgets what an account may run, so that the next look asks its agent.
 pub fn forget(tx: &mut Tx, account: AccountId) -> Result<()> {
@@ -147,6 +94,9 @@ pub fn offered(db: &Db, provider: &Provider, account: AccountId) -> Result<Optio
 
 pub async fn probe(ctx: Ctx, asked: ProbeParams) -> Result<Catalog> {
     let app = ctx.app;
+    if asked.model.as_deref() == Some("") {
+        refuse!({ "field": "model", "expected": "a non-empty string" }, "model must be a non-empty string when given");
+    }
     let provider = app.providers.get(&asked.provider_id)?;
     let (account, kept) =
         app.read(|view| Ok((view.get::<Account>(asked.account_id)?, kept(view, asked.account_id)?)))?;
@@ -283,6 +233,7 @@ async fn ask(app: &'static App, account: &Account, model: Option<String>) -> Res
     loop {
         match agent.next().await? {
             Event::Offers(offers) => app.write(|tx| learned(tx, account.id, offers))?,
+            Event::Log(level, text) => logs::agent(level, None, text),
             Event::Models(models) => return Ok(models),
             Event::Done(Outcome::Failed { message, .. }) => refuse!("{message}"),
             _ => {}
@@ -375,32 +326,11 @@ pub fn drop_changed(tx: &mut Tx, before: &[Arc<Provider>], now: &[Arc<Provider>]
 
 #[cfg(test)]
 mod tests {
-    use super::{Kept, version};
-    use api::providers::{Choice, Efforts, Model};
+    use super::version;
 
     #[test]
     fn a_later_model_has_a_larger_number() {
         assert!(version("claude-haiku-5-5") > version("claude-haiku-4-5-20251001"));
         assert!(version("gpt-6-luna") > version("gpt-5.6-luna"));
-    }
-
-    #[test]
-    fn a_held_model_is_an_older_one_or_fills_what_the_list_does_not_say() {
-        let effort = || Some(Efforts { levels: ["low", "max"].map(Choice::named).into(), default: None });
-        let model = |id: &str, effort| Model { id: id.into(), effort, ..Model::default() };
-        let kept = Kept { held: ["a", "b", "c"].map(|id| model(id, effort())).into(), ..Kept::default() };
-        let listed = vec![model("a", None), model("b", Some(Efforts { levels: vec![], default: None }))];
-        let shown = kept.with_held(listed).into_iter().map(|model| {
-            let levels = model.effort.map(|effort| effort.levels.len());
-            (model.id, model.legacy, levels)
-        });
-        let expected = [("a", false, Some(2)), ("b", false, Some(0)), ("c", true, Some(2))];
-        assert_eq!(shown.collect::<Vec<_>>(), expected.map(|(id, legacy, levels)| (id.to_string(), legacy, levels)));
-    }
-
-    #[test]
-    fn a_list_of_the_time_when_every_model_started_high_is_read_again() {
-        let old = r#"{ "models": [{ "id": "claude-opus-5-6", "name": "Opus 5.6" }], "probedAt": 1797898000000 }"#;
-        assert!(serde_json::from_str::<Kept>(old).unwrap().catalog.is_none());
     }
 }

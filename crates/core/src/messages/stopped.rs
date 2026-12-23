@@ -8,7 +8,7 @@ use crate::{
     store::{Db, Tx},
 };
 use api::{
-    ThreadId,
+    ThreadId, TurnId,
     attachments::{LARGEST_TURN, MOST},
     messages::{Attachment, Kind},
 };
@@ -18,15 +18,16 @@ const BEFORE: &str = "Earlier user messages were interrupted and may be missing 
     <interrupted-user-messages>\n";
 const AFTER: &str = "\n</interrupted-user-messages>\n\nCurrent user request:\n";
 
-/// A prompt and its files, after what was stopped before the message at `seq`.
+/// A prompt and its files, after what was stopped before the message at `seq`, up to the turn that its agent received.
 pub fn recall(
     tx: &Tx,
     thread: ThreadId,
     seq: i64,
     prompt: String,
     files: Vec<Attachment>,
+    received: Option<TurnId>,
 ) -> Result<(String, Vec<Attachment>)> {
-    let stopped = unanswered(tx, thread, seq)?;
+    let stopped = unanswered(tx, thread, seq, received)?;
     if stopped.is_empty() {
         return Ok((prompt, files));
     }
@@ -67,18 +68,20 @@ pub fn recall(
 
 /// The messages of a person that were stopped since the last turn that an agent went through with, the newest first. What
 /// Boite says by itself is none of them, and neither is a command of the agent.
-fn unanswered(db: &Db, thread: ThreadId, mut seq: i64) -> Result<Vec<i64>> {
+fn unanswered(db: &Db, thread: ThreadId, mut seq: i64, received: Option<TurnId>) -> Result<Vec<i64>> {
     // One that took up another turn was told all of it again.
-    let sql = "SELECT messages.seq, status, messages.data ->> 'role' = 'user' AND head ->> 'activity' IS NULL
+    let sql = "SELECT messages.seq, status, turns.id, turns.data ->> '$.execution.queuedInputInterrupted', messages.data ->> 'role' = 'user' AND head ->> 'activity' IS NULL
                  AND turns.data ->> '$.execution.operation' IS NULL AS own, head ->> 'text'
                FROM messages JOIN turns ON turns.id = turn JOIN parts ON message = messages.seq AND idx = 0
                WHERE messages.thread = ?1 AND messages.seq < ?2 AND (own
                  OR messages.data ->> 'role' = 'system' AND turns.data ->> '$.execution.operation' = 'resume')
                ORDER BY messages.seq DESC LIMIT 1";
     let mut stopped = vec![];
-    while let Some((before, status, is_own, text)) = db
+    while let Some((before, status, turn, gave_way, is_own, text)) = db
         .all(sql, (thread, seq), |row| {
-            Ok((row.get(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?, row.get::<_, Option<String>>(3)?))
+            let gave_way = row.get::<_, Option<bool>>(3)?.unwrap_or_default();
+            let status = row.get::<_, String>(1)?;
+            Ok((row.get(0)?, status, row.get(2)?, gave_way, row.get(4)?, row.get::<_, Option<String>>(5)?))
         })?
         .pop()
     {
@@ -86,7 +89,10 @@ fn unanswered(db: &Db, thread: ThreadId, mut seq: i64) -> Result<Vec<i64>> {
         match &*status {
             _ if is_own && text.is_some_and(|text| is_command(&text)) => {}
             "done" => break,
+            // It was told what was stopped before that turn as well.
+            "stopped" if is_own && received == Some(turn) => break,
             "stopped" if is_own => stopped.push(seq),
+            "error" if is_own && gave_way => stopped.push(seq),
             _ => {}
         }
     }

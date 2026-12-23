@@ -7,7 +7,7 @@ use super::{find, key_of, save};
 use crate::{
     attachments::by_id,
     error::{Error, Result, refuse},
-    goals, origin,
+    files, goals, moves, origin,
     store::{Db, Tx},
     threads, turns,
 };
@@ -20,7 +20,7 @@ use api::{
     threads::{ArchiveParams, Thread, ThreadStatus},
     turns::{Execution, RecoveryKind, RetryKind, StartParams, Turn, TurnStatus},
 };
-use std::fmt::Display;
+use std::{fmt::Display, path::PathBuf};
 
 /// In the words of `COMPACTION_FAILED` in `packages/contracts/src/composer.ts`, which the clients look for.
 const COMPACTION_FAILED: &str = "The compaction before this message failed; send it as is or compact again.";
@@ -78,7 +78,7 @@ fn say(tx: &mut Tx, asked: EnqueueParams, sent: Option<String>) -> Result<Enqueu
 
 /// Puts a prompt last in the queue, unless it is there already.
 fn wait(tx: &mut Tx, asked: EnqueueParams, id: String, mut record: Record) -> Result<Enqueued> {
-    let EnqueueParams { prompt, client_request_id: request_id, .. } = asked;
+    let EnqueueParams { thread_id, prompt, client_request_id: request_id } = asked;
     let before = record.value.clone();
     let value = record.value.get_or_insert(Value {
         input: Input::default(),
@@ -103,6 +103,8 @@ fn wait(tx: &mut Tx, asked: EnqueueParams, id: String, mut record: Record) -> Re
                 more: Default::default(),
             });
             origin::mark(tx, before.as_ref(), value);
+            let thread = tx.get::<Thread>(thread_id)?;
+            moves::said(tx, &thread)?;
         }
     }
     let status = if value.input.paused { Standing::Held } else { Standing::Queued };
@@ -281,7 +283,11 @@ pub fn is_due(tx: &mut Tx, turn: TurnId) -> Result<bool> {
     let mut record = find(tx, key_of(turn.thread_id))?;
     let is_asked = tx.get::<Thread>(turn.thread_id)?.status != ThreadStatus::Running;
     let Some(first) = head(record.value.as_ref()).filter(|_| !is_asked) else { return Ok(false) };
-    let why = turns::refusal(tx, turn.thread_id, choice(first), &by_id(tx.app, tx, &first.attachments)?)?;
+    let mut why = turns::refusal(tx, turn.thread_id, choice(first), &by_id(tx.app, tx, &first.attachments)?)?;
+    let cwd = PathBuf::from(tx.get::<Thread>(turn.thread_id)?.cwd);
+    if why.is_none() && !cwd.is_dir() {
+        why = Some(files::gone(turn.thread_id, &cwd).problem().message);
+    }
     let (Some(why), Some(value)) = (why, &mut record.value) else { return Ok(true) };
     blame(&mut value.input, &why, tx.now);
     save(tx, &mut record)?;

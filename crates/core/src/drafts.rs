@@ -127,7 +127,8 @@ fn put(tx: &mut Tx, asked: PutParams) -> Result<PutAnswer> {
 /// Refuses what could not be kept, or not be sent later.
 fn check(tx: &Tx, key: &Key, value: &Value) -> Result<()> {
     if key.section == Section::Inputs {
-        let there = "SELECT 1 FROM threads WHERE id = ?1 UNION ALL SELECT 1 FROM trash WHERE id = ?1";
+        let there = "SELECT 1 FROM threads WHERE id = ?1 UNION ALL SELECT 1 FROM trash WHERE id = ?1
+                     UNION ALL SELECT 1 FROM shelved WHERE id = ?1";
         if tx.one::<i64>(there, [&key.id])?.is_none() {
             let why = json!({ "field": "composer.id", "reason": "thread-deleted", "threadId": key.id });
             return Err(Error::Gone("This conversation was deleted.".into(), why));

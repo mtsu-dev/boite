@@ -2,7 +2,7 @@
 
 use super::failure::{self, ACCOUNT, EXECUTION, LIMIT, LOST, NETWORK};
 use crate::{Event, Out, Outcome, Step};
-use api::threads::Phase;
+use api::{logs::Level, threads::Phase};
 use serde::{Deserialize, Serialize};
 
 const STARTS: [&str; 5] = [EXECUTION, LOST, NETWORK, LIMIT, ACCOUNT];
@@ -38,8 +38,9 @@ impl Output {
 
     pub fn say(&mut self, text: &str, out: &mut Out) {
         if !self.began && is_notice(text) {
-            let detail = Some(text.trim().chars().take(500).collect());
-            return out.event(Event::Progress { phase: Phase::Working, detail });
+            let detail = text.trim().chars().take(500).collect::<String>();
+            out.event(Event::Log(Level::Warn, detail.clone()));
+            return out.event(Event::Progress { phase: Phase::Working, detail: Some(detail) });
         }
         self.began = true;
         let mut text = text.to_string();

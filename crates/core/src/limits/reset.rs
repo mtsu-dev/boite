@@ -38,7 +38,10 @@ impl Document for Attempt {
 pub async fn reset(ctx: Ctx, ResetQuotaParams { account_id, confirmed }: ResetQuotaParams) -> Result<QuotaReset> {
     let app = ctx.app;
     if !confirmed {
-        return Err(Error::Invalid("quotas.reset confirmed: expected true".into()));
+        return Err(Error::Wrong(
+            "quotas.reset confirmed: expected true".into(),
+            json!({ "field": "confirmed", "expected": true }),
+        ));
     }
     let account = app.read(|view| view.get::<Account>(account_id))?;
     let provider = app.providers.get(&account.provider_id)?;

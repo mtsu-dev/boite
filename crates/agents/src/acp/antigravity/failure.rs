@@ -153,7 +153,7 @@ fn duration(text: &str) -> Option<i64> {
 }
 
 /// `2026-12-23T16:00:00Z`, or `December 23, 2026 at 4:00 PM`, in milliseconds.
-fn moment(text: &str) -> Option<i64> {
+pub fn moment(text: &str) -> Option<i64> {
     let is_iso =
         text.as_bytes().get(..5).is_some_and(|start| start[..4].iter().all(u8::is_ascii_digit) && start[4] == b'-');
     if is_iso {

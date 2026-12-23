@@ -27,8 +27,9 @@ fn asks(tx: &Tx, message: i64, turn: TurnId, is_new: bool) -> Result<(String, Ve
     Ok((text, attachments))
 }
 
-/// The same after what was said before, when its agent knows nothing of it.
-pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
+/// The same after what was said before, when its agent knows nothing of it. The process it goes to may have received an
+/// earlier turn that it stopped.
+pub fn prompt(tx: &Tx, turn: TurnId, received: Option<TurnId>) -> Result<(String, Vec<Attachment>)> {
     let (message, row) = (opening(tx, turn)?, tx.get::<Turn>(turn)?);
     let its = turns::session_of(tx, &tx.get(row.thread_id)?, Some(&row))?;
     let is_new = its.session.is_none();
@@ -38,7 +39,7 @@ pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
     if is_new || its.missed.is_some() && !is_command {
         text = history::tell(tx, row.thread_id, its.missed, message, text)?;
     } else if !is_command {
-        (text, attachments) = stopped::recall(tx, row.thread_id, message, text, attachments)?;
+        (text, attachments) = stopped::recall(tx, row.thread_id, message, text, attachments, received)?;
     }
     Ok((text, attachments))
 }

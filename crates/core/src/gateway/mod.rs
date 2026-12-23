@@ -147,6 +147,13 @@ fn address(db: &Db) -> Result<Option<Address>> {
     Ok(Some(Address { kind: proxy.kind, api: format!("{root}/v1"), key: db.document(KEY)? }))
 }
 
+pub fn name(kind: ProxyKind) -> &'static str {
+    match kind {
+        ProxyKind::Douane => "Douane",
+        ProxyKind::CliProxyApi => "CLIProxyAPI",
+    }
+}
+
 fn way(proxy: Option<&SubscriptionProxy>, provider: &Provider) -> Option<Way> {
     let kind = proxy.filter(|proxy| proxy.enabled)?.kind;
     match (&*provider.speaks, &*provider.id) {
@@ -176,10 +183,7 @@ impl Address {
     }
 
     pub fn name(&self) -> &'static str {
-        match self.kind {
-            ProxyKind::Douane => "Douane",
-            ProxyKind::CliProxyApi => "CLIProxyAPI",
-        }
+        name(self.kind)
     }
 
     /// What tells it from any other, and from itself with another key.

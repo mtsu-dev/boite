@@ -1,0 +1,93 @@
+//! How a turn ends for the process that worked on it.
+
+use super::Run;
+use crate::{
+    background,
+    error::Result,
+    processes,
+    store::Tx,
+    turns::{
+        ends::{End, end},
+        resume::lose_session,
+    },
+};
+use agents::{Failure, Outcome};
+use api::{ThreadId, TurnId, branches::Checkpoint, close, threads::Thread, turns::Turn};
+use std::mem::take;
+
+impl Run {
+    /// The process has nothing more to say in this turn, whether it said so or not.
+    pub fn end(&mut self, tx: &mut Tx, turn: TurnId, how: End) -> Result<()> {
+        self.leave_calls(tx)?;
+        self.writing = None;
+        self.show_context(tx)?;
+        self.keep_cache(tx)?;
+        let thread = tx.get::<Thread>(self.thread)?;
+        let is_here = thread.session_generation == self.generation;
+        let session = thread.session_id.filter(|_| is_here);
+        if let Some((entry, session_id)) = self.resume_at.take().zip(session) {
+            tx.edit(turn, |turn: &mut Turn| turn.checkpoint = Some(Checkpoint { session_id, entry }))?;
+        }
+        self.background.iter_mut().for_each(|left| left.checkpoint_turn_id = Some(turn));
+        // Whoever hears of this end asks what is left running.
+        tx.put(&*self)?;
+        if thread.archived {
+            background::cancel(tx, self.thread, &mut self.background)?;
+        }
+        // However an agent takes it, one that was told to stop has stopped. It may not have heard of it yet.
+        let untold = "SELECT 1 FROM commands WHERE thread = ?1 AND data = '\"Interrupt\"'";
+        let is_asked = tx.one::<i64>(untold, [self.thread])?.is_some();
+        let starts_over = take(&mut self.starts_over) && !is_asked;
+        if (self.interrupted || is_asked)
+            && !starts_over
+            && is_here
+            && let End::Said(Outcome::Failed { why: Failure::Lost, .. }) = how
+        {
+            lose_session(tx, self.thread)?;
+        }
+        let how = match how {
+            End::Said(Outcome::Done) => how,
+            _ if starts_over => End::StartsOver,
+            End::Said(Outcome::Failed { .. }) | End::Cut { .. } if self.interrupted || is_asked => {
+                End::Said(Outcome::Stopped)
+            }
+            how => how,
+        };
+        let yielded = take(&mut self.yields) && !self.interrupted && !is_asked && !starts_over;
+        let how = if yielded { self.gives_way(tx, turn, how)? } else { how };
+        (self.turn, self.phase, self.interrupted) = (None, None, false);
+        end(tx, turn, how, self.usage.take())
+    }
+
+    /// The end of a turn that was to stop for a message that waits. That one says what this turn was told again, unless
+    /// this very process goes on with it.
+    fn gives_way(&mut self, tx: &mut Tx, turn: TurnId, how: End) -> Result<End> {
+        self.is_kept = matches!(how, End::Said(Outcome::Stopped | Outcome::Failed { .. }));
+        let why = match how {
+            End::Said(Outcome::Failed { message, .. }) => message,
+            End::Cut { why, .. } => why,
+            End::Said(Outcome::Stopped) => {
+                let session = tx.get::<Thread>(self.thread)?.session_id;
+                self.received = Some(turn);
+                tx.edit(turn, |turn: &mut Turn| turn.execution.queued_input_session = session)?;
+                return Ok(how);
+            }
+            End::Said(Outcome::Done) | End::GaveWay { .. } | End::StartsOver => return Ok(how),
+        };
+        tx.edit(turn, |turn: &mut Turn| turn.execution.queued_input_interrupted = Some(true))?;
+        Ok(End::GaveWay { why })
+    }
+
+    /// The process is over: nobody speaks with its token any more.
+    pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+        if let Some(key) = tx.one::<String>("SELECT coalesce(token, '') FROM runs WHERE id = ?1", [thread])? {
+            tx.remove::<Self>(thread)?;
+            processes::note(tx, thread, &[])?;
+            tx.then(move |app| {
+                app.hub.lock().dismiss(&key, close::UNAUTHORIZED, "The agent that had this token is gone.");
+                app.providers.ended.notify_waiters();
+            });
+        }
+        Ok(())
+    }
+}

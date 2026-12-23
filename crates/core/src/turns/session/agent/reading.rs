@@ -5,17 +5,22 @@ use crate::{
     drafts,
     error::{Error, Result, log},
     store::Tx,
-    turns::{pause, run::Run, session::look::look},
+    turns::{
+        pause,
+        run::Run,
+        session::{look::look, over::note_files},
+    },
     words,
 };
-use agents::{Codec, Command, Out, TOKEN};
+use agents::{Codec, Command, Event, Out, TOKEN};
 use api::turns::ToolCompleted;
 use bytes::Bytes;
+use std::mem::take;
 use tokio::time::Instant;
 
 impl Agent {
     /// Reads every whole line the agent wrote.
-    pub fn digest(&mut self) -> Result<()> {
+    pub async fn digest(&mut self) -> Result<()> {
         self.digested = Instant::now();
         let newline = |byte: &u8| *byte == b'\n';
         loop {
@@ -25,7 +30,7 @@ impl Agent {
             let Some(end) = near.or_else(|| fresh.iter().position(newline)) else { break };
             let lines = self.line.split_to(self.scanned + end + 1).freeze();
             self.scanned = 0;
-            self.read(&lines)?;
+            self.read(&lines).await?;
         }
         self.scanned = self.line.len();
         // The host holds only so much before the agent has to wait, and it would wait for ever.
@@ -36,7 +41,7 @@ impl Agent {
     }
 
     /// Has the codec read some lines, and does what they say.
-    pub(super) fn read(&mut self, lines: &Bytes) -> Result<()> {
+    pub(in super::super) async fn read(&mut self, lines: &Bytes) -> Result<()> {
         let (mut out, known) = (Out::default(), &self.app.secrets.known);
         for line in lines.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
             // Before anything reads it. What is cut between two lines is masked where the pieces come together.
@@ -50,6 +55,10 @@ impl Agent {
             self.codec.line(&line, &mut out);
         }
         self.run.read += lines.len() as u64;
+        // What it is about to look up is how its prompt ended.
+        if self.codec.looks().is_some() || out.events.iter().any(|event| matches!(event, Event::Done(_))) {
+            note_files(self.app, self.run.turn).await;
+        }
         self.commit(|_, _, _| Ok(out))
     }
 
@@ -74,11 +83,10 @@ impl Agent {
         let (saved, stdin) = app.write(|tx| {
             let Out { events, mut stdin } = ask(run, &mut **codec, tx)?;
             events.into_iter().try_for_each(|event| run.apply(tx, event))?;
-            if let Some(boundary) = run.between.take()
-                && let Some(turn_id) = run.turn
-            {
-                tx.emit(&ToolCompleted { thread_id: run.thread, turn_id, boundary });
-                let goes_on = !run.interrupted;
+            let (thread_id, ended, between) = (run.thread, take(&mut run.ended), take(&mut run.between));
+            if let Some(turn_id) = run.turn.filter(|_| !ended.is_empty()) {
+                ended.into_iter().for_each(|boundary| tx.emit(&ToolCompleted { thread_id, turn_id, boundary }));
+                let goes_on = !run.interrupted && between;
                 // What it left running would go with its process.
                 if goes_on && !run.is_calling() && run.background.is_empty() && pause::begin(tx, turn_id)? {
                     let mut out = Out::default();
@@ -91,6 +99,7 @@ impl Agent {
                 } else if goes_on && !run.is_calling() && drafts::is_due(tx, turn_id)? {
                     let mut out = Out::default();
                     codec.yields(&mut out);
+                    run.yields = run.yields || !out.stdin.is_empty();
                     stdin += &out.stdin;
                 }
             }

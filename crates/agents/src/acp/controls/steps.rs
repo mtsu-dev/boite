@@ -5,7 +5,7 @@ use crate::{Session, read::list, rpc::Fault};
 use api::threads::PermissionMode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{mem::replace, time::Duration};
 
 /// How long to wait before each new try of a model the agent did not list: it may still be loading it.
 const AGAIN: [u64; 4] = [250, 500, 1000, 1500];
@@ -191,17 +191,21 @@ impl Controls {
             self.effort = Some(effort);
             return Next::Nothing;
         }
-        if !has(&level) || self.refused.contains(&level) {
-            return match strict {
-                true => Next::Refuse(format!("thread.effort: {} offers no thought_level {level}", wanted.name)),
-                false => Next::Nothing,
-            };
+        let is_there = has(&level);
+        if !is_there || self.refused.contains(&level) {
+            if strict {
+                return Next::Refuse(format!("thread.effort: {} offers no thought_level {level}", wanted.name));
+            }
+            if !is_there && !replace(&mut self.said_level, true) {
+                self.notes.push(format!("the agent offers no thought_level option with the value {level}"));
+            }
+            return Next::Nothing;
         }
         let set = Set::new(Control::Effort, &level, Some(&choice.id));
         Next::Ask(Set { effort, confirms: strict, matters: strict, ..set })
     }
 
-    fn next_mode(&self, wanted: &Session, agent: Agent) -> Next {
+    fn next_mode(&mut self, wanted: &Session, agent: Agent) -> Next {
         // It has it as an argument.
         if agent == Agent::Grok {
             return Next::Nothing;
@@ -210,12 +214,17 @@ impl Controls {
         let Some(mode) = named else {
             let wire = json!(wanted.permission_mode);
             let mode = wire.as_str().unwrap_or_default();
-            return match wanted.strict {
-                true => {
-                    Next::Refuse(format!("execution.acp.permissionMode: native agent offers no exact mode for {mode}"))
-                }
-                false => Next::Nothing,
-            };
+            if wanted.strict {
+                let why = format!("execution.acp.permissionMode: native agent offers no exact mode for {mode}");
+                return Next::Refuse(why);
+            }
+            let offers = self.offered_modes(option).map(|mode| &**mode).collect::<Vec<_>>().join(", ");
+            let offers = if offers.is_empty() { "none" } else { &offers };
+            let note = format!("no session mode matches the permission mode {mode}; the agent offers {offers}");
+            if !replace(&mut self.said_mode, true) {
+                self.notes.push(note);
+            }
+            return Next::Nothing;
         };
         if current == Some(mode) {
             return Next::Nothing;
@@ -224,15 +233,17 @@ impl Controls {
         Next::Ask(Set { matters: wanted.strict, confirms: wanted.strict && option.is_some(), ..set })
     }
 
+    /// The modes there are, by the option that sets them if there is one.
+    fn offered_modes<'a>(&'a self, option: Option<&'a Choice>) -> impl Iterator<Item = &'a String> {
+        let rows = option.and_then(|option| option.values.as_ref()).into_iter().flatten().map(|row| &row.id);
+        rows.chain(self.modes.iter().filter(move |_| option.is_none()))
+    }
+
     /// The option that sets the mode, if there is one, the mode it is in, and what the agent calls the one that is wanted.
     fn named_mode(&self, wanted: &Session) -> (Option<&Choice>, Option<&String>, Option<&String>) {
         let option = self.choice(Kind::Mode).filter(|_| self.modes.is_empty());
-        let offered: Vec<_> = match option {
-            Some(option) => option.values.iter().flatten().map(|row| &row.id).collect(),
-            None => self.modes.iter().collect(),
-        };
         let current = option.map_or(self.mode.as_ref(), |option| option.current.as_ref());
-        let named = |name: &str| offered.iter().copied().find(|mode| plain(mode) == plain(name));
+        let named = |name: &str| self.offered_modes(option).find(|mode| plain(mode) == plain(name));
         (option, current, modes(wanted.permission_mode).find_map(named))
     }
 
@@ -273,7 +284,11 @@ impl Controls {
         };
         let (name, value) = (&wanted.name, &set.value);
         match set.control {
-            Control::Model if set.effort.is_some() && set.matters => After::Ask(Set { effort: None, ..set }),
+            Control::Model if set.effort.is_some() => {
+                let effort = set.effort.as_deref().unwrap_or_default();
+                self.notes.push(format!("the agent refused the effort {effort} on {value}: {failure}"));
+                if set.matters { After::Ask(Set { effort: None, ..set }) } else { After::Go }
+            }
             Control::Model if set.matters => {
                 let tries = set.tries.unwrap_or(AGAIN.len());
                 let is_empty =
@@ -296,10 +311,15 @@ impl Controls {
                 After::Refuse(format!("execution.acp.permissionMode: native agent refused {value}: {failure}"))
             }
             Control::Effort => {
+                self.notes.push(format!("the agent refused the thought_level {value}: {failure}"));
                 self.refused.insert(set.value);
                 After::Go
             }
-            Control::Model | Control::Mode => After::Go,
+            Control::Mode => {
+                self.notes.push(format!("the agent refused the session mode {value}: {failure}"));
+                After::Go
+            }
+            Control::Model => After::Go,
         }
     }
 

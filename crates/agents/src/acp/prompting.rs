@@ -1,6 +1,6 @@
 //! How a prompt goes to the agent, and how its turn ends.
 
-use super::{Acp, Agent, Asked, State, antigravity::output::Output};
+use super::{Acp, Agent, Asked, State, agent::blocks, antigravity::output::Output, opening::is_gone};
 use crate::{Attachment, Event, Failure, Look, Out, Outcome, Seen, Step as LastStep, cache, rpc::Fault};
 use api::threads::Phase;
 use serde::{Deserialize, Serialize};
@@ -74,16 +74,7 @@ impl Acp {
         if has_images && !self.can("/promptCapabilities/image") {
             return self.fail(format!("{} takes no images", self.session.name), out);
         }
-        let mut blocks = vec![];
-        for prompt in take(&mut self.waiting) {
-            let (text, images) = prompt.split();
-            blocks.push(json!({ "type": "text", "text": text }));
-            blocks.extend(
-                images
-                    .into_iter()
-                    .map(|(mime_type, data)| json!({ "type": "image", "mimeType": mime_type, "data": data })),
-            );
-        }
+        let blocks: Vec<_> = take(&mut self.waiting).iter().flat_map(blocks).collect();
         if let Some(model) =
             self.controls.model(self.agent).filter(|model| self.session.model.as_deref() != Some(model))
         {
@@ -183,17 +174,19 @@ impl Acp {
     /// The agent is done with a prompt. The turn goes on if words were added to it that it does not have.
     fn conclude(&mut self, told: &Value, step: &LastStep, out: &mut Out) {
         let (stopped, why) = (self.state == State::Stopping, told["stopReason"].as_str());
+        let yields = self.state == State::Yielding;
         self.state = State::Ready;
         self.message = self.message.take().map(|_| "before".into());
-        if self.agent == Agent::Antigravity {
-            let asks = matches!(why, None | Some("end_turn" | "refusal"));
-            let failure = self.output.finish(why == Some("refusal"), step, out).filter(|_| asks && !stopped);
-            if let Some(failure) = failure {
-                // Only another process can reach its server again.
-                self.worn =
-                    matches!(&failure, Outcome::Failed { message, .. } if message.ends_with("connection was lost."));
-                return self.finish(failure, out);
-            }
+        // Any other end says itself why.
+        if self.agent == Agent::Antigravity
+            && !stopped
+            && matches!(why, None | Some("end_turn" | "refusal"))
+            && let Some(failure) = self.output.finish(why == Some("refusal"), step, out)
+        {
+            // Only another process can reach its server again.
+            self.worn = yields
+                || matches!(&failure, Outcome::Failed { message, .. } if message.ends_with("connection was lost."));
+            return self.finish(failure, out);
         }
         if let Some(why) = self.failed.take().filter(|_| !stopped) {
             return self.fail(why, out);
@@ -213,8 +206,11 @@ impl Acp {
     /// It answered the prompt with an error.
     pub(super) fn unanswered(&mut self, fault: &Fault, out: &mut Out) {
         let stopped = self.state == State::Stopping;
+        // One that was only asked to stop may say so with an error, and still has the conversation.
+        self.worn = self.state != State::Yielding || is_gone(fault);
         self.state = State::Ready;
         self.ending = Ending::None;
+        self.meter.spend(&fault.data["usage"], out);
         self.finish(if stopped { Outcome::Stopped } else { failure(fault) }, out);
     }
 
@@ -225,6 +221,7 @@ impl Acp {
         self.work.leave(self.agent, out);
         take(&mut self.waiting).iter().for_each(|prompt| out.untold(prompt));
         self.asks.clear();
+        self.name(out);
         out.event(Event::Done(outcome));
     }
 
@@ -234,7 +231,10 @@ impl Acp {
 }
 
 pub fn failure(fault: &Fault) -> Outcome {
+    let limit = &fault.data["limit"];
     let why = match (fault.code, fault.data["status"].as_u64()) {
+        _ if limit["resetsIn"].is_i64() => Failure::LimitFor { millis: limit["resetsIn"].as_i64().unwrap_or_default() },
+        _ if limit.is_object() => Failure::Limit { resets_at: limit["resetsAt"].as_i64() },
         (-32000, _) | (_, Some(401)) => Failure::SignedOut,
         (_, Some(429 | 500..=599)) => Failure::Busy,
         _ => Failure::Other,

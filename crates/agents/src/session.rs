@@ -53,6 +53,10 @@ pub struct Session {
     pub summary: Option<String>,
     /// It has to work in the very permission mode that is asked for, or not at all.
     pub strict: bool,
+    /// How many tokens its window may hold before it sums them up by itself, in the middle of a turn too.
+    pub compact_at: Option<u64>,
+    /// It may sum them up beside its answer.
+    pub compacts_beside: bool,
 }
 
 impl Session {

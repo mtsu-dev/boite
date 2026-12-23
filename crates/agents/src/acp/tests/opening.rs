@@ -31,7 +31,7 @@ fn a_conversation_that_does_not_open_is_kept_unless_it_is_gone() {
         (-32002, "no", json!({}), gone("no")),
         // OpenCode 2, then 1, then one that hides its reason.
         (-32602, "session not found: s", json!({}), gone("session not found: s")),
-        (-32603, "OpenCode service failure", service, gone("OpenCode service failure")),
+        (-32603, "OpenCode service failure", service, kept(Failure::Unsure, "OpenCode service failure")),
         (-32603, "Internal error", json!({ "details": "No such conversation" }), gone("No such conversation")),
     ] {
         let old = Session { resume: Some("s".into()), ..session("opencode", &["acp"]) };

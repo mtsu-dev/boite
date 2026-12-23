@@ -7,6 +7,7 @@
 mod agent;
 mod due;
 pub mod look;
+mod over;
 
 use super::{
     Turn, active, compact,
@@ -17,16 +18,16 @@ use super::{
     running, stop_all, work_lost,
 };
 use crate::{
-    App, accounts, background,
+    App, accounts, attachments, background,
     error::{Error, Result, log},
-    guide, mcp, mochis,
+    guide, mcp, messages, mochis,
     store::{Db, Tx},
 };
 use agent::Agent;
-use agents::{Env, Protocol, Session};
+use agents::{Command, Env, Prompt, Protocol, Session};
 use anyhow::anyhow;
 use api::{
-    ThreadId,
+    ThreadId, TurnId,
     accounts::Account,
     threads::{BackgroundEnd, PermissionMode, Thread},
     turns::TurnStatus,
@@ -168,6 +169,7 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
     let (private, instructions) = (thread.is_private(), guide::instructions(app, db, &thread)?);
     let (servers, mochi) = (mcp::entries(app, db, &thread)?, mochis::works_in(db, &thread)?);
     let summary = compact::in_words(app, db, &thread)?;
+    let (compact_at, compacts_beside) = compact::limits(db, &thread)?;
     let (seated, is_plan) = (thread.council_id.is_some(), execution.permission_mode == PermissionMode::Plan);
     let session = Session {
         cwd: thread.cwd,
@@ -185,6 +187,8 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
         strict: seated && is_plan,
         spent: spent(db, thread.id, thread.session_generation)?,
         summary,
+        compact_at,
+        compacts_beside,
         ..Session::default()
     };
     accounts::outfit(app, db, &account, session)
@@ -207,6 +211,25 @@ fn retell(tx: &mut Tx, thread: ThreadId, place: i64) -> Result<()> {
     Ok(())
 }
 
+/// The agent that had received a turn it stopped for the next prompt is gone, and the one that takes this prompt, the
+/// command at `place`, may not find that turn in its conversation. It is told of it again.
+fn remind(tx: &mut Tx, thread: ThreadId, place: i64) -> Result<()> {
+    let received = "SELECT id FROM turns WHERE thread = ?1 AND data ->> '$.execution.queuedInputSession' IS NOT NULL
+                    ORDER BY queued DESC, rowid DESC LIMIT 1";
+    let Some(received) = tx.one::<TurnId>(received, [thread])? else { return Ok(()) };
+    let Some(turn) = active(tx, thread)?.into_iter().next() else { return Ok(()) };
+    let told = tx.one::<String>("SELECT data FROM commands WHERE seq = ?1", [place])?.unwrap_or_default();
+    let Command::Prompt(prompt) = serde_json::from_str(&told)? else { return Ok(()) };
+    let ((short, _), (whole, files)) =
+        (messages::prompt(tx, turn.id, Some(received))?, messages::prompt(tx, turn.id, None)?);
+    if let Some(start) = prompt.text.strip_suffix(&*short).filter(|_| short != whole) {
+        let attachments = attachments::for_agent(tx.app, tx, files)?;
+        let told = Command::Prompt(Prompt { text: format!("{start}{whole}"), attachments, ..prompt });
+        tx.execute("UPDATE commands SET data = ?2 WHERE seq = ?1", (place, serde_json::to_string(&told)?))?;
+    }
+    Ok(())
+}
+
 async fn serve(app: &'static App, thread: ThreadId, bell: &Notify, left: Option<(Run, Status)>) -> Result<()> {
     let agent = match left {
         Some((run, status)) => Some(Agent::adopt(app, run, status)?),
@@ -219,15 +242,15 @@ async fn serve(app: &'static App, thread: ThreadId, bell: &Notify, left: Option<
         tokio::select! {
             output = agent.child.next() => {
                 sleep_until(agent.digested + FRAME).await;
-                agent.hear(output)?;
+                agent.hear(output).await?;
                 while let Some(output) = agent.child.try_next() {
-                    agent.hear(output)?;
+                    agent.hear(output).await?;
                 }
-                agent.digest()?;
+                agent.digest().await?;
             }
             () = bell.notified() => agent.hand_over()?,
             () = sleep_until(at) => agent.act(due)?,
         }
     }
-    agent.leave()
+    agent.leave().await
 }

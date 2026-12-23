@@ -69,7 +69,26 @@ fn its_last_words_may_be_a_failure() {
     talk.command(prompt("again"));
     let note = "Note: browser automation is unavailable this session (chrome-devtools-mcp).\n\n";
     assert!(matches!(&talk.text(note)[..], [Event::Progress { phase: Phase::Working, detail: Some(_) }]));
+    assert_eq!(talk.logged.last(), Some(&format!("Warn {}", note.trim())));
     assert_eq!(talk.text("Half an answer. "), [Event::Text("Half an answer. ".into())]);
+
+    // Only its own last words are one, and only at an end that says nothing else.
+    let error = "Agent execution error: Error 503, Message: Backend busy, Status: UNAVAILABLE";
+    let chunk = json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": error } });
+    let of_another = json!({ "method": "session/update", "params": { "sessionId": "t", "update": chunk } });
+    assert_eq!(talk.line(&of_another.to_string()).0, [Event::Text(error.into())]);
+    assert_eq!(talk.answers(json!({ "stopReason": "end_turn" })).0, [Event::Done(Outcome::Done)]);
+    talk.command(prompt("again"));
+    talk.text(error);
+    let (events, _) = talk.answers(json!({ "stopReason": "max_tokens" }));
+    assert_eq!(events[0], Event::Text(error.into()));
+    assert_eq!(failed(&events), (Failure::Other, "the agent stopped: max_tokens"));
+    talk.command(prompt("again"));
+    let call = |kind: &str| json!({ "sessionUpdate": kind, "toolCallId": "r", "title": "Read", "status": "completed" });
+    talk.says(call("tool_call"));
+    error.split_inclusive(' ').for_each(|piece| assert_eq!(talk.text(piece), []));
+    talk.says(call("tool_call_update"));
+    assert_eq!(failed(&talk.answers(json!({ "stopReason": "end_turn" })).0).0, Failure::Busy);
 }
 
 #[test]

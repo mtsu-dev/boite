@@ -181,8 +181,11 @@ impl Acp {
         let (call, options) = (&params["toolCall"], &params["options"]);
         let (name, title) = (text(&call["toolCallId"]), string(&call["title"]));
         let question = self.agent == Agent::Antigravity && antigravity::is_question(&name, options);
+        // A subagent of OpenCode asks as well when no prompt runs.
+        let is_allowed = self.agent == Agent::OpenCode2 && self.session.permission_mode == PermissionMode::Yolo;
         if self.state != State::Answering {
-            return decide(&id, Value::Null, out);
+            let option = if is_allowed { pick(options, ["allow_once", "allow_always"]) } else { Value::Null };
+            return decide(&id, option, out);
         }
         self.release(out);
         if self.session.permission_mode == PermissionMode::Yolo && !question {
@@ -200,12 +203,45 @@ impl Acp {
             About::Permission { tool, input: call["rawInput"].clone(), description: title }
         };
         let ask = id.to_string();
-        self.asks.insert(ask.clone(), Asking { id, options: options.clone(), call: name });
+        self.asks.insert(ask.clone(), Asking { id, options: options.clone(), call: name, is_question: false });
         out.event(Event::Ask(Box::new(Ask { id: ask, about })));
     }
 
+    /// The [bridge](crate::opencode) of OpenCode 2 asks for a field of a form. The protocol has no word for it.
+    pub(super) fn question(&mut self, id: Value, params: &Value, out: &mut Out) {
+        if self.state != State::Answering {
+            return answer(out, &id, Value::Null);
+        }
+        self.release(out);
+        let option = |it: &Value| QuestionOption { id: text(&it["id"]), label: text(&it["label"]), description: None };
+        let about = About::Question {
+            text: text(&params["text"]),
+            options: list(&params["options"]).map(option).collect(),
+            allow_text: params["allowText"] == true,
+            multiple: params["multiple"] == true,
+        };
+        let ask = id.to_string();
+        self.asks.insert(ask.clone(), Asking { id, options: Value::Null, call: String::new(), is_question: true });
+        out.event(Event::Ask(Box::new(Ask { id: ask, about })));
+    }
+
+    /// Somebody else answered, or nobody has to any more.
+    pub(super) fn withdraw(&mut self, id: &Value, out: &mut Out) {
+        if let Some(asking) = self.asks.remove(&id.to_string()) {
+            decide(&asking.id, Value::Null, out);
+            out.event(Event::Withdraw(id.to_string()));
+        }
+    }
+
     pub(super) fn reply(&mut self, ask: &str, reply: Reply, out: &mut Out) {
-        let Some(Asking { id, options, call }) = self.asks.remove(ask) else { return };
+        let Some(Asking { id, options, call, is_question }) = self.asks.remove(ask) else { return };
+        if is_question {
+            let told = match reply {
+                Reply::Answered(told) => json!({ "optionIds": told.option_ids, "text": told.text }),
+                Reply::Allow { .. } | Reply::Deny | Reply::Skipped => Value::Null,
+            };
+            return answer(out, &id, told);
+        }
         let option = match reply {
             Reply::Allow { always: false } => pick(&options, ["allow_once", "allow_always"]),
             Reply::Allow { always: true } => pick(&options, ["allow_always", "allow_once"]),
@@ -235,6 +271,9 @@ pub struct Asking {
     pub id: Value,
     options: Value,
     call: String,
+    /// It is answered in words of the person, and not with one of its options.
+    #[serde(default)]
+    is_question: bool,
 }
 
 /// The first answer of these kinds, the first kind before the other.

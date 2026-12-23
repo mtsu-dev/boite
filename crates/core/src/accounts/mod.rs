@@ -9,7 +9,7 @@ pub mod share;
 use crate::{
     App,
     error::{Error, Result, log, refuse},
-    gateway, limits,
+    gateway, limits, opencode,
     providers::{AuthKind, Provider, behind, models},
     router::{Ctx, Routes},
     store::{Db, Row, Tx},
@@ -164,8 +164,18 @@ pub fn outfit(app: &App, db: &Db, account: &Account, session: Session) -> Result
         session.spent = None;
     }
     let mut env = provider.env(account.isolation_dir.as_deref());
+    // An agent that is led through another gateway than that of Boite says so itself.
+    let led = env.iter().find(|(name, _)| name == "BOITE_SUBSCRIPTION_PROXY_PREFIX").and_then(|(_, own)| own.clone());
+    session.added = session.added.or(led);
     if let Some(gateway) = gateway::of(db, &provider)? {
         gateway.lead(app, db, &provider, &mut session, &mut env)?;
+    }
+    let is_second = provider.id == "opencode-v2";
+    if let Some(context) = session.context.as_ref().filter(|_| is_second || provider.id == "opencode") {
+        opencode::leave_out(is_second, context, &mut env, Path::new(&session.cwd));
+    }
+    if is_second {
+        opencode::lead(&mut session, &mut env, &app.dir.join("opencode-windows.json"));
     }
     Ok((protocol, session, env))
 }
