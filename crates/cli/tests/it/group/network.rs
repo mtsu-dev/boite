@@ -140,7 +140,14 @@ async fn a_ticket_counts_once_even_after_a_restart() {
     };
     let port = guest.url.rsplit(':').next().unwrap().to_string();
     guest.crash().await;
-    let guest = Core::start_as(&folders[1], &["--port", &port], []).await;
-    let why = refusal(&guest, &hello).await;
+    let mut guest = Core::start_as(&folders[1], &["--port", &port], []).await;
+    // It gives the address of the home again once it listens there.
+    let why = loop {
+        let why = refusal(&guest, &hello).await;
+        if !why.message.contains("an address this machine does not give") {
+            break why;
+        }
+        guest.hear::<Updated>(|_| true).await;
+    };
     assert_eq!((why.code, why.message.contains("was already used")), (code::UNAUTHORIZED, true), "{why:?}");
 }
