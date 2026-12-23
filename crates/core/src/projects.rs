@@ -12,7 +12,7 @@ pub use listed::{add, at, drafts, take_over};
 
 use crate::{
     App,
-    error::{Error, Result, refuse},
+    error::{Error, Result, log, refuse},
     find, icons,
     router::Routes,
     store::{Db, Document, Row, Tx},
@@ -202,6 +202,15 @@ struct Image(String);
 impl Document for Image {
     const NAME: &'static str = "icon";
     type Id = ProjectId;
+}
+
+/// The same for each project that came without one.
+pub fn find_icons(app: &'static App) -> Result<()> {
+    let without = "SELECT id FROM projects WHERE data ->> 'icon' IS NULL AND data ->> 'kind' IS NULL";
+    for id in app.read(|view| view.all(without, [], |row| row.get(0)))? {
+        find_icon(app, id).map(drop).unwrap_or_else(|error| log!("{id}: icon: {error:?}"));
+    }
+    Ok(())
 }
 
 fn find_icon(app: &'static App, id: ProjectId) -> Result<Project> {

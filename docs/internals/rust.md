@@ -303,6 +303,8 @@ In the order in which it happens:
    a workflow, a council, a watch or a planned wake goes on. If that Boite
    ended more than an hour ago, or somebody had closed it, this is the same as
    after [any long absence](#a-turn): what waited waits for a person.
+   A request that a client repeats, since that Boite ended before it answered, is
+   known here for a day.
 5. The conversations that were packed come last (`archive.rs`). Their files get a
    second name in `packed/`, or a copy on a disk that has no such thing, so
    erasing one here leaves the old archive whole.

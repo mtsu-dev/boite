@@ -5,7 +5,7 @@ use crate::{
     store::{Db, Tx},
     timers::{self, Timer},
 };
-use api::Time;
+use api::{ThreadId, Time, TurnId};
 use rusqlite::types::{FromSql, ToSql};
 use std::{fmt::Display, time::Duration};
 
@@ -29,6 +29,13 @@ pub fn remember(tx: &mut Tx, request: Option<&str>, made: impl ToSql) -> Result<
         timers::set(tx, &Timer::Requests, now + REPEATED)?;
     }
     tx.execute("INSERT INTO requests (id, made, at) VALUES (?1, ?2, ?3)", (request, made, now)).map(drop)
+}
+
+/// The same for what the Boite before this one made in a conversation, once.
+pub fn remember_in(tx: &mut Tx, thread: ThreadId, request: &str, turn: TurnId) -> Result<()> {
+    let request = request_in(thread, request);
+    let is_known = made::<TurnId>(tx, Some(&request))?.is_some();
+    if is_known { Ok(()) } else { remember(tx, Some(&request), turn) }
 }
 
 /// Forgets the requests nobody will repeat any more.

@@ -95,6 +95,34 @@ async fn a_question_that_nobody_answered_still_waits() {
     core.stop().await;
 }
 
+/// A client that lost its answer asks again, a conversation gets its name, and a project its mark.
+#[tokio::test]
+async fn what_was_almost_done_is_not_done_twice_and_not_left() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let thread = before.thread(1, 900);
+    let named = json!({ "title": "A better name", "needsRefinement": false, "branch": "better" });
+    let turn = before.turn(thread, 1, "done", &format!("fix this\n/aside {named}"));
+    let newer = "ALTER TABLE threads ADD COLUMN title_state;
+        CREATE TABLE turn_requests (thread_id, request_id, fingerprint, turn_id, message_id)";
+    before.db.execute_batch(newer).unwrap();
+    let vague = json!({ "version": 1, "needsRefinement": true });
+    before.set(thread, &format!("title_source = 'prompt', title_state = '{vague}'"));
+    let sql = "INSERT INTO turn_requests VALUES (?1, 'once', 'x', ?2, NULL)";
+    before.db.execute(sql, [thread.to_string(), turn.to_string()]).unwrap();
+    let project = folder.path().join("project");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join("Cargo.toml"), "").unwrap();
+    before.left();
+
+    let core = Core::start(&folder).await;
+    assert_eq!(core.prompt_as("once", thread, "fix this").await.id, turn);
+    soon("it is named", async || core.threads().await[0].title == "A better name").await;
+    let marked = async || core.call::<projects::List>(Empty {}).await[0].icon.is_some();
+    soon("the project has its mark", marked).await;
+    core.stop().await;
+}
+
 /// From the trash, and with a project that was taken off the list. What is watched is watched on.
 #[tokio::test]
 async fn what_was_put_away_can_come_back() {

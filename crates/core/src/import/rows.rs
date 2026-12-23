@@ -81,7 +81,7 @@ pub const HELPERS: &str = "
 pub const THREAD: &str = "
     SELECT json_object('id', id, 'projectId', project_id, 'councilId', debate_id, 'parentThreadId',
       coalesce(parent_thread_id, (SELECT parent_thread_id FROM debates WHERE debates.id = debate_id)),
-      'forkOrigin', json(fork_origin), 'title', title, 'titleSource', title_source,
+      'forkOrigin', json(fork_origin), 'title', title, 'titleSource', title_source, 'titleState', json(title_state),
       'agentSessionId', agent_session_id, 'providerId', provider_id,
       'accountId', account_id, 'model', model, 'effort', effort, 'speed', speed, 'permissionMode', permission_mode,
       'cwd', cwd, 'branch', branch, 'worktreeStart', json(worktree_start),

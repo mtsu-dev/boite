@@ -27,7 +27,7 @@ pub use now::{
     active, has_running, is_free, is_quiet, last, last_begun, programs, running, schedule, shown_last, working,
 };
 pub use pause::{Update, paused, unpause};
-pub use requests::{REPEATED, forget_requests, made, remember, request_in};
+pub use requests::{REPEATED, forget_requests, made, remember, remember_in, request_in};
 pub use restart::{ABSENCE, Arrival, UPDATED, abandon, came_in, recover};
 pub use resume::{due, forget_session, lose_session, take_up};
 pub use run::Run;

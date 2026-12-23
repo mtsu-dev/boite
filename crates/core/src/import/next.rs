@@ -10,9 +10,9 @@
 use super::{DONE, Old, is_due, mark, moved, rows};
 use crate::{
     error::{Result, log, refuse},
-    messages, mochis,
+    messages, mochis, projects,
     store::Tx,
-    threads, transcripts,
+    threads, titles, transcripts,
     turns::{self, Arrival},
 };
 use api::{
@@ -203,6 +203,7 @@ impl Old {
     /// Brings in what was said in every conversation, on a thread of its own. Says how many came.
     pub(super) fn follow(&self) -> Result<usize> {
         self.spent()?;
+        projects::find_icons(self.app)?;
         let mut brought = 0;
         while let Some(id) = self.app.coming.next() {
             match self.room().and_then(|()| self.arrive(id)) {
@@ -271,6 +272,7 @@ impl Old {
             Retry { kind, turn_id, at, attempt: 1, attempts: 1, resets_at }
         });
         let Left { is_recent, is_closed, .. } = self.left;
+        titles::consider(tx, id)?;
         turns::came_in(tx, id, Arrival { is_recent, is_closed, retry })
     }
 
