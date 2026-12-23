@@ -19,6 +19,7 @@ bun scripts/port/wire.ts           # all that those tests heard, against the Typ
 bun scripts/port/suite.ts          # the end-to-end suite on this core: what passes, and the methods it lacks
 bun scripts/port/tests.ts          # the TypeScript core's own tests on this core
 bun scripts/port/compare.ts        # what an import brought in, against the journal it came from
+bun scripts/port/update.ts         # a server of the TypeScript core updates itself to this one, and goes back
 bun bench/cores.ts <core> <core>   # two cores at the same work, side by side
 ```
 
