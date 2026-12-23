@@ -45,7 +45,7 @@ pub fn ask(tx: &mut Tx, asked: AskParams, decision: DecisionAsk) -> Result<Quest
             "decision: a decision card is a mochi's, asked from its own conversation; ask a plain question with boite ask"
         );
     }
-    if !options.is_empty() || multiple {
+    if !options.is_empty() || multiple == true {
         refuse!("decision: a decision card offers Go and Not yet only; leave options and --multiple out");
     }
     let decision = checked(Path::new(&tx.get::<Thread>(thread_id)?.cwd), decision)?;

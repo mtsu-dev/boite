@@ -13,6 +13,7 @@ mod artifacts;
 mod attachments;
 mod brain;
 mod browser;
+mod choices;
 mod claude;
 #[cfg(unix)]
 mod codex;
@@ -36,6 +37,7 @@ mod installs;
 mod internet;
 mod letters;
 mod limits;
+mod live;
 mod logs;
 #[cfg(unix)]
 mod mcp;
@@ -64,6 +66,8 @@ mod projects;
 mod providers;
 #[cfg(unix)]
 mod pulls;
+mod reading;
+mod refusals;
 mod resources;
 mod restarts;
 mod search;
@@ -73,6 +77,7 @@ mod ship;
 mod small;
 mod speech;
 mod stage;
+mod state;
 mod steps;
 mod talk;
 mod team;

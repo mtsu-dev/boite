@@ -63,7 +63,7 @@ async fn an_agent_speaks_for_its_conversation_as_long_as_it_lives() {
     let (agent, _, mut events) = Client::connect(&core.url, &token, "boite").await.unwrap();
     let options = vec!["Blue".into(), "Red".into()];
     let aside =
-        AskParams { thread_id, text: "Which one?".into(), options, multiple: false, open: None, decision: None };
+        AskParams { thread_id, text: "Which one?".into(), options, multiple: false.into(), open: None, decision: None };
     let question_id = agent.call::<Ask>(&aside).await.unwrap().question_id;
 
     core.reply(&ready, "yes").await;
@@ -74,7 +74,7 @@ async fn an_agent_speaks_for_its_conversation_as_long_as_it_lives() {
     let open = core.call::<questions::List>(serde_json::from_str("{}").unwrap()).await;
     assert_eq!(open.iter().map(|question| question.id).collect::<Vec<_>>(), [question_id]);
     let red = QuestionAnswer { option_ids: vec!["2".into()], ..QuestionAnswer::default() };
-    core.call::<questions::Answer>(AnswerParams { thread_id, question_id, answer: red }).await;
+    core.call::<questions::Answer>(AnswerParams::new(thread_id, question_id, red)).await;
     core.hear::<turns::Finished>(|_| true).await;
     assert_eq!(core.last_words(thread_id).await.trim(), "> Which one?\n\nRed");
     assert!(core.call::<questions::List>(serde_json::from_str("{}").unwrap()).await.is_empty());

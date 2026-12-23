@@ -10,7 +10,7 @@ use crate::{
     usage::span,
 };
 use api::{
-    ProjectId, ThreadId, Time,
+    Method, ProjectId, ThreadId, Time,
     threads::Thread,
     whips::{OfModel, OfThread, Record, RecordParams, Recorded, Stats, StatsParams, Tally},
 };
@@ -52,7 +52,7 @@ fn record(tx: &mut Tx, RecordParams { thread_id }: RecordParams) -> Result<Recor
 }
 
 fn stats(view: &View, StatsParams { edges }: StatsParams) -> Result<Tally> {
-    let (from, until) = span(&edges)?;
+    let (from, until) = span(&edges).map_err(|error| error.of_call(Stats::NAME))?;
     let mut buckets = vec![0; edges.len() - 1];
     let mut threads = HashMap::<ThreadId, OfThread>::new();
     let mut models = HashMap::<(String, Option<String>), u64>::new();

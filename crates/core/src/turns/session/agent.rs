@@ -2,7 +2,7 @@
 
 use super::{OPENING, due::PATIENCE, is_waiting, retell, wanted};
 use crate::{
-    App, agent, attachments, background, drafts,
+    App, agent, attachments, background, checkpoints, drafts,
     error::{Error, Result},
     memory, moves, processes,
     providers::updates,
@@ -19,9 +19,9 @@ use crate::{
     },
     words,
 };
-use agents::{Codec, Command, Out, TOKEN};
+use agents::{Codec, Command, Event, Out, TOKEN};
 use api::{
-    ThreadId,
+    ThreadId, TurnId,
     threads::{BackgroundEnd, Thread},
     turns::ToolCompleted,
 };
@@ -155,20 +155,26 @@ impl Agent {
         self.commit(|run, codec, tx| {
             let mut out = Out::default();
             let thread = tx.get::<Thread>(run.thread)?;
-            // Put away, without its folder, or gone back to before what this one knows.
-            let moved = thread.session_generation != run.generation;
-            full = full || thread.archived || moves::is_locked(&thread) || thread.worktree_removed.is_some() || moved;
             let rests = run.turn.is_none() && run.background.is_empty();
+            // Put away, without its folder, or gone back to before what this one knows. When its conversation went to
+            // another folder, what it left running in this one goes on until that needs an agent.
+            let is_old = thread.session_generation != run.generation;
+            let stays = !rests && run.turn.is_none() && thread.cwd != run.session.cwd;
+            full = full || thread.archived || moves::is_locked(&thread) || thread.worktree_removed.is_some();
+            full = full || is_old && !stays;
             // The update waits for a turn that began before it.
             full = full || rests && updates::is_held(tx.app, &thread.provider_id) && !is_waiting(tx, run.thread)?;
             // What a person adds comes after what it is added to.
             let sql = format!("SELECT seq, data FROM ready WHERE thread = ?1 ORDER BY {STEER}, seq");
             let waiting = tx.all(&sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
+            if let Some(turn) = run.turn.filter(|_| !full && !run.interrupted) {
+                run.follow(tx, turn, codec, &mut out)?;
+            }
             for (seq, data) in waiting {
                 let mut command = serde_json::from_str(&data)?;
                 match &command {
                     Command::Prompt(_) | Command::Compact => {
-                        full = full || !run.takes(codec, wanted(app, tx, run.thread)?, &mut out);
+                        full = full || is_old || !run.takes(codec, wanted(app, tx, run.thread)?, &mut out);
                         if full {
                             // Another process will have it.
                             break;
@@ -182,7 +188,7 @@ impl Agent {
                         background::cancel(tx, run.thread, &mut run.background)?;
                         continue;
                     }
-                    Command::Interrupt => run.interrupted = true,
+                    Command::Interrupt => (run.interrupted, run.starts_over) = (true, false),
                     // It stays, for the turn or for the next.
                     Command::Steer(_) if run.turn.is_none() || !codec.steers() => continue,
                     Command::Steer(_) | Command::Answer { .. } => {}
@@ -206,7 +212,7 @@ impl Agent {
         Ok(())
     }
 
-    pub fn hear(&mut self, output: Output) -> Result<()> {
+    pub async fn hear(&mut self, output: Output) -> Result<()> {
         match output {
             Output::Started { pid } => {
                 if let Err((program, line)) = replace(&mut self.process, Ok(pid)) {
@@ -218,7 +224,7 @@ impl Agent {
                 let sure = self.run.unsure.len().saturating_sub(self.run.written.saturating_sub(received) as usize);
                 self.run.unsure.drain(..sure);
                 if self.line.len() > MOUTHFUL {
-                    self.digest()?;
+                    self.digest().await?;
                 }
             }
             Output::Errors(bytes) => {
@@ -235,7 +241,7 @@ impl Agent {
     }
 
     /// Reads every whole line the agent wrote.
-    pub fn digest(&mut self) -> Result<()> {
+    pub async fn digest(&mut self) -> Result<()> {
         self.digested = Instant::now();
         let newline = |byte: &u8| *byte == b'\n';
         loop {
@@ -245,7 +251,7 @@ impl Agent {
             let Some(end) = near.or_else(|| fresh.iter().position(newline)) else { break };
             let lines = self.line.split_to(self.scanned + end + 1).freeze();
             self.scanned = 0;
-            self.read(&lines)?;
+            self.read(&lines).await?;
         }
         self.scanned = self.line.len();
         // The host holds only so much before the agent has to wait, and it would wait for ever.
@@ -256,13 +262,16 @@ impl Agent {
     }
 
     /// Has the codec read some lines, and does what they say.
-    fn read(&mut self, lines: &Bytes) -> Result<()> {
+    async fn read(&mut self, lines: &Bytes) -> Result<()> {
         let (mut out, known) = (Out::default(), &self.app.secrets.known);
         for line in lines.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
             // Before anything reads it. What is cut between two lines is masked where the pieces come together.
             self.codec.line(&known.over(&String::from_utf8_lossy(line)), &mut out);
         }
         self.run.read += lines.len() as u64;
+        if out.events.iter().any(|event| matches!(event, Event::Done(_))) {
+            note_files(self.app, self.run.turn).await;
+        }
         self.commit(|_, _, _| Ok(out))
     }
 
@@ -322,11 +331,12 @@ impl Agent {
     }
 
     /// The process is over: so is its turn, if it did not say so itself.
-    pub fn leave(mut self) -> Result<()> {
+    pub async fn leave(mut self) -> Result<()> {
         if !self.line.is_empty() {
             let line = self.line.copy_to_bytes(self.line.len());
-            self.read(&line)?;
+            self.read(&line).await?;
         }
+        note_files(self.app, self.run.turn).await;
         let exit = self.exit.unwrap_or_default();
         self.complaint += &self.mask.rest(&self.app.secrets.known);
         let complaint = self.complaint.trim();
@@ -353,6 +363,13 @@ impl Agent {
         })?;
         self.child.forget();
         Ok(())
+    }
+}
+
+/// A turn is about to end. What the person changes once they know is theirs.
+async fn note_files(app: &'static App, turn: Option<TurnId>) {
+    if let Some(turn) = turn {
+        checkpoints::after(app, turn).await;
     }
 }
 

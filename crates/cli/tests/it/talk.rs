@@ -248,6 +248,7 @@ async fn an_agent_asks_another_and_gets_one_answer() {
     let mut core = alone(&folder).await;
     let [one, other] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
     said(&mut core, other, "I paint the shed").await;
+    said(&mut core, other, "The Ivy-green of v0.3.2").await;
 
     let asking = core.prompt(one, &commands([&format!("send {other} Which colour? --wait --timeout 60")])).await.id;
     let woken = core.hear::<Finished>(|event| event.0.thread_id == other).await.0;
@@ -275,6 +276,7 @@ async fn an_agent_asks_another_and_gets_one_answer() {
     let lines = [
         "threads",
         "threads search paint shed",
+        "threads search v0.3 vy-gree",
         &format!("threads read {other} --last 10"),
         &format!("threads log {other}"),
     ];
@@ -286,6 +288,7 @@ async fn an_agent_asks_another_and_gets_one_answer() {
             &other.to_string(),
             "I paint the shed\"  (project, idle (not working), echo",
             "matched: ",
+            "The Ivy-green of v0.3.2",
             "user: I paint the shed",
             &format!("{} from {one} ", question.id),
             "(delivered): Which colour?",

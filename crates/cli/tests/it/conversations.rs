@@ -80,8 +80,9 @@ async fn an_error_says_why_and_the_conversation_goes_on() {
 #[tokio::test]
 async fn a_prompt_stopped_before_its_agent_is_ready_is_never_answered() {
     let folder = Folder::new();
+    folder.offers("pair", &["one", "other"]);
     let mut core = Core::start(&folder).await;
-    let thread = core.thread(&folder).await;
+    let thread = core.thread_with(&folder, "pair").await;
 
     // This agent takes its time to leave, and the next prompt needs another one.
     core.turn(thread.id, "/linger 500\nfirst").await;
@@ -99,7 +100,7 @@ async fn a_prompt_stopped_before_its_agent_is_ready_is_never_answered() {
 }
 
 #[tokio::test]
-async fn an_agent_that_cannot_be_started_is_an_error_and_not_a_loop() {
+async fn a_prompt_waits_for_an_account_that_is_there() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
@@ -109,9 +110,9 @@ async fn an_agent_that_cannot_be_started_is_an_error_and_not_a_loop() {
     let kept: String = account.query_row(its, [&id], |row| row.get(0)).unwrap();
     account.execute("DELETE FROM accounts", ()).unwrap();
 
-    let turn = core.turn(thread.id, "hello").await;
-    assert_eq!(turn.status, TurnStatus::Error);
-    assert!(turn.error.as_ref().unwrap().contains("account"), "{:?}", turn.error);
+    let hello = serde_json::json!({ "threadId": thread.id, "prompt": "hello" });
+    let refused = core.refused::<turns::Start>(hello).await;
+    assert_eq!((refused.code, &refused.data.unwrap()["accountId"]), (api::code::REFUSED, &serde_json::json!(id)));
 
     account.execute("INSERT INTO accounts (id, data) VALUES (?1, ?2)", (id, kept)).unwrap();
     let turn = core.turn(thread.id, "again").await;

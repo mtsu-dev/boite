@@ -13,6 +13,7 @@ use serde_json::Value;
 use std::{
     fs,
     io::{Read, Write},
+    marker::PhantomData,
     net::TcpStream,
     path::{Path, PathBuf},
     process::Stdio,
@@ -188,6 +189,18 @@ impl Core {
     /// Why it was refused.
     pub async fn refused<M: Method>(&self, params: Value) -> Problem {
         self.attempt::<M>(params).await.err().unwrap_or_else(|| panic!("{} was not refused", M::NAME))
+    }
+
+    /// The same for parameters that do not read, which nobody here can write as what they are.
+    pub async fn misread<M: Method>(&self, params: Value) -> Problem {
+        struct Raw<M>(PhantomData<M>);
+        impl<M: Method> Method for Raw<M> {
+            const NAME: &'static str = M::NAME;
+            const CALLERS: api::Callers = M::CALLERS;
+            type Params = Value;
+            type Answer = Value;
+        }
+        self.client.call::<Raw<M>>(&params).await.expect_err(M::NAME)
     }
 
     /// Changes the settings that `change` has.

@@ -5,7 +5,7 @@ use api::{
     ThreadId,
     activity::{Activity, ActivityChanged, ControlActivity, SetActivity},
     asides::{AsideAnswered, AsideParams, AskAside, AskAsideParams, CancelAside, ForkAside},
-    branches,
+    branches, code,
     messages::Role,
     questions,
     search::Search,
@@ -63,6 +63,15 @@ async fn a_side_question_can_fail_or_be_cancelled() {
     let told = core.hear::<AsideAnswered>(|_| true).await;
     assert_eq!((&*told.request_id, told.answer), ("question-two", None));
     assert!(told.error.is_some());
+
+    let cases = [("one", "", "question", code::INVALID_PARAMS), ("a b", "What?", "requestId", code::INVALID_PARAMS)];
+    for (request, question, field, code) in cases {
+        let refused = core.client.call::<AskAside>(&aside(thread.id, request, question)).await.unwrap_err();
+        assert_eq!((refused.code, refused.data.unwrap()["field"].take()), (code, json!(field)));
+    }
+    core.ask::<Archive>(json!({ "threadId": thread.id })).await;
+    let refused = core.client.call::<AskAside>(&aside(thread.id, "one", "What?")).await.unwrap_err();
+    assert_eq!((refused.code, refused.data.unwrap()["field"].take()), (code::REFUSED, json!("archived")));
     core.stop().await;
 }
 

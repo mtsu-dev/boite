@@ -9,7 +9,7 @@ use api::{
     git::{self, GitChangeStatus},
     projects::{self, Project},
     threads::{self, Thread},
-    turns::TurnStatus,
+    turns::{self, TurnStatus},
     worktrees::{self, Action, Worktree},
 };
 use serde_json::{Value, json};
@@ -200,11 +200,12 @@ async fn a_worktree_comes_back_for_the_next_turn_or_a_person_chooses() {
     fs::remove_dir_all(&thread.cwd).unwrap();
     git(&path, &["worktree", "prune"]);
     git(&path, &["branch", "-D", "mine"]);
-    let turn = core.turn(thread.id, "and again").await;
-    assert!(turn.status == TurnStatus::Error && turn.error.unwrap().contains(&thread.cwd));
+    let again = json!({ "threadId": thread.id, "prompt": "and again" });
+    let refused = core.refused::<turns::Start>(again).await;
+    assert_eq!(refused.data.unwrap()["reason"], "cwd-gone");
     let row = core.hear::<threads::Updated>(|row| row.0.read().unwrap().folder_gone.is_some()).await.0.read().unwrap();
     let gone = row.folder_gone.unwrap();
-    assert_eq!((gone.path, gone.turn_id, gone.worktree), (thread.cwd.clone(), Some(turn.id), true));
+    assert_eq!((gone.path, gone.turn_id, gone.worktree), (thread.cwd.clone(), None, true));
 
     let recover = |action: &str| json!({ "threadId": thread.id, "action": action });
     core.refused::<worktrees::RecoverFolder>(recover("check")).await;

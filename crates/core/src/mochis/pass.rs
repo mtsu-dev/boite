@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     context,
-    error::{Error, Result},
+    error::{Result, refuse},
     messages,
     providers::models,
     store::{Db, Row, Tx},
@@ -249,9 +249,7 @@ pub fn refuse_call(db: &Db, from: ThreadId, method: &str) -> Result<()> {
         "settings.request" | "agents.settings.request" => "suggest the change in your report: your mochi asks the user",
         _ => "suggest it as the next step in your report: your mochi reads it and acts",
     };
-    Err(Error::Unauthorized(format!(
-        "{method} is refused in a routine pass run apart, which looks and does not act; {instead}"
-    )))
+    refuse!("{method} is refused in a routine pass run apart, which looks and does not act; {instead}")
 }
 
 /// The turn of one is over, and nothing more comes.

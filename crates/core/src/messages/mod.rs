@@ -2,13 +2,17 @@
 //!
 //! A part is kept twice when it is large: the [light copy](light) that a page shows, and the whole of it, compressed.
 
+mod diffs;
 mod history;
 mod light;
 mod moves;
 pub mod pages;
+pub mod proofs;
+mod shown;
 
-pub use history::{excerpt, so_far};
+pub use history::{excerpt, missed, so_far};
 pub use moves::{copy_through, move_from, remove_all, remove_former};
+pub use shown::{live, show, written};
 
 use crate::{
     attachments, brain,
@@ -16,15 +20,15 @@ use crate::{
     goals, letters, origin,
     router::Routes,
     steps,
-    store::{Db, Tx, View},
+    store::{Db, Tx},
+    threads,
 };
 use api::{
     Json, MessageId, ThreadId, Time, TurnId,
     activity::ActivityTurn,
     messages::{
-        Attachment, Completed, File, Head, Image, Kind, List, Message, MessageState, Outline, Part, PartChanged,
-        PartParams, Role, Started, Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput, ToolOutputAnswer,
-        ToolParams, ToolPart,
+        Attachment, Completed, File, Head, Image, Kind, List, Message, MessageState, Outline, Part, PartParams, Role,
+        Started, Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput, ToolOutputAnswer, ToolPart,
     },
     threads::Thread,
     turns::{Handover, Turn},
@@ -33,9 +37,15 @@ use rusqlite::{Params, ToSql};
 use serde::de::DeserializeOwned;
 
 pub fn routes(routes: &mut Routes) {
-    routes.read::<List>(|view, asked| pages::asked(view, &view.live, &asked));
-    routes.read::<ToolPart>(|view, asked| Ok(ToolAnswer { part: Json::new(&call(view, &asked)?) }));
-    routes.read::<ToolOutput>(|view, asked| match call(view, &asked)? {
+    routes.read::<List>(|view, asked| pages::asked(view, &asked));
+    routes.read::<ToolPart>(|view, asked| {
+        let part = match shown::call(view, &asked)? {
+            Part::Tool(tool) if asked.diffs_only => Part::Tool(diffs::only(tool)),
+            part => part,
+        };
+        Ok(ToolAnswer { part: Json::new(&part) })
+    });
+    routes.read::<ToolOutput>(|view, asked| match shown::call(view, &asked)? {
         Part::Tool(tool) => Ok(ToolOutputAnswer { output: tool.output }),
         _ => Ok(ToolOutputAnswer { output: None }),
     });
@@ -77,28 +87,34 @@ pub fn publish(tx: &mut Tx, head: Head, parts: &[Part]) -> Result<Message> {
 
 /// The parts of a message as a page shows them.
 pub fn heads(db: &Db, message: i64) -> Result<Vec<Json<Part>>> {
-    Ok(stored(db, message)?.into_iter().map(Json::trusted).collect())
+    Ok(stored(db, message)?.into_iter().map(|(head, _)| Json::trusted(head)).collect())
 }
 
-/// The same, each as the text it is stored as.
-fn stored(db: &Db, message: i64) -> Result<Vec<String>> {
-    db.all("SELECT head FROM parts WHERE message = ?1 ORDER BY idx", [message], |row| row.get(0))
+/// The same, each as the text it is stored as, and whether there is more of it.
+fn stored(db: &Db, message: i64) -> Result<Vec<(String, bool)>> {
+    let sql = "SELECT head, body IS NOT NULL FROM parts WHERE message = ?1 ORDER BY idx";
+    db.all(sql, [message], |row| Ok((row.get(0)?, row.get(1)?)))
+}
+
+/// The whole of a part.
+fn kept(db: &Db, Place { message, index }: Place) -> Result<Part> {
+    read(db, "message = ?1 AND idx = ?2", (message, index as i64))
 }
 
 /// Writes a part, new or not. Gives the copy that a page shows.
 pub fn put(tx: &mut Tx, place: Place, part: &Part) -> Result<Json<Part>> {
     let held = attachments::hold(tx, place, part)?;
     let (part, Place { message, index }) = (held.as_ref().unwrap_or(part), place);
-    let (head, body) = pack(part, serde_json::to_string(part)?)?;
+    let (head, body) = pack(part, Role::Assistant, serde_json::to_string(part)?)?;
     let sql = "INSERT INTO parts (message, idx, head, body) VALUES (?1, ?2, ?3, ?4)
                ON CONFLICT DO UPDATE SET head = excluded.head, body = excluded.body";
     tx.execute(sql, (message, index as i64, &head, body))?;
     Ok(Json::trusted(head))
 }
 
-/// The two columns of a part whose JSON is `whole`.
-pub fn pack(part: &Part, whole: String) -> Result<(String, Option<Vec<u8>>)> {
-    Ok(match light::copy(part) {
+/// The two columns of a part of a message with this role, whose JSON is `whole`.
+pub fn pack(part: &Part, role: Role, whole: String) -> Result<(String, Option<Vec<u8>>)> {
+    Ok(match light::copy(part, light::Look::kept(role)) {
         Some(light) => (serde_json::to_string(&light)?, Some(zstd::encode_all(whole.as_bytes(), 3)?)),
         None => (whole, None),
     })
@@ -107,11 +123,11 @@ pub fn pack(part: &Part, whole: String) -> Result<(String, Option<Vec<u8>>)> {
 /// Changes a part that is there, and tells those who see it.
 pub fn edit(tx: &mut Tx, place: Place, change: impl FnOnce(&mut Part)) -> Result<()> {
     let head = head(tx, place.message)?;
-    let mut part = read(tx, "message = ?1 AND idx = ?2", (place.message, place.index as i64))?;
+    let mut part = kept(tx, place)?;
     change(&mut part);
-    let shown = put(tx, place, &part)?;
+    let copy = put(tx, place, &part)?;
     let Head { id: message_id, thread_id, turn_id, .. } = head;
-    tx.emit(&PartChanged { thread_id, message_id, part_index: place.index, part: shown });
+    show(tx, (thread_id, message_id), place.index, &part, &copy)?;
     steps::tell(tx, thread_id, turn_id, message_id, place.index, &part);
     Ok(())
 }
@@ -138,9 +154,8 @@ pub fn fail(tx: &mut Tx, turn: &Turn, why: &str) -> Result<()> {
     };
     let index = tx.one::<u32>("SELECT count(*) FROM parts WHERE message = ?1", [message])?.unwrap_or_default() as usize;
     let Head { thread_id, id: message_id, .. } = head(tx, message)?;
-    let part = put(tx, Place { message, index }, &part)?;
-    tx.emit(&PartChanged { thread_id, message_id, part_index: index, part });
-    Ok(())
+    let copy = put(tx, Place { message, index }, &part)?;
+    show(tx, (thread_id, message_id), index, &part, &copy)
 }
 
 /// Whether the agent said anything in a turn.
@@ -157,6 +172,12 @@ pub fn answer(db: &Db, turn: TurnId) -> Result<Option<String>> {
         WHERE turn = ?1 AND messages.data ->> 'role' = 'assistant' AND head ->> 'type' = 'text'
         GROUP BY message HAVING trim(said, char(9, 10, 13, 32)) <> '' ORDER BY message DESC LIMIT 1";
     Ok(db.one::<String>(sql, [turn])?.map(|said| said.trim().into()))
+}
+
+/// The first message its agent wrote in a turn.
+pub fn first_reply(db: &Db, turn: TurnId) -> Result<Option<MessageId>> {
+    let sql = "SELECT id FROM messages WHERE turn = ?1 AND data ->> 'role' = 'assistant' ORDER BY seq LIMIT 1";
+    db.one(sql, [turn])
 }
 
 /// What a conversation was first asked, as whoever asked it wrote it.
@@ -216,20 +237,6 @@ pub fn seq(db: &Db, thread: ThreadId, id: MessageId) -> Result<i64> {
 /// The whole of a part, whatever its page copy leaves out.
 fn whole(db: &Db, message: MessageId, index: usize) -> Result<Part> {
     read(db, "message = (SELECT seq FROM messages WHERE id = ?1) AND idx = ?2", (message, index as i64))
-}
-
-/// The whole of a call. While it runs, the clients know more of it than the journal.
-fn call(view: &View, asked: &ToolParams) -> Result<Part> {
-    let running = view.live.get(asked.thread_id);
-    let mut live = running.into_iter().flat_map(|running| running.parts_of(asked.message_id)).map(|(_, part)| part);
-    match live.find(|part| matches!(part, Part::Tool(tool) if tool.tool_id == asked.tool_id)) {
-        Some(part) => Ok(part.clone()),
-        None => read(
-            view,
-            "message = (SELECT seq FROM messages WHERE id = ?1) AND head ->> 'toolId' = ?2",
-            (asked.message_id, &asked.tool_id),
-        ),
-    }
 }
 
 pub fn read(db: &Db, which: &str, params: impl Params) -> Result<Part> {
@@ -296,26 +303,30 @@ pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
     if let Some(own) = activity_of(tx, turn)?.filter(|_| head.role == Role::User) {
         text = goals::told(own, &text);
     }
-    let is_new = tx.get::<Thread>(head.thread_id)?.session_id.is_none();
+    let thread = tx.get::<Thread>(head.thread_id)?;
+    let is_new = thread.session_id.is_none();
     text = brain::expand(tx, head.thread_id, text)?;
     // A command of the agent has to come first.
     if !text.starts_with('/') {
         text = crate::moves::note(tx, message)? + &origin::note(tx, message, is_new)? + &text;
     }
     if is_new {
-        text = history::tell(tx, head.thread_id, message, text)?;
+        text = history::tell(tx, thread.id, message, text)?;
+    } else if let Some(known) = threads::missed_since(tx, &thread)? {
+        text = history::tell_missed(tx, thread.id, known, message, text)?;
     }
     Ok((text, attachments))
 }
 
-/// What a turn has an agent told that knows nothing of its conversation.
+/// What a turn has an agent told that knows nothing of its conversation, or not all of it.
 pub fn handover(tx: &Tx, turn: TurnId) -> Result<Option<Handover>> {
     let message = opening(tx, turn)?;
-    let thread = head(tx, message)?.thread_id;
-    if tx.get::<Thread>(thread)?.session_id.is_some() {
-        return Ok(None);
+    let thread = tx.get::<Thread>(head(tx, message)?.thread_id)?;
+    if thread.session_id.is_none() {
+        return Ok(so_far(tx, thread.id, message)?.map(|(_, handover)| handover));
     }
-    Ok(so_far(tx, thread, message)?.map(|(_, handover)| handover))
+    let Some(known) = threads::missed_since(tx, &thread)? else { return Ok(None) };
+    Ok(missed(tx, thread.id, known, message)?.filter(|told| told.chars > 0))
 }
 
 /// The message a turn begins with.

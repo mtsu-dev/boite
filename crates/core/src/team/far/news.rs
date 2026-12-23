@@ -115,7 +115,7 @@ async fn stop(app: &'static App, to: &Member) -> Result<()> {
         }
         // That was all that was left of those whose parent is gone.
         let gone = "DELETE FROM away WHERE data ->> 'stop' IS NULL AND parent NOT IN (SELECT id FROM threads)
-                      AND parent NOT IN (SELECT id FROM trash)";
+                      AND parent NOT IN (SELECT id FROM trash UNION ALL SELECT id FROM shelved)";
         tx.execute(gone, []).map(drop)
     })
 }

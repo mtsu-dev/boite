@@ -220,7 +220,7 @@ async fn all_that_was_said_before_is_here() {
     let place = PartParams { thread_id: recent, message_id: said[0].head.id, part_index: 1 };
     assert_eq!(core.call::<Read>(place.into()).await.data, PIXEL);
     assert_eq!(serde_json::from_str::<Value>(said[1].parts[1].text()).unwrap(), hook, "as it was, known or not");
-    let asked = ToolParams { thread_id: recent, message_id: answer, tool_id: "call".into() };
+    let asked = ToolParams { thread_id: recent, message_id: answer, tool_id: "call".into(), diffs_only: false };
     let call = serde_json::from_str::<Value>(core.call::<ToolPart>(asked).await.part.text()).unwrap();
     assert_eq!(call["output"], output);
     let shown = call["documents"].as_array().unwrap().iter().map(|document| &document["data"]).collect::<Vec<_>>();

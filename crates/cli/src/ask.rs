@@ -14,7 +14,7 @@ use api::{
 
 pub async fn ask(boite: Boite) -> Result<Said> {
     let (thread_id, text) = (boite.thread()?, boite.word(0, "a question")?.to_string());
-    let (options, multiple) = (boite.args.words[1..].to_vec(), boite.args.has("--multiple"));
+    let (options, multiple) = (boite.args.words[1..].to_vec(), boite.args.has("--multiple").into());
     let open = boite.args.text("--open").map(Into::into);
     let (options, decision) = match decision(&boite.args, &options)? {
         Some(decision) => (vec![], Some(decision)),

@@ -97,13 +97,13 @@ impl Old {
                 }
             }
         }
-        let parts = parts.into_iter().enumerate().map(|(index, part)| self.part(head.id, index, part.get()));
+        let parts = parts.into_iter().enumerate().map(|(index, part)| self.part(&head, index, part.get()));
         Ok(Said { place: row.get(0)?, parts: parts.collect::<Result<_>>()?, head })
     }
 
     /// A part as our journal has it. What this build has no field for stays in it.
-    fn part(&self, message: MessageId, index: usize, part: &str) -> Result<Kept> {
-        let mut whole = self.unpacked(message, index, part)?;
+    fn part(&self, head: &Head, index: usize, part: &str) -> Result<Kept> {
+        let mut whole = self.unpacked(head.id, index, part)?;
         let mut part = serde_json::from_str::<Part>(&whole).unwrap_or(Part::Unknown);
         // The index of the words knows a text by the start of its JSON.
         if matches!(part, Part::Text(_)) && !whole.starts_with(r#"{"type":"text""#) {
@@ -116,8 +116,8 @@ impl Old {
             agents::describe(call);
             whole = merge(&whole, &json!({ "deed": call.deed, "lines": call.lines.unwrap_or_default() }).to_string());
         }
-        let (head, body) = messages::pack(&part, whole)?;
-        Ok(Kept::Packed(head, body))
+        let (copy, body) = messages::pack(&part, head.role, whole)?;
+        Ok(Kept::Packed(copy, body))
     }
 
     /// The part with its long texts, which the old journal has in a table of their own.

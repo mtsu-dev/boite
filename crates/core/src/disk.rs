@@ -1,7 +1,7 @@
 //! Files the core writes for others to read.
 
 use std::{
-    fs::{self, File},
+    fs::{self, File, Metadata, Permissions},
     io::{self, Write},
     path::{Path, PathBuf},
 };
@@ -36,6 +36,36 @@ pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options.open(&part)?.write_all(content)?;
     fs::rename(part, path)
+}
+
+/// Who may read and write a file. Git writes one anew without them: it only knows who may run it.
+pub struct Rights(Option<Permissions>);
+
+impl Rights {
+    pub fn of(path: &Path) -> Self {
+        Self(fs::symlink_metadata(path).ok().filter(Metadata::is_file).map(|found| found.permissions()))
+    }
+
+    /// Gives them to the file that is there now. Whether it can be run is its own.
+    pub fn give(self, path: &Path) -> io::Result<()> {
+        match (self.0, Self::of(path).0) {
+            (Some(before), Some(now)) => fs::set_permissions(path, but_run_as(before, &now)),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn but_run_as(before: Permissions, now: &Permissions) -> Permissions {
+    use std::os::unix::fs::PermissionsExt;
+    let before = before.mode();
+    let runs = if now.mode() & 0o100 == 0 { 0 } else { (before & 0o444) >> 2 };
+    Permissions::from_mode(before & 0o666 | runs)
+}
+
+#[cfg(not(unix))]
+fn but_run_as(before: Permissions, _: &Permissions) -> Permissions {
+    before
 }
 
 fn part(path: &Path) -> PathBuf {

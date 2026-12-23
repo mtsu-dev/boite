@@ -90,6 +90,7 @@ pub async fn start(ctx: Ctx, asked: SpawnThreadParams) -> Result<Spawned> {
         permission_mode: Some(from.permission_mode),
         incognito: false,
         context: asked.context,
+        client_request_id: None,
         subscribe: false,
     };
     let made = threads::create(ctx, new, |tx, id| {

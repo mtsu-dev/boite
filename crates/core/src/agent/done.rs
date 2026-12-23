@@ -34,7 +34,7 @@ pub fn done(tx: &mut Tx, FinishParams { thread_id, now }: FinishParams) -> Resul
         refuse!("a sub-thread is put away with its parent once its work is delivered");
     }
     if thread.archived {
-        refuse!("this thread is already archived");
+        refuse!({ "field": "threadId" }, "this thread is already archived");
     }
     let when = if turns::is_free(tx, thread_id)? {
         if let Some(reason) = held(tx, &thread)? {

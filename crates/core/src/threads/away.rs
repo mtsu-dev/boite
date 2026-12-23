@@ -3,12 +3,12 @@
 //! A deleted one leaves the `threads` table for `trash`, so nothing else has to know that it exists. What was said in it
 //! stays in place until [`tidy`] finds that its time has come.
 
-use super::{family, new::created, refuse_busy, row, shown};
+use super::{family, new::created, row, shown};
 use crate::{
     artifacts::previews,
     asks, attachments, browser, checkpoints, council, desktop,
     error::{Error, Result, refuse},
-    goals, incognito, messages, moves, secrets,
+    goals, incognito, letters, messages, moves, secrets,
     settings::settings,
     store::{Tx, View},
     team::far,
@@ -32,7 +32,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     let (now, archived) = (tx.now, asked.archived.unwrap_or(true));
     let all = if archived { family(tx, thread_id)? } else { vec![thread_id] };
     if only_if_idle {
-        all.iter().try_for_each(|id| refuse_busy(tx, &tx.get(*id)?))?;
+        all.iter().try_for_each(|id| refuse_at_work(tx, thread_id, &tx.get(*id)?))?;
     }
     let before = tx.get::<Thread>(thread_id)?;
     if archived {
@@ -76,6 +76,43 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     row(tx, &thread)
 }
 
+/// Nothing that still goes on is put away as done, in those a conversation started either.
+fn refuse_at_work(tx: &Tx, root: ThreadId, thread: &Thread) -> Result<()> {
+    let id = thread.id;
+    let counts = |sql: &str| Ok::<_, Error>(tx.one::<i64>(sql, [id])?.is_some());
+    let reason = if !turns::is_free(tx, id)? {
+        "a turn is still running"
+    } else if thread.background_work.is_some() {
+        "background work is still running"
+    } else if far::summed(tx, id)?.0.is_some() {
+        "a subagent on another machine is still running"
+    } else if thread.pending_move.is_some() || moves::is_locked(thread) {
+        "a move is still in progress"
+    } else if letters::waits(tx, id)? {
+        "a message is still waiting to be delivered"
+    } else if counts("SELECT 1 FROM workflows WHERE thread = ?1 AND data ->> 'status' = 'running'")? {
+        "a workflow is still running"
+    } else if tx.app.asides.lock().contains_key(&id) {
+        "a side question is still open"
+    } else if counts("SELECT 1 FROM permissions WHERE thread = ?1 UNION ALL SELECT 1 FROM questions WHERE thread = ?1")?
+    {
+        "a permission or question is still waiting for an answer"
+    } else {
+        return Ok(());
+    };
+    let place = if id == root { String::new() } else { format!(" in \"{}\"", thread.title) };
+    refuse!(
+        {
+            "threadId": root,
+            "field": "threadId",
+            "expected": "an idle conversation family without pending input",
+            "activeThreadId": id,
+            "reason": reason
+        },
+        "threadId: {reason}{place}; expected an idle conversation family"
+    );
+}
+
 /// Closes what a conversation has open beside its turns.
 fn close_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     secrets::conversation_over(tx, thread)?;
@@ -97,7 +134,7 @@ fn counted(tx: &mut Tx, thread: &Thread) {
 pub fn remove(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Done> {
     let thread = tx.get::<Thread>(thread_id)?;
     if thread.parent_thread_id.is_some() {
-        refuse!("This conversation belongs to another one. Delete that one instead.");
+        refuse!({ "threadId": thread_id }, "This conversation belongs to another one. Delete that one instead.");
     }
     moves::refuse_leaving(&thread)?;
     delete(tx, thread_id)?;
@@ -109,28 +146,22 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
     let now = tx.now;
     let Thread { incognito, cwd, .. } = tx.get(root)?;
     let all = family(tx, root)?.into_iter().map(|id| tx.get::<Thread>(id)).collect::<Result<Vec<_>>>()?;
-    for thread in &all {
+    for thread in all.iter().filter(|thread| !thread.archived) {
         tx.edit(thread.id, |thread: &mut Thread| thread.archived = true)?;
     }
-    for Thread { id, archived, .. } in all {
-        goals::pause(tx, id)?;
-        workflows::stop(tx, id, "Conversation deleted")?;
-        council::stop_round(tx, id, "The thread that started it was deleted.")?;
-        turns::cut(tx, id)?;
-        asks::close_all(tx, id)?;
-        close_all(tx, id)?;
+    for thread in all {
+        let (id, archived) = (thread.id, thread.archived);
         // Or it would leave again the moment it comes back.
-        let thread = Thread { archived, done_at: None, snoozed_until: None, ..tx.get(id)? };
-        far::removed(tx, id)?;
+        let thread =
+            Thread { archived, done_at: None, snoozed_until: None, ..leave(tx, &thread, "Conversation deleted")? };
         if incognito {
             erase(tx, id)?;
         } else {
             take_over(tx, &thread, root, now)?;
         }
-        tx.remove::<Thread>(id)?;
-        tx.then(move |app| drop(app.asides.lock().remove(&id)));
+        tx.take_change(id);
         counted(tx, &thread);
-        tx.emit(&Removed { thread_id: id, undoable: Some(!incognito) });
+        removed(tx, id, Some(!incognito))?;
     }
     if incognito {
         tx.then(move |app| incognito::erase(app, cwd));
@@ -145,6 +176,28 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
 pub fn take_over(tx: &mut Tx, thread: &Thread, root: ThreadId, at: Time) -> Result<()> {
     let sql = "INSERT INTO trash (id, data, root, at) VALUES (?1, ?2, ?3, ?4)";
     tx.execute(sql, (thread.id, serde_json::to_string(thread)?, root, at)).map(drop)
+}
+
+/// Ends all that goes on in a conversation whose row is about to leave, and gives what it says by then.
+pub(super) fn leave(tx: &mut Tx, thread: &Thread, why: &str) -> Result<Thread> {
+    let id = thread.id;
+    goals::pause(tx, id)?;
+    workflows::stop(tx, id, why)?;
+    council::stop_round(tx, id, "The thread that started it was deleted.")?;
+    turns::cut(tx, id)?;
+    asks::close_all(tx, id)?;
+    close_all(tx, id)?;
+    let thread = tx.get(id)?;
+    far::removed(tx, id)?;
+    Ok(thread)
+}
+
+/// Its row is where it can come back from: nobody sees it any more.
+pub(super) fn removed(tx: &mut Tx, id: ThreadId, undoable: Option<bool>) -> Result<()> {
+    tx.remove::<Thread>(id)?;
+    tx.then(move |app| drop(app.asides.lock().remove(&id)));
+    tx.emit(&Removed { thread_id: id, undoable });
+    Ok(())
 }
 
 /// Every incognito conversation leaves with its core.
@@ -179,14 +232,14 @@ pub fn restore(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<
 }
 
 /// Deletes what has been done for long, forgets what has been deleted for long, and says when to look again. The
-/// settings count these in days, and 0 is never. Once the person chose how old conversations are [kept](transcripts), a
+/// settings count these in days, and 0 is never. What the turns of an archived one changed is let go of after a week. Once the person chose how old conversations are [kept](transcripts), a
 /// deleted one leaves that way.
 pub fn tidy(tx: &mut Tx) -> Result<()> {
     let settings = settings(tx)?;
     let is_packed = settings.transcript_storage.is_some();
     let forgets = if is_packed { 0 } else { settings.thread_deletion_retention_days.0 };
     type Leave = fn(&mut Tx, Vec<ThreadId>) -> Result<()>;
-    let kinds: [(u32, &str, Leave); 2] = [
+    let kinds: [(u32, &str, Leave); 3] = [
         (
             settings.thread_done_retention_days.0,
             "SELECT id, done AS at FROM threads WHERE done > 0 AND parent IS NULL",
@@ -196,6 +249,12 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
             transcripts::gone(tx, &ids)?;
             ids.into_iter().try_for_each(|id| forget(tx, id))
         }),
+        (
+            7,
+            "SELECT id, coalesce(data ->> 'doneAt', data ->> 'archivedAt', data ->> 'updatedAt') AS at FROM threads
+              WHERE id IN (SELECT thread FROM checkpoints) AND data ->> 'archived'",
+            |tx, ids| ids.into_iter().try_for_each(|id| checkpoints::forget(tx, id)),
+        ),
     ];
     let mut next: Option<Time> = None;
     for (days, kind, leave) in kinds.into_iter().filter(|(days, ..)| *days > 0) {

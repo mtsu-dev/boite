@@ -342,7 +342,7 @@ async fn a_go_is_good_once_for_the_lines_of_its_card() {
     let said = core.answer(other, &commands([publish])).await;
     assert!(said.contains("a decision card is a mochi's"), "{said}");
     let words = json!({ "threadId": thread, "questionId": card.id, "optionIds": [], "text": "Go" });
-    assert!(core.refused::<Answer>(words).await.message.contains("Go or Not yet"));
+    assert!(core.refused::<Answer>(words).await.message.contains("takes no free text"));
 
     // The same waits for a day after a Not yet. What changed may be asked, and a Go lets it propose to do it alone.
     choose(&core, thread, card.id, "later").await;
