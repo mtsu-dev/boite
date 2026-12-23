@@ -1,0 +1,17 @@
+boite transcripts: compacted conversations kept for audits
+
+  transcripts [list] [--query <text>] [--limit <n>]
+                                 archived conversations, newest first: id, dates,
+                                 sessions, records, size, failures, title
+  transcripts failures [<conversation>] [--query <text>] [--limit <n>]
+                                 failed tools, API and turn errors the index
+                                 lists, newest first, with the line to read from
+  transcripts read <conversation> [--session <id>] [--after <line>]
+        [--kinds user,assistant,call,result] [--query <text>] [--limit <n>]
+                                 records of one session in order, one JSON a
+                                 line; the last line says how to read on
+  A record has a kind (k) and a time (t): user, assistant, reasoning, call (a
+  tool call with its whole input), result (its output, cut past 16 KiB with
+  the original size and hash), usage, turn, system, context, item. An image
+  is { $blob, bytes, mime }. A conversation erased from disk keeps its turns
+  and usage in the index only.

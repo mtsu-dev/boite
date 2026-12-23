@@ -18,6 +18,8 @@ const LIMIT: Duration = Duration::from_secs(10 * 60);
 const MOST: usize = 1 << 20;
 const ARGS: usize = 256;
 const LONGEST: usize = 32 << 10;
+/// What the name of a command must be.
+pub const NAMED: &str = "plugin command name must be lowercase words joined by hyphens";
 /// What a shell says of a command that ran out of time.
 const TOO_LONG: i32 = 124;
 
@@ -25,7 +27,7 @@ pub async fn run(Ctx { app, caller, .. }: Ctx, asked: RunParams) -> Result<Ran> 
     let RunParams { thread_id, name, args, cwd } = asked;
     let thread = if let Caller::Agent(own) = caller { Some(own) } else { thread_id };
     if !is_name(&name) {
-        return Err(Error::Invalid("plugin command name must be lowercase words joined by hyphens".into()));
+        return Err(unknown(NAMED.into(), "a command an installed plugin provides"));
     }
     if args.len() > ARGS || args.iter().any(|arg| arg.len() > LONGEST || arg.contains('\0')) {
         let most = format!("plugin command args must be at most {ARGS} strings of at most 32 KB, no NUL");
@@ -61,10 +63,18 @@ fn whose(app: &'static App, name: &str) -> Result<String> {
         return Ok(plugin.manifest.id.clone());
     }
     let known: Vec<_> = all.iter().flat_map(commands).collect();
-    let known = if known.is_empty() { "none".into() } else { known.join(", ") };
+    let (known, expected) = match known.join(", ") {
+        known if known.is_empty() => ("none".into(), "no installed plugin provides a command".into()),
+        known => (known.clone(), format!("one of {known}")),
+    };
     let text =
         format!("boite {name} is no boite command and no installed plugin provides it; plugin commands: {known}");
-    Err(Error::Invalid(text))
+    Err(unknown(text, &expected))
+}
+
+/// `boite` then says that the word means nothing.
+fn unknown(why: String, expected: &str) -> Error {
+    Error::Wrong(why, json!({ "field": "name", "expected": expected }))
 }
 
 /// Runs a program of a plugin to its end, unless the plugin is turned off meanwhile.

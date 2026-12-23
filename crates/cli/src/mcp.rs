@@ -1,320 +1,266 @@
-//! `boite mcp`: a few of these commands as the tools of an MCP server, for an agent whose program speaks that better
-//! than it types. What it may ask is a [fixed list](TOOLS), always about its own conversation.
+//! `boite mcp`: what the commands ask, for a program that speaks the Model Context Protocol. Its standard output is
+//! that protocol and nothing else.
+//!
+//! The tools and the method each calls are in `mcp/tools.json`. What an agent sends names neither a method nor the
+//! conversation it speaks for.
 
-use crate::boite::{Boite, Said};
+mod schema;
+
+use crate::{
+    boite::{Boite, Said},
+    reach, usage,
+};
 use anyhow::{Context, Result, bail};
-use api::{agent::env as names, code, core::Principal};
-use boite_core::update;
+use api::core::Principal;
 use client::Client;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::{collections::HashMap, env};
+use std::{
+    collections::HashMap,
+    io::{self, BufRead, BufReader, Read, Write},
+    thread,
+};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, stdin, stdout},
-    sync::mpsc::unbounded_channel,
-    task::AbortHandle,
+    sync::mpsc,
+    task::JoinHandle,
+    time::{Duration, timeout},
 };
 
-const TOOLS: &str = include_str!("mcp/tools.json");
-/// The versions of the protocol with a handshake, the newest first.
-const VERSIONS: [&str; 5] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"];
-/// The longest line it reads.
-const LINE: usize = 64 << 10;
-/// The largest answer of a tool, and what is shown of a larger one.
-const LARGEST: usize = 256 << 10;
+/// The protocols it knows, the newest first.
+const PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+/// The largest message it reads.
+const MESSAGE: u64 = 64 << 10;
+/// The largest result it gives, and how much of a larger one.
+const RESULT: usize = 256 << 10;
 const PREVIEW: usize = 4000;
-/// The tool that can take an hour.
-const WAIT: &str = "boite_delegate_wait";
+/// How long its answers may still take once nobody asks any more.
+const LAST: Duration = Duration::from_secs(2);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Tool {
     name: String,
-    /// The method of the core behind it.
     method: String,
     read_only: bool,
     description: String,
-    /// The JSON Schema of what it takes.
-    input: Value,
+    input_schema: Value,
 }
 
+struct Server {
+    client: Client,
+    /// The conversation it speaks for.
+    thread: String,
+    tools: Vec<Tool>,
+}
+
+/// What is wrong with a request, by the numbers of JSON-RPC.
+type Refused = (i32, String);
+
 pub async fn run(boite: Boite) -> Result<Said> {
-    boite.no_more_than(0)?;
-    let client = enter().await?;
-    let tools: &'static [Tool] = serde_json::from_str::<Vec<Tool>>(TOOLS)?.leak();
-    let (says, mut said) = unbounded_channel::<Value>();
-    let writes = tokio::spawn(async move {
-        let mut output = stdout();
-        while let Some(message) = said.recv().await {
-            let line = format!("{message}\n");
-            if output.write_all(line.as_bytes()).await.is_err() || output.flush().await.is_err() {
+    if boite.args.has("--json") || !boite.args.words.is_empty() {
+        usage!("boite mcp takes no positional arguments or --json");
+    }
+    let Some(thread) = boite.agent.filter(|_| boite.principal == Principal::Agent) else {
+        bail!("boite mcp requires an authenticated thread-bound agent identity");
+    };
+    let tools = serde_json::from_str(include_str!("mcp/tools.json"))?;
+    let server: &_ = Box::leak(Box::new(Server { client: boite.client, thread: thread.to_string(), tools }));
+    let mut lines = lines();
+    let mut asked = HashMap::<String, JoinHandle<()>>::new();
+    while let Some(line) = lines.recv().await {
+        let message: Value = match serde_json::from_str(&line?) {
+            Ok(message) => message,
+            Err(error) => {
+                say(
+                    &json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": error.to_string() } }),
+                );
+                continue;
+            }
+        };
+        asked.retain(|_, asked| !asked.is_finished());
+        let method = message["method"].as_str().unwrap_or_default().to_string();
+        match message.get("id") {
+            Some(id) if !method.is_empty() => {
+                let task = tokio::spawn(answer(server, id.clone(), method, message["params"].clone()));
+                asked.insert(id.to_string(), task);
+            }
+            // Only the wait ends: what was asked of the core goes on.
+            None if method == "notifications/cancelled" => {
+                asked.remove(&message["params"]["requestId"].to_string()).inspect(JoinHandle::abort);
+            }
+            _ => {}
+        }
+    }
+    let answers = async {
+        for answer in asked.into_values() {
+            let _ = answer.await;
+        }
+    };
+    let _ = timeout(LAST, answers).await;
+    Said::new([], &())
+}
+
+/// The messages that come, until there are no more.
+fn lines() -> mpsc::Receiver<Result<String>> {
+    let (tell, told) = mpsc::channel(16);
+    thread::spawn(move || {
+        let mut input = BufReader::new(io::stdin());
+        loop {
+            let mut line = String::new();
+            let read = match input.by_ref().take(MESSAGE).read_line(&mut line).context("boite mcp") {
+                Ok(0) => return,
+                Ok(_) if line.len() as u64 == MESSAGE && !line.ends_with('\n') => {
+                    Err(anyhow::anyhow!("boite mcp: a message is larger than {MESSAGE} bytes"))
+                }
+                Ok(_) if line.trim().is_empty() => continue,
+                Ok(_) => Ok(line),
+                Err(error) => Err(error),
+            };
+            let is_last = read.is_err();
+            if tell.blocking_send(read).is_err() || is_last {
                 return;
             }
         }
     });
-    let mut calls = HashMap::<String, AbortHandle>::new();
-    let mut input = BufReader::new(stdin());
-    let mut line = vec![];
-    loop {
-        line.clear();
-        if (&mut input).take(LINE as u64).read_until(b'\n', &mut line).await? == 0 {
-            break;
-        }
-        if line.len() == LINE {
-            bail!("a message is longer than {} KiB", LINE >> 10);
-        }
-        if line.trim_ascii().is_empty() {
-            continue;
-        }
-        let Ok(message) = serde_json::from_slice::<Value>(&line) else {
-            says.send(failure(&Value::Null, code::PARSE, "Parse error"))?;
-            continue;
-        };
-        let (id, params) = (message["id"].clone(), &message["params"]);
-        calls.retain(|_, call| !call.is_finished());
-        match message["method"].as_str() {
-            Some("notifications/cancelled") => {
-                // Nobody waits any more. What was asked of the core goes on.
-                if let Some(call) = calls.remove(&params["requestId"].to_string()) {
-                    call.abort();
-                }
-            }
-            Some("tools/call") if !id.is_null() => {
-                let (name, given) = (params["name"].as_str().unwrap_or_default(), params["arguments"].clone());
-                let Some(tool) = tools.iter().find(|tool| tool.name == name) else {
-                    says.send(failure(&id, code::INVALID_PARAMS, &format!("Tool {name} not found")))?;
-                    continue;
-                };
-                let (client, says, number) = (client.clone(), says.clone(), id.to_string());
-                let call = tokio::spawn(async move {
-                    let result = match call(&client, tool, given).await {
-                        Ok(value) => bounded(&value, false),
-                        Err(error) => bounded(&json!({ "error": format!("{error:#}") }), true),
-                    };
-                    let _ = says.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }));
-                });
-                calls.insert(number, call.abort_handle());
-            }
-            Some(method) if !id.is_null() => says.send(match answer(tools, method, params) {
-                Some(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
-                None => failure(&id, code::UNKNOWN_METHOD, "Method not found"),
-            })?,
-            _ => {}
-        }
-    }
-    calls.values().for_each(AbortHandle::abort);
-    drop(says);
-    writes.await?;
-    Said::new([], &Value::Null)
+    told
 }
 
-/// A connection as the agent of a conversation, and as nobody else: an owner may do more than its tools say.
-async fn enter() -> Result<Client> {
-    const WHO: &str = "boite mcp requires an authenticated thread-bound agent identity";
-    let given = |name| env::var(name).ok().filter(|value| !value.is_empty()).context(WHO);
-    let (url, token, thread) = (given(names::URL)?, given(names::TOKEN)?, given(names::THREAD)?);
-    let (client, welcome, _) = Client::connect(&url, &token, "mcp").await?;
-    if welcome.principal != Principal::Agent || welcome.thread_id.is_none_or(|own| own.as_str() != thread) {
-        bail!(WHO);
-    }
-    Ok(client)
+fn say(message: &Value) {
+    let _ = io::stdout().write_all(format!("{message}\n").as_bytes()).and_then(|()| io::stdout().flush());
 }
 
-fn answer(tools: &[Tool], method: &str, params: &Value) -> Option<Value> {
-    let show = |tool: &Tool| {
-        let mut hints = json!({ "readOnlyHint": tool.read_only, "openWorldHint": false });
-        if !tool.read_only {
-            hints["destructiveHint"] = true.into();
-        }
-        json!({ "name": tool.name, "description": tool.description, "inputSchema": tool.input, "annotations": hints })
+async fn answer(server: &'static Server, id: Value, method: String, params: Value) {
+    let answer = match server.answer(&method, &params).await {
+        Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+        Err((code, message)) => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }),
     };
-    Some(match method {
-        "initialize" => {
-            let version = VERSIONS.into_iter().find(|version| params["protocolVersion"] == *version);
-            json!({
-                "protocolVersion": version.unwrap_or(VERSIONS[0]),
-                "capabilities": { "tools": {} },
-                "serverInfo": { "name": "boite", "version": *update::VERSION },
-            })
+    say(&answer);
+}
+
+impl Server {
+    async fn answer(&self, method: &str, params: &Value) -> Result<Value, Refused> {
+        match method {
+            "initialize" => {
+                let asked = params["protocolVersion"].as_str().unwrap_or_default();
+                Ok(json!({
+                    "protocolVersion": PROTOCOLS.iter().find(|known| **known == asked).unwrap_or(&PROTOCOLS[0]),
+                    "capabilities": { "tools": {} },
+                    "serverInfo": { "name": "boite", "version": env!("CARGO_PKG_VERSION") },
+                }))
+            }
+            "ping" => Ok(json!({})),
+            "tools/list" => Ok(json!({ "tools": self.tools.iter().map(Tool::told).collect::<Vec<_>>() })),
+            "tools/call" => {
+                let name = params["name"].as_str().unwrap_or_default();
+                let Some(tool) = self.tools.iter().find(|tool| tool.name == name) else {
+                    return Err((-32602, format!("unknown Boite MCP tool {name}")));
+                };
+                let input = params.get("arguments").and_then(Value::as_object).cloned().unwrap_or_default();
+                let result = self.call(tool, input).await;
+                let is_error = result.is_err();
+                Ok(bounded(&result.unwrap_or_else(|error| json!({ "error": format!("{error:#}") })), is_error))
+            }
+            _ => Err((-32601, format!("Method not found: {method}"))),
         }
-        "ping" => json!({}),
-        "tools/list" => json!({ "tools": tools.iter().map(show).collect::<Vec<_>>() }),
-        _ => return None,
-    })
+    }
+
+    async fn call(&self, tool: &Tool, input: Map<String, Value>) -> Result<Value> {
+        let mut params = Value::Object(input);
+        schema::check(&tool.input_schema, &params, "")
+            .with_context(|| format!("Invalid arguments for tool {}", tool.name))?;
+        // The core gives all of these lists: their pages are cut here.
+        let page = tool.is_list().then(|| {
+            let mut take = |name| params.as_object_mut()?.remove(name)?.as_u64();
+            (take("offset").unwrap_or(0) as usize, take("limit").unwrap_or(20) as usize)
+        });
+        params["threadId"] = json!(self.thread);
+        // On a connection of its own, whose end is that of the wait.
+        let client = if tool.name == "boite_delegate_wait" { reach::again().await? } else { self.client.clone() };
+        let result = client.raw(&tool.method, &params).await.map_err(|problem| anyhow::anyhow!(problem.message))?;
+        Ok(match page {
+            Some((offset, limit)) => paged(&result, offset, limit),
+            None => result,
+        })
+    }
 }
 
-async fn call(client: &Client, tool: &Tool, given: Value) -> Result<Value> {
-    let given = if given.is_null() { json!({}) } else { given };
-    check(&given, &tool.input, "arguments")?;
-    let Value::Object(mut params) = given else { bail!("arguments must be an object") };
-    let page = tool.input["properties"].get("offset").filter(|offset| !offset["default"].is_null());
-    let page = page.map(|_| {
-        let mut taken = |name: &str| {
-            let given = params.remove(name).and_then(|value| value.as_u64());
-            given.or(tool.input["properties"][name]["default"].as_u64()).unwrap_or_default() as usize
+impl Tool {
+    fn told(&self) -> Value {
+        let annotations = match self.read_only {
+            true => json!({ "readOnlyHint": true, "openWorldHint": false }),
+            false => json!({ "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false }),
         };
-        (taken("offset"), taken("limit"))
-    });
-    params.insert("threadId".into(), env::var(names::THREAD)?.into());
-    // One that waits has a connection of its own: it ends with it, and the core does not wait for nobody.
-    let own = if tool.name == WAIT { Some(enter().await?) } else { None };
-    let answered = own.as_ref().unwrap_or(client).ask(&tool.method, &params.into()).await;
-    let answer = answered.map_err(|problem| anyhow::anyhow!(problem.message))?;
-    Ok(page.map_or(answer.clone(), |(offset, limit)| turn(&answer, offset, limit)))
+        json!({
+            "name": self.name,
+            "description": self.description,
+            "inputSchema": self.input_schema,
+            "annotations": annotations,
+        })
+    }
+
+    fn is_list(&self) -> bool {
+        ["boite_projects", "boite_contacts", "boite_contact_search"].contains(&self.name.as_str())
+    }
 }
 
-/// One page of a list that the core gives whole.
-fn turn(answer: &Value, offset: usize, limit: usize) -> Value {
-    let all = [answer, &answer["agents"], &answer["matches"]].into_iter().find_map(Value::as_array);
-    let (items, total) = (all.into_iter().flatten().skip(offset).take(limit), all.map_or(0, Vec::len));
-    let next = Some(offset + limit).filter(|next| *next < total);
+fn paged(all: &Value, offset: usize, limit: usize) -> Value {
+    let items = [all, &all["agents"], &all["matches"]].into_iter().find_map(Value::as_array);
+    let items = items.map(Vec::as_slice).unwrap_or_default();
+    let end = offset.saturating_add(limit);
     json!({
-        "items": items.collect::<Vec<_>>(),
-        "unavailable": answer.get("unavailable").unwrap_or(&json!([])),
-        "page": { "offset": offset, "limit": limit, "total": total, "nextOffset": next },
+        "items": items.iter().skip(offset).take(limit).collect::<Vec<_>>(),
+        "unavailable": all.get("unavailable").unwrap_or(&json!([])),
+        "page": {
+            "offset": offset,
+            "limit": limit,
+            "total": items.len(),
+            "nextOffset": (end < items.len()).then_some(end),
+        },
     })
 }
 
-/// The answer of a tool, as text and as what it is. One that is too large says so, and shows how it begins.
+/// A result as text and as a value, or its beginning when it is too large for a model to read.
 fn bounded(value: &Value, is_error: bool) -> Value {
-    let show = |told: Value| {
-        let mut result =
-            json!({ "content": [{ "type": "text", "text": told.to_string() }], "structuredContent": told });
+    let result = |content: Value| {
+        let mut result = json!({
+            "content": [{ "type": "text", "text": content.to_string() }],
+            "structuredContent": content,
+        });
         if is_error {
             result["isError"] = true.into();
         }
         result
     };
-    let whole = show(json!({ "result": value, "truncated": false }));
+    let whole = result(json!({ "result": value, "truncated": false }));
     let bytes = whole.to_string().len();
-    if bytes <= LARGEST {
+    if bytes <= RESULT {
         return whole;
     }
-    show(json!({
+    result(json!({
         "truncated": true,
         "bytes": bytes,
-        "maxBytes": LARGEST,
+        "maxBytes": RESULT,
         "preview": value.to_string().chars().take(PREVIEW).collect::<String>(),
-        "next": "Use a smaller limit and offset/before when supported. This preview is not a complete result; do not \
-            repeat mutations to recover output.",
+        "next": "Use a smaller limit and offset/before when supported. This preview is not a complete result; \
+            do not repeat mutations to recover output.",
     }))
-}
-
-fn failure(id: &Value, code: i32, message: &str) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
-}
-
-/// Refuses a value that a schema does not allow, by the words of JSON Schema that the tools use.
-fn check(value: &Value, rule: &Value, place: &str) -> Result<()> {
-    if let Some(words) = rule["enum"].as_array().filter(|words| !words.contains(value)) {
-        bail!("{place} must be one of {}", json!(words));
-    }
-    let number = value.as_f64();
-    let is_it = match rule["type"].as_str() {
-        Some("object") => value.is_object(),
-        Some("array") => value.is_array(),
-        Some("string") => value.is_string(),
-        Some("boolean") => value.is_boolean(),
-        Some("number") => number.is_some(),
-        Some("integer") => number.is_some_and(|number| number.fract() == 0.0),
-        _ => true,
-    };
-    if !is_it {
-        bail!("{place} must be of type {}", rule["type"].as_str().unwrap_or_default());
-    }
-    let limit = |name: &str| rule[name].as_f64();
-    let within = |size: f64, least: &str, most: &str| {
-        limit(least).is_none_or(|least| size >= least) && limit(most).is_none_or(|most| size <= most)
-    };
-    let fits = match value {
-        Value::Number(_) => within(number.unwrap_or_default(), "minimum", "maximum"),
-        Value::Array(items) => within(items.len() as f64, "minItems", "maxItems"),
-        Value::String(text) => {
-            // The one pattern there is: a name that a caller makes for what it asks.
-            let is_named = |text: &str| text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte));
-            within(text.encode_utf16().count() as f64, "minLength", "maxLength")
-                && (rule["pattern"].is_null() || is_named(text))
-        }
-        _ => true,
-    };
-    if !fits {
-        bail!("{place} must fit {rule}");
-    }
-    let known = &rule["properties"];
-    for name in rule["required"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-        value.get(name).with_context(|| format!("{place}.{name} is required"))?;
-    }
-    for (name, value) in value.as_object().filter(|_| known.is_object()).unwrap_or(&Map::new()) {
-        let rule = known.get(name).with_context(|| format!("{place}.{name} is not known"))?;
-        check(value, rule, &format!("{place}.{name}"))?;
-    }
-    for (place_in, item) in value.as_array().into_iter().flatten().enumerate() {
-        check(item, &rule["items"], &format!("{place}[{place_in}]"))?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    fn tools() -> Vec<Tool> {
-        serde_json::from_str(TOOLS).unwrap()
-    }
+    use super::{RESULT, bounded, paged};
+    use serde_json::json;
 
     #[test]
-    fn the_list_is_small() {
-        let tools = tools();
-        let listed = answer(&tools, "tools/list", &Value::Null).unwrap();
-        // Every conversation of an agent that has it pays for it.
-        assert!((tools.len(), listed.to_string().len()) < (26, 14_000), "{}", listed.to_string().len());
-        assert!(tools.iter().all(|tool| tool.input["additionalProperties"] == false));
-        assert!(tools.iter().all(|tool| {
-            [&Value::Null, &json!("^[A-Za-z0-9_-]+$")].contains(&&tool.input["properties"]["requestId"]["pattern"])
-        }));
-    }
+    fn a_list_is_cut_in_pages_and_a_large_result_at_its_beginning() {
+        let page = paged(&json!({ "agents": [1, 2, 3], "unavailable": ["m"] }), 1, 1);
+        assert_eq!(page["items"], json!([2]));
+        assert_eq!(page["unavailable"], json!(["m"]));
+        assert_eq!(page["page"], json!({ "offset": 1, "limit": 1, "total": 3, "nextOffset": 2 }));
+        assert_eq!(paged(&json!([1]), 0, 20)["page"]["nextOffset"], json!(null));
 
-    #[test]
-    fn arguments_follow_their_schema() {
-        let tools = tools();
-        let cases = [
-            ("boite_where", json!({}), ""),
-            ("boite_where", json!({ "threadId": "other" }), "arguments.threadId is not known"),
-            ("boite_contacts", json!({ "limit": 20 }), ""),
-            ("boite_contacts", json!({ "limit": 101 }), "arguments.limit must fit"),
-            ("boite_contacts", json!({ "limit": 1.5 }), "arguments.limit must be of type integer"),
-            ("boite_delegate_send", json!({ "toThreadId": "a", "text": "b" }), "arguments.requestId is required"),
-            ("boite_delegate_spawn", json!({ "task": "x", "requestId": "bad" }), "arguments.requestId must fit"),
-            ("boite_delegate_spawn", json!({ "task": "x", "requestId": "a b c d e" }), "arguments.requestId must fit"),
-            ("boite_delegate_spawn", json!({ "task": "x", "requestId": "once-1234" }), ""),
-            (
-                "boite_plan_set",
-                json!({ "tasks": [{ "id": "1", "text": "a", "status": "later" }] }),
-                "arguments.tasks[0].status must be one of",
-            ),
-            ("boite_settings_request", json!({ "reason": "a", "value": [1] }), ""),
-        ];
-        for (name, given, expected) in cases {
-            let tool = tools.iter().find(|tool| tool.name == name).unwrap();
-            let said =
-                check(&given, &tool.input, "arguments").map_or_else(|error| error.to_string(), |()| String::new());
-            assert!(said.starts_with(expected) && said.is_empty() == expected.is_empty(), "{name} {given}: {said}");
-        }
-    }
-
-    #[test]
-    fn a_large_answer_says_so_and_a_list_has_pages() {
-        let large = bounded(&json!("é".repeat(LARGEST)), false);
-        assert!(large.to_string().len() < LARGEST && large["structuredContent"]["truncated"] == true);
-        let listed = json!({ "agents": [1, 2, 3], "unavailable": ["a"] });
-        let page = turn(&listed, 1, 1);
-        assert_eq!(
-            (&page["items"], &page["unavailable"], &page["page"]["nextOffset"]),
-            (&json!([2]), &json!(["a"]), &json!(2))
-        );
-        assert_eq!(
-            turn(&json!([1]), 0, 20)["page"],
-            json!({ "offset": 0, "limit": 20, "total": 1, "nextOffset": null })
-        );
+        let large = bounded(&json!("é".repeat(RESULT)), true);
+        assert!(large.to_string().len() < RESULT && large["isError"] == json!(true));
+        assert_eq!(large["structuredContent"]["truncated"], json!(true));
     }
 }

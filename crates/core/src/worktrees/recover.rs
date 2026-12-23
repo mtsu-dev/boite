@@ -58,7 +58,7 @@ pub async fn ready(app: &'static App, thread: ThreadId, turn: Option<TurnId>) ->
     app.write(|tx| {
         tx.edit(thread.id, |thread: &mut Thread| {
             if let Some(commit) = start {
-                thread.worktree_start = Some(Start { commit, fallback: None });
+                thread.worktree_start = Some(Start { commit, fallback: None, diverged: None });
             }
             thread.folder_gone = None;
             thread.worktree_removed = None;

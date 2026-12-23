@@ -28,24 +28,9 @@ const PATIENCE: Duration = Duration::from_secs(10 * 60);
 /// The longest text it reads.
 const INPUT: u64 = 128 << 10;
 
-/// The options that every command of `boite` takes come first here: the rest is for the program it names, as typed.
-pub fn sort(typed: Vec<String>) -> Vec<String> {
-    if typed.first().is_none_or(|word| word != "desktop") {
-        return typed;
-    }
-    let (mut ours, mut typed) = (vec!["desktop".to_string()], typed.into_iter().skip(1).peekable());
-    while let Some(option) = typed.next_if(|word| matches!(word.as_str(), "--json" | "--thread" | "--data-dir")) {
-        let value = if option == "--json" { None } else { typed.next() };
-        ours.extend([option].into_iter().chain(value));
-    }
-    let mut its: Vec<_> = typed.collect();
-    // These name no program, so it is as clear at their end.
-    if its.first().is_some_and(|word| OURS.contains(&word.as_str()) && word != "run") {
-        let typed = its.len();
-        its.retain(|word| word != "--json");
-        ours.extend((its.len() < typed).then(|| "--json".into()));
-    }
-    ours.into_iter().chain(["--".into()]).chain(its).collect()
+/// Whether what comes next is for the program it names, as typed.
+pub fn is_text(typed: &[String]) -> bool {
+    typed.first().is_some_and(|action| action == "run" || !OURS.contains(&action.as_str()))
 }
 
 pub async fn desktop(boite: Boite) -> Result<Said> {
@@ -211,17 +196,7 @@ fn quoted(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{in_our_words, sort};
-
-    #[test]
-    fn a_word_after_the_command_is_for_the_program_it_names() {
-        let sorted = |line: &str| sort(line.split(' ').map(String::from).collect()).join(" ");
-        assert_eq!(sorted("desktop --json --thread t status"), "desktop --json --thread t -- status");
-        assert_eq!(sorted("desktop status --json"), "desktop --json -- status");
-        assert_eq!(sorted("desktop run code --json"), "desktop -- run code --json");
-        assert_eq!(sorted("desktop find --json --thread x"), "desktop -- find --json --thread x");
-        assert_eq!(sorted("browser open --json"), "browser open --json");
-    }
+    use super::in_our_words;
 
     #[test]
     fn a_guide_names_the_command_an_agent_has() {

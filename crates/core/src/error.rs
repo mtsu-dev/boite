@@ -13,6 +13,8 @@ pub enum Error {
     Refused(String),
     /// The same, for a client that acts on it: the JSON says which refusal it is.
     Because(String, Value),
+    /// The same, for one that reads as if the parameter made no sense, while it is what it names that does not allow it.
+    Unmet(String, Value),
     NotFound(String),
     /// The same, for a client that acts on it.
     Gone(String, Value),
@@ -91,7 +93,9 @@ impl Error {
             {
                 (code::INVALID_PARAMS, message.as_str())
             }
-            Self::Refused(message) | Self::Because(message, _) => (code::REFUSED, message.as_str()),
+            Self::Refused(message) | Self::Because(message, _) | Self::Unmet(message, _) => {
+                (code::REFUSED, message.as_str())
+            }
             Self::NotFound(message) | Self::Gone(message, _) => (code::NOT_FOUND, message.as_str()),
             Self::Unknown(method) => {
                 let message = format!("unknown method {method}");
@@ -112,6 +116,7 @@ impl Error {
         };
         let data = match self {
             Self::Because(_, data)
+            | Self::Unmet(_, data)
             | Self::Gone(_, data)
             | Self::Closed(_, data)
             | Self::Wrong(_, data)
@@ -243,6 +248,8 @@ mod tests {
         );
         let because = Error::Because("client.id: expected digits".into(), json!({ "field": "client" })).problem();
         assert_eq!((because.code, because.data), (code::INVALID_PARAMS, Some(json!({ "field": "client" }))));
+        let unmet = Error::Unmet("toThreadId must be a child".into(), json!({ "field": "toThreadId" })).problem();
+        assert_eq!((unmet.code, unmet.data), (code::REFUSED, Some(json!({ "field": "toThreadId" }))));
         assert_eq!(data(Error::missing("conversation", "thr_x")), Some(json!({ "threadId": "thr_x" })));
         assert_eq!(data(Error::missing("file", "notes.md")), None);
     }

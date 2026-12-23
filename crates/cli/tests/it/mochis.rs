@@ -344,7 +344,7 @@ async fn it_keeps_what_it_knows_in_files() {
     );
     core.turn(thread, &prompt).await;
     let said = core.last_words(thread).await;
-    for expected in ["The switch is grey", "waits user: Order / toner", "0 left", "notebook home-lab: "] {
+    for expected in ["The switch is grey", "waits user: Order / toner", "\"items\":0,", "notebook home-lab: "] {
         assert!(said.contains(expected), "{expected}: {said}");
     }
     let archive = std::fs::read_to_string(format!("{path}/memories-archive.md")).unwrap();

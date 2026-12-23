@@ -636,6 +636,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "unicode-normalization",
+ "unicode-segmentation",
  "url",
  "x25519-dalek",
  "yawc",

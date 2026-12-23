@@ -145,7 +145,7 @@ async fn an_agent_keeps_its_apps_with_the_command_line() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
     let mut core = start(&folder, &internet).await;
     let help = boite(&folder, &["app"]).unwrap();
-    holds(&help, &["app create", "window.boiteApp.save(state)", "Only the owner can approve"]);
+    holds(&help, &["  create <name> <file.html|->", "window.boiteApp.save(state)", "Only the owner can approve"]);
     let own = core.thread(&folder).await;
     write(own.cwd.as_ref(), "first.html", "<p>First</p>");
     let said =

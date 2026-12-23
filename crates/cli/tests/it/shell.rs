@@ -1,0 +1,271 @@
+//! `boite` as the program that an agent or a script runs: its help, what it ends with, what it does with a request that
+//! was sent twice, and the tools it gives over MCP.
+
+use crate::core::{Core, Folder, soon, write};
+use api::{
+    ThreadId,
+    agent::env,
+    questions::Asked,
+    turns::{Stop, StopParams},
+};
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader, Write},
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
+
+/// What a program started by an agent has around it.
+struct Agent<'a> {
+    folder: &'a Folder,
+    has: Vec<(&'static str, String)>,
+}
+
+struct Ran {
+    code: Option<i32>,
+    output: String,
+    errors: String,
+}
+
+impl<'a> Agent<'a> {
+    /// That of a conversation, whose agent writes its token down for the test.
+    async fn of(core: &mut Core, folder: &'a Folder, thread: ThreadId) -> Self {
+        write(folder.path(), "project/tell", "printf %s \"$BOITE_AGENT_TOKEN\" > token");
+        // The token is good for as long as the agent is at work.
+        core.prompt(thread, "/run sh tell\n/ask go on?").await;
+        core.hear::<Asked>(|asked| asked.0.thread_id == thread).await;
+        let token = std::fs::read_to_string(folder.path().join("project/token")).unwrap();
+        let has = vec![(env::URL, core.url.clone()), (env::TOKEN, token), (env::THREAD, thread.to_string())];
+        Self { folder, has }
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_boite"));
+        for name in [env::URL, env::TOKEN, env::THREAD] {
+            command.env_remove(name);
+        }
+        command.envs(self.has.clone()).env("BOITE_DATA_DIR", self.folder.data()).current_dir(self.folder.path());
+        command
+    }
+
+    fn run(&self, words: &[&str]) -> Ran {
+        let ran = self.command().args(words).output().unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        Ran { code: ran.status.code(), output: text(ran.stdout), errors: text(ran.stderr) }
+    }
+
+    fn json(&self, words: &[&str]) -> Value {
+        let ran = self.run(&[words, &["--json"]].concat());
+        serde_json::from_str(&ran.output).unwrap_or_else(|_| panic!("{words:?}: {}{}", ran.output, ran.errors))
+    }
+}
+
+#[test]
+fn a_call_that_is_not_right_is_told_how_to_be_without_a_core() {
+    let folder = Folder::new();
+    let person = Agent { folder: &folder, has: vec![] };
+    for (words, told) in [
+        (&["where", "--no-such"][..], "unknown flag --no-such\nusage: boite where\n"),
+        (&["delegate", "result", "--limit", "20000"], "needs an integer from 1 to 16000\nusage: boite delegate result"),
+        (&["council", "x"], "unknown command council: it is boite delegate council <request>\n"),
+        (&["No_plugin", "x"], "must be lowercase words joined by hyphens\nusage: boite <command> [args] [--json]\n"),
+        (&["thread", "show", "x", "--full"], "boite threads read <thread>"),
+    ] {
+        let ran = person.run(words);
+        assert_eq!((ran.code, &*ran.output), (Some(2), ""), "{words:?}: {}", ran.errors);
+        assert!(ran.errors.contains(told), "{words:?}: {}", ran.errors);
+    }
+
+    // A script that forgot its command takes no page of help for an answer.
+    let whole = person.run(&["help"]);
+    assert_eq!((whole.code, &*whole.output), (Some(0), ""));
+    assert!(whole.errors.contains("\n  where  "), "{}", whole.errors);
+    for family in ["task", "delegate", "browser", "design", "workflow", "secret", "logs", "window"] {
+        let told = person.run(&["help", family]).output;
+        assert!(told.contains(&format!("boite {family}")) || told.contains(&format!("\n  {family}")), "{told}");
+        assert_eq!(told, person.run(&[family, "--help"]).output);
+        assert_eq!(person.json(&[family, "help"])["help"].as_str().map(str::trim_end), Some(told.trim_end()));
+    }
+
+    // It was typed right, and nobody is there to answer it.
+    let alone = person.run(&["projects"]);
+    assert_eq!((alone.code, &*alone.output), (Some(1), ""));
+    assert!(alone.errors.starts_with("error: no core has run on "), "{}", alone.errors);
+    let nowhere = person.run(&["where"]);
+    assert_eq!(nowhere.code, Some(1));
+    assert!(nowhere.errors.contains("BOITE_THREAD_ID is not set"), "{}", nowhere.errors);
+}
+
+/// A core takes a connection that only stops for one that broke, and warns of it.
+#[tokio::test]
+async fn a_call_says_goodbye_and_the_owner_reads_the_state_without_a_conversation() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let way = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let has = vec![("BOITE_TOKEN", core.token.clone())];
+    let url = format!("http://{}", way.local_addr().unwrap());
+    let mut command = Agent { folder: &folder, has }.command();
+    let ran = tokio::task::spawn_blocking(move || command.args(["state", "version", "--core", &url]).output().unwrap());
+    let (from, _) = way.accept().await.unwrap();
+    let to = TcpStream::connect(core.url.trim_start_matches("http://")).await.unwrap();
+    let ((mut said, mut heard), (mut answers, mut asks)) = (from.into_split(), to.into_split());
+    tokio::spawn(async move { tokio::io::copy(&mut answers, &mut heard).await });
+    let (mut last, mut buffer) = (vec![], vec![0; 4096]);
+    while let Ok(count @ 1..) = said.read(&mut buffer).await {
+        last = buffer[..count].to_vec();
+        asks.write_all(&last).await.unwrap();
+    }
+    let ran = ran.await.unwrap();
+    let told = String::from_utf8(ran.stdout).unwrap();
+    assert!(told.starts_with("version: "), "{told}{}", String::from_utf8_lossy(&ran.stderr));
+    // The end of a WebSocket: two bytes, under a mask of four.
+    assert_eq!(last[last.len().saturating_sub(8)..][..2], [0x88, 0x82], "{last:?}");
+    core.stop().await;
+}
+
+#[test]
+fn a_folder_of_another_machine_goes_as_it_was_typed_in_git_bash() {
+    let folder = Folder::new();
+    write(folder.path(), "Git/usr/bin/msys-2.0.dll", "");
+    let git = folder.path().join("Git");
+    let has = vec![("MSYSTEM", "MINGW64".into()), ("PATH", git.join("usr/bin").display().to_string())];
+    let person = Agent { folder: &folder, has };
+    // What the shell makes of `/home/ada`.
+    let given = format!("{}/home/ada", git.display()).replace('\\', "/");
+    for (words, received) in [
+        (&[&*given, "--core", "http://127.0.0.1:9"][..], "/home/ada"),
+        (&[&*given, "--machine", "desk"], "/home/ada"),
+        (&[&*given], &*given),
+    ] {
+        let told = person.run(words).errors;
+        assert!(told.starts_with(&format!("unknown command {received}: ")), "{words:?}: {told}");
+    }
+}
+
+#[tokio::test]
+async fn a_request_that_is_sent_again_is_done_once() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let agent = Agent::of(&mut core, &folder, thread).await;
+    let project = agent.json(&["where"])["projectId"].clone();
+    let new = ["thread", "new", project.as_str().unwrap(), "/say Done.", "--request-id", "the-same-one"];
+    let first = agent.json(&new);
+    assert_eq!(agent.json(&new)["thread"]["id"], first["thread"]["id"]);
+
+    let refused = agent.run(&["thread", "send", "thr_nobody", "hello"]);
+    assert_eq!((refused.code, &*refused.output), (Some(1), ""), "{}", refused.errors);
+    let another = agent.run(&["threads", "--thread", first["thread"]["id"].as_str().unwrap()]);
+    assert!(another.code == Some(1) && another.errors.contains("this"), "{}", another.errors);
+
+    // What it may do ends with its work.
+    core.call::<Stop>(StopParams { thread_id: thread, expected_turn_id: None }).await;
+    soon("the token no longer opens anything", async || agent.run(&["where"]).code == Some(1)).await;
+    core.stop().await;
+}
+
+/// `boite mcp` at work, as the program of an agent starts it.
+struct Tools {
+    process: Child,
+    says: BufReader<ChildStdout>,
+    hears: Option<ChildStdin>,
+}
+
+impl Tools {
+    fn of(agent: &Agent) -> Self {
+        let mut command = agent.command();
+        command.arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut process = command.spawn().unwrap();
+        let (says, hears) = (BufReader::new(process.stdout.take().unwrap()), process.stdin.take());
+        Self { process, says, hears }
+    }
+
+    fn tell(&mut self, message: &Value) {
+        writeln!(self.hears.as_mut().unwrap(), "{message}").unwrap();
+    }
+
+    fn ask(&mut self, method: &str, params: Value) -> Value {
+        self.tell(&json!({ "jsonrpc": "2.0", "id": method, "method": method, "params": params }));
+        self.next(method)
+    }
+
+    fn next(&mut self, id: &str) -> Value {
+        let mut line = String::new();
+        self.says.read_line(&mut line).unwrap();
+        let answer: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!((&answer["jsonrpc"], &answer["id"]), (&json!("2.0"), &json!(id)), "{answer}");
+        answer
+    }
+
+    fn call(&mut self, name: &str, arguments: Value) -> Value {
+        self.ask("tools/call", json!({ "name": name, "arguments": arguments }))
+    }
+
+    /// What it ends with once nobody speaks to it any more, and what went wrong.
+    fn end(mut self) -> (Option<i32>, String) {
+        self.hears = None;
+        let ended = self.process.wait_with_output().unwrap();
+        (ended.status.code(), String::from_utf8(ended.stderr).unwrap())
+    }
+}
+
+#[tokio::test]
+async fn an_agent_has_the_commands_as_tools() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let agent = Agent::of(&mut core, &folder, thread).await;
+    let mut tools = Tools::of(&agent);
+    let begun = tools.ask("initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {} }));
+    assert_eq!(begun["result"]["protocolVersion"], "2025-06-18");
+    tools.tell(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+    let listed = tools.ask("tools/list", json!({}))["result"].take();
+    // Each session of an agent reads it whole.
+    assert!(listed.to_string().len() < 14_000, "{}", listed.to_string().len());
+    let is_whole = |tool: &Value| tool["inputSchema"]["additionalProperties"] == false && tool["description"] != "";
+    assert!(listed["tools"].as_array().unwrap().iter().all(is_whole));
+
+    let mut result = |name, given| tools.call(name, given)["result"]["structuredContent"]["result"].take();
+    assert_eq!(result("boite_where", json!({}))["threadId"], json!(thread));
+    assert_eq!(result("boite_projects", json!({ "limit": 1 }))["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(result("boite_thread_model", json!({}))["when"], "current");
+    for (name, given, why) in [
+        ("boite_where", json!({ "threadId": "other" }), "threadId"),
+        ("boite_plan_set", json!({}), "tasks"),
+        ("boite_delegate_result", json!({ "agentId": "x", "turnId": "y" }), ""),
+    ] {
+        let refused = tools.call(name, given)["result"].take();
+        assert!(refused["isError"] == true && refused.to_string().contains(why), "{name}: {refused}");
+    }
+    assert_eq!(tools.call("run_command", json!({ "command": "pwd" }))["error"]["code"], -32602);
+
+    // A call that is taken back is not answered, and what it waits for goes on.
+    let child = json!({ "task": "/hear", "requestId": "to-be-heard" });
+    let child = tools.call("boite_delegate_spawn", child)["result"]["structuredContent"]["result"].take();
+    let wait = json!({ "name": "boite_delegate_wait", "arguments": {} });
+    tools.tell(&json!({ "jsonrpc": "2.0", "id": "wait", "method": "tools/call", "params": wait }));
+    tools.tell(&json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": "wait" } }));
+    let stopped = tools.call("boite_delegate_stop", json!({}));
+    assert!(stopped["result"]["isError"].is_null() && !child["thread"].is_null(), "{child} {stopped}");
+    assert_eq!(tools.end(), (Some(0), String::new()));
+
+    // A script asks and stops speaking at once: it has its answer all the same.
+    let mut script = Tools::of(&agent);
+    script
+        .tell(&json!({ "jsonrpc": "2.0", "id": "last", "method": "tools/call", "params": { "name": "boite_where" } }));
+    script.hears = None;
+    assert_eq!(script.next("last")["result"]["structuredContent"]["result"]["threadId"], json!(thread));
+    assert_eq!(script.end(), (Some(0), String::new()));
+
+    // The owner has the app, and is not taken for an agent.
+    for token in [String::new(), core.token.clone()] {
+        let mut owner = Agent { folder: &folder, has: agent.has.clone() };
+        owner.has[1].1 = token;
+        let (code, told) = Tools::of(&owner).end();
+        assert!(code == Some(1) && told.contains("thread-bound") && !told.contains(&core.token), "{told}");
+    }
+    core.stop().await;
+}

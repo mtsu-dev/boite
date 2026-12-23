@@ -38,6 +38,7 @@ sha2.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
 unicode-normalization.workspace = true
+unicode-segmentation.workspace = true
 url.workspace = true
 x25519-dalek.workspace = true
 yawc.workspace = true
