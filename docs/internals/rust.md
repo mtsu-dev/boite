@@ -921,21 +921,49 @@ programs of the person. `boite desktop` gives a conversation a screen of its own
 - A picture goes to a new `.png` in the conversation's folder or its project, and
   to the conversation as a card. Neither its bytes nor a title is ever logged.
 - `host/src/os/*/view.rs` is the only code that touches a window, and it only
-  reads: Composite on X11, `PrintWindow` on Windows. A machine that cannot, such
-  as one on Wayland, answers why.
+  reads: Composite on X11, Windows Graphics Capture (`frames.rs`) and `PrintWindow`
+  where that has nothing, the window server on a Mac once its person allowed Boite
+  to record the screen. A machine that cannot answers why: Wayland shows a window
+  only through a picker of its own.
 - Nothing is captured until a client asks for a frame of the panel, and a picture
   serves everybody who asks within 200 ms.
 - A desktop on Linux is Xvfb, a session bus and openbox, each started once the one
   before says it is ready (`core/src/desktop/x11.rs`). The bus starts one service,
   the accessibility bus, when a program asks for it. On Windows the desktop is a
   hidden one, which `boite desktop-hold` keeps and `boite desktop-run` starts each
-  program on.
+  program on. A Mac has one desktop only: `open` starts the apps there, behind what
+  the person does, and `desktop-run` stays beside each to end with it.
+- Where the session is that of the person, `cli/src/desktop/shared.rs` lets only
+  through what needs neither their keyboard nor their mouse, and on a Mac `aim.rs`
+  only what goes to a program the conversation started.
 - All of it runs in the host, so it outlives the core. The document
   `desktop/<thread>` says what to take back. It goes in the change that archives
   the conversation, and what it named ends right after. A core that crashed in
   between finds children that no document names, and ends them.
 - `agent-desktop` is a program of somebody else: one release, checked against the
   digest in `core/src/desktop/tool.rs`, in `<data>/tools`.
+
+## Codex Computer Use
+
+With the setting `codexComputerUse` and the ChatGPT app, `boite desktop` drives
+the programs of the person through that app (`core/src/desktop/computer/`), and
+starts no desktop.
+
+- `host/src/os/*/computer.rs` finds it, and passes only what OpenAI signed and no
+  link leads to. It looks again when one of its files changed.
+- Each conversation has a task (`acting.rs`) and at most one broker, a child of the
+  host. One command acts at a time, and another is refused meanwhile: there is one
+  mouse. The mouse is given back 15 seconds after a command, or with the turn.
+- `Speaks` in `broker.rs` is what a broker is told and says. On a Mac it is the
+  app-server of Codex (`codex.rs`), with no model and no tool but this one: when it
+  begins to think, it is ended. On Windows it is `sky-host.mjs`, which loads the
+  scripts of OpenAI in the Bun of Boite (`sky.rs`).
+- A program is allowed by a person, on a card that Boite asks by itself
+  (`asks/own.rs`). Without a turn nobody would see it, so it is refused.
+- What it says is checked and cut in `answers.rs`. Its pictures are files in
+  `<data>/computer-use/<thread>/`, which go with the conversation.
+- The tests bring a `codex` and a package of their own (`cli/tests/it/computer/`):
+  no ChatGPT app has run with this core.
 
 ## Phones and tablets
 

@@ -35,6 +35,14 @@ fn wanted(os: &str, arch: &str) -> Option<&'static [Wanted]> {
             ("agent-desktop-linux-clipboard-owner-linux-arm64", 1_659_728, "agent-desktop-linux-clipboard-owner"),
             ("agent-desktop-linux-arm64", 7_025_400, NAME),
         ],
+        ("macos", "x86_64") => &[
+            ("agent-desktop-macos-helper-darwin-x64", 572_084, "agent-desktop-macos-helper"),
+            ("agent-desktop-darwin-x64", 5_218_052, NAME),
+        ],
+        ("macos", "aarch64") => &[
+            ("agent-desktop-macos-helper-darwin-arm64", 547_040, "agent-desktop-macos-helper"),
+            ("agent-desktop-darwin-arm64", 4_405_136, NAME),
+        ],
         ("windows", "x86_64") => &[("agent-desktop-win32-x64.exe", 4_483_584, "agent-desktop.exe")],
         ("windows", "aarch64") => &[("agent-desktop-win32-arm64.exe", 3_905_536, "agent-desktop.exe")],
         _ => return None,

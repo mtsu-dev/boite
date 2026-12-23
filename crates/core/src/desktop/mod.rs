@@ -126,6 +126,7 @@ fn support(system: Option<System>) -> (DesktopSupport, Option<(Kind, Vec<PathBuf
     let (reason, missing, found) = match way {
         _ if !is_forbidden && system == Some(System::Windows) => (None, None, Some((Kind::Session, vec![]))),
         Ok(Way::Hidden) => (None, None, Some((Kind::Windows, vec![]))),
+        Ok(Way::Behind) => (None, None, Some((Kind::Macos, vec![]))),
         Ok(Way::Display) => match x11::find() {
             Ok(tools) => (None, None, Some((Kind::X11, tools))),
             Err(missing) => {
@@ -174,7 +175,7 @@ async fn stop(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) ->
 fn known(app: &'static App, thread: ThreadId, system: Option<System>) -> Result<Its> {
     let desktop = app.read(|view| Its::of(view, thread))?;
     let is_old = |desktop: &Desktop| match desktop.kind {
-        Kind::X11 => false,
+        Kind::X11 | Kind::Macos => false,
         Kind::Windows => system == Some(System::Windows),
         Kind::Session => system != Some(System::Windows),
     };
@@ -213,6 +214,7 @@ async fn open(app: &'static App, thread: ThreadId, size: (u32, u32)) -> Result<D
         Kind::Windows => hidden(app, &folder, &id, &mut parts).await,
         // It is there already, and as large as the screen.
         Kind::Session => Ok(("session".into(), (0, 0), BTreeMap::new())),
+        Kind::Macos => Ok(("background".into(), (0, 0), BTreeMap::new())),
     };
     let children: Vec<_> = parts.iter().map(|part| part.id).collect();
     let saved =

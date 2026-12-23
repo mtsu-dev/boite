@@ -5,6 +5,7 @@ boite desktop <command> [args]   backend: agent-desktop
                                  Linux); run starts it too
   run <program> [args...]        start a GUI app on it, in the current folder; it
                                  outlives the turn, its output goes to a log file
+                                 (macOS: an app name such as TextEdit, or a .app)
   env                            Linux: export lines for one command of yours, in a
                                  subshell: (eval "$(boite desktop env)"; bun test)
   stop                           stop the desktop and every app on it
@@ -19,12 +20,13 @@ boite desktop <command> [args]   backend: agent-desktop
     skills get desktop                     agent-desktop's own guide, in boite desktop words
 Linux: Xvfb in memory, openbox, its own D-Bus and accessibility bus; nothing
 reaches the user's screen, keyboard or speakers. Windows: a hidden desktop of
-the user's session, which no screen shows. There, input is semantic only: no
---headed, press, type, focus, clipboard or notifications, since those are the
-user's; use set-value and click. macOS has none yet. Refs come from the last
-snapshot. Boite installs agent-desktop itself the first time. Archiving the
-conversation stops the desktop. --json, --thread and --data-dir go before the
-command.
+the user's session, which no screen shows. macOS: the apps run in the
+background among the user's own, and agent-desktop reaches only them. On
+Windows and macOS input is semantic only: no --headed, press, type, focus,
+clipboard or notifications, since those are the user's; use set-value and
+click. Refs come from the last snapshot. Boite installs agent-desktop itself
+the first time. Archiving the conversation stops the desktop. --json, --thread
+and --data-dir go before the command.
 With the owner's codexComputerUse setting on and the ChatGPT app's Codex
 Computer Use on this Windows or macOS machine, that broker is the backend
 instead: boite desktop status names it, boite desktop help lists its commands.

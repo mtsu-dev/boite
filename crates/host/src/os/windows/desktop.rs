@@ -78,6 +78,11 @@ impl Drop for Desktop {
     }
 }
 
+/// Only a Mac has programs that are folders.
+pub fn app(_name: &str) -> Option<String> {
+    None
+}
+
 pub fn hold(name: &str) -> Result<()> {
     let _desktop = Desktop::create(name)?;
     // SAFETY: both only read.

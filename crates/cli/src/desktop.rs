@@ -1,5 +1,6 @@
 //! `boite desktop`: the desktop of a conversation, and `agent-desktop` on it, or [what](computer) takes its place.
 
+mod aim;
 mod computer;
 mod shared;
 
@@ -16,8 +17,10 @@ use api::{
 };
 use serde_json::json;
 use std::{
+    collections::HashSet,
     env,
     io::{self, Read as _},
+    path::Path,
     time::Duration,
 };
 use tokio::process::Command;
@@ -121,6 +124,7 @@ fn told(session: &Session) -> Vec<String> {
     let mut lines = vec![match kind {
         Kind::X11 => format!("desktop: {display} {width}x{height}"),
         Kind::Windows => format!("desktop: hidden {display} {width}x{height}"),
+        Kind::Macos => "desktop: background of the user's session (macOS)".into(),
         Kind::Session => "desktop: the user's own session (Windows, Codex Computer Use)".into(),
     }];
     lines.push(if session.apps.is_empty() { "apps: none" } else { "apps:" }.into());
@@ -197,7 +201,7 @@ async fn drive(boite: &Boite, words: &[String]) -> Result<Said> {
         }
         Some(opened(answer, "run <app> starts one with the app")?)
     };
-    shared::refuse_always(words)?;
+    shared::refuse(session.as_ref().map_or(Kind::X11, |session| session.kind), words)?;
     let tool = match boite.client.call::<Tool>(&asked).await {
         Ok(tool) => tool.path,
         // Boite could not bring its own, and the agent may have one.
@@ -206,22 +210,11 @@ async fn drive(boite: &Boite, words: &[String]) -> Result<Said> {
             own.with_context(|| problem.message)?
         }
     };
-    let mut command = match &session {
-        Some(Session { kind: Kind::Windows, display, .. }) => {
-            shared::refuse(words)?;
-            let mut command = Command::new(env::current_exe()?);
-            command.args(["desktop-run", display]).arg(tool);
-            command
-        }
-        _ => Command::new(tool),
-    };
-    command.args(words);
-    for (name, value) in session.iter().flat_map(|session| &session.env) {
-        if value.is_empty() {
-            command.env_remove(name)
-        } else {
-            command.env(name, value)
-        };
+    let own = session.as_ref().filter(|session| session.kind == Kind::Macos).map(own);
+    if let Some(own) = &own {
+        let list = ["list-windows".to_string()];
+        let list = if aim::names_one(words) { said_by(&tool, &session, &list, &[]).await?.0 } else { String::new() };
+        aim::refuse(words, &aim::windows(&list), own)?;
     }
     let mut input = vec![];
     if options().any(|word| word == "--stdin") {
@@ -230,14 +223,44 @@ async fn drive(boite: &Boite, words: &[String]) -> Result<Said> {
             bail!("--stdin takes at most {INPUT} bytes");
         }
     }
-    let done = host::run(command, &input, PATIENCE).await?;
-    let [mut output, mut errors] = [done.stdout, done.stderr].map(|said| String::from_utf8_lossy(&said).into_owned());
+    let (mut output, mut errors, code) = said_by(&tool, &session, words, &input).await?;
     if is_guide {
         (output, errors) = (in_our_words(&output), in_our_words(&errors));
     }
-    let code = done.status.code().unwrap_or(1);
+    if let Some(own) = own.filter(|_| ["list-apps", "list-windows"].contains(&words[0].as_str())) {
+        output = aim::only_its(output, &own);
+    }
     let value = json!({ "stdout": output, "stderr": errors, "exitCode": code });
     Ok(Said { output, errors, code, value })
+}
+
+/// The processes that the conversation started, and what those did.
+fn own(session: &Session) -> HashSet<u32> {
+    let running = session.apps.iter().filter(|app| app.exit_code.is_none()).map(|app| app.pid);
+    host::desktop::below(running.collect(), &host::desktop::programs())
+}
+
+/// Runs the tool where the programs are. Its output, its errors and its code.
+async fn said_by(tool: &Path, on: &Option<Session>, words: &[String], input: &[u8]) -> Result<(String, String, i32)> {
+    let mut command = match on {
+        Some(Session { kind: Kind::Windows, display, .. }) => {
+            let mut command = Command::new(env::current_exe()?);
+            command.args(["desktop-run", display]).arg(tool);
+            command
+        }
+        _ => Command::new(tool),
+    };
+    command.args(words);
+    for (name, value) in on.iter().flat_map(|session| &session.env) {
+        if value.is_empty() {
+            command.env_remove(name)
+        } else {
+            command.env(name, value)
+        };
+    }
+    let done = host::run(command, input, PATIENCE).await?;
+    let [output, errors] = [done.stdout, done.stderr].map(|said| String::from_utf8_lossy(&said).into_owned());
+    Ok((output, errors, done.status.code().unwrap_or(1)))
 }
 
 /// The guides name the tool as if one called it by itself. Only a command is rewritten: in backquotes, in `$(..)`, at

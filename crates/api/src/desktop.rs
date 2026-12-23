@@ -39,6 +39,8 @@ pub enum Kind {
     X11,
     /// A hidden desktop in the session of the person.
     Windows,
+    /// The desktop of the person on a Mac, where programs open behind what they do.
+    Macos,
     /// The desktop of the person, where Codex Computer Use acts on Windows.
     Session,
 }
@@ -75,7 +77,7 @@ pub struct DesktopSupport {
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     pub kind: Kind,
-    /// `:3`, the name of the hidden desktop, or `session` for that of the person.
+    /// `:3`, the name of the hidden desktop, or `background` and `session` for that of the person.
     pub display: String,
     pub width: u32,
     pub height: u32,
