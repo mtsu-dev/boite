@@ -300,7 +300,7 @@ pub struct IdParams {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TopicParams {
-    pub thread_id: ThreadId,
+    pub thread_id: End,
     pub core_id: String,
     pub remote_thread_id: End,
     #[serde(default, skip_serializing_if = "none")]

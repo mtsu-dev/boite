@@ -6,7 +6,7 @@ use super::{cards, living};
 use crate::{
     agent,
     contacts::{
-        Known, check, get, notice, own_face, reach, relations,
+        Known, barred, check, get, notice, own_face, reach, relations,
         requests::{self, Kept, edit, say},
     },
     error::{Error, Result, log, refuse},
@@ -64,6 +64,11 @@ pub fn settle(tx: &mut Tx, id: &str, by: Decider, answer: Answer) -> Result<Requ
             let Some(Project { name, .. }) = listed(tx, &id)? else {
                 return Err(Error::Invalid("projectId: expected the unarchived project to open".into()));
             };
+            if by == Decider::Owner {
+                barred::lift(tx, &known.core_id, &id)?;
+            } else if barred::is_barred(tx, &known.core_id, &id)? {
+                refuse!("projectId: policy-revoked access requires an explicit owner grant");
+            }
             reach::grant(tx, &known.core_id, &id, None)?;
             project = Some(Opened { id, name: words::start(&name, 200) });
         }

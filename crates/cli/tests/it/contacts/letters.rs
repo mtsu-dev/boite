@@ -31,6 +31,11 @@ impl Desk {
         Self { person, id: id.into(), thread: thread.id, project }
     }
 
+    /// Goes on in another conversation of its project, that no letter reached.
+    pub async fn starts_anew(&mut self) {
+        self.thread = self.person.core.thread(&self.person.folder).await.id;
+    }
+
     pub fn core(&self) -> &Core {
         &self.person.core
     }

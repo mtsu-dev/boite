@@ -8,10 +8,11 @@ pub use super::sync::Heard;
 use super::{
     Known, MOST,
     ask::why_off,
-    changed, elsewhere, handing, list, mail, mailboxes, mirror, operations,
+    barred, changed, elsewhere, handing, list, mail, mailboxes, mirror, operations,
     operations::{Deliver, Stands},
     reach, relay,
     relay::RELAYED,
+    shared,
 };
 use crate::{
     App,
@@ -35,7 +36,7 @@ pub const DOCUMENT: &str = "contacts:relayed";
 /// How many projects one has at most, and how many relations.
 const PROJECTS: usize = 256;
 const RELATIONS: usize = 64;
-const CLOSED: &str = "Project closed to this contact";
+pub const CLOSED: &str = "Project closed to this contact";
 
 /// A contact, as the machine that is linked to it tells one that has something for it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -81,9 +82,6 @@ pub struct Kept {
     /// The machine that is linked to it.
     via: String,
     admission: String,
-    /// What a finding here [closed](bar) of what is open to it there.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    barred: Vec<String>,
 }
 
 /// How a contact is reached that this machine is not linked to.
@@ -133,10 +131,8 @@ impl Copied {
 }
 
 impl From<Kept> for Known {
-    fn from(Kept { copied, via, barred, .. }: Kept) -> Self {
-        let Copied { core_id, name, min_tier, link, offers, capabilities, project_offers, mut grants, relations } =
-            copied;
-        grants.retain(|grant| !barred.contains(&grant.project_id));
+    fn from(Kept { copied, via, .. }: Kept) -> Self {
+        let Copied { core_id, name, min_tier, link, offers, capabilities, project_offers, grants, relations } = copied;
         let grant = |Opened { project_id, read_threads }| Grant {
             project_id,
             read_threads,
@@ -172,11 +168,15 @@ fn all(db: &Db) -> Result<Vec<Kept>> {
     db.document(DOCUMENT)
 }
 
+fn knowns(db: &Db) -> Result<Vec<Known>> {
+    all(db)?.into_iter().map(|kept| barred::less(db, kept.into())).collect()
+}
+
 /// Those that something here is open to, and those that this machine is linked to. Each is here once, with all that is
 /// open to it here, whoever opened it.
 pub fn close(db: &Db) -> Result<Vec<Known>> {
     let mut close = list(db)?;
-    for copy in all(db)?.into_iter().map(Known::from) {
+    for copy in knowns(db)? {
         match close.iter_mut().find(|known| known.core_id == copy.core_id) {
             Some(known) => {
                 known.shown.grants.extend(copy.shown.grants);
@@ -186,6 +186,11 @@ pub fn close(db: &Db) -> Result<Vec<Known>> {
         }
     }
     Ok(close)
+}
+
+/// One of those.
+pub fn known(db: &Db, id: &str) -> Result<Option<Known>> {
+    Ok(close(db)?.into_iter().find(|known| known.core_id == id))
 }
 
 /// Everybody that a conversation of this machine can write to: any contact of any machine of the group.
@@ -207,6 +212,19 @@ pub fn again(db: &Db, from: &Known) -> Result<Known> {
         return Ok(from.clone());
     }
     met(db, &from.core_id)?.ok_or_else(|| Error::Invalid(super::UNKNOWN.into()))
+}
+
+/// One that something here is open to at another machine of the group, as that one says.
+pub fn at(db: &Db, machine: &str, id: &str) -> Result<Option<Known>> {
+    let is_it = |kept: &Kept| kept.via == machine && kept.copied.core_id == id;
+    all(db)?.into_iter().find(is_it).map(|kept| barred::less(db, kept.into())).transpose()
+}
+
+/// The machine of the group that opened a project of this one to a contact.
+pub fn opener(db: &Db, id: &str, project: &str) -> Result<Option<String>> {
+    let is_open = |kept: &Kept| kept.copied.grants.iter().any(|grant| grant.project_id == project);
+    let opener = all(db)?.into_iter().find(|kept| kept.copied.core_id == id && is_open(kept));
+    Ok(opener.map(|kept| kept.via))
 }
 
 /// The machine of the group that is linked to it.
@@ -232,9 +250,7 @@ pub fn take(tx: &mut Tx, via: &str, copies: Vec<Copied>, is_whole: bool) -> Resu
     });
     for copied in copies.into_iter().filter(|copied| !copied.is_nothing()) {
         let place = after.iter().position(|kept| is_of(kept, &copied));
-        let mut barred = place.map(|place| after[place].barred.clone()).unwrap_or_default();
-        barred.retain(|project| !is_whole || copied.grants.iter().any(|grant| grant.project_id == *project));
-        let kept = Kept { copied, via: via.into(), admission: admission.clone(), barred };
+        let kept = Kept { copied, via: via.into(), admission: admission.clone() };
         match place {
             Some(place) => after[place] = kept,
             None => after.push(kept),
@@ -255,21 +271,7 @@ fn put(tx: &mut Tx, before: &[Kept], after: &[Kept]) -> Result<()> {
         let is_same = |new: &&Kept| new.via == old.via && new.copied.core_id == old.copied.core_id;
         narrowed(tx, &old.copied, after.iter().find(is_same).map(|new| &new.copied))?;
     }
-    Ok(())
-}
-
-/// Closes a project of this machine to a contact, whoever opened it. The machine that is linked to it still says that it
-/// is open, which counts again once its owner closed it there and opened it anew.
-pub fn bar(tx: &mut Tx, contact: &str, project: &str) -> Result<()> {
-    let before = all(tx)?;
-    let mut after = before.clone();
-    for kept in after.iter_mut().filter(|kept| kept.copied.core_id == contact) {
-        let is_open = kept.copied.grants.iter().any(|grant| grant.project_id == project);
-        if is_open && !kept.barred.iter().any(|barred| barred == project) {
-            kept.barred.push(project.into());
-        }
-    }
-    put(tx, &before, &after)
+    shared::settle(tx)
 }
 
 /// What waits for one that is there again goes now.
@@ -278,6 +280,7 @@ pub fn came_back(tx: &mut Tx, before: &[(String, Link)], after: &[(String, Link)
         if !letters::waiting(tx, &now.0)?.is_empty() {
             super::call(tx, &now.0)?;
         }
+        shared::came_back(tx, &now.0)?;
     }
     Ok(())
 }
@@ -367,8 +370,7 @@ pub async fn asked(app: &'static App, from: Member, asked: relay::In) -> Result<
     // closed everything to finds nothing.
     let known = app.write(|tx| {
         take(tx, &via, vec![contact.clone()], false)?;
-        let is_it = |kept: &Kept| kept.via == via && kept.copied.core_id == contact.core_id;
-        Ok(all(tx)?.into_iter().find(is_it).map(Known::from))
+        at(tx, &via, &contact.core_id)
     })?;
     if let Some(why) = why_off(app) {
         refuse!("{why}");

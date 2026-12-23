@@ -106,8 +106,9 @@ pub fn ours(app: &App, contact: Contact) -> Contact {
     Contact { core_id: app.keys.id.clone(), machine: group::own_name(), title, ..contact }
 }
 
-/// Refuses what came of asking others for a conversation that may not ask them any more: they took a while.
-fn still(db: &View, thread: ThreadId, was_remote: bool) -> Result<Vec<Member>> {
+/// The machines that a conversation still reaches now that all have answered, and which of the contacts' it may still
+/// know of. Refuses for one that may not ask them any more: they took a while.
+fn still(db: &View, thread: ThreadId, was_remote: bool) -> Result<(Vec<Member>, impl Fn(&Contact) -> bool + use<>)> {
     let (row, config) = (db.get::<Thread>(thread)?, config(db, thread)?);
     if row.archived || config.mode == Mode::Off {
         refuse!("coordination is disabled for this thread");
@@ -115,7 +116,7 @@ fn still(db: &View, thread: ThreadId, was_remote: bool) -> Result<Vec<Member>> {
     if was_remote && !config.remote {
         refuse!("cross-machine coordination is disabled for this thread");
     }
-    reached(db, thread)
+    Ok((reached(db, thread)?, contacts::still(db, thread)?))
 }
 
 /// What each machine gave, of those that may still be asked.
@@ -133,9 +134,10 @@ pub async fn directory(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadP
     }
     let asked = everywhere::<ask::Directory>(app, machines, Empty {});
     let ((found, mut unavailable), others) = tokio::join!(asked, contacts::directory(app, thread_id));
-    let (still, others) = (app.read(|view| still(view, thread_id, own.1.remote))?, others?);
+    let others = others?;
+    let (still, may) = app.read(|view| still(view, thread_id, own.1.remote))?;
     agents.extend(left(found, &still).flat_map(|(from, all)| all.into_iter().map(move |one| theirs(&from, one))));
-    agents.extend(others.0);
+    agents.extend(others.0.into_iter().filter(may));
     unavailable.extend(others.1);
     agents.iter_mut().for_each(|agent| name_us(app, &mut agent.core_id, &mut agent.machine));
     Ok(Directory { agents, unavailable })
@@ -154,12 +156,13 @@ pub async fn search(Ctx { app, .. }: Ctx, SearchParams { thread_id, query }: Sea
     }
     let asked = everywhere::<ask::Search>(app, machines, Words { words: words.clone() });
     let ((found, mut unavailable), others) = tokio::join!(asked, contacts::search(app, thread_id, &words));
-    let (still, others) = (app.read(|view| still(view, thread_id, own.1.remote))?, others?);
+    let others = others?;
+    let (still, may) = app.read(|view| still(view, thread_id, own.1.remote))?;
     matches.iter_mut().for_each(|Match { contact, .. }| name_us(app, &mut contact.core_id, &mut contact.machine));
     for (from, all) in left(found, &still) {
         matches.extend(all.into_iter().map(|one| Match { contact: theirs(&from, one.contact), ..one }));
     }
-    matches.extend(others.0);
+    matches.extend(others.0.into_iter().filter(|one| may(&one.contact)));
     unavailable.extend(others.1);
     Ok(Matches { matches: directory::best(matches), unavailable })
 }
