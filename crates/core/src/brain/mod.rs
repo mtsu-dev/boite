@@ -85,7 +85,10 @@ pub fn routes(routes: &mut Routes) {
 pub fn start(app: &'static App) -> Result<()> {
     let config = app.read(|view| config(view))?;
     tokio::spawn(async move {
-        if let Err(error) = relink(app).await {
+        let alone = app.brain.alone.lock().await;
+        let linked = relink(app).await;
+        drop(alone);
+        if let Err(error) = linked {
             log!("brain: its links are not repaired: {}", error.problem().message);
         }
         if config.path.is_some() && config.auto_pull.is_some_and(|pull| pull.on_startup) {
@@ -236,7 +239,7 @@ async fn relink(app: &'static App) -> Result<()> {
 async fn status(app: &'static App) -> Result<Status> {
     let mut status = spawn_blocking(move || look(app)).await??;
     if let Some(path) = status.config.path.as_ref().map(PathBuf::from).filter(|path| path.join(".git").exists()) {
-        match git::status(&app.statuses, &path).await {
+        match git::look(&path).await {
             Ok(git) => {
                 let dirty = !git.changes.is_empty();
                 let GitStatus { branch, upstream, ahead, behind, .. } = git;
