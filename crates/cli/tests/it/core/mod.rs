@@ -230,7 +230,7 @@ impl Core {
         self.wait().await;
     }
 
-    async fn wait(&mut self) {
+    pub async fn wait(&mut self) {
         match &mut self.process {
             Some(process) => assert!(timeout(PATIENCE, process.wait()).await.expect("it ends").unwrap().success()),
             None => while timeout(PATIENCE, self.events.next()).await.expect("it ends").is_some() {},

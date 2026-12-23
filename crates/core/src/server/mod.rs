@@ -22,8 +22,7 @@ use crate::{
     router::Routes,
     settings,
     store::Tx,
-    tickets, token, turns,
-    update::{self, Place},
+    tickets, token, turns, update,
 };
 use answers::{too_many, too_old};
 use anyhow::{Context, Result, bail};
@@ -137,13 +136,6 @@ pub struct Start<'a> {
 
 /// Runs the core of the data folder `dir` until it is told to end, and says how.
 pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending> {
-    // Of the program in use, for what is started later.
-    let program = Place::of(program).map_or_else(|| program.into(), |place| place.program());
-    let done = serve(dir, &program, start).await;
-    done.inspect_err(|error| update::explain(dir, error))
-}
-
-async fn serve(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending> {
     host::private_folder(dir).with_context(|| format!("could not create {}", dir.display()))?;
     let record = dir.join("core.json");
     let last = fs::read(&record).ok().and_then(|text| serde_json::from_slice::<Record>(&text).ok());

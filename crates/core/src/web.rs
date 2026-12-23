@@ -8,7 +8,7 @@ use hyper::{
     Request, Response, StatusCode, Uri,
     body::Incoming,
     client::conn::http1,
-    header::{CONTENT_RANGE, HOST, HeaderValue, LOCATION, RANGE},
+    header::{CONTENT_LENGTH, CONTENT_RANGE, HOST, HeaderValue, LOCATION, RANGE},
 };
 use hyper_util::rt::TokioIo;
 use std::{
@@ -45,6 +45,20 @@ pub async fn send(request: Request<Vec<u8>>) -> Result<Response<Bytes>> {
 /// What another machine of the owner answers, whatever its status.
 pub async fn member(request: Request<Vec<u8>>, limit: Duration, largest: usize) -> Result<Response<Bytes>> {
     whole(dial(request), limit, largest).await
+}
+
+/// The same as [`send`] for what is only read, wherever its address leads.
+pub async fn read(address: &str) -> Result<Response<Bytes>> {
+    let answer = async { Ok(rest(address, 0, LIMIT).await?.1) };
+    whole(answer, LIMIT, LARGEST).await.with_context(|| format!("no answer from {address}"))
+}
+
+/// How many bytes there are at an address.
+pub async fn length(address: &str) -> Result<u64> {
+    let (server, answer) = rest(address, 0, LIMIT).await?;
+    ensure!(answer.status() == StatusCode::OK, "{server} answers {}", answer.status());
+    let length = answer.headers().get(CONTENT_LENGTH).and_then(|length| length.to_str().ok()?.parse().ok());
+    length.with_context(|| format!("{server} does not say how much it sends"))
 }
 
 /// All of an answer, if it is no larger and takes no longer.
@@ -89,6 +103,7 @@ pub async fn download(
     match answer.status() {
         StatusCode::PARTIAL_CONTENT if answer.headers().get(CONTENT_RANGE).is_some_and(goes_on) => {}
         // From the start again: the next bytes are the first ones.
+        StatusCode::OK if at == 0 => {}
         StatusCode::OK => {
             file.set_len(0).await?;
             at = 0;
@@ -122,7 +137,11 @@ pub async fn download(
 async fn rest(from: &str, at: u64, silence: Duration) -> Result<(String, Response<Incoming>)> {
     let mut from: Uri = from.parse()?;
     for _ in 0..5 {
-        let request = Request::get(&from).header(RANGE, format!("bytes={at}-")).body(vec![])?;
+        let mut request = Request::get(&from);
+        if at > 0 {
+            request = request.header(RANGE, format!("bytes={at}-"));
+        }
+        let request = request.body(vec![])?;
         let answer = timeout(silence, open(request)).await.context("the server says nothing")??;
         match answer.headers().get(LOCATION) {
             Some(next) if answer.status().is_redirection() => from = next.to_str()?.parse()?,

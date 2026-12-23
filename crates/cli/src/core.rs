@@ -58,20 +58,24 @@ fn read<'a>(typed: &[&'a str]) -> Result<(PathBuf, Start<'a>)> {
 
 pub fn run(typed: &[&str]) -> Result<()> {
     let (folder, start) = read(typed)?;
+    update::begin(&folder, typed)?;
     host::share_memory();
     let threads = available_parallelism().map_or(2, usize::from).min(4);
     let runtime = Builder::new_multi_thread().worker_threads(threads).enable_all().build()?;
     let program = env::current_exe()?;
-    match runtime.block_on(server::run(&folder, &program, start))? {
+    match runtime
+        .block_on(server::run(&folder, &program, start))
+        .map_err(|error| update::give_up(&folder, typed, error))?
+    {
         Ending::All | Ending::Core => Ok(()),
         Ending::Update => Err(host::turn_into(Command::new(program).arg("change").args(typed)).into()),
     }
 }
 
-/// What a core becomes to bring the next one, which gets the same options.
+/// What a core becomes for the next one to take its place, which gets the same options.
 pub fn change(typed: &[&str]) -> Result<()> {
     let (folder, _) = read(typed)?;
-    Builder::new_current_thread().enable_all().build()?.block_on(update::change(&folder, &env::current_exe()?, typed))
+    Builder::new_current_thread().enable_all().build()?.block_on(update::change(&folder, typed))
 }
 
 #[cfg(test)]

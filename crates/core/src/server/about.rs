@@ -59,6 +59,7 @@ fn features() -> Map<String, serde_json::Value> {
         "deviceProjects",
         "deviceAgentSettings",
         "boiteInstructions",
+        "desktopUpdates",
     ]
     .into_iter()
     .map(|name| (name.to_string(), true.into()))

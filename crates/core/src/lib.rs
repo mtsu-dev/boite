@@ -277,7 +277,7 @@ impl App {
             windows: windows::Windows::default(),
             desktops: desktop::Desktops::default(),
             ending: watch::Sender::new(None),
-            update: update::Updates::new(program),
+            update: update::Updates::new(program, dir),
             incoming: Mutex::default(),
             packing: Mutex::default(),
         }));

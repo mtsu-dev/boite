@@ -10,7 +10,6 @@ mod council;
 mod delegate;
 mod design;
 mod desktop;
-mod install;
 mod logs;
 mod mochi;
 mod place;
@@ -44,9 +43,6 @@ Usage: boite <command>, or boite help for those of agents and their owner
     --import <folder>   with what the Boite of that data folder knows, which it leaves as it is
     --take-identity     and as the machine it was, for its phones and its group: that one must not run any more
     --channel <name>    as stable, or as dev beside the one of every day
-  install             puts this release where Boite then updates itself
-    --into <folder>     there
-    --port <n>          for the service that is written, on Linux
   host <folder>       runs the agents of a core, which starts it itself
   echo                an agent that repeats what it is told, for the tests";
 
@@ -58,11 +54,7 @@ fn main() -> ExitCode {
     let done = match args[..] {
         ["core", ref options @ ..] => core::run(options),
         ["change", ref options @ ..] => core::change(options),
-        ["install", ref options @ ..] => install::run(options),
-        ["facts"] => {
-            println!("{}", update::facts());
-            Ok(())
-        }
+        ["try", folder] => update::try_out(Path::new(folder)),
         ["host", folder] => host(Path::new(folder)),
         ["echo"] => {
             agents::echo::run();
