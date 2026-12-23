@@ -442,17 +442,23 @@ as it is here.
   the notes of its nights, what it merged and can undo, what its person said.
   Of contacts (`contacts.rs`): settings, requests, messages, cards, the mentions
   that wait for the Operator, and that who works for a contact has no tools of the
-  owner. What cannot be read stays there alone, with a line in the log that names
-  it, and the last line says how many these were. [What nobody
-  reads](taking-over.md) is a list with reasons.
+  owner. Of the projects that belong together with theirs (`shared.rs`): what is
+  open on both sides, whose agents may be taken, files lent, what a contact did
+  and was found to do, the jobs, and what it is yet to hear. A job that was at
+  work here is not tried twice: whoever asked for it decides. What cannot be read
+  stays there alone, with a line in the log that names it, and the last line says
+  how many these were. [What nobody reads](taking-over.md) is a list with
+  reasons.
 - An agent is told what it lost: the background work it had, as after any end of
   a core, and what was said before when no session of it is left. The sessions
   that a conversation has at other accounts go on too (`agents.rs`, `left.rs`). A
   job of BoiteOS that ended meanwhile wakes it.
 - The other machines of the group hear what they had yet to hear (`group.rs`):
-  stops of subagents, and how those stand that work here. A mochi that waited to
-  go to one goes. A pass that a mochi had going is over, and the mochi gets back
-  what that one was told.
+  stops of subagents, and how those stand that work here. A mochi of another
+  machine still hears of the conversations that it started here, and one of this
+  machine still follows those that it has there (`afar.rs`). A mochi that waited
+  to go to one goes. A pass that a mochi had going is over, and the mochi gets
+  back what that one was told.
 - A key of the old Boite that is there and cannot be read stops the first start,
   which names the file. A new one would make this another machine for its devices
   and for the other machines, for good.

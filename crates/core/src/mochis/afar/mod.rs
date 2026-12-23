@@ -6,6 +6,7 @@
 //! the next visit of the machine they are for, so one that was off hears them once it is back.
 
 mod desk;
+pub mod former;
 pub mod here;
 mod leases;
 mod news;
@@ -51,11 +52,12 @@ impl Document for There {
     type Id = String;
 }
 
+const VERSION: &str = "mochisVersion";
+
 /// Puts what this machine says in order: each is greater than the last, whatever the clock does.
 fn version(tx: &mut Tx) -> Result<i64> {
-    const NAME: &str = "mochisVersion";
-    let version = tx.now.0.max(tx.document::<i64>(NAME)? + 1);
-    tx.put_document(NAME, &version)?;
+    let version = tx.now.0.max(tx.document::<i64>(VERSION)? + 1);
+    tx.put_document(VERSION, &version)?;
     Ok(version)
 }
 

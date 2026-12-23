@@ -9,6 +9,7 @@ use crate::{
 };
 use api::{
     Problem, ThreadId,
+    contacts::Update,
     questions::Asked,
     shared::{CancelJob, Changed, Configure, GetJob, Host, HostOf, Jobs, Models, Revoke, SendJob, StartJob, Threads},
     turns::Finished,
@@ -193,6 +194,49 @@ async fn a_machine_that_did_not_change_yet_is_lent() {
 async fn a_machine_is_lent_to_one_that_did_not_change_yet() {
     let Some(shipped) = Person::shipped("Bob").await else { return };
     is_lent(Person::new("Ada").await, shipped).await;
+}
+
+/// Both Boites change, one after the other: nobody agrees to anything again, and what was done once is not done twice.
+#[tokio::test]
+async fn a_machine_stays_lent_when_both_boites_change() {
+    let Some(host) = Person::shipped("Ada").await else { return };
+    let mut loan = Loan::new(host, Person::shipped("Bob").await.unwrap()).await;
+    loan.lend(true).await;
+    let door = loan.start("door", "Paint the door", json!({})).await.unwrap();
+    let done = loan.became(&door, "done").await;
+    let held = loan.start("held", "[question]", json!({})).await.unwrap();
+    loan.became(&held, "running").await;
+
+    loan.ada.person = loan.ada.person.renewed().await;
+    assert_eq!(loan.here(&door).await["result"], done["result"]);
+    let [ada, bob] = [loan.ada.person.id().await, loan.bob.person.id().await];
+    let url = loan.ada.core().url.clone();
+    loan.bob.core().ask::<AsItIs<Update>>(json!({ "coreId": ada, "url": url })).await;
+    loan.ada.person.linked(&bob).await;
+    let cut = loan.became(&held, "uncertain").await;
+    assert_eq!(cut["error"], "Host restarted; execution was not retried");
+    // It has the only place there until whoever asked for it gives it up.
+    let named = loan.scope(json!({ "jobId": held["id"], "requestId": "cancel" }));
+    assert_eq!(loan.bob.core().ask::<AsItIs<CancelJob>>(named).await["status"], "cancelled");
+    let gate = loan.start("gate", "Paint the gate", json!({})).await.unwrap();
+    loan.became(&gate, "done").await;
+
+    loan.bob.person = loan.bob.person.renewed().await;
+    loan.bob.person.linked(&ada).await;
+    loan.bob.listens(&loan.id).await;
+    let again = loan.start("door", "Paint the door", json!({})).await.unwrap();
+    assert_eq!((&again["id"], &again["result"]), (&door["id"], &done["result"]));
+    let more = loan.scope(json!({ "jobId": door["id"], "text": "And the roof", "requestId": "roof" }));
+    loan.bob.core().ask::<AsItIs<SendJob>>(more).await;
+    let done = loan.became(&door, "done").await;
+    assert!(done["result"]["text"].as_str().unwrap().contains("And the roof"), "{done}");
+    let fence = loan.start("fence", "Paint the fence", json!({})).await.unwrap();
+    loan.became(&fence, "done").await;
+    // Whose agent does it is told nothing of what it answered.
+    let turns = "SELECT count(*) FROM turns WHERE thread = ?1";
+    let journal = loan.ada.person.folder.journal();
+    let turns = journal.query_row(turns, [loan.ada.thread.to_string()], |row| row.get::<_, i64>(0)).unwrap();
+    assert_eq!(turns, 1);
 }
 
 /// Work that was refused is not done later, once there is room for it.

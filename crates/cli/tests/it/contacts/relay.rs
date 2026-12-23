@@ -2,7 +2,10 @@
 //! three also runs the Boite of before.
 
 use super::{Person, letters::Desk, meet};
-use crate::group::{AsItIs, join};
+use crate::{
+    core::soon,
+    group::{AsItIs, join},
+};
 use api::{
     contacts::{CloseProject, OpenProject},
     talk::{self, ListContacts, Read, Search},
@@ -138,4 +141,41 @@ async fn one_works_with_those_of_a_boite_of_before() {
 async fn one_with_a_boite_of_before_works_with_them() {
     let Some(bob) = Person::shipped("Bob").await else { return };
     work_from_the_barn(Person::new("Ada").await, Person::new("Barn").await, bob).await;
+}
+
+/// What a finding closed to a contact stays closed when the Boite changes, though the machine that is linked to it still
+/// says that it is open. There its owner opens it anew.
+#[tokio::test]
+async fn what_was_closed_by_a_finding_stays_closed() {
+    let Some(mut barn) = Person::shipped("Barn").await else { return };
+    let mut guest = Person::new("Bob").await;
+    let (mut host, [host_id, guest_id]) = meet(Person::new("Ada").await, &mut guest).await;
+    let barn_id = barn.id().await;
+    join(&mut host.core, &mut barn.core).await;
+    barn.core.set(json!({ "contacts": true })).await;
+    let ada = Desk::new(host, &host_id, "I count the nails").await;
+    let mut barn = Desk::new(barn, &barn_id, "I paint the shed").await;
+    let mut bob = Desk::new(guest, &guest_id, "I buy the paint").await;
+    open(&ada, &barn, &bob, false).await;
+    bob.until(|state| state["contacts"][0]["offers"][0]["name"] == "project").await;
+    assert_eq!(list(&bob).await["agents"].as_array().unwrap().len(), 1);
+
+    let journal = barn.person.folder.data().join("journal.db");
+    let key = format!("contact-policy-revoked:{}", json!([bob.id, barn.project]));
+    let closed = async {
+        let journal = rusqlite::Connection::open(journal).unwrap();
+        journal.execute("INSERT INTO settings VALUES (?1, 'true')", [key]).unwrap();
+    };
+    barn.person = barn.person.away(closed).await.renewed().await;
+    let answers = async || list(&bob).await["unavailable"] == json!([]);
+    soon("the barn answers", answers).await;
+    assert_eq!(list(&bob).await["agents"], json!([]));
+
+    let named = json!({ "coreId": bob.id, "projectId": barn.project, "machine": barn.id });
+    ada.core().ask::<AsItIs<CloseProject>>(named).await;
+    let copies = "SELECT data FROM documents WHERE id = 'contacts:relayed'";
+    let copies = || barn.person.folder.journal().query_row(copies, [], |row| row.get::<_, String>(0)).unwrap();
+    soon("the barn hears of it", async || copies() == "[]").await;
+    open(&ada, &barn, &bob, false).await;
+    soon("Bob sees it again", async || list(&bob).await["agents"].as_array().unwrap().len() == 1).await;
 }
