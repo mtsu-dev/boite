@@ -219,9 +219,12 @@ included, matched no request.
 
 The core now logs each stall of a second or more as `core.stall` (`info`, a
 warning from 5 s, `loop-watch.ts`): how late a 1 s tick came, the CPU the
-process spent meanwhile and the labelled work that ran in it, an RPC's
-handler up to its first await or its throw, or the deletion retention pass.
-The CPU counts every thread of the process, Workers included, so it hints at
+process spent meanwhile and the labelled work that ran in it: an RPC's
+handler up to its first await or its throw, or a background pass of the journal
+(`journal compaction (free pages)`, `deleted history erase`). A statement of 50
+ms or more adds its own line, its verb and its table (`sql select messages`,
+`journal/statement-names.ts`), whoever ran it: a request past its first await, a
+timer, a turn that ends. Two lines can so name the same time. The CPU counts every thread of the process, Workers included, so it hints at
 the cause without settling it: far below the stall's length suggests the core
 was not running (a starved CPU, swap, a blocking system call); close to it,
 unlabelled JavaScript or SQL, or a Worker busy while the main thread waited.
@@ -236,6 +239,36 @@ synchronous loop. Indexes on the session each turn's `execution` and
 went from a median of 193.5 ms (max 324 ms, 4.1 s for the 20 asks) to under
 0.2 ms. Building both indexes on those 200,000 turns took 750 ms, once, at the
 first start of a core that has them.
+
+On a 17 GB journal whose disk took 10 to 15 ms per page, the length of a stall
+is the number of 4 KiB pages one tick reads. On 2026-12-23, counting them on a
+synthetic 157 MB journal (heavy rows up to 10 MB, 4 expired families) named the
+work that read the most in one go: the purge of the 4 families (13,806 pages in
+one transaction), an incremental vacuum tick (4,066), a mochi's memory pass,
+which looked for the answer before its turn by date and so read its whole
+thread twice after each turn (3,322 on a 6.4 MB thread), the pass that moves old
+pictures (2,598 for a 10 MB row), the statistics of the search index's own
+tables (2,465), and requests that read a whole conversation. Each now reads
+less, goes in slices or has its rows [read ahead by a
+Worker](architecture.md#reading-ahead). With the journal out of the system's
+cache on a Windows machine, the longest the loop was held went:
+
+| Work | Before | After |
+| --- | --- | --- |
+| Purge of 4 expired families | 4,812 ms | 183 ms, over 153 turns of the loop |
+| Incremental vacuum, one tick | 2,714 ms | 70 ms |
+| Old pictures, a 2.4 MB row | 970 ms | 24 ms |
+| Planner statistics | 286 ms | 31 ms |
+| Memory pass, the answer before | 190 ms | 3 ms |
+| Page of another agent's conversation | 185 ms | 4 ms |
+| `threads.stats`, first count | 174 ms | 10 ms |
+| `files.changes` | 141 ms | 18 ms |
+| `threads.get` | 96 ms | 17 ms |
+| `delegation.get` | 52 ms | 13 ms |
+
+Medians of 3 runs on an NVMe disk, one operation at a time; the effect on a
+loaded server was not measured. `agents.snapshot` (4 pages) and `usage.history`
+(3, already in a Worker) read little and are unchanged.
 
 ## Concurrent agent stress
 
