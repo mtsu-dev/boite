@@ -33,7 +33,7 @@ const DRIVEN_FOR: Duration = Duration::from_secs(1);
 const RESTS: Duration = Duration::from_millis(200);
 /// Nor does it always draw a page at rest that has another size or is another document: it is drawn again by then.
 const TURNS: Duration = Duration::from_millis(300);
-/// Nor does every start draw it: whoever has no picture by then starts again.
+/// Nor does every start draw it: whoever has no picture by then starts again, later each time.
 const STARTS: Duration = Duration::from_secs(1);
 const TALLEST: u32 = 4320;
 /// This many pictures within this time, while a person scrolls, are a movement. Its pictures are smaller and lighter, as
@@ -85,8 +85,11 @@ pub struct Screen {
     quality: u32,
     last: Vec<u8>,
     on_their_way: Arc<AtomicU32>,
-    /// When to draw the page again: for the end of a movement that nobody saw, or for one that never came.
+    /// When to draw the page again, for the end of a movement that nobody saw.
     again: Option<Instant>,
+    /// How many starts drew nothing since the last picture, and when the last of them is given up.
+    empty: u32,
+    late: Option<Instant>,
     /// The last picture was not of the page at its size.
     is_off: bool,
     motion: Motion,
@@ -144,13 +147,15 @@ impl Tab {
         let look = self.look().await?;
         let changes = self.changes();
         let shows = subject(&changes.borrow());
-        let screen = Screen {
+        let mut screen = Screen {
             look,
             width,
             quality,
             last: vec![],
             on_their_way: Arc::default(),
-            again: Some(Instant::now() + STARTS),
+            again: None,
+            empty: 0,
+            late: None,
             is_off: false,
             motion: Motion::default(),
             changes,
@@ -168,7 +173,9 @@ impl Tab {
 
 impl Screen {
     /// Chrome draws the page at once when it starts, even one that does not move.
-    fn start(&self) {
+    fn start(&mut self) {
+        self.empty += 1;
+        self.late = Some(Instant::now() + STARTS * self.empty);
         let (width, quality) = match self.motion.is_on {
             true => (moving_width(self.width), self.quality.min(MOVING_QUALITY)),
             false => (self.width, self.quality),
@@ -198,9 +205,10 @@ impl Screen {
             device_height: f64,
         }
         loop {
+            let again = self.again.into_iter().chain(self.late).min();
             let event = tokio::select! {
                 event = self.look.events.recv() => event?,
-                () = sleep_until(self.again.unwrap_or_else(Instant::now)), if self.again.is_some() => {
+                () = sleep_until(again.unwrap_or_else(Instant::now)), if again.is_some() => {
                     (self.again, self.is_off) = (None, false);
                     self.motion = Motion::default();
                     self.start();
@@ -215,6 +223,7 @@ impl Screen {
                 }
             };
             let Ok(Frame { data, metadata, session_id }) = event.read() else { continue };
+            (self.empty, self.late) = (0, None);
             let at = Instant::now();
             let jpeg = STANDARD.decode(data).unwrap_or_default();
             let (width, height) = (metadata.device_width as u32, metadata.device_height as u32);
@@ -338,6 +347,27 @@ mod tests {
         drawn((492, 729), (984, 1458));
         let picture = timeout(Duration::from_secs(5), screen.next()).await.unwrap().unwrap();
         assert_eq!((picture.width, picture.height), (984, 1458));
+    }
+
+    /// Or whoever looks at it would keep the light picture of a page that moved.
+    #[tokio::test]
+    async fn a_start_that_draws_nothing_is_started_again() {
+        let (orders, mut ordered) = unbounded_channel();
+        let (root, _events) = Wire::new(orders).session("");
+        let tab = Tab::attach(&root, "view", "tab", Some("frame".into()), None, unbounded_channel().0);
+        let mut screen = tab.watch(492, 70).await.unwrap();
+        let drawn = json!({ "data": "", "metadata": { "deviceWidth": 1280, "deviceHeight": 800 }, "sessionId": 1 });
+        let twice = async {
+            for _ in 0..2 {
+                while !ordered.recv().await.unwrap().contains("startScreencast") {}
+            }
+            root.hear(&json!({ "method": "Page.screencastFrame", "sessionId": "view", "params": drawn }).to_string());
+        };
+        screen.last.push(0);
+        let (picture, ()) =
+            timeout(Duration::from_secs(5), async { tokio::join!(screen.next(), twice) }).await.unwrap();
+        assert_eq!(picture.unwrap().width, 1280);
+        assert!(screen.again.is_none() && screen.late.is_none(), "it rests");
     }
 
     #[test]
