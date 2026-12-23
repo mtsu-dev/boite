@@ -274,7 +274,8 @@ async fn a_phone_that_cannot_film_says_why_and_is_touched_through_adb() {
     let (sdk, core, thread) = begun(&folder).await;
     sdk.write("broken", "[server] ERROR: Could not create video encoder\n");
     let failed = until(&core, thread, Playing::Failed).await;
-    assert!(failed.reason.unwrap().contains("Could not create video encoder"));
+    let why = "the scrcpy server exited with code 1: [server] ERROR: Could not create video encoder";
+    assert_eq!(failed.reason.as_deref(), Some(why));
     soon("nothing leads here", async || sdk.calls().iter().any(|call| call.contains("reverse --remove"))).await;
     let tap = act(thread, PHONE, json!({ "kind": "tap", "x": 3, "y": 4 }));
     assert_eq!(core.ask::<Input>(tap).await.via, Via::Adb);

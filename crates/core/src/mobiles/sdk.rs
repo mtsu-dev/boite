@@ -27,6 +27,8 @@ const TOLD: usize = 400;
 /// What a command said.
 pub struct Ran {
     pub ok: bool,
+    /// `None` when it was ended, or never ran.
+    pub code: Option<i32>,
     pub out: Vec<u8>,
     /// What it complained of, else all it said.
     pub why: String,
@@ -44,12 +46,12 @@ pub async fn run(tool: &Path, args: &[&str], limit: Duration) -> Ran {
     command.args(args);
     let said = match host::capture(command, &[], limit, usize::MAX, || {}).await {
         Ok(said) => said,
-        Err(error) => return Ran { ok: false, out: vec![], why: format!("{error:#}") },
+        Err(error) => return Ran { ok: false, code: None, out: vec![], why: format!("{error:#}") },
     };
-    let Some(status) = said.status else { return Ran { ok: false, out: said.stdout, why: LATE.into() } };
+    let Some(status) = said.status else { return Ran { ok: false, code: None, out: said.stdout, why: LATE.into() } };
     let complaint = if said.stderr.trim_ascii().is_empty() { &said.stdout } else { &said.stderr };
     let why = words::end(String::from_utf8_lossy(complaint).trim(), TOLD);
-    Ran { ok: status.success(), out: said.stdout, why }
+    Ran { ok: status.success(), code: status.code(), out: said.stdout, why }
 }
 
 /// The tools of Android.
