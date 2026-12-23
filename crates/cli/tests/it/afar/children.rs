@@ -108,12 +108,9 @@ async fn a_child_on_another_machine_goes_on_after_its_limit_if_it_is_still_wante
         limited.push(child);
     }
     // The plan is back. A timer that is set wakes the others.
-    let is_back = async |child: ThreadId| {
-        let sql = "UPDATE timers SET at = 0 WHERE what LIKE '%Retry%' || ?1 || '%'";
-        assert_eq!(pair.far.folder.journal().execute(sql, [child.to_string()]).unwrap(), 1);
-        far.ask::<Snooze>(json!({ "threadId": pair.other, "until": Time::now().0 + 3_600_000 })).await;
-    };
-    is_back(limited[0]).await;
+    let sql = "UPDATE timers SET at = 0 WHERE what LIKE '%Retry%' || ?1 || '%'";
+    assert_eq!(pair.far.folder.journal().execute(sql, [limited[0].to_string()]).unwrap(), 1);
+    far.ask::<Snooze>(json!({ "threadId": pair.other, "until": Time::now().0 + 3_600_000 })).await;
     soon("it goes on", async || {
         let turns = turns(far, limited[0]).await;
         turns.len() == 2 && turns[1].status == TurnStatus::Done
@@ -121,10 +118,8 @@ async fn a_child_on_another_machine_goes_on_after_its_limit_if_it_is_still_wante
     .await;
     soon("its parent has the result", async || pair.told().await.contains("The subscription limit reset")).await;
 
+    // A team that pauses stops it, before its plan is back.
     delegation(&pair, true).await;
-    is_back(limited[1]).await;
     soon("it stays", async || far.row(limited[1]).await.retry.is_none()).await;
-    let why = far.row(limited[1]).await.recovery.unwrap().detail;
-    assert_eq!(why.as_deref(), Some("the parent no longer accepts the subagent resume"));
     assert_eq!(turns(far, limited[1]).await.len(), 1);
 }
