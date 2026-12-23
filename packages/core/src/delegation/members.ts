@@ -17,18 +17,19 @@ export function teamState(thread: ThreadSummary): string {
 }
 
 /** The status of a child here, also reported to a parent on another machine. */
-export function childSnapshot(core: Core, threadId: string): Omit<ChildState, 'project'> {
+export function childSnapshot(core: Core, threadId: string, results = true): Omit<ChildState, 'project'> {
   const thread = withLoad(core, core.threads.require(threadId));
   const lastTurn = taskTurn(core, threadId);
   const needsInput = delegationNeeds(core.threads.listQuestions(threadId), core.threads.listPermissions(threadId));
   const worktree = core.delegation.worktrees.get(threadId);
   const waiting = !thread.archived && lastTurn !== null && pendingChildFollowUp(core, lastTurn);
-  return { thread, lastTurn, result: waiting ? null : turnResult(core, lastTurn), ...(waiting ? { restarting: true as const } : {}),
+  return { thread, lastTurn, result: waiting || !results ? null : turnResult(core, lastTurn), ...(waiting ? { restarting: true as const } : {}),
     ...(needsInput.length ? { needsInput } : {}), ...(worktree ? { worktree } : {}) };
 }
 
-export function localMember(core: Core, row: { thread_id: string; profile_id: string; task: string }): DelegatedAgent {
-  const { thread, lastTurn, result, needsInput, worktree, restarting } = childSnapshot(core, row.thread_id);
+/** `results: false` leaves the answer out, for a reader that only asks where the child stands. */
+export function localMember(core: Core, row: { thread_id: string; profile_id: string; task: string }, results = true): DelegatedAgent {
+  const { thread, lastTurn, result, needsInput, worktree, restarting } = childSnapshot(core, row.thread_id, results);
   const terminal = lastTurn !== null && !['queued', 'running'].includes(lastTurn.status) && !restarting;
   const wait = thread.backgroundWait?.state;
   return { thread, profileId: row.profile_id, task: row.task, lastTurn, result,

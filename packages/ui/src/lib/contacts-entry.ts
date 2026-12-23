@@ -15,7 +15,6 @@ export const contactsParts = typeof __BOITE_HAS_CONTACTS__ === 'undefined' || __
       ContactRows: () => import('../components/home/ContactRows.svelte'),
       ContactRequestNotice: () => import('../components/home/ContactRequestNotice.svelte'),
       ContactInboxRows: () => import('../components/home/ContactInboxRows.svelte'),
-      SidebarContacts: () => import('../components/home/SidebarContacts.svelte'),
       SharedThreadDialog: () => import('../components/shared/SharedThreadDialog.svelte')
     }
   : null;

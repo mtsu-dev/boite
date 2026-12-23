@@ -6,25 +6,22 @@
   import { projectName } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
-  import type { AtWork } from './DisplayOptionsPanel.svelte';
 
   /**
    * The filters that hide threads, in words, on a line under the list's head:
    * the head keeps one glyph with a dot, so it never has to fit a project's
    * name beside both views, and each value is one press from gone.
-   * `compact`: a phone's, which has no machine filter.
    */
-  let { entries, owner, prefix = '', compact = false, atWork }: {
-    entries: ProjectEntry[]; owner: Store; prefix?: string; compact?: boolean; atWork?: AtWork;
+  let { entries, owner, prefix = '' }: {
+    entries: ProjectEntry[]; owner: Store; prefix?: string;
   } = $props();
 
   const chips = $derived.by(() => {
     const list: { id: string; label: string; clear: () => void }[] = [];
-    if (atWork?.on) list.push({ id: 'working', label: strings.sidebar.filterWorking, clear: atWork.toggle });
     const project = workspace.view === 'recent' ? projectView.selected(entries) : undefined;
     if (project) list.push({ id: 'project', label: projectName(project.project), clear: () => projectView.pick('all') });
     const machines = workspace.machinesOr(owner);
-    const id = compact ? null : machineFilter.shown(machines);
+    const id = machineFilter.shown(machines);
     const machine = id ? machines.find(entry => entry.id === id) : undefined;
     if (machine) list.push({ id: 'machine', label: machine.label, clear: () => machineFilter.set(null) });
     return list;

@@ -37,7 +37,7 @@ export function stopTarget(core: Core, threadId: string): string | undefined {
   return core.scheduler.stopTarget(threadId) ?? unscheduledRestartTurn(core, threadId)?.id;
 }
 
-/** A continuation a restart or a usage limit resume admitted whose dispatch failed (`resumeRestartCuts`, `ResumePlanner`): queued, its receipt committed, in no scheduler queue. */
+/** A continuation Boite admitted by itself whose dispatch failed (`resumeRestartCuts`, `ResumePlanner`): queued, its receipt committed, in no scheduler queue. */
 function unscheduledRestartTurn(core: Core, threadId: string): Turn | null {
   if (core.scheduler.stopTarget(threadId) !== undefined) return null;
   const row = core.journal.db.query(`SELECT t.id FROM turns t JOIN turn_requests r ON r.thread_id = t.thread_id AND r.turn_id = t.id

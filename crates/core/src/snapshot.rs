@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, UNIX_EPOCH},
 };
-use tokio::fs;
+use tokio::{fs, task::spawn_blocking};
 
 /// A prompt waits for its copy this long at most.
 pub const PATIENCE: Duration = Duration::from_secs(10);
@@ -188,8 +188,34 @@ impl Repository {
         Ok(Snapshot { tree: self.git.line(["write-tree"]).await?, large })
     }
 
+    /// The tree of all files as our index has them, but for some: `lay` puts these as they were into the folder it is
+    /// given. It says which are there, then which were not.
+    pub async fn tree_of(
+        &self,
+        lay: impl FnOnce(&Path) -> Result<[Vec<String>; 2]> + Send + 'static,
+    ) -> Result<String> {
+        let ours = self.store.join("boite");
+        let was = ours.join("was");
+        let (top, index) = (was.join("files"), was.join("index"));
+        // Left by a core that ended meanwhile.
+        let _ = fs::remove_dir_all(&was).await;
+        let folder = top.join(host::path_of(self.prefix.as_bytes()));
+        fs::create_dir_all(&folder).await?;
+        // One without any file has none.
+        let _ = fs::copy(ours.join("index"), &index).await;
+        let [there, gone] = spawn_blocking(move || lay(&folder)).await??;
+        let git = self.git.clone().with_store(self.store.clone()).with_index(index).over(top);
+        let named =
+            |names: Vec<String>| names.iter().map(|name| format!("{}{name}\0", self.prefix)).collect::<String>();
+        git.feed(["update-index", "--force-remove", "-z", "--stdin"], named(gone).as_bytes()).await?;
+        git.feed(["update-index", "--add", "--replace", "-z", "--stdin"], named(there).as_bytes()).await?;
+        let tree = git.line(["write-tree"]).await?;
+        let _ = fs::remove_dir_all(was).await;
+        Ok(tree)
+    }
+
     /// Which of some files, listed with `-z`, git converts by a filter.
-    async fn converted(&self, files: &[u8]) -> Result<HashSet<Vec<u8>>> {
+    pub async fn converted(&self, files: &[u8]) -> Result<HashSet<Vec<u8>>> {
         if !self.has_filters || files.is_empty() {
             return Ok(HashSet::new());
         }

@@ -2,6 +2,7 @@
 //! first answer comes back in a letter.
 
 use crate::{
+    contacts,
     error::{Result, refuse},
     letters, messages, mochis, projects,
     router::Ctx,
@@ -164,6 +165,7 @@ pub async fn start_with(
         incognito: false,
         context: asked.context,
         client_request_id: None,
+        preparation_id: None,
         subscribe: false,
     };
     let made = threads::create(ctx, new, Some(&from), |tx, id| {
@@ -192,6 +194,7 @@ fn open(tx: &mut Tx, from: &Thread, id: ThreadId, project: &Project, prompt: Str
         project: Some(own.name),
         machine: None,
     };
+    contacts::started(tx, from.id, id)?;
     begin(tx, id, By { link, machine: None, is_mochi: from.agent_session_id.is_some() }, prompt)?;
     let thread = tx.get::<Thread>(id)?;
     mochis::reached(tx, from.id, &thread, api_mochis::Origin::Started)?;

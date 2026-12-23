@@ -3,6 +3,7 @@
 mod again;
 mod agents;
 mod beside;
+mod copies;
 #[cfg(target_os = "linux")]
 mod cut;
 mod elsewhere;
@@ -14,6 +15,7 @@ mod next;
 mod people;
 mod person;
 mod plugins;
+mod shared;
 mod trash;
 mod work;
 

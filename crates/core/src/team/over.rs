@@ -29,7 +29,7 @@ pub fn look(tx: &mut Tx, id: ThreadId) -> Result<()> {
     if is_over(tx, &child)? { threads::finish(tx, &child) } else { Ok(()) }
 }
 
-fn is_over(db: &Db, child: &Thread) -> Result<bool> {
+fn is_over(db: &Tx, child: &Thread) -> Result<bool> {
     let expects = is_at_work(child)
         || child.background_work.is_some()
         || child.wake.is_some()

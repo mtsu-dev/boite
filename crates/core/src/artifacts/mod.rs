@@ -123,14 +123,14 @@ pub fn say_now(tx: &mut Tx, thread: ThreadId, parts: &[Part]) -> Result<Message>
 pub fn last_turn(db: &Db, thread: ThreadId) -> Result<TurnId> {
     match turns::last_own(db, thread)? {
         Some(turn) => Ok(turn.id),
-        None => refuse!("Nothing was said in this conversation yet: there is no answer to add this to."),
+        None => refuse!("This needs a conversation with a turn: there is no answer to add it to yet."),
     }
 }
 
 /// Nothing is published in a conversation that is put away.
 fn in_use(db: &Db, thread: ThreadId) -> Result<()> {
     if db.get::<Thread>(thread)?.archived {
-        refuse!("This conversation is put away. Bring it back first.");
+        refuse!("This needs an active thread: bring this conversation back first.");
     }
     Ok(())
 }
@@ -147,7 +147,7 @@ async fn read(ctx: Ctx, asked: ReadParams) -> Result<Fetched> {
         let app = ctx.app;
         let (file, Artifact { name, mime_type, view, .. }) = app.read(|view| find(view, &asked))?;
         let bytes = file.bytes();
-        let given = attachments::given(app, &file, mime_type, name.clone(), asked.copy)?;
+        let given = attachments::given(app, asked.thread_id, &file, (mime_type, name.clone()), asked.copy)?;
         let mime_type = given.mime.clone();
         let url = if asked.copy.ticket == Some(false) {
             let Given { path, mime, .. } = given;

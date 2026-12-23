@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from 'bun:test';
+import { expect, mock, spyOn, test } from 'bun:test';
 import { connect } from '../src/client.ts';
 import { ServerConnection } from '../src/server.ts';
 import { runCli } from '../src/cli.ts';
@@ -6,6 +6,7 @@ import { refused } from '../src/errors.ts';
 import { hasComposerResult } from '../src/delegation/composer-results.ts';
 import { childBusy } from '../src/delegation/members.ts';
 import { Delegation } from '../src/delegation.ts';
+import { DelegationWaits, readAnswers } from '../src/delegation/results.ts';
 import { CONVERSATION_PROFILE_ID, DEFAULT_DELEGATION_CONFIG, type AccountQuota, type DelegationResultPage, type DelegationWaitResult, type RpcEvents } from '@boite/contracts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
@@ -482,6 +483,43 @@ test('a delegated quota continuation still queued when another restart comes goe
   }
 });
 
+// The second restart reads the request back from the first one's continuation, which carries the task too.
+test('a subagent cut by two restarts still has the request the user sent it, and its task once', async () => {
+  const s = await setup();
+  const cores: Awaited<ReturnType<typeof startTestCore>>[] = [];
+  try {
+    const agentId = s.child.thread.id;
+    let current = s.pending.get(agentId)!;
+    const next = async () => {
+      await waitFor(() => s.pending.get(agentId) !== current, 5_000);
+      current = s.pending.get(agentId)!;
+    };
+    current.finish('Text');
+    await waitFor(() => s.h.core.journal.lastTurn(agentId)?.status === 'done');
+    await s.client.call('turns.start', { threadId: agentId, prompt: 'Skip the vendored files' });
+    await next();
+    await s.h.core.threads.handoff.begin(0);
+    await closeSetup(s);
+    const asked: string[] = [];
+    for (let restart = 1; restart <= 2; restart += 1) {
+      const { core, server } = cores[cores.push(await startTestCore({ dataDir: s.h.dataDir })) - 1]!;
+      await next();
+      const opening = [...core.journal.walkTurnMessages(agentId, current.ctx.turn.id)].find(message => message.role === 'system')?.parts[0];
+      asked.push(opening?.type === 'text' ? opening.text : '');
+      if (restart === 2) break;
+      await core.threads.handoff.begin(0);
+      await server.stop();
+      await core.close();
+    }
+    expect(asked[0]).toContain('"Return text"');
+    expect(asked[0]).toEndWith('<interrupted-user-messages>\nSkip the vendored files\n</interrupted-user-messages>');
+    expect(asked[1]).toBe(asked[0]!);
+  } finally {
+    await cores.at(-1)?.stop();
+    await s.stop();
+  }
+});
+
 // The continuation goes to a fresh session on a model without images: refused before its receipt, as without room, the stop is the child's result.
 test('a restart refuses a delegated cut quota resume whose history has images the new model cannot take, and the parent gets the stop', async () => {
   const s = await setup();
@@ -846,4 +884,170 @@ test.each(['quota stays exhausted', 'quota becomes available'] as const)('a dele
     await recovered?.stop();
     await s.stop();
   }
+});
+
+test('a team view reads each finished answer once, and again only after its thread changed', async () => {
+  const s = await setup();
+  try {
+    const agentId = s.child.thread.id;
+    const { journal } = s.h.core;
+    const finished = s.client.next('turn.finished', turn => turn.threadId === agentId);
+    s.pending.get(agentId)!.finish('First line.\nThe answer.');
+    await finished;
+    const view = async () => (await s.client.call('delegation.get', { threadId: s.threadId })).agents[0]!.result;
+    expect(await view()).toBe('First line.\nThe answer.');
+    const prepare = spyOn(journal.db, 'prepare');
+    const reads = () => prepare.mock.calls.filter(([sql]) => sql.includes('AS head')).length;
+    try {
+      for (let n = 0; n < 3; n++) expect(await view()).toBe('First line.\nThe answer.');
+      // A write to another thread leaves it alone.
+      journal.putMessage({ id: 'msg_parent', threadId: s.threadId, turnId: 'trn_x', role: 'assistant', state: 'complete', createdAt: 1, parts: [{ type: 'text', text: 'parent' }] });
+      expect(await view()).toBe('First line.\nThe answer.');
+      expect(reads()).toBe(0);
+      const answer = journal.listMessages(agentId).findLast(message => message.role === 'assistant')!;
+      journal.setMessagePart(answer.id, 2, { type: 'text', text: 'Another answer.' });
+      expect(await view()).toBe('First line.\nAnother answer.');
+      expect(reads()).toBe(1);
+    } finally { prepare.mockRestore(); }
+  } finally { await s.stop(); }
+});
+
+test('an answer read inside a transaction that rolls back is not given again', async () => {
+  const s = await setup();
+  try {
+    const agentId = s.child.thread.id;
+    const { journal, delegation } = s.h.core;
+    const finished = s.client.next('turn.finished', turn => turn.threadId === agentId);
+    s.pending.get(agentId)!.finish('First line.\nThe answer.');
+    await finished;
+    const view = () => delegation.get(s.threadId).agents[0]!.result;
+    expect(view()).toBe('First line.\nThe answer.');
+    const answer = journal.listMessages(agentId).findLast(message => message.role === 'assistant')!;
+    const undone = new Error('undone');
+    expect(() => journal.db.transaction(() => {
+      journal.setMessagePart(answer.id, 2, { type: 'text', text: 'Never written.' });
+      expect(view()).toBe('First line.\nNever written.');
+      throw undone;
+    })()).toThrow(undone);
+    // This write gets the revision the one undone had.
+    journal.setMessagePart(answer.id, 2, { type: 'text', text: 'Another answer.' });
+    expect(view()).toBe('First line.\nAnother answer.');
+  } finally { await s.stop(); }
+});
+
+/** A wait whose answers are read only once the test says so. */
+function heldWait(s: Awaited<ReturnType<typeof setup>>) {
+  const reads: ReturnType<typeof Promise.withResolvers<void>>[] = [];
+  const waits = new DelegationWaits(s.h.core, (threadId, results) => s.h.core.delegation.members(threadId, results), undefined, () => {
+    const read = Promise.withResolvers<void>();
+    reads.push(read);
+    return read.promise;
+  });
+  return { reads, waits };
+}
+
+test('a wait goes on when its child starts again while the answer is read', async () => {
+  const s = await setup();
+  try {
+    const agentId = s.child.thread.id;
+    const { reads, waits } = heldWait(s);
+    let ended = false;
+    const result = waits.wait({ threadId: s.threadId, timeoutMs: 5_000 }).finally(() => { ended = true; });
+    s.pending.get(agentId)!.finish('First answer.');
+    await waitFor(() => reads.length === 1);
+    s.pending.delete(agentId);
+    await s.client.call('delegation.send', { threadId: s.threadId, toThreadId: agentId, text: 'One more file', requestId: 'more' });
+    await waitFor(() => s.pending.has(agentId));
+    reads[0]!.resolve();
+    await Bun.sleep(10);
+    expect(ended).toBe(false);
+    s.pending.get(agentId)!.finish('Second answer.');
+    await waitFor(() => reads.length === 2);
+    reads[1]!.resolve();
+    expect(await result).toMatchObject({ state: 'settled', timedOut: false, agents: [{ result: 'Second answer.' }] });
+    expect(waits.size).toBe(0);
+  } finally { await s.stop(); }
+});
+
+test('a team that is done before the deadline did not time out, however long its answers take to read', async () => {
+  const s = await setup();
+  try {
+    const { reads, waits } = heldWait(s);
+    s.pending.get(s.child.thread.id)!.finish('The answer.');
+    await waitFor(() => s.h.core.journal.getTurn(s.child.lastTurn!.id)?.status === 'done');
+    const result = waits.wait({ threadId: s.threadId, timeoutMs: 0 });
+    await Bun.sleep(20);
+    reads[0]!.resolve();
+    expect(await result).toMatchObject({ state: 'settled', timedOut: false, agents: [{ result: 'The answer.' }] });
+  } finally { await s.stop(); }
+});
+
+test('a core that stops while a wait reads its answers ends the wait, and a failed read is its error', async () => {
+  const s = await setup();
+  try {
+    const { reads, waits } = heldWait(s);
+    s.pending.get(s.child.thread.id)!.finish('The answer.');
+    const failing = waits.wait({ threadId: s.threadId, timeoutMs: 5_000 }).catch((error: unknown) => error as Error);
+    await waitFor(() => reads.length === 1);
+    reads[0]!.reject(new Error('disk I/O error'));
+    expect((await failing as Error).message).toBe('disk I/O error');
+    const stopping = waits.wait({ threadId: s.threadId, timeoutMs: 5_000 }).catch((error: unknown) => error as Error);
+    await waitFor(() => reads.length === 2);
+    waits.close();
+    expect((await stopping as Error).message).toContain('stopping');
+    reads[1]!.resolve();
+    await Bun.sleep(0);
+    expect(waits.size).toBe(0);
+  } finally { await s.stop(); }
+});
+
+test('a wait looks at its team only when one of its agents changed, and reads their answers once it ends', async () => {
+  const s = await setup();
+  try {
+    const agentId = s.child.thread.id;
+    const { core } = s.h;
+    const agents = mock((threadId: string, _results: boolean) => core.delegation.get(threadId).agents);
+    const ready = mock(async () => { expect(agents.mock.calls.some(call => call[1])).toBe(false); });
+    const waits = new DelegationWaits(core, agents, undefined, ready);
+    const result = waits.wait({ threadId: s.threadId, timeoutMs: 5_000 });
+    expect(agents.mock.calls.map(call => call[1])).toEqual([false]);
+    // Ten turns of other conversations end, as they do all day on a busy machine.
+    const turn = core.journal.listTurns(agentId).at(-1)!;
+    for (let n = 0; n < 10; n++) core.bus.emit('turn.finished', { ...turn, id: `trn_other_${n}`, threadId: `thr_other_${n}` });
+    await Bun.sleep(0);
+    expect(agents).toHaveBeenCalledTimes(1);
+    s.pending.get(agentId)!.finish('The answer.');
+    expect(await result).toMatchObject({ state: 'settled', timedOut: false, agents: [{ result: 'The answer.' }] });
+    const asked = agents.mock.calls.map(call => call[1]);
+    expect(asked.filter(Boolean)).toHaveLength(1);
+    expect(asked.at(-1)).toBe(true);
+    expect(ready).toHaveBeenCalledTimes(1);
+    expect(waits.size).toBe(0);
+  } finally { await s.stop(); }
+});
+
+test('the answers of a team are read a few at a time, and the loop runs in between', async () => {
+  const s = await setup();
+  try {
+    const { core } = s.h;
+    const turn = core.journal.listTurns(s.child.thread.id).at(-1)!;
+    const turns = Array.from({ length: 6 }, (_, n) => ({ ...turn, id: `trn_${n}`, threadId: `thr_${n}`, status: 'done' as const }));
+    const prepare = spyOn(core.journal.db, 'prepare');
+    const reads = () => prepare.mock.calls.filter(([sql]) => sql.includes('AS head')).length;
+    let clock = 0;
+    const now = spyOn(performance, 'now').mockImplementation(() => clock += 10);
+    try {
+      const seen = new Set<number>();
+      let reading = true;
+      const watch = () => { seen.add(reads()); if (reading) setImmediate(watch); };
+      setImmediate(watch);
+      await readAnswers(core, turns);
+      reading = false;
+      expect(reads()).toBe(6);
+      expect([...seen].filter(count => count > 0 && count < 6).length).toBeGreaterThan(1);
+      // Read once: the second time none is left to read.
+      await readAnswers(core, turns);
+      expect(reads()).toBe(6);
+    } finally { now.mockRestore(); prepare.mockRestore(); }
+  } finally { await s.stop(); }
 });

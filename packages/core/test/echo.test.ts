@@ -7,7 +7,7 @@ import { thrown } from './settle.ts';
 import { spawn } from 'node:child_process';
 import { echoDriver } from '../src/drivers/echo.ts';
 import { assertDriverRunnable, setDriver } from '../src/drivers/index.ts';
-import type { TurnContext } from '../src/drivers/types.ts';
+import { REQUEST_MARK, type TurnContext } from '../src/drivers/types.ts';
 
 let harness: TestCore;
 
@@ -78,6 +78,25 @@ describe('echo driver', () => {
     const cache = harness.core.journal.getThread(threadId)?.promptCache;
     expect(cache).toMatchObject({ ttlSeconds: 300, source: 'documented', readTokens: 0, model: thread.model, accountId: thread.accountId });
     expect(cache?.at).toBeGreaterThanOrEqual(done.finishedAt ?? 0);
+  });
+
+  test('what Boite writes before the request comes in large pieces, the words asked at typing pace', async () => {
+    const { client, threadId } = await openEchoThread(harness);
+    const guide = `${'What Boite tells a new session. '.repeat(125)}${REQUEST_MARK}`, asked = 'the words asked, sixteen characters at a time';
+    const pieces: string[] = [];
+    const restore = setDriver('echo', { ...echoDriver, startTurn: ctx => echoDriver.startTurn({
+      ...ctx, prompt: guide + asked, emit: { ...ctx.emit, delta(messageId, partIndex, text) { pieces.push(text); ctx.emit.delta(messageId, partIndex, text); } },
+    }) });
+    try {
+      const { finished } = await startTurn(client, threadId, asked);
+      expect((await finished).status).toBe('done');
+    } finally { restore(); }
+    expect(pieces.join('')).toBe(guide + asked);
+    const typed = pieces.slice(-Math.ceil(asked.length / 16));
+    expect(typed.join('')).toBe(asked);
+    expect(typed.every(piece => piece.length <= 16)).toBe(true);
+    // 4,000 characters of guide were 250 pieces, each a wait that a busy runner stretches.
+    expect(pieces.length - typed.length).toBeLessThan(10);
   });
 
   test('a think directive streams a thinking part in two deltas before the text', async () => {

@@ -132,7 +132,7 @@ mod tests {
     fn record(key: &Key, revision: u64, text: &str) -> Record {
         let input = Input { text: text.into(), ..Input::default() };
         let value = Value { input, draft: None, choice: None, more: Default::default() };
-        Record { key: key.clone(), revision, updated_at: Time(0), value: Some(value) }
+        Record { key: key.clone(), revision, updated_at: Time(0), value: Some(value), private_mode: None }
     }
 
     #[test]

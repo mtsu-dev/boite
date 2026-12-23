@@ -16,9 +16,7 @@ use super::{
 };
 use crate::{
     accounts::{set_status, signed_out},
-    agent,
-    artifacts::answers,
-    asks, background, bounds, browser, checkpoints, desktop, drafts,
+    agent, asks, background, bounds, browser, checkpoints, desktop, drafts,
     error::Result,
     gateway, goals, letters,
     logs::story,
@@ -195,10 +193,6 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         let id = turn.id;
         // It is noted already when its agent said the end itself.
         tx.then(move |app| drop(tokio::spawn(checkpoints::after(app, id))));
-        // A child's answer is read by its parent, which has no use for its pictures.
-        if status == TurnStatus::Done && !team::is_child(tx, &tx.get(thread)?)? {
-            tx.then(move |app| answers::ended(app, id));
-        }
     }
     let waited = match turn.started_at {
         Some(_) => tx.edit(thread, |thread: &mut Thread| clock::stand(thread, false, now))?.waited,

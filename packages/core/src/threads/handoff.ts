@@ -491,10 +491,12 @@ export class RestartHandoff {
   continuation(turn: Turn, lead: string = RESUME_TEXT.handoff.prompt, options?: { includeSystemOpening: boolean }): TurnInput {
     const journal = this.#core.journal;
     const { opening, requests, resumeSourceTurnId, requestTurnId, attachmentMessages } = this.#request(turn, options?.includeSystemOpening === true);
-    const previous = opening?.parts.find(part => part.type === 'text')?.text;
+    const first = opening?.parts.find(part => part.type === 'text');
+    const previous = first?.text;
     const kept = previous?.includes(REQUEST_START) && previous.endsWith(REQUEST_END)
       ? previous.slice(previous.indexOf(REQUEST_START) + REQUEST_START.length, -REQUEST_END.length)
-      : previous;
+      // A resume that quotes no request opens on a note of Boite's, unless its agent scheduled that wake.
+      : turn.execution?.operation === 'resume' && first?.displayText !== RESUME_TEXT.wake.label ? undefined : previous;
     // Unlike old history, the active request must keep every requirement and
     // in-turn correction. The source is already stored without attachment blobs.
     const text = [kept, ...requests.map(message => message.parts.map(part =>
@@ -580,7 +582,9 @@ export class RestartHandoff {
    * work across a handoff (`Delegation.resumeAfterRestart`,
    * `Workflows.resumeAfterRestart`) and
    * pause after a crash. Carry a child's queued-input outcome only so the
-   * composer can recover it. A compaction or coordination wake stays behind.
+   * composer can recover it. A conversation's running turn goes on whoever
+   * opened it: a letter, a child's result or a routine's news is never sent
+   * twice. A compaction or a cache ping stays behind.
    */
   #handoffMode(turnId: TurnId, threadId: ThreadId, was: Entry['was']): 'resume' | 'composer' | null {
     const turn = this.#core.journal.getTurn(turnId);
@@ -600,7 +604,10 @@ export class RestartHandoff {
       if (was === 'running') return 'composer';
       return admittedComposerTurn(this.#core, threadId, turnId) ? 'resume' : null;
     }
-    return operation === undefined || operation === 'resume' || (was === 'running' && operation === 'background') ? 'resume' : null;
+    if (operation === undefined || operation === 'resume') return 'resume';
+    if (was === 'queued' || operation === 'compact' || operation === 'keepalive') return null;
+    // A child whose parent is on another machine: delegation goes on with what that parent asked (`carryChildTurn`).
+    return operation !== 'background' && this.#core.delegation.remote.parentOf(threadId) ? null : 'resume';
   }
 
   #stopWhenBetweenTools(turnId: TurnId, threadId: ThreadId): void {

@@ -1,5 +1,6 @@
 //! The lines that tell how things went, for whoever reads the log as a timeline. Each has a name that stays, for
-//! `boite logs` and the reports sort by it. What goes wrong elsewhere is said with [`log!`](crate::error::log).
+//! `boite logs` and the reports sort by it. What goes wrong elsewhere is said with [`log!`](crate::error::log), which
+//! the owner's clients hear of. Of these they only hear what [`news`] says, and that a turn failed.
 //!
 //! They hold no word of a person or an agent, and of a refusal only what the client was told.
 
@@ -71,12 +72,13 @@ struct Said<'a> {
     turn: Option<TurnId>,
     took: Option<Duration>,
     data: Value,
+    is_news: bool,
 }
 
 impl Said<'_> {
     fn new<'a>(level: Level, source: &'a str, event: &'a str, message: String) -> Said<'a> {
         let (at, name) = (Time::now(), (source, event));
-        Said { level, name, message, at, thread: None, turn: None, took: None, data: Value::Null }
+        Said { level, name, message, at, thread: None, turn: None, took: None, data: Value::Null, is_news: false }
     }
 
     fn of(self, turn: &Turn) -> Self {
@@ -88,7 +90,7 @@ impl Said<'_> {
     }
 
     fn write(self) {
-        let Self { level, name: (source, event), message, at, thread, turn, took, data } = self;
+        let Self { level, name: (source, event), message, at, thread, turn, took, data, is_news } = self;
         // A fact that nobody knows is left out.
         let known = |data: Map<String, Value>| data.into_iter().filter(|(_, value)| !value.is_null()).collect();
         let line = Line {
@@ -102,7 +104,7 @@ impl Said<'_> {
             duration_ms: took.map(|took| took.as_millis() as f64),
             data: if let Value::Object(data) = data { Some(known(data)) } else { None },
         };
-        keep(Origin::Core, line);
+        keep(Origin::Core, line, is_news);
     }
 }
 
@@ -197,7 +199,8 @@ pub fn finished(turn: &Turn) {
     if turn.status == TurnStatus::Error {
         let why = turn.error.as_deref().unwrap_or("unknown error");
         let message = format!("turn {} failed: {why}", turn.id);
-        Said::new(Level::Error, &run.provider_id, "turn.failed", message).of(turn).write();
+        let said = Said::new(Level::Error, &run.provider_id, "turn.failed", message).of(turn);
+        Said { is_news: true, ..said }.write();
     }
 }
 
@@ -318,6 +321,12 @@ pub fn told(level: Level, source: &str, event: &str, message: String, data: Valu
 /// The same, about a conversation.
 pub fn about(thread: ThreadId, level: Level, (source, event): (&str, &str), message: String, data: Value) {
     Said { thread: Some(thread), ..Said::new(level, source, event, message) }.with(data).write();
+}
+
+/// The same, which the owner's clients hear of.
+pub fn news(thread: ThreadId, level: Level, (source, event): (&str, &str), message: String, data: Value) {
+    let said = Said::new(level, source, event, message).with(data);
+    Said { thread: Some(thread), is_news: true, ..said }.write();
 }
 
 /// The same, about a turn.

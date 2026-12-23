@@ -184,7 +184,7 @@ export class Worktrees {
   async #reattach(threadId: ThreadId, project: Project, branch: string, path: string, preparation?: WorktreePreparation): Promise<PlacedWorktree | null> {
     preparation?.assertActive();
     const listed = await withRegistration(project.path, async remaining => {
-      const git = (args: string[]) => this.git(threadId, project.path, args, remaining);
+      const git = (args: string[], indexFile?: string) => this.git(threadId, project.path, args, remaining, undefined, indexFile);
       await restoreInterruptedCheckout(this.#core, project, path, branch, git);
       return git(['worktree', 'list', '--porcelain', '-z']);
     }, { timeoutMs: preparation?.timeoutMs, assertActive: preparation?.assertActive });

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { TOOL_OUTPUT_PREVIEW_CHARS, previewToolOutputs, type Message, type MessagePart } from '@boite/contracts';
+import { TOOL_OUTPUT_PREVIEW_CHARS, previewToolOutputs, previewToolPart, type Message, type MessagePart, type ToolDocument } from '@boite/contracts';
 import { Journal } from '../src/journal.ts';
 import { SCHEMA_VERSION } from '../src/journal/schema.ts';
 import { BLOB_MIN_CHARS, moveInlineOutputs, moveInlineValues, previewDigests, recodePartBlobs } from '../src/journal/part-blobs.ts';
@@ -95,8 +95,8 @@ test('a row written before part_blobs moves its large values out once, and reads
   journal.putMessage({ id: 'new', threadId: 'thr_a', turnId: 'trn_a', role: 'assistant', parts: [read(2)], state: 'complete', createdAt: 1 });
   const newBlobs = blobRows();
   const isOpen = () => false;
-  // A message still streaming waits for a later pass.
-  expect(await moveInlineValues(journal.db, 0, () => true)).toBe(-1);
+  // A message still streaming is passed over.
+  expect(await moveInlineValues(journal.db, 0, () => true)).toBe(journal.messageRowid('thr_a', 'old')!);
   expect(journal.db.query("SELECT parts FROM messages WHERE id = 'old'").get()).toEqual({ parts: JSON.stringify(old) });
 
   const first = (await moveInlineValues(journal.db, 0, isOpen))!;
@@ -257,4 +257,112 @@ test('a value UTF-8 cannot hold as it is stays inline, written or moved, and rea
   await moveInlineOutputs(journal.db, 0, 1024 * 1024, () => false);
   expect(codecs()).toEqual([]);
   for (const id of ['msg_a', 'old']) expect(journal.getMessage(id)?.parts).toEqual([output]);
+});
+
+const picture = (n: number, chars = BLOB_MIN_CHARS * 2): Extract<ToolDocument, { kind: 'image' }> => ({ kind: 'image', mimeType: 'image/png', data: `${n}${'iVBORw0KGgo'.repeat(Math.ceil(chars / 11))}`.slice(0, chars), alt: `shot ${n}` });
+const shown = (n: number, ...documents: ToolDocument[]): Extract<MessagePart, { type: 'tool' }> =>
+  ({ type: 'tool', toolId: `shot-${n}`, name: 'Read', input: { file_path: `${n}.png` }, output: 'shown', status: 'done', documents });
+const diff: ToolDocument = { kind: 'diff', path: 'a.ts', oldText: 'one\n', newText: 'two\n' };
+
+test('the pictures of a tool result leave the message row, each written once, and every read gives them back', () => {
+  journal.putMessage({ id: 'msg_a', threadId: 'thr_a', turnId: 'trn_a', role: 'assistant', parts: [], state: 'streaming', createdAt: 1 });
+  const parts = [shown(0, picture(0), diff, picture(1)), shown(1, picture(2)), shown(2, picture(3, 100), diff)];
+  parts.forEach((part, index) => journal.setMessagePart('msg_a', index, part));
+  journal.persistMessages();
+  const first = blobRows();
+  expect(first).toHaveLength(3);
+  journal.setMessageState('msg_a', 'complete');
+  // The row keeps the diff, which raw readers use, and the small picture.
+  expect(rowBytes('msg_a')).toBeLessThan(3_000);
+  expect(JSON.parse((journal.db.query("SELECT parts FROM messages WHERE id = 'msg_a'").get() as { parts: string }).parts)[0].documents[1]).toEqual(diff);
+  expect(blobRows()).toEqual(first);
+
+  expect(journal.getMessage('msg_a')!.parts).toEqual(parts);
+  expect(journal.listMessages('thr_a')[0]!.parts).toEqual(parts);
+  expect(journal.listMessagePage('thr_a', { limit: 10, toolPreviews: true }).messages[0]!.parts).toEqual(parts);
+  expect(journal.messagePart('msg_a', part => part.type === 'tool' && part.toolId === 'shot-0')?.part).toEqual(parts[0]);
+  journal.copyMessage('msg_a', { id: 'msg_b', threadId: 'thr_b', turnId: 'trn_b', state: 'complete' });
+  expect(journal.getMessage('msg_b')!.parts).toEqual(parts);
+
+  // One picture fewer drops its value and leaves the others in place.
+  journal.setMessagePart('msg_a', 0, shown(0, picture(0), diff));
+  expect(journal.getMessage('msg_a')!.parts[0]).toEqual(shown(0, picture(0), diff));
+  expect(blobRows().filter(row => (row as { messageId: string }).messageId === 'msg_a')).toEqual([first[0]!, first[2]!]);
+});
+
+test('a page for a client that defers documents never reads the pictures it leaves out', () => {
+  const parts = [shown(0, picture(0), diff, picture(1)), shown(1, picture(2, BLOB_MIN_CHARS)), { ...shown(2, picture(3), picture(4)), status: 'running' as const }];
+  journal.putMessage({ id: 'msg_a', threadId: 'thr_a', turnId: 'trn_a', role: 'assistant', parts, state: 'complete', createdAt: 1 });
+  const page = (compactToolParts: boolean) => journal.listMessagePage('thr_a', { limit: 10, toolPreviews: true, compactToolParts }).messages[0]!.parts;
+  const project = (list: MessagePart[]) => list.map(part => part.type === 'tool' ? previewToolPart(part, { inputs: true }) : part);
+  // What the client gets is what it got when the pictures were read, then left out.
+  expect(project(page(true))).toEqual(project(page(false)));
+  expect(page(true)[0]).toMatchObject({ documentsDeferred: true, documents: [{ kind: 'image', data: '', alt: 'shot 0' }, { kind: 'diff', path: 'a.ts', oldText: '' }, { data: '' }] });
+  expect(page(true).slice(1)).toEqual(parts.slice(1));
+  // A picture or a diff that changes under the same card still changes the resume proof.
+  const digest = previewDigests.get(page(true)[0]!);
+  expect(digest).toBeString();
+  journal.setMessagePart('msg_a', 0, shown(0, picture(9), diff, picture(1)));
+  expect(previewDigests.get(page(true)[0]!)).not.toBe(digest);
+  journal.setMessagePart('msg_a', 0, shown(0, picture(0), { ...diff, newText: 'six\n' }, picture(1)));
+  const last = page(true);
+  expect(previewDigests.get(last[0]!)).not.toBe(digest);
+  // Zstd that does not decompress: reading one of the pictures left out would throw.
+  journal.db.run("UPDATE part_blobs SET data = x'00', codec = 1 WHERE part_index = 0");
+  expect(() => page(false)).toThrow();
+  expect(page(true)).toEqual(last);
+});
+
+test('pictures an older core left beside the documents go back in their place', async () => {
+  const parts = [shown(0, picture(0), diff, picture(1)), { ...shown(1, picture(2)), output: 'a line\n'.repeat(1_000) }];
+  journal.putMessage({ id: 'msg_a', threadId: 'thr_a', turnId: 'trn_a', role: 'assistant', parts, state: 'complete', createdAt: 1 });
+  // An app that goes back a version reads each moved value as a field of the part, and writes the part again.
+  const row = () => JSON.parse((journal.db.query("SELECT parts FROM messages WHERE id = 'msg_a'").get() as { parts: string }).parts) as Record<string, unknown>[];
+  const [first, second] = row();
+  const { $blob: _, ...rest } = first!;
+  journal.db.query("UPDATE messages SET parts = ? WHERE id = 'msg_a'").run(JSON.stringify([
+    { ...rest, 'documents.0': picture(0).data, 'documents.2': picture(1).data },
+    { ...second, $blob: ['output'], 'documents.0': picture(2).data },
+  ]));
+  journal.db.run("DELETE FROM part_blobs WHERE field GLOB 'documents.*'");
+  expect(journal.getMessage('msg_a')!.parts).toEqual(parts);
+  expect(journal.messagePart('msg_a', part => part.type === 'tool' && part.toolId === 'shot-1')?.part).toEqual(parts[1]);
+  expect(journal.listMessagePage('thr_a', { limit: 10, toolPreviews: true }).messages[0]!.parts).toEqual(parts);
+  // The pass over old rows stores them as this core does.
+  expect(await moveInlineValues(journal.db, 0, () => false)).toBe(journal.messageRowid('thr_a', 'msg_a')!);
+  expect(row()).toEqual([first!, second!]);
+  expect(journal.getMessage('msg_a')!.parts).toEqual(parts);
+});
+
+test('a message that streams for hours holds up neither pass over the rows after it', async () => {
+  const insert = journal.db.query("INSERT INTO messages (id, thread_id, turn_id, role, parts, state, created_at) VALUES (?, 'thr_a', 'trn_a', 'assistant', ?, 'complete', 1)");
+  const small = { ...read(1), output: 'a line\n'.repeat(1_000) };
+  for (const id of ['open', 'after']) insert.run(id, JSON.stringify([read(0), small]));
+  const isOpen = (id: string) => id === 'open';
+  const last = journal.messageRowid('thr_a', 'after')!;
+  expect(await moveInlineOutputs(journal.db, 0, 1_000_000, isOpen)).toBe(last);
+  expect(await moveInlineOutputs(journal.db, last, 1_000_000, isOpen)).toBeNull();
+  expect(rowBytes('after')).toBeLessThan(1_000);
+  expect(rowBytes('open')).toBeGreaterThan(BLOB_MIN_CHARS);
+  insert.run('large', JSON.stringify([read(2)]));
+  expect(await moveInlineValues(journal.db, 0, isOpen)).toBe(journal.messageRowid('thr_a', 'open')!);
+  expect(await moveInlineValues(journal.db, last, isOpen)).toBe(journal.messageRowid('thr_a', 'large')!);
+  expect(rowBytes('large')).toBeLessThan(1_000);
+});
+
+test('the pictures of rows written before move out in the background, once, and read the same', async () => {
+  const insert = journal.db.query("INSERT INTO messages (id, thread_id, turn_id, role, parts, state, created_at) VALUES (?, 'thr_a', 'trn_a', 'assistant', ?, 'complete', 1)");
+  const old = [shown(0, picture(0), diff), shown(1, picture(1))];
+  insert.run('old', JSON.stringify(old));
+  insert.run('text', JSON.stringify([{ type: 'text', text: 'word '.repeat(BLOB_MIN_CHARS) }]));
+  expect(journal.getMessage('old')!.parts).toEqual(old);
+  const through = (await moveInlineValues(journal.db, 0, () => false))!;
+  expect(through).toBe(journal.messageRowid('thr_a', 'old')!);
+  expect(rowBytes('old')).toBeLessThan(2_000);
+  expect(journal.getMessage('old')!.parts).toEqual(old);
+  // A long answer without pictures is passed over, not written again.
+  const text = await moveInlineValues(journal.db, through, () => false);
+  expect(text).toBe(journal.messageRowid('thr_a', 'text')!);
+  expect(await moveInlineValues(journal.db, text!, () => false)).toBeNull();
+  expect(blobRows()).toHaveLength(2);
 });

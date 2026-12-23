@@ -81,6 +81,9 @@ pub struct Kept {
     /// The machine that is linked to it.
     via: String,
     admission: String,
+    /// What a finding here [closed](bar) of what is open to it there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    barred: Vec<String>,
 }
 
 /// How a contact is reached that this machine is not linked to.
@@ -130,8 +133,10 @@ impl Copied {
 }
 
 impl From<Kept> for Known {
-    fn from(Kept { copied, via, .. }: Kept) -> Self {
-        let Copied { core_id, name, min_tier, link, offers, capabilities, project_offers, grants, relations } = copied;
+    fn from(Kept { copied, via, barred, .. }: Kept) -> Self {
+        let Copied { core_id, name, min_tier, link, offers, capabilities, project_offers, mut grants, relations } =
+            copied;
+        grants.retain(|grant| !barred.contains(&grant.project_id));
         let grant = |Opened { project_id, read_threads }| Grant {
             project_id,
             read_threads,
@@ -227,7 +232,9 @@ pub fn take(tx: &mut Tx, via: &str, copies: Vec<Copied>, is_whole: bool) -> Resu
     });
     for copied in copies.into_iter().filter(|copied| !copied.is_nothing()) {
         let place = after.iter().position(|kept| is_of(kept, &copied));
-        let kept = Kept { copied, via: via.into(), admission: admission.clone() };
+        let mut barred = place.map(|place| after[place].barred.clone()).unwrap_or_default();
+        barred.retain(|project| !is_whole || copied.grants.iter().any(|grant| grant.project_id == *project));
+        let kept = Kept { copied, via: via.into(), admission: admission.clone(), barred };
         match place {
             Some(place) => after[place] = kept,
             None => after.push(kept),
@@ -249,6 +256,20 @@ fn put(tx: &mut Tx, before: &[Kept], after: &[Kept]) -> Result<()> {
         narrowed(tx, &old.copied, after.iter().find(is_same).map(|new| &new.copied))?;
     }
     Ok(())
+}
+
+/// Closes a project of this machine to a contact, whoever opened it. The machine that is linked to it still says that it
+/// is open, which counts again once its owner closed it there and opened it anew.
+pub fn bar(tx: &mut Tx, contact: &str, project: &str) -> Result<()> {
+    let before = all(tx)?;
+    let mut after = before.clone();
+    for kept in after.iter_mut().filter(|kept| kept.copied.core_id == contact) {
+        let is_open = kept.copied.grants.iter().any(|grant| grant.project_id == project);
+        if is_open && !kept.barred.iter().any(|barred| barred == project) {
+            kept.barred.push(project.into());
+        }
+    }
+    put(tx, &before, &after)
 }
 
 /// What waits for one that is there again goes now.
@@ -341,21 +362,23 @@ pub async fn asked(app: &'static App, from: Member, asked: relay::In) -> Result<
     contact.check("relay.contact")?;
     let is_letter = [Deliver::NAME, Stands::NAME].contains(&&*operation);
     let is_open = !contact.grants.is_empty() || is_letter && !contact.relations.is_empty();
-    let admission = app.write(|tx| {
-        take(tx, &from.card.core_id, vec![contact.clone()], false)?;
-        admission(tx, tx.app, &from.card.core_id)
+    let via = from.card.core_id;
+    // As a contact that is linked elsewhere, even when this machine has a link of its own to it. One that a finding here
+    // closed everything to finds nothing.
+    let known = app.write(|tx| {
+        take(tx, &via, vec![contact.clone()], false)?;
+        let is_it = |kept: &Kept| kept.via == via && kept.copied.core_id == contact.core_id;
+        Ok(all(tx)?.into_iter().find(is_it).map(Known::from))
     })?;
     if let Some(why) = why_off(app) {
         refuse!("{why}");
     }
-    if !is_open {
+    let Some(known) = known.filter(|_| is_open) else {
         refuse!("nothing of this machine is opened to that contact any more");
-    }
+    };
     if !RELAYED.contains(&&*operation) {
         refuse!("{operation}: a contact asks for that where it is linked");
     }
-    // It is asked for a contact that is linked elsewhere, even when this machine has a link of its own to it.
-    let known = Known::from(Kept { copied: contact, via: from.card.core_id, admission });
     operations::run(app, known, &operation, payload.get()).await
 }
 

@@ -264,7 +264,7 @@ export class WorktreeSweep {
       });
     }
     await assertCheckoutVacant(this.core, project, target.path);
-    const entry = await this.describe(project, target, wanted, await this.holders(project, listed));
+    const entry = await this.describe(project, target, wanted, []);
     if (force !== true && (entry.dirty || entry.unmerged)) {
       const reasons = [
         ...(entry.dirty ? ['This worktree has uncommitted changes.'] : []),
@@ -311,7 +311,7 @@ export class WorktreeSweep {
     }
     const retiring = options.retiring ?? [];
     await assertCheckoutVacant(this.core, project, target.path, retiring);
-    const entry = await this.describe(project, target, checked.key, await this.holders(project, listed));
+    const entry = await this.describe(project, target, checked.key, []);
     if (entry.missing) throw refused(`${path} is already gone`, { projectId: project.id, path });
     if (entry.dirty) throw refused('This worktree has uncommitted changes.', { projectId: project.id, path, dirty: true });
     const proof: BranchProof | null = merged !== null && checked.head === merged.sha ? merged : null;
@@ -439,7 +439,7 @@ export class WorktreeSweep {
    */
   async holders(project: Project, listed: readonly Listed[]): Promise<{ key: string; thread: ThreadSummary }[]> {
     const near = this.near(project, listed.map((worktree) => worktree.path));
-    const threads = this.core.threads.list({ includeArchived: true }).filter((thread) => thread.projectId === project.id || near(thread.cwd));
+    const threads = this.core.journal.listThreads().filter((thread) => thread.projectId === project.id || near(thread.cwd));
     return Promise.all(threads.map(async (thread) => ({ key: await realKey(thread.cwd), thread })));
   }
 
@@ -454,7 +454,7 @@ export class WorktreeSweep {
     };
   }
 
-  /** `applied` reads `WorktreeEntry.applied` for an unmerged head; false without it. */
+  /** `applied` reads `WorktreeEntry.applied` for an unmerged head; false without it. No `holders`: a removal, which asks who stands there itself. */
   async describe(project: Project, worktree: Listed, key: string, holders: { key: string; thread: ThreadSummary }[], applied?: (worktree: Listed) => Promise<boolean>): Promise<WorktreeEntry> {
     // A removal holds this checkout: no git may start in it, and it is about to be gone.
     const leaving = (): boolean => this.core.worktrees.reservations.holder(worktree.path) !== null;

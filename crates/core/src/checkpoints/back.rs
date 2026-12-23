@@ -1,6 +1,11 @@
 //! Taking the files of some turns back, all of them or none.
 
-use super::{Checkpoint, KEPT, after, changed, copies, heads::Head, repository_of, working};
+use super::{
+    Checkpoint, KEPT, after, changed, copies,
+    heads::{Brought, Head},
+    old::{self, Old},
+    repository_at, repository_of, working,
+};
 use crate::{
     App,
     error::{Error, Result, refuse},
@@ -39,7 +44,7 @@ pub async fn rewind(
         if inside {
             refuse!("There is no copy of the files from the middle of a turn.");
         }
-        take_back(app, Path::new(&thread.cwd), turns).await
+        take_back(app, thread, turns).await
     };
     match taken.await {
         Ok((undo, git)) => {
@@ -65,29 +70,36 @@ pub fn restored(undo: &Undo) -> Files {
 
 pub(super) type Taken = (Option<Undo>, Option<GitFiles>);
 
-async fn take_back(app: &'static App, folder: &Path, turns: &[TurnId]) -> Result<Taken> {
+async fn take_back(app: &'static App, thread: &Thread, turns: &[TurnId]) -> Result<Taken> {
+    let folder = Path::new(&thread.cwd);
     if !fs::try_exists(folder).await? {
         refuse!("The working directory {} is not there any more.", folder.display());
     }
+    let Some(last) = turns.last() else { return Ok((None, None)) };
     // One that was cut this very moment is still being noted.
-    if let Some(last) = turns.last() {
-        after(app, *last).await;
-    }
+    after(app, *last).await;
     let noted = app.read(|view| turns.iter().map(|turn| view.find::<Checkpoint>(*turn)).collect::<Result<Vec<_>>>())?;
-    let Some(noted) = noted.into_iter().collect::<Option<Vec<_>>>() else {
+    // Those of the Boite before this one come first, and have theirs elsewhere.
+    let older = &turns[..noted.iter().take_while(|noted| noted.is_none()).count()];
+    let noted = noted.into_iter().skip(older.len()).collect::<Option<Vec<_>>>();
+    let old = Old::read(old::folder(&app.dir, thread.id), folder, older).await?;
+    let (Some(mut noted), Some(old)) = (noted, old) else {
         if !matches!(Head::read(folder).await, Ok(Some(_))) {
             refuse_vast(folder, &copies(app))?;
         }
         refuse!("These turns have no copy of the files they started from: the last {KEPT} of a conversation keep one.");
     };
-    let Some(first) = noted.first() else { return Ok((None, None)) };
-    if first.root != folder {
-        refuse!("The conversation works in another folder since these turns.");
-    }
-    let repository = first.repository(app).await?;
+    let repository = match noted.first() {
+        Some(first) if first.root != folder => refuse!("The conversation works in another folder since these turns."),
+        Some(first) => first.repository(app).await?,
+        None => repository_at(app, folder, &Head::read(folder).await).await?,
+    };
     // Whatever begins to work here from now on waits for its own copy, so for this.
     let _alone = app.repositories.lock(repository.store.clone()).await;
     refuse_busy(app, &repository)?;
+    if let Some(turn) = older.last() {
+        noted.insert(0, old.checkpoint(&repository, thread.id, *turn).await?);
+    }
     taken_back(&repository, &noted).await
 }
 
@@ -107,10 +119,25 @@ fn refuse_busy(app: &'static App, repository: &Repository) -> Result<()> {
 
 /// Who changed a file in the turns that go.
 #[derive(Clone, Copy, PartialEq)]
-enum By {
+pub(super) enum By {
     Turn,
     Git,
     Both,
+}
+
+impl By {
+    pub fn of(brought: &Brought, name: &str) -> Self {
+        match () {
+            () if brought.mixed.contains(name) => Self::Both,
+            () if brought.alone.contains(name) => Self::Git,
+            () => Self::Turn,
+        }
+    }
+
+    /// Of a file that changed again.
+    pub fn and(self, other: Self) -> Self {
+        if self == other { self } else { Self::Both }
+    }
 }
 
 pub(super) async fn taken_back(repository: &Repository, noted: &[Checkpoint]) -> Result<Taken> {
@@ -132,17 +159,13 @@ pub(super) async fn taken_back(repository: &Repository, noted: &[Checkpoint]) ->
             }
         }
         for (name, change) in changed(repository, before, after).await? {
-            let by = match () {
-                () if brought.mixed.contains(&name) => By::Both,
-                () if brought.alone.contains(&name) => By::Git,
-                () => By::Turn,
-            };
+            let by = By::of(brought, &name);
             match files.entry(name) {
                 Entry::Vacant(new) => drop(new.insert((change, by))),
                 Entry::Occupied(mut known) => {
                     let (before, was_by) = known.get_mut();
                     *before = before.take().zip(change).map(|(before, change)| Change { to: change.to, ..before });
-                    *was_by = if *was_by == by { by } else { By::Both };
+                    *was_by = was_by.and(by);
                 }
             }
         }

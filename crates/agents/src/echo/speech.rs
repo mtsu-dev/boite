@@ -11,6 +11,9 @@ const PIECE: usize = 16;
 pub const PACE: Duration = Duration::from_millis(5);
 /// The pieces a text for a mochi has at most.
 const PIECES: usize = 100;
+/// What Boite says itself ahead of a request is long, and comes in larger pieces.
+const GUIDE: usize = 512;
+const REQUEST: &str = "User request:\n";
 
 /// The words it said in a turn. One can come in two pieces.
 #[derive(Default)]
@@ -30,7 +33,8 @@ impl Agent {
             return Ok(());
         }
         let few = if env::var_os(MOCHI).is_some() { text.chars().count().div_ceil(PIECES) } else { 0 };
-        for piece in pieces(text, few.max(PIECE)) {
+        let (guide, text) = text.split_at(text.find(REQUEST).map_or(0, |at| at + REQUEST.len()));
+        for piece in pieces(guide, GUIDE).chain(pieces(text, few.max(PIECE))) {
             self.tell(piece);
             self.pause(PACE)?;
         }

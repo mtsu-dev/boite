@@ -127,7 +127,7 @@ export class ThreadRecovery {
       })();
       const operation = turn.execution?.operation;
       if (previous === 'running' && thread && !thread.archived && !thread.parentThreadId
-        && operation !== 'compact' && operation !== 'coordination' && operation !== 'keepalive') {
+        && operation !== 'compact' && operation !== 'keepalive') {
         this.#core.threads.resumes.offer(turn, {
           kind: 'interrupted',
           detail: blocker ?? 'the core stopped unexpectedly',

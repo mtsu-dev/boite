@@ -204,7 +204,7 @@ impl Guard {
             let Some(process) = victim(agent, excess) else {
                 let why = "Over a memory limit, and its agent started nothing that could be ended".into();
                 let event = ("memory-guard", "memory.nothing-killable");
-                story::about(run.thread, Level::Warn, event, why, json!({ "limitMb": excess.bytes / MB }));
+                story::news(run.thread, Level::Warn, event, why, json!({ "limitMb": excess.bytes / MB }));
                 self.left_alone.insert(excess.child, now + LEFT_ALONE);
                 continue;
             };
@@ -244,7 +244,7 @@ impl Guard {
         if ended.times == REPEATED + 1 {
             let why = format!("{program} was stopped {REPEATED} times in a row and started again: it is left running");
             let event = ("memory-guard", "memory.left-running");
-            story::about(run.thread, Level::Warn, event, why, json!({ "exe": program, "pid": process.pid }));
+            story::news(run.thread, Level::Warn, event, why, json!({ "exe": program, "pid": process.pid }));
         }
         // It is said once, and counting on would end where it began.
         ended.times = REPEATED + 1;

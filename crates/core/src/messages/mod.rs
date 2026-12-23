@@ -21,7 +21,7 @@ pub use told::{expanded, handover, prompt, request};
 use crate::{
     attachments,
     error::{Error, Result},
-    letters,
+    letters, references,
     router::Routes,
     steps,
     store::{Db, Tx},
@@ -37,6 +37,7 @@ use api::{
 };
 use rusqlite::{Params, ToSql};
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<List>(|view, asked| pages::asked(view, &asked));
@@ -371,16 +372,35 @@ pub fn texts(db: &Db, turn: TurnId) -> Result<Vec<String>> {
     texts.filter(|text| !text.as_ref().is_ok_and(|text| text.trim().is_empty())).collect()
 }
 
-/// What a person sent, read back from the message at a place.
+/// What a person sent, read back from the message at a place, as its agent is told of it.
 pub fn said(db: &Db, message: i64) -> Result<(String, Vec<Attachment>)> {
+    let (texts, attachments) = sent_in(db, message)?;
+    Ok((texts.into_iter().map(|part| part.text).collect(), attachments))
+}
+
+/// The words of a person, and what these point at.
+pub type Written = (String, Vec<Value>);
+
+/// The same as the person wrote it.
+pub fn as_written(db: &Db, message: i64) -> Result<(Written, Vec<Attachment>)> {
+    let (texts, attachments) = sent_in(db, message)?;
+    let mut written = (String::new(), vec![]);
+    for (text, references) in texts.into_iter().map(references::written) {
+        written.0 += &text;
+        written.1.extend(references);
+    }
+    Ok((written, attachments))
+}
+
+fn sent_in(db: &Db, message: i64) -> Result<(Vec<Text>, Vec<Attachment>)> {
     let count = db.one::<i64>("SELECT count(*) FROM parts WHERE message = ?1", [message])?.unwrap_or_default();
-    let (mut said, mut attachments) = (String::new(), vec![]);
+    let (mut said, mut attachments) = (vec![], vec![]);
     for index in 0..count {
         let (kind, mime_type, data, name) = match read(db, "message = ?1 AND idx = ?2", (message, index))? {
             Part::Image(Image { mime_type, data, alt, .. }) => (Kind::Image, mime_type, data, alt),
             Part::File(File { mime_type, data, name, .. }) => (Kind::File, mime_type, data, name),
-            Part::Text(Text { text, .. }) => {
-                said += &text;
+            Part::Text(text) => {
+                said.push(text);
                 continue;
             }
             _ => continue,
@@ -392,28 +412,4 @@ pub fn said(db: &Db, message: i64) -> Result<(String, Vec<Attachment>)> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_is_added_to_a_turn_comes_after_what_began_it() {
-        let db = Db::empty();
-        let say = |turn: TurnId, role: &str, label: Option<&str>| {
-            let row = "INSERT INTO messages (data)
-                       VALUES (json_object('id', ?1, 'turnId', ?2, 'role', ?3)) RETURNING seq";
-            let message = db.one::<i64>(row, (MessageId::new(), turn, role)).unwrap().unwrap();
-            let part = "INSERT INTO parts (message, idx, head)
-                        VALUES (?1, 0, json_object('type', 'text', 'text', '', 'displayText', ?2)) RETURNING seq";
-            db.one::<i64>(part, (message, label)).unwrap();
-            message
-        };
-        let (asked, resumed) = (TurnId::new(), TurnId::new());
-        say(asked, "user", None);
-        say(resumed, "system", Some("Resumed after a crash"));
-        say(asked, "assistant", None);
-        let more =
-            [asked, resumed].map(|turn| vec![say(turn, "user", None), say(turn, "system", Some(letters::LABEL))]);
-        say(asked, "system", None);
-        assert_eq!([asked, resumed].map(|turn| added(&db, turn).unwrap()), more);
-    }
-}
+mod tests;

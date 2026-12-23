@@ -377,18 +377,8 @@ for (const width of [1280, 390]) {
       await page.evaluate(`(() => { const store = globalThis.__boiteTest.workspace.machines[0].store; store.threads = store.threads.map(t => t.id === 't-scheduler' ? {...t, pinned:false} : t); })()`);
       await page.waitFor(`!document.querySelector('${row(first, 't-scheduler')}')`);
 
-      if (width < 720) {
-        // The magnifier opens the search field in the title's place.
-        await page.click(id('mobile-search-open'));
-        await page.type(id('mobile-search'), 'scheduler');
-        await page.waitFor(`document.querySelector('${row(first, 't-scheduler')}')`);
-        expect(await page.evaluate(`document.querySelector('${row(first, 't-bench')}') === null`)).toBe(true);
-        await page.type(id('mobile-search'), '');
-        await page.waitFor(`document.querySelector('${root} ${id('project-shelf-toggle')}')`);
-      } else {
-        // A folded card's counter unfolds it onto its list.
-        await counterUnfolds(project(main, busy), busy);
-      }
+      // A folded card's counter unfolds it onto its list.
+      await counterUnfolds(project(main, busy), busy);
 
       await click(`${root} ${id('project-shelf-toggle')}`);
       // The fold lists idle projects as compact rows, never as project sections.

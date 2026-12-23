@@ -1,6 +1,7 @@
 //! What the words of somebody else are allowed to do here. Letting a contact in lets nobody use the tools of the owner:
 //! an agent that read a letter of one works on in its project, and gets no secret, no window and no browser of the
-//! owner before the owner says that what it read is fine.
+//! owner before the owner says that what it read is fine. The Operator never gets them, nor what it starts: contacts
+//! asked for what is done there.
 //!
 //! A letter waits for the owner unless the contact is trusted, the two conversations were put in touch, or the owner let
 //! that one in. An agent that has no tools at all reads it all the same, and nobody goes on in that conversation then.
@@ -14,13 +15,14 @@ use super::{
 use crate::{
     App,
     error::{Error, Result, log, refuse},
-    letters, protected,
+    letters, mochis, protected,
     store::{Db, Document, Tx},
     threads, turns,
 };
 use api::{
     DONE, Done, Json, ThreadId, Time,
     contacts::{DecideMailParams, HELD, HeldLetter},
+    is_false,
     letters::{Letter, LetterStatus, Origin},
     merge,
     threads::{PermissionMode, Thread, ThreadParams, Updated},
@@ -46,6 +48,9 @@ pub struct Read {
     /// Those it works for since it read a letter of an association, in a closed room. The owner does not end that.
     #[serde(default)]
     pub shared: Vec<Side>,
+    /// A contact asked for what it does. The owner does not end that either.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_for_one: bool,
 }
 
 impl Document for Read {
@@ -82,7 +87,7 @@ fn story(db: &Db, thread: ThreadId) -> Result<Vec<ThreadId>> {
 fn read_in(db: &Db, thread: ThreadId) -> Result<Read> {
     let mut all = Read::default();
     for id in story(db, thread)? {
-        let Read { any, from, shared: sides } = Read::of(db, id)?;
+        let Read { any, from, shared: sides, .. } = Read::of(db, id)?;
         all.any |= any;
         all.from.extend(from);
         for side in sides.into_iter().chain(shared::job_of(db, id)?) {
@@ -188,16 +193,27 @@ pub fn read(tx: &mut Tx, reader: &Thread, letters: &[Letter]) -> Result<()> {
     tell(tx, reader.id)
 }
 
+/// The agent of a conversation starts another one. What works for a contact starts what does too.
+pub fn started(tx: &mut Tx, by: ThreadId, id: ThreadId) -> Result<()> {
+    if !is_operator(tx, by)? && !Read::of(tx, by)?.is_for_one {
+        return Ok(());
+    }
+    Read { is_for_one: true, ..Read::of(tx, id)? }.put(tx, id)
+}
+
+fn is_operator(db: &Db, thread: ThreadId) -> Result<bool> {
+    Ok(mochis::operator(db)?.is_some_and(|mochi| mochi.thread() == thread))
+}
+
 /// What an agent may not call, because of what it read or for whom it works.
 pub fn refuse_tool(app: &'static App, thread: ThreadId, method: &str) -> Result<()> {
     let is_owners = method == "collaboration.unarchive" || TOOLS.iter().any(|of| method.starts_with(of));
     let (Read { from, shared: sides, .. }, holder) = app.read(|view| {
-        let read = read_in(view, thread)?;
-        let holder = if read.any && is_owners { Some(holder(view, thread)?) } else { None };
-        Ok((read, holder))
+        let holder = if is_owners { holder(view, thread)? } else { None };
+        Ok((read_in(view, thread)?, holder))
     })?;
-    if let Some((by, letter)) = holder {
-        log!("{thread}: contacts.tool-refused: {method}, for {by} read {letter}");
+    if let Some((by, why)) = holder {
+        log!("{thread}: contacts.tool-refused: {method}, for {by} {why}");
         refuse!(
             "{method}: this conversation is handling contact instructions; this tool is reserved for the owner's requests"
         );
@@ -210,16 +226,34 @@ pub fn refuse_tool(app: &'static App, thread: ThreadId, method: &str) -> Result<
     Ok(())
 }
 
-/// Whose letters hold the tools of a conversation: its own or one whose story it continues, and the last it read.
-fn holder(db: &Db, thread: ThreadId) -> Result<(ThreadId, String)> {
+/// Refuses, to whoever asks, what reaches the files of a conversation around its closed room.
+pub fn refuse_around(app: &'static App, thread: ThreadId) -> Result<()> {
+    let Read { from, shared: sides, .. } = app.read(|view| read_in(view, thread))?;
+    if from.is_empty() && sides.is_empty() {
+        return Ok(());
+    }
+    shared::strayed(app, thread)?;
+    refuse!("{SHUT}")
+}
+
+/// Which conversation keeps the tools of the owner from this one, itself or one whose story it continues, and why.
+fn holder(db: &Db, thread: ThreadId) -> Result<Option<(ThreadId, String)>> {
     let last = "SELECT id FROM letters WHERE reader = ?1 AND status IN ('delivered', 'uncertain')
                 AND data -> '$.contact' IS NOT NULL ORDER BY seq DESC LIMIT 1";
     for id in story(db, thread)? {
-        if Read::of(db, id)?.any {
-            return Ok((id, db.one(last, [id])?.unwrap_or_else(|| "a letter that is gone".into())));
+        let read = Read::of(db, id)?;
+        if is_operator(db, id)? {
+            return Ok(Some((id, "settles what contacts ask".into())));
+        }
+        if read.is_for_one {
+            return Ok(Some((id, "works for a contact".into())));
+        }
+        if read.any {
+            let letter: Option<String> = db.one(last, [id])?;
+            return Ok(Some((id, format!("read {}", letter.as_deref().unwrap_or("a letter that is gone")))));
         }
     }
-    Ok((thread, "no letter".into()))
+    Ok(None)
 }
 
 /// Its agent writes to those whose letters it read or whose work it does, and to nobody else.
@@ -246,11 +280,11 @@ pub fn trust(tx: &mut Tx, ThreadParams { thread_id: thread }: ThreadParams) -> R
     tx.get::<Thread>(thread)?;
     let story = story(tx, thread)?;
     for id in &story {
-        let Read { any, from, shared } = Read::of(tx, *id)?;
+        let Read { any, from, shared, is_for_one } = Read::of(tx, *id)?;
         if !any && from.is_empty() {
             continue;
         }
-        Read { shared, ..Read::default() }.put(tx, *id)?;
+        Read { shared, is_for_one, ..Read::default() }.put(tx, *id)?;
         for letter in waiting(tx, "reader = ?1", id.to_string())? {
             if from.contains(&letter.from.core_id) && !flags::holds(tx, &letter.id)? {
                 let_in(tx, &letter)?;

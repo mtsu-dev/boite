@@ -97,6 +97,12 @@ pub fn session(db: &Db, thread: &Thread, turn: Option<&Turn>) -> Result<Its> {
     })
 }
 
+/// The number of the session that an account a conversation has left has there, and its name.
+pub fn place(db: &Db, thread: ThreadId, account: AccountId) -> Result<Option<(u64, Option<String>)>> {
+    let saved = Left::of(db, thread)?.saved.remove(&account);
+    Ok(saved.map(|saved| (saved.generation, saved.session)))
+}
+
 impl Left {
     fn missed(&self, thread: &Thread) -> Option<Since> {
         let missed = self.missed.filter(|missed| missed.generation == thread.session_generation)?;

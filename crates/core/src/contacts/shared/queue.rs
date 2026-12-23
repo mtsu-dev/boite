@@ -39,9 +39,14 @@ pub fn said(kept: &Kept, method: &str, params: Value) -> Asked {
 
 /// The other side is to hear this, after all that it did not hear yet.
 pub fn add(tx: &mut Tx, kept: &Kept, asked: &Asked) -> Result<()> {
-    let sql = "INSERT INTO shared_queue (contact, data) VALUES (?1, ?2)";
-    tx.execute(sql, (&kept.contact, serde_json::to_string(asked)?))?;
+    put(tx, kept, asked)?;
     call(tx, &kept.contact)
+}
+
+/// The same, for when it is linked again by itself.
+pub fn put(tx: &mut Tx, kept: &Kept, asked: &Asked) -> Result<()> {
+    let sql = "INSERT INTO shared_queue (contact, data) VALUES (?1, ?2)";
+    tx.execute(sql, (&kept.contact, serde_json::to_string(asked)?)).map(drop)
 }
 
 /// What it may do here changed.
@@ -143,7 +148,8 @@ pub fn once(
     let sql = "SELECT hash, answer FROM shared_receipts WHERE actor = ?1 AND request = ?2";
     let done = tx.all(sql, (actor, &request), |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get(1)?)))?;
     match done.into_iter().next() {
-        Some((before, answer)) if before == hash => Ok(answer),
+        // Nobody knows what was asked of the Boite before this one, but that it was done.
+        Some((before, answer)) if before == hash || before.is_empty() => Ok(answer),
         Some(_) => Err(Error::Invalid("requestId: already used with different content".into())),
         None => {
             let answer = make(tx)?;
@@ -151,4 +157,9 @@ pub fn once(
             Ok(answer)
         }
     }
+}
+
+/// Something was done already as it was asked of the Boite before this one, whose hashes are of other words.
+pub fn remember(tx: &mut Tx, actor: &str, request: &str, answer: &str) -> Result<()> {
+    tx.execute("INSERT INTO shared_receipts VALUES (?1, ?2, x'', ?3)", (actor, request, answer)).map(drop)
 }

@@ -14,6 +14,12 @@ class MachineFilter {
   shown(machines: readonly { id: string }[]): string | null {
     return machines.some(machine => machine.id === this.id) ? this.id : null;
   }
+
+  /** The machines the thread list shows: the filter's, or every one. */
+  visible<T extends { id: string }>(machines: readonly T[]): readonly T[] {
+    const id = this.shown(machines);
+    return id === null ? machines : machines.filter(machine => machine.id === id);
+  }
 }
 
 export const machineFilter = new MachineFilter();
