@@ -42,7 +42,7 @@ const APART: Duration = Duration::from_millis(120);
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<browser::Stream, _>(streams::offer);
-    routes.call::<browser::Frame, _>(frame);
+    routes.call::<browser::Frame, _>(|ctx, asked| in_turn(frame(ctx, asked)));
     routes.call::<browser::Input, _>(|ctx, asked| in_turn(input(ctx, asked)));
     routes.call::<browser::Selection, _>(selection);
     routes.call::<browser::Watch, _>(stay);

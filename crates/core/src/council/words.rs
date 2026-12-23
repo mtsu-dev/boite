@@ -8,9 +8,6 @@ use serde_json::json;
 use std::collections::HashSet;
 
 /// What an agent is told of councils, when it can start one.
-pub const GUIDE: &str = "Council (several models answer one request alone and read-only, each with a score; code or \
-    anything else, with or without git): when the user says council, run boite delegate council \"<request>\" \
-    (--models, --effort, --role: boite help delegate). The answers return in one message.";
 /// What a member is told instead of what other agents are.
 pub const MEMBER: &str = "You sit on a Boite council, read-only. Each prompt is one full review, alone: you never \
     read the other members. Your final answer is collected automatically. Do not message the parent, start subagents, \

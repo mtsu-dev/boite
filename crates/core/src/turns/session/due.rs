@@ -3,7 +3,7 @@
 use super::agent::Agent;
 use crate::{background, error::Result, settings::settings, turns::ahead::GRACE};
 use api::threads::Thread;
-use std::{mem, time::Duration};
+use std::time::Duration;
 use tokio::time::Instant;
 
 /// How often the clients see the output of a call that runs, which a person watches rather than reads.
@@ -14,6 +14,10 @@ pub const PATIENCE: Duration = Duration::from_secs(10);
 const STOPS: Duration = Duration::from_secs(4);
 /// How long an agent that alone knows its conversation is kept for the next prompt, in minutes.
 const ONLY_COPY: u32 = 60;
+/// How long it has to say that it began. It waits a third of that for a server of tools that never answers.
+pub const BEGINS: Duration = Duration::from_secs(90);
+/// How long it has to tell of what it left running, once that ended.
+const LINGERS: Duration = background::GRACE;
 
 #[derive(Clone, Copy)]
 pub enum Due {
@@ -22,6 +26,8 @@ pub enum Due {
     Show,
     /// It worked, nobody asked for more, and it has been kept ready long enough.
     Close,
+    /// It never began.
+    GiveUp,
     /// It did not do as it was told.
     Kill,
 }
@@ -36,12 +42,11 @@ impl Agent {
         if self.closed {
             return Ok(());
         }
-        let is_left = !self.run.background.is_empty();
-        if mem::replace(&mut self.is_left, is_left) && !is_left && self.run.turn.is_none() {
-            self.wakes_by = Some(now + background::GRACE);
-        }
+        // One that sums up its conversation first has begun, however long that takes.
+        let begins = self.run.turn.is_some() && !self.codec.hears() && !self.run.is_compacting();
+        self.late_at = begins.then(|| self.late_at.unwrap_or(now + BEGINS));
         if self.run.turn.is_some() {
-            self.close_at = None;
+            (self.close_at, self.lingers) = (None, false);
             if self.run.interrupted {
                 self.kill_at.get_or_insert(if self.codec.hears() { now + STOPS } else { now });
             }
@@ -49,6 +54,8 @@ impl Agent {
             self.kill_at = None;
             let is_shown = self.app.ahead.lock().shows(self.run.thread);
             self.is_ahead = self.is_ahead || is_shown;
+            let is_left = !self.run.background.is_empty() || !self.run.jobs.is_empty();
+            self.lingers = self.lingers || is_left;
             if is_shown || is_left {
                 self.close_at = None;
             } else if self.close_at.is_none() {
@@ -61,16 +68,22 @@ impl Agent {
                     let warm = settings(view)?.warm_process_minutes.0;
                     Ok(if private { warm.max(ONLY_COPY) } else { warm })
                 })?;
+                let least =
+                    [(self.is_ahead, GRACE), (self.lingers, LINGERS)].map(|(is_it, least)| is_it.then_some(least));
                 let warm = Duration::from_secs(60 * u64::from(minutes));
-                let at = now + if self.is_ahead { warm.max(GRACE) } else { warm };
-                self.close_at = Some(self.wakes_by.map_or(at, |by| at.max(by)));
+                self.close_at = Some(now + warm.max(least.into_iter().flatten().max().unwrap_or_default()));
             }
         }
         Ok(())
     }
 
     pub fn next_due(&self) -> (Instant, Due) {
-        let dues = [(self.show_at, Due::Show), (self.close_at, Due::Close), (self.kill_at, Due::Kill)];
+        let dues = [
+            (self.show_at, Due::Show),
+            (self.close_at, Due::Close),
+            (self.late_at, Due::GiveUp),
+            (self.kill_at, Due::Kill),
+        ];
         let first = dues.into_iter().filter_map(|(at, due)| Some((at?, due))).min_by_key(|(at, _)| *at);
         first.unwrap_or((Instant::now() + Duration::from_secs(3600), Due::Nothing))
     }
@@ -88,6 +101,11 @@ impl Agent {
                 if self.run.turn.is_none() {
                     self.close();
                 }
+            }
+            Due::GiveUp => {
+                (self.late_at, self.is_late) = (None, true);
+                self.closed = true;
+                self.child.kill(Duration::ZERO);
             }
             Due::Kill => {
                 self.kill_at = None;

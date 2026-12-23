@@ -4,6 +4,7 @@
 use crate::{
     App, disk,
     error::{Result, log},
+    guide::Words,
     settings::{experiments, settings},
     store::Db,
     words::joined,
@@ -40,13 +41,10 @@ const OF_MOCHI: [(&str, &str); 5] = [
     ("boite-pr-guard", include_str!("skills/pr-guard.md")),
 ];
 
-const HEADING: &str = "Boite skills. Read the named SKILL.md before using one.";
 const LOGS: &str = "Boite itself failing (turn, window, phone)? `boite logs problems`";
 
 /// What the guide of an agent says of them, a line for each.
-pub fn told(app: &App, db: &Db, reader: Reader) -> Result<String> {
-    let settings = settings(db)?;
-    let heading = settings.boite_instructions.get("agent.skills").map_or(HEADING, |own| own.trim());
+pub fn told(app: &App, db: &Db, words: &Words, reader: Reader) -> Result<String> {
     let is_for = |name| match name {
         PROOF => reader == Reader::Thread,
         DESIGN => reader == Reader::Thread && experiments::has("design"),
@@ -54,7 +52,7 @@ pub fn told(app: &App, db: &Db, reader: Reader) -> Result<String> {
         _ => true,
     };
     let own = if reader == Reader::Mochi { &OF_MOCHI[..] } else { &[] };
-    let (mut lines, mut report) = (vec![Some(heading.to_string())], String::new());
+    let (mut lines, mut report) = (vec![Some(words.get("agent.skills").to_string())], String::new());
     for (name, text) in own.iter().chain(ALL.iter().filter(|(name, _)| is_for(name))) {
         let Some(path) = kept(&app.dir, name, text) else { continue };
         if *name == REPORT {
@@ -64,7 +62,7 @@ pub fn told(app: &App, db: &Db, reader: Reader) -> Result<String> {
             lines.push(Some(format!("{name}: {}\nFile: {path}", serde_json::from_str::<String>(said)?)));
         }
     }
-    lines.push(settings.agent_log_access.then(|| LOGS.to_string() + &report));
+    lines.push(settings(db)?.agent_log_access.then(|| LOGS.to_string() + &report));
     Ok(joined(lines, "\n"))
 }
 

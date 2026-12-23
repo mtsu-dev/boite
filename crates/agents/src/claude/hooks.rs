@@ -1,8 +1,74 @@
-//! What Claude Code says of the person's hooks.
+//! What Claude Code says of the person's hooks, and what it asks through [ours](OURS).
 
-use crate::{Event, hooks::ended};
-use api::hooks::{Outcome, Ran};
-use serde_json::Value;
+use super::{Claude, pictures};
+use crate::{
+    Event, Out,
+    hooks::ended,
+    read::{list, string, words},
+};
+use api::{
+    hooks::{Outcome, Ran},
+    threads::PermissionMode,
+};
+use serde_json::{Value, json};
+
+/// A hook that asks Boite rather than a command. The program runs it even where those of the person are off.
+pub(super) struct Hook {
+    event: &'static str,
+    /// The seconds that it waits for an answer.
+    timeout: u32,
+}
+
+/// It sums up its conversation, or it is about to end its answer.
+pub(super) const OURS: [Hook; 2] = [Hook { event: "PreCompact", timeout: 330 }, Hook { event: "Stop", timeout: 60 }];
+
+impl Hook {
+    pub(super) fn asked(&self) -> (String, Value) {
+        let ours = json!([{ "hookCallbackIds": [self.event], "timeout": self.timeout }]);
+        (self.event.into(), ours)
+    }
+}
+
+impl Claude {
+    /// It runs one of ours, and waits for the answer.
+    pub(super) fn hooked(&mut self, event: &str, input: &Value, out: &mut Out) -> Value {
+        match event {
+            // What a person wrote after `/compact` counts for more.
+            "PreCompact" if words(&input["custom_instructions"]).trim().is_empty() => {
+                self.focus.as_ref().map_or(json!({}), |focus| json!({ "systemMessage": focus }))
+            }
+            "Stop" => {
+                let jobs = list(&input["session_crons"]).filter(|job| !self.is_wake(job));
+                out.event(Event::Jobs(jobs.filter_map(|job| string(&job["prompt"])).collect()));
+                if self.misses_a_picture(input) {
+                    return json!({ "decision": "block", "reason": pictures::TOLD });
+                }
+                json!({})
+            }
+            _ => json!({}),
+        }
+    }
+
+    /// Whether the answer it is about to end shows one that nobody would see. It hears so once in a turn.
+    fn misses_a_picture(&mut self, input: &Value) -> bool {
+        let (Some(turn), Some(cwd)) = (&mut self.turn, &self.pictures_from) else { return false };
+        let is_missing = !(turn.interrupted || turn.missed_a_picture)
+            && self.mode != PermissionMode::Plan
+            && input["stop_hook_active"] != true
+            && pictures::is_outside(words(&input["last_assistant_message"]), cwd);
+        turn.missed_a_picture |= is_missing;
+        is_missing
+    }
+
+    /// Whether it is a call of `ScheduleWakeup`, for which the core has a timer. The program cuts its prompt when it is
+    /// long, and says how much is left out.
+    fn is_wake(&self, job: &Value) -> bool {
+        let prompt = words(&job["prompt"]);
+        let start = prompt.rsplit_once("\u{2026} [+").map_or(prompt, |(start, _)| start);
+        job["recurring"] != true
+            && self.wakes.iter().any(|wake| wake == prompt || (start != prompt && wake.starts_with(start)))
+    }
+}
 
 /// One has run. It refuses with the exit code 2, or in the JSON it writes, which can also stop the turn.
 pub(super) fn ran(line: &Value) -> Ran {

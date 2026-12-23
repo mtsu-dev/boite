@@ -77,6 +77,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     if archived {
         for id in all {
             team::left(tx, id)?;
+            asks::always::forget(tx, id)?;
             far::retire(tx, id)?;
             mochis::put_away(tx, id)?;
             contacts::left(tx, id)?;

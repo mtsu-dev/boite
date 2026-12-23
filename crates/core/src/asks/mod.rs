@@ -1,14 +1,16 @@
 //! What an agent waits for a person to say: permissions and questions.
 
+pub mod always;
 mod cards;
 mod given;
 pub mod own;
+pub mod root;
 
 pub use cards::{Draw, agreed, answer_alone, asked, draw, take_back, take_over};
 
 use crate::{
     agent,
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
     messages::{self, Place},
     mochis, push,
     router::Routes,
@@ -17,20 +19,21 @@ use crate::{
     team, threads, turns,
 };
 use agents::{About, Ask, Command, Reply};
+use always::Grant;
 use api::{
     DONE, Done, QuestionId, RequestId, ThreadId, TurnId,
     messages::{Decision, Part},
     panel::Surface,
-    permissions::{self, Permission, Requested, Resolved},
+    permissions::{self, Permission, Requested, Resolved, Scope},
     questions::{self, Answered, Asked, Page, Question, QuestionAnswer, QuestionOption},
-    threads::PermissionMode,
+    threads::{PermissionMode, Thread},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::HashMap;
-
-/// The tool of a command that asks for the rights of the machine's owner.
-const ROOT_COMMAND: &str = "RootCommand";
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 /// A request as the clients see it, and all it takes to answer the agent.
 #[derive(Serialize, Deserialize)]
@@ -41,6 +44,12 @@ struct Held<T> {
     ask: String,
     /// The part of the conversation that shows it.
     place: Place,
+    /// The file that a call reaches.
+    #[serde(default)]
+    path: Option<PathBuf>,
+    /// The system asks, for a [command](root) that an agent wants run as root. No agent can say so.
+    #[serde(default)]
+    is_root: bool,
 }
 
 impl Row for Held<Permission> {
@@ -67,8 +76,18 @@ pub fn routes(routes: &mut Routes) {
     routes.read::<permissions::List>(|view, asked| permissions(view, asked.thread_id));
     routes.read::<questions::List>(|view, asked| questions(view, asked.thread_id));
     routes.write::<permissions::Answer>(|tx, given| {
+        if given.always && given.decision == Decision::Deny {
+            return Err(Error::Invalid("always goes with allow: a deny is never remembered".into()));
+        }
         let held = tx.get::<Held<Permission>>(given.request_id)?;
-        grant(tx, &held, given.decision, given.always)?;
+        if given.always && held.is_root {
+            return Err(Error::Invalid("a root command is allowed once: always is refused for it".into()));
+        }
+        let rule = if given.always { Some(rule(&held.asked, given.scope)?) } else { None };
+        grant(tx, &held, given.decision)?;
+        if let Some(rule) = rule {
+            for_good(tx, held.asked.thread_id, rule)?;
+        }
         threads::count_asks(tx, held.asked.thread_id)?;
         Ok(DONE)
     });
@@ -128,33 +147,37 @@ pub fn open(
     let is_refused = team::is_unattended(tx, thread_id)?;
     let finished_at = is_refused.then_some(now);
     let (part, reply) = match about {
-        About::Permission { tool: tool_name, input, description } => {
-            let id = RequestId::new();
+        About::Permission { tool: tool_name, input, description, path } => {
+            let thread = tx.get::<Thread>(thread_id)?;
+            let path = path.filter(|path| !path.trim().is_empty()).map(|path| Path::new(&thread.cwd).join(path));
+            let (id, folder) = (RequestId::new(), path.as_deref().and_then(always::offered));
+            let asked = Permission { id, thread_id, turn_id, tool_name, input, description, created_at: now, folder };
+            let is_allowed = !is_refused && always::covers(tx, &thread, &asked, path.as_deref())?;
+            let decision = if is_allowed { Some(Decision::Allow) } else { is_refused.then_some(Decision::Deny) };
             let part = Part::Permission {
                 request_id: id,
-                tool_name: tool_name.clone(),
-                decision: is_refused.then_some(Decision::Deny),
+                tool_name: asked.tool_name.clone(),
+                decision,
                 unanswered: is_refused.then_some(true),
                 started_at: Some(now),
-                finished_at,
+                finished_at: decision.map(|_| now),
             };
-            if !is_refused {
-                let asked = Permission { id, thread_id, turn_id, tool_name, input, description, created_at: now };
-                request(tx, Held { asked, ask: ask.clone(), place })?;
+            if decision.is_none() {
+                request(tx, Held { asked, ask: ask.clone(), place, path, is_root: false })?;
             }
-            (part, Reply::Deny)
+            (part, decision.map(reply))
         }
         About::Question { text, options, allow_text, multiple } => {
             let card = Draw { text, options, allow_text, multiple, ..Draw::default() };
             let asked = card.question(thread_id, turn_id, now);
             let part = cards::part(&asked, Some(now), finished_at)?;
             if !is_refused {
-                raise(tx, Held { asked, ask: ask.clone(), place })?;
+                raise(tx, Held { asked, ask: ask.clone(), place, path: None, is_root: false })?;
             }
-            (part, Reply::Skipped)
+            (part, is_refused.then_some(Reply::Skipped))
         }
     };
-    if is_refused {
+    if let Some(reply) = reply {
         turns::tell(tx, thread_id, &Command::Answer { ask, reply })?;
     }
     Ok(part)
@@ -183,10 +206,51 @@ fn raise(tx: &mut Tx, held: Held<Question>) -> Result<()> {
     tx.put(&held)
 }
 
+fn reply(given: Decision) -> Reply {
+    match given {
+        Decision::Allow => Reply::Allow { always: false },
+        Decision::Deny => Reply::Deny,
+    }
+}
+
+/// Whoever asked is told, and the conversation shows it.
+fn grant(tx: &mut Tx, held: &Held<Permission>, given: Decision) -> Result<()> {
+    if held.is_root {
+        crate::root::answer(tx, &held.ask, given == Decision::Allow);
+    } else if !own::is_own(held) {
+        turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply: reply(given) })?;
+    }
+    decide(tx, held, given, false)
+}
+
+fn rule(asked: &Permission, scope: Option<Scope>) -> Result<Grant> {
+    let folder = asked.folder.as_deref().filter(|_| scope == Some(Scope::Folder));
+    if scope == Some(Scope::Folder) && folder.is_none() {
+        let told = format!("scope 'folder' needs a request with a folder: request {} has no folder field", asked.id);
+        return Err(Error::Invalid(told));
+    }
+    Ok(Grant::of(asked, folder))
+}
+
+/// From here on, and for what waits already.
+fn for_good(tx: &mut Tx, thread: ThreadId, rule: Grant) -> Result<()> {
+    for held in tx.rows::<Held<Permission>>("WHERE thread = ?1", [thread])? {
+        if !held.is_root && !own::is_own(&held) && rule.covers(&held.asked, held.path.as_deref()) {
+            grant(tx, &held, Decision::Allow)?;
+        }
+    }
+    let thread = tx.get::<Thread>(thread)?;
+    always::remember(tx, &thread, rule)
+}
+
 /// The agent no longer waits: for the request it calls `ask`, or for anything when its turn is over.
 pub fn withdraw(tx: &mut Tx, thread: ThreadId, ask: Option<&str>) -> Result<()> {
     let is_it = |held: &str| ask.is_none_or(|ask| ask == held);
-    for held in tx.rows::<Held<Permission>>("WHERE thread = ?1", [thread])?.iter().filter(|held| is_it(&held.ask)) {
+    let permissions = tx.rows::<Held<Permission>>("WHERE thread = ?1", [thread])?;
+    for held in permissions.iter().filter(|held| ask.is_none() || !held.is_root && is_it(&held.ask)) {
+        if held.is_root {
+            crate::root::answer(tx, &held.ask, false);
+        }
         decide(tx, held, Decision::Deny, true)?;
     }
     // A question nobody waits for stays open after the turn.
@@ -195,18 +259,6 @@ pub fn withdraw(tx: &mut Tx, thread: ThreadId, ask: Option<&str>) -> Result<()> 
         settle(tx, held, None)?;
     }
     Ok(())
-}
-
-/// The agent is told, and the conversation shows it.
-fn grant(tx: &mut Tx, held: &Held<Permission>, given: Decision, always: bool) -> Result<()> {
-    let reply = match given {
-        Decision::Allow => Reply::Allow { always },
-        Decision::Deny => Reply::Deny,
-    };
-    if !own::is_own(held) {
-        turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply })?;
-    }
-    decide(tx, held, given, false)
 }
 
 /// A conversation has another mode: what waits for a permission that this mode gives or refuses by itself no longer does.
@@ -218,8 +270,8 @@ pub fn settle_by_mode(tx: &mut Tx, thread: ThreadId, mode: PermissionMode) -> Re
         PermissionMode::Default | PermissionMode::AcceptEdits => return Ok(()),
     };
     let waiting = tx.rows::<Held<Permission>>("WHERE thread = ?1", [thread])?;
-    for held in waiting.iter().filter(|held| held.asked.tool_name != ROOT_COMMAND && !own::is_own(held)) {
-        grant(tx, held, given, false)?;
+    for held in waiting.iter().filter(|held| !held.is_root && !own::is_own(held)) {
+        grant(tx, held, given)?;
     }
     threads::count_asks(tx, thread)
 }

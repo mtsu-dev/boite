@@ -68,8 +68,10 @@ impl Own {
             };
             let place = messages::card(tx, thread_id, turn.id, part)?;
             let description = Some(about.into());
-            let asked = Permission { id, thread_id, turn_id: turn.id, tool_name, input, description, created_at: now };
-            request(tx, Held { asked, ask: format!("{MARK}{id}"), place })?;
+            let turn_id = turn.id;
+            let asked =
+                Permission { id, thread_id, turn_id, tool_name, input, description, created_at: now, folder: None };
+            request(tx, Held { asked, ask: format!("{MARK}{id}"), place, path: None, is_root: false })?;
             threads::count_asks(tx, thread_id)?;
             app.approvals.lock().insert(id, tell);
             Ok(true)
