@@ -2,7 +2,7 @@
 //! command that destroys something, or is written to turn an agent away from its owner waits until the owner says so.
 //! What is looked for is a list: no model reads the letter.
 
-use super::{find, operator, own_face, relations};
+use super::{find, follow::Way, operator, own_face, relations};
 use crate::{
     error::{Error, Result, refuse},
     letters,
@@ -293,6 +293,15 @@ pub fn cut(tx: &mut Tx, contact: &str, relation: Option<&str>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The contact is reached at another machine.
+pub fn follow(tx: &mut Tx, way: &Way) -> Result<()> {
+    let mut flags = all(tx)?;
+    for flag in flags.iter_mut().filter(|flag| flag.core_id == way.from) {
+        (flag.core_id, flag.contact) = (way.to.into(), way.name.into());
+    }
+    keep(tx, flags)
 }
 
 #[cfg(test)]

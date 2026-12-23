@@ -10,8 +10,10 @@ mod lend;
 mod letters;
 mod machines;
 mod mailboxes;
+mod moves;
 mod network;
 mod operator;
+mod parted;
 mod relay;
 mod settled;
 mod shared;
@@ -97,8 +99,12 @@ impl Person {
 
     /// One whose Boite did not change yet, where it is installed.
     async fn shipped(name: &str) -> Option<Self> {
+        Self::shipped_with(name, NEAR).await
+    }
+
+    async fn shipped_with(name: &str, status: &str) -> Option<Self> {
         let folder = Folder::new();
-        let env = tailnet(&folder, name, NEAR);
+        let env = tailnet(&folder, name, status);
         let core = Core::shipped_with(&folder, env.clone()).await?;
         Some(Self { folder, core, is_shipped: true, env })
     }

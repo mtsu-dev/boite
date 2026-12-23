@@ -56,7 +56,7 @@ pub enum Card {
 }
 
 impl Card {
-    fn request(&self) -> Option<&str> {
+    pub fn request(&self) -> Option<&str> {
         match self {
             Self::Share { request_id, .. } | Self::Owner { request_id } => Some(request_id),
             Self::Chat { .. } => None,
@@ -139,6 +139,18 @@ pub fn withdraw(tx: &mut Tx, request: &str) -> Result<()> {
 /// more.
 pub fn withdraw_plan(tx: &mut Tx, request: &str) -> Result<()> {
     close(tx, |card| matches!(card, Card::Owner { request_id } if request_id == request))
+}
+
+/// The chat with a contact goes to another machine: what a card asks the owner of it here is asked there. Gives the
+/// messages that those were about.
+pub fn part(tx: &mut Tx, contact: &str) -> Result<Vec<i64>> {
+    let about = |card: &Card| match card {
+        Card::Chat { work, starts: false } if work.core_id == contact => Some(work.mention),
+        _ => None,
+    };
+    let mentions = all(tx)?.values().filter_map(about).collect();
+    close(tx, |card| about(card).is_some())?;
+    Ok(mentions)
 }
 
 fn close(tx: &mut Tx, is_one: impl Fn(&Card) -> bool) -> Result<()> {

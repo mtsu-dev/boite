@@ -254,10 +254,13 @@ this one takes over from.
   the answers wait there until they are handed on (`route.rs`, `carry.rs`,
   `mailboxes.rs`).
 - The Operator of a group lives on the machine that has its mochis
-  (`contacts/machines/`). One that is elsewhere goes there, or is put away once
-  that machine has its own. The agents of the other machines ask through it, and
-  the machine that is linked to a contact asks it for them: a request is a row on
-  each of these machines, with what the others have yet to hear of it.
+  (`contacts/machines/`). One that is elsewhere goes there, and the contacts of
+  its machine go after it, with what they asked, what was asked of them and what
+  was decided in the chat (`handing.rs`, `handover.rs`). Where the home has its
+  own, the other one serves its contacts until the last of them went, and is put
+  away then. The agents of the other machines ask through it, and the machine
+  that is linked to a contact that could not go asks it for them: a request is a
+  row on each of these machines, with what the others have yet to hear of it.
 
 ## What goes to another machine
 

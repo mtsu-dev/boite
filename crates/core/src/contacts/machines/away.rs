@@ -1,11 +1,11 @@
 //! Putting away an [Operator] that the group does not use, for another machine has one. The one that the group uses is
 //! never put away: its owner begins it again. All is asked of the others first, and looked at once more as it goes.
 
-use super::{Hand, Handed, Said, Stand, ask, home, others, stand};
+use super::{Answer, Hand, Said, Stand, ask, home, others, stand};
 use crate::{
     App, Caller,
     contacts::{
-        list,
+        handing, list,
         operator::{self, Operator},
         requests::{Kept, all, keep},
     },
@@ -44,7 +44,7 @@ pub fn holds(tx: &Tx) -> Result<bool> {
 
 pub async fn has_one(app: &'static App, member: &Member) -> bool {
     let said = ask::<machines::ContactHand>(app, member, &Hand::Holds).await;
-    matches!(said, Ok(Said::So(Handed { bot: Some(true), .. })))
+    matches!(said, Ok(Said::So(Answer { bot: Some(true), .. })))
 }
 
 /// Its owner has no use for it. `seen` is how they read it last.
@@ -80,6 +80,7 @@ async fn go(Ctx { app, caller, client }: Ctx, mochi: MochiId, seen: Option<u64>,
         }
         Some(home) => {
             meet(app, &name, home, &before).await?;
+            handing::all(app).await;
             give_back(app, &before).await?;
             vec![home.clone()]
         }
@@ -104,7 +105,7 @@ async fn go(Ctx { app, caller, client }: Ctx, mochi: MochiId, seen: Option<u64>,
         }
         check_others(tx, app, &name)?;
         match &before.home {
-            Some(home) => check_served(tx, &name, home)?,
+            Some(home) => check_served(tx, app, &name, home)?,
             None => check_alone(tx, &name)?,
         }
         tx.put_document(home::AWAY, &Some(format!("{} {runner}", before.group)))?;
@@ -119,7 +120,7 @@ async fn meet(app: &'static App, name: &str, home: &str, before: &Stand) -> Resu
     };
     let host = &member.card.name;
     let why = match ask::<machines::ContactHand>(app, &member, &Hand::Bot).await {
-        Ok(Said::So(Handed { bot: Some(true), .. })) => return app.write(|tx| home::is_spare(tx, before)),
+        Ok(Said::So(Answer { bot: Some(true), .. })) => return app.write(|tx| home::is_spare(tx, before)),
         Ok(Said::So(_)) => {
             return stays(&format!("{host} holds no Contacts mochi yet; {name} moves there by itself"));
         }
@@ -143,7 +144,7 @@ async fn give_back(app: &'static App, before: &Stand) -> Result<()> {
         let member = others.iter().find(|other| other.card.core_id == one.shown.from.core_id)?;
         let hand = Hand::Reoffer { id: one.shown.id.clone() };
         let said = ask::<machines::ContactHand>(app, member, &hand).await;
-        matches!(said, Ok(Said::So(Handed { ok: Some(true), .. }))).then_some(&one.shown.id)
+        matches!(said, Ok(Said::So(Answer { ok: true, .. }))).then_some(&one.shown.id)
     }));
     let taken: Vec<_> = taken.await.into_iter().flatten().collect();
     if taken.is_empty() {
@@ -193,12 +194,16 @@ fn check_others(db: &Db, app: &App, name: &str) -> Result<()> {
 }
 
 /// Who is still here goes to the home first.
-fn check_served(db: &Db, name: &str, home: &str) -> Result<()> {
-    let contacts = names(db)?;
+fn check_served(db: &Db, app: &App, name: &str, home: &str) -> Result<()> {
+    let mut contacts = vec![];
+    for known in list(db)? {
+        let why = handing::why(db, app, &known.core_id)?;
+        contacts.push(why.map_or_else(|| known.name.clone(), |why| format!("{} ({why})", known.name)));
+    }
     if contacts.is_empty() {
         return Ok(());
     }
-    let host = group::member(db, home)?.card.name;
+    let (contacts, host) = (contacts.join(", "), group::member(db, home)?.card.name);
     stays(&format!("{name} still serves {contacts}, which did not move to {host} yet; it stays until they do"))
 }
 

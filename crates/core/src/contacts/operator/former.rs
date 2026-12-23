@@ -2,7 +2,10 @@
 
 use super::cards::{self, Cards};
 use crate::{
-    contacts::machines::{self, Withdrawn},
+    contacts::{
+        machines::{self, Withdrawn},
+        requests,
+    },
     error::Result,
     store::Tx,
 };
@@ -25,6 +28,14 @@ pub struct Done(i64, String, Option<String>, Option<String>, Option<String>);
 
 /// Once the messages are here. What is of one that did not come stays there with it.
 pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
+    // That Boite forgot what a yes had begun when it stopped, and brought plans here that nobody said yes to. Without a
+    // card, a plan is one that [starts](cards::resume): these do not.
+    let mut kept = requests::all(tx)?;
+    for one in &mut kept {
+        let has_card = former.cards.values().any(|card| card.request() == Some(&one.shown.id));
+        one.shown.plan = one.shown.plan.take().filter(|_| has_card);
+    }
+    tx.put_document(requests::DOCUMENT, &kept)?;
     cards::keep(tx, &former.cards)?;
     for seq in former.waiting {
         tx.execute("INSERT INTO contact_chat_wakes SELECT seq FROM contact_messages WHERE seq = ?1", [seq])?;

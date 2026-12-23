@@ -246,7 +246,7 @@ fn tell(tx: &mut Tx, thread: ThreadId, request: &str, event: Event) -> Result<()
     }
     let Some(to) = target(&before.state).cloned() else { return Ok(()) };
     match step {
-        Step::Send => tx.then(move |app| drop(tokio::spawn(send(app, now)))),
+        Step::Send => tx.then(move |app| drop(tokio::spawn(send(app, now, false)))),
         Step::Ask => group::call(tx, &to.core_id)?,
         // Its files alone make nothing there, and may be sent again.
         Step::Discard if before.mochi.is_some() => {}
@@ -267,8 +267,8 @@ fn scratch(app: &App, name: &str) -> PathBuf {
     app.dir.join("moves").join(token::hash(name))
 }
 
-/// Sends all of it, which makes nothing that anybody sees over there.
-async fn send(app: &'static App, now: Move) {
+/// Sends all of it, which makes nothing that anybody sees over there. Whoever looks on hears why it did not go.
+async fn send(app: &'static App, now: Move, looks_on: bool) {
     let folder = scratch(app, &now.request);
     let sent = match (target(&now.state), now.mochi) {
         (None, _) => return,
@@ -279,11 +279,13 @@ async fn send(app: &'static App, now: Move) {
         (Some(to), None) => sent::hand_over(app, now.thread, &now.request, to, &folder).await,
     };
     let _ = fs::remove_dir_all(&folder).await;
-    let Move { thread, request, .. } = now;
+    let (thread, request) = (now.thread, now.request);
     let told = app.write(|tx| {
         // What began here since then is not over there.
         let event = match sent.and_then(|()| settled(tx, thread)) {
             Ok(()) => Event::Held,
+            // The memory of a mochi may learn more once its last turn is over. It goes after that.
+            Err(_) if now.mochi.is_some() && !looks_on && at_work(tx, thread)?.is_some() => Event::Restarted,
             Err(error) => Event::Failed(error.problem().message),
         };
         tell(tx, thread, &request, event)

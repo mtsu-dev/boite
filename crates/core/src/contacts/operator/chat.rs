@@ -3,9 +3,9 @@
 //!
 //! Several that ask in a row wake it once, and one contact so often in an hour: the others wait here for the next time.
 
-use super::{Operator, living};
+use super::{Operator, cards, living};
 use crate::{
-    contacts::{Known, check, find, is_on, messages},
+    contacts::{Known, check, find, is_on, list, messages},
     error::Result,
     mochis::{self, Fact},
     store::{Db, Tx, View},
@@ -13,7 +13,7 @@ use crate::{
     token, words,
 };
 use api::{
-    Time,
+    MochiId, Time,
     contacts::{Chat, Direction, Message, Page, ReadChat, ReadChatParams, Reply, ReplyParams},
 };
 use serde_json::json;
@@ -62,8 +62,8 @@ fn wake(tx: &mut Tx, contact: &str) -> Result<()> {
     let waiting = tx.all(sql, [contact], |row| Ok((row.get(0)?, row.get(1)?)))?.pop();
     let Some((Some(first), Some(last))): Option<(Option<i64>, Option<i64>)> = waiting else { return Ok(()) };
     // One that it is to read yet takes these in, and still says where to read from.
-    let begins = format!("contact-chat-{contact}:{}:", known.added_at.0);
-    let before = mochis::untold(tx, operator.mochi, &begins)?.and_then(|key| key[begins.len()..].parse().ok());
+    let begins = begins(&known);
+    let before = untold(tx, operator, &begins)?.map(|(_, first)| first);
     if before.is_none() && !may_wake(tx, contact, operator)? {
         return Ok(());
     }
@@ -73,6 +73,40 @@ fn wake(tx: &mut Tx, contact: &str) -> Result<()> {
     let told = "DELETE FROM contact_chat_wakes
         WHERE seq IN (SELECT seq FROM contact_messages WHERE peer = ?1 AND seq <= ?2)";
     tx.execute(told, (contact, last)).map(drop)
+}
+
+/// How the events of the chat with a contact are called. The number of the first message comes after that.
+fn begins(known: &Known) -> String {
+    format!("contact-chat-{}:{}:", known.core_id, known.added_at.0)
+}
+
+/// What it is to read of a chat yet, and from which message on.
+fn untold(db: &Db, operator: Operator, begins: &str) -> Result<Option<(String, i64)>> {
+    let key = mochis::untold(db, operator.mochi, begins)?;
+    Ok(key.and_then(|key| Some((key[begins.len()..].parse().ok()?, key))).map(|(first, key)| (key, first)))
+}
+
+/// A chat goes to another machine, or this Operator does. What it was to read of it, or its owner to decide, is told
+/// where the chat is, by the numbers that the messages have there.
+pub fn part(tx: &mut Tx, known: &Known) -> Result<()> {
+    for mention in cards::part(tx, &known.core_id)? {
+        tx.execute("INSERT OR IGNORE INTO contact_chat_wakes (seq) VALUES (?1)", [mention])?;
+    }
+    let Some(operator) = living(tx)? else { return Ok(()) };
+    let Some((key, first)) = untold(tx, operator, &begins(known))? else { return Ok(()) };
+    mochis::untell(tx, operator.mochi, &key)?;
+    let sql = "INSERT OR IGNORE INTO contact_chat_wakes SELECT seq FROM contact_messages
+        WHERE peer = ?1 AND seq >= ?2 AND direction = 'in' AND chat = 'mention'
+        AND seq NOT IN (SELECT seq FROM contact_chat_work)";
+    tx.execute(sql, (&known.core_id, first)).map(drop)
+}
+
+/// The Operator goes to live on another machine.
+pub fn leaves(tx: &mut Tx, mochi: MochiId) -> Result<()> {
+    if living(tx)?.is_none_or(|operator| operator.mochi != mochi) {
+        return Ok(());
+    }
+    list(tx)?.iter().try_for_each(|known| part(tx, known))
 }
 
 /// Whether a contact wakes it once more in this hour, which counts then. If not, they are looked at again later.

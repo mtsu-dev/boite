@@ -3,7 +3,7 @@
 //! A message leaves with the first link there is, in order and one at a time. Once it left, it stays the same message
 //! until the other side has it, however often it is said again.
 
-use super::{Known, ask, check, find, operations, operator, tell};
+use super::{Known, ask, check, find, follow::Way, operations, operator, tell};
 use crate::{
     App,
     error::{Error, Result, refuse},
@@ -13,8 +13,8 @@ use crate::{
 use api::{
     DONE, Done,
     contacts::{
-        CancelParams, Chat, Fate, HistoryParams, LONGEST, Latest, Message, PENDING, Page, ReadParams, SayParams,
-        Status, Taken, UNREAD, Updated,
+        CancelParams, Chat, Direction, Fate, HistoryParams, LONGEST, Latest, Message, PENDING, Page, ReadParams,
+        SayParams, Status, Taken, UNREAD, Updated,
     },
 };
 use rusqlite::Params;
@@ -30,6 +30,24 @@ const SHOWN: &str = "SELECT json_object('seq', seq, 'id', id, 'direction', direc
 /// How long a message waits for a contact who has too many to read already: at first, and at most.
 const FULL: Duration = Duration::from_secs(30);
 const FULLEST: Duration = Duration::from_secs(300);
+
+/// How many go to another machine of the group at once.
+const AT_ONCE: usize = 5;
+
+/// A message as it goes to another machine of the group, with the contact.
+#[derive(Serialize, Deserialize)]
+pub struct Moved {
+    #[serde(flatten)]
+    message: Message,
+    #[serde(default)]
+    unread: u8,
+    /// What became of the work that it asked for.
+    #[serde(default, skip_serializing_if = "api::none")]
+    work: Option<operator::Worked>,
+    /// The Operator has yet to hear of it.
+    #[serde(default, skip_serializing_if = "api::is_false")]
+    wake: bool,
+}
 
 /// A message that the other side had no room for.
 #[derive(Clone, Copy)]
@@ -145,6 +163,76 @@ pub fn latest(db: &Db, id: &str) -> Result<Option<Latest>> {
 fn unread(db: &Db, id: &str) -> Result<u32> {
     let sql = "SELECT count(*) FROM contact_messages WHERE peer = ?1 AND unread";
     Ok(db.one(sql, [id])?.unwrap_or_default())
+}
+
+/// The contact is reached at another machine. What this machine had of that one stays, and what both have is one.
+pub fn follow(tx: &mut Tx, way: &Way) -> Result<()> {
+    tx.execute("UPDATE OR IGNORE contact_messages SET peer = ?2 WHERE peer = ?1", (way.from, way.to))?;
+    tx.execute("DELETE FROM contact_messages WHERE peer = ?1", [way.from]).map(drop)
+}
+
+/// The contact goes to another machine of the group. One that waits leaves with it, and cannot be taken back any more.
+/// Gives how all of them stand.
+pub fn part(tx: &mut Tx, peer: &str) -> Result<String> {
+    tx.execute("UPDATE contact_messages SET status = 'sending' WHERE peer = ?1 AND status = 'pending'", [peer])?;
+    all_stand(tx, peer)
+}
+
+pub fn all_stand(db: &Db, peer: &str) -> Result<String> {
+    let sql = "SELECT json_group_array(json_array(seq, status, unread, outcome, seq IN contact_chat_wakes))
+        FROM contact_messages LEFT JOIN contact_chat_work USING (seq) WHERE peer = ?1";
+    Ok(db.one(sql, [peer])?.unwrap_or_default())
+}
+
+/// The next ones to go, and the number of the last of them.
+pub fn batch(db: &Db, peer: &str, after: i64) -> Result<(Vec<Moved>, i64)> {
+    let messages = read_all(db, "AND seq > ?2 ORDER BY seq LIMIT ?3", (peer, after, AT_ONCE as i64))?;
+    let last = messages.last().map_or(after, |message| message.seq);
+    let unread = "SELECT seq FROM contact_messages WHERE peer = ?1 AND unread AND seq > ?2 AND seq <= ?3";
+    let unread: Vec<i64> = db.all(unread, (peer, after, last), |row| row.get(0))?;
+    let moved = |message: Message| -> Result<Moved> {
+        let work = operator::Worked::of(db, message.seq)?;
+        let wake = db.one::<i64>("SELECT 1 FROM contact_chat_wakes WHERE seq = ?1", [message.seq])?.is_some();
+        Ok(Moved { unread: unread.contains(&message.seq).into(), message, work, wake })
+    };
+    Ok((messages.into_iter().map(moved).collect::<Result<_>>()?, last))
+}
+
+/// Those of a contact that came from another machine of the group. One that is here already stays as it is.
+pub fn adopt(tx: &mut Tx, peer: &str, messages: Vec<Moved>) -> Result<()> {
+    if messages.is_empty() || messages.len() > AT_ONCE {
+        return Err(Error::Invalid(format!("hand.messages: expected 1 to {AT_ONCE} messages")));
+    }
+    let sql = "INSERT INTO contact_messages (peer, direction, id, text, at, status, unread, chat)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT DO NOTHING";
+    for Moved { message: Message { id, direction, text, at, status, chat, .. }, unread, work, wake } in messages {
+        if direction == Direction::In && status != Status::Delivered {
+            return Err(Error::Invalid("hand.messages: expected one that came to be delivered".into()));
+        }
+        let text = words::text("text", &text, LONGEST, true)?;
+        let word = |value: serde_json::Value| value.as_str().map(str::to_string);
+        let (direction, status) = (word(json!(direction)), word(json!(status)));
+        let is_unread = direction.as_deref() == Some("in") && unread == 1;
+        let chat = chat.and_then(|chat| word(json!(chat)));
+        let is_new = tx.execute(sql, (peer, &direction, name(&id)?, &text, at, status, is_unread, chat))? > 0;
+        if work.is_none() && !wake {
+            continue;
+        }
+        let mention = "SELECT seq FROM contact_messages
+            WHERE peer = ?1 AND direction = 'in' AND id = ?2 AND chat = 'mention' AND text = ?3";
+        let Some(seq) = tx.one(mention, (peer, &id, &text))?.filter(|_| direction.as_deref() == Some("in")) else {
+            return Err(Error::Invalid("hand.messages: expected a decision or wake for an incoming mention".into()));
+        };
+        match work {
+            Some(work) => work.take(tx, seq)?,
+            None if is_new => operator::mentioned(tx, peer, seq)?,
+            None => {}
+        }
+    }
+    tx.emit(&Updated {});
+    let peer = peer.to_string();
+    tx.then(move |app| tell::news(app, &peer));
+    Ok(())
 }
 
 pub fn say(tx: &mut Tx, SayParams { core_id: id, request_id, text, chat }: SayParams) -> Result<Message> {

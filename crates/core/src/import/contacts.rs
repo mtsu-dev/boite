@@ -52,6 +52,10 @@ impl Old {
                 coming: self.setting("contacts:bot-coming")?,
                 withdrawn: self.setting("contacts:withdrawn-asks")?,
             },
+            coming: self.each("contacts:incoming")?,
+            taken: self.each("contacts:handed")?,
+            called_off: self.each("contacts:hand-cancels")?,
+            receipts: self.each("contacts:move-receipts")?,
         };
         self.app.write(|tx| if is_new(tx, "contacts")? { contacts::take_over(tx, former) } else { Ok(()) })?;
         // In its own folder the key is where it was.

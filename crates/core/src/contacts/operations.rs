@@ -1,7 +1,7 @@
 //! All that a contact may ask of this machine, and this one of it. Nothing that the machines of one owner ask of each
 //! other is here: whoever asks is somebody else.
 
-use super::{Known, answers, mail, messages, relations, remote, shared, sync};
+use super::{Known, answers, follow, mail, messages, relations, remote, shared, sync};
 use crate::{
     App,
     error::{Error, Result},
@@ -49,6 +49,8 @@ operations! {
     Cancel = "contact.cancel", answers::Named => answers::Over, answers::cancelled;
     /// Two conversations are not in touch any more.
     Relation = "contact.relation", relations::Told => sync::Heard, relations::ended;
+    /// It is reached at another machine of its owner from now on.
+    Move = "contact.move", follow::Move => follow::Followed, follow::moved;
 
     /// About a project here and one there that belong together.
     Project = "contact.project", api::shared::Asked => Value, shared::hear;

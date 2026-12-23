@@ -1,11 +1,12 @@
 //! The contacts of the Boite before this one. They go on as they were, on both sides: nobody meets anybody again.
 
 use super::{
-    DOCUMENT, Known, SETTINGS, changed, copies, elsewhere, flags,
+    DOCUMENT, Known, SETTINGS, changed, copies, elsewhere, flags, follow,
     funnel::{self, Opened},
+    handing, handover,
     held::Read,
     invite::{self, Open},
-    mailboxes, operator, reach, relations, requests,
+    mailboxes, operator, reach, relations, requests, taken,
 };
 use crate::{
     error::Result,
@@ -41,6 +42,11 @@ pub struct Former {
     pub mailboxes: Vec<mailboxes::Mailbox>,
     pub answers: Vec<(End, Letter)>,
     pub operator: operator::Former,
+    /// Those that were on their way from one machine of the group to another, and those that came.
+    pub coming: Vec<handover::Coming>,
+    pub taken: Vec<taken::Taken>,
+    pub called_off: Vec<handing::CalledOff>,
+    pub receipts: Vec<follow::Receipt>,
 }
 
 /// What two owners wrote to each other: a row of theirs.
@@ -66,6 +72,10 @@ pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
     tx.put_document(elsewhere::DOCUMENT, &former.held)?;
     mailboxes::take_over(tx, &former.mailboxes, former.answers)?;
     operator::take_over(tx, former.operator)?;
+    tx.put_document(handover::COMING, &former.coming)?;
+    tx.put_document(taken::TAKEN, &former.taken)?;
+    tx.put_document(handing::CALLED_OFF, &former.called_off)?;
+    tx.put_document(follow::RECEIPTS, &former.receipts)?;
     copies::settle(tx)?;
     requests::late(tx)?;
     changed(tx);

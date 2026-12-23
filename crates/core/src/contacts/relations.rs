@@ -1,7 +1,7 @@
 //! Two conversations in touch: one here, one of a contact. Each writes to the other for as long as it lasts, whatever
 //! is opened. Nothing but letters goes between them, and whoever ends it tells the other side.
 
-use super::{Known, call, own_face, reach};
+use super::{Known, call, follow::Way, machines, offer::Touch, own_face, reach};
 use crate::{
     App,
     error::{Error, Result, refuse},
@@ -64,9 +64,8 @@ pub fn add(
         return Ok(same);
     }
     let mut relations = all(tx)?;
-    if relations.iter().filter(|other| other.core_id == contact.core_id).count() >= MOST {
-        refuse!("at most {MOST} relations with {}; cut one first with boite contacts cut", contact.name);
-    }
+    let theirs = relations.iter().filter(|other| other.core_id == contact.core_id).count();
+    check_room(theirs + 1, &contact.name)?;
     let relation = Relation {
         id: id.unwrap_or_else(|| token::id::<24>("crel_")),
         core_id: contact.core_id.clone(),
@@ -79,6 +78,51 @@ pub fn add(
     relations.push(relation.clone());
     keep(tx, relations)?;
     Ok(relation)
+}
+
+/// Whether there may be that many with one contact.
+pub fn check_room(count: usize, contact: &str) -> Result<()> {
+    if count > MOST {
+        refuse!("at most {MOST} relations with {contact}; cut one first with boite contacts cut");
+    }
+    Ok(())
+}
+
+/// The same for some that come from another machine of the group, with those that are here.
+pub fn check_more<'a>(db: &Db, contact: &Known, ids: impl Iterator<Item = &'a str>) -> Result<()> {
+    let theirs = all(db)?.into_iter().filter(|one| one.core_id == contact.core_id);
+    let mut names: HashSet<String> = theirs.map(|one| one.id).collect();
+    names.extend(ids.map(str::to_string));
+    check_room(names.len(), &contact.name)
+}
+
+/// Those that come with a contact from another machine of the group. Gives the names of the ones that were not here.
+pub fn take(tx: &mut Tx, contact: &Known, handed: Vec<Touch>) -> Result<Vec<String>> {
+    let handed = machines::wanted(tx, &contact.core_id, handed)?;
+    let (mut relations, mut taken) = (all(tx)?, vec![]);
+    for Touch { id, local, remote, request_id, .. } in handed {
+        let is_same = |one: &Relation| one.core_id == contact.core_id && one.id == id;
+        if relations.iter().any(is_same) {
+            continue;
+        }
+        taken.push(id.clone());
+        let (core_id, name, created_at) = (contact.core_id.clone(), contact.name.clone(), tx.now);
+        relations.push(Relation { id, core_id, contact: name, local, remote, request_id, created_at });
+    }
+    if !taken.is_empty() {
+        keep(tx, relations)?;
+    }
+    Ok(taken)
+}
+
+/// The contact went to another machine of the group, with its relations. What came by them stays.
+pub fn hand_over(tx: &mut Tx, contact: &str) -> Result<()> {
+    let mut relations = all(tx)?;
+    relations.retain(|one| one.core_id != contact);
+    keep(tx, relations)?;
+    let mut ended: BTreeMap<String, Vec<String>> = tx.document(ENDED)?;
+    ended.remove(contact);
+    tx.put_document(ENDED, &ended)
 }
 
 /// Whether the contact hears that they ended.
@@ -144,6 +188,13 @@ pub fn cut(tx: &mut Tx, IdParams { id }: IdParams) -> Result<Done> {
     Err(Error::Invalid("id: expected a relation; see the Contacts page".into()))
 }
 
+/// Those ended at the machine that a contact came from.
+pub fn over(tx: &mut Tx, contact: &str, ids: &[String]) -> Result<()> {
+    let own = own_face(tx)?;
+    let is_it = |one: &Relation| one.core_id == contact && ids.contains(&one.id);
+    end(tx, &format!("Relation ended by {own}"), Says::So, is_it).map(drop)
+}
+
 /// The contact ended one.
 pub async fn ended(app: &'static App, from: Known, Told { id, ended }: Told) -> Result<super::sync::Heard> {
     if id.len() > 100 || !ended {
@@ -176,6 +227,22 @@ pub fn rename(tx: &mut Tx, contact: &str, name: &str) -> Result<()> {
     let theirs = relations.iter_mut().filter(|one| one.core_id == contact && one.contact != name);
     if theirs.map(|one| one.contact = name.into()).count() > 0 {
         keep(tx, relations)?;
+    }
+    Ok(())
+}
+
+/// The contact is reached at another machine, and so are its conversations.
+pub fn follow(tx: &mut Tx, way: &Way) -> Result<()> {
+    let mut relations = all(tx)?;
+    for one in relations.iter_mut().filter(|one| one.core_id == way.from) {
+        (one.core_id, one.contact) = (way.to.into(), way.name.into());
+        way.correspondent(&mut one.remote)?;
+    }
+    keep(tx, relations)?;
+    let mut ended: BTreeMap<String, Vec<String>> = tx.document(ENDED)?;
+    if let Some(theirs) = ended.remove(way.from) {
+        ended.entry(way.to.into()).or_default().extend(theirs);
+        tx.put_document(ENDED, &ended)?;
     }
     Ok(())
 }

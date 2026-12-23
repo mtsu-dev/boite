@@ -6,13 +6,21 @@ mod away;
 mod home;
 mod relay;
 
+pub use super::offer::Answer;
 pub use away::{Live, put_away};
-pub use home::{elsewhere, look, rested, settle, take_over};
+pub use home::{elsewhere, lets_go, look, rested, settle, take_over};
 pub use relay::{
-    Relay, Withdrawn, alias, as_ours, by_holder, cancel, home as through, late, leave, limit, tell_asker, tell_forward,
+    Relay, Withdrawn, adopt, alias, as_ours, by_holder, cancel, home as through, late, leave, limit, part, tell_asker,
+    tell_forward, wanted,
 };
 
-use super::{ask::is_off_there, check, is_on, route::Asked};
+use super::{
+    ask::is_off_there,
+    check, handover, is_on,
+    offer::{Batch, Of, Offer, Since},
+    route::Asked,
+};
+
 use crate::{
     App,
     error::{Error, Result, log, refuse},
@@ -31,7 +39,10 @@ use std::time::Duration;
 /// How soon a machine is asked again that answered without doing what it was asked, at first and at most.
 const SOON: i64 = 15_000;
 const LATE: i64 = 5 * 60_000;
+/// When an Operator that could not go to the home tries again.
+const NEXT: i64 = 30_000;
 
+/// All that one machine tells the home of the contacts, or hears from it, but what an agent [asks](Asked).
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase", rename_all_fields = "camelCase")]
 pub enum Hand {
@@ -54,15 +65,19 @@ pub enum Hand {
     },
     /// The Operator chose who to ask.
     Forwarded { id: String, contact: String },
-}
-
-#[derive(Default, Serialize, Deserialize)]
-pub struct Handed {
-    /// Whether an Operator lives there.
-    #[serde(default, skip_serializing_if = "none")]
-    pub bot: Option<bool>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub ok: Option<bool>,
+    /// A contact [goes](super::handing) there.
+    #[serde(rename = "hand")]
+    Contact(Box<Offer>),
+    /// What its owner and that of this machine wrote to each other.
+    Messages(Batch),
+    /// The contact waits for the call of the new machine.
+    Dial(Of),
+    /// Its owner removed it.
+    Cancel(Since),
+    /// Whether it still is there, on its way.
+    Pending(Since),
+    #[serde(other)]
+    Other,
 }
 
 /// How a request stands at the home. Without an `id` it is to be asked again.
@@ -125,18 +140,22 @@ pub fn again(db: &Db, app: &App, member: &str) -> Result<Option<Time>> {
     }
     let now = Time::now();
     let asks = relay::since(db, app, member)?.map(|since| (now.0 - since.0).clamp(SOON, LATE));
-    let moves = home::waits(db, member)?.then_some(LATE);
+    let moves = home::waits(db, member)?.then_some(NEXT);
     Ok(asks.into_iter().chain(moves).min().map(|wait| Time(now.0 + wait)))
 }
 
 /// Another machine of the group has something to say of the contacts.
-pub async fn hear(app: &'static App, from: Member, hand: Hand) -> Result<Handed> {
-    let done = Handed { ok: Some(true), ..Handed::default() };
+pub async fn hear(app: &'static App, from: Member, hand: Hand) -> Result<Answer> {
+    use Hand::{Cancel, Contact, Dial, Messages, Other, Pending};
+    if matches!(hand, Contact(_) | Messages(_) | Dial(_) | Cancel(_) | Pending(_) | Other) {
+        return handover::hear(app, from, hand).await;
+    }
+    let done = Answer { ok: true, ..Answer::default() };
     app.write(|tx| {
         check(tx)?;
         match hand {
-            Hand::Bot => home::coming(tx, &from).map(|bot| Handed { bot: Some(bot), ..Handed::default() }),
-            Hand::Holds => away::holds(tx).map(|bot| Handed { bot: Some(bot), ..Handed::default() }),
+            Hand::Bot => home::coming(tx, &from).map(|bot| Answer { bot: Some(bot), ..Answer::default() }),
+            Hand::Holds => away::holds(tx).map(|bot| Answer { bot: Some(bot), ..Answer::default() }),
             Hand::Reoffer { id } => relay::taken_back(tx, &from, &id).map(|()| done),
             Hand::Withdraw { id } => relay::withdrawn(tx, &from, &id).map(|()| done),
             Hand::Forwarded { id, contact } => relay::forwarded(tx, &from, &id, &contact).map(|()| done),
@@ -147,6 +166,7 @@ pub async fn hear(app: &'static App, from: Member, hand: Hand) -> Result<Handed>
                 }
                 Ok(done)
             }
+            Contact(_) | Messages(_) | Dial(_) | Cancel(_) | Pending(_) | Other => Ok(Answer::default()),
         }
     })
 }

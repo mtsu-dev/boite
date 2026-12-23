@@ -66,7 +66,7 @@ impl Kept {
         Self { shown, pending_send: true, remote_id: None, pending_cancel: false, own_end: false, relay }
     }
 
-    fn waits(&self) -> bool {
+    pub fn waits(&self) -> bool {
         self.shown.status == Outcome::Pending || self.pending_send || self.pending_cancel || self.relay.waits()
     }
 

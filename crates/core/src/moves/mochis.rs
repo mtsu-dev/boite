@@ -168,7 +168,7 @@ async fn go(Ctx { app, .. }: Ctx, asked: MochiMoveParams) -> Result<MochiMoved> 
         Ok(now)
     })?;
     if matches!(now.state, State::Moving { .. }) {
-        send(app, now.clone()).await;
+        send(app, now.clone(), true).await;
     }
     if let Some(to) = target(&now.state) {
         let member = app.read(|view| group::member(view, &to.core_id))?;

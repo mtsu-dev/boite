@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 impl Side {
     /// Its owner writes this to a contact, who may let its mochi read it.
-    async fn writes(&self, to: &Self, text: &str, chat: Option<&str>) {
+    pub async fn writes(&self, to: &Self, text: &str, chat: Option<&str>) {
         let mut asked = json!({ "coreId": to.id, "requestId": text.replace([' ', '?'], "-"), "text": text });
         if let Some(chat) = chat {
             asked["chat"] = json!(chat);
@@ -23,7 +23,7 @@ impl Side {
     }
 
     /// All that was said with a contact, once this is.
-    async fn read(&mut self, with: &Self, wanted: &str) -> (i64, Vec<Value>) {
+    pub async fn read(&mut self, with: &Self, wanted: &str) -> (i64, Vec<Value>) {
         let asked = json!({ "coreId": with.id });
         loop {
             let page = self.core().ask::<AsItIs<History>>(asked.clone()).await;
@@ -36,7 +36,7 @@ impl Side {
     }
 
     /// Asks for the Operator of the other side, which is told. Gives the number that the message has there.
-    async fn mentions(&self, to: &mut Self, text: &str) -> i64 {
+    pub async fn mentions(&self, to: &mut Self, text: &str) -> i64 {
         self.writes(to, text, Some("mention")).await;
         to.woken(&format!("\"mention\",\"{text}\"]")).await;
         to.read(self, text).await.0
@@ -231,6 +231,14 @@ async fn an_operator_goes_on_when_its_boite_changes() {
     // As if this were one that the Operator was not told of.
     let journal = rusqlite::Connection::open(bob.desk.person.folder.path().join("data/journal.db")).unwrap();
     journal.execute("INSERT INTO contact_chat_wakes VALUES (?1)", [later]).unwrap();
+    // And one whose plan had no card left when that Boite stopped.
+    let plan = json!({ "kind": "start", "project": { "id": bob.project, "name": "project" }, "brief": "Paint it" });
+    let from = json!({ "coreId": ada.id, "threadId": ada.thread, "title": "Ask", "machine": "",
+        "resources": "", "status": "idle", "mode": "team" });
+    let request = json!([{ "id": "req_left", "direction": "in", "coreId": ada.id, "contact": "Ada", "want": "thread",
+        "stage": "owner", "plan": plan, "from": from, "text": "Paint a door", "createdAt": 1, "status": "pending" }]);
+    let sql = "INSERT OR REPLACE INTO settings VALUES ('contacts:requests', ?1)";
+    journal.execute(sql, [request.to_string()]).unwrap();
     drop(journal);
     bob.desk.person = bob.desk.person.renewed().await;
     bob.core().subscribe(bob.operator).await;
@@ -240,4 +248,7 @@ async fn an_operator_goes_on_when_its_boite_changes() {
     assert_eq!(bob.card().await.id, card.id);
     bob.answer(&card, "accept").await;
     bob.woken(&format!("Chat work for {} mention {asked}: started thread ", ada.id)).await;
+    let left = bob.request(|one| one["id"] == "req_left").await;
+    assert_eq!((&left["status"], &left["stage"]), (&json!("pending"), &json!("bot")));
+    assert_eq!((&left["plan"], &left["approved"]), (&Value::Null, &Value::Null));
 }

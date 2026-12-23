@@ -22,7 +22,7 @@ use api::{
 use serde_json::{Value, json};
 
 /// The group of a machine, once it is so.
-async fn grouped(core: &mut Core, is_so: impl Fn(&Value) -> bool) -> Value {
+pub async fn grouped(core: &mut Core, is_so: impl Fn(&Value) -> bool) -> Value {
     loop {
         let group = core.call::<AsItIs<group::Get>>(Empty {}).await;
         if is_so(&group) {
@@ -71,12 +71,12 @@ async fn two(near: Person, far: Person) -> (Side, Side) {
     (near, far)
 }
 
-async fn has_none(desk: &mut Desk) {
+pub async fn has_none(desk: &mut Desk) {
     desk.until(|state| state["bot"].is_null()).await;
 }
 
 /// The owner puts the Operator of a machine away, as its menu does.
-async fn put_away(side: &Side) -> Result<Profile, Problem> {
+pub async fn put_away(side: &Side) -> Result<Profile, Problem> {
     let known = side.core().ask::<Get>(json!({})).await;
     let own = known.profiles.into_iter().find(|profile| profile.builtin.is_some()).unwrap();
     let mut value = json!(own);
