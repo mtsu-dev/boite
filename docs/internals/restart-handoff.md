@@ -121,7 +121,9 @@ server listens, each eligible entry is handled separately:
   old native route. An unchanged routine account check preserves the login
   revision. A restart continuation on the same selection and route can
   keep its reset basis, since a provider may have
-  no quota reader, across a queue wait or a restart. On another route (a
+  no quota reader, across a queue wait or a restart. An agent list
+  announced while the parent is asked keeps that basis too: the parent is
+  asked again, and only a room that was read is read again. On another route (a
   gateway now serving the provider, another gateway address) the basis
   proves nothing: the plan, the continuation and the guard read the room on
   the route in force, then ask a remote parent. A gateway that does not
