@@ -24,6 +24,7 @@
 import { lstat, open, readdir, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { settleWithin } from '../exit.ts';
+import type { AcpTurn } from './turn.ts';
 
 const NATIVE_ID = /^[A-Za-z0-9-]{1,64}$/;
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -37,8 +38,9 @@ const LOW_PRIORITY = 'MESSAGE_PRIORITY_LOW';
 /**
  * How long a dead agent's turn waits for the last read of its children. Two of them take 65 reads in a row,
  * which a loaded disk does not answer in the half second a closing pipe gets: the lost work then went unreported.
+ * Mutable so a test can change it.
  */
-const EXIT_READ_MS = 5_000;
+export const EXIT_READ = { ms: 5_000 };
 /** The tools whose children outlive their call. */
 const LAUNCHERS = new Set(['invoke_subagent', 'swarm']);
 
@@ -184,13 +186,23 @@ export async function readDetachedWork(home: string, session: string, launches: 
   return { launched, atWork };
 }
 
-/** The final read of the children, after stdio has delivered any late launches; `lastKnown` when it does not end in time. */
-export async function refreshDetachedOnExit(home: string, session: string, launches: ReadonlySet<string>, lastKnown: string[]): Promise<string[]> {
+/**
+ * The final read of the children, after stdio has delivered any late launches; `lastKnown` when it does not end in time.
+ * A stop, which a shutdown and a restart also send, ends the wait: nothing reports the loss then.
+ */
+export async function refreshDetachedOnExit(home: string, session: string, turn: AcpTurn, lastKnown: string[]): Promise<string[]> {
   let atWork = lastKnown;
-  await settleWithin(EXIT_READ_MS, readDetachedWork(home, session, launches).then(work => {
+  let answered = false;
+  const read = readDetachedWork(home, session, turn.toolCallIds()).catch(() => null).then(work => {
+    answered = true;
     // An unreadable or missing snapshot cannot disprove the last successful read.
-    if (work.launched > 0) atWork = work.atWork;
-  }, () => undefined));
+    if (work !== null && work.launched > 0) atWork = work.atWork;
+  });
+  // `stopped` resolves for a turn that ended on its own too: its read goes on.
+  await settleWithin(EXIT_READ.ms, read, turn.stopped.then(() => turn.isStopped ? undefined : read));
+  if (!answered && !turn.isStopped) {
+    turn.ctx.log('warn', `acp: the agent's records did not answer within ${EXIT_READ.ms} ms of its exit; lost children known from an earlier read: ${lastKnown.length}, any other goes unreported`);
+  }
   return atWork;
 }
 
