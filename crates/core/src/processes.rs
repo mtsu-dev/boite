@@ -11,6 +11,7 @@ use crate::{
     router::{Ctx, Routes},
     secrets::mask::Known,
     store::{Document, Tx},
+    team::{self, natives::programs},
     turns::Run,
     veil::clean,
 };
@@ -50,7 +51,7 @@ pub fn routes(routes: &mut Routes) {
 
 /// The processes of a conversation, the last that started first.
 #[derive(Default, Serialize, Deserialize)]
-pub struct Trace(Vec<ProcessRecord>);
+pub struct Trace(pub Vec<ProcessRecord>);
 
 impl Document for Trace {
     const NAME: &'static str = "trace";
@@ -93,6 +94,9 @@ pub fn follow(app: &'static App, thread: ThreadId, agent: &Measure) -> Result<Op
 pub fn note(tx: &mut Tx, thread: ThreadId, seen: &[Process]) -> Result<Trace> {
     let mut trace = Trace::of(tx, thread)?;
     let (started, exited) = trace.take(&tx.app.secrets.known, thread, seen, tx.now);
+    if started.iter().chain(&exited).any(programs::is_one) {
+        team::changed(tx, thread);
+    }
     if !(started.is_empty() && exited.is_empty()) {
         started.into_iter().for_each(|record| tx.emit(&Started(record)));
         exited.into_iter().for_each(|record| tx.emit(&Exited(record)));

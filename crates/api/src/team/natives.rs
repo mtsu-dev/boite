@@ -37,4 +37,18 @@ pub struct NativeAgent {
     /// The call that started it.
     pub tool_id: String,
     pub started_at: Time,
+    /// None for one that the agent itself tells of.
+    #[serde(default, skip_serializing_if = "none")]
+    pub source: Option<NativeSource>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub finished_at: Option<Time>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NativeSource {
+    /// Seen among what the conversation has running: what it is known to have come to is how its process ended.
+    Process,
 }

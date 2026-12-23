@@ -3,7 +3,6 @@
 
 use crate::core::{Core, Folder, script, soon, write};
 use api::accounts::{self, AccountStatus, Login, LoginState, Named};
-use serde_json::json;
 use std::fs;
 
 /// Says where it unpacks and who it is spoken to by, and does so. A prompt has it leave a file there.
@@ -37,8 +36,7 @@ async fn the_server_of_antigravity_unpacks_in_a_folder_that_goes_with_it() {
         ("GEMINI_API_KEY", "the person's own".to_string()),
     ];
     let mut core = Core::start_with(&folder, env).await;
-    let asked = json!({ "providerId": "antigravity", "label": "Mine" });
-    let account = core.ask::<accounts::Add>(asked).await;
+    let account = core.account("antigravity").await.expect("it has one that waits for its sign-in");
     let home = std::path::PathBuf::from(account.isolation_dir.unwrap());
     let of = || Named { account_id: account.id };
     // One that a crash of the machine left.

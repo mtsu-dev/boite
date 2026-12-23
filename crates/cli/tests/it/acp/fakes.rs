@@ -8,7 +8,7 @@ use api::{
     ThreadId, code, composer,
     messages::Part,
     providers::{AddLocal, Reload, RemoveLocal},
-    team::{self, Native, NativeAgent, NativeStatus},
+    team::{self, Native, NativeAgent, NativeSource, NativeStatus},
     threads::Compact,
 };
 use serde_json::{Value, json};
@@ -49,6 +49,11 @@ while read -r line; do
                     tell "\"tool_call\",\"toolCallId\":\"t\",\"title\":\"Task\",\"status\":\"in_progress\",\"rawInput\":$given"
                     read -r _ < "$0.step"
                     tell '"tool_call_update","toolCallId":"t","status":"completed","rawOutput":"Checked"'
+                    answer '{"stopReason":"end_turn"}' ;;
+                *'runs a program"'*)
+                    cp "$(command -v sh)" "${0%/*}/claude"
+                    echo 'read -r _ < "$1"' > "$0.work"
+                    "${0%/*}/claude" "$0.work" "$0.step" --print --model reviewer --effort high
                     answer '{"stopReason":"end_turn"}' ;;
                 *'slow"'*) speak "I begin." ;;
                 *) speak "Fine."; answer '{"stopReason":"end_turn"}' ;;
@@ -180,6 +185,28 @@ async fn the_agents_that_an_agent_starts_are_in_its_team() {
     let team = scene.core.ask::<team::Get>(json!({ "threadId": thread })).await;
     let Native { status, result, .. } = &team.native_agents[0].told;
     assert_eq!((*status, result.as_deref()), (NativeStatus::Done, Some("Checked")));
+    scene.core.stop().await;
+}
+
+/// One that works as a program of a shell is there too, which only the processes of the conversation tell.
+#[tokio::test]
+async fn an_agent_that_a_shell_runs_is_in_its_team() {
+    let mut scene = Scene::open().await;
+    let thread = scene.thread;
+    scene.core.open(thread).await;
+    let turn = scene.core.prompt(thread, "runs a program").await;
+    scene.core.hear::<team::Changed>(|changed| changed.thread_id == thread).await;
+    let team = scene.core.ask::<team::Get>(json!({ "threadId": thread })).await;
+    let [agent] = &team.native_agents[..] else { panic!("{:?}", team.native_agents) };
+    let NativeAgent { told, source, effort, finished_at, .. } = agent;
+    assert_eq!((told.name.as_deref(), told.model.as_deref()), (Some("Claude Code"), Some("reviewer")));
+    assert_eq!((told.status, *source, finished_at), (NativeStatus::Running, Some(NativeSource::Process), &None));
+    assert_eq!(effort.as_deref(), Some("high"));
+    scene.step().await;
+    scene.core.done(turn.id).await;
+    scene.core.hear::<team::Changed>(|changed| changed.thread_id == thread).await;
+    let team = scene.core.ask::<team::Get>(json!({ "threadId": thread })).await;
+    assert!(team.native_agents[0].finished_at.is_some(), "{:?}", team.native_agents);
     scene.core.stop().await;
 }
 

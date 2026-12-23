@@ -1,4 +1,7 @@
-//! The agents that the agent of a conversation starts by itself, as its calls and its background work tell of them.
+//! The agents that the agent of a conversation starts by itself, as its calls, its background work and its
+//! [programs] tell of them.
+
+pub mod programs;
 
 use super::changed;
 use crate::{
@@ -41,6 +44,7 @@ pub fn of(db: &Db, thread: ThreadId) -> Result<Vec<NativeAgent>> {
     for task in left.iter().map(|record| &record.task).filter(|task| task.kind == BackgroundKind::Agent) {
         works_on(&mut agents, task);
     }
+    agents.extend(programs::of(db, thread)?);
     Ok(agents)
 }
 
@@ -112,7 +116,7 @@ fn add(agents: &mut Vec<NativeAgent>, tool: &Tool, turn: TurnId, at: Time, is_ov
         let is_at_work = told.status == NativeStatus::Running;
         let Some(known) = agents.iter_mut().find(|known| known.told.id == told.id) else {
             let started_at = tool.started_at.unwrap_or(at);
-            agents.push(NativeAgent { told, tool_id: tool.tool_id.clone(), started_at });
+            agents.push(by_call(told, tool.tool_id.clone(), started_at));
             continue;
         };
         let before = &mut known.told;
@@ -144,7 +148,11 @@ fn works_on(agents: &mut Vec<NativeAgent>, task: &BackgroundTask) {
         result: None,
     };
     let tool_id = task.tool_id.clone().unwrap_or_else(|| task.id.clone());
-    agents.push(NativeAgent { told, tool_id, started_at: task.started_at });
+    agents.push(by_call(told, tool_id, task.started_at));
+}
+
+fn by_call(told: Native, tool_id: String, started_at: Time) -> NativeAgent {
+    NativeAgent { told, tool_id, started_at, source: None, effort: None, finished_at: None }
 }
 
 #[cfg(test)]
