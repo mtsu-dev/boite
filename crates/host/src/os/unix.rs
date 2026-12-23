@@ -28,7 +28,7 @@ use std::{
         fd::{BorrowedFd, FromRawFd, OwnedFd},
         unix::{
             ffi::OsStrExt,
-            fs::{OpenOptionsExt, PermissionsExt},
+            fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
             process::{CommandExt, ExitStatusExt},
         },
     },
@@ -117,6 +117,15 @@ pub fn turn_into(command: &mut std::process::Command) -> io::Error {
 /// Lets a file that Boite wrote be started.
 pub fn make_program(path: &Path) -> io::Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+}
+
+/// What tells a file from the same one after a change: a write moves its dates, and another file in its place has
+/// another number.
+pub fn stamp(path: &Path) -> Option<[i128; 4]> {
+    let about = fs::metadata(path).ok()?;
+    let moment = |seconds: i64, more: i64| i128::from(seconds) * 1_000_000_000 + i128::from(more);
+    let (written, changed) = (moment(about.mtime(), about.mtime_nsec()), moment(about.ctime(), about.ctime_nsec()));
+    Some([about.ino().into(), about.size().into(), written, changed])
 }
 
 /// How many bytes this user can still write where `path` is.

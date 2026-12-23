@@ -25,7 +25,7 @@ use crate::{command::locate, frame::Exit};
 use anyhow::{Context, Result};
 use std::{
     env, fs, io,
-    os::windows::{io::AsRawHandle, process::CommandExt},
+    os::windows::{fs::MetadataExt, io::AsRawHandle, process::CommandExt},
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
     ptr::null_mut,
@@ -114,6 +114,13 @@ pub fn trade(one: &Path, other: &Path) -> io::Result<()> {
     fs::rename(one, &aside)?;
     fs::rename(other, one).inspect_err(|_| drop(fs::rename(&aside, one)))?;
     fs::rename(aside, other)
+}
+
+/// What tells a file from the same one after a change: a write moves its date, and another file in its place is of
+/// another day.
+pub fn stamp(path: &Path) -> Option<[i128; 4]> {
+    let about = fs::metadata(path).ok()?;
+    Some([0, about.file_size().into(), about.last_write_time().into(), about.creation_time().into()])
 }
 
 /// Whether this user may put things into a folder, which nobody asks here.

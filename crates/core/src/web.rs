@@ -8,7 +8,10 @@ use hyper::{
     Request, Response, StatusCode, Uri,
     body::Incoming,
     client::conn::http1,
-    header::{CONTENT_LENGTH, CONTENT_RANGE, HOST, HeaderValue, LOCATION, RANGE},
+    header::{
+        ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, ETAG, HOST, HeaderName, HeaderValue,
+        IF_RANGE, LAST_MODIFIED, LOCATION, RANGE,
+    },
     http::uri::Scheme,
 };
 use hyper_util::rt::TokioIo;
@@ -20,12 +23,12 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    fs::OpenOptions,
+    fs::{File, OpenOptions},
     io::{AsyncRead, AsyncWrite, AsyncWriteExt},
     net::{TcpStream, lookup_host},
     sync::OnceCell,
     task::spawn_blocking,
-    time::timeout,
+    time::{error::Elapsed, timeout},
 };
 use tokio_rustls::{
     TlsConnector,
@@ -50,13 +53,13 @@ pub async fn member(request: Request<Vec<u8>>, limit: Duration, largest: usize) 
 
 /// The same as [`send`] for what is only read, wherever its address leads.
 pub async fn read(address: &str) -> Result<Response<Bytes>> {
-    let answer = async { Ok(rest(address, 0, LIMIT).await?.1) };
+    let answer = async { Ok(rest(address, 0, LIMIT, None).await?.1) };
     whole(answer, LIMIT, LARGEST).await.with_context(|| format!("no answer from {address}"))
 }
 
 /// How many bytes there are at an address.
 pub async fn length(address: &str) -> Result<u64> {
-    let (server, answer) = rest(address, 0, LIMIT).await?;
+    let (server, answer) = rest(address, 0, LIMIT, None).await?;
     ensure!(answer.status() == StatusCode::OK, "{server} answers {}", answer.status());
     let length = answer.headers().get(CONTENT_LENGTH).and_then(|length| length.to_str().ok()?.parse().ok());
     length.with_context(|| format!("{server} does not say how much it sends"))
@@ -86,8 +89,17 @@ pub async fn text(address: &str) -> Result<String> {
     Ok(String::from_utf8(answer.into_body().into())?)
 }
 
+/// How a download is going.
+pub enum Heard<'a> {
+    /// The file begins, or goes on. A server that names what it sends can be asked later for the rest of the very same.
+    Begins(Option<&'a str>),
+    /// This many bytes of it are there.
+    Has(u64),
+}
+
 /// Goes on with a file from where it stopped, until it has the `whole` bytes that were announced. It has no time limit
-/// but `silence`, which is how long a server may say nothing. `heard` is told how far it is.
+/// but `silence`, which is how long a server may say nothing. `same` is what the server called the file last time: when
+/// it is another one now, all of it comes again.
 ///
 /// A refusal is final. After any other error the same call may get further.
 pub async fn download(
@@ -95,55 +107,103 @@ pub async fn download(
     to: &Path,
     whole: u64,
     silence: Duration,
-    mut heard: impl FnMut(u64),
+    same: Option<&str>,
+    mut heard: impl FnMut(Heard),
 ) -> error::Result<()> {
     let mut file = OpenOptions::new().create(true).append(true).open(to).await?;
     let mut at = file.metadata().await?.len();
     if at == whole {
         return Ok(());
     }
-    let (server, answer) = rest(from, at, silence).await?;
-    let goes_on = |range: &HeaderValue| range.as_bytes().starts_with(format!("bytes {at}-").as_bytes());
+    let quiet = || anyhow!("no data for {} s", silence.as_secs());
+    let dropped = |error: anyhow::Error| {
+        if error.is::<Elapsed>() { quiet() } else { anyhow!("the connection dropped ({error:#})") }
+    };
+    let same = same.filter(|_| at > 0).map(|same| (IF_RANGE, same));
+    let (_, answer) = rest(from, at, silence, same).await.map_err(dropped)?;
+    let header = |name| answer.headers().get(name).and_then(|value: &HeaderValue| value.to_str().ok());
     match answer.status() {
-        StatusCode::PARTIAL_CONTENT if answer.headers().get(CONTENT_RANGE).is_some_and(goes_on) => {}
-        // From the start again: the next bytes are the first ones.
-        StatusCode::OK if at == 0 => {}
-        StatusCode::OK => {
+        StatusCode::PARTIAL_CONTENT => {
+            let start = header(CONTENT_RANGE).and_then(|range| range.strip_prefix("bytes ")?.split('-').next());
+            if start.and_then(|start| start.parse().ok()) != Some(at) {
+                // The next try takes the whole file.
+                file.set_len(0).await?;
+                let start = start.unwrap_or("unknown");
+                return Err(anyhow!("the server resumed at byte {start} instead of {at}").into());
+            }
+        }
+        // From the start: the server does not go on from the middle, or has another file now.
+        StatusCode::OK if at > 0 => {
             file.set_len(0).await?;
             at = 0;
         }
-        StatusCode::PARTIAL_CONTENT | StatusCode::RANGE_NOT_SATISFIABLE => {
-            file.set_len(0).await?;
-            return Err(anyhow!("{server} does not go on from the middle").into());
+        StatusCode::OK => {}
+        status @ (StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS) => {
+            return Err(anyhow!("the server answered {status}").into());
         }
-        status if status.is_client_error() => refuse!("{server} does not have it any more ({status})"),
-        status => return Err(anyhow!("{server} answers {status}").into()),
+        status if status.is_server_error() => return Err(anyhow!("the server answered {status}").into()),
+        status => return Err(error::Error::Unavailable(format!("{from} answered {status}"))),
     }
+    if let Some(length) = header(CONTENT_LENGTH).and_then(|length| length.parse::<u64>().ok())
+        && at + length != whole
+        && header(CONTENT_ENCODING).is_none()
+    {
+        refuse!("{from} is {} bytes, the descriptor expected {whole}", at + length);
+    }
+    // One that is weak never matches.
+    let named = header(ETAG).filter(|name| !name.starts_with("W/")).or_else(|| header(LAST_MODIFIED));
+    heard(Heard::Begins(named));
     let mut body = answer.into_body();
-    while let Some(frame) = timeout(silence, body.frame()).await.context("the server went silent")? {
-        let Ok(bytes) = frame?.into_data() else { continue };
+    while let Some(frame) = timeout(silence, body.frame()).await.map_err(|_| quiet())? {
+        let frame = frame.map_err(|error| dropped(error.into()))?;
+        let Ok(bytes) = frame.into_data() else { continue };
         at += bytes.len() as u64;
         if at > whole {
-            refuse!("{server} sends more than was announced");
+            refuse!("{from} sent more than the {whole} bytes the descriptor expected");
         }
         file.write_all(&bytes).await?;
         // What was heard of is there, whenever the core stops.
         file.flush().await?;
-        heard(at);
+        heard(Heard::Has(at));
     }
     if at < whole {
-        return Err(anyhow!("{server} hung up").into());
+        refuse!("{from} is {at} bytes, the descriptor expected {whole}");
     }
     Ok(())
 }
 
-/// Asks for a file from byte `at`, wherever its address leads. Also tells which server answers.
-async fn rest(from: &str, at: u64, silence: Duration) -> Result<(String, Response<Incoming>)> {
+/// The whole of a file whose length nobody announced. It has no time limit but `silence`.
+pub async fn fetch(from: &str, to: &Path, most: u64, silence: Duration) -> Result<()> {
+    let quiet = || anyhow!("{from} sent nothing for {} s", silence.as_secs());
+    let answer = rest(from, 0, silence, None).await;
+    let (_, answer) = answer.map_err(|error| if error.is::<Elapsed>() { quiet() } else { error })?;
+    ensure!(answer.status() == StatusCode::OK, "{from} answered {}", answer.status().as_str());
+    let (mut file, mut body, mut length) = (File::create(to).await?, answer.into_body(), 0);
+    while let Some(frame) = timeout(silence, body.frame()).await.map_err(|_| quiet())? {
+        let Ok(bytes) = frame?.into_data() else { continue };
+        length += bytes.len() as u64;
+        ensure!(length <= most, "{from} is larger than {most} bytes");
+        file.write_all(&bytes).await?;
+    }
+    Ok(file.flush().await?)
+}
+
+/// Asks for a file from byte `at`, wherever its address leads. `more` is one more header. Also tells which server
+/// answers.
+async fn rest(
+    from: &str,
+    at: u64,
+    silence: Duration,
+    more: Option<(HeaderName, &str)>,
+) -> Result<(String, Response<Incoming>)> {
     let mut from: Uri = from.parse()?;
     for _ in 0..5 {
-        let mut request = Request::get(&from);
+        let mut request = Request::get(&from).header(ACCEPT_ENCODING, "identity");
         if at > 0 {
             request = request.header(RANGE, format!("bytes={at}-"));
+        }
+        if let Some((name, value)) = &more {
+            request = request.header(name, *value);
         }
         let request = request.body(vec![])?;
         let answer = timeout(silence, open(request)).await.context("the server says nothing")??;
@@ -168,7 +228,7 @@ fn onward(from: Uri, next: Uri) -> Result<Uri> {
 
 /// How long the file at an address is, where its server says so, and its `first` bytes.
 pub async fn begin(from: &str, first: usize, silence: Duration) -> error::Result<(Option<u64>, Vec<u8>)> {
-    let (server, answer) = rest(from, 0, silence).await?;
+    let (server, answer) = rest(from, 0, silence, None).await?;
     let header = |name| answer.headers().get(name).and_then(|value: &HeaderValue| value.to_str().ok());
     let whole = match answer.status() {
         StatusCode::OK => header(CONTENT_LENGTH),
@@ -361,8 +421,8 @@ mod tests {
             stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhalf").await.unwrap();
             stream
         };
-        let (_open, done) = tokio::join!(talk, download(&from, &to, 10, Duration::from_millis(200), |_| {}));
-        assert_eq!(done.unwrap_err().into_anyhow().to_string(), "the server went silent");
+        let (_open, done) = tokio::join!(talk, download(&from, &to, 10, Duration::from_millis(200), None, |_| {}));
+        assert_eq!(done.unwrap_err().into_anyhow().to_string(), "no data for 0 s");
         assert_eq!(std::fs::read(&to).unwrap(), b"half");
         // The next try asks for the rest only. A server that sends all of it is heard from the start.
         let talk = async {
@@ -374,8 +434,8 @@ mod tests {
             stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nfrom anew.").await.unwrap();
             String::from_utf8(head).unwrap()
         };
-        let (head, done) = tokio::join!(talk, download(&from, &to, 10, Duration::from_secs(9), |_| {}));
-        assert!(head.contains("bytes=4-") && done.is_ok(), "{head}");
+        let (head, done) = tokio::join!(talk, download(&from, &to, 10, Duration::from_secs(9), Some("it"), |_| {}));
+        assert!(head.contains("bytes=4-") && head.contains("if-range: it") && done.is_ok(), "{head}");
         assert_eq!(std::fs::read(&to).unwrap(), b"from anew.");
         std::fs::remove_file(to).unwrap();
     }

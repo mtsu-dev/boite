@@ -61,6 +61,10 @@ pub fn tgz(files: &[(&str, &[u8], u8)]) -> Vec<u8> {
         head[..name.len()].copy_from_slice(name.as_bytes());
         head[124..135].copy_from_slice(format!("{:011o}", bytes.len()).as_bytes());
         head[156] = *kind;
+        // Its own eight bytes count as spaces.
+        head[148..156].fill(b' ');
+        let sum: u32 = head.iter().map(|byte| u32::from(*byte)).sum();
+        head[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
         packed.write_all(&head).unwrap();
         packed.write_all(bytes).unwrap();
         packed.write_all(&vec![0; bytes.len().next_multiple_of(512) - bytes.len()]).unwrap();
@@ -104,8 +108,8 @@ pub fn listed(listing: &Listing, id: &str) -> Value {
 }
 
 pub fn releases(folder: &Folder, id: &str) -> Vec<PathBuf> {
-    let all = fs::read_dir(folder.data().join("agents").join(id)).into_iter().flatten();
-    let mut all: Vec<_> = all.map(|entry| entry.unwrap().path()).filter(|path| !path.ends_with(".in-use")).collect();
+    let all = fs::read_dir(folder.data().join("agents").join(id).join("releases")).into_iter().flatten();
+    let mut all: Vec<_> = all.map(|entry| entry.unwrap().path()).collect();
     all.sort();
     all
 }
@@ -114,7 +118,7 @@ pub fn releases(folder: &Folder, id: &str) -> Vec<PathBuf> {
 async fn an_agent_is_installed_and_works_without_a_terminal() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
     let run = program(&"some weight ".repeat(20_000));
-    let archive = zip(&[("../../outside", b"no", FILE), ("README", b"read me", FILE), ("tool/run", &run, FILE)]);
+    let archive = zip(&[("README", b"read me", FILE), ("tool/run", &run, FILE)]);
     offer(&folder, "kept", "1.2.0", &archive, run.len(), json!({}));
     // Its address moved, and the line breaks in the middle.
     internet.move_to("dl.test/kept-1.2.0", "far.test/kept");
@@ -131,8 +135,7 @@ async fn an_agent_is_installed_and_works_without_a_terminal() {
     let done = installed(&mut core, "kept").await;
     assert!(matches!(&done, InstallState::Installed { version, available, .. } if version == available), "{done:?}");
     assert_eq!(internet.asked("far.test/kept"), [0, archive.len() as u64 / 2], "it goes on from where it was cut");
-    assert_eq!(releases(&folder, "kept"), [folder.data().join("agents/kept/1.2.0")]);
-    assert!(!folder.data().join("agents/outside").exists() && !folder.data().join("outside").exists());
+    assert_eq!(releases(&folder, "kept"), [folder.data().join("agents/kept/releases/1.2.0")]);
 
     // Its account is there, and it works.
     let accounts = core.call::<accounts::List>(Empty {}).await;
@@ -140,17 +143,20 @@ async fn an_agent_is_installed_and_works_without_a_terminal() {
     let thread = core.thread_with(&folder, "kept").await;
     let turn = core.prompt(thread.id, "/slow 300\nstill here").await;
     core.hear::<Delta>(|_| true).await;
-    // Out it goes, but not from under its agent at work.
-    let gone = core.call::<Uninstall>(ProviderParams { provider_id: "kept".into() }).await;
-    assert!(matches!(gone, InstallState::Absent { .. }), "{gone:?}");
+    // It is not taken from under its agent at work. Once that has nothing to do, all of it goes.
+    let named = ProviderParams { provider_id: "kept".into() };
+    let busy = core.client.call::<Uninstall>(&named).await.unwrap_err();
+    assert_eq!(busy.message, "kept is running 1 process right now");
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+    let gone = core.call::<Uninstall>(named).await;
+    assert!(matches!(gone, InstallState::Absent { .. }), "{gone:?}");
     assert_eq!(listed(&core.call::<providers::List>(Empty {}).await, "kept")["available"], false);
-    assert_eq!(releases(&folder, "kept").len(), 1, "something still runs from it");
+    assert!(!folder.data().join("agents/kept").exists());
 
-    // The same release again needs no download, and the next one replaces it.
+    // It comes again, and the next one replaces it.
     install(&core, "kept").await;
     installed(&mut core, "kept").await;
-    assert_eq!(internet.asked("far.test/kept").len(), 2);
+    assert_eq!(internet.asked("far.test/kept").len(), 3);
     core.stop().await;
     let next = tgz(&[("tool", b"", b'5'), ("tool/run", &program("2"), b'0')]);
     offer(&folder, "kept", "1.10.0", &next, program("2").len(), json!({ "format": "tgz" }));
@@ -161,7 +167,7 @@ async fn an_agent_is_installed_and_works_without_a_terminal() {
     install(&core, "kept").await;
     let done = installed(&mut core, "kept").await;
     assert!(matches!(&done, InstallState::Installed { version, .. } if version == "1.10.0"), "{done:?}");
-    assert_eq!(releases(&folder, "kept"), [folder.data().join("agents/kept/1.10.0")]);
+    assert_eq!(releases(&folder, "kept"), [folder.data().join("agents/kept/releases/1.10.0")]);
     core.stop().await;
 }
 
@@ -172,15 +178,21 @@ async fn nothing_but_the_announced_release_is_installed() {
     let size = run.len();
     let good = zip(&[("tool/run", &run, FILE)]);
     let cases = [
-        ("digest", good.clone(), size, json!({ "sha256": sha256(b"other") }), "its digest is another one"),
-        ("larger", good.clone(), size, json!({ "archiveBytes": 100 }), "more than was announced"),
-        ("inflated", good.clone(), size - 1, json!({}), "tool/run has not the announced size"),
-        ("missing", zip(&[("tool/other", &run, FILE)]), size, json!({}), "does not hold tool/run"),
+        ("digest", good.clone(), size, json!({ "sha256": sha256(b"other") }), "hashes to"),
+        ("larger", good.clone(), size, json!({ "archiveBytes": 100 }), "bytes, the descriptor expected 100"),
+        ("inflated", good.clone(), size + 1, json!({}), "tool/run unpacked to"),
+        (
+            "escaping",
+            zip(&[("../../out", b"", FILE), ("tool/run", &run, FILE)]),
+            size,
+            json!({}),
+            "escapes its directory",
+        ),
+        ("missing", zip(&[("tool/other", &run, FILE)]), size, json!({}), "the archive does not hold tool/run"),
         ("linked", zip(&[("tool/run", b"/etc/passwd", LINK)]), 11, json!({}), "tool/run is not a plain file"),
         ("device", tgz(&[("tool/run", b"", b'3')]), 1, json!({ "format": "tgz" }), "tool/run is not a plain file"),
-        ("broken", good[..good.len() - 30].to_vec(), size, json!({}), "it is not a zip"),
-        ("nowhere", good.clone(), size, json!({ "url": "https://dl.test/lost" }), "404"),
-        ("huge", good.clone(), size, json!({ "archiveBytes": 1_u64 << 39 }), "Make some room"),
+        ("broken", good[..good.len() - 30].to_vec(), size, json!({}), "the archive is not a zip"),
+        ("nowhere", good.clone(), size, json!({ "url": "https://dl.test/lost" }), "https://dl.test/lost answered 404"),
     ];
     for (id, archive, size, more, _) in &cases {
         offer(&folder, id, "1.0.0", archive, *size, more.clone());
@@ -188,6 +200,7 @@ async fn nothing_but_the_announced_release_is_installed() {
     }
     let other = if std::env::consts::ARCH == "x86_64" { "arm64" } else { "x64" };
     offer(&folder, "elsewhere", "1.0.0", &good, size, json!({ "arch": other }));
+    offer(&folder, "huge", "1.0.0", &good, size, json!({ "archiveBytes": 1_u64 << 39 }));
     let mut core = internet.core(&folder).await;
     for (id, .., expected) in &cases {
         install(&core, id).await;
@@ -197,9 +210,13 @@ async fn nothing_but_the_announced_release_is_installed() {
     }
     let listing = core.call::<providers::List>(Empty {}).await;
     assert_eq!(listed(&listing, "digest")["install"]["state"], "failed");
-    assert_eq!(listed(&listing, "elsewhere")["install"], Value::Null);
-    let refused = core.client.call::<Install>(&ProviderParams { provider_id: "elsewhere".into() }).await.unwrap_err();
-    assert!(refused.message.contains("no release of elsewhere"), "{}", refused.message);
+    let told = format!("elsewhere requires {other}; this machine is ");
+    let message = listed(&listing, "elsewhere")["install"]["message"].clone();
+    assert!(message.as_str().unwrap().starts_with(&told), "{message}");
+    for (id, why) in [("elsewhere", &*told), ("huge", "not enough free space for huge: ")] {
+        let refused = core.refused::<Install>(json!({ "providerId": id })).await;
+        assert!(refused.message.starts_with(why), "{}", refused.message);
+    }
     core.stop().await;
 }
 
@@ -214,11 +231,12 @@ async fn a_download_is_cancelled_or_gone_on_with_after_a_crash() {
     let mut core = internet.core(&folder).await;
     let InstallState::Downloading { operation_id, .. } = install(&core, "kept").await else { panic!() };
     let again = core.client.call::<Install>(&ProviderParams { provider_id: "kept".into() }).await.unwrap_err();
-    assert!(again.message.contains("already"), "{}", again.message);
+    assert_eq!(again.message, "an install of kept is already running");
     let some = |event: &Progress| matches!(event.state, InstallState::Downloading { received_bytes: 1.., .. });
     core.hear::<Progress>(some).await;
     let state = core.call::<Cancel>(CancelParams { provider_id: "kept".into(), operation_id }).await;
-    assert!(matches!(state, InstallState::Absent { .. }), "{state:?}");
+    assert!(matches!(state, InstallState::Downloading { .. }), "{state:?}");
+    core.hear::<Progress>(|event| matches!(event.state, InstallState::Absent { .. })).await;
     assert_eq!(releases(&folder, "kept"), Vec::<PathBuf>::new());
 
     install(&core, "kept").await;

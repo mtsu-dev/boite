@@ -66,10 +66,10 @@ async fn installed(app: &'static App) -> Result<PathBuf> {
     }
     if !shelf.folder(VERSION).exists() {
         let archive = archive(files);
-        let part = shelf.part(SHA256)?;
+        let part = shelf.part(&archive)?;
         bring::check_room(NAME, &archive, &part)?;
         bring::download(NAME, &archive, &part, |_| {}).await?;
-        bring::check(NAME, &archive, &part).await?;
+        bring::check(&archive, &part).await?;
         bring::shelve(shelf, archive, &part).await?;
     }
     for (there, _, here) in files {

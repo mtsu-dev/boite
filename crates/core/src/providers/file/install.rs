@@ -47,13 +47,18 @@ pub struct Publisher {
 }
 
 impl Install {
-    pub fn runs_here(&self) -> bool {
-        let here = match env::consts::ARCH {
+    /// The one of this machine, as a file names it.
+    pub fn processor() -> &'static str {
+        match env::consts::ARCH {
             "x86_64" => "x64",
             "aarch64" => "arm64",
             other => other,
-        };
-        self.arch.as_ref().is_none_or(|arch| arch == here)
+        }
+    }
+
+    /// Whether what is downloaded is the program itself.
+    pub fn is_program(&self) -> bool {
+        self.format == Format::Binary
     }
 }
 
