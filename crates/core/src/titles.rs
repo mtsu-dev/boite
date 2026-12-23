@@ -225,8 +225,8 @@ struct Writer {
     effort: Option<String>,
 }
 
-/// The one the settings choose, else a small model of the conversation's own account. Another account of the same agent
-/// may be somebody else's: it never reads the conversation.
+/// The one the settings choose, else a small model of the conversation's own account, else the one it runs on. Another
+/// account of the same agent may be somebody else's: it never reads the conversation.
 fn writer(app: &App, db: &Db, thread: &Thread) -> Result<Option<Writer>> {
     let chosen = settings(db)?.title_model.map(|chosen| (chosen.provider_id.0, Some(chosen.model.0)));
     for (provider, model) in chosen.into_iter().chain([(thread.provider_id.clone(), None)]) {
@@ -247,7 +247,8 @@ fn writer(app: &App, db: &Db, thread: &Thread) -> Result<Option<Writer>> {
         let Some(account) = account else { continue };
         let model = match model {
             Some(model) => Some(model),
-            None => models::small(db, &provider, protocol, account.id)?,
+            // The own model of an agent that has no small one may be of a company the person has no account at.
+            None => models::small(db, &provider, protocol, account.id)?.or_else(|| thread.model.clone()),
         };
         let effort = (protocol == Protocol::Codex).then(|| "low".into());
         return Ok(Some(Writer { provider, account: account.id, model, effort }));
