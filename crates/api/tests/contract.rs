@@ -65,16 +65,14 @@ fn a_permission_opens_the_same_to_a_plugin() {
     let (mut theirs, mut is_event) = (BTreeSet::new(), false);
     let mut permission = "";
     for mut line in table.lines().map(|line| line.split("//").next().unwrap()) {
-        // One of its methods can have the name of the permission.
-        if let Some((name, rest)) = line.strip_prefix("  '").and_then(|line| line.split_once("': {")) {
-            (permission, line) = (name, rest);
+        if let Some(it) = line.strip_prefix("  '").and_then(|line| line.split_once("': {")) {
+            (permission, line) = it;
         }
         // Both lists may be on one line.
         for (at, names) in line.split("events:").enumerate() {
             is_event = at > 0 || (is_event && !line.contains("methods:"));
             let names = names.rsplit("methods:").next().unwrap();
-            let names = names.split('\'').skip(1).step_by(2);
-            theirs.extend(names.map(|name| (permission, is_event, name)));
+            theirs.extend(names.split('\'').skip(1).step_by(2).map(|name| (permission, is_event, name)));
         }
     }
     let ours = Permission::ALL.iter().flat_map(|one| {
