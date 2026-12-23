@@ -1,6 +1,7 @@
 //! Agents kept up to date: by the npm that installed them, by their own updater, or by Boite.
 
 mod left;
+#[cfg(unix)]
 mod places;
 
 use crate::{
