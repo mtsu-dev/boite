@@ -28,6 +28,9 @@ function free(): void {
 
 /** One write of the journal: the one the lock comes before really meets it, in SQLite. */
 function write<T>(db: Database, run: () => T): T {
+  // This thread also holds the lock: a write that waits for it never gets it. Set at each write, since a checkpoint
+  // the core runs on this thread puts the wait back to a minute.
+  if (inside && db === journal) db.exec('PRAGMA busy_timeout = 1');
   if (!inside || midway === null || db !== journal || db.inTransaction || (midway.seen += 1) !== midway.at) return run();
   midway.lock = new Database(db.filename);
   midway.lock.exec('BEGIN IMMEDIATE');
@@ -87,7 +90,6 @@ async function setup() {
   const h = harness = await startTestCore();
   const { core } = h;
   journal = core.journal.db;
-  journal.exec('PRAGMA busy_timeout = 1');
   const launched: { thread: string; prompt: string }[] = [];
   const held = new Map<string, () => void>();
   /** The wake a thread's agent schedules in its next turn. */
