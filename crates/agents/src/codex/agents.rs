@@ -3,6 +3,7 @@
 use crate::read::{list, string};
 use api::team::{NativeStatus, NativeUpdate};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
 /// How much is told of what one was asked and of what it answered.
 const SHOWN: usize = 4000;
@@ -55,9 +56,28 @@ pub fn told(item: &Value) -> Option<Vec<NativeUpdate>> {
     }
 }
 
+/// Keeps those that still work, by what each is for.
+pub fn keep(working: &mut BTreeMap<String, String>, item: &Value) {
+    for NativeUpdate { id, name, task, status, .. } in told(item).into_iter().flatten() {
+        match status {
+            NativeStatus::Running => {
+                let task = task.or(working.remove(&id)).or(name).unwrap_or_else(|| id.clone());
+                working.insert(id, task);
+            }
+            // The call only names it.
+            NativeStatus::Unknown if item["agentsStates"][&*id]["status"] != "notFound" => {}
+            _ => drop(working.remove(&id)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{super::items::card, *};
+    use super::{
+        super::{Codex, items::card},
+        *,
+    };
+    use crate::Codec;
     use NativeStatus::*;
     use api::messages::ToolStatus;
     use serde_json::json;
@@ -90,6 +110,27 @@ mod tests {
         assert_eq!(card(&item, false).unwrap().status, ToolStatus::Done);
         assert_eq!(told_of(&json!({ "type": "subAgentActivity", "kind": "started" })), []);
         assert_eq!(told(&json!({ "type": "sleep" })), None);
+    }
+
+    #[test]
+    fn an_agent_is_kept_while_it_works() {
+        let mut working = BTreeMap::new();
+        let call = |tool: &str, state: &str| {
+            json!({ "type": "collabAgentToolCall", "tool": tool, "prompt": "Review", "receiverThreadIds": ["b"],
+                "agentsStates": { "a": { "status": state } } })
+        };
+        keep(&mut working, &call("spawnAgent", "pendingInit"));
+        let started = json!({ "type": "subAgentActivity", "kind": "started", "agentPath": "/x", "agentThreadId": "a" });
+        keep(&mut working, &started);
+        assert_eq!(working, BTreeMap::from([("a".into(), "Review".into())]));
+        for state in ["completed", "errored", "notFound"] {
+            keep(&mut working, &call("wait", state));
+            assert_eq!(working, BTreeMap::new());
+            keep(&mut working, &started);
+            assert_eq!(working["a"], "/x");
+        }
+        let codex = Codex { agents: working, ..Codex::default() };
+        assert_eq!(codex.lost(), ["subagent: /x"]);
     }
 
     fn told_of(item: &Value) -> Vec<NativeUpdate> {

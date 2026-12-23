@@ -139,7 +139,7 @@ pub fn lost(tx: &mut Tx, thread: ThreadId, why: &str, again: Again) -> Result<()
     match tx.find::<Run>(thread) {
         Ok(Some(mut run)) => {
             let left = background::names(&run.background);
-            background::lose(tx, thread, &mut run.background, BackgroundEnd::CoreRestarted)?;
+            background::lose(tx, thread, &mut run.background, &[], BackgroundEnd::CoreRestarted)?;
             if let Some(turn) = run.turn {
                 run.recall(tx)?;
                 run.end(tx, turn, cut())?;

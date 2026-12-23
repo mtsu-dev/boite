@@ -43,8 +43,10 @@ impl Agent {
         // Not one that failed: one that nobody can say anything of, because its host went away.
         let vanished = self.run.read > 0 && exit.code.is_none() && exit.signal.is_none();
         let again = if vanished { Again::AfterCrash } else { Again::AfterError };
+        // What a person stops is no loss, nor is what Boite closes.
+        let lost = if self.closed || self.run.interrupted { vec![] } else { self.codec.lost() };
         self.app.write(|tx| {
-            background::lose(tx, self.run.thread, &mut self.run.background, BackgroundEnd::SessionEnded)?;
+            background::lose(tx, self.run.thread, &mut self.run.background, &lost, BackgroundEnd::SessionEnded)?;
             if let Some(turn) = self.run.turn {
                 let how = match (exit.code, exit.signal) {
                     (Some(code), _) => format!("exited with code {code}"),

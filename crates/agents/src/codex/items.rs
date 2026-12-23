@@ -7,7 +7,7 @@ use crate::{
 };
 use api::{
     messages::{Part, Tool, ToolStatus, Trigger},
-    threads::{BackgroundKind, Phase},
+    threads::{BackgroundKind, BackgroundState, Phase},
 };
 use serde_json::{Value, json};
 
@@ -108,6 +108,17 @@ impl Codex {
                 out.event(Event::phase(Phase::Waiting));
             }
         }
+    }
+
+    /// A command that outlived its turn is over.
+    pub(super) fn ended_beside(&self, item: &Value, out: &mut Out) {
+        let state = match card(item, true).map(|card| card.status) {
+            Some(ToolStatus::Done) => BackgroundState::Completed,
+            Some(ToolStatus::Denied) => BackgroundState::Cancelled,
+            _ => BackgroundState::Error,
+        };
+        out.event(Event::Over { id: text(&item["id"]), state });
+        self.background(out);
     }
 
     pub(super) fn background(&self, out: &mut Out) {

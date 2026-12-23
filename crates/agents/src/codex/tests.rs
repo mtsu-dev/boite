@@ -8,7 +8,7 @@ use crate::{About, Ask, Background, Failure, PartEvent, Reply};
 use api::{
     hooks::{Outcome as Came, Ran},
     messages::{Part, Tool, ToolStatus},
-    threads::{BackgroundKind, Breakdown, PermissionMode},
+    threads::{BackgroundKind, BackgroundState, Breakdown, PermissionMode},
     turns::Usage,
 };
 
@@ -247,7 +247,8 @@ fn a_command_outlives_its_turn() {
     };
     let point = Event::Session { id: "t".into(), resume_at: Some("u".into()) };
     assert_eq!(events, [point, Event::Background(vec![left]), Event::Done(Outcome::Done)]);
-    assert_eq!(talk.hear([item("item/completed")]).0, [Event::Background(vec![])]);
+    let ended = Event::Over { id: "i".into(), state: BackgroundState::Completed };
+    assert_eq!(talk.hear([item("item/completed")]).0, [ended, Event::Background(vec![])]);
 }
 
 #[test]

@@ -58,6 +58,8 @@ pub struct Codex {
     turn: Turn,
     /// The commands that outlived their turn, by the id of their call.
     left: BTreeMap<String, String>,
+    /// The agents it started that still work, and what each is for.
+    agents: BTreeMap<String, String>,
     /// The file of each of its skills.
     skills: BTreeMap<String, String>,
     /// How often they were asked for, and which of these questions was answered last.
@@ -256,6 +258,7 @@ impl Codex {
             return;
         }
         let is_current = running.is_some() && is_ours(&params["turnId"], running);
+        agents::keep(&mut self.agents, &params["item"]);
         match method {
             "account/rateLimits/updated" => self.limits(&params["rateLimits"], out),
             "thread/prediction/updated" => self.predicted(params, out),
@@ -263,7 +266,9 @@ impl Codex {
             "thread/tokenUsage/updated" => self.usage(params, is_current, out),
             "turn/started" => self.started(&params["turn"]),
             "hook/completed" => self.hook_ran(&params["run"], is_current, out),
-            "item/completed" if self.left.remove(&text(&params["item"]["id"])).is_some() => self.background(out),
+            "item/completed" if self.left.remove(&text(&params["item"]["id"])).is_some() => {
+                self.ended_beside(&params["item"], out);
+            }
             _ if !is_current => {}
             "turn/completed" if is_ours(&params["turn"]["id"], running) => {
                 let turn = &params["turn"];
@@ -381,6 +386,10 @@ impl Codec for Codex {
     fn late(&mut self, out: &mut Out) -> bool {
         self.go_without(out);
         true
+    }
+
+    fn lost(&self) -> Vec<String> {
+        self.agents.values().map(|task| format!("subagent: {task}")).collect()
     }
 
     fn save(&self) -> Value {

@@ -193,12 +193,20 @@ pub fn cancel(tx: &mut Tx, thread: ThreadId, known: &mut Vec<BackgroundRecord>) 
     tell(tx, thread, known)
 }
 
-/// Its agent went away under it. The conversation says so, and so does its next prompt.
-pub fn lose(tx: &mut Tx, thread: ThreadId, known: &mut Vec<BackgroundRecord>, why: BackgroundEnd) -> Result<()> {
-    if known.is_empty() {
+/// Its agent went away under it, and under what else the agent [had](agents::Codec::lost). The conversation says so,
+/// and so does its next prompt.
+pub fn lose(
+    tx: &mut Tx,
+    thread: ThreadId,
+    known: &mut Vec<BackgroundRecord>,
+    more: &[String],
+    why: BackgroundEnd,
+) -> Result<()> {
+    if known.is_empty() && more.is_empty() {
         return Ok(());
     }
-    let names = known.iter().map(|record| format!("\"{}\"", record.task.description)).collect::<Vec<_>>().join(", ");
+    let names = known.iter().map(|record| &record.task.description).chain(more);
+    let names = names.map(|name| format!("\"{name}\"")).collect::<Vec<_>>().join(", ");
     let text = format!("Background work did not finish before the agent process exited: {names}.");
     let last = "SELECT turn FROM messages WHERE thread = ?1 ORDER BY seq DESC LIMIT 1";
     let shown = tx.one::<TurnId>(last, [thread])?.map(|turn| show(tx, thread, turn, &text)).transpose()?;

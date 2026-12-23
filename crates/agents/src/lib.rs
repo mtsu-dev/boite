@@ -89,6 +89,11 @@ pub trait Codec: Send {
         false
     }
 
+    /// What ends with its process, by the names a person knows it by, beside what [`Event::Background`] told of.
+    fn lost(&self) -> Vec<String> {
+        vec![]
+    }
+
     /// Everything it takes to go on from here in another process: [`Protocol::resume`] reads it back.
     fn save(&self) -> Value;
 }

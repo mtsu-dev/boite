@@ -1,3 +1,4 @@
+mod beside;
 mod cached;
 mod levels;
 mod waits;
@@ -360,28 +361,6 @@ fn a_summary_says_how_much_is_left() {
     let answer = json!({ "role": "assistant", "usage": { "input": 80, "output": 5 }, "stopReason": "stop" });
     let (events, _) = talk.hear(json!({ "type": "message_end", "message": answer }));
     assert_eq!(events.last(), Some(&Event::Context { tokens: 85, window: Some(1000), breakdown: None }));
-}
-
-#[test]
-fn an_agent_beside_the_conversation_begins_a_turn_when_it_is_done() {
-    let mut talk = Talk::running(&session());
-    talk.hear(json!({ "type": "tool_execution_start", "toolCallId": "c", "toolName": "agent", "args": { "description": "Look" } }));
-    let result = json!({ "content": [], "details": { "agentId": "w", "status": "background" } });
-    let (events, _) = talk.hear(json!({ "type": "tool_execution_end", "toolCallId": "c", "result": result }));
-    let Event::Background(beside) = &events[0] else { panic!("{events:?}") };
-    assert_eq!((&*beside[0].id, &*beside[0].description), ("w", "Look"));
-    talk.hear(settled());
-    talk.does("get_session_stats", json!({}));
-
-    let report = json!({ "customType": "subagent-notification", "details": { "id": "w" } });
-    let (events, orders) = talk.hear(json!({ "type": "message_start", "message": report }));
-    assert_eq!((&events[0], &*orders[0]), (&Event::Background(vec![]), "get_state"));
-    assert!(matches!(&events[1], Event::Begin { text, .. } if text == "Background work finished"));
-    // The person may already have asked for something: that waits.
-    assert_eq!(talk.tell(prompt("go")).1, [""; 0]);
-    talk.does("get_state", state("b", true));
-    talk.hear(settled());
-    assert_eq!(talk.does("get_session_stats", json!({})).1, ["prompt"]);
 }
 
 #[test]

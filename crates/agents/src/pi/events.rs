@@ -7,7 +7,7 @@ use crate::{
 };
 use api::{
     messages::{Part, Tool, ToolStatus, Trigger},
-    threads::{BackgroundKind, Phase},
+    threads::{BackgroundKind, BackgroundState, Phase},
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,16 @@ use serde_json::{Value, json};
 pub(super) struct Call {
     name: String,
     input: Value,
+}
+
+impl Call {
+    /// What it is about, when it was asked to go on beside the answer.
+    pub(super) fn beside(&self) -> Option<String> {
+        let is_asked = ["run_in_background", "background"].iter().any(|asked| self.input[asked] == true);
+        let told = ["description", "command", "prompt", "task", "objective"];
+        let told = told.iter().map(|told| words(&self.input[told])).find(|told| !told.trim().is_empty());
+        is_asked.then(|| told.unwrap_or(&self.name).into())
+    }
 }
 
 /// What the extension of Boite says of the level: the one the arguments name, and the one that came with another model.
@@ -174,6 +184,17 @@ impl Pi {
         }));
     }
 
+    fn ended_beside(&mut self, agent: &str, how: &str, out: &mut Out) {
+        if self.beside.remove(agent).is_some() {
+            let state = match how {
+                "error" => BackgroundState::Error,
+                "stopped" | "aborted" => BackgroundState::Cancelled,
+                _ => BackgroundState::Completed,
+            };
+            out.event(Event::Over { id: agent.into(), state });
+        }
+    }
+
     /// An agent of an extension works on after the call that started it. pi has no word for that but what the call says.
     fn beside(&mut self, told: &Value, out: &mut Out) {
         let count = self.beside.len();
@@ -190,13 +211,13 @@ impl Pi {
                     let told = told.into_iter().map(words).find(|told| !told.is_empty());
                     self.beside.insert(agent.clone(), told.map_or(agent, String::from));
                 }
-                "completed" | "error" | "stopped" | "aborted" => drop(self.beside.remove(&agent)),
+                how @ ("completed" | "error" | "stopped" | "aborted") => self.ended_beside(&agent, how, out),
                 _ => {}
             }
         } else if is_report {
             let details = &message["details"];
             for agent in [details].into_iter().chain(list(&details["others"])) {
-                self.beside.remove(words(&agent["id"]));
+                self.ended_beside(words(&agent["id"]), words(&agent["status"]), out);
             }
         }
         if self.beside.len() != count {

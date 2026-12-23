@@ -362,6 +362,11 @@ impl Codec for Pi {
         }
     }
 
+    /// What a call that runs was to leave running.
+    fn lost(&self) -> Vec<String> {
+        self.turn.calls.values().filter_map(Call::beside).collect()
+    }
+
     fn save(&self) -> Value {
         json!(self)
     }
