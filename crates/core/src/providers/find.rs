@@ -113,7 +113,7 @@ impl<'a> Search<'a> {
     pub fn find(&self, profile: &Profile, places: &Places) -> Found {
         let detect = &profile.detect;
         if detect.command.as_deref().is_some_and(|name| profile.locate(name).is_err())
-            || detect.file.as_deref().is_some_and(|file| self.file(file, places).is_none())
+            || detect.file.as_deref().is_some_and(|file| self.file(profile, file, places).is_none())
         {
             return Found::default();
         }
@@ -138,24 +138,34 @@ impl<'a> Search<'a> {
     fn look(&self, profile: &Profile, place: &Place, places: &Places) -> Option<Program> {
         let path = match place.kind {
             Kind::Path => profile.locate(&place.value).ok()?,
-            Kind::File => self.file(&place.value, places)?,
-            Kind::Npm => return self.package(&place.value),
+            Kind::File => self.file(profile, &place.value, places)?,
+            Kind::Npm => return self.package(profile, &place.value),
         };
         Some(Program { path: path.to_string_lossy().into_owned(), script: None })
     }
 
-    fn file(&self, value: &str, places: &Places) -> Option<PathBuf> {
+    /// The folders of packages, first the one beside what `PATH` has of this agent, whatever put it there.
+    fn packages(&self, profile: &Profile) -> impl Iterator<Item = PathBuf> {
+        let names = profile.executable.iter().filter_map(|place| match place.kind {
+            Kind::Path => Some(place.value.as_str()),
+            Kind::Npm => place.value.split_once('#').map(|(_, name)| name),
+            Kind::File => None,
+        });
+        names.filter_map(beside).flatten().chain(self.packages.iter().cloned())
+    }
+
+    fn file(&self, profile: &Profile, value: &str, places: &Places) -> Option<PathBuf> {
         let is_there = |path: &PathBuf| path.is_file();
         let Some(inside) = value.strip_prefix("{npmRoot}/") else {
             return places.fill(value).map(PathBuf::from).filter(is_there);
         };
-        self.packages.iter().map(|folder| folder.join(inside)).find(is_there)
+        self.packages(profile).map(|folder| folder.join(inside)).find(is_there)
     }
 
     /// `package#program`, as its `package.json` says where the program is.
-    fn package(&self, value: &str) -> Option<Program> {
+    fn package(&self, profile: &Profile, value: &str) -> Option<Program> {
         let (package, name) = value.split_once('#').unwrap_or((value, ""));
-        self.packages.iter().find_map(|packages| {
+        self.packages(profile).find_map(|packages| {
             let folder = packages.join(package);
             let about: Value = serde_json::from_slice(&fs::read(folder.join("package.json")).ok()?).ok()?;
             let script = match &about["bin"] {
@@ -178,10 +188,6 @@ fn packages() -> Vec<PathBuf> {
     let var = |name| env::var_os(name).map(PathBuf::from);
     let home = env::home_dir().unwrap_or_default();
     let prefix = var("npm_config_prefix").or_else(|| var("NPM_CONFIG_PREFIX"));
-    let beside = ["npm", "node"].into_iter().filter_map(|name| {
-        let folder = host::real(host::locate(name)?).ok()?.parent()?.to_path_buf();
-        Some([folder.join("node_modules"), folder.join("../lib/node_modules")])
-    });
     let pnpm = [
         var("PNPM_HOME"),
         Some(home.join(".local/share/pnpm")),
@@ -192,13 +198,19 @@ fn packages() -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> =
         prefix.iter().flat_map(|npm| [npm.join("lib/node_modules"), npm.join("node_modules")]).collect();
     all.extend(var("APPDATA").map(|folder| folder.join("npm/node_modules")));
-    all.extend(beside.flatten());
+    all.extend(["npm", "node"].into_iter().filter_map(beside).flatten());
     all.extend(pnpm.into_iter().flatten().map(|pnpm| pnpm.join("global/5/node_modules")));
     all.push(bun.join("install/global/node_modules"));
     all.push(home.join(".npm-global/lib/node_modules"));
     all.extend(["/usr/local", "/opt/homebrew", "/usr"].map(|prefix| Path::new(prefix).join("lib/node_modules")));
     all.retain(|folder| folder.is_dir());
     all
+}
+
+/// Where the packages are, on Windows and elsewhere, of what installed the program that `PATH` has by this name.
+fn beside(name: &str) -> Option<[PathBuf; 2]> {
+    let folder = host::real(host::locate(name)?).ok()?.parent()?.to_path_buf();
+    Some([folder.join("node_modules"), folder.join("../lib/node_modules")])
 }
 
 fn date(path: &str) -> Option<Time> {

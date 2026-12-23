@@ -222,6 +222,8 @@ async fn an_agent_that_draws_its_sign_in_does_so_in_a_terminal() {
     let mut core = alone(&folder).await;
     let account = add(&core, "drawer", true).await;
     let (id, own) = (account.id, account.isolation_dir.unwrap());
+    // A shell tells where it is without the links on the way.
+    let places = [Path::new(&own), &host::real(Path::new(&own)).unwrap()].map(|path| format!("over in {}", sh(path)));
     let refused = core.client.call::<accounts::SignIn>(&of(id)).await.unwrap_err();
     assert!(refused.message.contains("from a terminal"), "{}", refused.message);
 
@@ -233,7 +235,7 @@ async fn an_agent_that_draws_its_sign_in_does_so_in_a_terminal() {
         let mut screen = shell.output;
         core.hear::<Printed>(|event| {
             screen += &event.data;
-            screen.contains(&format!("over in {}", sh(Path::new(&own))))
+            places.iter().any(|place| screen.contains(place))
         })
         .await;
         core.call::<terminals::Write>(WriteParams { id: shell.id, data: "exit\r".into() }).await;

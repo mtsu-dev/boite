@@ -48,12 +48,19 @@ impl Folder {
 
     /// Has the core find an agent of this machine, and the Node beside it.
     pub fn brings(&self, agent: &Path) {
+        let bin = self.0.join("bin");
         for program in [agent.to_path_buf(), agent.with_file_name("node")].iter().filter(|program| program.is_file()) {
-            let here = self.0.join("bin").join(program.file_stem().unwrap());
-            #[cfg(unix)]
-            std::os::unix::fs::symlink(program, here).unwrap();
-            #[cfg(windows)]
-            fs::write(here.with_extension("cmd"), format!("@\"{}\" %*\r\n", program.display())).unwrap();
+            let here = bin.join(program.file_name().unwrap());
+            match program.extension() {
+                // It names what it starts from its own folder.
+                Some(_) => fs::write(here, format!("@\"{}\" %*\r\n", program.display())).unwrap(),
+                None => host::link_file(program, &here).unwrap(),
+            }
+        }
+        // On Windows npm has the packages beside the scripts that start them, and Boite starts no script.
+        let packages = agent.with_file_name("node_modules");
+        if packages.is_dir() {
+            host::link_folder(&packages, &bin.join("node_modules")).unwrap();
         }
     }
 

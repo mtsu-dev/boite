@@ -214,7 +214,12 @@ async fn codex_works_through_the_gateway_with_no_sign_in() {
 #[tokio::test]
 async fn opencode_has_the_models_of_the_gateway() {
     let Some(set) = Set::open("opencode", [vec![Say::Text("One")]]).await else { return };
-    let version = Command::new("opencode").arg("--version").env("HOME", set.folder.path()).output().await.unwrap();
+    let version = Command::new(host::locate("opencode").unwrap())
+        .arg("--version")
+        .env("HOME", set.folder.path())
+        .output()
+        .await
+        .unwrap();
     if !String::from_utf8_lossy(&version.stdout).trim_start_matches('v').starts_with("1.") {
         return eprintln!("skipped: this opencode is not of the first version");
     }

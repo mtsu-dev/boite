@@ -283,13 +283,26 @@ pub async fn soon(what: &str, mut is_so: impl AsyncFnMut() -> bool) {
 
 /// Whether a process runs, as the system says. One that ended and that nobody waited for does not.
 pub fn runs(pid: u32) -> bool {
+    let said = told(pid, "-ostat=");
+    if cfg!(windows) { said.contains(&format!(" {pid} ")) } else { said.starts_with(|state: char| state != 'Z') }
+}
+
+/// How many bytes of memory a process has, as the system says.
+pub fn memory(pid: u32) -> usize {
+    let said = told(pid, "-orss=");
+    // Windows says it last, after the number of the process: `12,345 K`.
+    let last = said.split("  ").last().unwrap_or_default();
+    last.chars().filter(char::is_ascii_digit).collect::<String>().parse::<usize>().expect(&said) << 10
+}
+
+/// A line on a process. On Windows it has all there is to know, elsewhere what is asked for.
+fn told(pid: u32, what: &str) -> String {
     let (program, args) = match cfg!(windows) {
         true => ("tasklist", ["/nh".into(), "/fi".into(), format!("pid eq {pid}")]),
-        false => ("ps", ["-ostat=".into(), "-p".into(), pid.to_string()]),
+        false => ("ps", [what.into(), "-p".into(), pid.to_string()]),
     };
     let said = std::process::Command::new(program).args(args).output().unwrap().stdout;
-    let said = String::from_utf8_lossy(&said);
-    if cfg!(windows) { said.contains(&format!(" {pid} ")) } else { said.starts_with(|state: char| state != 'Z') }
+    String::from_utf8_lossy(&said).trim().into()
 }
 
 /// Keeps what the core said for `scripts/port/wire.ts`, which holds it against the contract.

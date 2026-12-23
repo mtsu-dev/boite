@@ -5,13 +5,13 @@ use crate::{
     stage::{Line, Say, Stage, installed},
 };
 use api::{
-    ThreadId, brain,
+    Empty, ThreadId, brain,
     messages::{self, Decision, Document, Part, ToolStatus},
-    permissions, threads,
+    permissions, resources, threads,
     turns::{self, TurnStatus},
 };
 use serde_json::json;
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, time::Duration};
 use tokio::time::timeout;
 
 /// OpenCode in a folder of its own, whose model is a [`Stage`].
@@ -110,7 +110,7 @@ async fn answers(program: &str) {
     };
     let texts = [&thought.text, &before.text, &after.text].map(|text| text.trim());
     assert_eq!(texts, ["let me see", "I look.", "All good."]);
-    assert_eq!((tool.status, tool.output.as_deref()), (ToolStatus::Done, Some("out\n")));
+    assert_eq!((tool.status, tool.output.as_deref().map(str::trim_end)), (ToolStatus::Done, Some("out")));
     assert_eq!(tool.input["command"], "echo out");
     let row = core
         .hear::<threads::Updated>(|row| row.0.read().unwrap().context.is_some_and(|context| context.tokens >= 1200))
@@ -160,15 +160,12 @@ async fn an_edit_shows_its_diff_and_a_refused_call_does_not_run() {
     core.stop().await;
 }
 
-/// The processes of the agent this test started so far, without the programs it runs for a moment.
-fn processes(scene: &Scene) -> Vec<PathBuf> {
-    let folder = scene.folder.path().join("project");
-    let is_agent = |process: &PathBuf| {
-        fs::read_link(process.join("cwd")).is_ok_and(|cwd| cwd == folder)
-            && fs::read(process.join("cmdline"))
-                .is_ok_and(|line| line.split(|byte| *byte == 0).any(|word| word == b"acp"))
-    };
-    fs::read_dir("/proc").unwrap().flatten().map(|entry| entry.path()).filter(is_agent).collect()
+/// The processes of the agent, without the programs it runs for a moment.
+async fn processes(core: &Core) -> Vec<u32> {
+    let all = core.call::<resources::List>(Empty {}).await;
+    let is_agent =
+        |one: &&resources::ProcessRecord| one.command_line.as_ref().is_some_and(|line| line.contains(" acp"));
+    all.iter().flat_map(|row| &row.live).filter(is_agent).map(|one| one.pid).collect()
 }
 
 async fn stops(program: &str) {
@@ -179,13 +176,13 @@ async fn stops(program: &str) {
 
     let turn = core.prompt(thread, "hello").await;
     hear(&mut core, "one two").await;
-    let before = processes(&scene);
+    let before = processes(&core).await;
     let stop = turns::StopParams { thread_id: thread, expected_turn_id: Some(turn.id) };
     core.call::<turns::Stop>(stop).await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Stopped);
     assert_eq!(core.turn(thread, "more").await.status, TurnStatus::Done);
     assert_eq!(core.last_words(thread).await, "again");
-    let after = processes(&scene);
+    let after = processes(&core).await;
     assert!(before.iter().any(|process| after.contains(process)), "the same process answered");
     core.stop().await;
 }
@@ -233,7 +230,7 @@ async fn a_turn_goes_on_when_the_core_crashes() {
     assert_eq!(words(&said[1].parts), "I look. one two three");
     let said = tools(core.parts(thread).await);
     let [tool] = &said[..] else { panic!("{said:?}") };
-    assert_eq!((tool.status, tool.output.as_deref()), (ToolStatus::Done, Some("out\n")));
+    assert_eq!((tool.status, tool.output.as_deref().map(str::trim_end)), (ToolStatus::Done, Some("out")));
     core.stop().await;
 }
 
@@ -298,14 +295,14 @@ async fn a_model_changes_between_two_prompts() {
     let mut core = scene.core().await;
     let thread = scene.warm(&core).await;
     core.turn(thread, "hello").await;
-    let before = processes(&scene);
+    let before = processes(&core).await;
     core.change(thread, json!({ "model": "stage/two", "effort": "high", "permissionMode": "plan" })).await;
     assert_eq!(core.turn(thread, "more").await.status, TurnStatus::Done);
     let asked = scene.stage.asked();
     assert_eq!((&asked[0]["model"], &asked[1]["model"]), (&json!("one"), &json!("two")));
     assert_eq!(asked[1]["reasoning_effort"], "high");
     assert!(asked[1]["messages"].to_string().contains("Plan"), "it is told to plan");
-    assert_eq!(processes(&scene), before, "in the same process");
+    assert_eq!(processes(&core).await, before, "in the same process");
 
     core.change(thread, json!({ "model": "stage/none" })).await;
     let error = core.turn(thread, "and now").await.error.unwrap();

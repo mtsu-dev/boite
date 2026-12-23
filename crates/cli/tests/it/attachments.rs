@@ -1,6 +1,6 @@
 //! Files that go with a prompt: how they come, who has them, and when they leave.
 
-use crate::core::{Core, Folder, PIXEL, soon};
+use crate::core::{Core, Folder, PIXEL, memory, soon};
 use api::{
     MessageId, ThreadId,
     attachments::{
@@ -78,14 +78,6 @@ fn begin(bytes: usize) -> BeginParams {
     BeginParams { name: "../a film.bin".into(), mime_type: "video/mp4".into(), bytes: bytes as u64 }
 }
 
-/// How much memory a process has, or had at most, in bytes.
-#[cfg(target_os = "linux")]
-fn memory(pid: u32, which: &str) -> usize {
-    let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
-    let line = status.lines().find_map(|line| line.strip_prefix(which)).unwrap();
-    line.trim_matches(|letter: char| !letter.is_ascii_digit()).parse::<usize>().unwrap() << 10
-}
-
 #[tokio::test]
 async fn a_large_file_goes_to_the_disk_and_not_to_memory() {
     const PIECES: usize = 40;
@@ -93,14 +85,17 @@ async fn a_large_file_goes_to_the_disk_and_not_to_memory() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
     let (files, incoming) = (folder.data().join("files"), folder.data().join("incoming"));
-    #[cfg(target_os = "linux")]
-    let before = memory(core.pid(), "VmRSS:");
+    let before = memory(core.pid());
+    let mut most = before;
 
     let piece = |index: usize| vec![index as u8; MB];
     let id = core.call::<Begin>(begin(PIECES * MB)).await.id;
     for index in 0..PIECES - 1 {
         let answer = append(&core.client, &id, index * MB, &piece(index)).await.unwrap();
         assert_eq!((answer.offset, answer.file.is_none()), (((index + 1) * MB) as u64, true));
+        if index % 6 == 0 {
+            most = most.max(memory(core.pid()));
+        }
     }
     assert!(inside(&files).is_empty(), "nobody sees a file that is not whole");
     assert_eq!(
@@ -109,12 +104,9 @@ async fn a_large_file_goes_to_the_disk_and_not_to_memory() {
     );
     let last = AppendParams { id, offset: ((PIECES - 1) * MB) as u64, data: BASE64_STANDARD.encode(piece(PIECES - 1)) };
     let film = core.call::<Append>(last).await.file.expect("it is whole");
-    #[cfg(target_os = "linux")]
-    {
-        let more = memory(core.pid(), "VmHWM:").saturating_sub(before);
-        // 15 for this one, and 18 for one of 240: what a few pieces weigh on their way, whatever the size.
-        assert!(more < 20 * MB, "it took {} MB", more / MB);
-    }
+    let more = most.max(memory(core.pid())) - before;
+    // 15 for this one, and 18 for one of 240: what a few pieces weigh on their way, whatever the size.
+    assert!(more < 20 * MB, "it took {} MB", more / MB);
 
     core.attach(thread, vec![film.clone()], vec![]).await;
     let path = given(&core.last_words(thread).await);
