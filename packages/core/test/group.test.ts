@@ -2,6 +2,7 @@ import { afterEach, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { GROUP_INVITE_PREFIX, type CoordinationConfig } from '@boite/contracts';
 import { createHash } from 'node:crypto';
 import { connect } from '../src/client.ts';
+import { REQUESTS_PER_MINUTE } from '../src/coordination-peer.ts';
 import { firstAnswer, settle } from '../src/coordination-wire.ts';
 import { GroupStore } from '../src/group.ts';
 import { group as groupCommand } from '../src/main.ts';
@@ -643,7 +644,7 @@ test('a member that stops answering waits longer each time, unless the roster ch
     // b speaks, signed, past its quota: turned away, it is still up, and a offers it the roster on its next round.
     down = false;
     const rates = (a.core.coordination as unknown as { desk: { rates: Map<string, { since: number; count: number }> } }).desk.rates;
-    rates.set(id(b), { since: Date.now(), count: 120 });
+    rates.set(id(b), { since: Date.now(), count: REQUESTS_PER_MINUTE.member });
     expect(await thrown(b.core.coordination.request(b.core.group.peers().find((peer) => peer.coreId === id(a))!, 'directory', {}))).toThrow();
     rates.set(id(b), { since: Date.now(), count: 0 });
     await settle();
@@ -810,6 +811,47 @@ test('a member is asked on the address that answered last, and on the others onl
   }
   expect(dialled.filter((url) => url.startsWith(a.url)).length).toBeGreaterThanOrEqual(3);
   expect(dialled.filter((url) => url.includes('localhost'))).toEqual([]);
+});
+
+test('agents of one machine may look up another\'s conversations dozens of times a minute, and a spent minute is asked of one address only', async () => {
+  const { a, b } = await joinedPair('Home');
+  await waitFor(() => members(b).length === 2);
+  const peer = b.core.group.peers().find((entry) => entry.coreId === id(a))!;
+  const rates = (a.core.coordination as unknown as { desk: { rates: Map<string, { since: number; count: number }> } }).desk.rates;
+  // Ten agents reading one conversation each have already cost this much.
+  rates.set(id(b), { since: Date.now(), count: 120 });
+  expect(await b.core.coordination.request(peer, 'directory', {})).toEqual([]);
+
+  rates.set(id(b), { since: Date.now(), count: REQUESTS_PER_MINUTE.member });
+  const real = globalThis.fetch;
+  const dialled: string[] = [];
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    if (String(input).endsWith('/agent-messages')) dialled.push(new URL(String(input)).hostname);
+    return real(input, init);
+  }) as typeof fetch;
+  try {
+    // Its two addresses, given right before the request: a sync would bring back the one it publishes.
+    const held = b.core.group as unknown as { roster: Roster };
+    const twice = [a.url, a.url.replace('127.0.0.1', 'localhost')];
+    held.roster = { ...held.roster, cores: held.roster.cores.map((core) => (core.coreId === id(a) ? { ...core, addresses: twice } : core)) };
+    expect(await thrown(b.core.coordination.request(peer, 'directory', {}))).toThrow('asked too much this minute');
+  } finally {
+    globalThis.fetch = real;
+  }
+  expect(dialled).toContain('127.0.0.1');
+  expect(dialled).not.toContain('localhost');
+});
+
+test('a machine removed from the group keeps the short minute of a stranger, linked by hand again or not', async () => {
+  const { a, b } = await joinedPair('Home');
+  await waitFor(() => members(b).length === 2);
+  const peer = b.core.group.peers().find((entry) => entry.coreId === id(a))!;
+  const card = b.core.coordination.identity();
+  await a.core.group.remove(id(b));
+  a.core.coordination.trust({ ...card, url: 'http://127.0.0.1:1' });
+  const rates = (a.core.coordination as unknown as { desk: { rates: Map<string, { since: number; count: number }> } }).desk.rates;
+  rates.set(id(b), { since: Date.now(), count: REQUESTS_PER_MINUTE.other });
+  expect(await thrown(b.core.coordination.request(peer, 'directory', {}))).toThrow('asked too much this minute');
 });
 
 test('a request begun for a member is never sent readable once this machine has left the group', async () => {
@@ -1151,7 +1193,7 @@ test('a recorded request sent again and again never spends the member\'s allowan
 
   // A request turned away for the quota is remembered too: recorded and sent again once the minute is over, it spends nothing of the next.
   const rates = (a.core.coordination as unknown as { desk: { rates: Map<string, { since: number; count: number }> } }).desk.rates;
-  rates.set(id(b), { since: Date.now(), count: 120 });
+  rates.set(id(b), { since: Date.now(), count: REQUESTS_PER_MINUTE.member });
   const fresh = JSON.stringify({ from: id(b), to: id(a), at: Date.now(), nonce: crypto.randomUUID(), operation: 'group.sync', payload: {} });
   const over = b.core.group.sealFor(id(a), pack(fresh, b.core.coordination.signature(Buffer.from(fresh)).toString('base64')))!;
   const late = () => fetch(`${a.url}/agent-messages`, { method: 'POST', body: over.body, headers: { 'x-boite-peer': id(b), 'x-boite-signature': SEALED } });
@@ -1169,7 +1211,7 @@ test('a recorded request sent again and again never spends the member\'s allowan
   expect(rates.get(id(b))!.count).toBe(0);
   // Past three times the quota nothing more is remembered: what one machine can make this core hold is bounded.
   const nonces = (a.core.coordination as unknown as { desk: { nonces: Map<string, number> } }).desk.nonces;
-  rates.set(id(b), { since: Date.now(), count: 360 });
+  rates.set(id(b), { since: Date.now(), count: 3 * REQUESTS_PER_MINUTE.member });
   const held = nonces.size;
   const more = JSON.stringify({ from: id(b), to: id(a), at: Date.now(), nonce: crypto.randomUUID(), operation: 'directory', payload: {} });
   const beyond = b.core.group.sealFor(id(a), pack(more, b.core.coordination.signature(Buffer.from(more)).toString('base64')))!;
