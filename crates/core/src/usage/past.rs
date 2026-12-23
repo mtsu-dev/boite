@@ -40,7 +40,7 @@ impl Spending<'_> {
             if is_asked(place) {
                 let total = self.total(&models, &place.sums, wanted);
                 incognito.join(if place.is_incognito { total } else { Total::default() });
-                spenders.extend(place.id.filter(|_| !(self.is_guest && place.is_deleted)).map(|id| (id, total)));
+                spenders.extend(place.id.filter(|_| !(self.is_guest && place.is_gone)).map(|id| (id, total)));
             }
         }
         let projects = by_project.into_iter().filter_map(|(project_id, Total { turns, usage, .. })| {
@@ -64,7 +64,7 @@ impl Spending<'_> {
         let mut days = vec![Sorted::new(); edges.len() - 1];
         let mut places = self.places()?;
         // Those that are gone, and those a rewind holds apart, which can still come back.
-        let mut nowhere = Place { is_deleted: true, ..Place::default() };
+        let mut nowhere = Place { is_gone: true, ..Place::default() };
         let mut day = 0;
         over(self.db, "finished >= ?1 AND finished < ?2 ORDER BY finished", (from, until), |turn| {
             while turn.at >= edges[day + 1] {
