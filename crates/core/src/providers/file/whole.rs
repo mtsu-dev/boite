@@ -225,7 +225,7 @@ fn check_models(models: &Field, protocol: &str) -> Checked {
         return models.wrong("at least one model for echo", "echo models must list at least one model");
     }
     for model in all {
-        model.holds(&["id", "name", "default", "legacy", "badge", "effort", "aliases"])?;
+        model.holds(&["id", "name", "default", "legacy", "badge", "effort", "speeds", "aliases"])?;
         ["id", "name"].iter().try_for_each(|name| model.at(name).text().map(drop))?;
         for flag in ["default", "legacy"] {
             model.given(flag).map_or(Ok(false), |field| field.flag())?;
@@ -236,6 +236,8 @@ fn check_models(models: &Field, protocol: &str) -> Checked {
             return badge.wrong("\"new\"", format!("unknown badge {}", badge.text()?));
         }
         let levels = model.given("effort").map_or(Ok(vec![]), |effort| check_effort(&effort))?;
+        let speeds = model.given("speeds").map_or(Ok(vec![]), |speeds| speeds.list())?;
+        speeds.iter().try_for_each(|speed| check_choice(speed).map(drop))?;
         model.given("aliases").map_or(Ok(()), |aliases| check_aliases(&aliases, &model, &levels))?;
     }
     Ok(())
@@ -246,15 +248,12 @@ fn check_effort<'a>(effort: &Field<'a>) -> Checked<Vec<&'a str>> {
     effort.holds(&["levels", "default"])?;
     let (levels, mut seen) = (effort.at("levels"), vec![]);
     for level in levels.list()? {
-        level.holds(&["id", "label", "description"])?;
-        let id = level.at("id");
+        let id = check_choice(&level)?;
         if seen.contains(&id.text()?) {
             let twice = format!("the effort level {} is listed twice", id.text()?);
             return id.wrong("an id no other level uses", twice);
         }
         seen.push(id.text()?);
-        level.at("label").text()?;
-        level.given("description").map_or(Ok(""), |field| field.text())?;
     }
     if seen.is_empty() {
         return levels.wrong("at least one level", format!("{} must list at least one level", levels.name));
@@ -265,6 +264,16 @@ fn check_effort<'a>(effort: &Field<'a>) -> Checked<Vec<&'a str>> {
         return usual.wrong(format!("one of: {}", seen.join(", ")), other);
     }
     Ok(seen)
+}
+
+/// The id of a level or of a speed.
+fn check_choice<'a>(choice: &Field<'a>) -> Checked<Field<'a>> {
+    choice.holds(&["id", "label", "description"])?;
+    let id = choice.at("id");
+    id.text()?;
+    choice.at("label").text()?;
+    choice.given("description").map_or(Ok(""), |field| field.text())?;
+    Ok(id)
 }
 
 fn check_aliases(aliases: &Field, model: &Field, levels: &[&str]) -> Checked {
