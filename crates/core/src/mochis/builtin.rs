@@ -10,8 +10,9 @@ use super::{
 };
 use crate::{
     App, accounts,
+    contacts::machines,
     error::{Error, Result, log, refuse},
-    policy,
+    group, policy,
     providers::models,
     router::Ctx,
     settings,
@@ -20,7 +21,7 @@ use crate::{
 };
 use api::{
     accounts::Account,
-    mochis::{Builtin, Draft, EnsureParams, Profile, ResetParams, Selection, Standing},
+    mochis::{Builtin, Draft, EnsureParams, Profile, ResetParams, SaveParams, Selection, Standing},
     policy::Rule,
     threads::{ArchiveParams, PermissionMode, Thread},
 };
@@ -55,10 +56,15 @@ pub fn living(db: &Db, kind: Builtin) -> Result<Option<Mochi>> {
     Ok(of(db, kind)?.into_iter().find(|mochi| mochi.profile.own.status != Standing::Archived))
 }
 
+/// The one that speaks with other people for its person.
+pub fn operator(db: &Db) -> Result<Option<Mochi>> {
+    living(db, Builtin::Contacts)
+}
+
 /// Of the same kind there is one, wherever the second comes from.
 pub fn refuse_second(db: &Db, kind: Builtin) -> Result<()> {
     let Some(_) = living(db, kind)? else { return Ok(()) };
-    let here = crate::group::own_name();
+    let here = group::own_name();
     let Builtin::Contacts = kind;
     refuse!(
         "{here} already has its own contacts mochi; reset or pause one of them, a machine runs one of each built-in mochi"
@@ -133,10 +139,44 @@ async fn route(app: &'static App, asked: Option<Selection>, method: &str) -> Res
     Ok(selection)
 }
 
+/// What a person says of a mochi. One that comes with Boite is put away only where another machine of the group has one.
+pub async fn save(ctx: Ctx, asked: SaveParams) -> Result<Profile> {
+    let goes = |view: &View| {
+        let Some(id) = asked.id.filter(|_| asked.value.get("status") == Some(&json!("archived"))) else {
+            return Ok(None);
+        };
+        let has_others = group::roster(view)?.is_some();
+        let Some(Mochi { profile, .. }) = view.find::<Mochi>(id)?.filter(|_| has_others) else { return Ok(None) };
+        Ok(profile.builtin.filter(|_| profile.own.status != Standing::Archived).map(|_| id))
+    };
+    match ctx.app.read(goes)? {
+        Some(id) => machines::put_away(ctx, id, asked.expected_revision).await,
+        None => ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| profile::save(tx, asked)),
+    }
+}
+
+/// Refuses to bring one back that was put away because another machine has the one of the group.
+async fn refuse_elsewhere(app: &'static App, kind: Builtin) -> Result<()> {
+    let was_put_away = |view: &View| {
+        Ok(!of(view, kind)?.is_empty() && living(view, kind)?.is_none() && group::roster(view)?.is_some())
+    };
+    let Builtin::Contacts = kind;
+    if app.read(was_put_away)?
+        && let Some(machine) = machines::elsewhere(app).await?
+    {
+        refuse!(
+            { "field": "kind", "expected": "a machine of the group with no Contacts mochi elsewhere" },
+            "agents.builtin.ensure: {machine} runs the group's Contacts mochi; the copy here stays archived"
+        );
+    }
+    Ok(())
+}
+
 pub async fn ensure(ctx: Ctx, asked: EnsureParams) -> Result<Profile> {
     let EnsureParams { kind, name, selection } = asked;
     let name = name.map(|name| text("name", &name, 100, true)).transpose()?;
     let is_new = ctx.app.read(|view| check(view, kind).and_then(|()| Ok(of(view, kind)?.is_empty())))?;
+    refuse_elsewhere(ctx.app, kind).await?;
     let selection = if is_new { Some(route(ctx.app, selection, "ensure").await?) } else { None };
     ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
         check(tx, kind)?;

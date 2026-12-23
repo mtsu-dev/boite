@@ -5,10 +5,10 @@
 //! was sent is still what is here, down to the print of the folder. Otherwise it is asked again with what is new.
 
 use super::{
-    Move, WORK, brain,
-    brain::Packed,
-    confirm, history, locked, parcel,
-    parcel::{Answer, Files, From, Held, Parcel, Piece, Tree},
+    Move, WORK,
+    brain::{self, Packed},
+    confirm, history, locked,
+    parcel::{self, Answer, Files, From, Held, Parcel, Piece, Tree},
     plain, put, rested, send,
     state::{Event, State, next, target},
     tell,
@@ -44,11 +44,7 @@ const TOO_OLD: &str = "operation: expected";
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<MoveMochi, _>(|ctx, asked| async move { tokio::spawn(go(ctx, asked)).await? });
-    routes.write::<QueueMochi>(|tx, asked| {
-        let now = wish(tx, asked)?;
-        rested(tx, now.thread)?;
-        leaving(&now).ok_or_else(|| Error::Refused("This mochi has moved.".into()))
-    });
+    routes.write::<QueueMochi>(queue);
     routes.write::<CancelMochi>(|tx, MochiParams { agent_id }| {
         let thread = tx.get::<Mochi>(agent_id)?.thread();
         let waits = tx.find::<Move>(thread)?.filter(|now| matches!(now.state, State::Waiting { .. }));
@@ -120,6 +116,13 @@ fn refuse_archived(mochi: &Mochi) -> Result<()> {
         refuse!({ "field": "agentId" }, "agents.move: {} is archived; restore it before moving it", mochi.name());
     }
     Ok(())
+}
+
+/// One goes to a machine once it rests.
+pub fn queue(tx: &mut Tx, asked: MochiMoveParams) -> Result<Leaving> {
+    let now = wish(tx, asked)?;
+    rested(tx, now.thread)?;
+    leaving(&now).ok_or_else(|| Error::Refused("This mochi has moved.".into()))
 }
 
 /// Writes down that a mochi goes to a machine, or finds that it does.

@@ -2,6 +2,7 @@
 //! the few words a script or an installer needs.
 
 mod about;
+mod agents;
 mod answers;
 mod assets;
 mod lock;
@@ -15,11 +16,12 @@ mod strangers;
 mod who;
 
 use crate::{
-    App, Caller,
+    App,
     artifacts::views,
-    browser, contacts,
+    browser, contacts, desktop,
     disk::write_private,
     error::{Error, log},
+    gateway,
     group::{
         self,
         ask::{PEER, named},
@@ -44,7 +46,7 @@ use api::{
 use hyper::{
     Method, Request, Response, StatusCode,
     body::Incoming,
-    header::{ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, HeaderMap, HeaderValue, ORIGIN, RETRY_AFTER},
+    header::{ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, CONTENT_TYPE, HeaderMap, HeaderValue, ORIGIN, RETRY_AFTER, VARY},
     server::conn::http1,
     service::service_fn,
 };
@@ -206,6 +208,8 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
     app.hub.lock().close();
     app.secrets.wipe();
     browser::stop(app).await;
+    desktop::pointer::close(app).await;
+    desktop::computer::close(app).await;
     if ending == Ending::All {
         turns::abandon(app);
         app.host.stop().await;
@@ -295,14 +299,19 @@ impl Server {
             (_, path) if path.starts_with(mochis::remote::ROUTE) => self.outsider(request, from).await,
             (_, path) if path.starts_with(webhook::ROUTE) => self.webhook(request, from).await,
             (_, path) if mcp::door::is_here(path) => self.mcp(request, from).await,
+            (&Method::POST, path) if path.starts_with(gateway::dsh::DOOR) => self.dsh(request, from).await,
             (&Method::GET, path) if path.starts_with(tickets::ROUTE) => {
                 let headers = request.headers();
                 let Some(mut answer) = tickets::answer(self.app, &path[tickets::ROUTE.len()..], headers).await else {
                     return too_old();
                 };
-                // A page of the owner on another address copies the pixels of a picture.
-                if let Some(page) = headers.get(ORIGIN).filter(|_| self.trusts(headers)) {
-                    answer.headers_mut().insert(ACCESS_CONTROL_ALLOW_ORIGIN, page.clone());
+                let is_picture = |kind: &HeaderValue| kind.as_bytes().starts_with(b"image/");
+                if answer.status().is_success() && answer.headers().get(CONTENT_TYPE).is_some_and(is_picture) {
+                    // A page of the owner on another address copies its pixels. Without one, the answer is another.
+                    answer.headers_mut().append(VARY, HeaderValue::from_static("Origin"));
+                    if let Some(page) = headers.get(ORIGIN).filter(|_| self.trusts(headers)) {
+                        answer.headers_mut().insert(ACCESS_CONTROL_ALLOW_ORIGIN, page.clone());
+                    }
                 }
                 answer
             }
@@ -398,16 +407,6 @@ impl Server {
             knock.refused().await;
         }
         answer
-    }
-
-    /// An agent of this machine speaks to its MCP servers.
-    async fn mcp(&self, request: Request<Incoming>, from: IpAddr) -> Response<Body> {
-        let near = self.origin(request.headers(), from).is_none();
-        let token = bearer(request.headers()).filter(|_| near).map(token::hash);
-        match token.and_then(|token| self.holder(&token).ok()?) {
-            Some(Caller::Agent(thread)) => mcp::door::answer(self.app, thread, request).await,
-            _ => reply(StatusCode::UNAUTHORIZED, &json!({ "error": "Only an agent of this machine is let in." })),
-        }
     }
 
     /// Ends the core for its owner, who speaks from this machine and names the process that is to end: another one may

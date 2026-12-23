@@ -2,12 +2,12 @@
 
 mod guest;
 mod kinds;
-mod place;
+pub mod place;
 mod sides;
 
-pub use guest::{Reader, refuse_project};
+pub use guest::{Reader, folder_for, refuse_project};
 pub use kinds::mime;
-pub use place::{existing, folder, gone, inside, outside};
+pub use place::{Asked, a_file, a_folder, existing, folder, gone, inside, landing, plain, real, written};
 pub use sides::{COMPARED, Side, compare, side};
 
 use crate::{
@@ -15,7 +15,7 @@ use crate::{
     error::{Result, refuse},
     find,
     router::{Ctx, Routes},
-    tickets,
+    tickets, words,
 };
 use api::{
     ThreadId, Time,
@@ -29,7 +29,7 @@ use kinds::language;
 use sides::{cut, is_binary};
 use std::{
     fs::{self, Metadata},
-    io::Read as _,
+    io::{ErrorKind, Read as _, Write as _},
     path::Path,
     time::UNIX_EPOCH,
 };
@@ -57,7 +57,10 @@ pub fn routes(routes: &mut Routes) {
         })
     });
     routes.call::<Locate, _>(|ctx, FileParams { thread_id, path }| {
-        looking(ctx, thread_id, move |cwd, _| Ok(find::locate(cwd, &path)))
+        looking(ctx, thread_id, move |cwd, _| {
+            place::refuse_unreadable("files.locate path", &path)?;
+            Ok(find::locate(cwd, &path))
+        })
     });
     routes.call::<ListChanged, _>(|ctx, params| {
         looking(ctx, params.thread_id, move |cwd, _| edits::changes(ctx.app, params.thread_id, cwd))
@@ -73,8 +76,8 @@ async fn looking<T: Send + 'static>(
     thread: ThreadId,
     look: impl FnOnce(&Path, &Reader) -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    let cwd = folder(ctx.app, thread).await?;
-    spawn_blocking(move || look(&cwd, &Reader::of(ctx, thread, &cwd)?)).await?
+    let (cwd, reader) = folder_for(ctx, thread).await?;
+    spawn_blocking(move || look(&cwd, &reader)).await?
 }
 
 pub fn modified(metadata: &Metadata) -> Time {
@@ -84,12 +87,18 @@ pub fn modified(metadata: &Metadata) -> Time {
 
 /// One folder, its folders first. A link is listed as a file: it is followed when somebody opens it.
 fn list(reader: &Reader, cwd: &Path, path: &str) -> Result<Vec<FileEntry>> {
-    reader.may(&inside(cwd, path)?.absolute)?;
-    let (found, metadata) = existing(cwd, path)?;
-    if !metadata.is_dir() {
-        refuse!("{path} is not a folder.");
-    }
-    let mut entries: Vec<_> = fs::read_dir(&found.absolute)?
+    let asked = Asked { what: "files.list path", path: if path.is_empty() { "." } else { path } };
+    reader.may(&inside(cwd, asked)?.absolute)?;
+    let (found, _) = a_folder(cwd, asked)?;
+    let folder = match fs::read_dir(&found.absolute) {
+        Ok(folder) => folder,
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => return Err(asked.refused("cannot be read")),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Err(asked.refused("is no longer a directory"));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let mut entries: Vec<_> = folder
         .flatten()
         .map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -112,35 +121,37 @@ fn list(reader: &Reader, cwd: &Path, path: &str) -> Result<Vec<FileEntry>> {
 }
 
 fn read(ctx: Ctx, reader: &Reader, cwd: &Path, path: &str) -> Result<FileContent> {
-    reader.may(&inside(cwd, path)?.absolute)?;
-    let (found, metadata) = existing(cwd, path)?;
-    if !metadata.is_file() {
-        refuse!("{path} is not a file.");
-    }
+    let asked = Asked { what: "files.read path", path };
+    reader.may(&inside(cwd, asked)?.absolute)?;
+    let (found, metadata) = a_file(cwd, asked)?;
+    let mut file = found.open(asked, false)?;
     let bytes = metadata.len();
-    let extension = found.relative.rsplit_once('.').map_or("", |(_, extension)| extension).to_lowercase();
+    let name = found.relative.rsplit('/').next().unwrap_or_default();
+    // A name that is all ending, such as `.md`, has none.
+    let extension = words::extension(name.trim_start_matches('.'));
     let mime = mime(&extension);
-    let start = |limit: u64| -> Result<Vec<u8>> {
+    let start = |file: &mut fs::File, limit: u64| -> Result<Vec<u8>> {
         let mut start = vec![];
-        fs::File::open(&found.absolute)?.take(limit).read_to_end(&mut start)?;
+        file.take(limit).read_to_end(&mut start)?;
         Ok(start)
     };
-    let fetched = |data| {
-        let url = tickets::open(ctx.app, found.absolute.clone(), mime);
+    let fetched = |file: &fs::File, data| {
+        let url = tickets::held(ctx.app, found.absolute.clone(), name, mime, file);
         Fetched { mime: mime.into(), url, data }
     };
     let content = match mime.split('/').next() {
-        Some("image") => Content::Image(fetched(None)),
-        Some("video") => Content::Video(fetched(None)),
-        Some("audio") => Content::Audio(fetched(None)),
+        Some("image") => Content::Image(fetched(&file, None)),
+        Some("video") => Content::Video(fetched(&file, None)),
+        Some("audio") => Content::Audio(fetched(&file, None)),
         _ if mime == "application/pdf" => {
-            let data = if bytes <= PDF { Some(start(PDF)?).filter(|data| data.starts_with(b"%PDF-")) } else { None };
-            Content::Binary(fetched(data.map(|data| BASE64_STANDARD.encode(data))))
+            let data = if bytes <= PDF { Some(start(&mut file, PDF)?) } else { None };
+            let data = data.filter(|data| data.starts_with(b"%PDF-"));
+            Content::Binary(fetched(&file, data.map(|data| BASE64_STANDARD.encode(data))))
         }
         _ => {
-            let mut start = start(SHOWN)?;
+            let mut start = start(&mut file, SHOWN)?;
             if is_binary(&start) {
-                Content::Binary(fetched(None))
+                Content::Binary(fetched(&file, None))
             } else {
                 let truncated = bytes > SHOWN;
                 cut(&mut start, SHOWN as usize);
@@ -149,23 +160,27 @@ fn read(ctx: Ctx, reader: &Reader, cwd: &Path, path: &str) -> Result<FileContent
             }
         }
     };
-    Ok(FileContent { path: found.relative, bytes, modified_at: modified(&metadata), content })
+    Ok(FileContent { path: found.relative.clone(), bytes, modified_at: modified(&metadata), content })
 }
 
 /// Saves what a person edited. The file may be new, its folder may not.
 fn write(cwd: &Path, path: &str, text: &str) -> Result<Written> {
-    let mut found = inside(cwd, path)?;
-    if found.absolute.symlink_metadata().is_ok() {
-        let (real, metadata) = existing(cwd, path)?;
-        if !metadata.is_file() {
-            refuse!("{path} is not a file.");
+    let asked = Asked { what: "files.write path", path };
+    let found = inside(cwd, asked)?;
+    let mut file = if found.absolute.symlink_metadata().is_ok() {
+        // The write would follow it and make a file wherever it leads.
+        if !found.absolute.exists() {
+            return Err(asked.refused("is a link to nothing"));
         }
-        found = real;
-    } else if !found.absolute.parent().is_some_and(Path::is_dir) {
-        refuse!("The folder of {path} does not exist.");
+        let file = a_file(cwd, asked)?.0.open(asked, true)?;
+        file.set_len(0)?;
+        file
+    } else {
+        let (parent, name) = found.relative.rsplit_once('/').unwrap_or((".", &found.relative));
+        a_folder(cwd, ("files.write path directory", parent))?.0.make(asked, name)?
+    };
+    if let Err(error) = file.write_all(text.as_bytes()) {
+        refuse!({ "what": asked.what, "path": path }, "files.write path could not be saved: {path}: {error}");
     }
-    if let Err(error) = fs::write(&found.absolute, text) {
-        refuse!("{path} could not be saved: {error}.");
-    }
-    Ok(Written { bytes: text.len() as u64, modified_at: modified(&fs::metadata(&found.absolute)?) })
+    Ok(Written { bytes: text.len() as u64, modified_at: modified(&file.metadata()?) })
 }

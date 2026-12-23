@@ -9,6 +9,7 @@ use api::{
     Empty, code,
     group::{MachineParams, Remove},
     messages::{Message, Role},
+    panel::Reveal,
     talk::{
         Carried, Carry, Check, Forward, ForwardParams, Identity, Peer, Peers, Read, Register, RegisterParams, Reply,
         ReplyParams, Send, Trust, TrustParams, Untrust,
@@ -36,6 +37,9 @@ async fn live(mut near: Core, mut far: Core, folders: &[Folder; 2]) {
     write((&mut far, &ends[1]), (&mut near, &ends[0]), "It is green.").await;
     near.call::<Check>(MachineParams { core_id: far_id.clone() }).await;
     assert_eq!(near.call::<Peers>(Empty {}).await.len(), 1);
+    // A window here opens what is there.
+    let target = json!({ "kind": "thread", "threadId": ends[1].thread, "coreId": far_id });
+    assert_eq!(near.ask::<Reveal>(json!({ "target": target })).await.delivered, 1);
 
     far.call::<Untrust>(MachineParams { core_id: near_id.clone() }).await;
     assert_eq!(far.call::<Peers>(Empty {}).await.len(), 0);

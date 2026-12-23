@@ -28,6 +28,7 @@ percent-encoding.workspace = true
 pulldown-cmark.workspace = true
 regex.workspace = true
 ring.workspace = true
+rmp-serde.workspace = true
 rusqlite.workspace = true
 rustls-native-certs.workspace = true
 serde.workspace = true

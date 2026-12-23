@@ -36,7 +36,6 @@ operations! {
     /// A letter for one. Again, for how it stands.
     Deliver = "deliver", Letter => Receipt, mail::receive;
     /// The same for a core that sends each only once.
-    #[expect(dead_code, reason = "this one sends it again")]
     Stands = "receipt", Sent => Receipt, mail::stands;
 
     /// An agent wants a conversation, or a project.

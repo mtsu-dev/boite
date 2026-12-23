@@ -1,0 +1,75 @@
+//! The contacts, and what is between each of them and the person of this machine.
+
+use super::{Mode, Old, marks::is_new};
+use crate::{contacts, error::Result};
+use api::ThreadId;
+use serde::de::{DeserializeOwned, IgnoredAny};
+use std::fs;
+
+const EACH: &str = "SELECT one.value FROM settings, json_each(settings.value) AS one
+    WHERE settings.key = ?1 AND one.type = 'object'";
+
+const MESSAGES: &str = "
+    SELECT json_array(seq, peer, id, direction, text, at, status, json(iif(unread, 'true', 'false')), chat)
+    FROM contact_messages ORDER BY seq";
+
+/// What contacts answered to conversations of other machines.
+const ANSWERS: &str = "
+    SELECT json_array(mailbox, data -> '$.wire') FROM contact_route_letters WHERE direction = 'in'";
+
+/// Whom a conversation read, where that Boite wrote nothing down of it.
+const READ: &str = "
+    SELECT DISTINCT json_quote(data ->> '$.contact.coreId') FROM coordination_letters
+    WHERE thread_id = ?1 AND direction = 'in' AND status IN ('delivered', 'uncertain')
+      AND data ->> '$.contact.coreId' IS NOT NULL";
+
+impl Old {
+    pub(super) fn contacts(&self) -> Result<()> {
+        let former = contacts::Former {
+            contacts: self.each("contacts")?,
+            settings: self.setting("contacts:settings")?,
+            invitations: self.setting("contacts:invites")?,
+            requests: self.each("contacts:requests")?,
+            relations: self.each("contacts:relations")?,
+            ended: self.setting("contacts:relations-ended")?,
+            flags: self.each("contacts:flags")?,
+            recent: self.setting("contacts:recent")?,
+            funnel: self.setting("contacts:funnel")?,
+            messages: self.beside("a message of a contact", MESSAGES, [])?,
+            copies: self.each("contacts:relayed")?,
+            held: self.each("contacts:held")?,
+            mailboxes: self.each("contacts:mailboxes")?,
+            answers: self.beside("an answer of a contact", ANSWERS, [])?,
+        };
+        self.app.write(|tx| if is_new(tx, "contacts")? { contacts::take_over(tx, former) } else { Ok(()) })?;
+        // In its own folder the key is where it was.
+        let (there, here) = (self.folder.join(contacts::KEY), self.app.dir.join(contacts::KEY));
+        if self.mode == Mode::Machine && there.exists() && !here.exists() {
+            fs::copy(there, here)?;
+        }
+        Ok(())
+    }
+
+    /// Whether that Boite had some, or another machine for it, from before anybody had to turn them on.
+    pub(super) fn had_contacts(&self) -> Result<bool> {
+        let mut had = false;
+        for name in ["contacts", "contacts:relayed", "contacts:held"] {
+            had |= !self.each::<IgnoredAny>(name)?.is_empty();
+        }
+        Ok(had)
+    }
+
+    /// Each of a list. One that cannot be read takes no other with it.
+    fn each<T: DeserializeOwned>(&self, name: &str) -> Result<Vec<T>> {
+        self.beside(format!("one of {name}"), EACH, [name])
+    }
+
+    /// What a conversation read of contacts.
+    pub(super) fn heard(&self, id: ThreadId) -> Result<contacts::Heard> {
+        let name = format!("shared-file-letters:{id}");
+        match self.setting::<Option<contacts::Heard>>(&name)? {
+            Some(heard) => Ok(heard),
+            None => Ok(contacts::Heard::unseen(self.beside(name, READ, [id])?)),
+        }
+    }
+}

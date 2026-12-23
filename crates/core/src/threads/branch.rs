@@ -237,7 +237,7 @@ pub async fn fork(ctx: Ctx, ForkParams { point, worktree }: ForkParams) -> Resul
         refuse!("{} has no commit to start from.", source.cwd);
     };
     let start = Some(Start { commit, fallback: None, diverged: None });
-    let new = New { title: Some(source.title), start, branch: None };
+    let new = New { start, branch: None };
     worktrees::add(ctx, &project, new, |tx, made| copy(tx, point, Some(made))).await
 }
 

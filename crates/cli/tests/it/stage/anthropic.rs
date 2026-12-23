@@ -42,6 +42,8 @@ pub fn answer(request: &Value, line: &[Say], pieces: &mut Pieces) {
                 pieces.hold();
                 continue;
             }
+            // Only the other dialect tells it.
+            Say::Unpaid | Say::Fills(_) => continue,
             Say::Fail(..) => panic!("a refusal comes alone"),
         };
         pieces.event(&json!({ "type": "content_block_start", "index": index, "content_block": block }));

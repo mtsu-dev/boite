@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Changes when an older host could not follow. The core then ends that host, its children with it, and starts its own.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// The core names each child itself, so that it can write the name down before the child exists.
 pub type ChildId = u64;
@@ -113,6 +113,8 @@ pub struct Spec {
     pub args: Vec<String>,
     /// Variables to set, or to remove with `None`, on top of the host's own.
     pub env: Vec<(String, Option<String>)>,
+    /// It has none but those: what the host itself was started with can hold a key.
+    pub alone: bool,
     pub cwd: String,
     /// It has a terminal of this size rather than pipes. What it shows is its output, errors included.
     pub terminal: Option<Size>,

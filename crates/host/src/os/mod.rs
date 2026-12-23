@@ -2,10 +2,14 @@
 
 #[cfg(not(target_os = "linux"))]
 mod came;
+#[cfg(unix)]
+mod grants;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(all(unix, not(target_os = "linux")))]
 mod macos;
+#[cfg(not(target_os = "linux"))]
+pub mod mouse;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -22,7 +26,7 @@ use crate::frame::{Exit, Process};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     io,
-    path::Path,
+    path::{Path, PathBuf},
     pin::Pin,
     process::Stdio,
     time::Duration,
@@ -62,6 +66,32 @@ impl Driven {
     pub fn end(&self) {
         self.group.end();
     }
+}
+
+/// An agent that reaches nothing of this machine but its project, its account and what they need, whatever it runs.
+#[derive(Clone, Debug)]
+pub struct Fence {
+    pub program: String,
+    pub args: Vec<String>,
+    /// The folder it works in, and the project whose files these are.
+    pub cwd: PathBuf,
+    pub project: Option<PathBuf>,
+    /// Boite made that folder for it, in its data.
+    pub is_ours: bool,
+    /// Its account, and a folder for what it needs only now.
+    pub home: PathBuf,
+    pub scratch: PathBuf,
+    /// Of Boite: its data, which has the logins of the other agents, and its own program.
+    pub data: PathBuf,
+    pub boite: PathBuf,
+}
+
+/// The same, to start behind its fence.
+#[derive(Clone, Debug)]
+pub struct Fenced {
+    pub program: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, Option<String>)>,
 }
 
 /// What the processes of a group use together.

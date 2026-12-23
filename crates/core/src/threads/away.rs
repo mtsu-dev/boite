@@ -9,13 +9,13 @@ use crate::{
     artifacts::previews,
     asks, attachments, browser, checkpoints, contacts, council, desktop,
     error::{Error, Result, refuse},
-    goals, import, incognito, letters, messages,
+    goals, import, incognito, letters, messages, mobiles,
     mochis::{self, afar},
-    moves, plugins, secrets,
+    moves, plugins, pulls, secrets,
     settings::settings,
     store::{Tx, View},
     team::{self, far},
-    terminals,
+    terminals, tickets,
     timers::{self, Timer},
     transcripts, turns, usage, windows, workflows, worktrees,
 };
@@ -62,6 +62,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     }
     // All of them before any stops, or one that is left would go on with what became of another.
     for id in &all {
+        let was = tx.get::<Thread>(*id)?;
         let thread = tx.edit(*id, |thread: &mut Thread| {
             // One that was away already keeps its dates: nothing new was put away.
             thread.archived_at = archived.then(|| thread.archived_at.unwrap_or(now));
@@ -71,12 +72,15 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
             thread.agent_done_at = None;
             (thread.snoozed_until, thread.pending_move) = (None, None);
         })?;
-        if archived && thread.branch.is_some() {
-            timers::set(tx, &Timer::Worktree(*id), now + worktrees::REGRET)?;
+        if archived && thread.parent_thread_id.is_some() && thread.branch.is_some() {
+            worktrees::hasten(tx)?;
         }
-        counted(tx, &thread);
+        if (was.archived, was.done_at) != (thread.archived, thread.done_at) {
+            counted(tx, &thread);
+        }
     }
     if archived {
+        tickets::forget_under(tx, &before.cwd);
         for id in all {
             team::left(tx, id)?;
             asks::always::forget(tx, id)?;
@@ -94,6 +98,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
         if before.archived && before.parent_thread_id.is_some() {
             team::keep(tx, thread_id)?;
         }
+        pulls::restored(tx, &before)?;
         turns::read_letters(tx, thread_id)?;
     }
     tidy(tx)?;
@@ -120,7 +125,7 @@ pub fn finish(tx: &mut Tx, child: &Thread) -> Result<()> {
         (child.archived, child.archived_at, child.done_at) = (true, Some(now), Some(now));
     })?;
     if child.branch.is_some() {
-        timers::set(tx, &Timer::Worktree(id), now + worktrees::REGRET)?;
+        worktrees::hasten(tx)?;
     }
     counted(tx, &child);
     turns::review(tx, id);
@@ -172,6 +177,7 @@ fn close_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     previews::close_all(tx, thread);
     browser::close_all(tx, thread);
     windows::close_all(tx, thread)?;
+    mobiles::close_all(tx, thread);
     desktop::close_all(tx, thread)
 }
 

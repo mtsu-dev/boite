@@ -24,7 +24,7 @@ mod view;
 pub use asking::{asked, closed, count, permission, permission_waits, send};
 pub use chosen::{Chosen, choose_for};
 pub use ends::{ended, not_woken, recover, settle, wakes_by, work_ended};
-pub use guide::{guide, reminder};
+pub use guide::{guide, is_wanted, reminder};
 pub use models::{known, levels};
 pub use over::{back, keep, look, sweep};
 pub use pause::{left, let_read, stopped, unpause, wrote_since};
@@ -149,6 +149,11 @@ pub fn is_pass(db: &Db, child: ThreadId) -> Result<bool> {
 /// Whether its token opens nothing, though a person brought it back since: that of a pass that only answers.
 pub fn is_sealed(db: &Db, child: ThreadId) -> Result<bool> {
     Ok(Given::of(db, child)?.sealed)
+}
+
+/// Whether whoever a conversation works for reads one answer of it: a run, a council or a mochi.
+pub fn answers_once(db: &Db, child: ThreadId) -> Result<bool> {
+    Ok(is_unattended(db, child)? || step(db, child)?.is_some())
 }
 
 /// Whether a conversation may have children at all.

@@ -25,13 +25,13 @@ pub use arrivals::expire;
 pub use brain::PLAIN;
 pub use former::{Former, answered, take_over};
 pub use guests::hear;
-pub use mochis::leaving_of as leaving;
+pub use mochis::{at_work, leaving_of as leaving, queue};
 pub use nests::{files, hear as hear_mochi};
 pub use offer::{Agent, Answer, Asked};
 pub use project::{relocate, to_project};
 
 use crate::{
-    App,
+    App, contacts,
     error::{Error, Result, log},
     goals,
     group::{self, Member},
@@ -203,8 +203,10 @@ pub fn rested(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     if let Some(above) = row.parent_thread_id {
         return rested(tx, above);
     }
-    let Some(Move { request, mochi, .. }) = tx.find::<Move>(thread)? else { return Ok(()) };
-    let rests = if mochi.is_some() { mochis::at_work(tx, thread)?.is_none() } else { turns::is_free(tx, thread)? };
+    let Some(Move { request, mochi, .. }) = tx.find::<Move>(thread)? else {
+        return contacts::machines::rested(tx, thread);
+    };
+    let rests = if mochi.is_some() { at_work(tx, thread)?.is_none() } else { turns::is_free(tx, thread)? };
     if rests { tell(tx, thread, &request, Event::Rested) } else { Ok(()) }
 }
 

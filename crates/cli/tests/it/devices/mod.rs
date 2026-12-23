@@ -373,7 +373,8 @@ esac
     assert_eq!(core.call::<TailnetDisable>(Empty {}).await.state, TailnetState::Off);
     assert!(core.call::<Pair>(PairParams::default()).await.url.starts_with(&core.url));
     assert!(!core.call::<TailnetStatus>(Empty {}).await.public_url_matches);
-    let state = core.call::<FirewallStatus>(Empty {}).await.state;
-    assert!(state != FirewallState::Error && (state == FirewallState::Unsupported) != cfg!(windows), "{state:?}");
+    let wall = core.call::<FirewallStatus>(Empty {}).await;
+    let is_known = wall.state != FirewallState::Error && (wall.state == FirewallState::Unsupported) != cfg!(windows);
+    assert!(is_known, "{wall:?}");
     core.stop().await;
 }

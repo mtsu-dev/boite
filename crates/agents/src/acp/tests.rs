@@ -188,7 +188,7 @@ fn only_what_answers_the_prompt_is_shown_and_counted() {
     assert_eq!(talk.says(chunk("a", "one ")), [Event::Text("one ".into())]);
     assert_eq!(talk.says(chunk("a", "two")), [Event::Text("two".into())]);
     assert_eq!(talk.says(chunk("b", "three")), [Event::Text("\n\nthree".into())]);
-    assert_eq!(talk.says(window), [Event::Context { tokens: 9, window: Some(100) }]);
+    assert_eq!(talk.says(window), [Event::Context { tokens: 9, window: Some(100), breakdown: None }]);
     let usage = json!({ "inputTokens": 3, "outputTokens": 2, "cachedReadTokens": 1 });
     let (events, _) = talk.answers(json!({ "stopReason": "max_tokens", "usage": usage }));
     let usage = Usage { input_tokens: 3, output_tokens: 2, cache_read_tokens: 1, ..Usage::default() };

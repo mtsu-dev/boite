@@ -6,13 +6,13 @@ use super::linux as system;
 use super::macos as system;
 
 #[cfg(target_os = "linux")]
-pub use system::work;
+pub use system::{mouse, work};
 pub(super) mod family;
 mod files;
 
 pub use family::Table;
 pub use files::*;
-pub use system::{desktop, view};
+pub use system::{SIMULATORS, computer, desktop, view};
 
 use super::{Driven, Process, Started, Usage, short_name};
 use crate::{
@@ -42,7 +42,9 @@ use std::{
     process::{ExitStatus, Stdio},
     time::Duration,
 };
-pub use system::{Changes, FOLLOWS, Orphans, Tree, adapters, graphics, launcher, machine, share_memory, start_key};
+pub use system::{
+    Changes, FOLLOWS, Orphans, Tree, adapters, documents, fence, graphics, launcher, machine, share_memory, start_key,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream, unix::pipe},
@@ -222,6 +224,12 @@ impl Group {
     }
 }
 
+/// Every program that runs on this machine: its number, that of its parent, and its file.
+pub fn programs() -> Vec<(u32, u32, String)> {
+    let shown = system::processes().into_iter().filter_map(system::shown);
+    shown.map(|process| (process.pid, process.parent.unwrap_or_default(), process.program)).collect()
+}
+
 pub fn end_process(pid: u32) {
     if let Some(pid) = Pid::from_raw(pid.cast_signed()) {
         // One that ended meanwhile needs nothing more.
@@ -335,6 +343,11 @@ pub fn drive(mut command: Command) -> io::Result<Driven> {
 /// The browsers this system may have, the one that updates itself first. The rest of the `PATH` comes after.
 pub fn browsers() -> Vec<PathBuf> {
     system::BROWSERS.iter().map(PathBuf::from).collect()
+}
+
+/// Where Android Studio puts its tools.
+pub fn android_sdk() -> Option<PathBuf> {
+    Some(env::home_dir()?.join(system::ANDROID_SDK))
 }
 
 /// The terminal of a child, for as long as this is kept.

@@ -161,16 +161,20 @@ fn forget_old(app: &App) -> io::Result<()> {
     files.iter().rev().skip(KEPT).try_for_each(fs::remove_file)
 }
 
-/// The file a developer reads.
+/// The file a developer reads, under the titles that it always had.
 fn report_of(summary: &Summary, vigil: Vigil, records: &[Record]) -> String {
     let Environment { version, channel, platform, os_release, arch, cpus, memory_mb, free_memory_mb, .. } =
         &summary.environment;
     let Environment { pid, started_at, trace, providers, settings, .. } = &summary.environment;
+    let count = |(level, name)| format!("{} {name}", summary.counts.get(&level).copied().unwrap_or_default());
+    let levels = [(Level::Error, "errors"), (Level::Warn, "warnings"), (Level::Info, "info"), (Level::Debug, "debug")];
+    let counts = levels.map(count).join(", ");
     let mut lines = vec![
         "Boite diagnostics".into(),
-        format!("Made {}, of what happened since {}.", summary.generated_at.precise(), summary.since.precise()),
-        "Paths, names, addresses and hosts are placeholders. The ids are real.".into(),
-        "\n## Machine".into(),
+        format!("Generated {} (times are UTC).", summary.generated_at.precise()),
+        format!("Window: since {}, {} records: {counts}.", summary.since.precise(), records.len()),
+        "Anonymized: paths, names, addresses and private hosts are placeholders. The ids are real.".into(),
+        "\n## Environment".into(),
         format!("Boite {version} ({channel}), process {pid}, started {}, processes by {trace}", started_at.precise()),
         format!("{platform} {os_release} {arch}, {cpus} processors, {free_memory_mb} of {memory_mb} MB free"),
         vigil.to_string(),
@@ -180,9 +184,11 @@ fn report_of(summary: &Summary, vigil: Vigil, records: &[Record]) -> String {
     lines.push(format!("\n## Settings\n{}", Value::Object(settings.clone())));
     lines.push(format!("\n## Problems ({} kinds)", summary.problems.len()));
     lines.extend(summary.problems.iter().map(|trouble| trouble.to_string()));
-    lines.push(format!("\n## Conversations ({})", summary.threads.len()));
+    lines.push(format!("\n## Threads ({})", summary.threads.len()));
     lines.extend(summary.threads.iter().map(|it| it.to_string()));
-    lines.push(format!("\n## Log ({} lines, the oldest first)", records.len()));
+    lines.push("\n## Log files".into());
+    lines.extend(summary.log_files.iter().map(|file| format!("{} {} bytes", file.name, file.bytes)));
+    lines.push(format!("\n## Timeline ({} records, oldest first)", records.len()));
     lines.extend(records.iter().rev().map(ToString::to_string));
     lines.join("\n") + "\n"
 }

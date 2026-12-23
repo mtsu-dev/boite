@@ -7,7 +7,7 @@ use crate::{
     texts::Text,
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
 };
-use api::threads::{Compact, CompactParams, Stats, Thread, ThreadParams, ThreadStatus};
+use api::threads::{Compact, CompactParams, Context, Stats, Thread, ThreadParams, ThreadStatus};
 use egui::{Color32, Id, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -33,7 +33,7 @@ pub fn show(
     orders: &mut Vec<Order>,
 ) -> f32 {
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-    let read = thread.context.as_ref().and_then(|read| Some((read.tokens, read.window.filter(|window| *window > 0)?)));
+    let read = measured(thread).and_then(|read| Some((read.tokens, read.window.filter(|window| *window > 0)?)));
     let used = read.map(|(tokens, window)| (tokens as f32 / window as f32).clamp(0.0, 1.0));
     let left = used.map(|used| ((1.0 - used) * 100.0).round() as u32);
     let ink = if left.is_some_and(|left| left <= SPENT) { theme.foreground } else { theme.muted };
@@ -43,7 +43,7 @@ pub fn show(
         .map(|said| set.line(said, Theme::text(Face::Text, TEXT_META, ink), f32::INFINITY));
     let wide = 30.0 + said.as_ref().map_or(0.0, |said| said.size().x + 5.0);
     let place = Rect::from_min_max(pos2(end.x - wide, end.y - 14.0), pos2(end.x, end.y + 14.0));
-    let name = left.map_or_else(|| words.say(NO_READING).to_string(), |left| words.fill(ROOM_LEFT, left));
+    let name = left.map_or_else(|| words.say(unread(thread)).to_string(), |left| words.fill(ROOM_LEFT, left));
     let button = press(ui, Id::unique("context"), place, &name, Look::Bare, theme);
     let center = pos2(place.left() + 15.0, end.y);
     let faint = if used.is_some() { 0.28 } else { 0.7 };
@@ -67,13 +67,23 @@ pub fn show(
     place.left()
 }
 
+/// How full it is, unless a summary took its place that no answer has measured yet.
+fn measured(thread: &Thread) -> Option<&Context> {
+    thread.context.as_ref().filter(|read| read.pending != Some(true))
+}
+
+/// Why there is no number.
+fn unread(thread: &Thread) -> Text {
+    if thread.context.is_some() && measured(thread).is_none() { PENDING } else { NO_READING }
+}
+
 /// What the ring says in numbers, how much was said, and the way to make room.
 fn card(ui: &mut Ui, view: &View, thread: &Thread, orders: &mut Vec<Order>) {
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
     ui.set_width(WIDE);
     ui.spacing_mut().item_spacing.y = 0.0;
     let count = |number: u64| words.grouped(number);
-    let read = thread.context.as_ref();
+    let read = measured(thread);
     let window = read.and_then(|read| read.window).filter(|window| *window > 0);
     let used = read.zip(window).map(|(read, window)| read.tokens as f32 / window as f32);
     let percent = used.map(|used| words.fill(USED, (used * 100.0).round())).unwrap_or_default();
@@ -84,7 +94,7 @@ fn card(ui: &mut Ui, view: &View, thread: &Thread, orders: &mut Vec<Order>) {
             let of = window.map(|window| format!(" / {}", count(window))).unwrap_or_default();
             line(ui, set, &format!("{}{of} {}", count(read.tokens), words.say(TOKENS)), theme.foreground);
         }
-        None => line(ui, set, words.say(NO_READING), theme.muted),
+        None => line(ui, set, words.say(unread(thread)), theme.muted),
     }
     if let Some((read, window)) = read.zip(window) {
         ui.add_space(8.0);
@@ -131,6 +141,8 @@ const FREE: Text = Text("{} tokens available", "{} jetons disponibles");
 const OVER: Text = Text("{} tokens over the limit", "{} jetons au-delà de la limite");
 const COMPACTIONS: Text = Text("Compactions", "Compactions");
 const PROMPTS: Text = Text("Messages sent", "Messages envoyés");
+const PENDING: Text =
+    Text("Compacted. The new size is not measured yet.", "Compacté. La nouvelle taille n'est pas encore mesurée.");
 const HINT: Text = Text(
     "The agent replaces the conversation so far with a summary, which frees context. Every message stays readable here.",
     "L'agent remplace la conversation jusqu'ici par un résumé, ce qui libère du contexte. Chaque message reste lisible ici.",

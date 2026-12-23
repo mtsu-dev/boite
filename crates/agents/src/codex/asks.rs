@@ -3,10 +3,10 @@
 use super::Codex;
 use crate::{
     About, Ask, Event, Out, Reply,
-    read::{list, string, text},
+    read::{list, question, string, text},
     rpc,
 };
-use api::{questions::QuestionOption, threads::PermissionMode};
+use api::{Time, questions::QuestionOption, threads::PermissionMode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -50,10 +50,11 @@ impl Codex {
             "mcpServer/elicitation/request" => return rpc::answer(out, &request, json!({ "action": "decline" })),
             "item/tool/requestUserInput" => {
                 for asked in list(&params["questions"]) {
-                    self.wait(&request, Wait::Question(text(&asked["id"])), question(asked), out);
+                    self.wait(&request, Wait::Question(text(&asked["id"])), card(asked), out);
                 }
                 return self.questions_over(&request, out);
             }
+            "currentTime/read" => return rpc::answer(out, &request, json!({ "currentTimeAt": Time::now().0 / 1000 })),
             _ => return rpc::refuse(out, &request, -32603, &format!("boite does not implement {method}")),
         };
         self.wait(&request, wait, about, out);
@@ -106,6 +107,26 @@ impl Codex {
         }
     }
 
+    /// The turn is to stop: whatever waits for an answer hears so, for a server may not hear of it from Codex.
+    pub(super) fn leave_asks(&mut self, out: &mut Out) {
+        let asks = std::mem::take(&mut self.turn.asks);
+        let mut questions = vec![];
+        for (request, wait) in asks.into_values() {
+            let answer = match wait {
+                Wait::Word => json!({ "decision": "cancel" }),
+                Wait::Rights(_) => json!({ "permissions": {}, "scope": "turn" }),
+                Wait::Call => json!({ "action": "cancel" }),
+                // One answer for all those of a request.
+                Wait::Question(_) if questions.contains(&request) => continue,
+                Wait::Question(_) => {
+                    questions.push(request.clone());
+                    json!({ "answers": std::mem::take(&mut self.turn.answers) })
+                }
+            };
+            rpc::answer(out, &request, answer);
+        }
+    }
+
     /// Codex no longer waits: somebody answered, or it gave up.
     pub(super) fn resolved(&mut self, request: &Value, out: &mut Out) {
         for (id, _) in self.turn.asks.extract_if(.., |_, (asked, _)| asked == request) {
@@ -120,13 +141,17 @@ fn takes_a_word(params: &Value) -> bool {
     params["_meta"]["codex_approval_kind"] == "mcp_tool_call" || params["mode"] == "form" && is_optional
 }
 
-/// Codex names an option by its label.
-fn question(asked: &Value) -> About {
+/// The answers that a question offers. Codex names each by its label, which can be all there is of it.
+pub(super) fn options(asked: &Value) -> Vec<QuestionOption> {
     let option = |option: &Value| {
-        let label = text(&option["label"]);
-        QuestionOption { id: label.clone(), label, description: string(&option["description"]) }
+        let label = string(option).or_else(|| string(&option["label"]))?;
+        Some(QuestionOption { id: label.clone(), label, description: string(&option["description"]) })
     };
-    let options = list(&asked["options"]).map(option).collect::<Vec<_>>();
+    list(&asked["options"]).filter_map(option).collect()
+}
+
+fn card(asked: &Value) -> About {
+    let options = options(asked);
     let allow_text = asked["isOther"] == true || options.is_empty();
-    About::Question { text: text(&asked["question"]), options, allow_text, multiple: false }
+    About::Question { text: question(asked), options, allow_text, multiple: false }
 }

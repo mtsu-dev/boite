@@ -193,12 +193,14 @@ fn keep(tx: &mut Tx, roster: Option<&Roster>) -> Result<()> {
     }
     clients::settle(tx, roster)?;
     mail::settle(tx)?;
+    contacts::copies::settle(tx)?;
     far::settle(tx)?;
     afar::settle(tx)?;
     tx.execute("DELETE FROM timers WHERE what LIKE '{\"Visit\":%'", [])?;
     for other in links::machines(tx, app)? {
         timers::set(tx, &Timer::Visit(other.card.core_id), tx.now)?;
     }
+    contacts::machines::settle(tx)?;
     if roster.is_none() {
         tx.put_document(SEEN, &BTreeMap::<String, Time>::new())?;
     }
@@ -377,7 +379,8 @@ type Role = fn(&mut Roster) -> (&mut Option<MachineId>, &mut Option<u64>);
 
 fn entrust(tx: &mut Tx, to: Option<String>, role: Role) -> Result<Group> {
     if to.as_ref().is_some_and(|id| member(tx, id).is_err()) {
-        refuse!("coreId: expected the id of a machine of this group, or null");
+        let why = "coreId: expected the id of a machine of this group, or null";
+        return Err(Error::Wrong(why.into(), json!({ "field": "coreId" })));
     }
     let to = to.map(MachineId);
     let roster = change(tx, |_, roster, _| {

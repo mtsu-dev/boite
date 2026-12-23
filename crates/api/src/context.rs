@@ -18,6 +18,10 @@ pub struct ContextMode {
     pub tools: Option<Vec<String>>,
     /// What it is told ahead of everything else.
     pub rules: Option<String>,
+    /// What the agent left out only a part of, though it reads as left out: `tools` for all but those it cannot be
+    /// without.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub partly: Vec<String>,
 }
 
 /// A context as somebody asks for it: the name of a preset, or that and what is different.

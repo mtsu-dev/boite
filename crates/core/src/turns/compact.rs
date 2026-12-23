@@ -10,7 +10,7 @@ use crate::{
     App, accounts,
     error::{Error, Result, log},
     goals, letters,
-    settings::settings,
+    settings::{compaction, settings},
     store::{Db, Tx},
     timers::{self, Timer},
 };
@@ -68,7 +68,7 @@ pub fn consider(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 pub fn shown(app: &'static App, thread: ThreadId) {
     let is_left_full = app.read(|view| {
         let Some(thread) = view.find::<Thread>(thread)? else { return Ok(false) };
-        let limit = rules(view, &thread)?.0.and_then(|rule| rule.tokens);
+        let limit = rule(view, &thread)?.and_then(|rule| rule.tokens);
         let is_full = limit.is_some_and(|limit| tokens(&thread) >= Some(limit.0.into()));
         Ok(is_full && thread.status == ThreadStatus::Idle && when(view, &thread)?.is_some())
     });
@@ -98,19 +98,9 @@ fn goes_on(tx: &Tx, thread: &Thread) -> Result<bool> {
     Ok(wakes || thread.retry.is_some() || letters::waits(tx, thread.id)? || goals::goes_on(tx, thread.id)?)
 }
 
-/// When a conversation is made shorter, and what the person wants the summary to hold: its type may have rules of its
-/// own.
-pub fn rules(db: &Db, thread: &Thread) -> Result<(Option<AutoCompact>, Option<String>)> {
-    let settings = settings(db)?;
-    let own = settings.compaction_by_type;
-    let own = match (thread.parent_thread_id, thread.agent_session_id) {
-        (Some(_), _) => own.subagent,
-        (None, Some(_)) => own.bot,
-        (None, None) => own.agent,
-    };
-    let (rule, focus) = own
-        .map_or((settings.auto_compact, settings.compaction_summary), |own| (own.auto_compact, own.compaction_summary));
-    Ok((rule, focus.filter(|focus| !focus.trim().is_empty())))
+/// When a conversation is made shorter.
+fn rule(db: &Db, thread: &Thread) -> Result<Option<AutoCompact>> {
+    Ok(compaction(&settings(db)?, thread).auto_compact)
 }
 
 fn tokens(thread: &Thread) -> Option<u64> {
@@ -119,7 +109,7 @@ fn tokens(thread: &Thread) -> Option<u64> {
 
 /// The moment to compact a conversation, if nothing happens in it until then.
 fn when(db: &Db, thread: &Thread) -> Result<Option<Time>> {
-    let Some(rule) = rules(db, thread)?.0.filter(|_| !thread.archived && thread.session_id.is_some()) else {
+    let Some(rule) = rule(db, thread)?.filter(|_| !thread.archived && thread.session_id.is_some()) else {
         return Ok(None);
     };
     // One that was stopped or failed is for its person to look at, and a compaction that did not free enough would be
@@ -210,7 +200,7 @@ mod tests {
             account_id: account.id,
         };
         thread.prompt_cache = Some(cache.clone());
-        thread.context = Some(Context { tokens: 100_000, window: None, at: now });
+        thread.context = Some(Context { tokens: 100_000, window: None, at: now, ..Context::default() });
         let minutes = |minutes: u64| Some(now + Duration::from_secs(60 * minutes));
         assert_eq!(before_expiry(&chosen, &thread), minutes(59));
 
@@ -219,9 +209,9 @@ mod tests {
             cache_expiry_min_cache_seconds: Some(None),
             ..chosen.clone()
         };
-        thread.context = Some(Context { tokens: 99_999, window: None, at: now });
+        thread.context = Some(Context { tokens: 99_999, window: None, at: now, ..Context::default() });
         assert_eq!((before_expiry(&chosen, &thread), before_expiry(&any, &thread)), (None, minutes(59)));
-        thread.context = Some(Context { tokens: 100_000, window: None, at: now });
+        thread.context = Some(Context { tokens: 100_000, window: None, at: now, ..Context::default() });
         thread.prompt_cache = Some(PromptCache { ttl_seconds: 300, ..cache.clone() });
         assert_eq!((before_expiry(&chosen, &thread), before_expiry(&any, &thread)), (None, minutes(4)));
 

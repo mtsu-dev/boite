@@ -38,12 +38,14 @@ pub fn after_limit(tx: &mut Tx, turn: &Turn, resets_at: Option<Time>) -> Result<
     if !can_resume(turn) {
         return Ok(());
     }
+    // An agent can still know of one that has passed.
+    let resets_at = resets_at.filter(|reset| *reset > tx.now);
     let recovery = Recovery { turn_id: turn.id, kind: RecoveryKind::UsageLimit, resets_at, detail: None };
     tx.edit(turn.thread_id, |thread: &mut Thread| thread.recovery = Some(recovery))?;
     if !settings(tx)?.auto_resume_limited_threads {
         return Ok(());
     }
-    match resets_at.filter(|reset| *reset > tx.now) {
+    match resets_at {
         Some(reset) => wait_for(tx, turn, reset).map(drop),
         None => ask(tx, turn, First::Reset),
     }

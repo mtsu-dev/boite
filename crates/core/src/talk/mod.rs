@@ -171,7 +171,7 @@ pub fn refusal(db: &Db, from: ThreadId, to: &Thread) -> Result<Option<String>> {
     }
     let (own, theirs) = (config(db, from)?, config(db, to.id)?);
     match sender.filter(|_| own.mode != Mode::Off && theirs.mode != Mode::Off) {
-        Some(sender) => Ok(may_reach(&sender, &own, to, &theirs, reach(db)?).map(Into::into)),
+        Some(sender) => Ok(may_reach(&sender, &own, to, &theirs, reach(db, from)?).map(Into::into)),
         None => Ok(Some(NOWHERE.into())),
     }
 }
@@ -231,8 +231,9 @@ macro_rules! out_of_reach {
 pub(crate) use out_of_reach;
 const OUT_OF_REACH: &str = out_of_reach!("project", "another project of this machine", "machine");
 
-fn reach(db: &Db) -> Result<Reach> {
-    Ok(settings(db)?.coordination_reach)
+/// How far the agent of a conversation reaches. That of the Operator speaks for the others, under the rules of contacts.
+fn reach(db: &Db, from: ThreadId) -> Result<Reach> {
+    Ok(if contacts::is_operator(db, from)? { Reach::Group } else { settings(db)?.coordination_reach })
 }
 
 /// Whether an agent may read a letter now. One it may not read waits, until it goes stale.

@@ -34,6 +34,7 @@ http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 image.workspace = true
+rmp-serde.workspace = true
 rusqlite.workspace = true
 yawc.workspace = true
 zstd.workspace = true

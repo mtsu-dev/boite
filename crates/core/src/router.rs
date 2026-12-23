@@ -126,12 +126,13 @@ struct Reply {
 }
 
 /// The calls whose clients take every "no" for the same one, a wrong parameter too. Each begins with one of these.
-const REFUSING: [&str; 9] = [
+const REFUSING: [&str; 10] = [
     "agents.merge",
     "artifacts.viewBlock",
     "attachments.",
     "browser.",
     "collaboration.unarchive",
+    "devices.",
     "projects.",
     "questions.ask",
     "secrets.",

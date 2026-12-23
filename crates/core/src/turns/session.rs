@@ -9,7 +9,7 @@ mod due;
 mod over;
 
 use super::{
-    Turn, active, compact,
+    Turn, active,
     ends::{Again, End, end},
     execution, left, opening, pause,
     resume::lose_session,
@@ -20,9 +20,8 @@ use crate::{
     App, accounts, background,
     error::{Error, Result, log},
     guide, mcp, mochis,
-    settings::settings,
+    providers::{claude, codex, dsh, pi},
     store::{Db, Tx},
-    team, worktrees,
 };
 use agent::Agent;
 use agents::{Env, Protocol, Session};
@@ -33,10 +32,15 @@ use api::{
     threads::{BackgroundEnd, Thread},
     turns::TurnStatus,
 };
+use due::Due;
 use futures_util::FutureExt;
 use host::Status;
-use std::{collections::HashMap, panic::AssertUnwindSafe, path::Path, sync::Arc, time::Duration};
-use tokio::{sync::Notify, task::AbortHandle, time::sleep_until};
+use std::{collections::HashMap, panic::AssertUnwindSafe, sync::Arc, time::Duration};
+use tokio::{
+    sync::Notify,
+    task::AbortHandle,
+    time::{Instant, sleep_until},
+};
 
 /// What an agent writes within this is one change: a screen shows no more.
 const FRAME: Duration = Duration::from_millis(16);
@@ -95,6 +99,15 @@ pub fn cut(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     tx.execute("DELETE FROM commands WHERE thread = ?1", [thread]).map(drop)
 }
 
+/// Ends the agent of a conversation at once, whatever it does, and its turn with the reason.
+pub fn expel(app: &'static App, thread: ThreadId, why: &str) -> Result<()> {
+    // Its task first, as above.
+    if let Some(followed) = app.sessions.lock().remove(&thread) {
+        followed.leave();
+    }
+    app.write(|tx| lost(tx, thread, why, Again::IfAsked))
+}
+
 /// Starts the task of a conversation, which stays to see it end. Whoever calls this holds the lock of the list of
 /// sessions, so there never are two of them.
 pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) -> Followed {
@@ -132,16 +145,18 @@ pub fn lost(tx: &mut Tx, thread: ThreadId, why: &str, again: Again) -> Result<()
     let waits = retries || running.as_ref().map_or(Ok(false), |turn| pause::holds(tx, turn.id))?;
     match tx.find::<Run>(thread) {
         Ok(Some(mut run)) => {
-            let child = run.child;
-            tx.then(move |app| app.host.discard(child));
             let left = background::names(&run.background);
-            run.lose_work(tx, BackgroundEnd::CoreRestarted)?;
+            run.lose_work(tx, vec![], BackgroundEnd::CoreRestarted)?;
             if let Some(turn) = run.turn {
                 run.recall(tx)?;
                 run.end(tx, turn, cut())?;
             } else if again == Again::AfterCrash && !left.is_empty() {
                 work_lost(tx, thread, left)?;
             }
+            tx.then(move |app| {
+                app.host.discard(run.child);
+                dsh::clear(&run);
+            });
         }
         Ok(None) => {}
         Err(error) => log!("{thread}: what is known of its agent makes no sense: {error:?}"),
@@ -162,6 +177,29 @@ fn is_waiting(db: &Db, thread: ThreadId) -> Result<bool> {
     Ok(db.one::<i64>(&sql, [thread])?.is_some())
 }
 
+/// What an agent is started with, for the prompt at `first` or ahead of one. pi goes on only from where a conversation
+/// ends, so one that goes back is copied up to there, or else told what was said.
+fn beginning(app: &'static App, tx: &mut Tx, thread: ThreadId, first: Option<i64>) -> Result<(Protocol, Session, Env)> {
+    let (protocol, mut session, env) = wanted(app, tx, thread)?;
+    let is_back = protocol == Protocol::Pi && session.resume_at.is_some();
+    // One that its conversation left stays as it is.
+    if !is_back || tx.get::<Thread>(thread)?.session_resume_at != session.resume_at {
+        return Ok((protocol, session, env));
+    }
+    let Some(copy) = pi::branch(&session)? else {
+        match first {
+            Some(first) => retell(tx, thread, first)?,
+            None => lose_session(tx, thread)?,
+        }
+        return wanted(app, tx, thread);
+    };
+    (session.resume, session.resume_at) = (Some(copy.clone()), None);
+    tx.edit(thread, |thread: &mut Thread| {
+        (thread.session_id, thread.session_resume_at) = (Some(copy), None);
+    })?;
+    Ok((protocol, session, env))
+}
+
 /// What the running turn of a conversation wants its agent started with, or the next one.
 fn wanted(app: &'static App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, Env)> {
     let thread = db.get::<Thread>(thread)?;
@@ -171,14 +209,8 @@ fn wanted(app: &'static App, db: &Db, thread: ThreadId) -> Result<(Protocol, Ses
     let account = db.get::<Account>(execution.account_id)?;
     let (private, instructions) = (thread.is_private(), guide::instructions(app, db, &thread)?);
     let (servers, mochi) = (mcp::entries(app, db, &thread)?, mochis::works_in(db, &thread)?);
-    let settings = settings(db)?;
-    // A person goes on with it, and neither another agent nor a routine.
-    let is_led = !team::is_child(db, &thread)? && thread.agent_session_id.is_none();
-    let attaches = is_led && !private && guide::tells_of_pictures(db, &thread)?;
-    let repeated = worktrees::repeated(Path::new(&thread.cwd));
-    let (rule, summary_focus) = compact::rules(db, &thread)?;
     let session = Session {
-        cwd: thread.cwd,
+        cwd: thread.cwd.clone(),
         model: execution.model,
         effort: execution.effort,
         speed: execution.speed,
@@ -187,21 +219,25 @@ fn wanted(app: &'static App, db: &Db, thread: ThreadId) -> Result<(Protocol, Ses
         resume_at: its.resume_at,
         instructions,
         private,
-        context: thread.context_mode,
+        context: thread.context_mode.clone(),
         mochi,
         servers,
-        title: thread.title.trim().into(),
-        repeated,
-        suggests: settings.prompt_suggestions && is_led,
-        sums_up: settings.tool_summaries,
-        attaches,
-        is_brief: settings.short_answers,
-        compact_at: rule.and_then(|rule| rule.tokens).map(|limit| u64::from(limit.0)),
-        summary_focus,
         ..Session::default()
     };
-    let (protocol, mut session, env) = accounts::outfit(app, db, &account, session)?;
+    let (protocol, mut session, mut env) = accounts::outfit(app, db, &account, session)?;
     session.servers.extend(mcp::own::entries(app, protocol, &session));
+    match protocol {
+        Protocol::Claude => claude::complete(db, &thread, &mut session)?,
+        Protocol::Codex => {
+            codex::complete(db, &*app.providers.get(&account.provider_id)?, &thread, &mut session, &mut env)?;
+        }
+        Protocol::Pi => pi::complete(app, db, &thread, &account, &mut session)?,
+        Protocol::Dsh => {
+            dsh::complete(app, db, &*app.providers.get(&account.provider_id)?, &thread, &mut session)?;
+        }
+        Protocol::Muse => session.release = app.providers.get(&account.provider_id)?.version().map(Into::into),
+        _ => {}
+    }
     Ok((protocol, session, env))
 }
 
@@ -225,6 +261,11 @@ async fn serve(app: &'static App, thread: ThreadId, bell: &Notify, left: Option<
     agent.hand_over()?;
     while agent.exit.is_none() {
         let (at, due) = agent.next_due();
+        // One that is kept for no time ends with its turn, whatever it still writes.
+        if matches!(due, Due::Close) && at <= Instant::now() {
+            agent.act(due)?;
+            continue;
+        }
         tokio::select! {
             output = agent.child.next() => {
                 sleep_until(agent.digested + FRAME).await;

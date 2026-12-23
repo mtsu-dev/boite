@@ -1,10 +1,13 @@
 //! What Codex does in a turn, as the parts of a message: text, reasoning, cards, tasks.
 
-use super::{Codex, inside};
-use crate::{Background, Event, Out, read::text};
+use super::{Codex, State, asks::options, inside};
+use crate::{
+    Background, Event, Out,
+    read::{list, text, words},
+};
 use api::{
     messages::{Part, Tool, ToolStatus, Trigger},
-    threads::{BackgroundKind, Phase},
+    threads::{BackgroundKind, BackgroundState, Phase},
 };
 use serde_json::{Value, json};
 
@@ -12,6 +15,8 @@ impl Codex {
     pub(super) fn item(&mut self, method: &str, params: &Value, out: &mut Out) {
         let (id, delta, item) = (text(&params["itemId"]), text(&params["delta"]), &params["item"]);
         match method {
+            // The card says it.
+            "item/agentMessage/delta" if self.turn.asked.contains(&id) => {}
             "item/agentMessage/delta" => {
                 self.turn.spoken.clone_from(&id);
                 out.event(self.turn.writing.more(false, id, delta));
@@ -30,7 +35,25 @@ impl Codex {
         }
     }
 
+    /// Whether an item is a question that Codex does not wait for: it hears the answer as a prompt, or in this turn.
+    fn asks(&mut self, item: &Value, out: &mut Out) -> bool {
+        let is_question = item["type"] == "agentMessage" && item["delivery"] == "async";
+        if is_question && self.turn.asked.insert(text(&item["id"])) {
+            self.turn.writing.stop();
+            for asked in list(&item["questions"]) {
+                let text = words(&asked["title"]).trim().to_string();
+                if !text.is_empty() {
+                    out.event(Event::Question { text, options: options(asked) });
+                }
+            }
+        }
+        is_question
+    }
+
     fn item_started(&mut self, item: &Value, out: &mut Out) {
+        if self.asks(item, out) {
+            return;
+        }
         let phase = match item["type"].as_str() {
             Some("reasoning") => {
                 self.turn.writing.stop();
@@ -38,7 +61,7 @@ impl Codex {
             }
             Some("agentMessage") => Phase::Working,
             Some("contextCompaction") => {
-                self.turn.compacting = Some(self.context);
+                self.gauge.summing();
                 Phase::Compacting
             }
             _ => {
@@ -56,21 +79,27 @@ impl Codex {
 
     fn item_completed(&mut self, item: &Value, out: &mut Out) {
         let id = text(&item["id"]);
+        if self.asks(item, out) {
+            return;
+        }
         match item["type"].as_str() {
             // The others came word by word.
             Some("agentMessage") if self.turn.spoken != id => {
                 out.event(self.turn.writing.more(false, id, text(&item["text"])));
             }
             Some("contextCompaction") => {
-                let before = self.turn.compacting.take().filter(|tokens| *tokens > 0);
+                let turn = if let State::Running(turn) = &self.state { Some(&**turn) } else { None };
+                let (pre_tokens, post_tokens) = self.gauge.summed(turn);
                 let summary = Part::Compaction {
                     trigger: if self.turn.is_compaction { Trigger::Manual } else { Trigger::Auto },
-                    pre_tokens: before,
-                    post_tokens: Some(self.context).filter(|after| before.is_some_and(|before| before != *after)),
+                    pre_tokens,
+                    post_tokens,
                     summary: None,
+                    background: None,
                 };
                 self.turn.writing.stop();
                 out.event(Event::part(summary));
+                out.events.extend(self.gauge.billed().map(Event::Billed));
             }
             _ => {
                 let Some(tool) = card(item, true) else { return };
@@ -79,6 +108,17 @@ impl Codex {
                 out.event(Event::phase(Phase::Waiting));
             }
         }
+    }
+
+    /// A command that outlived its turn is over.
+    pub(super) fn ended_beside(&self, item: &Value, out: &mut Out) {
+        let state = match card(item, true).map(|card| card.status) {
+            Some(ToolStatus::Done) => BackgroundState::Completed,
+            Some(ToolStatus::Denied) => BackgroundState::Cancelled,
+            _ => BackgroundState::Error,
+        };
+        out.event(Event::Over { id: text(&item["id"]), state });
+        self.background(out);
     }
 
     pub(super) fn background(&self, out: &mut Out) {
@@ -125,8 +165,8 @@ pub(super) fn status(item: &Value, is_over: bool) -> ToolStatus {
         Some("completed") => ToolStatus::Done,
         Some("failed") => ToolStatus::Error,
         Some("declined") => ToolStatus::Denied,
-        // A pause has no status.
-        None if is_over => ToolStatus::Done,
+        // A pause has no status, and what an agent did is over once it is told.
+        None if is_over || item["type"] == "subAgentActivity" => ToolStatus::Done,
         _ => ToolStatus::Running,
     }
 }

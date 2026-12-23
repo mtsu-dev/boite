@@ -37,9 +37,9 @@ const SOON: Duration = Duration::from_secs(2);
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Receipt {
-    id: String,
-    from: Address,
-    to: Address,
+    pub id: String,
+    pub from: Address,
+    pub to: Address,
     to_title: String,
     #[serde(default)]
     to_project: Option<String>,
@@ -62,8 +62,8 @@ enum State {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Sent {
-    id: String,
-    from_thread_id: End,
+    pub id: String,
+    pub from_thread_id: End,
 }
 
 /// A letter from here to a conversation of another machine, which has no title before that one answered.
@@ -159,6 +159,16 @@ pub fn stand(tx: &mut Tx, id: &str, receipt: Receipt) -> Result<()> {
         matches!(letter.status, LetterStatus::Queued | LetterStatus::Received | LetterStatus::Uncertain)
     };
     let Some(before) = letters::find(tx, id)?.filter(is_open) else { return Ok(()) };
+    let after = stood(&before, receipt);
+    if after != before {
+        letters::take_over(tx, &after)?;
+        letters::stirred(tx, &after);
+    }
+    Ok(())
+}
+
+/// A letter as it is after that.
+pub fn stood(before: &Letter, receipt: Receipt) -> Letter {
     let status = match receipt.status {
         State::Queued | State::Received => LetterStatus::Received,
         State::Uncertain => LetterStatus::Uncertain,
@@ -169,12 +179,7 @@ pub fn stand(tx: &mut Tx, id: &str, receipt: Receipt) -> Result<()> {
     let Receipt { to_title, to_project, error, .. } = receipt;
     let (to_title, error) = (start(&to_title, TITLE), error.map(|error| start(&error, 500)));
     let to_project = to_project.map(|name| start(&name, TITLE));
-    let after = Letter { to_title, to_project, status, error, ..before.clone() };
-    if after != before {
-        letters::take_over(tx, &after)?;
-        letters::stirred(tx, &after);
-    }
-    Ok(())
+    Letter { to_title, to_project, status, error, ..before.clone() }
 }
 
 /// A machine does not answer: whoever wrote to it can see that.

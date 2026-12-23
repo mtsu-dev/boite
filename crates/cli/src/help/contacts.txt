@@ -1,0 +1,33 @@
+Contacts mochi (only its own thread):
+  contacts                       requests waiting on you, relations, open flags,
+                                 contacts and the projects you may use
+  contacts chat <core-id> [before-seq]
+                                 read shared messages, newest page first
+  contacts reply <core-id> <mention-seq> <text>
+                                 reply as the Operator in that chat
+  contacts work <core-id> <mention-seq> <project> <brief>
+                                 start in an open project, with trust or owner approval
+  contacts forward <request-id> <contact>[/<thread-id>] [text]
+                                 send a request of this owner's threads on
+  contacts connect <request-id> <thread-id>
+                                 put a contact's asking thread in relation with
+                                 one thread here, in a project open to that
+                                 contact: letters only
+  contacts start <request-id> <project> <brief>
+                                 start a thread for it in a project open to that
+                                 contact (--model, --effort, --worktree), in
+                                 relation with the asking thread
+  contacts share <request-id> <project> <reason>
+                                 ask the owner to open a project to the contact
+  contacts ask-owner <request-id> connect <thread-id> [note]
+  contacts ask-owner <request-id> start <project> <brief>
+                                 a contact not trusted: show the owner what you
+                                 will do; their Accept does it (--model,
+                                 --effort, --worktree for start)
+  contacts refuse <request-id> <reason>
+  contacts cut <contact>[/<relation-id>] <reason>
+                                 end its relations, one, or with --project close
+                                 that project to it
+  contacts deliver <flag-id>     hand a held letter to its thread
+  contacts block <flag-id> <reason>
+                                 refuse it

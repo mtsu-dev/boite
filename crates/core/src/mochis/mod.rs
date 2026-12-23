@@ -59,10 +59,11 @@ mod wakes;
 
 pub use allowed::{check as check_route, check_pick, may_run, may_run_afar};
 pub use alone::said_go;
+pub use builtin::{ensure, operator};
 pub use cards::declined;
 pub use decisions::{ask as decide, decided};
 pub use desk::{answered, asked, began, pull_moved, silence, wants_permission};
-pub use facts::{Fact, taken_up};
+pub use facts::{Fact, hears, taken_up, tell, untold};
 pub use given::{End, over as goal_over, put_away};
 pub use guide::guide;
 pub use held::{Source, holds};
@@ -70,7 +71,7 @@ pub use household::{revoke, uses};
 pub use merge::absent;
 pub use pass::{GUIDE as PASS, ended as pass_ended, late, refuse_call};
 pub use pictures::put as put_picture;
-pub use profile::set_limits;
+pub use profile::{archive, set_limits};
 pub use resident::closed;
 pub use routines::due;
 pub use settings::outcome;
@@ -173,8 +174,8 @@ fn route_named(id: &str, name: &str, route: &Selection) -> team::Profile {
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<Get>(view::snapshot);
-    routes.write::<Save>(profile::save);
-    routes.call::<Ensure, _>(builtin::ensure);
+    routes.call::<Save, _>(builtin::save);
+    routes.call::<Ensure, _>(ensure);
     routes.call::<Reset, _>(builtin::reset);
     routes.call::<Create, _>(cards::create);
     routes.write::<Approve>(cards::approve);
@@ -397,7 +398,7 @@ pub fn take_over(tx: &mut Tx, former: Former, goes_on: bool) -> Result<()> {
         tx.put(&routine)?;
         next_at.map_or(Ok(()), |_| routines::arm(tx, &routine))?;
     }
-    if goes_on { facts.into_iter().try_for_each(|fact| facts::tell(tx, id, fact)) } else { Ok(()) }
+    if goes_on { facts.into_iter().try_for_each(|fact| tell(tx, id, fact)) } else { Ok(()) }
 }
 
 /// What a change tells the clients, once however many mochis it touched.

@@ -190,7 +190,7 @@ async fn settle(
     let folder = scratch(app, id);
     fs::create_dir_all(&folder).await?;
     let data = fs::read(folder.join("work")).await.unwrap_or_default();
-    let _alone = app.repositories.lock(project.path.clone().into()).await;
+    let _alone = worktrees::gate(app, &project.path).await;
     let own: String = thread.id.as_str().chars().rev().take(8).collect();
     let branch = work::free_branch(project.path.as_ref(), work.branch.as_deref(), &own).await?;
     let path = worktrees::place(app, project, &branch).await?;

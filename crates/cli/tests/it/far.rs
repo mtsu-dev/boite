@@ -190,9 +190,7 @@ async fn a_machine_that_did_not_change_yet_has_a_child_here() {
 #[tokio::test]
 async fn a_conversation_is_started_on_another_machine() {
     let folders = [Folder::new(), Folder::new()];
-    for folder in &folders {
-        folder.offers("swift", &["one"]);
-    }
+    folders.iter().for_each(|folder| folder.offers("swift", &["one"]));
     let mut it = far(alone(&folders[0]).await, alone(&folders[1]).await, &folders).await;
     for core in [&it.near, &it.far] {
         core.ask::<settings::Set>(json!({ "coordinationReach": "group" })).await;

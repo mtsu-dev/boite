@@ -5,6 +5,7 @@
 //! keeps the way it was started with: what it starts with is compared before each turn, and another way is another
 //! process.
 
+pub mod dsh;
 mod hand;
 pub mod local;
 mod models;
@@ -61,6 +62,8 @@ enum Way {
     OpenCode2,
     Grok,
     Antigravity,
+    /// The core asks for it.
+    Dsh,
 }
 
 /// What to set for an agent.
@@ -177,6 +180,7 @@ fn way(proxy: Option<&SubscriptionProxy>, provider: &Provider) -> Option<Way> {
         (_, "opencode") => Some(Way::OpenCode),
         (_, "opencode-v2") => Some(Way::OpenCode2),
         // Only Douane lists models as Grok reads them, and speaks the API of Gemini.
+        ("dsh", _) if kind == ProxyKind::Douane => Some(Way::Dsh),
         (_, "grok") if kind == ProxyKind::Douane => Some(Way::Grok),
         (_, "antigravity") if kind == ProxyKind::Douane => Some(Way::Antigravity),
         _ => None,
@@ -268,6 +272,7 @@ impl Gateway {
             }
             Way::Grok => self.lead_grok(&folder),
             Way::Antigravity => self.lead_antigravity(&folder.join("antigravity"), provider)?,
+            Way::Dsh => vec![],
         };
         env.extend(set.into_iter().map(|(name, value)| (name.into(), Some(value))));
         Ok(())

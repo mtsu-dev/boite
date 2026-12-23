@@ -21,6 +21,16 @@ pub fn list(value: &Value) -> impl DoubleEndedIterator<Item = &Value> {
     value.as_array().into_iter().flatten()
 }
 
+/// What an agent asks, after the word or two that it puts above it.
+pub fn question(asked: &Value) -> String {
+    let [head, body] = ["header", "question"].map(|name| words(&asked[name]).trim());
+    match (head, body) {
+        ("", only) | (only, "") => only.into(),
+        (head, body) if head == body => body.into(),
+        (head, body) => format!("{head}: {body}"),
+    }
+}
+
 /// A step of the agent's own to-do list, by its place in it. `field` is what holds its words.
 pub fn task((index, step): (usize, &Value), field: &str) -> Task {
     let status = match words(&step["status"]) {

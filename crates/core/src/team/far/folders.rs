@@ -49,7 +49,7 @@ pub async fn hear(app: &'static App, from: Member, Folder { path, name }: Folder
     }
     let path = path.to_owned();
     spawn_blocking(move || {
-        let folder = projects::folder(&path)?.to_string_lossy().into_owned();
+        let folder = projects::folder(&path, |_| Ok(()))?.to_string_lossy().into_owned();
         let known = app.read(|view| projects::at(view, &folder))?;
         let added = known.is_none();
         let project = match known {

@@ -2,9 +2,12 @@
 
 mod awake;
 mod changes;
+pub mod computer;
 pub mod desktop;
 mod files;
 mod firewall;
+mod frames;
+mod git;
 mod group;
 pub mod machine;
 mod processes;
@@ -14,11 +17,14 @@ pub mod view;
 
 pub use awake::Awake;
 pub use changes::Changes;
-pub use files::{hold, identity, is_at, is_held, is_only_name, open_up, real};
+pub use files::{
+    documents, hold, identity, identity_of, is_at, is_held, is_only_name, new_file, open_file, open_up, real,
+};
 pub use firewall::{Firewall, adapters};
+pub use git::git;
 pub use group::{Group, Orphans, Table};
 pub use machine::room;
-pub use processes::{FOLLOWS, end_process};
+pub use processes::{FOLLOWS, end_process, programs};
 pub use screen::{Screen, conpty, open};
 pub use tree::Tree;
 
@@ -97,6 +103,11 @@ pub fn start_key() -> Option<String> {
     None
 }
 
+/// Nothing of this system keeps a program that runs others from the files of whoever started it.
+pub fn fence(_fence: &super::Fence) -> Result<super::Fenced, String> {
+    Err("dsh requires an OS boundary for credential isolation on this machine".into())
+}
+
 /// A folder nobody but this user can look into, as every folder of a profile is.
 pub fn private_folder(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)
@@ -110,6 +121,11 @@ pub fn make_program(_path: &Path) -> io::Result<()> {
 /// A file, there already or not. The folder it is in says who can read it.
 pub fn private_file(path: &Path) -> io::Result<fs::File> {
     fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)
+}
+
+/// Whether it is a file. The folder it is in says who can read it.
+pub fn is_private_file(path: &Path) -> io::Result<bool> {
+    Ok(fs::symlink_metadata(path)?.is_file())
 }
 
 /// A path as another program wrote it: programs that write bytes write UTF-8.
@@ -252,6 +268,15 @@ fn inherited() -> io::Result<(NamedPipeServer, fs::File)> {
         Poll::Ready(met) => met.map(|()| (ours, theirs)),
         Poll::Pending => Err(io::ErrorKind::NotConnected.into()),
     }
+}
+
+/// Only a Mac plays an iPhone.
+pub const SIMULATORS: bool = false;
+
+/// Where Android Studio puts its tools.
+pub fn android_sdk() -> Option<PathBuf> {
+    let programs = env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    Some(programs.or_else(|| Some(env::home_dir()?.join(r"AppData\Local")))?.join(r"Android\Sdk"))
 }
 
 /// The browsers this system may have, the one that updates itself first. Edge comes with Windows.

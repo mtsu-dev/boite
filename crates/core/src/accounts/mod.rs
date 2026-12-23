@@ -11,7 +11,7 @@ use crate::{
     App,
     error::{Error, Result, log, refuse},
     gateway, limits, mochis,
-    providers::{AuthKind, Provider, behind, models},
+    providers::{AuthKind, Provider, behind, models, pi},
     router::{Ctx, Routes},
     store::{Db, Row, Tx},
     token, turns,
@@ -198,6 +198,9 @@ pub fn outfit(app: &App, db: &Db, account: &Account, session: Session) -> Result
     if let Some(gateway) = gateway::of(db, &provider)? {
         gateway.lead(app, db, &provider, &mut session, &mut env)?;
     }
+    if protocol == Protocol::Pi {
+        pi::know(db, &provider, account, &mut session, &env)?;
+    }
     Ok((protocol, session, env))
 }
 
@@ -230,7 +233,12 @@ pub fn session_file(provider: &Provider) -> Option<&str> {
 
 /// Whether an agent can work with a login. Whoever the gateway serves needs none.
 fn standing(db: &Db, provider: &Provider, folder: Option<&str>) -> Result<AccountStatus> {
-    Ok(if gateway::of(db, provider)?.is_some() { AccountStatus::Ok } else { status(provider, folder) })
+    Ok(match gateway::of(db, provider)? {
+        Some(_) => AccountStatus::Ok,
+        // It has no login, and nobody else to pay.
+        None if provider.protocol == Some(Protocol::Dsh) => AccountStatus::Unauthenticated,
+        None => status(provider, folder),
+    })
 }
 
 /// What the files of a login say of it.

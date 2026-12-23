@@ -113,7 +113,7 @@ pub struct Thread {
     /// Its agent wants it in Done, which waits for the user to read the answer.
     #[serde(default)]
     pub agent_done_at: Option<Time>,
-    #[serde(default, skip_serializing_if = "none")]
+    #[serde(default)]
     pub archived_at: Option<Time>,
     /// Who put it away, when it was no person.
     #[serde(default, skip_serializing_if = "none")]
@@ -230,11 +230,31 @@ pub enum PermissionMode {
 }
 
 /// How full the model's window is.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Context {
     pub tokens: u64,
     pub window: Option<u64>,
     pub at: Time,
+    /// The agent made its conversation shorter and has not said what is left. `tokens` is then 0 and says nothing.
+    #[serde(default, skip_serializing_if = "none")]
+    pub pending: Option<bool>,
+    /// What there was before that. An agent that says as much again may only repeat itself.
+    #[serde(default, skip_serializing_if = "none")]
+    pub before: Option<u64>,
+    /// What the conversation had used by then, as the agent counts it. A reading with the same count is an old one.
+    #[serde(default, skip_serializing_if = "none")]
+    pub billed: Option<u64>,
+    /// What `tokens` is made of, from an agent that says so. A conversation whose cache is cold costs more to go on with.
+    #[serde(default, skip_serializing_if = "none")]
+    pub breakdown: Option<Breakdown>,
+}
+
+/// The last request of an agent: what it read anew, what it had read before, and what it wrote.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Breakdown {
+    pub input: u64,
+    pub cache: u64,
+    pub output: u64,
 }
 
 /// How long the provider of an agent keeps what it was told. A prompt that comes in time is read from there, for a

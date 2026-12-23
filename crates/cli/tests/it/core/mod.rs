@@ -112,7 +112,11 @@ impl Core {
         if !program.exists() {
             return None;
         }
-        let mut core = Self::run(command, folder, env.into_iter().chain(own)).await;
+        // Its agents have the commands of this one. On Windows it looks for a script.
+        let commands = Path::new(env!("CARGO_BIN_EXE_boite")).parent().filter(|_| cfg!(unix));
+        let commands = commands.map(|folder| ("BOITE_CLI_DIR", folder.to_string_lossy().into_owned()));
+        let env = env.into_iter().chain(commands);
+        let mut core = Self::run(command, folder, env.chain(own)).await;
         core.is_ours = false;
         Some(core)
     }
