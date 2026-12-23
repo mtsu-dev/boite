@@ -133,7 +133,7 @@ fn not_ready(method: &str, problems: &[String]) -> Error {
 /// A page that an answer has in its own text: held for as long as it is drawn, and written nowhere.
 pub fn block(ctx: Ctx, html: &str) -> Result<Address> {
     if html.trim().is_empty() || html.len() > BLOCK {
-        return Err(Error::Invalid("html: expected the page of a view block, at most 512 KB".into()));
+        return Err(Error::Denied("html: expected the page of a view block, at most 512 KB".into()));
     }
     let id = token::hash(html);
     let mut blocks = ctx.app.blocks.lock();

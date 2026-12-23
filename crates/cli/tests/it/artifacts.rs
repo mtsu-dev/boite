@@ -208,6 +208,11 @@ async fn an_agent_draws_a_page_in_its_answer() {
     assert_eq!(block.url, again.url);
     assert!(fetch(&core.url, &block.url, "").1.contains("<p>Drawn here</p>"));
     assert_eq!(fetch(&core.url, "/view/none", "").0, "404");
+    let empty = core.refused::<artifacts::Block>(json!({ "html": " " })).await;
+    assert_eq!(
+        (empty.code, &*empty.message),
+        (api::code::REFUSED, "html: expected the page of a view block, at most 512 KB")
+    );
     core.stop().await;
 }
 
