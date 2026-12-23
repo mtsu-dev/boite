@@ -15,7 +15,8 @@
  * - `fail`: the core answers something else, or too late. A bug of the core, or a sentence that changed.
  * - `missing`: the core says that it has no such method.
  * - `inside`: the test looks at something of the TypeScript core that the contract does not tell (`tests-answers.ts`
- *   has what it does), puts something in its place, or starts no core. It says nothing of the other core.
+ *   has what it does), puts something in its place, or starts no core. It says nothing of the other core. So is a
+ *   wait that is too long in a file that shortens some of them in the TypeScript core (`CAPACITY_RETRY.delaysMs = `).
  * - `skipped`: the test skips itself here.
  * A file that is stopped at its limit, or falls, has a line `(the file)` with `fail`. The tests after that did not run.
  */
@@ -140,6 +141,7 @@ function end(core: number): void {
 /** What bun says of each test comes after all that the test printed. */
 function read(file: string, output: string): Result[] {
   const results: Result[] = [];
+  const changed = isTypeScript ? [] : changedIn(file);
   let said: string[] = [];
   for (const line of output.split('\n')) {
     const [, end, name] = /^\((pass|fail|skip|todo)\) (.*?)(?: \[[\d.]+m?s\])?$/.exec(line) ?? [];
@@ -147,7 +149,10 @@ function read(file: string, output: string): Result[] {
       const told = why(said);
       // One that passes without what it asked for proves nothing.
       const verdict = end === 'fail' || (end === 'pass' && told === 'inside') ? told : end === 'pass' ? 'pass' : 'skipped';
-      results.push({ file, test: name, verdict, reason: verdict === 'pass' || verdict === 'skipped' ? '' : reasonOf(said, verdict) });
+      const reason = verdict === 'pass' || verdict === 'skipped' ? '' : reasonOf(said, verdict);
+      if (verdict === 'fail' && changed.length > 0 && reason.includes('timed out')) {
+        results.push({ file, test: name, verdict: 'inside', reason: `inside: ${changed.join(', ')} = and ${reason}`.slice(0, 200) });
+      } else results.push({ file, test: name, verdict, reason });
       said = [];
     } else if (/^ {2}\^ this test timed out/.test(line)) {
       const last = results.at(-1);
@@ -155,6 +160,13 @@ function read(file: string, output: string): Result[] {
     } else said.push(line);
   }
   return results;
+}
+
+/** The settings of the TypeScript core, most of them waits, that a file changes in its own process: `NAME.key = `. */
+function changedIn(file: string): string[] {
+  const text = readFileSync(join(CORE, 'test', file), 'utf8');
+  const names = [...text.matchAll(/import \{([^}]*)\} from '\.\.\/src\//g)].flatMap(([, list = '']) => list.match(/\b[A-Z][A-Z_]+\b/g) ?? []);
+  return names.filter((name) => new RegExp(`\\b${name}\\.\\w+ = |Object\\.assign\\(${name}\\b`).test(text));
 }
 
 const MISSING = /This version of Boite has no [\w.]+\./;
@@ -178,6 +190,14 @@ function reasonOf(said: string[], verdict: Verdict = 'fail'): string {
   return `${line.slice(0, 160)}${place === undefined ? '' : ` (${place})`}`.slice(0, 200);
 }
 
+/** Writes the table after each file: a run that is cut leaves what it had. */
+function save(): void {
+  results.sort((a, b) => a.file.localeCompare(b.file));
+  if (values.out === undefined) return;
+  const clean = (text: string): string => text.replace(/\s+/g, ' ');
+  writeFileSync(values.out, results.map(({ file, test, verdict, reason }) => `${[file, clean(test), verdict, reason].join('\t')}\n`).join(''));
+}
+
 if (values.keep !== undefined) mkdirSync(values.keep, { recursive: true });
 const folder = mkdtempSync(join(tmpdir(), 'boite-tests-'));
 const started = Date.now();
@@ -188,15 +208,11 @@ await Promise.all(Array.from({ length: Number(values.jobs) }, async () => {
     const own = join(folder, next.file);
     results.push(...(await run(next, own)));
     rmSync(own, { recursive: true, force: true });
+    save();
   }
 }));
 rmSync(folder, { recursive: true, force: true });
 
-results.sort((a, b) => a.file.localeCompare(b.file));
-if (values.out !== undefined) {
-  const clean = (text: string): string => text.replace(/\s+/g, ' ');
-  writeFileSync(values.out, results.map(({ file, test, verdict, reason }) => `${[file, clean(test), verdict, reason].join('\t')}\n`).join(''));
-}
 const count = (of: Result[]): string => VERDICTS.map((verdict) => `${of.filter((one) => one.verdict === verdict).length} ${verdict}`).join(', ');
 const files = [...new Set(results.map(({ file }) => file))].map((file) => ({ file, of: results.filter((one) => one.file === file) }));
 const red = files.filter(({ of }) => of.some(({ verdict }) => verdict !== 'pass' && verdict !== 'skipped'));

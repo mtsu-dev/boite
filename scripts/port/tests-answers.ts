@@ -5,7 +5,7 @@
 import { Database } from 'bun:sqlite';
 import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import type { Message, ProcessRecord, RpcMethodName, RpcMethods, ThreadSummary, Turn } from '../../packages/contracts/src/index.ts';
+import type { Attachment, Message, ProcessRecord, RpcMethodName, RpcMethods, ThreadSummary, Turn } from '../../packages/contracts/src/index.ts';
 import type { CoreClient } from '../../packages/core/src/client.ts';
 
 /** A core as the bridge has it. */
@@ -18,6 +18,8 @@ export interface Far {
   /** What the core said of itself when it started. */
   info: CoreClient['core'];
   url: string;
+  /** Whether the agent of a running turn is at work. The one a test plays is once its driver was asked. */
+  isAtWork(thread: string): boolean;
   stop(): Promise<void>;
 }
 
@@ -54,6 +56,7 @@ function answers(far: Far): Answers {
   const threads = (): ThreadSummary[] => now('threads.list', { includeArchived: true });
   const thread = (id: string): ThreadSummary | null => threads().find((one) => one.id === id) ?? null;
   const turns = (id: string): Turn[] => rows('SELECT data FROM turns WHERE thread = ? ORDER BY rowid', id);
+  const running = (id: string): Turn | undefined => turns(id).find((turn) => turn.status === 'running');
   const messages = (threadId: string): Message[] => {
     const all: Message[] = [];
     for (let before: string | null | undefined; before !== null;) {
@@ -156,7 +159,7 @@ function answers(far: Far): Answers {
     'journal.listProjects': projects,
     'journal.listThreads': (projectId, { includeArchived = true } = {}) => now('threads.list', { includeArchived, ...(projectId === undefined ? {} : { projectId }) }),
     'journal.listTurns': turns,
-    'journal.runningTurn': (id) => turns(id).find((turn) => turn.status === 'running') ?? null,
+    'journal.runningTurn': (id) => running(id) ?? null,
     'journal.walkTurnMessages': (threadId, turnId) => messages(threadId).filter((one) => one.turnId === turnId),
     'plugins.state': (id) => need(now('plugins.list', {}).find((one) => one.id === id), 'id', id),
     'procs.liveCount': (threadId) => processes(threadId).length,
@@ -198,8 +201,13 @@ function answers(far: Far): Answers {
     'threads.restoreDeleted': (threadId) => now('threads.restore', { threadId }),
     'threads.retitle': (threadId) => later('threads.retitle', { threadId }),
     'threads.rewind': (threadId, messageId, images, keep) => later('threads.rewind', { threadId, messageId, images, keep }),
-    'threads.startTurn': (threadId, prompt, ...more) => now('turns.start', { threadId, prompt, ...none(more, 'core.threads.startTurn') }),
-    'threads.runner.handles.has': (id) => agents(id) > 0,
+    'threads.startTurn': (threadId, input, origin, ...more) => {
+      const { prompt, attachments, ...own } = (typeof input === 'string' ? { prompt: input } : input) as { prompt: string; attachments?: Attachment[] };
+      const other = [...Object.values(own), origin?.kind === 'user' && Object.keys(origin).length === 1 ? undefined : origin, ...more];
+      return now('turns.start', { threadId, prompt, attachments, ...none(other, 'core.threads.startTurn') });
+    },
+    // An agent that waits for its next turn has a process too, which is no turn.
+    'threads.runner.handles.has': (id) => running(id) !== undefined && agents(id) > 0 && far.isAtWork(id),
     'threads.stopTurn': (threadId, ...more) => now('turns.stop', { threadId, ...none(more, 'core.threads.stopTurn') }).stopped,
     'threads.unrewind': (threadId, messageId) => later('threads.unrewind', { threadId, messageId }),
     'threads.update': (params, ...more) => now('threads.update', { ...params, ...none(more, 'core.threads.update') }),
@@ -297,6 +305,7 @@ export function coreOf(far: Far): unknown {
       if (typeof key === 'symbol' || key === 'then' || key === 'toJSON') return undefined;
       const next = path === '' ? key : `${path}.${key}`;
       if (next in known) return known[next];
+      if (next === 'dataDir') return far.dataDir;
       if (path === '' || isPart(next)) return part(next);
       throw new Inside(`core.${next}`);
     },

@@ -12,7 +12,7 @@ import * as drivers from '../../packages/core/src/drivers/index.ts';
 import * as real from '../../packages/core/test/harness.ts';
 import type { TestCore, TestCoreOptions } from '../../packages/core/test/harness.ts';
 import { Inside, coreOf, type Far } from './tests-answers.ts';
-import { play, setDriver } from './tests-driver.ts';
+import { isPlayed, kept, play, setDriver } from './tests-driver.ts';
 import { askNow } from './tests-socket.ts';
 
 const PROGRAM = process.env.BOITE_TEST_CORE as string;
@@ -70,7 +70,15 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
   });
   const log = join(dataDir, 'core.log');
   const program = Bun.spawn([PROGRAM, 'core', '--port', String(options.port ?? 0)], {
-    env: { ...process.env, ...(forget === undefined ? {} : { BOITE_ECHO: undefined }), BOITE_WEB: `127.0.0.1:${web.port}`, BOITE_POLICY_FILE: options.policyFile ?? join(dataDir, 'no-policy.json'), BOITE_HOST_ALONE: '10' },
+    env: {
+      ...process.env,
+      ...(forget === undefined ? {} : { BOITE_ECHO: undefined }),
+      BOITE_WEB: `127.0.0.1:${web.port}`,
+      BOITE_POLICY_FILE: options.policyFile ?? join(dataDir, 'no-policy.json'),
+      BOITE_HOST_ALONE: '10',
+      // The test agent of the TypeScript core says 16 letters every 5 ms, this one a word at a time.
+      BOITE_ECHO_PACE: '2',
+    },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: openSync(log, 'a'),
@@ -111,12 +119,14 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
   const far: Far = {
     dataDir,
     now(method, params) {
-      if (isStopped) throw new Inside(`${method} of a core that has stopped`);
+      // One that ends as it was asked to has no answers left, where the true one still is in the test's own process.
+      if (isStopped || program.exitCode === 0) throw new Inside(`${method} of a core that has stopped`);
       return askNow({ url, token, method, params }) as never;
     },
     client: open,
     info: setup.core,
     url,
+    isAtWork: isPlayed,
     stop: end,
   };
 
@@ -174,8 +184,13 @@ function waitFor(predicate: () => boolean, timeoutMs = 5000): Promise<void> {
 /** How many cores are up, and whether this test had any. */
 let up = 0;
 let isAsked = false;
-bun.beforeEach(() => { isAsked = up > 0; });
+let putBack: (() => void) | undefined;
+bun.beforeEach(() => {
+  isAsked = up > 0;
+  putBack = kept();
+});
 bun.afterEach(() => {
+  putBack?.();
   if (!isAsked) console.error('inside: this test starts no core');
 });
 

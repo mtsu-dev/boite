@@ -27,6 +27,10 @@ const usual = drivers.getDriver('echo');
 let playing: Driver | undefined;
 /** The session each conversation was left in. */
 const sessions = new Map<string, string>();
+/** The conversations whose turn the driver of the test has now. */
+const atWork = new Set<string>();
+
+export const isPlayed = (thread: string): boolean => playing === undefined || atWork.has(thread);
 
 /** Stands for the function of the TypeScript core. */
 export function setDriver(protocol: Driver['protocol'], driver: Driver): () => void {
@@ -40,6 +44,12 @@ export function setDriver(protocol: Driver['protocol'], driver: Driver): () => v
     playing = before;
     restore();
   };
+}
+
+/** Gives what puts the driver of now back: a test that is `inside` ends before it does so itself. */
+export function kept(): () => void {
+  const now = playing;
+  return () => { playing = now; };
 }
 
 /** Has a core that starts in this folder take the agent of the test for the test agent. Gives what makes it forget. */
@@ -97,6 +107,7 @@ async function take(thread: string, prompt: string, say: (output: unknown) => vo
     if (String(playing.startTurn).includes('steer')) throw new Inside('a driver that takes more during its turn');
     const turn = playing.startTurn(contextOf(known, prompt, say));
     started(turn);
+    atWork.add(thread);
     const result = await turn.done;
     if (result.sessionId !== null) {
       sessions.set(thread, result.sessionId);
@@ -105,6 +116,8 @@ async function take(thread: string, prompt: string, say: (output: unknown) => vo
     say(endOf(result));
   } catch (error) {
     say({ failed: error instanceof Error ? error.message : String(error) });
+  } finally {
+    atWork.delete(thread);
   }
 }
 
