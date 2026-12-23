@@ -1,4 +1,4 @@
-//! A file on its way into the data folder: whole, named after its bytes, and never changed again.
+//! A file on its way into the data folder: whole, and never changed again.
 
 use super::{Stored, folder, holds::await_prompt, incoming, is_named, limits, picture::outline};
 use crate::{
@@ -31,7 +31,7 @@ fn decoded(file: &Attachment) -> Result<Vec<u8>> {
 pub fn write(app: &'static App, bytes: &[u8], name: &str, mime_type: &str) -> Result<Stored> {
     let draft = incoming::draft(app)?;
     fs::write(&draft, bytes)?;
-    let kept = keep(app, &draft, Sha256::digest(bytes).into(), name, mime_type);
+    let kept = keep(app, &draft, id(Sha256::digest(bytes).into()), name, mime_type);
     let _ = fs::remove_file(&draft);
     kept
 }
@@ -50,15 +50,14 @@ pub fn copy(app: &'static App, from: &Path, name: &str, mime_type: &str, most: u
         while let read @ 1.. = copy.read(&mut piece)? {
             hash.update(&piece[..read]);
         }
-        keep(app, &draft, hash.finalize().into(), name, mime_type)
+        keep(app, &draft, id(hash.finalize().into()), name, mime_type)
     })();
     let _ = fs::remove_file(&draft);
     copied
 }
 
-/// Gives a complete file its place, unless the same bytes have one.
-pub(super) fn keep(app: &'static App, draft: &Path, hash: [u8; 32], name: &str, mime_type: &str) -> Result<Stored> {
-    let id = id(hash);
+/// Gives a complete file its place, unless its id has one.
+pub(super) fn keep(app: &'static App, draft: &Path, id: String, name: &str, mime_type: &str) -> Result<Stored> {
     let known = app.read(|view| Stored::find(view, &id))?;
     let file = match known {
         Some(file) => file,
@@ -98,6 +97,11 @@ pub fn place_all(tx: &mut Tx, files: &mut [Attachment]) -> Result<()> {
         file.data = kept.name();
     }
     Ok(())
+}
+
+/// One that comes in pieces has its name before its bytes.
+pub(super) fn new_id() -> String {
+    id(Sha256::digest(token::new()).into())
 }
 
 /// The start of a hash in the shape of a random UUID, which is what the clients take for the name of a file.

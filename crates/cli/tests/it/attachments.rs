@@ -109,7 +109,9 @@ async fn a_large_file_goes_to_the_disk_and_not_to_memory() {
         format!("offset: expected {} and no pending write", (PIECES - 1) * MB)
     );
     let last = AppendParams { id, offset: ((PIECES - 1) * MB) as u64, data: BASE64_STANDARD.encode(piece(PIECES - 1)) };
+    let named = format!("upload:{}:{}", last.id, PIECES * MB);
     let film = core.call::<Append>(last).await.file.expect("it is whole");
+    assert_eq!(film.data, named, "a client knows the name of it from the start");
     #[cfg(target_os = "linux")]
     {
         let more = memory(core.pid(), "VmHWM:").saturating_sub(before);
@@ -137,6 +139,19 @@ async fn a_large_file_goes_to_the_disk_and_not_to_memory() {
     let foreign = core.refusal::<Cancel>(ById { id }).await;
     assert_eq!(foreign, "id: expected an active upload on this connection");
     assert_eq!(inside(&incoming).len(), 1);
+    // One that is whole leaves the disk when its client takes it back, unless something names it.
+    let whole = core.call::<Begin>(begin(1)).await.id;
+    append(&core.client, &whole, 0, b"a").await.unwrap();
+    assert!(files.join(&whole).exists());
+    assert_eq!(other.call::<Cancel>(&ById { id: whole.clone() }).await.unwrap_err().message, foreign);
+    let named = film.data.split(':').nth(1).unwrap().to_owned();
+    for id in [&whole, &named] {
+        core.call::<Cancel>(ById { id: id.clone() }).await;
+    }
+    soon("it left the disk", async || !files.join(&whole).exists()).await;
+    assert!(files.join(&named).exists(), "a message has this one");
+    let gone = append(&core.client, &whole, 1, b"a").await.unwrap_err();
+    assert_eq!(gone, "id: expected an active upload on this connection");
     drop((other, events));
     emptied(&incoming).await;
     core.stop().await;

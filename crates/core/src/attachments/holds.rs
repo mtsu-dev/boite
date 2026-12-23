@@ -116,6 +116,12 @@ pub fn let_go(tx: &mut Tx, files: Vec<String>) -> Result<()> {
     Ok(())
 }
 
+/// No prompt will name this one after all.
+pub(super) fn discard(tx: &mut Tx, id: String) -> Result<()> {
+    tx.execute("UPDATE files SET until = NULL WHERE id = ?1", [&id])?;
+    let_go(tx, vec![id])
+}
+
 /// Looks again at the files that were sent long ago.
 pub fn review(tx: &mut Tx) -> Result<()> {
     let old = tx.all("SELECT id FROM files WHERE until <= ?1", [tx.now], |row| row.get(0))?;
