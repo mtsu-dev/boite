@@ -51,6 +51,14 @@ const BEHIND = 4;
 const REPLY_MS = 60_000;
 /** How long `close` waits for a checkpoint the Worker is running. */
 const CLOSE_WAIT_MS = 5_000;
+/**
+ * How long a write waits for the Worker, the only other writer, which always
+ * lets go. A write that gave up on it threw in a timer and ended the core with
+ * every turn: on a slow disk it waits instead.
+ */
+const BUSY_MS = 60_000;
+/** How long a checkpoint on this thread waits for a reader or a writer: the loop waits with it. */
+const CHECKPOINT_BUSY_MS = 5_000;
 
 /**
  * The Worker's whole source, run from a blob URL: no file to stage beside the
@@ -61,8 +69,11 @@ const CLOSE_WAIT_MS = 5_000;
 const SOURCE = `import { Database } from 'bun:sqlite';
 onmessage = ({ data: { file, mode, state } }) => {
   let db;
+  let quiet = false;
   try {
     db = new Database(file, { readwrite: true });
+    // A truncation waits for readers while it holds the write lock: it never waits, and is asked again.
+    db.run('PRAGMA busy_timeout = 0');
     // A pass copies the frames written before it started. The WAL restarts at the
     // next write only once a pass ends with nothing newer, so passes repeat while
     // writes land during them.
@@ -70,11 +81,15 @@ onmessage = ({ data: { file, mode, state } }) => {
     let row = passive.get();
     for (let pass = 1; pass < ${PASSES} && row.busy === 0 && row.log === row.checkpointed; pass++) {
       const next = passive.get();
-      const quiet = next.log === row.log;
+      quiet = next.log === row.log;
       row = next;
       if (quiet) break;
     }
-    if (mode === 'TRUNCATE') row = db.query('PRAGMA wal_checkpoint(TRUNCATE)').get();
+    // A truncation keeps every writer out while it copies what is left, so it
+    // runs only with nothing left: else it counts as one that met a reader.
+    if (mode === 'TRUNCATE') {
+      row = quiet && row.log === row.checkpointed ? db.query('PRAGMA wal_checkpoint(TRUNCATE)').get() : { ...row, busy: 1 };
+    }
     db.close();
     db = undefined;
     postMessage(row);
@@ -102,6 +117,8 @@ export class WalCheckpoints {
   readonly #makeWorker: () => CheckpointWorker;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #timerDelay: number | null = null;
+  /** When the armed tick is due, from `performance.now()`. */
+  #dueAt = 0;
   /** 1 while the Worker runs a request: its connection is open. */
   readonly #state = new Int32Array(new SharedArrayBuffer(4));
   #worker: CheckpointWorker | null = null;
@@ -139,7 +156,7 @@ export class WalCheckpoints {
     this.#workerIdleMs = options.workerIdleMs ?? WORKER_IDLE_MS;
     this.#onIdle = onIdle;
     this.#makeWorker = options.worker ?? startWorker;
-    db.exec('PRAGMA wal_autocheckpoint = 0');
+    db.exec(`PRAGMA wal_autocheckpoint = 0; PRAGMA busy_timeout = ${BUSY_MS}`);
     this.#changes = this.#totalChanges();
     this.#schedule();
   }
@@ -165,12 +182,26 @@ export class WalCheckpoints {
     }
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timerDelay = delay;
+    this.#dueAt = performance.now() + delay;
     this.#timer = setTimeout(() => {
       this.#timer = null;
       this.#timerDelay = null;
+      this.#discount(performance.now() - this.#dueAt);
       this.tick();
     }, delay);
     this.#timer.unref?.();
+  }
+
+  /**
+   * Leaves out the time the loop was held: the writes and the Worker's reply
+   * waited behind it, so neither was missing. A stall of 30 seconds read as a
+   * quiet journal, and the truncation it called for locked out the writes that
+   * followed until one gave up and ended the core.
+   */
+  #discount(heldMs: number): void {
+    if (heldMs <= 0) return;
+    this.#lastWrite += heldMs;
+    this.#sentAt += heldMs;
   }
 
   /** True until the Worker has closed its connection and the reply was handled. */
@@ -232,7 +263,7 @@ export class WalCheckpoints {
       this.#worker = null;
     }
     try {
-      this.#db.query('PRAGMA wal_checkpoint(TRUNCATE)').get();
+      this.#checkpoint('TRUNCATE');
     } catch (error) {
       this.#onError(`journal checkpoint: ${messageOfError(error)}`);
     }
@@ -263,10 +294,20 @@ export class WalCheckpoints {
   #here(mode: Mode): void {
     this.ran.main++;
     try {
-      const { busy } = this.#db.query(`PRAGMA wal_checkpoint(${mode})`).get() as { busy: number };
+      const busy = this.#checkpoint(mode);
       if (mode === 'TRUNCATE') this.#truncated(busy);
     } catch (error) {
       this.#onError(`journal checkpoint: ${messageOfError(error)}`);
+    }
+  }
+
+  /** Runs a checkpoint from this connection; what it returns is not 0 when a reader or a writer was in the way. */
+  #checkpoint(mode: Mode): number {
+    this.#db.run(`PRAGMA busy_timeout = ${CHECKPOINT_BUSY_MS}`);
+    try {
+      return (this.#db.query(`PRAGMA wal_checkpoint(${mode})`).get() as { busy: number }).busy;
+    } finally {
+      this.#db.run(`PRAGMA busy_timeout = ${BUSY_MS}`);
     }
   }
 

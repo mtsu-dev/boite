@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import type { Message, MessagePart } from '@boite/contracts';
 import { Journal } from '../src/journal.ts';
 import { countEvents } from './event-count.ts';
@@ -280,6 +280,35 @@ describe('journal streaming', () => {
       expect(rowParts('msg_long')).toEqual([{ type: 'text', text: 'early late' }]);
       expect(journal.db.query('SELECT count(*) AS n FROM streaming_parts').get()).toEqual({ n: 0 });
     } finally { setSystemTime(); }
+  });
+
+  test('rows slow to write fill the 50 ms a pass gives, then come due less often, and no streamed part waits for them', () => {
+    const start = Date.now();
+    // Each clock read moves 40 ms: a whole row takes that long, as on a busy disk.
+    let clock = 0;
+    const slow = spyOn(performance, 'now').mockImplementation(() => (clock += 40));
+    const ids = ['msg_a', 'msg_b', 'msg_c'];
+    let words = 0;
+    const pass = (seconds: number) => {
+      setSystemTime(new Date(start + seconds * 1000));
+      words += 1;
+      for (const id of ids) journal.appendDelta('thr_test', id, 0, `w${words} `);
+      journal.flushDeltas();
+      journal.persistMessages();
+      const text = Array.from({ length: words }, (_, n) => `w${n + 1} `).join('');
+      for (const id of ids) expect(storedParts(id)).toEqual([{ type: 'text', text }]);
+      return ids.filter(id => rowParts(id).some(part => part.type === 'text' && part.text === text));
+    };
+    try {
+      for (const id of ids) journal.putMessage(streaming(id));
+      expect(pass(1)).toEqual([]);
+      // All three are due at once: two fit in the 50 ms a pass gives whole rows, the last waits.
+      expect(pass(31)).toEqual(['msg_a', 'msg_b']);
+      expect(pass(32)).toEqual(['msg_c']);
+      // Written in 40 ms, a row is due again after 40 s rather than 30.
+      expect(pass(65)).toEqual([]);
+      expect(pass(71)).toEqual(['msg_a', 'msg_b']);
+    } finally { slow.mockRestore(); setSystemTime(); }
   });
 
   test('parts a stopped core left beside the row are folded into it at startup', () => {

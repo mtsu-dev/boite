@@ -39,6 +39,16 @@ export function settingsStamp(db: Database): string {
 }
 
 /**
+ * How many times this connection changed one thread's messages, turns or
+ * stored values. Unlike `threadContentStamp` it holds through a checkpoint the
+ * Worker runs, which moves `data_version` with no row changed: for what is
+ * derived from rows only the core writes.
+ */
+export function threadRevision(db: Database, threadId: string): number {
+  return (db.query('SELECT rev FROM temp._thread_rev WHERE thread_id = ?').get(threadId) as { rev: number } | null)?.rev ?? 0;
+}
+
+/**
  * Exact content stamp for one thread: its in-connection mutation revision plus
  * SQLite's external-writer `data_version`. Writes to other threads on the
  * same connection leave this stamp alone.

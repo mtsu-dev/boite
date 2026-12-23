@@ -418,6 +418,8 @@ export class Core {
       const { level, message } = describeStall(stall);
       this.logs.record(level, message, { source: 'core', event: 'core.stall', durationMs: stall.ms, data: { cpuMs: stall.cpuMs, held: stall.held.map(entry => `${entry.label} ${entry.ms} ms`).join(', ') || null } });
     });
+    const timed = (label: string, ms: number): void => this.loopWatch.note(label, ms);
+    this.bus.onTimed = timed;
     this.logs.attach(this.bus);
     this.media.attach(this.bus);
     this.bus.onError = (message) => this.log('error', message);
@@ -435,7 +437,7 @@ export class Core {
     };
     // Read before the journal opens and creates its file: only a data directory older than this start counts as one.
     const journalExisted = existsSync(join(this.dataDir, 'journal.db'));
-    this.journal = new Journal(join(this.dataDir, 'journal.db'), { onError: (message) => this.log('error', message) });
+    this.journal = new Journal(join(this.dataDir, 'journal.db'), { onError: (message) => this.log('error', message), onTimed: timed });
     const schema = this.journal.schema;
     phase('startup.journal-opened', schema.from === schema.to ? `Journal opened at schema ${schema.to}` : `Journal opened and migrated from schema ${schema.from} to ${schema.to}`,
       { schemaFrom: schema.from, schemaTo: schema.to, dataDir: options.dataDirKind ?? 'custom', channel: this.channel });

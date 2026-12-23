@@ -950,6 +950,40 @@ describe('why a settled worktree stays', () => {
     expect(logs.events().filter((entry) => entry.event === 'worktrees.kept').map((entry) => entry.message)).toEqual([expect.stringContaining('repository')]);
   });
 
+  test('what a removal asks of the journal does not grow with the archive', async () => {
+    const project = await repoProject();
+    writeFileSync(join(project.path, '.gitignore'), 'vendor/\n');
+    git(project.path, 'add', '-A');
+    git(project.path, 'commit', '-qm', 'ignore vendor');
+    // Kept for the repository inside it, after every check a removal makes.
+    const thread = await worktreeThread(project, 'A clone inside');
+    mkdirSync(join(thread.cwd, 'vendor'));
+    git(join(thread.cwd, 'vendor'), 'init', '-q');
+    await client.call('threads.archive', { threadId: thread.id });
+    const { journal } = harness.core;
+    const parent = journal.getThread(thread.id)!;
+    const statements = async (): Promise<number> => {
+      const again = new WorktreeCleanup(harness.core, { graceMs: 0, startDelayMs: 3_600_000 });
+      const query = spyOn(journal.db, 'query');
+      try {
+        expect(await again.run()).toEqual([]);
+        return query.mock.calls.length;
+      } finally {
+        query.mockRestore();
+        await again.close();
+      }
+    };
+
+    const few = await statements();
+    journal.db.transaction(() => {
+      for (let at = 0; at < 200; at += 1) {
+        journal.putThread({ ...parent, id: `thr_retired${at}`, parentThreadId: parent.id, cwd: join(harness.dataDir, 'gone', String(at % 20)), branch: null });
+      }
+    })();
+    expect(await statements() - few).toBeLessThan(20);
+    expect(existsSync(thread.cwd)).toBe(true);
+  }, 30_000);
+
   test('a commit only the worktree\'s reflog holds gets a ref before the folder goes', async () => {
     const project = await repoProject();
     const thread = await worktreeThread(project, 'Reset away');

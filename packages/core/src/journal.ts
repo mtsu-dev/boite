@@ -32,6 +32,8 @@ import { deleteComposerInput } from './journal/composer-assets.ts';
 export interface JournalOptions {
   /** Where a write that fails on a timer, with no caller to throw to, is reported. */
   onError?: (message: string) => void;
+  /** Told what the journal's own timers took, for the stall report (`loop-watch.ts`). */
+  onTimed?: (label: string, ms: number) => void;
   /** Overrides the WAL checkpoint thresholds, for tests (`journal/wal-checkpoints.ts`). */
   checkpoints?: WalCheckpointOptions;
 }
@@ -91,7 +93,7 @@ export class Journal {
   constructor(file: string, options: JournalOptions = {}) {
     this.onError = options.onError ?? ((message) => console.error(message));
     this.db = cachePages(new Database(file, { create: true }));
-    this.stream = new StreamBuffer(this.db, this, this.onError);
+    this.stream = new StreamBuffer(this.db, this, this.onError, options.onTimed);
     this.processes = new ProcessRows(this.db);
     this.settingsCache = new SettingsCache(this.db);
     try {
