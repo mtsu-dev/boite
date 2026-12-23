@@ -256,6 +256,13 @@ pub fn others_work(db: &Db, root: ThreadId, letters: &[Letter]) -> Result<bool> 
     Ok(false)
 }
 
+/// Whether somebody here still works for a conversation, which has more to say then. Nobody waits for a pass of a mochi.
+pub fn is_awaiting(db: &Db, root: ThreadId) -> Result<bool> {
+    let children = "WHERE parent = ?1 AND NOT archived AND NOT EXISTS
+                      (SELECT 1 FROM documents WHERE id = 'child/' || threads.id AND documents.data ->> 'pass')";
+    Ok(db.rows::<Thread>(children, [root])?.iter().any(is_at_work))
+}
+
 /// Whether an agent is not to be woken by its team.
 pub fn is_held(db: &Db, reader: &Thread) -> Result<bool> {
     let config = Config::of(db, reader.parent_thread_id.unwrap_or(reader.id))?;

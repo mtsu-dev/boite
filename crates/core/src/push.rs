@@ -11,7 +11,9 @@ use crate::{
     App, asks,
     devices::{self, Paired},
     error::{Error, Result, log, refuse},
-    group, limits, policy,
+    group, limits,
+    logs::story,
+    policy,
     router::{Ctx, Routes},
     settings::settings,
     store::{Db, Row, Tx},
@@ -20,6 +22,7 @@ use crate::{
 use api::{
     DONE, Done, SessionId, ThreadId, Time,
     accounts::{Period, QuotaAlert},
+    logs::Level,
     permissions::Permission,
     policy::Rule,
     push::{
@@ -28,6 +31,7 @@ use api::{
     },
     questions::Question,
     secrets::SecretRequest,
+    settings::SettingAsk,
     threads::Thread,
     turns::{Turn, TurnStatus},
     windows,
@@ -168,8 +172,16 @@ pub fn capture(tx: &mut Tx, thread: ThreadId, asked: &windows::Ask) -> Result<()
     request(tx, thread, asked.request_id.to_string(), &what, Kind::Approvals)
 }
 
+/// A card that applies a change is an approval, whether its agent waits for it or not.
 fn kind(asked: &Question) -> Kind {
-    if asked.r#async == Some(true) { Kind::Optional } else { Kind::Questions }
+    let changes = matches!(asked.setting, Some(SettingAsk::Change { .. })) || asked.model_switch == Some(true);
+    if changes || asked.agent_setting.is_some() || asked.mail_access.is_some() {
+        Kind::Approvals
+    } else if asked.r#async == Some(true) && asked.decision.is_none() && asked.setting.is_none() {
+        Kind::Optional
+    } else {
+        Kind::Questions
+    }
 }
 
 fn request(tx: &mut Tx, thread: ThreadId, id: String, what: &str, kind: Kind) -> Result<()> {
@@ -202,11 +214,11 @@ pub fn limit(tx: &mut Tx, alert: &QuotaAlert) -> Result<()> {
 pub fn finished(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let (thread, id) = (turn.thread_id, turn.id);
     let failed = turn.status == TurnStatus::Error;
-    let busy = "SELECT 1 FROM threads WHERE parent = ?1 AND data ->> 'status' IN ('queued', 'running', 'waiting')";
+    let about = tx.get::<Thread>(thread)?;
     if !(failed || turn.status == TurnStatus::Done)
         || turns::is_upkeep(turn)
-        || team::is_child(tx, &tx.get(thread)?)?
-        || !failed && tx.one::<i64>(busy, [thread])?.is_some()
+        || team::is_child(tx, &about)?
+        || !failed && team::is_awaiting(tx, thread)?
         || !is_heard(tx)?
     {
         return Ok(());
@@ -222,7 +234,10 @@ pub fn finished(tx: &mut Tx, turn: &Turn) -> Result<()> {
         let said = tx.all(said, [id], |row| row.get::<_, String>(0))?;
         let last = said.iter().map(|said| excerpt(said)).find(|said| !said.is_empty());
         let label = last.is_none().then_some(Label::Done);
-        (last.unwrap_or_else(|| "Done".into()), label, Kind::Finished, covered)
+        // The words of a mochi are for its person, where a conversation only says that it is done.
+        let is_direct = last.is_some() && about.agent_session_id.is_some();
+        let kind = if is_direct { Kind::Direct } else { Kind::Finished };
+        (last.unwrap_or_else(|| "Done".into()), label, kind, covered)
     };
     let note = note(Some(thread), format!("turn-{id}"), body, label, Some(kind));
     tell(tx, News { thread_id: Some(thread), at: tx.now, note, urgent: false, covered })
@@ -379,6 +394,7 @@ async fn send(app: &'static App, paired: &Paired, note: &Notification) -> Result
     }
     // Nothing else: the rest of the address is the device's own, and an error can hold it.
     let why = status.map_or_else(|| "it did not answer".into(), |status| status.as_u16().to_string());
-    log!("notifications: {service} did not take one for {id}: {why}");
+    let message = format!("A notification for {id} by {service} failed: {why}");
+    story::told(Level::Warn, "push", "push.failed", message, serde_json::Value::Null);
     refuse!("The notification could not be delivered: {why}.")
 }

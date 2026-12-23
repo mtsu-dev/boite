@@ -1,7 +1,11 @@
 //! Notifications, as a browser receives them.
 
 use super::Phone;
-use crate::core::{Core, Folder, record};
+use crate::{
+    core::{Core, Folder, record},
+    mochis::born,
+    team::only_echo,
+};
 use api::{
     Empty, code,
     devices::{Focus, FocusParams, Pair, PairParams},
@@ -165,5 +169,37 @@ async fn a_phone_is_notified_of_what_nobody_looks_at() {
     let (sent, _) = tokio::join!(phone.call::<push::Test>(&Empty {}), delivery(&service, 410));
     assert!(!sent.unwrap_err().message.contains("this-device"));
     assert!(!phone.call::<push::Status>(&Empty {}).await.unwrap().subscribed, "that browser is gone");
+    core.stop().await;
+}
+
+/// It leaves out what is only done, and hears of what is said to its person or waits for them.
+#[tokio::test]
+async fn a_phone_with_its_own_switches_hears_a_mochi_and_a_card() {
+    let folder = Folder::new();
+    let service = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut core = Core::start_with(&folder, [("BOITE_WEB", service.local_addr().unwrap().to_string())]).await;
+    only_echo(&core).await;
+    let (_, mochi) = born(&mut core, &folder, "Pixel").await;
+    let link = core.call::<Pair>(PairParams::default()).await;
+    let (phone, _, _events) = Client::open(&core.url, &Phone::new().offer(&link.grant)).await.unwrap();
+    let wanted = Wanted {
+        kinds: Some(vec![Kind::Approvals, Kind::Questions]),
+        phone_kinds: Some(vec![Kind::Approvals, Kind::Questions, Kind::Direct, Kind::Updates]),
+    };
+    let browser = Browser::new();
+    let subscription = Subscription { wanted, ..browser.subscription() };
+    phone.call::<push::Subscribe>(&subscription).await.unwrap();
+    core.turn(mochi, "/say The tray is full.").await;
+    let said = browser.open(&delivery(&service, 201).await.1);
+    assert_eq!((said.body.as_str(), said.kind), ("The tray is full.", Some(Kind::Direct)));
+
+    let browser = Browser::new();
+    let subscription = Subscription { wanted: subscription.wanted, ..browser.subscription() };
+    phone.call::<push::Subscribe>(&subscription).await.unwrap();
+    let thread = core.thread(&folder).await.id;
+    core.turn(thread, "/say All is done.").await;
+    core.turn(thread, "/run boite settings request focusGuard false --why windows").await;
+    let asked = browser.open(&delivery(&service, 201).await.1);
+    assert_eq!((asked.thread_id, asked.kind), (Some(thread), Some(Kind::Approvals)), "{}", asked.body);
     core.stop().await;
 }
