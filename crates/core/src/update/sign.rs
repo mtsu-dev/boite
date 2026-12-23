@@ -77,6 +77,24 @@ mod tests {
         assert!(failed(&digest, &sign("file:a.zip", "file:b.zip"), b"12345678").contains("verification failed"));
         assert!(failed(&digest, &good, b"87654321").contains("signing key"));
         assert!(failed(&digest, "bm90aGluZw==", b"12345678").contains("signing key"));
-        key().unwrap();
+    }
+
+    /// What the nightly of 22 December 2026 published for its server, with the digest of that archive.
+    #[test]
+    fn the_key_of_the_app_signed_a_release_of_today() {
+        let digest = concat!(
+            "bd8f3651402ed3e466aa2d0b2fdd9716a3455675e206a23a5454f123e53775de",
+            "744c02bc554ef230a87180d7e8749a9612f05443331501f273eecd04b4affd2d"
+        );
+        let digest: Vec<u8> = (0..64).map(|at| u8::from_str_radix(&digest[at * 2..at * 2 + 2], 16).unwrap()).collect();
+        let signature = concat!(
+            "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVlR0czA1Z2Fzc1RUM2JoMHhEcG03",
+            "NFl6UFVtazE4MXhwV0lBVXg0OXU3T1M3dUFpLyt2SEN6UzJQakNlOUx1aTMwaE9NbGxPa2JEL2dhdm5nSzhEb1Ezbk92Y0k3T1FJ",
+            "PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3OTM2MDcyCWZpbGU6Ym9pdGUtc2VydmVyXzIuMi4wLW5pZ2h0bHkuMjAy",
+            "NjEyMjIuMV94NjQuemlwCXZlcnNpb246Mi4yLjAtbmlnaHRseS4yMDI2MTIyMi4xCmk2MlZKZjNWalVnT0ZteHNTRE0xWlJoaWRj",
+            "cnpFTTdJV0tyNWNBdysvLzl2M2tUQjgvVTFUeStlN2hDYmtZWVZaYWhZSW1oOFoxdjFiSWZoNUlSVUR3PT0K"
+        );
+        verify(&digest, signature, &key().unwrap()).unwrap();
+        assert!(verify(&digest[..63], signature, &key().unwrap()).is_err());
     }
 }
