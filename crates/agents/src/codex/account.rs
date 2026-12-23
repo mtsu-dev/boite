@@ -116,8 +116,9 @@ pub fn limits(said: &Value) -> Limits {
     };
     let spark = each.as_object().into_iter().flatten().find(|(id, seen)| is_spark(id, seen));
     let spark = spark.map(|(_, seen)| windows(seen)).filter(|windows| !windows.is_empty());
-    let count = said["rateLimitResetCredits"]["availableCount"].as_u64().and_then(|count| count.try_into().ok());
-    let next = || next_reset(said).and_then(|reset| reset["expiresAt"].as_i64()).map(|at| Time(at * 1000));
+    let count: Option<u32> =
+        said["rateLimitResetCredits"]["availableCount"].as_u64().and_then(|count| count.try_into().ok());
+    let next = || next_reset(said).filter(|_| count > Some(0))?["expiresAt"].as_i64().map(|at| Time(at * 1000));
     let credits = &plan["credits"];
     Limits {
         windows: windows(plan),
@@ -151,7 +152,7 @@ fn resets(said: &Value) -> impl Iterator<Item = &Value> {
 
 /// Whether it tells of every reset it counts. Without all of them nobody knows which is the first to be lost.
 pub fn is_whole(said: &Value) -> bool {
-    let count = said["rateLimitResetCredits"]["availableCount"].as_u64();
+    let count: Option<u32> = said["rateLimitResetCredits"]["availableCount"].as_u64();
     let known: BTreeSet<_> = resets(said).map(|reset| text(&reset["id"])).collect();
     count.is_some_and(|count| count == 0 || count == known.len() as u64)
 }
@@ -225,4 +226,40 @@ pub(super) fn failed(error: &Value, limits: &[Window]) -> Outcome {
         Failure::Other
     };
     Outcome::Failed { why, message }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plan_is_what_codex_says_of_it_and_no_more() {
+        let used = |said: Value| -> Vec<_> {
+            let windows = limits(&said).windows.into_iter();
+            windows.map(|window| (window.label, window.used_percent, window.resets_at.map(|at| at.0))).collect()
+        };
+        let other = json!({ "limitId": "spark", "primary": { "usedPercent": 99 } });
+        let free = json!({ "planType": "free", "primary": { "usedPercent": 31, "resetsAt": 1_900_000_000 }, "secondary": null });
+        let both = json!({ "rateLimits": other, "rateLimitsByLimitId": { "codex": free } });
+        assert_eq!(used(both), [("Monthly".into(), 31.0, Some(1_900_000_000_000))]);
+        assert!(used(json!({ "rateLimits": other })).is_empty(), "the limits of something else");
+
+        let said = |count: u32, credits: Value| json!({ "rateLimitResetCredits": { "availableCount": count, "credits": credits } });
+        let kept = |said: &Value| {
+            let kept = limits(said).reset_credits.unwrap();
+            (kept.available_count, kept.next_expires_at.map(|at| at.0))
+        };
+        let credit = |id: &str, ends: Value| json!({ "id": id, "status": "available", "resetType": "codexRateLimits", "expiresAt": ends });
+        let ends = json!([credit("b", Value::Null), credit("a", json!(1_900_000_000)), { "status": "consumed", "expiresAt": 1_800_000_000 }]);
+        // It counts more than it tells of: the first to be lost may be one of the others.
+        let part = said(5, ends.clone());
+        assert_eq!((kept(&part), is_whole(&part)), ((5, Some(1_900_000_000_000)), false));
+        let whole = said(2, ends.clone());
+        assert_eq!((is_whole(&whole), next_reset(&whole).map(|reset| text(&reset["id"]))), (true, Some("a".into())));
+        assert_eq!((kept(&said(2, Value::Null)), kept(&said(0, ends))), ((2, None), (0, None)));
+
+        let left = |credits: Value| limits(&json!({ "rateLimits": { "credits": credits } })).credits.unwrap().remaining;
+        assert_eq!(left(json!({ "hasCredits": true, "balance": "42.5" })), Some(42.5));
+        assert_eq!(left(json!({ "hasCredits": true, "balance": "bad" })), None, "not a number that nobody said");
+    }
 }
