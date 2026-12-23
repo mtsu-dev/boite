@@ -7,6 +7,7 @@ mod after;
 mod ahead;
 mod alone;
 mod begin;
+mod clock;
 mod compact;
 mod ends;
 mod left;
@@ -27,6 +28,7 @@ use after::{review_loss, work_lost};
 pub use ahead::{Ahead, changed, show};
 pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
 pub use begin::{begin_waiting, let_go, pump};
+pub use clock::{rest, stand};
 pub use compact::due as compact_if_full;
 pub use left::{can_come_back, kept, moves, session as session_of};
 pub use limited::{forget_limits, freed, moved};
@@ -240,6 +242,7 @@ fn new_turn(thread: &Thread, now: Time, operation: Option<Operation>) -> Turn {
         checkpoint: None,
         quiet: None,
         switched: None,
+        waited: None,
         queue_hold: None,
         execution: Execution { operation, ..execution(thread) },
     }
@@ -260,6 +263,7 @@ pub fn execution(thread: &Thread) -> Execution {
         effective_model: None,
         operation: None,
         automatic: None,
+        opens_request: None,
         started_on: None,
     }
 }

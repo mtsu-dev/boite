@@ -224,6 +224,7 @@ pub fn count_asks(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     // One that a program in the background asks for stops nobody.
     let windows = if is_busy(tx, thread)? { windows::waiting(tx, thread)? } else { 0 };
     let waits = questions + permissions + cards > aside.unwrap_or(0) || windows > 0;
+    let now = tx.now;
     let thread = tx.edit(thread, |thread: &mut Thread| {
         thread.open_questions = questions;
         if waits {
@@ -231,6 +232,7 @@ pub fn count_asks(tx: &mut Tx, thread: ThreadId) -> Result<()> {
         } else if thread.status == ThreadStatus::Waiting {
             thread.status = ThreadStatus::Running;
         }
+        turns::stand(thread, waits, now);
     })?;
     thread.parent_thread_id.map_or(Ok(()), |parent| team::count(tx, parent))
 }

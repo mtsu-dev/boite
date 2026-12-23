@@ -77,6 +77,14 @@ pub struct Thread {
     pub status: ThreadStatus,
     #[serde(default)]
     pub running_since: Option<Time>,
+    /// When what goes on now was asked for. The turns that Boite adds to carry it on do not change it.
+    #[serde(default)]
+    pub request_since: Option<Time>,
+    /// For how many milliseconds the turn that runs stood on a person, until `waiting_since`.
+    #[serde(default)]
+    pub waited: Option<u64>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub waiting_since: Option<Time>,
     #[serde(default)]
     pub context: Option<Context>,
     #[serde(default)]

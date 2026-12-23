@@ -368,6 +368,10 @@ write: the host keeps it until the journal has it.
   stays with its own, and the session that is left waits there for the
   conversation to come back. It is told only what was said since, unless that is
   too much or it is lost: then a new one is told all of it (`turns/left.rs`).
+- The turns that Boite adds carry on what a person asked: the row of a
+  conversation counts from that prompt (`requestSince`), and apart from it the
+  time a turn stood on a person (`waited`). A letter to an agent at rest is a
+  request of its own (`turns/clock.rs`).
 - A person who presses stop waits for it: an agent has four seconds to end its
   turn before its process is ended, and one that still starts is ended at once
   (`Codec::hears`, `turns/session/due.rs`). The next prompt resumes its session.

@@ -1,7 +1,7 @@
 //! Beginning a turn once its conversation is free, and what its agent is told first.
 
 use super::{
-    Turn, active,
+    Turn, active, clock,
     ends::{Again, End, end},
     resume, review, run, session, switched,
 };
@@ -112,7 +112,8 @@ pub fn can_run(tx: &mut Tx, turn: TurnId) -> Result<()> {
 
 pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
     let now = tx.now;
-    let switched = switched::since(tx, &tx.get(turn)?)?;
+    let row = tx.get(turn)?;
+    let (switched, asked_at) = (switched::since(tx, &row)?, clock::asked_at(tx, &row, now)?);
     let turn = tx.edit(turn, |turn: &mut Turn| {
         turn.status = TurnStatus::Running;
         turn.started_at = Some(now);
@@ -120,7 +121,8 @@ pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
     })?;
     tx.edit(turn.thread_id, |thread: &mut Thread| {
         thread.status = ThreadStatus::Running;
-        thread.running_since = Some(now);
+        (thread.running_since, thread.request_since) = (Some(now), Some(asked_at));
+        (thread.waited, thread.waiting_since) = (Some(0), None);
         thread.agent_done_at = None;
         // Making room says nothing of the task.
         if turn.execution.operation != Some(Operation::Compact) {

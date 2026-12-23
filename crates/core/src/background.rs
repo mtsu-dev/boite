@@ -244,7 +244,10 @@ fn tell(tx: &mut Tx, thread_id: ThreadId, running: &[BackgroundRecord]) -> Resul
     let since = running.iter().map(|record| record.task.started_at).min();
     let work = since.map(|since| BackgroundWork { kinds, since });
     if tx.get::<Thread>(thread_id)?.background_work != work {
-        tx.edit(thread_id, |thread: &mut Thread| thread.background_work = work)?;
+        tx.edit(thread_id, |thread: &mut Thread| {
+            thread.background_work = work;
+            turns::rest(thread);
+        })?;
     }
     let tasks = running.iter().map(|record| record.task.clone()).collect();
     let history = [ended(tx, thread_id)?, running.to_vec()].concat();

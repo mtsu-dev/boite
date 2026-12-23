@@ -11,7 +11,7 @@ use super::{
     active, add,
     after::{Cause, go_on_after},
     alone::read_letters,
-    compact, has_running, left, limited, live, new_turn, pause, pump, resume,
+    clock, compact, has_running, left, limited, live, new_turn, pause, pump, resume,
 };
 use crate::{
     accounts::{set_status, signed_out},
@@ -155,8 +155,13 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
             tx.then(move |app| answers::ended(app, id));
         }
     }
+    let waited = match turn.started_at {
+        Some(_) => tx.edit(thread, |thread: &mut Thread| clock::stand(thread, false, now))?.waited,
+        None => None,
+    };
     let mut turn = tx.edit(turn.id, |turn: &mut Turn| {
         turn.status = status;
+        turn.waited = waited.filter(|waited| *waited > 0);
         turn.finished_at = Some(now);
         turn.error = error;
         turn.queue_hold = None;
@@ -185,7 +190,8 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
             TurnStatus::Error => ThreadStatus::Error,
             _ => ThreadStatus::Idle,
         };
-        thread.running_since = None;
+        (thread.running_since, thread.waited) = (None, None);
+        clock::rest(thread);
         thread.open_questions = 0;
         if is_unseen && !thread.unread {
             (thread.unread, thread.first_unread_message_id) = (true, reply);

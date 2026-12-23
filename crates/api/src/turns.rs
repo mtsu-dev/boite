@@ -36,6 +36,9 @@ pub struct Turn {
     pub quiet: Option<bool>,
     #[serde(default, skip_serializing_if = "none")]
     pub switched: Option<Switch>,
+    /// For how many milliseconds it stood on a person. Absent when it did not.
+    #[serde(default, skip_serializing_if = "none")]
+    pub waited: Option<u64>,
 }
 
 /// It runs on something else than the turn before it, which the conversation shows above its first message.
@@ -125,6 +128,9 @@ pub struct Execution {
     /// `true` for a compaction nobody asked for.
     #[serde(default, skip_serializing_if = "none")]
     pub automatic: Option<bool>,
+    /// `true` when another agent wrote to one at rest. It is a request of its own, whatever its operation says.
+    #[serde(default, skip_serializing_if = "none")]
+    pub opens_request: Option<bool>,
     /// The effort and the speed it began with, once others reached it on the way.
     #[serde(default, skip_serializing_if = "none")]
     pub started_on: Option<StartedOn>,
