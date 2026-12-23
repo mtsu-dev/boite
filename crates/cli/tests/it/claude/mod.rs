@@ -8,6 +8,7 @@ mod copies;
 mod hooks;
 #[cfg(unix)]
 mod late;
+mod lists;
 mod sessions;
 mod starts;
 

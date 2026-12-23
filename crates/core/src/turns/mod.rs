@@ -34,7 +34,7 @@ use after::{review_loss, work_lost, work_replaced};
 pub use ahead::{Ahead, changed, show};
 pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, take_up_rest, wake};
 pub use begin::{begin_waiting, let_go, pump, says_loss};
-pub use check::{check, check_images, refusal};
+pub use check::{check, check_images, refusal, sees};
 pub use clock::{rest, stand};
 pub use compact::{MARGIN, due as compact_if_full, in_words};
 pub use copies::{Copies, close as close_copies};
@@ -51,11 +51,11 @@ pub use requests::{
     REPEATED, content, forget_requests, made, made_saying, remember, remember_in, remember_saying, request_in, reused,
 };
 pub use restart::{ABSENCE, Arrival, UPDATED, abandon, came_in, recover};
-pub use resume::{due, forget_session, lose_session, resume as resume_failed, take_up};
+pub use resume::{due, forget_session, give_up, lose_session, resume as resume_failed, stated, take_up};
 pub use run::Run;
 pub use session::prepared::{self, Prepared};
 pub use session::{Sessions, cut, expel, lost, review};
-pub use stop::{drop_queued, is_stopping, make_way, stop, stop_all, stop_background, stop_one};
+pub use stop::{drop_queued, is_stopping, make_way, stay, stop, stop_all, stop_background, stop_one};
 pub use warm::{due as ping, is_ping};
 
 use crate::{
@@ -365,7 +365,7 @@ pub fn say_in_as(
     from: Option<SentFrom>,
 ) -> Result<()> {
     let references = references::read(references, &prompt)?;
-    let thread = tx.get::<Thread>(turn.thread_id)?;
+    let (thread, now) = (tx.get::<Thread>(turn.thread_id)?, tx.now);
     // The turn stays on its model, whatever the conversation is on since.
     let Execution { provider_id, account_id, model, .. } = turn.execution.clone();
     check_images(tx, &Thread { provider_id, account_id, model, ..thread.clone() }, &attachments)?;
@@ -375,6 +375,9 @@ pub fn say_in_as(
     references::attach(&mut parts, &references)?;
     origin::sign(tx, &mut parts, from);
     let message = say(tx, turn, Role::User, &parts)?;
+    // The lists have a conversation where its person last wrote in it.
+    snooze::end(tx, thread.id)?;
+    tx.edit(thread.id, |thread: &mut Thread| (thread.last_user_message_at, thread.updated_at) = (Some(now), now))?;
     agent::moved(tx, thread.id, false)?;
     if !matches!(tx.caller, Caller::Plugin(_)) {
         talk::resumed(tx, thread.id)?;

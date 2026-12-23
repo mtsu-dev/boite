@@ -1,6 +1,7 @@
 //! The real Codex, with a model of ours behind it.
 
 mod copies;
+mod room;
 
 use crate::{
     core::{Core, Folder, PIXEL, tools, words},
@@ -11,7 +12,6 @@ use crate::{
     titles,
 };
 use api::{
-    composer,
     messages::{self, Decision, Part, ToolStatus},
     permissions, providers, questions, routines,
     threads::{self, PermissionMode, Thread},
@@ -223,29 +223,6 @@ async fn codex_can_be_stopped_and_steered() {
     core.done(turn.id).await;
     assert!(set.stage.heard().contains("hurry"), "{}", set.stage.heard());
     assert_eq!(set.folder.agent(), process);
-    core.stop().await;
-}
-
-/// Nobody adds to a compaction: a client has it wait, and it is said next.
-#[tokio::test]
-async fn what_is_said_while_codex_makes_room_is_the_next_turn() {
-    let script = [vec![Say::Text("Fine.")], vec![Say::Text("Hurried.")]];
-    let Some(set) = Set::open(script).await else { return };
-    let mut core = set.core().await;
-    let thread = free_thread(&core, &set.folder).await;
-    let turn = core.prompt(thread.id, "go").await;
-    core.done(turn.id).await;
-    let compact = threads::CompactParams { thread_id: thread.id, expected_selection_version: None };
-    let room = core.call::<threads::Compact>(compact).await;
-    let more = json!({ "threadId": thread.id, "turnId": room.id, "prompt": "hurry", "clientRequestId": "hurry" });
-    assert!(!core.ask::<turns::Steer>(more).await.accepted);
-    let asked = json!({ "threadId": thread.id, "prompt": "hurry", "clientRequestId": "hurry-then" });
-    core.ask::<composer::Enqueue>(asked).await;
-    core.done(room.id).await;
-    let next = core.hear::<turns::Started>(|turns::Started(next)| next.id != room.id).await.0;
-    core.done(next.id).await;
-    assert_eq!(core.last_words(thread.id).await, "Hurried.");
-    assert!(set.stage.heard().contains("hurry"), "{}", set.stage.heard());
     core.stop().await;
 }
 

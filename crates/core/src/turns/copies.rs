@@ -22,6 +22,7 @@ use crate::{
     logs::story,
     messages::{self, Place, Since},
     mochis,
+    providers::codex,
     settings::{compaction, limit, settings},
     store::Tx,
 };
@@ -296,6 +297,10 @@ fn source(db: &Tx, thread: &Thread) -> Result<Option<Source>> {
     let Some(session) = thread.session_id.clone() else { return Ok(None) };
     let provider = db.app.providers.get(&thread.provider_id)?;
     let Some(protocol) = provider.protocol.filter(|protocol| protocol.compacts_a_copy()) else { return Ok(None) };
+    // It makes room by itself then.
+    if protocol == Protocol::Codex && codex::starts_at(db, &provider, thread, &rules)?.is_some() {
+        return Ok(None);
+    }
     let (generation, account, model) = (thread.session_generation, thread.account_id, thread.model.clone());
     Ok(Some(Source { session, generation, protocol, account, model, cwd: thread.cwd.clone(), rules }))
 }

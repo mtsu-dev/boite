@@ -12,7 +12,7 @@ mod new;
 mod opened;
 mod place;
 mod request;
-mod selection;
+pub mod selection;
 mod shelf;
 mod update;
 

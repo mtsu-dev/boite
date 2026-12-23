@@ -54,6 +54,16 @@ pub fn wrote_since(db: &Db, thread: ThreadId, at: Option<Time>) -> Result<bool> 
     Ok(db.one::<i64>(wrote, (thread, at.unwrap_or(Time(0))))?.is_some())
 }
 
+/// Whether a person paused the team of a conversation, and with it what goes on there by itself. One that stopped it and
+/// wrote again since lets it go on.
+pub fn is_let_be(db: &Db, root: ThreadId) -> Result<bool> {
+    Ok(match paused(db, root)? {
+        Some((PauseOrigin::Owner, _)) => true,
+        Some((PauseOrigin::Stop, at)) => !wrote_since(db, root, Some(at))?,
+        _ => false,
+    })
+}
+
 /// Lifts the pause of a team that is switched on, or says why the caller may not.
 pub fn unpause(tx: &mut Tx, root: ThreadId) -> Result<()> {
     let before = Config::of(tx, root)?;
@@ -149,10 +159,42 @@ pub fn cut(tx: &mut Tx, child: ThreadId) -> Result<()> {
 /// and no pause that somebody has to lift is worth it.
 fn is_live(db: &Db, parent: ThreadId) -> Result<bool> {
     let children = children(db, parent)?;
-    let is_woken = |turn: &Turn| turn.execution.operation == Some(Operation::Delegation);
     Ok(children.iter().any(is_at_work)
         || workflows::has_open(db, parent)?
-        || !children.is_empty() && (letters::waits(db, parent)? || turns::active(db, parent)?.iter().any(is_woken)))
+        || !children.is_empty() && (letters::waits(db, parent)? || !on_news(db, parent)?.is_empty()))
+}
+
+/// The turns that a parent has over news of its children: those that are not over, and one that is to go on after what
+/// cut it. One that took up such a turn is one too.
+fn on_news(db: &Db, parent: ThreadId) -> Result<Vec<Turn>> {
+    let mut found = turns::active(db, parent)?;
+    if let Some(retry) = db.get::<Thread>(parent)?.retry
+        && found.iter().all(|turn| turn.id != retry.turn_id)
+    {
+        found.push(db.get(retry.turn_id)?);
+    }
+    let mut on_news = vec![];
+    for turn in found {
+        let is_review = turn.execution.background_recovery == Some(true);
+        if !is_review && db.get::<Turn>(turns::stated(db, &turn)?)?.execution.operation == Some(Operation::Delegation) {
+            on_news.push(turn);
+        }
+    }
+    Ok(on_news)
+}
+
+/// Whoever stops a team wants nothing more of it, so its parent does not go on with what it said. An agent that stops
+/// its own goes on.
+fn stop_news(tx: &mut Tx, parent: ThreadId) -> Result<u32> {
+    if tx.caller.is_agent() || children(tx, parent)?.is_empty() {
+        return Ok(0);
+    }
+    let on_news = on_news(tx, parent)?;
+    for turn in on_news.iter().rev() {
+        let is_open = matches!(turn.status, TurnStatus::Queued | TurnStatus::Running);
+        if is_open { turns::stop(tx, turn)? } else { turns::stay(tx, turn.id)? }
+    }
+    Ok(on_news.len() as u32)
 }
 
 pub fn stop(tx: &mut Tx, MemberParams { thread_id, agent_id }: MemberParams) -> Result<StoppedTeam> {
@@ -181,7 +223,7 @@ pub fn stop(tx: &mut Tx, MemberParams { thread_id, agent_id }: MemberParams) -> 
             if is_live(tx, thread_id)? {
                 pause(tx, thread_id, if tx.caller.is_agent() { PauseOrigin::Agent } else { PauseOrigin::Stop })?;
             }
-            stop_children(tx, thread_id)?
+            stop_children(tx, thread_id)? + stop_news(tx, thread_id)?
         }
     };
     changed(tx, thread_id);

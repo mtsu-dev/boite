@@ -3,7 +3,7 @@
 //! One leaves in the change that makes a turn of it, under its own id: a client that sent it as well, or a core that
 //! stopped in between, makes one turn of it. One that cannot leave stays, says why, and holds those behind it.
 
-use super::{attached, find, key_of, save};
+use super::{attached, find, key_of, launch::find_folder, save};
 use crate::{
     attachments::place_all,
     error::{Error, Result, refuse},
@@ -21,7 +21,10 @@ use api::{
     threads::{Thread, ThreadStatus},
     turns::{Execution, RecoveryKind, RetryKind, StartParams, Turn, TurnStatus},
 };
-use std::{fmt::Display, path::PathBuf};
+use std::{
+    fmt::Display,
+    path::{Path, PathBuf},
+};
 
 /// In the words of `COMPACTION_FAILED` in `packages/contracts/src/composer.ts`, which the clients look for.
 const COMPACTION_FAILED: &str = "The compaction before this message failed; send it as is or compact again.";
@@ -120,6 +123,10 @@ pub fn leave(tx: &mut Tx, id: ThreadId) -> Result<()> {
     let Some(thread) = tx.find::<Thread>(id)? else { return pause(tx, id) };
     let mut record = find(tx, key_of(id))?;
     if head(record.value.as_ref()).is_none() || is_held(&thread) || is_put_away(tx, thread.project_id)? {
+        return Ok(());
+    }
+    if !Path::new(&thread.cwd).is_dir() {
+        find_folder(tx, id);
         return Ok(());
     }
     let Some(Value { input, .. }) = &mut record.value else { return Ok(()) };

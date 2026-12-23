@@ -7,7 +7,7 @@ use crate::{
 use api::{
     ThreadId, council,
     letters::LetterStatus,
-    messages::Role,
+    messages::{PartChanged, Role},
     permissions::{Requested, Resolved},
     questions::{Answered, Asked},
     talk,
@@ -240,6 +240,34 @@ async fn a_child_that_is_stopped_does_not_go_on_for_what_it_did_not_read() {
         let letter = letters.iter().find(|letter| letter.id == sent.id).unwrap();
         assert_eq!((letter.status, letter.error.as_deref()), (LetterStatus::Rejected, Some("Agent stopped")));
     }
+}
+
+#[tokio::test]
+async fn whoever_stops_a_team_hears_no_more_of_it() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    spawn(&core, parent, "/say [sleep:60000]").await;
+    let on_news = core.hear::<turns::Started>(|event| event.0.thread_id == parent).await.0.id;
+    assert_eq!(core.ask::<team::StopTeam>(json!({ "threadId": parent })).await.stopped, 1);
+    let turn = core.finished(on_news).await;
+    assert_eq!((turn.execution.operation, turn.status), (Some(Operation::Delegation), TurnStatus::Stopped));
+    assert!(team_of(&core, parent).await.config.paused);
+
+    // Nor when a crash cut what it was at, and it goes on with that.
+    core.ask::<team::ResumeTeam>(json!({ "threadId": parent })).await;
+    spawn(&core, parent, "/say [sleep:60001]").await;
+    core.hear::<turns::Started>(|event| event.0.thread_id == parent).await;
+    core.hear::<PartChanged>(|event| event.thread_id == parent).await;
+    core.crash().await;
+    folder.goes_down();
+    let mut core = Core::reopen(&folder, parent).await;
+    let again = core.hear::<turns::Started>(|event| event.0.thread_id == parent).await.0.id;
+    core.ask::<team::StopTeam>(json!({ "threadId": parent })).await;
+    let turn = core.finished(again).await;
+    assert_eq!((turn.execution.operation, turn.status), (Some(Operation::Resume), TurnStatus::Stopped));
+    assert!(team_of(&core, parent).await.config.paused);
+    core.stop().await;
 }
 
 #[tokio::test]

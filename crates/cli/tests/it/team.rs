@@ -69,12 +69,12 @@ async fn a_child_asks_its_parent_and_says_what_it_found() {
     let (state, agents) = wait(&core, parent).await;
     assert_eq!(state, Settlement::Settled);
     let result = agents[0].result.as_ref().unwrap();
-    assert!(result.trim_end().ends_with("blue"), "{result}");
+    assert_eq!(result.trim_end(), "blue", "what it says after the answer");
     assert_eq!(core.open(parent).await["subagentQuestions"], json!([]));
     let page = json!({ "threadId": parent, "agentId": child, "turnId": agents[0].result_ref.unwrap().turn_id,
-                       "offset": 4, "limit": 3 });
+                       "offset": 1, "limit": 2 });
     let page = core.ask::<team::ReadResult>(page).await;
-    assert_eq!((page.text.as_str(), page.next_offset), (&result[4..7], Some(7)));
+    assert_eq!((page.text.as_str(), page.next_offset), ("lu", Some(3)));
 
     // A child gives no work, and the same request gives none twice.
     let task =

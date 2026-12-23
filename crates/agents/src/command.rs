@@ -25,6 +25,9 @@ pub enum Command {
 pub struct Prompt {
     pub text: String,
     pub attachments: Vec<Attachment>,
+    /// How many of them, from the first, are images that were said before and are only told again.
+    #[serde(default)]
+    pub earlier: usize,
     /// What is asked has no words of its own, whatever `text` says before it.
     #[serde(default)]
     pub wordless: bool,

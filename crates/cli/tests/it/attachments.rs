@@ -21,9 +21,11 @@ use api::{
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
 use client::Client;
+use image::{DynamicImage, ImageFormat};
 use serde_json::{Value, json};
 use std::{
     fs,
+    io::Cursor,
     path::{Path, PathBuf},
 };
 
@@ -183,6 +185,31 @@ async fn an_image_is_kept_once_and_shown_before_it_is_there() {
     let rewound = core.rewind(thread, said[1]).await;
     let back = rewound.attachments.iter().map(|file| file.data.as_str()).collect::<Vec<_>>();
     assert_eq!(back, [PIXEL, ""]);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_that_was_not_there_sees_the_pictures_of_before() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let mut wide = Cursor::new(vec![]);
+    DynamicImage::new_rgb8(2560, 90).write_to(&mut wide, ImageFormat::Png).unwrap();
+    core.attach(thread, vec![image(&BASE64_STANDARD.encode(wide.into_inner()))], vec![]).await;
+    core.attach(thread, vec![image(PIXEL)], vec![]).await;
+    let fork = core.fork(thread, core.said_by(Role::User, thread).await[1]).await;
+    core.attach(fork, vec![image(PIXEL)], vec![]).await;
+
+    let told = core.last_words(fork).await;
+    assert!(told.contains("\n\n1 of the 2 images named above are in this message"), "one is in the prompt: {told}");
+    let copies = inside(&folder.data().join("files")).into_iter().map(|kept| kept.join("1280.png"));
+    let copy = copies.into_iter().find(|copy| copy.is_file()).expect("a smaller one, for it can be one of many");
+    let sizes = [fs::metadata(copy).unwrap().len(), 70].map(|bytes| format!("[image image/png, {bytes} bytes"));
+    let seen: Vec<_> = told.split("] ").filter(|seen| seen.starts_with("[image ")).collect();
+    assert!(
+        seen.len() == 2 && seen.iter().zip(&sizes).all(|(seen, size)| seen.starts_with(size)),
+        "{seen:?} {sizes:?}"
+    );
     core.stop().await;
 }
 

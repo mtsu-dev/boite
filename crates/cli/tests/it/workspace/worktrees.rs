@@ -259,14 +259,13 @@ async fn a_turn_that_found_no_folder_goes_on_once_it_is_back() {
     };
     let check = json!({ "threadId": thread.id, "action": "check" });
     for can_run in [false, true] {
-        core.prompt(thread.id, "/ask Which color?").await;
+        core.prompt(thread.id, "/ask Which color?\n/fail spawn ENOENT").await;
         let question = core.hear::<questions::Asked>(|_| true).await.0;
-        core.queue_up(thread.id, "/say The door is open").await;
         fs::rename(cwd, &aside).unwrap();
         core.reply(&question, "Red").await;
-        core.next_end(thread.id).await;
         let failed = core.next_end(thread.id).await;
         assert_eq!(failed.status, TurnStatus::Error);
+        soon("the folder is missed", async || core.row(thread.id).await.folder_gone.is_some()).await;
         let still = core.ask::<worktrees::RecoverFolder>(check.clone()).await.read().unwrap();
         assert_eq!(still.folder_gone.unwrap().turn_id, Some(failed.id));
 
@@ -276,7 +275,6 @@ async fn a_turn_that_found_no_folder_goes_on_once_it_is_back() {
         assert_eq!((back.folder_gone, back.recovery.is_some()), (None, !can_run), "a person can still resume it");
         if can_run {
             assert_eq!(core.next_end(thread.id).await.status, TurnStatus::Done);
-            assert_eq!(core.last_words(thread.id).await, "The door is open");
         }
         switch(&core, true).await;
     }

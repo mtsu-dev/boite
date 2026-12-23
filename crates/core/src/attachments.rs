@@ -27,9 +27,9 @@ use crate::{
     messages::Place,
     providers::models,
     router::Routes,
-    store::{Db, View},
+    store::{Db, Tx, View},
 };
-use agents::Protocol;
+use agents::{Prompt, Protocol};
 use api::{
     DONE, ThreadId,
     accounts::Account,
@@ -170,6 +170,11 @@ fn is_named(data: &str) -> bool {
     data.starts_with("upload:")
 }
 
+/// Whether a file is one that the core still has.
+pub fn is_kept(db: &Tx, file: &Attachment) -> Result<bool> {
+    Ok(is_named(&file.data) && Stored::find(db, id_in(&file.data))?.is_some_and(|stored| stored.is_whole(db.app)))
+}
+
 /// Has the core keep the files of a prompt before it is said: from here on, all of them are named.
 pub fn settle(app: &'static App, files: &mut [Attachment], sent: &[Option<String>]) -> Result<()> {
     if !sent.is_empty() && sent.len() != files.len() {
@@ -262,12 +267,16 @@ pub fn for_agent(app: &App, db: &Db, files: Vec<Attachment>) -> Result<Vec<agent
     files.into_iter().map(given).collect()
 }
 
+/// The longest side of an image that is told again: there can be many, and each fills the context of its agent.
+const EARLIER: u32 = 1280;
+
 /// Reads the images an agent is about to be given, within the longest side it can have. The journal has only their
 /// paths.
-pub fn load(files: &mut [agents::Attachment], widest: Option<u32>) -> Result<()> {
-    for file in files {
+pub fn load(prompt: &mut Prompt, widest: Option<u32>) -> Result<()> {
+    for (index, file) in prompt.attachments.iter_mut().enumerate() {
         if let agents::Attachment::Image { path, data, mime_type, .. } = file {
-            let smaller = widest.and_then(|most| copies::fitted(Path::new(path), mime_type, most));
+            let most = if index < prompt.earlier { Some(widest.unwrap_or(EARLIER).min(EARLIER)) } else { widest };
+            let smaller = most.and_then(|most| copies::fitted(Path::new(path), mime_type, most));
             *data = encoded(smaller.as_deref().unwrap_or(Path::new(path)))?;
         }
     }

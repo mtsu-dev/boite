@@ -10,6 +10,7 @@ use api::{
     activity::ActivityChanged,
     messages::Role,
     mochis::{Entrust, Entrusted, Origin, PutOnDesk},
+    providers::SetEnabled,
     questions,
     threads::{Archive, Thread},
     turns::{Finished, Operation, TurnStatus},
@@ -116,6 +117,16 @@ async fn what_is_taken_back_leaves_the_desk_as_it_was() {
     let said = core.lines(own).await.pop().unwrap();
     assert!(said.starts_with(&format!("Entrusted thread {fails}")) && said.ends_with("goal stopped."), "{said}");
     assert_eq!(snapshot(&core).await.entrusted.len(), 1);
+
+    // So is what cannot go on, because its agent is turned off meanwhile.
+    let off = core.thread(&folder).await.id;
+    core.give(off, Some(id), ASKS).await;
+    let asked = core.hear::<questions::Asked>(|_| true).await.0;
+    core.ask::<SetEnabled>(json!({ "providerId": "echo", "enabled": false })).await;
+    core.reply(&asked, "not yet").await;
+    core.goal(off, |goal| goal["status"] == "paused").await;
+    let said = core.lines(own).await.pop().unwrap();
+    assert!(said.starts_with(&format!("Entrusted thread {off}")) && said.ends_with("goal stopped."), "{said}");
     core.stop().await;
 }
 

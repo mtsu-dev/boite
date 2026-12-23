@@ -82,7 +82,7 @@ fn ask(tx: &mut Tx, turn: &Turn, first: First) -> Result<()> {
 pub fn moved(tx: &mut Tx, thread: &Thread) -> Result<()> {
     let held = thread.recovery.as_ref().filter(|recovery| recovery.kind == RecoveryKind::UsageLimit);
     let Some(held) = held else { return Ok(()) };
-    if !settings(tx)?.auto_resume_limited_threads {
+    if !settings(tx)?.auto_resume_limited_threads || Trouble::of(tx, thread.id)?.let_be == Some(held.turn_id) {
         return Ok(());
     }
     let turn = tx.get::<Turn>(held.turn_id)?;
@@ -161,7 +161,7 @@ fn go_on(tx: &mut Tx, thread: &Thread, turn: &Turn) -> Result<()> {
 }
 
 /// It stays with its person, who reads why.
-fn rest(tx: &mut Tx, thread: &Thread, turn: &Turn, why: &str) -> Result<()> {
+pub fn rest(tx: &mut Tx, thread: &Thread, turn: &Turn, why: &str) -> Result<()> {
     tx.edit(thread.id, |thread: &mut Thread| {
         if let Some(recovery) = &mut thread.recovery {
             recovery.detail = Some(why.into());
@@ -197,7 +197,10 @@ fn settle(tx: &mut Tx, asked: &Thread, room: Room) -> Result<()> {
         (Room::Open, First::Room) => back(tx, &thread, &turn),
         (Room::Spent(Some(reset)), _) => wait_again(tx, &turn, reset),
         (_, First::Room) => rest(tx, &thread, &turn, NO_QUOTA),
-        (_, First::Reset) => stay(tx, turn.id),
+        (_, First::Reset) => match room::first_back(tx, tx.app, &thread)? {
+            Some(reset) => wait_again(tx, &turn, reset),
+            None => stay(tx, turn.id),
+        },
     }
 }
 

@@ -300,8 +300,9 @@ fn remind(tx: &mut Tx, thread: ThreadId, place: i64) -> Result<()> {
     // It was written for no agent in particular, and tells it already.
     let is_told = short == whole || prompt.text.ends_with(&*whole);
     if let Some(start) = prompt.text.strip_suffix(&*short).filter(|_| !is_told) {
+        let (text, earlier) = (format!("{start}{whole}"), prompt.earlier + files.len() - prompt.attachments.len());
         let attachments = attachments::for_agent(tx.app, tx, files)?;
-        let told = Command::Prompt(Prompt { text: format!("{start}{whole}"), attachments, ..prompt });
+        let told = Command::Prompt(Prompt { text, attachments, earlier, ..prompt });
         tx.execute("UPDATE commands SET data = ?2 WHERE seq = ?1", (place, serde_json::to_string(&told)?))?;
     }
     Ok(())
