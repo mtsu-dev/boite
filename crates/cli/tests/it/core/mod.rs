@@ -2,9 +2,11 @@
 
 mod folder;
 mod talk;
+mod zip;
 
 pub use folder::{Folder, git, repository, write};
 pub use talk::{PIXEL, commands, holds, shown, tools, words};
+pub use zip::zip;
 
 use api::{Event, Method, Problem, code, settings};
 use client::{Client, Events, Told};

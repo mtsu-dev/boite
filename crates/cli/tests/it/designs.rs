@@ -3,9 +3,8 @@
 mod figma;
 
 use crate::{
-    core::{Core, Folder, words},
+    core::{Core, Folder, words, zip},
     devices::Phone,
-    installs::zip,
 };
 use api::{
     ThreadId, code,

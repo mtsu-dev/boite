@@ -2,8 +2,7 @@
 
 use super::{made, params};
 use crate::{
-    core::{Core, Folder},
-    installs::zip,
+    core::{Core, Folder, zip},
     internet::Internet,
 };
 use api::designs::{Device, Get, Import};
