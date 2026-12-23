@@ -41,10 +41,15 @@ pub struct Picture {
     at: Instant,
 }
 
+/// A session of its own on a tab, which stays awake for as long as somebody looks at it.
+pub(crate) struct Look {
+    pub tab: Arc<Tab>,
+    pub session: Session,
+    pub events: UnboundedReceiver<Event>,
+}
+
 pub struct Screen {
-    tab: Arc<Tab>,
-    session: Session,
-    events: UnboundedReceiver<Event>,
+    look: Look,
     width: u32,
     quality: u32,
     last: Vec<u8>,
@@ -54,8 +59,7 @@ pub struct Screen {
 }
 
 impl Tab {
-    /// Shows the tab as JPEG pictures no wider than `width`.
-    pub async fn watch(self: &Arc<Self>, width: u32, quality: u32) -> Result<Screen> {
+    pub(crate) async fn look(self: &Arc<Self>) -> Result<Look> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Attached {
@@ -65,24 +69,22 @@ impl Tab {
         let Attached { session_id } = self.root.ask("Target.attachToTarget", asked).await?;
         let (session, events) = self.root.sibling(&session_id);
         self.watchers.fetch_add(1, Relaxed);
-        let screen = Screen {
-            tab: self.clone(),
-            session,
-            events,
-            width,
-            quality,
-            last: vec![],
-            on_their_way: Arc::default(),
-            again: None,
-        };
+        let look = Look { tab: self.clone(), session, events };
         self.wake().await?;
+        Ok(look)
+    }
+
+    /// Shows the tab as JPEG pictures no wider than `width`.
+    pub async fn watch(self: &Arc<Self>, width: u32, quality: u32) -> Result<Screen> {
+        let look = self.look().await?;
+        let screen = Screen { look, width, quality, last: vec![], on_their_way: Arc::default(), again: None };
         screen.start();
         Ok(screen)
     }
 
-    /// Whether somebody is shown this tab.
+    /// Whether somebody is shown this tab, or is to answer it.
     pub fn is_watched(&self) -> bool {
-        self.watchers.load(Relaxed) > 0
+        self.watchers.load(Relaxed) > 0 || self.page().asks.is_some()
     }
 }
 
@@ -90,7 +92,7 @@ impl Screen {
     /// Chrome draws the page at once when it starts, even one that does not move.
     fn start(&self) {
         let (width, quality) = (self.width, self.quality);
-        let session = self.session.clone();
+        let session = self.look.session.clone();
         let asked = json!({ "format": "jpeg", "quality": quality, "maxWidth": width, "maxHeight": TALLEST });
         tokio::spawn(async move {
             drop(session.send("Page.stopScreencast", json!({})));
@@ -116,8 +118,8 @@ impl Screen {
         }
         loop {
             let event = match self.again {
-                None => self.events.recv().await?,
-                Some(again) => match timeout_at(again, self.events.recv()).await {
+                None => self.look.events.recv().await?,
+                Some(again) => match timeout_at(again, self.look.events.recv()).await {
                     Ok(event) => event?,
                     Err(_) => {
                         self.again = None;
@@ -144,8 +146,8 @@ impl Screen {
 
     /// Lets Chrome draw another.
     pub fn taken(&self, picture: &Picture) {
-        let (session, number, at) = (self.session.clone(), picture.number, picture.at);
-        let (on_their_way, mut driven) = (self.on_their_way.clone(), self.tab.driven.subscribe());
+        let (session, number, at) = (self.look.session.clone(), picture.number, picture.at);
+        let (on_their_way, mut driven) = (self.on_their_way.clone(), self.look.tab.driven.subscribe());
         tokio::spawn(async move {
             let is_driven = driven.borrow_and_update().is_some_and(|last| last.elapsed() < DRIVEN_FOR);
             tokio::select! {
@@ -157,16 +159,21 @@ impl Screen {
         });
     }
 
+    /// Has the page drawn as it is, though nothing moved.
+    pub fn again(&mut self) {
+        self.last.clear();
+        self.start();
+    }
+
     pub fn resize(&mut self, width: u32) {
         if self.width != width {
             self.width = width;
-            self.last.clear();
-            self.start();
+            self.again();
         }
     }
 }
 
-impl Drop for Screen {
+impl Drop for Look {
     fn drop(&mut self) {
         self.tab.watchers.fetch_sub(1, Relaxed);
         self.tab.uses.send_replace(Instant::now());

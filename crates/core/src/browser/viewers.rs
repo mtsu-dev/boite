@@ -21,7 +21,7 @@ use base64::prelude::{BASE64_STANDARD, Engine};
 use futures_util::{SinkExt, StreamExt};
 use hyper::{Request, Response, StatusCode, body::Incoming};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     hash::{DefaultHasher, Hash, Hasher},
     time::{Duration, Instant},
 };
@@ -42,6 +42,8 @@ const FIRST: Duration = Duration::from_secs(5);
 /// How often a viewer is asked whether it still is there, and how long its silence may last.
 const PING: Duration = Duration::from_secs(25);
 const SILENCE: Duration = Duration::from_secs(70);
+/// How long what a person does in a page is taken once another took its place before them.
+const LATE: Duration = Duration::from_secs(5);
 /// Of all clients together.
 const VIEWERS: usize = 32;
 /// How soon a client that asks for each picture may ask for the next.
@@ -50,6 +52,7 @@ const APART: Duration = Duration::from_millis(120);
 /// Why a socket of pictures closes, as its client understands it.
 const GONE: (u16, &str) = (stream_close::TAB_GONE, "tab closed");
 const AGAIN: (u16, &str) = (1012, "reconnect");
+const REFUSED: (u16, &str) = (1008, "not subscribed");
 const LEFT: (u16, &str) = (1000, "viewer gone");
 const REPLACED: (u16, &str) = (1000, "replaced");
 
@@ -67,7 +70,7 @@ pub struct Ticket {
     until: Instant,
     client: ClientId,
     thread: ThreadId,
-    held: Held,
+    tab: String,
     width: u32,
     quality: u32,
 }
@@ -78,6 +81,7 @@ struct Aim {
     tab: String,
     document: u64,
     moves: u64,
+    shown: u64,
     width: u32,
     height: u32,
 }
@@ -85,22 +89,22 @@ struct Aim {
 impl Aim {
     fn at(held: &Held, picture: &Picture) -> Self {
         let page = held.tab.page();
-        let (tab, document, moves) = (held.name.clone(), page.document, page.moves);
-        Self { tab, document, moves, width: picture.width, height: picture.height }
+        let (tab, document, moves, shown) = (held.name.clone(), page.document, page.moves, page.shown);
+        Self { tab, document, moves, shown, width: picture.width, height: picture.height }
     }
 
     fn id(&self, drawn: u64) -> String {
-        let Self { tab, document, moves, width, height } = self;
-        format!("{tab}/{document}/{moves}/{width}/{height}/{drawn:x}")
+        let Self { tab, document, moves, shown, width, height } = self;
+        format!("{tab}/{document}/{moves}/{shown}/{width}/{height}/{drawn:x}")
     }
 
     fn read(id: &str) -> Option<Self> {
         let mut parts = id.split('/');
         let tab = parts.next()?.to_string();
         let mut number = || parts.next()?.parse::<u64>().ok();
-        let (document, moves) = (number()?, number()?);
+        let (document, moves, shown) = (number()?, number()?, number()?);
         let (width, height) = (number()?.try_into().ok()?, number()?.try_into().ok()?);
-        Some(Self { tab, document, moves, width, height })
+        Some(Self { tab, document, moves, shown, width, height })
     }
 
     /// What a client is told of it before its pictures.
@@ -127,10 +131,27 @@ struct Viewer {
     /// Its last stream: an earlier one ends.
     stream: watch::Sender<String>,
     asked: Option<Instant>,
+    /// The pages it was shown before, and when another took the place of each.
+    before: VecDeque<(String, Instant)>,
+}
+
+impl Viewers {
+    fn replaced(&mut self, client: ClientId, thread: ThreadId, page: String) {
+        let Some(viewer) = self.0.get_mut(&(client, thread)) else { return };
+        viewer.before.truncate(7);
+        viewer.before.push_front((page, Instant::now()));
+    }
+
+    /// Whether a page is too long ago for what is done in it.
+    fn is_past(&self, client: ClientId, thread: ThreadId, page: &str) -> bool {
+        let viewer = self.0.get(&(client, thread));
+        let mut before = viewer.into_iter().flat_map(|viewer| &viewer.before);
+        before.any(|(id, since)| id == page && since.elapsed() > LATE)
+    }
 }
 
 /// Refuses who does not have the conversation open.
-fn admit(app: &'static App, client: ClientId, thread: ThreadId) -> Result<()> {
+pub fn admit(app: &'static App, client: ClientId, thread: ThreadId) -> Result<()> {
     living(app, thread)?;
     if !app.hub.lock().watches(client, Audience::Watchers(thread)) {
         refuse!("subscribe to the active conversation before watching its browser");
@@ -142,7 +163,7 @@ fn admit(app: &'static App, client: ClientId, thread: ThreadId) -> Result<()> {
         if viewers.0.len() >= VIEWERS {
             refuse!("too many remote browser viewers");
         }
-        viewers.0.insert((client, thread), Viewer { stream: watch::Sender::default(), asked: None });
+        viewers.0.insert((client, thread), Viewer { stream: watch::Sender::default(), asked: None, before: VecDeque::new() });
     }
     Ok(())
 }
@@ -157,7 +178,7 @@ async fn offer(Ctx { app, client, .. }: Ctx, asked: StreamParams) -> Result<Stre
     let now = Instant::now();
     tickets.retain(|ticket| ticket.until > now);
     let thread = asked.thread_id;
-    tickets.push(Ticket { id: id.clone(), until: now + TICKET, client, thread, held, width, quality });
+    tickets.push(Ticket { id: id.clone(), until: now + TICKET, client, thread, tab: held.name, width, quality });
     Ok(StreamPath { path: format!("{STREAM}{id}") })
 }
 
@@ -178,8 +199,15 @@ pub fn upgrade(
     let (response, socket) = WebSocket::upgrade_with_options(request, options).ok()?;
     tokio::spawn(async move {
         let Ok(mut socket) = socket.await else { return };
-        let (code, reason) = push(app, &ticket, &mut socket, door).await;
-        ticket.held.tab.let_go().await;
+        // Another tab has the name when its profile was changed meanwhile.
+        let (code, reason) = match app.browsers.held(ticket.thread, Some(&ticket.tab)) {
+            Ok(held) => {
+                let why = push(app, &ticket, &held, &mut socket, door).await;
+                held.tab.let_go().await;
+                why
+            }
+            Err(_) => GONE,
+        };
         let _ = socket.send(WebFrame::close(CloseCode::from(code), reason)).await;
         let _ = socket.close().await;
     });
@@ -192,7 +220,8 @@ pub fn upgrade(
 /// is kept, so that a slow link shows fewer pictures and never late ones.
 async fn push(
     app: &'static App,
-    Ticket { id, client, thread, held, width, quality, .. }: &Ticket,
+    Ticket { id, client, thread, width, quality, .. }: &Ticket,
+    held: &Held,
     socket: &mut WebSocket<HttpStream>,
     mut door: watch::Receiver<()>,
 ) -> (u16, &'static str) {
@@ -206,6 +235,7 @@ async fn push(
     let (mut news, mut ping, mut heard) = (held.tab.changes(), interval(PING), Instant::now());
     let (mut sent, mut waiting): (Option<Picture>, Option<Picture>) = (None, None);
     let mut shown: Option<(Aim, browser::Page)> = None;
+    let mut told = 0;
     loop {
         tokio::select! {
             picture = screen.next() => match picture {
@@ -229,7 +259,14 @@ async fn push(
                     Some(_) | None => return LEFT,
                 }
             }
-            Ok(()) = news.changed() => {}
+            Ok(()) = news.changed() => {
+                let looks = news.borrow_and_update().shown;
+                if shown.as_ref().is_some_and(|(aim, _)| aim.shown != looks) {
+                    shown = None;
+                    waiting = None;
+                    screen.again();
+                }
+            }
             _ = ping.tick() => {
                 if heard.elapsed() > SILENCE || socket.send(WebFrame::ping("boite")).await.is_err() {
                     return LEFT;
@@ -238,7 +275,7 @@ async fn push(
             _ = door.changed() => return LEFT,
         }
         if !app.hub.lock().watches(*client, Audience::Watchers(*thread)) {
-            return LEFT;
+            return REFUSED;
         }
         let picture = if sent.is_none() { waiting.take() } else { None };
         // A page that is another waits for its picture. The same one with another title does not.
@@ -247,12 +284,17 @@ async fn push(
             (None, Some((aim, _))) => aim.clone(),
             (None, None) => continue,
         };
-        let page = aim.page(held, 0);
+        let mut page = aim.page(held, told);
         let is_told = shown.as_ref().is_some_and(|(_, last)| browser::Page { at: last.at, ..page.clone() } == *last);
         if !is_told {
-            let told = serde_json::to_string(&StreamTold::Page { page: page.clone() }).expect("a page is JSON");
-            if socket.send(WebFrame::text(told)).await.is_err() {
+            told += 1;
+            page.id = aim.id(told);
+            let said = serde_json::to_string(&StreamTold::Page { page: page.clone() }).expect("a page is JSON");
+            if socket.send(WebFrame::text(said)).await.is_err() {
                 return LEFT;
+            }
+            if let Some((_, last)) = shown.take() {
+                app.browsers.viewers.lock().replaced(*client, *thread, last.id);
             }
             shown = Some((aim, page));
         }
@@ -309,9 +351,18 @@ async fn input(ctx: Ctx, InputParams { thread_id, frame_id, input }: InputParams
     let Ctx { app, client, .. } = ctx;
     limits::check_gesture(&input)?;
     admit(app, client, thread_id)?;
+    if app.browsers.viewers.lock().is_past(client, thread_id, &frame_id) {
+        refuse!("refresh the live browser before interacting");
+    }
     let (aim, held) = aimed(app, thread_id, &frame_id)?;
     if is_own(&input) {
         app.browsers.edit(thread_id, &held.name, |held| held.used = Some(Instant::now()));
+    }
+    if held.tab.page().shown != aim.shown {
+        refuse!("refresh the live browser before interacting");
+    }
+    if size_of(&input).is_some_and(|size| size != (aim.width, aim.height)) {
+        refuse!("the browser viewport changed; refresh before tapping");
     }
     let there = held.tab.page().document == aim.document && held.tab.page().moves == aim.moves;
     // What is about the tab and not about a place in its page is done whatever it shows.
@@ -327,6 +378,16 @@ async fn input(ctx: Ctx, InputParams { thread_id, frame_id, input }: InputParams
     if !there && !anywhere {
         refuse!("the page changed; wait for a fresh frame before interacting");
     }
+    if matches!(
+        input,
+        Gesture::Viewport { .. }
+            | Gesture::ResetViewport
+            | Gesture::Navigate { .. }
+            | Gesture::History { .. }
+            | Gesture::Reload
+    ) {
+        held.tab.show_again();
+    }
     let picker = held.tab.gesture(&input, aim.width, aim.height).await.map_err(failed)?;
     Ok(InputAnswer { ok: true, picker })
 }
@@ -335,6 +396,17 @@ fn aimed(app: &'static App, thread: ThreadId, id: &str) -> Result<(Aim, Held)> {
     let Some(aim) = Aim::read(id) else { refuse!("refresh the live browser before interacting") };
     let held = app.browsers.held(thread, Some(&aim.tab))?;
     Ok((aim, held))
+}
+
+/// The size of the picture that a point is in.
+fn size_of(input: &Gesture) -> Option<(u32, u32)> {
+    match input {
+        Gesture::Tap { width, height, .. }
+        | Gesture::Drag { width, height, .. }
+        | Gesture::Choose { width, height, .. }
+        | Gesture::Pointer { width, height, .. } => Some((*width, *height)),
+        _ => None,
+    }
 }
 
 /// Whether a person did it, not their mouse on its way over the page nor their panel.

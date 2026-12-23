@@ -366,7 +366,7 @@
   };
   const choose = (x, y, index, label) => {
     const el = at(x, y), one = el?.tagName === 'SELECT' ? el.options[index] : null;
-    if (!one || one.disabled || one.label.slice(0, 200) !== label) throw new Error('The page changed this list meanwhile. Open it again.');
+    if (!one || one.disabled || one.label.slice(0, 200) !== label) throw new Error('that option cannot be chosen: the list changed or the option is disabled');
     el.selectedIndex = index;
     tell(el, 'input'); tell(el, 'change');
   };

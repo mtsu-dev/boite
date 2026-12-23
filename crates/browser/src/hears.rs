@@ -176,6 +176,8 @@ impl Tab {
             #[serde(default)]
             url_fragment: String,
             unreachable_url: Option<String>,
+            #[serde(default)]
+            security_origin: String,
         }
         let Navigated { frame } = event.read()?;
         if frame.parent_id.is_some() {
@@ -193,8 +195,11 @@ impl Tab {
             page.failed_scripts = 0;
             page.http_error = page.calls.refusal(&url);
             page.url = url;
+            page.asks = None;
             true
         });
+        let document = self.page().document;
+        tokio::spawn(self.clone().hear_passkeys(document, frame.security_origin));
         Ok(())
     }
 

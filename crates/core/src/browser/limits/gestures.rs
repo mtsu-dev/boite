@@ -19,7 +19,9 @@ pub fn check_gesture(gesture: &Gesture) -> Result<()> {
     let shown = |width: &u32, height: &u32| PICTURE.contains(width) && PICTURE.contains(height);
     match gesture {
         Gesture::Viewport { width, height, fit, follow } => {
-            need!(*fit || !follow, "remote viewport follow must be true when given, with fit true");
+            need!(*fit != Some(false), "remote viewport fit must be true when given");
+            let is_whole = follow.is_none_or(|follow| follow && *fit == Some(true));
+            need!(is_whole, "remote viewport follow must be true when given, with fit true");
             need!(
                 [width, height].into_iter().all(|side| SIDES.contains(&u64::from(*side))),
                 "remote viewport dimensions must be integers from {} to {}",

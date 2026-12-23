@@ -11,11 +11,13 @@ mod guard;
 mod kinds;
 mod limits;
 mod pages;
+mod passkeys;
 mod profiles;
 mod queue;
 mod recipes;
 mod script;
 mod tabs;
+mod takes;
 mod viewers;
 
 pub use downloads::download_name;
@@ -30,7 +32,7 @@ use crate::{
 };
 use api::{
     ThreadId,
-    browser::{Action, Command, CommandParams, ImportCookies, Reply, Status, Tabs},
+    browser::{Action, Command, CommandParams, ImportCookies, PasskeyCancel, Reply, Status, Tabs},
     questions::OpenPage,
     threads::{Thread, ThreadParams},
 };
@@ -44,6 +46,7 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Status, _>(status);
     routes.call::<OpenPage, _>(pages::open);
     routes.call::<ImportCookies, _>(profiles::import);
+    routes.call::<PasskeyCancel, _>(passkeys::cancel);
     viewers::routes(routes);
 }
 
@@ -94,6 +97,9 @@ async fn run(Ctx { app, caller, client }: Ctx, asked: CommandParams) -> Result<R
         Action::Downloads => downloads::run(app, thread_id, action).await?,
         Action::Recipes | Action::RecipeGet { .. } => recipes::run(app, action)?,
         Action::Script(asked) => script::run(app, thread_id, asked).await?,
+        Action::Passkey { decision, request_id, passkeys } => {
+            return passkeys::run(app, thread_id, decision, request_id, passkeys.unwrap_or_default()).await;
+        }
         action => return queue::run(app, client, thread_id, tab_id, action).await,
     };
     Ok(Reply { value: Some(value), ..Reply::default() })
@@ -149,7 +155,9 @@ pub fn turn_begins(tx: &mut Tx, thread: ThreadId) {
 }
 
 /// The turn that ran is over.
-pub fn turn_ends(_tx: &mut Tx, _thread: ThreadId) {}
+pub fn turn_ends(tx: &mut Tx, thread: ThreadId) {
+    tx.then(move |app| takes::turn_ends(app, thread));
+}
 
 /// The person has other profiles than before.
 pub fn settled(tx: &mut Tx) {

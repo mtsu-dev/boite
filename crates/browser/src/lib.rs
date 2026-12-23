@@ -11,6 +11,8 @@ mod kit;
 mod masks;
 mod nap;
 mod net;
+mod passkeys;
+mod record;
 mod screen;
 mod snapshot;
 mod tab;
@@ -19,5 +21,6 @@ mod wire;
 
 pub use act::act;
 pub use chrome::{Begun, Chrome, Progress, Told, VARIABLE, find};
+pub use record::Take;
 pub use screen::{Picture, Screen};
 pub use tab::{Page, Past, Tab};

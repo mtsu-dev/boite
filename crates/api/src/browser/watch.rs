@@ -155,10 +155,10 @@ pub enum Gesture {
     Viewport {
         width: u32,
         height: u32,
-        #[serde(default, skip_serializing_if = "is_false")]
-        fit: bool,
-        #[serde(default, skip_serializing_if = "is_false")]
-        follow: bool,
+        #[serde(default, skip_serializing_if = "none")]
+        fit: Option<bool>,
+        #[serde(default, skip_serializing_if = "none")]
+        follow: Option<bool>,
     },
     ResetViewport,
     Key {

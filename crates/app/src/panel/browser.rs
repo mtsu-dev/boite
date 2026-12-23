@@ -169,7 +169,7 @@ impl Browser {
         let fits = (room.width() as u32, room.height() as u32);
         if self.fits != Some(fits) && !ui.input(|input| input.pointer.any_down()) {
             self.fits = Some(fits);
-            orders.extend(self.input(Gesture::Viewport { width: fits.0, height: fits.1, fit: true, follow: true }));
+            orders.extend(self.input(Gesture::Viewport { width: fits.0, height: fits.1, fit: Some(true), follow: Some(true) }));
         }
     }
 }

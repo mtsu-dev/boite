@@ -6,6 +6,7 @@ use crate::{
     hears::{prepare, say},
     kit::{Evaluated, Frame},
     net::Calls,
+    passkeys::{Asks, hold},
     snapshot::Seen,
     wire::Session,
 };
@@ -61,6 +62,9 @@ pub struct Tab {
     pub(crate) asleep: tokio::sync::Mutex<bool>,
     /// The frames in the page: a download names the one it began in.
     pub(crate) inner: Mutex<HashSet<String>>,
+    /// What gives the channel of the script that holds its passkeys, and whose turn it is to set who answers them.
+    pub(crate) key: String,
+    pub(crate) passkeys: tokio::sync::Mutex<()>,
     pub(crate) told: UnboundedSender<Told>,
 }
 
@@ -73,6 +77,8 @@ pub struct Page {
     pub document: u64,
     /// And the times it went elsewhere in the same one.
     pub moves: u64,
+    /// And the times that whoever watches was to be shown it again.
+    pub shown: u64,
     /// On its way to another document.
     pub starting: bool,
     pub ready: bool,
@@ -92,6 +98,8 @@ pub struct Page {
     /// The size it was told to have, else that of its window.
     pub size: Option<(u32, u32)>,
     pub colors: ColorScheme,
+    /// The passkey it waits for.
+    pub asks: Option<Asks>,
     /// Its process died. It loads again once somebody needs it.
     pub crashed: bool,
     /// Why nothing can be done in it any more.
@@ -156,6 +164,8 @@ impl Tab {
             uses: watch::Sender::new(tokio::time::Instant::now()),
             asleep: true.into(),
             inner: Mutex::default(),
+            key: String::from_utf8_lossy(&api::random::<40>("")).into(),
+            passkeys: tokio::sync::Mutex::default(),
             told,
         });
         if let Some(identity) = identity {
@@ -164,6 +174,7 @@ impl Tab {
         let tell = |method: &str, params: Value| drop(tab.session.send(method, params));
         tell("Page.enable", json!({}));
         tell("Log.enable", json!({}));
+        hold(&tab.session, &tab.key);
         prepare(&tab.session);
         tokio::spawn(tab.clone().follow(events));
         tokio::spawn(tab.clone().titles());

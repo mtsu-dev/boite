@@ -22,7 +22,7 @@ use tokio::{
     process::Command,
     sync::{
         mpsc::{UnboundedReceiver, UnboundedSender},
-        watch,
+        oneshot, watch,
     },
     time::timeout,
 };
@@ -124,6 +124,8 @@ pub struct Chrome {
     spare: Mutex<Option<Arc<Tab>>>,
     told: UnboundedSender<Told>,
     identity: Mutex<Option<Identity>>,
+    /// Who waits for a page that is no tab, by what its cookies are apart in.
+    rooms: Mutex<HashMap<String, oneshot::Sender<Session>>>,
 }
 
 #[derive(Deserialize)]
@@ -133,6 +135,7 @@ struct Target {
     title: String,
     url: String,
     opener_id: Option<String>,
+    browser_context_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -177,6 +180,7 @@ impl Chrome {
             spare: Mutex::default(),
             told,
             identity: Mutex::default(),
+            rooms: Mutex::default(),
         });
         tokio::spawn(chrome.clone().follow(events));
         if let Err(error) =
@@ -220,6 +224,21 @@ impl Chrome {
         let mut tabs = self.tabs.subscribe();
         let opened = timeout(STARTS_WITHIN, tabs.wait_for(|tabs| tabs.contains_key(&made.target_id))).await;
         opened.context("the browser opened no tab")??.get(&made.target_id).cloned().context("the tab closed at once")
+    }
+
+    /// A page of our own that is no tab, in what shares no cookie with any other and goes with it.
+    pub(crate) async fn room(&self) -> Result<(String, Session)> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Made {
+            browser_context_id: String,
+        }
+        let apart = json!({ "disposeOnDetach": true });
+        let Made { browser_context_id: context } = self.root.ask("Target.createBrowserContext", apart).await?;
+        let (made, session) = oneshot::channel();
+        self.rooms.lock().insert(context.clone(), made);
+        self.root.order("Target.createTarget", json!({ "url": NOWHERE, "browserContextId": context })).await?;
+        Ok((context, timeout(STARTS_WITHIN, session).await.context("the browser opened no page")??))
     }
 
     pub fn cancel(&self, guid: &str) {
@@ -286,6 +305,17 @@ impl Chrome {
     fn hear(&self, event: &Event) -> Result<()> {
         match event.name.as_str() {
             "Target.attachedToTarget" => self.attached(event.read()?),
+            "Target.detachedFromTarget" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Detached {
+                    target_id: Option<String>,
+                }
+                let target = event.read::<Detached>()?.target_id;
+                if let Some(tab) = target.and_then(|target| self.tab(&target)) {
+                    tokio::spawn(tab.refuse_passkeys());
+                }
+            }
             "Target.targetInfoChanged" => {
                 #[derive(Deserialize)]
                 #[serde(rename_all = "camelCase")]
@@ -333,6 +363,13 @@ impl Chrome {
     fn attached(&self, Attached { session_id, target_info: target }: Attached) {
         // The session of somebody who watches.
         if self.tab(&target.target_id).is_some() {
+            return;
+        }
+        let context = target.browser_context_id.unwrap_or_default();
+        if let Some(room) = self.rooms.lock().remove(&context) {
+            let (session, _) = self.root.sibling(&session_id);
+            drop(session.send("Runtime.runIfWaitingForDebugger", json!({})));
+            room.send(session).ok();
             return;
         }
         let tab =

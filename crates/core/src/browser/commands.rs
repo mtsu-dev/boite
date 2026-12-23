@@ -1,7 +1,7 @@
 //! What an agent does with its tabs: opening one, going somewhere in it, acting in its page.
 
 use super::{
-    downloads, failed, guard, profiles,
+    downloads, failed, guard, profiles, takes,
     queue::Running,
     recipes,
     tabs::{HOLD, Held},
@@ -147,6 +147,10 @@ async fn perform(app: &'static App, thread: ThreadId, held: &Held, action: &Acti
             let (url, title) = (Some(page.url.clone()), Some(page.title.clone()));
             Ok(Reply { url, title, ..value(json!({ "ok": true }))? })
         }
+        Action::RecordingStart { .. }
+        | Action::RecordingStop
+        | Action::RecordingRead { .. }
+        | Action::RecordingDiscard { .. } => takes::run(app, thread, held, action).await,
         Action::Screenshot => {
             guard::refuse_picture(&tab.page().url)?;
             let reply = ::browser::act(tab, action).await.map_err(failed)?;
@@ -204,6 +208,9 @@ async fn switch(
     let same = Reply { tab_id: Some(held.name.clone()), profile: Some(profile.clone()), ..Reply::default() };
     if profile == held.profile {
         return Ok(same);
+    }
+    if held.take.is_some() {
+        refuse!("stop recording before changing browser profiles");
     }
     let tab = app.new_tab(&profile, running).await?;
     let is_there = tab.follow_on(&held.tab).await.map_err(failed);

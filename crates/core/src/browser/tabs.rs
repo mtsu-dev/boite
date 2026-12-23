@@ -6,10 +6,10 @@ use crate::{
     error::{Result, refuse},
     token,
 };
-use ::browser::Tab;
+use ::browser::{Tab, Take};
 use api::{
     QuestionId, ThreadId,
-    browser::{self, Changed, PasskeyRequest, Stuck},
+    browser::{self, Changed, Stuck},
 };
 use std::{
     collections::HashMap,
@@ -46,6 +46,10 @@ pub struct Held {
     pub question: Option<QuestionId>,
     /// What was given up and still runs in it.
     pub stuck: Option<Stuck>,
+    /// The recording of it, until it is discarded.
+    pub take: Option<Arc<Take>>,
+    /// Whether its last one was thrown away with the turn that left it running.
+    pub discarded: bool,
 }
 
 impl Conversation {
@@ -61,7 +65,16 @@ impl Conversation {
 
     pub fn add(&mut self, profile: &str, tab: Arc<Tab>) -> Held {
         let name = format!("browser:{}", token::id::<12>(""));
-        let held = Held { name: name.clone(), profile: profile.into(), tab, used: None, question: None, stuck: None };
+        let held = Held {
+            name: name.clone(),
+            profile: profile.into(),
+            tab,
+            used: None,
+            question: None,
+            stuck: None,
+            take: None,
+            discarded: false,
+        };
         self.active = Some(name);
         self.tabs.push(held.clone());
         held
@@ -131,7 +144,6 @@ impl App {
 
 fn told(held: &Held, conversation: &Conversation, names: &HashMap<String, String>) -> browser::Tab {
     let page = held.tab.page();
-    let passkey: Option<PasskeyRequest> = None;
     browser::Tab {
         tab_id: held.name.clone(),
         url: page.url.clone(),
@@ -142,6 +154,6 @@ fn told(held: &Held, conversation: &Conversation, names: &HashMap<String, String
         view: None,
         stuck: held.stuck.clone(),
         health: Some(page.health()),
-        passkey,
+        passkey: held.asks(),
     }
 }
