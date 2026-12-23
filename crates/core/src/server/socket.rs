@@ -1,6 +1,6 @@
 //! One connection of a client: its requests come in, their answers and the events go out.
 
-use super::{Body, Server, relay, reply, strangers::Knock, too_many};
+use super::{Body, Server, answers::too_many, relay, reply, strangers::Knock};
 use crate::{
     attachments,
     devices::Known,

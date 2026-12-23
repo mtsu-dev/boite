@@ -7,6 +7,7 @@ mod answers;
 mod assets;
 mod lock;
 mod magic_dns;
+mod others;
 mod proxies;
 mod reach;
 mod relay;
@@ -37,7 +38,7 @@ use crate::{
     store::Tx,
     tickets, token, turns, update,
 };
-use answers::{too_many, too_old};
+use answers::too_old;
 use anyhow::{Context, Result};
 use api::{
     DONE, Done, Time,
@@ -47,7 +48,7 @@ use api::{
 use hyper::{
     Method, Request, Response, StatusCode,
     body::Incoming,
-    header::{ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, CONTENT_TYPE, HeaderMap, HeaderValue, ORIGIN, RETRY_AFTER, VARY},
+    header::{ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, CONTENT_TYPE, HeaderValue, ORIGIN, VARY},
     server::conn::http1,
     service::service_fn,
 };
@@ -331,92 +332,6 @@ impl Server {
             (&Method::GET | &Method::HEAD, _) => assets::answer(&self.ui, &request).await,
             _ => reply(StatusCode::METHOD_NOT_ALLOWED, &json!({ "error": "This path has no such method." })),
         }
-    }
-
-    /// Who speaks at a door that is open to anybody, through a proxy of the owner or not. None is this machine.
-    fn sender(&self, headers: &HeaderMap, from: IpAddr) -> Option<IpAddr> {
-        proxies::behind(self.app, headers, from).or_else(|| self.origin(headers, from))
-    }
-
-    /// A service outside says what happened. One that is wrong too often is heard no more, from however many addresses
-    /// of its network it comes.
-    async fn webhook(&'static self, request: Request<Incoming>, from: IpAddr) -> Response<Body> {
-        let distant = self.sender(request.headers(), from);
-        if distant.is_some_and(|distant| self.strangers.knock(distant).is_none()) {
-            return too_many();
-        }
-        let answer = webhook::answer(self.app, request, distant.unwrap_or(from)).await;
-        // To come too soon, or twice, is no mistake.
-        let is_wrong = matches!(answer.status().as_u16(), 400 | 401 | 404 | 405 | 408 | 413)
-            || answer.status() == StatusCode::TOO_MANY_REQUESTS && !answer.headers().contains_key(RETRY_AFTER);
-        if let Some(knock) = distant.filter(|_| is_wrong).and_then(|distant| self.strangers.knock(distant)) {
-            knock.refused().await;
-        }
-        answer
-    }
-
-    /// Another machine of the group speaks, or one that comes with an invitation.
-    async fn machine(&'static self, request: Request<Incoming>, from: IpAddr) -> Response<Body> {
-        let from = self.origin(request.headers(), from).unwrap_or(from);
-        let Some(knock) = self.strangers.knock(from) else { return too_many() };
-        let refusal = if request.uri().path() == group::JOIN {
-            match group::welcome(self.app, request).await {
-                Some(answer) => return answer,
-                None => group::unknown(),
-            }
-        } else {
-            match group::hear(self.app, request).await {
-                Ok(heard) => {
-                    drop(knock);
-                    return heard.answer(self.app).await.reply();
-                }
-                Err(refusal) => refusal,
-            }
-        };
-        if refusal.status() == StatusCode::FORBIDDEN {
-            knock.refused().await;
-        }
-        refusal
-    }
-
-    /// An agent outside Boite speaks to a mochi.
-    async fn outsider(&'static self, request: Request<Incoming>, from: IpAddr) -> Response<Body> {
-        let Some(from) = self.sender(request.headers(), from) else {
-            return mochis::remote::answer(self.app, request).await;
-        };
-        let Some(knock) = self.strangers.knock(from) else { return too_many() };
-        let answer = mochis::remote::answer(self.app, request).await;
-        // To ask with another method is no mistake: each agent of MCP asks so whether it can listen here.
-        if [StatusCode::UNAUTHORIZED, StatusCode::NOT_FOUND].contains(&answer.status()) {
-            knock.refused().await;
-        }
-        answer
-    }
-
-    /// The machine of somebody else speaks: a contact, or one that comes with an invitation.
-    async fn contact(
-        &'static self,
-        request: Request<Incoming>,
-        from: IpAddr,
-        door: watch::Receiver<()>,
-    ) -> Response<Body> {
-        let from = self.origin(request.headers(), from).unwrap_or(from);
-        let Some(knock) = self.strangers.knock(from) else { return too_many() };
-        let answer = match request.uri().path() {
-            contacts::JOIN => contacts::welcome(self.app, request).await,
-            contacts::LINK => contacts::greet(self.app, request, door),
-            _ => match contacts::hear(self.app, request).await {
-                Ok(heard) => {
-                    drop(knock);
-                    return heard.answer(self.app).await.reply();
-                }
-                Err(refusal) => refusal,
-            },
-        };
-        if answer.status() == StatusCode::FORBIDDEN {
-            knock.refused().await;
-        }
-        answer
     }
 
     /// Ends the core for its owner, who speaks from this machine and names the process that is to end: another one may

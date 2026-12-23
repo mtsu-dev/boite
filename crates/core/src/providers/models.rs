@@ -4,9 +4,11 @@
 //! kept: the next start of Boite shows it at once.
 
 mod blind;
+mod hold;
 mod kept;
 
 pub use blind::{To, blind, refuse_pictures};
+pub use hold::hold;
 
 use super::{Provider, origin::origin, pi};
 use crate::{
@@ -18,7 +20,7 @@ use crate::{
     router::Ctx,
     store::{Db, Document, Tx},
 };
-use agents::{Event, Outcome, Protocol, Session, claude};
+use agents::{Event, Outcome, Protocol, Session};
 use api::{
     AccountId, Json, Time,
     accounts::Account,
@@ -272,73 +274,6 @@ impl Listed {
         })?;
         Ok((catalog, is_whole))
     }
-}
-
-/// What an agent only says of a model once it is on it. Gives the list as it is then, or `None` where there is nothing to
-/// hear.
-pub async fn hold(app: &'static App, account: &Account, model: &str) -> Result<Option<Catalog>> {
-    let provider = app.providers.get(&account.provider_id)?;
-    let model = if provider.protocol == Some(Protocol::Claude) { claude::name(model) } else { model };
-    let is_its_own = model.starts_with("claude-") && !model.contains('/');
-    match provider.protocol {
-        _ if are_fixed(&provider) => Ok(None),
-        Some(Protocol::Claude) if is_its_own => hold_older(app, account, model).await,
-        Some(Protocol::Acp) => hold_levels(app, account, model).await,
-        _ => Ok(None),
-    }
-}
-
-/// An agent of the protocol says the levels of the model it is on alone. Those of another take a conversation of its own.
-async fn hold_levels(app: &'static App, account: &Account, model: &str) -> Result<Option<Catalog>> {
-    let _turn = app.providers.asking.lock(account.id).await;
-    let kept = app.read(|view| Kept::of(view, account.id))?;
-    let listed = kept.catalog.as_ref().map(|list| list.models.read()).transpose()?.unwrap_or_default();
-    if kept.asked.contains(model) || !listed.iter().any(|known| known.id == model) {
-        return Ok(kept.catalog);
-    }
-    let told = ask_on(app, account, model).await?;
-    app.write(|tx| {
-        let mut kept = Kept::of(tx, account.id)?;
-        kept.asked.insert(model.into());
-        let Some(Catalog { models, probed_at }) = kept.catalog.clone() else { return Ok(None) };
-        let mut models = models.read()?;
-        let effort = told.into_iter().find(|known| known.id == model).and_then(|known| known.effort);
-        if let Some(model) = models.iter_mut().find(|known| known.id == model).filter(|_| effort.is_some()) {
-            model.effort = effort;
-        }
-        save(tx, account, kept, Catalog { models: Json::new(&models), probed_at }, false).map(Some)
-    })
-}
-
-/// Claude Code still runs a model that its list dropped, and says what it takes only when it starts on it. That is read
-/// for a model some conversation is on, so that its effort and its speed can still change: any other is for the list to
-/// offer.
-async fn hold_older(app: &'static App, account: &Account, model: &str) -> Result<Option<Catalog>> {
-    let _turn = app.providers.asking.lock(account.id).await;
-    let (kept, is_used) = app.read(|view| {
-        let sql = "SELECT 1 FROM threads WHERE data ->> 'accountId' = ?1 AND data ->> 'model' = ?2 LIMIT 1";
-        let used = view.one::<i64>(sql, (account.id, model))?;
-        Ok((Kept::of(view, account.id)?, used.is_some()))
-    })?;
-    if !is_used || kept.knows(model)? {
-        return Ok(kept.catalog);
-    }
-    let listed = ask_on(app, account, model).await?;
-    let Some(row) = listed.into_iter().find(|known| known.id == model) else { return Ok(kept.catalog) };
-    app.write(|tx| {
-        let mut kept = Kept::of(tx, account.id)?;
-        kept.held.push(row);
-        let Some(Catalog { models, probed_at }) = kept.catalog.clone() else { return Ok(None) };
-        let models = kept.with_held(models.read()?);
-        save(tx, account, kept, Catalog { models: Json::new(&models), probed_at }, false).map(Some)
-    })
-}
-
-/// The list of an agent that is started on a model.
-async fn ask_on(app: &'static App, account: &Account, model: &str) -> Result<Vec<Model>> {
-    let provider = app.providers.get(&account.provider_id)?;
-    let late = || Error::Refused(format!("{} did not say what {model} takes.", provider.name));
-    timeout(patience(&provider.quirks), ask(app, account, Some(model.into()), None)).await.map_err(|_| late())?
 }
 
 async fn ask(
