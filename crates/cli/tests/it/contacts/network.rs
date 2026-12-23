@@ -1,7 +1,7 @@
 //! The ways in that an owner opens for others: a share in Tailscale, three routes on the internet, and a door on the
 //! local network.
 
-use super::{NEAR, Person, rewritten, said};
+use super::{NEAR, Person, meet, rewritten, said};
 use crate::{
     core::{Core, Folder, soon},
     group::AsItIs,
@@ -128,6 +128,17 @@ async fn a_route_that_could_not_be_closed_is_closed_later() {
     assert_eq!(open, before);
     let ada = ada.away(async { fs::write(&program, works).unwrap() }).await;
     soon("nothing is left open", async || ada.routes().is_empty()).await;
+}
+
+/// Ada's machine gets another name. Bob, who calls it by the one before, hears of that while he still can.
+#[tokio::test]
+async fn one_who_calls_hears_of_another_name() {
+    let (ada, mut bob) = (Person::new("Ada").await, Person::new("Bob").await);
+    let (ada, [ada_id, _]) = meet(ada, &mut bob).await;
+    fs::write(ada.folder.path().join("tailscale.status"), NAMED).unwrap();
+    let (ada, _) = ada.invite().await;
+    let url = ada.core.url.replace("127.0.0.1", "box.tail0.ts.net");
+    bob.until(&ada_id, |one| one["url"] == *url).await;
 }
 
 #[tokio::test]

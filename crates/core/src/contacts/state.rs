@@ -1,7 +1,7 @@
 //! What a client shows of the contacts, and what it takes to know.
 
 use super::{
-    Known, SETTINGS, elsewhere, flags, funnel, held, invite, is_carried, is_on, lan, list, messages, operator,
+    Known, SETTINGS, elsewhere, flags, funnel, held, invite, is_carried, is_on, lan, list, messages, moved, operator,
     relations, requests, shares,
 };
 use crate::{App, devices::tailscale, error::Result, group, store::Db};
@@ -59,14 +59,22 @@ pub async fn state(app: &'static App) -> Result<State> {
 }
 
 /// This machine in its tailnet, as it was a minute ago at most.
-pub async fn own(app: &App) -> tailscale::Own {
+pub async fn own(app: &'static App) -> tailscale::Own {
+    own_since(app, NAMED).await
+}
+
+/// The same, as it was this long ago at most.
+pub async fn own_since(app: &'static App, age: Duration) -> tailscale::Own {
     let mut known = app.contacts.own.lock().await;
-    match &*known {
-        Some((at, own)) if at.elapsed() < NAMED => own.clone(),
-        _ => {
-            let own = tailscale::own(app).await;
-            *known = Some((Instant::now(), own.clone()));
-            own
-        }
+    if let Some((_, own)) = known.as_ref().filter(|(at, _)| at.elapsed() < age) {
+        return own.clone();
     }
+    let own = tailscale::own(app).await;
+    let before = known.replace((Instant::now(), own.clone()));
+    drop(known);
+    // Whoever calls this machine by the name before hears of that while they still can.
+    if own.name.is_some() && before.is_some_and(|(_, before)| before.name != own.name) {
+        moved(app);
+    }
+    own
 }
