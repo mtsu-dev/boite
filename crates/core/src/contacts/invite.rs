@@ -1,9 +1,10 @@
 //! The link that somebody comes in with: `boite://contact#`, then who invites and where they answer. Its token is good
 //! once, for a day, and only what it hashes to is kept.
 
-use super::{Card, Known, MOST, card, check, list, name};
+use super::{Card, Known, MOST, card, check, list};
 use crate::{
     App,
+    devices::tailscale,
     error::{Error, Result, refuse},
     keys,
     router::Ctx,
@@ -76,7 +77,8 @@ pub async fn make(Ctx { app, .. }: Ctx, InviteParams { share, internet, lan }: I
         refuse!("This machine makes no invitation for another network yet.");
     }
     let share = share.unwrap_or(true);
-    let url = own_url(app, share).await?;
+    // Not what `name` remembers: whoever invites again may have just connected Tailscale.
+    let url = own_url(app, tailscale::name(app).await, share)?;
     let share = if share {
         let reason =
             "No Tailscale API key is stored: share this machine with the invitee from the Tailscale admin console.";
@@ -112,8 +114,8 @@ fn has_room(db: &Db, now: Time) -> Result<()> {
 }
 
 /// Where somebody finds this machine in its tailnet, or in theirs once it is shared.
-pub async fn own_url(app: &'static App, share: bool) -> Result<String> {
-    let Some(name) = name(app).await else {
+pub fn own_url(app: &App, name: Option<String>, share: bool) -> Result<String> {
+    let Some(name) = name else {
         let why = "this machine is not on a tailnet; connect it to Tailscale, then invite again";
         return Err(Error::Unavailable(format!("contacts.invite: {why}")));
     };

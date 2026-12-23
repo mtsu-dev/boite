@@ -54,7 +54,7 @@ pub struct Heard {
 pub async fn news(app: &'static App, known: &Known) -> Result<News> {
     let url = match known.role {
         // Its share stands already.
-        Role::Host if !known.lan => invite::own_url(app, false).await.ok(),
+        Role::Host if !known.lan => invite::own_url(app, super::name(app).await, false).ok(),
         Role::Host | Role::Guest => None,
     };
     let group = app.read(|view| face(view))?;
