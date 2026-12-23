@@ -41,9 +41,12 @@ impl Folder {
         let has = |folder: &Path, name: &str| {
             ["", ".exe", ".cmd"].iter().any(|end| folder.join(format!("{name}{end}")).is_file())
         };
-        let is_plain = |folder: &PathBuf| has(folder, "git") || !AGENTS.iter().any(|name| has(folder, name));
+        let is_plain = |folder: &PathBuf| !AGENTS.iter().any(|name| has(folder, name));
         let machine = env::var_os("PATH").unwrap_or_default();
-        let folders = env::split_paths(&machine).filter(is_plain);
+        // One with Git stays all the same if no other has it.
+        let lacks_git = !env::split_paths(&machine).any(|folder| is_plain(&folder) && has(&folder, "git"));
+        let stays = |folder: &PathBuf| is_plain(folder) || lacks_git && has(folder, "git");
+        let folders = env::split_paths(&machine).filter(stays);
         env::join_paths([self.0.join("bin")].into_iter().chain(folders)).unwrap().into_string().unwrap()
     }
 

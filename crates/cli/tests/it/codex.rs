@@ -361,7 +361,7 @@ fn set_up(set: &Set) {
         [hooks.state.{}]
         trusted_hash = "sha256:24db06f847553d38fe233846826551ce7fa9a50c384fcb59855b04ab9a0eda7a"
         "#,
-        json!(format!("{}:user_prompt_submit:0:0", hooks.display()))
+        json!(format!("{}:user_prompt_submit:0:0", host::real(&hooks).unwrap().display()))
     );
     let config = set.folder.path().join("codex/config.toml");
     let had = fs::read_to_string(&config).unwrap();

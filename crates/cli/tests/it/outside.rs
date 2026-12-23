@@ -178,6 +178,7 @@ async fn a_folder_with_two_names_has_the_conversations_of_both() {
     let core = Core::start(&folder).await;
     let (real, link) = (folder.path().join("real"), folder.path().join("link"));
     fs::create_dir_all(&real).unwrap();
+    let real = host::real(&real).unwrap();
     host::link_folder(&real, &link).unwrap();
     let project = core.ask::<projects::Add>(json!({ "path": link })).await;
     let account = core.ask::<accounts::Add>(json!({ "providerId": "claude", "label": "mine" })).await;

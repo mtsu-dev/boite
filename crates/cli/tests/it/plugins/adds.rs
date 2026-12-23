@@ -34,7 +34,7 @@ async fn a_plugin_adds_a_command_a_skill_a_prompt_and_a_slash_command() {
     let place = written(&folder, "hello", greeter(&json!({})));
     let said = boite(&folder, &["plugin", "dev", "written/hello"]).unwrap();
     let expected = [
-        &*format!("hello 1.0.0 runs from {}", place.display()),
+        &*format!("hello 1.0.0 runs from {}", host::real(&place).unwrap().display()),
         "commands: boite hello-threads",
         "skills: hello-guide",
         "slash commands: /hello-review",
