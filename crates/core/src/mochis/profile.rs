@@ -13,8 +13,8 @@ use api::{
     AccountId, MochiId, MochiSessionId, ThreadId,
     accounts::Account,
     mochis::{
-        Config, ConfigureParams, Draft, Grant, GrantsParams, Limits, Notify, Opened, Profile, Rights, SaveParams,
-        Selection, Session, Standing,
+        Builtin, Config, ConfigureParams, Draft, Grant, GrantsParams, Limits, Notify, Opened, Profile, Rights,
+        SaveParams, Selection, Session, Standing,
     },
     providers::Model,
     threads::{ArchiveParams, PermissionMode, Thread, TitleSource, UpdateParams},
@@ -32,7 +32,7 @@ const GRANTS: usize = 200;
 pub fn save(tx: &mut Tx, asked: SaveParams) -> Result<Profile> {
     let Some(id) = asked.id else {
         let draft = read(json!({ "status": "active", "rights": first_rights() }), asked.value)?;
-        return Ok(born(tx, draft)?.profile);
+        return Ok(born(tx, draft, None)?.profile);
     };
     let before = tx.get::<Mochi>(id)?;
     let Some(seen) = asked.expected_revision else {
@@ -174,13 +174,13 @@ fn introduce(tx: &mut Tx, mochi: &Mochi) -> Result<()> {
 }
 
 /// A new one, in a conversation where it introduces itself.
-pub fn born(tx: &mut Tx, draft: Draft) -> Result<Mochi> {
+pub fn born(tx: &mut Tx, draft: Draft, builtin: Option<Builtin>) -> Result<Mochi> {
     let own = checked(tx, draft, None)?;
     let (id, now) = (MochiId::new(), tx.now);
     let brain = super::folder::place(tx, id, &own.name)?;
     super::folder::create(&brain)?;
     let mut mochi = Mochi {
-        profile: Profile { id, revision: 1, created_at: now, updated_at: now, own },
+        profile: Profile { id, revision: 1, created_at: now, updated_at: now, builtin, own },
         session: Session {
             id: MochiSessionId::new(),
             revision: 1,
@@ -193,7 +193,9 @@ pub fn born(tx: &mut Tx, draft: Draft) -> Result<Mochi> {
         brain,
     };
     begin(tx, &mut mochi)?;
-    routines::morning(tx, id, None)?;
+    if builtin.is_none() {
+        routines::morning(tx, id, None)?;
+    }
     tidy::arm(tx)?;
     introduce(tx, &mochi)?;
     Ok(mochi)

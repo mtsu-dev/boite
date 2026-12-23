@@ -11,6 +11,7 @@
 mod alone;
 mod apart;
 pub mod away;
+mod builtin;
 mod cards;
 mod checks;
 mod copies;
@@ -69,9 +70,9 @@ use crate::{
 use api::{
     MochiId, ThreadId, Time, mochi_settings as setting,
     mochis::{
-        Approve, Changed, Config, Configure, Create, Entrust, Get, GetBrain, GetConfig, GetPicture, Grant, Limits,
-        NewSession, Open, Origin, Profile, PutOnDesk, PutPicture, Root, Save, SaveBrain, Selection, Session, SetAvatar,
-        SetGrants, SetLimits, SetRoot, Standing, Tell, Who,
+        Approve, Changed, Config, Configure, Create, Ensure, Entrust, Get, GetBrain, GetConfig, GetPicture, Grant,
+        Limits, NewSession, Open, Origin, Profile, PutOnDesk, PutPicture, Root, Save, SaveBrain, Selection, Session,
+        SetAvatar, SetGrants, SetLimits, SetRoot, Standing, Tell, Who,
     },
     notebooks::{self as notebook, Note},
     residents,
@@ -156,6 +157,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<SetAvatar>(pictures::wear);
     routes.read::<GetConfig>(|view, asked| Ok(view.get::<Mochi>(asked.agent_id)?.config()));
     routes.write::<Configure>(profile::configure);
+    routes.call::<Ensure, _>(builtin::ensure);
     routes.write::<SetLimits>(set_limits);
     routes.write::<SetGrants>(profile::set_grants);
     routes.write::<NewSession>(session::ask);
@@ -241,7 +243,7 @@ pub fn reached(tx: &mut Tx, from: ThreadId, to: &Thread, how: Origin) -> Result<
 
 /// Whether one conversation is that of a mochi, which leads the other, whatever that one allows to agents.
 pub fn leads(db: &Db, from: ThreadId, to: &Thread) -> Result<bool> {
-    Ok(of_thread(db, from)?.is_some() && resident::leads(db, to)?)
+    of_thread(db, from)?.map_or(Ok(false), |mochi| resident::leads(db, &mochi, to))
 }
 
 /// The mochi that lives in a conversation.

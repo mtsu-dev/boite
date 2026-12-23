@@ -28,6 +28,9 @@ pub struct Viewed {
     pub agent_id: Option<MochiId>,
     pub name: Option<String>,
     pub projects: Vec<Ward>,
+    /// What a mochi that comes with Boite began: it leads that alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<Vec<ThreadId>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

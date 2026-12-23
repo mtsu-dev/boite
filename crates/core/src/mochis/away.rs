@@ -255,8 +255,12 @@ pub fn arrive(tx: &mut Tx, parcel: &Parcel, selection: Selection, brain: PathBuf
         thread_id: ThreadId::new(),
     };
     let config = config(parcel.settings.as_ref(), &own.selection);
-    let mut mochi =
-        Mochi { profile: Profile { id, revision: 1, created_at: now, updated_at: now, own }, session, config, brain };
+    let mut mochi = Mochi {
+        profile: Profile { id, revision: 1, created_at: now, updated_at: now, builtin: None, own },
+        session,
+        config,
+        brain,
+    };
     profile::begin(tx, &mut mochi)?;
     if let Some(config) = &mochi.config {
         team::configure(tx, mochi.thread(), config.subagents.clone())?;

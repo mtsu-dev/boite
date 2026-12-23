@@ -30,21 +30,23 @@ use api::{
 use serde_json::json;
 
 pub fn view(view: &View, asked: ThreadParams) -> Result<Viewed> {
-    let Some(Mochi { profile, .. }) = of_thread(view, pass::reader(view, asked.thread_id)?)? else {
-        return Ok(Viewed { agent_id: None, name: None, projects: vec![] });
-    };
+    let nobody = |started| Ok(Viewed { agent_id: None, name: None, projects: vec![], started });
+    let Some(mochi) = of_thread(view, pass::reader(view, asked.thread_id)?)? else { return nobody(None) };
+    if mochi.profile.builtin.is_some() {
+        return nobody(Some(desk::all_started(view, mochi.profile.id)?));
+    }
     let ward = |project: Project| Ward { id: project.id, name: project.name, path: project.path };
-    let projects = projects(view)?.into_iter().map(ward).collect();
-    Ok(Viewed { agent_id: Some(profile.id), name: Some(profile.own.name), projects })
+    let projects = projects(view, &mochi)?.into_iter().map(ward).collect();
+    Ok(Viewed { agent_id: Some(mochi.profile.id), name: Some(mochi.profile.own.name), projects, started: None })
 }
 
 pub fn list(view: &View, asked: ListParams) -> Result<Vec<Row>> {
     const MOST: usize = 200;
     refuse_elsewhere(asked.machine.as_ref())?;
-    called(view, Who { thread_id: Some(asked.thread_id), agent_id: None })?;
+    let mochi = called(view, Who { thread_id: Some(asked.thread_id), agent_id: None })?;
     let projects = match &asked.project {
-        Some(name) => vec![project(view, name)?],
-        None => projects(view)?,
+        Some(name) => vec![project(view, &mochi, name)?],
+        None => projects(view, &mochi)?,
     };
     let sql = "WHERE project = ?1 AND parent IS NULL AND archived = ?2 ORDER BY updated DESC";
     let mut found: Vec<Thread> = vec![];
@@ -57,8 +59,12 @@ pub fn list(view: &View, asked: ListParams) -> Result<Vec<Row>> {
     found.iter().map(|thread| row(view, thread)).collect()
 }
 
-/// The projects where the mochis work: those that are there, but for the drafts of their person.
-pub fn projects(db: &Db) -> Result<Vec<Project>> {
+/// The projects where a mochi works: those that are there, but for the drafts of its person. One that comes with Boite
+/// has its own work.
+pub fn projects(db: &Db, mochi: &Mochi) -> Result<Vec<Project>> {
+    if mochi.profile.builtin.is_some() {
+        return Ok(vec![]);
+    }
     db.rows(
         "WHERE NOT coalesce(data ->> 'archived', 0) AND coalesce(data ->> 'kind', '') <> 'drafts' ORDER BY rowid",
         [],
@@ -66,16 +72,21 @@ pub fn projects(db: &Db) -> Result<Vec<Project>> {
 }
 
 /// Whether a mochi does in a conversation what its person would.
-pub fn leads(db: &Db, thread: &Thread) -> Result<bool> {
-    let is_other = thread.agent_session_id.is_some() || thread.parent_thread_id.is_some();
-    Ok(!is_other && projects(db)?.iter().any(|project| Some(project.id) == thread.project_id))
+pub fn leads(db: &Db, mochi: &Mochi, thread: &Thread) -> Result<bool> {
+    if thread.agent_session_id.is_some() || thread.parent_thread_id.is_some() || thread.project_id.is_none() {
+        return Ok(false);
+    }
+    if mochi.profile.builtin.is_some() {
+        return desk::started(db, mochi.profile.id, thread.id);
+    }
+    Ok(projects(db, mochi)?.iter().any(|project| Some(project.id) == thread.project_id))
 }
 
 /// One of the projects, by its id or its name.
-fn project(db: &Db, asked: &str) -> Result<Project> {
+fn project(db: &Db, mochi: &Mochi, asked: &str) -> Result<Project> {
     let asked = asked.trim();
     let is_it = |project: &Project| asked == project.id.as_str() || project.name.eq_ignore_ascii_case(asked);
-    match projects(db)?.into_iter().find(is_it) {
+    match projects(db, mochi)?.into_iter().find(is_it) {
         Some(project) => Ok(project),
         None => refuse!("{asked:?} is no active project; boite projects lists them"),
     }
@@ -117,7 +128,7 @@ fn led(db: &Db, asked: &ReadParams) -> Result<(Mochi, Thread)> {
     refuse_elsewhere(asked.machine.as_ref())?;
     let mochi = called(db, Who { thread_id: Some(asked.thread_id), agent_id: None })?;
     match db.find::<Thread>(asked.target)? {
-        Some(thread) if leads(db, &thread)? => Ok((mochi, thread)),
+        Some(thread) if leads(db, &mochi, &thread)? => Ok((mochi, thread)),
         _ => refuse!("{} is not an accessible project conversation", asked.target),
     }
 }
@@ -180,10 +191,10 @@ fn change(tx: &mut Tx, thread: &Thread, asked: &ActParams) -> Result<Option<Stri
 async fn recover(ctx: Ctx, asked: &ActParams) -> Result<Option<String>> {
     let app = ctx.app;
     let (thread_id, action, project_id) = app.read(|view| {
-        let (_, thread) = led(view, &asked.on)?;
+        let (mochi, thread) = led(view, &asked.on)?;
         let Some(action) = asked.recovery else { refuse!("resident.act.recovery: expected check, folder or worktree") };
         let named = asked.project.as_ref().filter(|_| action == FolderAction::Folder);
-        let project = named.map(|named| project(view, named)).transpose()?;
+        let project = named.map(|named| project(view, &mochi, named)).transpose()?;
         Ok((thread.id, action, project.map(|project| project.id)))
     })?;
     worktrees::recover(ctx, RecoverParams { thread_id, action, project_id }).await?;

@@ -106,6 +106,16 @@ fn leave(tx: &mut Tx, mochi: MochiId, thread: ThreadId) -> Result<()> {
     Ok(())
 }
 
+/// Whether a mochi began a conversation that it still follows.
+pub fn started(db: &Db, mochi: MochiId, thread: ThreadId) -> Result<bool> {
+    let sql = "SELECT 1 FROM desk WHERE mochi = ?1 AND thread = ?2 AND origin = 'started'";
+    Ok(db.one::<i64>(sql, (mochi, thread))?.is_some())
+}
+
+pub fn all_started(db: &Db, mochi: MochiId) -> Result<Vec<ThreadId>> {
+    db.all("SELECT thread FROM desk WHERE mochi = ?1 AND origin = 'started'", [mochi], |row| row.get(0))
+}
+
 /// A conversation that somebody works in by themselves: no mochi, no helper.
 fn refuse_unwatchable(tx: &Tx, thread: ThreadId) -> Result<Thread> {
     let thread = tx.get::<Thread>(thread)?;
@@ -130,7 +140,7 @@ pub fn watch(tx: &mut Tx, asked: WatchParams) -> Result<Option<Watch>> {
     let thread = refuse_unwatchable(tx, asked.watch_thread_id)?;
     let is_it = |followed: &Followed| followed.thread.id == thread.id;
     let is_there = of(tx, &mochi, tx.now)?.iter().any(is_it);
-    if matches!(tx.caller, Caller::Agent(_)) && !is_there && !resident::leads(tx, &thread)? {
+    if matches!(tx.caller, Caller::Agent(_)) && !is_there && !resident::leads(tx, &mochi, &thread)? {
         refuse!(
             "watch: {} is outside the active projects available to you; the user can put it on your desk",
             thread.id
