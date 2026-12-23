@@ -70,7 +70,7 @@ pub async fn create(
         return ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| add(tx, asked, cwd, None));
     };
     if let Some(cwd) = &asked.cwd {
-        let message = "A conversation with a worktree works in that, and nowhere else.";
+        let message = "cwd and worktree exclude each other: a worktree is the working directory";
         return Err(Error::Because(message.into(), json!({ "cwd": cwd })));
     }
     if project.kind == Some(ProjectKind::Drafts) {
