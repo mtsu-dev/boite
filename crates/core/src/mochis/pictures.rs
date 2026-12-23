@@ -3,7 +3,7 @@
 use super::{Mochi, all, meant, profile};
 use crate::{
     App, disk,
-    error::{Error, Result, refuse},
+    error::{Error, Result},
     router::Ctx,
     store::Tx,
     token::hash,
@@ -11,7 +11,7 @@ use crate::{
 };
 use api::mochis::{Picture, PictureData, Profile, PutPictureParams, SetAvatarParams};
 use base64::{Engine, prelude::BASE64_STANDARD};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     collections::HashSet,
     fs,
@@ -22,6 +22,8 @@ use std::{
 const LARGEST: usize = 512 * 1024;
 /// How long one that nobody wears is kept: a person who tries several wears one of them soon.
 const UNWORN: Duration = Duration::from_secs(24 * 60 * 60);
+/// How many of those there may be, for agents bring pictures too.
+const SPARE: usize = 32;
 /// What each kind is called, the name of its file, and how its bytes begin.
 const KINDS: [(&str, &str, &[u8]); 4] = [
     ("image/png", "png", b"\x89PNG\r\n\x1a\n"),
@@ -35,24 +37,34 @@ pub async fn put(ctx: Ctx, asked: PutPictureParams) -> Result<Picture> {
     let picture = asked.data_url.strip_prefix("data:").and_then(|url| url.split_once(";base64,"));
     let kind = picture.and_then(|(kind, bytes)| Some((KINDS.into_iter().find(|known| known.0 == kind)?, bytes)));
     let Some(((kind, extension, start), text)) = kind else {
-        refuse!("dataUrl: expected data:<type>;base64,<bytes> with a type among {kinds}");
+        return Err(wrong(format!("expected data:<type>;base64,<bytes> with a type among {kinds}"), json!({})));
     };
     if text.len() > LARGEST.div_ceil(3) * 4 {
-        refuse!("dataUrl: expected a base64 data: URL of at most {LARGEST} bytes");
+        let why = format!("expected a base64 data: URL of at most {LARGEST} bytes");
+        return Err(wrong(why, json!({ "max": LARGEST })));
     }
     let bytes = BASE64_STANDARD.decode(text).unwrap_or_default();
     if !bytes.starts_with(start) {
-        refuse!("dataUrl: the bytes are not a {kind} image");
+        return Err(wrong(format!("the bytes are not a {kind} image"), json!({ "expected": kind })));
     }
-    forget_unworn(ctx.app)?;
     let id = hash(&bytes)[..16].to_string();
     disk::write_whole(&folder(ctx.app).join(format!("{id}.{extension}")), bytes)?;
+    forget_unworn(ctx.app)?;
     Ok(Picture { avatar: format!("img:{id}") })
+}
+
+fn wrong(why: String, mut about: Value) -> Error {
+    about["field"] = json!("dataUrl");
+    Error::Because(format!("dataUrl: {why}"), about)
 }
 
 pub async fn get(ctx: Ctx, asked: Picture) -> Result<PictureData> {
     let found = data_url(ctx.app, &asked.avatar);
-    Ok(PictureData { data_url: found.ok_or_else(|| Error::missing("picture", &asked.avatar))? })
+    let missing = || {
+        let why = format!("{} is no picture this machine holds", asked.avatar);
+        Error::Gone(why, json!({ "field": "avatar" }))
+    };
+    Ok(PictureData { data_url: found.ok_or_else(missing)? })
 }
 
 /// The face that a mochi has, for another to wear: one that nobody chose is drawn from its id.
@@ -106,13 +118,17 @@ fn find(app: &App, avatar: &str) -> Option<(&'static str, PathBuf)> {
 fn forget_unworn(app: &'static App) -> Result<()> {
     let Ok(files) = fs::read_dir(folder(app)) else { return Ok(()) };
     let worn: HashSet<String> = app.read(|view| all(view))?.into_iter().map(|mochi| mochi.profile.own.avatar).collect();
+    let mut unworn = vec![];
     for file in files.flatten() {
         let name = file.file_name().to_string_lossy().into_owned();
-        let id = format!("img:{}", name.split('.').next().unwrap_or_default());
-        let age = file.metadata()?.modified()?;
-        if !worn.contains(&id) && SystemTime::now().duration_since(age).unwrap_or_default() > UNWORN {
-            fs::remove_file(file.path())?;
+        if !worn.contains(&format!("img:{}", name.split('.').next().unwrap_or_default())) {
+            unworn.push((file.metadata()?.modified()?, file.path()));
         }
+    }
+    unworn.sort_by(|one, other| other.cmp(one));
+    let is_old = |at: &SystemTime| SystemTime::now().duration_since(*at).unwrap_or_default() > UNWORN;
+    for (_, (_, path)) in unworn.iter().enumerate().filter(|(at, (since, _))| *at >= SPARE || is_old(since)) {
+        fs::remove_file(path)?;
     }
     Ok(())
 }

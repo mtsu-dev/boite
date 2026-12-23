@@ -8,12 +8,12 @@ use api::{
     MochiId, ThreadId, Time,
     mochis::{
         Approve, Brain, Changed, Configure, Create, Get, GetBrain, GetConfig, GetParams, MochiParams, NewSession,
-        PutOnDesk, Save, SaveBrain, SetLimits, Snapshot, Tell, WatchState, Who,
+        PutOnDesk, Save, SaveBrain, SetLimits, Snapshot, Tell, Wanted, WatchState, Who,
     },
     notebooks::{AddItem, CloseItem, ListItems, Note, Recall, Write},
     projects::AddCategory,
     routines::{self, Outcome, Routine},
-    settings::SettingAsk,
+    settings::{Requested, SettingAsk},
     talk,
     threads::Thread,
     turns::{Finished, Operation, Turn},
@@ -364,7 +364,7 @@ async fn an_agent_proposes_a_mochi_and_its_person_decides() {
     let params = json!({ "threadId": thread, "name": "Ink", "instructions": "/slow 0", "projects": ["project"] });
     assert!(core.refused::<Create>(params).await.message.contains("no longer entrusted projects"));
     let params = json!({ "threadId": thread, "name": "Ink", "instructions": "/slow 0", "projects": [] });
-    let card = core.ask::<Create>(params.clone()).await;
+    let card = asked(core.ask::<Create>(params.clone()).await);
     assert!(matches!(&card.setting, SettingAsk::Bot { projects, .. } if projects.is_empty()));
     assert!(core.refused::<Create>(params.clone()).await.message.contains("already open"));
     let decline = json!({ "threadId": thread, "questionId": card.question_id, "optionIds": ["refuse"], "text": null });
@@ -373,9 +373,22 @@ async fn an_agent_proposes_a_mochi_and_its_person_decides() {
     assert!(core.last_words(thread).await.contains("declined: the user did not create the mochi \"Ink\""));
     assert!(snapshot(&core).await.profiles.is_empty());
 
-    let card = core.ask::<Create>(params).await;
+    let card = asked(core.ask::<Create>(params.clone()).await);
     let made = core.ask::<Approve>(json!({ "threadId": thread, "questionId": card.question_id })).await;
     let (_, told) = woken(&mut core, thread, Operation::Event).await;
     assert!(told.contains("approved: the mochi \"Ink\" exists") && told.contains(&made.agent.id.to_string()), "{told}");
+
+    let twin = json!({ "threadId": thread, "name": "ink" });
+    assert!(core.refused::<Create>(twin).await.message.contains("a mochi named \"Ink\" already exists"));
+    core.set(json!({ "agentBotCreation": "free" })).await;
+    let Wanted::Made(made) = core.ask::<Create>(json!({ "threadId": thread, "name": "Quill" })).await else {
+        panic!("a card where the person asked for none")
+    };
+    assert_eq!((&*made.agent.own.name, made.agent.own.selection.effort.as_deref()), ("Quill", None));
     core.stop().await;
+}
+
+fn asked(wanted: Wanted) -> Requested {
+    let Wanted::Asked(asked) = wanted else { panic!("a mochi without a card") };
+    *asked
 }

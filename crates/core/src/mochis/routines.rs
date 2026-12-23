@@ -90,7 +90,8 @@ pub fn save(tx: &mut Tx, asked: SaveParams) -> Result<Routine> {
     {
         refuse!("routine {}: expected revision {}, received {seen}", routine.id, routine.revision);
     }
-    let of_agent = matches!(tx.caller, Caller::Agent(_));
+    // Whoever names the conversation of a mochi speaks for it.
+    let of_agent = asked.thread_id.is_some() || matches!(tx.caller, Caller::Agent(_));
     let new = json!({ "id": RoutineId::new(), "revision": 0, "createdAt": tx.now, "enabled": true });
     let mut fields = before.as_ref().map_or(Ok(new), serde_json::to_value)?;
     let state = [

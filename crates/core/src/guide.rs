@@ -55,7 +55,7 @@ text. Help without asking. Disrupt only with that agent's explicit go.
 ";
 
 /// What a mochi reads instead of all that.
-pub const OF_MOCHI: &str = include_str!("mochis/guide.md");
+pub use crate::mochis::GUIDE as OF_MOCHI;
 
 /// All that the agent of a conversation is told beside its task: the rules of the conversation, then the rest unless it
 /// starts without.
@@ -70,7 +70,7 @@ pub fn instructions(app: &App, db: &Db, thread: &Thread) -> Result<String> {
 fn guide(app: &App, db: &Db, thread: &Thread) -> Result<String> {
     let team = team::guide(db, thread)?.unwrap_or_default();
     if thread.agent_session_id.is_some() {
-        return Ok(OF_MOCHI.to_string() + &team);
+        return Ok(mochis::guide(db)? + &team);
     }
     let shared = if mochis::works_in(db, thread)? { String::new() } else { brain::instructions(app, db, thread)? };
     if !brain::guides(db)? {

@@ -121,7 +121,7 @@ fn wish(tx: &mut Tx, asked: MochiMoveParams) -> Result<Move> {
     if let Some(why) = locked(&thread) {
         return match before {
             Some(now) if target(&now.state).is_some_and(|to| to.core_id == core_id) => Ok(now),
-            _ => refuse!("{why}"),
+            _ => Err(Error::Because(why, json!({ "field": "agentId", "reason": "moving" }))),
         };
     }
     let to = Target { core_id, machine: member.card.name, project_id: String::new(), project: String::new() };

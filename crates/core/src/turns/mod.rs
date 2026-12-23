@@ -36,7 +36,7 @@ pub use stop::{make_way, stop, stop_all, stop_one};
 use crate::{
     attachments::{for_agent, settle},
     error::{Result, refuse},
-    goals, messages, moves, origin,
+    goals, messages, mochis, moves, origin,
     providers::models,
     router::Routes,
     secrets::pastes,

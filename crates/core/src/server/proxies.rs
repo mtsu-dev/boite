@@ -9,11 +9,11 @@ use hyper::HeaderMap;
 use std::{env, net::IpAddr};
 
 /// The address behind the owner's proxies, when `peer` is one of them and says it.
-pub fn behind(app: &App, headers: &HeaderMap, peer: IpAddr) -> Option<IpAddr> {
+pub fn behind(app: &'static App, headers: &HeaderMap, peer: IpAddr) -> Option<IpAddr> {
     let set = env::var("BOITE_TRUSTED_PROXIES").ok().filter(|set| !set.trim().is_empty());
     let ours: Vec<String> = match &set {
         Some(set) => set.split(',').map(|one| one.trim().to_string()).collect(),
-        None => app.read(settings).ok()?.trusted_proxies.0.into_iter().map(|one| one.0).collect(),
+        None => app.read(|view| settings(view)).ok()?.trusted_proxies.0.into_iter().map(|one| one.0).collect(),
     };
     let passed = headers.get("x-forwarded-for").and_then(|passed| passed.to_str().ok()).unwrap_or_default();
     sender(&ours, peer, passed)

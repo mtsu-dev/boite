@@ -15,7 +15,7 @@ use crate::{
     team, threads,
 };
 use api::{
-    MochiId, MochiSessionId,
+    MochiId, MochiSessionId, ThreadId,
     accounts::Account,
     mochis::{
         Builtin, Config, ConfigureParams, Draft, Grant, GrantsParams, Limits, Notify, Opened, Profile, Rights,
@@ -105,7 +105,8 @@ pub fn checked(tx: &Tx, draft: Draft, before: Option<&Mochi>) -> Result<Draft> {
         && before.is_none_or(|before| before.avatar != avatar)
         && !pictures::has(tx.app, &avatar)
     {
-        refuse!("avatar: {avatar} is no picture this machine holds; import it with agents.picture.put first");
+        let why = format!("avatar: {avatar} is no picture this machine holds; import it with agents.picture.put first");
+        return Err(Error::Because(why, json!({ "field": "avatar" })));
     }
     if draft.watch_minutes.is_some_and(|minutes| !(5..=1440).contains(&minutes)) {
         refuse!("watchMinutes: expected 5 to 1440 minutes, or null");

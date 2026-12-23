@@ -83,7 +83,7 @@ methods! {
     Get = "agents.snapshot" (GetParams) -> Snapshot, DEVICE | AGENT;
     Save = "agents.profile.save" (SaveParams) -> Profile, OWNER;
     /// An agent proposes a new one, on a card its person answers.
-    Create = "agents.create" (CreateParams) -> Requested, AGENT;
+    Create = "agents.create" (CreateParams) -> Wanted, AGENT;
     Approve = "agents.create.approve" (CardParams) -> Created, OWNER;
     /// The conversation of one, made again when it was lost.
     Open = "agents.open" (MochiParams) -> Opened, DEVICE;
@@ -183,6 +183,14 @@ pub struct CreateParams {
 pub struct Created {
     pub agent: Profile,
     pub thread_id: Option<ThreadId>,
+}
+
+/// What becomes of a mochi that an agent asks for: it is there at once, or a card asks the person for it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Wanted {
+    Made(Box<Created>),
+    Asked(Box<Requested>),
 }
 
 /// A card the person agrees with, and the value they chose instead when it is another.

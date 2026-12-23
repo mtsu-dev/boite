@@ -23,6 +23,8 @@ mod facts;
 mod folder;
 mod followed;
 mod given;
+mod guide;
+mod household;
 mod memory;
 mod merge;
 pub mod moved;
@@ -55,6 +57,8 @@ pub use cards::declined;
 pub use decisions::{ask as decide, decided};
 pub use desk::{answered, asked, began, pull_moved, silence, wants_permission};
 pub use given::{End, over as goal_over, put_away};
+pub use guide::{ALL as GUIDE, guide};
+pub use household::part_with;
 pub use pass::{GUIDE as PASS, ended as pass_ended, late, refuse_call};
 pub use pictures::put as put_picture;
 pub use profile::set_limits;
@@ -65,6 +69,8 @@ pub use tidy::night;
 pub use told::{before_prompt, compacted};
 pub use wakes::consider;
 
+use household::{Household, household, put_household, root};
+
 use crate::{
     App,
     error::{Error, Result, refuse},
@@ -73,11 +79,11 @@ use crate::{
     words,
 };
 use api::{
-    AccountId, MochiId, ThreadId, Time, mochi_settings as setting,
+    MochiId, ThreadId, Time, mochi_settings as setting,
     mochis::{
         Approve, Changed, Config, Configure, Create, Draft, Ensure, Entrust, Get, GetBrain, GetConfig, GetPicture,
-        Grant, Limits, NewSession, Open, Origin, Profile, PutOnDesk, PutPicture, Reset, Root, Save, SaveBrain,
-        Selection, Session, SetAvatar, SetGrants, SetLimits, SetRoot, Standing, Tell, Who,
+        Grant, NewSession, Open, Origin, Profile, PutOnDesk, PutPicture, Reset, Save, SaveBrain, Selection, Session,
+        SetAvatar, SetGrants, SetLimits, SetRoot, Standing, Tell, Who,
     },
     notebooks::{self as notebook, Note},
     residents,
@@ -335,47 +341,6 @@ fn by_name(db: &Db, name: &str) -> Result<Mochi> {
         (None, _) => Err(Error::missing(Mochi::NAME, name)),
         (Some(_), Some(_)) => refuse!("Several mochis are named {name}. Give the id of one."),
     }
-}
-
-/// What is the same for all of them.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Household {
-    limits: Limits,
-    grants: Vec<Grant>,
-    /// The folder a person chose for their folders.
-    root: Option<PathBuf>,
-}
-
-/// An account goes, unless a mochi may run on it. Nobody is granted it any more.
-pub fn part_with(tx: &mut Tx, account: AccountId) -> Result<()> {
-    for mochi in all(tx)? {
-        let Config { default_route, allowed_routes, subagents, .. } = mochi.config();
-        let mut routes = allowed_routes.iter().chain(&subagents.profiles).map(|route| route.account_id);
-        if default_route.account_id == account || routes.any(|id| id == account) {
-            refuse!("This account is used by a mochi: {}. Choose another one in its settings first.", mochi.name());
-        }
-    }
-    let mut household = household(tx)?;
-    let before = household.grants.len();
-    household.grants.retain(|grant| grant.account_id != account);
-    if household.grants.len() < before { put_household(tx, &household) } else { Ok(()) }
-}
-
-fn household(db: &Db) -> Result<Household> {
-    db.document("mochis")
-}
-
-fn put_household(tx: &mut Tx, household: &Household) -> Result<()> {
-    tx.mochis_changed();
-    tx.put_document("mochis", household)
-}
-
-fn root(db: &Db, app: &App) -> Result<Root> {
-    let chosen = household(db)?.root;
-    let custom = chosen.is_some();
-    let path = chosen.unwrap_or_else(|| app.dir.join("agent-workspaces"));
-    Ok(Root { path: path.to_string_lossy().into_owned(), custom })
 }
 
 /// One that comes from the Boite before this one.

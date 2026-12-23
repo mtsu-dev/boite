@@ -10,7 +10,7 @@ use api::{
     mochi_settings::{self, Reading, RequestParams, Setting},
     mochis::{
         self, Create, CreateParams, GetParams, NewSession, NewSessionParams, PutOnDesk, PutPicture, PutPictureParams,
-        SetAvatar, SetAvatarParams, WatchParams, When, Who,
+        Selection, SetAvatar, SetAvatarParams, Wanted, WatchParams, When, Who,
     },
     notebooks::{
         AddItem, AddItemParams, CloseItem, CloseItemParams, Hit, Item, ItemState, List, ListItems, ListItemsParams,
@@ -303,8 +303,30 @@ pub async fn create(boite: Boite) -> Result<Said> {
         effort: boite.args.value("--effort")?,
         projects: None,
     };
-    let asked = boite.call::<Create>(asked).await?;
-    Said::new(["asked: the user sees a card, and their answer arrives as a message".into()], &asked)
+    let wanted = boite.call::<Create>(asked).await?;
+    let lines = match &wanted {
+        Wanted::Made(made) => {
+            let Selection { provider_id, model, effort, .. } = &made.agent.own.selection;
+            let effort = effort.as_ref().map(|effort| format!(" ({effort})")).unwrap_or_default();
+            let mut lines = vec![
+                format!("created: {} ({})", made.agent.own.name, made.agent.id),
+                format!("route: {provider_id}/{}{effort}", model.as_deref().unwrap_or("default")),
+            ];
+            let own = made.thread_id;
+            lines.extend(own.map(|own| format!("conversation: {own}; boite send {own} <text> writes to it")));
+            lines
+        }
+        Wanted::Asked(asked) => vec![
+            format!("asked: {}", asked.question_id),
+            "card: the owner approves or declines the mochi, which would have full access".into(),
+            "Nothing is created yet: the setting agentBotCreation is \"ask\" on this machine. To create mochis without \
+             a card, ask with: boite settings request agentBotCreation free --why <reason>"
+                .into(),
+            "Keep working. The outcome arrives as a message (approved, declined); without one, nothing was created."
+                .into(),
+        ],
+    };
+    Said::new(lines, &wanted)
 }
 
 /// Its own, or those of the one that `--mochi` names.

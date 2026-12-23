@@ -14,7 +14,7 @@ pub use talk::{began, ended, forget_closed, is_from_one, label};
 
 use super::{Mochi, wakes, words::text};
 use crate::{
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
     mcp::safe::{Key, Safe},
     policy,
     router::Routes,
@@ -148,7 +148,8 @@ fn save(tx: &mut Tx, SaveParams { id, expected_revision, value }: SaveParams) ->
         }
         let seen = expected_revision.unwrap_or_default();
         if !(config_revision.unwrap_or(*revision)..=*revision).contains(&seen) {
-            refuse!("remote {id}: expected revision {revision}, received {seen}");
+            let about = json!({ "kind": "remote", "id": id, "expectedRevision": revision });
+            return Err(Error::Because(format!("remote {id}: expected revision {revision}, received {seen}"), about));
         }
     }
     let mut others = of(tx, value.agent_id)?;

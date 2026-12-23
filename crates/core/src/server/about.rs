@@ -54,6 +54,8 @@ fn features() -> Map<String, serde_json::Value> {
         "botMove",
         "botMoveQueue",
         "botMoveBrain",
+        "botMerge",
+        "botDomains",
         "threadMachineMove",
         "messageSearch",
         "deviceProjects",

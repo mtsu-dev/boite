@@ -116,7 +116,7 @@ pub fn over(tx: &mut Tx, id: ThreadId, end: End, answer: &str) -> Result<()> {
     }
     let text = format!("{what}\nIts final answer: {}", json!(cut(answer, ANSWER)));
     // Its last word comes even if the conversation is no longer on the desk.
-    let thread = Some(id).filter(|_| end == End::Blocked);
+    let thread = (end == End::Blocked).then_some(id);
     let key = format!("goal:{id}:{how}:{}", tx.now.0);
     facts::tell(tx, agent_id, Fact { key, text, thread, needs: true, ..Fact::default() })?;
     tx.mochis_changed();
