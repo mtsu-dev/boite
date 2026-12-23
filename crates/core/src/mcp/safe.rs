@@ -9,7 +9,7 @@ use crate::{
     secrets::mask::Known,
 };
 use api::{
-    RemoteId,
+    RemoteId, TriggerId,
     mcp::{Patch, Server, Values, Way},
 };
 use parking_lot::Mutex;
@@ -28,6 +28,8 @@ pub struct Held {
     pub servers: BTreeMap<String, Own>,
     /// What opens the [way](crate::mochis::remote) of an outside agent to a mochi.
     pub remotes: BTreeMap<RemoteId, Key>,
+    /// What opens a [webhook](crate::mochis::triggers::webhook).
+    pub triggers: BTreeMap<TriggerId, String>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -102,6 +104,10 @@ impl Safe {
         self.0.lock().remotes.get(&id).cloned().unwrap_or_default()
     }
 
+    pub fn trigger(&self, id: TriggerId) -> Option<String> {
+        self.0.lock().triggers.get(&id).cloned()
+    }
+
     /// Changes what is kept, on the disk first.
     pub fn change<T>(app: &App, change: impl FnOnce(&mut Held) -> T) -> Result<T> {
         let mut now = app.mcp.safe.0.lock();
@@ -115,20 +121,27 @@ impl Safe {
 
     /// Forgets the keys of what is not there. A core that ends between this file and its journal leaves such a key.
     pub fn sweep(app: &App, has: impl Fn(&str) -> bool) -> Result<()> {
-        let is_clean =
-            |held: &Held| held.servers.keys().all(|id| has(id)) && held.remotes.keys().all(|id| has(id.as_str()));
+        let is_clean = |held: &Held| {
+            held.servers.keys().all(|id| has(id))
+                && held.remotes.keys().all(|id| has(id.as_str()))
+                && held.triggers.keys().all(|id| has(id.as_str()))
+        };
         if is_clean(&app.mcp.safe.0.lock()) {
             return Ok(());
         }
         Self::change(app, |held| {
             held.servers.retain(|id, _| has(id));
             held.remotes.retain(|id, _| has(id.as_str()));
+            held.triggers.retain(|id, _| has(id.as_str()));
         })
     }
 }
 
 impl Held {
     fn learn(&self, known: &Known) {
+        for (id, secret) in &self.triggers {
+            known.learn(&format!("{id} secret"), secret);
+        }
         for (id, key) in &self.remotes {
             if let Some((_, value)) = key.header.as_deref().and_then(|line| line.split_once(": ")) {
                 known.learn(&format!("{id} header"), value);

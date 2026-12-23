@@ -214,6 +214,42 @@ mapped name, giving `ui/index.html`; a glob would flatten it. Windows adds a
 separate resource overlay for the split `core/` JavaScript bundle and
 `boite.exe`.
 
+## Which core is packed
+
+`boite.core` in the root `package.json` names the core of every build: `rust`,
+the program of `crates/` ([the Rust core](rust.md)), or `ts`, the one of
+`packages/core`. Going back is writing `ts` there. The scripts ask
+`scripts/ci/core-kind.ts`; `apps/shell/src-tauri/build.rs` and the `core` stage
+of the `Dockerfile` read the same word. The shell and the installers ask nobody:
+they look at what lies beside them, so one shell starts either core.
+
+What this page says of Bun's runtime, the `core` directory, the workers and
+`boite-launch` is about `ts`. With `rust`:
+
+- The sidecar is one program on every system, under the same name,
+  `boite-core`, which makes it a core without another word. `build-core.ts`
+  builds `crates/cli` and puts it where the compiled core would be, and
+  `tauri.bundle.rust.conf.json` takes the workers and the `core` directory out
+  of the packages. The Windows installer removes those of the Boite before it.
+- CI links the Linux programs in the `manylinux_2_28` images, with the runner's
+  Rust, so that they start wherever glibc is 2.28 or newer. A build on your
+  machine starts on a glibc like yours or newer. `androidCore()` links the
+  phone's with the NDK that `ANDROID_NDK_HOME` names, for Android 7 and later.
+- A release counts its journals from 1000 on (`journal_schema` in `latest.json`):
+  1000 and the number of steps in `crates/core/src/store/mod.rs`. A Rust core is
+  offered to every installed Boite, and a TypeScript one never to the data of a
+  Rust one. So going back is for the next build, not for a machine that has the
+  Rust core already.
+- `server-release.json` in a server archive has the number of the host protocol
+  (`host`): agents outlive an update to a release with the same one.
+- `crate-licenses.txt`, among the files of the interface, has the licence of every
+  crate in the program. `apps/shell/scripts/crate-licenses.ts` writes it, and
+  stops the build at a licence that is not in its list.
+- The program carries no publisher's signature on Windows, so each new one pays
+  the inspection at its first start that Bun's signed runtime does not. The
+  process that holds the agents runs from a copy in the data folder, so that an
+  installer can replace the program while they work.
+
 ## Channels
 
 Boite and Boite Nightly are update tracks of the same installed application.

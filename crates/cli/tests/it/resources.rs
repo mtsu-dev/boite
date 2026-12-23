@@ -102,6 +102,25 @@ fn runs(folder: &Folder, name: &str, script: &str) -> String {
     format!("/run sh {}", file.display())
 }
 
+/// It can be over before anybody looks, and no look tells with what code it ended.
+#[tokio::test]
+async fn an_agent_is_written_down_as_it_starts_and_as_it_ends() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    core.open(thread.id).await;
+    let turn = core.prompt(thread.id, "hello").await;
+    let started = core.hear::<trace::Started>(|_| true).await.0;
+    let line = started.command_line.clone().unwrap();
+    assert!(line.starts_with(&started.exe) && line.len() > started.exe.len(), "{started:?}");
+    core.finished(turn.id).await;
+    let ended = core.hear::<trace::Exited>(|it| it.0.pid == started.pid).await.0;
+    assert_eq!((ended.exit_code, ended.started_at), (Some(0), started.started_at), "{ended:?}");
+    let known = core.call::<trace::Get>(trace::GetParams { thread_id: thread.id, limit: None }).await;
+    assert_eq!(known.iter().filter(|it| it.pid == started.pid).count(), 1, "{known:?}");
+    core.stop().await;
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn whoever_watches_an_agent_sees_what_it_starts() {
@@ -154,7 +173,8 @@ async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
         "hog.sh",
         "sleep 4; { head -c 300000000 /dev/zero; while printf x; do sleep 1; done; } | tail -n 1",
     );
-    let turn = core.prompt(thread.id, &line).await;
+    // It has said something by then, so that the note has a place in its answer.
+    let turn = core.prompt(thread.id, &format!("/tool Ready\n{line}")).await;
 
     let stopped = core.hear::<trace::MemoryEvent>(|it| it.what != trace::MemoryNews::Pressure).await;
     let limit = trace::MemoryNews::Killed { reason: trace::Limit::ThreadQuota, limit_bytes: 100 << 20 };

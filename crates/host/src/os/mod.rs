@@ -14,6 +14,8 @@ mod windows;
 #[cfg(windows)]
 pub use windows::*;
 
+pub mod sherpa;
+
 use crate::frame::{Exit, Process};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
@@ -27,6 +29,9 @@ use tokio::{
     io::{AsyncRead, AsyncWrite},
     process::{Child, ChildStderr, Command},
 };
+
+/// Whether to look into a folder, by its path in the one that is watched.
+pub type Enters = Box<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// A child that has just started, with pipes or in a terminal.
 pub struct Started {

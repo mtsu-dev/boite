@@ -1,28 +1,28 @@
 //! A turn on screen: its wave, what it does or did in a few words, and the step somebody points at. One that others
 //! followed is a sign of six marks and its words, until a click opens it.
 
+mod paint;
+
 use crate::{
     app::Order,
-    diff,
-    sheet::{Look, Setter, Sheet, meta, press},
+    sheet::{Setter, Sheet},
     steps::List,
     store::Message,
     team::Team,
-    theme::{Face, RADIUS_LG, TEXT_BODY, Theme, icon},
+    texts::Text,
     tool::{self, About},
-    wave::{self, Bar, End, Kind, SIGN, TURN},
+    wave::{self, Bar, SIGN, TURN},
     work::{self, Course, Source, Work},
 };
 use api::{
     Time, TurnId,
     messages::{MessageState, Part, Role},
-    steps::Deed,
 };
-use egui::{
-    Align2, Color32, Context, CursorIcon, EventFilter, Galley, Id, Key, LayerId, Pos2, Rect, Sense, StrokeKind, Ui,
-    WidgetInfo, lerp, pos2, text::LayoutJob, vec2,
-};
-use std::{sync::Arc, time::Duration};
+use egui::{Context, CursorIcon, EventFilter, Id, Key, Pos2, Rect, Sense, Ui, WidgetInfo, lerp, vec2};
+use paint::left;
+use std::time::Duration;
+
+const WAVE: Text = Text("The work of this turn", "Le travail de ce tour");
 
 /// The widest a wave is.
 const WIDE: f32 = 520.0;
@@ -261,7 +261,7 @@ impl Strip {
         let step = self.pick.and_then(|step| self.abouts.get(step)).map(|about| about.name.clone());
         held.widget_info(|| WidgetInfo {
             current_text_value: step.clone(),
-            ..WidgetInfo::labeled(egui::Role::Slider, true, set.words.wave)
+            ..WidgetInfo::labeled(egui::Role::Slider, true, set.words.say(WAVE))
         });
         if held.hovered() {
             ui.set_cursor_icon(CursorIcon::PointingHand);
@@ -287,152 +287,6 @@ impl Strip {
         }
         pointed
     }
-
-    fn place(&self, at: Pos2) -> Rect {
-        Rect::from_min_size(at, vec2(wave::width(&self.bars), LINE))
-    }
-
-    fn paint(&self, on: &Stage, pointed: Option<usize>, over: bool, unfolded: f32) {
-        let (theme, painter, place) = (on.set.theme, on.ui.painter(), self.place(on.at));
-        let own = match self.open {
-            Open::Steps(Some(from)) => self.work.from.iter().position(|known| *known == Some(from)),
-            Open::Steps(None) | Open::Folded | Open::Wave => None,
-        };
-        let step = pointed.or(self.pick).or(own);
-        if let Some((from, to)) = step.and_then(|step| wave::span(&self.bars, step)) {
-            let across = place.left() + from - 3.0..=place.left() + to + 3.0;
-            painter.rect_filled(Rect::from_x_y_ranges(across, place.y_range().expand(4.0)), 5, theme.active);
-        }
-        let works = self.work.live && !on.turn.waits;
-        let lit = on.set.ctx.animate_bool_with_time(on.id().with("lit"), works || over || pointed.is_some(), LIT);
-        let still = !self.work.live && self.settling(on.set.ctx, on.turn) >= 1.0;
-        let shown = place.with_max_x(place.left() + (place.width() + 2.0) * unfolded);
-        let painter = painter.with_clip_rect(painter.clip_rect().intersect(shown));
-        wave::paint(&painter, theme, place, &self.bars, wave::Look { lit, step, still });
-    }
-
-    /// What it does now, or what it left, and for how long.
-    fn words(&self, set: &Setter, turn: &Turn, width: f32) -> Arc<Galley> {
-        let theme = set.theme;
-        let text = |ink| Theme::text(Face::Text, TEXT_BODY, ink);
-        let mut job = LayoutJob::default();
-        let mut seconds = self.work.seconds;
-        let Some(now) = self.work.now().filter(|_| self.work.live) else {
-            job.append(&self.left, 0.0, text(theme.foreground));
-            job.append(&set.words.lasted(seconds), 12.0, text(theme.suggestion));
-            return set.job(job);
-        };
-        let (step, about) = (&self.work.steps[now], &self.abouts[now]);
-        let thinks = step.kind == Kind::Think;
-        let does = match turn.phase.filter(|_| about.name.is_empty()) {
-            _ if thinks && turn.answers() => set.words.answering,
-            Some(phase) if thinks => phase,
-            _ => set.words.verb(step.kind, about.deed, false),
-        };
-        job.append(does, 0.0, text(theme.foreground));
-        if step.kind == Kind::Wait {
-            seconds = step.seconds;
-        } else if !about.name.is_empty() {
-            let ink = if thinks { theme.suggestion } else { theme.foreground };
-            let name = if about.code { Theme::text(Face::Mono, diff::CODE, ink) } else { text(ink) };
-            // Cut before how long it takes, which stays.
-            let short = set.line(&about.name, name.clone(), width - 220.0);
-            let short: String = short.rows.iter().flat_map(|row| row.glyphs.iter().map(|glyph| glyph.chr)).collect();
-            job.append(&short, 8.0, name);
-        }
-        job.append(&set.words.lasted(seconds), 12.0, text(theme.suggestion));
-        set.job(job)
-    }
-
-    /// The words of the turn, which open it a little more each time and then fold it.
-    fn chip(&self, on: &Stage, at: Pos2, words: Arc<Galley>, whole: bool, orders: &mut Vec<Order>) {
-        let Stage { ui, set, .. } = *on;
-        let (next, name, icon) = match (self.open, whole) {
-            (Open::Folded, false) => (Open::Wave, set.words.unfold, icon::CHEVRON_DOWN),
-            (Open::Folded | Open::Wave, _) => (Open::Steps(None), set.words.steps, icon::CHEVRON_DOWN),
-            (Open::Steps(_), _) => (Open::Folded, set.words.fold, icon::CHEVRON_UP),
-        };
-        let chip = Rect::from_min_size(at, vec2(words.size().x + 40.0, LINE));
-        let pressed =
-            press(ui, on.id().with("chip"), chip, &format!("{}, {name}", words.text()), Look::Bare, set.theme);
-        let chevron = set.icon(icon, 14.0, set.theme.suggestion);
-        let right = chip.right() - 6.0 - chevron.size().x;
-        for (left, galley) in [(at.x + 8.0, words), (right, chevron)] {
-            let top = chip.center().y - galley.size().y / 2.0;
-            ui.painter().galley(pos2(left, top), galley, Color32::PLACEHOLDER);
-        }
-        if pressed.clicked() {
-            orders.push(Order::Unfold(on.turn.id, next));
-        }
-        pressed.on_hover_text(name);
-    }
-
-    /// The card of the step somebody points at, over what is below.
-    fn peek(&mut self, on: &Stage, step: usize) {
-        let Stage { set, at, width, .. } = *on;
-        if self.card.as_ref().is_none_or(|(known, _)| *known != step) {
-            self.card = Some((step, self.moment(set, step, width.min(460.0))));
-        }
-        let Some((_, card)) = &self.card else { return };
-        let (from, to) = wave::span(&self.bars, step).unwrap_or_default();
-        let left = ((from + to - card.size.x) / 2.0).clamp(0.0, (width - card.size.x).max(0.0)).round();
-        let rect = Rect::from_min_size(at + vec2(left, 0.0), card.size);
-        let painter = set.ctx.layer_painter(LayerId::new(egui::Order::Tooltip, Id::unique("moment")));
-        painter.add(set.theme.shadow().as_shape(rect, RADIUS_LG));
-        painter.rect(rect, RADIUS_LG, set.theme.surface_2, Theme::hairline(set.theme.edge), StrokeKind::Inside);
-        card.paint(&painter, rect.min);
-    }
-
-    fn moment(&self, set: &Setter, index: usize, most: f32) -> Sheet {
-        let (theme, step, about) = (set.theme, &self.work.steps[index], &self.abouts[index]);
-        let cut = step.end == End::Failed && self.work.from[index].is_none();
-        let verb = if cut { set.words.stopped } else { set.words.verb(step.kind, about.deed, step.end != End::Open) };
-        let ink = if about.code { theme.suggestion } else { theme.foreground };
-        let verb = set.line(verb, Theme::text(Face::Text, TEXT_BODY, ink), most);
-        let right = match about.changed {
-            (0, 0) => meta(set, set.words.since(step.start), theme.suggestion),
-            changed => diff::tally(set, changed),
-        };
-        let mut head = verb.size().x + right.size().x + 50.0;
-        let mut card = Sheet::default();
-        if about.code {
-            let mono = Theme::text(Face::Mono, diff::CODE, theme.foreground);
-            let name = set.line(&about.name, mono, most - head - 10.0);
-            head += name.size().x + 10.0;
-            card.mark(Align2::LEFT_CENTER, pos2(23.0 + verb.size().x, 21.0), name);
-        }
-        card.mark(Align2::LEFT_CENTER, pos2(13.0, 21.0), verb);
-
-        let said = if about.code { &about.detail } else { &about.name };
-        if !said.is_empty() {
-            let said = set.text(said, Theme::text(Face::Text, TEXT_BODY, theme.muted), most - 26.0);
-            card.text(pos2(13.0, 38.0), said);
-        }
-        card.size.x = head.max(card.size.x + 13.0).clamp(240.0, most);
-        card.mark(Align2::RIGHT_CENTER, pos2(card.size.x - 13.0, 21.0), right);
-        card.size.y = (card.size.y + 10.0).max(42.0);
-        card
-    }
-}
-
-/// What a turn left: the files it changed, else those it read, else how many commands it ran.
-fn left(set: &Setter, work: &Work, abouts: &[About]) -> String {
-    let of =
-        |kind: Kind| work.steps.iter().zip(abouts).filter(move |(step, _)| step.kind == kind).map(|(_, about)| about);
-    let files = |kind: Kind| {
-        let mut names: Vec<_> =
-            of(kind).filter(|about| about.deed != Some(Deed::Search)).map(|about| &*about.name).collect();
-        names.sort_unstable();
-        names.dedup();
-        names.len()
-    };
-    let counts = [
-        (Deed::Edit, files(Kind::Edit)),
-        (Deed::Read, files(Kind::Read)),
-        (Deed::Command, of(Kind::Run).filter(|about| about.code).count()),
-    ];
-    let left = counts.into_iter().find(|(_, count)| *count > 0);
-    left.map_or_else(|| set.words.verb(Kind::Think, None, true).into(), |(deed, count)| set.words.deeds(deed, count))
 }
 
 /// Fast at first, then slower: how everything here comes to its place.

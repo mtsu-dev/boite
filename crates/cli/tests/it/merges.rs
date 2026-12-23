@@ -2,7 +2,8 @@
 
 use crate::{
     core::{Core, Folder, write},
-    mochis::{born, count, routine, snapshot},
+    mochis::{born, count, routine, snapshot, until},
+    mochis_triggers::{made, send},
     team::alone,
 };
 use api::{
@@ -12,7 +13,7 @@ use api::{
     mochis::{Changed, Configure, Entrust, GetBrain, GetConfig, Profile, PutOnDesk, Save, Snapshot, Standing},
     notebooks::{ListItems, Recall, Write},
     questions::Ask,
-    turns::Finished,
+    triggers::Outcome,
 };
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
@@ -69,6 +70,12 @@ fn life(shown: &Snapshot, id: MochiId) -> Value {
         own(shown, id).own,
         theirs(json!(shown.routines)),
         theirs(json!(shown.entrusted)),
+        shown
+            .triggers
+            .iter()
+            .filter(|one| one.own.agent_id == id)
+            .map(|one| json!([one.id, one.own]))
+            .collect::<Vec<_>>(),
         theirs(json!(shown.watches)).iter().map(|watch| watch["threadId"].clone()).collect::<Vec<_>>(),
         shown
             .account_grants
@@ -103,12 +110,15 @@ async fn mochis_become_one_that_does_what_they_did_and_come_back_as_they_were() 
     let (seen, given) = (core.thread(&folder).await, core.thread(&folder).await);
     core.ask::<PutOnDesk>(json!({ "agentId": ops, "watchThreadId": seen.id, "watched": true })).await;
     core.ask::<Entrust>(json!({ "agentId": docs, "threadId": given.id, "objective": "Keep it tidy" })).await;
+    let hook = made(&core, docs, json!({ "kind": "webhook" }), json!({})).await;
+    let secret = format!("X-Boite-Secret: {}", hook.secret.unwrap());
     let before = snapshot(&core).await;
 
     let plan = planned(&core, &[ops, docs]).await;
     let names: Vec<_> = plan.notebooks.iter().map(|notebook| notebook.name.as_str()).collect();
     assert_eq!(names, ["ops", "docs", "ops-deploy", "docs-deploy"]);
-    assert_eq!((plan.routines, plan.threads, plan.budget_usd, plan.problems.len()), (3, 2, Some(5.0), 0), "{plan:?}");
+    assert_eq!((plan.routines, plan.triggers, plan.threads), (3, 1, 2), "{plan:?}");
+    assert_eq!((plan.budget_usd, plan.problems.len()), (Some(5.0), 0), "{plan:?}");
 
     let merged = merge(&core, &[ops, docs], "Atelier").await;
     assert_eq!(merge(&core, &[ops, docs], "Atelier").await, merged, "a request makes one");
@@ -149,12 +159,18 @@ async fn mochis_become_one_that_does_what_they_did_and_come_back_as_they_were() 
     let found = core.ask::<Recall>(json!({ "agentId": id, "query": "Watch the printer" })).await;
     assert!(found.hits.iter().any(|hit| hit.r#where == was.to_string()), "it recalls their conversations: {found:?}");
 
-    core.subscribe(merged.thread_id).await;
-    if !core.messages(merged.thread_id).await.iter().any(|message| json!(message)["state"] == "complete") {
-        core.hear::<Finished>(|ended| ended.0.thread_id == merged.thread_id).await;
-    }
-    let status = |shown: Snapshot| shown.status.into_iter().find(|status| status.agent_id == id).unwrap();
-    let origins = status(snapshot(&core).await).merged.unwrap();
+    assert_eq!(
+        send(&core, &hook.trigger, &[&secret], "{}").0,
+        202,
+        "what woke one of them wakes it, by the same address"
+    );
+    let status = |shown: &Snapshot| shown.status.iter().find(|status| status.agent_id == id).unwrap().clone();
+    let is_free = |shown: &Snapshot| {
+        let trigger = shown.triggers.iter().find(|one| one.id == hook.trigger.id).unwrap();
+        assert_eq!(trigger.own.agent_id, id);
+        trigger.last_outcome == Some(Outcome::Fired) && status(shown).merged.unwrap().undo.is_none()
+    };
+    let origins = status(&until(&mut core, is_free).await).merged.unwrap();
     assert_eq!(origins.from.iter().map(|old| old.agent_id).collect::<Vec<_>>(), [ops, docs]);
 
     core.ask::<Undo>(json!({ "agentId": id, "requestId": "undo-atelier" })).await;

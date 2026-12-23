@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { RUST_CORE } from './core-kind.ts';
 import { debEntry, expectedMachine, modeString, parseReadelf, squashEntry, staticProblems } from './linux-package-launcher.ts';
 
 const script = resolve(import.meta.dir, 'linux-package-launcher.ts');
@@ -98,7 +99,7 @@ test.skipIf(!tools)('readelf passes the built launcher only, not a shared librar
   expect(staticProblems(readelf(files.foreign), own).some(problem => problem.startsWith('built for '))).toBe(true);
 });
 
-test.skipIf(!tools)('a package passes with the built launcher at 0755, and fails on any other file or mode', () => {
+test.skipIf(!tools || RUST_CORE)('a package passes with the built launcher at 0755, and fails on any other file or mode', () => {
   const deb = (name: string, file: string, mode: number) => {
     const root = join(dir, `deb-${name}`);
     mkdirSync(join(root, 'DEBIAN'), { recursive: true });
@@ -157,7 +158,7 @@ test.skipIf(!tools)('a package passes with the built launcher at 0755, and fails
   }
 }, 60_000);
 
-test.skipIf(!tools)('an installed or extracted tree refuses any mode but 0755, special bits included', () => {
+test.skipIf(!tools || RUST_CORE)('an installed or extracted tree refuses any mode but 0755, special bits included', () => {
   const tree = (mode: number, file = files.launcher) => {
     const root = join(dir, `tree-${mode.toString(8)}-${file === files.launcher ? 'built' : 'other'}`);
     mkdirSync(join(root, 'usr', 'bin'), { recursive: true });
@@ -174,7 +175,7 @@ test.skipIf(!tools)('an installed or extracted tree refuses any mode but 0755, s
   expect(tree(0o755, files.other).stderr.toString()).toContain("not the built launcher's");
 });
 
-test.skipIf(!squashTools)('an AppImage is read in its squashfs, which unsquashfs must be there to read', () => {
+test.skipIf(!squashTools || RUST_CORE)('an AppImage is read in its squashfs, which unsquashfs must be there to read', () => {
   // An AppImage is a runtime that answers --appimage-offset, then a squashfs at that offset.
   const image = (name: string, mode: number) => {
     const root = join(dir, `squash-${name}`);
@@ -209,4 +210,14 @@ test.skipIf(!squashTools)('an AppImage is read in its squashfs, which unsquashfs
   const missing = cli(['appimage', ...image('missing', 0o755)], { PATH: bin });
   expect(missing.exitCode).toBe(1);
   expect(missing.stderr.toString()).toContain('unsquashfs is missing (squashfs-tools)');
+});
+
+test.skipIf(!tools || !RUST_CORE)('a package of the Rust core holds no launcher', () => {
+  const root = join(dir, 'tree-rust');
+  mkdirSync(join(root, 'usr', 'bin'), { recursive: true });
+  expect(cli(['root', root, files.launcher]).exitCode).toBe(0);
+  copyFileSync(files.launcher, join(root, 'usr', 'bin', 'boite-launch'));
+  const refused = cli(['root', root, files.launcher]);
+  expect(refused.exitCode).toBe(1);
+  expect(refused.stdout.toString()).toContain('which the Rust core does not use');
 });

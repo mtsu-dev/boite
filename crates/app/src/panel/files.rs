@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     app::{Order, View},
+    texts::{MADE_HERE, Text},
     theme::icon,
 };
 use api::{
@@ -15,6 +16,11 @@ use api::{
 };
 use egui::{Rect, Ui, UiBuilder, vec2};
 use std::collections::BTreeMap;
+
+const THIS_FOLDER: Text = Text("Files of the working folder", "Fichiers du répertoire de travail");
+const FILTER_FILES: Text = Text("Filter the loaded lines", "Filtrer les lignes chargées");
+const EMPTY_FOLDER: Text =
+    Text("The folder of this conversation is empty", "Le dossier de cette conversation est vide");
 
 #[derive(Default)]
 pub struct Files {
@@ -46,7 +52,9 @@ impl Files {
 
     fn folder(&self, rows: &mut Rows, path: &str, depth: usize) {
         let entries = match self.folders.get(path) {
-            Some(Ok(entries)) if entries.is_empty() && depth == 0 => return rows.none(rows.set.words.empty_folder()),
+            Some(Ok(entries)) if entries.is_empty() && depth == 0 => {
+                return rows.none(rows.set.words.say(EMPTY_FOLDER));
+            }
             Some(Ok(entries)) => entries,
             Some(Err(problem)) => return rows.none(problem),
             None => return rows.wait(),
@@ -100,15 +108,15 @@ impl Pane for Files {
         let (head, list) = ui.max_rect().split_top_bottom_at_y(ui.max_rect().top() + 48.0);
         let place = Rect::from_center_size(head.center(), head.size() - vec2(20.0, 14.0));
         let before = self.sought.clone();
-        page::field(ui, view.set, place, (icon::SEARCH, words.filter_files()), &mut self.sought);
+        page::field(ui, view.set, place, (icon::SEARCH, words.say(FILTER_FILES)), &mut self.sought);
         self.revision += u64::from(before != self.sought);
         let mut page = std::mem::take(&mut self.page);
         ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
             page.show(ui, view, self.revision, orders, |rows| {
-                if !self.changed.is_empty() && rows.section(words.made_here(), self.changed.len()) {
+                if !self.changed.is_empty() && rows.section(words.say(MADE_HERE), self.changed.len()) {
                     self.changed.iter().for_each(|change| rows.row(changed(view, change, open(&change.path))));
                 }
-                if rows.section(words.this_folder(), 0) {
+                if rows.section(words.say(THIS_FOLDER), 0) {
                     self.folder(rows, "", 0);
                 }
             });

@@ -8,9 +8,9 @@ use crate::{
         Household, Mochi, alone, decisions,
         desk::{self, Place},
         facts::{self, Asked},
-        household, pictures,
+        household, mail, pictures,
         profile::{self, BUDGET},
-        put_household, remote, routines, tidy,
+        put_household, remote, routines, tidy, triggers,
         words::{line, short, start},
     },
     store::{Db, Tx},
@@ -148,8 +148,22 @@ pub fn gather(tx: &mut Tx, id: MochiId, name: &str, brain: PathBuf, olds: &[Old]
         desk: vec![],
         entrusted: vec![],
         remotes: remotes(tx, id, olds)?,
+        triggers: vec![],
+        mailboxes: vec![],
         undone: false,
     };
+    for old in olds {
+        let (owner, is_on) = (old.mochi.profile.id, old.mochi.profile.own.status == Standing::Active);
+        for mailbox in mail::of(tx, owner)? {
+            record.mailboxes.push((mailbox.id, owner));
+            mail::give(tx, mailbox, id)?;
+        }
+        for trigger in triggers::of(tx, owner)? {
+            let enabled = trigger.own.enabled;
+            record.triggers.push((trigger.id, owner, enabled));
+            triggers::give(tx, trigger, id, enabled && is_on)?;
+        }
+    }
     for old in &ids {
         let given = desk::places(tx, *old)?.into_iter().filter(|place| place.objective.is_some());
         record.entrusted.extend(given.map(|place| (place.thread, *old)));

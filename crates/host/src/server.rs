@@ -203,7 +203,8 @@ impl Host {
 
     fn spawn(&mut self, id: ChildId, spec: &Spec) -> Result<u32> {
         ensure!(!self.stopping, "Boite is closing");
-        let mut command = Command::new(&spec.program);
+        let own = if spec.program.is_empty() { env::current_exe()? } else { spec.program.clone().into() };
+        let mut command = Command::new(own);
         command.args(&spec.args);
         if !spec.cwd.is_empty() {
             command.current_dir(&spec.cwd);

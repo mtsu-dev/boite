@@ -218,7 +218,7 @@ fn named(view: &View, written: &str, queued: bool) -> Vec<Choice> {
     });
     let own = commands::own(view, queued).into_iter().map(|own| Choice {
         name: own.name.into(),
-        takes: words.say(own.takes).into(),
+        takes: own.takes.map(|takes| words.say(takes).into()).unwrap_or_default(),
         about: words.say(own.about).into(),
         does: own.does,
         part: Some(words.whose(true)),

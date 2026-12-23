@@ -1143,7 +1143,9 @@ Bun's baseline runtime, with `core/main.js` and split chunks in the adjacent
 `boite-core.exe`; a bench that times the compiled core on Windows needs
 `bun run build:core:exe` first. Other platforms use the compiled core. Windows verifies the
 runtime archive's SHA-256 and executable signature and caches it under
-`node_modules/.cache` for the running Bun version.
+`node_modules/.cache` for the running Bun version. The
+[Rust core](releasing.md#which-core-is-packed) is one program on every system,
+with none of the files below but the shims.
 
 The JavaScript build minifies identifiers as well as whitespace and syntax;
 function names in its stacks can differ from the source. The compiled sidecar

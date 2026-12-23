@@ -32,7 +32,7 @@ use file::{File, Kind, Profile};
 pub use find::behind;
 use find::{Found, Places, Program, Search, Unsure, Versions};
 use installs::Release;
-pub use installs::{Shelf, bring};
+pub use installs::{Shelf, bring, names, unpack};
 use parking_lot::Mutex;
 use providers::Listing;
 use serde_json::{Map, Value, json};

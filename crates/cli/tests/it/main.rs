@@ -1,5 +1,9 @@
 //! The whole program at work: a core in a folder of its own, its host, the agent that repeats what it is told, and a
 //! client. A test here says what a person would see.
+#![cfg_attr(
+    not(target_os = "linux"),
+    allow(unused_imports, dead_code, reason = "a test that only runs on Linux leaves the names it uses behind")
+)]
 
 mod accounts;
 #[cfg(unix)]
@@ -12,6 +16,7 @@ mod browser;
 #[cfg(unix)]
 mod builtins;
 mod claude;
+#[cfg(unix)]
 mod codex;
 mod commands;
 mod conversations;
@@ -48,11 +53,15 @@ mod mochis_held;
 #[cfg(unix)]
 mod mochis_passes;
 #[cfg(unix)]
+mod mochis_triggers;
+#[cfg(unix)]
 mod moves;
+#[cfg(unix)]
 mod moves_mochis;
 #[cfg(unix)]
 mod muse;
 mod outside;
+#[cfg(unix)]
 mod policy;
 #[cfg(unix)]
 mod presence;
@@ -65,6 +74,7 @@ mod restarts;
 mod search;
 mod secrets;
 mod settings;
+mod ship;
 mod small;
 mod speech;
 mod stage;

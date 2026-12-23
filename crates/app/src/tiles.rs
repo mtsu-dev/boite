@@ -10,6 +10,7 @@ use crate::{
     sheet::{Look, Setter, Sheet, meta},
     store::Conversation,
     strip::Open,
+    texts::Text,
     theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
     tool,
     work::Source,
@@ -23,6 +24,7 @@ use api::{
 };
 use egui::{Align2, Color32, Rect, pos2, text::LayoutJob, vec2};
 
+const CHANGES: Text = Text("Show what changed", "Voir ce qui a changé");
 const HEIGHT: f32 = 104.0;
 const GAP: f32 = 8.0;
 /// Below this width the files have a row of their own, and the others go two by two.
@@ -150,7 +152,7 @@ fn lay(set: &Setter, tile: &Tile, place: Rect, turn: TurnId, sheet: &mut Sheet) 
             return;
         }
         Tile::Files(files) => {
-            ground(set.words.changes, Order::Panel(Wish::Show(Surface::Changes)));
+            ground(set.words.say(CHANGES), Order::Panel(Wish::Show(Surface::Changes)));
             let shown = if files.len() > NAMED { NAMED - 1 } else { files.len() };
             for (row, (path, changed)) in files[..shown].iter().enumerate() {
                 let middle = first + row as f32 * 20.5;
@@ -170,7 +172,9 @@ fn lay(set: &Setter, tile: &Tile, place: Rect, turn: TurnId, sheet: &mut Sheet) 
         Tile::Command(from, parts) => {
             let about = tool::about(set.words, parts, from.1);
             ground(&about.name, Order::Unfold(turn, Open::Steps(Some(*from))));
-            let Part::Tool(call) = &parts[from.1] else { return };
+            let Part::Tool(call) = &parts[from.1] else {
+                return;
+            };
             let failed = matches!(call.status, ToolStatus::Error | ToolStatus::Denied);
             let sign = if failed { (icon::CLOSE, theme.danger) } else { (icon::CHECK, theme.success) };
             let took = call.started_at.zip(call.finished_at).map(|(from, to)| (to.0 - from.0) as f32 / 1000.0);

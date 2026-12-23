@@ -30,6 +30,7 @@ impl Old {
             brain,
             grants: self.setting::<Vec<Grant>>("agents:account-grants")?,
             remotes: self.remotes(id)?,
+            triggers: self.triggers(id)?,
         }))
     }
 }

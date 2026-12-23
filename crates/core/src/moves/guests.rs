@@ -156,7 +156,10 @@ async fn prepare(app: &'static App, id: &str, from: &Member, offer: Offer) -> Re
         gate(tx)?;
         hold(tx, id)?;
         let project = tx.get::<Project>(offer.project_id.parse().map_err(Error::Refused)?)?;
-        Ok((project, runs_on(tx, app, &offer.agent)?))
+        let Some(thread) = runs_on(tx, app, &offer.agent)? else {
+            refuse!("No agent is signed in on {}", group::own_name());
+        };
+        Ok((project, thread))
     })?;
     let (identity, head) = work::identity(project.path.as_ref()).await?;
     if !offer.identity.is(&identity) || offer.workspace.is_some() != head.is_some() || project.kind.is_some() {
@@ -217,16 +220,14 @@ fn notice(machine: &str, from: &Link, project: &Project, cwd: &str) -> Notice {
 }
 
 /// A blank conversation with the same agent if it is signed in here, or else with one that is.
-pub fn runs_on(db: &Db, app: &App, asked: &Agent) -> Result<Thread> {
+pub fn runs_on(db: &Db, app: &App, asked: &Agent) -> Result<Option<Thread>> {
     let accounts = db.rows::<Account>("ORDER BY rowid", [])?;
     let known = app.providers.available();
     let signed_in = |id: &str| accounts::first_choice(accounts.iter().filter(|account| account.provider_id == id));
     let same = known.iter().find(|provider| provider.id == asked.provider_id);
     let other = || known.iter().filter_map(|provider| Some((provider, signed_in(&provider.id)?))).next();
     let found = same.and_then(|provider| Some((provider, signed_in(&provider.id)?))).or_else(other);
-    let Some((provider, account)) = found else {
-        refuse!("No agent is signed in on {}", group::own_name());
-    };
+    let Some((provider, account)) = found else { return Ok(None) };
     let mut thread = threads::blank(Time::now(), account, String::new());
     let offered = models::offered(db, provider, account.id)?;
     let is_offered = |model: &String| offered.as_ref().is_none_or(|all| all.iter().any(|it| it.id == *model));
@@ -235,7 +236,7 @@ pub fn runs_on(db: &Db, app: &App, asked: &Agent) -> Result<Thread> {
     {
         (thread.model, thread.effort, thread.speed) = (Some(model), asked.effort.clone(), asked.speed.clone());
     }
-    Ok(thread)
+    Ok(Some(thread))
 }
 
 /// Shows a conversation to everybody, or refuses to. From then on it lives here.

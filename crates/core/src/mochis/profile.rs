@@ -5,7 +5,7 @@ use super::{
     allowed::{allows, enforce, is_granted},
     builtin,
     facts::{self, Asked},
-    household, pass, pictures, put_household, routines, settings, tidy, wakes,
+    household, pass, pictures, put_household, routines, settings, tidy, triggers, wakes,
     words::text,
 };
 use crate::{
@@ -258,6 +258,7 @@ pub fn rewrite(tx: &mut Tx, mut mochi: Mochi, own: Draft, config: Option<Config>
     if is_other {
         enforce(tx, &mochi)?;
     }
+    tx.then(triggers::files::follow);
     let (own, thread_id) = (&mochi.profile.own, mochi.thread());
     let Some(thread) = tx.find::<Thread>(thread_id)? else { return Ok(mochi.profile) };
     if own.status != Standing::Active {

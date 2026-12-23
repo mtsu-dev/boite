@@ -5,7 +5,7 @@ use crate::{
     decision,
     sheet::{Look, Setter, Sheet, meta},
     store::Request,
-    texts::Text,
+    texts::{ALLOW_ONCE, ALWAYS_ALLOW, DENY, OPEN, SKIP, Text},
     theme::{Face, RADIUS_LG, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
     tool,
     words::Words,
@@ -18,7 +18,11 @@ use api::{
     threads::Thread,
     windows::{Answer, Ask, CaptureKind, Consent, ConsentParams},
 };
-use egui::{Align2, Color32, CornerRadius, Rect, Vec2, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Key, Modifiers, Rect, Vec2, pos2, vec2};
+
+const ALLOW_WHAT: Text = Text("Allow or deny: {}", "Autoriser ou refuser : {}");
+const ANSWER_WHAT: Text = Text("Answer: {}", "Répondre : {}");
+const WAITING_APPROVAL: Text = Text("Waiting for approval", "En attente d'approbation");
 
 /// The call an agent waits to make, in a line.
 pub fn call(asked: &Permission) -> String {
@@ -28,24 +32,58 @@ pub fn call(asked: &Permission) -> String {
 /// What a person is asked, in a line.
 pub fn about(words: &Words, asked: &Request) -> String {
     match asked {
-        Request::Question(asked) => words.answer_what(&asked.text),
-        Request::Permission(asked) => words.allow_what(&call(asked)),
-        Request::Window(_, asked) => words.allow_what(&asked.process),
+        Request::Question(asked) => words.fill(ANSWER_WHAT, &asked.text),
+        Request::Permission(asked) => words.fill(ALLOW_WHAT, call(asked)),
+        Request::Window(_, asked) => words.fill(ALLOW_WHAT, &asked.process),
     }
 }
 
 /// The call an agent waits to make, and the answers to it.
 pub fn permission(set: &Setter, asked: &Permission, width: f32) -> Sheet {
     let title = decision::title(set.words, asked);
-    let answer = |decision, always| {
-        Order::tell::<permissions::Answer>(permissions::AnswerParams { request_id: asked.id, decision, always })
-    };
-    let answers = [
-        (set.words.allow_once, Look::Primary, answer(Decision::Allow, false)),
-        (set.words.always_allow, Look::Outline, answer(Decision::Allow, true)),
-        (set.words.deny, Look::Outline, answer(Decision::Deny, false)),
-    ];
+    let answers = Verdict::all(asked).map(|(name, look, order)| (set.words.say(name), look, order));
     card(set, (icon::TERMINAL, &title, &call(asked)), answers, width)
+}
+
+/// What a person can answer to a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Once,
+    /// The same call is made without asking for the rest of the conversation.
+    Always,
+    Deny,
+}
+
+impl Verdict {
+    /// What a key says while nothing is written. A command run as root is allowed on its card only, which shows all of
+    /// it.
+    pub fn typed(asked: &Permission, key: Key, held: Modifiers) -> Option<Self> {
+        let verdict = match (key, held) {
+            (Key::Enter, Modifiers::NONE) => Self::Once,
+            (Key::Enter, Modifiers::SHIFT) => Self::Always,
+            (Key::Escape, Modifiers::NONE) => Self::Deny,
+            _ => return None,
+        };
+        (verdict == Self::Deny || !decision::is_root(asked)).then_some(verdict)
+    }
+
+    /// What there is to press. The core refuses to allow for good what runs as root.
+    pub fn all(asked: &Permission) -> impl Iterator<Item = (Text, Look, Order)> {
+        let all = [
+            (Self::Once, ALLOW_ONCE, Look::Primary),
+            (Self::Always, ALWAYS_ALLOW, Look::Outline),
+            (Self::Deny, DENY, Look::Outline),
+        ];
+        let suits = |verdict| verdict != Self::Always || !decision::is_root(asked);
+        let all = all.into_iter().filter(move |(verdict, ..)| suits(*verdict));
+        all.map(|(verdict, name, look)| (name, look, verdict.on(asked)))
+    }
+
+    pub fn on(self, asked: &Permission) -> Order {
+        let decision = if self == Self::Deny { Decision::Deny } else { Decision::Allow };
+        let always = self == Self::Always;
+        Order::tell::<permissions::Answer>(permissions::AnswerParams { request_id: asked.id, decision, always })
+    }
 }
 
 /// A program that an agent waits to look at, and the answers to it.
@@ -110,7 +148,7 @@ fn card<'a>(
     let tile = Rect::from_min_size(pos2(13.0, 8.0), Vec2::splat(26.0));
     sheet.fill(tile, RADIUS_SM, theme.live_soft, Color32::TRANSPARENT);
     sheet.mark(Align2::CENTER_CENTER, tile.center(), set.icon(sign, 15.0, theme.live));
-    let state = meta(set, set.words.waiting_approval, theme.muted);
+    let state = meta(set, set.words.say(WAITING_APPROVAL), theme.muted);
     let dot = pos2(width - 13.0 - state.size().x - 9.0, 20.5);
     sheet.fill(Rect::from_center_size(dot, Vec2::splat(6.0)), 3, theme.live, Color32::TRANSPARENT);
     sheet.mark(Align2::RIGHT_CENTER, pos2(width - 13.0, 20.5), state);
@@ -141,7 +179,7 @@ pub fn question(set: &Setter, asked: &Question, of: Option<&Thread>, picked: &[S
         let by = Theme::text(Face::Text, TEXT_META, theme.muted);
         let by = set.line(set.words.fill(ASKED_BY, &of.title), by, width - 160.0);
         sheet.text(pos2(38.0, 20.0 - by.size().y / 2.0), by);
-        sheet.button(set, width - 8.0, 20.0, set.words.open, Look::Bare, Order::Show(Shown::Thread(of.id)));
+        sheet.button(set, width - 8.0, 20.0, set.words.say(OPEN), Look::Bare, Order::Show(Shown::Thread(of.id)));
     }
     let dot = Rect::from_center_size(pos2(22.0, top + 26.0), Vec2::splat(6.0));
     sheet.fill(dot, 3, theme.live, Color32::TRANSPARENT);
@@ -175,8 +213,37 @@ pub fn question(set: &Setter, asked: &Question, of: Option<&Thread>, picked: &[S
         top = row.bottom();
     }
     let skip = Order::tell::<Skip>(SkipParams { thread_id: asked.thread_id, question_id: asked.id });
-    sheet.button(set, width - 14.0, top + 29.0, set.words.skip, Look::Outline, skip);
+    sheet.button(set, width - 14.0, top + 29.0, set.words.say(SKIP), Look::Outline, skip);
     let line = Rect::from_min_size(pos2(14.0, top + 60.0), vec2(width - 28.0, 1.0));
     sheet.fill(line, 0, theme.border, Color32::TRANSPARENT);
     sheet
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::{RequestId, Time, TurnId};
+
+    #[test]
+    fn a_key_answers_the_call_that_waits() {
+        let asked = |tool: &str| Permission {
+            id: RequestId::new(),
+            thread_id: ThreadId::new(),
+            turn_id: TurnId::new(),
+            tool_name: tool.into(),
+            input: serde_json::Value::Null,
+            description: None,
+            created_at: Time(0),
+        };
+        let bash = asked("Bash");
+        assert_eq!(Verdict::typed(&bash, Key::Enter, Modifiers::NONE), Some(Verdict::Once));
+        assert_eq!(Verdict::typed(&bash, Key::Enter, Modifiers::SHIFT), Some(Verdict::Always));
+        assert_eq!(Verdict::typed(&bash, Key::Escape, Modifiers::NONE), Some(Verdict::Deny));
+        assert_eq!(Verdict::typed(&bash, Key::Enter, Modifiers::ALT), None);
+        // Its card alone shows the whole of it.
+        let root = asked("RootCommand");
+        assert_eq!(Verdict::typed(&root, Key::Enter, Modifiers::NONE), None);
+        assert_eq!(Verdict::typed(&root, Key::Escape, Modifiers::NONE), Some(Verdict::Deny));
+        assert_eq!((Verdict::all(&bash).count(), Verdict::all(&root).count()), (3, 2));
+    }
 }

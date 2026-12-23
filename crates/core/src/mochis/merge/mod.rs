@@ -21,7 +21,7 @@ pub use undo::{names, origins};
 use super::{
     Mochi, away, desk,
     folder::{self, ARCHIVE},
-    remote, routines,
+    mail, remote, routines, triggers,
 };
 use crate::{
     App, disk,
@@ -32,7 +32,7 @@ use crate::{
     store::{Db, Document, Tx, View},
 };
 use api::{
-    MochiId, RemoteId, ThreadId, Time,
+    MailboxId, MochiId, RemoteId, ThreadId, Time, TriggerId,
     merges::{
         Candidate, Excess, Merge, MergeParams, Merged, Plan, Preview, PreviewParams, Previewed, Undo, WorkFolders,
     },
@@ -84,6 +84,9 @@ struct Record {
     entrusted: Vec<(ThreadId, MochiId)>,
     /// Its name before: two may have had the same.
     remotes: Vec<(RemoteId, MochiId, String)>,
+    /// Whether each was on.
+    triggers: Vec<(TriggerId, MochiId, bool)>,
+    mailboxes: Vec<(MailboxId, MochiId)>,
     undone: bool,
 }
 
@@ -170,10 +173,13 @@ fn plan(db: &Db, olds: &[Old], layout: &Layout) -> Result<Plan> {
     let ids: Vec<_> = olds.iter().map(|old| old.mochi.profile.id).collect();
     let routines = layout.routines.iter().filter(|routine| !routines::is_spent(&routine.now)).count();
     let checks = layout.routines.iter().filter(|routine| has_check(&routine.now)).count();
-    let (mut threads, mut remotes, mut problems) = (HashSet::new(), 0, vec![]);
+    let (mut threads, mut problems) = (HashSet::new(), vec![]);
+    let (mut remotes, mut events, mut mailboxes) = (0, 0, 0);
     for id in &ids {
         threads.extend(desk::places(db, *id)?.into_iter().map(|place| place.thread));
         remotes += remote::of(db, *id)?.len();
+        events += triggers::of(db, *id)?.len();
+        mailboxes += mail::of(db, *id)?.len();
     }
     let rights = gather::rights(olds).unwrap_or_default();
     for (list, lines) in [("alone", rights.alone), ("ask", rights.ask), ("never", rights.never)] {
@@ -189,6 +195,8 @@ fn plan(db: &Db, olds: &[Old], layout: &Layout) -> Result<Plan> {
     check(layout.notebooks.len(), super::notebooks::MOST, |count, max| Excess::Notebooks { count, max });
     check(layout.skills, SKILLS, |count, max| Excess::Skills { count, max });
     check(routines, routines::MOST, |count, max| Excess::Routines { count, max });
+    check(events, triggers::MOST, |count, max| Excess::Triggers { count, max });
+    check(mailboxes, mail::MOST, |count, max| Excess::Mailboxes { count, max });
     check(remotes, remote::MOST, |count, max| Excess::Remote { count, max });
     check(layout.long(), rules::LONGEST, |characters, max| Excess::Rules { characters, max });
     let work: Vec<_> = olds.iter().filter_map(|old| old.work.as_ref()).collect();
@@ -203,7 +211,7 @@ fn plan(db: &Db, olds: &[Old], layout: &Layout) -> Result<Plan> {
         notebooks: layout.notebooks.clone(),
         projects: 0,
         routines,
-        triggers: 0,
+        triggers: events,
         threads: threads.len(),
         connectors: mcp::linked(db, &ids)?,
         budget_usd: gather::budget(olds),

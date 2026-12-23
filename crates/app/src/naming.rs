@@ -4,11 +4,12 @@ use crate::{
     app::Order,
     mochis::head,
     sheet::Setter,
+    store::News,
     theme::{RADIUS_SM, Theme},
 };
 use api::{
     MochiId, ProjectId, ThreadId,
-    projects::{Rename, RenameParams},
+    projects::{AddCategory, AddCategoryParams, Rename, RenameCategory, RenameCategoryParams, RenameParams},
     threads::{Update, UpdateParams},
 };
 use egui::{
@@ -17,11 +18,15 @@ use egui::{
 use serde_json::json;
 
 /// What is named, by where its name is written.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Named {
     Row(ThreadId),
     Title(ThreadId),
     Project(ProjectId),
+    /// By what the core calls it.
+    Category(String),
+    /// One that is made to put this project in.
+    NewCategory(ProjectId),
     /// A mochi over its conversation, as it was read.
     Mochi(MochiId, u64),
 }
@@ -65,13 +70,17 @@ impl Naming {
 }
 
 impl Named {
-    fn called(self, name: String) -> Order {
+    fn called(&self, name: String) -> Order {
         match self {
-            Self::Row(thread_id) | Self::Title(thread_id) => {
+            &Self::Row(thread_id) | &Self::Title(thread_id) => {
                 Order::tell::<Update>(UpdateParams { title: Some(name), ..same(thread_id) })
             }
-            Self::Project(project_id) => Order::tell::<Rename>(RenameParams { project_id, name }),
-            Self::Mochi(id, revision) => head::change(id, revision, json!({ "name": name })),
+            &Self::Project(project_id) => Order::tell::<Rename>(RenameParams { project_id, name }),
+            Self::Category(id) => Order::tell::<RenameCategory>(RenameCategoryParams { category_id: id.clone(), name }),
+            &Self::NewCategory(project) => {
+                Order::ask::<AddCategory>(AddCategoryParams { name }, move |made| News::Sorted(project, made.id))
+            }
+            &Self::Mochi(id, revision) => head::change(id, revision, json!({ "name": name })),
         }
     }
 }

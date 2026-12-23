@@ -156,7 +156,13 @@ async fn arrive(app: &'static App, id: &str, from: &Member, parcel: Parcel) -> R
     };
     let (made, brain, selection) = app.write(|tx| {
         let wanted = &parcel.profile.selection;
-        let Thread { provider_id, account_id, model, effort, .. } = runs_on(tx, app, wanted)?;
+        let Some(Thread { provider_id, account_id, model, effort, .. }) = runs_on(tx, app, wanted)? else {
+            let (here, name) = (group::own_name(), &parcel.profile.name);
+            refuse!(
+                { "field": "machine", "expected": "a signed-in account" },
+                "agents.move: {here} has no signed-in account to run {name}; sign in there first"
+            );
+        };
         let selection = Selection { provider_id, account_id, model, effort, permission_mode: wanted.permission_mode };
         let brain = away::place(tx, &parcel.profile)?;
         let name = brain.file_name().unwrap_or_default().to_string_lossy();

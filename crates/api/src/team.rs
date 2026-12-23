@@ -288,6 +288,3 @@ events! {
 pub struct Changed {
     pub thread_id: ThreadId,
 }
-
-// For the callers that have not moved yet.
-pub type GetParams = ThreadParams;

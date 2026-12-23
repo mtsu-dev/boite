@@ -4,7 +4,7 @@
 use super::{Kept, Record, blocked, gather};
 use crate::{
     error::{Error, Result, refuse},
-    mochis::{Mochi, desk, profile, remote, wakes},
+    mochis::{Mochi, desk, mail, profile, remote, triggers, wakes},
     requests::Request,
     store::{Db, Document, Tx},
 };
@@ -12,6 +12,7 @@ use api::{
     MochiId, ThreadId,
     merges::{Old, Origins, UndoBlock, UndoParams, Undone},
     mochis::{Draft, Standing},
+    triggers::Source,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -70,6 +71,7 @@ pub fn undo(tx: &mut Tx, UndoParams { agent_id: id, request_id }: UndoParams) ->
         return Err(Error::Because(format!("agents.merge.undo: {why}"), about));
     }
     let mut owners = remotes_back(tx, id, &record)?;
+    triggers_back(tx, id, &record, &mut owners)?;
     desk_back(tx, id, &record)?;
     owners.extend(record.entrusted.iter().map(|(thread, old)| (thread.to_string(), *old)));
     facts_back(tx, id, &record, &owners)?;
@@ -101,6 +103,28 @@ fn remotes_back(tx: &mut Tx, id: MochiId, record: &Record) -> Result<HashMap<Str
         gather::give(tx, access, owner, name)?;
     }
     Ok(owners)
+}
+
+/// Each has its triggers again, on as they were, and its mail. One for mail goes where that mail is read.
+fn triggers_back(tx: &mut Tx, id: MochiId, record: &Record, owners: &mut HashMap<String, MochiId>) -> Result<()> {
+    for mailbox in mail::of(tx, id)? {
+        let before = record.mailboxes.iter().find(|(known, _)| *known == mailbox.id);
+        let owner = before.map_or(record.into, |(_, old)| *old);
+        owners.insert(mailbox.id.to_string(), owner);
+        mail::give(tx, mailbox, owner)?;
+    }
+    for trigger in triggers::of(tx, id)? {
+        let before = record.triggers.iter().find(|(known, ..)| *known == trigger.id);
+        let reads = match &trigger.own.source {
+            Source::Mail { mailbox_id, .. } => owners.get(&mailbox_id.to_string()).copied(),
+            _ => None,
+        };
+        let (owner, enabled) = before.map_or((record.into, trigger.own.enabled), |(_, old, was_on)| (*old, *was_on));
+        let owner = reads.unwrap_or(owner);
+        owners.insert(trigger.id.to_string(), owner);
+        triggers::give(tx, trigger, owner, enabled)?;
+    }
+    Ok(())
 }
 
 fn desk_back(tx: &mut Tx, id: MochiId, record: &Record) -> Result<()> {

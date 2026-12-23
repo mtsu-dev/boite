@@ -217,21 +217,27 @@ pub fn fetch(link: &Link, avatar: String) {
 
 /// Asks the core for the logo of a project, once for each version of it.
 pub fn fetch_logo(ctx: &Context, link: &Link, project: &Project) {
-    let Some(name) = logo(project).filter(|name| given(ctx, name).is_none()) else { return };
+    let Some(name) = logo(project).filter(|name| given(ctx, name).is_none()) else {
+        return;
+    };
     link.try_ask::<projects::Icon>(ProjectParams { project_id: project.id }, move |answer| {
         News::Portrait(name, answer.ok().and_then(|icon| pictures::decode(&icon.data_url, LARGEST)))
     });
 }
 
 fn logo(project: &Project) -> Option<String> {
-    let Some(ProjectIcon::Image { version }) = &project.icon else { return None };
+    let Some(ProjectIcon::Image { version }) = &project.icon else {
+        return None;
+    };
     Some(format!("{} {version}", project.id))
 }
 
 /// Draws the logo of a project. Says whether it has one that is here.
 pub fn show_logo(ui: &Ui, project: &Project, place: Rect) -> bool {
     let known = logo(project).and_then(|name| known(ui.ctx(), |known| known.given.get(&name).cloned()));
-    let Some(Given::Here([_, texture])) = known else { return false };
+    let Some(Given::Here([_, texture])) = known else {
+        return false;
+    };
     let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     ui.painter().add(RectShape::filled(place, 4, Color32::WHITE).with_texture(texture.id(), whole));
     true

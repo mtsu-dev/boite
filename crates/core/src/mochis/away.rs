@@ -4,7 +4,7 @@
 use super::{
     Household, Mochi, builtin,
     facts::{self, Fact},
-    household, merge, pass, pictures, profile, remote, route_named, routines, tidy, wakes,
+    household, merge, pass, pictures, profile, remote, route_named, routines, tidy, triggers, wakes,
 };
 use crate::{
     App,
@@ -93,7 +93,7 @@ pub fn routines(db: &Db, id: MochiId) -> Result<Vec<parcel::Routine>> {
 /// What it was not told yet. A routine that is due is told by its schedule there, and who asked from outside asked here.
 pub fn facts(db: &Db, id: MochiId) -> Result<Vec<parcel::Fact>> {
     let sql = "SELECT key, text, at FROM facts WHERE mochi = ?1 AND turn IS NULL AND substr(key, 1, 7) <> 'remote:'
-        AND substr(key, 1, 8) <> 'routine:' ORDER BY at, rowid";
+        AND substr(key, 1, 8) <> 'routine:' AND substr(key, 1, 7) <> 'trigger' ORDER BY at, rowid";
     let all =
         db.all(sql, [id], |row| Ok(parcel::Fact { key: row.get(0)?, text: row.get(1)?, written: row.get(2)? }))?;
     if all.len() > FACTS {
@@ -108,6 +108,8 @@ pub fn left(db: &Db, app: &App, mochi: &Mochi) -> Result<Left> {
     let Household { grants, .. } = household(db)?;
     let checks = routines::of(db, id)?.into_iter().filter(|routine| routine.check.is_some()).map(|it| it.name);
     Ok(Left {
+        triggers: count("SELECT count(*) FROM triggers WHERE mochi = ?1")?,
+        mailboxes: count("SELECT count(*) FROM mailboxes WHERE mochi = ?1")?,
         threads: count("SELECT count(*) FROM desk WHERE mochi = ?1")?,
         remote: Some(count("SELECT count(*) FROM remotes WHERE mochi = ?1")?),
         grants: grants.iter().filter(|grant| grant.agent_ids.iter().flatten().any(|own| *own == id)).count() as u64,
@@ -161,6 +163,9 @@ pub fn leave(tx: &mut Tx, id: MochiId, machine: &str) -> Result<()> {
     }
     for access in remote::of(tx, id)? {
         remote::forget(tx, access.id)?;
+    }
+    for trigger in triggers::of(tx, id)? {
+        triggers::forget(tx, &trigger)?;
     }
     tx.execute("DELETE FROM facts WHERE mochi = ?1", [id])?;
     tx.execute("DELETE FROM desk WHERE mochi = ?1", [id])?;

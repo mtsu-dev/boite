@@ -54,9 +54,9 @@ async fn an_agent_speaks_for_its_conversation_as_long_as_it_lives() {
         "/run printenv BOITE_AGENT_TOKEN"
     );
     let other = agent.call::<Where>(&ThreadParams { thread_id: ThreadId::new() }).await;
-    assert_eq!(other.unwrap_err().code, code::UNAUTHORIZED);
+    assert_eq!(other.unwrap_err().code, code::REFUSED);
     let whole = serde_json::from_value(serde_json::json!({ "threadId": thread_id })).unwrap();
-    assert_eq!(agent.call::<threads::Get>(&whole).await.unwrap_err().code, code::UNAUTHORIZED);
+    assert_eq!(agent.call::<threads::Get>(&whole).await.unwrap_err().code, code::REFUSED);
 
     core.crash().await;
     let mut core = Core::start(&folder).await;
@@ -176,7 +176,7 @@ async fn a_phone_comes_in_with_a_link_and_leaves_when_the_owner_says() {
     assert_eq!(refusal(&core, &phone.proof("another core", Time::now())).await.code, code::UNAUTHORIZED);
     let late = Time(Time::now().0 - 3 * 60 * 1000);
     assert_eq!(refusal(&core, &phone.proof(core_id, late)).await.code, code::REFUSED);
-    assert_eq!(guest.call::<Pair>(&PairParams::default()).await.unwrap_err().code, code::UNAUTHORIZED);
+    assert_eq!(guest.call::<Pair>(&PairParams::default()).await.unwrap_err().code, code::REFUSED);
     assert!(guest.call::<List>(&Empty {}).await.unwrap()[0].current);
 
     core.call::<Revoke>(RevokeParams { session_id: session }).await;

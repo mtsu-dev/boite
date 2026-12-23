@@ -1,19 +1,16 @@
 //! The conversation on screen: what was said in it, and what the core tells of it while it is.
 
-use super::{News, page, put, readable};
+use super::{Said, changes::put, page, readable};
 use crate::team::Team;
 use api::{
     MessageId, ThreadId, TurnId,
     activity::Activity,
     messages::{self, Head, MessageState, Part, Role},
     pulls::LinkedPullRequest,
-    threads::{BackgroundChanged, BackgroundRecord, BackgroundTask, Command, Snapshot},
+    threads::{BackgroundRecord, BackgroundTask, Command, Snapshot},
     turns::{Turn, TurnStatus},
 };
-use std::{
-    mem::take,
-    sync::atomic::{AtomicU64, Ordering::Relaxed},
-};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 pub struct Conversation {
     pub thread: ThreadId,
@@ -86,19 +83,18 @@ impl Conversation {
         self.waits
     }
 
-    /// Events of another conversation come too: some go to everybody, and the last ones of the one just left.
-    pub(super) fn apply(&mut self, news: News) {
-        match news {
-            News::Older(thread, mut older, before) if thread == self.thread => {
+    pub(super) fn hear(&mut self, said: Said) {
+        match said {
+            Said::Older(mut older, before) => {
                 older.append(&mut self.messages);
                 (self.messages, self.before) = (older, before);
             }
-            News::Message(message) if message.head.thread_id == self.thread => {
+            Said::Message(message) => {
                 self.taken = None;
                 self.touch();
                 put(&mut self.messages, Message::from(*message), |message| message.head.id);
             }
-            News::Delta(delta) if delta.thread_id == self.thread => {
+            Said::Delta(delta) => {
                 self.change(delta.message_id, |message| match message.parts.get_mut(delta.part_index) {
                     Some(Part::Text(part)) => {
                         part.text.push_str(&delta.text);
@@ -111,7 +107,7 @@ impl Conversation {
                     _ => false,
                 });
             }
-            News::Part(thread, message, index, part) if thread == self.thread => {
+            Said::Part(message, index, part) => {
                 self.change(message, |message| {
                     match message.parts.get_mut(index) {
                         Some(known) => *known = *part,
@@ -120,40 +116,40 @@ impl Conversation {
                     true
                 });
             }
-            News::MessageEnded(ended) if ended.thread_id == self.thread => {
+            Said::Ended(ended) => {
                 self.change(ended.message_id, |message| {
                     message.head.state = ended.state;
                     false
                 });
             }
-            News::Turn(turn) if turn.thread_id == self.thread => {
+            Said::Turn(turn) => {
                 // Its messages show what is over with it, and the last one how long it took.
                 let now = revision();
                 let its = self.messages.iter_mut().filter(|message| message.head.turn_id == turn.id);
                 its.for_each(|message| (message.revision, message.done) = (now, now));
                 put(&mut self.turns, *turn, |turn| turn.id);
             }
-            News::Commands(changed) if changed.thread_id == self.thread => self.commands = changed.commands,
-            News::Team(thread, team) if thread == self.thread => {
-                let before = self.team.take();
-                self.team = Team::of(self, &team, before);
-            }
-            News::Worked(thread, works) if thread == self.thread => {
-                self.team.iter_mut().for_each(|team| team.read(works.clone()));
-            }
-            News::Activity(changed) if changed.thread_id == self.thread => {
+            Said::Commands(changed) => self.commands = changed.commands,
+            Said::Activity(changed) => {
                 (self.doing.activity, self.doing.revision) = (changed.activity, revision());
             }
-            News::Background(changed) if changed.thread_id == self.thread => {
-                let BackgroundChanged { tasks: running, history: ended, .. } = changed;
-                self.doing = Doing { activity: take(&mut self.doing.activity), running, ended, revision: revision() };
+            Said::Background(changed) => {
+                (self.doing.running, self.doing.ended) = (changed.tasks, changed.history);
+                self.doing.revision = revision();
             }
-            News::Stepped(step) => self.team.iter_mut().for_each(|team| team.step(step)),
-            News::Pulls(thread, pulls) if thread == self.thread => {
+            Said::Pulls(pulls) => {
                 self.pulls = pulls;
                 self.touch();
             }
-            _ => {}
+            Said::Team(team) => {
+                let before = self.team.take();
+                self.team = Team::of(self, &team, before);
+            }
+            Said::Worked(works) => {
+                if let Some(team) = &mut self.team {
+                    team.read(works);
+                }
+            }
         }
     }
 
@@ -261,19 +257,17 @@ mod tests {
         let (thread, mut store) = open(Vec::new());
         let coming = message(thread, MessageState::Streaming, "One");
         let id = coming.head.id;
-        store.apply(News::Message(Box::new(coming)));
+        store.said(thread, Said::Message(Box::new(coming)));
         let before = store.open.as_ref().unwrap().messages[0].revision;
-        store.apply(News::Delta(messages::Delta {
-            thread_id: thread,
-            message_id: id,
-            part_index: 0,
-            text: " two".into(),
-        }));
-        store.apply(News::Part(thread, id, 1, Box::new("Three".to_string().into())));
+        store.said(
+            thread,
+            Said::Delta(messages::Delta { thread_id: thread, message_id: id, part_index: 0, text: " two".into() }),
+        );
+        store.said(thread, Said::Part(id, 1, Box::new("Three".to_string().into())));
         // What another conversation says goes nowhere.
-        let elsewhere =
-            messages::Delta { thread_id: ThreadId::new(), message_id: id, part_index: 0, text: "no".into() };
-        store.apply(News::Delta(elsewhere));
+        let elsewhere = ThreadId::new();
+        let delta = messages::Delta { thread_id: elsewhere, message_id: id, part_index: 0, text: "no".into() };
+        store.said(elsewhere, Said::Delta(delta));
         assert_eq!(said(&store, 0), ["One two", "Three"]);
         assert!(store.open.as_ref().unwrap().messages[0].revision > before, "it is laid out again");
         assert!(store.open.as_ref().unwrap().messages[0].streams());
@@ -282,8 +276,8 @@ mod tests {
     #[test]
     fn older_messages_go_before_the_known_ones() {
         let (thread, mut store) = open(Vec::new());
-        store.apply(News::Message(Box::new(message(thread, MessageState::Complete, "new"))));
-        store.apply(News::Older(thread, vec![message(thread, MessageState::Complete, "old").into()], None));
+        store.said(thread, Said::Message(Box::new(message(thread, MessageState::Complete, "new"))));
+        store.said(thread, Said::Older(vec![message(thread, MessageState::Complete, "old").into()], None));
         assert_eq!((said(&store, 0), said(&store, 1)), (vec!["old"], vec!["new"]));
     }
 

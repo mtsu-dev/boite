@@ -14,7 +14,7 @@ use super::{
 use crate::{
     App,
     error::{Result, log, refuse},
-    mochis,
+    mochis::{self, triggers},
     router::Ctx,
     store::{Db, Document, Tx},
     threads,
@@ -25,6 +25,7 @@ use api::{
     ThreadId,
     pulls::{LinkedPullRequest, PauseReason, Paused, PullRequestWatch, PullState, WatchParams},
     threads::Thread,
+    triggers::Moment,
     turns::Operation,
 };
 use serde::{Deserialize, Serialize};
@@ -198,16 +199,22 @@ fn take(tx: &mut Tx, thread: Thread, url: &str, found: &Answer<Reading>) -> Resu
     let Some(watch) = thread.pull_request_watches.iter().find(|watch| watch.url == url) else { return Ok(()) };
     let before = (told.clone(), watch.clone());
     let mut watch = watch.clone();
-    let mut open = true;
+    let (mut open, mut moments) = (true, vec![]);
     match found {
         Err(silence) => watch.paused = Some(pause(tx, url, told, silence)?),
         // It was read before this watch began.
         Ok(reading) if reading.link.checked_at < watch.since => return Ok(()),
         Ok(reading) => {
             let (new, memory) = news(&told.memory, reading);
+            open = reading.link.state == PullState::Open;
+            // A merge is news for a mochi, whoever did it.
+            moments = match reading.link.state {
+                PullState::Open => news::moments(&new, &told.memory, reading),
+                PullState::Merged => vec![(Moment::Merged, reading.closed_at.clone().unwrap_or_default())],
+                PullState::Closed => vec![],
+            };
             gather(&mut told.waiting, new, &memory);
             (told.memory, told.failures) = (memory, 0);
-            open = reading.link.state == PullState::Open;
             if !open {
                 match reading.end(at_work(tx, id, reading.closed_at.as_deref())?) {
                     Some(end) => gather(&mut told.waiting, vec![end], &told.memory),
@@ -245,7 +252,8 @@ fn take(tx: &mut Tx, thread: Thread, url: &str, found: &Answer<Reading>) -> Resu
     if let Ok(reading) = found {
         learn(tx, id, url, reading.link.checked_at, Ok(reading.link.clone()))?;
     }
-    tell(tx, id)
+    tell(tx, id)?;
+    triggers::of_pull(tx, id, url, &moments)
 }
 
 /// Waits longer after each failure. When it is the pace that GitHub minds, everything waits.

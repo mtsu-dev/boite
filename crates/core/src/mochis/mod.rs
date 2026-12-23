@@ -26,6 +26,7 @@ mod given;
 mod guide;
 mod held;
 mod household;
+mod mail;
 mod memory;
 mod merge;
 pub mod moved;
@@ -51,6 +52,7 @@ mod state;
 mod task;
 mod tidy;
 mod told;
+pub mod triggers;
 mod view;
 mod wakes;
 
@@ -95,6 +97,7 @@ use api::{
     routines::{self as routine, Routine},
     team,
     threads::Thread,
+    triggers::Trigger,
     turns::Turn,
 };
 use serde::{Deserialize, Serialize};
@@ -193,6 +196,7 @@ pub fn routes(routes: &mut Routes) {
     merge::routes(routes);
     routes.read::<api::domains::List>(domains::list);
     routes.write::<api::domains::Save>(domains::save);
+    triggers::routes(routes);
     routes.write::<routine::Save>(routines::save);
     routes.write::<routine::Remove>(routines::remove);
     routes.write::<routine::Run>(routines::run);
@@ -365,11 +369,12 @@ pub struct Former {
     /// Who may use which account there.
     pub grants: Vec<Grant>,
     pub remotes: Vec<remote::Former>,
+    pub triggers: Vec<(Trigger, Option<String>)>,
 }
 
 /// Its routines wait for a person to turn them on: that Boite may still run them.
 pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
-    let Former { profile, session, config, routines, brain, grants, remotes } = former;
+    let Former { profile, session, config, routines, brain, grants, remotes, triggers } = former;
     if tx.find::<Mochi>(profile.id)?.is_some() {
         return Ok(());
     }
@@ -380,6 +385,7 @@ pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
     tx.put(&Mochi { profile, session, config, brain })?;
     tidy::arm(tx)?;
     remotes.into_iter().try_for_each(|former| remote::take_over(tx, former))?;
+    triggers.into_iter().try_for_each(|former| triggers::take_over(tx, former))?;
     routines.into_iter().try_for_each(|routine| tx.put(&Routine { enabled: false, next_at: None, ..routine }))
 }
 

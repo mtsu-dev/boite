@@ -57,6 +57,19 @@ fn told(folder: &Folder, thread: ThreadId) -> String {
     folder.journal().query_row(sql, [thread.to_string()], |row| row.get(0)).unwrap()
 }
 
+/// The page of the brain says these in the language of the person: it knows them by what is held here.
+#[tokio::test]
+async fn a_folder_that_will_not_do_is_refused_in_words_the_interface_knows() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    for (path, is_relative) in [(PathBuf::from("notes"), true), (folder.path().join("nowhere"), false)] {
+        let refusal = core.client.call::<Configure>(&config(&path)).await.unwrap_err();
+        assert_eq!(refusal.code, code::INVALID_PARAMS);
+        assert!(refusal.message.starts_with("brain.path"), "{}", refusal.message);
+        assert_eq!(refusal.message.contains("absolute"), is_relative, "{}", refusal.message);
+    }
+}
+
 #[tokio::test]
 async fn a_folder_tells_every_agent_its_rules_and_its_skills() {
     let folder = Folder::new();

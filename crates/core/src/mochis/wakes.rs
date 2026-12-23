@@ -9,7 +9,7 @@ use super::{
     facts::{self, Asked, SETTLED, Waiting},
     held, household,
     quiet::{self, Said},
-    remote, routines, schedule, session, told,
+    remote, routines, schedule, session, told, triggers,
     words::{fitting, list, start},
 };
 use crate::{
@@ -47,6 +47,7 @@ enum Hold {
 /// Has a mochi told what waits for it, if this is the moment.
 pub fn consider(tx: &mut Tx, id: MochiId) -> Result<()> {
     remote::forget_closed(tx, id)?;
+    triggers::let_go(tx, id)?;
     let mochi = tx.get::<Mochi>(id)?;
     let still_waits = held::release(tx, &mochi)?;
     if tx.find::<Thread>(mochi.thread())?.is_some_and(|thread| thread.retry.is_none()) {
@@ -57,6 +58,8 @@ pub fn consider(tx: &mut Tx, id: MochiId) -> Result<()> {
         return if still_waits { Ok(()) } else { timers::unset(tx, &Timer::Facts(id)) };
     };
     match hold(tx, &mochi)? {
+        // What a trigger brought is not kept for a mochi that is put away by then.
+        Some(Hold::Event) if at > tx.now => timers::set(tx, &Timer::Facts(id), at),
         Some(Hold::Event) => Ok(()),
         Some(Hold::Until(later)) => timers::set(tx, &Timer::Facts(id), later.max(at)),
         None if at > tx.now => timers::set(tx, &Timer::Facts(id), at),
@@ -190,15 +193,22 @@ pub fn begin(tx: &mut Tx, mochi: &Mochi, only: Option<&Routine>) -> Result<TurnI
             tx.execute("DELETE FROM facts WHERE mochi = ?1 AND key = ?2", (id, fact.key))?;
         }
     }
-    let (asked, waiting): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|fact| Asked::of_key(&fact.key).is_some());
-    let (from_outside, others): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|fact| remote::is_from_one(&fact.key));
-    let is_asked = !asked.is_empty() && only.is_none();
-    // Who sent one from outside reads the answer, so nothing else is told in that turn.
-    let told = match asked.into_iter().chain(from_outside).next().filter(|_| only.is_none()) {
+    let is_asked = |fact: &Waiting| Asked::of_key(&fact.key).is_some();
+    // Who sent it reads the answer, or its trigger says what to do about it: nothing else is told in that turn.
+    let (alone, others): (Vec<_>, Vec<_>) = waiting
+        .into_iter()
+        .partition(|fact| is_asked(fact) || remote::is_from_one(&fact.key) || triggers::is_one(&fact.key));
+    let due = alone.into_iter().filter(|fact| only.is_none() && fact.at <= tx.now);
+    let first = due.min_by_key(|fact| (!is_asked(fact), triggers::is_test(&fact.key)));
+    let is_asked = first.as_ref().is_some_and(is_asked);
+    let told = match first {
         None => together(tx, mochi, only, others)?,
         Some(Waiting { key, text: prompt, .. }) => {
-            let label =
-                Asked::of_key(&key).map_or_else(|| remote::label(tx, &key), |asked| Ok(asked.label().into()))?;
+            let label = match Asked::of_key(&key) {
+                Some(asked) => asked.label().into(),
+                None if triggers::is_one(&key) => triggers::label(tx, &key)?,
+                None => remote::label(tx, &key)?,
+            };
             Told { operation: Operation::Event, label, prompt, keys: vec![key], owes: false }
         }
     };
@@ -210,6 +220,7 @@ pub fn begin(tx: &mut Tx, mochi: &Mochi, only: Option<&Routine>) -> Result<TurnI
     for key in &told.keys {
         tx.execute("UPDATE facts SET turn = ?3 WHERE mochi = ?1 AND key = ?2", (id, key, turn))?;
         remote::began(tx, key, turn)?;
+        triggers::began(tx, key, turn)?;
         if let Some(routine) = routines::of_key(key) {
             tx.edit(routine, |routine: &mut Routine| routine.last_turn_id = Some(turn))?;
         }
@@ -307,6 +318,7 @@ pub fn ended(tx: &mut Tx, mochi: &Mochi, turn: &Turn) -> Result<bool> {
         TurnStatus::Error | TurnStatus::Queued | TurnStatus::Running => Outcome::Error,
     };
     routines::ended(tx, id, turn.id, outcome)?;
+    triggers::ended(tx, turn.id)?;
     spent(tx, turn)?;
     let brief = routines::brief(tx, id)?;
     if let Some(brief) = brief.as_ref().filter(|brief| said == Said::News && brief.last_turn_id == Some(turn.id)) {

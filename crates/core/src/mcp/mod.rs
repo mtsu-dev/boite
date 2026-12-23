@@ -35,7 +35,6 @@ use api::{
     },
     policy::Rule,
     projects::Project,
-    remote::Access,
     threads::Thread,
 };
 use link::{Link, Trouble};
@@ -113,9 +112,9 @@ pub fn routes(routes: &mut Routes) {
 
 pub fn start(app: &'static App) -> Result<()> {
     app.mcp.safe.open(&app.dir, &app.secrets.known)?;
-    let (servers, remotes) = app.read(|view| Ok((all(view)?, view.rows::<Access>("", [])?)))?;
-    let has =
-        |id: &str| servers.iter().any(|server| server.id == id) || remotes.iter().any(|one| one.id.as_str() == id);
+    let has = "SELECT id FROM mcp_servers UNION ALL SELECT id FROM remotes UNION ALL SELECT id FROM triggers";
+    let has: HashSet<String> = app.read(|view| view.all(has, [], |row| row.get(0)))?.into_iter().collect();
+    let has = |id: &str| has.contains(id);
     // It is tried again when the next core starts.
     Safe::sweep(app, has).unwrap_or_else(|error| log!("the keys of what was removed: {error:?}"));
     Ok(())

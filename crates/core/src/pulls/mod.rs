@@ -3,7 +3,7 @@
 //! [`github`] reads them, and one reading serves whoever asks at about the same time. What a reading taught is in the
 //! document of the conversation, with what its [watches](watch) told its agent.
 
-mod address;
+pub mod address;
 mod github;
 mod news;
 mod patches;
