@@ -199,14 +199,14 @@ pub struct App {
     /// The state of a repository and the files of a project, for as long as somebody asks.
     statuses: Shared<PathBuf, GitStatus>,
     names: Shared<PathBuf, Arc<Names>>,
+    disks: projects::Disks,
     /// What GitHub said last.
     pulls: pulls::Kept,
     /// Whoever writes to a repository takes its turn.
     repositories: Turnstile,
+    worktrees: worktrees::State,
     /// Logins of this machine are being given to a gateway.
     handing: tokio::sync::Mutex<()>,
-    /// Folders that hold too much to [copy](checkpoints) before every prompt.
-    heavy: Mutex<HashSet<PathBuf>>,
     /// Conversations being made, by the name of what asked for them.
     creating: Turnstile<String>,
     asides: Mutex<aside::Asides>,
@@ -308,10 +308,11 @@ impl App {
             previews: Mutex::default(),
             statuses: Shared::default(),
             names: Shared::default(),
+            disks: projects::Disks::default(),
             pulls: pulls::Kept::default(),
             repositories: Turnstile::default(),
+            worktrees: worktrees::State::default(),
             handing: tokio::sync::Mutex::default(),
-            heavy: Mutex::default(),
             creating: Turnstile::default(),
             asides: Mutex::default(),
             brain: brain::Brain::default(),
@@ -380,6 +381,7 @@ impl App {
         contacts::start(self)?;
         moves::start(self)?;
         mochis::start(self)?;
+        worktrees::start(self)?;
         timers::start(self)?;
         plugins::start(self);
         panel_apps::start(self);

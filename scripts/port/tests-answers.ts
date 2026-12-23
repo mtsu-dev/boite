@@ -155,8 +155,8 @@ function answers(far: Far): Answers {
   const projects = () => now('projects.list', {});
   const providers = () => now('providers.list', {}).loaded;
   const processes = (threadId: string): ProcessRecord[] => now('trace.get', { threadId }).filter((one) => one.exitedAt === null);
-  /** The agent that a conversation has now, without the one of `FIXTURE`. */
-  const agents = (id: string): number => rows("SELECT data FROM runs WHERE id = ? AND data ->> '$.session.program' != ''", id).length;
+  /** The agent that a conversation has now. */
+  const agents = (id: string): number => rows('SELECT data FROM runs WHERE id = ?', id).length;
   const contacts = () => {
     const state = now('contacts.get', {});
     // The name that `invite` gives a machine leads where the address of the test does.

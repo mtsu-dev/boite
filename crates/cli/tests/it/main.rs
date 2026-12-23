@@ -44,6 +44,7 @@ mod internet;
 mod letters;
 mod limits;
 mod links;
+#[cfg(unix)]
 mod live;
 mod logs;
 #[cfg(unix)]

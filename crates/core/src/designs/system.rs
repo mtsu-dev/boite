@@ -56,7 +56,7 @@ fn sheet(cwd: &Path, path: &str) -> Option<String> {
 
 /// The names in the first folder of components there is.
 fn components(cwd: &Path) -> Vec<String> {
-    let folder = COMPONENTS.iter().find_map(|folder| fs::read_dir(files::existing(cwd, folder).ok()?.0.absolute).ok());
+    let folder = COMPONENTS.iter().find_map(|folder| fs::read_dir(files::existing(cwd, *folder).ok()?.0.absolute).ok());
     let names = folder.into_iter().flatten().flatten().filter_map(|entry| entry.file_name().into_string().ok());
     let is_one = |name: &String| {
         [".svelte", ".tsx", ".jsx", ".vue"].iter().any(|end| name.ends_with(end)) && !name.contains(".test.")

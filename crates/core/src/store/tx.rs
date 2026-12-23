@@ -205,6 +205,11 @@ impl Tx<'_> {
         self.projects.insert(id);
     }
 
+    /// The clients hear of it another way.
+    pub(crate) fn project_told(&mut self, id: ProjectId) {
+        self.projects.remove(&id);
+    }
+
     pub(crate) fn schedule_changed(&mut self) {
         self.schedule = true;
     }

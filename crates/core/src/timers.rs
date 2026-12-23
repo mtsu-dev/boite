@@ -41,8 +41,10 @@ pub enum Timer {
     Wake(ThreadId),
     /// A goal or a loop may go on.
     Activity(ThreadId),
-    /// The worktree of an archived conversation has waited long enough.
-    Worktree(ThreadId),
+    /// Some worktree may have nobody left.
+    Cleanup,
+    /// Some folder for passing work may be old enough to go.
+    Scratch,
     /// Letters have waited long enough for others to be read with them.
     Letters(ThreadId),
     /// Some letters were done with long ago.
@@ -117,10 +119,8 @@ impl Timer {
             Self::Woken(thread) => turns::not_woken(tx, thread),
             Self::Permission(id) => team::permission_waits(tx, id),
             Self::Round(id) => council::due(tx, id),
-            Self::Worktree(thread) => {
-                worktrees::tidy(tx, thread);
-                Ok(())
-            }
+            Self::Cleanup => worktrees::due(tx),
+            Self::Scratch => worktrees::scratch_due(tx),
             Self::Files => attachments::review(tx),
             Self::Pull(url) => pulls::due(tx, url),
             Self::Settled(thread) => pulls::settled(tx, thread),
@@ -158,6 +158,14 @@ pub fn set(tx: &mut Tx, timer: &Timer, at: Time) -> Result<()> {
 
 pub fn is_set(db: &Db, timer: &Timer) -> Result<bool> {
     Ok(db.one::<i64>("SELECT 1 FROM timers WHERE what = ?1", [serde_json::to_string(timer)?])?.is_some())
+}
+
+/// Has one fire no later than this.
+pub fn hasten(tx: &mut Tx, timer: &Timer, at: Time) -> Result<()> {
+    let sql = "INSERT INTO timers (what, at) VALUES (?1, ?2) ON CONFLICT (what) DO UPDATE SET at = min(at, ?2)";
+    tx.execute(sql, (serde_json::to_string(timer)?, at))?;
+    tx.then(|app| app.timers.notify_one());
+    Ok(())
 }
 
 /// Sets one that is not set.

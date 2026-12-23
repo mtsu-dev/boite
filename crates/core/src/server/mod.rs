@@ -43,7 +43,7 @@ use api::{
 use hyper::{
     Method, Request, Response, StatusCode,
     body::Incoming,
-    header::{ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, HeaderMap, HeaderValue, ORIGIN, RETRY_AFTER},
+    header::{ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, CONTENT_TYPE, HeaderMap, HeaderValue, ORIGIN, RETRY_AFTER, VARY},
     server::conn::http1,
     service::service_fn,
 };
@@ -299,9 +299,13 @@ impl Server {
                 let Some(mut answer) = tickets::answer(self.app, &path[tickets::ROUTE.len()..], headers).await else {
                     return too_old();
                 };
-                // A page of the owner on another address copies the pixels of a picture.
-                if let Some(page) = headers.get(ORIGIN).filter(|_| self.trusts(headers)) {
-                    answer.headers_mut().insert(ACCESS_CONTROL_ALLOW_ORIGIN, page.clone());
+                let is_picture = |kind: &HeaderValue| kind.as_bytes().starts_with(b"image/");
+                if answer.status().is_success() && answer.headers().get(CONTENT_TYPE).is_some_and(is_picture) {
+                    // A page of the owner on another address copies its pixels. Without one, the answer is another.
+                    answer.headers_mut().append(VARY, HeaderValue::from_static("Origin"));
+                    if let Some(page) = headers.get(ORIGIN).filter(|_| self.trusts(headers)) {
+                        answer.headers_mut().insert(ACCESS_CONTROL_ALLOW_ORIGIN, page.clone());
+                    }
                 }
                 answer
             }

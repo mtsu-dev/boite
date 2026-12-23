@@ -10,13 +10,18 @@ pub mod view;
 pub use changes::{Changes, Tree};
 pub use processes::*;
 
-use std::{future::pending, io};
+use std::{future::pending, io, path::PathBuf};
 
 /// What holds the machine back from its sleep, the first that is allowed to.
 pub const AWAKE: &[&[&str]] = &[&["caffeinate", "-i"]];
 
 /// Nothing here keeps conversations apart.
 pub fn launcher() -> Option<&'static str> {
+    None
+}
+
+/// The folder of a person's documents, where the system says that it is elsewhere than in `~/Documents`: it never does.
+pub fn documents() -> Option<PathBuf> {
     None
 }
 

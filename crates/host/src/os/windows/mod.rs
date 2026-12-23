@@ -5,6 +5,7 @@ mod changes;
 pub mod desktop;
 mod files;
 mod firewall;
+mod git;
 mod group;
 pub mod machine;
 mod processes;
@@ -14,8 +15,11 @@ pub mod view;
 
 pub use awake::Awake;
 pub use changes::Changes;
-pub use files::{hold, identity, is_at, is_held, is_only_name, open_up, real};
+pub use files::{
+    documents, hold, identity, identity_of, is_at, is_held, is_only_name, new_file, open_file, open_up, real,
+};
 pub use firewall::Firewall;
+pub use git::git;
 pub use group::{Group, Orphans, Table};
 pub use machine::room;
 pub use processes::{FOLLOWS, end_process};

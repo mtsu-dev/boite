@@ -151,6 +151,11 @@ pub fn is_sealed(db: &Db, child: ThreadId) -> Result<bool> {
     Ok(Given::of(db, child)?.sealed)
 }
 
+/// Whether whoever a conversation works for reads one answer of it: a run, a council or a mochi.
+pub fn answers_once(db: &Db, child: ThreadId) -> Result<bool> {
+    Ok(is_unattended(db, child)? || step(db, child)?.is_some())
+}
+
 /// Whether a conversation may have children at all.
 pub fn is_on(db: &Db, root: ThreadId) -> Result<bool> {
     Ok(Config::of(db, root)?.enabled)

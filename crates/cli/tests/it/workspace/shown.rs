@@ -1,0 +1,83 @@
+//! What a person is told of a file that cannot be shown or saved, and the address of one that is not text.
+
+use super::{fetch, head};
+use crate::core::{Core, Folder, repository, write};
+use api::files::{self, Content, FileContent};
+use serde_json::json;
+#[cfg(unix)]
+use std::{fs, time::Duration};
+
+#[tokio::test]
+async fn a_file_that_cannot_be_shown_says_why() {
+    let folder = Folder::new();
+    repository(&folder);
+    let core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    let why = async |file: &str| {
+        let refused = core.refused::<files::Read>(json!({ "threadId": id, "path": file })).await;
+        assert_eq!(refused.data.unwrap()["path"], file);
+        refused.message
+    };
+    // The interface knows each of them by its words.
+    assert_eq!(why("nobody.txt").await, "files.read path does not exist: nobody.txt");
+    assert_eq!(why("src").await, "files.read path is not a file: src");
+    assert_eq!(why("../data").await, "files.read path leaves the thread's working directory: ../data");
+    let list = |path: &str| json!({ "threadId": id, "path": path });
+    let refused = core.refused::<files::List>(list("src/main.rs")).await;
+    assert_eq!(refused.message, "files.list path is not a directory: src/main.rs");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = folder.path().join("project");
+        let pipe = std::process::Command::new("mkfifo").arg(path.join("pipe")).status();
+        assert!(pipe.unwrap().success());
+        let said = tokio::time::timeout(Duration::from_secs(5), why("pipe")).await;
+        assert_eq!(said.expect("it waits for no writer"), "files.read path is not a file: pipe");
+
+        write(&path, "locked.txt", "kept");
+        let locked = path.join("locked.txt");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        // The administrator reads and writes all the same.
+        if fs::read(&locked).is_err() {
+            assert_eq!(why("locked.txt").await, "files.read path cannot be read by this user: locked.txt");
+            let save = json!({ "threadId": id, "path": "locked.txt", "text": "lost" });
+            let refused = core.refused::<files::Write>(save).await;
+            assert_eq!(refused.message, "files.write path cannot be written by this user: locked.txt");
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o600)).unwrap();
+            assert_eq!(fs::read_to_string(&locked).unwrap(), "kept");
+        }
+    }
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_address_is_for_one_file_as_it_was() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    let name = "a'b(c) café!.bin";
+    write(&path, name, b"\x000123456789");
+    let read = async |file: &str| {
+        let read = core.ask::<files::Read>(json!({ "threadId": id, "path": file })).await;
+        let FileContent { content: Content::Binary(given), .. } = read else { panic!("{read:?}") };
+        given.url
+    };
+    let url = read(name).await;
+    let saved = "attachment; filename*=UTF-8''a%27b%28c%29%20caf%C3%A9%21.bin";
+    assert_eq!(head(&core.url, &url, "content-disposition"), saved);
+    assert_eq!(head(&core.url, &url, "accept-ranges"), "bytes");
+    assert_eq!(fetch(&core.url, &url, "Range: bytes=3-5\r\n"), ("206".into(), "234".into()));
+    assert_eq!(fetch(&core.url, "/file/nobody", ""), ("404".into(), "unknown or expired ticket".into()));
+
+    write(&path, name, b"\x00another");
+    assert_eq!(fetch(&core.url, &url, "").0, "404", "whoever has it was shown another file");
+    #[cfg(unix)]
+    {
+        let url = read(name).await;
+        fs::remove_file(path.join(name)).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(path.join(name)).status().unwrap().success());
+        assert_eq!(fetch(&core.url, &url, "").0, "404", "it waits for no writer");
+    }
+    core.stop().await;
+}

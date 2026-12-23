@@ -25,7 +25,7 @@ struct Told {
 pub fn checked(client: &Pasted) -> Result<Pasted> {
     let (id, secret) = (client.client_id.trim(), client.client_secret.trim());
     // A form shows both in one place, and reads in the sentence which one it is.
-    let wrong = |why: String| Err(Error::Because(why, json!({ "field": "client" })));
+    let wrong = |why: String| Err(Error::Wrong(why, json!({ "field": "client" })));
     if !is_id(id) {
         return wrong(format!("client.clientId: expected the client ID Google shows, ending in {DOMAIN}"));
     }

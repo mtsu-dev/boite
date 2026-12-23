@@ -10,7 +10,7 @@ mod start;
 mod state;
 
 pub use change::{answered, moved, rested};
-pub use done::{ended, goes_on, read, works_on};
+pub use done::{ended, goes_on, held, read, works_on};
 pub use start::{PROMPT, TITLE, answer, begin, note, note_letter, spawned, started_by};
 
 use crate::{App, error::Result, router::Routes, store::View};
@@ -28,7 +28,7 @@ use std::{
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<Where>(place);
-    routes.read::<Projects>(projects::list);
+    routes.open::<Projects>(|app, _, _| crate::projects::look_at(app, None), projects::list);
     routes.call::<AddProject, _>(projects::add);
     routes.write::<Categories>(projects::categories);
     routes.call::<State, _>(state::read);

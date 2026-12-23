@@ -2,7 +2,6 @@
 
 use crate::{
     error::{Error, Result},
-    pulls,
     store::Tx,
     timers::{self, Timer},
 };
@@ -48,9 +47,6 @@ pub fn end(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 fn put(tx: &mut Tx, thread: ThreadId, until: Option<Time>) -> Result<()> {
     if tx.get::<Thread>(thread)?.snoozed_until != until {
         tx.edit(thread, |thread: &mut Thread| thread.snoozed_until = until)?;
-        if until.is_none() {
-            pulls::back(tx, thread)?;
-        }
     }
     Ok(())
 }
@@ -58,7 +54,6 @@ fn put(tx: &mut Tx, thread: ThreadId, until: Option<Time>) -> Result<()> {
 pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     if tx.find::<Thread>(thread)?.is_some_and(|thread| thread.snoozed_until.is_some()) {
         tx.edit(thread, |thread: &mut Thread| (thread.snoozed_until, thread.unread) = (None, true))?;
-        pulls::back(tx, thread)?;
     }
     Ok(())
 }
