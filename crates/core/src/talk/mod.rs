@@ -122,14 +122,17 @@ fn close(tx: &mut Tx, thread: ThreadId, why: &str) -> Result<()> {
     let mut open = letters::all(tx, open, [thread])?;
     open.retain(|letter| !letters::is_family(letter));
     for letter in open {
-        let is_out = match tx.find::<Thread>(letter.to.thread_id)? {
-            Some(to) if letter.to.core_id == HERE => kept_out(tx, &letter, &to)?.is_some(),
-            _ => true,
+        let reader = letter.to.thread_id.thread().filter(|_| letter.to.core_id == HERE);
+        let is_out = match reader.map(|id| tx.find::<Thread>(id)).transpose()?.flatten() {
+            Some(to) => kept_out(tx, &letter, &to)?.is_some(),
+            None => true,
         };
         if !is_out {
             continue;
         }
-        letters::recall(tx, letter.to.thread_id)?;
+        if let Some(reader) = reader {
+            letters::recall(tx, reader)?;
+        }
         if letters::find(tx, &letter.id)?.is_some_and(|letter| letter.status != LetterStatus::Uncertain) {
             letters::reject(tx, &letter, why)?;
         }

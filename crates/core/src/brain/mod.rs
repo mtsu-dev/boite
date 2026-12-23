@@ -115,7 +115,7 @@ fn listed(app: &App, db: &Db, thread: &Thread) -> Result<HashSet<PathBuf>> {
     let home = accounts::home(app, &db.get(thread.account_id)?)?;
     let own = [home.join("skills"), Path::new(&thread.cwd).join(".claude/skills")];
     let skills = own.iter().filter_map(|folder| fs::read_dir(folder).ok()).flatten().flatten();
-    Ok(skills.filter_map(|skill| skill.path().join("SKILL.md").canonicalize().ok()).collect())
+    Ok(skills.filter_map(|skill| host::real(skill.path().join("SKILL.md")).ok()).collect())
 }
 
 /// What the composer offers beside the commands of the agent: the skills of the folder, then what plugins bring.

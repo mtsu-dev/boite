@@ -97,7 +97,9 @@ fn known(output: &[u8]) -> Vec<(String, String, Option<String>)> {
     for record in records(output) {
         let record = String::from_utf8_lossy(record);
         if let Some(path) = record.strip_prefix("worktree ") {
-            known.push((path.into(), String::new(), None));
+            // Git writes a path with slashes everywhere, and nobody else on Windows does.
+            let path: PathBuf = Path::new(path).components().collect();
+            known.push((path.to_string_lossy().into_owned(), String::new(), None));
         } else if let (Some(head), Some(last)) = (record.strip_prefix("HEAD "), known.last_mut()) {
             last.1 = head.into();
         } else if let (Some(branch), Some(last)) = (record.strip_prefix("branch refs/heads/"), known.last_mut()) {

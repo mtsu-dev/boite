@@ -1,7 +1,7 @@
 //! Agents that Boite installs itself, from a publisher that the test plays.
 
 use crate::{
-    core::{Core, Folder},
+    core::{self, Core, Folder},
     internet::Internet,
     providers::describe,
 };
@@ -24,9 +24,12 @@ pub const FILE: u32 = 0o100_644;
 pub const PROGRAM: u32 = 0o100_755;
 const LINK: u32 = 0o120_777;
 
+/// Where the program of a release is in it.
+pub const RUN: &str = if cfg!(windows) { "tool/run.exe" } else { "tool/run" };
+
 /// The test agent, for a release to hold. `more` makes one longer than another.
 pub fn program(more: &str) -> Vec<u8> {
-    format!("#!/bin/sh\n# {more}\nexec '{}' \"$@\"\n", env!("CARGO_BIN_EXE_boite")).into_bytes()
+    core::program(&format!("# {more}\nexec '{}' \"$@\"", env!("CARGO_BIN_EXE_boite")))
 }
 
 /// A zip of files, each with its mode.
@@ -73,16 +76,16 @@ pub fn sha256(bytes: &[u8]) -> String {
     digest(&SHA256, bytes).as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// An agent whose release holds `tool/run`, of `bytes` bytes. `more` says otherwise.
+/// An agent whose release holds [`RUN`], of `bytes` bytes. `more` says otherwise.
 pub fn offer(folder: &Folder, id: &str, version: &str, archive: &[u8], bytes: usize, more: Value) {
     let mut install = json!({
         "version": version, "url": format!("https://dl.test/{id}-{version}"), "sha256": sha256(archive),
-        "archiveBytes": archive.len(), "files": [{ "path": "tool/run", "bytes": bytes }],
+        "archiveBytes": archive.len(), "files": [{ "path": RUN, "bytes": bytes }],
     });
     for (name, value) in more.as_object().unwrap() {
         install[name] = value.clone();
     }
-    let executable = json!([{ "kind": "file", "value": "{agentsDir}/tool/run" }]);
+    let executable = json!([{ "kind": "file", "value": format!("{{agentsDir}}/{RUN}") }]);
     let profile = json!({ "executable": executable, "install": install });
     describe(folder, id, json!([]), json!({ "profiles": { std::env::consts::OS: profile } }));
 }
@@ -114,7 +117,7 @@ pub fn releases(folder: &Folder, id: &str) -> Vec<PathBuf> {
 async fn an_agent_is_installed_and_works_without_a_terminal() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
     let run = program(&"some weight ".repeat(20_000));
-    let archive = zip(&[("../../outside", b"no", FILE), ("README", b"read me", FILE), ("tool/run", &run, FILE)]);
+    let archive = zip(&[("../../outside", b"no", FILE), ("README", b"read me", FILE), (RUN, &run, FILE)]);
     offer(&folder, "kept", "1.2.0", &archive, run.len(), json!({}));
     // Its address moved, and the line breaks in the middle.
     internet.move_to("dl.test/kept-1.2.0", "far.test/kept");
@@ -152,7 +155,7 @@ async fn an_agent_is_installed_and_works_without_a_terminal() {
     installed(&mut core, "kept").await;
     assert_eq!(internet.asked("far.test/kept").len(), 2);
     core.stop().await;
-    let next = tgz(&[("tool", b"", b'5'), ("tool/run", &program("2"), b'0')]);
+    let next = tgz(&[("tool", b"", b'5'), (RUN, &program("2"), b'0')]);
     offer(&folder, "kept", "1.10.0", &next, program("2").len(), json!({ "format": "tgz" }));
     internet.put("dl.test/kept-1.10.0", next);
     let mut core = internet.core(&folder).await;
@@ -170,14 +173,14 @@ async fn nothing_but_the_announced_release_is_installed() {
     let (folder, internet) = (Folder::new(), Internet::new().await);
     let run = program("");
     let size = run.len();
-    let good = zip(&[("tool/run", &run, FILE)]);
+    let good = zip(&[(RUN, &run, FILE)]);
     let cases = [
         ("digest", good.clone(), size, json!({ "sha256": sha256(b"other") }), "its digest is another one"),
         ("larger", good.clone(), size, json!({ "archiveBytes": 100 }), "more than was announced"),
-        ("inflated", good.clone(), size - 1, json!({}), "tool/run has not the announced size"),
-        ("missing", zip(&[("tool/other", &run, FILE)]), size, json!({}), "does not hold tool/run"),
-        ("linked", zip(&[("tool/run", b"/etc/passwd", LINK)]), 11, json!({}), "tool/run is not a plain file"),
-        ("device", tgz(&[("tool/run", b"", b'3')]), 1, json!({ "format": "tgz" }), "tool/run is not a plain file"),
+        ("inflated", good.clone(), size - 1, json!({}), &*format!("{RUN} has not the announced size")),
+        ("missing", zip(&[("tool/other", &run, FILE)]), size, json!({}), &*format!("does not hold {RUN}")),
+        ("linked", zip(&[(RUN, b"/etc/passwd", LINK)]), 11, json!({}), &*format!("{RUN} is not a plain file")),
+        ("device", tgz(&[(RUN, b"", b'3')]), 1, json!({ "format": "tgz" }), &*format!("{RUN} is not a plain file")),
         ("broken", good[..good.len() - 30].to_vec(), size, json!({}), "it is not a zip"),
         ("nowhere", good.clone(), size, json!({ "url": "https://dl.test/lost" }), "404"),
         ("huge", good.clone(), size, json!({ "archiveBytes": 1_u64 << 39 }), "Make some room"),

@@ -228,10 +228,6 @@ pub fn is_one(app: &'static App, id: &str) -> bool {
     app.read(|view| knows(view, id)).unwrap_or_default()
 }
 
-pub fn knows(db: &Db, id: &str) -> Result<bool> {
-    Ok(find(db, id)?.is_some())
-}
-
 /// Whether this is the core of a contact.
 pub fn knows(db: &Db, id: &str) -> Result<bool> {
     Ok(find(db, id)?.is_some())

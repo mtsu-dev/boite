@@ -170,12 +170,12 @@ fn inside(cwd: &Path, path: &str) -> Result<PathBuf> {
         let expected = cwd.to_string_lossy();
         return Err(wrong("path", expected, "expected a file inside the conversation's folder"));
     };
-    let Ok(folder) = folder.canonicalize() else {
+    let Ok(folder) = host::real(folder) else {
         let expected = format!("an existing folder inside {}", root.display());
         return Err(wrong("path", expected, format!("the folder of {path} does not exist")));
     };
     let file = match folder.join(name) {
-        file if file.is_file() => file.canonicalize()?,
+        file if file.is_file() => host::real(&file)?,
         // To open one that leads nowhere would make what it leads to, wherever that is.
         file if file.exists() => return Err(wrong("path", "a file", format!("{path} is not a file"))),
         file if file.is_symlink() => {
@@ -184,15 +184,15 @@ fn inside(cwd: &Path, path: &str) -> Result<PathBuf> {
         file => file,
     };
     if !file.starts_with(&root) {
-        let expected = format!("a file inside {}", plain(root).display());
+        let expected = format!("a file inside {}", root.display());
         return Err(wrong("path", expected, format!("{path} is outside the conversation's folder")));
     }
-    Ok(plain(file))
+    Ok(file)
 }
 
 /// The folder of a conversation, without its links.
 fn root(field: &str, cwd: &Path) -> Result<PathBuf> {
-    cwd.canonicalize().map_err(|_| {
+    host::real(cwd).map_err(|_| {
         let expected = cwd.to_string_lossy();
         wrong(field, &*expected, format!("the conversation's folder {expected} does not exist"))
     })
@@ -200,23 +200,16 @@ fn root(field: &str, cwd: &Path) -> Result<PathBuf> {
 
 /// A file as somebody in this folder calls it.
 fn shown(cwd: &Path, file: &Path) -> String {
-    let root = cwd.canonicalize().map(plain);
-    let name = root.ok().and_then(|root| Some(file.strip_prefix(root).ok()?.to_path_buf()));
+    let name = host::real(cwd).ok().and_then(|root| Some(file.strip_prefix(root).ok()?.to_path_buf()));
     name.as_deref().unwrap_or(file).to_string_lossy().replace('\\', "/")
-}
-
-/// Without the start that only the system understands and other programs do not.
-fn plain(path: PathBuf) -> PathBuf {
-    let short = path.to_str().and_then(|path| path.strip_prefix(r"\\?\")).filter(|path| !path.starts_with("UNC"));
-    short.map(PathBuf::from).unwrap_or(path)
 }
 
 /// Where a command runs, which is in the folder of its conversation.
 fn folder(cwd: &Path, asked: &Path) -> Result<PathBuf> {
     let root = root("cwd", cwd)?;
-    let (home, given) = (plain(root.clone()).display().to_string(), asked.display());
+    let (home, given) = (root.display().to_string(), asked.display());
     let expected = format!("a folder inside {home}");
-    let Ok(folder) = cwd.join(asked).canonicalize() else {
+    let Ok(folder) = host::real(cwd.join(asked)) else {
         return Err(wrong("cwd", expected, format!("{given} does not exist")));
     };
     if !folder.starts_with(root) {
@@ -227,7 +220,7 @@ fn folder(cwd: &Path, asked: &Path) -> Result<PathBuf> {
         );
         return Err(wrong("cwd", expected, why));
     }
-    Ok(plain(folder))
+    Ok(folder)
 }
 
 /// Runs a command with the value in a variable of it, or with the value to read when it names none.
@@ -253,7 +246,7 @@ pub async fn run(ctx: Ctx, cwd: &Path, asked: CommandUse, loan: Loan) -> Result<
         command
     };
     let left = ctx.app.hub.lock().departure(ctx.client);
-    let home = plain(root("cwd", cwd)?);
+    let home = root("cwd", cwd)?;
     let launcher = host::launcher().filter(|_| asked.r#as.is_none());
     let to = |args| Recipient { home: &home, folder: &folder, program: &asked.command, args, env: asked.env.as_ref() };
     loan.is_for(&json!([asked.command, asked.args, folder]))?;

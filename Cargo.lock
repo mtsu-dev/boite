@@ -650,6 +650,7 @@ dependencies = [
  "base64",
  "bytes",
  "getrandom 0.4.4",
+ "libc",
  "libloading",
  "rustix 1.1.6",
  "serde",

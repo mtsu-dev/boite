@@ -25,6 +25,7 @@ use std::{
 };
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    task::spawn_blocking,
     time::{Instant, sleep, sleep_until},
 };
 
@@ -220,7 +221,8 @@ impl App {
         self.browsers.chromes.0.lock().retain(same);
         if profile == profiles::PRIVATE
             && !chrome.is_hosted()
-            && let Err(error) = fs::remove_dir_all(self.profile_folder(&profile))
+            && let folder = self.profile_folder(&profile)
+            && let Ok(Err(error)) = spawn_blocking(move || host::remove_folder(&folder)).await
         {
             log!("the folder of private tabs stays until the next one: {error}");
         }

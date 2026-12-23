@@ -162,6 +162,7 @@ pub const BUILT_IN: &[&str] = &[
     "desktop",
     "device",
     "diff",
+    "doctor",
     "issue",
     "journal-check",
     "logs",

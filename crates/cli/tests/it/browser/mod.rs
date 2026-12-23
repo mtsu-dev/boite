@@ -7,7 +7,7 @@ mod pages;
 mod panel;
 mod profiles;
 
-use crate::core::{Core, Folder, PATIENCE};
+use crate::core::{Core, Folder, PATIENCE, runs, soon};
 use api::{
     ThreadId,
     browser::{Action, Changed, Command as Act, CommandParams, Status},
@@ -308,18 +308,19 @@ async fn a_script_does_many_steps_in_one_call() {
 }
 
 /// The programs that hold the profiles of a data folder.
-#[cfg(target_os = "linux")]
-fn browsers(folder: &Folder) -> Vec<String> {
+fn browsers(folder: &Folder) -> Vec<u32> {
     let profile = format!("--user-data-dir={}", folder.data().join("browser").display());
-    let processes = std::fs::read_dir("/proc").unwrap().flatten().map(|entry| entry.file_name().into_string().unwrap());
-    let holds = |pid: &String| {
-        let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-        String::from_utf8_lossy(&line).contains(&profile)
+    let every = "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }";
+    let (program, args) = match cfg!(windows) {
+        true => ("powershell", vec!["-NoProfile", "-Command", every]),
+        false => ("ps", vec!["-axww", "-opid=,command="]),
     };
-    processes.filter(|name| name.parse::<u32>().is_ok()).filter(holds).collect()
+    let said = std::process::Command::new(program).args(args).output().unwrap().stdout;
+    let lines = String::from_utf8_lossy(&said).into_owned();
+    let holds = |line: &str| line.contains(&profile).then(|| line.trim().split(' ').next()?.parse().ok()).flatten();
+    lines.lines().filter_map(holds).collect()
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_tab_is_of_its_conversation_and_ends_with_the_core() {
     let folder = Folder::new();
@@ -342,9 +343,5 @@ async fn a_tab_is_of_its_conversation_and_ends_with_the_core() {
     let running = browsers(&folder);
     assert!(!running.is_empty());
     core.crash().await;
-    for pid in running {
-        // It returns when that program is gone.
-        let gone = Command::new("tail").args([&format!("--pid={pid}"), "-f", "/dev/null"]).status();
-        timeout(PATIENCE, gone).await.expect("a browser ends with its core").unwrap();
-    }
+    soon("a browser ends with its core", async || !running.iter().any(|pid| runs(*pid))).await;
 }

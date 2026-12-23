@@ -278,7 +278,7 @@ mod tests {
                     "updates": { "app": "off", "server": "off", "agents": "off" },
                     "previews": { "remoteResources": false }
                 }),
-                vec!["previews.remoteResources", "updates"],
+                vec!["updates", "previews.remoteResources"],
             ),
             (r#"{ "gateway": {} }"#, json!({ "gateway": false }), vec!["gateway"]),
             (

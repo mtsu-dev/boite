@@ -157,7 +157,7 @@ pub async fn read(app: &'static App, thread: ThreadId, spec: &SourceSpec) -> Opt
 
 /// A file of the project itself: nothing on its way is a link, and it has no other name.
 fn file(folder: &Path, path: &str) -> Option<Vec<u8>> {
-    let mut place: PathBuf = folder.parent()?.canonicalize().ok()?.join(folder.file_name()?);
+    let mut place: PathBuf = ::host::real(folder.parent()?).ok()?.join(folder.file_name()?);
     let is_folder = |place: &Path| fs::symlink_metadata(place).is_ok_and(|found| found.is_dir());
     let (parents, name) = path.rsplit_once('/').map_or((None, path), |(parents, name)| (Some(parents), name));
     for part in [None].into_iter().chain(parents.into_iter().flat_map(|parents| parents.split('/')).map(Some)) {
@@ -168,7 +168,7 @@ fn file(folder: &Path, path: &str) -> Option<Vec<u8>> {
     }
     let place = place.join(name);
     let is_sound = |found: &fs::Metadata| {
-        found.is_file() && found.len() <= LARGEST as u64 && place.canonicalize().is_ok_and(|real| real == place)
+        found.is_file() && found.len() <= LARGEST as u64 && ::host::real(&place).is_ok_and(|real| real == place)
     };
     if !is_sound(&fs::symlink_metadata(&place).ok()?) {
         return None;

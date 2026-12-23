@@ -46,10 +46,10 @@ pub fn picture(screenshot: &Screenshot, output: Option<&str>, tab: Option<String
 fn below_here(wanted: &str) -> Result<PathBuf> {
     let path = Path::new(wanted);
     let folder = path.parent().filter(|folder| !folder.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let real = fs::canonicalize(folder).with_context(|| {
+    let real = host::real(folder).with_context(|| {
         format!("{} does not exist; save into an existing folder of the working directory", folder.display())
     })?;
-    let here = fs::canonicalize(".")?;
+    let here = host::real(".")?;
     if !real.starts_with(&here) {
         let (here, there) = (here.display(), absolute(path)?);
         bail!(

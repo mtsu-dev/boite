@@ -191,7 +191,7 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
 }
 
 fn same_file(one: &Path, other: &Path) -> bool {
-    fs::canonicalize(one).ok().is_some_and(|one| fs::canonicalize(other).is_ok_and(|other| one == other))
+    host::real(one).is_ok_and(|one| host::real(other).is_ok_and(|other| one == other))
 }
 
 async fn close(app: &'static App, ending: Ending, here: Listening) {
@@ -202,8 +202,8 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
     browser::stop(app).await;
     if ending == Ending::All {
         turns::abandon(app);
-        incognito::sweep(app);
         app.host.stop().await;
+        let _ = incognito::sweep(app).await;
     }
     // Every connection holds on to this until it said goodbye.
     let _ = timeout(Duration::from_secs(1), app.ending.closed()).await;

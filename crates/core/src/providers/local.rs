@@ -88,9 +88,20 @@ fn checked(asked: LocalAgent) -> Result<LocalAgent> {
     if !is_line(&command) || is_path && !Path::new(&command).is_absolute() {
         return invalid("command", "the name of a program in PATH, or an absolute path");
     }
-    if !(if is_path { Path::new(&command).is_file() } else { host::locate(&command).is_some() }) {
-        let data = json!({ "field": "command", "expected": "a program of this machine" });
-        return Err(Error::Wrong(format!("Boite cannot find {command} on this machine."), data));
+    let found = if is_path {
+        Path::new(&command).is_file().then_some(()).ok_or(None)
+    } else {
+        host::locate_program(&command).map(drop)
+    };
+    if let Err(script) = found {
+        let why = match script {
+            Some(script) => {
+                let script = script.display();
+                format!("{command} on PATH is the launcher script {script}: enter the program it starts.")
+            }
+            None => format!("Boite cannot find {command} on this machine."),
+        };
+        return Err(Error::Wrong(why, json!({ "field": "command", "expected": "a program of this machine" })));
     }
     if let Some(at) = args.iter().position(|arg| !is_line(arg)) {
         return invalid(&format!("args[{at}]"), "a text of one line that is not empty");

@@ -216,7 +216,7 @@ impl Slot {
         let (spec, way, port, name) = match &program {
             Program::Server { path, model } => {
                 let (spec, port, address) = whisper::spec(app, path, model)?;
-                (spec, Way::Page(address), port, format!("{} could not load {}", name(path), name(model)))
+                (spec, Way::Page(address), port, format!("whisper-server could not load {}", name(model)))
             }
             Program::Ear { voice, library, model } => {
                 let spec = ear::spec(app, *voice, library, model, threads().min(4));

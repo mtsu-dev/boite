@@ -367,8 +367,16 @@ impl Provider {
         match &self.found.program {
             Some(program) => Ok(program),
             None => {
-                let away = format!("{} is not installed on this machine.", self.name);
-                Err(Error::Away(away, json!({ "providerId": self.id })))
+                let away = format!("{} is not installed on this machine", self.name);
+                let Some(script) = self.profile.script() else {
+                    return Err(Error::Away(away + ".", json!({ "providerId": self.id })));
+                };
+                let script = script.display().to_string();
+                let why = format!(
+                    "{away}: PATH has only the launcher script {script}, which Boite cannot start. Install the agent's \
+                     own program, or let Boite install it."
+                );
+                Err(Error::Away(why, json!({ "providerId": self.id, "launcherScript": script })))
             }
         }
     }
