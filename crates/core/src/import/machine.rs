@@ -114,6 +114,7 @@ impl Old {
         let token = json!(self.setting::<Option<String>>("subscription-proxy-management-token")?);
         let devices = self.beside::<Paired>("a paired device", DEVICES, [self.mode != Mode::Trial])?;
         let paused = self.setting::<Option<Limits>>("agents:limits")?.unwrap_or(Limits { paused: false });
+        let brains = self.brains()?;
         let whips = self.beside::<Crack>("a crack of the whip", WHIPS, [])?;
         let templates = self.beside::<Template>("a workflow that was kept", TEMPLATES, [])?;
         let programs = self.beside::<(ProjectId, AllowedApp)>("a program that a project allows", PROGRAMS, [])?;
@@ -141,6 +142,7 @@ impl Old {
                 if limits.paused {
                     mochis::set_limits(tx, limits)?;
                 }
+                brains.map_or(Ok(()), |root| mochis::live_in(tx, root))?;
                 self.agents()?;
                 self.releases();
                 #[derive(Default, Deserialize)]

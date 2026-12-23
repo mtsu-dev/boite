@@ -10,7 +10,7 @@ use crate::core::{Core, Folder, write};
 use api::{
     Time,
     merges::Undo,
-    mochis::{Get, GetBrain, GetParams, Origin, Standing},
+    mochis::{Get, GetBrain, GetParams, Origin, SetRoot, Standing},
     notebooks::{ListTidies, UndoTidy},
     questions::Ask,
 };
@@ -157,6 +157,30 @@ async fn a_mochi_finds_its_folder_behind_a_link() {
     core.turn(own, "and now").await;
     let told = core.last_words(own).await;
     assert!(told.contains("Always say please."), "{told}");
+    core.stop().await;
+}
+
+/// It is still the one that they see and can change, and all of them can go back to where they would be without it.
+#[tokio::test]
+async fn the_folder_that_a_person_chose_for_mochis_is_still_chosen() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let id = a_mochi(&before, before.thread(1, 900));
+    before.db.execute("DELETE FROM settings WHERE key LIKE 'agents:pending:%'", []).unwrap();
+    write(folder.path(), "notes/pixel/AGENTS.md", "Always say please.\n");
+    let notes = host::real(folder.path().join("notes")).unwrap();
+    before.keep("agents:brain-root", &json!(notes));
+    before.keep(&format!("agents:brain-dir:{id}"), &json!("pixel"));
+    before.left();
+
+    let core = Core::start(&folder).await;
+    let root = core.call::<Get>(GetParams::default()).await.brain_root;
+    assert_eq!((&*root.path, root.custom), (notes.to_str().unwrap(), true));
+    let root = core.ask::<SetRoot>(json!({ "path": null })).await;
+    let brain = core.ask::<GetBrain>(json!({ "agentId": id })).await;
+    assert!(!root.custom && brain.path.starts_with(&root.path), "{}", brain.path);
+    assert_eq!(brain.instructions, "Always say please.\n");
+    assert!(!notes.join("pixel").exists());
     core.stop().await;
 }
 
