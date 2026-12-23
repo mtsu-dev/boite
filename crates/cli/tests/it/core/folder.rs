@@ -3,11 +3,15 @@
 use super::PATIENCE;
 use serde_json::Value;
 use std::{
-    fs,
+    env, fs,
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicU32, Ordering::Relaxed},
 };
+
+/// The programs of the agents that a core looks for.
+const AGENTS: [&str; 11] =
+    ["agy", "claude", "codex", "dsh", "grok", "hermes", "muse", "opencode", "opencode2", "pi", "vibe-acp"];
 
 /// A folder that goes with the test.
 pub struct Folder(PathBuf);
@@ -15,9 +19,9 @@ pub struct Folder(PathBuf);
 impl Folder {
     pub fn new() -> Self {
         static MADE: AtomicU32 = AtomicU32::new(0);
-        let folder =
-            std::env::temp_dir().join(format!("boite-it-{}-{}", std::process::id(), MADE.fetch_add(1, Relaxed)));
+        let folder = env::temp_dir().join(format!("boite-it-{}-{}", std::process::id(), MADE.fetch_add(1, Relaxed)));
         fs::create_dir_all(folder.join("project")).unwrap();
+        fs::create_dir(folder.join("bin")).unwrap();
         Self(folder)
     }
 
@@ -28,6 +32,29 @@ impl Folder {
     /// Where the core keeps everything.
     pub fn data(&self) -> PathBuf {
         self.0.join("data")
+    }
+
+    /// The `PATH` of its core: its own `bin`, then what this machine has but for the agents. A core asks those it finds
+    /// for their models, and twenty tests at once would start each of them twenty times.
+    pub fn programs(&self) -> String {
+        let has = |folder: &Path, name: &str| {
+            ["", ".exe", ".cmd"].iter().any(|end| folder.join(format!("{name}{end}")).is_file())
+        };
+        let is_plain = |folder: &PathBuf| has(folder, "git") || !AGENTS.iter().any(|name| has(folder, name));
+        let machine = env::var_os("PATH").unwrap_or_default();
+        let folders = env::split_paths(&machine).filter(is_plain);
+        env::join_paths([self.0.join("bin")].into_iter().chain(folders)).unwrap().into_string().unwrap()
+    }
+
+    /// Has the core find an agent of this machine, and the Node beside it.
+    pub fn brings(&self, agent: &Path) {
+        for program in [agent.to_path_buf(), agent.with_file_name("node")].iter().filter(|program| program.is_file()) {
+            let here = self.0.join("bin").join(program.file_stem().unwrap());
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(program, here).unwrap();
+            #[cfg(windows)]
+            fs::write(here.with_extension("cmd"), format!("@\"{}\" %*\r\n", program.display())).unwrap();
+        }
     }
 
     /// The journal, for what no client can do to it.

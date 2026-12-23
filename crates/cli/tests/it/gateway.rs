@@ -34,8 +34,9 @@ struct Set {
 impl Set {
     /// `None` where the agent is not installed.
     async fn open(program: &str, script: impl IntoIterator<Item = Line>) -> Option<Self> {
-        installed(program)?;
+        let agent = installed(program)?;
         let (folder, gateway) = (Folder::new(), Stage::open(script).await);
+        folder.brings(&agent);
         let path = |name: &str| {
             fs::create_dir_all(folder.path().join(name)).unwrap();
             folder.path().join(name).to_string_lossy().into_owned()
