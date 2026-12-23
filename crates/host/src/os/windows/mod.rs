@@ -61,13 +61,16 @@ use tokio::{
     signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_shutdown},
 };
 use windows_sys::Win32::{
-    Foundation::{ERROR_PRIVILEGE_NOT_HELD, HANDLE_FLAG_INHERIT, LocalFree, MAX_PATH, SetHandleInformation},
+    Foundation::{ERROR_PRIVILEGE_NOT_HELD, HANDLE, HANDLE_FLAG_INHERIT, LocalFree, MAX_PATH, SetHandleInformation},
     Security::{
         Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
         SECURITY_ATTRIBUTES,
     },
     System::LibraryLoader::LOAD_WITH_ALTERED_SEARCH_PATH,
-    System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS},
+    System::Threading::{
+        CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS, GetCurrentProcess,
+        GetProcessHandleCount,
+    },
 };
 
 pub type Stream = NamedPipeClient;
@@ -342,12 +345,19 @@ fn checked(done: i32) -> io::Result<()> {
     if done == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
 
-/// Keeps the output of this process its own: whoever reads it to its end waits for the end of this process alone, and
-/// not for what it leaves behind.
+/// Keeps the output of this process its own, and whatever else its parent had it inherit: whoever reads that to its end
+/// waits for the end of this process alone, and not for what it leaves behind.
 pub fn own_output() {
-    for own in [io::stdin().as_raw_handle(), io::stdout().as_raw_handle(), io::stderr().as_raw_handle()] {
+    let mut left = 0;
+    // SAFETY: the handle always stands for this process.
+    unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut left) };
+    // Their numbers are the multiples of four, nearly without a gap.
+    for own in (4_usize..1 << 16).step_by(4) {
+        if left == 0 {
+            break;
+        }
         // SAFETY: one that is not there is refused, and a program that is to write to it gets a copy.
-        unsafe { SetHandleInformation(own, HANDLE_FLAG_INHERIT, 0) };
+        left -= u32::from(unsafe { SetHandleInformation(own as HANDLE, HANDLE_FLAG_INHERIT, 0) } != 0);
     }
 }
 

@@ -28,6 +28,10 @@ impl Folder {
         ));
         fs::create_dir_all(folder.join("project")).unwrap();
         fs::create_dir(folder.join("bin")).unwrap();
+        Self::at(folder)
+    }
+
+    pub fn at(folder: PathBuf) -> Self {
         let story = Story::beside(&folder);
         Self(folder, story)
     }
