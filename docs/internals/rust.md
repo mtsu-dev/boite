@@ -626,8 +626,9 @@ the last request.
 
 - `resources::start` looks at the agents once a second while a turn runs and a
   client is there, and every five seconds while none is. It rests otherwise.
-- What an agent starts is followed only for whoever has the conversation open
-  (`processes.rs`). On Windows the job of the agent tells each start and end. On
+- An agent is written down as it starts and as it ends, with its code
+  (`processes.rs`). What it starts is followed only for whoever has the
+  conversation open. On Windows the job of the agent tells each start and end. On
   Linux it is what each look finds. macOS tells nothing without a debugger.
 - `memory.rs` ends the heaviest process an agent started once a limit is passed,
   never the agent. Only Windows also holds a conversation to its limit.

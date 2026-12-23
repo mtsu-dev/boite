@@ -4,7 +4,7 @@ use super::{OPENING, due::PATIENCE, is_waiting, retell, wanted};
 use crate::{
     App, agent, attachments, background, drafts,
     error::{Error, Result},
-    memory, moves,
+    memory, moves, processes,
     providers::updates,
     secrets::mask::Mask,
     settings::settings,
@@ -27,7 +27,7 @@ use api::{
 };
 use bytes::{Buf, Bytes, BytesMut};
 use host::{Child, ChildId, Exit, Host, Output, Spec, Status};
-use std::mem::take;
+use std::mem::{replace, take};
 use tokio::time::Instant;
 
 /// Lines read in one change, so that the others do not wait behind a long replay.
@@ -38,6 +38,8 @@ pub struct Agent {
     pub app: &'static App,
     pub run: Run,
     pub child: Child,
+    /// Its process, once there is one, and until then the program and all it is started with.
+    process: Result<u32, (String, String)>,
     pub(super) codec: Box<dyn Codec>,
     /// Output that is not a whole line yet.
     line: BytesMut,
@@ -96,8 +98,10 @@ impl Agent {
             Ok(Some((run, codec, spec)))
         })?;
         let Some((run, codec, spec)) = started else { return Ok(None) };
+        let line = [std::slice::from_ref(&spec.program), &spec.args].concat().join(" ");
+        let process = Err((spec.program.clone(), line));
         let child = app.host.spawn(run.child, spec);
-        let mut agent = Self::new(app, run, child, codec);
+        let mut agent = Self::new(app, run, child, process, codec);
         agent.commit(|_, _, _| Ok(out))?;
         Ok(Some(agent))
     }
@@ -110,7 +114,7 @@ impl Agent {
         let missing = run.written.saturating_sub(status.received) as usize;
         let unsaid = &run.unsure[run.unsure.len().saturating_sub(missing)..];
         child.write(unsaid.replace(TOKEN, &token_of(app, run.child)));
-        let mut agent = Self::new(app, run, child, codec);
+        let mut agent = Self::new(app, run, child, Ok(status.pid), codec);
         agent.acked = agent.run.read;
         if status.closed {
             agent.close();
@@ -118,11 +122,18 @@ impl Agent {
         Ok(agent)
     }
 
-    fn new(app: &'static App, run: Run, child: Child, codec: Box<dyn Codec>) -> Self {
+    fn new(
+        app: &'static App,
+        run: Run,
+        child: Child,
+        process: Result<u32, (String, String)>,
+        codec: Box<dyn Codec>,
+    ) -> Self {
         Self {
             app,
             run,
             child,
+            process,
             codec,
             line: BytesMut::new(),
             scanned: 0,
@@ -197,7 +208,11 @@ impl Agent {
 
     pub fn hear(&mut self, output: Output) -> Result<()> {
         match output {
-            Output::Started { .. } => {}
+            Output::Started { pid } => {
+                if let Err((program, line)) = replace(&mut self.process, Ok(pid)) {
+                    self.app.write(|tx| processes::begin(tx, self.run.thread, pid, program, line))?;
+                }
+            }
             Output::Wrote { bytes, received, .. } => {
                 self.line.extend_from_slice(&bytes);
                 let sure = self.run.unsure.len().saturating_sub(self.run.written.saturating_sub(received) as usize);
@@ -330,6 +345,9 @@ impl Agent {
                     None => format!("The agent could not run: {complaint}"),
                 };
                 self.run.end(tx, turn, End::Cut { why, again })?;
+            }
+            if let Ok(pid) = self.process {
+                processes::end(tx, self.run.thread, pid, exit.code)?;
             }
             Run::forget(tx, self.run.thread)
         })?;
