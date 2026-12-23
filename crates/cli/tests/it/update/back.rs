@@ -31,7 +31,9 @@ async fn a_program_that_does_not_run_here_gives_the_place_back() {
             let journal = folder.journal();
             journal.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true).unwrap();
             journal.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).unwrap();
-            journal.execute_batch("DELETE FROM messages; DROP TABLE timers; PRAGMA user_version = 2").unwrap();
+            let newer =
+                format!("DELETE FROM messages; DROP TABLE timers; PRAGMA user_version = {}", JOURNAL + 1 - 1000);
+            journal.execute_batch(&newer).unwrap();
             drop(journal);
             fs::write(note("go"), "").unwrap();
         }

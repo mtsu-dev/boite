@@ -15,6 +15,7 @@ mod window;
 mod work;
 
 pub use change::{begin, give_up, run as change, try_out};
+pub use release::JOURNAL;
 
 use crate::{
     App,
