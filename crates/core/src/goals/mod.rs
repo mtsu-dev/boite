@@ -249,8 +249,11 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
         return Ok(());
     }
     let own = messages::activity_of(tx, turn.id)?;
-    // One of a goal or a loop that was replaced or removed meanwhile says nothing of the present one.
-    let counts = own.filter(|own| now.course(own.kind).is_some_and(|course| course.iterations == own.iteration));
+    // One of a goal or a loop that was replaced, removed or completed meanwhile says nothing of the present one.
+    let counts = own.filter(|own| {
+        let is_it = |course: &mut Course| course.iterations == own.iteration && course.status != CourseStatus::Complete;
+        now.course(own.kind).is_some_and(is_it)
+    });
     let texts = counts.map_or(Ok(vec![]), |_| messages::texts(tx, turn.id))?;
     let goes_on = turns::was_accident(tx, &tx.get(id)?)?;
     match (counts.map(|own| own.kind), &mut now) {
@@ -363,6 +366,7 @@ mod tests {
             course: Course { iterations, ..begun() },
             dismissed: false,
             blocked: false,
+            retired: false,
         });
         let new = NewLoop { prompt: "look".into(), interval_ms: 1000, max_iterations: None };
         let it = run.map(|at| new_loop(new, Time(at)).unwrap());

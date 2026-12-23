@@ -18,6 +18,7 @@ use api::{
 };
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
+const RETIRED: &str = "Reviewed goals were removed. Remove this goal or start a new /goal.";
 
 pub fn set(tx: &mut Tx, asked: SetActivityParams) -> Result<Activity> {
     let SetActivityParams { thread_id: id, goal, r#loop: repeated, attachments } = asked;
@@ -29,7 +30,7 @@ pub fn set(tx: &mut Tx, asked: SetActivityParams) -> Result<Activity> {
     let mut now = activity(tx, id)?;
     let new = [goal.as_ref().is_some_and(Option::is_some), repeated.as_ref().is_some_and(Option::is_some)];
     if !attachments.is_empty() && new[0] == new[1] {
-        refuse!("Files go with one new goal or one new loop.");
+        refuse!("attachments: they go with one new goal or one new loop");
     }
     if let Some(goal) = goal {
         now.goal = goal.map(|goal| new_goal(goal, now.goal.is_some())).transpose()?;
@@ -52,21 +53,21 @@ fn new_goal(NewGoal { objective, only_if_missing }: NewGoal, has_one: bool) -> R
     }
     let objective = objective.trim().to_string();
     if objective.is_empty() {
-        refuse!("A goal needs a text.");
+        refuse!("goal.objective must be non-empty text");
     }
-    Ok(Goal { objective, course: begun(), dismissed: false, blocked: false })
+    Ok(Goal { objective, course: begun(), dismissed: false, blocked: false, retired: false })
 }
 
 pub fn new_loop(NewLoop { prompt, interval_ms, max_iterations }: NewLoop, now: Time) -> Result<Loop> {
     let prompt = prompt.trim().to_string();
     if prompt.is_empty() {
-        refuse!("A loop needs a prompt.");
+        refuse!("loop.prompt must be non-empty text");
     }
     if max_iterations.is_some_and(|most| !(1..=1000).contains(&most)) {
-        refuse!("A loop runs 1 to 1000 times.");
+        refuse!("loop.maxIterations must be an integer from 1 to 1000");
     }
     if !(1000..=DAY).contains(&interval_ms) && (interval_ms != 0 || max_iterations.is_none()) {
-        refuse!("A loop waits between a second and a day, or not at all when it has a number of times.");
+        refuse!("loop.intervalMs must be from 1000 to 86400000, or 0 with maxIterations");
     }
     Ok(Loop { prompt, interval_ms, max_iterations, course: begun(), next_run_at: Some(now), history: vec![] })
 }
@@ -82,6 +83,7 @@ pub fn is_over(it: &Loop) -> bool {
 pub fn control(tx: &mut Tx, ControlParams { thread_id: id, kind, action }: ControlParams) -> Result<Activity> {
     let mut now = activity(tx, id)?;
     let is_over = now.r#loop.as_ref().is_some_and(is_over);
+    let is_retired = now.goal.as_ref().is_some_and(|goal| goal.retired);
     let Some(course) = now.course(kind) else {
         match kind {
             ActivityKind::Goal => refuse!("This conversation has no goal."),
@@ -95,6 +97,7 @@ pub fn control(tx: &mut Tx, ControlParams { thread_id: id, kind, action }: Contr
         (Control::Resume, _) if tx.get::<Thread>(id)?.archived => {
             refuse!("This conversation is archived. Bring it back to go on.")
         }
+        (Control::Resume, ActivityKind::Goal) if is_retired => refuse!({ "reason": "retired" }, "{RETIRED}"),
         (Control::Resume, ActivityKind::Loop) if is_over => {
             refuse!("This loop has finished all its iterations. Start a new one.")
         }
@@ -102,7 +105,7 @@ pub fn control(tx: &mut Tx, ControlParams { thread_id: id, kind, action }: Contr
             (course.status, course.error) = (CourseStatus::Active, None);
             tx.put_document(&since(id), &iteration)?;
         }
-        (Control::Complete, ActivityKind::Loop) => refuse!("Only a goal can be completed."),
+        (Control::Complete, ActivityKind::Loop) => refuse!("action: only a goal can be completed"),
         (Control::Complete, _) => (course.status, course.error) = (CourseStatus::Complete, None),
         (Control::Remove, ActivityKind::Goal) => now.goal = None,
         (Control::Remove, ActivityKind::Loop) => now.r#loop = None,
@@ -114,8 +117,10 @@ pub fn control(tx: &mut Tx, ControlParams { thread_id: id, kind, action }: Contr
         it.next_run_at = (it.course.status == CourseStatus::Active).then_some(tx.now);
     }
     save(tx, id, now)?;
-    if action == Control::Remove {
+    if matches!(action, Control::Remove | Control::Complete) {
         keep(tx, kind, id, &[])?;
+    }
+    if action == Control::Remove {
         turns::stop_own(tx, id, ActivityTurn { kind, iteration })?;
     }
     due(tx, id)?;
