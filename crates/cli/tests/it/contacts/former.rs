@@ -15,11 +15,11 @@ async fn kept(of: &Desk) -> Value {
     for name in ["link", "lastSeenAt", "capabilities", "url"] {
         state["contacts"][0].as_object_mut().unwrap().remove(name);
     }
+    let of_before = ["activeAt", "lastCompletedAt", "projectArchived", "paused"];
     // The Boite of before keeps more of whoever asks than anything shows.
     for request in state["requests"].as_array_mut().unwrap() {
-        for name in ["activeAt", "lastCompletedAt", "projectArchived", "paused"] {
-            request["from"].as_object_mut().unwrap().remove(name);
-        }
+        let from = request["from"].as_object_mut().unwrap();
+        from.retain(|name, one| !of_before.contains(&name.as_str()) && !one.is_null());
     }
     let kept = ["contacts", "requests", "relations", "flags", "mail", "settings", "invitations"];
     kept.into_iter().map(|name| (name.to_string(), state[name].take())).collect()
