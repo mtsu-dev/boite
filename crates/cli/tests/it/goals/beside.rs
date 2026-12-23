@@ -5,7 +5,7 @@ use crate::core::{Core, Folder, PIXEL, words};
 use api::{
     activity::SetActivity,
     code, questions,
-    turns::{Stop, StopParams, TurnStatus},
+    turns::{Finished, Operation, Stop, StopParams, TurnStatus},
     wakes::JobWake,
 };
 use serde_json::json;
@@ -30,6 +30,22 @@ async fn a_loop_waits_for_whoever_stopped_a_turn_beside_it() {
     core.control(id, "loop", "remove").await;
     core.reply(&asked, "yes").await;
     assert_eq!(core.finished(own.id).await.status, TurnStatus::Done);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_loop_goes_on_after_a_letter_that_failed() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let [other, id] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
+    core.sets(id, json!({ "loop": { "prompt": "tick", "intervalMs": 3_600_000 } })).await;
+    core.comes(|now| now["loop"]["iterations"] == 1 && now["loop"]["nextRunAt"].is_number()).await;
+    core.prompt(other, &format!("/run boite send {id} [error]")).await;
+    let over =
+        |event: &Finished| event.0.thread_id == id && event.0.execution.operation == Some(Operation::Coordination);
+    assert_eq!(core.hear::<Finished>(over).await.0.status, TurnStatus::Error);
+    let now = core.open(id).await["activity"]["loop"].take();
+    assert!(now["status"] == "active" && now["nextRunAt"].is_number(), "{now}");
     core.stop().await;
 }
 

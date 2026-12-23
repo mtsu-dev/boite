@@ -34,7 +34,7 @@ use api::{
     },
     messages::Attachment,
     threads::{BackgroundKind, Thread},
-    turns::{Turn, TurnStatus},
+    turns::{Operation, Turn, TurnStatus},
 };
 use control::{RETIRED, is_over};
 use next::{Next, next};
@@ -289,7 +289,9 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
         _ => {}
     }
     let is_former = own.is_some() && counts.is_none();
-    if turn.status != TurnStatus::Done && !goes_on && !turns::is_upkeep(turn) && !is_former {
+    // What becomes of a letter from elsewhere says nothing of what the person wants here.
+    let is_beside = turns::is_upkeep(turn) || turn.execution.operation == Some(Operation::Coordination);
+    if turn.status != TurnStatus::Done && !goes_on && !is_beside && !is_former {
         end = end.or(is_at_work(&now).then_some(End::Stopped));
         hold(&mut now, Some(turn.error.as_deref().unwrap_or(STOPPED)));
     }
