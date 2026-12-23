@@ -5,12 +5,9 @@
 use super::{Asked, Muse};
 use crate::{
     About, Ask, Event, Out, Reply,
-    read::{list, question, string, text},
+    read::{list, options, question, string, text},
 };
-use api::{
-    questions::QuestionOption,
-    threads::{PermissionMode, Phase},
-};
+use api::threads::{PermissionMode, Phase};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -61,14 +58,7 @@ impl Muse {
             let (name, multiple) = (text(&asked["id"]), asked["selection"]["mode"] == "multiple");
             let id = format!("{prompt} {name}");
             self.turn.asks.insert(id.clone(), Wait::Question { prompt: prompt.clone(), name, multiple });
-            // Muse names an option by its label.
-            let option = |option: &Value| {
-                let label = text(&option["label"]);
-                let description = string(&option["description"]);
-                QuestionOption { id: label.clone(), label, description }
-            };
-            let options = list(&asked["options"]).map(option).collect();
-            let about = About::Question { text: question(asked), options, allow_text: true, multiple };
+            let about = About::Question { text: question(asked), options: options(asked), allow_text: true, multiple };
             self.waits(Event::Ask(Box::new(Ask { id, about })), out);
         }
     }

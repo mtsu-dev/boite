@@ -1,6 +1,9 @@
 //! Reads what an agent wrote. What is not there, or is of another kind, is empty: an agent of tomorrow may leave it out.
 
-use api::threads::{Task, TaskStatus};
+use api::{
+    questions::QuestionOption,
+    threads::{Task, TaskStatus},
+};
 use serde_json::Value;
 
 pub fn text(value: &Value) -> String {
@@ -39,6 +42,19 @@ pub fn question(asked: &Value) -> String {
         (head, body) if head == body => body.into(),
         (head, body) => format!("{head}: {body}"),
     }
+}
+
+/// The answers that a question offers, where a label is all that names one: the same one twice is one.
+pub fn options(asked: &Value) -> Vec<QuestionOption> {
+    let mut options: Vec<QuestionOption> = vec![];
+    for option in list(&asked["options"]) {
+        let label = string(option).unwrap_or_else(|| text(&option["label"]));
+        if !label.is_empty() && options.iter().all(|known| known.id != label) {
+            let description = string(&option["description"]).filter(|description| !description.is_empty());
+            options.push(QuestionOption { id: label.clone(), label, description });
+        }
+    }
+    options
 }
 
 /// A step of the agent's own to-do list, by its place in it. `field` is what holds its words.
