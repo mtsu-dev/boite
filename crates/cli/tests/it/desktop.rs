@@ -7,7 +7,7 @@ use crate::{
 };
 use api::{
     ThreadId,
-    desktop::{Ran, Run, RunParams, Session, Start, StartParams, Status, Stop, Tool},
+    desktop::{DesktopSupport, Ran, Run, RunParams, Session, Start, StartParams, Status, Stop, Tool},
     threads::{Archive, ArchiveParams, Thread, ThreadParams},
 };
 use std::{
@@ -169,6 +169,7 @@ async fn an_agent_has_a_desktop_from_its_shell() {
         "boite desktop run xmessage It is there",
         "sh script",
         "boite desktop find --name Fine",
+        "boite desktop type @e1 -- --help",
         "boite desktop mcp",
         "boite desktop stop",
     ];
@@ -186,6 +187,7 @@ async fn an_agent_has_a_desktop_from_its_shell() {
         "names 2\n",
         "no secret",
         "asked: find --name Fine on :",
+        "asked: type @e1 -- --help on :",
         "waits for a client",
         "desktop stopped\n",
     ] {
@@ -217,12 +219,38 @@ async fn a_tool_that_is_not_the_one_we_know_is_not_installed() {
     let program = folder.data().join("tools/agent-desktop/1.4.1/package/bin/agent-desktop");
     fs::write(&program, "cut").unwrap();
     internet.put("registry.npmjs.org/agent-desktop/-/agent-desktop-1.4.1.tgz", vec![0; 19_206_529]);
-    let core = internet.core(&folder).await;
+    let mut core = internet.core(&folder).await;
     let thread = core.thread(&folder).await;
     let refused = core.client.call::<Tool>(&ThreadParams { thread_id: thread.id }).await.unwrap_err();
     assert!(refused.message.contains("its digest is another one"), "{}", refused.message);
     assert_eq!(refused.code, api::code::UNAVAILABLE, "an agent may go on with one of its own");
     let left: Vec<_> = fs::read_dir(folder.data().join("tools/agent-desktop")).unwrap().collect();
     assert!(left.is_empty(), "{left:?}");
+
+    // An agent that has one of its own goes on with it.
+    let own = folder.path().join("bin/agent-desktop");
+    fs::create_dir_all(own.parent().unwrap()).unwrap();
+    fs::write(&own, "#!/bin/sh\necho \"mine: $*\"\n").unwrap();
+    fs::set_permissions(&own, fs::Permissions::from_mode(0o700)).unwrap();
+    core.turn(thread.id, "/run boite desktop start\n/run boite desktop click @e1").await;
+    let said = core.last_words(thread.id).await;
+    assert!(said.contains("mine: click @e1\n"), "{said}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_is_missing_is_said_with_what_brings_it() {
+    let folder = Folder::new();
+    let nowhere = folder.path().join("bin").to_string_lossy().into_owned();
+    let core = Core::start_with(&folder, [("PATH", nowhere)]).await;
+    let thread = core.thread(&folder).await;
+    let its = ThreadParams { thread_id: thread.id };
+    let DesktopSupport { support, missing } = core.call::<Status>(its).await.support;
+    let (why, missing) = (support.reason.unwrap(), missing.unwrap());
+    assert!(!support.available && missing[..2] == ["xvfb", "dbus-daemon"], "{missing:?}");
+    assert!(why.starts_with("missing xvfb, dbus-daemon, ") && why.contains("apt install xvfb dbus-daemon "), "{why}");
+    let refused = core.client.call::<Run>(&asked(&thread, &["xmessage", "It is there"])).await.unwrap_err();
+    assert!(refused.message.contains(&why), "{}", refused.message);
+    assert!(!core.call::<Stop>(its).await.stopped && desktops(&folder) == 0);
     core.stop().await;
 }

@@ -32,6 +32,8 @@ const KEY: &str = "test-key-0123456789";
 
 /// One moment of the mouse: across and down as parts of the screen, both buttons, and the wheel.
 type Row = [f64; 5];
+/// What the model wants, and what the server says of it.
+type Step = (Vec<Row>, &'static str);
 const REST: Row = [0.25, 0.25, 0.0, 0.0, 0.0];
 const PRESS: Row = [0.25, 0.25, 1.0, 0.0, 0.0];
 
@@ -74,7 +76,7 @@ impl<'de> Deserialize<'de> for Picture {
 #[derive(Clone, Default)]
 struct Dexter {
     url: String,
-    steps: Arc<Mutex<VecDeque<(Vec<Row>, &'static str)>>>,
+    steps: Arc<Mutex<VecDeque<Step>>>,
     heard: Arc<Mutex<Vec<Said>>>,
 }
 
@@ -152,7 +154,7 @@ impl Dexter {
     }
 
     /// The next steps of the model, and what was said until now.
-    fn next(&self, steps: impl IntoIterator<Item = (Vec<Row>, &'static str)>) -> Vec<Said> {
+    fn next(&self, steps: impl IntoIterator<Item = Step>) -> Vec<Said> {
         *self.steps.lock().unwrap() = steps.into_iter().collect();
         std::mem::take(&mut *self.heard.lock().unwrap())
     }

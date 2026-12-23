@@ -288,6 +288,19 @@ async fn a_card_closes_with_whoever_waits_for_it() {
     answer(&core, thread.id, &card, Answer::Once).await;
     core.finished(turn.id).await;
     assert_eq!(core.last_words(thread.id).await.matches("path: ").count(), 2);
+    // Who allowed a picture did not allow a clip.
+    let both = "boite window screenshot --process xmessage & boite window clip --process xmessage --seconds 1 & wait";
+    fs::write(folder.path().join("project/script"), both).unwrap();
+    let turn = core.prompt(thread.id, "/run sh script").await;
+    let cards = [asked(&mut core).await, asked(&mut core).await];
+    for card in &cards {
+        let is_picture = card.kind == CaptureKind::Screenshot;
+        answer(&core, thread.id, card, if is_picture { Answer::Once } else { Answer::Refuse }).await;
+    }
+    core.finished(turn.id).await;
+    let said = core.last_words(thread.id).await;
+    assert!(cards[0].kind != cards[1].kind && said.matches("path: ").count() == 1, "{said}");
+    assert!(said.contains("The person refused"), "{said}");
     // The core goes, and the card with it.
     core.prompt(thread.id, look).await;
     let card = asked(&mut core).await;
