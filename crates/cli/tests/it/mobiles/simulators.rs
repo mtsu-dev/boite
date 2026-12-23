@@ -8,7 +8,10 @@ use api::{
     threads::ThreadParams,
 };
 use serde_json::json;
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 const SIMULATOR: &str = "A1B2-C3D4";
 
@@ -45,10 +48,10 @@ async fn begun(folder: &Folder) -> (PathBuf, Core, ThreadId) {
 }
 
 /// The folder that the last picture was written to is gone.
-fn left_nothing(sdk: &PathBuf) -> bool {
+fn left_nothing(sdk: &Path) -> bool {
     let calls = fs::read_to_string(sdk.join("calls")).unwrap();
     let file = calls.lines().rev().find_map(|call| call.split_once("--type=png ")).unwrap().1;
-    PathBuf::from(file).is_absolute() && !PathBuf::from(file).parent().unwrap().exists()
+    Path::new(file).is_absolute() && !Path::new(file).parent().unwrap().exists()
 }
 
 #[tokio::test]
