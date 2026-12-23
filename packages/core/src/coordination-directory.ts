@@ -1,6 +1,6 @@
 import { reachRefusal, type AgentAddress, type AgentContact, type AgentMatch, type AgentTranscript, type CoordinationConfig, type CoordinationPeer, type CoordinationReach, type Message } from '@boite/contracts';
 import type { Core } from './core.ts';
-import { checkMatchExtras, checkRemoteContact, remoteTranscript, PARTIAL, partialList, partialName, queryPayload, readTranscript, searchContacts, searchWords, toolOutputEntry, transcriptQuery, type TranscriptQuery } from './coordination-lookup.ts';
+import { checkMatchExtras, checkRemoteContact, remoteTranscript, PARTIAL, partialList, partialName, queryPayload, readTranscript, searchContacts, searchWords, toolOutputEntry, transcriptAhead, transcriptQuery, type TranscriptQuery } from './coordination-lookup.ts';
 import { address, same } from './coordination-letter.ts';
 import { PeerRefusal } from './coordination-wire.ts';
 import { contactsBot } from './contacts/bot.ts';
@@ -192,6 +192,8 @@ export class CoordinationLookups {
     const to = address(target, 'target');
     const query = transcriptQuery({ limit, before, entry, offset });
     if (tool !== undefined) return this.ownToolOutput(threadId, to, query, tool);
+    // Off this thread first: who may read what is decided after it, on the state of that moment.
+    const known = to.coreId === this.side.selfId() ? await transcriptAhead(this.core.journal.pages, to.threadId, query) : undefined;
     const config = this.side.config(threadId);
     const resident = to.coreId === this.side.selfId() && this.core.workforce.projects.over(threadId, to.threadId) !== null;
     // Its own conversation, whatever its coordination settings: a carried history names the messages it left out.
@@ -200,7 +202,7 @@ export class CoordinationLookups {
     if (to.coreId === this.side.selfId()) {
       const contact = (resident || own ? this.side.contact(to.threadId, true, true) : undefined) ?? this.side.localReach(threadId).find(a => same(a, to)) ?? this.side.readable(threadId, to.threadId) ?? (to.threadId === threadId ? this.side.contact(threadId) : undefined);
       if (!contact) throw refused(this.outside(threadId, to.threadId) ? `target: ${reachRefusal(config.reach, 'machine')}` : `target: ${to.threadId} is not a contact this thread may reach; see boite threads`);
-      return readTranscript(this.core.journal.db, to.threadId, contact, query, id => this.core.journal.streamingMessage(id));
+      return readTranscript(this.core.journal.db, to.threadId, contact, query, id => this.core.journal.streamingMessage(id), undefined, known);
     }
     const peer = this.side.trusted().find(p => p.coreId === to.coreId);
     if (!config.machine(to.coreId)) throw refused(this.side.own(threadId).remote ? `target: ${reachRefusal(config.reach, 'group')}` : 'cross-machine coordination is disabled for this thread');

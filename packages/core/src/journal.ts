@@ -97,6 +97,8 @@ export class Journal {
   readonly checkpoints: WalCheckpoints | null = null;
   /** Reads what the background passes come to next, off the event loop (`journal/read-ahead.ts`). */
   readonly ahead: ReadAhead;
+  /** The same for what a client or an agent waits for, which never queues behind those. */
+  readonly pages: ReadAhead;
   /** Runs synchronous work and tells `onTimed` what it took. */
   readonly timed: <T>(label: string, run: () => T) => T;
   /** The schema version found on disk and the one after migration, for the startup log. */
@@ -107,7 +109,9 @@ export class Journal {
     this.db = cachePages(new Database(file, { create: true }));
     this.stream = new StreamBuffer(this.db, this, this.onError, options.onTimed);
     this.timed = timedBy(options.onTimed);
-    this.ahead = new ReadAhead(file === '' || file === ':memory:' ? null : file, this.onError);
+    const read = file === '' || file === ':memory:' ? null : file;
+    this.ahead = new ReadAhead(read, this.onError);
+    this.pages = new ReadAhead(read, this.onError);
     this.processes = new ProcessRows(this.db);
     this.settingsCache = new SettingsCache(this.db);
     try {
@@ -181,6 +185,7 @@ export class Journal {
       this.stream.clear();
       this.closed = true;
       this.ahead.close();
+      this.pages.close();
       this.checkpoints?.close();
       this.db.close(false);
     }

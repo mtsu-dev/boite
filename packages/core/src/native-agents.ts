@@ -16,16 +16,17 @@ interface Entry {
 
 /** Read only agent tools across all pages, never the rest of a potentially large transcript. */
 export function nativeAgents(journal: Journal, threadId: string, background: BackgroundTask[] = [], live: ProcessRecord[] = []): NativeAgent[] {
-  journal.flushDeltas();
-  const liveRows = journal.db.query(`SELECT m.id, m.rowid AS messageOrder, m.created_at AS at, m.turn_id AS turnId, t.status AS turnStatus
+  // A message still open is held in memory. Its row alone is read: `state` sits
+  // behind the parts, so looking for it row by row reads the whole conversation.
+  const open = new Map(journal.streaming.openOf(threadId).map(message => [message.id, message]));
+  const liveRows = open.size === 0 ? [] : journal.db.query(`SELECT m.id, m.rowid AS messageOrder, m.created_at AS at, m.turn_id AS turnId, t.status AS turnStatus
     FROM messages m JOIN turns t ON t.id = m.turn_id
-    WHERE m.thread_id = ? AND m.role = 'assistant' AND m.state = 'streaming'
-    ORDER BY m.rowid`).all(threadId) as (Omit<Entry, 'part' | 'partIndex'> & { id: string })[];
+    WHERE m.id IN (SELECT value FROM json_each(?2)) AND m.thread_id = ?1 AND m.role = 'assistant' AND m.state = 'streaming'
+    ORDER BY m.rowid`).all(threadId, JSON.stringify([...open.keys()])) as (Omit<Entry, 'part' | 'partIndex'> & { id: string })[];
   const heldIds: string[] = [];
   const entries: Entry[] = [];
   for (const row of liveRows) {
-    const message = journal.streamingMessage(row.id);
-    if (message === undefined) continue;
+    const message = open.get(row.id)!;
     heldIds.push(message.id);
     message.parts.forEach((part, partIndex) => {
       if (part.type === 'tool' && (part.nativeAgents !== undefined || ['agent', 'task', 'subagent'].includes(part.name.toLowerCase()))) {
