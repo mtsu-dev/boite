@@ -60,6 +60,7 @@ pub mod moves;
 pub mod notebooks;
 pub mod panel;
 pub mod permissions;
+pub mod plugins;
 pub mod policy;
 pub mod presence;
 pub mod projects;
@@ -108,7 +109,7 @@ pub use wire::{Incoming, PIECE, PIECE_MARK, Problem, Request, close, code};
 pub const PROTOCOL: u32 = 2;
 
 /// Parameters of a method that takes none, and the payload of an event that says only that it happened.
-#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Empty {}
 
 /// The answer of a method that only had to do something: `{"ok":true}`.

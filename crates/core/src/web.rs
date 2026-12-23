@@ -84,7 +84,7 @@ pub async fn download(
     if at == whole {
         return Ok(());
     }
-    let (server, answer) = rest(from, at, silence).await?;
+    let (server, answer) = lead(from, Some(at), silence).await?;
     let goes_on = |range: &HeaderValue| range.as_bytes().starts_with(format!("bytes {at}-").as_bytes());
     match answer.status() {
         StatusCode::PARTIAL_CONTENT if answer.headers().get(CONTENT_RANGE).is_some_and(goes_on) => {}
@@ -118,21 +118,34 @@ pub async fn download(
     Ok(())
 }
 
-/// Asks for a file from byte `at`, wherever its address leads. Also tells which server answers.
-async fn rest(from: &str, at: u64, silence: Duration) -> Result<(String, Response<Incoming>)> {
+/// What there is at an address, wherever it leads, as soon as the server begins to answer.
+pub async fn follow(from: &str, silence: Duration) -> Result<Response<Incoming>> {
+    Ok(lead(from, None, silence).await?.1)
+}
+
+/// The same, from byte `at` if it says so. Also tells which server answers.
+async fn lead(from: &str, at: Option<u64>, silence: Duration) -> Result<(String, Response<Incoming>)> {
     let mut from: Uri = from.parse()?;
     for _ in 0..5 {
-        let request = Request::get(&from).header(RANGE, format!("bytes={at}-")).body(vec![])?;
-        let answer = timeout(silence, open(request)).await.context("the server says nothing")??;
+        let mut request = Request::get(&from);
+        if let Some(at) = at {
+            request = request.header(RANGE, format!("bytes={at}-"));
+        }
+        let answer = timeout(silence, open(request.body(vec![])?)).await.context("the server says nothing")??;
         match answer.headers().get(LOCATION) {
-            Some(next) if answer.status().is_redirection() => from = next.to_str()?.parse()?,
+            Some(next) if answer.status().is_redirection() => {
+                let next: Uri = next.to_str()?.parse()?;
+                let is_open = |address: &Uri| address.scheme_str() == Some("http");
+                ensure!(!is_open(&next) || is_open(&from), "it leads to {next}, where others can read along");
+                from = next;
+            }
             _ => return Ok((from.host().unwrap_or_default().into(), answer)),
         }
     }
     bail!("the address leads from one to another without end")
 }
 
-/// The same, as soon as the server begins to answer. Whoever asks sets the time it may take.
+/// What a server answers, as soon as it begins to. Whoever asks sets the time it may take.
 pub async fn open(request: Request<Vec<u8>>) -> Result<Response<Incoming>> {
     open_at(request, None).await
 }

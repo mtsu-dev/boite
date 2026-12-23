@@ -57,6 +57,7 @@ mod moves;
 mod origin;
 mod outside;
 mod panel;
+mod plugins;
 mod policy;
 mod presence;
 mod prices;
@@ -140,6 +141,8 @@ pub struct App {
     program: PathBuf,
     /// Where it listens, for the agents of this machine.
     url: String,
+    /// What the owner proves who they are with.
+    token: String,
     /// Which of the Boites of this machine it is.
     channel: String,
     store: Store,
@@ -206,6 +209,7 @@ pub struct App {
     /// Set once the core has to end.
     ending: watch::Sender<Option<server::Ending>>,
     update: update::Updates,
+    plugins: plugins::Plugins,
     /// Files that are still coming, by the id of their upload.
     incoming: Mutex<HashMap<String, attachments::Incoming>>,
 }
@@ -216,7 +220,7 @@ impl App {
     pub async fn open(
         dir: &Path,
         program: &Path,
-        url: String,
+        (url, token): (String, String),
         channel: String,
         import: Option<Import<'_>>,
     ) -> anyhow::Result<&'static Self> {
@@ -231,6 +235,7 @@ impl App {
             dir: dir.into(),
             program: program.into(),
             url,
+            token,
             channel,
             store,
             keys,
@@ -278,6 +283,7 @@ impl App {
             desktops: desktop::Desktops::default(),
             ending: watch::Sender::new(None),
             update: update::Updates::new(program),
+            plugins: plugins::Plugins::default(),
             incoming: Mutex::default(),
             packing: Mutex::default(),
         }));
@@ -315,6 +321,7 @@ impl App {
         group::start(self)?;
         moves::start(self)?;
         timers::start(self)?;
+        plugins::start(self);
         old.map_or(Ok(()), Old::start)
     }
 }
@@ -356,6 +363,7 @@ fn routes() -> Routes {
     moves::routes(&mut routes);
     outside::routes(&mut routes);
     panel::routes(&mut routes);
+    plugins::routes(&mut routes);
     policy::routes(&mut routes);
     processes::routes(&mut routes);
     projects::routes(&mut routes);

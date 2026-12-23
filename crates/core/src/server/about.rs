@@ -86,6 +86,7 @@ impl Server {
             Caller::Core | Caller::Owner | Caller::Paired(_, Role::Owner) => (Principal::Owner, None),
             Caller::Paired(_, Role::Device) => (Principal::Session, None),
             Caller::Agent(thread) => (Principal::Agent, Some(thread)),
+            Caller::Plugin(_) => (Principal::Plugin, None),
         };
         let mut core = CoreInfo { now: Time::now(), ..self.info.clone() };
         if let Some(address) = self.app.reach.address() {

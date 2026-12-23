@@ -19,6 +19,8 @@ pub enum Error {
     Unknown(String),
     /// Someone else may do it, this caller may not.
     Unauthorized(String),
+    /// The same, for a caller that acts on it.
+    Closed(String, Value),
     /// A device that was let in once and is not any more, with our signature for it to believe that.
     Removed(Value),
     /// This core is in no group, so it knows no device: said to one that has a key, with our signature.
@@ -56,7 +58,7 @@ impl Error {
             Self::Refused(message) | Self::Because(message, _) => (code::REFUSED, message.as_str()),
             Self::NotFound(message) | Self::Gone(message, _) => (code::NOT_FOUND, message.as_str()),
             Self::Unknown(message) => (code::UNKNOWN_METHOD, message.as_str()),
-            Self::Unauthorized(message) => (code::UNAUTHORIZED, message.as_str()),
+            Self::Unauthorized(message) | Self::Closed(message, _) => (code::UNAUTHORIZED, message.as_str()),
             Self::Removed(proof) => {
                 let message = "This device was removed. Pair it again.".into();
                 return Problem { code: code::UNAUTHORIZED, message, data: Some(proof.clone()) };
@@ -69,7 +71,10 @@ impl Error {
             Self::Unavailable(message) => (code::UNAVAILABLE, message.as_str()),
             Self::Internal(_) => (code::INTERNAL, "Something went wrong. Try again."),
         };
-        let data = if let Self::Because(_, data) | Self::Gone(_, data) = self { Some(data.clone()) } else { None };
+        let data = match self {
+            Self::Because(_, data) | Self::Gone(_, data) | Self::Closed(_, data) => Some(data.clone()),
+            _ => None,
+        };
         Problem { code, message: message.into(), data }
     }
 }

@@ -10,10 +10,11 @@ pub use live::{Live, Running};
 pub use outbox::{Frame, Outgoing, Slot};
 
 use crate::Caller;
-use api::{Audience, Callers, Event, SessionId, ThreadId, Time, messages::SentFrom};
+use api::{Audience, Callers, Event, SessionId, ThreadId, Time, messages::SentFrom, plugins::permissions::Permissions};
 use outbox::Outbox;
 use parking_lot::{Mutex, MutexGuard};
 use std::{
+    cell::OnceCell,
     collections::{HashMap, HashSet},
     sync::Arc,
 };
@@ -53,6 +54,8 @@ struct Client {
     origin: Option<SentFrom>,
     /// Nobody between it and this core can read what it says.
     is_sealed: bool,
+    /// It hears of every conversation and opens none: that is what plugins were always told.
+    is_plugin: bool,
     /// Goes with it, which tells whoever works for it.
     here: watch::Sender<()>,
 }
@@ -60,8 +63,16 @@ struct Client {
 #[derive(Clone, Copy, Debug)]
 pub enum To {
     /// Those an event is for, among those who may hear it.
-    Audience(Audience, Callers),
+    Audience(Audience, Callers, &'static str),
     Client(ClientId),
+    /// The programs of a plugin.
+    Plugin(&'static str),
+}
+
+impl To {
+    pub fn hearers<E: Event>(event: &E) -> Self {
+        Self::Audience(event.audience(), E::HEARERS, E::NAME)
+    }
 }
 
 impl State {
@@ -76,18 +87,26 @@ impl State {
     }
 
     pub fn emit<E: Event>(&mut self, event: &E) {
-        self.send(To::Audience(event.audience(), E::HEARERS), Frame::event(event));
+        self.send(To::hearers(event), Frame::event(event));
     }
 
     pub fn send(&mut self, to: To, frame: Frame) {
+        let opening = OnceCell::new();
         self.clients.retain(|id, client| {
             let hears = match to {
-                To::Audience(audience, hearers) => {
+                To::Audience(audience, hearers, name) => {
+                    let may = match client.caller {
+                        Caller::Plugin(plugin) => {
+                            plugin.granted.meets(*opening.get_or_init(|| Permissions::hearing(name)))
+                        }
+                        caller => caller.may(hearers),
+                    };
                     // What everybody hears is not about the conversation of an agent.
                     let open = audience == Audience::Everyone && !matches!(client.caller, Caller::Agent(_));
-                    client.caller.may(hearers) && (open || client.watched.contains(&audience))
+                    may && (open || client.is_plugin || client.watched.contains(&audience))
                 }
                 To::Client(one) => one == *id,
+                To::Plugin(one) => matches!(client.caller, Caller::Plugin(plugin) if plugin.id == one),
             };
             !hears || client.outbox.push(frame.clone())
         });
@@ -108,9 +127,18 @@ impl State {
         self.joined += 1;
         self.stirred.notify_one();
         let here = watch::Sender::new(());
-        let client = Client { caller, key, desktop: None, outbox, watched, look: None, origin: None, is_sealed, here };
+        let is_plugin = matches!(caller, Caller::Plugin(_));
+        let (desktop, look, origin) = (None, None, None);
+        let client = Client { caller, key, desktop, outbox, watched, look, origin, is_sealed, is_plugin, here };
         self.clients.insert(self.joined, client);
         (self.joined, outgoing)
+    }
+
+    /// A program that says it is a plugin, with the token of the owner.
+    pub fn is_plugin(&mut self, client: ClientId) {
+        if let Some(client) = self.clients.get_mut(&client) {
+            client.is_plugin = true;
+        }
     }
 
     pub fn has_clients(&self) -> bool {
@@ -185,7 +213,7 @@ impl State {
 
     /// Whether a person may have it before their eyes.
     pub fn is_watched(&self, what: Audience) -> bool {
-        let person = |client: &&Client| !matches!(client.caller, Caller::Agent(_));
+        let person = |client: &&Client| !matches!(client.caller, Caller::Agent(_) | Caller::Plugin(_));
         self.clients.values().filter(person).any(|client| client.watched.contains(&what))
     }
 

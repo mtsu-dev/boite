@@ -151,7 +151,7 @@ async fn serve(dir: &Path, program: &Path, Start { port, import, channel }: Star
     let address = listener.local_addr()?;
     let token = last.map_or_else(token::new, |last| last.token);
 
-    let app = App::open(dir, program, format!("http://127.0.0.1:{}", address.port()), channel, import).await?;
+    let app = App::open(dir, program, (format!("http://127.0.0.1:{}", address.port()), token.clone()), channel, import).await?;
     update::settle(app).map_err(Error::into_anyhow)?;
     let info = about::info(app, dir, Endpoint { host: address.ip().to_string(), port: address.port() });
     let written = Record {

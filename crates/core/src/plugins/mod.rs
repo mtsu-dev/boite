@@ -1,0 +1,103 @@
+//! What people add to Boite. A plugin is a manifest, and maybe a program that this core downloads, checks and runs; what
+//! it may do is what its owner granted it. Some are recommended, and the others come from a git repository or from the
+//! folder of their author. How to write one is in `docs/internals/plugins.md`.
+//!
+//! Its [folder](disk) is what is installed, its [choices] are in the journal, and all the rest is the state here, which
+//! goes with the core.
+
+mod access;
+mod adding;
+mod adds;
+mod brings;
+mod choices;
+mod command;
+mod disk;
+mod download;
+mod gateway;
+mod hold;
+mod installing;
+mod manifest;
+mod owner;
+mod pages;
+mod pools;
+mod programs;
+mod recommended;
+mod runtime;
+mod settings;
+mod shown;
+mod source;
+mod updates;
+
+use crate::{App, error::log, router::Routes};
+use api::plugins::{
+    Accounts, Add, App as Program, Autostart, Cancel, ChangeAccount, CheckUpdates, Dev, Gateway, GetSettings, Inspect,
+    Install, Interfaces, List, Run, SetEnabled, SetGrants, SetSettings, Uninstall,
+};
+use parking_lot::{Mutex, MutexGuard};
+use std::{collections::BTreeMap, collections::HashMap, sync::Arc};
+use tokio::sync::Notify;
+
+pub use access::{check, holder};
+pub use adds::{expand, guide, slash_commands};
+
+pub fn routes(routes: &mut Routes) {
+    routes.call::<List, _>(owner::list);
+    routes.call::<Inspect, _>(adding::inspect);
+    routes.call::<Add, _>(adding::add);
+    routes.call::<Install, _>(installing::install);
+    routes.call::<Cancel, _>(installing::cancel);
+    routes.call::<Uninstall, _>(installing::uninstall);
+    routes.call::<SetGrants, _>(owner::set_grants);
+    routes.call::<SetEnabled, _>(owner::set_enabled);
+    routes.call::<Dev, _>(adding::dev);
+    routes.call::<Program, _>(owner::app);
+    routes.call::<Gateway, _>(owner::gateway);
+    routes.call::<Autostart, _>(owner::autostart);
+    routes.call::<CheckUpdates, _>(owner::check_updates);
+    routes.call::<Run, _>(command::run);
+    routes.read::<GetSettings>(owner::settings);
+    routes.call::<SetSettings, _>(owner::set_settings);
+    routes.call::<Interfaces, _>(pages::list);
+}
+
+/// What is known of the plugins while the core runs. Nobody who holds the hub asks for it.
+#[derive(Default)]
+pub struct Plugins(Mutex<State>);
+
+#[derive(Default)]
+struct State {
+    /// Who works with a plugin at the moment.
+    holds: hold::Holds,
+    jobs: HashMap<String, installing::Job>,
+    /// Why the last install failed.
+    failures: HashMap<String, String>,
+    /// What was asked to be added and is not there yet.
+    coming: BTreeMap<String, installing::Wanted>,
+    previews: adding::Previews,
+    tokens: access::Tokens,
+    programs: programs::Programs,
+    looks: updates::Looks,
+    /// The logins that a plugin said it has.
+    pools: HashMap<String, pools::Known>,
+    /// Rung when a plugin is turned off, for its commands that run.
+    off: HashMap<String, Arc<Notify>>,
+    /// What the clients were told to load.
+    interfaces: Option<String>,
+}
+
+impl Plugins {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.0.lock()
+    }
+}
+
+/// Starts what starts with the core. A plugin that cannot be read keeps no other from starting.
+pub fn start(app: &'static App) {
+    disk::tidy(app);
+    for id in shown::ids(app) {
+        if let Err(error) = programs::resume(app, &id, true) {
+            log!("plugin {id}: {}", error.problem().message);
+        }
+    }
+    updates::start(app);
+}

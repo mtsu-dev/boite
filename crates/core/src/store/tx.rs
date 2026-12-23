@@ -157,7 +157,7 @@ impl Tx<'_> {
 
     /// Tells the clients, once this is true.
     pub fn emit<E: Event>(&mut self, event: &E) {
-        self.frames.push((To::Audience(event.audience(), E::HEARERS), Frame::event(event)));
+        self.frames.push((To::hearers(event), Frame::event(event)));
     }
 
     /// Changes what is known only while the core runs, at the very moment the rest becomes true.
