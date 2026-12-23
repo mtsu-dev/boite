@@ -52,8 +52,9 @@ pub fn checked(schedule: Schedule) -> Result<Schedule> {
         Schedule::Yearly { month, day, time, timezone } => {
             clock(time, timezone)?;
             // 2000 had every day a year can have.
-            if Date::new(2000, *month as i8, *day as i8).is_err() {
-                refuse!("schedule.month and schedule.day: expected a day of the year");
+            let Ok(first) = Date::new(2000, *month as i8, 1) else { refuse!("schedule.month: expected 1 to 12") };
+            if !(1..=first.days_in_month() as u8).contains(day) {
+                refuse!("schedule.day: expected 1 to {}", first.days_in_month());
             }
         }
     }
@@ -181,6 +182,12 @@ mod tests {
             (paris("daily", r#""days":[3,1],"#, "09:00"), "2026-01-02T12:00:00Z", "2026-01-05T08:00:00Z"),
             (paris("monthly", r#""day":31,"#, "09:00"), "2026-01-31T12:00:00Z", "2026-03-31T07:00:00Z"),
             (paris("yearly", r#""month":2,"day":29,"#, "09:00"), "2026-01-01T00:00:00Z", "2028-02-29T08:00:00Z"),
+            // 2100 has no such day.
+            (paris("yearly", r#""month":2,"day":29,"#, "09:00"), "2096-02-29T09:00:00Z", "2104-02-29T08:00:00Z"),
+            (paris("monthly", r#""day":28,"#, "02:30"), "2027-03-28T00:00:00Z", "2027-04-28T00:30:00Z"),
+            // It is two o'clock again, after the first half past two.
+            (paris("monthly", r#""day":25,"#, "02:30"), "2026-10-25T01:00:00Z", "2026-11-25T01:30:00Z"),
+            (paris("yearly", r#""month":10,"day":25,"#, "02:30"), "2026-10-25T01:00:00Z", "2027-10-25T00:30:00Z"),
             (Schedule::Interval { every_minutes: 30 }, "2026-01-05T08:00:00Z", "2026-01-05T08:30:00Z"),
             (Schedule::Once { at: at("2026-01-05T08:00:00Z") }, "2026-01-05T07:00:00Z", "2026-01-05T08:00:00Z"),
         ];
@@ -196,17 +203,20 @@ mod tests {
 
     #[test]
     fn what_no_calendar_has_is_refused() {
-        for wrong in [
-            r#"{"kind":"daily","time":"9:00","timezone":"Europe/Paris"}"#,
-            r#"{"kind":"daily","time":"24:00","timezone":"Europe/Paris"}"#,
-            r#"{"kind":"daily","time":"09:00","timezone":"Mars/Olympus"}"#,
-            r#"{"kind":"daily","time":"09:00","timezone":"UTC","days":[1,1]}"#,
-            r#"{"kind":"daily","time":"09:00","timezone":"UTC","days":[7]}"#,
-            r#"{"kind":"monthly","day":32,"time":"09:00","timezone":"UTC"}"#,
-            r#"{"kind":"yearly","month":2,"day":30,"time":"09:00","timezone":"UTC"}"#,
-            r#"{"kind":"interval","everyMinutes":0}"#,
+        for (wrong, field) in [
+            (r#"{"kind":"daily","time":"9:00","timezone":"Europe/Paris"}"#, "schedule.time"),
+            (r#"{"kind":"daily","time":"24:00","timezone":"Europe/Paris"}"#, "schedule.time"),
+            (r#"{"kind":"daily","time":"09:00","timezone":"Mars/Olympus"}"#, "schedule.timezone"),
+            (r#"{"kind":"daily","time":"09:00","timezone":"UTC","days":[1,1]}"#, "schedule.days"),
+            (r#"{"kind":"daily","time":"09:00","timezone":"UTC","days":[7]}"#, "schedule.days"),
+            (r#"{"kind":"monthly","day":32,"time":"09:00","timezone":"UTC"}"#, "schedule.day"),
+            (r#"{"kind":"yearly","month":13,"day":1,"time":"09:00","timezone":"UTC"}"#, "schedule.month"),
+            (r#"{"kind":"yearly","month":2,"day":30,"time":"09:00","timezone":"UTC"}"#, "schedule.day"),
+            (r#"{"kind":"yearly","month":4,"day":0,"time":"09:00","timezone":"UTC"}"#, "schedule.day"),
+            (r#"{"kind":"interval","everyMinutes":0}"#, "everyMinutes"),
         ] {
-            assert!(checked(serde_json::from_str(wrong).unwrap()).is_err(), "{wrong}");
+            let said = checked(serde_json::from_str(wrong).unwrap()).unwrap_err().problem().message;
+            assert!(said.starts_with(&format!("{field}: expected ")), "{wrong}: {said}");
         }
     }
 }

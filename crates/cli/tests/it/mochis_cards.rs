@@ -27,13 +27,13 @@ use client::Client;
 use serde_json::{Value, json};
 use std::fs;
 
-async fn choose(core: &Core, thread: ThreadId, question: QuestionId, option: &str) {
+pub async fn choose(core: &Core, thread: ThreadId, question: QuestionId, option: &str) {
     let given = json!({ "threadId": thread, "questionId": question, "optionIds": [option], "text": null });
     core.ask::<Answer>(given).await;
 }
 
 /// The last words of the next turn of a conversation.
-async fn next(core: &mut Core, thread: ThreadId) -> String {
+pub async fn next(core: &mut Core, thread: ThreadId) -> String {
     core.hear::<Finished>(|ended| ended.0.thread_id == thread).await;
     core.last_words(thread).await
 }
@@ -357,5 +357,30 @@ async fn a_go_is_good_once_for_the_lines_of_its_card() {
     let told = next(&mut core, thread).await;
     assert!(told.contains("once, for exactly the lines of this card"), "{told}");
     core.ask::<Request>(alone).await;
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn its_person_and_itself_put_days_in_its_calendar() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, thread) = born(&mut core, &folder, "Pixel").await;
+    let schedules = [
+        json!({ "kind": "monthly", "day": 14, "time": "09:00", "timezone": "Europe/Paris" }),
+        json!({ "kind": "yearly", "month": 11, "day": 14, "time": "09:00", "timezone": "Europe/Paris" }),
+        json!({ "kind": "once", "at": 4_102_444_800_000_i64 }),
+    ];
+    let before = snapshot(&core).await.routines.len();
+    let mut lines = vec![];
+    for schedule in &schedules {
+        let made = routine(&core, id, schedule.clone(), "Review.").await;
+        assert_eq!(json!(made.schedule), *schedule);
+        assert!(made.next_at.unwrap() > Time::now());
+        lines.push(format!("mochi schedule {}", json!({ "name": "Mine", "prompt": "Review.", "schedule": schedule })));
+    }
+    let said = core.answer(thread, &commands(lines)).await;
+    let shown = snapshot(&core).await.routines;
+    let mine: Vec<_> = shown.iter().filter(|it| it.name == "Mine").map(|it| json!(it.schedule)).collect();
+    assert_eq!((shown.len() - before, &*mine), (6, &schedules[..]), "{said}");
     core.stop().await;
 }
