@@ -18,6 +18,7 @@ use api::{
     accounts::Account,
     installs::CatalogsDropped,
     providers::{Catalog, Model, ProbeParams, Probed},
+    threads::PermissionMode,
 };
 use serde::{Deserialize, Serialize};
 use std::{sync::Arc, time::Duration};
@@ -211,7 +212,11 @@ pub async fn hold(app: &'static App, account: &Account, model: &str) -> Result<O
 }
 
 async fn ask(app: &'static App, account: &Account, model: Option<String>) -> Result<Vec<Model>> {
-    let mut agent = Apart::start(app, account, Session { model, ..Session::default() })?;
+    // To list them, Muse needs neither its files nor a shell, and can be started without.
+    let is_muse = app.providers.get(&account.provider_id)?.protocol == Some(Protocol::Muse);
+    let permission_mode = if is_muse { PermissionMode::Plan } else { PermissionMode::default() };
+    let wanted = Session { model, private: is_muse, permission_mode, ..Session::default() };
+    let mut agent = Apart::start(app, account, wanted)?;
     loop {
         match agent.next().await? {
             Event::Models(models) => return Ok(models),

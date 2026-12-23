@@ -9,10 +9,10 @@ const AUTHORIZATION: &str = "BOITE_MCP_AUTHORIZATION";
 
 pub fn launch(session: &Session) -> Launch {
     let mut args = session.args.clone();
-    args.extend(posture(session.permission_mode).1.iter().map(ToString::to_string));
     if session.private {
         args.push("--no-session-log".into());
     }
+    args.extend(posture(session.permission_mode).1.iter().map(ToString::to_string));
     let mut env = Env::new();
     // Older releases refuse any setting.
     if release(session) >= Some([1, 4, 13]) {

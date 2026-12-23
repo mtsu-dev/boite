@@ -93,6 +93,8 @@ async fn the_whole_way_with_a_muse_of_this_test() {
     let probe: ProbeParams = serde_json::from_value(probe).unwrap();
     let models = core.call::<Probe>(probe).await.models.read().unwrap();
     assert_eq!(models.iter().map(|model| &*model.name).collect::<Vec<_>>(), ["Muse default", "Muse One"]);
+    let started = fs::read_to_string(folder.path().join("home/started")).unwrap();
+    assert!(started.contains(" --no-session-log --disable-write --disable-shell"), "{started}");
 
     let thread = core.thread_with(&folder, "muse").await;
     let turn = core.prompt(thread.id, "write").await;

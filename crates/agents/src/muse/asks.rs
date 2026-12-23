@@ -152,7 +152,7 @@ fn pick<'a>(choices: &'a [Value], reply: &Reply) -> Option<&'a Value> {
 fn edited(params: &Value) -> Option<String> {
     let subject = &params["subject"];
     let writes = subject["kind"] == "fileAccess" && matches!(subject["access"].as_str(), Some("write" | "readWrite"));
-    let is_guarded = params["protectedWrite"] != false || params["judgeEscalated"] != false;
+    let is_guarded = params["protectedWrite"] == true || params["judgeEscalated"] == true;
     string(&subject["path"]).filter(|_| writes && !is_guarded)
 }
 
