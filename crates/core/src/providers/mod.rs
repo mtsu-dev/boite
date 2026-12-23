@@ -352,7 +352,7 @@ impl Provider {
     }
 
     /// Refuses when the administrator of this machine does not want it here.
-    fn allowed(&self) -> Result<()> {
+    pub fn allowed(&self) -> Result<()> {
         let rules = policy::read();
         rules.agent(&self.id).map_or(Ok(()), |rule| Err(rules.refusal_of(&self.name, rule)))
     }
@@ -360,11 +360,6 @@ impl Provider {
     /// Whether the person, or who runs this machine, wants nothing of it now.
     pub fn is_off(&self) -> bool {
         self.is_on().is_err()
-    }
-
-    /// Whether who runs this machine wants nothing of it.
-    pub fn is_blocked(&self) -> bool {
-        self.allowed().is_err()
     }
 
     fn is_on(&self) -> Result<()> {

@@ -83,7 +83,7 @@ pub fn problem(view: &View, mochi: &Mochi, thread: Option<&Thread>) -> Result<Op
         Err(error) => return Ok(Some(error.problem().message)),
     };
     if provider.is_off() {
-        let what = if provider.is_blocked() {
+        let what = if provider.allowed().is_err() {
             format!("{} is blocked by your organization's policy;", provider.name)
         } else {
             format!("{} is turned off on this machine; turn it on in Settings > Providers, or", provider.name)
