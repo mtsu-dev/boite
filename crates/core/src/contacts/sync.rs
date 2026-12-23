@@ -18,7 +18,9 @@ const FIELD: &str = "sync.origin";
 const OFFERS: usize = 256;
 /// What this Boite does with a contact. A name says one thing for ever: the other side does without what is not here.
 /// `contactsBot` is a Boite that tells a conversation from a project in what it is asked, with a mochi or without.
-const ABLE: [&str; 4] = ["directMessages", "operatorChat", "humanLetters", "contactsBot"];
+/// With the last three it [follows](super::follow) a contact to another machine of its group.
+const ABLE: [&str; 7] =
+    ["directMessages", "operatorChat", "humanLetters", "contactsBot", "groupLink", "guestSeat", "moveCheck"];
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct News {

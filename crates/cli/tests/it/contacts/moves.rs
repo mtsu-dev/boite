@@ -1,0 +1,123 @@
+//! Ada has two machines, and chooses one of them for her mochis. Whoever was linked to the other is linked to that one
+//! from then on, and goes on with the agents of both. Whoever moves also runs the Boite of before.
+
+use super::{Person, letters::Desk, relay::send, said, write};
+use crate::group::{AsItIs, join};
+use api::{
+    contacts::Join,
+    group::{HomeParams, SetBotsHome},
+};
+use serde_json::{Value, json};
+
+/// The first one invites the second.
+async fn link(host: Person, guest: &mut Person) -> Person {
+    for person in [&host, guest] {
+        person.core.set(json!({ "contacts": true })).await;
+    }
+    let (host_id, guest_id) = (host.id().await, guest.id().await);
+    let (mut host, link) = host.invite().await;
+    guest.core.ask::<AsItIs<Join>>(json!({ "link": link })).await;
+    guest.linked(&host_id).await;
+    host.linked(&guest_id).await;
+    host
+}
+
+/// Bob either called Ada, or was called.
+async fn go_home(mut ada: Person, mut barn: Person, mut bob: Person, is_called: bool) {
+    if is_called {
+        bob = link(bob, &mut ada).await;
+    } else {
+        ada = link(ada, &mut bob).await;
+    }
+    let [ada_id, barn_id, bob_id] = [ada.id().await, barn.id().await, bob.id().await];
+    join(&mut ada.core, &mut barn.core).await;
+    barn.core.set(json!({ "contacts": true })).await;
+    let mut ada = Desk::new(ada, &ada_id, "I count the nails").await;
+    let mut barn = Desk::new(barn, &barn_id, "I paint the shed").await;
+    let mut bob = Desk::new(bob, &bob_id, "I buy the paint").await;
+    ada.open(&bob, true).await;
+    bob.until(|state| state["contacts"][0]["offers"][0]["name"] == "project").await;
+    bob.send(&ada, "Is it dry?").await;
+    ada.hears("Is it dry?").await;
+    ada.send(&bob, "Not yet").await;
+    bob.hears("Not yet").await;
+    write((&mut bob.person, &bob_id), (&mut ada.person, &ada_id)).await;
+
+    // The Boite of before says nothing to a machine for half a minute that did not hear of its part yet.
+    let first = if ada.person.is_shipped { &barn } else { &ada };
+    first.core().call::<SetBotsHome>(HomeParams { core_id: Some(barn_id.clone()) }).await;
+    let is_home = |state: &Value, of: &str| {
+        let contacts = state["contacts"].as_array().unwrap();
+        contacts.len() == 1 && contacts[0]["coreId"] == *of && contacts[0]["link"] == "connected"
+    };
+    let state = bob.until(|state| is_home(state, &barn_id) && state["contacts"][0]["offers"] != json!([])).await;
+    let there = &state["contacts"][0];
+    assert_eq!((&there["name"], &there["group"]), (&json!("Home"), &json!("Home")), "it is one Boite");
+    let state = barn.until(|state| is_home(state, &bob_id)).await;
+    let here = &state["contacts"][0];
+    assert_eq!((&here["name"], &here["heldBy"]), (&json!("Bob"), &Value::Null));
+    assert_eq!((&here["grants"][0]["machine"], &here["fingerprint"]), (&json!(ada_id), &there["fingerprint"]));
+    ada.until(|state| state["contacts"] == json!([])).await;
+    // What the two owners wrote is where they go on writing.
+    assert_eq!(barn.person.talk(&bob_id).await, [said("in", &bob_id, "delivered")]);
+    write((&mut barn.person, &barn_id), (&mut bob.person, &bob_id)).await;
+
+    // The conversations are where they were, under the name of the machine that speaks for both.
+    let to = json!({ "coreId": barn_id, "threadId": format!("{}~{}", ada.thread, &ada_id[..16]) });
+    let sent = send(&bob, &to, "Is it dry now?").await;
+    ada.hears("Is it dry now?").await;
+    assert_eq!(bob.became(&sent).await["status"], "delivered");
+    let sent = send(&ada, &json!({ "coreId": bob_id, "threadId": bob.thread }), "It is").await;
+    bob.hears("It is").await;
+    assert_eq!(ada.became(&sent).await["status"], "delivered");
+    // They find each other again. Whoever is called has to be where it was.
+    if is_called {
+        let is_away = async { drop(bob.until(|state| state["contacts"][0]["link"] == "offline").await) };
+        barn.person = barn.person.away(is_away).await;
+    } else {
+        bob.person = bob.person.away(async {}).await;
+    }
+    bob.until(|state| is_home(state, &barn_id)).await;
+}
+
+/// Whoever is named runs the Boite of before.
+async fn go_with(before: &[&str], is_called: bool) {
+    let mut people = vec![];
+    for name in ["Ada", "Barn", "Bob"] {
+        let person = if before.contains(&name) { Person::shipped(name).await } else { Some(Person::new(name).await) };
+        let Some(person) = person else { return };
+        people.push(person);
+    }
+    let [ada, barn, bob] = <[Person; 3]>::try_from(people).ok().unwrap();
+    go_home(ada, barn, bob, is_called).await;
+}
+
+#[tokio::test]
+async fn one_who_called_goes_over() {
+    go_with(&[], false).await;
+}
+
+#[tokio::test]
+async fn one_who_is_called_goes_over() {
+    go_with(&[], true).await;
+}
+
+#[tokio::test]
+async fn one_of_before_who_called_goes_over() {
+    go_with(&["Bob"], false).await;
+}
+
+#[tokio::test]
+async fn one_of_before_who_is_called_goes_over() {
+    go_with(&["Bob"], true).await;
+}
+
+#[tokio::test]
+async fn one_comes_over_from_a_machine_of_before() {
+    go_with(&["Ada"], false).await;
+}
+
+#[tokio::test]
+async fn one_who_is_called_comes_over_from_a_machine_of_before() {
+    go_with(&["Ada"], true).await;
+}

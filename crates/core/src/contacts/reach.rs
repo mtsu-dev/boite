@@ -2,7 +2,7 @@
 //! [touch](super::relations) with one of its own, and for a week those that wrote to it. Whatever it asks for that is
 //! none of these gets the same answer as what does not exist.
 
-use super::{Known, call, change, copies, get, list, relations, relay, shown};
+use super::{Known, call, change, copies, follow::Way, get, list, relations, relay, shown};
 use crate::{
     error::{Error, Result},
     group, letters,
@@ -191,6 +191,18 @@ pub fn wrote(tx: &mut Tx, thread: ThreadId, contact: &str) -> Result<()> {
         contacts.retain(|id, wrote| now < *wrote + HEARS && known.iter().any(|known| known.core_id == *id));
     }
     recent.retain(|_, contacts| !contacts.is_empty());
+    tx.put_document(RECENT, &recent)
+}
+
+/// The contact is reached at another machine, and is heard for as long as it was to be.
+pub fn follow(tx: &mut Tx, way: &Way) -> Result<()> {
+    let mut recent: Recent = tx.document(RECENT)?;
+    for contacts in recent.values_mut() {
+        if let Some(wrote) = contacts.remove(way.from) {
+            let latest = contacts.entry(way.to.into()).or_insert(wrote);
+            *latest = wrote.max(*latest);
+        }
+    }
     tx.put_document(RECENT, &recent)
 }
 

@@ -8,6 +8,8 @@
 //! One that a machine of a [group] is linked to is the contact of all of them: the others [know](copies) what of theirs
 //! is open to it, and it [reaches](relay) that, and they [it](through), by the one that is linked. An agent of one that
 //! has nothing for it [writes](route) to it all the same, and hears back in a [mailbox](mailboxes).
+//! Once the group chose a machine for its mochis, its contacts [go over](handing) to that one by themselves, and so does
+//! this Boite [follow](follow) a contact.
 //!
 //! What a contact [reaches](reach) is a project that was opened to it, or a conversation that one of its own was put in
 //! [touch](relations) with. The rest it [asks](requests) for. Its [letters](mail) wait for the owner, and what an agent
@@ -21,10 +23,14 @@ pub mod copies;
 mod decide;
 mod edit;
 mod elsewhere;
+mod face;
 mod fingerprint;
 mod flags;
+mod follow;
 mod former;
 mod funnel;
+mod handing;
+mod handover;
 mod held;
 mod hello;
 mod invite;
@@ -36,6 +42,7 @@ mod mailboxes;
 mod messages;
 pub mod mirror;
 mod notice;
+pub mod offer;
 mod operations;
 mod public;
 mod reach;
@@ -54,7 +61,10 @@ pub mod through;
 mod tier;
 
 pub use ask::hear;
+pub use face::face;
+use face::{Card, card, own_face};
 pub use former::{Former, Heard, take_over};
+pub use handover::hear as handed;
 pub use held::{hold, read, refuse_letter, refuse_tool, refuse_turn};
 pub use hello::greet;
 pub use invite::{due, is_awaited};
@@ -68,17 +78,17 @@ pub use remote::{directory, look, search};
 pub use requests::{late, of_thread as requests};
 pub use shares::KEY;
 use state::{own, port, shown, state};
+pub use tell::{moved, tell_all};
 
 use crate::{
     App,
     devices::tailscale,
-    error::{Error, Result, log},
+    error::{Error, Result},
     group::{self, Member},
     policy,
     router::{Ctx, Routes},
     settings::settings,
     store::{Db, Tx},
-    words,
 };
 use api::{
     Time,
@@ -162,6 +172,12 @@ pub struct Live {
     held: lan::Held,
     /// What each machine of the group was last visited to hear.
     called: Mutex<HashMap<String, String>>,
+    /// Those that may call here in the place of a contact that [moves](follow) to them.
+    seats: Mutex<HashMap<String, follow::Seat>>,
+    /// Where the messages go of those that come over from another machine, by that machine and the contact.
+    inboxes: Mutex<HashMap<(String, String), handover::Inbox>>,
+    /// Those that go over to another machine.
+    hands: Mutex<HashMap<String, handing::Try>>,
 }
 
 #[derive(Default)]
@@ -169,6 +185,8 @@ struct Peer {
     link: Option<link::Way>,
     /// A task of this machine [calls](call) it, and is rung to do so at once.
     is_called: bool,
+    /// It is no contact any more, but still hears an answer.
+    leaves: bool,
     again: Arc<Notify>,
     /// Rung when there is something to [tell](tell) it.
     news: Arc<Notify>,
@@ -218,6 +236,7 @@ pub fn start(app: &'static App) -> Result<()> {
         tx.then(link::settle);
         tx.then(funnel::settle);
         tx.then(mirror::settle);
+        tx.then(handing::settle);
         Ok(())
     })
 }
@@ -225,6 +244,7 @@ pub fn start(app: &'static App) -> Result<()> {
 /// Gives another machine of the group all that waits for its agents and for the contacts it is linked to. Gives the
 /// names of those letters.
 pub async fn hand_over(app: &'static App, machine: &Member) -> Result<HashSet<String>> {
+    handing::call_off(app, machine).await?;
     let mut asked = mail::hand_through(app, &machine.card.core_id).await?;
     asked.extend(mailboxes::hand_over(app, machine).await?);
     Ok(asked)
@@ -242,6 +262,7 @@ pub fn switched(app: &'static App) {
     link::call_all(app);
     funnel::settle(app);
     mirror::settle(app);
+    handing::settle(app);
     app.reach.asked.notify_one();
     app.hub.lock().emit(&Updated {});
 }
@@ -297,6 +318,7 @@ pub fn knows(db: &Db, id: &str) -> Result<bool> {
 pub fn changed(tx: &mut Tx) {
     tx.emit(&Updated {});
     tx.then(mirror::settle);
+    tx.then(handing::settle);
 }
 
 /// There is something new for one of them.
@@ -325,15 +347,19 @@ fn change(tx: &mut Tx, id: &str, change: impl FnOnce(&mut Known) -> Result<()>) 
     Ok(known)
 }
 
+/// What to call one so that it is told from the others: `name`, or that with a number.
+fn free(list: &[Known], name: &str) -> String {
+    let is_taken = |name: &str| list.iter().any(|contact| contact.name.to_lowercase() == name.to_lowercase());
+    let others = (2..).map(|n| format!("{name} {n}"));
+    std::iter::once(name.to_string()).chain(others).find(|name| !is_taken(name)).unwrap_or_default()
+}
+
 /// Adds one that came in, or that this machine came to.
 fn add(tx: &mut Tx, card: Card, role: Role, url: Option<String>, lan: bool) -> Result<Known> {
     let mut list = list(tx)?;
-    let is_taken = |name: &str| list.iter().any(|contact| contact.name.to_lowercase() == name.to_lowercase());
-    let others = (2..).map(|n| format!("{} {n}", card.machine));
-    let name = std::iter::once(card.machine.clone()).chain(others).find(|name| !is_taken(name));
     let shown = Contact {
         core_id: card.core_id,
-        name: name.unwrap_or_default(),
+        name: free(&list, &card.machine),
         machine: card.machine,
         fingerprint: fingerprint::fingerprint([&tx.app.keys.public, &card.public_key]),
         role,
@@ -347,50 +373,4 @@ fn add(tx: &mut Tx, card: Card, role: Role, url: Option<String>, lan: bool) -> R
     list.push(known.clone());
     keep(tx, &list)?;
     Ok(known)
-}
-
-/// What one side gives the other of itself.
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Card {
-    core_id: String,
-    public_key: String,
-    #[serde(rename = "box")]
-    sealed: String,
-    machine: String,
-}
-
-fn card(db: &Db, app: &App) -> Result<Card> {
-    let keys = &app.keys;
-    let (core_id, public_key, sealed) = (keys.id.clone(), keys.public.clone(), keys.sealed_public.clone());
-    Ok(Card { core_id, public_key, sealed, machine: own_face(db)? })
-}
-
-/// What a contact calls the owner of this machine.
-fn own_face(db: &Db) -> Result<String> {
-    Ok(face(db)?.unwrap_or_else(group::own_name))
-}
-
-/// The name of the group, once a machine of it speaks for all of them: a contact sees one Boite then.
-pub fn face(db: &Db) -> Result<Option<String>> {
-    let roster = group::roster(db)?.filter(|roster| roster.bots_home.is_some());
-    Ok(roster.map(|roster| words::start(roster.name.trim(), 100)).filter(|name| !name.is_empty()))
-}
-
-/// Every contact is to hear again who this is.
-pub fn tell_all(tx: &mut Tx) -> Result<()> {
-    let mut list = list(tx)?;
-    list.iter_mut().for_each(|known| known.sync_pending += 1);
-    tx.put_document(DOCUMENT, &list)?;
-    tx.then(move |app| list.iter().for_each(|known| tell::news(app, &known.core_id)));
-    Ok(())
-}
-
-/// This machine answers at another address: those who call it hear of that while they still can.
-pub fn moved(app: &'static App) {
-    let told =
-        app.write(|tx| if list(tx)?.iter().any(|known| known.role == Role::Host) { tell_all(tx) } else { Ok(()) });
-    if let Err(error) = told {
-        log!("contacts: nobody was told where this machine is now: {:#}", error.into_anyhow());
-    }
 }

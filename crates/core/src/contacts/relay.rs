@@ -42,7 +42,7 @@ use tokio::time::timeout;
 pub const RELAYED: [&str; 5] = [Directory::NAME, Search::NAME, Read::NAME, Deliver::NAME, Stands::NAME];
 /// How long a machine has to answer: the contact waits for this one meanwhile.
 pub const LIMIT: Duration = Duration::from_millis(3500);
-const MARK: char = '~';
+pub const MARK: char = '~';
 /// How much of the id of a machine is told.
 const START: usize = 16;
 const SILENT: &str = "a machine holding this contact's projects did not answer";
@@ -72,6 +72,14 @@ fn named(machines: Vec<Member>, id: &End) -> Option<There> {
     let (thread, start) = id.as_str().rsplit_once(MARK).filter(|(_, start)| start.len() == START)?;
     let member = machines.into_iter().find(|member| member.card.core_id.starts_with(start))?;
     Some(There { member, thread: thread.parse().ok()? })
+}
+
+/// The machine of the group where a conversation is that this one calls so, and the id it has there.
+pub fn owner(db: &Db, app: &App, id: &End) -> Result<Option<(String, End)>> {
+    if !id.as_str().contains(MARK) {
+        return Ok(Some((app.keys.id.clone(), id.clone())));
+    }
+    Ok(named(group::others(db, app)?, id).map(|there| (there.member.card.core_id, there.thread)))
 }
 
 /// The machines that have a project which is open to a contact.

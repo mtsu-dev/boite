@@ -8,7 +8,7 @@ pub use super::sync::Heard;
 use super::{
     Known, MOST,
     ask::why_off,
-    changed, elsewhere, list, mail, mailboxes, mirror, operations,
+    changed, elsewhere, handing, list, mail, mailboxes, mirror, operations,
     operations::{Deliver, Stands},
     reach, relay,
     relay::RELAYED,
@@ -290,6 +290,8 @@ pub fn settle(tx: &mut Tx) -> Result<()> {
     after.retain(|kept| admission(tx, tx.app, &kept.via).is_ok_and(|now| now == kept.admission));
     put(tx, &before, &after)?;
     elsewhere::settle(tx)?;
+    // Another machine may speak for the group now.
+    tx.then(handing::settle);
     mailboxes::settle(tx)
 }
 

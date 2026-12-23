@@ -6,6 +6,7 @@ use super::{
     Known,
     ask::is_off_there,
     find,
+    follow::Way,
     mail::{self, PLACE},
     reach::HEARS,
     relay::LIMIT,
@@ -290,6 +291,15 @@ pub fn take_over(tx: &mut Tx, mailboxes: &[Mailbox], letters: Vec<(End, Letter)>
         put(tx, &mailbox, &Letter { status, ..letter })?;
     }
     Ok(())
+}
+
+/// The contact is reached at another machine, and writes to the same mailboxes from there.
+pub fn follow(tx: &mut Tx, way: &Way) -> Result<()> {
+    let mut all = all(tx)?;
+    for mailbox in all.iter_mut().filter(|mailbox| mailbox.core_id == way.from) {
+        (mailbox.core_id, mailbox.name) = (way.to.into(), way.name.into());
+    }
+    tx.put_document(DOCUMENT, &all)
 }
 
 /// A contact or a machine may have gone. A machine that is still there hears which mailboxes ended.

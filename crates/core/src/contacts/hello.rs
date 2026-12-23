@@ -1,16 +1,17 @@
 //! How a machine that calls a contact says who it is, before anything else: a hello of its own, signed, in the headers
 //! of the call. The one that is called knows its keys already.
 
-use super::{Known, ask, find, is_carried, is_on, link};
+use super::{Known, ask, find, follow, handover, is_carried, is_on, link};
 use crate::{
     App,
-    error::{Error, Result},
+    error::{Error, Result, log},
     group::{
         ask::{PEER, named},
         seal::SIGNATURE,
     },
     keys,
     server::{Body, text},
+    store::{Tx, View},
     token,
 };
 use api::{Time, contacts::Role};
@@ -28,6 +29,8 @@ use yawc::{Options, WebSocket};
 const HELLO: &str = "x-boite-hello";
 /// Only asks who answers here: no link follows.
 const PROBE: &str = "x-boite-probe";
+/// Whoever calls only looks for a contact that it has already.
+const RESUME: &str = "x-boite-resume";
 const REFUSAL: &str = "x-boite-refusal";
 const CLOCK: &str = "x-boite-clock";
 const PROOF: &str = "x-boite-clock-proof";
@@ -49,16 +52,35 @@ struct Hello {
     nonce: String,
 }
 
+/// What a call is for.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Call {
+    /// A link is to stay open.
+    Link,
+    /// Whoever is called proves who it is, and nothing more comes of it.
+    Probe,
+    /// The same, of one that knows this machine already.
+    Resume,
+}
+
 /// Says who calls. Gives the hello too, for what the answer proves is about that one.
-pub fn say(app: &App, known: &Known) -> Result<(Builder, String)> {
+pub fn say(app: &App, known: &Known, call: Call) -> Result<(Builder, String)> {
     let at = Time(Time::now().0 + ask::ahead(app, &known.core_id));
     let hello = Hello { v: 1, from: app.keys.id.clone(), to: known.core_id.clone(), at, nonce: token::new() };
     let hello = serde_json::to_string(&hello)?;
+    let flag = |is_set: bool| if is_set { "1" } else { "0" };
     let request = Request::builder()
         .header(PEER, &app.keys.id)
         .header(HELLO, BASE64.encode(&hello))
+        .header(PROBE, flag(call != Call::Link))
+        .header(RESUME, flag(call == Call::Resume))
         .header(SIGNATURE, app.keys.sign(&format!("{SAYS_HELLO}{hello}")));
     Ok((request, hello))
+}
+
+/// Whether what whoever answered signed is this hello, with the key of that contact.
+pub fn proves(known: &Known, hello: &str, signature: &str) -> bool {
+    keys::vouched(&known.public_key, &format!("{SAYS_WHO}{hello}"), signature)
 }
 
 /// The time at a contact that refused a hello for its date, if it is the contact who says so.
@@ -84,6 +106,12 @@ pub fn greet(app: &'static App, mut request: Request<Incoming>, door: watch::Rec
     }
     let Ok(known) = app.read(|view| find(view, &from)) else { return text(StatusCode::FORBIDDEN, "forbidden") };
     let is_stranger = known.is_none();
+    let expected = || {
+        let seat = |view: &View| Ok(follow::seat(app, view, &from)?.or(handover::expected(view, app, &from)?));
+        app.read(seat).ok().flatten()
+    };
+    let is_known_only = named(headers, RESUME) == "1";
+    let known = known.or_else(|| if is_known_only { None } else { expected() });
     let Some(known) = known.filter(|known| known.role == Role::Host) else {
         return unknown(app, headers, &from, is_stranger);
     };
@@ -93,6 +121,14 @@ pub fn greet(app: &'static App, mut request: Request<Incoming>, door: watch::Rec
     let hello = said(headers);
     if let Err(error) = check(app, &known, &hello, named(headers, SIGNATURE)) {
         return refused(app, &hello, &error);
+    }
+    let arrives = |tx: &mut Tx| {
+        follow::seated(tx, &from)?;
+        handover::arrived(tx, &from, None)
+    };
+    if is_stranger && let Err(error) = app.write(arrives) {
+        log!("contacts: {from} could not be followed: {error:?}");
+        return text(StatusCode::FORBIDDEN, "forbidden");
     }
     let proof = is_probe(headers).then(|| app.keys.sign(&format!("{SAYS_WHO}{hello}")));
     let options = Options::default().with_limits(link::LARGEST, link::LARGEST).without_compression();

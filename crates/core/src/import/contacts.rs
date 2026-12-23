@@ -40,6 +40,10 @@ impl Old {
             held: self.each("contacts:held")?,
             mailboxes: self.each("contacts:mailboxes")?,
             answers: self.beside("an answer of a contact", ANSWERS, [])?,
+            coming: self.each("contacts:incoming")?,
+            taken: self.each("contacts:handed")?,
+            called_off: self.each("contacts:hand-cancels")?,
+            receipts: self.each("contacts:move-receipts")?,
         };
         self.app.write(|tx| if is_new(tx, "contacts")? { contacts::take_over(tx, former) } else { Ok(()) })?;
         // In its own folder the key is where it was.

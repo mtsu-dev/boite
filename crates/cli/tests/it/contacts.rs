@@ -5,6 +5,7 @@ mod former;
 mod held;
 mod letters;
 mod mailboxes;
+mod moves;
 mod network;
 mod relay;
 
