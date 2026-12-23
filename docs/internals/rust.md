@@ -298,13 +298,19 @@ In the order in which it happens:
 2. Before the core serves (`machine.rs`, `lists.rs`, `next.rs`): accounts,
    projects, those that were taken off the list, settings, devices with their
    tokens and notifications, the keys, the group, mochis with all that wakes
-   them, MCP servers, and a row for every conversation, with its turns. What an
-   incognito conversation left on the disk goes now if that Boite had no time to.
+   them, MCP servers, and a row for every conversation, with the turns that are
+   under way in it. All else waits: where Boite updates itself, the new core has
+   30 seconds to serve, or the old one is put back. What an incognito
+   conversation left on the disk goes now if that Boite had no time to.
    Meanwhile `core.starting.json` tells the desktop app to go on waiting.
-3. Then, on a thread of its own, what was said in each: first those with
-   something under way, then the last ones to move. A request that names a
-   conversation which is still to come has it brought in at once, and waits
-   (`coming.rs`): nothing is ever shown, or begun, without what was said before.
+3. Then, on a thread of its own, what was said in each, with its other turns:
+   first those with something under way, then the last ones to move. A request
+   that names a conversation which is still to come has it brought in at once,
+   and waits (`coming.rs`): nothing is ever shown, or begun, without what was
+   said before. Whatever ends that thread, whoever waits is told. Until all of
+   it is here, search and the sums of what was used know what came, and nothing
+   leaves the trash or is packed: which files of the agents are still needed is
+   known at the end.
 4. With the last of its words a conversation goes on (`turns::came_in`): a
    prompt that waited is sent, a turn that was cut is taken up, a goal, a loop,
    a workflow, a council, a watch or a planned wake goes on. If that Boite
@@ -312,15 +318,17 @@ In the order in which it happens:
    after [any long absence](#a-turn): what waited waits for a person.
    A request that a client repeats, since that Boite ended before it answered, is
    known here for a day.
-5. The conversations that were packed come last (`archive.rs`). Their files get a
-   second name in `packed/`, or a copy on a disk that has no such thing, so
-   erasing one here leaves the old archive whole.
+5. What was used in conversations that are gone, and those that were packed, come
+   last (`archive.rs`), each pack once. Its files get a second name in `packed/`,
+   or a copy on a disk that has no such thing, so erasing one here leaves the old
+   archive whole.
 
 The document `imported:<id>` says how far each is: `0` is a row without words.
 So a core that is cut anywhere goes on at the next start, and one that has it
 all (`imported`) opens the old journal only to see that nothing was added.
-When it was, because a person had gone back, what went on only there comes, and
-what went on in both stays as it is here.
+When it was, because a person had gone back, what went on only there comes, what
+was deleted, restored or packed there is so here, and what went on in both stays
+as it is here.
 
 - A journal older than version 27 is refused, with what to do. What later
   versions added has a stand-in (`older.rs`), and one that is newer than any
@@ -328,8 +336,13 @@ what went on in both stays as it is here.
 - A damaged page takes only what was on it: each message is read by itself, and
   the log says what stayed there. A journal that cannot be opened at all stops
   the first start. It is never taken for an empty one.
-- 200 MB of the disk stay free. With less the rest waits, whoever asks for a
-  conversation is told why, and it goes on once there is room.
+- What nobody waits for comes only while more than 5 GB of the disk, and more
+  than a twentieth of it, stay free. A conversation that somebody opens, or that
+  has something under way, comes all the same, until 200 MB are left. Then all of
+  it waits, whoever asks is told why, and it goes on once there is room.
+- A key of the old Boite that is there and cannot be read stops the first start,
+  which names the file. A new one would make this another machine for its devices
+  and for the other machines, for good.
 
 ### Going back
 
