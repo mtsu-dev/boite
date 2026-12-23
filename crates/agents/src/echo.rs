@@ -282,7 +282,6 @@ impl Codec for Echo {
             ),
             Output::Beside(tasks) => Event::Background(tasks),
             Output::Over { id, state } => Event::Over { id, state },
-            Output::Dropped => Event::Over { id: LEFT.into(), state: BackgroundState::Error },
             Output::Begin(text) => Event::Begin { text, label: None, is_wake: false },
             Output::Untold(message) => Event::Untold(message),
             Output::Spent(words) => self.usage(words),
