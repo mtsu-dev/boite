@@ -60,10 +60,15 @@ async fn files_that_change_together_are_told_together() {
     core.ask::<Save>(changed(&off, off.revision, json!({ "enabled": true }))).await;
     soon("it listens again", async || {
         write(&at, "src/back.rs", "x");
-        the(&snapshot(&core).await, &trigger).last_outcome_at > off.last_outcome_at
+        the(&snapshot(&core).await, &trigger).last_fired_at > off.last_fired_at
     })
     .await;
-    assert_eq!(told(&mut core, thread).await.1["paths"], json!(["src/back.rs"]));
+    // macOS tells late of what its own turn wrote, which may come first.
+    let mut paths = vec![];
+    while !paths.contains(&json!("src/back.rs")) {
+        paths.extend(told(&mut core, thread).await.1["paths"].as_array().unwrap().clone());
+    }
+    assert!(!paths.contains(&json!("src/unseen.rs")), "{paths:?}");
     core.stop().await;
 }
 
