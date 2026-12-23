@@ -9,7 +9,7 @@ pub use system::{desktop, view};
 
 mod files;
 
-pub use files::{identity_of, new_file, open_file};
+pub use files::{canonical, git, identity_of, new_file, open_file};
 
 use super::{Driven, Process, Started, Usage, short_name};
 use crate::{
@@ -53,11 +53,6 @@ use tokio::{
 pub type Stream = UnixStream;
 
 pub const NO_BROWSER: &str = "true";
-
-/// The program to start for `git`.
-pub fn git() -> PathBuf {
-    "git".into()
-}
 
 /// A library, with those beside it that it needs: where it looks for them is written in it.
 ///

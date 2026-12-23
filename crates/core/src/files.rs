@@ -7,7 +7,7 @@ mod sides;
 
 pub use guests::{allowed, may_add, was_allowed};
 pub use kinds::mime;
-pub use place::{Asked, a_file, a_folder, existing, folder, folder_for, gone, inside, landing, real, written};
+pub use place::{Asked, a_file, a_folder, existing, folder, folder_for, gone, inside, landing, plain, real, written};
 pub use sides::{COMPARED, Side, compare, side};
 
 use crate::{

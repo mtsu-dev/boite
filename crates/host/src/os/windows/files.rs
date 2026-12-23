@@ -33,6 +33,14 @@ pub fn new_file(folder: &Path, identity: [u64; 2], name: &str) -> io::Result<Fil
     OpenOptions::new().write(true).create_new(true).open(folder.join(name))
 }
 
+/// Where a path leads once every link is followed, written as other programs take it: Git makes no worktree below
+/// `\\?\C:\`, and Explorer opens nothing there.
+pub fn canonical(path: &Path) -> io::Result<PathBuf> {
+    let real = path.canonicalize()?;
+    let Some(rest) = real.to_str().and_then(|real| real.strip_prefix(r"\\?\")) else { return Ok(real) };
+    Ok(rest.strip_prefix(r"UNC\").map_or_else(|| rest.into(), |share| format!(r"\\{share}").into()))
+}
+
 /// The folder of a person's documents as Explorer shows it: a cloud drive or the person may have moved it.
 pub fn documents() -> Option<PathBuf> {
     let mut found = ptr::null_mut();

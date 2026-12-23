@@ -241,7 +241,7 @@ fn folder_name(text: &str) -> String {
 
 /// The folder in a project that has its worktrees, unless the settings name another.
 pub(super) fn own_root(project: &Project) -> PathBuf {
-    Path::new(&project.path).join(".boite/worktrees")
+    Path::new(&project.path).join(".boite").join("worktrees")
 }
 
 /// The folder that has the worktrees of a project, as the settings say.

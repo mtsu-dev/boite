@@ -15,7 +15,7 @@ pub mod view;
 
 pub use awake::Awake;
 pub use changes::Changes;
-pub use files::{documents, new_file, open_file};
+pub use files::{canonical, documents, new_file, open_file};
 pub use firewall::Firewall;
 pub use git::git;
 pub use group::{Group, Orphans, Table};

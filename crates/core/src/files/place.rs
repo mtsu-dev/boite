@@ -156,7 +156,7 @@ pub fn existing<'a>(cwd: &Path, asked: impl Into<Asked<'a>>) -> Result<(Found, M
     let asked = asked.into();
     let found = inside(cwd, asked)?;
     let look = || {
-        let absolute = found.absolute.canonicalize()?;
+        let absolute = host::canonical(&found.absolute)?;
         Ok::<_, io::Error>((host::identity(&absolute)?, fs::metadata(&absolute)?, absolute))
     };
     let Ok((identity, metadata, absolute)) = look() else { return Err(asked.refused("does not exist")) };
@@ -182,14 +182,14 @@ pub fn a_folder<'a>(cwd: &Path, asked: impl Into<Asked<'a>>) -> Result<(Found, M
 
 /// Where a path leads, or the path itself when that cannot be told.
 pub fn real(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.into())
+    host::canonical(path).unwrap_or_else(|_| path.into())
 }
 
 /// Where a path lies once the links on its way are followed, whether something is there or not. Nothing for one that
 /// goes through a link to nothing, or where nobody may look.
 pub fn landing(path: &Path) -> Option<PathBuf> {
     for folder in path.ancestors() {
-        match folder.canonicalize() {
+        match host::canonical(folder) {
             Ok(real) => return Some(real.join(path.strip_prefix(folder).ok()?)),
             Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {
                 if folder.symlink_metadata().is_ok() {
@@ -203,7 +203,7 @@ pub fn landing(path: &Path) -> Option<PathBuf> {
 }
 
 /// A path without `.` and `..`, read as it is written.
-fn plain(path: &Path) -> PathBuf {
+pub fn plain(path: &Path) -> PathBuf {
     path.components().fold(PathBuf::new(), |mut plain, part| {
         match part {
             Component::CurDir => {}

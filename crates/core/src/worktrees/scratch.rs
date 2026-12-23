@@ -3,10 +3,10 @@
 //! Each folder in one of them goes after some days without a change, unless its name is kept or something in it can
 //! still be work: a repository with what is nowhere else, a project, a conversation, a program that works there.
 
+use super::listed::key;
 use crate::{
     App, disk,
     error::{Result, log},
-    files,
     git::Git,
     settings::settings,
     store::Tx,
@@ -90,7 +90,7 @@ async fn within(
     is_kept: impl Fn(&str) -> bool,
     apply: bool,
 ) -> Result<Vec<Item>> {
-    let Ok(real) = folder.canonicalize() else { return Ok(vec![]) };
+    let Ok(real) = host::canonical(folder) else { return Ok(vec![]) };
     let is_home = || env::home_dir().is_some_and(|home| key(&home) == key(&real));
     if real.parent().is_none() || is_home() || real.join(".git").exists() {
         let why = "a disk, the home folder or a git checkout is not a scratch folder";
@@ -130,10 +130,6 @@ async fn within(
 fn item(path: &Path, action: Action, reason: String) -> Item {
     let path = path.to_string_lossy().into();
     Item { kind: ItemKind::Scratch, path, project_id: None, branch: None, action, reason, done: None, error: None }
-}
-
-fn key(path: &Path) -> PathBuf {
-    disk::key(&files::landing(path).unwrap_or_else(|| path.into()).to_string_lossy()).into()
 }
 
 /// Why it stays, if it does. The repositories its worktrees belong to are `linked`.

@@ -54,12 +54,12 @@ impl Print {
         if !found.is_file() {
             return Err(io::ErrorKind::IsADirectory.into());
         }
-        Ok(Self(path.canonicalize()?, host::identity_of(file)?, found.len(), found.modified().ok()))
+        Ok(Self(host::canonical(path)?, host::identity_of(file)?, found.len(), found.modified().ok()))
     }
 
     /// The file at a path, open, with what it is.
     fn open(path: &Path) -> io::Result<(fs::File, Self)> {
-        let real = path.canonicalize()?;
+        let real = host::canonical(path)?;
         let file = host::open_file(&real, false)?;
         let print = Self::of(&real, &file)?;
         Ok((file, print))

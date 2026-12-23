@@ -1,11 +1,11 @@
-//! Files opened as they were looked at, whatever takes their place meanwhile.
+//! Where files are, and files opened as they were looked at, whatever takes their place meanwhile.
 
 use rustix::fs::{Mode, OFlags, openat};
 use std::{
     fs::{File, OpenOptions},
     io,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 /// Opens a file, or fails: nothing that waits for a writer, and no link that stands in its place.
@@ -27,4 +27,14 @@ pub fn new_file(folder: &Path, identity: [u64; 2], name: &str) -> io::Result<Fil
     }
     let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     Ok(openat(&folder, name, flags, Mode::from_raw_mode(0o666))?.into())
+}
+
+/// Where a path leads once every link is followed.
+pub fn canonical(path: &Path) -> io::Result<PathBuf> {
+    path.canonicalize()
+}
+
+/// The program to start for `git`.
+pub fn git() -> PathBuf {
+    "git".into()
 }

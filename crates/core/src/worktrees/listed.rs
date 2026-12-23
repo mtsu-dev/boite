@@ -94,7 +94,9 @@ fn parse(output: &[u8]) -> Vec<Listed> {
         let (name, value) = record.split_once(' ').unwrap_or((&*record, ""));
         if name == "worktree" {
             let is_main = all.is_empty();
-            let (path, key) = (value.to_string(), key(value));
+            // Git writes `/` on every system.
+            let path = files::plain(Path::new(value)).to_string_lossy().into_owned();
+            let key = key(&path);
             all.push(Listed { path, key, head: None, branch: None, locked: None, is_main });
             continue;
         }

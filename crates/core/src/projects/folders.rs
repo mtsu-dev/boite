@@ -5,6 +5,7 @@ use super::edit;
 use crate::{
     App,
     error::{Error, Result, log, refuse},
+    files,
 };
 use api::{
     ProjectId,
@@ -55,7 +56,7 @@ fn reason(error: &io::Error) -> &'static str {
 
 /// Without `..` or a slash at the end, whatever was typed.
 pub fn plain(path: &Path) -> Result<PathBuf> {
-    Ok(std::path::absolute(path)?.components().collect())
+    Ok(files::plain(&std::path::absolute(path)?))
 }
 
 /// The folder that a path leads to, once it is there.
