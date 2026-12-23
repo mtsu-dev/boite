@@ -19,6 +19,7 @@ use crate::{
     mochis::{self, Source},
     providers::models,
     store::{Db, Document, Tx},
+    team,
     timers::{self, Timer},
 };
 use agents::{Command, Outcome, Prompt};
@@ -221,6 +222,9 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     if retry.kind != RetryKind::Capacity && mochis::holds(tx, thread.id, Source::Resume)? {
         give_up(tx, thread.id)?;
         return stop::left(tx, &turn);
+    }
+    if retry.kind != RetryKind::Capacity && team::is_let_be(tx, thread.id)? {
+        return limited::rest(tx, &thread, &turn, "the user paused its subagent team");
     }
     if is_limit {
         return limited::back(tx, &thread, &turn);

@@ -27,7 +27,7 @@ pub use ends::{ended, not_woken, recover, settle, wakes_by, work_ended};
 pub use guide::{guide, is_wanted, reminder};
 pub use models::{known, levels};
 pub use over::{back, keep, look, sweep};
-pub use pause::{go_on, left, let_read, stopped, take_up, unpause, wrote_since};
+pub use pause::{go_on, is_let_be, left, let_read, stopped, take_up, unpause, wrote_since};
 pub use spawn::{For, OFF, Ready, Wanted, born, prepare, ready};
 pub use view::{Used, answer, folder, result_ref, settlement, used};
 

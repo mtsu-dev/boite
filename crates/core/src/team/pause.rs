@@ -54,6 +54,16 @@ pub fn wrote_since(db: &Db, thread: ThreadId, at: Option<Time>) -> Result<bool> 
     Ok(db.one::<i64>(wrote, (thread, at.unwrap_or(Time(0))))?.is_some())
 }
 
+/// Whether a person paused the team of a conversation, and with it what goes on there by itself. One that stopped it and
+/// wrote again since lets it go on.
+pub fn is_let_be(db: &Db, root: ThreadId) -> Result<bool> {
+    Ok(match paused(db, root)? {
+        Some((PauseOrigin::Owner, _)) => true,
+        Some((PauseOrigin::Stop, at)) => !wrote_since(db, root, Some(at))?,
+        _ => false,
+    })
+}
+
 /// Lifts the pause of a team that is switched on, or says why the caller may not.
 pub fn unpause(tx: &mut Tx, root: ThreadId) -> Result<()> {
     let before = Config::of(tx, root)?;

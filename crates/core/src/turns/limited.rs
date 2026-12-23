@@ -169,7 +169,7 @@ fn go_on(tx: &mut Tx, thread: &Thread, turn: &Turn) -> Result<()> {
 }
 
 /// It stays with its person, who reads why.
-fn rest(tx: &mut Tx, thread: &Thread, turn: &Turn, why: &str) -> Result<()> {
+pub fn rest(tx: &mut Tx, thread: &Thread, turn: &Turn, why: &str) -> Result<()> {
     tx.edit(thread.id, |thread: &mut Thread| {
         if let Some(recovery) = &mut thread.recovery {
             recovery.detail = Some(why.into());

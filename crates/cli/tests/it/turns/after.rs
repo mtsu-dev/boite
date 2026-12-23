@@ -1,11 +1,16 @@
 //! A conversation goes on by itself after what cut it: an error, a compaction with no answer, work that ended in silence.
 
 use super::wind;
-use crate::core::{Core, Folder, soon, words};
+use crate::{
+    core::{Core, Folder, soon, words},
+    group::AsItIs,
+    team::alone,
+};
 use api::{
     ThreadId,
     branches::{PointParams, Rewind, RewindParams},
     messages::{PartChanged, Role},
+    team,
     threads::ThreadParams,
     turns::{CancelRetry, Finished, Operation, Retry, RetryKind, Started, Turn, TurnStatus},
 };
@@ -71,6 +76,24 @@ async fn an_error_is_gone_on_after_twice_in_a_row() {
     core.turn(thread, "never mind").await;
     let row = core.row(thread).await;
     assert!(row.retry.is_none() && row.recovery.is_none());
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn whoever_pauses_a_team_pauses_what_its_parent_does_alone() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    core.turn(thread, "/fail Out of luck").await;
+    plan(&core, thread).await;
+    let mut config = core.ask::<AsItIs<team::Get>>(json!({ "threadId": thread })).await["config"].take();
+    config["paused"] = json!(true);
+    core.ask::<AsItIs<team::Configure>>(json!({ "threadId": thread, "config": config })).await;
+    let core = later(core, &folder, thread).await;
+    soon("it stays", async || core.row(thread).await.retry.is_none()).await;
+    let detail = core.row(thread).await.recovery.unwrap().detail;
+    assert_eq!(detail.as_deref(), Some("the user paused its subagent team"));
+    assert_eq!(super::turns(&core, thread).await.len(), 1);
     core.stop().await;
 }
 
