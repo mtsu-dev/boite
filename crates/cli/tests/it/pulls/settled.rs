@@ -1,7 +1,7 @@
 //! The question whether a conversation is done, once what it made is merged.
 
 use super::{GitHub, all_woken, fire, link, news, own_branch, pull, repository, url, woken};
-use crate::core::{Core, Folder, git, soon, write};
+use crate::core::{Core, Folder, commands, git, soon, write};
 use api::{
     ThreadId, projects, pulls, threads,
     turns::{Operation, Turn},
@@ -59,6 +59,14 @@ async fn a_conversation_whose_branch_is_merged_is_asked_whether_it_is_done() {
     let question = "Boite: every pull request of this thread is now merged or closed (#1 merged).\nRun `boite";
     assert!(said.contains(question), "{said}");
     look(&core, &folder, asked.id).await;
+
+    // It says yes, and is heard until its turn ends: only then does its token go with the conversation.
+    let said = crate::talk::said(&mut core, asked.id, &commands(["thread done", "projects"])).await;
+    let (done, after) = said.split_once("This thread goes to Done when this turn ends").expect(&said);
+    assert!(!done.contains(&project.path) && after.contains(&project.path), "{said}");
+    assert!(core.row(asked.id).await.archived);
+    let doors = "SELECT count(*) FROM doors WHERE thread = ?1";
+    assert_eq!(folder.journal().query_row(doors, [asked.id.to_string()], |row| row.get(0)), Ok(0));
 
     // The project may not want it.
     let switch = json!({ "projectId": project.id, "enabled": false });
