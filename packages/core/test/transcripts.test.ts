@@ -414,10 +414,12 @@ test('Classic compacts a deleted conversation after 7 days, keeps its usage, and
 test.each(['classic', 'delete'] as const)('%s has the Worker read what the purge of a deleted conversation comes to', async mode => {
   await core();
   const { threadId, file } = await importedThread();
+  const { journal, transcripts } = harness.core;
   await client.call('settings.set', { transcriptStorage: { mode } });
+  // The setting starts a pass of its own: over by then, so that one pass alone comes to the conversation.
+  await transcripts.run();
   await client.call('threads.remove', { threadId });
   age(threadId, file, 8);
-  const { journal, transcripts } = harness.core;
   const own = journal.ahead.rows.bind(journal.ahead);
   const still: boolean[] = [];
   journal.ahead.rows = <T,>(sql: string, ...params: never[]): Promise<T[] | null> => {
