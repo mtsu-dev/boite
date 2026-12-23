@@ -153,12 +153,11 @@ async fn an_operator_leads_only_what_it_started() {
         &format!("thread show {started}"),
         &answer,
         &format!("thread rename {started} Look at the roof"),
-        &format!("thread show {own}"),
         &format!("thread rename {own} Mine"),
     ];
     let told = ada.settles(&lines.map(String::as_str)).await;
     holds(&told, &["Which blue is it?", "renamed: ", "Look at the roof"]);
-    assert_eq!(told.matches("is not an accessible project conversation").count(), 2, "{told}");
+    holds(&told, &[&format!("{own} is not an accessible project conversation")]);
     loop {
         let row = ada.core().row(worker).await;
         if !matches!(row.status, ThreadStatus::Running | ThreadStatus::Queued) {

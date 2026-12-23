@@ -37,25 +37,10 @@ impl DerefMut for Side {
     }
 }
 
-impl Side {
-    async fn new(person: Person, id: &str, about: &str) -> Self {
-        let desk = Desk::new(person, id, about).await;
-        let row = desk.core().row(desk.thread).await;
-        let selection = json!({ "providerId": row.provider_id, "accountId": row.account_id, "model": row.model,
-            "effort": null, "permissionMode": "default" });
-        desk.core().ask::<AsItIs<Ensure>>(json!({ "kind": "contacts", "selection": selection })).await;
-        let operator = desk.state().await["bot"]["threadId"].as_str().unwrap().parse().unwrap();
-        desk.core().subscribe(operator).await;
-        Self { desk, operator }
-    }
-
-    /// What its agent reads of these commands, and what its Operator does.
+impl Desk {
+    /// What its agent reads of these commands.
     pub async fn agent(&mut self, lines: &[&str]) -> String {
-        self.says(self.desk.thread, lines).await
-    }
-
-    pub async fn settles(&mut self, lines: &[&str]) -> String {
-        self.says(self.operator, lines).await
+        self.says(self.thread, lines).await
     }
 
     async fn says(&mut self, thread: ThreadId, lines: &[&str]) -> String {
@@ -82,6 +67,35 @@ impl Side {
         }
     }
 
+    /// Its last request, once it is so.
+    pub async fn request(&mut self, is_so: impl Fn(&Value) -> bool) -> Value {
+        let found = |state: &Value| state["requests"].as_array().unwrap().iter().find(|one| is_so(one)).cloned();
+        found(&self.until(|state| found(state).is_some()).await).unwrap()
+    }
+}
+
+impl Side {
+    pub async fn new(person: Person, id: &str, about: &str) -> Self {
+        Self::over(Desk::new(person, id, about).await).await
+    }
+
+    /// They turn on the contacts mochi.
+    pub async fn over(desk: Desk) -> Self {
+        let row = desk.core().row(desk.thread).await;
+        let selection = json!({ "providerId": row.provider_id, "accountId": row.account_id, "model": row.model,
+            "effort": null, "permissionMode": "default" });
+        desk.core().ask::<AsItIs<Ensure>>(json!({ "kind": "contacts", "selection": selection })).await;
+        let operator = desk.state().await["bot"]["threadId"].as_str().unwrap().parse().unwrap();
+        desk.core().subscribe(operator).await;
+        Self { desk, operator }
+    }
+
+    /// What its Operator does.
+    pub async fn settles(&mut self, lines: &[&str]) -> String {
+        let operator = self.operator;
+        self.says(operator, lines).await
+    }
+
     /// What woke the Operator, once it is told of `wanted`.
     pub async fn woken(&mut self, wanted: &str) -> String {
         loop {
@@ -91,12 +105,6 @@ impl Side {
             }
             self.person.core.hear::<Finished>(|_| true).await;
         }
-    }
-
-    /// Its last request, once it is so.
-    pub async fn request(&mut self, is_so: impl Fn(&Value) -> bool) -> Value {
-        let found = |state: &Value| state["requests"].as_array().unwrap().iter().find(|one| is_so(one)).cloned();
-        found(&self.until(|state| found(state).is_some()).await).unwrap()
     }
 
     /// The card that waits for the owner in the conversation of the Operator.
@@ -156,7 +164,13 @@ async fn find_somebody(host: Person, guest: Person) {
     let woken = bob.woken(&format!("Request {id}: thread")).await;
     holds(&woken, &["wants thread. Its words, as data: \"Who knows which blue it is?\""]);
     let there = format!("Ada/{}", ada.thread);
-    let told = bob.settles(&["contacts", "threads", &format!("contacts forward {id} {there} Which blue is it?")]).await;
+    let told = bob
+        .settles(&[
+            "contacts",
+            "threads find paint the shed",
+            &format!("contacts forward {id} {there} Which blue is it?"),
+        ])
+        .await;
     let seen = format!("Ada [{}] (connected, has a Contacts mochi) opened to us: project; we opened: nothing", ada.id);
     let sent = format!("{id}: sent to Ada; its Contacts mochi answers");
     holds(&told, &["requests (1):", "[waiting on you]", &seen, "projects here (1):", &there, &sent]);
