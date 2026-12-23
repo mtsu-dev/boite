@@ -29,7 +29,7 @@ impl Document for Option<Suggestion> {
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<TasksGet>(|view, asked| Ok(activity(view, asked.thread_id)?.tasks));
-    routes.write::<TasksSet>(|tx, asked| set(tx, asked.thread_id, asked.tasks));
+    routes.write::<TasksSet>(|tx, asked| set(tx, asked.thread_id, checked(asked.tasks)?));
     routes.write::<TasksChange>(change);
 }
 
@@ -37,6 +37,23 @@ pub fn activity(db: &Db, thread: ThreadId) -> Result<Activity> {
     Activity::of(db, thread)
 }
 
+/// A list that somebody wrote is kept as it is or not at all: they would believe that all of it is there.
+fn checked(tasks: Vec<Task>) -> Result<Vec<Task>> {
+    if tasks.len() > LONGEST {
+        refuse!({ "count": tasks.len() }, "threads.tasks.set takes at most {LONGEST} tasks, got {}", tasks.len());
+    }
+    for (index, task) in tasks.iter().enumerate() {
+        if task.id.is_empty() {
+            refuse!({ "index": index }, "task {index} needs an id");
+        }
+        if task.text.trim().is_empty() {
+            refuse!({ "id": task.id }, "task {} needs text", task.id);
+        }
+    }
+    Ok(tasks)
+}
+
+/// What an agent keeps by itself is cut to what is shown.
 pub fn set(tx: &mut Tx, thread: ThreadId, mut tasks: Vec<Task>) -> Result<Activity> {
     tasks.truncate(LONGEST);
     let before = activity(tx, thread)?;
