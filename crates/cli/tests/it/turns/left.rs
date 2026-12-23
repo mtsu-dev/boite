@@ -1,7 +1,7 @@
 //! A conversation that changes accounts, and comes back to one.
 
 use super::{said, turns};
-use crate::core::{Core, Folder, holds};
+use crate::core::{Core, Folder, commands, holds};
 use api::{
     AccountId, ThreadId,
     accounts::{Add, AddParams},
@@ -118,6 +118,34 @@ async fn an_account_with_too_much_to_catch_up_on_starts_anew() {
     let told = core.answer(thread, "back").await;
     holds(&told, &[ALL, "User: kept"]);
     assert!(!told.contains("taken out"), "{told}");
+    core.stop().await;
+}
+
+/// It would believe that a call gave nothing, or that nothing was said.
+#[tokio::test]
+async fn a_new_agent_is_told_what_the_calls_gave_and_how_to_read_the_rest() {
+    let folder = Folder::new();
+    let (mut core, thread, first, second) = begin(&folder).await;
+    let (short, long) = ("ab".repeat(300), format!("{}needle{}", "c".repeat(4000), "d".repeat(4000)));
+    for gives in [&short, &long] {
+        core.turn(thread, &format!("/tool {gives}")).await;
+    }
+    core.change(thread, json!({ "accountId": second })).await;
+    let told = core.answer(thread, "go on").await;
+    holds(&told, &[&format!(": {short}]")]);
+    let read = told.split("read it whole with: boite ").nth(1).and_then(|rest| rest.split(']').next()).unwrap();
+    holds(&core.answer(thread, &commands([read])).await, &["needle"]);
+
+    for _ in 0..6 {
+        core.turn(thread, &format!("{}\n/say Noted.", "x".repeat(11_500))).await;
+    }
+    core.change(thread, json!({ "accountId": first })).await;
+    let told = core.answer(thread, "back").await;
+    let left_out = told.split("messages are left out here").nth(1).and_then(|rest| rest.split(']').next()).unwrap();
+    let last = left_out.rsplit(' ').next().unwrap();
+    holds(left_out, &[&format!("boite threads read {thread} --entry <id>"), &format!("Assistant {last}")]);
+    let said = core.answer(thread, &commands([format!("threads read {thread} --entry {last}")])).await;
+    holds(&said, &["assistant:", "needle"]);
     core.stop().await;
 }
 
