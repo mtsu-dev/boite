@@ -366,7 +366,8 @@ export class ServerUpdates {
     catch (error) { if (this.#abort === abort) this.#workerLaunched = false; throw error; }
     if (abort.signal.aborted || this.#closed) return;
     this.#move({ phase: 'waiting' });
-    this.#waitForAdmission(directory, id, abort, 15_000);
+    // The worker first adds up the data directory, which takes a cold or busy disk a while.
+    this.#waitForAdmission(directory, id, abort, 120_000);
   }
 
   #waitForAdmission(directory: string, id: string, abort: AbortController, timeout: number): void {
