@@ -37,6 +37,8 @@ pub struct Former {
     pub messages: Vec<Said>,
     /// What the other machines of the group said of theirs.
     pub copies: Vec<copies::Kept>,
+    /// What a finding closed of the projects here, for the contact that is named first.
+    pub barred: Vec<(String, String)>,
     pub held: Vec<elsewhere::Kept>,
     /// Where contacts of this machine answer conversations of the others, and what they answered.
     pub mailboxes: Vec<mailboxes::Mailbox>,
@@ -69,6 +71,7 @@ pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
         tx.execute(sql, (seq, peer, id, direction, text, at, status, unread, chat))?;
     }
     tx.put_document(copies::DOCUMENT, &former.copies)?;
+    former.barred.iter().try_for_each(|(contact, project)| copies::bar(tx, contact, project))?;
     tx.put_document(elsewhere::DOCUMENT, &former.held)?;
     mailboxes::take_over(tx, &former.mailboxes, former.answers)?;
     operator::take_over(tx, former.operator)?;
