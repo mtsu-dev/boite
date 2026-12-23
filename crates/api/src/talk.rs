@@ -12,7 +12,8 @@ use crate::{
     shared::ThreadRef,
     threads::{ThreadParams, ThreadStatus},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
+use serde_json::Value;
 
 /// The longest letter, in characters.
 pub const LONGEST: usize = 4000;
@@ -45,7 +46,7 @@ methods! {
     Get = "collaboration.get" (ThreadParams) -> Talk, DEVICE | AGENT;
     Configure = "collaboration.configure" (ConfigureParams) -> Talk, OWNER;
     /// The conversations the agent of this one may write to.
-    ListContacts = "collaboration.directory" (ThreadParams) -> Directory, DEVICE | AGENT;
+    ListContacts = "collaboration.directory" (DirectoryParams) -> Directory, DEVICE | AGENT;
     ListArchived = "collaboration.archived" (ThreadParams) -> Vec<Archived>, AGENT;
     Unarchive = "collaboration.unarchive" (UnarchiveParams) -> Named, AGENT;
     /// Those that have every word of the question, in what they are called or in what was said.
@@ -236,6 +237,23 @@ pub struct Contact {
     pub project_archived: bool,
     #[serde(default)]
     pub paused: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryParams {
+    pub thread_id: ThreadId,
+    /// The one that is looked for, as `<thread-id>` or `<machine>/<thread-id>`. The machine that it names is asked
+    /// alone, which is this one for an id with nothing before it, and the others once it has no such conversation.
+    #[serde(default, deserialize_with = "address", skip_serializing_if = "none")]
+    pub address: Option<String>,
+}
+
+fn address<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    match Value::deserialize(from)? {
+        Value::String(typed) if !typed.trim().is_empty() && typed.encode_utf16().count() <= 300 => Ok(Some(typed)),
+        _ => Err(D::Error::custom("expected 1 to 300 characters")),
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

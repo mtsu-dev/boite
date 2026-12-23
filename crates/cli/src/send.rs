@@ -8,7 +8,7 @@
 use crate::{
     boite::{Boite, Said},
     delegate::told::receipt,
-    talk::{self, told::dashed},
+    talk::{self, goes_by},
     thread::{self, Target},
     usage,
 };
@@ -16,7 +16,6 @@ use anyhow::{Context, Result, anyhow};
 use api::{
     Problem, ThreadId, code,
     residents::View,
-    talk::ListContacts,
     team::{Child, Get, Send, SendParams},
     threads::ThreadParams,
 };
@@ -45,7 +44,7 @@ pub async fn send(boite: Boite) -> Result<Said> {
         None => true,
         Some(machine) => {
             let team = boite.call::<Get>(ThreadParams { thread_id }).await?.agents;
-            let is_there = |child: &Child| child.machine.as_ref().is_some_and(|there| is(&there.name, machine));
+            let is_there = |child: &Child| child.machine.as_ref().is_some_and(|there| goes_by(&there.name, machine));
             let mut there = team.iter().filter(|child| is_there(child));
             there.any(|child| child.thread.read().is_ok_and(|thread| thread.id == target))
         }
@@ -64,10 +63,6 @@ pub async fn send(boite: Boite) -> Result<Said> {
         return thread::write(&boite, Target { id: target, machine: machine.map(Into::into) }, text).await;
     }
     talk::write(&boite, &typed, text).await
-}
-
-fn is(name: &str, machine: &str) -> bool {
-    dashed(name).to_lowercase() == dashed(machine).to_lowercase()
 }
 
 fn is_here(machine: &str, own: &str) -> bool {
@@ -110,13 +105,13 @@ async fn is_ward(boite: &Boite, target: ThreadId, machine: Option<&str>) -> Resu
     let params = ThreadParams { thread_id: boite.thread()? };
     let view = boite.call::<View>(params).await?;
     let Some(machine) = machine.filter(|_| view.agent_id.is_some()) else { return Ok(view.agent_id.is_some()) };
-    let there = |machine_of: &Option<String>| machine_of.as_ref().is_some_and(|name| is(name, machine));
+    let there = |machine_of: &Option<String>| machine_of.as_ref().is_some_and(|name| goes_by(name, machine));
     let wards: Vec<_> = view.projects.iter().filter(|ward| there(&ward.machine)).collect();
     if wards.is_empty() {
         return Ok(false);
     }
-    let found = boite.call::<ListContacts>(params).await?.agents;
-    let one = found.iter().find(|one| one.thread_id == target && is(&one.machine, machine));
+    let found = talk::within_reach(boite, Some(format!("{machine}/{target}"))).await?.agents;
+    let one = found.iter().find(|one| one.thread_id == target && goes_by(&one.machine, machine));
     // One that is not listed may still be of a project it holds there.
     let own = |name: &str| name.split_once('/').map_or(name, |(_, name)| name).to_string();
     Ok(one.is_none_or(|one| wards.iter().any(|ward| one.project.as_ref() == Some(&own(&ward.name)))))

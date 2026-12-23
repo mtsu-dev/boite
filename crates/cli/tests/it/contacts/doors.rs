@@ -1,11 +1,17 @@
 //! What comes in at the door for contacts: what one of them said is heard once, and an answer has no more in it than what
 //! is open when it goes out.
 
-use super::{Person, letters::Desk, rewritten};
-use crate::{core::soon, group::AsItIs};
+use super::{Person, letters::Desk, relay::list, rewritten};
+use crate::{
+    core::{commands, holds, soon, words},
+    group::{AsItIs, join},
+    mochis::born,
+    talk::said,
+};
 use api::{
     contacts::{Join, Update},
-    talk::ListContacts,
+    residents::View,
+    talk::Get,
 };
 use serde_json::json;
 use std::{
@@ -21,11 +27,11 @@ use tokio::{
 
 const JOIN: &str = "POST /contacts/join";
 const LINK: &str = "GET /coordination/contact/link";
-const ASK: &str = "POST /agent-messages";
+pub const ASK: &str = "POST /agent-messages";
 
 /// A road to the machine of somebody that keeps what was said on it.
-struct Road {
-    url: String,
+pub struct Road {
+    pub url: String,
     said: Arc<Mutex<Vec<Vec<u8>>>>,
     /// No link goes over it, so each thing is asked for itself.
     is_cut: watch::Sender<bool>,
@@ -33,7 +39,12 @@ struct Road {
 
 impl Road {
     async fn to(there: &str) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        Self::by("127.0.0.1", there).await.unwrap()
+    }
+
+    /// The same by another address of this machine, where it has that one.
+    pub async fn by(address: &str, there: &str) -> std::io::Result<Self> {
+        let listener = TcpListener::bind((address, 0)).await?;
         let url = format!("http://{}", listener.local_addr().unwrap());
         let there = there.split_once("//").unwrap().1.to_string();
         let (said, (is_cut, cut)) = (Arc::<Mutex<Vec<Vec<u8>>>>::default(), watch::channel(false));
@@ -43,11 +54,11 @@ impl Road {
                 tokio::spawn(carry(stream, there.clone(), kept.clone(), cut.clone()));
             }
         });
-        Self { url, said, is_cut }
+        Ok(Self { url, said, is_cut })
     }
 
     /// How often that was asked here.
-    fn times(&self, what: &str) -> usize {
+    pub fn times(&self, what: &str) -> usize {
         self.said.lock().unwrap().iter().filter(|said| said.starts_with(what.as_bytes())).count()
     }
 
@@ -140,7 +151,7 @@ async fn what_a_contact_said_is_heard_once() {
     ada.open(&bob, false).await;
     road.cut(&mut bob).await;
     let sees = async |bob: &Desk| {
-        let found = bob.core().call::<AsItIs<ListContacts>>(bob.at()).await;
+        let found = list(bob).await;
         assert_eq!((&found["agents"][0]["threadId"], &found["unavailable"]), (&json!(ada.thread), &json!([])));
     };
     sees(&bob).await;
@@ -162,6 +173,83 @@ async fn what_a_contact_said_is_heard_once() {
         });
     }
     assert_eq!(answers[..6], [403; 6]);
+}
+
+/// Whoever heard a question that was turned away could say it again a minute later, and spend that minute for Bob.
+#[tokio::test]
+async fn what_a_contact_asked_too_much_is_not_heard_later() {
+    let (ada, mut bob, road) = over_a_road().await;
+    ada.open(&bob, true).await;
+    bob.until(|state| state["contacts"][0]["offers"].as_array().is_some_and(|all| all.len() == 1)).await;
+    road.cut(&mut bob).await;
+    let mut asked = 0;
+    while list(&bob).await["unavailable"] == json!([]) {
+        asked += 1;
+        assert!(asked <= 120, "he is still answered");
+    }
+    assert!(asked > 80, "he may ask more than {asked} times in a minute");
+    assert_eq!(knock(&ada.core().url, &road.last(ASK)), 403);
+}
+
+/// An agent that names a conversation of its own machine asks no contact for it.
+#[tokio::test]
+async fn an_address_here_costs_a_contact_nothing() {
+    let (ada, mut bob, road) = over_a_road().await;
+    ada.open(&bob, true).await;
+    bob.until(|state| state["contacts"][0]["offers"].as_array().is_some_and(|all| all.len() == 1)).await;
+    road.cut(&mut bob).await;
+    let near = bob.core().thread(&bob.person.folder).await.id;
+    bob.person.core.turn(near, &commands([format!("threads send @{} Hello", bob.thread)])).await;
+    bob.hears("Hello").await;
+    bob.core().rests(bob.thread).await;
+    let letter = bob.core().ask::<Get>(json!({ "threadId": bob.thread })).await.messages.remove(0).letter.id;
+
+    let before = road.times(ASK);
+    let asks = [
+        format!("threads read here/{near}"),
+        format!("threads log {near}"),
+        format!("threads send {near} One"),
+        format!("threads send @{near} Two"),
+        format!("threads reply {letter} Three"),
+        format!("send {near} Four"),
+        format!("thread show bob/{near}"),
+        format!("threads wait {near} --timeout 0"),
+        "threads wait --timeout 0".into(),
+    ];
+    let told = said(&mut bob.person.core, bob.thread, &commands(asks)).await;
+    // Four are written, and what was read and what was shown last each have the first one in it.
+    assert_eq!((told.matches("status: ").count(), road.times(ASK)), (6, before), "{told}");
+    // The whole list is hers too.
+    let told = said(&mut bob.person.core, bob.thread, &commands(["threads"])).await;
+    holds(&told, &[&ada.thread.to_string()]);
+    assert_eq!(road.times(ASK), before + 1);
+}
+
+/// Nor does a mochi that writes to one of a project it looks after elsewhere, which it names with its machine.
+#[tokio::test]
+async fn an_address_in_the_group_costs_a_contact_nothing() {
+    let (ada, mut bob, road) = over_a_road().await;
+    let mut barn = Person::new("Barn").await;
+    barn.core.set(json!({ "groupBots": true })).await;
+    let there = barn.core.thread(&barn.folder).await.id;
+    join(&mut bob.person.core, &mut barn.core).await;
+    ada.open(&bob, true).await;
+    bob.until(|state| state["contacts"][0]["offers"].as_array().is_some_and(|all| all.len() == 1)).await;
+    let (_, mochi) = born(&mut bob.person.core, &bob.person.folder, "Pixel").await;
+    soon("the project there is its own", async || {
+        let shown = bob.core().ask::<View>(json!({ "threadId": mochi })).await.projects;
+        shown.iter().any(|project| project.machine.is_some())
+    })
+    .await;
+    road.cut(&mut bob).await;
+
+    let before = road.times(ASK);
+    said(&mut bob.person.core, mochi, &commands([format!("send barn/{there} The ink is dry.")])).await;
+    soon("it hears the mochi", async || {
+        barn.core.messages(there).await.iter().any(|message| words(&message.parts).contains("The ink is dry."))
+    })
+    .await;
+    assert_eq!(road.times(ASK), before);
 }
 
 /// A machine that takes its time: nothing of it runs until this goes.
@@ -194,7 +282,6 @@ impl Drop for Still {
 #[tokio::test]
 async fn what_is_closed_while_an_answer_is_made_is_not_in_it() {
     use super::relay;
-    use crate::group::join;
     use api::{
         contacts::CloseProject,
         talk::Search,
@@ -237,7 +324,7 @@ async fn what_is_closed_while_an_answer_is_made_is_not_in_it() {
     assert!(found.contains(&there) && !found.contains(&closed) && !found.contains(&done), "{found}");
 
     let (still, before) = (Still::new(barn.core()), road.times(ASK));
-    let (found, ()) = tokio::join!(bob.core().call::<AsItIs<ListContacts>>(bob.at()), async {
+    let (found, ()) = tokio::join!(list(&bob), async {
         is_asked(before).await;
         ada.core().set(json!({ "contacts": false })).await;
         drop(still);
