@@ -6,11 +6,11 @@ use super::{
     logged,
     next::{MINUTE, all_here},
 };
-use crate::core::{Core, Folder};
+use crate::core::{Core, Folder, write};
 use api::{
     Time,
     merges::Undo,
-    mochis::{Get, GetParams, Origin, Standing},
+    mochis::{Get, GetBrain, GetParams, Origin, Standing},
     notebooks::{ListTidies, UndoTidy},
     questions::Ask,
 };
@@ -80,6 +80,31 @@ async fn a_mochi_keeps_its_desk_and_what_its_person_answered() {
     assert!(told.contains("Look at the ink first"), "its new session is told what it was to be told: {told}");
     core.stop().await;
     assert!(logged(&folder).contains("1 conversations left the desks of the mochis"));
+}
+
+/// The folder that a person chose for them went to another disk since, and a link stands where it was.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_mochi_finds_its_folder_behind_a_link() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let own = before.thread(1, 900);
+    let id = a_mochi(&before, own);
+    before.db.execute("DELETE FROM settings WHERE key LIKE 'agents:pending:%'", []).unwrap();
+    let [disk, link] = ["disk", "notes"].map(|name| folder.path().join(name));
+    write(&disk, "mochis/pixel/AGENTS.md", "Always say please.\n");
+    std::os::unix::fs::symlink(&disk, &link).unwrap();
+    before.keep("agents:brain-root", &json!(link.join("mochis")));
+    before.keep(&format!("agents:brain-dir:{id}"), &json!("pixel"));
+    before.left();
+
+    let mut core = Core::start(&folder).await;
+    let brain = core.ask::<GetBrain>(json!({ "agentId": id })).await;
+    assert_eq!(brain.instructions, "Always say please.\n");
+    core.turn(own, "and now").await;
+    let told = core.last_words(own).await;
+    assert!(told.contains("Always say please."), "{told}");
+    core.stop().await;
 }
 
 /// The one that it was made of is as it was, and has what came on the desk since.

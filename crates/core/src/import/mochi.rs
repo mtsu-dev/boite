@@ -71,7 +71,8 @@ impl Old {
         let Some(profile) = self.needed::<Profile>(ENTITY, ("profile", id))? else { return Ok(None) };
         let brain = match self.setting::<Option<PathBuf>>("agents:brain-root")? {
             None => self.folder.join("agent-workspaces").join(id.to_string()).join("brain"),
-            Some(root) => root.join(self.kept::<PathBuf>("agents:brain-dir", id)?),
+            // That Boite looked for links below it only, and here nothing on the way to the folder may be one.
+            Some(root) => host::real(&root).unwrap_or(root).join(self.kept::<PathBuf>("agents:brain-dir", id)?),
         };
         let habits = self.habits(&profile, session.thread_id)?;
         let mut waits = self.kept::<Pending>("agents:pending", id)?;
