@@ -11,13 +11,15 @@ mod recover;
 mod removal;
 mod repeated;
 mod scratch;
+mod undo;
 mod waits;
 
 pub use cleanup::{due, hasten};
-pub use make::{Made, New, add, head, name_branch, place, root};
+pub use make::{Made, New, add, carry_out, head, name_branch, place, plan, root};
 pub use recover::{present, ready, recover};
 pub use repeated::repeated;
 pub use scratch::due as scratch_due;
+pub use undo::undo;
 
 use crate::{
     App,

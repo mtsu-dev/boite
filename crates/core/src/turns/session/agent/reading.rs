@@ -2,6 +2,7 @@
 
 use super::{Agent, MOUTHFUL};
 use crate::{
+    artifacts::answers,
     drafts,
     error::{Error, Result},
     logs::story,
@@ -63,6 +64,7 @@ impl Agent {
         if self.codec.looks().is_some() || out.events.iter().any(|event| matches!(event, Event::Done(_))) {
             note_files(self.app, self.run.turn).await;
         }
+        self.run.pictures = answers::pictures(self.app, &self.run, &out.events).await;
         self.commit(|_, _, _| Ok(out))?;
         // What waited for its word is for it now, or for another one.
         if was_unsure && self.codec.is_fit().is_some() { self.hand_over() } else { Ok(()) }
@@ -99,6 +101,9 @@ impl Agent {
             }
             let (thread_id, ended, between) = (run.thread, take(&mut run.ended), take(&mut run.between));
             if let Some(turn_id) = run.turn.filter(|_| !ended.is_empty()) {
+                if between {
+                    run.last_call = ended.last().filter(|_| codec.steers()).map(|call| (turn_id, call.clone()));
+                }
                 ended.into_iter().for_each(|boundary| tx.emit(&ToolCompleted { thread_id, turn_id, boundary }));
                 let goes_on = !run.interrupted && between;
                 if goes_on && !run.is_calling() && pause::begin(tx, turn_id)? {

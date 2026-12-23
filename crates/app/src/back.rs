@@ -45,6 +45,7 @@ pub fn again(link: &Link, thread_id: ThreadId, prompt: String, attachments: Vec<
         prompt: prompt.clone(),
         attachments,
         attachment_ids: Vec::new(),
+        preview_references: Vec::new(),
         expected_selection_version: None,
         client_request_id: None,
     };

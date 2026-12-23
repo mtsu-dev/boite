@@ -138,6 +138,7 @@ async fn open(url: &str, token: &str) -> Result<(Client, Principal)> {
         ticket: None,
         protocol_version: PROTOCOL,
         client: named,
+        accepts: vec![],
     };
     let open = async {
         if url.starts_with("http://") {

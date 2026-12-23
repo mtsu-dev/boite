@@ -40,7 +40,7 @@ pub fn all(whose: Whose, cwd: &Path) -> Result<Vec<Folder>> {
 impl Folder {
     pub fn new((app, reader): Whose, cwd: &Path, slug: &str) -> Result<Self> {
         if !document::is_slug(slug) {
-            refuse!("{slug} is no name of a design: it takes small letters, digits, - and _.");
+            refuse!("Invalid design slug: {slug}. It takes small letters, digits, - and _.");
         }
         let path = files::inside(cwd, &format!("{ROOT}/{slug}"))?.absolute;
         Ok(Self { app, reader: reader.clone(), cwd: cwd.into(), slug: slug.into(), path })
@@ -75,7 +75,7 @@ impl Folder {
         };
         document::check(&document)?;
         if document.slug != self.slug {
-            refuse!("{} is in the folder of {}.", document.slug, self.slug);
+            refuse!("design.json has the slug {}, in the folder of {}.", document.slug, self.slug);
         }
         // Whoever edits the file by hand leaves the date in it as it was.
         document.updated_at = document.updated_at.max(files::modified(&metadata));

@@ -6,7 +6,7 @@
 mod tar;
 mod zip;
 
-pub use zip::names;
+pub use zip::{names, unzip};
 
 use super::super::file::{Format, InstallFile};
 use anyhow::{Context, Result, bail, ensure};

@@ -1,15 +1,24 @@
 //! The canvas of designs: files of the project that the person and the agents both write.
 
-use crate::core::{Core, Folder, words};
+mod figma;
+
+use crate::{
+    core::{Core, Folder, words, zip},
+    devices::Phone,
+};
 use api::{
-    ThreadId,
-    designs::{Annotate, Author, Create, Delete, Device, Document, Get, Import, List, Save, Updated, WriteFrame},
-    devices::Focus,
+    ThreadId, code,
+    designs::{
+        Annotate, AnnotateParams, Author, Create, Delete, Device, Document, Get, Import, List, Origin, Save, Updated,
+        WriteFrame,
+    },
+    devices::{Focus, Pair, PairParams},
     threads::ThreadParams,
 };
+use client::Client;
 use image::DynamicImage;
 use serde_json::{Value, json};
-use std::{fs, time::Duration};
+use std::{fs, path::Path, time::Duration};
 use tokio::time::sleep;
 
 fn params<T: serde::de::DeserializeOwned>(thread: ThreadId, mut rest: Value) -> T {
@@ -95,6 +104,17 @@ async fn an_agent_and_its_owner_draw_together() {
     core.stop().await;
 }
 
+/// Another program writes in a design, and whoever has it open hears of it.
+async fn edited(core: &mut Core, thread: ThreadId, design: &Path) {
+    fs::write(design.join("tokens.css"), ":root { --accent: red }").unwrap();
+    if cfg!(target_os = "macos") {
+        let focus = json!({ "attentive": true, "protectedThreadIds": [], "protectAllThreads": false });
+        core.call::<Focus>(params(thread, focus)).await;
+    }
+    let slug = design.file_name().unwrap().to_string_lossy();
+    core.hear::<Updated>(|event| *event.slug == slug && event.disk == Some(true)).await;
+}
+
 #[tokio::test]
 async fn a_page_the_agent_writes_itself_is_drawn_again() {
     let folder = Folder::new();
@@ -106,12 +126,15 @@ async fn a_page_the_agent_writes_itself_is_drawn_again() {
     core.prompt(thread, &format!("/run cp {page} {page}.new\n/run mv {page}.new {page}\n/tool done")).await;
     core.hear::<Updated>(|event| event.slug == "shop" && event.disk == Some(true)).await;
 
-    // Another program of the person wrote, and their window has the conversation again.
-    let style = folder.path().join("project/.boite/designs/shop/tokens.css");
-    fs::write(style, ":root { --accent: red }").unwrap();
-    let focus = json!({ "attentive": true, "protectedThreadIds": [], "protectAllThreads": false });
-    core.call::<Focus>(params(thread, focus)).await;
-    core.hear::<Updated>(|event| event.slug == "shop" && event.disk == Some(true)).await;
+    // Another program of the person wrote. Where the system does not tell, their window does when they are back.
+    let designs = folder.path().join("project/.boite/designs");
+    edited(&mut core, thread, &designs.join("shop")).await;
+    // Nor does it matter that the folder went, and came back with another one.
+    fs::remove_dir_all(&designs).unwrap();
+    core.call::<Create>(params(thread, json!({ "title": "Again" }))).await;
+    core.call::<Get>(params(thread, json!({ "slug": "again" }))).await;
+    core.heard();
+    edited(&mut core, thread, &designs.join("again")).await;
     core.stop().await;
 }
 
@@ -125,8 +148,8 @@ async fn a_design_never_leaves_its_folder() {
     let thread = core.thread(&folder).await.id;
     core.call::<Create>(params(thread, json!({ "title": "Shop" }))).await;
     let designs = project.join(".boite/designs");
-    fs::remove_dir_all(designs.join("shop/frames")).unwrap();
-    host::link_folder(&project.join("src"), &designs.join("shop/frames")).unwrap();
+    fs::remove_dir_all(designs.join("shop").join("frames")).unwrap();
+    host::link_folder(&project.join("src"), &designs.join("shop").join("frames")).unwrap();
     host::link_folder(&project.join("src"), &designs.join("linked")).unwrap();
 
     let frame = |id: &str, file: &str| {
@@ -171,18 +194,32 @@ async fn a_design_is_made_of_what_was_drawn_elsewhere() {
     fs::write(project.join("boards.html"), boards).unwrap();
     fs::write(project.join("logo.svg"), r#"<svg viewBox="0 0 640 480" xmlns="x"></svg>"#).unwrap();
     DynamicImage::new_rgb8(700, 300).save(project.join("Old Home.png")).unwrap();
-    fs::write(project.join("app.fig"), "fig").unwrap();
+    let page = br#"<link rel="stylesheet" href="css/main.css"><img src="img/logo.png"><p>One</p>"#;
+    let large = format!("<p>{}</p>", "a".repeat(1 << 20));
+    let export = [
+        ("Shop/", &b""[..], 0),
+        ("home.html", page, 0),
+        ("large.html", large.as_bytes(), 0),
+        ("css/main.css", b":root { --brand: #123456 }", 0),
+        ("img/logo.png", b"\x89PNG", 0),
+        ("__MACOSX/home.html", b"no", 0),
+    ];
+    fs::write(project.join("Shop-Export.zip"), zip(&export)).unwrap();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
-    let lines = ["import boards.html", "import logo.svg --title Mark", "import app.fig", "import https://figma.com/x"];
+    let lines = ["import boards.html", "import logo.svg --title Mark", "import Shop-Export.zip"];
     let said = made(&mut core, thread, &lines).await;
     for expected in [
         "imported: boards (boards)\nframes: 2, tokens: 2, assets: 0",
         "imported: mark (Mark)\nframes: 1, tokens: 0, assets: 1",
+        "imported: shop-export (Shop-Export)\nframes: 1, tokens: 1, assets: 1",
+        "warning: Skipped frame \"large\" because its HTML exceeds 1024 KB.",
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }
-    assert_eq!(said.matches("export the frames as SVG or PNG").count(), 2, "{said}");
+    let read = core.call::<Get>(params(thread, json!({ "slug": "shop-export" }))).await;
+    assert!(read.frames["home-1"].contains("<img src=\"../assets/img-logo.png\">"), "{:?}", read.frames);
+    assert_eq!(read.document.source.unwrap().kind, Origin::ClaudeDesign);
 
     let read = core.call::<Get>(params(thread, json!({ "slug": "boards" }))).await;
     let frames: Vec<_> =
@@ -197,5 +234,31 @@ async fn a_design_is_made_of_what_was_drawn_elsewhere() {
     assert_eq!((picture.frames[0].width.0, picture.frames[0].height.0), (700.0, 300.0));
     let read = core.call::<Get>(params(thread, json!({ "slug": picture.slug }))).await;
     assert!(read.asset_urls.keys().any(|name| name.ends_with("old-home.png")), "{:?}", read.asset_urls);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_phone_reads_a_design_and_adds_to_what_is_said_of_it() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let design = core.call::<Create>(params(thread, json!({ "title": "Shop" }))).await;
+    let link = core.call::<Pair>(PairParams::default()).await;
+    let (phone, _, _events) = Client::open(&core.url, &Phone::new().offer(&link.grant)).await.unwrap();
+    assert_eq!(phone.call::<List>(&params(thread, json!({}))).await.unwrap().len(), 1);
+    let pin = |more: Value| {
+        let mut pin = json!({ "id": "", "frameId": design.frames[0].id, "x": 5, "y": 5, "text": "Larger", "createdAt": 0, "resolved": true });
+        pin.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        params::<AnnotateParams>(thread, json!({ "slug": "shop", "annotation": pin }))
+    };
+    let said = phone.call::<Annotate>(&pin(json!({}))).await.unwrap().annotations;
+    assert_eq!((said[0].author, said[0].resolved), (Some(Author::Device), None));
+    let settle = |id: &str| params::<AnnotateParams>(thread, json!({ "slug": "shop", "resolveId": id }));
+    for refused in [pin(json!({ "id": said[0].id })), settle(&said[0].id)] {
+        let refused = phone.call::<Annotate>(&refused).await.unwrap_err().message;
+        assert!(refused.starts_with("Paired devices can only add"), "{refused}");
+    }
+    let unknown = core.client.call::<Annotate>(&settle("nope")).await.unwrap_err();
+    assert_eq!((unknown.code, &*unknown.message), (code::NOT_FOUND, "pin not found: nope"));
     core.stop().await;
 }
