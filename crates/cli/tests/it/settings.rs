@@ -4,9 +4,9 @@ use crate::core::{Core, Folder, words};
 use api::{
     Empty, Method,
     messages::Role,
-    permissions::ListParams,
     questions::{self, Question, QuestionAnswer},
     settings::{self, DesktopExperiments, Follow, Get, Instruct, Prefer, Set, SettingAsk, Settings, Updated},
+    threads::AboutParams,
     turns::Finished,
 };
 use client::Client;
@@ -187,7 +187,7 @@ async fn an_agent_asks_for_a_setting_and_a_person_decides() {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }
 
-    let waiting = core.call::<questions::List>(ListParams { thread_id: Some(thread) }).await;
+    let waiting = core.call::<questions::List>(AboutParams { thread_id: Some(thread) }).await;
     let [windows, _, minutes, page] = &waiting[..] else { panic!("{waiting:?}") };
     assert!(matches!(&windows.setting, Some(SettingAsk::Change { sensitive: true, .. })), "{windows:?}");
     let answer = |question: &Question, id: &str| {
@@ -214,6 +214,6 @@ async fn an_agent_asks_for_a_setting_and_a_person_decides() {
             &format!("> {gone}\n\nchanged: the user set warmProcessMinutes to 9, not 7"),
         ]
     );
-    assert!(core.call::<questions::List>(ListParams { thread_id: None }).await.is_empty());
+    assert!(core.call::<questions::List>(AboutParams { thread_id: None }).await.is_empty());
     core.stop().await;
 }

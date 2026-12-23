@@ -5,11 +5,12 @@ use crate::core::{Core, Folder, soon};
 use api::{
     ThreadId,
     messages::{Part, PartChanged, Started},
+    projects::ProjectParams,
     threads::{Archive, ArchiveParams, Thread, ThreadParams, ThreadStatus, Updated},
     turns::Stop,
     windows::{
-        Allowlist, AllowlistParams, Answer, Ask, CaptureKind, Changed, Consent, ConsentParams, Frame, FrameParams,
-        Framed, List, Listed, Revoke, RevokeParams, Taken, Target, Watch, WatchParams, WindowId,
+        Allowlist, Answer, Ask, CaptureKind, Changed, Consent, ConsentParams, Frame, FrameParams, Framed, List, Listed,
+        Revoke, RevokeParams, Taken, Target, Watch, WatchParams, WindowId,
     },
 };
 use serde_json::json;
@@ -188,7 +189,7 @@ async fn a_window_is_shown_to_an_agent_once_a_person_allows_its_program() {
     let watch = WatchParams { thread_id: thread.id, target: Target::Id(id) };
     assert_eq!(core.call::<Watch>(watch).await.watch.title.as_deref(), Some(TITLE));
     let project_id = thread.project_id.unwrap();
-    let apps = core.call::<Allowlist>(AllowlistParams { project_id }).await.apps;
+    let apps = core.call::<Allowlist>(ProjectParams { project_id }).await.apps;
     let path = apps[0].path.clone();
     assert!(core.call::<Revoke>(RevokeParams { project_id, path }).await.apps.is_empty());
     assert_eq!(windows(&core, thread.id).await.watch.unwrap().title, None, "the panel tells no more than the list");

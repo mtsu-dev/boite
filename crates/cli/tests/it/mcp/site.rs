@@ -2,7 +2,10 @@
 
 use super::{Agent, KEY, save};
 use crate::core::{Core, Folder};
-use api::mcp::{self, Failure, ServerParams, SignInState};
+use api::{
+    ById,
+    mcp::{self, Failure, SignInState},
+};
 use http_body_util::{BodyExt, Full};
 use hyper::{
     Request, Response, body::Bytes, body::Incoming, header::HeaderMap, server::conn::http1, service::service_fn,
@@ -120,12 +123,12 @@ async fn a_site_is_opened_with_its_key_and_again_when_it_forgets() {
             "projectIds": [], "enabled": true, "secretHeaders": { "Authorization": format!("Bearer {key}") } })
     };
     save(&core, asked("not-this-one")).await;
-    let probe = core.call::<mcp::Test>(ServerParams { id: "issues".into() }).await;
+    let probe = core.call::<mcp::Test>(ById { id: "issues".into() }).await;
     assert_eq!((probe.ok, probe.failure, probe.status), (false, Some(Failure::HttpStatus), Some(403)));
     let mut right = asked(KEY);
     right["id"] = "issues".into();
     save(&core, right).await;
-    let probe = core.call::<mcp::Test>(ServerParams { id: "issues".into() }).await;
+    let probe = core.call::<mcp::Test>(ById { id: "issues".into() }).await;
     assert_eq!((probe.ok, probe.server_name.as_deref()), (true, Some("issues")));
 
     let thread = core.thread(&folder).await.id;
@@ -228,7 +231,7 @@ async fn a_person_signs_in_and_the_token_is_renewed_once_for_all() {
     assert_eq!(renewals("renew-zero"), 2, "a token that renews is kept until there is another");
     *good.lock().unwrap() = "access-gone".into();
     assert!(agent.call("mail", "look").await.unwrap_err().starts_with("Nobody is signed in there any more"));
-    let standing = core.call::<mcp::Standing>(ServerParams { id: "mail".into() }).await;
+    let standing = core.call::<mcp::Standing>(ById { id: "mail".into() }).await;
     assert_eq!(standing.state, SignInState::Reconnect);
     let runs = "SELECT count(*) FROM documents WHERE data LIKE '%access-%' OR data LIKE '%renew-zero%'";
     assert_eq!(folder.journal().query_row(runs, (), |row| row.get(0)), Ok(0));
@@ -245,7 +248,7 @@ async fn a_person_signs_in_and_the_token_is_renewed_once_for_all() {
     let standing = core.call::<mcp::Complete>(params).await;
     assert_eq!(standing.state, SignInState::Connected, "{:?}", standing.error);
     assert!(site.asked("old.example/token")[0].header("authorization").starts_with("Basic "));
-    let left = core.call::<mcp::Disconnect>(ServerParams { id: "old".into() }).await;
+    let left = core.call::<mcp::Disconnect>(ById { id: "old".into() }).await;
     assert_eq!(left.state, SignInState::Disconnected);
 }
 

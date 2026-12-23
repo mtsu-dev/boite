@@ -7,24 +7,18 @@ use crate::{
     workspace::fetch,
 };
 use api::{
-    Empty, Method, ThreadId, Time, code,
+    ById, Empty, Method, ThreadId, Time, artifacts, code,
     core::{Hello, Principal},
+    devices,
     group::{
         AddDevice, Create, Get, GetTicket, Group, HomeParams, Invite, Join, JoinParams, Leave, MachineParams,
         NameParams, Remove, Rename, RevokeDevice, SetBotsHome, SetSettingsHome, TicketParams, Updated,
     },
-};
-use api::{
-    artifacts, devices,
-    group::DeviceParams,
     letters::Address,
     messages::Part,
     push::{self, Kind},
     settings,
-    talk::{
-        self, Changed, Check, Identity, ListContacts, Peer, PeerParams, Read, Search, SendParams, Trust, TrustParams,
-        Untrust,
-    },
+    talk::{self, Changed, Check, Identity, ListContacts, Peer, Read, Search, SendParams, Trust, TrustParams, Untrust},
     turns::Finished,
 };
 use client::Client;
@@ -67,7 +61,7 @@ impl End {
 /// How a letter stands for whoever wrote it, once it is no longer on its way.
 async fn settled(core: &mut Core, from: &End, letter: &str) -> Value {
     loop {
-        let talk = core.call::<AsItIs<talk::Get>>(talk::Of { thread_id: from.thread }).await;
+        let talk = core.call::<AsItIs<talk::Get>>(api::threads::ThreadParams { thread_id: from.thread }).await;
         assert_eq!(talk["self"]["coreId"], from.core, "an app knows each machine by its id");
         let found = talk["messages"].as_array().unwrap().iter().find(|it| it["id"] == letter).unwrap().clone();
         if !["queued", "received", "uncertain"].contains(&found["status"].as_str().unwrap()) {
@@ -87,7 +81,7 @@ async fn write((near, from): (&mut Core, &End), (far, to): (&mut Core, &End), te
     let peer = Peer { read_threads: Some(true), ..peer };
     assert_eq!(far.call::<Trust>(TrustParams { peer }).await.read_threads, Some(true));
 
-    let found = near.call::<ListContacts>(talk::Of { thread_id: from.thread }).await;
+    let found = near.call::<ListContacts>(api::threads::ThreadParams { thread_id: from.thread }).await;
     assert_eq!(found.unavailable, [""; 0]);
     let contact = found.agents.into_iter().find(|one| one.thread_id == to.thread).expect("it is in the list");
     assert_eq!((contact.core_id, contact.title.is_empty()), (to.core.clone(), false));
@@ -214,9 +208,9 @@ async fn live(mut host: Core, mut guest: Core, folders: &[Folder; 2]) {
     write((&mut host, &ends[0]), (&mut guest, &ends[1]), "Is the shed blue?").await;
     write((&mut guest, &ends[1]), (&mut host, &ends[0]), "It is green.").await;
     // One that may not read any more is still in the group, and answers.
-    guest.call::<Untrust>(PeerParams { core_id: host_id.clone() }).await;
+    guest.call::<Untrust>(MachineParams { core_id: host_id.clone() }).await;
     host.refused::<Read>(json!({ "threadId": ends[0].thread, "target": ends[1].address() })).await;
-    host.call::<Check>(PeerParams { core_id: guest_id.clone() }).await;
+    host.call::<Check>(MachineParams { core_id: guest_id.clone() }).await;
 
     guest.call::<Rename>(NameParams { name: "House".into() }).await;
     until(&mut host, |group| group.as_ref().unwrap().name == "House").await;
@@ -227,7 +221,7 @@ async fn live(mut host: Core, mut guest: Core, folders: &[Folder; 2]) {
     assert_ne!(knock(&far, page), 4001);
     assert_eq!(knock(&near, page), 4001);
     until(&mut guest, |_| knock(&far, page) == 4001).await;
-    host.call::<RevokeDevice>(DeviceParams { id: phones[1].id.clone() }).await;
+    host.call::<RevokeDevice>(ById { id: phones[1].id.clone() }).await;
     until(&mut guest, |group| group.as_ref().unwrap().devices.len() == 1).await;
     let gone = refusal(&guest, &phones[1].proof(&guest_id, Time::now())).await;
     assert_eq!(gone.data.unwrap()["reason"], "device-revoked");

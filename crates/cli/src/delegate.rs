@@ -13,10 +13,11 @@ use api::{
     ThreadId, Time,
     council::{List as Councils, ListParams as CouncilsParams, Status},
     team::{
-        CONVERSATION, Get, GetParams, ListModels, MemberParams, ModelsParams, OWNER_DEFAULT, ReadResult, ResultParams,
-        ResumeTeam, Send, SendParams, Settlement, Spawn, StopTeam, Wait, WaitParams,
+        CONVERSATION, Get, ListModels, MemberParams, ModelsParams, OWNER_DEFAULT, ReadResult, ResultParams, ResumeTeam,
+        Send, SendParams, Settlement, Spawn, StopTeam, Wait, WaitParams,
     },
-    workflows::{self, ListParams, RunStatus},
+    threads::ThreadParams,
+    workflows::{self, RunStatus},
 };
 use serde_json::{Map, Value, json};
 use std::fs;
@@ -49,7 +50,7 @@ pub async fn models(boite: Boite) -> Result<Said> {
 
 pub async fn profiles(boite: Boite) -> Result<Said> {
     boite.no_more_than(0)?;
-    let team = boite.call::<Get>(GetParams { thread_id: boite.thread()? }).await?;
+    let team = boite.call::<Get>(ThreadParams { thread_id: boite.thread()? }).await?;
     let config = &team.config;
     let any =
         if config.any_model == Some(false) { "no, only these profiles" } else { "yes, see boite delegate models" };
@@ -72,8 +73,8 @@ pub async fn list(boite: Boite) -> Result<Said> {
     boite.no_more_than(0)?;
     let detailed = boite.args.has("--details");
     let thread_id = boite.thread()?;
-    let team = boite.call::<Get>(GetParams { thread_id }).await?;
-    let runs = boite.call::<workflows::List>(ListParams { thread_id }).await?;
+    let team = boite.call::<Get>(ThreadParams { thread_id }).await?;
+    let runs = boite.call::<workflows::List>(ThreadParams { thread_id }).await?;
     let councils = boite.call::<Councils>(CouncilsParams { thread_id: Some(thread_id) }).await?.councils;
     let children = rows(&team.agents)?;
     let mut lines = vec![summary(&team, &children, &runs, boite.agent.is_none())];
@@ -185,7 +186,7 @@ pub async fn stop(boite: Boite) -> Result<Said> {
     let answer = boite.call::<StopTeam>(MemberParams { thread_id, agent_id }).await?;
     let mut lines = vec![format!("stopped: {}", answer.stopped)];
     if agent_id.is_none() {
-        let config = boite.call::<Get>(GetParams { thread_id }).await?.config;
+        let config = boite.call::<Get>(ThreadParams { thread_id }).await?.config;
         if config.paused {
             lines.push(format!("subagents: {}", state_of_team(&config, boite.agent.is_none())));
         }
@@ -250,7 +251,7 @@ pub async fn send(boite: Boite) -> Result<Said> {
     let to_thread_id = if to.starts_with("thr_") {
         to.parse().map_err(anyhow::Error::msg)?
     } else {
-        let letters = boite.call::<Get>(GetParams { thread_id }).await?.messages;
+        let letters = boite.call::<Get>(ThreadParams { thread_id }).await?.messages;
         match letters.iter().find(|letter| letter.id == to && letter.to.thread_id == thread_id) {
             Some(letter) => letter.from.thread_id,
             None => return talk::send(&boite, &to, text).await,

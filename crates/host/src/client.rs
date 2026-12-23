@@ -23,7 +23,11 @@ use tokio::{
         mpsc::{self, error::TryRecvError},
         oneshot,
     },
+    time::{sleep, timeout},
 };
+
+/// How long a host has to greet, and one that is not of this version to leave.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 /// An order, with its body.
 type Said = (Order, Bytes);
@@ -298,12 +302,15 @@ async fn greet(dir: &Path, program: &Path) -> Result<(os::Stream, Vec<Status>)> 
             Some(stream) => stream,
             None => start(dir, program).await?,
         };
-        if let Ok((VERSION, children)) = hello(&mut stream).await {
+        if let Ok(Ok((VERSION, children))) = timeout(PATIENCE, hello(&mut stream)).await {
             return Ok((stream, children));
         }
         // It was ending, or another version of Boite left it. It closes the connection as it goes.
-        let _ = frame::write(&mut stream, &Order::Stop, &[]).await;
-        while frame::read::<News>(&mut stream).await.is_ok_and(|frame| frame.is_some()) {}
+        let leaves = async {
+            let _ = frame::write(&mut stream, &Order::Stop, &[]).await;
+            while frame::read::<News>(&mut stream).await.is_ok_and(|frame| frame.is_some()) {}
+        };
+        let _ = timeout(PATIENCE, leaves).await;
     }
     bail!("the host does not greet back, see {}", dir.join("host.log").display())
 }
@@ -320,7 +327,7 @@ async fn hello(stream: &mut os::Stream) -> Result<(u32, Vec<Status>)> {
 async fn start(dir: &Path, program: &Path) -> Result<os::Stream> {
     os::detached(program, dir).with_context(|| format!("could not start {}", program.display()))?;
     for _ in 0..600 {
-        tokio::time::sleep(Duration::from_millis(5)).await;
+        sleep(Duration::from_millis(5)).await;
         if let Ok(stream) = os::connect(dir).await {
             return Ok(stream);
         }

@@ -136,11 +136,11 @@ async fn the_mcp_servers_come_with_their_keys_and_wait() {
         [("notes", false), ("site", false)]
     );
     assert_eq!(servers[0].project_ids, [project.id]);
-    let site = core.call::<mcp::Standing>(mcp::ServerParams { id: "site".into() }).await;
+    let site = core.call::<mcp::Standing>(api::ById { id: "site".into() }).await;
     assert_eq!(site.state, mcp::SignInState::Connected);
     let opens = std::fs::read_to_string(folder.data().join("mcp.json")).unwrap();
     assert!(["hidden-4242", "again-4242"].iter().all(|key| opens.contains(key)));
-    core.call::<mcp::Remove>(mcp::ServerParams { id: "notes".into() }).await;
+    core.call::<mcp::Remove>(api::ById { id: "notes".into() }).await;
     core.stop().await;
 
     let next = before.thread(2, 1);

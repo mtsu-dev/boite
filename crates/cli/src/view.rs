@@ -6,7 +6,8 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use api::{
-    artifacts::{Check, CheckParams, Checked, ClosePreview, PageParams, Preview, View, ViewParams, Viewed},
+    artifacts::{Check, CheckParams, Checked, ClosePreview, Preview, View, ViewParams, Viewed},
+    files::FileParams,
     messages::Part,
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
@@ -105,9 +106,9 @@ fn save(page: &str, width: u32, png: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn page(boite: &Boite) -> Result<PageParams> {
+fn page(boite: &Boite) -> Result<FileParams> {
     boite.no_more_than(1)?;
-    Ok(PageParams { thread_id: boite.thread()?, path: from_here(boite.word(0, "an HTML file")?)? })
+    Ok(FileParams { thread_id: boite.thread()?, path: from_here(boite.word(0, "an HTML file")?)? })
 }
 
 pub async fn preview(boite: Boite) -> Result<Said> {

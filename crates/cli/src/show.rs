@@ -3,7 +3,8 @@
 use crate::boite::{Boite, Said};
 use anyhow::{Context, Result, bail};
 use api::{
-    artifacts::{Prove, ProveParams, Publish, PublishParams},
+    artifacts::{Prove, ProveParams, Publish},
+    files::FileParams,
     messages::Part,
     panel::{Open, OpenParams, Surface},
 };
@@ -64,7 +65,7 @@ pub async fn open(boite: Boite) -> Result<Said> {
 pub async fn attach(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
     let path = from_here(boite.word(0, "a file")?)?;
-    let message = boite.call::<Publish>(PublishParams { thread_id: boite.thread()?, path }).await?;
+    let message = boite.call::<Publish>(FileParams { thread_id: boite.thread()?, path }).await?;
     let source = message.parts.iter().find_map(|part| match part.read().ok()? {
         Part::File(file) => file.source,
         Part::Artifact(artifact) => artifact.source,

@@ -5,8 +5,9 @@ use crate::{
     core::{Core, Folder},
     internet::Internet,
 };
-use api::update::{
-    Blocked, Channel, Everything, EverythingParams, Follow, FollowParams, Get, Mode, Phase, StatusParams,
+use api::{
+    Refresh,
+    update::{Blocked, Channel, Everything, EverythingParams, Follow, FollowParams, Get, Mode, Phase},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 
@@ -35,7 +36,7 @@ async fn a_channel_and_a_rule_decide_what_is_offered() {
     assert_eq!(follow(Channel::Stable, false).await.unwrap().phase, Phase::Current, "older than this one");
 
     fs::write(rules, r#"{"updates":{"server":"off"}}"#).unwrap();
-    let refused = core.client.call::<Get>(&StatusParams { refresh: true }).await.unwrap_err();
+    let refused = core.client.call::<Get>(&Refresh { refresh: true }).await.unwrap_err();
     assert!(refused.message.contains("updates.server"), "{refused:?}");
     core.stop().await;
 }

@@ -58,7 +58,7 @@ async fn a_shell_outlives_its_core_with_its_screen() {
     write(&core, shell.id, "exit 3\n").await;
     let exited = core.hear::<terminals::Exited>(|_| true).await;
     assert_eq!((exited.id, exited.exit_code), (shell.id, Some(3)));
-    assert!(core.call::<terminals::List>(terminals::ListParams { thread_id: thread }).await.is_empty());
+    assert!(core.call::<terminals::List>(api::threads::ThreadParams { thread_id: thread }).await.is_empty());
     core.stop().await;
 }
 

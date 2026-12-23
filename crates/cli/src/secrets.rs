@@ -8,9 +8,10 @@ use anyhow::{Error, Result, bail};
 use api::{
     Time,
     secrets::{
-        AboutParams, Ask, AskParams, CardStatus, CommandUse, Door, Held, Lifetime, Ran, Revoke, RevokeParams,
-        SecretHeld, SecretRef, Use, UseParams, Used, WriteUse,
+        Ask, AskParams, CardStatus, CommandUse, Door, Held, Lifetime, Ran, Revoke, RevokeParams, SecretHeld, SecretRef,
+        Use, UseParams, Used, WriteUse,
     },
+    threads::AboutParams,
 };
 use std::{env, ffi::OsString, path::absolute};
 

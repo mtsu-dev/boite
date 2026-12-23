@@ -7,10 +7,10 @@ use crate::{
     providers::{describe, script},
 };
 use api::{
-    Empty, ThreadId, Time,
+    Empty, Refresh, ThreadId, Time,
     installs::{
-        AgentUpdate, CatalogsDropped, Install, InstallState, Named, Phase, Route, Skip, SkipParams, Update,
-        UpdateState, Updates, UpdatesChanged, UpdatesParams,
+        AgentUpdate, CatalogsDropped, Install, InstallState, Phase, ProviderParams, Route, Skip, SkipParams, Update,
+        UpdateState, Updates, UpdatesChanged,
     },
     messages::{Delta, Role},
     providers, scheduler, settings,
@@ -54,7 +54,7 @@ async fn start(folder: &Folder, internet: &Internet) -> Core {
 }
 
 async fn refresh(core: &Core) -> Vec<AgentUpdate> {
-    core.call::<Updates>(UpdatesParams { refresh: true }).await
+    core.call::<Updates>(Refresh { refresh: true }).await
 }
 
 fn row(rows: &[AgentUpdate], id: &str) -> AgentUpdate {
@@ -66,8 +66,8 @@ async fn seen(core: &mut Core, id: &str, wanted: impl Fn(&AgentUpdate) -> bool) 
     row(&core.hear::<UpdatesChanged>(|event| wanted(&row(&event.0, id))).await.0, id)
 }
 
-fn named(id: &str) -> Named {
-    Named { provider_id: id.into() }
+fn named(id: &str) -> ProviderParams {
+    ProviderParams { provider_id: id.into() }
 }
 
 #[tokio::test]
@@ -86,7 +86,7 @@ async fn an_agent_of_the_person_is_updated_while_its_prompts_wait() {
     internet.put(registry, r#"{ "version": "2.0.0" }"#);
 
     let mut core = start(&folder, &internet).await;
-    let quiet = row(&core.call::<Updates>(UpdatesParams::default()).await, "theirs");
+    let quiet = row(&core.call::<Updates>(Refresh::default()).await, "theirs");
     assert_eq!((quiet.latest, quiet.checked_at, internet.asked(registry).len()), (None, None, 0));
     let found = row(&refresh(&core).await, "theirs");
     assert_eq!((found.route, found.state, found.pending), (Route::Own, UpdateState::Idle, true));
@@ -109,7 +109,7 @@ async fn an_agent_of_the_person_is_updated_while_its_prompts_wait() {
     // The core goes down meanwhile. The next one goes on waiting.
     core.crash().await;
     let core = start(&folder, &internet).await;
-    assert_eq!(row(&core.call::<Updates>(UpdatesParams::default()).await, "theirs").state, UpdateState::Updating);
+    assert_eq!(row(&core.call::<Updates>(Refresh::default()).await, "theirs").state, UpdateState::Updating);
     soon("npm is started", async || !log().is_empty()).await;
     let schedule = core.call::<scheduler::Get>(Empty {}).await;
     assert_eq!((schedule.running.len(), schedule.queued.len()), (0, 1));
@@ -117,7 +117,7 @@ async fn an_agent_of_the_person_is_updated_while_its_prompts_wait() {
     // It goes down in the middle. What npm does goes on, and so does what waits for it.
     core.crash().await;
     let mut core = start(&folder, &internet).await;
-    let rows = core.call::<Updates>(UpdatesParams::default()).await;
+    let rows = core.call::<Updates>(Refresh::default()).await;
     assert_eq!(row(&rows, "theirs").state, UpdateState::Updating);
     assert_eq!(core.call::<scheduler::Get>(Empty {}).await.queued.len(), 1);
     core.open(waits.id).await;

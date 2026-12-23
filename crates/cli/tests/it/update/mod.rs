@@ -8,11 +8,11 @@ use crate::{
     internet::Internet,
 };
 use api::{
-    Empty, Time,
+    Empty, Refresh, Time,
     messages::{self, Role},
     questions, threads,
     turns::TurnStatus,
-    update::{Cancel, Changed, Get, Install, InstallParams, Mode, Phase, Status, StatusParams},
+    update::{Cancel, Changed, Get, Install, InstallParams, Mode, Phase, Status},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -97,7 +97,7 @@ fn this() -> Vec<u8> {
 }
 
 async fn status(core: &Core, refresh: bool) -> Status {
-    core.call::<Get>(StatusParams { refresh }).await
+    core.call::<Get>(Refresh { refresh }).await
 }
 
 async fn install(core: &Core, version: &str) -> Status {

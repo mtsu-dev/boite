@@ -140,7 +140,7 @@ pub async fn show(boite: Boite) -> Result<Said> {
     let threads = all(&boite, None, true).await?;
     let thread = threads.iter().find(|thread| thread.id == id).with_context(|| format!("no thread {id}"))?;
     let projects = boite.call::<projects::List>(Empty {}).await?;
-    let asked = || permissions::ListParams { thread_id: Some(id) };
+    let asked = || api::threads::AboutParams { thread_id: Some(id) };
     let questions = boite.call::<questions::List>(asked()).await?;
     let permissions = boite.call::<permissions::List>(asked()).await?;
     let messages = said(&boite, id, 20).await?;

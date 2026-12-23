@@ -2,10 +2,9 @@
 
 use crate::core::{Core, Folder};
 use api::{
-    ThreadId, Time,
-    permissions::ListParams,
-    questions,
+    ThreadId, Time, questions,
     steps::{Kind, Stepped, Steps, StepsParams, Work},
+    threads::AboutParams,
     turns::{self, TurnStatus},
 };
 use std::collections::BTreeMap;
@@ -27,7 +26,7 @@ async fn a_client_draws_a_turn_that_it_does_not_read() {
         step.kind == Kind::Wait
     };
     core.hear::<Stepped>(&mut follow).await;
-    let asked = core.call::<questions::List>(ListParams { thread_id: Some(thread.id) }).await.remove(0);
+    let asked = core.call::<questions::List>(AboutParams { thread_id: Some(thread.id) }).await.remove(0);
     let params = questions::SkipParams { thread_id: thread.id, question_id: asked.id };
     core.call::<questions::Skip>(params).await;
     core.hear::<Stepped>(&mut follow).await;

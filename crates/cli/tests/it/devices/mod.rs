@@ -7,7 +7,7 @@ pub use push::{Browser, delivery};
 use crate::core::{Core, Folder, record, shut_down};
 use api::{
     Empty, PROTOCOL, Problem, ThreadId, Time,
-    agent::{OwnParams, Where},
+    agent::Where,
     code,
     core::{DeviceHello, Hello, Named, Principal},
     devices::{
@@ -15,7 +15,8 @@ use api::{
         Role, SessionState, SessionsUpdated, TailnetDisable, TailnetEnable, TailnetState, TailnetStatus,
     },
     questions::{self, AnswerParams, Ask, AskParams, Asked, QuestionAnswer},
-    settings, threads,
+    settings,
+    threads::{self, ThreadParams},
     turns::{self, TurnStatus},
 };
 use base64::{Engine, prelude::BASE64_STANDARD as BASE64, prelude::BASE64_URL_SAFE_NO_PAD as BASE64_URL};
@@ -48,8 +49,11 @@ async fn an_agent_speaks_for_its_conversation_as_long_as_it_lives() {
 
     let (agent, welcome, _) = Client::connect(&core.url, &token, "boite").await.unwrap();
     assert_eq!((welcome.principal, welcome.thread_id), (Principal::Agent, Some(thread_id)));
-    assert_eq!(agent.call::<Where>(&OwnParams { thread_id }).await.unwrap().title, "/run printenv BOITE_AGENT_TOKEN");
-    let other = agent.call::<Where>(&OwnParams { thread_id: ThreadId::new() }).await;
+    assert_eq!(
+        agent.call::<Where>(&ThreadParams { thread_id }).await.unwrap().title,
+        "/run printenv BOITE_AGENT_TOKEN"
+    );
+    let other = agent.call::<Where>(&ThreadParams { thread_id: ThreadId::new() }).await;
     assert_eq!(other.unwrap_err().code, code::UNAUTHORIZED);
     let whole = serde_json::from_value(serde_json::json!({ "threadId": thread_id })).unwrap();
     assert_eq!(agent.call::<threads::Get>(&whole).await.unwrap_err().code, code::UNAUTHORIZED);

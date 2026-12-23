@@ -134,7 +134,7 @@ async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
     core.call::<providers::SetEnabled>(switch(true)).await;
     assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
 
-    let remove = |id: &str| providers::RemoveLocalParams { provider_id: id.into() };
+    let remove = |id: &str| api::installs::ProviderParams { provider_id: id.into() };
     assert!(
         core.client.call::<providers::RemoveLocal>(&remove("echo")).await.unwrap_err().message.contains("Turn it off")
     );

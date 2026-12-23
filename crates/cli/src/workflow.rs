@@ -4,10 +4,13 @@ mod told;
 
 use crate::boite::{Boite, Said, word};
 use anyhow::{Context, Result, bail};
-use api::workflows::{
-    Action, Check, CheckParams, Control, ControlParams, Edit, EditParams, Extend, ExtendParams, Get, GetParams, List,
-    ListParams, ListTemplates, Node, Output, OutputParams, Run, SaveTemplate, SaveTemplateParams, Start, StartParams,
-    StepStatus, Template,
+use api::{
+    threads::ThreadParams,
+    workflows::{
+        Action, Check, CheckParams, Control, ControlParams, Edit, EditParams, Extend, ExtendParams, Get, GetParams,
+        List, ListTemplates, Node, Output, OutputParams, Run, SaveTemplate, SaveTemplateParams, Start, StartParams,
+        StepStatus, Template,
+    },
 };
 use serde_json::{Value, json};
 use std::{env, fs};
@@ -130,7 +133,7 @@ pub async fn start(boite: Boite) -> Result<Said> {
 }
 
 async fn kept(boite: &Boite) -> Result<Vec<Template>> {
-    boite.call::<ListTemplates>(ListParams { thread_id: boite.thread()? }).await
+    boite.call::<ListTemplates>(ThreadParams { thread_id: boite.thread()? }).await
 }
 
 pub async fn templates(boite: Boite) -> Result<Said> {
@@ -162,7 +165,7 @@ async fn begin(boite: Boite, plan: Value) -> Result<Said> {
 
 pub async fn list(boite: Boite) -> Result<Said> {
     boite.no_more_than(0)?;
-    let runs = boite.call::<List>(ListParams { thread_id: boite.thread()? }).await?;
+    let runs = boite.call::<List>(ThreadParams { thread_id: boite.thread()? }).await?;
     let rows = runs.iter().map(|run| {
         let is_over = |node: &&Node| matches!(node.status, StepStatus::Done | StepStatus::Skipped);
         json!({

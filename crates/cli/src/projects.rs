@@ -4,18 +4,19 @@ use crate::boite::{Boite, Said};
 use anyhow::{Context, Result, bail};
 use api::{
     Empty,
-    agent::{self, AddProjectParams, AddedProject, CategoriesParams, Change, Grouped, Known, OwnParams},
+    agent::{self, AddProjectParams, AddedProject, CategoriesParams, Change, Grouped, Known},
     projects::{
         self, AddCategoryParams, AddParams, Category, CategoryParams, OrderParams, Project, ProjectKind,
         RenameCategoryParams, SetCategoryParams,
     },
+    threads::ThreadParams,
 };
 use std::path;
 
 pub async fn list(boite: Boite) -> Result<Said> {
     boite.no_more_than(0)?;
     if let Some(thread_id) = boite.agent {
-        let known = boite.call::<agent::Projects>(OwnParams { thread_id }).await?;
+        let known = boite.call::<agent::Projects>(ThreadParams { thread_id }).await?;
         return Said::new(known.iter().map(line), &known);
     }
     let all = kept(&boite).await?;

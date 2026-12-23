@@ -2,11 +2,14 @@
 
 use crate::boite::{Boite, Said};
 use anyhow::Result;
-use api::agent::{InboxRow, OwnParams, Reading, State, StateParams, Where};
+use api::{
+    agent::{InboxRow, Reading, State, StateParams, Where},
+    threads::ThreadParams,
+};
 
 pub async fn here(boite: Boite) -> Result<Said> {
     boite.no_more_than(0)?;
-    let place = boite.call::<Where>(OwnParams { thread_id: boite.thread()? }).await?;
+    let place = boite.call::<Where>(ThreadParams { thread_id: boite.thread()? }).await?;
     let lines = [
         format!("thread: {}", place.thread_id),
         format!("title: {}", place.title),

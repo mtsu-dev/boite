@@ -7,7 +7,7 @@ use crate::{
 };
 use api::{
     Empty, accounts,
-    installs::{Cancel, CancelParams, Install, InstallState, Named, Progress, Uninstall},
+    installs::{Cancel, CancelParams, Install, InstallState, Progress, ProviderParams, Uninstall},
     messages::Delta,
     providers::{self, Listing},
     turns::TurnStatus,
@@ -91,7 +91,7 @@ pub async fn online(folder: &Folder, internet: &Internet) -> Core {
 }
 
 async fn install(core: &Core, id: &str) -> InstallState {
-    core.call::<Install>(Named { provider_id: id.into() }).await
+    core.call::<Install>(ProviderParams { provider_id: id.into() }).await
 }
 
 /// How the installation of an agent ends.
@@ -144,7 +144,7 @@ async fn an_agent_is_installed_and_works_without_a_terminal() {
     let turn = core.prompt(thread.id, "/slow 300\nstill here").await;
     core.hear::<Delta>(|_| true).await;
     // Out it goes, but not from under its agent at work.
-    let gone = core.call::<Uninstall>(Named { provider_id: "kept".into() }).await;
+    let gone = core.call::<Uninstall>(ProviderParams { provider_id: "kept".into() }).await;
     assert!(matches!(gone, InstallState::Absent { .. }), "{gone:?}");
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
     assert_eq!(listed(&core.call::<providers::List>(Empty {}).await, "kept")["available"], false);
@@ -200,7 +200,7 @@ async fn nothing_but_the_announced_release_is_installed() {
     let listing = core.call::<providers::List>(Empty {}).await;
     assert_eq!(listed(&listing, "digest")["install"]["state"], "failed");
     assert_eq!(listed(&listing, "elsewhere")["install"], Value::Null);
-    let refused = core.client.call::<Install>(&Named { provider_id: "elsewhere".into() }).await.unwrap_err();
+    let refused = core.client.call::<Install>(&ProviderParams { provider_id: "elsewhere".into() }).await.unwrap_err();
     assert!(refused.message.contains("no release of elsewhere"), "{}", refused.message);
     core.stop().await;
 }
@@ -215,7 +215,7 @@ async fn a_download_is_cancelled_or_gone_on_with_after_a_crash() {
     internet.stick("dl.test/kept-1.0.0", &run, half);
     let mut core = online(&folder, &internet).await;
     let InstallState::Downloading { operation_id, .. } = install(&core, "kept").await else { panic!() };
-    let again = core.client.call::<Install>(&Named { provider_id: "kept".into() }).await.unwrap_err();
+    let again = core.client.call::<Install>(&ProviderParams { provider_id: "kept".into() }).await.unwrap_err();
     assert!(again.message.contains("already"), "{}", again.message);
     let some = |event: &Progress| matches!(event.state, InstallState::Downloading { received_bytes: 1.., .. });
     core.hear::<Progress>(some).await;

@@ -226,7 +226,7 @@ async fn a_turn_goes_on_when_the_core_crashes() {
     // The permission still waits, and its answer reaches the agent.
     let mut core = scene.core().await;
     core.subscribe(thread).await;
-    let waiting = core.call::<permissions::List>(permissions::ListParams { thread_id: Some(thread) }).await;
+    let waiting = core.call::<permissions::List>(threads::AboutParams { thread_id: Some(thread) }).await;
     let [asked] = &waiting[..] else { panic!("{waiting:?}") };
     core.allow(asked.id).await;
     hear(&mut core, "one two").await;

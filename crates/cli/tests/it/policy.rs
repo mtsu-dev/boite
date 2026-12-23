@@ -6,11 +6,11 @@ use crate::{
     providers::{describe, script},
 };
 use api::{
-    Empty, Method, ThreadId,
+    Empty, Method, Refresh, ThreadId,
     desktop::Run,
     gateway::SetEnabled,
     group::Create,
-    installs::{Install, Update, Updates, UpdatesParams},
+    installs::{Install, Update, Updates},
     policy::{self, Policy, Rule},
     providers, settings, turns,
 };
@@ -61,7 +61,7 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
     assert_eq!(refused::<providers::SetEnabled>(&core, one).await.1["policy"], "providers.allow");
     assert_eq!(refused::<Install>(&core, json!({ "providerId": "three" })).await.1["policy"], "providers.allow");
     assert_eq!(refused::<Update>(&core, json!({ "providerId": "two" })).await.1["policy"], "updates.agents");
-    let rows = core.call::<Updates>(UpdatesParams { refresh: true }).await;
+    let rows = core.call::<Updates>(Refresh { refresh: true }).await;
     assert_eq!(rows.iter().map(|row| (&*row.provider_id, row.checked_at)).collect::<Vec<_>>(), [("two", None)]);
 
     // A file that is broken allows nothing. One that is gone allows everything.

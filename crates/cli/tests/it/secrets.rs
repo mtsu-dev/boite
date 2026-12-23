@@ -10,11 +10,10 @@ use api::{
     messages::{Completed, Part},
     questions::Asked,
     secrets::{
-        AboutParams, CardStatus, Held, HeldChanged, List, Listed, Pending, Protected, Requested, Resolved, SecretRef,
-        SecretRequest,
+        CardStatus, Held, HeldChanged, List, Listed, Pending, Protected, Requested, Resolved, SecretRef, SecretRequest,
     },
     terminals::{self, OpenParams, Printed, RunParams},
-    threads::{Archive, ArchiveParams, Subscribe, ThreadParams},
+    threads::{AboutParams, Archive, ArchiveParams, Subscribe, ThreadParams},
     turns,
 };
 use client::Client;

@@ -8,8 +8,8 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use api::{
     panel::Surface,
-    permissions::ListParams,
     questions::{Ask, AskParams, DecisionAsk, List, Question},
+    threads::AboutParams,
 };
 
 pub async fn ask(boite: Boite) -> Result<Said> {
@@ -56,7 +56,7 @@ fn reviewed(what: &str) -> Result<Surface> {
 
 pub async fn list(boite: Boite) -> Result<Said> {
     boite.no_more_than(0)?;
-    let waiting = boite.call::<List>(ListParams { thread_id: Some(boite.thread()?) }).await?;
+    let waiting = boite.call::<List>(AboutParams { thread_id: Some(boite.thread()?) }).await?;
     if waiting.is_empty() {
         return Said::new(["questions: none".into()], &waiting);
     }

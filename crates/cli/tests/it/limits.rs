@@ -159,7 +159,7 @@ async fn anthropic_is_told_which_claude_code_is_here() {
     let core = machine.core().await;
     look(&core).await;
     assert_eq!(named(), "", "nobody asked the program yet");
-    core.call::<installs::Updates>(installs::UpdatesParams { refresh: true }).await;
+    core.call::<installs::Updates>(api::Refresh { refresh: true }).await;
     core.stop().await;
 
     machine.age();
@@ -235,7 +235,7 @@ async fn an_account_of_the_gateway_tells_when_it_is_nearly_used_up() {
     let params = json!({ "subscriptionProxy": proxy, "key": "another-key" });
     core.ask::<gateway::Configure>(params).await;
     assert!(look(&core).await.is_empty());
-    let pools = core.call::<gateway::Quotas>(gateway::QuotasParams::default()).await;
+    let pools = core.call::<gateway::Quotas>(api::Refresh::default()).await;
     assert_eq!(pools.status, gateway::PoolStatus::Unsupported);
     core.stop().await;
 }

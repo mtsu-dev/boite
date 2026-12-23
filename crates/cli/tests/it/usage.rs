@@ -1,10 +1,10 @@
 use crate::core::{Core, Folder};
 use api::{
     Empty, Time,
-    threads::{Remove, ThreadParams},
+    threads::{AboutParams, Remove, ThreadParams},
     trash,
     turns::Usage,
-    usage::{GetParams, History, HistoryParams, OfThread, Origin, Past, Totals},
+    usage::{History, HistoryParams, OfThread, Origin, Past, Totals},
 };
 use serde_json::json;
 use tokio::{
@@ -92,7 +92,7 @@ async fn what_was_spent_is_known_even_of_what_is_gone() {
     let gone = past(&core).await;
     assert_eq!((gone.threads.len(), gone.projects[0].turns), (0, 1));
     assert_eq!((gone.rows[0].usage, gone.rows[0].price.as_ref()), (known.rows[0].usage, Some(price)));
-    let Totals { by_thread, total } = core.call::<api::usage::Get>(GetParams::default()).await;
+    let Totals { by_thread, total } = core.call::<api::usage::Get>(AboutParams::default()).await;
     assert_eq!((by_thread.len(), total), (0, used));
     let left: String = folder.journal().query_row("SELECT data FROM turns", [], |row| row.get(0)).unwrap();
     assert!(!left.contains(&id.to_string()), "{left}");

@@ -7,9 +7,9 @@ mod panel;
 use crate::core::{Core, Folder, PATIENCE};
 use api::{
     ThreadId,
-    browser::{Action, Changed, Command as Act, CommandParams, Status, StatusParams},
+    browser::{Action, Changed, Command as Act, CommandParams, Status},
     questions,
-    threads::{Archive, ArchiveParams},
+    threads::{Archive, ArchiveParams, ThreadParams},
     turns::Finished,
 };
 
@@ -27,7 +27,7 @@ async fn start(folder: &Folder) -> Option<Core> {
     );
     let core = Core::start_with(folder, env).await;
     let thread_id = core.thread(folder).await.id;
-    if core.call::<Status>(StatusParams { thread_id }).await.available {
+    if core.call::<Status>(ThreadParams { thread_id }).await.available {
         return Some(core);
     }
     println!("skipped: no Chrome on this machine");
@@ -302,13 +302,13 @@ async fn a_tab_is_of_its_conversation_and_ends_with_the_core() {
     core.turn(one, &format!("/run boite browser open -q {site}/second")).await;
     let last = core.last_words(one).await;
     assert!(last.contains("✓ Second"), "{last}");
-    let shown = core.call::<Status>(StatusParams { thread_id: one }).await;
+    let shown = core.call::<Status>(ThreadParams { thread_id: one }).await;
     let [tab] = &shown.tabs[..] else { panic!("{shown:?}") };
     assert_eq!((shown.live, tab.active, tab.title.as_str()), (true, true, "Second"));
 
     let refused = Typed { folder: &folder, thread: other }.run(&["get", "title", "--tab", &tab.tab_id], "").await;
     assert!(refused.unwrap_err().contains("no tab"));
-    assert!(!core.call::<Status>(StatusParams { thread_id: other }).await.live);
+    assert!(!core.call::<Status>(ThreadParams { thread_id: other }).await.live);
     core.call::<Archive>(ArchiveParams { thread_id: one, archived: None, only_if_idle: false }).await;
     core.hear::<Changed>(|changed| changed.thread_id == one && !changed.live).await;
 

@@ -11,8 +11,8 @@ use crate::{
     team::alone,
 };
 use api::{
-    ThreadId,
-    mcp::{self, SaveParams, Server, ServerParams, ToggleParams},
+    ById, ThreadId,
+    mcp::{self, SaveParams, Server, ToggleParams},
 };
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, body::Bytes, client, header::HeaderMap};
@@ -149,7 +149,7 @@ async fn two_agents_share_one_process_and_nobody_sees_its_key() {
     assert!(agents[0].call("notes", "read_note").await.unwrap().starts_with("The note says 1789"));
     assert_eq!(log(&folder), ["start", "call", "call", "start", "call"]);
 
-    let probe = core.call::<mcp::Test>(ServerParams { id: "notes".into() }).await;
+    let probe = core.call::<mcp::Test>(ById { id: "notes".into() }).await;
     assert_eq!((probe.ok, probe.server_name.as_deref(), probe.tools.len()), (true, Some("notes"), 1));
     let listed = core.call::<mcp::List>(api::Empty {}).await;
     assert_eq!(listed.servers[0].secret_env_keys, ["KEY"]);
@@ -203,7 +203,7 @@ async fn an_agent_without_a_search_finds_a_tool_by_words() {
     // The administrator takes all of them away, in the middle of a turn too.
     fs::write(&policy, r#"{ "mcp": false }"#).unwrap();
     assert!(run("call", call).await.0);
-    let refused = core.client.call::<mcp::Test>(&ServerParams { id: "notes".into() }).await.unwrap_err();
+    let refused = core.client.call::<mcp::Test>(&ById { id: "notes".into() }).await.unwrap_err();
     assert_eq!(refused.data.unwrap()["policy"], "mcp");
     assert_eq!(log(&folder), ["start", "call"]);
 }
@@ -222,7 +222,7 @@ async fn a_mochi_has_the_servers_its_person_chose() {
     assert!(agent.call("notes", "read_note").await.is_err());
     let ask = json!({ "id": server.id, "agentId": id, "enabled": true });
     core.ask::<mcp::Connect>(ask).await;
-    let has = core.call::<mcp::Connectors>(mcp::ConnectorsParams { agent_id: id }).await.connectors;
+    let has = core.call::<mcp::Connectors>(api::mochis::MochiParams { agent_id: id }).await.connectors;
     assert!(has[0].on && has[0].server.agents.is_empty(), "what it has anyway is no choice");
     assert!(agent.call("notes", "read_note").await.is_ok());
 }

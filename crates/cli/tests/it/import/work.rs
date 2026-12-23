@@ -59,7 +59,7 @@ async fn a_council_comes_in_with_what_was_said_and_its_round_is_over() {
     let threads = core.threads().await;
     let salon = threads.iter().find(|thread| thread.id == cut.council.salon_thread_id).unwrap();
     assert_eq!((salon.council_id, salon.parent_thread_id), (Some(cut.council.id), Some(parent)));
-    let team = core.call::<team::Get>(team::GetParams { thread_id: parent }).await;
+    let team = core.call::<team::Get>(api::threads::ThreadParams { thread_id: parent }).await;
     assert!(team.agents.is_empty(), "who sits on a council is on the council's own page");
     core.stop().await;
 }
@@ -95,7 +95,7 @@ async fn a_child_on_another_machine_and_its_parent_still_know_each_other() {
     before.keep(&format!("remote-parent:{guest}"), &there(json!({ "parentId": child, "stop": 3 })));
 
     let core = before.taken_over(&folder, guest).await;
-    let team = core.call::<team::Get>(team::GetParams { thread_id: parent }).await;
+    let team = core.call::<team::Get>(api::threads::ThreadParams { thread_id: parent }).await;
     let [found] = &team.agents[..] else { panic!("{:?}", team.agents) };
     assert_eq!((&*found.task, &*found.machine.as_ref().unwrap().name), ("paint", "Attic"));
     let last = found.last_turn.as_ref().unwrap();
@@ -220,12 +220,12 @@ async fn nothing_goes_on_by_itself() {
     let row = core.threads().await.into_iter().find(|thread| thread.id == child).unwrap();
     assert_eq!(row.activity_controls.unwrap().r#loop, Some(CourseStatus::Paused));
 
-    let runs = core.call::<workflows::List>(workflows::ListParams { thread_id: parent }).await;
+    let runs = core.call::<workflows::List>(api::threads::ThreadParams { thread_id: parent }).await;
     assert_eq!(
         (runs.len(), runs[0].status, runs[0].nodes[0].instances[0].status),
         (1, RunStatus::Stopped, StepStatus::Stopped)
     );
-    let seen = core.call::<team::Get>(team::GetParams { thread_id: parent }).await;
+    let seen = core.call::<team::Get>(api::threads::ThreadParams { thread_id: parent }).await;
     let agents = seen
         .agents
         .iter()

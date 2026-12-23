@@ -6,10 +6,10 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use api::{
-    agent::OwnParams,
     mochis::{Get, GetParams, Watch, WatchState},
     questions::Question,
     residents::{Act, ActParams, Action, Answer, AnswerParams, List, ListParams, Read, ReadParams, Row, View},
+    threads::ThreadParams,
     worktrees::FolderAction,
 };
 use serde_json::json;
@@ -40,7 +40,7 @@ fn on_desk(watch: &Watch) -> String {
 }
 
 async fn is_mochi(boite: &Boite) -> Result<bool> {
-    Ok(boite.call::<View>(OwnParams { thread_id: boite.thread()? }).await?.agent_id.is_some())
+    Ok(boite.call::<View>(ThreadParams { thread_id: boite.thread()? }).await?.agent_id.is_some())
 }
 
 /// The conversations of the projects, then the others of its desk. Nothing for another agent.

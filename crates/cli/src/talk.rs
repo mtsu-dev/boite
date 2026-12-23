@@ -12,18 +12,18 @@ use api::{
     letters::{Address, Correspondent, HERE, Letter, LetterStatus},
     moves::{AgentMove, AgentMoveParams, Propose, ProposeParams, When},
     talk::{
-        Archived, Contact, Get, ListArchived, ListContacts, Of, Page, Read, ReadParams, Search, SearchParams, Seen,
-        Send, SendParams, Unarchive, UnarchiveParams, Wait, WaitParams,
+        Archived, Contact, Get, ListArchived, ListContacts, Page, Read, ReadParams, Search, SearchParams, Seen, Send,
+        SendParams, Unarchive, UnarchiveParams, Wait, WaitParams,
     },
-    threads::{Archive, ThreadStatus},
+    threads::{Archive, ThreadParams, ThreadStatus},
 };
 use serde_json::json;
 
 /// How long a command waits for an answer, in seconds.
 const PATIENCE: u64 = 90;
 
-fn of(boite: &Boite) -> Result<Of> {
-    Ok(Of { thread_id: boite.thread()? })
+fn of(boite: &Boite) -> Result<ThreadParams> {
+    Ok(ThreadParams { thread_id: boite.thread()? })
 }
 
 /// `@thr_x`, as a message names a conversation, or its bare id.
@@ -373,7 +373,7 @@ pub async fn send(boite: &Boite, to: &str, text: String) -> Result<Said> {
     let (to, reply_to) = match named(to.rsplit('/').next().unwrap_or(to)) {
         Ok(_) => (address(boite, to).await?, None),
         Err(_) => {
-            let letters = boite.call::<Get>(Of { thread_id }).await?.messages;
+            let letters = boite.call::<Get>(ThreadParams { thread_id }).await?.messages;
             let found = letters.iter().find(|seen| seen.letter.id == to && seen.letter.to.thread_id == thread_id);
             let Some(found) = found else { bail!("{to} is no thread, and no message to this one") };
             let Correspondent { core_id, thread_id, .. } = found.letter.from.clone();

@@ -4,8 +4,8 @@ use crate::boite::{Boite, Said};
 use anyhow::{Context, Result, bail};
 use api::{
     Empty,
-    agent::OwnParams,
     settings::{Get, Read, Readable, Request, RequestParams, SettingAsk},
+    threads::ThreadParams,
 };
 use serde_json::Value;
 
@@ -14,7 +14,7 @@ pub async fn list(boite: Boite) -> Result<Said> {
     let wanted = boite.args.words.first();
     let unknown = |name: &str| format!("there is no setting {name}: boite settings lists them");
     if let Some(thread_id) = boite.agent {
-        let mut reading = boite.call::<Read>(OwnParams { thread_id }).await?;
+        let mut reading = boite.call::<Read>(ThreadParams { thread_id }).await?;
         if let Some(name) = wanted {
             reading.settings.retain(|setting| setting.key == *name || setting.page == *name);
             if reading.settings.is_empty() {
