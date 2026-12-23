@@ -555,6 +555,10 @@ merges.
 - Codex sends an old count again whenever it likes, and bills the requests that
   write a summary. `codex/gauge.rs` tells which count is what the window holds,
   and what a new process has to know of it is kept with the conversation.
+- Codex's computer use is OpenAI's own programs, called one tool at a time and
+  without a model (`agents/src/codex/computer`): on macOS an app server with one
+  MCP server, on Windows a package that a small program in JavaScript holds. Both
+  speak through the same words (`Said`), so whoever starts one reads the other.
 - An agent that an agent starts by its own means is told of by the call that did
   it (`team/natives.rs`), or is a program of its own that its command line gives
   away (`team/programs.rs`). Boite shows how it does and can do nothing with it.

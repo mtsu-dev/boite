@@ -6,6 +6,7 @@
 mod account;
 mod agents;
 mod asks;
+pub mod computer;
 mod gauge;
 mod hooks;
 mod items;
