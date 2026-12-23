@@ -18,10 +18,11 @@ use crate::{
     guide,
     logs::story,
     messages, mochis,
+    providers::codex,
     settings::{compaction, limit, settings},
     store::Tx,
 };
-use agents::{Command, Event, Outcome};
+use agents::{Command, Event, Outcome, Protocol};
 use api::{
     AccountId, MessageId, ThreadId, TurnId,
     accounts::Account,
@@ -186,7 +187,9 @@ fn source(db: &Tx, thread: &Thread) -> Result<Option<Source>> {
     }
     let Some(session) = thread.session_id.clone() else { return Ok(None) };
     let provider = db.app.providers.get(&thread.provider_id)?;
-    if !provider.protocol.is_some_and(agents::Protocol::compacts_a_copy) {
+    let sums_up =
+        provider.protocol == Some(Protocol::Codex) && codex::starts_at(db, &provider, thread, &rules)?.is_some();
+    if sums_up || !provider.protocol.is_some_and(Protocol::compacts_a_copy) {
         return Ok(None);
     }
     let (generation, account, model) = (thread.session_generation, thread.account_id, thread.model.clone());

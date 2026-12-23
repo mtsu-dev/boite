@@ -234,8 +234,8 @@ impl Protocol {
     /// Whether a copy of a conversation is compacted for it while it goes on. The others do that themselves, or never.
     pub fn compacts_a_copy(self) -> bool {
         match self {
-            Self::Claude | Self::Echo => true,
-            Self::Acp | Self::Codex | Self::Dsh | Self::Muse | Self::Pi => false,
+            Self::Claude | Self::Codex | Self::Echo => true,
+            Self::Acp | Self::Dsh | Self::Muse | Self::Pi => false,
         }
     }
 

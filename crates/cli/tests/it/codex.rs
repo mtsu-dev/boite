@@ -1,7 +1,7 @@
 //! The real Codex, with a model of ours behind it.
 
 use crate::{
-    core::{Core, Folder, PIXEL, tools, words},
+    core::{Core, Folder, PIXEL, soon, tools, words},
     mochis,
     mochis_passes::{apart, run},
     providers::describe,
@@ -240,6 +240,27 @@ async fn what_codex_did_not_take_is_the_next_turn() {
     core.done(next.id).await;
     assert_eq!(core.last_words(thread.id).await, "Hurried.");
     assert!(set.stage.heard().contains("hurry"), "{}", set.stage.heard());
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn codex_makes_room_in_a_copy_when_nobody_waits() {
+    let script = [vec![Say::Text("Fine.")], vec![Say::Text("They asked for violet.")], vec![Say::Text("Went on.")]];
+    let Some(set) = Set::open(script).await else { return };
+    let mut core = set.core().await;
+    let rule =
+        |moments: Value| json!({ "autoCompact": { "tokens": null, "moments": moments }, "backgroundCompaction": true });
+    core.set(rule(json!(["turn-end"]))).await;
+    let thread = core.thread_with(&set.folder, "codex").await.id;
+    core.turn(thread, "go").await;
+    let before = core.row(thread).await;
+    soon("it goes on in the copy", async || core.row(thread).await.session_id != before.session_id).await;
+    core.set(rule(json!([]))).await;
+    assert_eq!(core.answer(thread, "go on").await, "Went on.");
+    let asked = set.stage.asked();
+    assert!(asked.len() == 3 && asked[2].to_string().contains("They asked for violet."), "{}", set.stage.heard());
+    let turns = core.open(thread).await["turns"].take();
+    assert!(turns.as_array().unwrap().iter().all(|turn| turn["execution"]["operation"].is_null()), "{turns}");
     core.stop().await;
 }
 
