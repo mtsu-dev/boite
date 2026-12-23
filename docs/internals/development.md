@@ -359,8 +359,9 @@ or **retires** it (folder only, the branch keeps every commit and
   file that stops cleanup. Boite restores that checkout, or recovers the
   recorded move on the next open after a crash. Once Git has removed its
   registration, Boite moves each candidate to a private directory and hashes
-  it: a file whose bytes are the blob the recorded commit holds at that path,
-  and that the repository still has, is safe. Any other file is compared byte
+  it: a file whose bytes are the blob the recorded commit holds at that path is
+  safe. Git first reads every blob of that commit: a file whose blob is missing
+  stays, and a damaged one keeps the whole copy. Any other file is compared byte
   for byte with the content Git checks out from that commit with Git's built-in
   conversions, including line endings, in a folder beside `saved`: a Git
   confined to its repository cannot write to the system's temporary folder.

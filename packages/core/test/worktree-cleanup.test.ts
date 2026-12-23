@@ -457,7 +457,8 @@ describe('settled worktree cleanup', () => {
     expect(await client.call('worktrees.recoveries', {})).toEqual([]);
   });
 
-  test.skipIf(process.platform === 'darwin')('keeps the last copy of a file whose committed content the repository has lost', async () => {
+  // A repository missing one object still proves the others. A damaged one proves nothing.
+  test.skipIf(process.platform === 'darwin').each([['lost', ['doc.txt']], ['damaged', ['README.md', 'doc.txt']]] as const)('keeps the last copy of a file whose committed content is %s', async (state, kept) => {
     const project = await repoProject();
     writeFileSync(join(project.path, 'doc.txt'), 'the only copy\n');
     git(project.path, 'add', '.');
@@ -466,10 +467,12 @@ describe('settled worktree cleanup', () => {
     const saved = join(harness.dataDir, '.boite-removing-lost', 'saved');
     mkdirSync(saved, { recursive: true });
     for (const name of ['README.md', 'doc.txt']) writeFileSync(join(saved, name), readFileSync(join(project.path, name)));
-    rmSync(join(project.path, '.git', 'objects', blob.slice(0, 2), blob.slice(2)), { force: true });
+    const object = join(project.path, '.git', 'objects', blob.slice(0, 2), blob.slice(2));
+    rmSync(object, { force: true });
+    if (state === 'damaged') writeFileSync(object, '');
     await finishCheckoutRecovery(harness.core, { path: join(project.path, 'gone'), commit: git(project.path, 'rev-parse', 'HEAD'), recoveryPath: saved },
       async (args, index) => gitResult(project.path, args, index));
-    expect(readdirSync(saved)).toEqual(['doc.txt']);
+    expect(readdirSync(saved).sort()).toEqual([...kept]);
     expect(readFileSync(join(saved, 'doc.txt'), 'utf8')).toBe('the only copy\n');
   });
 

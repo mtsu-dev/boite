@@ -46,9 +46,9 @@ async function committedBlobs(git: CheckoutGit, commit: string): Promise<Map<str
   const blobs = new Map<string, Blob>();
   const tree = await git(['--no-replace-objects', 'ls-tree', '-r', '-z', '--full-tree', commit]).catch(() => null);
   if (tree === null || tree.code !== 0 || tree.stderr) return blobs;
-  // A tree names its blobs whether or not the repository still has them, and a saved file may then be the last copy.
-  // This lists the ones it lacks, and fetches none.
-  const lacking = await git(['--no-replace-objects', 'rev-list', '--quiet', '--objects', '--no-walk', '--missing=print', commit]).catch(() => null);
+  // A tree names its blobs whether or not the repository can still give them back, and a saved file may then be the last copy.
+  // This reads every blob, lists the ones the repository lacks without fetching them, and reports a damaged one as an error.
+  const lacking = await git(['--no-replace-objects', 'rev-list', '--quiet', '--verify-objects', '--no-walk', '--missing=print', commit]).catch(() => null);
   if (lacking === null || lacking.code !== 0 || lacking.stderr) return blobs;
   const missing = new Set(lacking.stdout.split('\n'));
   for (const row of tree.stdout.split('\0')) {
