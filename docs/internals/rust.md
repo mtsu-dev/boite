@@ -1337,7 +1337,9 @@ itself and says nothing of this one: what it protects needs a test of ours.
 there too says nothing.
 
 `rust.yml` runs both on Linux and prints the result in the summary of the job.
-Neither holds a release back.
+Neither holds a release back. The browser tests run there with the loopback
+alone: they expect links to `127.0.0.1`, and with a home network in reach both
+cores put its address in them.
 
 ## House rules
 
