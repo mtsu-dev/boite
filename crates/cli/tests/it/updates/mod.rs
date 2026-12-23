@@ -65,6 +65,13 @@ pub async fn start(folder: &Folder, internet: &Internet) -> Core {
 
 /// A core whose agent `theirs` is being updated until there is a file `go`: its turns wait.
 pub async fn busy_with_an_update(folder: &Folder, internet: &Internet) -> Core {
+    let core = behind(folder, internet).await;
+    is_updated(&core, folder).await;
+    core
+}
+
+/// A core whose agent `theirs` has a newer release.
+async fn behind(folder: &Folder, internet: &Internet) -> Core {
     agent(&folder.path().join("npm/lib/node_modules/@some/agent/run"));
     npm(folder.path());
     let profile = json!({
@@ -75,9 +82,13 @@ pub async fn busy_with_an_update(folder: &Folder, internet: &Internet) -> Core {
     internet.put("registry.npmjs.org/@some%2Fagent/latest", r#"{ "version": "2.0.0" }"#);
     let core = start(folder, internet).await;
     refresh(&core).await;
+    core
+}
+
+/// The update of that agent begins.
+async fn is_updated(core: &Core, folder: &Folder) {
     core.call::<Update>(named("theirs")).await;
     soon("npm is started", async || folder.path().join("npm.log").exists()).await;
-    core
 }
 
 async fn refresh(core: &Core) -> Vec<AgentUpdate> {
@@ -139,6 +150,9 @@ async fn an_agent_of_the_person_is_updated_while_its_prompts_wait() {
     assert_eq!((waiting.state, waiting.waiting_for), (UpdateState::Updating, Some(1)));
     assert_eq!(waiting.waiting_thread_ids, Some(vec![at_work.id]));
     core.crash().await;
+    // It is asked for since long ago, as when an agent works all day.
+    let since = "UPDATE documents SET data = json_set(data, '$.theirs.asked.since', 1) WHERE id = 'updates'";
+    assert_eq!(folder.journal().execute(since, []).unwrap(), 1);
     assert_eq!(log(), "");
     let core = start(&folder, &internet).await;
     assert_eq!(row(&core.call::<Updates>(Refresh::default()).await, "theirs").state, UpdateState::Updating);

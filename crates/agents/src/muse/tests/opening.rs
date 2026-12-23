@@ -3,6 +3,23 @@
 use super::*;
 
 #[test]
+fn its_models_are_listed_without_a_session() {
+    let look = || {
+        let session = Session { look: true, ..in_mode(PermissionMode::Plan) };
+        let mut talk = Talk(Muse::open(&session, &mut Out::default()));
+        let (_, asked) = talk.hear([answer(1, json!({ "schema": { "version": 1 } }))]);
+        assert_eq!(methods(&asked), ["initialized", "model/list"]);
+        (talk, asked)
+    };
+    let (events, asked) = look().0.hear([answer(2, json!({ "models": [{ "modelId": "muse-one" }] }))]);
+    let [Event::Models(models)] = &events[..] else { panic!("{events:?}") };
+    assert_eq!((models.len(), &*models[0].id, asked), (1, "muse-one", vec![]));
+    let (mut talk, asked) = look();
+    let (events, _) = talk.hear([refusal(&asked[1], "authenticationRequired")]);
+    assert!(matches!(&events[..], [Event::Done(Outcome::Failed { .. })]), "{events:?}");
+}
+
+#[test]
 fn a_change_that_muse_does_not_take_is_asked_again_for_the_next_turn() {
     let session = Session { model: Some("other".into()), ..in_mode(PermissionMode::Yolo) };
     let mut talk = Talk(Muse::open(&session, &mut Out::default()));

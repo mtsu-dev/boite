@@ -134,6 +134,64 @@ async fn what_only_a_worktree_has_is_not_lost_with_it() {
 }
 
 #[tokio::test]
+async fn a_file_that_the_repository_lost_stays_in_its_worktree() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let core = Core::start(&folder).await;
+    let [thread] = &on_branches(&core, &path, ["last"]).await;
+    let file = Path::new(&thread.cwd).join("src/main.rs");
+    let words = fs::read_to_string(&file).unwrap();
+    let object = git(&path, &["rev-parse", "HEAD:src/main.rs"]);
+    let object = path.join(".git/objects").join(&object[..2]).join(&object[2..]);
+    archive(&core, thread.id).await;
+    long_ago(&folder);
+
+    fs::remove_file(&object).unwrap();
+    let gone = weighed(&core, true, &thread.cwd).await;
+    assert_eq!(gone.action, Action::Keep, "{gone:?}");
+    assert!(gone.reason.contains("no longer has src/main.rs"), "{gone:?}");
+    // Git only says so of the second one, and ends well.
+    let other = git(&path, &["hash-object", "-w", ".git/config"]);
+    let other = path.join(".git/objects").join(&other[..2]).join(&other[2..]);
+    for held in [vec![], fs::read(other).unwrap()] {
+        fs::write(&object, held).unwrap();
+        let damaged = weighed(&core, true, &thread.cwd).await;
+        assert_eq!(damaged.action, Action::Keep, "{damaged:?}");
+    }
+    assert_eq!(fs::read_to_string(&file).unwrap(), words);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_a_filter_takes_from_a_file_is_kept() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    git(&path, &["config", "filter.first.clean", "head -n 1"]);
+    git(&path, &["config", "filter.first.smudge", "cat"]);
+    write(&path, ".gitattributes", "*.nb filter=first\n");
+    write(&path, "run.nb", "words\n");
+    write(&path, "same.nb", "words\n");
+    git(&path, &["add", "."]);
+    git(&path, &["commit", "-q", "-m", "notebooks"]);
+    let core = Core::start(&folder).await;
+    let [thread] = &on_branches(&core, &path, ["ran"]).await;
+    write(Path::new(&thread.cwd), "run.nb", "words\nwhat it printed\n");
+    git(Path::new(&thread.cwd), &["add", "."]);
+    assert_eq!(git(Path::new(&thread.cwd), &["status", "--porcelain"]), "");
+    archive(&core, thread.id).await;
+    long_ago(&folder);
+
+    let item = weighed(&core, true, &thread.cwd).await;
+    assert_eq!(item.action, Action::Remove, "{item:?}");
+    let kept = core.call::<worktrees::Recoveries>(api::Empty {}).await;
+    let [kept] = &kept[..] else { panic!("{kept:?}") };
+    let saved = Path::new(&kept.recovery_path);
+    assert_eq!(fs::read_to_string(saved.join("run.nb")).unwrap(), "words\nwhat it printed\n");
+    assert_eq!((&kept.path, fs::read_dir(saved).unwrap().count()), (&thread.cwd, 1));
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn an_idle_conversation_gives_its_worktree_up_and_has_it_back() {
     let folder = Folder::new();
     let path = repository(&folder);
@@ -235,5 +293,54 @@ async fn old_folders_in_a_scratch_folder_go_when_nothing_is_at_stake() {
         assert_eq!(said, expected, "a checkout is no scratch folder itself");
         assert_eq!((scratch.join("old").exists(), scratch.join(".boite-trash-half").exists()), (!apply, !apply));
     }
+    core.stop().await;
+}
+
+/// A folder with nothing but what is elsewhere too goes, and one that somebody is in stays.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_scratch_folder_whose_work_is_elsewhere_too_goes() {
+    let folder = Folder::new();
+    let origin = repository(&folder);
+    let core = Core::start(&folder).await;
+    let scratch = folder.path().join("scratch");
+    let at = |name: &str| scratch.join(name).to_string_lossy().into_owned();
+    for name in ["pushed", "stashed"] {
+        git(folder.path(), &["clone", "-q", &origin.to_string_lossy(), &at(name)]);
+    }
+    write(&scratch.join("stashed"), "src/main.rs", "edited\n");
+    git(&scratch.join("stashed"), &["stash", "-q"]);
+    git(&origin, &["worktree", "add", "-q", "-b", "side", &at("linked")]);
+    git(&origin, &["worktree", "add", "-q", "--detach", &at("detached")]);
+    git(&scratch.join("detached"), &["commit", "-q", "--allow-empty", "-m", "only here"]);
+    write(&scratch.join("busy"), "note.txt", "busy");
+    write(&scratch.join("talk"), "note.txt", "talk");
+    untouched(&scratch, 9);
+    // One of the conversations of a project around them all, by another name.
+    let around = add_project(&core, folder.path()).await;
+    std::os::unix::fs::symlink(&scratch, folder.path().join("by another name")).unwrap();
+    let talk = json!({ "title": "Talk", "cwd": folder.path().join("by another name/talk") });
+    let talk = converse(&core, &around, talk).await.unwrap();
+    let mut program = std::process::Command::new("sleep").arg("60").current_dir(scratch.join("busy")).spawn().unwrap();
+
+    core.set(json!({ "storageCleanup": { "scratchFolders": [scratch], "scratchAfterDays": 7 } })).await;
+    let items = core.ask::<worktrees::Cleanup>(json!({ "apply": true })).await.items;
+    program.kill().unwrap();
+    program.wait().unwrap();
+    let why = |name: &str| {
+        let item = items.iter().find(|item| Path::new(&item.path).ends_with(name)).unwrap();
+        (item.action == Action::Keep).then_some(&*item.reason)
+    };
+    assert_eq!((why("pushed"), why("linked")), (None, None));
+    assert_eq!(why("stashed"), Some("commits not pushed in ."));
+    assert_eq!(why("detached"), Some("a detached head in . with commits no branch has"));
+    assert_eq!(why("talk"), Some(&*format!("the conversation \"Talk\" ({}) works in it", talk.id)));
+    // Only Linux says where a program works.
+    if cfg!(target_os = "linux") {
+        assert!(why("busy").unwrap().starts_with("a process works in "));
+    }
+    assert!(items.iter().all(|item| Path::new(&item.path).exists() == (item.action == Action::Keep)));
+    let left = git(&origin, &["worktree", "list", "--porcelain"]);
+    assert!(!left.contains("linked") && git(&origin, &["branch", "--list", "side"]).contains("side"), "{left}");
     core.stop().await;
 }

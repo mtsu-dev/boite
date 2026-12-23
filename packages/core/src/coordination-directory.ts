@@ -1,7 +1,7 @@
 import { reachRefusal, type AgentAddress, type AgentContact, type AgentMatch, type AgentTranscript, type CoordinationConfig, type CoordinationPeer, type CoordinationReach, type Message } from '@boite/contracts';
 import type { Core } from './core.ts';
-import { checkMatchExtras, checkRemoteContact, remoteTranscript, PARTIAL, partialList, partialName, queryPayload, readTranscript, searchContacts, searchWords, toolOutputEntry, transcriptQuery, type TranscriptQuery } from './coordination-lookup.ts';
-import { address, same } from './coordination-letter.ts';
+import { checkMatchExtras, checkRemoteContact, remoteTranscript, PARTIAL, partialList, partialName, queryPayload, readTranscript, searchContacts, searchWords, toolOutputEntry, transcriptAhead, transcriptQuery, type TranscriptQuery } from './coordination-lookup.ts';
+import { address, namesMachine, same } from './coordination-letter.ts';
 import { PeerRefusal } from './coordination-wire.ts';
 import { contactsBot } from './contacts/bot.ts';
 import type { ContactMailboxes } from './contacts/mailboxes.ts';
@@ -66,19 +66,40 @@ export class CoordinationLookups {
     return other !== null && other !== undefined && other.projectId !== this.core.journal.getThread(threadId)?.projectId;
   }
   private peers(threadId: string): CoordinationPeer[] { const hide = this.hidden(threadId), scope = this.side.config(threadId); return this.side.trusted().filter(peer => !hide(peer.coreId) && scope.machine(peer.coreId)); }
-  async directory(threadId: string): Promise<{ agents: AgentContact[]; unavailable: string[] }> {
+  /** The linked machines that go by the name an address gives, none when only this one does; undefined when no machine does. */
+  private named(threadId: string, machine: string): CoordinationPeer[] | undefined {
+    const peers = this.peers(threadId).filter(peer => namesMachine(machine, peer.name, peer.coreId));
+    const here = machine === '' || machine === 'here' || namesMachine(machine, this.core.info().hostname ?? 'Boite', this.side.selfId());
+    return here || peers.length > 0 ? peers : undefined;
+  }
+  /**
+   * `address`: the one thread looked for. A whole directory costs a request per machine, and per contact behind the
+   * members: only the machine named is asked, and the others when it answered without listing the thread, since a
+   * contact may go by the same name.
+   */
+  async directory(threadId: string, address?: string): Promise<{ agents: AgentContact[]; unavailable: string[] }> {
+    const cut = address?.lastIndexOf('/') ?? -1;
+    const named = address === undefined ? undefined : this.named(threadId, address.slice(0, Math.max(cut, 0)));
+    if (named) {
+      const near = await this.list(threadId, named);
+      if (near.unavailable.length > 0 || near.agents.some(agent => agent.threadId === address!.slice(cut + 1))) return near;
+    }
+    return this.list(threadId);
+  }
+  /** `only`: these machines alone, without the contacts behind the group. */
+  private async list(threadId: string, only?: CoordinationPeer[]): Promise<{ agents: AgentContact[]; unavailable: string[] }> {
     const thread = this.core.threads.require(threadId);
     const config = this.side.config(threadId);
     if (thread.archived || config.mode === 'off') return { agents: [], unavailable: [] };
     const agents = this.side.localReach(threadId).filter(a => a.threadId !== threadId);
     const unavailable: string[] = [];
-    if (config.remote) {
-      const found = await Promise.all(this.peers(threadId).map(async peer => {
+    if (config.remote && only?.length !== 0) {
+      const found = await Promise.all((only ?? this.peers(threadId)).map(async peer => {
         try { return { peer, answer: await projectCoordination(this.core, threadId, peer, 'directory', { partial: PARTIAL }) }; } catch { return { peer, answer: null }; }
       }));
       const hide = this.hidden(threadId);
       // Contacts reached through the group are other machines: only the widest reach lists them.
-      const routed = config.reach === 'group' ? await this.side.mailboxes.directory(threadId) : { entries: [], unavailable: [] };
+      const routed = config.reach === 'group' && only === undefined ? await this.side.mailboxes.directory(threadId) : { entries: [], unavailable: [] };
       routed.entries = routed.entries.filter(entry => !hide(entry.coreId));
       // Trust and associations are read after the last await: a peer revoked while another lookup was pending is named, not listed.
       const trusted = new Set(this.side.trusted().map(peer => peer.coreId));
@@ -184,6 +205,22 @@ export class CoordinationLookups {
     return { contact: this.side.contact(threadId, true), entries: [entry], more: false };
   }
 
+  /** The settings of a thread that reads another one; `exempt` when they may be off. */
+  private readerConfig(threadId: string, exempt = false) {
+    const config = this.side.config(threadId);
+    if (this.core.threads.require(threadId).archived || (config.mode === 'off' && !exempt)) throw refused('coordination is disabled for this thread');
+    return config;
+  }
+  /** The card of a thread of this core that `threadId` may read, on the state of this moment. */
+  private readableHere(threadId: string, to: AgentAddress): AgentContact {
+    const resident = this.core.workforce.projects.over(threadId, to.threadId) !== null;
+    // Its own conversation, whatever its coordination settings: a carried history names the messages it left out.
+    const own = to.threadId === threadId;
+    const config = this.readerConfig(threadId, resident || own);
+    const contact = (resident || own ? this.side.contact(to.threadId, true, true) : undefined) ?? this.side.localReach(threadId).find(a => same(a, to)) ?? this.side.readable(threadId, to.threadId) ?? (own ? this.side.contact(threadId) : undefined);
+    if (!contact) throw refused(this.outside(threadId, to.threadId) ? `target: ${reachRefusal(config.reach, 'machine')}` : `target: ${to.threadId} is not a contact this thread may reach; see boite threads`);
+    return contact;
+  }
   /**
    * Another reachable contact's conversation, text and tool names only: a page
    * of entries, or with `entry` the rest of one entry's text from `offset`.
@@ -192,16 +229,13 @@ export class CoordinationLookups {
     const to = address(target, 'target');
     const query = transcriptQuery({ limit, before, entry, offset });
     if (tool !== undefined) return this.ownToolOutput(threadId, to, query, tool);
-    const config = this.side.config(threadId);
-    const resident = to.coreId === this.side.selfId() && this.core.workforce.projects.over(threadId, to.threadId) !== null;
-    // Its own conversation, whatever its coordination settings: a carried history names the messages it left out.
-    const own = to.coreId === this.side.selfId() && to.threadId === threadId;
-    if (this.core.threads.require(threadId).archived || (config.mode === 'off' && !resident && !own)) throw refused('coordination is disabled for this thread');
     if (to.coreId === this.side.selfId()) {
-      const contact = (resident || own ? this.side.contact(to.threadId, true, true) : undefined) ?? this.side.localReach(threadId).find(a => same(a, to)) ?? this.side.readable(threadId, to.threadId) ?? (to.threadId === threadId ? this.side.contact(threadId) : undefined);
-      if (!contact) throw refused(this.outside(threadId, to.threadId) ? `target: ${reachRefusal(config.reach, 'machine')}` : `target: ${to.threadId} is not a contact this thread may reach; see boite threads`);
-      return readTranscript(this.core.journal.db, to.threadId, contact, query, id => this.core.journal.streamingMessage(id));
+      this.readableHere(threadId, to);
+      await transcriptAhead(this.core.journal.pages, to.threadId, query);
+      // The pages came off this thread: a thread archived or closed meanwhile wins.
+      return readTranscript(this.core.journal.db, to.threadId, this.readableHere(threadId, to), query, id => this.core.journal.streamingMessage(id));
     }
+    const config = this.readerConfig(threadId);
     const peer = this.side.trusted().find(p => p.coreId === to.coreId);
     if (!config.machine(to.coreId)) throw refused(this.side.own(threadId).remote ? `target: ${reachRefusal(config.reach, 'group')}` : 'cross-machine coordination is disabled for this thread');
     if (this.hidden(threadId)(to.coreId)) throw refused('target: only the Contacts mochi reads a contact\'s threads; ask it with boite threads ask', { field: 'target' });

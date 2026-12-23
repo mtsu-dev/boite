@@ -4,7 +4,8 @@
  *
  *     bun scripts/port/suite.ts [--jobs 3] [--core target/debug/boite] [--keep folder] [file name]...
  *
- * `--keep` leaves in that folder all that each file and its cores said.
+ * `--core ts` runs them on today's core instead, to tell what fails here with
+ * both. `--keep` leaves in that folder all that each file and its cores said.
  */
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -78,8 +79,11 @@ function alone(folder: string, file: string): Record<string, string | undefined>
 async function run(file: string, folder: string): Promise<Outcome> {
   // The core says on its error output what it was asked and does not have. The tests read there too.
   const [core, log, pids] = ['sh', 'log', 'pids'].map((kind) => join(folder, `${file}.${kind}`)) as [string, string, string];
-  writeFileSync(core, `#!/bin/bash\necho $$ >>"${pids}"\nexec "${resolve(ROOT, values.core)}" "$@" 2> >(tee -a "${log}" >&2)\n`, { mode: 0o755 });
-  const env = { ...alone(folder, file), BOITE_E2E_CORE: core };
+  const env = alone(folder, file);
+  if (values.core !== 'ts') {
+    env['BOITE_E2E_CORE'] = core;
+    writeFileSync(core, `#!/bin/bash\necho $$ >>"${pids}"\nexec "${resolve(ROOT, values.core)}" "$@" 2> >(tee -a "${log}" >&2)\n`, { mode: 0o755 });
+  }
   const command = ['bun', 'test', `tests/e2e/${file}`];
   const test = Bun.spawn(command, { cwd: ROOT, env, stdout: 'ignore', stderr: 'pipe', timeout: patience(file) });
   const output = await new Response(test.stderr).text();
@@ -102,6 +106,8 @@ async function run(file: string, folder: string): Promise<Outcome> {
   return outcome;
 }
 
+// Once for all the files, where each that needs it would make it again beside another.
+if (!Bun.spawnSync(['bun', 'tests/e2e/lib/prod-ui.ts'], { cwd: ROOT, stdout: 'ignore', stderr: 'inherit' }).success) process.exit(1);
 if (values.keep !== undefined) mkdirSync(values.keep, { recursive: true });
 const folder = mkdtempSync(join(tmpdir(), 'boite-suite-'));
 const waiting = files();

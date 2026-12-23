@@ -105,12 +105,13 @@ describe.skipIf(!ready)('installer hooks', () => {
 
     const removed = await running('uninstall');
     // A scanner or an editor holding a chunk, without delete sharing, through
-    // the hooks' first pass; it lets go once the template's deletions ran.
+    // the hooks' first pass; it lets go once the template's deletions ran, and
+    // says so by removing the file the uninstaller waits on.
     const held = join(removed.install, STALE[0][0]);
     const holding = join(base, 'holding.txt');
     const holder = Bun.spawn(['powershell', '-NoProfile', '-NonInteractive', '-Command',
       `$f = [IO.File]::Open('${held}', 'Open', 'Read', 'Read'); Set-Content '${holding}' 'held';`
-        + ` while (Test-Path '${join(removed.install, 'boite-core.exe')}') { Start-Sleep -Milliseconds 50 }; $f.Close()`], {
+        + ` while (Test-Path '${join(removed.install, 'boite-core.exe')}') { Start-Sleep -Milliseconds 50 }; $f.Close(); Remove-Item '${holding}'`], {
       stdout: 'ignore', stderr: 'ignore', windowsHide: true,
     });
     started.push(holder.pid);
@@ -407,8 +408,17 @@ function installerFixture(name: string) {
     '    !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"',
     '  !endif',
     '  Delete "$INSTDIR\\boite-core.exe"',
-    // The rest of the template's uninstall: shortcuts, registry, uninstaller.
-    '  Sleep 2000',
+    // The rest of the template's uninstall (shortcuts, registry, uninstaller),
+    // for as long as the test holds a chunk: a fixed time was too short on a
+    // slow runner. At most a minute, then the second pass finds it still held.
+    '  StrCpy $0 0',
+    `  \${DoWhile} \${FileExists} "${join(base, 'holding.txt')}"`,
+    '    ${If} $0 >= 600',
+    '      ${ExitDo}',
+    '    ${EndIf}',
+    '    Sleep 100',
+    '    IntOp $0 $0 + 1',
+    '  ${Loop}',
     // Where the template inserts it, after its own deletions.
     '  !ifmacrodef NSIS_HOOK_POSTUNINSTALL',
     '    !insertmacro NSIS_HOOK_POSTUNINSTALL',

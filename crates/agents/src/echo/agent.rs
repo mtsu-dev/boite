@@ -26,7 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How full its window is before it reads the prompt, and what a call adds.
+/// How full its window is before all it is told, and what a call adds.
 const FLOOR: u64 = 100;
 pub const CALL: u64 = 25;
 /// How long it takes to go on once what it left running is over.
@@ -64,6 +64,7 @@ pub fn run() {
     if !bare {
         say(&Output::Commands(commands()));
     }
+    let told = env::var(TOLD).map_or(0, |told| told.encode_utf16().count() as u64);
     let mut next = None;
     while let Some(input) = next.take().or_else(|| agent.inputs.recv().ok()) {
         match input {
@@ -74,7 +75,7 @@ pub fn run() {
                     say(&Output::Done { words: 0 });
                 }
                 None => {
-                    agent.full = Some(FLOOR + prompt.encode_utf16().count() as u64);
+                    agent.full = Some(FLOOR + told + prompt.encode_utf16().count() as u64);
                     agent.turn(&if bare { aside(&prompt) } else { steps(&prompt) });
                 }
             },
@@ -231,6 +232,7 @@ impl Agent {
             "/limit" => return Err(Output::Limit(Time::now().0 + rest.parse::<i64>().unwrap_or(0))),
             "/lose" if number == 0 || env::var_os(SESSION).is_some() => return Err(Output::Lost),
             "/signout" => return Err(Output::SignedOut),
+            "/alive" => say(&Output::Alive),
             "/notice" => say(&Output::Notice(rest.into())),
             "/suggest" => say(&Output::Suggest(rest.into())),
             "/cached" => {

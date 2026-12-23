@@ -268,13 +268,14 @@ impl Tab {
             *self.fitted.lock() = size;
         }
         self.page.send_modify(|page| (page.sizing, page.size) = (sizing, size));
-        match size {
-            Some((width, height)) => {
-                let size = json!({ "width": width, "height": height, "deviceScaleFactor": 0, "mobile": false });
-                self.session.order("Emulation.setDeviceMetricsOverride", size).await
-            }
-            None => self.session.order("Emulation.clearDeviceMetricsOverride", json!({})).await,
-        }
+        let (method, size) = measures(size);
+        self.session.order(method, size).await
+    }
+
+    /// Has the page measure once more what somebody chose, as Chrome lost it.
+    pub(crate) fn hold_size(&self) {
+        let (method, size) = measures(self.page().size);
+        drop(self.session.send(method, size));
     }
 
     /// The agent has no use for a size any more: the panels that show the page choose again.
@@ -341,5 +342,16 @@ impl Tab {
             (page.url, page.title) = (url.into(), title);
             moved
         });
+    }
+}
+
+/// The order that gives a page that size, or that of its window.
+fn measures(size: Option<(u32, u32)>) -> (&'static str, Value) {
+    match size {
+        Some((width, height)) => {
+            let size = json!({ "width": width, "height": height, "deviceScaleFactor": 0, "mobile": false });
+            ("Emulation.setDeviceMetricsOverride", size)
+        }
+        None => ("Emulation.clearDeviceMetricsOverride", json!({})),
     }
 }

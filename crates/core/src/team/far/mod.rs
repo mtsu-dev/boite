@@ -14,12 +14,14 @@ mod machines;
 pub mod news;
 pub mod steps;
 mod stops;
+mod sum;
 pub mod there;
 pub mod threads;
 pub mod wire;
 
 pub use machines::{Wish, ask, called, dashed, is_called, is_unknown, named, unread};
 pub use stops::{retire, stop, stop_all};
+pub use sum::summed;
 
 use crate::{
     error::{Error, Result, refuse},
@@ -35,8 +37,8 @@ use crate::{
 };
 use api::{
     Json, ThreadId, Time, TurnId,
-    team::{Child, FolderState, Machine, Need},
-    threads::{Asking, Thread, ThreadStatus, Working},
+    team::{Child, FolderState, Machine},
+    threads::{Thread, ThreadStatus},
     turns::TurnStatus,
 };
 use serde::{Deserialize, Serialize};
@@ -189,29 +191,6 @@ impl Away {
     }
 }
 
-/// What the row of a parent says of its children elsewhere, which no client can see for itself: those that work, and
-/// those that ask something.
-pub fn summed(db: &Db, root: ThreadId) -> Result<(Option<Working>, Vec<Asking>)> {
-    let mut sum = Working::default();
-    let mut asking = vec![];
-    for away in db.rows::<Away>("WHERE parent = ?1 AND child IS NOT NULL ORDER BY rowid", [root])? {
-        let Some(thread) = away.thread().transpose()?.filter(|thread| !thread.archived) else { continue };
-        let needs = away.state.as_ref().map(|state| &*state.needs_input).unwrap_or_default();
-        if needs.iter().any(|need| matches!(need, Need::Question { .. })) {
-            asking.push(Asking { thread_id: thread.id, title: thread.title.clone(), machine: Some(away.at()) });
-        }
-        if away.work.is_some() {
-            continue;
-        }
-        let works = super::is_at_work(&thread);
-        let since = if works { thread.running_since } else { None };
-        sum.count += u32::from(works);
-        sum.asking += u32::from(!needs.is_empty());
-        sum.since = sum.since.into_iter().chain(since).min();
-    }
-    Ok(((sum.count + sum.asking > 0).then_some(sum), asking))
-}
-
 /// What a child here and those who look at it have to know changed: its parent elsewhere will hear of it.
 pub fn stir(tx: &mut Tx, child: ThreadId) -> Result<()> {
     let Some(guest) = tx.find::<Guest>(child)? else { return Ok(()) };
@@ -307,6 +286,7 @@ fn cut(now: Time, state: State, why: &str) -> Result<State> {
     let mut thread = state.thread.read()?;
     (thread.status, thread.running_since) = (ThreadStatus::Idle, None);
     (thread.retry, thread.background_wait, thread.open_questions) = (None, None, 0);
+    thread.pull_request_watches.clear();
     let last_turn = state.last_turn.map(|mut turn| {
         if turn.finished_at.is_none() {
             (turn.status, turn.finished_at) = (TurnStatus::Stopped, Some(now));

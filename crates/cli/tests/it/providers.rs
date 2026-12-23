@@ -1,6 +1,6 @@
 //! What this machine can run: agents of every kind, played by scripts in a folder of the test.
 
-use crate::core::{Core, Folder, install, script, sh, write};
+use crate::core::{Core, Folder, install, replace, script, sh, write};
 use api::{
     AccountId, Empty, code, messages,
     providers::{self, Listing, Model, Probed, Provider},
@@ -256,7 +256,7 @@ async fn a_list_is_read_again_behind_the_answer_once_something_of_it_changed() {
             env!("CARGO_BIN_EXE_boite")
         );
         let next = script(&folder.path().join("bin/next"), &text);
-        fs::rename(&next, next.with_file_name(format!("reader{EXE_SUFFIX}"))).unwrap();
+        replace(&next.with_file_name(format!("reader{EXE_SUFFIX}")), &next);
     };
     program("", "");
     let more = json!({

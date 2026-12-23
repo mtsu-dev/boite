@@ -309,7 +309,7 @@ export class Coordination {
       });
     }
   }
-  directory(threadId: string): Promise<{ agents: AgentContact[]; unavailable: string[] }> { return this.#lookups.directory(threadId); }
+  directory(threadId: string, address?: string): Promise<{ agents: AgentContact[]; unavailable: string[] }> { return this.#lookups.directory(threadId, address); }
   /** Contacts here and on trusted machines whose fields or chat contain every word of the query. */
   search(threadId: string, query: string, signal?: AbortSignal): Promise<{ matches: AgentMatch[]; unavailable: string[] }> { return this.#lookups.search(threadId, query, signal); }
   /** Another reachable contact's conversation, text and tool names only. */
@@ -873,7 +873,7 @@ export class Coordination {
     const attempt = (url: string | null): Promise<Answer> => datedByPeer(this.clocks, peer, message => this.#core.log('warn', `coordination: ${message}`, { source: 'coordination' }), () => once(url));
     const answer = routes === null
       ? await askContact(peer, contact, this.bridge.available(peer.coreId), attempt)
-      : await askMember(routes, operation === 'thread.move', () => this.bridge.available(peer.coreId), attempt, signal);
+      : await askMember(routes, () => this.bridge.available(peer.coreId), attempt, signal);
     policedRoutes(this.#core, peer, operation);
     if (answer.url !== null) this.#core.group.reached(peer.coreId, answer.url);
     if (answer.gone) throw new PeerGone('removed from the group');

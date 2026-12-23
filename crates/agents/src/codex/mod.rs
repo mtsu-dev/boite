@@ -42,12 +42,25 @@ use serde_json::{Value, json};
 pub use settings::launch;
 use std::{
     collections::{BTreeMap, BTreeSet},
+    mem::take,
     time::Duration,
 };
+
+/// What it tells beside its work, and which does not show that a turn goes on.
+const ASIDE: [&str; 5] = [
+    "account/rateLimits/updated",
+    "hook/completed",
+    "skills/changed",
+    "thread/prediction/updated",
+    "thread/tokenUsage/updated",
+];
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Codex {
     rpc: Rpc<Asked>,
+    /// It said something of the turn since the core last asked.
+    #[serde(skip)]
+    is_heard: bool,
     session: Session,
     /// Which `0.x` of Codex it is.
     release: u32,
@@ -190,6 +203,11 @@ impl Codex {
             (Asked::Hello, Ok(hello)) => {
                 self.release = settings::release(&hello);
                 rpc::notify(out, "initialized", json!({}));
+                if self.session.look {
+                    // A conversation would start the servers of the person, for nothing.
+                    (self.step, self.state) = (Step::Over, State::Shut);
+                    return self.list_models(None, out);
+                }
                 self.rpc.ask(out, "config/read", json!({ "cwd": self.session.cwd }), Asked::Config);
                 self.step = Step::Settings;
                 self.list_models(None, out);
@@ -238,6 +256,9 @@ impl Codex {
             // It would say the same every time.
             (Asked::Tune(_), Err(_)) => self.is_fixed = true,
             (Asked::Prediction, Err(_)) => self.prediction = Prediction::Never,
+            (Asked::Models, Err(fault)) if self.session.look => {
+                self.over(self.failed(&json!({ "message": fault.message })), out);
+            }
             // The first page is better than none.
             (Asked::Models, Err(_)) => self.models_known(out),
             (Asked::Hooks, Err(_)) | (Asked::Steer(_) | Asked::Tune(_) | Asked::Prediction, Ok(_)) => {}
@@ -259,6 +280,7 @@ impl Codex {
             return;
         }
         let is_current = running.is_some() && is_ours(&params["turnId"], running);
+        self.is_heard |= is_current && !ASIDE.contains(&method);
         inside::keep(&mut self.agents, &params["item"]);
         match method {
             "account/rateLimits/updated" => self.limits(&params["rateLimits"], out),
@@ -302,12 +324,12 @@ impl Codex {
 
     /// The turn is over, and its commands that still run are not.
     fn over(&mut self, outcome: Outcome, out: &mut Out) {
-        let mut turn = std::mem::take(&mut self.turn);
+        let mut turn = take(&mut self.turn);
         if !turn.commands.is_empty() {
             self.left.append(&mut turn.commands);
             self.background(out);
         }
-        for command in std::mem::take(&mut self.waiting) {
+        for command in take(&mut self.waiting) {
             if let Command::Steer(prompt) = command {
                 out.untold(&prompt);
             }
@@ -374,6 +396,10 @@ impl Codec for Codex {
 
     fn steers(&self) -> bool {
         !self.turn.is_deaf
+    }
+
+    fn is_heard(&mut self) -> bool {
+        take(&mut self.is_heard)
     }
 
     fn is_spent(&self) -> bool {

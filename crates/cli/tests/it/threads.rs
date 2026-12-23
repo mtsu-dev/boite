@@ -5,6 +5,7 @@ use api::{
     Empty, MessageId, ThreadId,
     branches::{self, ForkParams, Memory, PointParams, RewindParams},
     capabilities,
+    devices::Focus,
     messages::Role,
     questions,
     rules::SomeId,
@@ -181,6 +182,33 @@ async fn a_conversation_that_is_done_leaves_the_list_then_the_core() {
     folder.journal().execute_batch(long_ago).unwrap();
     let core = Core::start(&folder).await;
     assert_eq!(core.call::<trash::Deleted>(Empty {}).await.read().unwrap().len(), 1);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_conversation_somebody_writes_in_leaves_by_their_hand_alone() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let (id, other) = (core.thread(&folder).await.id, core.thread(&folder).await.id);
+    let unsent =
+        |ids: &[ThreadId], all| json!({ "threadId": null, "protectedThreadIds": ids, "protectAllThreads": all });
+    for unsent in [unsent(&[id], false), unsent(&[], true)] {
+        core.ask::<Focus>(unsent).await;
+        core.say(id, "/run boite thread done --now").await;
+        let why = "it stays open: the user has unsent input open on a device";
+        soon("its agent is told why it stays", async || core.last_words(id).await.contains(why)).await;
+    }
+
+    let put_away = |id: ThreadId| json!({ "threadId": id, "onlyIfIdle": true });
+    assert!(core.ask::<threads::Archive>(put_away(id)).await.read().unwrap().done_at.is_some(), "a person may");
+    let long_ago = "UPDATE threads SET data = json_set(data, '$.doneAt', 1) WHERE id = ?1";
+    folder.journal().execute(long_ago, [id.to_string()]).unwrap();
+    for (unsent, deleted) in [(unsent(&[id], false), 0), (unsent(&[], false), 1)] {
+        core.ask::<Focus>(unsent).await;
+        // Whatever leaves the list has the core look at what was done for long.
+        core.ask::<threads::Archive>(put_away(other)).await;
+        assert_eq!(core.call::<trash::Deleted>(Empty {}).await.read().unwrap().len(), deleted);
+    }
     core.stop().await;
 }
 

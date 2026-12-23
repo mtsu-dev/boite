@@ -209,6 +209,9 @@ fn take_in(tx: &mut Tx, from: &Member, report: Report) -> Result<()> {
     close(tx, &away, child)?;
     if let Some(said) = letter {
         post(tx, &away, child, said)?;
+    } else if letters::waits(tx, root)? {
+        // What the others said may have waited for this one alone.
+        turns::read_letters(tx, root)?;
     }
     moved(tx, root)
 }

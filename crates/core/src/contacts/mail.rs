@@ -20,6 +20,7 @@ use api::{
     talk::{LONGEST, SendParams},
     threads::Thread,
 };
+use serde_json::json;
 use std::{collections::HashSet, time::Duration};
 
 /// How long a letter waits for a contact that is several machines: the one that answers for them may be off for days.
@@ -340,14 +341,15 @@ pub fn is_open(db: &Db, app: &App, letter: &Letter, to: &Thread) -> Result<bool>
 /// What two conversations in touch wrote to each other, the last first when a page is asked for `before`.
 pub fn topic(db: &Db, asked: &TopicParams) -> Result<TopicPage> {
     let TopicParams { thread_id, core_id, remote_thread_id, before } = asked;
-    if !operator::joins(db, core_id, &(*thread_id).into(), remote_thread_id)? {
-        refuse!("threadId: expected an open contact conversation");
+    if !operator::joins(db, core_id, thread_id, remote_thread_id)? {
+        // It is no fault of whoever asks: they ended it meanwhile.
+        return Err(Error::Because("threadId: expected an open contact conversation".into(), json!({})));
     }
     let sql = "SELECT seq, data FROM letters
                 WHERE (sender = ?1 AND reader = ?2 AND data ->> '$.to.coreId' = ?3
                        OR sender = ?2 AND reader = ?1 AND data ->> '$.from.coreId' = ?3)
                   AND (?4 IS NULL OR seq < ?4) ORDER BY seq DESC LIMIT ?5";
-    let params = (thread_id, remote_thread_id.as_str(), core_id, before, LETTERS as i64 + 1);
+    let params = (thread_id.as_str(), remote_thread_id.as_str(), core_id, before, LETTERS as i64 + 1);
     let mut found = db.all(sql, params, |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?;
     let more = found.len() > LETTERS;
     found.truncate(LETTERS);

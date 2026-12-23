@@ -1,10 +1,11 @@
 //! What a contact wrote, until its owner says that it is fine, and what an agent does with contacts from a terminal.
 
-use super::{Person, letters::Desk, meet};
+use super::{Person, letters::Desk, meet, shared::associate};
 use crate::{
     core::{commands, holds},
     group::AsItIs,
     talk::said,
+    team::spawn,
 };
 use api::{
     contacts::{Decide, DecideMail, Update},
@@ -107,6 +108,36 @@ async fn what_a_contact_wrote_waits_for_the_owner() {
     assert_eq!(held(&at_rest(&mut ada).await), (&Value::Null, &json!(true)));
     ada.person = ada.person.away(async {}).await;
     assert_eq!(held(&at_rest(&mut ada).await), (&Value::Null, &json!(true)));
+}
+
+#[tokio::test]
+async fn what_was_read_of_a_shared_project_stays_its_own() {
+    let (mut ada, mut bob) = at_work().await;
+    let child = spawn(ada.core(), ada.thread, "Count the nails").await;
+    bob.send(&ada, "An ordinary note").await;
+    ada.hears("An ordinary note").await;
+    let id = associate(&mut ada, &mut bob).await;
+    let sent = bob.send(&ada, "Which blue is it?").await;
+    assert_eq!(sent["sharedProjectId"], id);
+    ada.hears("Which blue is it?").await;
+
+    // Only the first of them asks for her word, and that word says nothing of the project.
+    assert_eq!(held(&at_rest(&mut ada).await), (&json!({ "contacts": ["Bob"] }), &json!(true)));
+    ada.core().call::<TrustContactHistory>(ada.at()).await;
+    assert_eq!(held(&at_rest(&mut ada).await), (&Value::Null, &json!(false)));
+
+    // So it is for who works for that conversation, and after her Boite was off.
+    for is_back in [false, true] {
+        if is_back {
+            ada.person = ada.person.away(async {}).await;
+        }
+        for thread in [ada.thread, child] {
+            // The one it works for hears what became of it.
+            ada.core().rests(thread).await;
+            let told = said(&mut ada.person.core, thread, &commands(["browser status"])).await;
+            holds(&told, &["shared file policy: this tool has no enforceable shared execution boundary"]);
+        }
+    }
 }
 
 #[tokio::test]

@@ -95,6 +95,7 @@ impl Douane {
         let kind = answer.headers().get(CONTENT_TYPE).and_then(|kind| kind.to_str().ok()).unwrap_or_default();
         if status.is_redirection() || kind.to_ascii_lowercase().contains("text/html") {
             refuse!(
+                { "field": "managementToken" },
                 "Douane at {origin} answered with a sign-in page: its management API is behind a login. Enter its \
                  management token, or reach it at an address without that login"
             );
@@ -105,10 +106,16 @@ impl Douane {
                     Some(_) => "the management token is not the one it expects",
                     None => "enter its management token",
                 };
-                refuse!("Douane at {origin} refused the management request (HTTP {code}): {what}")
+                refuse!(
+                    { "field": "managementToken" },
+                    "Douane at {origin} refused the management request (HTTP {code}): {what}"
+                )
             }
             404 | 405 => {
-                refuse!("{origin} has no Douane account import at /admin/api: check the API URL, or update Douane")
+                refuse!(
+                    { "field": "subscriptionProxy.baseUrl" },
+                    "{origin} has no Douane account import at /admin/api: check the API URL, or update Douane"
+                )
             }
             code => match serde_json::from_slice::<Value>(answer.body()) {
                 Ok(said) if said.is_object() => Ok((status, said)),
@@ -198,8 +205,14 @@ pub async fn hand(Ctx { app, .. }: Ctx, asked: MoveParams) -> Result<Moved> {
         let db = app.store.reader()?;
         if douane(app, &db, asked.target)?.is_none() {
             match asked.target {
-                Whose::Plugin => refuse!("start the Douane plugin first: moving logins needs it running"),
-                Whose::Proxy => refuse!("configure a Douane gateway first: moving logins needs Douane"),
+                Whose::Plugin => refuse!(
+                    { "field": "target", "expected": "a running Douane plugin" },
+                    "start the Douane plugin first: moving logins needs it running"
+                ),
+                Whose::Proxy => refuse!(
+                    { "field": "subscriptionProxy.kind", "expected": "douane" },
+                    "configure a Douane gateway first: moving logins needs Douane"
+                ),
             }
         }
         logins(app, &db)?

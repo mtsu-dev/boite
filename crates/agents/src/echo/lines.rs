@@ -95,6 +95,8 @@ pub enum Output {
     Spent(u64),
     /// What the turn used, where words do not stand for tokens.
     Cost(Usage),
+    /// It is there, and says nothing more of itself.
+    Alive,
     /// It takes what is added to this turn.
     Hears,
     Failed(String),

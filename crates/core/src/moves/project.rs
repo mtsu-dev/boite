@@ -260,7 +260,7 @@ fn write(tx: &mut Tx, root: &Thread, by: By, target: &Project, cwd: &str, own: O
         cwd: cwd.into(),
     };
     let from = source.as_ref().map(|source| end(source, &root.cwd)).unwrap_or_else(|| end(target, &root.cwd));
-    let to = end(target, cwd);
+    let (to, branch) = (end(target, cwd), own.map(|made| &*made.branch));
     let (now, stops) = (tx.now, Stops::of(tx, root.id)?.0);
     for id in threads::family(tx, root.id)? {
         if stops {
@@ -273,12 +273,13 @@ fn write(tx: &mut Tx, root: &Thread, by: By, target: &Project, cwd: &str, own: O
             .move_note
             .as_ref()
             .map_or_else(|| End { cwd: thread.cwd.clone(), ..from.clone() }, |it| it.from.clone());
-        let note = told(&first, &to, own);
+        let note = told(&first, &to, branch);
         let notice = Notice { from: first, to: to.clone(), note, at: now, by: None };
         tx.edit(id, |thread: &mut Thread| {
             thread.project_id = Some(target.id);
             thread.cwd = cwd.into();
             thread.branch = own.map(|made| made.branch.clone());
+            thread.branch_naming_pending = own.is_some();
             thread.worktree_start = own.map(|made| made.start.clone());
             (thread.folder_gone, thread.worktree_removed, thread.pending_move) = (None, None, None);
             // The agent that asked knows it. One that is back where it was has nothing to hear.
@@ -292,7 +293,7 @@ fn write(tx: &mut Tx, root: &Thread, by: By, target: &Project, cwd: &str, own: O
         turns::review(tx, id);
     }
     if by == By::Agent {
-        let note = format!("You moved this thread from project {} ({}) to {}", from.name, from.cwd, place(&to, own));
+        let note = format!("You moved this thread from project {} ({}) to {}", from.name, from.cwd, place(&to, branch));
         let notice = Notice { from, to, note, at: now, by: Some(By::Agent) };
         let more = [(super::MOVED.to_string(), json!(notice))].into_iter().collect();
         turns::note(tx, root.id, Part::Text(Text { more, ..Text::default() }))?;
@@ -311,16 +312,48 @@ pub fn relocate(tx: &mut Tx, thread: &Thread, project: &Project, cwd: &str, own:
     if thread.project_id != Some(project.id) {
         check(tx, thread, project)?;
     }
-    write(tx, thread, By::User, project, cwd, own)
+    // What still runs works in a folder that is not there.
+    Stops(true).put(tx, thread.id)?;
+    write(tx, thread, By::User, project, cwd, own)?;
+    Stops::forget(tx, thread.id)
 }
 
-fn place(to: &End, own: Option<&Made>) -> String {
-    let own = own.map(|made| format!(" (a new git worktree on branch {})", made.branch)).unwrap_or_default();
+/// The first word of a move that a conversation has from the message at `seq` on, or that waits to be said.
+pub fn since(db: &Db, thread: &Thread, seq: i64) -> Result<Option<Notice>> {
+    let said = "SELECT head ->> 'moved' FROM messages JOIN parts ON message = messages.seq AND idx = 0
+                WHERE thread = ?1 AND messages.seq >= ?2 AND head ->> 'moved' IS NOT NULL ORDER BY messages.seq LIMIT 1";
+    let said = db.one::<String>(said, (thread.id, seq))?;
+    Ok(said.map(|said| serde_json::from_str(&said)).transpose()?.or_else(|| thread.move_note.clone()))
+}
+
+/// The messages from `seq` on are taken out. Where one of them said that the conversation moved, the next one says it
+/// again, from where it was before all of them.
+pub fn unsay(tx: &mut Tx, thread: &Thread, seq: i64) -> Result<()> {
+    let Some(first) = since(tx, thread, seq)? else { return Ok(()) };
+    let project = projects::of(tx, thread)?;
+    let notice = if first.from.cwd == thread.cwd {
+        None
+    } else if first.by.is_none() && first.to.cwd == thread.cwd {
+        Some(first)
+    } else {
+        let to = End {
+            project_id: project.as_ref().map(|project| project.id.to_string()).unwrap_or_default(),
+            name: project.map(|project| project.name).unwrap_or_default(),
+            cwd: thread.cwd.clone(),
+        };
+        let note = told(&first.from, &to, thread.branch.as_deref());
+        Some(Notice { from: first.from, to, note, at: tx.now, by: None })
+    };
+    tx.edit(thread.id, |thread: &mut Thread| thread.move_note = notice).map(drop)
+}
+
+fn place(to: &End, branch: Option<&str>) -> String {
+    let own = branch.map(|branch| format!(" (a new git worktree on branch {branch})")).unwrap_or_default();
     format!("project {} ({}). Your working directory is now {}{own}.", to.name, to.cwd, to.cwd)
 }
 
 /// What the agent reads before its next prompt.
-fn told(from: &End, to: &End, own: Option<&Made>) -> String {
+fn told(from: &End, to: &End, branch: Option<&str>) -> String {
     format!(
         "This thread moved from project {} ({}) to {}\n\
          - Run every command and resolve every relative path from this new directory.\n\
@@ -331,6 +364,6 @@ fn told(from: &End, to: &End, own: Option<&Made>) -> String {
          - Follow this project's own instructions (CLAUDE.md, AGENTS.md or the like), not the old project's.\n\n",
         from.name,
         from.cwd,
-        place(to, own)
+        place(to, branch)
     )
 }

@@ -250,7 +250,7 @@ pub fn reached(view: &View, thread: ThreadId) -> Result<Vec<Known>> {
 }
 
 /// Those whose conversations it may look through. Where there is an Operator, that is what the Operator is for.
-fn browsed(view: &View, thread: ThreadId) -> Result<Vec<Known>> {
+pub(super) fn browsed(view: &View, thread: ThreadId) -> Result<Vec<Known>> {
     if operator::hides(view, thread)? { Ok(vec![]) } else { reached(view, thread) }
 }
 

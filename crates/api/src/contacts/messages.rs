@@ -1,6 +1,6 @@
 //! What two owners write to each other.
 
-use crate::{Time, is_false, none};
+use crate::{Time, is_false, none, rules::here};
 use serde::{Deserialize, Serialize};
 
 /// How many messages of one contact wait to be read before it is asked to stop.
@@ -59,9 +59,9 @@ pub enum Status {
 #[serde(rename_all = "camelCase")]
 pub struct HistoryParams {
     pub core_id: String,
-    #[serde(default, skip_serializing_if = "none")]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "here")]
     pub before: Option<i64>,
-    #[serde(default, skip_serializing_if = "none")]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "here")]
     pub after: Option<i64>,
     /// Messages of this side whose fate the client does not know yet. With `after` only.
     #[serde(default, skip_serializing_if = "none")]

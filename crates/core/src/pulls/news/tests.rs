@@ -117,8 +117,9 @@ fn a_check_that_sums_up_the_others_is_not_told() {
 fn all_passed_when_all_that_is_required_did() {
     let must = |name, state, finished| Run { required: true, ..run(name, state, finished) };
     let waits = Reading { required: vec!["deploy".into()], ..reading(vec![must("ci / test", Passed, "2")]) };
+    let deploy = |state| Run { workflow: Some("cd".into()), ..must("cd / deploy", state, "3") };
     let begun = |state| Reading {
-        runs: vec![must("ci / test", Passed, "2"), must("cd / deploy", state, "3"), run("docs", Passed, "1")],
+        runs: vec![must("ci / test", Passed, "2"), deploy(state), run("docs", Passed, "1")],
         ..waits.clone()
     };
     let pushed = Reading { head: "bbbbbbbbbb".into(), ..begun(Passed) };
@@ -282,6 +283,49 @@ fn what_a_bot_writes_anew_is_told_when_it_counts_findings() {
     assert_eq!(said[1].len(), 2, "what a person corrects is no news: {said:?}");
     assert!(said[1][1].starts_with("  - rabbit[bot]: \"Read it."), "{said:?}");
     assert_eq!((said[2].len(), said[3].len()), (0, 0), "{said:?}");
+}
+
+/// As `pr-watches:<conversation>` had it.
+#[test]
+fn what_an_agent_was_told_before_the_change_of_core_is_not_told_again() {
+    let build = || Run { url: "https://x/1".into(), ..run("ci / build", Failed, "2026-12-02T10:05:00Z") };
+    let status = || Run { workflow: None, url: String::new(), finished: String::new(), ..run("deploy", Failed, "") };
+    let base = |at: &str| BaseRun { sha: "b".into(), run: run("ci / test", Failed, at) };
+    let now = |at: &str, build: Run, remarks: Vec<Remark>| Reading {
+        base: Some(base(at)),
+        remarks: Some(remarks),
+        ..reading(vec![build, status()])
+    };
+    let known = json!({
+        "head": "aaaaaaaaaa", "failed": ["ci / build", "deploy"], "passed": [], "conflicting": false,
+        "failedRuns": {
+            "ci / build": json!(["FAILURE", "https://x/1", "1", "2026-12-02T10:05:00Z"]).to_string(),
+            "deploy": json!(["FAILURE", ""]).to_string(),
+        },
+        "baseFailure": json!(["b", "ci / test", "FAILURE"]).to_string(), "baseFailureAt": "2026-12-01T10:00:00Z",
+        "remarksThrough": "2026-12-02T10:00:00.000Z", "remarkIds": ["comment:1"],
+        "bodies": ["comment:1#0123456789abcdef"],
+    });
+    let memory = Memory::from(serde_json::from_value::<Known>(known).unwrap());
+    let old = || remark("IC_1", "Grace", "2");
+    let told = |reading: Reading| -> Vec<String> {
+        news(&memory, &reading).0.iter().flat_map(Change::lines).map(|line| line.trim().to_string()).collect()
+    };
+    assert_eq!(told(now("2026-12-01T10:00:00Z", build(), vec![old()])), NONE);
+
+    let again = Run { finished: "2026-12-02T11:05:00Z".into(), ..build() };
+    let new = told(now("2026-12-01T11:00:00Z", again, vec![old(), remark("IC_2", "Grace", "3")]));
+    assert_eq!(new.iter().filter(|line| line.contains("ci / build") || line.contains("ci / test")).count(), 2);
+    assert_eq!(new.iter().filter(|line| line.contains("Grace says")).count(), 1, "{new:?}");
+}
+
+#[test]
+fn a_check_that_a_workflow_calls_is_not_the_one_the_rules_name() {
+    let waits = |required: &str| {
+        let calls = vec![run("ci / caller / job", Passed, "2"), run("ci / lint", Passed, "2")];
+        Reading { required: vec![required.into()], ..reading(calls) }.waiting()
+    };
+    assert_eq!(["job", "caller / job", "lint", "ci / lint"].map(waits), [1, 0, 0, 1]);
 }
 
 #[test]

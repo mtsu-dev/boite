@@ -175,6 +175,10 @@ fn draw(tx: &mut Tx, asked: RequestParams, there: Option<&(Member, Stand)>) -> R
         (Some(key), Some(value), None, None) => change(tx, asked.thread_id, &key, value, there)?,
         (None, None, Some(page), None) => open(page, asked.section)?,
         (None, None, Some(page), Some(plugin)) if page == "plugins" => preview(tx, asked.thread_id, &plugin)?,
+        (None, None, Some(_), Some(_)) => {
+            let told = json!({ "field": "page", "expected": ["plugins"] });
+            return no("a plugin card opens the plugins page".into(), told);
+        }
         (Some(_), None, None, None) => return no("a change needs a value".into(), json!({ "field": "value" })),
         _ => {
             let told = json!({ "field": "key", "expected": "key or page" });
@@ -306,13 +310,20 @@ fn open(page: String, section: Option<String>) -> Result<SettingAsk> {
 
 /// The card of a plugin. An address that its page would refuse never comes on one.
 fn preview(db: &Db, thread: ThreadId, InspectParams { url, at }: &InspectParams) -> Result<SettingAsk> {
-    let read = source::asked(url, at.as_deref())?;
+    // Its parameters are those of the plugin in this call.
+    let read = source::asked(url, at.as_deref()).or_else(|wrong| {
+        let mut wrong = wrong.problem();
+        if let Some(Value::String(field)) = wrong.data.as_mut().and_then(|data| data.get_mut("field")) {
+            field.insert_str(0, "plugin.");
+        }
+        no(wrong.message, wrong.data.unwrap_or_default())
+    })?;
     let is_same = |setting: &SettingAsk| match setting {
         SettingAsk::Open { plugin: Some(open), .. } => source::is_same(&open.url, &read.url),
         _ => false,
     };
     if asks::questions(db, Some(thread))?.iter().filter_map(|open| open.setting.as_ref()).any(is_same) {
-        refuse!("A card about the plugin at {} already waits in this conversation.", read.url);
+        refuse!({ "field": "plugin.url", "url": read.url }, "a card about the plugin at {} is already open in this thread", read.url);
     }
     let page = read.has_path.then(|| url.trim().split(['?', '#']).next().unwrap_or_default().to_string());
     let plugin = PluginAsk { at: Some(read.at).filter(|at| at != "HEAD"), url: read.url, page };

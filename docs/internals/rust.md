@@ -442,17 +442,23 @@ as it is here.
   the notes of its nights, what it merged and can undo, what its person said.
   Of contacts (`contacts.rs`): settings, requests, messages, cards, the mentions
   that wait for the Operator, and that who works for a contact has no tools of the
-  owner. What cannot be read stays there alone, with a line in the log that names
-  it, and the last line says how many these were. [What nobody
-  reads](taking-over.md) is a list with reasons.
+  owner. Of the projects that belong together with theirs (`shared.rs`): what is
+  open on both sides, whose agents may be taken, files lent, what a contact did
+  and was found to do, the jobs, and what it is yet to hear. A job that was at
+  work here is not tried twice: whoever asked for it decides. What cannot be read
+  stays there alone, with a line in the log that names it, and the last line says
+  how many these were. [What nobody reads](taking-over.md) is a list with
+  reasons.
 - An agent is told what it lost: the background work it had, as after any end of
   a core, and what was said before when no session of it is left. The sessions
   that a conversation has at other accounts go on too (`agents.rs`, `left.rs`). A
   job of BoiteOS that ended meanwhile wakes it.
 - The other machines of the group hear what they had yet to hear (`group.rs`):
-  stops of subagents, and how those stand that work here. A mochi that waited to
-  go to one goes. A pass that a mochi had going is over, and the mochi gets back
-  what that one was told.
+  stops of subagents, and how those stand that work here. A mochi of another
+  machine still hears of the conversations that it started here, and one of this
+  machine still follows those that it has there (`afar.rs`). A mochi that waited
+  to go to one goes. A pass that a mochi had going is over, and the mochi gets
+  back what that one was told.
 - A key of the old Boite that is there and cannot be read stops the first start,
   which names the file. A new one would make this another machine for its devices
   and for the other machines, for good.
@@ -1294,6 +1300,10 @@ which ends what the change no longer allows in the same transaction.
   consented to, over the link of the contact (`contact.project`), and `hear.rs` answers it. A consent that changed
   meanwhile is another one, so the request is refused rather than answered under the wrong one. What has to arrive is a
   row in `shared_queue` until it did.
+- **Through another machine of the group**: a side is a machine that has the project (`coreId`) and the one that is
+  linked to the contact (`ownerCoreId`). Where these are two, all that goes between the owners passes by the second,
+  which looks at its own grant and hands it on (`relay.project`, `relay.rs` and `through.rs`) without any row of its
+  own. When the contact goes over to another machine of the group its associations end (`shared::settle`).
 - **A job** (`work/`) is a row on both sides too. `here.rs` is the machine that does it: a child of the conversation its
   owner chose, bound from its start, whose end is read from git and not from the agent. `there.rs` is the one that asked:
   the job is written before it is asked for, and has the same name on both sides, so it is never done twice. A step of a
@@ -1303,7 +1313,8 @@ which ends what the change no longer allows in the same transaction.
   lent to all they work for (`lent.rs`).
 - **What the other side did** is in `shared_deeds` (`deeds.rs`), with no text, no path and no name of a file. A model of
   the owner may look at it (`review.rs`). It is told nothing else, has no tools, and what it finds ends an association only
-  if a refusal of this core says the same.
+  if a refusal of this core says the same. The project is closed to that contact then, until its owner opens it
+  again (`barred.rs`).
 
 ## Adding something
 
@@ -1331,7 +1342,9 @@ itself and says nothing of this one: what it protects needs a test of ours.
 there too says nothing.
 
 `rust.yml` runs both on Linux and prints the result in the summary of the job.
-Neither holds a release back.
+Neither holds a release back. The browser tests run there with the loopback
+alone: they expect links to `127.0.0.1`, and with a home network in reach both
+cores put its address in them.
 
 ## House rules
 

@@ -51,7 +51,7 @@ pub fn is_new(tx: &Tx, reader: &Thread) -> Result<bool> {
     for letter in letters::ready(tx, reader)? {
         is_written |= letter.origin != Origin::Result || council::answers_anew(tx, &letter)?;
     }
-    Ok(is_written && !goes_on(reader) && !team::others_work(tx, reader.id, &[])?)
+    Ok(is_written && !goes_on(reader) && !team::has_work(tx, reader.id)?)
 }
 
 /// A pull request whose checks it waits for carries a request on, like what an agent left running.

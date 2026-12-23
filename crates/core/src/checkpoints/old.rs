@@ -128,8 +128,11 @@ impl Old {
             before.push((name.clone(), was));
             after.push((name, is));
         }
-        let before = snapshot(repository, self.kept.clone(), before, &converted).await?;
-        let after = Some(snapshot(repository, self.kept, after, &converted).await?);
+        let mut before = snapshot(repository, self.kept.clone(), before, &converted).await?;
+        let mut after = snapshot(repository, self.kept, after, &converted).await?;
+        // The end of a turn says how the lines ended before it.
+        after.endings = std::mem::take(&mut before.endings);
+        let after = Some(after);
         let (root, store, brought) = (repository.root.clone(), repository.store.clone(), self.brought);
         Ok(Checkpoint { turn, thread, root, store, before, after, head: None, is_blind: false, brought, reason: None })
     }
@@ -194,8 +197,8 @@ async fn snapshot(
         (name, (if is_large { LARGE + 1 } else { 0 }, state))
     });
     let large = large.collect();
-    let tree = repository.tree_of(move |folder| lay(&kept, folder, files)).await?;
-    Ok(Snapshot { tree, large })
+    let (tree, endings) = repository.tree_of(move |folder| lay(&kept, folder, files)).await?;
+    Ok(Snapshot { tree, large, endings })
 }
 
 /// Puts files in a folder as they were, and says which are there and which are not.

@@ -1,7 +1,7 @@
 # What stays in the old journal
 
 The Rust core [takes over](rust.md#taking-over) the folder of the Boite before
-it. This page names all of `journal.db` (schema version 55, 76 tables) that its
+it. This page names all of `journal.db` (schema version 55, 75 tables) that its
 import does not read, with the reason why nobody misses it. What it does read is
 in `crates/core/src/import/`; each statement stands next to what it fills. A row
 that should come and cannot be read is another matter: that is a line in the log
@@ -19,13 +19,14 @@ use adds it to the import or to this page.
 | `media_displays`, `media_previews`, `project_icons` | smaller pictures, made again when they are shown |
 | `usage_slots` | sums per quarter of an hour: counted again from the turns |
 | `composer_deliveries`, `workflow_requests` | answers to a request that is sent twice. For a day the turns themselves say which prompts came (`turn_requests` is read) |
-| `agent_requests` | the same for what an agent asks. One that repeats a request over the update has it done again |
+| `agent_requests` | the same for what an agent asks, for the calls of a webhook, and for the mails that were told. One that repeats a request over the update has it done again: that Boite only kept a sum of its name. Which mails were told is read from `agents:mail-state:` |
 | `coordination_wakes` | how often letters woke a conversation this hour: the count begins at zero |
 | `kept_processes` | what the keeper held. All of it is ended before this core serves |
 | `processes`, `command_lines` | the trace of programs that are gone, which that Boite forgot by itself after a time |
 | `teams`, `team_*` | teams of mochis: the last versions of that Boite neither read nor wrote them |
-| `shared_*` | the projects shared with contacts: they come with that feature, not before |
-| `contact_handoffs`, `contact_route_attempts` | made only on the machine of an Operator: they hold what was tried on the way to a contact, and it is tried again |
+| `contact_handoffs` | which messages another machine of the group had already copied when it asked for them: their own status (`sending`) says it too |
+| `shared_project_policy` | a sum of what was open to a contact as its association was last looked at: this core keeps that itself, from what is open when it starts |
+| `shared_board_*` | the shared boards, which that Boite had already taken away. No job of theirs begins |
 
 `events` gives only when that Boite was last at work and which programs were
 ended for their memory. All else in it is a trail of what the other tables say.
@@ -64,7 +65,9 @@ Those of a conversation, whose key ends with its id:
 | `session-totals:` | as `turns.agent_totals` |
 | `turn-user-stop-result:` | what a stop was to report, until its turn is closed |
 | `auto-continues`, `limit-resumes` | older names of `resumes`, which that Boite had moved |
-| `activity:shared:`, `shared-file-board:`, `shared-file-descendant:`, `shared-publication:`, `shared-compute-host:`, `contact-policy-revoked:` | they come with the shared projects |
+| `shared-publication:` | the files that a conversation which works for a contact gave out, for a repeat: here it gives out none |
+| `thread-erase:` | a conversation that left the trash while its words were still being erased, a slice at a time. No list and no trash names it any more, so nothing of it is read |
+| `opencode-db:` | under which accounts a child had a database of its own: it has the same name here, and is looked for under each of them when the child is erased |
 
 Those of the mochis:
 
@@ -72,15 +75,18 @@ Those of the mochis:
 | --- | --- |
 | `agents:apart-run:`, `agents:tidy-run:`, `agents:keeper:` | a pass that was under way ends: its conversation is put away and is not taken up. What it had been told goes back to the mochi, which is read |
 | `agents:memory-pass:` | what the last pass did, shown beside the next one |
-| `agents:budget-noted:`, `agents:morning-offer:`, `agents:own-prompt:` | that it was told once: it may be told once more |
+| `agents:budget-noted:` | that the thread says already why nothing wakes the mochi today: it may say so twice on the day of the update |
+| `agents:morning-offer:`, `agents:own-prompt:` | that a mochi was told once of something that was new in that Boite: this one does not tell it |
 | `agents:context:` | which of its notes its session has read: it is given all of them once more |
-| `agents:pace:`, `agents:spotted:`, `agents:stall:` | how fast the wakes of a mochi follow each other, its last finding, and since when a conversation is silent: watched anew |
-| `agents:trigger-anchor:`, `agents:trigger-test-at:`, `agents:trigger-webhook-at:` | where a watched path was, and when a trigger was last tried: the watch looks again |
+| `agents:pace:` | read, but for `wakes`: what a turn was told that ran as that Boite ended. That turn is taken up with all of it in its prompt |
+| `agents:stall:` | since when a conversation is silent: seen again in what it said last |
+| `agents:trigger-anchor:` | where the folder of a watched project really was: each system writes that in its own way, so the watch starts from where it is now |
 | `agents:merging:`, `agents:move-placing:`, `agents:moved-in-parts:` | folders and pieces of what was cut half way. Nothing of it was in use |
 | `agents:merged-into:` | follows from `agents:merge:`, which is read |
 | `agents:moved-out:` | the receipt of a mochi that has left, for a request that is sent twice |
 | `agents:moving-out:` | read for the log alone: it names a mochi that was sent and never confirmed, which may live at both ends |
-| `agents:migrated:*`, `agents:memories-archived:`, `group-bots:*` | steps that older versions took once |
+| `agents:migrated:*`, `agents:memories-archived:`, `agents:attachments:`, `agents:checkpoint:`, `steward:` | steps that older versions took once, and what they left of the first mochis |
+| `group-bots:outbox:` with the `kind` `row` | how a conversation stands, for a mochi of another machine: all of them are said again |
 
 Those of contacts and the group:
 
@@ -88,7 +94,7 @@ Those of contacts and the group:
 | --- | --- |
 | `contacts:held-told`, `contacts:relayed-pending` | what the other machines of the group were yet to be sent: all of it is sent to them when they are visited |
 | `contacts:mailbox-asks`, `contacts:move-commits`, `contacts:source-routes` | receipts, and the way that the last letter took |
-| `contacts:handed`, `contacts:incoming`, `contacts:hand-cancels`, `contacts:move-receipts` | contacts that go from one machine of the group to another: read once this core can hand them over |
+| `contacts:last-grant` | when something was last opened to a contact, so that no two such moments are the same: the clock is past it |
 | `group:session-addresses`, `group:spent` | where a device came from, and one-time keys that are good for minutes |
 
 Those of the machine:
@@ -98,12 +104,10 @@ Those of the machine:
 | `model-catalog:`, `mcp-tools:`, `mcp-manifest:`, `subscription-proxy-opencode-models` | lists that are asked for again |
 | `account-login-revision:`, `subscription-proxy-key-revision` | names for "the login changed", which mean nothing to another core |
 | `agent-updates-waiting` | an update of an agent that waited for a turn: it is offered again |
-| `quota-reset-attempts` | receipts of a reset that a person asked for |
 | `native-late-usage` | what a program used after its turn, counted until it ended with that Boite |
 | `checkout-removal:`, `checkout-recoveries` | an index of the folders `.boite-removing-*`, which are found by their name |
 | `draftReservationOwnership` | the worktree of a draft that was cut in the making: it stays on the disk |
-| `checkpoints:stored-through`, `events:trail-pruned-through`, `message-search:indexed-through`, `processes:pruned-*`, `part-blobs:*`, `processes:interned-through`, `storage-cleanup` | how far that Boite was with tidying its own journal |
-| `brain.lastSync`, `.links`, `.pullError` | what the last pull of the rules did: the next one says it |
+| `checkpoints:stored-through`, `events:trail-pruned-through`, `message-search:*`, `processes:pruned-*`, `part-blobs:*`, `processes:interned-through`, `storage-cleanup` | how far that Boite was with tidying its own journal |
 
 ## Files
 

@@ -33,7 +33,7 @@ use std::{
 };
 use tokio::task::spawn_blocking;
 
-/// How old an update may be that a core left waiting.
+/// How long nobody may have been there for an update that a core left waiting.
 const OLD: Duration = Duration::from_secs(3 * 60 * 60);
 
 /// An updater at work, and what it was started for.
@@ -139,10 +139,14 @@ pub fn resume(app: &'static App) {
 
 /// Goes on with the updaters that the last core left, and gives back the survivors that are none.
 pub fn recover(app: &'static App, mut survivors: Vec<Status>) -> Result<Vec<Status>> {
-    let all: BTreeMap<String, Known> = app.read(|view| view.document(KNOWN))?;
+    // What it waits for can take a day, and says something all along.
+    let (all, heard) = app.read(|view| {
+        let heard = view.one::<Option<Time>>("SELECT max(data ->> 'seen') FROM runs", [])?.flatten();
+        Ok((view.document::<BTreeMap<String, Known>>(KNOWN)?, heard))
+    })?;
     for (id, known) in all {
         let Some(job) = known.job else {
-            if known.asked.is_some_and(|asked| Time::now() - asked.since < OLD) {
+            if known.asked.is_some_and(|asked| Time::now() - heard.unwrap_or_default().max(asked.since) < OLD) {
                 app.providers.doing.lock().insert(id, Doing::Held);
             }
             continue;

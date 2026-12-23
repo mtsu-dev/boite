@@ -24,7 +24,7 @@ use crate::{
     policy,
     providers::Provider,
     router::{Caller, Ctx, Routes},
-    shared::Shared,
+    shared::{Shared, Turnstile},
     store::{Db, Document, Tx},
 };
 use api::{
@@ -59,7 +59,10 @@ pub const OFF: &str = "limits.off";
 /// What is being asked of the providers.
 #[derive(Default)]
 pub struct Asking {
-    accounts: Shared<AccountId, ()>,
+    /// The readings under way of an account and its login: one for those who look, and one for those who know that it
+    /// moved, which comes after.
+    accounts: Shared<(AccountId, Option<String>, bool), ()>,
+    turns: Turnstile<(AccountId, Option<String>)>,
     /// By the folder of the login: two accounts can be of the same one.
     resets: Shared<String, ResetOutcome>,
     lent: antigravity::Lent,
@@ -224,7 +227,9 @@ pub async fn look(app: &'static App, haste: Haste, listener: Option<(ClientId, S
 pub async fn read(app: &'static App, account: &Account, haste: Haste) -> Result<()> {
     let Ok(provider) = app.providers.get(&account.provider_id) else { return Ok(()) };
     let Some(source) = Source::of(&provider, account).filter(|source| *source != Source::Muse) else { return Ok(()) };
+    let login = account.login_revision.clone();
     let find = async {
+        let _turn = app.limits.turns.lock((account.id, login.clone())).await;
         let due = app.read(|view| {
             let kept = Reading::of(view, account.id)?;
             let is_ours = !is_off(view, account.id)? && !is_served(view, &provider)?;
@@ -245,7 +250,7 @@ pub async fn read(app: &'static App, account: &Account, haste: Haste) -> Result<
         let found = timeout(PATIENCE, ask).await.map_err(|_| late()).flatten();
         app.write(|tx| keep(tx, account, found))
     };
-    app.limits.accounts.get(account.id, find).await
+    app.limits.accounts.get((account.id, login.clone(), haste == Haste::Now), find).await
 }
 
 fn keep(tx: &mut Tx, account: &Account, found: Result<Limits>) -> Result<()> {
@@ -293,6 +298,12 @@ pub fn heard(tx: &mut Tx, account: AccountId, limits: Limits) -> Result<()> {
 pub fn forget(tx: &mut Tx, account: AccountId, gone: bool) -> Result<()> {
     Reading::forget(tx, account)?;
     alerts::forget(tx, &account.to_string(), gone)
+}
+
+/// It is worth asking again of an account, whatever went wrong a moment ago.
+pub fn retry(tx: &mut Tx, account: AccountId) -> Result<()> {
+    let kept = Reading::of(tx, account)?;
+    if kept.error.is_some() { Reading { asked: None, ..kept }.put(tx, account) } else { Ok(()) }
 }
 
 /// Every plan as it is known now, for whoever shows them, and an alert for those that fell far enough.

@@ -267,12 +267,17 @@ impl Tab {
             height: f64,
             scale: f64,
         }
-        let view: View = self.main().call("view", &[]).await?;
-        let mut asked = json!({ "format": "png" });
+        let taken = async |asked| self.session.ask::<Taken>("Page.captureScreenshot", asked).await;
+        let main = self.main();
+        let view: View = main.call("view", &[]).await?;
+        let Taken { data: mut base64 } = taken(json!({ "format": "png", "captureBeyondViewport": false })).await?;
         if view.scale != 1.0 && !self.is_hosted {
-            asked["clip"] = json!(view);
+            // Chrome draws what is behind a translucent box wrong when it makes the picture smaller itself.
+            base64 = match main.call("shrink", &[json!(base64)]).await {
+                Ok(smaller) => smaller,
+                Err(_) => taken(json!({ "format": "png", "captureBeyondViewport": false, "clip": view })).await?.data,
+            };
         }
-        let Taken { data } = self.session.ask("Page.captureScreenshot", asked).await?;
-        Ok(Screenshot { mime: "image/png".into(), base64: data })
+        Ok(Screenshot { mime: "image/png".into(), base64 })
     }
 }

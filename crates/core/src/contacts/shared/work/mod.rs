@@ -3,15 +3,17 @@
 //! becomes of it, and the one that asked [keeps](there) the last it heard.
 
 mod asked;
+mod former;
 mod here;
 mod repository;
 mod there;
 
 pub use asked::hear;
+pub use former::Former;
 pub use here::{base, checkout, ended, job_of, refuse_turn};
 pub use there::{flush, heard, look_again, take_job};
 
-use super::{Asking, Kept, actor, call, get, queue, side_of, watch};
+use super::{Asking, Kept, actor, get, queue, side_of, watch};
 use crate::{
     App,
     error::{Error, Result, log, refuse},
@@ -116,7 +118,7 @@ impl Work {
         {
             workflows::job_changed(tx, root, &self.job)?;
         }
-        if self.waits() { call(tx, &kept.contact) } else { Ok(()) }
+        if self.waits() { kept.call(tx) } else { Ok(()) }
     }
 
     /// Whether the other side is to be told or asked something of it.
@@ -178,7 +180,7 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Models, _>(models);
     routes.call::<StartJob, _>(there::start);
     routes.read::<Jobs>(|view, scope| {
-        let asking = Asking::open(view, view.app, view.caller.is_agent(), &scope)?;
+        let asking = Asking::open(view, view.caller.is_agent(), &scope)?;
         let all = of(view, &asking.kept.shared.id)?.into_iter();
         Ok(all.filter(|work| is_theirs(work, &asking)).map(|work| work.job).collect())
     });
@@ -190,6 +192,11 @@ pub fn routes(routes: &mut Routes) {
 /// Those of an association, the oldest first.
 fn of(db: &Db, shared: &str) -> Result<Vec<Work>> {
     db.rows("WHERE shared = ?1 ORDER BY rowid", [shared])
+}
+
+/// Whether the other side is to be told or asked something of one.
+pub fn waits(db: &Db, kept: &Kept) -> Result<bool> {
+    Ok(of(db, &kept.shared.id)?.iter().any(Work::waits))
 }
 
 /// An owner sees all of them here, an agent those it asked for.
@@ -206,14 +213,14 @@ fn find(db: &Db, asking: &Asking, id: &str) -> Result<Work> {
 }
 
 /// The agent of a conversation asks, also when its owner has it do so.
-fn agent(db: &Db, app: &App, is_agent: bool, scope: &Scope) -> Result<Asking> {
-    let Asking { kept, .. } = Asking::open(db, app, is_agent, scope)?;
-    let who = actor(db, app, true, scope.thread_id, &kept)?;
+fn agent(db: &Db, is_agent: bool, scope: &Scope) -> Result<Asking> {
+    let Asking { kept, .. } = Asking::open(db, is_agent, scope)?;
+    let who = actor(db, true, scope.thread_id, &kept)?;
     Ok(Asking { kept, who })
 }
 
 async fn models(Ctx { app, caller, .. }: Ctx, ModelsParams { scope, host }: ModelsParams) -> Result<Vec<WorkRoute>> {
-    let asking = app.read(|view| agent(view, app, caller.is_agent(), &scope))?;
+    let asking = app.read(|view| agent(view, caller.is_agent(), &scope))?;
     if host == *asking.kept.local() {
         return here::models(app, &asking.kept).await;
     }
@@ -228,11 +235,11 @@ async fn models(Ctx { app, caller, .. }: Ctx, ModelsParams { scope, host }: Mode
 }
 
 async fn one(Ctx { app, caller, .. }: Ctx, JobParams { scope, job_id }: JobParams) -> Result<Job> {
-    let work = app.read(|view| find(view, &Asking::open(view, app, caller.is_agent(), &scope)?, &job_id))?;
+    let work = app.read(|view| find(view, &Asking::open(view, caller.is_agent(), &scope)?, &job_id))?;
     if work.is_here || work.job.status.is_over() {
         return Ok(work.job);
     }
-    let asking = app.read(|view| agent(view, app, caller.is_agent(), &scope))?;
+    let asking = app.read(|view| agent(view, caller.is_agent(), &scope))?;
     there::look(app, &asking, &job_id).await
 }
 
@@ -240,7 +247,7 @@ async fn send(Ctx { app, caller, .. }: Ctx, asked: SendParams) -> Result<Done> {
     let SendParams { scope, job_id, text: said, request_id } = asked;
     let (said, request) = (text("text", &said, 4000, true)?, text("requestId", &request_id, 100, true)?);
     let (asking, work) = app.read(|view| {
-        let asking = agent(view, app, caller.is_agent(), &scope)?;
+        let asking = agent(view, caller.is_agent(), &scope)?;
         let work = find(view, &asking, &job_id)?;
         Ok((asking, work))
     })?;
@@ -260,7 +267,7 @@ async fn cancel(Ctx { app, caller, .. }: Ctx, asked: CancelParams) -> Result<Job
     let CancelParams { scope, job_id, request_id } = asked;
     let request = text("requestId", &request_id, 100, true)?;
     let work = app.write(|tx| {
-        let work = find(tx, &Asking::open(tx, app, caller.is_agent(), &scope)?, &job_id)?;
+        let work = find(tx, &Asking::open(tx, caller.is_agent(), &scope)?, &job_id)?;
         give_up(tx, work, request)
     })?;
     if work.cancel.is_some() {
@@ -306,9 +313,9 @@ pub async fn end_job(app: &'static App, id: &str, request: String) -> Result<boo
 }
 
 /// Refuses a step of a plan that asks for what no owner lends to its conversation.
-pub fn check_offer(db: &Db, app: &App, thread: ThreadId, step: &str, at: &Borrowed) -> Result<()> {
+pub fn check_offer(db: &Db, thread: ThreadId, step: &str, at: &Borrowed) -> Result<()> {
     let scope = Scope { thread_id: thread, shared_project_id: at.shared_project_id.clone() };
-    let kept = agent(db, app, true, &scope)?.kept;
+    let kept = agent(db, true, &scope)?.kept;
     let Some(side) = side_of(&kept, &at.host) else {
         refuse!("compute.host: step {step} must use an associated host");
     };

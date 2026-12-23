@@ -6,6 +6,7 @@ pub use super::{
     decisions::Answers,
     desk::{Follow, take_over as follow},
     merge::Kept as Merged,
+    quiet::Spotted,
     session::Last,
     tidy::Nights,
 };
@@ -24,6 +25,8 @@ pub struct Habits {
     pub merged: Option<Merged>,
     pub answers: Option<Answers>,
     pub session: Option<Last>,
+    /// When it last sent a find.
+    pub spotted: Option<Spotted>,
     /// How many of its turns its person has yet to read.
     pub unread: u32,
 }
@@ -36,6 +39,7 @@ impl Habits {
         self.merged.map_or(Ok(()), |merged| merged.put(tx, id))?;
         self.answers.map_or(Ok(()), |answers| answers.take_over(tx, thread))?;
         self.session.map_or(Ok(()), |session| session.take_over(tx, thread))?;
+        self.spotted.map_or(Ok(()), |spotted| spotted.put(tx, thread))?;
         state::take_over(tx, thread, self.unread)
     }
 }

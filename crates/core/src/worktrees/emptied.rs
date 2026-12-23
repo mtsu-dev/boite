@@ -1,11 +1,12 @@
 //! What is in a worktree besides its commit, and how it is emptied.
 
-use super::removal::SAVED;
+use super::{CHECKOUT, removal::SAVED};
 use crate::{
     error::{Result, refuse},
     git::{Git, records},
 };
 use std::{
+    collections::HashSet,
     fs::{self, Metadata},
     io,
     path::{Path, PathBuf},
@@ -32,7 +33,11 @@ pub(super) async fn clear(git: &Git, path: &str, aside: &str, ignored: bool, beg
     if let Some(hidden) = hidden(git, &folder).await? {
         refuse!("git status does not look at the tracked file {hidden} (assume-unchanged or skip-worktree)");
     }
+    if let Some(last) = lost(git, &folder).await? {
+        refuse!("the repository no longer has {last}: this may be its last copy");
+    }
     let tracked = git.run(["ls-files", "-z"]).await?;
+    let fuller = fuller(git, &folder, &tracked).await?;
     let tracked: Vec<_> = records(&tracked).map(|name| String::from_utf8_lossy(name).into_owned()).collect();
     spawn_blocking(move || {
         let mut room = SEARCHED;
@@ -46,7 +51,7 @@ pub(super) async fn clear(git: &Git, path: &str, aside: &str, ignored: bool, beg
             drop_all(&folder.join(name))?;
         }
         for name in &tracked {
-            drop_one(&folder, name, since)?;
+            drop_one(&folder, name, since, fuller.contains(name))?;
         }
         sweep(&folder)
     })
@@ -66,14 +71,40 @@ fn written(found: &Metadata) -> SystemTime {
     found.modified().unwrap_or(SystemTime::UNIX_EPOCH)
 }
 
-/// A file that git has goes. One that was written since git looked is set aside.
-fn drop_one(folder: &Path, name: &str, since: SystemTime) -> Result<()> {
+/// The files that a filter of the repository takes something from on their way into git, the output of a notebook for
+/// one. Git calls them unchanged, and does not give that back.
+async fn fuller(git: &Git, folder: &Path, tracked: &[u8]) -> Result<HashSet<String>> {
+    let mut fuller = HashSet::new();
+    if !git.clone().unfiltered().await?.1 {
+        return Ok(fuller);
+    }
+    let filters = git.feed(["check-attr", "-z", "--stdin", "filter"], tracked).await?;
+    let filters: Vec<_> = records(&filters).map(String::from_utf8_lossy).collect();
+    for [name, _, filter] in filters.as_chunks().0 {
+        // The large files of LFS stay in a store of their own.
+        if ["unspecified", "unset", "set", "lfs"].contains(&&**filter) {
+            continue;
+        }
+        let file = folder.join(&**name);
+        if !fs::symlink_metadata(&file).is_ok_and(|found| found.is_file()) {
+            continue;
+        }
+        let given = git.run(["cat-file", "--filters", &format!(":0:{name}")]).await?;
+        if fs::read(&file)? != given {
+            fuller.insert(name.to_string());
+        }
+    }
+    Ok(fuller)
+}
+
+/// A file that git has goes. One that was written since git looked, or is `fuller` than what git has, is set aside.
+fn drop_one(folder: &Path, name: &str, since: SystemTime, fuller: bool) -> Result<()> {
     let file = folder.join(name);
     let Ok(found) = fs::symlink_metadata(&file) else { return Ok(()) };
     if found.is_dir() {
         return Ok(());
     }
-    if written(&found) >= since { save(folder, &file) } else { Ok(fs::remove_file(&file)?) }
+    if fuller || written(&found) >= since { save(folder, &file) } else { Ok(fs::remove_file(&file)?) }
 }
 
 fn save(folder: &Path, file: &Path) -> Result<()> {
@@ -173,4 +204,29 @@ async fn hidden(git: &Git, folder: &Path) -> Result<Option<String>> {
         record.starts_with(|letter: char| letter.is_ascii_lowercase()) || record.starts_with("S ") && is_there()
     });
     Ok(found.map(|record| record.get(2..).unwrap_or_default().into()))
+}
+
+/// A file that is here, and that the repository cannot give back. A damaged one is an error, of which git may only speak
+/// while it ends well.
+async fn lost(git: &Git, folder: &Path) -> Result<Option<String>> {
+    // It reads everything of the commit, and fetches nothing.
+    let check =
+        ["--no-replace-objects", "rev-list", "--quiet", "--verify-objects", "--no-walk", "--missing=print", "HEAD"];
+    let output = git.clone().within(CHECKOUT).finish(check, &[]).await?;
+    let said = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() || said.lines().any(|line| line.starts_with("error:")) {
+        refuse!("git cannot read all of this commit: {}", said.lines().next().unwrap_or_default());
+    }
+    let lacking: HashSet<_> =
+        output.stdout.split(|byte| *byte == b'\n').filter_map(|line| line.strip_prefix(b"?")).collect();
+    if lacking.is_empty() {
+        return Ok(None);
+    }
+    let output = git.run(["ls-files", "--stage", "-z"]).await?;
+    let mut files = records(&output).filter_map(|record| {
+        let end = record.iter().position(|byte| *byte == b'\t')?;
+        let object = record[..end].split(|byte| *byte == b' ').nth(1)?;
+        lacking.contains(object).then(|| String::from_utf8_lossy(&record[end + 1..]).into_owned())
+    });
+    Ok(files.find(|name| fs::symlink_metadata(folder.join(name)).is_ok()))
 }

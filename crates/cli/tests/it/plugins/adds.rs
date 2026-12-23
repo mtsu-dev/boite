@@ -7,6 +7,8 @@ use crate::{
 };
 use api::{
     brain::Commands,
+    code,
+    devices::Focus,
     plugins::{Accounts, ChangeAccount, Dev, GetSettings, List, Run, SetEnabled, SetGrants, SetSettings, Uninstall},
     threads, todos, turns,
 };
@@ -58,7 +60,9 @@ async fn a_plugin_adds_a_command_a_skill_a_prompt_and_a_slash_command() {
     holds(&said, &told);
     assert!(data.is_dir() && token(&said) != core.token, "{said}");
     let unknown = boite(&folder, &["nope-cmd"]).unwrap_err();
-    holds(&unknown, &["boite nope-cmd is no boite command", "plugin commands: hello-threads"]);
+    // What follows its reason comes with the code of a command that was typed wrong.
+    let told = ["boite nope-cmd is no boite command", "plugin commands: hello-threads\nusage: boite <command>"];
+    holds(&unknown, &told);
     assert!(boite(&folder, &["council"]).unwrap_err().contains("it is boite delegate council <request>"));
 
     // An agent is told, and runs it in its own folder and as its own conversation.
@@ -222,14 +226,78 @@ async fn what_a_plugin_does_bears_its_name() {
 
     let card = serde_json::from_value(json!({ "threadId": id, "text": "Water the plants" })).unwrap();
     assert_eq!(json!(plugin.call::<todos::Add>(&card).await.unwrap())["plugin"], by);
+    core.ask::<Focus>(json!({ "threadId": null, "protectedThreadIds": [model.id] })).await;
+    let asked = serde_json::from_value(json!({ "threadId": model.id })).unwrap();
+    let why = plugin.call::<threads::Archive>(&asked).await.unwrap_err().message;
+    assert_eq!(why, "threadId: unsent input is still open on a device; expected an idle conversation family");
     let row = json!(plugin.call::<threads::Archive>(&archive).await.unwrap());
     assert_eq!((&row["archived"], &row["archiveReason"]["type"]), (&json!(true), &json!("plugin")), "{row}");
     assert_eq!(row["archiveReason"]["pluginName"], "HELLO");
     core.stop().await;
 }
 
+/// The form shows a refusal at its field, and an agent corrects what it names.
+#[tokio::test]
+async fn a_refusal_names_what_is_wrong() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let settings = json!([{ "key": "loud", "type": "switch", "label": "Loud", "default": false }]);
+    let more = json!({ "permissions": ["threads.read"], "settings": settings });
+    core.ask::<Dev>(json!({ "path": written(&folder, "hello", greeter(&more)) })).await;
+    let here = folder.path();
+    let command = |name: &str, args: Value, cwd: &str| json!({ "name": name, "args": args, "cwd": cwd });
+    let field = async |method: &str, asked: Value| {
+        let problem = core.client.raw(method, &asked).await.expect_err(method);
+        let data = problem.data.unwrap_or_default();
+        (problem.code, data["field"].as_str().unwrap_or_default().to_string(), data["expected"].is_null())
+    };
+    for (method, asked, name) in [
+        ("plugins.dev", json!({ "path": here.join("none") }), "path"),
+        ("plugins.dev", json!({ "path": here }), "path"),
+        ("plugins.command", command("none", json!([]), here.to_str().unwrap()), "name"),
+        ("plugins.command", command("hello-threads", json!([]), "elsewhere"), "cwd"),
+        ("plugins.setEnabled", json!({ "id": "none", "enabled": false }), "id"),
+        ("plugins.setGrants", json!({ "id": "none", "grants": [] }), "id"),
+        ("plugins.setGrants", json!({ "id": "hello", "grants": ["threads.read", "todos.read"] }), "grants[1]"),
+        ("plugins.settings.get", json!({ "id": "none" }), "id"),
+        ("plugins.settings.set", json!({ "id": "none", "values": {} }), "id"),
+        ("plugins.settings.set", json!({ "id": "hello", "values": { "none": 1 } }), "values.none"),
+        ("plugins.settings.set", json!({ "id": "hello", "values": { "loud": 1 } }), "values.loud"),
+        ("plugins.accounts", json!({ "id": "none" }), "id"),
+        ("plugins.add", json!({ "previewId": "none" }), "previewId"),
+        ("plugins.checkUpdates", json!({ "id": "hello" }), "id"),
+    ] {
+        assert_eq!(field(method, asked.clone()).await, (code::INVALID_PARAMS, name.into(), false), "{method} {asked}");
+    }
+    let many = command("hello-threads", json!(vec!["a"; 300]), here.to_str().unwrap());
+    assert_eq!(field("plugins.command", many).await, (code::INVALID_PARAMS, "args".into(), true));
+
+    // The same address, on the card of an agent.
+    let thread = core.thread(&folder).await.id;
+    core.answer(thread, "hello").await;
+    let card =
+        |page: &str, url: &str| json!({ "threadId": thread, "reason": "x", "page": page, "plugin": { "url": url } });
+    let first = card("plugins", "github.com/example/standup/releases/tag/v1.2.0?x=1");
+    core.client.raw("settings.request", &first).await.unwrap();
+    let field = async |asked: Value| {
+        let problem = core.client.raw("settings.request", &asked).await.expect_err("it is refused");
+        (problem.code, problem.data.unwrap_or_default()["field"].clone())
+    };
+    for (page, url, name) in [
+        ("plugins", "https://github.com/example/standup.git", "plugin.url"),
+        ("plugins", "http://example.com/standup", "plugin.url"),
+        ("general", "example/standup", "page"),
+    ] {
+        assert_eq!(field(card(page, url)).await, (code::REFUSED, json!(name)), "{page} {url}");
+    }
+    core.ask::<SetEnabled>(json!({ "id": "hello", "enabled": false })).await;
+    let off = core.refused::<Accounts>(json!({ "id": "hello" })).await;
+    assert_eq!((off.code, off.data), (code::REFUSED, Some(json!({ "id": "hello", "enabled": false }))));
+    core.stop().await;
+}
+
 /// A pool of two logins, kept in a file. `switch` makes another one the live one.
-const POOL: &str = r#"echo "$*" >> asked
+const POOL: &str = r#"echo "$*${BOITE_TOKEN:+ with a token}${BOITE_AGENT_TOKEN:+ of an agent}" >> asked
 case "$1" in
 list) printf '{"accounts":[{"email":"a@b.c","live":%s,"fiveHour":12.5},{"email":"d@e.f","live":%s}]}' \
     "$([ -e second ] && echo false || echo true)" "$([ -e second ] && echo true || echo false)" ;;
@@ -260,7 +328,7 @@ async fn a_pool_of_logins_changes_the_one_of_this_machine() {
         assert_eq!(core.refused::<ChangeAccount>(wrong).await.message, "plugin email must be an email address");
     }
     let failed = core.refused::<ChangeAccount>(change("remove", json!("a@b.c"))).await.message;
-    assert_eq!(failed, "pool remove -opencode a@b.c failed with exit code 4.");
+    assert_eq!(failed, "pool remove -opencode failed with exit code 4.");
     let pools = json!(core.ask::<ChangeAccount>(change("switch", json!("d@e.f"))).await);
     assert_eq!(
         (&pools[0]["accounts"][1]["active"], &pools[0]["provider"]),
@@ -268,7 +336,9 @@ async fn a_pool_of_logins_changes_the_one_of_this_machine() {
         "{pools}"
     );
     let asked = fs::read_to_string(place.join("asked")).unwrap();
-    let expected = ["list -opencode -Json", "remove -opencode a@b.c", "switch -opencode d@e.f", "list -opencode -Json"];
+    let [list, remove, switch] =
+        ["list -opencode -Json", "remove -opencode -Email a@b.c -Yes", "switch -opencode -Email d@e.f -Yes"];
+    let expected = [list, remove, switch, list];
     assert_eq!(asked.lines().collect::<Vec<_>>(), expected, "a listing is read once a minute");
     drop(core.heard());
     core.stop().await;

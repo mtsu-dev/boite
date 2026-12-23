@@ -6,10 +6,10 @@ use super::{advance, change, launch::due, notices};
 use crate::{
     App, contacts,
     error::{Result, refuse},
-    store::Tx,
+    store::{Db, Tx},
     token,
 };
-use advance::End;
+use advance::{End, INTERRUPTED};
 use api::{
     ThreadId, Time,
     shared::{Job, JobStatus, Scope, StartParams, Task},
@@ -63,6 +63,28 @@ pub fn heard(tx: &mut Tx, root: ThreadId, job: &Job) -> Result<()> {
         if let Some(place) = places.find(is_it) {
             told(&mut run, place, job, tx.now);
             change(tx, run)?;
+        }
+    }
+    Ok(())
+}
+
+/// The jobs of a run of the core before this one are what they are by now: what became of them was told before the run
+/// was here. A step whose job nobody ever took asks for it anew.
+pub fn take_over(db: &Db, run: &mut Run, now: Time) -> Result<()> {
+    for n in 0..run.nodes.len() {
+        for i in 0..run.nodes[n].instances.len() {
+            let one = &mut run.nodes[n].instances[i];
+            // That core started its steps over, and found their job again by its name.
+            let was_cut = one.status == StepStatus::Waiting && one.error.as_deref() == Some(INTERRUPTED);
+            let Some(lent) = one.compute.take_if(|_| was_cut || one.status == StepStatus::Running) else { continue };
+            one.error = None;
+            match contacts::job(db, &lent.job_id)? {
+                Some(job) => {
+                    (one.status, run.nodes[n].status) = (StepStatus::Running, StepStatus::Running);
+                    told(run, (n, i), &job, now);
+                }
+                None => one.status = StepStatus::Waiting,
+            }
         }
     }
     Ok(())

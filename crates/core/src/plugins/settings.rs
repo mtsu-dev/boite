@@ -1,6 +1,9 @@
 //! The settings a manifest declares, which Boite draws and keeps for the plugin.
 
-use super::manifest::{Checked, Place};
+use super::{
+    manifest::{Checked, Place},
+    unfit,
+};
 use crate::error::{Error, Result};
 use api::plugins::{Manifest, Setting, SettingKind, Values};
 use serde_json::{Map, Value, json};
@@ -174,10 +177,12 @@ pub fn changed(id: &str, declared: &[Setting], chosen: &Values, change: &Value) 
                 [] => format!("none: {id} declares no settings"),
                 keys => format!("one of {}", keys.join(", ")),
             };
-            return Err(Error::Invalid(format!("{id} declares no setting {key}; expected {expected}")));
+            let why = format!("{id} declares no setting {key}; expected {expected}");
+            return Err(unfit(&format!("values.{key}"), &expected, why));
         };
         if let Some(expected) = problem(setting, value) {
-            return Err(Error::Invalid(format!("{id} setting {key} must be {expected}, got {value}")));
+            let why = format!("{id} setting {key} must be {expected}, got {value}");
+            return Err(unfit(&format!("values.{key}"), &expected, why));
         }
     }
     let mut kept = chosen.clone();
@@ -214,6 +219,8 @@ mod tests {
             said(change(&kept, json!({ "what": 1 }))),
             "hello declares no setting what; expected one of every, how"
         );
+        let data = change(&kept, json!({ "how": "c" })).unwrap_err().problem().data.unwrap();
+        assert_eq!(data["field"], "values.how", "{data}");
         let old = json!({ "every": 100, "gone": true });
         assert_eq!(values(&declared, old.as_object().unwrap())["every"], 5, "one from before a stricter version");
     }

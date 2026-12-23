@@ -1,7 +1,7 @@
 //! What a conversation is called. The test agent answers a question apart from a conversation with what follows
 //! `/aside` in what it is shown.
 
-use crate::core::{Core, Folder, shown};
+use crate::core::{Core, Folder, shown, soon};
 use api::{
     ThreadId, projects,
     threads::{Create, Retitle, Thread, ThreadParams, TitleSource, Updated},
@@ -68,6 +68,54 @@ async fn a_guess_is_refined_once_and_across_a_restart() {
         _ => named(&mut core, 2).await,
     };
     assert_eq!((&*again.title, again.title_state.unwrap().needs_refinement), ("A guess", false));
+    core.stop().await;
+}
+
+/// A model that answers half an object that many times, then a name.
+fn learns(folder: &Folder, tries: usize) -> (Vec<PathBuf>, String) {
+    let made: Vec<_> = (0..tries).map(|n| folder.path().join(format!("try-{n}"))).collect();
+    let half: String = made.iter().map(|made| format!("mkdir {} && echo {{ || ", made.display())).collect();
+    (made, format!("fix this\n/aside /shell {half}echo Second"))
+}
+
+#[tokio::test]
+async fn an_answer_that_names_nothing_is_asked_again() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    core.prompt(thread.id, &learns(&folder, 1).1).await;
+    assert_eq!(named(&mut core, 2).await.title, "Second");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_guess_that_could_not_be_refined_is_by_the_next_core() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let (made, prompt) = learns(&folder, 3);
+    made.iter().for_each(|made| std::fs::create_dir(made).unwrap());
+    core.turn(thread.id, &prompt).await;
+    named(&mut core, 2).await;
+    core.stop().await;
+
+    made.iter().for_each(|made| std::fs::remove_dir(made).unwrap());
+    let undone = "UPDATE threads SET data = json_set(data, '$.title', 'fix this',
+                    '$.titleState', json('{\"version\":1,\"needsRefinement\":true}'))";
+    folder.journal().execute(undone, []).unwrap();
+    let core = Core::start(&folder).await;
+    soon("the last try", async || made.iter().all(|made| made.exists())).await;
+    // It has read the answer by then.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(core.row(thread.id).await.title, "fix this");
+    core.stop().await;
+
+    let mut core = Core::start(&folder).await;
+    let again = match core.row(thread.id).await {
+        done if done.title == "Second" => done,
+        _ => named(&mut core, 2).await,
+    };
+    assert_eq!((&*again.title, again.title_state.unwrap().needs_refinement), ("Second", false));
     core.stop().await;
 }
 

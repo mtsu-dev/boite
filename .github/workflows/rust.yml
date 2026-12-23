@@ -145,6 +145,9 @@ jobs:
     timeout-minutes: 60
     env:
       SUITE: suite.ts
+      # These files were written for Windows, whose firewall keeps a core off the
+      # network of a runner. Here a link would name an address of that network.
+      IS_ALONE: true
     steps: &suite
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -161,7 +164,11 @@ jobs:
       - run: cargo build --locked --quiet --package boite-cli
       - name: Run
         run: |
-          bun "scripts/port/$SUITE" --jobs 3 --keep "$RUNNER_TEMP/said" | tee "$RUNNER_TEMP/said.txt"
+          alone() {
+            sudo --preserve-env env PATH="$PATH" HOME="$HOME" unshare --net bash -c \
+              'ip link set lo up; exec setpriv --reuid "$0" --regid "$0" --init-groups "$@"' "$(id -u)" "$@"
+          }
+          ${IS_ALONE:+alone} bun "scripts/port/$SUITE" --jobs 3 --keep "$RUNNER_TEMP/said" | tee "$RUNNER_TEMP/said.txt"
           { echo '```'; tail -n 200 "$RUNNER_TEMP/said.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - if: always()
         uses: ./.github/actions/upload-artifact

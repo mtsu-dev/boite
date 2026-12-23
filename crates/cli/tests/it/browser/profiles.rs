@@ -1,8 +1,11 @@
 //! Who a browser is for a site: the profile of its tabs and the passkeys it signs in with.
 
 use super::{Typed, pages::serve, start};
-use crate::core::Folder;
-use api::{browser::Command as Act, settings};
+use crate::core::{Folder, soon};
+use api::{
+    browser::{Command as Act, Status},
+    settings,
+};
 use serde_json::json;
 
 #[tokio::test]
@@ -58,6 +61,8 @@ async fn a_sign_in_stays_when_the_last_tab_leaves_its_profile() {
     let signed_in = async || typed.say(&["eval", "document.cookie"]).await;
     typed.say(&["eval", "document.cookie = 'who=Ada'"]).await;
     for (profile, cookie) in [("Work", ""), ("default", "who=Ada")] {
+        let tabs = async || core.ask::<Status>(json!({ "threadId": thread })).await.tabs;
+        soon("the page is there", async || tabs().await.iter().any(|tab| tab.title == "Second")).await;
         let moves = json!({ "threadId": thread, "action": { "kind": "profile-switch", "profile": profile } });
         let moved = core.ask::<Act>(moves).await;
         assert_eq!(moved.title.as_deref(), Some("Second"));

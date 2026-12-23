@@ -40,6 +40,8 @@ async fn a_conversation_links_pull_requests_and_reads_them_again() {
     let links = core.ask::<pulls::Linked>(json!({ "threadId": id, "refresh": true })).await;
     assert_eq!(links[0].error.as_deref(), Some("Something is wrong on their side"));
     assert_eq!((links[1].state, &*links[1].title), (PullState::Open, "Change 2"), "what is known stays");
+    let why = core.refused::<pulls::Badged>(json!({ "threadId": id, "refresh": true })).await;
+    assert_eq!(why.message, "Something is wrong on their side", "whoever asks again is told");
     fs::remove_file(github.0.join("fails")).unwrap();
     let links = core.ask::<pulls::Linked>(json!({ "threadId": id, "refresh": true })).await;
     assert_eq!((links[0].error.as_ref(), links[1].state), (None, PullState::Merged));
@@ -71,6 +73,7 @@ async fn a_branch_finds_its_own_pull_request() {
     let project = repository(&core, &folder).await;
     let own = async |branch: &str| own_branch(&core, &project, branch).await;
     let (first, second, third) = (own("one").await, own("two").await, own("three").await);
+    let again = own("again").await;
 
     // Whoever asks about one repository is served by the same reading.
     let of = |number: u32, head: &str, more: Value| {
@@ -82,17 +85,26 @@ async fn a_branch_finds_its_own_pull_request() {
         "page",
         &[
             of(9, "one", json!({ "isCrossRepository": true })),
+            of(8, "again", json!({ "state": "CLOSED" })),
             of(5, "one", json!({ "state": "CLOSED" })),
             of(4, "one", json!({})),
         ],
     );
-    github.list("branch", &[of(3, "two", json!({ "state": "MERGED" }))]);
+    let old = [of(2, "again", json!({})), of(3, "two", json!({ "state": "MERGED" })), of(8, "again", json!({}))];
+    github.list("branch", &old);
     let badge = async |thread: &Thread| core.ask::<pulls::Badged>(json!({ "threadId": thread.id })).await;
     let (one, two) = (badge(&first).await.unwrap(), badge(&second).await.unwrap());
     assert_eq!((one.number, one.state), (4, PullState::Open));
     assert_eq!((two.number, two.state), (3, PullState::Merged));
     assert_eq!(badge(&second).await.unwrap().number, 3);
     assert_eq!(github.asked(), ["page", "branch"]);
+    // A branch that was used again: what is open may be older than the page, which tells last what is on it.
+    let open = badge(&again).await.unwrap();
+    assert_eq!((open.number, open.state), (2, PullState::Open));
+    // One that is over does not hide the one that was linked.
+    github.show(&pull(7, json!({ "state": "CLOSED" })));
+    link(&core, second.id, 7).await;
+    assert_eq!(badge(&second).await.unwrap().number, 7);
 
     // A machine without a login has none to show, and says why to whoever wants to know.
     github.answer("fails", "To get started with GitHub CLI, please run:  gh auth login\n");

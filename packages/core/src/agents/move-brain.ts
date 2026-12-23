@@ -12,7 +12,7 @@
  * Caps, the same at both ends. A brain may hold `BRAIN_TOTAL_MAX` (4 MiB):
  * about eight times four mochis merged into one with their notebooks, skills
  * and open lists (half a megabyte), and 35 requests of `PIECE_BYTES`, well
- * within the 120 requests a minute a member may send (`coordination-peer.ts`).
+ * within what a member may send in a minute (`REQUESTS_PER_MINUTE`).
  * One file may hold `BRAIN_FILE_MAX` (1 MiB), about thirty full notebooks
  * (`AGENT_NOTEBOOK_MAX`); larger files are logs or data, which belong in a
  * project. `BRAIN_FILES_MAX` files, `BRAIN_DEPTH_MAX` folders deep, paths of

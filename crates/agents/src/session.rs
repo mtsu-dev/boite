@@ -130,6 +130,11 @@ impl Session {
         self.context.as_ref().is_some_and(|context| !part(context))
     }
 
+    /// Whether copies of its conversation are compacted beside its work.
+    pub fn has_copies(&self) -> bool {
+        self.compaction.as_ref().is_some_and(|rules| rules.background)
+    }
+
     /// The same without what only counts when a process starts: two that are equal then can use the same one.
     pub fn running(self) -> Self {
         let Self { name, resume, resume_at, title, repeated, measured, .. } = Self::default();

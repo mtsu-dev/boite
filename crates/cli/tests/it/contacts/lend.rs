@@ -1,6 +1,14 @@
 //! Work that the agent of one owner has done on the machine of the other.
 
-use super::{Person, closed::has_walls, letters::Desk, meet, shared::associate};
+use super::{
+    Person,
+    closed::has_walls,
+    letters::Desk,
+    meet,
+    moves::people,
+    shared::{agree, associate},
+    through::opened,
+};
 use crate::{
     core::{git, repository},
     group::AsItIs,
@@ -9,6 +17,7 @@ use crate::{
 };
 use api::{
     Problem, ThreadId,
+    contacts::Update,
     questions::Asked,
     shared::{CancelJob, Changed, Configure, GetJob, Host, HostOf, Jobs, Models, Revoke, SendJob, StartJob, Threads},
     turns::Finished,
@@ -25,25 +34,44 @@ const ORIGIN: &str = "https://example.com/ada/shed.git";
 struct Loan {
     ada: Desk,
     bob: Desk,
+    /// The machine of hers that is linked to him, where that is another one.
+    _between: Option<Desk>,
+    place: Value,
     id: String,
     /// The last commit that both have.
     base: String,
 }
 
+/// Both have the project. Gives its last commit.
+fn both_have_it(host: &Person, guest: &Person) -> String {
+    let project = repository(&host.folder);
+    git(&project, &["remote", "add", "origin", ORIGIN]);
+    let copy = guest.folder.path().join("project");
+    git(&copy, &["clone", "-q", project.to_str().unwrap(), "."]);
+    git(&copy, &["remote", "set-url", "origin", ORIGIN]);
+    git(&copy, &["rev-parse", "HEAD"])
+}
+
 impl Loan {
     async fn new(host: Person, mut guest: Person) -> Self {
-        let project = repository(&host.folder);
-        git(&project, &["remote", "add", "origin", ORIGIN]);
-        let copy = guest.folder.path().join("project");
-        git(&copy, &["clone", "-q", project.to_str().unwrap(), "."]);
-        git(&copy, &["remote", "set-url", "origin", ORIGIN]);
-        let base = git(&copy, &["rev-parse", "HEAD"]);
+        let base = both_have_it(&host, &guest);
         let (host, [host_id, guest_id]) = meet(host, &mut guest).await;
         let mut ada = Desk::new(host, &host_id, "I paint the shed").await;
         let mut bob = Desk::new(guest, &guest_id, "I buy the paint").await;
         let id = associate(&mut ada, &mut bob).await;
         bob.listens(&id).await;
-        Self { ada, bob, id, base }
+        Self { place: ada.place(), ada, bob, _between: None, id, base }
+    }
+
+    /// The same where another machine of hers is linked to him.
+    async fn behind(before: &[&str]) -> Option<Self> {
+        let [ada, barn, bob] = people(before).await?;
+        let base = both_have_it(&barn, &bob);
+        let [ada, mut barn, mut bob] = opened([ada, barn, bob]).await;
+        let place = barn.place_behind(&ada);
+        let id = agree((bob.place(), &mut bob), (place.clone(), &mut barn), "first").await;
+        bob.listens(&id).await;
+        Some(Self { ada: barn, bob, _between: Some(ada), place, id, base })
     }
 
     /// Ada lets Bob's agents take one of hers, or no longer.
@@ -64,7 +92,7 @@ impl Loan {
 
     /// Bob's conversation asks for something.
     async fn start(&self, name: &str, task: &str, more: Value) -> Result<Value, Problem> {
-        let mut asked = self.scope(json!({ "requestId": name, "host": self.ada.place(), "profileId": "conversation",
+        let mut asked = self.scope(json!({ "requestId": name, "host": self.place, "profileId": "conversation",
             "task": task, "baseCommit": self.base }));
         asked.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         self.bob.core().attempt::<AsItIs<StartJob>>(asked).await
@@ -91,9 +119,8 @@ impl Loan {
     }
 }
 
-async fn is_lent(host: Person, guest: Person) {
-    let mut loan = Loan::new(host, guest).await;
-    let models = loan.scope(json!({ "host": loan.ada.place() }));
+async fn is_lent(mut loan: Loan) {
+    let models = loan.scope(json!({ "host": loan.place }));
     loan.bob.core().refused::<Models>(models.clone()).await;
     let early = loan.start("early", "Paint the door", json!({})).await.unwrap_err();
     assert_eq!(early.message, "compute: the remote host has not offered this profile");
@@ -135,7 +162,7 @@ async fn is_lent(host: Person, guest: Person) {
     // A step of a workflow is done there too, and what it says goes into the next one.
     let steps = json!([
         { "id": "gate", "task": "Paint the gate", "compute": {
-            "sharedProjectId": loan.id, "host": loan.ada.place(), "profileId": "conversation",
+            "sharedProjectId": loan.id, "host": loan.place, "profileId": "conversation",
             "baseCommit": loan.base } },
         { "id": "next", "task": "After {{gate}}" },
     ]);
@@ -180,19 +207,85 @@ async fn is_lent(host: Person, guest: Person) {
 
 #[tokio::test]
 async fn an_agent_has_work_done_on_the_machine_of_somebody_else() {
-    is_lent(Person::new("Ada").await, Person::new("Bob").await).await;
+    is_lent(Loan::new(Person::new("Ada").await, Person::new("Bob").await).await).await;
 }
 
 #[tokio::test]
 async fn a_machine_that_did_not_change_yet_is_lent() {
     let Some(shipped) = Person::shipped("Ada").await else { return };
-    is_lent(shipped, Person::new("Bob").await).await;
+    is_lent(Loan::new(shipped, Person::new("Bob").await).await).await;
 }
 
 #[tokio::test]
 async fn a_machine_is_lent_to_one_that_did_not_change_yet() {
     let Some(shipped) = Person::shipped("Bob").await else { return };
-    is_lent(Person::new("Ada").await, shipped).await;
+    is_lent(Loan::new(Person::new("Ada").await, shipped).await).await;
+}
+
+#[tokio::test]
+async fn a_machine_behind_another_is_lent() {
+    is_lent(Loan::behind(&[]).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn a_machine_behind_one_that_did_not_change_yet_is_lent() {
+    let Some(loan) = Loan::behind(&["Ada"]).await else { return };
+    is_lent(loan).await;
+}
+
+#[tokio::test]
+async fn one_that_did_not_change_yet_behind_another_is_lent() {
+    let Some(loan) = Loan::behind(&["Barn"]).await else { return };
+    is_lent(loan).await;
+}
+
+#[tokio::test]
+async fn a_machine_behind_another_is_lent_to_one_that_did_not_change_yet() {
+    let Some(loan) = Loan::behind(&["Bob"]).await else { return };
+    is_lent(loan).await;
+}
+
+/// Both Boites change, one after the other: nobody agrees to anything again, and what was done once is not done twice.
+#[tokio::test]
+async fn a_machine_stays_lent_when_both_boites_change() {
+    let Some(host) = Person::shipped("Ada").await else { return };
+    let mut loan = Loan::new(host, Person::shipped("Bob").await.unwrap()).await;
+    loan.lend(true).await;
+    let door = loan.start("door", "Paint the door", json!({})).await.unwrap();
+    let done = loan.became(&door, "done").await;
+    let held = loan.start("held", "[question]", json!({})).await.unwrap();
+    loan.became(&held, "running").await;
+
+    loan.ada.person = loan.ada.person.renewed().await;
+    assert_eq!(loan.here(&door).await["result"], done["result"]);
+    let [ada, bob] = [loan.ada.person.id().await, loan.bob.person.id().await];
+    let url = loan.ada.core().url.clone();
+    loan.bob.core().ask::<AsItIs<Update>>(json!({ "coreId": ada, "url": url })).await;
+    loan.ada.person.linked(&bob).await;
+    let cut = loan.became(&held, "uncertain").await;
+    assert_eq!(cut["error"], "Host restarted; execution was not retried");
+    // It has the only place there until whoever asked for it gives it up.
+    let named = loan.scope(json!({ "jobId": held["id"], "requestId": "cancel" }));
+    assert_eq!(loan.bob.core().ask::<AsItIs<CancelJob>>(named).await["status"], "cancelled");
+    let gate = loan.start("gate", "Paint the gate", json!({})).await.unwrap();
+    loan.became(&gate, "done").await;
+
+    loan.bob.person = loan.bob.person.renewed().await;
+    loan.bob.person.linked(&ada).await;
+    loan.bob.listens(&loan.id).await;
+    let again = loan.start("door", "Paint the door", json!({})).await.unwrap();
+    assert_eq!((&again["id"], &again["result"]), (&door["id"], &done["result"]));
+    let more = loan.scope(json!({ "jobId": door["id"], "text": "And the roof", "requestId": "roof" }));
+    loan.bob.core().ask::<AsItIs<SendJob>>(more).await;
+    let done = loan.became(&door, "done").await;
+    assert!(done["result"]["text"].as_str().unwrap().contains("And the roof"), "{done}");
+    let fence = loan.start("fence", "Paint the fence", json!({})).await.unwrap();
+    loan.became(&fence, "done").await;
+    // Whose agent does it is told nothing of what it answered.
+    let turns = "SELECT count(*) FROM turns WHERE thread = ?1";
+    let journal = loan.ada.person.folder.journal();
+    let turns = journal.query_row(turns, [loan.ada.thread.to_string()], |row| row.get::<_, i64>(0)).unwrap();
+    assert_eq!(turns, 1);
 }
 
 /// Work that was refused is not done later, once there is room for it.
@@ -252,7 +345,7 @@ async fn what_was_made_for_somebody_else_is_a_commit() {
     git(&project, &["config", "user.name", "Ada"]);
     git(&project, &["config", "user.email", "ada@example.com"]);
     let task = "[spawn:printenv BOITE_AGENT_TOKEN] [question]";
-    let asked = loan.scope(json!({ "requestId": "door", "host": loan.ada.place(), "profileId": "conversation",
+    let asked = loan.scope(json!({ "requestId": "door", "host": loan.place, "profileId": "conversation",
         "task": task, "baseCommit": loan.base }));
     // Bob's agent asks for it here, with what it was given to speak for its conversation.
     let agent = Agent::new(&mut loan.bob.person.core, loan.bob.thread).await;

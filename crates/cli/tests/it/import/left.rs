@@ -6,8 +6,12 @@ use super::{
     logged,
     next::{all_here, to_come},
 };
-use crate::core::{Core, Folder};
-use api::{Empty, mochis, threads::AboutParams, trash, usage};
+use crate::core::{Core, Folder, soon};
+use api::{
+    Empty, mochis,
+    threads::{AboutParams, Stats, ThreadParams},
+    trash, usage,
+};
 use serde_json::json;
 
 /// Each stays for a reason of its own, and all that a person could see there is here.
@@ -51,6 +55,7 @@ async fn no_conversation_stays_there_without_a_word() {
     let words = folder.journal().query_row(words, [old.to_string()], |row| row.get::<_, i64>(0)).unwrap();
     assert_eq!(words, 0, "nobody could find them");
     let used = core.call::<usage::Get>(AboutParams::default()).await.total.input_tokens;
+    soon("the import is over", async || logged(&folder).contains("1 things could not be read")).await;
     core.stop().await;
     let log = logged(&folder);
     for why in [
@@ -59,9 +64,30 @@ async fn no_conversation_stays_there_without_a_word() {
         "1 conversations stay there: that journal does not say what their project was",
         "1 conversations left the trash: the settings keep none that was deleted that long ago",
         &format!("{odd} stays there: "),
-        "1 things could not be read",
     ] {
         assert!(log.contains(why), "{why}: {log}");
     }
     assert!((600..700).contains(&used), "what was private is not told, nor what cannot be read: {used}");
+}
+
+/// Before it became a message of the system, a compaction that a person asked for was one of theirs.
+#[tokio::test]
+async fn a_compaction_of_long_ago_is_no_prompt() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let thread = before.thread(1, 900);
+    before.turn(thread, 1, "done", "hello");
+    let compaction = before.turn(thread, 2, "done", "/compact");
+    let ran = json!({ "providerId": "echo", "accountId": "acc_00000000000000000001", "model": null, "effort": null,
+        "permissionMode": "default", "sessionId": null, "sessionGeneration": 0, "selectionVersion": 0,
+        "operation": "compact" });
+    let sql = "UPDATE turns SET execution = ?1 WHERE id = ?2";
+    before.db.execute(sql, [ran.to_string(), compaction.to_string()]).unwrap();
+    before.left();
+
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    assert_eq!(core.messages(thread).await.len(), 2);
+    assert_eq!(core.call::<Stats>(ThreadParams { thread_id: thread }).await.prompts, 1);
+    core.stop().await;
 }

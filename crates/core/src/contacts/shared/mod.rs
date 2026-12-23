@@ -2,10 +2,14 @@
 //! [open](super::reach) to the contact. Each side keeps a record of it, decides alone on what the other may do here,
 //! and [tells](queue) it. What the other side then [asks](hear) says who asks and what it knows of that decision: one
 //! that changed meanwhile is asked again.
+//!
+//! The project here may be open to the contact at another machine of the group, which is linked to it. That one is the
+//! owner of its [place](Place), and all that is said of the association goes [through](super::through) it.
 
 mod agents;
 mod closed;
 mod deeds;
+mod former;
 mod hear;
 mod lent;
 mod look;
@@ -15,17 +19,21 @@ mod review;
 mod watch;
 mod work;
 
-pub use agents::{ELSEWHERE, address, admit, directory, has_one, is_over, parted, read, refuse_plain, search, sender};
+pub use agents::{
+    ELSEWHERE, address, admit, directory, has_one, is_over, parted, read, refuse_plain, search, sender, still,
+};
 pub use closed::{Side, bound, caught, check_files, may_call, refuse_pieces, strayed};
+pub use former::{Former, take_over};
 pub use hear::hear;
 pub use owner::{forget, settle};
-pub use work::{base, check_offer, drop_job, end_job, ended, job, job_of, refuse_turn, take_job};
+pub use queue::{again, came_back, flush, hand_over};
+pub use work::{Former as FormerWork, base, check_offer, drop_job, end_job, ended, job, job_of, refuse_turn, take_job};
 
-use super::{Known, call, find, held, tier};
+use super::{Known, copies, find, held, tell, tier};
 use crate::{
     App,
     error::{Error, Result, refuse},
-    protected,
+    group, protected,
     router::Routes,
     shared::Turnstile,
     store::{Db, Row, Tx, View},
@@ -110,9 +118,9 @@ impl Row for Kept {
 impl Kept {
     /// One that the owner here proposes (`own` is 0), or that came in.
     fn new(db: &Db, shared: Shared, own: usize) -> Result<Self> {
-        let (contact, project) =
-            (shared.projects[1 - own].owner_core_id.clone(), shared.projects[own].project_id.clone());
-        let opened = grant(db, &contact, &project)?;
+        let contact = shared.projects[1 - own].owner_core_id.clone();
+        let project = shared.projects[own].project_id.clone();
+        let opened = grant(db, &shared.projects[own], &contact)?;
         Ok(Self { shared, own, contact, project, opened, host: None, review: ReviewConfig::default() })
     }
 
@@ -143,10 +151,31 @@ impl Kept {
         work::settle(tx, Some(&self.shared.id))
     }
 
+    /// The contact, whom its answers come from, as long as it is one.
+    fn known(&self, db: &Db) -> Result<Option<Known>> {
+        reached(db, self.local(), &self.contact)
+    }
+
+    /// There is something new for the contact.
+    fn call(&self, tx: &mut Tx) -> Result<()> {
+        let (local, contact) = (self.local(), self.contact.clone());
+        if local.owner_core_id != local.core_id {
+            return group::call(tx, &local.owner_core_id);
+        }
+        tx.then(move |app| tell::news(app, &contact));
+        Ok(())
+    }
+
+    /// Its project may have another name here than both sides call it by: it came from the Boite before this one.
+    fn grant(&self, db: &Db) -> Result<Option<Grant>> {
+        let local = Place { project_id: self.project.clone(), ..self.local().clone() };
+        grant(db, &local, &self.contact)
+    }
+
     /// Whether both owners still agree to it.
     fn is_active(&self, db: &Db) -> Result<bool> {
         let is_agreed = self.state == State::Active && self.access.iter().all(|access| access.revoked_at.is_none());
-        Ok(is_agreed && grant(db, &self.contact, &self.project)?.is_some())
+        Ok(is_agreed && self.grant(db)?.is_some())
     }
 
     fn check_active(&self, db: &Db) -> Result<()> {
@@ -162,14 +191,21 @@ impl Kept {
     }
 }
 
+/// A contact as the machine knows it that owns the place `local` here: this one, or another of the group.
+fn reached(db: &Db, local: &Place, contact: &str) -> Result<Option<Known>> {
+    let Place { owner_core_id: owner, core_id: own, .. } = local;
+    if owner == own { find(db, contact) } else { copies::at(db, owner, contact) }
+}
+
 /// What the contact was given of a project that is still there.
-fn grant(db: &Db, contact: &str, project: &str) -> Result<Option<Grant>> {
+fn grant(db: &Db, local: &Place, contact: &str) -> Result<Option<Grant>> {
+    let project = &local.project_id;
     let is_there = match project.parse::<ProjectId>() {
         Ok(id) => db.find::<Project>(id)?.is_some_and(|project| project.archived != Some(true)),
         Err(_) => false,
     };
-    let known = find(db, contact)?.filter(|_| is_there);
-    let is_it = |grant: &Grant| grant.machine.is_none() && grant.project_id == project;
+    let known = reached(db, local, contact)?.filter(|_| is_there);
+    let is_it = |grant: &Grant| grant.machine.is_none() && grant.project_id == *project;
     Ok(known.and_then(|known| known.shown.grants.into_iter().find(is_it)))
 }
 
@@ -208,24 +244,23 @@ impl Asking {
     }
 
     /// Whoever looks at a conversation here asks, or its agent.
-    fn open(db: &Db, app: &App, is_agent: bool, scope: &Scope) -> Result<Self> {
+    fn open(db: &Db, is_agent: bool, scope: &Scope) -> Result<Self> {
         let kept = get(db, &scope.shared_project_id)?;
         kept.check_active(db)?;
-        let who = actor(db, app, is_agent, scope.thread_id, &kept)?;
+        let who = actor(db, is_agent, scope.thread_id, &kept)?;
         Ok(Self { kept, who })
     }
 }
 
 /// Who asks from a conversation of the project here.
-fn actor(db: &Db, app: &App, is_agent: bool, thread: ThreadId, kept: &Kept) -> Result<Actor> {
+fn actor(db: &Db, is_agent: bool, thread: ThreadId, kept: &Kept) -> Result<Actor> {
     let thread = db.get::<Thread>(thread)?;
     let config = talk::config(db, thread.id)?;
     let is_of = thread.project_id.is_some_and(|id| id.to_string() == kept.project);
     if !is_of || thread.archived || config.mode == Mode::Off || !config.remote {
         refuse!("{NO_SOURCE}");
     }
-    let sides = held::sides(db, thread.id)?;
-    if !sides.is_empty() && !sides.iter().any(|side| side.shared == kept.shared.id) {
+    if !is_seen_by(&held::sides(db, thread.id)?, kept) {
         refuse!("shared file policy: expected this worker association");
     }
     let project = kept.local().clone();
@@ -234,15 +269,19 @@ fn actor(db: &Db, app: &App, is_agent: bool, thread: ThreadId, kept: &Kept) -> R
     }
     tier::check_sender(db, None, &thread)?;
     let ThreadRef { project, thread_id, address } = ThreadRef::new(project, thread.id.into());
-    debug_assert_eq!(address.core_id, app.keys.id);
     Ok(Actor::Agent { project, thread_id, address, agent: talk::agent(&thread) })
+}
+
+/// Whether a conversation that is held for some associations works in this one. Any other works in all of its project.
+fn is_seen_by(sides: &[Side], kept: &Kept) -> bool {
+    sides.is_empty() || sides.iter().any(|side| side.shared == kept.shared.id)
 }
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<List>(list);
     routes.read::<Get>(|view, scope| {
         let kept = get(view, &scope.shared_project_id)?;
-        actor(view, view.app, view.caller.is_agent(), scope.thread_id, &kept)?;
+        actor(view, view.caller.is_agent(), scope.thread_id, &kept)?;
         seen(view, view.app, kept)
     });
     routes.call::<Offer, _>(owner::offer);
@@ -266,12 +305,6 @@ pub fn start(tx: &mut Tx) -> Result<()> {
     settle(tx)
 }
 
-/// Tells and asks a contact all that waits for it. Whether it heard the last of it.
-pub async fn flush(app: &'static App, contact: &str) -> Result<bool> {
-    let _turn = app.contacts.shared.telling.lock(contact.into()).await;
-    Ok(queue::flush(app, contact).await? && work::flush(app, contact).await?)
-}
-
 /// They are linked again.
 pub fn linked(app: &'static App, contact: &str) {
     watch::watch_again(app, contact);
@@ -291,8 +324,9 @@ pub fn team_changed(tx: &mut Tx, root: ThreadId) -> Result<()> {
 
 fn list(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Seen>> {
     let Some(project) = view.get::<Thread>(thread_id)?.project_id else { return Ok(vec![]) };
-    let all = of_project(view, project)?.into_iter().map(|kept| {
-        actor(view, view.app, view.caller.is_agent(), thread_id, &kept)?;
+    let sides = held::sides(view, thread_id)?;
+    let all = of_project(view, project)?.into_iter().filter(|kept| is_seen_by(&sides, kept)).map(|kept| {
+        actor(view, view.caller.is_agent(), thread_id, &kept)?;
         seen(view, view.app, kept)
     });
     all.collect()
@@ -300,7 +334,7 @@ fn list(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<See
 
 /// What an owner sees of one.
 fn seen(db: &Db, app: &App, kept: Kept) -> Result<Seen> {
-    let known = find(db, &kept.contact)?;
+    let known = kept.known(db)?;
     let link = known.as_ref().map(|known| super::shown(app, db, known)).transpose()?.map(|contact| contact.link);
     let connection = match link {
         Some(Link::Connected) => Connection::Connected,
@@ -320,7 +354,6 @@ fn side_of(kept: &Kept, place: &Place) -> Option<usize> {
     kept.projects.iter().position(|project| project == place)
 }
 
-/// The contact of an association, whom its answers come from.
 fn known(db: &Db, kept: &Kept) -> Result<Known> {
-    find(db, &kept.contact)?.ok_or_else(|| Error::Refused("coreId: contact permission revoked".into()))
+    kept.known(db)?.ok_or_else(|| Error::Refused("coreId: contact permission revoked".into()))
 }

@@ -1,0 +1,188 @@
+//! How long it is waited for: a Claude Code that a few lines of shell play does not do what it should, and the limits of
+//! the core are short.
+
+use crate::{
+    core::{Core, Folder, runs, script, sh, soon},
+    providers::describe,
+};
+use api::{
+    ThreadId, providers,
+    turns::{Turn, TurnStatus},
+};
+use serde_json::json;
+use std::{
+    fs,
+    time::{Duration, Instant},
+};
+
+/// The longest that anything is waited for, in milliseconds.
+const PATIENCE: u64 = 1500;
+
+/// What each part of the program does. It writes down whether it goes on with a conversation, what it is told, and
+/// whether the one before it still runs.
+#[derive(Clone, Copy)]
+struct Plays {
+    /// When it never begins, and what it does about being told to end.
+    hangs: &'static str,
+    trap: &'static str,
+    /// What comes before it begins, once it has its prompt.
+    first: &'static str,
+    /// What it does once nothing more comes.
+    last: &'static str,
+}
+
+const PLAYS: Plays = Plays { hangs: "false", trap: ":", first: ":", last: ":" };
+const NEVER: &str = "while :; do sleep 0.05; done";
+
+const PLAYED: &str = r#"all="$*"
+case "$all" in *--max-turns*) exit 1;; *stream-json*) ;; *) exit 1;; esac
+[ -e "NOTES.pid" ] && kill -0 "$(cat "NOTES.pid")" 2> /dev/null && echo 'beside another' >> "NOTES"
+echo "$$" > "NOTES.pid"
+kind=new
+case "$all" in *--resume*) kind=resumed;; esac
+echo "$kind" >> "NOTES"
+says() { printf '{"type":"%s","session_id":"s1",%s}\n' "$1" "$2"; }
+begins() { says system '"subtype":"init","model":"default","permissionMode":"default"'; }
+ends() { says result '"subtype":"success","is_error":false,"result":""'; }
+if HANGS; then
+    trap 'TRAP' TERM
+    while :; do sleep 0.05; done
+fi
+while read -r line; do
+    case "$line" in
+        *'"type":"user"'*)
+            printf '%s\n' "$line" >> "NOTES.told"
+            uuid=${line##*'"uuid":"'}
+            says command_lifecycle '"state":"started","command_uuid":"'"${uuid%%'"'*}"'"'
+            FIRST
+            begins
+            says assistant '"parent_tool_use_id":null,"message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"The answer."}]}'
+            ends
+            continue;;
+    esac
+    id=${line##*'"request_id":"'}
+    said='{"models":[{"value":"claude-played-1","displayName":"Played 1","description":""}]}'
+    printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":%s}}\n' "${id%%'"'*}" "$said"
+done
+LAST"#;
+
+async fn played(plays: Plays) -> (Folder, Core, ThreadId) {
+    let folder = Folder::new();
+    let notes = sh(&folder.path().join("notes"));
+    let Plays { hangs, trap, first, last } = plays;
+    let parts = [("HANGS", hangs), ("TRAP", trap), ("FIRST", first), ("LAST", last), ("NOTES", &notes)];
+    let text = parts.into_iter().fold(PLAYED.to_string(), |text, (name, part)| text.replace(name, part));
+    let program = script(&folder.path().join("played"), &text);
+    let file = [json!({ "kind": "file", "value": program })];
+    describe(&folder, "played", json!(file), json!({ "protocol": "claude-sdk" }));
+    let core = Core::start_with(&folder, [("BOITE_PATIENCE", PATIENCE.to_string())]).await;
+    let thread = core.thread_with(&folder, "played").await.id;
+    (folder, core, thread)
+}
+
+fn read(folder: &Folder, name: &str) -> Vec<String> {
+    fs::read_to_string(folder.path().join(name)).unwrap_or_default().lines().map(String::from).collect()
+}
+
+fn process(folder: &Folder) -> u32 {
+    read(folder, "notes.pid")[0].parse().unwrap()
+}
+
+fn is_done(turn: &Turn) {
+    assert_eq!((turn.status, turn.error.as_deref()), (TurnStatus::Done, None));
+}
+
+/// It runs for as long as it is waited for, and no longer.
+async fn is_ended(process: u32, since: Instant) {
+    assert!(runs(process), "it has a while");
+    soon("it is ended", async || !runs(process)).await;
+    assert!(since.elapsed() >= Duration::from_millis(PATIENCE - 500), "{:?}", since.elapsed());
+}
+
+#[tokio::test]
+async fn another_one_is_told_what_was_said_when_it_does_not_start() {
+    let (folder, mut core, thread) = played(Plays { hangs: r#"[ "$kind" = resumed ]"#, ..PLAYS }).await;
+    is_done(&core.turn(thread, "The first question.").await);
+    is_done(&core.turn(thread, "The second question.").await);
+    assert_eq!(read(&folder, "notes"), ["new", "resumed", "new"], "each once the one before is gone");
+    let told = read(&folder, "notes.told");
+    let [_, again] = &told[..] else { panic!("{told:?}") };
+    let all = ["The first question.", "The answer.", "The second question."];
+    assert!(all.iter().all(|said| again.contains(said)), "{again}");
+    assert_eq!(core.row(thread).await.session_generation, 1);
+    assert_eq!(core.last_words(thread).await, "The answer.");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_turn_whose_agent_does_not_start_twice_says_so() {
+    let (folder, mut core, thread) = played(Plays { hangs: "true", ..PLAYS }).await;
+    let turn = core.turn(thread, "hello").await;
+    let why = "Claude Code did not start within 90 s";
+    assert_eq!((turn.status, turn.error.as_deref()), (TurnStatus::Error, Some(why)));
+    assert_eq!(read(&folder, "notes"), ["new", "new"]);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn it_may_sum_up_for_longer_than_it_has_to_start() {
+    let first = r#"[ "$kind" = resumed ] && {
+        says system '"subtype":"status","status":"compacting"'
+        sleep 2.5
+        says system '"subtype":"status","status":null,"compact_result":"success"'
+    }"#;
+    let (folder, mut core, thread) = played(Plays { first, ..PLAYS }).await;
+    is_done(&core.turn(thread, "The first question.").await);
+    is_done(&core.turn(thread, "/compact").await);
+    assert_eq!(read(&folder, "notes"), ["new", "resumed"]);
+    assert_eq!(core.row(thread).await.session_generation, 0);
+    core.stop().await;
+}
+
+/// It wakes up as it is told to end, and takes a while for that.
+#[tokio::test]
+async fn one_that_starts_too_late_is_gone_before_the_next_one() {
+    let hangs = r#"[ ! -e "NOTES.once" ] && : > "NOTES.once""#;
+    let (folder, mut core, thread) = played(Plays { hangs, trap: "begins; ends; sleep 0.5; exit 0", ..PLAYS }).await;
+    is_done(&core.turn(thread, "hello").await);
+    assert_eq!(read(&folder, "notes"), ["new", "new"]);
+    assert_eq!(core.messages(thread).await.len(), 2, "the prompt and one answer");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn one_that_does_not_end_after_its_turn_is_ended() {
+    let (folder, mut core, thread) = played(Plays { last: NEVER, ..PLAYS }).await;
+    is_done(&core.turn(thread, "hello").await);
+    is_ended(process(&folder), Instant::now()).await;
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn one_that_does_not_end_after_it_listed_its_models_is_ended() {
+    let last = "trap '' TERM; while :; do sleep 0.05; done";
+    let (folder, core, thread) = played(Plays { last, ..PLAYS }).await;
+    let account = core.row(thread).await.account_id;
+    let asked = json!({ "providerId": "played", "accountId": account });
+    let listed = core.ask::<providers::Probe>(asked).await.models.read().unwrap();
+    assert!(listed.iter().any(|model| model.id == "claude-played-1"), "{listed:?}");
+    is_ended(process(&folder), Instant::now()).await;
+    core.stop().await;
+}
+
+/// It may still tell of what it left running, once that is over.
+#[tokio::test]
+async fn an_agent_whose_work_is_over_has_a_while_to_say_so() {
+    let folder = Folder::new();
+    let mut core = Core::start_with(&folder, [("BOITE_PATIENCE", PATIENCE.to_string())]).await;
+    let thread = core.thread(&folder).await.id;
+    is_done(&core.turn(thread, "/forget 100 the build\nit is on its way").await);
+    let count = |sql: &str| folder.journal().query_row(sql, (), |row| row.get::<_, i64>(0)).unwrap();
+    let is_left = || count("SELECT count(*) FROM runs WHERE json_array_length(data, '$.background') > 0") > 0;
+    soon("its work is over", async || !is_left()).await;
+    let since = Instant::now();
+    assert_eq!(count("SELECT count(*) FROM runs"), 1, "it is still there");
+    soon("it ends", async || count("SELECT count(*) FROM runs") == 0).await;
+    assert!(since.elapsed() >= Duration::from_millis(PATIENCE - 500), "{:?}", since.elapsed());
+    core.stop().await;
+}

@@ -32,6 +32,7 @@
  * not give. The nightly tidy (`tidy.ts`) shares the route and the child's
  * life with these passes, one at a time per agent.
  */
+import type { Database } from 'bun:sqlite';
 import { join } from 'node:path';
 import { AGENT_MEMORY_MAX, AGENT_NOTE_MAX, placeMemoryNote } from '@boite/contracts';
 import type { AgentBrain, AgentProfile, AgentStatus, MemoryPlacement, MessagePart, Turn } from '@boite/contracts';
@@ -129,6 +130,14 @@ function memoryRetryPrompt(agent: Pick<AgentProfile, 'name'>, rewrite: string, n
   ].join('\n\n');
 }
 
+/** The answer written before `at`, the last of its conversation then: pictures and artifacts published alone are left out. */
+export function replyBefore(db: Database, threadId: string, at: number): { parts: string; created_at: number } | null {
+  return db.query(`SELECT parts, created_at FROM messages
+      WHERE thread_id = ? AND role = 'assistant' AND created_at < ?
+      AND NOT (json_array_length(parts) = 1 AND json_extract(parts, '$[0].type') IN ('artifact', 'file'))
+      ORDER BY rowid DESC LIMIT 1`).get(threadId, at) as { parts: string; created_at: number } | null;
+}
+
 export class MemoryKeeper {
   readonly #keepers = new Map<string, Keeper>();
   /** The messages each running pass read, kept here rather than in its record: a pass the core restarts during never ends well anyway. */
@@ -219,10 +228,7 @@ export class MemoryKeeper {
     const said: Said[] = messages.flatMap(m => (m.role === 'user' || m.role === 'assistant') && textOf(m.parts).trim() ? [{ role: m.role, at: m.createdAt, text: cut(textOf(m.parts), SAID_TEXT_MAX) }] : []);
     const first = said.find(s => s.role === 'user');
     // Published images can follow the text that the user answered.
-    const before = first ? this.#core.journal.db.query(`SELECT parts, created_at FROM messages
-      WHERE thread_id = ? AND role = 'assistant' AND created_at < ?
-      AND NOT (json_array_length(parts) = 1 AND json_extract(parts, '$[0].type') IN ('artifact', 'file'))
-      ORDER BY rowid DESC LIMIT 1`).get(turn.threadId, first.at) as { parts: string; created_at: number } | null : null;
+    const before = first ? replyBefore(this.#core.journal.db, turn.threadId, first.at) : null;
     let replied: Said | null = null;
     try { if (before) replied = { role: 'assistant', at: before.created_at, text: cut(textOf(JSON.parse(before.parts) as MessagePart[]), REPLIED_MAX, true) }; } catch { /* Parts that do not parse say nothing. */ }
     return { turnId: turn.id, asked: texts('user') || texts('system'), answered: texts('assistant'), replied: replied?.text.trim() ? replied.text : null, said: replied?.text.trim() ? [replied, ...said] : said };

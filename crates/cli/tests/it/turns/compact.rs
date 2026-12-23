@@ -25,7 +25,7 @@ async fn alone(core: &mut Core, last: &Turn) -> Turn {
 }
 
 async fn look(core: &Core, thread_id: Option<ThreadId>) {
-    let shown = FocusParams { thread_id, attentive: true, idle_ms: None, protected_thread_ids: vec![] };
+    let shown = FocusParams { thread_id, attentive: true, ..FocusParams::default() };
     core.call::<Focus>(shown).await;
 }
 

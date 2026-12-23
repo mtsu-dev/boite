@@ -192,3 +192,42 @@ test('revoking reads while a signed request body streams prevents disclosure', a
   expect(denied.status).toBe(400);
   expect(await denied.json()).toMatchObject({ error: expect.stringContaining('not allowed to read') });
 });
+
+test('a thread that may not read a conversation has none of it read ahead, and one closed meanwhile stays closed', async () => {
+  const h = await startTestCore(); cores.push(h);
+  const owner = await h.connect();
+  const here = (await echoThread(h, owner, 'Here')).threadId, target = (await echoThread(h, owner, 'Target')).threadId;
+  const { coordination, journal } = h.core, address = { coreId: coordination.identity().coreId, threadId: target };
+  const mode = (value: 'off' | 'brief'): void => { coordination.configure(target, { ...coordination.config(target), mode: value }); };
+  const pages = spyOn(journal.pages, 'rows');
+  try {
+    mode('off');
+    expect(await thrown(coordination.read(here, address))).toThrow('not a contact this thread may reach');
+    expect(pages).not.toHaveBeenCalled();
+    mode('brief');
+    expect((await coordination.read(here, address)).contact.threadId).toBe(target);
+    expect(pages).toHaveBeenCalled();
+    pages.mockImplementation(async () => { mode('off'); return null; });
+    expect(await thrown(coordination.read(here, address))).toThrow('not a contact this thread may reach');
+  } finally { pages.mockRestore(); }
+});
+
+test('another machine has no conversation read ahead before its access is checked, and a revoke meanwhile wins', async () => {
+  const server = await startTestCore(), pc = await startTestCore(); cores.push(server, pc);
+  const a = (await echoThread(server, await server.connect())).threadId, b = (await echoThread(pc, await pc.connect())).threadId;
+  const cardA = server.core.coordination.identity(), cardB = pc.core.coordination.identity(), desk = pc.core.coordination;
+  server.core.coordination.trust(cardB); desk.trust({ ...cardA, readThreads: true });
+  const read = () => server.core.coordination.read(a, { coreId: cardB.coreId, threadId: b });
+  const mode = (value: 'off' | 'brief'): void => { desk.configure(b, { ...desk.config(b), mode: value }); };
+  const pages = spyOn(pc.core.journal.pages, 'rows');
+  try {
+    mode('off');
+    expect(await thrown(read())).toThrow('not a thread open to other machines');
+    expect(pages).not.toHaveBeenCalled();
+    mode('brief');
+    expect((await read()).contact.threadId).toBe(b);
+    expect(pages).toHaveBeenCalled();
+    pages.mockImplementation(async () => { desk.trust({ ...cardA, readThreads: false }); return null; });
+    expect(await thrown(read())).toThrow('peer permission revoked');
+  } finally { pages.mockRestore(); }
+});

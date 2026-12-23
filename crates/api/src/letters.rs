@@ -106,6 +106,22 @@ impl End {
     pub fn thread(&self) -> Option<ThreadId> {
         self.0.parse().ok()
     }
+
+    /// What somebody else's core calls it when it is on `machine`, and another one answers for that.
+    ///
+    /// # Errors
+    ///
+    /// Says what is wrong when it is called so already, or that is the id of no machine.
+    pub fn through(&self, machine: &str) -> Result<Self, String> {
+        format!("{self}~{}", machine.get(..16).unwrap_or_default()).parse()
+    }
+
+    /// The id that one has there which is [called](Self::through) so.
+    #[must_use]
+    pub fn on(&self, machine: &str) -> Option<Self> {
+        let (id, start) = self.0.split_once('~')?;
+        machine.starts_with(start).then(|| Self(id.into()))
+    }
 }
 
 impl FromStr for End {
