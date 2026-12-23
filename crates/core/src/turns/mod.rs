@@ -109,6 +109,9 @@ fn start_now(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
             return tx.get(turn);
         }
     }
+    if tx.app.ending.borrow().is_some() {
+        refuse!("the core is stopping; reconnect before sending another prompt");
+    }
     let thread = tx.get::<Thread>(thread_id)?;
     check(tx, &thread, asked.expected_selection_version)?;
     if !is_free(tx, thread_id)? {
