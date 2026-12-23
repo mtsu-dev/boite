@@ -10,7 +10,7 @@ mod files;
 
 pub use family::Table;
 pub use files::*;
-pub use system::{desktop, view};
+pub use system::{SIMULATORS, desktop, view};
 
 use super::{Driven, Process, Started, Usage, short_name};
 use crate::{
@@ -321,6 +321,11 @@ pub fn drive(mut command: Command) -> io::Result<Driven> {
 /// The browsers this system may have, the one that updates itself first. The rest of the `PATH` comes after.
 pub fn browsers() -> Vec<PathBuf> {
     system::BROWSERS.iter().map(PathBuf::from).collect()
+}
+
+/// Where Android Studio puts its tools.
+pub fn android_sdk() -> Option<PathBuf> {
+    Some(env::home_dir()?.join(system::ANDROID_SDK))
 }
 
 /// The terminal of a child, for as long as this is kept.

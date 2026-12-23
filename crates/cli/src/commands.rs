@@ -5,8 +5,8 @@ use crate::{
     args::Args,
     ask,
     boite::{Boite, Said},
-    browser, contacts, council, delegate, design, desktop, logs, mochi, panel_apps, place, plugins, projects, pulls,
-    report, resident, secrets, settings, show, state, talk, threads, todos, transcripts, view, window, workflow,
+    browser, contacts, council, delegate, design, desktop, device, logs, mochi, panel_apps, place, plugins, projects,
+    pulls, report, resident, secrets, settings, show, state, talk, threads, todos, transcripts, view, window, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{ThreadId, agent::env as names};
@@ -148,6 +148,14 @@ const COMMANDS: &[Command] = commands! {
     "design delete" "<slug>" [] design::delete, "remove one with its files (owner only)";
     "browser" "<command>" [] browser::browser, "the web browser of this thread: boite browser help says how";
     "desktop" "<command>" [] desktop::desktop, "a screen of its own for GUI apps: boite desktop help says how";
+    "device" "[list]" [] device::list, "the emulators, simulators and phones of this machine: boite device help says how to drive one";
+    "device open" "[device-id] [--platform android|ios] [--timeout <seconds>]" ["--platform" "--timeout"] device::open, "start one if it has to, and show it live in the Device panel";
+    "device screenshot" "[device-id] [--output <file.png>]" ["--output"] device::screenshot, "its screen, as a PNG";
+    "device tap" "<x> <y> [device-id]" [] device::tap, "tap at a pixel of its screen";
+    "device swipe" "<x1> <y1> <x2> <y2> [ms] [device-id]" [] device::swipe, "swipe from one to another";
+    "device type" "<text> [device-id]" [] device::text, "type a text";
+    "device key" "<key> [device-id]" [] device::key, "press back, home, recents, enter or another key";
+    "device close" "[device-id] [--shutdown]" ["--shutdown"] device::close, "take it out of the panel; --shutdown powers it off";
     "window" "[list]" [] window::list, "the windows open on this machine; titles only of apps this project allows";
     "window screenshot" "--id|--process|--title <which> [--output <file.png>] [--max <px>] [--crop <x,y,w,h>]" ["--id" "--process" "--title" "--output" "--max" "--crop"] window::screenshot, "a picture of one, once the user allows its app: boite window help says how";
     "window clip" "--id|--process|--title <which> --seconds <s> [--fps <n>] [--output <file.png>] [--max <px>]" ["--id" "--process" "--title" "--seconds" "--fps" "--output" "--max"] window::clip, "several pictures over a few seconds, on one sheet";
@@ -235,8 +243,15 @@ const COMMANDS: &[Command] = commands! {
     "state" "[settings [page|key]|limits|machines|updates|inbox|tasks|version|route]" [] state::read, "what the user sees in Boite, read-only";
 };
 
+type Help = (&'static str, fn() -> String);
+
 /// The families whose help is more than a line for each command.
-const HELPS: &[(&str, &str)] = &[("browser", browser::HELP), ("desktop", desktop::HELP), ("window", window::HELP)];
+const HELPS: &[Help] = &[
+    ("browser", || browser::HELP.into()),
+    ("desktop", || desktop::HELP.into()),
+    ("device", device::help),
+    ("window", || window::HELP.into()),
+];
 
 pub fn run(typed: Vec<String>) -> ExitCode {
     let answered = match typed.split_first() {
@@ -273,7 +288,8 @@ fn answer(mut args: Args) -> Result<Said> {
         && word == "help"
         && let Some((_, text)) = HELPS.iter().find(|(name, _)| name == family)
     {
-        return Said::new([(*text).into()], &serde_json::json!({ "help": text }));
+        let text = text();
+        return Said::new([text.clone()], &serde_json::json!({ "help": text }));
     }
     let (command, length) = find(&args.words)?;
     let usage = || format!("usage: boite {} {}", command.words, command.takes);

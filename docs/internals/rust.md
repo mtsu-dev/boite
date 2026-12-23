@@ -927,6 +927,31 @@ programs of the person. `boite desktop` gives a conversation a screen of its own
 - `agent-desktop` is a program of somebody else: one release, checked against the
   digest in `core/src/desktop/tool.rs`, in `<data>/tools`.
 
+## Phones and tablets
+
+`core/src/mobiles/` works the devices of this machine through the tools of
+Android Studio and Xcode. A device paired with Boite is another thing:
+`core/src/devices.rs`.
+
+- `sdk.rs` finds the tools and lists what there is. Nothing is remembered between
+  two lists: the tools know, and a phone is unplugged at any time.
+- `boot.rs` starts an emulator, which is a child of the host. It says it is ready
+  once Android has booted and its unlock screen is gone. A device that is starting
+  belongs to nobody: whoever opens it next waits for the same boot.
+- What a conversation shows is in memory only (`Mobiles`). A device goes on
+  without Boite, and a stopped emulator is only one that somebody asked to stop.
+- A picture goes out once: its name comes from its bytes and its size, and whoever
+  has that name is told `unchanged`. Two who look within the same moment share one.
+- The live stream (`film.rs`) is scrcpy, whose server is the file pinned in
+  `scrcpy.rs`. One film serves all who watch a device: `film/reel.rs` keeps what
+  is needed to join it, from the last whole picture on. It ends 5 seconds after
+  the last question, with the last panel that shows it, or with its setting.
+- An input goes through the film when there is one, and through `adb` otherwise.
+  The answer says which, and a phone that did not confirm a copied text never
+  counts as having it.
+- The tests bring an `adb` and an `emulator` of their own
+  (`cli/tests/it/mobiles/`), shell scripts that keep their state in files.
+
 ## Adding something
 
 - **A method**: declare it in `api/src/<domain>.rs`, never in the folder beside

@@ -8,7 +8,7 @@ pub mod there;
 use crate::{
     browser, contacts,
     error::{Error, Result, refuse},
-    gateway, plugins,
+    gateway, mobiles, plugins,
     policy::{self, Rules},
     router::Routes,
     store::{Db, Tx},
@@ -167,6 +167,9 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
     tx.then(|app| app.reach.asked.notify_one());
     if settings.contacts != before.contacts {
         tx.then(contacts::switched);
+    }
+    if !settings.device_stream {
+        tx.then(mobiles::stop_films);
     }
     asked::changed(tx)?;
     there::changed(tx, before, settings)?;

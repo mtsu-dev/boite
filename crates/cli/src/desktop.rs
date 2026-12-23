@@ -204,7 +204,7 @@ fn in_our_words(text: &str) -> String {
 }
 
 /// As a shell reads it back.
-fn quoted(value: &str) -> String {
+pub fn quoted(value: &str) -> String {
     let is_plain = value.chars().all(|letter| letter.is_ascii_alphanumeric() || "_.:/=@,+-".contains(letter));
     if is_plain { value.into() } else { format!("'{}'", value.replace('\'', r"'\''")) }
 }

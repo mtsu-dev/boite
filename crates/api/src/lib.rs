@@ -56,6 +56,7 @@ pub mod logs;
 pub mod mails;
 pub mod mcp;
 pub mod messages;
+pub mod mobiles;
 pub mod mochi_settings;
 pub mod mochis;
 pub mod moves;

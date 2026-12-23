@@ -53,6 +53,7 @@ mod markup;
 mod mcp;
 mod memory;
 mod messages;
+mod mobiles;
 mod mochis;
 mod moves;
 mod origin;
@@ -108,6 +109,7 @@ mod workflows;
 mod worktrees;
 
 pub use browser::{download_name, refusal as browser_refusal};
+pub use settings::experiments::has as has_experiment;
 
 use accounts::logins::Logins;
 use api::{AccountId, ThreadId, git::GitStatus};
@@ -226,6 +228,7 @@ pub struct App {
     mail: mochis::mail::Live,
     browsers: browser::Browsers,
     windows: windows::Windows,
+    mobiles: mobiles::Mobiles,
     desktops: desktop::Desktops,
     /// What becomes of the [old conversations](transcripts).
     packing: Mutex<api::transcripts::Progress>,
@@ -317,6 +320,7 @@ impl App {
             mail: mochis::mail::Live::default(),
             browsers: browser::Browsers::default(),
             windows: windows::Windows::default(),
+            mobiles: mobiles::Mobiles::default(),
             desktops: desktop::Desktops::default(),
             ending: watch::Sender::new(None),
             update: update::Updates::new(program, dir),
@@ -404,6 +408,7 @@ fn routes() -> Routes {
     limits::routes(&mut routes);
     mcp::routes(&mut routes);
     messages::routes(&mut routes);
+    mobiles::routes(&mut routes);
     mochis::routes(&mut routes);
     moves::routes(&mut routes);
     outside::routes(&mut routes);

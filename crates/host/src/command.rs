@@ -41,11 +41,15 @@ pub fn locate_program(name: &str) -> Result<PathBuf, Option<PathBuf>> {
     places(name).find(|path| !crate::os::is_script(path)).ok_or_else(|| locate(name))
 }
 
+/// The program of this name in a folder.
+pub fn locate_in(folder: &Path, name: &str) -> Option<PathBuf> {
+    crate::os::names(name).map(|name| folder.join(name)).find(|path| crate::os::is_program(path))
+}
+
 fn places(name: &str) -> impl Iterator<Item = PathBuf> {
     let folders = env::var_os("PATH").unwrap_or_default();
     let folders: Vec<_> = env::split_paths(&folders).collect();
-    let all = folders.into_iter().flat_map(move |folder| crate::os::names(name).map(move |name| folder.join(name)));
-    all.filter(|path| crate::os::is_program(path))
+    folders.into_iter().filter_map(move |folder| locate_in(&folder, name))
 }
 
 /// Runs a command to its end, which `limit` puts a term to. It reads nothing and never shows a window.

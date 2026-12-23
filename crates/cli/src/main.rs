@@ -11,6 +11,7 @@ mod council;
 mod delegate;
 mod design;
 mod desktop;
+mod device;
 mod logs;
 mod mochi;
 mod panel_apps;

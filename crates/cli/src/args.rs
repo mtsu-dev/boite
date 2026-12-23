@@ -115,6 +115,8 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--crop", true),
     ("--seconds", true),
     ("--fps", true),
+    ("--platform", true),
+    ("--shutdown", false),
     ("--session", true),
     ("--after", true),
     ("--kinds", true),

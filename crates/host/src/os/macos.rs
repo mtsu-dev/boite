@@ -23,6 +23,12 @@ pub fn launcher() -> Option<&'static str> {
 /// The system does that well by itself.
 pub fn share_memory() {}
 
+/// Xcode plays iPhones here.
+pub const SIMULATORS: bool = true;
+
+/// Where Android Studio puts its tools, from the home folder.
+pub const ANDROID_SDK: &str = "Library/Android/sdk";
+
 pub const BROWSERS: &[&str] = &[
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",

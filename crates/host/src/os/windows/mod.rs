@@ -242,6 +242,15 @@ fn inherited() -> io::Result<(NamedPipeServer, fs::File)> {
     }
 }
 
+/// Only a Mac plays an iPhone.
+pub const SIMULATORS: bool = false;
+
+/// Where Android Studio puts its tools.
+pub fn android_sdk() -> Option<PathBuf> {
+    let programs = env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    Some(programs.or_else(|| Some(env::home_dir()?.join(r"AppData\Local")))?.join(r"Android\Sdk"))
+}
+
 /// The browsers this system may have, the one that updates itself first. Edge comes with Windows.
 pub fn browsers() -> Vec<PathBuf> {
     let programs = [

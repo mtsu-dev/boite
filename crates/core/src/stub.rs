@@ -17,7 +17,6 @@ use serde_json::value::RawValue;
 const ANSWERS: &[(&str, &str)] = &[
     ("core.desktopUpdateStatus", "null"),
     ("drafts.media", "{}"),
-    ("devices.sessions", r#"{"sessions":[],"control":{}}"#),
     ("sharedProjects.list", "[]"),
     // It has nowhere to send anything to, and says so.
     ("telemetry.configure", TELEMETRY),

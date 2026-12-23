@@ -41,6 +41,7 @@ mod links;
 mod live;
 mod logs;
 mod mcp;
+mod mobiles;
 mod mochis;
 mod mochis_cards;
 #[cfg(unix)]
