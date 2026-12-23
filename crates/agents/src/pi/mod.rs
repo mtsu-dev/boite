@@ -330,6 +330,11 @@ impl Codec for Pi {
         self.state != State::Compacting
     }
 
+    /// Another one may have models that this one read too early to know.
+    fn is_spent(&self) -> bool {
+        self.state == State::Shut
+    }
+
     fn unanswered(&self) -> Option<(String, Duration)> {
         match self.state {
             State::Opening => self.asked.values().find_map(|asked| {

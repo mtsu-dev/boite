@@ -243,8 +243,10 @@ fn it_changes_model_and_effort_before_the_prompt_that_wants_them() {
     assert_eq!(talk.tell(prompt("go")).1, ["set_thinking_level"]);
     let events = talk.refuses("set_thinking_level", "no such level").0;
     assert_eq!(why(&events), (Failure::Other, "no such level"));
-    // The next prompt has it try again.
+    // The next prompt has it try again, if it comes before this process is over.
+    assert!(talk.pi.is_spent());
     assert_eq!(talk.tell(prompt("go")).1, ["get_state"]);
+    assert!(!talk.pi.is_spent());
 }
 
 #[test]
