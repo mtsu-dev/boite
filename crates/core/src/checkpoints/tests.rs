@@ -70,7 +70,16 @@ impl Place {
             reason: None,
         };
         self.run(script);
-        match end_in(&repository, &noted).await {
+        // Its end opens the repository again, and finds the filters that are there by then.
+        let again = match &noted.head {
+            Some(_) => Repository::open(&self.cwd).await,
+            None => Repository::own(&self.cwd, &self.all.join("copies")).await,
+        };
+        let ended = match again {
+            Ok(again) => end_in(&again, &noted).await,
+            Err(error) => Err(error),
+        };
+        match ended {
             Ok((after, brought)) => (noted.after, noted.brought) = (Some(after), brought),
             Err(error) => noted.reason = Some(error.problem().message),
         }
