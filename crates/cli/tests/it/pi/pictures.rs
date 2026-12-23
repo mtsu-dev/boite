@@ -8,9 +8,10 @@ use api::{
     attachments::Images,
     branches::{Memory, Rewind},
     capabilities::Get,
+    composer::{Put, Section},
     messages::Role,
     providers::Probe,
-    turns::{Start, TurnStatus},
+    turns::{Start, Started, Steer, TurnStatus},
 };
 use serde_json::{Value, json};
 use std::{fs, path::Path};
@@ -139,5 +140,22 @@ async fn a_picture_is_refused_before_it_is_sent_where_the_model_of_pi_sees_none(
     assert_eq!(problem.data.unwrap()["field"], "images");
     assert_eq!(talk.core.said_by(Role::User, thread.id).await, prompts);
     assert_eq!(talk.core.ask::<Rewind>(again(1)).await.session, Memory::Native);
+
+    // What is added to a turn goes to its model. One that waited runs on what it was written for.
+    talk.core.change(thread.id, json!({ "model": "a/b" })).await;
+    let choice = json!({ "providerId": "pi", "accountId": thread.account_id, "model": "a/c", "effort": null,
+        "permissionMode": thread.permission_mode });
+    let queued = json!([{ "id": "one", "text": "wait", "attachments": [], "choice": choice }]);
+    let input = json!({ "text": "", "attachments": [], "queued": queued, "paused": false });
+    let written = json!({ "section": Section::Inputs, "id": thread.id, "expectedRevision": 0,
+        "value": { "input": input } });
+    assert!(talk.core.ask::<Put>(written).await.accepted);
+    let turn = talk.core.hear::<Started>(|_| true).await.0;
+    talk.core.writes().await;
+    assert!(!talk.sees().await);
+    let mut more = talk.shown();
+    (more["turnId"], more["clientRequestId"]) = (json!(turn.id), json!("a-picture"));
+    assert!(talk.core.ask::<Steer>(more).await.accepted);
+    talk.core.stop_turn(&turn).await;
     talk.core.stop().await;
 }

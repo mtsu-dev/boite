@@ -370,8 +370,10 @@ pub fn say_in_as(
     from: Option<SentFrom>,
 ) -> Result<()> {
     let references = references::read(references, &prompt)?;
-    let thread = tx.get(turn.thread_id)?;
-    check_images(tx, &thread, &attachments)?;
+    let thread = tx.get::<Thread>(turn.thread_id)?;
+    // The turn stays on its model, whatever the conversation is on since.
+    let Execution { provider_id, account_id, model, .. } = turn.execution.clone();
+    check_images(tx, &Thread { provider_id, account_id, model, ..thread.clone() }, &attachments)?;
     pastes::send(tx, &thread, turn.id, typed)?;
     pastes::lend(tx, thread.id, turn.id)?;
     let mut parts = messages::sent(prompt, attachments);
