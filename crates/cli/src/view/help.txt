@@ -1,0 +1,141 @@
+boite view <file.html> [--title <text>]   publish a page to draw in your answer
+boite view check <file.html> [--script checks.js] [--scheme dark|light]
+                                         check and save captures without publishing
+boite view example                        a complete page in the app's look, to start from
+
+A numbered list, a choice, a few bars or figures need no page: write a
+```steps, ```options, ```bars or ```stats fence in the answer, one
+`title | detail` line per item (`label | value | note` for bars and stats),
+a leading `* ` to highlight one. Bars need numbers in units that compare
+(`800 ms` and `4.2 s`); a block that does not fit stays code.
+
+Write one HTML file per visual, for instance .boite/views/orbit.html, run
+`boite view` on it, then place it in your answer with a line of its own that
+names the file as an image:
+
+  ![Orbit](.boite/views/orbit.html)
+
+The answer is cut there: the text above, the page, the text under. Put each
+visual right after the paragraph it explains, so the reader meets it with that
+paragraph instead of after the whole answer. A page no line places is drawn
+under your final text once your turn ends. Either way, write the answer as if
+the visual were already in it: do not announce it, say where it is, or repeat
+what it shows.
+
+Several visuals: one file each, one command each and one line each. An answer
+that walks through several points reads best with a small visual beside each
+point rather than one big page at the end. Running the command again on the
+same file in the same turn replaces that visual, so fix a page in place
+instead of making a copy. Split what is read separately; keep in one page what
+is compared side by side or driven by the same controls.
+
+The page
+- Self-contained: inline <style> and <script>. A local file named by a
+  relative path (image, font, script, stylesheet) is embedded when you publish.
+  Nothing remote loads: no CDN, no web font, no fetch. Draw with SVG, canvas
+  or plain HTML, or point at a library already on disk.
+- It sits on the conversation's own background, as wide as the answer: about
+  816px on a desktop, 330px on a phone. Leave html and body without a
+  background. Leave color-scheme to Boite so the view follows the app's theme.
+  No outer card, border, page title or horizontal padding on the
+  outermost element: the page is part of your answer.
+- Let the content set the height: no 100vh, no height:100% on html or body.
+  Give a chart or an animation stage a fixed pixel height or an aspect-ratio.
+- It must hold at 330px: fluid widths, and SVG with a viewBox and width:100%.
+
+The look
+The page wears the app's look, and most of it comes for free: plain HTML
+elements and the classes below are already drawn the way the app draws its
+own. Write CSS only for what is specific to your visual, and keep to this:
+- Quiet and flat. Neutral text and lines, surfaces one step apart, hairline
+  borders. No gradient, glow or drop shadow on content.
+- One accent, the user's own color, for the thing to look at: the moving
+  part, the current value, the main action. Everything else stays neutral.
+  --series-1 to --series-8 are for data series, taken in that order.
+- Calm type: body text as given, labels small and muted, numbers in the mono
+  face, weights 400, 500 and 600. No emoji. An icon is an inline SVG with a
+  1.75 stroke and no fill.
+- Spacing in steps of 4 (4, 8, 12, 16, 24). Corners from --radius-sm to
+  --radius-lg.
+- Drawings: 2px strokes with round ends, hairline grid lines, no frame around
+  the drawing, nothing decorative.
+
+Drawn for you, no CSS needed
+  button  button.primary  button.ghost  button.small
+  input  select  textarea  progress
+  input[type=range]                    the app's slider
+  input[type=checkbox][role=switch]    the app's switch
+  table (td.num for numbers)  code  pre  kbd  hr  details
+
+Classes
+  .row .stack .grid .spread   wrapping row, column, auto-fit grid, ends apart
+  .card                       a raised box, for what must stand apart
+  .controls                   the row of controls under a drawing
+  .field                      <label class="field">Length <input type="range"> <output>2.0 m</output></label>
+  .segmented                  a group of buttons; the chosen one has aria-pressed="true"
+  .stat                       <div class="stat"><span class="label">Period</span><b>2.84 s</b></div>
+  .chip                       a small tag; add .accent .success .live or .danger
+  .legend .key                <div class="legend"><span><i class="key series-1"></i>Requests</span></div>
+  .bar                        a meter: <div class="bar" style="--value:62%"></div>
+  .label .muted .subtle .num  small caps label, quieter text, mono numbers
+In SVG
+  .stroke .fill .soft         a 2px round line, a solid shape, a faint one
+  .series-1 to .series-8, .accent, .muted
+                              the color .stroke and .fill draw in
+  .gridline .baseline .guide  hairline, axis line, dashed helper line
+  .node                       a box or a dot of a diagram: raised fill, thin edge
+  <text> is small and muted; .ink makes it the text color.
+  A diagram: <rect class="node" x="20" y="40" width="140" height="44" rx="8"/>
+             <text class="ink" x="90" y="67" text-anchor="middle">Client</text>
+             <path class="stroke muted" d="M160 62 H240"/>
+
+Variables, on :root, following the user's theme live
+  --color-foreground --color-muted-foreground --color-subtle    text
+  --color-surface --color-surface-2 --color-surface-3           raised boxes
+  --color-border --color-edge --color-hover --color-active      lines and states
+  --color-accent --color-accent-soft --color-accent-ink         the user's accent
+  --color-success --color-live --color-danger                   states
+  --series-1 to --series-8                                      chart series
+  --radius-sm --radius-md --radius-lg  --shadow-e1 --shadow-e2 (floating things)
+  --font-sans --font-mono  --text-xs --text-sm --text-base --text-md --text-lg
+  --dur-1 --dur-2 --dur-3 --ease-out-quint
+Never write a fixed color or a font name. On a canvas, read a variable with
+getComputedStyle(document.documentElement).getPropertyValue('--color-accent').
+
+Motion
+- Animate with requestAnimationFrame or CSS. It starts when the page loads,
+  and the user can replay it from the frame.
+- A transition takes var(--dur-2) with var(--ease-out-quint). Nothing bounces.
+- A simulator carries its own controls in the page: play and pause, a slider
+  per parameter, the current values written out.
+- When the user asked for less motion (prefers-reduced-motion, or the
+  data-reduced-motion attribute on <html>), draw the end state and move only
+  on a control.
+
+Check before publishing
+Run boite view check <file.html> first, then open both PNGs it saved and fix
+what you see. It checks the embedded page with the same kit and sandbox as a
+published view, at 816px and 330px content widths. It creates no message,
+artifact, browser tab or panel. PNGs get unique names in your current directory;
+existing files are never overwritten. --json returns their paths, not PNG bytes.
+The check uses the app's fallback palettes and fonts, not a connected client's
+custom theme or selected fonts. --scheme dark|light chooses the fallback palette
+and prefers-color-scheme; dark is the default.
+
+For controls, write checks.js as the BODY of an async function, without a
+function wrapper. --script reads that local file and runs it in the page after
+a fresh load at each width. Use the DOM, click controls, dispatch input/change
+events, await updates, assert results by throwing an Error, and return JSON
+values to print. A script error still keeps the available screenshots, after
+the script ran. Any error, or a browser that cannot check the page, exits
+nonzero after saving available captures. Fix errors and advice, rerun, and
+open the new captures before publishing with boite view <file.html>.
+
+The check at publish
+The page is loaded once in a headless browser before anything is shown. A
+script error, a console.error, a remote resource, an unreadable local file or
+a page wider than the answer at either width (the user cannot scroll sideways)
+refuses the publish and prints the reason: fix the file and run the command
+again. The user never sees a page that failed.
+It also prints advice that does not stop the publish, such as a fixed color
+that will not follow the user's theme. Fix what it names, then publish again.

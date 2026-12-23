@@ -1,0 +1,155 @@
+//! Settings. The journal keeps only what a person chose: the rest follows [the values](Settings) of the build.
+
+pub mod asked;
+mod check;
+pub mod experiments;
+pub mod there;
+
+use crate::{
+    error::{Error, Result, refuse},
+    gateway,
+    policy::{self, Rules},
+    router::Routes,
+    store::{Db, Tx},
+    threads, transcripts, turns,
+};
+use api::{
+    rules::SyncKey,
+    settings::{Follow, FollowParams, Get, Instruct, InstructParams, ProxyMode, Set, Settings, Updated},
+};
+use serde_json::{Map, Value, json};
+use std::{path::Path, time::Duration};
+
+pub const DOCUMENT: &str = "settings";
+
+/// What an older version had, and an older client still sends.
+const RETIRED: [&str; 5] =
+    ["maxConcurrentTurns", "perAccountConcurrency", "goalTracker", "autoGoals", "autoGoalMinChars"];
+
+/// What the machines of one owner have in common, unless one keeps its own (`syncOverrides`).
+const FOLLOWED: [&str; 13] = [
+    "threadDeletionRetentionDays",
+    "threadDoneRetentionDays",
+    "focusGuard",
+    "muteAgents",
+    "reapOrphans",
+    "asyncQuestions",
+    "shortAnswers",
+    "toolSummaries",
+    "autoCompact",
+    "compactionByType",
+    "compactionSummary",
+    "cacheKeepalive",
+    "autoInstallUpdates",
+];
+
+pub fn routes(routes: &mut Routes) {
+    routes.read::<Get>(|view, _| settings(view));
+    routes.write::<Set>(set);
+    routes.write::<Follow>(|tx, FollowParams { mut patch }| {
+        let own = settings(tx)?.sync_overrides;
+        patch.retain(|name, _| FOLLOWED.contains(&&**name) && !own.0.contains(&SyncKey(name.clone())));
+        if patch.is_empty() { settings(tx) } else { set(tx, patch) }
+    });
+    routes.write::<Instruct>(|tx, InstructParams { id, text }| {
+        let mut blocks = settings(tx)?.boite_instructions;
+        blocks.remove(&id);
+        blocks.extend(text.map(|text| (id, text)));
+        set(tx, Map::from_iter([("boiteInstructions".into(), json!(blocks))]))
+    });
+    asked::routes(routes);
+    experiments::routes(routes);
+}
+
+/// The settings in force.
+pub fn settings(db: &Db) -> Result<Settings> {
+    under(db, &policy::read())
+}
+
+/// The settings in force with these rules. A value that this version refuses waits in the journal for one that takes it.
+fn under(db: &Db, rules: &Rules) -> Result<Settings> {
+    let mut chosen: Map<String, Value> = db.document(DOCUMENT)?;
+    chosen.retain(|name, _| experiments::runs(name));
+    for (name, _, value) in rules.decided(&chosen) {
+        chosen.insert(name.into(), value);
+    }
+    loop {
+        match check::read(&chosen) {
+            Ok(settings) => return Ok(settings),
+            Err(wrong) => {
+                let name = wrong.field.split('.').next().unwrap_or_default();
+                if chosen.remove(name).is_none() {
+                    return Err(Error::Internal(anyhow::anyhow!("settings: {}", wrong.message)));
+                }
+            }
+        }
+    }
+}
+
+pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
+    if let Some((name, _)) = change.iter().find(|(name, value)| !experiments::runs(name) && **value == json!(true)) {
+        refuse!("{name} is an experiment, which this build of Boite does not have.");
+    }
+    // A client gives back what it was told, which here says nothing of what the person chose.
+    change.retain(|name, _| experiments::runs(name) && !RETIRED.contains(&&**name));
+    let wanted = check::read(&change).map_err(|wrong| Error::Invalid(wrong.message))?;
+    if let Some(folder) = check::folder(&wanted)
+        && !Path::new(folder).is_absolute()
+    {
+        refuse!("{folder} is not the path of a folder on this machine.");
+    }
+    if let Some(titles) = &wanted.title_model {
+        tx.app.providers.get(&titles.provider_id.0)?;
+    }
+    if wanted.subscription_proxy.as_ref().is_some_and(|proxy| proxy.mode == Some(ProxyMode::Local)) {
+        refuse!("This build of Boite cannot run a gateway itself. Give the address of one that runs.");
+    }
+    let before = settings(tx)?;
+    // Two machines may change the list at once: the later one stays.
+    if wanted.model_favorites.at < before.model_favorites.at {
+        change.remove("modelFavorites");
+    }
+    let mut chosen: Map<String, Value> = tx.document(DOCUMENT)?;
+    let Value::Object(mut wanted) = serde_json::to_value(wanted)? else { unreachable!("settings are an object") };
+    let rules = policy::read();
+    for (name, rule, value) in rules.decided(&wanted) {
+        let is_on = |value: &Value| *value == true || value["enabled"] == true;
+        // What a client gives back of it is not what the person chose.
+        if change.remove(name).is_some_and(|asked| is_on(&asked) != is_on(&value)) {
+            return Err(rules.refusal(rule));
+        }
+    }
+    for name in change.into_iter().map(|(name, _)| name) {
+        match wanted.remove(&name) {
+            Some(value) => chosen.insert(name, value),
+            None => chosen.remove(&name),
+        };
+    }
+    tx.put_document(DOCUMENT, &chosen)?;
+    let settings = under(tx, &rules)?;
+    follow(tx, &before, &settings)?;
+    Ok(settings)
+}
+
+/// The administrator decided something else.
+pub fn ruled(tx: &mut Tx, before: &Rules, now: &Rules) -> Result<()> {
+    let (before, now) = (under(tx, before)?, under(tx, now)?);
+    if json!(before) == json!(now) { Ok(()) } else { follow(tx, &before, &now) }
+}
+
+/// Tells the clients, and does what follows from it.
+fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
+    if !settings.auto_resume_limited_threads {
+        turns::forget_limits(tx)?;
+    }
+    if settings.subscription_proxy != before.subscription_proxy {
+        gateway::changed(tx, before.subscription_proxy.as_ref(), settings.subscription_proxy.as_ref())?;
+    }
+    tx.emit(&Updated(settings.clone()));
+    tx.then(|app| app.reach.asked.notify_one());
+    asked::changed(tx)?;
+    there::changed(tx, before, settings)?;
+    threads::tidy(tx)?;
+    let kept = |settings: &Settings| json!([settings.transcript_storage, settings.thread_deletion_retention_days]);
+    if kept(settings) == kept(before) { Ok(()) } else { transcripts::chosen(tx, Duration::ZERO) }
+}

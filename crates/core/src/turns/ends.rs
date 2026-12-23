@@ -1,0 +1,209 @@
+//! Every way a turn can end, and what comes of it.
+//!
+//! Its agent [says](End::Said) how it went, or [goes away](End::Cut) without a word. The turn closes, and the
+//! conversation is free for the next one. Two failures leave it running: an agent with no room is waited for, and one
+//! that lost the conversation is told it again. So does a [pause].
+//!
+//! What can go on later is told to [`resume`].
+
+use super::{active, add, alone::read_letters, compact, has_running, limited, new_turn, pause, pump, resume};
+use crate::{
+    accounts::set_status, agent, artifacts::answers, asks, background, checkpoints, error::Result, gateway, goals,
+    logs, messages, mochis, moves, pulls, push, secrets, store::Tx, team, titles,
+};
+use agents::{Failure, Outcome};
+use api::{
+    Audience, ThreadId, TurnId,
+    accounts::AccountStatus,
+    messages::{MessageState, Role},
+    threads::{Thread, ThreadStatus},
+    turns::{Finished, Operation, Turn, TurnStatus, Usage},
+};
+
+pub enum End {
+    Said(Outcome),
+    /// The agent is gone, for this reason.
+    Cut {
+        why: String,
+        again: Again,
+    },
+}
+
+/// Whether a turn that was cut goes on by itself.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Again {
+    Alone,
+    /// Somebody wanted it to stop, or it would only be cut again.
+    IfAsked,
+}
+
+pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<()> {
+    let turn = tx.edit(turn, |turn: &mut Turn| {
+        turn.usage = match (turn.usage.take(), usage) {
+            (Some(before), Some(more)) => Some(before + more),
+            (before, more) => before.or(more),
+        };
+        if let Some(usage) = &mut turn.usage {
+            usage.buckets = Some(1);
+        }
+    })?;
+    let account = turn.execution.account_id;
+    match end {
+        End::Said(Outcome::Done) => {
+            set_status(tx, account, AccountStatus::Ok)?;
+            resume::forget(tx, turn.thread_id)?;
+            compact::consider(tx, &turn)?;
+            close(tx, turn, TurnStatus::Done, None)
+        }
+        End::Said(Outcome::Stopped) if pause::holds(tx, turn.id)? => {
+            leave_open(tx, &turn)?;
+            pause::stand(tx, &turn)
+        }
+        End::Said(Outcome::Stopped) => close(tx, turn, TurnStatus::Stopped, None),
+        End::Said(Outcome::Failed { why, message }) => match why {
+            Failure::Busy if resume::wait_for_room(tx, &turn, &message)? => leave_open(tx, &turn),
+            Failure::Lost if resume::tell_again(tx, &turn)? => leave_open(tx, &turn),
+            Failure::Limit { resets_at } => {
+                limited::after_limit(tx, &turn, resets_at.map(api::Time))?;
+                close(tx, turn, TurnStatus::Error, Some(message))
+            }
+            Failure::SignedOut => {
+                let provider = tx.app.providers.get(&turn.execution.provider_id)?;
+                let what = if let Some(gateway) = gateway::of(tx, &provider)? {
+                    gateway.refused()
+                } else {
+                    set_status(tx, account, AccountStatus::Unauthenticated)?;
+                    format!("{} is signed out. Sign in again, then resume this conversation.", provider.name)
+                };
+                close(tx, turn, TurnStatus::Error, Some(what))
+            }
+            Failure::Busy | Failure::Lost | Failure::Other => {
+                resume::after_cut(tx, &turn, Again::IfAsked)?;
+                close(tx, turn, TurnStatus::Error, Some(message))
+            }
+        },
+        End::Cut { why, again } => {
+            resume::after_cut(tx, &turn, again)?;
+            close(tx, turn, TurnStatus::Error, Some(why))
+        }
+    }
+}
+
+/// The agent is done with what it was told, and the turn is not over.
+fn leave_open(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    asks::withdraw(tx, turn.thread_id, None)?;
+    messages::close(tx, turn.id, MessageState::Complete)
+}
+
+/// A turn is over, and its conversation is free for the next one.
+fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> Result<()> {
+    let (now, thread) = (tx.now, turn.thread_id);
+    secrets::turn_over(tx, &turn)?;
+    pause::forget(tx, turn.id)?;
+    if turn.started_at.is_some() {
+        asks::withdraw(tx, thread, None)?;
+        if let Some(why) = &error {
+            messages::fail(tx, &turn, why)?;
+        }
+        let state = if error.is_some() { MessageState::Error } else { MessageState::Complete };
+        messages::close(tx, turn.id, state)?;
+        carry_over(tx, thread)?;
+        // The rest of what it had yet to be told was about this turn.
+        tx.execute("DELETE FROM commands WHERE thread = ?1", [thread])?;
+        tx.live(move |live| live.clear(thread));
+        let id = turn.id;
+        tx.then(move |app| drop(tokio::spawn(checkpoints::after(app, id))));
+        if status == TurnStatus::Done {
+            tx.then(move |app| answers::ended(app, id));
+        }
+    }
+    let mut turn = tx.edit(turn.id, |turn: &mut Turn| {
+        turn.status = status;
+        turn.finished_at = Some(now);
+        turn.error = error;
+        turn.queue_hold = None;
+    })?;
+    let is_news = mochis::ended(tx, &mut turn)?;
+    if is_news {
+        push::finished(tx, &turn)?;
+    }
+    let ended = turn.clone();
+    tx.then(move |app| {
+        logs::turn(&ended);
+        app.providers.ended.notify_waiters();
+    });
+    tx.emit(&Finished(turn.clone()));
+
+    let rest = active(tx, thread)?;
+    let seen = tx.app.hub.lock().is_watched(Audience::Watchers(thread));
+    tx.edit(thread, |thread: &mut Thread| {
+        thread.updated_at = now;
+        if rest.first().is_some_and(|turn| turn.status == TurnStatus::Running) {
+            return;
+        }
+        thread.status = match status {
+            _ if !rest.is_empty() => ThreadStatus::Queued,
+            TurnStatus::Error => ThreadStatus::Error,
+            _ => ThreadStatus::Idle,
+        };
+        thread.running_since = None;
+        thread.open_questions = 0;
+        if is_news {
+            thread.unread = !seen;
+        }
+    })?;
+    titles::consider(tx, thread)?;
+    // Before the next one starts, on what was chosen for it. A turn that only changed its model is not over for anybody.
+    if agent::rested(tx, &turn)? {
+        return Ok(());
+    }
+    moves::rested(tx, thread)?;
+    goals::ended(tx, &turn)?;
+    pump(tx, thread)?;
+    // The one place where whoever waits for the end of a turn hears of it.
+    team::ended(tx, &turn)?;
+    agent::answer(tx, &turn)?;
+    read_letters(tx, thread)?;
+    pulls::rested(tx, thread)?;
+    agent::ended(tx, thread)?;
+    mochis::rested(tx, &turn)
+}
+
+/// What was added to a turn and no agent heard, by a person or in letters, is said in turns of its own. What the core
+/// itself had to say waits for one.
+fn carry_over(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let untold =
+        "SELECT data ->> '$.Steer.added' FROM commands WHERE thread = ?1 AND data ->> '$.Steer.added' IS NOT NULL
+          ORDER BY 1";
+    let untold = tx.all(untold, [thread], |row| row.get::<_, i64>(0))?;
+    let own = "SELECT data ->> '$.Steer.text' FROM commands
+                WHERE thread = ?1 AND data ->> '$.Steer.text' IS NOT NULL AND data ->> '$.Steer.added' IS NULL
+                ORDER BY seq";
+    for text in tx.all(own, [thread], |row| row.get::<_, String>(0))? {
+        background::leave(tx, thread, &text)?;
+    }
+    tx.execute("DELETE FROM commands WHERE thread = ?1 AND data LIKE '{\"Steer\"%'", [thread])?;
+    let thread = tx.get::<Thread>(thread)?;
+    for message in untold {
+        let is_letters = messages::head(tx, message)?.role == Role::System;
+        let mut next = new_turn(&thread, tx.now, is_letters.then_some(Operation::Delegation));
+        next.queued_at = messages::move_to(tx, message, next.id)?;
+        tx.put(&next)?;
+    }
+    Ok(())
+}
+
+/// The agent gives back what a person added: its turn may be over, and the next one has it then.
+pub fn give_back(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
+    add(tx, thread, message)?;
+    if has_running(tx, thread)? {
+        return Ok(());
+    }
+    carry_over(tx, thread)?;
+    pump(tx, thread)
+}
+
+/// Whether a person can go on with a turn that failed. Making room is not work to go on with.
+pub fn can_resume(turn: &Turn) -> bool {
+    turn.execution.operation != Some(Operation::Compact)
+}

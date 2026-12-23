@@ -1,0 +1,119 @@
+//! The script that reads a page (`page.js`), called in a frame: in a world of its own, which the page cannot see.
+
+use crate::wire::{PATIENCE, Session};
+use anyhow::{Context, Result, anyhow, bail};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use tokio::time::timeout;
+
+const KIT: &str = include_str!("page.js");
+const WORLD: &str = "boite";
+
+/// A document the script reads by itself: the page, or a frame in it of another site.
+#[derive(Clone)]
+pub struct Frame {
+    /// The page's own, or another when the frame has its own process.
+    pub session: Session,
+    pub id: String,
+    /// Before the refs of its elements: none for the page, then `f1`, `f2`...
+    pub prefix: String,
+    /// What shows it, by the frame that has it and the ref it has there.
+    pub shown_in: Option<(String, String)>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Evaluated {
+    result: Remote,
+    exception_details: Option<Exception>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Remote {
+    pub object_id: Option<String>,
+    value: Option<Value>,
+    description: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Exception {
+    text: String,
+    exception: Option<Remote>,
+}
+
+impl Evaluated {
+    /// What the script gave, or the sentence it threw.
+    pub fn read(self) -> Result<Remote> {
+        let Some(thrown) = self.exception_details else { return Ok(self.result) };
+        let said = thrown.exception.unwrap_or_default();
+        let said = said.description.or_else(|| Some(said.value?.to_string())).unwrap_or(thrown.text);
+        bail!("{}", said.lines().next().unwrap_or_default().trim_start_matches("Error: "))
+    }
+}
+
+impl Remote {
+    pub fn value(self) -> Value {
+        // A number such as `NaN` has no value, only what it is written as.
+        self.value.or(self.description.map(Value::from)).unwrap_or_default()
+    }
+}
+
+impl Frame {
+    async fn evaluate(&self, call: &str, args: &[Value], by_value: bool) -> Result<Remote> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct World {
+            execution_context_id: i64,
+        }
+        let args: Vec<_> = args.iter().map(Value::to_string).collect();
+        let expression = format!("boite.{call}({})", args.join(","));
+        let world = json!({ "frameId": self.id, "worldName": WORLD });
+        let world: World = self.session.ask("Page.createIsolatedWorld", world).await?;
+        let mut asked = json!({
+            "expression": expression, "contextId": world.execution_context_id, "awaitPromise": true,
+            "returnByValue": by_value,
+        });
+        let told: Evaluated = self.session.wait("Runtime.evaluate", asked.clone()).await?;
+        let told = told.read();
+        // The first call in this document.
+        if told.as_ref().is_err_and(|error| error.to_string().contains("boite is not defined")) {
+            asked["expression"] = KIT.into();
+            self.session.ask::<Evaluated>("Runtime.evaluate", asked.clone()).await?.read()?;
+            asked["expression"] = expression.into();
+            return self.session.wait::<Evaluated>("Runtime.evaluate", asked).await?.read();
+        }
+        told
+    }
+
+    /// Calls a function of the script.
+    pub async fn call<T: DeserializeOwned>(&self, function: &str, args: &[Value]) -> Result<T> {
+        let asked = async {
+            match self.once(function, args).await {
+                // The document went away between its world and the question: the next one has a world too.
+                Err(error) if moved(&error) => self.once(function, args).await,
+                answer => answer,
+            }
+        };
+        timeout(PATIENCE, asked).await.with_context(|| format!("the page does not answer ({function})"))?
+    }
+
+    /// The same for as long as it takes, in the document that is there.
+    pub async fn once<T: DeserializeOwned>(&self, function: &str, args: &[Value]) -> Result<T> {
+        let answer = self.evaluate(function, args, true).await?.value();
+        serde_json::from_value(answer).with_context(|| format!("the page answered {function} in another way"))
+    }
+
+    /// The element itself, for an order of the browser that takes one.
+    pub async fn element(&self, target: &str) -> Result<String> {
+        let found = self.evaluate("element", &[target.into()], false).await?;
+        found.object_id.ok_or_else(|| anyhow!("{target} is no element"))
+    }
+}
+
+/// Whether an order failed because the document it was for has been replaced.
+pub fn moved(error: &anyhow::Error) -> bool {
+    let said = format!("{error:#}");
+    let gone = ["context was destroyed", "Cannot find context", "navigated or closed", "No frame for given id"];
+    gone.iter().any(|gone| said.contains(gone))
+}

@@ -1,0 +1,236 @@
+//! A change being made.
+
+use super::{Db, Row};
+use crate::{
+    App, Caller,
+    error::Result,
+    hub::{ClientId, Frame, Live, To},
+    mochis, projects,
+    team::far,
+    threads, turns,
+};
+use api::{Event, ProjectId, ThreadId, Time};
+use rusqlite::Params;
+use serde::Serialize;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    mem::take,
+    ops::Deref,
+};
+
+type Effect = Box<dyn FnOnce(&'static App) + Send>;
+type Change = Box<dyn FnOnce(&mut Live) + Send>;
+
+/// A transaction. It commits as a whole when the closure that was given it succeeds, or leaves no trace.
+///
+/// It opens at the first write. A change that only tells the clients something, such as a few more letters of an
+/// answer, costs the journal nothing.
+pub struct Tx<'a> {
+    pub app: &'static App,
+    pub caller: Caller,
+    /// The connection that asked for it, if one did.
+    pub client: Option<ClientId>,
+    /// When the change is made: one moment for all it writes.
+    pub now: Time,
+    db: &'a Db,
+    /// Whether something was written.
+    pub wrote: bool,
+    frames: Vec<(To, Frame)>,
+    live: Vec<Change>,
+    effects: Vec<Effect>,
+    /// The conversations whose row changed, with its last JSON.
+    threads: BTreeMap<ThreadId, String>,
+    /// The projects whose row or count of conversations changed.
+    projects: BTreeSet<ProjectId>,
+    schedule: bool,
+    /// Whether what is shown of the mochis changed.
+    mochis: bool,
+    /// What the caller is told once all of it is true.
+    pub(crate) answer: Option<Frame>,
+}
+
+impl Deref for Tx<'_> {
+    type Target = Db;
+
+    fn deref(&self) -> &Db {
+        self.db
+    }
+}
+
+impl App {
+    /// Changes the journal in one transaction. It runs right here, so the closure can borrow, and every other
+    /// change waits for it, so it must be quick. A change inside a change would wait for itself.
+    pub fn write<T>(&'static self, change: impl FnOnce(&mut Tx) -> Result<T>) -> Result<T> {
+        self.write_for(Caller::Core, None, change)
+    }
+
+    pub(crate) fn write_for<T>(
+        &'static self,
+        caller: Caller,
+        client: Option<ClientId>,
+        change: impl FnOnce(&mut Tx) -> Result<T>,
+    ) -> Result<T> {
+        let (mut change, mut made) = (Some(change), None);
+        self.transact(caller, client, &mut |tx| {
+            made = change.take().map(|change| change(tx)).transpose()?;
+            Ok(())
+        })?;
+        Ok(made.expect("a change runs once"))
+    }
+
+    /// The same for every change, so that the program holds it once and not hundreds of times.
+    fn transact(
+        &'static self,
+        caller: Caller,
+        client: Option<ClientId>,
+        change: &mut dyn FnMut(&mut Tx) -> Result<()>,
+    ) -> Result<()> {
+        let db = self.store.writer.lock();
+        let mut tx = Tx {
+            app: self,
+            caller,
+            client,
+            now: Time::now(),
+            db: &db,
+            wrote: false,
+            frames: vec![],
+            live: vec![],
+            effects: vec![],
+            threads: BTreeMap::new(),
+            projects: BTreeSet::new(),
+            schedule: false,
+            mochis: false,
+            answer: None,
+        };
+        change(&mut tx)?;
+        let effects = tx.commit()?;
+        drop(tx);
+        drop(db);
+        effects.into_iter().for_each(|effect| effect(self));
+        Ok(())
+    }
+}
+
+impl Tx<'_> {
+    /// Writes a row, new or not, and tells the clients.
+    pub fn put<R: Row>(&mut self, row: &R) -> Result<()> {
+        let json = serde_json::to_string(row)?;
+        let sql =
+            format!("INSERT INTO {} (id, data) VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET data = ?2", R::TABLE);
+        self.execute(&sql, (row.id().to_string(), &json))?;
+        row.written(json, self);
+        Ok(())
+    }
+
+    /// Changes a row that exists, and gives it back as it is now.
+    pub fn edit<R: Row>(&mut self, id: R::Id, change: impl FnOnce(&mut R)) -> Result<R> {
+        let mut row = self.get::<R>(id)?;
+        change(&mut row);
+        self.put(&row)?;
+        Ok(row)
+    }
+
+    /// Whether there was such a row.
+    pub fn remove<R: Row>(&mut self, id: R::Id) -> Result<bool> {
+        Ok(self.execute(&format!("DELETE FROM {} WHERE id = ?1", R::TABLE), [id.to_string()])? > 0)
+    }
+
+    pub fn put_document(&mut self, id: &str, document: &impl Serialize) -> Result<()> {
+        let sql = "INSERT INTO documents (id, data) VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET data = ?2";
+        self.execute(sql, (id, serde_json::to_string(document)?)).map(drop)
+    }
+
+    /// Any other new row. Gives the number SQLite gave it.
+    pub fn insert(&mut self, sql: &str, params: impl Params) -> Result<i64> {
+        self.execute(sql, params)?;
+        Ok(self.db.0.last_insert_rowid())
+    }
+
+    /// Any other statement. Says how many rows it touched.
+    pub fn execute(&mut self, sql: &str, params: impl Params) -> Result<usize> {
+        if !self.wrote {
+            self.db.0.execute_batch("BEGIN IMMEDIATE")?;
+            self.wrote = true;
+        }
+        Ok(self.db.0.prepare_cached(sql)?.execute(params)?)
+    }
+
+    /// Tells the clients, once this is true.
+    pub fn emit<E: Event>(&mut self, event: &E) {
+        self.frames.push((To::Audience(event.audience(), E::HEARERS), Frame::event(event)));
+    }
+
+    /// Changes what is known only while the core runs, at the very moment the rest becomes true.
+    pub fn live(&mut self, change: impl FnOnce(&mut Live) + Send + 'static) {
+        self.live.push(Box::new(change));
+    }
+
+    /// Acts on the world, once this is true. The core can stop in between: an effect starts or wakes something that
+    /// reads the journal, and is never the only one to know what has to be done.
+    pub fn then(&mut self, effect: impl FnOnce(&'static App) + Send + 'static) {
+        self.effects.push(Box::new(effect));
+    }
+
+    /// The row of a conversation changed. Clients hear it once, however many times it did.
+    pub(crate) fn thread_changed(&mut self, id: ThreadId, json: String) {
+        self.threads.insert(id, json);
+    }
+
+    /// What a project shows changed.
+    pub(crate) fn project_changed(&mut self, id: ProjectId) {
+        self.projects.insert(id);
+    }
+
+    pub(crate) fn schedule_changed(&mut self) {
+        self.schedule = true;
+    }
+
+    pub(crate) fn mochis_changed(&mut self) {
+        self.mochis = true;
+    }
+
+    fn commit(&mut self) -> Result<Vec<Effect>> {
+        for id in self.threads.keys().copied().collect::<Vec<_>>() {
+            far::stir(self, id)?;
+        }
+        let schedule = if self.schedule { Some(turns::schedule(self)?) } else { None };
+        for id in take(&mut self.projects) {
+            if let Some(updated) = projects::updated(self, id)? {
+                self.emit(&updated);
+            }
+        }
+        // Under the hub's lock: a view sees all of this change or none of it, rows and events alike.
+        let mut hub = self.app.hub.lock();
+        if self.wrote {
+            self.db.0.execute_batch("COMMIT")?;
+            self.wrote = false;
+            self.app.store.wrote();
+        }
+        take(&mut self.live).into_iter().for_each(|change| change(hub.live_mut()));
+        for (to, frame) in take(&mut self.frames) {
+            hub.send(to, frame);
+        }
+        for (id, json) in take(&mut self.threads) {
+            let updated = threads::updated(&json, hub.live().get(id));
+            hub.emit(&updated);
+        }
+        if let Some(schedule) = schedule {
+            hub.emit(&schedule);
+        }
+        if take(&mut self.mochis) {
+            hub.emit(&mochis::changed(self.now));
+        }
+        if let (Some(client), Some(answer)) = (self.client, self.answer.take()) {
+            hub.send(To::Client(client), answer);
+        }
+        Ok(take(&mut self.effects))
+    }
+}
+
+impl Drop for Tx<'_> {
+    fn drop(&mut self) {
+        if self.wrote {
+            let _ = self.db.0.execute_batch("ROLLBACK");
+        }
+    }
+}

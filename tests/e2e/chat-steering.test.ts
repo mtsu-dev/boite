@@ -42,7 +42,8 @@ test('desktop and paired phone steer automatic follow-ups and interrupt a long t
       if (mobile) await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
       const release = join(core.dataDir, `steering-${mobile ? 'phone' : 'desktop'}.release`);
       // The first tool waits for the prompt below to be queued: however slow the page, it is queued before that tool's boundary.
-      const turn = await client.call('turns.start', { threadId: thread.id, prompt: `Read the files [spawn:bun ${gate} ${release}][tool] Keep working [tool:60000] Finish` });
+      // The sleep leaves the agent the time to hear it before the long tool.
+      const turn = await client.call('turns.start', { threadId: thread.id, prompt: `Read the files [spawn:bun ${gate} ${release}][tool] Keep working [sleep:1500][tool:60000] Finish` });
       await page.waitFor('document.querySelector("[data-testid=thread-header]")?.dataset.status === "running"');
       await page.type(input, 'Check the parser first');
       // Send waits while the thread's first page is on its way: a click before then does nothing.

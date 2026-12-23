@@ -1,0 +1,21 @@
+<!doctype html>
+<html style="color-scheme:{scheme}"><meta http-equiv="Content-Security-Policy" content="{policy}"><style>
+html { background: {ground}; }
+body { margin: 0; }
+iframe { position: absolute; top: 0; height: 800px; border: 0; }
+</style><body>{frames}<script>
+var frames = document.querySelectorAll("iframe"), found = { errors: [], frames: [null, null] };
+function tell() { document.body.setAttribute("data-found", btoa(unescape(encodeURIComponent(JSON.stringify(found))))); }
+tell();
+window.onmessage = function (event) {
+  var at = event.source === frames[0].contentWindow ? 0 : 1, said = event.data;
+  if (!said || !said.boiteCheck) return;
+  if (said.error) {
+    if (found.errors.length < 8 && found.errors.indexOf(said.error) < 0) found.errors.push(said.error);
+  } else {
+    found.frames[at] = said;
+    frames[at].style.height = said.height + "px";
+  }
+  tell();
+};
+</script>

@@ -1,0 +1,126 @@
+//! The prompts that wait for a conversation to be free, above its box: each as the message it will be, that a person
+//! takes back to change it, puts before another, or drops.
+
+use crate::{
+    app::{Order, View},
+    drafts::{Written, failure},
+    menu,
+    sheet::{Look, press},
+    theme::{Face, RADIUS_LG, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
+};
+use egui::{
+    CornerRadius, Galley, Id, Pos2, Rect, Shape, Stroke, Ui,
+    epaint::{RoundedRect, tessellator::path::rounded_rectangle},
+    pos2, vec2,
+};
+use std::sync::Arc;
+
+/// The line under a prompt, and the one under them all.
+const STATE: f32 = 26.0;
+const FOOT: f32 = 30.0;
+const GAP: f32 = 6.0;
+const ROWS: usize = 3;
+
+/// What a person wants of one that waits.
+#[derive(Clone, Debug)]
+pub enum Wish {
+    /// Back in the box.
+    Change(String),
+    Before(String, usize),
+    Drop(String),
+    /// Try again those that were refused.
+    Again,
+    /// Stop what runs, and send them.
+    Now,
+}
+
+/// Draws them on what is below. Says how much room they take.
+pub fn show(ui: &Ui, view: &View, written: &Written, below: Rect, orders: &mut Vec<Order>) -> f32 {
+    let (set, theme, words) = (view.set, view.set.theme, view.set.words);
+    if written.queued.is_empty() {
+        return 0.0;
+    }
+    let mut bottom = below.top() - 8.0;
+    let failed = written.queued.iter().any(|item| failure(item).is_some());
+    let does = if failed { (words.send_again, Wish::Again) } else { (words.send_now, Wish::Now) };
+    let left = word(ui, view, pos2(below.right(), bottom - FOOT / 2.0), does.0, || orders.push(Order::Waiting(does.1)));
+    let said = if failed { words.held_back } else { words.sent_after };
+    let said = set.line(said, Theme::text(Face::Text, TEXT_META, theme.muted), below.width());
+    ui.painter().galley(pos2(left - 4.0 - said.size().x, bottom - FOOT / 2.0 - said.size().y / 2.0), said, theme.muted);
+    bottom -= FOOT;
+    for (number, item) in written.queued.iter().enumerate().rev() {
+        let text = if item.text.is_empty() { words.a_file } else { &item.text };
+        let said = clamped(view, text, below.width() * 0.75 - 28.0);
+        let state = Rect::from_min_max(pos2(below.left(), bottom - STATE), pos2(below.right(), bottom));
+        under(ui, view, written, number, state, orders);
+        let size = said.size() + vec2(28.0, 20.0);
+        let bubble = Rect::from_min_size(pos2(below.right() - size.x, state.top() - size.y), size);
+        let name = format!("{}: {text}", words.change);
+        let pressed = press(ui, Id::unique(("waits", &item.id)), bubble, &name, Look::Drawn, theme);
+        let edge = if failure(item).is_some() { theme.danger } else { theme.accent.gamma_multiply(0.6) };
+        dashed(ui, bubble, if pressed.hovered() { theme.accent } else { edge });
+        ui.painter().galley(bubble.min + vec2(14.0, 10.0), said, theme.foreground);
+        if pressed.on_hover_text(words.change).clicked() {
+            orders.push(Order::Waiting(Wish::Change(item.id.clone())));
+        }
+        bottom = bubble.top() - GAP;
+    }
+    below.top() - bottom - GAP
+}
+
+fn clamped(view: &View, text: &str, width: f32) -> Arc<Galley> {
+    let format = Theme::text(Face::Text, TEXT_BODY, view.set.theme.foreground);
+    let mut job = egui::text::LayoutJob::single_section(text.into(), format);
+    job.wrap.max_width = width;
+    job.wrap.max_rows = ROWS;
+    view.set.job(job)
+}
+
+/// How one stands, and what can be done with it: the buttons are on the right, under its bubble.
+fn under(ui: &Ui, view: &View, written: &Written, number: usize, place: Rect, orders: &mut Vec<Order>) {
+    let (set, theme, words) = (view.set, view.set.theme, view.set.words);
+    let item = &written.queued[number];
+    let mut right = place.right() - 13.0;
+    let mut small = |mark, name| {
+        let id = Id::unique(("waits", &item.id, name));
+        let pressed = menu::small(ui, set, id, pos2(right, place.center().y), mark, name).clicked();
+        right -= 26.0;
+        pressed
+    };
+    if small(icon::CLOSE, words.drop) {
+        orders.push(Order::Waiting(Wish::Drop(item.id.clone())));
+    }
+    if number > 0 && small(icon::ARROW_UP, words.sooner) {
+        orders.push(Order::Waiting(Wish::Before(item.id.clone(), number - 1)));
+    }
+    let (said, ink) = match failure(item) {
+        Some(why) => (words.not_sent(why), theme.danger),
+        None if item.attachments.is_empty() => return,
+        None => (words.files(item.attachments.len()), theme.muted),
+    };
+    let said = set.line(said, Theme::text(Face::Text, TEXT_META, ink), place.width() * 0.7);
+    ui.painter().galley(pos2(right + 9.0 - said.size().x, place.center().y - said.size().y / 2.0), said, ink);
+}
+
+/// A button that is only its word, ending at a point. Says where it begins.
+fn word(ui: &Ui, view: &View, right: Pos2, name: &str, does: impl FnOnce()) -> f32 {
+    let theme = view.set.theme;
+    let said = view.set.line(name, Theme::text(Face::Medium, TEXT_META, theme.foreground), f32::INFINITY);
+    let size = vec2(said.size().x + 16.0, 28.0);
+    let place = Rect::from_min_size(pos2(right.x - size.x, right.y - 14.0), size);
+    let pressed = press(ui, Id::unique(name), place, name, Look::Bare, theme);
+    ui.painter().galley(place.center() - said.size() / 2.0, said, theme.foreground);
+    if pressed.clicked() {
+        does();
+    }
+    place.left()
+}
+
+/// The dashes say that it is written and not sent.
+fn dashed(ui: &Ui, bubble: Rect, ink: egui::Color32) {
+    let mut path = Vec::new();
+    let corners = CornerRadius { se: RADIUS_SM, ..CornerRadius::same(RADIUS_LG) };
+    rounded_rectangle(&mut path, RoundedRect::new(bubble.shrink(0.5), corners));
+    path.extend(path.first().copied());
+    ui.painter().extend(Shape::dashed_line(&path, Stroke::new(1.0, ink), 3.0, 3.0));
+}

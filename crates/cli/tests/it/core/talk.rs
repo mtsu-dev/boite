@@ -1,0 +1,235 @@
+//! What tests do with a conversation.
+
+use super::{Core, Folder};
+use api::{
+    Json, ProjectId, RequestId, ThreadId, TurnId,
+    accounts::{self, Account},
+    messages::{self, Decision, Message, Part, Tool},
+    permissions::{self, Permission},
+    projects,
+    questions::{self, Question, QuestionAnswer},
+    threads::{self, Thread, ThreadParams, Updated},
+    turns::{self, Turn, TurnStatus},
+};
+use serde_json::{Value, json};
+use std::fmt::Display;
+
+/// The smallest picture there is.
+pub const PIXEL: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+impl Core {
+    /// Another core on the folder of one that ended, whose conversation this client hears.
+    pub async fn reopen(folder: &Folder, thread: ThreadId) -> Self {
+        let core = Self::start(folder).await;
+        core.subscribe(thread).await;
+        core
+    }
+
+    /// A conversation with the test agent, whose events this client hears.
+    pub async fn thread(&self, folder: &Folder) -> Thread {
+        self.thread_with(folder, "echo").await
+    }
+
+    /// The same with another agent.
+    pub async fn thread_with(&self, folder: &Folder, provider: &str) -> Thread {
+        let path = folder.path().join("project").to_string_lossy().into_owned();
+        let project = self.call::<projects::Add>(projects::AddParams { path, name: None }).await;
+        self.create(project.id, provider, false).await
+    }
+
+    /// An incognito conversation, in the drafts.
+    pub async fn incognito(&self, provider: &str) -> Thread {
+        let drafts = self.call::<projects::Drafts>(api::Empty {}).await;
+        self.create(drafts.id, provider, true).await
+    }
+
+    async fn create(&self, project: ProjectId, provider: &str, incognito: bool) -> Thread {
+        let account = match self.account(provider).await {
+            Some(account) => account,
+            // An agent that nobody signed in on this machine has none by itself.
+            None => {
+                let (provider_id, label) = (provider.into(), String::new());
+                self.call::<accounts::Add>(accounts::AddParams { provider_id, label, use_default_location: true }).await
+            }
+        };
+        let params = json!({ "projectId": project, "providerId": provider, "accountId": account.id,
+            "incognito": incognito, "subscribe": true });
+        self.ask::<threads::Create>(params).await.read().unwrap()
+    }
+
+    pub async fn account(&self, provider: &str) -> Option<Account> {
+        let accounts = self.call::<accounts::List>(api::Empty {}).await;
+        accounts.into_iter().find(|account| account.provider_id == provider)
+    }
+
+    /// An agent stays between two turns. Otherwise it leaves with the first one.
+    pub async fn keep_agents(&self) {
+        self.set(json!({ "warmProcessMinutes": 5 })).await;
+    }
+
+    /// Hears what goes on in a conversation from here on.
+    pub async fn subscribe(&self, thread_id: ThreadId) {
+        self.call::<threads::Subscribe>(ThreadParams { thread_id }).await;
+    }
+
+    /// Changes the choices of a conversation, as its menus do.
+    pub async fn change(&self, thread: ThreadId, mut change: Value) -> Thread {
+        change["threadId"] = json!(thread);
+        self.ask::<threads::Update>(change).await.read().unwrap()
+    }
+
+    pub async fn prompt(&self, thread_id: ThreadId, prompt: &str) -> Turn {
+        let params = turns::StartParams {
+            thread_id,
+            prompt: prompt.into(),
+            attachments: vec![],
+            attachment_ids: vec![],
+            expected_selection_version: None,
+            client_request_id: None,
+        };
+        self.call::<turns::Start>(params).await
+    }
+
+    /// The same request twice is one turn.
+    pub async fn prompt_as(&self, request: &str, thread_id: ThreadId, prompt: &str) -> Turn {
+        let params = json!({ "threadId": thread_id, "prompt": prompt, "clientRequestId": request });
+        self.ask::<turns::Start>(params).await
+    }
+
+    /// A prompt, and its turn once that is over.
+    pub async fn turn(&mut self, thread: ThreadId, prompt: &str) -> Turn {
+        let turn = self.prompt(thread, prompt).await;
+        self.finished(turn.id).await
+    }
+
+    /// What an agent answers to a prompt, whatever it hears from others meanwhile.
+    pub async fn answer(&mut self, thread: ThreadId, prompt: &str) -> String {
+        let turn = self.turn(thread, prompt).await.id;
+        let messages = self.messages(thread).await;
+        words(&messages.iter().rfind(|message| message.head.turn_id == turn).unwrap().parts)
+    }
+
+    /// A conversation as the app receives it when a person opens it.
+    pub async fn open(&self, thread: ThreadId) -> Value {
+        let snapshot = self.ask::<threads::Get>(json!({ "threadId": thread, "open": {} })).await;
+        serde_json::from_str(snapshot.text()).unwrap()
+    }
+
+    /// The same, for what every conversation has.
+    pub async fn row(&self, thread: ThreadId) -> Thread {
+        serde_json::from_value(self.open(thread).await).unwrap()
+    }
+
+    pub async fn finished(&mut self, turn: TurnId) -> Turn {
+        self.hear::<turns::Finished>(|event| event.0.id == turn).await.0
+    }
+
+    /// The end of a turn that went well.
+    pub async fn done(&mut self, turn: TurnId) -> Turn {
+        let turn = self.finished(turn).await;
+        assert_eq!((turn.status, turn.error.as_deref()), (TurnStatus::Done, None));
+        turn
+    }
+
+    /// Something more for a turn that runs, which takes it.
+    pub async fn steer(&self, turn: &Turn, prompt: &str) {
+        let more =
+            json!({ "threadId": turn.thread_id, "turnId": turn.id, "prompt": prompt, "clientRequestId": prompt });
+        assert!(self.ask::<turns::Steer>(more).await.accepted);
+    }
+
+    pub async fn stop_turn(&mut self, turn: &Turn) -> Turn {
+        let stop = turns::StopParams { thread_id: turn.thread_id, expected_turn_id: Some(turn.id) };
+        assert!(self.call::<turns::Stop>(stop).await.stopped);
+        self.finished(turn.id).await
+    }
+
+    /// The end of a turn whose provider has no room, for a person who does not wait for it.
+    pub async fn given_up(&mut self, turn: &Turn) -> Turn {
+        self.hear::<Updated>(|Updated(row)| json!(row)["retry"]["kind"] == "capacity").await;
+        self.call::<turns::CancelRetry>(ThreadParams { thread_id: turn.thread_id }).await;
+        self.finished(turn.id).await
+    }
+
+    pub async fn messages(&self, thread_id: ThreadId) -> Vec<Message> {
+        self.page(thread_id, None).await
+    }
+
+    /// The first ones, asked for as a Boite that did not change yet wants it: from where on.
+    pub async fn first_messages(&self, thread_id: ThreadId) -> Vec<Message> {
+        self.page(thread_id, Some(0)).await
+    }
+
+    async fn page(&self, thread_id: ThreadId, from: Option<usize>) -> Vec<Message> {
+        let params =
+            messages::ListParams { thread_id, before: None, after: None, from, limit: Some(100), max_bytes: None };
+        self.call::<messages::List>(params).await.messages.iter().map(|message| message.read().unwrap()).collect()
+    }
+
+    /// What the last message of a conversation is made of.
+    pub async fn parts(&self, thread: ThreadId) -> Vec<Part> {
+        self.messages(thread).await.last().unwrap().parts.iter().map(|part| part.read().unwrap()).collect()
+    }
+
+    /// The text of the last message of a conversation.
+    pub async fn last_words(&self, thread: ThreadId) -> String {
+        self.messages(thread).await.last().map_or_else(String::new, |message| words(&message.parts))
+    }
+
+    /// The agent has begun to write.
+    pub async fn writes(&mut self) {
+        self.hear::<messages::PartChanged>(|part| matches!(part.part.read(), Ok(Part::Text(_)))).await;
+    }
+
+    /// Answers a question in words.
+    pub async fn reply(&self, asked: &Question, text: &str) {
+        let answer = QuestionAnswer { text: Some(text.into()), ..QuestionAnswer::default() };
+        let params = questions::AnswerParams { thread_id: asked.thread_id, question_id: asked.id, answer };
+        self.call::<questions::Answer>(params).await;
+    }
+
+    pub async fn allow(&self, request_id: RequestId) {
+        let answer = permissions::AnswerParams { request_id, decision: Decision::Allow, always: false };
+        self.call::<permissions::Answer>(answer).await;
+    }
+
+    /// Answers the next permission, and gives what it was for.
+    pub async fn decide(&mut self, decision: Decision) -> Permission {
+        let asked = self.hear::<permissions::Requested>(|_| true).await.0;
+        let answer = permissions::AnswerParams { request_id: asked.id, decision, always: false };
+        self.call::<permissions::Answer>(answer).await;
+        asked
+    }
+}
+
+/// A prompt that has the test agent run these commands of Boite.
+pub fn commands(lines: impl IntoIterator<Item = impl Display>) -> String {
+    lines.into_iter().map(|line| format!("/run boite {line}\n")).collect()
+}
+
+/// Everything the text parts of a message say.
+pub fn words(parts: &[Json<Part>]) -> String {
+    let texts = parts.iter().filter_map(|part| match part.read().unwrap() {
+        Part::Text(text) => Some(text.text),
+        _ => None,
+    });
+    texts.collect()
+}
+
+/// The calls of tools among the parts of a message.
+pub fn tools(parts: Vec<Part>) -> Vec<Tool> {
+    let tool = |part| if let Part::Tool(tool) = part { Some(tool) } else { None };
+    parts.into_iter().filter_map(tool).collect()
+}
+
+/// The conversation that an event tells of.
+pub fn shown(Updated(row): &Updated) -> Thread {
+    serde_json::from_value(json!(row)).unwrap()
+}
+
+pub fn holds(said: &str, expected: &[&str]) {
+    for expected in expected {
+        assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
+    }
+}

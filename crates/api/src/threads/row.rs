@@ -1,0 +1,264 @@
+//! The row of a conversation, and what it says of the work in it.
+
+use super::{BackgroundWait, BackgroundWork};
+use crate::{
+    AccountId, CouncilId, MochiSessionId, ProjectId, ThreadId, Time, TurnId,
+    activity::Controls,
+    branches::ForkOrigin,
+    context::ContextMode,
+    is_false,
+    moves::{MachineMove, Notice, PendingMove},
+    none,
+    pulls::PullRequestWatch,
+    team::Machine,
+    turns::{Recovery, Retry},
+    worktrees::{FolderGone, Start, WorktreeRemoved},
+};
+use serde::{Deserialize, Serialize};
+
+/// A row of the sidebar. The journal keeps it as the JSON clients receive, so a list is read without being decoded.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Thread {
+    pub id: ThreadId,
+    pub project_id: Option<ProjectId>,
+    /// The conversation that started this one, for a subagent.
+    #[serde(default, skip_serializing_if = "none")]
+    pub parent_thread_id: Option<ThreadId>,
+    /// It is the conversation of a [mochi](crate::mochis).
+    #[serde(default, skip_serializing_if = "none")]
+    pub agent_session_id: Option<MochiSessionId>,
+    /// The council whose salon this is: no agent works in it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub council_id: Option<CouncilId>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub fork_origin: Option<ForkOrigin>,
+    pub title: String,
+    pub title_source: TitleSource,
+    /// Absent until something was said.
+    #[serde(default, skip_serializing_if = "none")]
+    pub title_state: Option<TitleState>,
+
+    // What it runs on.
+    pub provider_id: String,
+    pub account_id: AccountId,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub speed: Option<String>,
+    pub permission_mode: PermissionMode,
+    /// What it starts with, when that is not everything.
+    #[serde(default, skip_serializing_if = "none")]
+    pub context_mode: Option<ContextMode>,
+    pub cwd: String,
+    pub branch: Option<String>,
+    /// The core made its name up, until there is something to name it after.
+    #[serde(default)]
+    pub branch_naming_pending: bool,
+    #[serde(default)]
+    pub worktree_start: Option<Start>,
+    #[serde(default)]
+    pub worktree_removed: Option<WorktreeRemoved>,
+    #[serde(default)]
+    pub folder_gone: Option<FolderGone>,
+    /// Counts changes of account, model, effort or speed, so a client can say which choice it saw.
+    #[serde(default)]
+    pub selection_version: u64,
+
+    /// The provider's own conversation, for the next prompt to continue it.
+    pub session_id: Option<String>,
+    /// Counts them: an agent at work in an older one has no more say.
+    #[serde(default)]
+    pub session_generation: u64,
+    /// Where in it to go on from, when the end of it was taken back.
+    #[serde(default, skip_serializing_if = "none")]
+    pub session_resume_at: Option<String>,
+
+    pub status: ThreadStatus,
+    #[serde(default)]
+    pub running_since: Option<Time>,
+    #[serde(default)]
+    pub context: Option<Context>,
+    #[serde(default)]
+    pub open_questions: u32,
+    pub unread: bool,
+    pub archived: bool,
+    pub pinned: bool,
+    #[serde(default, skip_serializing_if = "none")]
+    pub done_at: Option<Time>,
+    /// Its agent wants it in Done, which waits for the user to read the answer.
+    #[serde(default)]
+    pub agent_done_at: Option<Time>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub archived_at: Option<Time>,
+    /// Off the lists until then.
+    #[serde(default)]
+    pub snoozed_until: Option<Time>,
+    /// When its agent asked to be woken.
+    #[serde(default)]
+    pub wake: Option<Wake>,
+    /// What the core will try again by itself.
+    #[serde(default)]
+    pub retry: Option<Retry>,
+    /// The last turn, when it was cut and can go on.
+    #[serde(default)]
+    pub recovery: Option<Recovery>,
+    /// What its agent left running.
+    #[serde(default)]
+    pub background_work: Option<BackgroundWork>,
+    /// The pull requests that will wake its agent.
+    #[serde(default)]
+    pub pull_request_watches: Vec<PullRequestWatch>,
+    /// It leaves nothing behind once it is over, and no list shows it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub incognito: bool,
+    /// The conversation it works for is: it leaves with that one, and no notification or search tells of it.
+    #[serde(default)]
+    pub incognito_parent: bool,
+    #[serde(default)]
+    pub activity_controls: Option<Controls>,
+    /// A subagent has answered, and what it left running is to wake it. Or was.
+    #[serde(default)]
+    pub background_wait: Option<BackgroundWait>,
+    /// Its subagents that asked something nobody answered yet.
+    #[serde(default)]
+    pub subagent_questions: Vec<Asking>,
+    /// Its subagents that work or ask on another machine, whose rows no client of this one has.
+    #[serde(default)]
+    pub remote_subagents: Option<Working>,
+    /// How far it is on its way to another machine. Once it left, nothing is said here any more.
+    #[serde(default)]
+    pub machine_move: Option<MachineMove>,
+    /// Where it goes once its turn is over.
+    #[serde(default)]
+    pub pending_move: Option<PendingMove>,
+    /// It works somewhere else than its agent knows, who is told with the next prompt.
+    #[serde(default)]
+    pub move_note: Option<Notice>,
+    #[serde(default)]
+    pub last_user_message_at: Option<Time>,
+    pub created_at: Time,
+    pub updated_at: Time,
+
+    // Known only while it runs: the core adds them on the way out and never stores them.
+    #[serde(default, skip_serializing_if = "none")]
+    pub load: Option<Load>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub progress: Option<Progress>,
+}
+
+impl Thread {
+    /// Whether what is said in it stays in it: no notification and no search tells of it.
+    pub fn is_private(&self) -> bool {
+        self.incognito || self.incognito_parent
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ThreadStatus {
+    Idle,
+    Queued,
+    Running,
+    /// On a person: a permission or a question.
+    Waiting,
+    Error,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TitleSource {
+    Prompt,
+    Agent,
+    User,
+}
+
+/// How often a conversation was named, and whether its name is a guess or yet to be written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TitleState {
+    pub version: u32,
+    pub needs_refinement: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PermissionMode {
+    #[default]
+    Default,
+    AcceptEdits,
+    BypassPermissions,
+    Yolo,
+    Plan,
+    DontAsk,
+}
+
+/// How full the model's window is.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Context {
+    pub tokens: u64,
+    pub window: Option<u64>,
+    pub at: Time,
+}
+
+/// What the processes of a conversation use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Load {
+    pub processes: u32,
+    pub cpu_percent: f32,
+    pub memory_bytes: u64,
+}
+
+/// What the agent is doing right now.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    pub turn_id: TurnId,
+    pub phase: Phase,
+    pub detail: Option<String>,
+    pub at: Time,
+    pub since: Time,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Phase {
+    Starting,
+    Thinking,
+    Compacting,
+    Retrying,
+    Tool,
+    Working,
+    Waiting,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Asking {
+    pub thread_id: ThreadId,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub machine: Option<Machine>,
+}
+
+/// Several subagents in short.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Working {
+    pub count: u32,
+    /// When the first of them began.
+    pub since: Option<Time>,
+    /// How many wait for a person.
+    pub asking: u32,
+}
+
+/// A turn the agent asked for, at a moment it chose.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Wake {
+    pub at: Time,
+    pub prompt: String,
+    pub reason: Option<String>,
+    /// The turn that asked.
+    pub turn_id: TurnId,
+}

@@ -1,0 +1,149 @@
+//! What Boite says of itself: who reads it, and what they never read in it.
+
+use crate::core::{Core, Folder};
+use api::{
+    Empty,
+    logs::{
+        ExportFile, IssueParams, Level, Line, Login, LogsParams, Origin, Query, Read as ReadLog, Report, ReportParams,
+        SummaryParams,
+    },
+    settings,
+    threads::{Thread, Update},
+};
+use serde_json::json;
+use std::{
+    io::{Read, Write},
+    net::TcpStream,
+    process::Command,
+};
+
+/// Looks like a key, and opens nothing.
+const KEY: &str = "sk-ant-api03-aaaaBBBBccccDDDDeeeeFFFFgggg";
+
+/// What the owner reads after a command, or why it was refused.
+fn boite(folder: &Folder, words: &[&str]) -> String {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_boite"));
+    for name in [api::agent::env::URL, api::agent::env::TOKEN, api::agent::env::THREAD] {
+        command.env_remove(name);
+    }
+    let ran = command.args(words).env("BOITE_DATA_DIR", folder.data()).current_dir(folder.path()).output().unwrap();
+    String::from_utf8(ran.stdout).unwrap() + &String::from_utf8(ran.stderr).unwrap()
+}
+
+/// A core whose `gh` is signed in nowhere, and a conversation whose turn failed.
+async fn failed(folder: &Folder) -> (Core, Thread) {
+    let bin = folder.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let gh = bin.join(if cfg!(windows) { "gh.cmd" } else { "gh" });
+    std::fs::write(&gh, if cfg!(windows) { "@exit /b 1" } else { "#!/bin/sh\nexit 1\n" }).unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let paths = [bin].into_iter().chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())).collect::<Vec<_>>();
+    let path = std::env::join_paths(paths).unwrap().into_string().unwrap();
+    let mut core = Core::start_with(folder, [("PATH", path)]).await;
+    let thread = core.thread(folder).await;
+    // A person named it: no agent is asked for a title, which would be one more line.
+    let title = serde_json::from_value(json!({ "threadId": thread.id, "title": "Broken" })).unwrap();
+    core.call::<Update>(title).await;
+    let file = folder.path().join("project").join("notes.txt");
+    let turn = core.prompt(thread.id, &format!("broken\n/fail {KEY} is no key for {}", file.display())).await;
+    let line = core.hear::<Line>(|line| line.source == "turns").await;
+    assert_eq!((line.level, line.thread_id, line.turn_id), (Level::Error, Some(thread.id), Some(turn.id)));
+    assert!(line.message.contains("notes.txt") && !line.message.contains("BBBB"), "{}", line.message);
+    (core, thread)
+}
+
+#[tokio::test]
+async fn the_log_outlives_the_core_and_goes_out_without_what_is_personal() {
+    let folder = Folder::new();
+    let (core, thread) = failed(&folder).await;
+    let home = folder.path().display().to_string();
+    let said = json!({ "records": [{ "level": "warn", "at": 1, "source": "ui.page", "event": "crashed",
+        "message": format!("it broke in {home}/project/a.ts with token={KEY}"), "threadId": thread.id,
+        "data": { "status": 500, "password": "hunter2hunter2" } }] });
+    let accepted = core.call::<Report>(serde_json::from_value::<ReportParams>(said).unwrap()).await.accepted;
+    assert_eq!(accepted, 1);
+    core.stop().await;
+
+    let core = Core::start(&folder).await;
+    let warnings = Query { min_level: Some(Level::Warn), thread_id: Some(thread.id), ..Query::default() };
+    let kept = core.call::<ReadLog>(warnings.clone()).await;
+    let [page, turn] = &kept[..] else { panic!("two lines: {kept:?}") };
+    assert_eq!((page.origin, turn.origin, turn.provider_id.as_deref()), (Origin::Ui, Origin::Core, Some("echo")));
+    assert!(page.line.message.contains(&home), "the owner reads it as it is: {}", page.line.message);
+    let text = serde_json::to_string(&kept).unwrap();
+    assert!(!text.contains("BBBB") && !text.contains("hunter2") && text.contains("\"status\":500"), "{text}");
+
+    let veiled = core.call::<ReadLog>(Query { anonymize: Some(true), ..warnings }).await;
+    let text = serde_json::to_string(&veiled).unwrap();
+    assert!(!text.contains(&home) && text.contains("<project:") && text.contains("a.ts"), "{text}");
+    let summary = core.call::<api::logs::Summarize>(SummaryParams::default()).await;
+    let kinds: Vec<_> = summary.problems.iter().map(|it| (&*it.source, &*it.event, it.count)).collect();
+    assert!(kinds.contains(&("turns", "finished", 1)) && kinds.contains(&("ui.page", "crashed", 1)), "{kinds:?}");
+    let mentioned = summary.threads.iter().find(|it| it.thread_id == thread.id).unwrap();
+    assert_eq!((mentioned.errors, mentioned.warnings), (1, 1));
+
+    let file = core.call::<ExportFile>(Empty {}).await;
+    let host = core.url.trim_start_matches("http://");
+    let mut stream = TcpStream::connect(host).unwrap();
+    write!(stream, "GET {} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n", file.url).unwrap();
+    let mut fetched = String::new();
+    stream.read_to_string(&mut fetched).unwrap();
+    assert!(fetched.ends_with('\n') && fetched.contains("## Problems") && fetched.contains(&thread.id.to_string()));
+    assert!(!fetched.contains(&home) && !fetched.contains("BBBB"), "{fetched}");
+
+    let id = thread.id.to_string();
+    let listed = boite(&folder, &["logs", "--level", "error", "--thread", &id, "--since", "1h"]);
+    assert!(listed.lines().count() == 1 && listed.contains(" ERROR core  turns/finished ["), "{listed}");
+    let stands = boite(&folder, &["doctor"]);
+    let told = ["\nNothing here can keep this computer awake", "\nagent echo - available\n", "\nagent muse - "];
+    assert!(told.iter().all(|told| stands.contains(told)), "{stands}");
+    let problems = boite(&folder, &["logs", "problems"]);
+    assert!(problems.contains("1x Error core/turns/finished, last "), "{problems}");
+    let exported = boite(&folder, &["logs", "export", "--out", "given.txt"]);
+    assert!(exported.contains("\nwritten: given.txt") && folder.path().join("given.txt").exists(), "{exported}");
+    assert!(boite(&folder, &["logs", "--since", "yesterday"]).starts_with("error: --since takes 30m, 2h or 1d"));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_reads_its_own_log_for_as_long_as_the_owner_lets_it() {
+    let folder = Folder::new();
+    let (mut core, other) = failed(&folder).await;
+    let agent = core.thread(&folder).await;
+    let mine = format!(
+        "/run boite logs --mine --min-level debug\n/run boite logs --search {}\n/run boite logs --level error\n\
+         /run boite issue submit --title Broken --description See:{}/a.ts",
+        other.id,
+        folder.path().join("project").display()
+    );
+    core.turn(agent.id, "hello").await;
+    core.turn(agent.id, &mine).await;
+    let said = core.last_words(agent.id).await;
+    assert!(said.contains(&format!("turns/finished [{} echo", agent.id)), "{said}");
+    assert!(!said.contains(&other.id.to_string()) && said.contains("no records match"), "{said}");
+    assert!(said.contains("--level, --turn and --anonymize are the owner's"), "{said}");
+    assert!(said.contains("draft for mtsu-dev/boite, not sent: Broken") && said.contains("cannot publish"), "{said}");
+    assert!(!said.contains(&folder.path().display().to_string()) && said.contains(">/a.ts"), "{said}");
+
+    let draft = IssueParams {
+        thread_id: None,
+        title: "It broke".into(),
+        description: format!("With {KEY}"),
+        include_logs: None,
+        submit: Some(true),
+    };
+    let drafted = core.call::<api::logs::Issue>(draft).await;
+    assert_eq!((drafted.gh, drafted.url.as_deref()), (Login::Unauthenticated, None));
+    assert!(!drafted.body.contains("BBBB") && drafted.body.contains("turns/finished"), "{}", drafted.body);
+    assert!(drafted.prefill_url.len() < 4000, "{}", drafted.prefill_url.len());
+
+    let closed = json!({ "agentLogAccess": false });
+    core.call::<settings::Set>(closed.as_object().unwrap().clone()).await;
+    core.turn(agent.id, "/run boite logs").await;
+    let said = core.last_words(agent.id).await;
+    assert!(said.contains("does not let agents read its log"), "{said}");
+    let asked = LogsParams { thread_id: Some(agent.id), ..LogsParams::default() };
+    assert!(!core.call::<api::logs::Logs>(asked).await.is_empty(), "its owner still does");
+    core.stop().await;
+}

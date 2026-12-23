@@ -1,0 +1,231 @@
+//! Dictation: with the services that this test plays, and on Unix with programs that listen.
+
+use crate::core::{Core, Folder};
+use api::{
+    Callers, Empty, Method, OWNER,
+    speech::{
+        Cancel, CancelParams, Config, Engine, Heard, KeyState, Read, ReadConfig, Service, Status, Transcribe,
+        TranscribeParams,
+    },
+};
+use base64::prelude::{BASE64_STANDARD, Engine as _};
+use serde_json::{Value, json};
+use std::fs;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::{TcpListener, TcpStream},
+};
+
+const KEY: &str = "fixture-key-of-groq";
+
+/// A second of silence, at so many samples a second.
+fn silence(rate: u32) -> Vec<u8> {
+    let number = |number: u32| number.to_le_bytes();
+    let (whole, half) = (number(32_036), number(32_000));
+    let format = [&number(16)[..], &[1, 0, 1, 0], &number(rate), &number(rate * 2), &[2, 0, 16, 0]].concat();
+    [b"RIFF", &whole[..], b"WAVEfmt ", &format, b"data", &half, &[0; 32_000]].concat()
+}
+
+fn dictation(status: &Status, id: &str) -> TranscribeParams {
+    TranscribeParams {
+        request_id: id.into(),
+        revision: status.revision.clone(),
+        audio: BASE64_STANDARD.encode(silence(16_000)),
+        preview: false,
+        language: None,
+    }
+}
+
+/// What a page sends with a key in it. The types of the core only read one: nothing of ours may write it.
+struct Configure;
+
+impl Method for Configure {
+    const NAME: &'static str = "speech.configure";
+    const CALLERS: Callers = OWNER;
+    type Params = Value;
+    type Answer = Status;
+}
+
+async fn configure(core: &Core, change: Value) -> Result<Status, String> {
+    let mut whole = serde_json::to_value(core.call::<ReadConfig>(Empty {}).await).unwrap();
+    whole.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+    core.client.call::<Configure>(&whole).await.map_err(|problem| problem.message)
+}
+
+/// The next request that somebody makes, with its connection. One who only looks whether anybody is there makes none.
+async fn asked(service: &TcpListener) -> (String, Vec<u8>, TcpStream) {
+    loop {
+        let mut from = BufReader::new(service.accept().await.unwrap().0);
+        let mut head = String::new();
+        while !head.ends_with("\r\n\r\n") && from.read_line(&mut head).await.unwrap() > 0 {}
+        let head = head.to_lowercase();
+        let Some(length) = head.lines().find_map(|line| line.strip_prefix("content-length: ")) else { continue };
+        let mut body = vec![0; length.parse().unwrap()];
+        from.read_exact(&mut body).await.unwrap();
+        return (head, body, from.into_inner());
+    }
+}
+
+async fn answer(mut to: TcpStream, status: &str, body: Value) {
+    let body = body.to_string();
+    let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n", body.len());
+    to.write_all((head + &body).as_bytes()).await.unwrap();
+}
+
+fn holds(all: &[u8], part: &[u8]) -> bool {
+    all.windows(part.len()).any(|bytes| bytes == part)
+}
+
+#[tokio::test]
+async fn a_service_hears_a_dictation_and_its_key_stays_in_one_file() {
+    let folder = Folder::new();
+    let service = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let policy = folder.path().join("policy.json");
+    let web = || {
+        let file = policy.to_string_lossy().into_owned();
+        [("BOITE_WEB", service.local_addr().unwrap().to_string()), ("BOITE_POLICY_FILE", file)]
+    };
+    let core = Core::start_with(&folder, web()).await;
+    let status = core.call::<Read>(Empty {}).await;
+    assert_eq!((status.ready, status.engine), (false, Engine::Local));
+    let refused = core.client.call::<Transcribe>(&dictation(&status, "one")).await.unwrap_err().message;
+    assert!(refused.contains("not ready"), "{refused}");
+
+    let keys = json!({ "engine": "api", "language": "fr", "fallback": true, "groqKey": KEY, "openrouterKey": "other" });
+    let status = configure(&core, keys).await.unwrap();
+    assert_eq!((status.ready, status.groq_key_set, status.groq_key_state), (true, true, KeyState::Unchecked));
+    for (wrong, why) in [
+        (json!({ "groqKey": "two words" }), "no spaces"),
+        (json!({ "groqKey": "k".repeat(513) }), "512"),
+        (json!({ "language": "French" }), "two letters"),
+        (json!({ "executable": "whisper-cli" }), "whole path"),
+    ] {
+        let refused = configure(&core, wrong).await.unwrap_err();
+        assert!(refused.contains(why), "{refused}");
+    }
+
+    // The first service does not take the key, the second one is asked.
+    let services = async {
+        let (head, body, to) = asked(&service).await;
+        assert!(head.starts_with("post /openai/v1/audio/transcriptions ") && head.contains("host: api.groq.com\r\n"));
+        assert!(head.contains(&format!("authorization: bearer {KEY}\r\n")) && holds(&body, &silence(16_000)));
+        assert!(holds(&body, b"name=\"language\"\r\n\r\nfr\r\n"));
+        answer(to, "401 Unauthorized", json!({ "error": "private words" })).await;
+        let (head, body, to) = asked(&service).await;
+        assert!(head.contains("host: openrouter.ai\r\n") && head.contains("authorization: bearer other\r\n"));
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!((&body["language"], &body["input_audio"]["format"]), (&json!("fr"), &json!("wav")));
+        answer(to, "200 OK", json!({ "text": " Bonjour\n tout le monde. \n" })).await;
+    };
+    let (heard, ()) = tokio::join!(core.call::<Transcribe>(dictation(&status, "two")), services);
+    assert_eq!(heard, Heard { text: "Bonjour tout le monde.".into(), language: None });
+    let now = core.call::<Read>(Empty {}).await;
+    assert_eq!((now.groq_key_state, now.openrouter_key_state), (KeyState::Rejected, KeyState::Working));
+    assert_eq!((now.ready, now.revision == status.revision), (true, true));
+
+    let mut wrong = dictation(&now, "three");
+    wrong.audio = BASE64_STANDARD.encode(silence(48_000));
+    let refused = core.client.call::<Transcribe>(&wrong).await.unwrap_err().message;
+    assert!(refused.contains("16 kHz"), "{refused}");
+    // Whoever gives up lets go of the service too.
+    let gives_up = async {
+        let (_, _, mut to) = asked(&service).await;
+        core.call::<Cancel>(CancelParams { request_id: "four".into() }).await;
+        assert_eq!(to.read(&mut [0]).await.unwrap(), 0);
+    };
+    let last = dictation(&now, "four");
+    let (heard, ()) = tokio::join!(core.client.call::<Transcribe>(&last), gives_up);
+    assert!(heard.unwrap_err().message.contains("cancelled"));
+    // The administrator may keep recordings on this machine, and may want none at all.
+    for (rule, engine) in [("local", "api"), ("off", "local")] {
+        fs::write(&policy, json!({ "dictation": rule }).to_string()).unwrap();
+        let refused = core.client.call::<Transcribe>(&dictation(&now, "five")).await.unwrap_err();
+        assert_eq!(refused.data.unwrap()["policy"], "dictation", "{}", refused.message);
+        let refused = configure(&core, json!({ "engine": engine })).await.unwrap_err();
+        assert!(refused.contains("your organization's policy"), "{refused}");
+    }
+    fs::remove_file(&policy).unwrap();
+    let alone = configure(&core, json!({ "fallback": false })).await.unwrap();
+    assert!(!alone.ready, "its only key was refused");
+    let refused = core.client.call::<Transcribe>(&last).await.unwrap_err().message;
+    assert!(refused.contains("not ready"), "{refused}");
+    core.stop().await;
+
+    let files = fs::read_dir(folder.data()).unwrap().flatten().filter(|entry| entry.path().is_file());
+    let with_key = files.filter(|entry| holds(&fs::read(entry.path()).unwrap(), KEY.as_bytes()));
+    assert_eq!(with_key.map(|entry| entry.file_name()).collect::<Vec<_>>(), ["speech.json"]);
+    let core = Core::start_with(&folder, web()).await;
+    let status = core.call::<Read>(Empty {}).await;
+    assert_eq!((status.ready, status.groq_key_state), (true, KeyState::Unchecked), "a verdict is not kept");
+    let kept = Config { engine: Engine::Api, language: "fr".into(), api_provider: Service::Groq, ..Config::default() };
+    assert_eq!(core.call::<ReadConfig>(Empty {}).await, kept);
+    assert!(!configure(&core, json!({ "groqKey": "" })).await.unwrap().groq_key_set);
+    core.stop().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_program_of_this_machine_hears_a_dictation() {
+    use api::speech::Warm;
+    use std::{fs::File, io::BufRead, os::unix::fs::PermissionsExt, process::Command};
+    use tokio::task::spawn_blocking;
+
+    let folder = Folder::new();
+    let place = folder.path().join("whisper");
+    fs::create_dir(&place).unwrap();
+    let write = |name: &str, script: &str| {
+        let file = place.join(name);
+        fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        file
+    };
+    let model = write("model.bin", "");
+    let one = "cat > \"$0.heard\"; echo 'auto-detected language: fr (p = 0.9)' >&2; echo \" Bonjour\"; echo \" $*\"";
+    let program = write("whisper-cli", one);
+    let core = Core::start(&folder).await;
+    let named = json!({ "executable": program, "modelPath": model });
+    let status = configure(&core, named.clone()).await.unwrap();
+    assert!(status.ready && status.local_ready);
+    let preview = TranscribeParams { preview: true, ..dictation(&status, "one") };
+    let heard = core.call::<Transcribe>(preview).await;
+    assert_eq!(heard.language.as_deref(), Some("fr"));
+    assert!(heard.text.starts_with("Bonjour -m ") && heard.text.contains("-f - "), "{}", heard.text);
+    assert!(heard.text.contains("-l auto") && heard.text.ends_with("-ac 114"), "{}", heard.text);
+    assert_eq!(fs::read(place.join("whisper-cli.heard")).unwrap(), silence(16_000));
+
+    // The server beside it is better: it keeps its model. The pipe it speaks to is open for as long as it runs.
+    let server = write("whisper-server", "exec 3> \"$0.said\"; echo \"$@\" >&3; exec sleep 600");
+    let said = place.join("whisper-server.said");
+    assert!(Command::new("mkfifo").arg(&said).status().unwrap().success());
+    core.call::<Warm>(Empty {}).await;
+    let (args, mut life) = spawn_blocking(move || {
+        let (mut said, mut args) = (std::io::BufReader::new(File::open(said).unwrap()), String::new());
+        said.read_line(&mut args).unwrap();
+        (args, said)
+    })
+    .await
+    .unwrap();
+    let after = |name: &str| args.split(' ').skip_while(|arg| *arg != name).nth(1).unwrap().trim().to_string();
+    let listener = TcpListener::bind(format!("127.0.0.1:{}", after("--port"))).await.unwrap();
+    for id in ["two", "three"] {
+        let hears = async {
+            let (head, body, to) = asked(&listener).await;
+            assert!(head.starts_with(&format!("post {}/inference ", after("--request-path"))), "{head}");
+            assert!(holds(&body, &silence(16_000)) && holds(&body, b"name=\"language\"\r\n\r\nfrench\r\n"));
+            answer(to, "200 OK", json!({ "text": " Bonjour\n", "language": "french" })).await;
+        };
+        let asks = TranscribeParams { language: Some("french".into()), ..dictation(&status, id) };
+        let (heard, ()) = tokio::join!(core.call::<Transcribe>(asks), hears);
+        assert_eq!(heard, Heard { text: "Bonjour".into(), language: Some("french".into()) });
+    }
+    configure(&core, json!({ "engine": "api" })).await.unwrap();
+    let end = spawn_blocking(move || life.read_line(&mut String::new()).unwrap()).await.unwrap();
+    assert_eq!(end, 0, "the server ended");
+
+    // One that cannot start says why.
+    fs::write(&server, "#!/bin/sh\necho 'error: failed to load the model' >&2\nexit 1\n").unwrap();
+    let status = configure(&core, json!({ "engine": "local" })).await.unwrap();
+    let refused = core.client.call::<Transcribe>(&dictation(&status, "four")).await.unwrap_err().message;
+    assert_eq!(refused, "whisper-server did not start with model.bin: error: failed to load the model.");
+    core.stop().await;
+}
