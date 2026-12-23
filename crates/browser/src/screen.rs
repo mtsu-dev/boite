@@ -2,7 +2,7 @@
 //! link is not sent what a desk is. Chrome draws only for them, and only when the page changed.
 
 use crate::{
-    tab::Tab,
+    tab::{Page, Tab},
     wire::{Event, Session},
 };
 use anyhow::Result;
@@ -18,8 +18,8 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::mpsc::UnboundedReceiver,
-    time::{Instant, sleep_until, timeout_at},
+    sync::{mpsc::UnboundedReceiver, watch},
+    time::{Instant, sleep_until},
 };
 
 /// The time between a picture and the word that lets Chrome draw another, of which two are on their way at most:
@@ -31,6 +31,8 @@ const DRIVEN_FOR: Duration = Duration::from_secs(1);
 /// Chrome drops what it draws while two pictures are on their way, the last of a movement too. Once it is over for as
 /// long as this, the page is drawn again.
 const RESTS: Duration = Duration::from_millis(200);
+/// Nor does it always draw a page at rest that has another size or is another document: it is drawn again by then.
+const TURNS: Duration = Duration::from_millis(300);
 const TALLEST: u32 = 4320;
 /// This many pictures within this time, while a person scrolls, are a movement. Its pictures are smaller and lighter, as
 /// they come one after the other and nobody reads them.
@@ -72,6 +74,9 @@ pub struct Screen {
     /// When to draw the page again, for the end of a movement that nobody saw.
     again: Option<Instant>,
     motion: Motion,
+    changes: watch::Receiver<Page>,
+    /// The document that is shown, and the size that was chosen for it.
+    shows: (u64, Option<(u32, u32)>),
 }
 
 /// Whether a page moves because a person scrolls it, by when its pictures come.
@@ -121,6 +126,8 @@ impl Tab {
     /// Shows the tab as JPEG pictures no wider than `width`.
     pub async fn watch(self: &Arc<Self>, width: u32, quality: u32) -> Result<Screen> {
         let look = self.look().await?;
+        let changes = self.changes();
+        let shows = subject(&changes.borrow());
         let screen = Screen {
             look,
             width,
@@ -129,6 +136,8 @@ impl Tab {
             on_their_way: Arc::default(),
             again: None,
             motion: Motion::default(),
+            changes,
+            shows,
         };
         screen.start();
         Ok(screen)
@@ -172,17 +181,21 @@ impl Screen {
             device_height: f64,
         }
         loop {
-            let event = match self.again {
-                None => self.look.events.recv().await?,
-                Some(again) => match timeout_at(again, self.look.events.recv()).await {
-                    Ok(event) => event?,
-                    Err(_) => {
-                        self.again = None;
-                        self.motion = Motion::default();
-                        self.start();
-                        continue;
+            let event = tokio::select! {
+                event = self.look.events.recv() => event?,
+                () = sleep_until(self.again.unwrap_or_else(Instant::now)), if self.again.is_some() => {
+                    self.again = None;
+                    self.motion = Motion::default();
+                    self.start();
+                    continue;
+                }
+                Ok(()) = self.changes.changed() => {
+                    let shows = subject(&self.changes.borrow_and_update());
+                    if std::mem::replace(&mut self.shows, shows) != shows {
+                        self.again = Some(Instant::now() + TURNS);
                     }
-                },
+                    continue;
+                }
             };
             let Ok(Frame { data, metadata, session_id }) = event.read() else { continue };
             let at = Instant::now();
@@ -231,6 +244,11 @@ impl Screen {
             self.again();
         }
     }
+}
+
+/// What has to be drawn once it is another.
+fn subject(page: &Page) -> (u64, Option<(u32, u32)>) {
+    (page.document, page.size)
 }
 
 /// Half the width, but never narrower than a panel.

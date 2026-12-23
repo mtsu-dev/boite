@@ -94,27 +94,14 @@ impl Tab {
         let left = |buttons| json!({ "button": "left", "buttons": buttons, "clickCount": 1 });
         match action {
             PointerAction::Move if down => {
-                *self.held.lock() = Some((x, y));
                 self.mouse("mouseMoved", x, y, json!({ "button": "left", "buttons": 1 })).await
             }
             PointerAction::Move => self.mouse("mouseMoved", x, y, json!({})).await,
             PointerAction::Down => {
-                *self.held.lock() = Some((x, y));
                 self.mouse("mouseMoved", x, y, json!({})).await?;
                 self.mouse("mousePressed", x, y, left(1)).await
             }
-            PointerAction::Up => {
-                *self.held.lock() = None;
-                self.mouse("mouseReleased", x, y, left(0)).await
-            }
-        }
-    }
-
-    /// Lets go of the button that a person who left still held.
-    pub async fn let_go(&self) {
-        let held = self.held.lock().take();
-        if let Some(at) = held {
-            let _ = self.point(PointerAction::Up, at, false).await;
+            PointerAction::Up => self.mouse("mouseReleased", x, y, left(0)).await,
         }
     }
 
