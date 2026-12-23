@@ -225,7 +225,8 @@ mod tests {
     #[test]
     fn a_question_is_said_with_its_answer() {
         let option = |id: &str, label: &str| QuestionOption { id: id.into(), label: label.into(), description: None };
-        let answer = QuestionAnswer { option_ids: vec!["b".into()], text: Some("soon".into()), value: None };
+        let answer =
+            QuestionAnswer { option_ids: vec!["b".into()], text: Some("soon".into()), ..QuestionAnswer::default() };
         let text = asked(Words::of("en"), "Which one?", &[option("a", "This"), option("b", "That")], Some(&answer));
         assert_eq!(text, "Which one?\n- This\n- That\nAnswer: That\nsoon");
         assert_eq!(quoted(Words::of("fr"), ERROR, "a <b>\n*c*"), "**Erreur**\n\n> a &lt;b&gt;\n> \\*c\\*");

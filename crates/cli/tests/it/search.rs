@@ -8,7 +8,6 @@ use api::{
     threads::{self, ThreadParams},
 };
 use rusqlite::params;
-use serde_json::json;
 use std::time::{Duration, Instant};
 
 impl Core {
@@ -42,6 +41,9 @@ async fn what_was_said_is_found_and_nothing_else() {
     assert_eq!(core.found_in("hidden").await, [(id, Role::User)], "the prompt names it, the call is not searched");
     assert_eq!(core.found_in("\"cafe open\"").await, []);
     assert_eq!(core.found_in("\" * OR NEAR(").await, [], "no word of it is a command");
+    for nothing in ["", " \t", "\"\" .. "] {
+        assert_eq!(core.found_in(nothing).await, [], "{nothing:?} looks for nothing");
+    }
 
     core.call::<threads::Remove>(ThreadParams { thread_id: id }).await;
     assert_eq!(core.found_in("cafe").await, []);
@@ -68,17 +70,17 @@ async fn the_middle_of_a_word_and_the_name_of_a_file_are_found() {
     let id = core.thread(&folder).await.id;
     core.turn(id, "look at this").await;
     let parts = [
-        json!({ "type": "text", "text": "The boiler" }),
-        json!({ "type": "file", "name": "C:\\plans\\Thermostat.pdf", "size": 1 }),
-        json!({ "type": "image", "alt": "/home/of/someone/radiator.png" }),
-        json!({ "type": "text", "text": "and the valve" }),
+        r#"{"type":"text","text":"The boiler"}"#,
+        r#"{"type":"file","name":"C:\\plans\\Thermostat.pdf","size":1}"#,
+        r#"{"type":"image","alt":"/home/of/someone/radiator.png"}"#,
+        r#"{"type":"text","text":"and the valve"}"#,
     ];
     let journal = folder.journal();
     let last = "SELECT max(seq) FROM messages WHERE thread = ?1";
     let last: i64 = journal.query_row(last, [id.to_string()], |row| row.get(0)).unwrap();
     for (place, part) in parts.iter().enumerate() {
         let add = "INSERT INTO parts (message, idx, head) VALUES (?1, ?2, ?3)";
-        journal.execute(add, params![last, 100 + place as i64, part.to_string()]).unwrap();
+        journal.execute(add, params![last, 100 + place as i64, part]).unwrap();
     }
     for query in ["thermostat", "radiator boiler", "valve boiler pdf", "mosta"] {
         assert_eq!(core.with(query).await, [id], "{query}");

@@ -9,7 +9,7 @@ use api::{
     messages::Role,
     questions,
     search::Search,
-    threads::{Archive, Create, Removed},
+    threads::{Archive, Create, Removed, Stats, ThreadParams},
     turns::{Stop, StopParams, TurnStatus},
 };
 use host::Host;
@@ -174,6 +174,7 @@ async fn a_loop_runs_its_number_of_times_and_a_rewind_takes_them_back() {
     let runs = done["history"].as_array().unwrap();
     assert!(runs.iter().all(|run| run["status"] == "done" && run["summary"].as_str().unwrap().ends_with("tick")));
     assert_eq!((runs.len(), &done["iterations"]), (3, &json!(3)));
+    assert_eq!(core.call::<Stats>(ThreadParams { thread_id: id }).await.prompts, 1, "a person wrote it once");
 
     let said = core.messages(id).await;
     let second = said.iter().filter(|message| message.head.role == Role::User).nth(1).unwrap();
@@ -220,12 +221,13 @@ async fn a_goal_outlives_its_agent_and_an_accident_but_not_a_core_that_was_close
 async fn an_incognito_conversation_leaves_nothing() {
     let folder = Folder::new();
     let drafts = folder.path().join("drafts").to_string_lossy().into_owned();
+    folder.offers("pair", &["one", "other"]);
     let mut core = Core::start_with(&folder, [("BOITE_DRAFTS_DIR", drafts.clone())]).await;
     let (root, plain) = (folder.data().join("incognito"), core.thread(&folder).await);
     let elsewhere = json!({ "projectId": plain.project_id, "providerId": "echo", "accountId": plain.account_id, "incognito": true });
     let refused = core.refused::<Create>(elsewhere).await.message;
     assert!(refused.contains("drafts only"), "{refused}");
-    let hidden = core.incognito("echo").await;
+    let hidden = core.incognito("pair").await;
     assert!(hidden.incognito && Path::new(&hidden.cwd).starts_with(&root) && Path::new(&hidden.cwd).is_dir());
 
     let mut found = vec![];
