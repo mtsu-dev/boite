@@ -67,18 +67,23 @@ pub fn create(folder: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The text of a file, if there is one. A link in the folder of a mochi may lead to what another one knows.
+/// How far above one of its files the folder of a mochi may be: that of a routine is two folders down.
+const DEEP: usize = 3;
+
+/// The text of a file, if there is one. A link in the folder of a mochi, or in its place, may lead to what another one
+/// knows, and whoever reads a pipe waits for what may never come.
 pub fn held(path: &Path) -> Result<Option<String>> {
-    let is_link = |path: &Path| fs::symlink_metadata(path).is_ok_and(|about| about.is_symlink());
-    if is_link(path) {
-        refuse!("{}: refused, it is a symbolic link; put the file itself in its place", path.display());
-    }
-    if let Some(folder) = path.parent().filter(|folder| is_link(folder)) {
-        let folder = folder.display();
-        refuse!(
-            "{}: refused, its folder {folder} is a symbolic link; put the folder itself in its place",
-            path.display()
-        );
+    let shown = path.display();
+    for at in path.ancestors().take(1 + DEEP) {
+        let Ok(about) = fs::symlink_metadata(at) else { continue };
+        if about.is_symlink() && at == path {
+            refuse!("{shown}: refused, it is a symbolic link; put the file itself in its place");
+        } else if about.is_symlink() {
+            let folder = at.display();
+            refuse!("{shown}: refused, its folder {folder} is a symbolic link; put the folder itself in its place");
+        } else if at == path && !about.is_file() {
+            refuse!("{shown}: refused, it is not a regular file");
+        }
     }
     match fs::read_to_string(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),

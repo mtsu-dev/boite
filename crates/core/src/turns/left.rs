@@ -216,6 +216,13 @@ pub fn shortened(tx: &mut Tx, thread: ThreadId, generation: u64, after: Option<S
     Left { missed, saved: BTreeMap::new(), ..left }.put(tx, thread)
 }
 
+/// The conversation begins anew: none of its accounts goes on with what was said in it before.
+pub fn begin_anew(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    super::lose_session(tx, thread)?;
+    let left = Left::of(tx, thread)?;
+    Left { saved: BTreeMap::new(), missed: None, ..left }.put(tx, thread)
+}
+
 /// An agent says what its session is called, after its conversation moved away from it.
 pub fn named(tx: &mut Tx, thread: ThreadId, generation: u64, session: String) -> Result<()> {
     change(tx, thread, generation, |saved| (saved.session, saved.resume_at) = (Some(session), None))

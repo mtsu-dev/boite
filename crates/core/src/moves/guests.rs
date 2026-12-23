@@ -21,6 +21,7 @@ use api::{
     accounts::Account,
     moves::{End, Link, Notice},
     projects::Project,
+    providers::{Model, resolve},
     threads::{Thread, TitleSource},
     worktrees::Start,
 };
@@ -229,14 +230,24 @@ pub fn runs_on(db: &Db, app: &App, asked: &Agent) -> Result<Option<Thread>> {
     let found = same.and_then(|provider| Some((provider, signed_in(&provider.id)?))).or_else(other);
     let Some((provider, account)) = found else { return Ok(None) };
     let mut thread = threads::blank(Time::now(), account, String::new());
-    let offered = models::offered(db, provider, account.id)?;
-    let is_offered = |model: &String| offered.as_ref().is_none_or(|all| all.iter().any(|it| it.id == *model));
-    if provider.id == asked.provider_id
-        && let Some(model) = asked.model.clone().filter(is_offered)
-    {
-        (thread.model, thread.effort, thread.speed) = (Some(model), asked.effort.clone(), asked.speed.clone());
+    if provider.id == asked.provider_id {
+        let own = match models::offered(db, provider, account.id)? {
+            Some(offered) => same_model(&offered, asked),
+            None => asked.model.clone().map(|model| (model, asked.effort.clone())),
+        };
+        if let Some((model, effort)) = own {
+            (thread.model, thread.effort, thread.speed) = (Some(model), effort, asked.speed.clone());
+        }
     }
     Ok(Some(thread))
+}
+
+/// The model of an agent by the name it has here, and how hard it thinks if it still can. Its old name may say that too.
+fn same_model(offered: &[Model], asked: &Agent) -> Option<(String, Option<String>)> {
+    let (model, alias) = resolve(offered, asked.model.as_deref()?)?;
+    let effort = asked.effort.as_ref().or(alias.and_then(|alias| alias.effort.as_ref()));
+    let is_level = |effort: &&String| model.effort.iter().flat_map(|all| &all.levels).any(|level| level.id == **effort);
+    Some((model.id.clone(), effort.filter(is_level).cloned()))
 }
 
 /// Shows a conversation to everybody, or refuses to. From then on it lives here.
@@ -261,4 +272,35 @@ async fn publish(app: &'static App, id: &str, from: &Member, ready: &Ready) -> R
         arrivals::put(tx, id, Stage::Here { thread: ready.link() })?;
         Ok(ready.link())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_model_is_found_by_its_old_names_and_thinks_as_hard_as_it_can_here() {
+        let levels = json!([{ "id": "low", "label": "Low" }, { "id": "xhigh", "label": "Extra high" }]);
+        let offered: Vec<Model> = serde_json::from_value(json!([
+            { "id": "plain", "name": "Plain" },
+            { "id": "deep", "name": "Deep", "effort": { "levels": levels },
+              "aliases": [{ "id": "deep-xhigh", "effort": "xhigh" }, { "id": "deep-old" }] },
+        ]))
+        .unwrap();
+        for (model, effort, own) in [
+            ("deep", Some("low"), Some(("deep", Some("low")))),
+            ("deep", Some("max"), Some(("deep", None))),
+            ("deep-xhigh", None, Some(("deep", Some("xhigh")))),
+            ("deep-xhigh", Some("low"), Some(("deep", Some("low")))),
+            ("deep-old", None, Some(("deep", None))),
+            ("plain", Some("low"), Some(("plain", None))),
+            ("gone", Some("low"), None),
+        ] {
+            let asked = json!({ "providerId": "echo", "model": model, "effort": effort, "speed": null, "permissionMode": "default" });
+            let found = same_model(&offered, &serde_json::from_value(asked).unwrap());
+            let found = found.as_ref().map(|(model, effort)| (&**model, effort.as_deref()));
+            assert_eq!(found, own, "{model} {effort:?}");
+        }
+    }
 }

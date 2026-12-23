@@ -60,6 +60,7 @@ mod mcp;
 mod merges;
 mod mobiles;
 mod mochis;
+mod mochis_bounds;
 mod mochis_cards;
 mod mochis_held;
 mod mochis_mail;

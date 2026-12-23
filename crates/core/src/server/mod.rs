@@ -386,8 +386,8 @@ impl Server {
         };
         let Some(knock) = self.strangers.knock(from) else { return too_many() };
         let answer = mochis::remote::answer(self.app, request).await;
-        let wrong = [StatusCode::UNAUTHORIZED, StatusCode::NOT_FOUND, StatusCode::METHOD_NOT_ALLOWED];
-        if wrong.contains(&answer.status()) {
+        // To ask with another method is no mistake: each agent of MCP asks so whether it can listen here.
+        if [StatusCode::UNAUTHORIZED, StatusCode::NOT_FOUND].contains(&answer.status()) {
             knock.refused().await;
         }
         answer

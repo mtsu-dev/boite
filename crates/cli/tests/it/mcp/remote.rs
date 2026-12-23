@@ -8,10 +8,17 @@ use crate::{
     core::{Core, Folder},
     mochis::{born, until},
 };
-use api::{remote, settings};
-
+use api::{
+    mochis::{SetLimits, Tell},
+    remote, settings,
+    turns::Finished,
+};
 use serde_json::{Value, json};
 use std::{fs, sync::Mutex};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+};
 
 /// An agent of somebody else, which has the address and the token of an access.
 struct Outsider {
@@ -160,4 +167,51 @@ async fn an_outside_agent_wakes_a_mochi_once_and_is_told_of_its_reply() {
     assert_eq!(Outsider { url: bot.url.clone(), token: old.clone() }.say(json!({})).await.0, 401);
 
     leaves_with_its_key(core, &folder, bot, &old, access.id.as_str()).await;
+}
+
+#[tokio::test]
+async fn an_outside_agent_is_heard_whatever_else_its_mochi_hears_and_however_it_asks() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let (id, thread) = born(&mut core, &folder, "Pixel").await;
+    let on = json!({ "remoteAccess": true, "trustedProxies": ["127.0.0.1"] });
+    core.call::<settings::Set>(on.as_object().unwrap().clone()).await;
+    let draft = json!({ "agentId": id, "name": "Bot", "enabled": true, "onReply": true });
+    let remote::Saved { access, token } = core.ask::<remote::Save>(json!({ "value": draft })).await;
+    let bot = Outsider { url: format!("{}{}", core.url, access.endpoint_path), token: token.unwrap() };
+
+    // An agent of MCP asks each time whether it may listen, and says when it leaves.
+    let host = core.url.trim_start_matches("http://");
+    for method in ["GET", "DELETE"].repeat(15) {
+        let mut stream = TcpStream::connect(host).await.unwrap();
+        let path = &access.endpoint_path;
+        let asked = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nX-Forwarded-For: 203.0.113.9\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(asked.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 405"), "{answer}");
+    }
+    let ping = async |token: &str| {
+        let headers = [("authorization", format!("Bearer {token}")), ("x-forwarded-for", "203.0.113.9".into())];
+        post(&bot.url, headers, r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#).await.0
+    };
+    assert_eq!((ping(&bot.token).await, ping("wrong").await), (200, 401));
+
+    core.ask::<SetLimits>(json!({ "paused": true })).await;
+    for key in 0..130 {
+        let event = json!({ "agent": "pixel", "key": key.to_string(), "text": "Ring." });
+        drop(core.attempt::<Tell>(event).await);
+    }
+    let asked = json!({ "message": "Is there ink?", "request_id": "one" });
+    assert_eq!(bot.call("send_to_mochi", asked).await.1["state"], "queued");
+    core.ask::<SetLimits>(json!({ "paused": false })).await;
+    let is_it = |ended: &Finished| ended.0.thread_id == thread;
+    while bot.call("mochi_status", json!({})).await.1["requests"][0]["state"] != "done" {
+        core.hear::<Finished>(is_it).await;
+    }
+    let (_, read) = bot.call("read_mochi_replies", json!({ "after": "1" })).await;
+    assert!(read["items"][0]["text"].as_str().unwrap().ends_with("Is there ink?"), "{read}");
+    core.stop().await;
 }

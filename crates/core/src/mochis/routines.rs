@@ -136,8 +136,8 @@ fn write(
     if of_agent {
         refuse_agent(tx, mochi, before.as_ref(), &routine)?;
     }
-    refuse_more(tx, mochi, before.as_ref(), &routine)?;
     rearm(before.as_ref(), &mut routine, tx.now);
+    refuse_more(tx, mochi, before.as_ref(), &routine)?;
     routine.revision += 1;
     tx.put(&routine)?;
     arm(tx, &routine)?;
@@ -170,12 +170,13 @@ fn refuse_agent(tx: &Tx, mochi: &Mochi, before: Option<&Routine>, routine: &Rout
     Ok(())
 }
 
+/// One that ran for its only date counts no more, until it has another date.
 fn refuse_more(tx: &Tx, mochi: &Mochi, before: Option<&Routine>, routine: &Routine) -> Result<()> {
-    if before.is_some() {
+    if before.is_some_and(|before| !is_spent(before) || is_spent(routine)) {
         return Ok(());
     }
     let all = of(tx, mochi.profile.id)?;
-    if routine.builtin.is_some() && all.iter().any(|other| other.builtin == routine.builtin) {
+    if before.is_none() && routine.builtin.is_some() && all.iter().any(|other| other.builtin == routine.builtin) {
         refuse!("routine: {} already has a morning brief", mochi.name());
     }
     let held = all.iter().filter(|routine| !is_spent(routine)).count();

@@ -39,7 +39,7 @@ pub use clock::{rest, stand};
 pub use compact::{MARGIN, due as compact_if_full, in_words};
 pub use copies::{Copies, close as close_copies};
 pub use ends::{Again, End};
-pub use left::{Saved, can_come_back, moves, session as session_of, take_over as sessions_left};
+pub use left::{Saved, begin_anew, can_come_back, moves, session as session_of, take_over as sessions_left};
 pub use limited::{forget_limits, freed, moved};
 pub use live::chosen;
 pub use now::{

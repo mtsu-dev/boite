@@ -150,7 +150,7 @@ fn again(tx: &Tx, id: &str, asked: &HashSet<String>) -> Result<Option<Time>> {
     }
     let news = far::news::again(tx, tx.now, id)?;
     let contacts = [contacts::again(tx, id, asked)?, machines::again(tx, tx.app, id)?];
-    Ok([mail::again(tx, id, asked)?, news].into_iter().chain(contacts).flatten().min())
+    Ok([mail::again(tx, id, asked)?, news, moves::again(tx, id)?].into_iter().chain(contacts).flatten().min())
 }
 
 /// Adds what another machine knows. Gives the list as it is then, or none if it takes this machine out.
@@ -172,9 +172,9 @@ pub fn absorb(tx: &mut Tx, from: &str, theirs: &Roster) -> Result<Option<Roster>
     }
     if merged == *theirs {
         let (from, has) = (from.to_string(), Some(merged.clone()));
-        // What else waits for it still does.
+        // It is there, so what else waits for it goes now.
         match again(tx, &from, &HashSet::new())? {
-            Some(now) => timers::set(tx, &Timer::Visit(from.clone()), now)?,
+            Some(_) => timers::set(tx, &Timer::Visit(from.clone()), tx.now)?,
             None => timers::unset(tx, &Timer::Visit(from.clone()))?,
         }
         tx.then(move |app| {

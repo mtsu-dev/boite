@@ -99,8 +99,9 @@ pub fn so_far(db: &Tx, thread: ThreadId, after: Option<Since>, seq: i64) -> Resu
     let known = known.unwrap_or(i64::MIN);
     let (mut entries, mut handover) = (vec![], Handover::default());
     let (mut room, mut at) = (WHOLE, seq);
-    let summed = if after.is_none() { summed(db, thread, seq)? } else { None };
-    let since = summed.as_ref().map_or(known, |(at, _)| *at);
+    let began = began(db, thread, seq)?;
+    let summed = if after.is_none() { summed(db, thread, seq)?.filter(|(at, _)| *at > began) } else { None };
+    let since = summed.as_ref().map_or(known, |(at, _)| *at).max(began);
     while room > 0 {
         // What a person added that waits for the agent is told by itself.
         let before = "SELECT max(seq) FROM messages WHERE thread = ?1 AND seq < ?2 AND seq > ?3 AND NOT EXISTS
@@ -153,6 +154,13 @@ fn left_out(db: &Db, thread: ThreadId, between: (i64, i64), count: usize) -> Res
          detail one holds, with boite threads read {thread} --entry <id>. The last ones, oldest first: {}]",
         named.collect::<Result<Vec<_>>>()?.join(", ")
     ))
+}
+
+/// The message where the agent of a mochi began anew, or one before them all: nobody tells it what was said until then.
+fn began(db: &Db, thread: ThreadId, before: i64) -> Result<i64> {
+    let sql = "SELECT max(messages.seq) FROM messages JOIN parts ON message = messages.seq
+                WHERE thread = ?1 AND messages.seq < ?2 AND head -> 'newConversation' IS NOT NULL";
+    Ok(db.one::<Option<i64>>(sql, (thread, before))?.flatten().unwrap_or(i64::MIN))
 }
 
 /// The last summary that an agent wrote in the place of what was said, and its message.

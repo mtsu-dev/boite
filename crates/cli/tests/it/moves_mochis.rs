@@ -1,6 +1,7 @@
 //! A mochi that goes from one machine of a group to another, and comes back: all of it, and once.
 
 use crate::{
+    core::{Core, soon},
     group::join,
     mochis::{born, routine, snapshot},
     moves::Machine,
@@ -212,6 +213,24 @@ async fn a_mochi_at_work_goes_once_it_rests() {
     assert!(mailboxes.is_empty(), "its person agrees anew there: {mailboxes:?}");
     let told = told(&mut far, moved["thread"]["threadId"].as_str().unwrap().parse().unwrap()).await;
     assert!(told.contains("1 mailbox and 1 decision card") && told.contains("Set up again here"), "{told}");
+}
+
+/// The machine it is to go to is off once it rests: it says so once, and goes as soon as that one is back.
+#[tokio::test]
+async fn a_mochi_waits_for_a_machine_that_is_off() {
+    let (mut near, Machine { folder, core, id: there, .. }, id, thread) = pair(false, false).await.unwrap();
+    core.stop().await;
+    near.core.ask::<moves::QueueMochi>(json!({ "agentId": id, "machine": there })).await;
+    soon("it says so", async || near.core.last_words(thread).await.starts_with("Not moved yet: ")).await;
+    let status = snapshot(&near.core).await.status;
+    assert_eq!(status.iter().find_map(|it| it.leaving.clone()).unwrap().machine, there, "it still goes");
+
+    let far = Core::start(&folder).await;
+    assert_eq!(near.settled(thread).await["status"], "moved");
+    assert!(!has(&near, id).await && snapshot(&far).await.profiles.iter().any(|profile| profile.id == id));
+    let said = near.core.messages(thread).await;
+    assert_eq!(said.iter().filter(|said| json!(said.parts).to_string().contains("Not moved yet")).count(), 1);
+    far.stop().await;
 }
 
 /// What was being asked when a core ended can be asked of it again, and the interface knows that by a word.
