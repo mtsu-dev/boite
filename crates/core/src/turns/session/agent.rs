@@ -84,7 +84,7 @@ impl Agent {
                 retell(tx, thread, first)?;
             }
             let wanted = wanted(app, tx, thread)?;
-            let begun = match warm.take_if(|warm| warm.serves(&wanted)) {
+            let mut begun = match warm.take_if(|warm| warm.serves(app, &wanted)) {
                 Some(warm) => warm.begun,
                 None => Begun::new(app, tx, thread, &wanted)?,
             };
@@ -92,7 +92,9 @@ impl Agent {
             let (about, next) = (tx.get(thread)?, active(tx, thread)?.into_iter().next());
             let generation = left::session(tx, &about, next.as_ref())?.generation;
             let mut run = Run::new(&about, generation, begun.id, token, (protocol, session, &env), begun.codec.save());
-            (run.written, run.unsure) = (begun.told.len() as u64, begun.told.clone());
+            (run.written, run.unsure, run.read) = (begun.told.len() as u64, begun.told.clone(), begun.read);
+            // It will not say again what it said before it had a conversation.
+            take(&mut begun.out.events).into_iter().try_for_each(|event| run.apply(tx, event))?;
             // The journal knows the process before there is one, so no core can lose sight of it.
             tx.put(&run)?;
             Ok(Some((run, begun)))
@@ -103,7 +105,7 @@ impl Agent {
         let Some((run, begun)) = started? else { return Ok(None) };
         let child = begun.child.unwrap_or_else(|spec| app.host.spawn(run.child, spec));
         let mut agent = Self::new(app, run, child, Err(begun.program), begun.codec);
-        agent.unread = begun.said;
+        (agent.unread, agent.line) = (begun.said, begun.line);
         agent.commit(|_, _, _| Ok(begun.out))?;
         Ok(Some(agent))
     }

@@ -1,7 +1,7 @@
 //! An agent that starts while the first message for it is still being written, so that it is there to read it.
 //!
-//! It is told nothing but what every agent is told as it begins, and no conversation has it yet: a core that is cut off
-//! leaves it to the next one, which ends it.
+//! It is told nothing but what every agent is told as it begins, and [answered](Begun::hear) until it only waits for a
+//! prompt. No conversation has it yet: a core that is cut off leaves it to the next one, which ends it.
 
 use super::{agent::token_of, outfit};
 use crate::{
@@ -15,9 +15,16 @@ use crate::{
 };
 use agents::{Codec, Env, Out, Protocol, Session, TOKEN};
 use api::{ThreadId, threads::Thread};
+use bytes::BytesMut;
 use host::{Child, ChildId, Host, Output, Spec};
-use std::{mem::take, time::Duration};
-use tokio::time::timeout;
+use std::{
+    future::poll_fn,
+    mem::take,
+    pin::pin,
+    task::{Context, Poll},
+    time::Duration,
+};
+use tokio::{task::AbortHandle, time::timeout};
 
 /// How long one that nobody needs has to end by itself.
 const GRACE: Duration = Duration::from_millis(500);
@@ -35,9 +42,14 @@ pub struct Begun {
     /// Its program, and all it is started with.
     pub program: (String, String),
     pub codec: Box<dyn Codec>,
+    /// What came of it that only a conversation can have, and what it is not told yet.
     pub out: Out,
-    /// What it was told already, and what it said since.
+    /// What it was told already.
     pub told: String,
+    /// How much of what it wrote the codec had, and the line it is in the middle of.
+    pub read: u64,
+    pub line: BytesMut,
+    /// The rest that it said: that it started, its complaints, its end.
     pub said: Vec<Output>,
 }
 
@@ -57,14 +69,51 @@ impl Begun {
         };
         let line = [std::slice::from_ref(&spec.program), &spec.args].concat().join(" ");
         let program = (spec.program.clone(), line);
-        Ok(Self { id, child: Err(spec), program, codec, out, told: String::new(), said: vec![] })
+        Ok(Self {
+            id,
+            child: Err(spec),
+            program,
+            codec,
+            out,
+            told: String::new(),
+            read: 0,
+            line: BytesMut::new(),
+            said: vec![],
+        })
     }
 
-    /// Whether its process is still there. What it said until now is kept for who reads it.
-    fn lives(&mut self) -> bool {
-        let Ok(child) = &mut self.child else { return false };
-        self.said.extend(std::iter::from_fn(|| child.try_next()));
-        !self.said.iter().any(is_over)
+    /// Has the codec read what it says and answer it, as it would in a conversation: its session is open before the
+    /// first prompt is there.
+    fn hear(&mut self, app: &App, said: Output) {
+        let Output::Wrote { bytes, .. } = said else { return self.said.push(said) };
+        self.line.extend_from_slice(&bytes);
+        let Some(end) = self.line.iter().rposition(|byte| *byte == b'\n') else { return };
+        let lines = self.line.split_to(end + 1).freeze();
+        for line in lines.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+            self.codec.line(&app.secrets.known.over(&String::from_utf8_lossy(line)), &mut self.out);
+        }
+        self.read += lines.len() as u64;
+        self.tell(app);
+    }
+
+    fn tell(&mut self, app: &App) {
+        let words = take(&mut self.out.stdin);
+        if let Ok(child) = &mut self.child
+            && !words.is_empty()
+        {
+            child.write(words.replace(TOKEN, &token_of(app, self.id)));
+            self.told += &words;
+        }
+    }
+
+    /// Whether its process is still there.
+    fn lives(&mut self, app: &App) -> bool {
+        while let Ok(child) = &mut self.child
+            && let Some(said) = child.try_next()
+        {
+            self.hear(app, said);
+        }
+        self.child.is_ok() && !self.said.iter().any(is_over)
     }
 
     fn pid(&self) -> Option<u32> {
@@ -75,19 +124,51 @@ impl Begun {
 pub struct Warm {
     wanted: Wanted,
     pub begun: Begun,
+    _ear: Ear,
+}
+
+/// Who listens to it until a conversation does.
+struct Ear(AbortHandle);
+
+impl Drop for Ear {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+impl Ear {
+    fn new(app: &'static App, thread: ThreadId) -> Self {
+        let hear = move |cx: &mut Context| {
+            let mut warm = app.warm.lock();
+            // Somebody has it now.
+            let Some(Warm { begun, .. }) = warm.get_mut(&thread) else { return Poll::Ready(()) };
+            loop {
+                let Ok(child) = &mut begun.child else { return Poll::Ready(()) };
+                let Poll::Ready(said) = pin!(child.next()).poll(cx) else { return Poll::Pending };
+                let is_over = is_over(&said);
+                begun.hear(app, said);
+                if is_over {
+                    return Poll::Ready(());
+                }
+            }
+        };
+        Self(tokio::spawn(poll_fn(hear)).abort_handle())
+    }
 }
 
 impl Warm {
     /// Whether it is what a prompt wants its agent to be.
-    pub fn serves(&mut self, wanted: &Wanted) -> bool {
-        self.wanted == *wanted && self.begun.lives()
+    pub fn serves(&mut self, app: &App, wanted: &Wanted) -> bool {
+        self.wanted == *wanted && self.begun.lives(app)
     }
 
     /// Ends one that nobody needs.
     pub async fn discard(self) {
         let Ok(mut child) = self.begun.child else { return };
-        child.kill(GRACE);
-        let _ = timeout(END, async { while !is_over(&child.next().await) {} }).await;
+        if !self.begun.said.iter().any(is_over) {
+            child.kill(GRACE);
+            let _ = timeout(END, async { while !is_over(&child.next().await) {} }).await;
+        }
         child.forget();
     }
 }
@@ -112,12 +193,11 @@ pub fn start(app: &'static App, thread: &Thread) -> Result<()> {
     })?;
     let Some((mut begun, wanted)) = begun else { return Ok(()) };
     if let Err(spec) = begun.child {
-        let mut child = app.host.spawn(begun.id, spec);
-        begun.told = take(&mut begun.out.stdin);
-        child.write(begun.told.replace(TOKEN, &token_of(app, begun.id)));
-        begun.child = Ok(child);
+        begun.child = Ok(app.host.spawn(begun.id, spec));
+        begun.tell(app);
     }
-    app.warm.lock().insert(thread.id, Warm { wanted, begun });
+    let mut warm = app.warm.lock();
+    warm.insert(thread.id, Warm { wanted, begun, _ear: Ear::new(app, thread.id) });
     Ok(())
 }
 
@@ -128,7 +208,7 @@ pub fn take_one(app: &App, thread: ThreadId) -> Option<Warm> {
 /// Writes down the process of one for somebody who asks what runs: until a conversation has it, nobody listens to it.
 pub fn note(app: &'static App, thread: ThreadId) -> Result<()> {
     let known = app.warm.lock().get_mut(&thread).and_then(|Warm { begun, .. }| {
-        begun.lives();
+        begun.lives(app);
         Some((begun.pid()?, begun.program.clone()))
     });
     let Some((pid, (program, line))) = known else { return Ok(()) };
