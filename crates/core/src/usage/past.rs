@@ -9,7 +9,7 @@ use api::{
     ProjectId, ThreadId, Time,
     usage::{HistoryParams, Past, Project, Row, Spender},
 };
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// How many conversations each ranking has.
 const RANKED: usize = 10;
@@ -32,7 +32,7 @@ impl Spending<'_> {
         let Counted { models, days, places } = self.counted(&edges, is_asked)?;
 
         let wanted = provider_id.as_deref();
-        let mut by_project = HashMap::<Option<ProjectId>, Total>::new();
+        let mut by_project = BTreeMap::<Option<ProjectId>, Total>::new();
         let mut incognito = Total::default();
         let mut spenders = vec![];
         for place in &places {
