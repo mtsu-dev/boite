@@ -74,6 +74,8 @@ methods! {
     GetShape = "threads.agentShape" (ThreadParams) -> AgentShape, OWNER;
     Subscribe = "threads.subscribe" (SubscribeParams) -> Done, DEVICE;
     Unsubscribe = "threads.unsubscribe" (ThreadParams) -> Done, DEVICE;
+    /// What its agent read of other people is fine: it goes on, with all the tools it had.
+    TrustContactHistory = "threads.trustContactHistory" (ThreadParams) -> Done, OWNER;
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

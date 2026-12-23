@@ -10,7 +10,7 @@
 //! The first two are quick by contract, for the other requests of the client wait behind them.
 
 use crate::{
-    App,
+    App, contacts,
     error::{Error, Result, log, misread, refuse},
     hub::{ClientId, Frame, To},
     mochis, plugins, policy,
@@ -277,7 +277,10 @@ impl App {
             let which = asked.map_or_else(|| "undefined".into(), |id| id.to_string());
             refuse!({ "method": method, "threadId": asked }, "{method} is for thread {own}, not thread {which}");
         }
-        self.read(|view| mochis::refuse_call(view, own, method))
+        self.read(|view| {
+            mochis::refuse_call(view, own, method)?;
+            contacts::refuse_tool(view, own, method)
+        })
     }
 
     /// Answers one request of a client.

@@ -6,7 +6,7 @@
 use super::{family, new::created, row, shown};
 use crate::{
     artifacts::previews,
-    asks, attachments, browser, checkpoints, council, desktop,
+    asks, attachments, browser, checkpoints, contacts, council, desktop,
     error::{Error, Result, refuse},
     goals, incognito, letters, messages, moves, plugins, secrets,
     settings::settings,
@@ -74,6 +74,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     if archived {
         for id in all {
             far::retire(tx, id)?;
+            contacts::left(tx, id)?;
             goals::pause(tx, id)?;
             workflows::stop(tx, id, "The thread was archived.")?;
             council::stop_round(tx, id, "The thread that started it was archived.")?;
@@ -202,6 +203,7 @@ pub(super) fn leave(tx: &mut Tx, thread: &Thread, why: &str) -> Result<Thread> {
     close_all(tx, id)?;
     let thread = tx.get(id)?;
     far::removed(tx, id)?;
+    contacts::left(tx, id)?;
     Ok(thread)
 }
 

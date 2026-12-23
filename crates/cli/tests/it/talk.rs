@@ -105,7 +105,7 @@ async fn an_agent_starts_a_conversation_and_has_its_first_answer() {
     holds(&words(&first.parts), &["This thread was started by the agent of thread \"", "not typed by the user."]);
     let answer = letters(&core, from).await;
     assert_eq!(answer.len(), 1);
-    assert_eq!((answer[0].letter.from.thread_id, answer[0].letter.origin), (made, Origin::Agent));
+    assert_eq!((&answer[0].letter.from.thread_id, answer[0].letter.origin), (&made.into(), Origin::Agent));
     let refusal = "a thread an agent started cannot start another until the user writes in it; ask the agent of";
     holds(&answer[0].letter.text, &["Helper: done\n", refusal]);
 

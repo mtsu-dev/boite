@@ -11,7 +11,7 @@ import { connect, type CoreClient } from '../../packages/core/src/client.ts';
 import * as drivers from '../../packages/core/src/drivers/index.ts';
 import * as real from '../../packages/core/test/harness.ts';
 import type { TestCore, TestCoreOptions } from '../../packages/core/test/harness.ts';
-import { Inside, coreOf, shownInPart, type Far } from './tests-answers.ts';
+import { Inside, TAILNET, coreOf, invite, shownInPart, type Far } from './tests-answers.ts';
 import { asPlayed, askGmail, playGmail } from './tests-gmail.ts';
 import { isPlayed, kept, play, setDriver } from './tests-driver.ts';
 import { askNow } from './tests-socket.ts';
@@ -89,12 +89,15 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
   });
   if (options.mail?.gmailUrl !== undefined) playGmail(options.mail.gmailUrl, web.url.origin);
   const log = join(dataDir, 'core.log');
+  const tailscale = join(dataDir, 'tailscale');
+  writeFileSync(tailscale, `#!/bin/sh\nexec cat '${join(dataDir, TAILNET)}'\n`, { mode: 0o755 });
   const began = { ...process.env };
   lend(began);
   const program = Bun.spawn([PROGRAM, 'core', '--port', String(options.port ?? 0)], {
     env: {
       ...process.env,
       ...(forget === undefined ? {} : { BOITE_ECHO: undefined }),
+      BOITE_TAILSCALE_CLI: tailscale,
       BOITE_WEB: `127.0.0.1:${web.port}`,
       BOITE_POLICY_FILE: options.policyFile ?? join(dataDir, 'no-policy.json'),
       BOITE_HOST_ALONE: '10',
@@ -116,9 +119,11 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
     clients.push(client);
     const asked = client.call.bind(client);
     const call = (async (method: RpcMethodName, params: never) => asPlayed(await asked(method, params))) as typeof client.call;
+    const plain = { ...client, call } as CoreClient;
+    const inviting = ((method, params) => method === 'contacts.invite' ? invite(far, plain, params as never) : call(method, params)) as typeof client.call;
     client.call = (async (method: RpcMethodName, params: never) => {
       lend(began);
-      const result = await call(method, params);
+      const result = await inviting(method, params);
       if (forget === undefined) return result;
       // The TypeScript core has asked the driver when it answers, this one starts the agent meanwhile.
       const thread = method === 'delegation.spawn' ? (result as RpcMethods['delegation.spawn']['result']).thread.id

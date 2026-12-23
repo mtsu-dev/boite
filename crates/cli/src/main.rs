@@ -5,6 +5,7 @@ mod ask;
 mod boite;
 mod browser;
 mod commands;
+mod contacts;
 mod core;
 mod council;
 mod delegate;

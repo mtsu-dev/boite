@@ -31,7 +31,7 @@ pub use tickets::enter;
 pub use visits::{call, has_answered, visit};
 
 use crate::{
-    App, Caller, devices,
+    App, Caller, contacts, devices,
     error::{Error, Result, log, refuse},
     router::{Ctx, Routes},
     server,
@@ -192,7 +192,11 @@ fn change(tx: &mut Tx, change: impl FnOnce(&Tx, &mut Roster, u64) -> Result<()>)
 /// Writes the list down. Whoever it does not let in any more goes, and every other machine is to hear of it.
 fn keep(tx: &mut Tx, roster: Option<&Roster>) -> Result<()> {
     let app = tx.app;
+    let face = contacts::face(tx)?;
     tx.put_document(DOCUMENT, &roster)?;
+    if contacts::face(tx)? != face {
+        contacts::tell_all(tx)?;
+    }
     clients::settle(tx, roster)?;
     mail::settle(tx)?;
     far::settle(tx)?;
