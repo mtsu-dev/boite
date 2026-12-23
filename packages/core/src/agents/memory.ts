@@ -130,7 +130,7 @@ function memoryRetryPrompt(agent: Pick<AgentProfile, 'name'>, rewrite: string, n
   ].join('\n\n');
 }
 
-/** The answer written before t, the last of its conversation then: pictures and artifacts published alone are left out. */
+/** The answer written before `at`, the last of its conversation then: pictures and artifacts published alone are left out. */
 export function replyBefore(db: Database, threadId: string, at: number): { parts: string; created_at: number } | null {
   return db.query(`SELECT parts, created_at FROM messages
       WHERE thread_id = ? AND role = 'assistant' AND created_at < ?
