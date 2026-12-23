@@ -6,7 +6,7 @@ use crate::{
     ask,
     boite::{Boite, Said},
     browser, council, delegate, design, desktop, logs, mochi, place, projects, pulls, report, resident, secrets,
-    settings, show, talk, threads, todos, view, window, workflow,
+    settings, show, talk, threads, todos, transcripts, view, window, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{ThreadId, agent::env as names};
@@ -179,6 +179,10 @@ const COMMANDS: &[Command] = commands! {
     "incidents resolve" "<n> --why <text>" ["--why" "--project"] report::resolve, "it is over: what was done or found";
     "incidents reopen" "<n> --why <text>" ["--why" "--project"] report::reopen, "it is not over: why";
     "incidents note" "<n> --why <text>" ["--why" "--project"] report::note, "add a note";
+    "transcripts" "[list] [--query <words>] [--limit <n>]" ["--query" "--limit"] transcripts::list, "the old conversations that were packed, the last to move first";
+    "transcripts failures" "[conversation] [--query <words>] [--limit <n>]" ["--query" "--limit"] transcripts::failures, "what went wrong in them: failed tools, turns and requests, with the line to read from";
+    "transcripts read" "<conversation> [--session <id>] [--after <line>] [--kinds <a,b>] [--query <words>] [--limit <n>]"
+        ["--session" "--after" "--kinds" "--query" "--limit"] transcripts::read, "their records, one JSON a line, each with its number";
     "mochi memory" "[--domain <notebook>]" ["--domain"] mochi::memory, "your memory and the names of your notebooks, or one of them";
     "mochi remember" "<fact> [--domain <notebook>] [--about <subject>] [--section <title>] [--replace <start of a line>]"
         ["--domain" "--about" "--section" "--replace"] mochi::remember, "note a fact in your memory, or in a notebook";

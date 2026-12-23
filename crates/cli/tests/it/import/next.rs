@@ -143,7 +143,8 @@ async fn what_was_under_way_goes_on() {
     assert_eq!((resumed[0].id, resumed[1].status), (was, TurnStatus::Done));
     let looped = until(&core, again, "the loop goes on", done(2)).await;
     assert_eq!(looped[1].status, TurnStatus::Done);
-    assert!(core.last_words(again).await.ends_with("once more\n"));
+    let said = core.last_words(again).await;
+    assert!(said.trim_end().ends_with("once more"), "{said:?}");
     let [turn] = &turns(&core, stopped).await[..] else { panic!("nobody asked for more") };
     assert_eq!((turn.id, turn.status), (over, TurnStatus::Stopped));
 
@@ -280,6 +281,37 @@ async fn a_start_that_is_cut_goes_on_with_what_is_left() {
     assert_eq!(words_of(&core.messages(new).await[0].parts), "said meanwhile");
     core.stop().await;
     assert!(fs::read(folder.data().join("journal.db")).unwrap() == old);
+}
+
+/// Only where `TMPDIR` is a small disk, like a `tmpfs` of 400 MB: nobody's own disk is filled for this.
+#[tokio::test]
+async fn a_full_disk_makes_the_words_wait() {
+    let folder = Folder::new();
+    let free = || host::room(folder.path()).unwrap();
+    if free() > 1 << 30 {
+        return;
+    }
+    let full = folder.path().join("full");
+    let fill = || fs::write(&full, vec![0; usize::try_from(free()).unwrap() - (100 << 20)]).unwrap();
+    let before = Before::in_place(&folder);
+    let threads = long(&before, 40, 60);
+    before.left();
+    fill();
+    assert!(refused(&folder).await.contains("The disk is full"), "the Boite before it can still go on");
+    fs::remove_file(&full).unwrap();
+    Core::start(&folder).await.crash().await;
+    assert!(to_come(&folder) > 0);
+
+    fill();
+    let core = Core::start(&folder).await;
+    assert_eq!(core.threads().await.len(), threads.len(), "with the list, it serves");
+    let last = *threads.last().unwrap();
+    let said = core.refused::<api::messages::List>(json!({ "threadId": last })).await.message;
+    assert!(said.contains("The disk is full"), "{said}");
+    fs::remove_file(&full).unwrap();
+    is_whole(&core, last, threads.len() - 1, 60).await;
+    all_here(&folder).await;
+    core.stop().await;
 }
 
 #[tokio::test]
