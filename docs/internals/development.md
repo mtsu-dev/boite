@@ -553,8 +553,7 @@ It moves running, queued and background work to a collapsed section above Done
 in Recent and behind each project's working counter in Projects. Turning it
 off keeps those conversations in the main list in both views.
 Pins, unsent drafts, failures and requests for
-the user's answer remain visible. Phone search temporarily shows matching
-working conversations in the main list. Keyboard thread shortcuts follow the
+the user's answer remain visible. Keyboard thread shortcuts follow the
 expanded rows in their displayed order. Merged-PR archiving feeds Done through
 the core check below; its PR link, `#428 merged`, appears under the completed title
 and opens the pull request. A done or archived row reads like a thread row
@@ -598,8 +597,7 @@ session; the next launch starts from the table again.
 Group inactive projects, in settings and the Display options panel, can be disabled
 to keep every project but the Working ones as open cards, in their normal order. Both grouping preferences persist on
 the device. Expansion follows the owning project between desktop and phone for
-the current session. Phone search exposes matching
-working conversations even when their counter is closed.
+the current session.
 Recent project order uses the latest user message among live conversations,
 including imported history. Removing or moving the newest conversation lowers
 the project; empty projects follow those with conversations. A selected project

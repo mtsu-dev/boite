@@ -32,8 +32,6 @@ export const strings = {
     budgetRemaining: 'Monthly budget remaining',
     budgetCompact: 'Monthly budget',
     creditCompact: 'Credits',
-    windowWeeklyCompact: 'Week',
-    windowMonthlyCompact: 'Month',
     creditRemaining: 'Credits remaining',
     creditBalance: '{count} credits',
     /** Under a Douane window: the share of the account's limit no call through Douane explains. */
@@ -52,13 +50,13 @@ export const strings = {
     heading: 'Provider quotas',
     intro: 'Subscription limits reported by your providers. Separate from tokens used in Boite.',
     remaining: '{percent}% left',
-    /** After the large figure of a card's primary window, in a smaller type: the same reading as `remaining`. */
-    remainingUnit: '% left',
     resets: 'Resets {time}',
     /** The limit windows the core names in English: `5 hours`, `Weekly`, `Monthly`, `Credits`, alone or on one side of ` · `. */
     windowHours: '{hours} hours',
     /** The same window before the word limit: `5-hour limit`. */
     limitHours: '{hours}-hour',
+    limitWeekly: 'weekly',
+    limitMonthly: 'monthly',
     windowWeekly: 'Weekly',
     windowMonthly: 'Monthly',
     windowCredits: 'Credits',

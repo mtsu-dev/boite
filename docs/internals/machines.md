@@ -349,8 +349,9 @@ marks it; the copy itself never does.
 
 Every settings page that belongs to one machine (General, Keyboard, Voice,
 Providers, Plugins, Brain, Limits, System, Diagnostics and Experiments) has
-a machine picker above it once this window has more than one
-machine to pick. Picking another machine shows and
+a machine picker in its header, inside the phrase that says what the page
+changes (`scopeWords`, `lib/page-scope.svelte.ts`), once this window has more than one
+machine to pick, on a phone as on a desktop. Picking another machine shows and
 changes that machine's settings without moving the window or its open
 conversation; Plugins opens on this PC, the others on the window's machine.
 On a machine that follows the settings machine, a note under the picker says
@@ -448,8 +449,7 @@ project down, including on a phone. Switching back to recent activity keeps
 the saved custom arrangement. The view and custom order belong to this device.
 So do folded projects: a click on a project's header, or on a phone a tap on
 its tile and name, folds it in both layouts, which share one fold. Folded, it
-keeps the summary mark of its conversations beside its name, and a search on a
-phone still lists the matches it holds. It stays folded after a restart, kept
+keeps the summary mark of its conversations beside its name. It stays folded after a restart, kept
 per core in localStorage (`boite.foldedProjects.v1`); storage that is full or
 refused keeps the folds for the session only. They are read each time a
 machine's connection becomes ready, including a machine whose first attempt
@@ -462,10 +462,10 @@ then create a draft in that project. An archived or removed selection falls
 back to All projects. Inside projects and in Recent, pinned threads come
 first, followed by threads needing attention and then recent user messages.
 
-All machines can be narrowed to one machine from the machine button at the
-foot of the thread list, or from the display menu over it. The
-search icon over the list opens the command palette, also available with
-Ctrl+K, without a permanent search field.
+All machines can be narrowed to one machine from the display menu over the
+thread list, and on a desktop from the machine button at its foot too. The
+search icon over the list opens the command palette in both, also available
+with Ctrl+K, without a permanent search field.
 It matches thread titles, project names and machine names across connected
 hosts. The draft's project picker also includes every connected host.
 
@@ -476,8 +476,9 @@ accessible label. Every card shows
 the provider's logo before the title; its tooltip names the provider and the
 model. A second row appears only for the project or an associated PR, shown as
 a green underlined number. A card that has that row also names the thread's
-worktree branch there; a branch alone does not add the row. The phone list
-always has a second line and appends the branch to it. Connecting another machine leaves cards without project or PR metadata
+worktree branch there; a branch alone does not add the row. A phone's rows
+draw the same line (`ThreadRowMeta.svelte`) and write the machine's name after
+its icon, since a finger has no tooltip. Connecting another machine leaves cards without project or PR metadata
 at their single-machine height. No placeholder appears when there is no PR. PR
 metadata comes from the execution machine's `gh`, using the branch
 associated with the thread. A shared checkout's current branch alone does not

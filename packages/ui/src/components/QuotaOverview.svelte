@@ -25,8 +25,6 @@
   });
   let ordered = $derived(reorder.sort(rows));
   const left = (used: number) => fill(strings.quotas.remaining, { percent: tenth(remainingPercent(used)) });
-  const miniName = (label: string) => label.includes(' · ') ? label.split(' · ').slice(1).join(' · ') :
-    label === 'Weekly' ? strings.quotas.windowWeeklyCompact : label === 'Monthly' ? strings.quotas.windowMonthlyCompact : quotaWindowName(label);
   /** Below 5 points, the account's own rounding and Douane's lag explain the gap: no line. */
   const OUTSIDE_SHOWN = 5;
   const outside = (limit: Limit) => (limit.outsidePercent ?? 0) >= OUTSIDE_SHOWN;
@@ -79,13 +77,8 @@
                 {#if percent !== null}<span class="track" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-busy={loading && !completed.includes(row.accountId)} aria-label={strings.quotas.budgetRemaining}><span class="fill" style:width="{percent}%"></span></span>{/if}
               </span>
             {:else if windows.length && expanded !== row.accountId}
-              <span class="meters" class:stale>
-                {#each windows as limit, index (limit.id)}
-                  <span class="mini-window" class:lead={index === 0 && windows.length > 1} title={`${quotaWindowName(limit.label)}: ${left(limit.usedPercent)}`}>
-                    <span class="mini-label ui-label">{miniName(limit.label)}</span>
-                    <span class="track" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={remainingPercent(limit.usedPercent)} aria-busy={loading && !completed.includes(row.accountId)} data-tone={quotaTone(limit.usedPercent)} aria-label={`${name} ${quotaWindowName(limit.label)}: ${left(limit.usedPercent)}`}><span class="fill" style:width="{remainingPercent(limit.usedPercent)}%"></span></span>
-                  </span>
-                {/each}
+              <span class="meters">
+                {#each windows as limit, index (limit.id)}<QuotaWindow {limit} owner={name} busy={loading && !completed.includes(row.accountId)} {stale} mini lead={index === 0 && windows.length > 1} />{/each}
               </span>
             {/if}
             {#if stale}<span class="caption">{strings.quotas.stale}</span>
@@ -137,16 +130,9 @@
   .dragging .summary { cursor: grabbing; }
   /* Two windows per line; a lone window uses the full row. */
   .meters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
-  .mini-window { min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2); align-items: center; }
-  .mini-window:only-child { grid-column: 1 / -1; }
-  .mini-label { width: 4.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 400; }
-  .meters.stale { opacity: 0.45; }
-  /* The window the headline reads. */
-  .mini-window.lead .mini-label { color: var(--color-foreground); font-weight: 500; }
+  .meters > :global(:only-child) { grid-column: 1 / -1; }
   .track { display: block; width: 100%; min-width: 0; height: 7px; border-radius: var(--radius-sm); overflow: hidden; background: var(--color-surface-3); filter: saturate(1); transition: filter var(--dur-3) var(--ease-out-quint); }
   .fill { display: block; height: 100%; background: var(--color-success); border-radius: var(--radius-sm); transition: width var(--dur-3) var(--ease-out-quint), background-color var(--dur-3) var(--ease-out-quint); }
-  .track[data-tone='low'] .fill { background: var(--color-caution); }
-  .track[data-tone='out'] { background: color-mix(in srgb, var(--color-danger) 35%, var(--color-surface-3)); }
   .caption { display: block; margin: 0; font-size: var(--text-xs); color: var(--color-muted-foreground); font-weight: 400; overflow-wrap: anywhere; }
   article > .caption { margin: 4px 4px 0 32px; }
   .reset { display: flex; align-items: center; gap: 5px; }

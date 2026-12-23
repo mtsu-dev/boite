@@ -68,8 +68,10 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
 
 Conversations lists the same projects as the desktop. To list by project or
 by recent activity, tap the filter button in its header and pick Projects or
-Recent under View, as in the desktop's Filter menu. Tap a row to open the
-chat. The gear opens [Settings](images/phone/menu.png).
+Recent under View, as in the desktop's Filter menu, which also filters by
+machine and shows or hides Done. The magnifying glass opens the search over
+every conversation, project and command, as on the desktop. Tap a row to open
+the chat. The gear opens [Settings](images/phone/menu.png).
 
 | Conversation list | Open conversation |
 | --- | --- |
@@ -80,13 +82,14 @@ chat. The gear opens [Settings](images/phone/menu.png).
   low. Activity's number counts what waits for you. New, in the conversation
   list's header, starts a conversation or adds a project.
 - Contacts, when it is on, is the button beside the gear in the list's
-  header. Its number counts unread messages; its arrow leads back to the list.
+  header. It opens the page that lists them and invites more. Its number counts
+  unread messages; its arrow leads back to the list.
 - Turned sideways, the phone keeps this layout.
 - In Activity, tap a request type to see just those requests. All brings
   back the full list.
 - At the top of Activity, Move to Done shows how many finished
-  conversations and failures it will clear. A search limits the action to
-  the results. Stopped turns, questions and permissions stay in the list.
+  conversations and failures it will clear. Stopped turns, questions and
+  permissions stay in the list.
   Mark news as read applies only to News from Boite.
 - In a conversation the New messages line marks the first unread reply.
   Scroll to the bottom to clear it.
@@ -97,8 +100,11 @@ chat. The gear opens [Settings](images/phone/menu.png).
   the send fails, you can retry with the same choices.
 - The gear at the end of each list's header opens Settings; Back, or the
   system's back gesture, returns to the list.
-- On a narrow phone, the status and time appear below the title. Tap the
-  branch icon on the right to show or hide the branch name.
+- A row reads as on the desktop: its status, or its time when it has none,
+  beside the title, which may take two lines, then its project, its machine
+  and its pull request, with the branch at the right. In Projects, a row with
+  none of them leaves the branch to the conversation's three dots, which copy
+  its name.
 - Slide a row left for Pin and Archive. In a conversation, tap the three dots
   to pin, rename, find, archive or delete; Search all there opens the search
   over every conversation and command. Tap Panels to open the side panel.
@@ -199,6 +205,5 @@ computer screen.
 - [Machines](machines.md): groups, several computers and switching.
 - [Server](server.md): a machine without the desktop app, or on Android.
 - [Mochis](mochis.md): the Mochis tab.
-- [Contacts](contacts.md): other owners' Boites, behind the Contacts button beside the gear or the
-  contacts section under the projects.
+- [Contacts](contacts.md): other owners' Boites, behind the Contacts button beside the gear.
 - See the technical reference on [phone](internals/phone.md), [Android app](internals/android-native.md).

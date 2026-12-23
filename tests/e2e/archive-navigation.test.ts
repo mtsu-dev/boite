@@ -39,7 +39,9 @@ test('the filter and settings search open the same archive and its rows open rea
     };
     await openPhoneArchive();
     expect(await page.text('[data-testid=mobile-settings-page-scope]')).toContain('Conversations archived on');
-    expect(await page.evaluate(`!!document.querySelector('[data-testid=mobile-settings-page-scope] [data-testid=settings-machine]')`)).toBe(true);
+    // The machine's pill is small, its press area a finger's 44 px: a tap 21.5 px above or below its centre still lands.
+    expect(await page.evaluate(`(() => { const pill = document.querySelector('[data-testid=mobile-settings-page-scope] [data-testid=settings-machine]'), r = pill.getBoundingClientRect();
+      return [-21.5, 0, 21.5].map(dy => pill.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2 + dy))); })()`)).toEqual([true, true, true]);
     const phoneRow = await page.evaluate<string>(`document.querySelector('[data-testid=archived-list] li').dataset.threadId`);
     await page.click('[data-testid=archived-list] [data-testid=archived-title]');
     await page.waitFor(`!document.querySelector('[data-testid=mobile-settings-header]') && document.querySelector('[data-testid=done-thread-notice]')`);

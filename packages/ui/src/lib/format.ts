@@ -137,7 +137,7 @@ export function quotaLimitName(label: string): string {
     const hours = /^(\d+(?:\.\d+)?) hours$/.exec(part)?.[1];
     if (hours !== undefined) return strings.quotas.limitHours.replace('{hours}', formatters().plain.format(Number(hours)));
     // A model or group name the core joins keeps its capitals; only a period reads as a word of the sentence.
-    return ['Weekly', 'Monthly', 'Credits'].includes(part) ? quotaPeriod(part).toLocaleLowerCase() : part;
+    return part === 'Weekly' ? strings.quotas.limitWeekly : part === 'Monthly' ? strings.quotas.limitMonthly : part === 'Credits' ? strings.quotas.windowCredits.toLocaleLowerCase() : part;
   }).join(' · ');
 }
 
