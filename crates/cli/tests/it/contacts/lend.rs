@@ -10,7 +10,8 @@ use crate::{
 use api::{
     Problem, ThreadId,
     questions::Asked,
-    shared::{CancelJob, Changed, Configure, GetJob, Host, HostOf, Jobs, Models, SendJob, StartJob, Threads},
+    shared::{CancelJob, Changed, Configure, GetJob, Host, HostOf, Jobs, Models, Revoke, SendJob, StartJob, Threads},
+    turns::Finished,
     workflows::{self, RunStatus},
 };
 use client::Client;
@@ -192,6 +193,29 @@ async fn a_machine_that_did_not_change_yet_is_lent() {
 async fn a_machine_is_lent_to_one_that_did_not_change_yet() {
     let Some(shipped) = Person::shipped("Bob").await else { return };
     is_lent(Person::new("Ada").await, shipped).await;
+}
+
+/// What became of a job, and that all of it ended, is heard by a machine that was off then.
+#[tokio::test]
+async fn a_machine_that_was_off_hears_what_became_of_it() {
+    let mut loan = Loan::new(Person::new("Ada").await, Person::new("Bob").await).await;
+    loan.lend(true).await;
+    let job = loan.start("door", "Paint the door [question]", json!({})).await.unwrap();
+    let asked = loan.ada.person.core.hear::<Asked>(|_| true).await.0;
+    let answered = async {
+        loan.ada.core().reply(&asked, "yes").await;
+        loan.ada.person.core.hear::<Finished>(|turn| turn.0.thread_id == asked.thread_id).await;
+    };
+    loan.bob.person = loan.bob.person.away(answered).await;
+    loan.bob.listens(&loan.id).await;
+    let done = loan.became(&job, "done").await;
+    assert_eq!((&done["worker"]["threadId"], &done["result"]["commit"]), (&json!(asked.thread_id), &json!(loan.base)));
+
+    let end = json!({ "sharedProjectId": loan.id, "requestId": "end" });
+    let ended = async { drop(loan.bob.core().ask::<AsItIs<Revoke>>(end).await) };
+    loan.ada.person = loan.ada.person.away(ended).await;
+    loan.ada.one("revoked").await;
+    assert_eq!(loan.here(&job).await["result"], done["result"]);
 }
 
 /// The worker commits what it made in its closed room, on a branch of its own.

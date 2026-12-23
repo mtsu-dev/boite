@@ -139,8 +139,8 @@ impl Work {
 
 /// The same task has the same name on both sides, however often it is asked for.
 fn identity(shared: &str, source: &ThreadRef, request: &str) -> Result<String> {
-    // The keys of a value are in their order, and so they are for the other side.
-    let what = json!([shared, source, request]);
+    let mut what = json!([shared, source, request]);
+    what.sort_all_objects();
     let digest = Sha256::digest(serde_json::to_vec(&what)?);
     Ok(format!("scj_{}", digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()))
 }

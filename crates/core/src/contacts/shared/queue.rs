@@ -137,7 +137,9 @@ pub fn once(
     make: impl FnOnce(&mut Tx) -> Result<String>,
 ) -> Result<String> {
     let request = words::text("requestId", request, 100, true)?;
-    let hash = Sha256::digest(serde_json::to_vec(what)?).to_vec();
+    let mut what = serde_json::to_value(what)?;
+    what.sort_all_objects();
+    let hash = Sha256::digest(serde_json::to_vec(&what)?).to_vec();
     let sql = "SELECT hash, answer FROM shared_receipts WHERE actor = ?1 AND request = ?2";
     let done = tx.all(sql, (actor, &request), |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get(1)?)))?;
     match done.into_iter().next() {

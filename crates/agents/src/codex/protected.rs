@@ -86,7 +86,7 @@ mod tests {
         let config = &thread["config"];
         assert_eq!(config["permissions"]["boite_protected_one"]["filesystem"], json!({ ":root": "deny" }));
         let known = config["mcp_servers"].as_object().unwrap();
-        assert_eq!(known.keys().collect::<Vec<_>>(), [SERVER, "mine"]);
+        assert_eq!(known.keys().collect::<Vec<_>>(), ["mine", SERVER]);
         assert_eq!((&known["mine"]["enabled"], &known[SERVER]["required"]), (&json!(false), &json!(true)));
 
         let mut launch = Launch::default();
