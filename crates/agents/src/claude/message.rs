@@ -3,7 +3,7 @@
 //! It comes twice: in pieces as the model writes it (`stream_event`), then whole, a block at a time (`assistant`). The
 //! pieces are what is shown, and the whole gives the input of the calls. A gateway may send the whole alone.
 
-use super::{Claude, failure::Refused};
+use super::{Claude, failure::Refused, stream::caches};
 use crate::{
     Event, Out,
     read::{list, string, words},
@@ -134,6 +134,7 @@ impl Claude {
         if let Some(input) = last["input_tokens"].as_u64() {
             self.message.is_measured = true;
             self.fills(input + read.into_iter().flatten().sum::<u64>(), out);
+            caches(usage, out);
         }
     }
 

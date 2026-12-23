@@ -1,85 +1,153 @@
 //! What a person changes of a conversation: its title, and what runs it.
 
-use super::{refuse_busy, row};
+use super::{Slash, row, selection};
 use crate::{
+    App,
     asks::always,
     context,
-    error::{Result, refuse},
+    error::{Error, Result},
     moves,
-    store::{Db, Tx},
+    providers::Provider,
+    store::{Db, Document, Tx},
     turns,
 };
 use api::{
     Json,
     accounts::Account,
-    threads::{AfterSwitch, Switch, SwitchParams, Thread, TitleSource, UpdateParams},
+    agent::Pick,
+    threads::{AfterSwitch, CommandsChanged, Switch, SwitchParams, Thread, TitleSource, TitleState, UpdateParams},
 };
+use serde_json::json;
+use tokio::runtime::Handle;
+
+/// Has the agent list its models when one is chosen that nobody could check. It holds the client that chooses, as its
+/// picker would, and so its changes stay in their order.
+pub(super) fn learn(app: &'static App, asked: &mut UpdateParams) -> Result<()> {
+    let own = || app.read(|view| Ok(view.get::<Thread>(asked.thread_id)?.account_id));
+    let account = asked.account_id.map_or_else(own, Ok)?;
+    let model = asked.model.as_ref().and_then(Option::as_deref);
+    Handle::current().block_on(selection::learn(app, account, model))
+}
 
 pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
-    let thread = tx.get::<Thread>(asked.thread_id)?;
-    moves::refuse_locked(&thread)?;
-    if asked.expected_selection_version.is_some_and(|seen| seen != thread.selection_version) {
-        refuse!("The account or the model of this conversation has just changed. Check them, then choose again.");
+    let before = tx.get::<Thread>(asked.thread_id)?;
+    moves::refuse_locked(&before)?;
+    if asked.expected_selection_version.is_some_and(|seen| seen != before.selection_version) {
+        let message = "The account or the model of this conversation has just changed. Check them, then choose again.";
+        return Err(Error::Because(message.into(), json!({ "threadId": before.id })));
     }
-    let account = asked.account_id.filter(|account| *account != thread.account_id);
-    let account = account.map(|account| tx.get::<Account>(account)).transpose()?;
-    let mut usual = None;
-    if let Some(account) = &account {
-        refuse_busy(tx, &thread)?;
-        let provider = tx.app.providers.get(&account.provider_id)?;
-        if let Some(context) = &thread.context_mode {
-            context::check(&provider, context)?;
-        }
-        usual = provider.default_model();
-        turns::review(tx, thread.id);
+    let mut thread = before.clone();
+    if let Some(title) = asked.title.as_ref().filter(|title| !title.is_empty()) {
+        thread.title.clone_from(title);
+        thread.title_source = TitleSource::User;
+        let version = thread.title_state.map_or(0, |state| state.version) + 1;
+        thread.title_state = Some(TitleState { version, needs_refinement: false });
     }
-    let (seen, mode) = (thread.selection_version, thread.permission_mode);
-    let thread = tx.edit(thread.id, |thread: &mut Thread| choose(thread, asked, account, usual))?;
-    if thread.permission_mode != mode {
+    thread.permission_mode = asked.permission_mode.unwrap_or(thread.permission_mode);
+    choose(tx, &mut thread, &asked)?;
+    let choices =
+        |of: &Thread| (of.account_id, of.model.clone(), of.effort.clone(), of.speed.clone(), of.permission_mode);
+    let has_moved = choices(&thread) != choices(&before);
+    if has_moved {
+        thread.selection_version += 1;
+    }
+    if thread.permission_mode != before.permission_mode {
         always::forget(tx, thread.id)?;
     }
-    if thread.selection_version != seen {
+    tx.put(&thread)?;
+    if has_moved {
         turns::moved(tx, &thread)?;
+        turns::chosen(tx, &before, &thread)?;
     }
     let thread = tx.get::<Thread>(thread.id)?;
     row(tx, &thread)
 }
 
-/// Makes the choices of a person those of the conversation. They have another number once one of them is what runs it.
-/// `usual` is the model of another agent's conversations that name none.
-fn choose(thread: &mut Thread, asked: UpdateParams, account: Option<Account>, usual: Option<String>) {
-    let selection =
-        |thread: &Thread| (thread.account_id, thread.model.clone(), thread.effort.clone(), thread.speed.clone());
-    let before = selection(thread);
-    if let Some(title) = asked.title {
-        thread.title = title;
-        thread.title_source = TitleSource::User;
+/// Makes the account, the model, the level and the speed that a person chose those of the conversation.
+fn choose(tx: &mut Tx, thread: &mut Thread, asked: &UpdateParams) -> Result<()> {
+    let picks = asked.model.is_some() || asked.effort.is_some() || asked.speed.is_some();
+    let account = match asked.account_id {
+        Some(account) => tx.get::<Account>(account)?,
+        None => match tx.find::<Account>(thread.account_id)? {
+            Some(account) => account,
+            None if picks => return refuse_accountless(tx, thread),
+            None => return Ok(()),
+        },
+    };
+    let is_other = account.id != thread.account_id;
+    if !picks && !is_other {
+        return Ok(());
     }
-    // Another account does not have what this one said: its first prompt is told.
-    if let Some(account) = account {
-        if account.provider_id != thread.provider_id {
-            (thread.model, thread.effort, thread.speed) = (usual, None, None);
-        }
-        (thread.account_id, thread.provider_id) = (account.id, account.provider_id);
-        turns::forget_session(thread);
+    let provider = tx.app.providers.get(&account.provider_id)?;
+    if is_other {
+        go_to(tx, thread, &account, &provider, asked.require_saved_session)?;
     }
-    thread.permission_mode = asked.permission_mode.unwrap_or(thread.permission_mode);
-    for (given, field) in
-        [(asked.model, &mut thread.model), (asked.effort, &mut thread.effort), (asked.speed, &mut thread.speed)]
+    let held = thread.clone();
+    let model = asked.model.clone().unwrap_or_else(|| thread.model.clone());
+    // Another model starts at its own level, and at the usual speed.
+    let same = model == thread.model && !is_other;
+    let own = |field: &Option<String>| field.clone().filter(|_| same);
+    let pick = Pick {
+        effort: asked.effort.clone().unwrap_or_else(|| own(&thread.effort)),
+        speed: asked.speed.clone().unwrap_or_else(|| own(&thread.speed)),
+        model,
+    };
+    let is_new = !same || pick.effort != thread.effort || pick.speed != thread.speed;
+    let pick = if is_new { selection::check(tx, &provider, account.id, pick, Some(&held))? } else { pick };
+    if pick.model != thread.model
+        && let Some(context) = &mut thread.context
     {
-        if let Some(given) = given {
-            *field = given;
-        }
+        // The window it was read in is that of the other model.
+        context.window = None;
     }
-    if before != selection(thread) {
-        thread.selection_version += 1;
+    (thread.model, thread.effort, thread.speed) = (pick.model, pick.effort, pick.speed);
+    Ok(())
+}
+
+/// Leaves the session of the conversation for one on another account.
+fn go_to(tx: &mut Tx, thread: &mut Thread, account: &Account, provider: &Provider, wants_saved: bool) -> Result<()> {
+    if wants_saved && !turns::can_come_back(tx, thread, account)? {
+        let message = "the saved session can no longer resume; review the account switch again";
+        let data = json!({ "field": "accountId", "expected": "an account with a resumable session" });
+        return Err(Error::Because(message.into(), data));
     }
+    provider.runnable()?;
+    if let Some(context) = &thread.context_mode {
+        context::check(provider, context)?;
+    }
+    let go_on = turns::moves(tx, thread, account)?;
+    // The next agent says which ones it has.
+    Slash::default().put(tx, thread.id)?;
+    tx.emit(&CommandsChanged { thread_id: thread.id, commands: vec![] });
+    turns::review(tx, thread.id);
+    if account.provider_id != thread.provider_id {
+        thread.model = provider.default_model();
+    }
+    (thread.account_id, thread.provider_id) = (account.id, account.provider_id.clone());
+    go_on(thread);
+    Ok(())
+}
+
+/// Nothing runs in a conversation whose account was removed, until a person chooses another in it.
+pub fn refuse_accountless(db: &Db, thread: &Thread) -> Result<()> {
+    if db.find::<Account>(thread.account_id)?.is_some() {
+        return Ok(());
+    }
+    let message = "accountId: The account of this conversation was removed. Choose another one in it first.";
+    let data = json!({
+        "threadId": thread.id, "accountId": thread.account_id, "field": "accountId", "expected": "an existing account",
+    });
+    Err(Error::Because(message.into(), data))
 }
 
 /// What a conversation keeps of its agent's memory with another account.
 pub(super) fn preview(db: &Db, asked: SwitchParams) -> Result<Switch> {
     let thread = db.get::<Thread>(asked.thread_id)?;
     let account = db.get::<Account>(asked.account_id)?;
-    let session = if thread.account_id == account.id { AfterSwitch::Unchanged } else { AfterSwitch::Fresh };
+    let session = match () {
+        () if thread.account_id == account.id => AfterSwitch::Unchanged,
+        () if turns::can_come_back(db, &thread, &account)? => AfterSwitch::Resume,
+        () => AfterSwitch::Fresh,
+    };
     Ok(Switch { session })
 }

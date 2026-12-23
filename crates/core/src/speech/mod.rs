@@ -46,6 +46,7 @@ use std::{
     path::Path,
     time::Duration,
 };
+use tokio::time::timeout;
 use zeroize::Zeroizing;
 
 const FILE: &str = "speech.json";
@@ -102,6 +103,11 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<StreamStart, _>(streams::start);
     routes.call::<StreamChunk, _>(|ctx, asked| streams::more(ctx, asked, false));
     routes.call::<StreamFinish, _>(|ctx, asked| streams::more(ctx, asked, true));
+}
+
+/// The model leaves with the core.
+pub async fn close(app: &App) {
+    let _ = timeout(Duration::from_secs(5), app.speech.slot.end()).await;
 }
 
 /// The folder of the models.

@@ -6,14 +6,15 @@
 
 mod agent;
 mod due;
+mod over;
 
 use super::{
     Turn, active, compact,
     ends::{Again, End, end},
-    opening, pause,
+    execution, left, opening, pause,
     resume::lose_session,
     run::Run,
-    running, stop_all,
+    running, stop_all, work_lost,
 };
 use crate::{
     App, accounts, background,
@@ -66,10 +67,13 @@ pub fn wake(app: &'static App, thread: ThreadId) {
 /// Has the agent of a conversation that changed look at it again, if there is one.
 pub fn review(tx: &mut Tx, thread: ThreadId) {
     tx.then(move |app| {
-        if let Some(followed) = app.sessions.lock().get(&thread) {
-            followed.bell.notify_one();
-        }
+        ring(app, thread);
     });
+}
+
+/// The same, now. Says whether there is one.
+pub fn ring(app: &App, thread: ThreadId) -> bool {
+    app.sessions.lock().get(&thread).inspect(|followed| followed.bell.notify_one()).is_some()
 }
 
 /// Ends at once whatever works in a conversation that goes away.
@@ -104,11 +108,12 @@ pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) 
             if let Error::Internal(error) = error {
                 log!("{thread}: {error:?}");
             }
-            app.write(|tx| lost(tx, thread, &why, Again::IfAsked))
+            app.write(|tx| lost(tx, thread, &why, Again::AfterError))
         });
         // What came as it left rang a bell nobody hears any more. From here on, it starts another agent by itself.
         app.sessions.lock().remove(&thread);
-        match closed.and_then(|()| app.read(|view| is_waiting(view, thread))) {
+        let waits = closed.and_then(|()| app.read(|view| is_waiting(view, thread)));
+        match waits.map(|waits| waits || app.ahead.lock().asks(thread)) {
             Ok(true) => wake(app, thread),
             Ok(false) => {}
             Err(error) => log!("{thread}: could not be closed: {error:?}"),
@@ -127,10 +132,13 @@ pub fn lost(tx: &mut Tx, thread: ThreadId, why: &str, again: Again) -> Result<()
         Ok(Some(mut run)) => {
             let child = run.child;
             tx.then(move |app| app.host.discard(child));
+            let left = background::names(&run.background);
             run.lose_work(tx, BackgroundEnd::CoreRestarted)?;
             if let Some(turn) = run.turn {
                 run.recall(tx)?;
                 run.end(tx, turn, cut())?;
+            } else if again == Again::AfterCrash && !left.is_empty() {
+                work_lost(tx, thread, left)?;
             }
         }
         Ok(None) => {}
@@ -152,11 +160,12 @@ fn is_waiting(db: &Db, thread: ThreadId) -> Result<bool> {
     Ok(db.one::<i64>(&sql, [thread])?.is_some())
 }
 
-/// What the running turn of a conversation wants its agent started with.
-fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, Env)> {
+/// What the running turn of a conversation wants its agent started with, or the next one.
+fn wanted(app: &'static App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, Env)> {
     let thread = db.get::<Thread>(thread)?;
     let turn = active(db, thread.id)?.into_iter().next();
-    let Some(Turn { execution, .. }) = turn else { return Err(Error::missing("turn in conversation", thread.id)) };
+    let its = left::session(db, &thread, turn.as_ref())?;
+    let execution = turn.map_or_else(|| execution(&thread), |turn| turn.execution);
     let account = db.get::<Account>(execution.account_id)?;
     let (private, instructions) = (thread.is_private(), guide::instructions(app, db, &thread)?);
     let (servers, mochi) = (mcp::entries(app, db, &thread)?, mochis::works_in(db, &thread)?);
@@ -165,15 +174,15 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
     let is_led = !team::is_child(db, &thread)? && thread.agent_session_id.is_none();
     let attaches = is_led && !private && guide::tells_of_pictures(db, &thread)?;
     let repeated = worktrees::repeated(Path::new(&thread.cwd));
-    let (compact_at, summary_focus) = compact::rules(db, &thread)?;
+    let (rule, summary_focus) = compact::rules(db, &thread)?;
     let session = Session {
         cwd: thread.cwd,
         model: execution.model,
         effort: execution.effort,
         speed: execution.speed,
         permission_mode: execution.permission_mode,
-        resume: thread.session_id,
-        resume_at: thread.session_resume_at,
+        resume: its.session,
+        resume_at: its.resume_at,
         instructions,
         private,
         context: thread.context_mode,
@@ -185,7 +194,7 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
         sums_up: settings.tool_summaries,
         attaches,
         is_brief: settings.short_answers,
-        compact_at,
+        compact_at: rule.and_then(|rule| rule.tokens).map(|limit| u64::from(limit.0)),
         summary_focus,
         ..Session::default()
     };
@@ -215,15 +224,15 @@ async fn serve(app: &'static App, thread: ThreadId, bell: &Notify, left: Option<
         tokio::select! {
             output = agent.child.next() => {
                 sleep_until(agent.digested + FRAME).await;
-                agent.hear(output)?;
+                agent.hear(output).await?;
                 while let Some(output) = agent.child.try_next() {
-                    agent.hear(output)?;
+                    agent.hear(output).await?;
                 }
-                agent.digest()?;
+                agent.digest().await?;
             }
             () = bell.notified() => agent.hand_over()?,
             () = sleep_until(at) => agent.act(due)?,
         }
     }
-    agent.leave()
+    agent.leave().await
 }

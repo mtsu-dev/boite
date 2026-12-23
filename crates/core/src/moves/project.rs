@@ -11,7 +11,7 @@ use crate::{
     goals,
     projects::{self, folder_of},
     router::{Ctx, Routes},
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     threads, turns,
     worktrees::{self, Made, New},
 };
@@ -26,6 +26,7 @@ use api::{
     projects::Project,
     threads::{Thread, ThreadParams},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::Path;
 
@@ -34,13 +35,15 @@ pub fn routes(routes: &mut Routes) {
         let MoveParams { thread_id: id, project_id, stop_background } = asked;
         let waits = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
             let target = tx.get::<Project>(project_id)?;
-            wish(tx, id, &target, By::User, stop_background == Some(true))
+            wish(tx, id, &target, By::User, stop_background)
         })?;
         if waits { ctx.app.write(|tx| threads::edit(tx, id, |_| {})) } else { go(ctx, id).await }
     });
     routes.write::<MoveCancel>(|tx, ThreadParams { thread_id }| {
         if tx.get::<Thread>(thread_id)?.pending_move.is_none() {
-            refuse!("thread {thread_id} has no move waiting for its turn to end");
+            let about =
+                json!({ "threadId": thread_id, "field": "threadId", "expected": "a thread with a pending move" });
+            return Err(Error::Because(format!("thread {thread_id} has no move waiting for its turn to end"), about));
         }
         if !turns::has_running(tx, thread_id)? {
             refuse!("This conversation is moving now.");
@@ -57,7 +60,7 @@ async fn by_agent(ctx: Ctx, asked: AgentMoveParams) -> Result<AgentMoved> {
         let family = threads::family(tx, id)?.into_iter().map(|id| tx.get::<Thread>(id)).collect::<Result<Vec<_>>>()?;
         let stops = family.iter().any(|thread| thread.background_work.is_some());
         let plain = target.kind.is_none() && !has_own(&tx.get(id)?, &target);
-        Ok((target.clone(), wish(tx, id, &target, By::Agent, true)?, stops, plain))
+        Ok((target.clone(), wish(tx, id, &target, By::Agent, Some(true))?, stops, plain))
     })?;
     let cwd = if waits { plain.then(|| target.path.clone()) } else { Some(go(ctx, id).await?.read()?.cwd) };
     Ok(AgentMoved {
@@ -80,21 +83,38 @@ fn named(db: &Db, typed: &str) -> Result<Project> {
     match (exact, &same[..]) {
         (Some(found), _) => Ok(found.clone()),
         (None, [found]) => Ok((*found).clone()),
-        (None, []) => Err(Error::NotFound(format!("no project {typed} in Boite"))),
-        (None, _) => refuse!("{} projects are named {typed}; name one by its id or folder", same.len()),
+        (None, []) => {
+            let expected = "the id, name or absolute folder of a project added to Boite";
+            Err(Error::Gone(
+                format!("no project {typed} in Boite"),
+                json!({ "field": "project", "expected": expected }),
+            ))
+        }
+        (None, _) => refuse!(
+            { "field": "project", "expected": "one project" },
+            "{} projects are named {typed}; name one by its id or folder", same.len()
+        ),
     }
 }
 
 /// Writes down that a conversation goes to a project. Whether it waits for the end of a turn; if not, it [goes](go).
-fn wish(tx: &mut Tx, id: ThreadId, target: &Project, by: By, stops_background: bool) -> Result<bool> {
+/// `stops` says whether what its agents left running ends with that, or goes on in the old folder.
+fn wish(tx: &mut Tx, id: ThreadId, target: &Project, by: By, stops: Option<bool>) -> Result<bool> {
     let thread = tx.get::<Thread>(id)?;
     check(tx, &thread, target)?;
     if !Path::new(&target.path).is_dir() {
-        refuse!("the folder {} of project {} does not exist", target.path, target.name);
+        refuse!(
+            { "projectId": target.id, "path": target.path, "field": "projectId", "expected": "a project whose folder exists" },
+            "the folder {} of project {} does not exist", target.path, target.name
+        );
     }
-    for id in threads::family(tx, id)?.into_iter().filter(|_| !stops_background) {
+    for id in threads::family(tx, id)?.into_iter().filter(|_| stops.is_none()) {
         if tx.get::<Thread>(id)?.background_work.is_some() {
-            refuse!("the agent still runs work in the background in {}: stop it to move this thread", thread.cwd);
+            let expected = format!("true to stop it, or false to leave it running in {}", thread.cwd);
+            refuse!(
+                { "threadId": id, "field": "stopBackground", "expected": expected },
+                "the agent still runs work in the background in {}; say whether to stop it", thread.cwd
+            );
         }
     }
     let waits = turns::has_running(tx, id)?;
@@ -103,33 +123,55 @@ fn wish(tx: &mut Tx, id: ThreadId, target: &Project, by: By, stops_background: b
     }
     let wish = PendingMove { project_id: target.id, project: target.name.clone(), by, at: tx.now };
     tx.edit(id, |thread: &mut Thread| thread.pending_move = Some(wish))?;
+    Stops(stops == Some(true)).put(tx, id)?;
     Ok(waits)
+}
+
+/// Whether the move of a conversation ends what its agents left running.
+#[derive(Default, Serialize, Deserialize)]
+struct Stops(bool);
+
+impl Document for Stops {
+    const NAME: &'static str = "move.stops";
+    type Id = ThreadId;
 }
 
 /// Refuses what cannot go to a project, whenever that is asked.
 fn check(db: &Db, thread: &Thread, target: &Project) -> Result<()> {
+    let about = |expected| json!({ "threadId": thread.id, "field": "threadId", "expected": expected });
+    let because = |expected, why: &str| Err(Error::Because(why.into(), about(expected)));
     refuse_locked(thread)?;
     if matches!(thread.machine_move, Some(MachineMove::Waiting { .. })) {
         refuse!("Cancel the move to another machine before moving this thread to another project");
     }
     if thread.agent_session_id.is_some() || thread.project_id.is_none() || thread.council_id.is_some() {
-        refuse!("a mochi's thread stays its own and cannot move to a project");
+        return because("a conversation thread", "a mochi's thread stays its own and cannot move to a project");
     }
-    if thread.parent_thread_id.is_some() {
-        refuse!("a sub-thread moves with its parent; move the parent thread instead");
+    if let Some(parent) = thread.parent_thread_id {
+        let mut about = about("a thread that is not a sub-thread");
+        about["parentThreadId"] = json!(parent);
+        let why = "a sub-thread moves with its parent; move the parent thread instead";
+        return Err(Error::Because(why.into(), about));
     }
     if thread.archived {
-        refuse!("cannot move an archived thread");
+        return because("a thread that is not archived", "cannot move an archived thread");
     }
     if thread.incognito {
-        refuse!("an incognito conversation cannot be moved: it is erased when it is left");
+        let why = "an incognito conversation cannot be moved: it is erased when it is left";
+        return because("a conversation that is not incognito", why);
     }
     if thread.project_id == Some(target.id) {
-        refuse!("thread {} is already in project {}", thread.id, target.name);
+        refuse!(
+            { "threadId": thread.id, "projectId": target.id, "field": "projectId", "expected": "another project than its own" },
+            "thread {} is already in project {}", thread.id, target.name
+        );
     }
     for child in threads::family(db, thread.id)?.into_iter().filter(|child| *child != thread.id) {
         if threads::is_busy(db, child)? {
-            refuse!("sub-thread {child} has a turn running or queued; stop it before moving the thread");
+            refuse!(
+                { "threadId": thread.id, "busyThreadId": child, "reason": "turn-in-flight", "expected": "an idle thread" },
+                "sub-thread {child} has a turn running or queued; stop it before moving the thread"
+            );
         }
     }
     Ok(())
@@ -168,6 +210,7 @@ async fn go(ctx: Ctx, id: ThreadId) -> Result<Json<Thread>> {
             return Ok(());
         }
         tx.edit(id, |thread: &mut Thread| thread.pending_move = None)?;
+        Stops::forget(tx, id)?;
         goals::look(tx, id)?;
         turns::pump(tx, id)?;
         turns::read_letters(tx, id)
@@ -197,7 +240,7 @@ async fn change(ctx: Ctx, id: ThreadId) -> Result<()> {
         let new = New { title: Some(thread.title.clone()), ..New::default() };
         return worktrees::add(ctx, &target, new, |tx, made| go_to(tx, &made.path, Some(made))).await;
     }
-    let cwd = folder_of(&target)?;
+    let cwd = folder_of(&target, &thread.title)?;
     ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| go_to(tx, &cwd, None))
 }
 
@@ -216,8 +259,11 @@ fn write(tx: &mut Tx, root: &Thread, by: By, target: &Project, cwd: &str, own: O
     };
     let from = source.as_ref().map(|source| end(source, &root.cwd)).unwrap_or_else(|| end(target, &root.cwd));
     let to = end(target, cwd);
-    let now = tx.now;
+    let (now, stops) = (tx.now, Stops::of(tx, root.id)?.0);
     for id in threads::family(tx, root.id)? {
+        if stops {
+            turns::stop_background(tx, id)?;
+        }
         let thread = tx.get::<Thread>(id)?;
         // It goes on with its session wherever it is started. The others find theirs by the folder they ran in.
         let keeps = tx.app.providers.get(&thread.provider_id).is_ok_and(|it| it.protocol == Some(Protocol::Codex));
@@ -235,10 +281,11 @@ fn write(tx: &mut Tx, root: &Thread, by: By, target: &Project, cwd: &str, own: O
             (thread.folder_gone, thread.worktree_removed, thread.pending_move) = (None, None, None);
             // The agent that asked knows it. One that is back where it was has nothing to hear.
             thread.move_note = Some(notice).filter(|it| by == By::User && it.from.cwd != it.to.cwd);
-            if !keeps {
-                (thread.session_id, thread.session_resume_at, thread.context) = (None, None, None);
+            if keeps {
+                thread.session_generation += 1;
+            } else {
+                turns::forget_session(thread);
             }
-            thread.session_generation += 1;
         })?;
         turns::review(tx, id);
     }
@@ -255,6 +302,14 @@ fn write(tx: &mut Tx, root: &Thread, by: By, target: &Project, cwd: &str, own: O
         projects::edit(tx, target.id, |project| project.archived = None)?;
     }
     Ok(())
+}
+
+/// The same for one that a person puts elsewhere at once, because its folder is gone.
+pub fn relocate(tx: &mut Tx, thread: &Thread, project: &Project, cwd: &str, own: Option<&Made>) -> Result<()> {
+    if thread.project_id != Some(project.id) {
+        check(tx, thread, project)?;
+    }
+    write(tx, thread, By::User, project, cwd, own)
 }
 
 fn place(to: &End, own: Option<&Made>) -> String {

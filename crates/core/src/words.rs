@@ -91,9 +91,3 @@ pub fn list(lines: &[String], room: usize, more: &str) -> String {
 pub fn joined(parts: impl IntoIterator<Item = Option<String>>, between: &str) -> String {
     parts.into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(between)
 }
-
-/// Whether this is for the program of an agent: `/cost` is, `/home/me/notes.md` is not.
-pub fn is_command(said: &str) -> bool {
-    let name = said.split_whitespace().next().and_then(|word| word.strip_prefix('/'));
-    name.is_some_and(|name| !name.is_empty() && name.chars().all(|it| it.is_ascii_alphanumeric() || "-_:".contains(it)))
-}

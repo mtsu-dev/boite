@@ -168,7 +168,7 @@ async fn profiles_lead_to_the_folder_and_get_their_files_back() {
     let status = core.call::<Configure>(Config { global_instructions: Some(false), ..config(&root) }).await;
     assert_eq!(fs::read_to_string(&file).unwrap(), "Mine.\n");
     assert_eq!(fs::read_to_string(&grok).unwrap(), "Theirs.\n");
-    assert_eq!(status.links.iter().map(|link| &*link.path).collect::<Vec<_>>(), [grok.to_string_lossy()]);
+    assert!(status.links.iter().map(|link| Path::new(&link.path)).eq([&*grok]), "{:?}", status.links);
     assert!(!home.join(".config/opencode/AGENTS.md").exists());
     core.stop().await;
 }

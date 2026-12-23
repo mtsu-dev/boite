@@ -1,6 +1,6 @@
 //! Pull requests: `gh` is a script here, which answers from files that a test writes.
 
-use crate::core::{Core, Folder, commands, git};
+use crate::core::{Core, Folder, commands, git, script};
 use api::{
     ThreadId,
     projects::{self, Project},
@@ -9,10 +9,10 @@ use api::{
     turns::{self, Finished, Operation},
 };
 use serde_json::{Value, json};
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, time::Duration};
+use std::{fs, path::PathBuf, time::Duration};
 
 /// Answers with the file named after the question, and keeps count of the questions.
-const GH: &str = r#"#!/bin/sh
+const GH: &str = r#"
 cd "$(dirname "$0")" || exit 1
 for arg; do
   case "$arg" in
@@ -33,8 +33,7 @@ pub struct GitHub(PathBuf);
 impl GitHub {
     pub fn new(folder: &Folder) -> Self {
         let bin = folder.path().join("bin");
-        fs::write(bin.join("gh"), GH).unwrap();
-        fs::set_permissions(bin.join("gh"), fs::Permissions::from_mode(0o755)).unwrap();
+        script(&bin.join("gh"), GH);
         let github = Self(bin);
         github.answer("asked", "");
         github.list("page", &[]);
@@ -282,7 +281,7 @@ async fn what_changes_on_github_wakes_whoever_watches_it() {
     for expected in [
         &format!("OPEN #1 Change 1 (work-1 -> main) {}\n", url(1)),
         &format!("watching #1 {}: head aaaaaaa; no checks\nBoite wakes this thread when it changes: end", url(1)),
-        "error: threads.pullRequestReview is not for you to call.",
+        "error: threads.pullRequestReview is not one of the agent's methods: the owner and paired devices call it",
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }

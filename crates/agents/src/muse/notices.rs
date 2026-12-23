@@ -17,9 +17,14 @@ impl Muse {
         let running = if let State::Running(turn) = &self.state { Some(turn.as_str()) } else { None };
         let is_current = running.is_some() && is_ours(&params["turnId"], running);
         match method {
-            // Nothing was seen of the plan yet.
-            "usage/changed" if params["observedAtMs"] == 0 => {}
-            "usage/changed" => out.event(Event::Limits(account::limits(params))),
+            "usage/changed" => {
+                // It can tell again of what it saw before the last time. At 0 it saw nothing of the plan yet.
+                let seen = params["observedAtMs"].as_u64().unwrap_or_default();
+                if seen > self.seen {
+                    self.seen = seen;
+                    out.event(Event::Limits(account::limits(params)));
+                }
+            }
             "session/modelChanged" => self.model = text(&params["modelId"]),
             "session/approvalModeChanged" => self.mode = text(&params["mode"]),
             "session/contextUsage" => {

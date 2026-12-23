@@ -112,10 +112,15 @@ pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
     }
 }
 
+/// Whether a conversation goes on by itself, for a goal or a loop.
+pub fn goes_on(db: &Db, id: ThreadId) -> Result<bool> {
+    let mut now = activity(db, id)?;
+    Ok(KINDS.into_iter().any(|kind| now.course(kind).is_some_and(|course| course.status == CourseStatus::Active)))
+}
+
 /// Has [`due`] ask in a moment.
 pub fn look(tx: &mut Tx, id: ThreadId) -> Result<()> {
-    let mut now = activity(tx, id)?;
-    if KINDS.into_iter().any(|kind| now.course(kind).is_some_and(|course| course.status == CourseStatus::Active)) {
+    if goes_on(tx, id)? {
         timers::set(tx, &Timer::Activity(id), tx.now + PAUSE)?;
     }
     Ok(())
@@ -177,11 +182,14 @@ fn hold(now: &mut Activity, why: Option<&str>) {
     }
 }
 
-/// Takes over what a conversation was up to in the core before this one. It goes on when a person says so.
-pub fn take_over(tx: &mut Tx, id: ThreadId, mut there: Activity, why: &str) -> Result<()> {
-    hold(&mut there, Some(why));
-    if let Some(it) = &mut there.r#loop {
-        settle(it, IterationStatus::Stopped, String::new(), tx.now);
+/// Takes over what a conversation was up to in the core before this one. If there is a reason `why` it waits, it goes on
+/// when a person says so.
+pub fn take_over(tx: &mut Tx, id: ThreadId, mut there: Activity, why: Option<&str>) -> Result<()> {
+    if why.is_some() {
+        hold(&mut there, why);
+        if let Some(it) = &mut there.r#loop {
+            settle(it, IterationStatus::Stopped, String::new(), tx.now);
+        }
     }
     save(tx, id, there).map(drop)
 }
@@ -211,14 +219,24 @@ pub fn recover(tx: &mut Tx, closed: bool, old: Time) -> Result<()> {
     for id in tx.all(going, [], |row| row.get::<_, ThreadId>(0))? {
         let recent = "SELECT 1 FROM runs WHERE id = ?1 AND data ->> 'seen' > ?2
                       UNION ALL SELECT 1 FROM turns WHERE thread = ?1 AND queued > ?2 LIMIT 1";
-        // A loop whose moment has not come yet has missed nothing.
-        let waits = activity(tx, id)?.r#loop.and_then(|it| it.next_run_at).is_some_and(|at| at > old);
-        if closed || !(waits || tx.one::<i64>(recent, (id, old))?.is_some()) {
-            pause_for(tx, id, Some(RESTARTED))?;
-        }
-        look(tx, id)?;
+        let is_recent = tx.one::<i64>(recent, (id, old))?.is_some();
+        go_on(tx, id, !closed && is_recent, closed, old)?;
     }
     Ok(())
+}
+
+/// What one conversation was up to goes on after a pause of the core if it `is_recent`, or else waits for a person.
+pub fn go_on(tx: &mut Tx, id: ThreadId, is_recent: bool, closed: bool, old: Time) -> Result<()> {
+    let mut now = activity(tx, id)?;
+    if !KINDS.into_iter().any(|kind| now.course(kind).is_some_and(|course| course.status == CourseStatus::Active)) {
+        return Ok(());
+    }
+    // A loop whose moment has not come yet has missed nothing.
+    let waits = now.r#loop.and_then(|it| it.next_run_at).is_some_and(|at| at > old);
+    if closed || !(waits || is_recent) {
+        pause_for(tx, id, Some(RESTARTED))?;
+    }
+    look(tx, id)
 }
 
 /// A person asks for something else: what is done has been seen, and a goal that waited for an answer goes on after it.
@@ -227,7 +245,7 @@ pub fn prompted(tx: &mut Tx, id: ThreadId, said: &str) -> Result<()> {
     now.tasks_dismissed |= !now.tasks.is_empty() && are_done(&now.tasks);
     if let Some(goal) = &mut now.goal {
         goal.dismissed |= goal.course.status == CourseStatus::Complete;
-        if goal.blocked && !crate::words::is_command(said) {
+        if goal.blocked && !messages::is_command(said) {
             goal.blocked = false;
             (goal.course.status, goal.course.error) = (CourseStatus::Active, None);
             tx.put_document(&since(id), &goal.course.iterations)?;
@@ -244,10 +262,13 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
         return Ok(());
     }
     let own = messages::activity_of(tx, turn.id)?;
-    // One of a goal or a loop that was replaced or removed meanwhile says nothing of the present one.
-    let counts = own.filter(|own| now.course(own.kind).is_some_and(|course| course.iterations == own.iteration));
+    // One of a goal or a loop that was replaced, removed or completed meanwhile says nothing of the present one.
+    let counts = own.filter(|own| {
+        let is_it = |course: &mut Course| course.iterations == own.iteration && course.status != CourseStatus::Complete;
+        now.course(own.kind).is_some_and(is_it)
+    });
     let texts = counts.map_or(Ok(vec![]), |_| messages::texts(tx, turn.id))?;
-    let goes_on = tx.get::<Thread>(id)?.retry.is_some();
+    let goes_on = turns::was_accident(tx, &tx.get(id)?)?;
     match (counts.map(|own| own.kind), &mut now) {
         (Some(ActivityKind::Loop), Activity { r#loop: Some(it), .. }) => ran(it, turn, &texts, goes_on, tx.now),
         (Some(ActivityKind::Goal), Activity { goal: Some(goal), .. })
@@ -358,6 +379,7 @@ mod tests {
             course: Course { iterations, ..begun() },
             dismissed: false,
             blocked: false,
+            retired: false,
         });
         let new = NewLoop { prompt: "look".into(), interval_ms: 1000, max_iterations: None };
         let it = run.map(|at| new_loop(new, Time(at)).unwrap());

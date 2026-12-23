@@ -19,10 +19,16 @@ use api::{
     threads::Thread,
 };
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::{
+        HashMap,
+        hash_map::{Entry, OccupiedEntry},
+    },
     time::Duration,
 };
-use tokio::{task::AbortHandle, time::sleep};
+use tokio::{
+    task::{self, AbortHandle},
+    time::sleep,
+};
 
 const LONGEST: usize = 12_000;
 const LIMIT: Duration = Duration::from_secs(90);
@@ -62,29 +68,29 @@ pub fn routes(routes: &mut Routes) {
 fn question(tx: &mut Tx, AskAsideParams { thread_id, question, request_id }: AskAsideParams) -> Result<AsideAsked> {
     let is_plain = |letter: char| letter.is_ascii_alphanumeric() || "_-".contains(letter);
     if !(8..=128).contains(&request_id.len()) || !request_id.chars().all(is_plain) {
-        refuse!("The name of a side question has 8 to 128 letters, digits, - and _.");
+        refuse!("requestId: expected 8 to 128 letters, digits, - and _");
     }
     let question = question.trim().to_string();
     if question.is_empty() || question.chars().count() > LONGEST {
-        refuse!("A side question has 1 to {LONGEST} characters.");
+        refuse!("question: expected 1 to {LONGEST} characters");
     }
     let thread = tx.get::<Thread>(thread_id)?;
     if thread.archived {
-        refuse!("This conversation is archived. Bring it back to ask about it.");
+        refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to ask about it.");
     }
     moves::refuse_locked(&thread)?;
     let provider = tx.app.providers.get(&thread.provider_id)?;
     if !provider.runnable()?.0.answers_bare() {
-        refuse!("{} does not answer side questions.", provider.name);
+        refuse!({ "threadId": thread_id, "providerId": provider.id }, "{} does not answer side questions.", provider.name);
     }
     if tx.app.asides.lock().get(&thread_id).is_some_and(|aside| aside.said.is_none()) {
-        refuse!("A side question is already being answered in this conversation.");
+        refuse!({ "threadId": thread_id }, "A side question is already being answered in this conversation.");
     }
     let last = "SELECT seq, id, (SELECT count(*) FROM parts WHERE message = seq) FROM messages WHERE thread = ?1
                 ORDER BY seq DESC LIMIT 1";
     let last = tx.all(last, [thread_id], |row| Ok((row.get::<_, i64>(0)?, row.get(1)?, row.get(2)?)))?.pop();
     let Some((seq, last, parts)) = last else { refuse!("Nothing was said here yet.") };
-    let before = messages::so_far(tx, thread_id, seq + 1)?.unwrap_or_default().0;
+    let before = messages::so_far(tx, thread_id, None, seq + 1)?.unwrap_or_default().0;
     let prompt = Prompt { text: words(&before, &question), ..Prompt::default() };
     let asked =
         Question { account: thread.account_id, model: thread.model, effort: thread.effort, prompt, limit: LIMIT };
@@ -114,11 +120,15 @@ fn start(app: &'static App, thread: ThreadId, request_id: String, seen: Seen, qu
             Ok(answer) => (Some(answer), None),
             Err(error) => (None, Some(error.problem().message)),
         };
+        // One that was cancelled as its answer came leaves the next question alone, even one of the same name.
+        let is_own = |aside: &OccupiedEntry<'_, _, Aside>| aside.get().task.id() == task::id();
         match (&answer, app.asides.lock().entry(thread)) {
-            (Some(answer), Entry::Occupied(mut aside)) => aside.get_mut().said = Some((question, answer.clone())),
+            (Some(answer), Entry::Occupied(mut aside)) if is_own(&aside) => {
+                aside.get_mut().said = Some((question, answer.clone()));
+            }
             // This ends the task too, at its next wait: another question can come once this one was told.
-            (None, Entry::Occupied(aside)) => drop(aside.remove()),
-            (_, Entry::Vacant(_)) => return,
+            (None, Entry::Occupied(aside)) if is_own(&aside) => drop(aside.remove()),
+            _ => return,
         }
         tell(app, AsideAnswered { thread_id: thread, request_id: request, answer, error });
         sleep(KEPT).await;
@@ -156,7 +166,7 @@ fn fork(tx: &mut Tx, AsideParams { thread_id, request_id }: AsideParams) -> Resu
         .filter(|aside| aside.request_id == request_id)
         .and_then(|aside| Some((aside.seen, aside.said.clone()?)));
     let Some((seen, (question, answer))) = kept else {
-        refuse!("The answer to this side question is no longer there. Ask it again.");
+        refuse!({ "threadId": thread_id }, "The answer to this side question is no longer there. Ask it again.");
     };
     let fork = fork_aside(tx, thread_id, seen, question, answer)?;
     tx.then(move |app| drop(app.asides.lock().remove(&thread_id)));

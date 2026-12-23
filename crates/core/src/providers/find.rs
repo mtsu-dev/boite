@@ -112,13 +112,13 @@ impl<'a> Search<'a> {
     /// The first place of a file that leads to a program.
     pub fn find(&self, profile: &Profile, places: &Places) -> Found {
         let detect = &profile.detect;
-        if detect.command.as_deref().is_some_and(|name| host::locate(name).is_none())
+        if detect.command.as_deref().is_some_and(|name| profile.locate(name).is_err())
             || detect.file.as_deref().is_some_and(|file| self.file(file, places).is_none())
         {
             return Found::default();
         }
         for place in &profile.executable {
-            let Some(program) = self.look(place, places) else { continue };
+            let Some(program) = self.look(profile, place, places) else { continue };
             let date = date(program.shown());
             let known = self.versions.get(program.shown());
             let version = known.filter(|version| version.date == date.unwrap_or(Time(0))).cloned();
@@ -135,9 +135,9 @@ impl<'a> Search<'a> {
         Found::default()
     }
 
-    fn look(&self, place: &Place, places: &Places) -> Option<Program> {
+    fn look(&self, profile: &Profile, place: &Place, places: &Places) -> Option<Program> {
         let path = match place.kind {
-            Kind::Path => host::locate(&place.value)?,
+            Kind::Path => profile.locate(&place.value).ok()?,
             Kind::File => self.file(&place.value, places)?,
             Kind::Npm => return self.package(&place.value),
         };
@@ -179,7 +179,7 @@ fn packages() -> Vec<PathBuf> {
     let home = env::home_dir().unwrap_or_default();
     let prefix = var("npm_config_prefix").or_else(|| var("NPM_CONFIG_PREFIX"));
     let beside = ["npm", "node"].into_iter().filter_map(|name| {
-        let folder = host::locate(name)?.canonicalize().ok()?.parent()?.to_path_buf();
+        let folder = host::real(host::locate(name)?).ok()?.parent()?.to_path_buf();
         Some([folder.join("node_modules"), folder.join("../lib/node_modules")])
     });
     let pnpm = [
@@ -206,14 +206,15 @@ fn date(path: &str) -> Option<Time> {
     Some(Time(since.as_millis() as i64))
 }
 
-/// Asks a program for its version. It is remembered even when it would not say, until its file changes.
-pub async fn ask((program, args): Unsure) -> (String, Version) {
+/// Asks a program for its version, which is remembered even when it would not say, until its file changes. `None` when it
+/// does not answer in time.
+pub async fn ask((program, args): Unsure) -> Option<(String, Version)> {
     let shown = program.shown().to_string();
     let date = date(&shown).unwrap_or(Time(0));
     let version = ["--version".to_string()];
     let args = if args.is_empty() { &version[..] } else { &args };
     let args: Vec<&str> = program.script.iter().chain(args).map(String::as_str).collect();
-    let said = host::command(&env::temp_dir(), &behind(&program.path), &args, Duration::from_secs(20)).await;
-    let text = said.ok().and_then(|said| version_in(&said.stdout).or_else(|| version_in(&said.stderr)));
-    (shown, Version { date, text })
+    let said = host::command(&env::temp_dir(), &behind(&program.path), &args, Duration::from_secs(20)).await.ok()?;
+    let text = version_in(&said.stdout).or_else(|| version_in(&said.stderr));
+    Some((shown, Version { date, text }))
 }

@@ -1,0 +1,221 @@
+//! What is in the trash of the Boite before this one stays in its journal until somebody asks for it.
+
+use super::{Before, next::all_here};
+use crate::core::{Core, Folder, soon};
+use api::{Empty, ThreadId, settings, talk, threads::AboutParams, transcripts, trash, usage};
+use rusqlite::params;
+use serde_json::json;
+use std::fs;
+
+/// How many messages and turns of each of these are in the journal of this core.
+fn here<const N: usize>(folder: &Folder, threads: [ThreadId; N]) -> [(i64, i64); N] {
+    let journal = folder.journal();
+    let count = |table: &str, thread: ThreadId| {
+        let sql = format!("SELECT count(*) FROM {table} WHERE thread = ?1");
+        journal.query_row(&sql, [thread.to_string()], |row| row.get(0)).unwrap()
+    };
+    threads.map(|thread| (count("messages", thread), count("turns", thread)))
+}
+
+async fn restore(core: &Core, thread: ThreadId) {
+    core.ask::<trash::Restore>(json!({ "threadId": thread })).await;
+}
+
+async fn in_the_trash(core: &Core) -> usize {
+    core.call::<trash::Deleted>(Empty {}).await.read().unwrap().len()
+}
+
+/// Four conversations, each with a word: the first lives, two were deleted together, and one so long ago that its time
+/// has come.
+fn four(before: &Before) -> [ThreadId; 4] {
+    let threads = [1, 2, 3, 4].map(|number| before.thread(number, 900 - number));
+    let [_, deleted, helper, old] = threads;
+    before.set(helper, &format!("parent_thread_id = '{deleted}'"));
+    for (number, thread) in (1..).zip(threads) {
+        before.turn(thread, number, "done", &format!("words of {number}"));
+    }
+    let used = json!({ "inputTokens": 100, "outputTokens": 5, "cacheReadTokens": 0, "cacheWriteTokens": 0 });
+    before.db.execute("UPDATE turns SET usage = ?1", [used.to_string()]).unwrap();
+    for (thread, root, days) in [(deleted, deleted, 1), (helper, deleted, 1), (old, old, 100)] {
+        before.deleted(thread, root, days);
+    }
+    threads
+}
+
+#[tokio::test]
+async fn what_is_in_the_trash_comes_when_somebody_takes_it_out() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let [lives, deleted, helper, old] = four(&before);
+    let journal = before.left();
+
+    let mut core = Core::start(&folder).await;
+    all_here(&folder).await;
+    for _ in 0..2 {
+        let words = here(&folder, [lives, deleted, helper, old]);
+        assert_eq!(words, [(1, 1), (0, 1), (0, 1), (0, 0)], "their words stay there");
+        assert_eq!(in_the_trash(&core).await, 1, "the one from long ago is forgotten");
+        let used = core.call::<usage::Get>(AboutParams::default()).await.total.input_tokens;
+        assert_eq!(used, 400, "what each of them used was used all the same");
+        core.stop().await;
+        core = Core::start(&folder).await;
+    }
+
+    restore(&core, deleted).await;
+    for (thread, words) in [(deleted, "words of 2"), (helper, "words of 3")] {
+        assert_eq!(core.last_words(thread).await, words);
+    }
+    core.turn(deleted, "and more").await;
+    core.stop().await;
+    assert!(fs::read(folder.data().join("journal.db")).unwrap() == journal);
+    // By now nobody needs that journal.
+    fs::remove_file(folder.data().join("journal.db")).unwrap();
+    let core = Core::start(&folder).await;
+    assert_eq!(core.last_words(helper).await, "words of 3");
+    let used = core.call::<usage::Get>(AboutParams::default()).await.total.input_tokens;
+    assert!((400..500).contains(&used), "each turn once: {used}");
+    core.stop().await;
+}
+
+/// The one a person took out is here with its words. Those that came out with it follow, also after a restart.
+#[tokio::test]
+async fn a_restart_strands_nothing_that_was_taken_out_of_the_trash() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let [_, deleted, helper, _] = four(&before);
+    before.left();
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    core.stop().await;
+    // As a core leaves it that was cut right after somebody took them out.
+    let cut = "INSERT INTO threads (id, data) SELECT id, data FROM trash; DELETE FROM trash";
+    folder.journal().execute_batch(cut).unwrap();
+    let (journal, aside) = (folder.data().join("journal.db"), folder.data().join("aside.db"));
+    fs::rename(&journal, &aside).unwrap();
+    let core = Core::start(&folder).await;
+    assert!(core.messages(helper).await.is_empty(), "it lives, so it opens even without what was said in it");
+    core.stop().await;
+    fs::rename(&aside, &journal).unwrap();
+    let core = Core::start(&folder).await;
+    assert_eq!(core.last_words(helper).await, "words of 3");
+    soon("the other comes by itself", async || here(&folder, [deleted]) == [(1, 1)]).await;
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn whoever_asks_for_words_that_are_gone_is_told() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let [_, deleted, ..] = four(&before);
+    before.left();
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    core.stop().await;
+    let (journal, aside) = (folder.data().join("journal.db"), folder.data().join("aside.db"));
+    fs::rename(&journal, &aside).unwrap();
+
+    let core = Core::start(&folder).await;
+    let asked = json!({ "threadId": deleted });
+    let said = core.refused::<trash::Restore>(asked.clone()).await.message;
+    assert!(said.contains("journal.db, which is not there any more. Put it back first."), "{said}");
+    assert_eq!(in_the_trash(&core).await, 1, "it is not lost");
+    fs::write(&journal, "no journal".repeat(1000)).unwrap();
+    let said = core.refused::<trash::Restore>(asked).await.message;
+    assert!(said.contains("journal.db cannot be read"), "{said}");
+    fs::remove_file(&journal).unwrap();
+    fs::rename(&aside, &journal).unwrap();
+    restore(&core, deleted).await;
+    assert_eq!(core.last_words(deleted).await, "words of 2");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_letter_is_there_whatever_became_of_its_other_end() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let [writer, deleted, ..] = four(&before);
+    let sql = "CREATE TABLE coordination_letters (id, thread_id, direction, status, created_at, data)";
+    before.db.execute_batch(sql).unwrap();
+    let letter = json!({ "id": "letter", "from": { "coreId": "local", "threadId": writer, "title": "", "machine": "",
+        "resources": "", "status": "idle", "mode": "brief" }, "to": { "coreId": "local", "threadId": deleted },
+        "toTitle": "", "toMachine": "", "text": "hello", "replyTo": null, "createdAt": 1, "expiresAt": 2,
+        "status": "delivered", "error": null });
+    let mut nowhere = letter.clone();
+    (nowhere["id"], nowhere["text"]) = (json!("other"), json!("from a mochi without a conversation"));
+    (nowhere["from"]["threadId"], nowhere["to"]["threadId"]) = (json!(""), json!(writer));
+    for (thread, direction, letter) in [(writer, "out", &letter), (deleted, "in", &letter), (writer, "in", &nowhere)] {
+        let sql = "INSERT INTO coordination_letters VALUES (?1, ?2, ?3, 'delivered', 1, ?4)";
+        let letter = params![letter["id"].as_str(), thread.to_string(), direction, letter.to_string()];
+        before.db.execute(sql, letter).unwrap();
+    }
+    before.left();
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    let letters = async |thread: ThreadId| {
+        let talk = core.ask::<talk::Get>(json!({ "threadId": thread })).await;
+        talk.messages.into_iter().map(|seen| seen.letter.text).collect::<Vec<_>>()
+    };
+    let all = ["hello", "from a mochi without a conversation"];
+    assert_eq!(letters(writer).await, all);
+    restore(&core, deleted).await;
+    assert_eq!((letters(writer).await, letters(deleted).await), (all.map(String::from).to_vec(), vec!["hello".into()]));
+    core.stop().await;
+}
+
+/// What a core of the days before this one left: words are to come, and nobody has the conversation any more.
+#[tokio::test]
+async fn no_words_come_without_their_conversation() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let [_, deleted, helper, _] = four(&before);
+    before.left();
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    core.stop().await;
+    let lost = format!(
+        "DELETE FROM turns WHERE thread IN ('{deleted}', '{helper}'); DELETE FROM trash;
+         UPDATE documents SET data = '0' WHERE id IN ('imported:{deleted}', 'imported:{helper}');
+         DELETE FROM documents WHERE id = 'imported'"
+    );
+    folder.journal().execute_batch(&lost).unwrap();
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    assert_eq!(here(&folder, [deleted, helper]), [(0, 0); 2]);
+    core.stop().await;
+}
+
+/// Before it is packed, all of it comes. When its journal is gone, it leaves with what there is.
+#[tokio::test]
+async fn what_is_packed_out_of_the_trash_has_its_words() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let [first, last] = [1, 2].map(|number| before.thread(number, 900 - number));
+    for (number, thread, days) in [(1, first, 9), (2, last, 5)] {
+        before.turn(thread, number, "done", &format!("words of {number}"));
+        before.deleted(thread, thread, days);
+    }
+    before.keep("settings", &json!({ "transcriptStorage": { "mode": "classic" } }));
+    before.left();
+    let mut core = Core::start(&folder).await;
+    all_here(&folder).await;
+    let packed = folder.data().join("packed");
+    let words = |thread: ThreadId| {
+        let pack = fs::File::open(packed.join(thread.to_string()).join("journal.jsonl.zst")).unwrap();
+        String::from_utf8(zstd::decode_all(pack).unwrap()).unwrap()
+    };
+
+    assert_eq!(pack_after(&mut core, 7).await, None);
+    assert!(words(first).contains("words of 1") && !packed.join(last.to_string()).exists());
+    fs::remove_file(folder.data().join("journal.db")).unwrap();
+    assert_eq!(pack_after(&mut core, 3).await, None);
+    assert!(words(last).contains("\"k\":\"turn\"") && !words(last).contains("words of 2"));
+    assert_eq!((in_the_trash(&core).await, here(&folder, [first, last])), (0, [(0, 0); 2]));
+    core.stop().await;
+}
+
+/// Has what is that old in the trash packed. Gives what went wrong.
+async fn pack_after(core: &mut Core, days: u32) -> Option<String> {
+    let policy = json!({ "idleCompactDays": null, "deletedCompactDays": days, "deletedEraseDays": null, "imagesEraseDays": null });
+    core.ask::<settings::Set>(json!({ "transcriptStorage": { "mode": "custom", "custom": policy } })).await;
+    core.hear::<transcripts::Progress>(|progress| !progress.running).await.last_error
+}

@@ -21,6 +21,7 @@ pub struct Activity {
     pub r#loop: Option<Loop>,
     pub tasks: Vec<Task>,
     /// All of it was done when the person asked for something else.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub tasks_dismissed: bool,
 }
 
@@ -59,6 +60,9 @@ pub struct Goal {
     /// Its agent waits for the person, whose next prompt sets it going again.
     #[serde(default, skip_serializing_if = "is_false")]
     pub blocked: bool,
+    /// It was one that other agents reviewed, from a Boite that had those: it can only be read, completed or removed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub retired: bool,
 }
 
 /// The same prompt, time after time.

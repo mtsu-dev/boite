@@ -120,8 +120,8 @@ fn reached(path: &Path) -> Option<PathBuf> {
     }
     let mut missing = vec![];
     loop {
-        if let Ok(real) = existing.canonicalize() {
-            return Some(missing.into_iter().rev().fold(usual(real), |path, name| path.join(name)));
+        if let Ok(real) = host::real(&existing) {
+            return Some(missing.into_iter().rev().fold(real, |path, name| path.join(name)));
         }
         if fs::symlink_metadata(&existing).is_ok() {
             return None;
@@ -129,10 +129,4 @@ fn reached(path: &Path) -> Option<PathBuf> {
         missing.push(existing.file_name()?.to_os_string());
         existing.pop();
     }
-}
-
-/// Windows gives the real path of `C:\notes` as `\\?\C:\notes`, which a person would not know again.
-fn usual(real: PathBuf) -> PathBuf {
-    let plain = real.to_str().and_then(|path| path.strip_prefix(r"\\?\")).filter(|path| !path.starts_with("UNC"));
-    plain.map_or_else(|| real.clone(), PathBuf::from)
 }

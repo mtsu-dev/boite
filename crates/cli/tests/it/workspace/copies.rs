@@ -1,6 +1,8 @@
 //! What each turn changed, and files that go back with the messages.
 
 use super::{add_project, converse};
+#[cfg(unix)]
+use crate::core::script;
 use crate::{
     attachments::emptied,
     core::{Core, Folder, git, repository, write},
@@ -83,12 +85,12 @@ async fn files_go_back_and_forth_with_the_messages() {
     fs::remove_file(path.join("made.txt")).unwrap();
     assert_eq!((core.ask::<branches::Unrewind>(point).await.files.count, state()), (2, left()));
 
-    // Going back changes the messages even so, and says what it left.
+    // Going back is refused for the same.
     write(&path, "made.txt", "mine");
-    let back = core.rewind(id, prompts[0]).await.files.unwrap();
-    assert_eq!((back.status, read("src/main.rs").as_deref()), (FilesStatus::Unavailable, Some("edited twice")));
-    assert!(back.reason.unwrap().starts_with("made.txt changed") && back.busy.is_none());
-    assert_eq!(core.messages(id).await.len(), 0);
+    let point = json!({ "threadId": id, "messageId": prompts[0] });
+    let refused = core.refused::<branches::Rewind>(point).await.data.unwrap();
+    assert_eq!((&refused["reason"], &refused["path"]), (&json!("file-conflict"), &json!("made.txt")));
+    assert_eq!((core.messages(id).await.len(), read("src/main.rs").as_deref()), (4, Some("edited twice")));
     core.stop().await;
 }
 
@@ -155,13 +157,14 @@ async fn a_fork_has_a_worktree_that_starts_where_its_source_is() {
     core.stop().await;
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn an_agent_that_is_ready_still_waits_for_the_copy_of_the_files() {
     let folder = Folder::new();
     let path = repository(&folder);
-    // Git takes a second to read such a file.
-    git(&path, &["config", "filter.slow.clean", "sleep 1; cat"]);
-    write(&path, ".git/info/attributes", "*.slow filter=slow\n");
+    // Git takes a second to find what changed while such a file is there.
+    let slow = "[ ! -e a.slow ] || case \"$*\" in *--modified*) sleep 1;; esac\nPATH=${PATH#*:} exec git \"$@\"";
+    script(&folder.path().join("bin/git"), slow);
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
     core.turn(thread.id, "hello").await;

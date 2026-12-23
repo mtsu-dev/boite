@@ -4,7 +4,7 @@ use super::{Given, changed, far, is_child, models, pause::hold, view};
 use crate::{
     App, Caller, context,
     error::{Result, refuse},
-    group,
+    group, mochis,
     router::Ctx,
     store::{Db, Document, Tx},
     threads, titles, turns, words,
@@ -12,10 +12,11 @@ use crate::{
     worktrees,
 };
 use api::{
-    CouncilId, ThreadId,
+    CouncilId, ProjectId, ThreadId,
     accounts::Account,
     context::{Asked, ContextMode},
-    projects::Project,
+    mochis::Selection,
+    projects::{Project, ProjectKind},
     team::{CONVERSATION, Child, Config, SpawnParams},
     threads::{PermissionMode, Thread, TitleSource},
     turns::Operation,
@@ -37,6 +38,8 @@ pub struct Wanted {
     /// That of its parent if none is named.
     pub mode: Option<PermissionMode>,
     pub worktree: bool,
+    /// That of its parent if none is named.
+    pub project: Option<String>,
 }
 
 /// Who waits for what a child answers.
@@ -58,25 +61,17 @@ pub struct Ready {
     mode: PermissionMode,
     /// Its branch and its folder.
     own: Option<(String, String)>,
+    /// The project it works in instead of that of its parent, and the folder of that one.
+    place: Option<(ProjectId, String)>,
 }
 
 impl Ready {
-    /// A child on the account and in the folder of its parent, on this model and effort.
-    pub fn beside(
-        parent: &Thread,
-        (model, effort): (Option<String>, Option<String>),
-        context_mode: Option<ContextMode>,
-        mode: PermissionMode,
-    ) -> Self {
-        let chosen = models::Chosen {
-            profile_id: CONVERSATION.into(),
-            provider_id: parent.provider_id.clone(),
-            account_id: parent.account_id,
-            model,
-            effort,
-            speed: None,
-        };
-        Self { id: ThreadId::new(), chosen, context_mode, mode, own: None }
+    /// A child in the folder of its parent, on what the core chose.
+    pub fn beside(to: Selection, context_mode: Option<ContextMode>) -> Self {
+        let Selection { provider_id, account_id, model, effort, permission_mode: mode } = to;
+        let chosen =
+            models::Chosen { profile_id: CONVERSATION.into(), provider_id, account_id, model, effort, speed: None };
+        Self { id: ThreadId::new(), chosen, context_mode, mode, own: None, place: None }
     }
 }
 
@@ -89,19 +84,15 @@ pub async fn spawn(ctx: Ctx, asked: SpawnParams) -> Result<Child> {
     if let Some(machine) = asked.machine.clone() {
         return far::there::spawn(ctx, asked, &machine).await;
     }
-    if asked.project.is_some() {
-        refuse!("project: goes with --machine; a subagent on this machine works in the project of its parent");
-    }
-    let SpawnParams { thread_id, task, title, request_id, context, worktree, .. } = asked;
+    let SpawnParams { thread_id, task, title, request_id, context, worktree, project, .. } = asked;
     let key = format!("{thread_id}:{request_id}");
     if let Some(child) = app.read(|view| made(view, &key, &task))? {
         return app.read(|view| view::member(view, &view.get(child)?));
     }
     let parent = app.read(|view| may_spawn(view, ctx.caller, thread_id))?;
     let SpawnParams { profile_id, model, effort, speed, .. } = asked;
-    let ready =
-        prepare(app, &parent, Wanted { profile_id, model, effort, speed, context, worktree, ..Wanted::default() })
-            .await?;
+    let wanted = Wanted { profile_id, model, effort, speed, context, worktree, project, mode: None };
+    let ready = prepare(app, &parent, wanted).await?;
     let child = app.write_for(ctx.caller, Some(ctx.client), |tx| {
         // The same request may have come twice at once.
         if let Some(child) = made(tx, &key, &task)? {
@@ -111,7 +102,7 @@ pub async fn spawn(ctx: Ctx, asked: SpawnParams) -> Result<Child> {
         let title = title.or_else(|| titles::from_prompt(&task)).unwrap_or_default();
         let child = born(tx, &parent, ready, title, task.clone(), For::Parent)?;
         turns::remember(tx, Some(&key), child.id)?;
-        turns::go_on(tx, child.id, Operation::Delegation, brief(parent.id, None, &child, &task)?, &task)?;
+        turns::go_on(tx, child.id, Operation::Delegation, brief(&parent, None, &child, &task)?, &task)?;
         Ok(child.id)
     })?;
     app.read(|view| view::member(view, &view.get(child)?))
@@ -119,8 +110,31 @@ pub async fn spawn(ctx: Ctx, asked: SpawnParams) -> Result<Child> {
 
 /// Chooses what a child runs on and where, or refuses what this machine cannot do.
 pub async fn prepare(app: &'static App, parent: &Thread, wanted: Wanted) -> Result<Ready> {
+    let place = match &wanted.project {
+        Some(project) => app.read(|view| elsewhere(view, parent, project))?,
+        None => None,
+    };
     let chosen = models::choose(app, parent, &wanted).await?;
-    ready(app, parent, chosen, wanted.context, wanted.mode.unwrap_or(parent.permission_mode), wanted.worktree).await
+    let mode = wanted.mode.unwrap_or(parent.permission_mode);
+    let moved = place.clone().map(|(id, cwd)| Thread { project_id: Some(id), cwd, branch: None, ..parent.clone() });
+    let ready = ready(app, moved.as_ref().unwrap_or(parent), chosen, wanted.context, mode, wanted.worktree).await?;
+    Ok(Ready { place, ..ready })
+}
+
+/// The project that was named for a child, if it is another one than that of its parent. Only a mochi, which reaches
+/// every project, sends a child to one.
+fn elsewhere(db: &Db, parent: &Thread, asked: &str) -> Result<Option<(ProjectId, String)>> {
+    let project = threads::project(db, asked.trim())?;
+    if mochis::of_thread(db, parent.id)?.is_none() {
+        if Some(project.id) != parent.project_id {
+            refuse!("delegation.spawn.project: ordinary conversations delegate only in their own project");
+        }
+        return Ok(None);
+    }
+    if project.archived == Some(true) || project.kind == Some(ProjectKind::Drafts) {
+        refuse!("delegation.spawn.project: {asked} is unavailable to this mochi");
+    }
+    Ok(Some((project.id, project.path)))
 }
 
 /// The same, once it is known on what it runs.
@@ -137,24 +151,25 @@ pub async fn ready(
     let context_mode = context::resolve(&provider, context)?;
     let id = ThreadId::new();
     let own = if worktree { Some(own_folder(app, parent, id).await?) } else { None };
-    Ok(Ready { id, chosen, context_mode, mode, own })
+    Ok(Ready { id, chosen, context_mode, mode, own, place: None })
 }
 
 /// The conversation of a child, which has yet to be told anything.
 pub fn born(
     tx: &mut Tx,
     parent: &Thread,
-    Ready { id, chosen, context_mode, mode, own }: Ready,
+    Ready { id, chosen, context_mode, mode, own, place }: Ready,
     title: String,
     task: String,
     answers: For,
 ) -> Result<Thread> {
     let account = tx.get::<Account>(chosen.account_id)?;
-    let (branch, cwd) = own.map_or((None, parent.cwd.clone()), |(branch, path)| (Some(branch), path));
+    let (project_id, folder) = place.map_or((parent.project_id, parent.cwd.clone()), |(id, path)| (Some(id), path));
+    let (branch, cwd) = own.map_or((None, folder), |(branch, path)| (Some(branch), path));
     let is_here = !matches!(answers, For::Elsewhere);
     let child = Thread {
         id,
-        project_id: parent.project_id,
+        project_id,
         parent_thread_id: is_here.then_some(parent.id),
         title,
         title_source: if is_here { TitleSource::Agent } else { TitleSource::User },
@@ -163,6 +178,7 @@ pub fn born(
         speed: chosen.speed,
         permission_mode: mode,
         incognito_parent: parent.incognito,
+        parent_is_bot: is_here && parent.agent_session_id.is_some(),
         branch,
         context_mode,
         ..threads::blank(tx.now, &account, cwd)
@@ -227,8 +243,8 @@ async fn own_folder(app: &'static App, parent: &Thread, id: ThreadId) -> Result<
 }
 
 /// The first words a child reads. A parent elsewhere comes with the name of its machine, and that of the project here.
-pub fn brief(id: ThreadId, elsewhere: Option<(&str, &str)>, child: &Thread, task: &str) -> Result<String> {
-    let cwd = &child.cwd;
+pub fn brief(parent: &Thread, elsewhere: Option<(&str, &str)>, child: &Thread, task: &str) -> Result<String> {
+    let (id, cwd) = (parent.id, &child.cwd);
     let here = group::own_name();
     let (of, on, limits) = match elsewhere {
         Some((machine, _)) => (
@@ -242,7 +258,10 @@ pub fn brief(id: ThreadId, elsewhere: Option<(&str, &str)>, child: &Thread, task
         Some(branch) => {
             let (then, from) = match elsewhere {
                 Some((_, project)) => ("the branch stays on this machine", format!("the HEAD of {project} on {here}")),
-                None => ("the parent merges it", "the parent's HEAD without its uncommitted edits".into()),
+                None => {
+                    let whose = if child.project_id == parent.project_id { "parent" } else { "project" };
+                    ("the parent merges it", format!("the {whose}'s HEAD without its uncommitted edits"))
+                }
             };
             (
                 format!("Own worktree {cwd} on branch {branch}: commit before your final answer; {then}."),

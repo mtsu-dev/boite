@@ -1,15 +1,15 @@
 //! What a conversation does beside its turns, and between them.
 
-use crate::core::{Core, Folder, words};
+use crate::core::{Core, Folder, soon, words};
 use api::{
     ThreadId,
     activity::{Activity, ActivityChanged, ControlActivity, SetActivity},
     asides::{AsideAnswered, AsideParams, AskAside, AskAsideParams, CancelAside, ForkAside},
-    branches,
+    branches, code,
     messages::Role,
     questions,
     search::Search,
-    threads::{Archive, Create, Removed},
+    threads::{Archive, Create, Removed, Stats, ThreadParams},
     turns::{Stop, StopParams, TurnStatus},
 };
 use host::Host;
@@ -63,6 +63,15 @@ async fn a_side_question_can_fail_or_be_cancelled() {
     let told = core.hear::<AsideAnswered>(|_| true).await;
     assert_eq!((&*told.request_id, told.answer), ("question-two", None));
     assert!(told.error.is_some());
+
+    let cases = [("one", "", "question", code::INVALID_PARAMS), ("a b", "What?", "requestId", code::INVALID_PARAMS)];
+    for (request, question, field, code) in cases {
+        let refused = core.client.call::<AskAside>(&aside(thread.id, request, question)).await.unwrap_err();
+        assert_eq!((refused.code, refused.data.unwrap()["field"].take()), (code, json!(field)));
+    }
+    core.ask::<Archive>(json!({ "threadId": thread.id })).await;
+    let refused = core.client.call::<AskAside>(&aside(thread.id, "one", "What?")).await.unwrap_err();
+    assert_eq!((refused.code, refused.data.unwrap()["field"].take()), (code::REFUSED, json!("archived")));
     core.stop().await;
 }
 
@@ -156,6 +165,35 @@ async fn a_goal_waits_for_the_person_who_stopped_it() {
 }
 
 #[tokio::test]
+async fn a_goal_that_a_person_completes_says_nothing_more() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    for (what, field) in [
+        (json!({ "goal": { "objective": " " } }), "goal.objective"),
+        (json!({ "loop": { "prompt": "", "intervalMs": 1000 } }), "loop.prompt"),
+        (json!({ "loop": { "prompt": "tick", "intervalMs": 999 } }), "loop.intervalMs"),
+        (json!({ "loop": { "prompt": "tick", "intervalMs": 0 } }), "loop.intervalMs"),
+        (json!({ "loop": { "prompt": "tick", "intervalMs": 0, "maxIterations": 1001 } }), "loop.maxIterations"),
+    ] {
+        let mut asked = json!({ "threadId": id });
+        asked.as_object_mut().unwrap().extend(what.as_object().unwrap().clone());
+        let refused = core.refused::<SetActivity>(asked).await;
+        assert_eq!((refused.code, &refused.data.unwrap()["field"]), (code::INVALID_PARAMS, &json!(field)));
+    }
+    assert_eq!(core.open(id).await["activityControls"], Value::Null);
+
+    core.sets(id, json!({ "goal": { "objective": "win\n/ask really?\n/fail Too late" } })).await;
+    let asked = core.hear::<questions::Asked>(|_| true).await.0;
+    core.sets(id, json!({ "loop": { "prompt": "tick", "intervalMs": 0, "maxIterations": 1 } })).await;
+    core.control(id, "goal", "complete").await;
+    core.reply(&asked, "yes").await;
+    let now = core.comes(|now| now["loop"]["status"] == "complete").await;
+    assert_eq!((&now["goal"]["status"], &now["goal"]["error"]), (&json!("complete"), &Value::Null));
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_loop_runs_its_number_of_times_and_a_rewind_takes_them_back() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
@@ -165,6 +203,7 @@ async fn a_loop_runs_its_number_of_times_and_a_rewind_takes_them_back() {
     let runs = done["history"].as_array().unwrap();
     assert!(runs.iter().all(|run| run["status"] == "done" && run["summary"].as_str().unwrap().ends_with("tick")));
     assert_eq!((runs.len(), &done["iterations"]), (3, &json!(3)));
+    assert_eq!(core.call::<Stats>(ThreadParams { thread_id: id }).await.prompts, 1, "a person wrote it once");
 
     let said = core.messages(id).await;
     let second = said.iter().filter(|message| message.head.role == Role::User).nth(1).unwrap();
@@ -211,12 +250,13 @@ async fn a_goal_outlives_its_agent_and_an_accident_but_not_a_core_that_was_close
 async fn an_incognito_conversation_leaves_nothing() {
     let folder = Folder::new();
     let drafts = folder.path().join("drafts").to_string_lossy().into_owned();
+    folder.offers("pair", &["one", "other"]);
     let mut core = Core::start_with(&folder, [("BOITE_DRAFTS_DIR", drafts.clone())]).await;
     let (root, plain) = (folder.data().join("incognito"), core.thread(&folder).await);
     let elsewhere = json!({ "projectId": plain.project_id, "providerId": "echo", "accountId": plain.account_id, "incognito": true });
     let refused = core.refused::<Create>(elsewhere).await.message;
     assert!(refused.contains("drafts only"), "{refused}");
-    let hidden = core.incognito("echo").await;
+    let hidden = core.incognito("pair").await;
     assert!(hidden.incognito && Path::new(&hidden.cwd).starts_with(&root) && Path::new(&hidden.cwd).is_dir());
 
     let mut found = vec![];
@@ -253,6 +293,7 @@ async fn an_incognito_conversation_leaves_nothing() {
     assert!(Path::new(&hidden.cwd).is_dir());
     let core = Core::start_with(&folder, [("BOITE_DRAFTS_DIR", drafts)]).await;
     assert!(core.attempt::<api::threads::Get>(json!({ "threadId": hidden.id })).await.is_err());
-    assert_eq!((left(hidden.id), root.exists()), (0, false));
+    assert_eq!(left(hidden.id), 0);
+    soon("its folder goes", async || !root.exists()).await;
     core.stop().await;
 }

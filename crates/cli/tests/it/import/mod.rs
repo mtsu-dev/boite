@@ -1,6 +1,13 @@
 //! Taking over from the Boite before this one.
 
+mod again;
+mod first;
+mod kept;
+mod next;
 mod person;
+#[cfg(unix)]
+mod plugins;
+mod trash;
 mod work;
 
 use crate::core::{Core, Folder, PIXEL, words};
@@ -8,7 +15,7 @@ use api::{
     Empty, MessageId, ThreadId, accounts,
     attachments::Read,
     incidents,
-    messages::{Message, Part, PartParams, Tool, ToolParams, ToolPart},
+    messages::{Message, Part, PartParams, ToolParams, ToolPart},
     mochis, projects,
     pulls::{Linked, LookParams},
     search::{Search, SearchParams},
@@ -64,7 +71,11 @@ struct Before {
 
 impl Before {
     fn new(folder: &Folder) -> Self {
-        let (project, folder) = (folder.path().join("project"), folder.path().join("before"));
+        Self::at(folder, folder.path().join("before"))
+    }
+
+    fn at(folder: &Folder, before: PathBuf) -> Self {
+        let (project, folder) = (folder.path().join("project"), before);
         std::fs::create_dir(&folder).unwrap();
         let db = Connection::open(folder.join("journal.db")).unwrap();
         db.execute_batch(TABLES).unwrap();
@@ -90,6 +101,14 @@ impl Before {
 
     fn set(&self, thread: ThreadId, change: &str) {
         self.db.execute(&format!("UPDATE threads SET {change} WHERE id = ?1"), [thread.to_string()]).unwrap();
+    }
+
+    /// A record of a mochi.
+    fn entity(&self, kind: &str, id: &str, value: Value) {
+        let mut data = json!({ "id": id, "revision": 3, "createdAt": 1, "updatedAt": 2 });
+        data.as_object_mut().unwrap().extend(value.as_object().unwrap().clone());
+        let sql = "INSERT INTO agent_entities VALUES (?1, ?2, 3, 1, 2, ?3)";
+        self.db.execute(sql, params![kind, id, data.to_string()]).unwrap();
     }
 
     /// What is being written: `revision` says when.
@@ -167,15 +186,21 @@ async fn all_that_was_said_before_is_here() {
     let image = json!({ "type": "image", "mimeType": "image/png", "data": PIXEL, "alt": null });
     before.say(recent, 2, "user", &json!([{ "type": "text", "text": "a common word" }, image]));
     let output = "a long output ".repeat(1000);
+    // One picture is in the table of long values, and an older Boite left the other beside its document.
+    let [diff, picture] = [
+        json!({ "kind": "diff", "path": "a.md", "oldText": "", "newText": "a" }),
+        json!({ "kind": "image", "mimeType": "image/png", "data": "", "alt": null }),
+    ];
     let call = json!({ "type": "tool", "toolId": "call", "name": "Bash", "input": {}, "output": "", "status": "done",
-        "documents": [], "$blob": ["output"], "nativeAgents": [] });
+        "documents": [diff, picture, picture], "$blob": ["output", "documents.1"], "documents.2": PIXEL,
+        "nativeAgents": [] });
     let hook = json!({ "type": "hook", "event": "Stop", "outcome": "blocked", "message": "no" });
     let answer = before.say(recent, 3, "assistant", &json!([call, hook]));
     let packed = zstd::encode_all(output.as_bytes(), 3).unwrap();
-    before
-        .db
-        .execute("INSERT INTO part_blobs VALUES (?1, 0, 'output', ?2, 1)", params![answer.to_string(), packed])
-        .unwrap();
+    for (field, data, codec) in [("output", &*packed, 1), ("documents.1", PIXEL.as_bytes(), 0)] {
+        let moved = params![answer.to_string(), field, data, codec];
+        before.db.execute("INSERT INTO part_blobs VALUES (?1, 0, ?2, ?3, ?4)", moved).unwrap();
+    }
 
     let mut core = before.taken_over(&folder, old).await;
     let accounts = core.call::<accounts::List>(Empty {}).await;
@@ -200,11 +225,12 @@ async fn all_that_was_said_before_is_here() {
     let place = PartParams { thread_id: recent, message_id: said[0].head.id, part_index: 1 };
     assert_eq!(core.call::<Read>(place.into()).await.data, PIXEL);
     assert_eq!(serde_json::from_str::<Value>(said[1].parts[1].text()).unwrap(), hook, "as it was, known or not");
-    let asked = ToolParams { thread_id: recent, message_id: answer, tool_id: "call".into() };
-    let Part::Tool(Tool { output: whole, .. }) = core.call::<ToolPart>(asked).await.part.read().unwrap() else {
-        panic!("a call")
-    };
-    assert_eq!(whole.as_deref(), Some(&*output));
+    let asked = ToolParams { thread_id: recent, message_id: answer, tool_id: "call".into(), diffs_only: false };
+    let call = serde_json::from_str::<Value>(core.call::<ToolPart>(asked).await.part.text()).unwrap();
+    assert_eq!(call["output"], output);
+    let shown = call["documents"].as_array().unwrap().iter().map(|document| &document["data"]).collect::<Vec<_>>();
+    assert_eq!(json!(shown), json!([null, PIXEL, PIXEL]));
+    assert_eq!((call.get("documents.1"), call.get("documents.2")), (None, None));
 
     let links = core.call::<Linked>(LookParams { thread_id: old, refresh: false }).await;
     assert_eq!(links.iter().map(|link| link.url.as_str()).collect::<Vec<_>>(), [url]);
@@ -220,7 +246,8 @@ async fn all_that_was_said_before_is_here() {
     assert_eq!(found.iter().map(|found| found.thread_id).collect::<Vec<_>>(), [recent, old]);
 
     core.turn(recent, "and now").await;
-    assert_eq!(core.last_words(recent).await, "and now");
+    let told = core.last_words(recent).await;
+    assert!(told.ends_with("Current user request:\nand now"), "after what was cut there: {told}");
     core.stop().await;
 }
 
@@ -245,7 +272,8 @@ async fn what_went_on_there_comes_in_the_next_time() {
     }
     let last = before.thread(4, 1);
     let core = before.taken_over(&folder, last).await;
-    assert_eq!(core.last_words(both).await, "said here", "it went on here: that stays");
+    let told = core.last_words(both).await;
+    assert!(told.ends_with("Current user request:\nsaid here"), "it went on here, and that stays: {told}");
     assert_eq!(core.last_words(there).await, "said there");
     assert_eq!(core.messages(there).await.len(), 2, "once each");
     assert!(core.threads().await.iter().all(|thread| thread.id != gone), "nobody wants it back");
@@ -265,23 +293,17 @@ async fn a_mochi_comes_in_with_its_conversation_and_its_routines_wait() {
     before.say(own, 1, "assistant", &text("the printer is out of ink"));
     let route = json!({ "providerId": "echo", "accountId": "acc_00000000000000000001", "model": null, "effort": null,
         "permissionMode": "default" });
-    let entity = |kind: &str, id: &str, value: Value| {
-        let mut data = json!({ "id": id, "revision": 3, "createdAt": 1, "updatedAt": 2 });
-        data.as_object_mut().unwrap().extend(value.as_object().unwrap().clone());
-        let sql = "INSERT INTO agent_entities VALUES (?1, ?2, 3, 1, 2, ?3)";
-        before.db.execute(sql, params![kind, id, data.to_string()]).unwrap();
-    };
     let there = format!("{}/prj_00000000000000000002", "a".repeat(64));
     let profile = json!({ "name": "Pixel", "domain": "the printer", "instructions": "Watch it.", "avatar": "",
         "status": "active", "selection": route, "projectIds": ["prj_00000000000000000001", there] });
-    entity("profile", &id, profile);
-    entity("session", &session, json!({ "agentId": id, "threadId": own }));
-    entity("profile", &unread_id, json!({ "name": "Later", "status": "of another version" }));
-    entity("session", &unread_session, json!({ "agentId": unread_id, "threadId": unread }));
+    before.entity("profile", &id, profile);
+    before.entity("session", &session, json!({ "agentId": id, "threadId": own }));
+    before.entity("profile", &unread_id, json!({ "name": "Later", "status": "of another version" }));
+    before.entity("session", &unread_session, json!({ "agentId": unread_id, "threadId": unread }));
     let ink = json!({ "agentId": id, "name": "Ink", "prompt": "Look at the ink.", "enabled": true, "nextAt": 5,
         "schedule": { "kind": "interval", "everyMinutes": 60 }, "lastTurnId": null, "lastScheduledAt": null,
         "check": null });
-    entity("routine", &routine, ink);
+    before.entity("routine", &routine, ink);
     let runtime = json!({ "defaultRoute": route, "allowedRoutes": [], "dailyBudgetUsd": 2.5,
         "subagents": { "enabled": false, "paused": false, "profiles": [] } });
     before.keep(&format!("agents:runtime:{id}"), &runtime);
@@ -289,10 +311,13 @@ async fn a_mochi_comes_in_with_its_conversation_and_its_routines_wait() {
     let bot = json!({ "agentId": id, "name": "Bot", "enabled": true, "endpointPath": format!("/mcp/mochi/{remote}"),
         "notify": { "url": null, "hasHeader": true, "onReply": true }, "lastCall": null, "lastNotice": null,
         "hasToken": true });
-    entity("remote", remote, bot);
+    before.entity("remote", remote, bot);
     before.keep(&format!("agents:remote-log:{remote}"), &json!({ "seq": 7, "requests": [], "items": [] }));
     let opens = json!({ remote: { "token": "a".repeat(64), "notifyHeader": "X-Key: hidden-4242" } });
     std::fs::write(before.folder.join("mochi-remote-secrets.json"), opens.to_string()).unwrap();
+    let gmail = json!({ "agentId": id, "provider": "google", "serverId": "gmail", "connector": "Gmail",
+        "status": "connected", "hasClient": true, "connectedAt": 5 });
+    before.entity("mailbox", "agt_mailbox_00000000000000000001", gmail);
 
     let mut core = before.taken_over(&folder, other).await;
     let shown = core.call::<mochis::Get>(mochis::GetParams::default()).await;
@@ -309,6 +334,9 @@ async fn a_mochi_comes_in_with_its_conversation_and_its_routines_wait() {
     assert_eq!((ink.enabled, ink.next_at), (false, None), "the old Boite may still run it");
     let bot = &shown.remote_accesses[0];
     assert!(!bot.enabled && bot.has_token && bot.notify.has_header, "it waits too: {bot:?}");
+    let mailbox = &shown.mailboxes[0];
+    let kept = (mailbox.agent_id, mailbox.status, mailbox.connected_at);
+    assert_eq!(kept, (pixel.id, api::mails::Access::Waiting, Some(api::Time(5))), "its person connects it again");
     let opens = std::fs::read_to_string(folder.data().join("mcp.json")).unwrap();
     assert!(opens.contains("hidden-4242") && !opens.contains(&"a".repeat(64)), "only the hash of its token is kept");
     let config = core.call::<mochis::GetConfig>(mochis::MochiParams { agent_id: pixel.id }).await;

@@ -42,7 +42,7 @@ async fn a_folder_is_allowed_for_good_until_the_mode_changes() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
-    let place = folder.path().join("project").canonicalize().unwrap();
+    let place = host::real(folder.path().join("project")).unwrap();
     for name in ["reports/real", "reportsbis", "private/deep"] {
         fs::create_dir_all(place.join(name)).unwrap();
     }

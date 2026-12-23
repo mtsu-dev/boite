@@ -1,0 +1,10 @@
+# A JSON value keeps the order of its fields, which makes it 72 bytes in place of 32.
+large-error-threshold = 200
+enum-variant-size-threshold = 300
+
+# One path, one way to say it: what the system answers on Windows, `\\?\D:\...`, is refused by Git and by Chrome.
+disallowed-methods = [
+    { path = "std::fs::canonicalize", reason = "use host::real" },
+    { path = "std::path::Path::canonicalize", reason = "use host::real" },
+    { path = "tokio::fs::canonicalize", reason = "use host::real", allow-invalid = true },
+]

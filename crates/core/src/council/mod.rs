@@ -28,7 +28,7 @@ use crate::{
 };
 use advance::Act;
 use api::{
-    CouncilId, ThreadId,
+    CouncilId, ThreadId, Time,
     council::{
         AUTHOR, Again, AgainParams, Changed, CloseRound, Council, CouncilParams, Councils, Get, List, Member, OWNER,
         OwnParams, Post, SYSTEM, Scores, Start, Status, Stop, Table, Whole, Write, WriteParams,
@@ -262,17 +262,24 @@ fn stop(tx: &mut Tx, mut council: Council, why: &str) -> Result<Council> {
     perform(tx, &mut council, acts, None)
 }
 
-/// Takes over a council of the core before this one, with its own among `said`. No round of it goes on here.
-pub fn take_over(tx: &mut Tx, mut council: Council, said: &[Post], why: &str) -> Result<()> {
+/// Takes over a council of the core before this one, with its own among `said`. If there is a reason `why`, no round of it
+/// goes on here. Whoever has not heard of one that ended before `old` never will.
+pub fn take_over(tx: &mut Tx, mut council: Council, said: &[Post], why: Option<&str>, old: Time) -> Result<()> {
     tx.execute("DELETE FROM posts WHERE council = ?1", [council.id])?;
     for one in said.iter().filter(|one| one.council_id == council.id) {
         post(tx, one.clone())?;
     }
-    if council.status == Status::Running {
-        advance::stop(&mut council, why, tx.now);
-        post(tx, blank(tx, &council, SYSTEM, why.into()))?;
+    let is_open = council.status == Status::Running;
+    match (why, council.round_deadline) {
+        _ if !is_open => {}
+        (Some(why), _) => {
+            advance::stop(&mut council, why, tx.now);
+            post(tx, blank(tx, &council, SYSTEM, why.into()))?;
+        }
+        (None, Some(at)) => timers::set(tx, &Timer::Round(council.id), at)?,
+        (None, None) => {}
     }
-    council.delivered = true;
+    council.delivered |= why.is_some() || !is_open && council.updated_at < old;
     tx.put(&council)
 }
 

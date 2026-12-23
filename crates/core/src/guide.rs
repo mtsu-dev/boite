@@ -6,9 +6,9 @@ mod boiteos;
 pub use blocks::{Words, names};
 
 use crate::{
-    App, brain, context,
+    App, brain, contacts, context,
     error::{Error, Result},
-    mochis,
+    mochis, panel_apps, plugins,
     settings::settings,
     store::{Db, Document, Tx},
     talk, team, token,
@@ -34,7 +34,7 @@ in a message names incident 123 of this project; `boite incidents [show <n>|take
 
 /// All that the agent of a conversation is told beside its task: the rules of the conversation, then the rest unless it
 /// starts without.
-pub fn instructions(app: &App, db: &Db, thread: &Thread) -> Result<String> {
+pub fn instructions(app: &'static App, db: &Db, thread: &Thread) -> Result<String> {
     let context = thread.context_mode.as_ref();
     let guide = if context.is_none_or(|context| context.guides) { guide(app, db, thread)? } else { String::new() };
     Ok(context::instructions(context, guide))
@@ -42,7 +42,7 @@ pub fn instructions(app: &App, db: &Db, thread: &Thread) -> Result<String> {
 
 /// What Boite says, and the [brain](crate::brain) of the person. Its place in a team is told whatever they left out, and
 /// a mochi has a brain of its own, on its passes too.
-fn guide(app: &App, db: &Db, thread: &Thread) -> Result<String> {
+fn guide(app: &'static App, db: &Db, thread: &Thread) -> Result<String> {
     let words = Words::of(db)?;
     let team = team::guide(db, thread, &words)?.unwrap_or_default();
     let machine = boiteos::guide(app.providers.get(&thread.provider_id)?.protocol);
@@ -53,9 +53,11 @@ fn guide(app: &App, db: &Db, thread: &Thread) -> Result<String> {
     if !brain::guides(db)? {
         return Ok(shared + &team);
     }
-    let talk = talk(&words, &talk::config(db, thread.id)?);
+    let config = talk::config(db, thread.id)?;
+    let talk = talk(&words, &config, config.remote && contacts::has_some(db)?);
     let incidents = if settings(db)?.incidents { INCIDENTS } else { "" };
-    Ok([&boite(db, thread, &words)?, &machine, &talk, incidents, &shared, &team].concat())
+    let plugins = plugins::guide(app, db)? + &panel_apps::guide(db, thread)?;
+    Ok([&boite(db, thread, &words)?, &machine, &talk, incidents, &plugins, &shared, &team].concat())
 }
 
 /// What Boite is, and what each of its commands is for.
@@ -83,15 +85,18 @@ fn boite(db: &Db, thread: &Thread, words: &Words) -> Result<String> {
     Ok(words.several(told.map(|(name, _)| name), "\n"))
 }
 
-/// How it reaches the other conversations.
-fn talk(words: &Words, config: &Config) -> String {
+/// How it reaches the other conversations, and those of the contacts of the person once it may.
+fn talk(words: &Words, config: &Config, has_contacts: bool) -> String {
     let paused = if config.paused { " (paused by the user)" } else { "" };
-    match words.get("coordination.guide") {
-        _ if config.mode == Mode::Off => String::new(),
+    let own = match words.get("coordination.guide") {
+        _ if config.mode == Mode::Off => return String::new(),
         "" if !config.paused => String::new(),
-        "" => format!("Boite coordination{paused}.\n"),
-        guide => format!("Boite coordination{paused}: {guide}\n"),
-    }
+        "" => format!("Boite coordination{paused}. "),
+        guide => format!("Boite coordination{paused}: {guide} "),
+    };
+    let outside = ["coordination.contactsList", "coordination.contactsLimits"].into_iter().filter(|_| has_contacts);
+    let told = own + &words.several(outside, " ");
+    if told.is_empty() { told } else { format!("{}\n", told.trim_end()) }
 }
 
 /// What a mochi reads instead of all that.

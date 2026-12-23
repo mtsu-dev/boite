@@ -6,3 +6,9 @@
 # of its own. CI sets the same cap in `.github/workflows/ci.yml`.
 [build]
 jobs = 8
+
+# A clean Windows has no Visual C++ runtime, and a program that asks for
+# vcruntime140.dll ends there before its first line. The shell's own build links
+# that part statically too (static_vcruntime, which asks for this flag).
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

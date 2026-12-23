@@ -1,0 +1,276 @@
+//! What the words of somebody else are allowed to do here. Letting a contact in lets nobody use the tools of the owner:
+//! an agent that read a letter of one works on in its project, and gets no secret, no window and no browser of the
+//! owner before the owner says that what it read is fine.
+//!
+//! A letter waits for the owner unless the contact is trusted, the two conversations were put in touch, or the owner let
+//! that one in. An agent that has no tools at all reads it all the same, and nobody goes on in that conversation then.
+
+use super::{changed, find, flags, get, list, mail, relations, requests};
+use crate::{
+    error::{Error, Result, refuse},
+    letters,
+    store::{Db, Document, Tx},
+    threads, turns,
+};
+use api::{
+    DONE, Done, Json, ThreadId, Time,
+    contacts::{DecideMailParams, HELD, HeldLetter},
+    letters::{Letter, LetterStatus, Origin},
+    merge,
+    threads::{PermissionMode, Thread, ThreadParams, Updated},
+};
+use serde::{Deserialize, Serialize};
+
+/// The start of what an agent calls to use what is the owner's.
+const TOOLS: [&str; 5] = ["windows.", "desktop.", "browser.", "devices.", "secrets."];
+/// What the agent of a conversation that is [shut](Read::from) may still call.
+const LEFT: [&str; 4] = ["collaboration.get", "collaboration.wait", "collaboration.send", "threads.capabilities"];
+const TASKS: &str = "threads.tasks.";
+const SHUT: &str = "shared file policy: this tool has no enforceable shared execution boundary";
+
+/// What a conversation read of contacts that the owner said nothing about since.
+#[derive(Default, Serialize, Deserialize)]
+struct Read {
+    /// It read some, so the tools of the owner are not for its agent.
+    #[serde(default)]
+    any: bool,
+    /// Those whose letters nobody let in. Nothing goes on with them there.
+    #[serde(default)]
+    from: Vec<String>,
+}
+
+impl Document for Read {
+    const NAME: &str = "contact-mail";
+    type Id = ThreadId;
+}
+
+/// What a client shows of it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hold {
+    contact_hold: Option<Whose>,
+    contact_tools_held: bool,
+}
+
+#[derive(Serialize)]
+struct Whose {
+    /// The contacts, by name.
+    contacts: Vec<String>,
+}
+
+/// A conversation, and those whose story it continues.
+fn story(db: &Db, thread: ThreadId) -> Result<Vec<ThreadId>> {
+    let (mut all, mut next) = (vec![], Some(thread));
+    while let Some(id) = next.filter(|id| !all.contains(id)) {
+        all.push(id);
+        next = db.find::<Thread>(id)?.and_then(|thread| thread.parent_thread_id);
+    }
+    Ok(all)
+}
+
+fn read_in(db: &Db, thread: ThreadId) -> Result<Read> {
+    let mut all = Read::default();
+    for id in story(db, thread)? {
+        let Read { any, from } = Read::of(db, id)?;
+        all.any |= any;
+        all.from.extend(from);
+    }
+    all.from.sort();
+    all.from.dedup();
+    Ok(all)
+}
+
+pub fn hold(db: &Db, thread: ThreadId) -> Result<Hold> {
+    let Read { any, from } = read_in(db, thread)?;
+    let known = list(db)?;
+    let name = |id: &String| {
+        let known = known.iter().find(|known| known.core_id == *id);
+        known.map_or_else(|| id.chars().take(8).collect(), |known| known.name.clone())
+    };
+    let contact_hold = (!from.is_empty()).then(|| Whose { contacts: from.iter().map(name).collect() });
+    Ok(Hold { contact_hold, contact_tools_held: any })
+}
+
+/// Tells every client how these stand now, and those that continue them.
+fn tell(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    for id in threads::family(tx, thread)? {
+        let row = serde_json::to_string(&tx.get::<Thread>(id)?)?;
+        let Updated(shown) = threads::updated(&row, tx.app.hub.lock().live().get(id));
+        tx.emit(&Updated(Json::trusted(merge(shown.text(), &serde_json::to_string(&hold(tx, id)?)?))));
+    }
+    Ok(())
+}
+
+/// Whether an agent does nothing but answer, whatever it reads.
+fn has_no_tools(thread: &Thread) -> bool {
+    thread.provider_id.as_str() == "echo" && thread.permission_mode == PermissionMode::Default
+}
+
+/// Whether nobody has to look at a letter before it is read.
+fn is_cleared(db: &Db, letter: &Letter, to: &Thread) -> Result<bool> {
+    let from = &letter.from;
+    if flags::holds(db, &letter.id)? {
+        return Ok(false);
+    }
+    if letter.contact.is_none() || letter.is_let_in || find(db, &from.core_id)?.is_some_and(|known| known.trusted) {
+        return Ok(true);
+    }
+    if letter.origin == Origin::Contact {
+        return requests::made(db, letter);
+    }
+    Ok(relations::between(db, &from.core_id, &to.id.into(), &from.thread_id)?.is_some())
+}
+
+/// Whether a letter waits for the owner.
+pub fn waits(db: &Db, letter: &Letter, to: &Thread) -> Result<bool> {
+    Ok(!is_cleared(db, letter, to)? && (flags::holds(db, &letter.id)? || !has_no_tools(to)))
+}
+
+/// The agent of a conversation reads these letters.
+pub fn read(tx: &mut Tx, reader: &Thread, letters: &[Letter]) -> Result<()> {
+    let mut read = Read::of(tx, reader.id)?;
+    let before = (read.any, read.from.len());
+    for letter in letters {
+        let Some(contact) = &letter.contact else { continue };
+        read.any = true;
+        if !is_cleared(tx, letter, reader)? && !read.from.contains(&contact.core_id) {
+            read.from.push(contact.core_id.clone());
+        }
+    }
+    if before == (read.any, read.from.len()) {
+        return Ok(());
+    }
+    read.put(tx, reader.id)?;
+    tell(tx, reader.id)
+}
+
+/// What an agent may not call, because of what it read.
+pub fn refuse_tool(db: &Db, thread: ThreadId, method: &str) -> Result<()> {
+    let is_owners = method == "collaboration.unarchive" || TOOLS.iter().any(|of| method.starts_with(of));
+    let Read { any, from } = read_in(db, thread)?;
+    if any && is_owners {
+        refuse!(
+            "{method}: this conversation is handling contact instructions; this tool is reserved for the owner's requests"
+        );
+    }
+    if !from.is_empty() && !LEFT.contains(&method) && !method.starts_with(TASKS) {
+        refuse!("{SHUT}");
+    }
+    Ok(())
+}
+
+/// Its agent writes to those whose letters it read, and to nobody else.
+pub fn refuse_letter(db: &Db, thread: ThreadId, to: &str) -> Result<()> {
+    let from = read_in(db, thread)?.from;
+    if from.is_empty() || from.iter().any(|contact| contact == to) { Ok(()) } else { refuse!("{SHUT}") }
+}
+
+/// Nothing goes on where letters were read that nobody let in, except with an agent that can do no harm.
+pub fn refuse_turn(db: &Db, thread: &Thread) -> Result<()> {
+    if has_no_tools(thread) || read_in(db, thread.id)?.from.is_empty() { Ok(()) } else { refuse!("{SHUT}") }
+}
+
+/// The owner says that all a conversation read of contacts is fine. What comes later is looked at again.
+pub fn trust(tx: &mut Tx, ThreadParams { thread_id: thread }: ThreadParams) -> Result<Done> {
+    tx.get::<Thread>(thread)?;
+    let story = story(tx, thread)?;
+    for id in &story {
+        let Read { any, from } = Read::of(tx, *id)?;
+        if !any && from.is_empty() {
+            continue;
+        }
+        Read::default().put(tx, *id)?;
+        for letter in waiting(tx, "reader = ?1", id.to_string())? {
+            if from.contains(&letter.from.core_id) && !flags::holds(tx, &letter.id)? {
+                let_in(tx, &letter)?;
+            }
+        }
+    }
+    if let Some(eldest) = story.last() {
+        tell(tx, *eldest)?;
+    }
+    story.into_iter().try_for_each(|id| turns::read_letters(tx, id))?;
+    Ok(DONE)
+}
+
+/// The letters of contacts that no agent read yet, the oldest first.
+fn waiting(db: &Db, of: &str, one: String) -> Result<Vec<Letter>> {
+    let sql =
+        "WHERE status = 'received' AND data ->> '$.to.coreId' = 'local' AND data ->> '$.contact.coreId' IS NOT NULL";
+    let mut all = letters::all(db, &format!("{sql} AND {of} ORDER BY seq"), [one])?;
+    let now = Time::now();
+    all.retain(|letter| letter.expires_at > now);
+    Ok(all)
+}
+
+/// The letters that wait for the owner.
+pub fn letters(db: &Db) -> Result<Vec<HeldLetter>> {
+    let mut held = vec![];
+    for letter in waiting(db, "?1 = ''", String::new())? {
+        let Some(thread) = reader(db, &letter)?.filter(|thread| !thread.archived) else { continue };
+        let Some(contact) = letter.contact.clone() else { continue };
+        if !waits(db, &letter, &thread)? {
+            continue;
+        }
+        let known = find(db, &contact.core_id)?;
+        held.push(HeldLetter {
+            id: letter.id,
+            contact: known.map_or(contact.name, |known| known.shown.name),
+            core_id: contact.core_id,
+            from: letter.from.title,
+            thread_id: thread.id,
+            thread: thread.title,
+            text: letter.text,
+            created_at: letter.created_at,
+            expires_at: letter.expires_at,
+        });
+        if held.len() == HELD {
+            break;
+        }
+    }
+    Ok(held)
+}
+
+fn reader(db: &Db, letter: &Letter) -> Result<Option<Thread>> {
+    letter.to.thread_id.thread().map_or(Ok(None), |id| db.find::<Thread>(id))
+}
+
+fn let_in(tx: &mut Tx, letter: &Letter) -> Result<()> {
+    letters::take_over(tx, &Letter { is_let_in: true, ..letter.clone() })
+}
+
+/// The owner lets one in, or sends it back.
+pub fn decide(tx: &mut Tx, DecideMailParams { id, accept }: DecideMailParams) -> Result<Done> {
+    if accept {
+        super::check(tx)?;
+    }
+    let letter = letters::find(tx, &id)?;
+    let letter =
+        letter.filter(|it| mail::is_outside(it) && it.status == LetterStatus::Received && it.expires_at > tx.now);
+    let thread = letter.as_ref().map(|letter| reader(tx, letter)).transpose()?.flatten();
+    let (Some(letter), Some(thread)) = (letter, thread) else { return Err(Error::Invalid(NOT_HELD.into())) };
+    if !waits(tx, &letter, &thread)? {
+        return Err(Error::Invalid(NOT_HELD.into()));
+    }
+    flags::decided(tx, &id, accept)?;
+    if !accept {
+        letters::reject(tx, &letter, "Refused by the owner")?;
+        return Ok(DONE);
+    }
+    let_in(tx, &letter)?;
+    changed(tx);
+    turns::read_letters(tx, thread.id)?;
+    Ok(DONE)
+}
+
+const NOT_HELD: &str = "id: expected a contact letter waiting for the owner";
+
+/// The owner trusts a contact now: what it wrote that waited is read.
+pub fn release(tx: &mut Tx, contact: &str) -> Result<()> {
+    get(tx, contact)?;
+    let mut readers = vec![];
+    for letter in waiting(tx, "data ->> '$.from.coreId' = ?1", contact.into())? {
+        readers.extend(letter.to.thread_id.thread().filter(|reader| !readers.contains(reader)));
+    }
+    readers.into_iter().try_for_each(|reader| turns::read_letters(tx, reader))
+}

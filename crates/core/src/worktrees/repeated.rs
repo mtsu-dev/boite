@@ -29,7 +29,7 @@ fn project_of(folder: &Path) -> Option<(PathBuf, PathBuf)> {
     let place = worktree.join(link.lines().find_map(|line| line.strip_prefix("gitdir:"))?.trim());
     let worktrees = place.parent().filter(|folder| folder.ends_with(".git/worktrees"))?;
     let project = worktrees.parent()?.parent()?;
-    let (inside, outside) = (worktree.canonicalize().ok()?, project.canonicalize().ok()?);
+    let (inside, outside) = (host::real(worktree).ok()?, host::real(project).ok()?);
     (inside != outside && inside.starts_with(outside)).then(|| (worktree.into(), project.into()))
 }
 

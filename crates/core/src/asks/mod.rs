@@ -2,8 +2,9 @@
 
 pub mod always;
 mod cards;
+mod given;
 
-pub use cards::{Draw, agreed, answer_alone, draw, take_back};
+pub use cards::{Draw, agreed, answer_alone, draw, take_back, take_over};
 
 use crate::{
     agent,
@@ -23,11 +24,14 @@ use api::{
     panel::Surface,
     permissions::{self, Permission, Requested, Resolved, Scope},
     questions::{self, Answered, Asked, Page, Question, QuestionAnswer, QuestionOption},
-    threads::Thread,
+    threads::{PermissionMode, Thread},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::{Path, PathBuf};
+
+/// The tool of a command that asks for the rights of the machine's owner.
+const ROOT_COMMAND: &str = "RootCommand";
 
 /// A request as the clients see it, and all it takes to answer the agent.
 #[derive(Serialize, Deserialize)]
@@ -71,6 +75,9 @@ pub fn routes(routes: &mut Routes) {
             return Err(Error::Invalid("always goes with allow: a deny is never remembered".into()));
         }
         let held = tx.get::<Held<Permission>>(given.request_id)?;
+        if given.always && held.asked.tool_name == ROOT_COMMAND {
+            return Err(Error::Invalid("a root command is allowed once: always is refused for it".into()));
+        }
         let rule = if given.always { Some(rule(&held.asked, given.scope)?) } else { None };
         grant(tx, &held, given.decision)?;
         if let Some(rule) = rule {
@@ -80,21 +87,11 @@ pub fn routes(routes: &mut Routes) {
         Ok(DONE)
     });
     routes.write::<questions::Ask>(cards::ask);
-    routes.write::<questions::Answer>(|tx, given| {
-        let Question { options, setting, agent_setting, decision, .. } =
-            tx.get::<Held<Question>>(given.question_id)?.asked;
-        let chosen = &given.answer.option_ids;
-        if !options.iter().any(|option| *chosen == [&*option.id]) {
-            if setting.is_some() || agent_setting.is_some() {
-                refuse!("What becomes of a setting is not said here: change it, or refuse to.");
-            }
-            if decision.is_some() {
-                refuse!("A decision is answered with Go or Not yet.");
-            }
-        }
-        answer(tx, given.question_id, Some(given.answer))
+    routes.write_after::<questions::Answer>(given::keep_files, given::answer);
+    routes.write::<questions::Skip>(|tx, given| {
+        given::named(tx, given.thread_id, given.question_id)?;
+        answer(tx, given.question_id, None)
     });
-    routes.write::<questions::Skip>(|tx, given| answer(tx, given.question_id, None));
 }
 
 pub fn permissions(db: &Db, thread: Option<ThreadId>) -> Result<Vec<Permission>> {
@@ -163,7 +160,7 @@ pub fn open(
             if decision.is_none() {
                 request(tx, Held { asked, ask: ask.clone(), place, path })?;
             }
-            (part, decision.map(told))
+            (part, decision.map(reply))
         }
         About::Question { text, options, allow_text, multiple } => {
             let card = Draw { text, options, allow_text, multiple, ..Draw::default() };
@@ -204,7 +201,7 @@ fn raise(tx: &mut Tx, held: Held<Question>) -> Result<()> {
     tx.put(&held)
 }
 
-fn told(given: Decision) -> Reply {
+fn reply(given: Decision) -> Reply {
     match given {
         Decision::Allow => Reply::Allow { always: false },
         Decision::Deny => Reply::Deny,
@@ -213,7 +210,7 @@ fn told(given: Decision) -> Reply {
 
 /// The agent is told, and the conversation shows it.
 fn grant(tx: &mut Tx, held: &Held<Permission>, given: Decision) -> Result<()> {
-    turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply: told(given) })?;
+    turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply: reply(given) })?;
     decide(tx, held, given, false)
 }
 
@@ -251,6 +248,21 @@ pub fn withdraw(tx: &mut Tx, thread: ThreadId, ask: Option<&str>) -> Result<()> 
     Ok(())
 }
 
+/// A conversation has another mode: what waits for a permission that this mode gives or refuses by itself no longer does.
+/// Its questions stay, and so does a command that asks for the rights of the machine's owner.
+pub fn settle_by_mode(tx: &mut Tx, thread: ThreadId, mode: PermissionMode) -> Result<()> {
+    let given = match mode {
+        PermissionMode::BypassPermissions | PermissionMode::Yolo => Decision::Allow,
+        PermissionMode::Plan | PermissionMode::DontAsk => Decision::Deny,
+        PermissionMode::Default | PermissionMode::AcceptEdits => return Ok(()),
+    };
+    let waiting = tx.rows::<Held<Permission>>("WHERE thread = ?1", [thread])?;
+    for held in waiting.iter().filter(|held| held.asked.tool_name != ROOT_COMMAND) {
+        grant(tx, held, given)?;
+    }
+    threads::count_asks(tx, thread)
+}
+
 fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) -> Result<()> {
     let &Permission { id: request_id, thread_id, .. } = &held.asked;
     tx.remove::<Held<Permission>>(request_id)?;
@@ -268,20 +280,31 @@ fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) ->
 }
 
 pub fn answer(tx: &mut Tx, question: QuestionId, given: Option<QuestionAnswer>) -> Result<Done> {
+    told(tx, question, given.clone(), given)
+}
+
+/// The conversation keeps `given`, and `told` goes to the agent.
+fn told(
+    tx: &mut Tx,
+    question: QuestionId,
+    given: Option<QuestionAnswer>,
+    told: Option<QuestionAnswer>,
+) -> Result<Done> {
     let held = tx.get::<Held<Question>>(question)?;
-    settle(tx, &held, given.clone())?;
+    let typed = given.as_ref().and_then(|answer| answer.text.clone()).unwrap_or_default();
+    settle(tx, &held, given)?;
     if held.asked.model_switch.is_some() {
-        agent::answered(tx, &held.asked, given)?;
+        agent::answered(tx, &held.asked, told)?;
     } else if held.asked.r#async.is_none() {
-        let reply = given.map_or(Reply::Skipped, Reply::Answered);
+        let reply = told.map_or(Reply::Skipped, Reply::Answered);
         turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply })?;
-    } else if let Some(answer) = given {
-        let typed = answer.text.clone().unwrap_or_default();
+    } else if let Some(answer) = told {
         let thread_id = held.asked.thread_id;
         let words = match &held.asked {
             Question { setting: Some(setting), .. } => asked::words(setting, &answer),
             Question { agent_setting: Some(setting), .. } => mochis::outcome(tx, thread_id, setting, &answer)?,
             Question { decision: Some(decision), .. } => mochis::decided(tx, thread_id, question, decision, &answer)?,
+            Question { mail_access: Some(_), .. } => mochis::mail::accessed(&answer),
             Question { options, .. } => words(options, answer),
         };
         if words.eq_ignore_ascii_case("go") {

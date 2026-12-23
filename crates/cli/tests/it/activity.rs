@@ -48,10 +48,10 @@ async fn work_lost_with_its_agent_is_said_once() {
     let lost = "Background work did not finish before the agent process exited: \"the build\".";
     assert_eq!(core.last_words(thread.id).await, lost);
     assert_eq!(core.open(thread.id).await["backgroundHistory"][0]["reason"], "core-restarted");
-    // A command has to come first, so it waits for words.
-    let answers =
-        [("/slow 0\nquick", "quick".into()), ("first", format!("{lost}\n\nfirst")), ("second", "second".into())];
-    for (prompt, answer) in answers {
+    // A turn that failed may not have heard of it.
+    core.turn(thread.id, "/fail No.").await;
+    let told = format!("[Boite: {lost} Check the work before rerunning it.]\n\nfirst");
+    for (prompt, answer) in [("first", told), ("second", "second".into())] {
         core.turn(thread.id, prompt).await;
         assert_eq!(core.last_words(thread.id).await, answer);
     }

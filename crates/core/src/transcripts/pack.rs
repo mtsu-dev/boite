@@ -50,8 +50,8 @@ pub fn all(folder: &Path) -> Vec<Seen> {
         .collect()
 }
 
-pub fn weight(files: &[Seen]) -> u64 {
-    files.iter().map(|file| file.bytes).sum()
+pub fn weight<'a>(files: impl IntoIterator<Item = &'a Seen>) -> u64 {
+    files.into_iter().map(|file| file.bytes).sum()
 }
 
 /// Packs a file. This fails unless the pack gives back every byte of it, and nobody wrote to it meanwhile. Gives the
@@ -117,7 +117,7 @@ pub fn strip(pack: &Path) -> Result<()> {
     write(pack, copy, |_| Ok(())).map(drop)
 }
 
-fn blank(value: &mut Value) {
+pub fn blank(value: &mut Value) {
     match value {
         Value::String(text) if text.starts_with("data:image/") => {
             text.truncate(text.find(',').map_or(text.len(), |comma| comma + 1));

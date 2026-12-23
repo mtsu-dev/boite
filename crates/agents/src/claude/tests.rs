@@ -5,10 +5,10 @@ mod answers;
 mod words;
 
 use super::*;
-use crate::{Failure, Protocol, Reply};
+use crate::{Cached, Failure, Protocol, Reply};
 use api::{
     messages::{Document, Part, ToolStatus},
-    threads::BackgroundKind,
+    threads::{BackgroundKind, BackgroundState},
 };
 
 /// A conversation that moves to another core after every line.
@@ -102,7 +102,8 @@ fn an_edit_is_written_then_done() {
     let input = json!({ "file_path": "/a", "old_string": "x", "new_string": "y" });
     let written = [
         json!({ "type": "message_start", "message": { "id": "m1", "model": "claude-sonnet-5-6",
-            "usage": { "input_tokens": 1000, "cache_creation_input_tokens": 30, "cache_read_input_tokens": 200 } } }),
+            "usage": { "input_tokens": 1000, "cache_creation_input_tokens": 30, "cache_read_input_tokens": 200,
+                "cache_creation": { "ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 30 } } } }),
         json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "I fix." } }),
         json!({ "type": "content_block_start", "index": 1,
             "content_block": { "type": "tool_use", "id": "t1", "name": "Edit", "input": {} } }),
@@ -114,7 +115,8 @@ fn an_edit_is_written_then_done() {
     let text = Event::Input { tool_id: "t1".into(), text: "{\"file".into() };
     let context = |window| Event::Context { tokens: 1230, window };
     let begins = Event::Request("m1".into());
-    let expected = [begins, context(None), Event::Text("I fix.".into()), Event::Tool(Box::new(begun)), text];
+    let kept = Event::Cached(Some(Cached { seconds: 3600, most: None, reported: true }));
+    let expected = [begins, context(None), kept, Event::Text("I fix.".into()), Event::Tool(Box::new(begun)), text];
     assert_eq!(talk.reads(written.map(stream)), expected);
 
     let says = |block: Value, parent: Value| {
@@ -192,6 +194,12 @@ fn what_it_left_running_starts_a_turn() {
     assert_eq!(events[0], Event::Background(vec![]));
     assert!(matches!(&events[2], Event::Begin { .. }), "{events:?}");
     assert_eq!(events.last(), Some(&Event::Done(Outcome::Done)));
+
+    let states = [("completed", BackgroundState::Completed), ("failed", BackgroundState::Error)];
+    for (status, state) in states.into_iter().chain([("stopped", BackgroundState::Cancelled)]) {
+        let over = json!({ "type": "system", "subtype": "task_notification", "task_id": "b1", "status": status });
+        assert_eq!(talk.reads([over]), [Event::Over { id: "b1".into(), state }]);
+    }
 }
 
 #[test]
@@ -235,6 +243,31 @@ fn a_conversation_it_does_not_have_is_not_waited_for() {
         "errors": [missing], "startup_failure_reason": "resume_target_not_found" })]);
     let lost = Outcome::Failed { why: Failure::Lost, message: missing.into() };
     assert_eq!(events.last(), Some(&Event::Done(lost)));
+}
+
+#[test]
+fn a_turn_takes_another_effort_and_other_permissions_on_the_way() {
+    let on = |effort: &str, speed: Option<&str>, permission_mode| Session {
+        effort: Some(effort.into()),
+        speed: speed.map(Into::into),
+        permission_mode,
+        ..Session::default()
+    };
+    let (low, wanted) =
+        (on("low", None, PermissionMode::Default), on("high", Some("fast"), PermissionMode::BypassPermissions));
+    let mut talk = Talk::new(&low);
+    talk.prompt("one");
+    let mut now = low.clone();
+    let (_, sent) = talk.does(|codec, out| now = codec.adapt_now(&low, &wanted, out));
+    assert_eq!(now, Session { speed: None, ..wanted }, "the fast mode is for the next turn");
+    let asked = sent.iter().map(|sent| sent["request"].clone()).collect::<Vec<_>>();
+    let settings = json!({ "effortLevel": "high", "fastMode": false });
+    let mode = json!({ "subtype": "set_permission_mode", "mode": "bypassPermissions" });
+    assert_eq!(asked, [json!({ "subtype": "apply_flag_settings", "settings": settings }), mode]);
+
+    let word = Session { effort: Some("ultrathink".into()), ..now.clone() };
+    let (_, sent) = talk.does(|codec, out| assert_eq!(codec.adapt_now(&now, &word, out), now));
+    assert!(sent.is_empty(), "{sent:?}");
 }
 
 #[test]

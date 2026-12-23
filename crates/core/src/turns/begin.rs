@@ -1,20 +1,20 @@
 //! Beginning a turn once its conversation is free, and what its agent is told first.
 
 use super::{
-    Turn, active,
+    Turn, active, clock,
     ends::{Again, End, end},
     resume, review, run, session, switched,
 };
 use crate::{
-    App, agent,
+    App, accounts, agent,
     attachments::for_agent,
-    background, checkpoints, drafts,
+    background, browser, checkpoints, drafts,
     error::{Result, log},
-    guide, messages, mochis, moves,
+    guide, import, letters, messages, mochis, moves, plugins,
     providers::updates,
     secrets::pastes,
     store::Tx,
-    tasks, words, workflows, worktrees,
+    tasks, team, workflows, worktrees,
 };
 use agents::{Command, Prompt};
 use api::{
@@ -23,15 +23,19 @@ use api::{
     turns::{Operation, Started, TurnStatus},
 };
 
-/// Begins the next turn of a conversation, unless one still runs, or its agent or Boite is being updated. When there is
-/// none, what a person queued makes one.
+/// Begins the next turn of a conversation, unless one still runs, its agent or Boite is being updated, or what was said
+/// in it before is still to come. When there is none, what a person queued makes one.
 pub fn pump(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    if tx.app.update.is_near() || moves::is_held(tx, thread)? {
+    if tx.app.update.is_near() || moves::is_held(tx, thread)? || import::holds(tx, thread)? {
         return Ok(());
     }
     let turns = active(tx, thread)?;
     match turns.iter().find(|turn| turn.queue_hold.is_none()) {
-        Some(turn) if turn.status == TurnStatus::Queued && !updates::is_held(tx.app, &turn.execution.provider_id) => {
+        Some(turn) if turn.status == TurnStatus::Queued => {
+            let of = &turn.execution;
+            if updates::is_held(tx.app, &of.provider_id) || plugins::is_held(tx, tx.app, of.account_id)? {
+                return Ok(());
+            }
             begin(tx, turn.id)
         }
         None if turns.is_empty() => drafts::next(tx, thread),
@@ -46,10 +50,11 @@ pub fn begin_waiting(tx: &mut Tx) -> Result<()> {
     waiting.into_iter().try_for_each(|thread| pump(tx, thread))
 }
 
-/// Ends the processes of an agent that [is held](updates::is_held) and has nothing to do. Says how many there still are.
-pub fn let_go(tx: &mut Tx, provider: &str) -> Result<usize> {
-    let sql = "SELECT runs.id FROM runs JOIN threads ON threads.id = runs.id WHERE threads.data ->> 'providerId' = ?1";
-    let open: Vec<ThreadId> = tx.all(sql, [provider], |row| row.get(0))?;
+/// Ends the processes that have nothing to do of an agent that [is held](updates::is_held), or of an account that
+/// [is](plugins::is_held): the conversations whose `field` is `value`. Says how many there still are.
+pub fn let_go(tx: &mut Tx, field: &str, value: &str) -> Result<usize> {
+    let sql = "SELECT runs.id FROM runs JOIN threads ON threads.id = runs.id WHERE threads.data ->> ?1 = ?2";
+    let open: Vec<ThreadId> = tx.all(sql, [field, value], |row| row.get(0))?;
     open.iter().for_each(|thread| review(tx, *thread));
     Ok(open.len())
 }
@@ -59,16 +64,34 @@ fn begin(tx: &mut Tx, turn: TurnId) -> Result<()> {
     pastes::lend(tx, turn.thread_id, turn.id)?;
     run::progress(tx, turn.thread_id, turn.id, Phase::Starting, None, tx.now);
     let mut command = opening(tx, &turn)?;
-    if let Command::Prompt(prompt) = &mut command
-        && !words::is_command(&prompt.text)
-        && let Some(lost) = background::take_loss(tx, turn.thread_id)?
-    {
-        prompt.text = format!("{lost}\n\n{}", prompt.text);
-    }
+    says_loss(tx, &turn, &mut command)?;
     let held = "INSERT INTO commands (thread, data, held) VALUES (?1, ?2, ?3)";
     tx.execute(held, (turn.thread_id, serde_json::to_string(&command)?, turn.id))?;
     tx.then(move |app| prepare(app, turn.thread_id, turn.id));
     Ok(())
+}
+
+/// Puts what was lost of the work left running ahead of the prompt of a turn, if that is where it is said.
+pub fn says_loss(tx: &mut Tx, turn: &Turn, command: &mut Command) -> Result<bool> {
+    if let Command::Prompt(prompt) = command
+        && hears_of_losses(tx, turn)?
+        && !messages::is_command(&prompt.text)
+        && let Some(lost) = background::say_loss(tx, turn)?
+    {
+        prompt.text = format!("{lost}\n\n{}", prompt.text);
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Whether the prompt of a turn says what its agent had left running and lost. Letters and wakes are about something else,
+/// but for the task of a subagent.
+fn hears_of_losses(tx: &Tx, turn: &Turn) -> Result<bool> {
+    Ok(match turn.execution.operation {
+        None | Some(Operation::Resume) => true,
+        Some(Operation::Delegation) => team::is_child(tx, &tx.get(turn.thread_id)?)?,
+        Some(_) => false,
+    })
 }
 
 /// Makes what a prompt is held for: a folder to work in, and a copy of its files as they are. Then it is told.
@@ -78,8 +101,8 @@ pub fn prepare(app: &'static App, thread: ThreadId, turn: TurnId) {
         if let Ok(thread) = &ready {
             checkpoints::before(app, thread, turn).await;
         }
-        let told = app.write(|tx| match ready {
-            Ok(_) => tx.execute("UPDATE commands SET held = NULL WHERE held = ?1", [turn]).map(drop),
+        let told = app.write(|tx| match ready.and_then(|_| can_run(tx, turn)) {
+            Ok(()) => tx.execute("UPDATE commands SET held = NULL WHERE held = ?1", [turn]).map(drop),
             Err(error) if tx.find::<Turn>(turn)?.is_some_and(|turn| turn.status == TurnStatus::Running) => {
                 end(tx, turn, End::Cut { why: error.problem().message, again: Again::IfAsked }, None)
             }
@@ -93,9 +116,16 @@ pub fn prepare(app: &'static App, thread: ThreadId, turn: TurnId) {
     });
 }
 
+/// Refuses to go on with a turn whose account was signed out since it was asked for.
+pub fn can_run(tx: &mut Tx, turn: TurnId) -> Result<()> {
+    let account = tx.find::<Turn>(turn)?.map(|turn| turn.execution.account_id);
+    account.map_or(Ok(()), |account| accounts::check_login(tx, account))
+}
+
 pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
     let now = tx.now;
-    let switched = switched::since(tx, &tx.get(turn)?)?;
+    let row = tx.get(turn)?;
+    let (switched, asked_at) = (switched::since(tx, &row)?, clock::asked_at(tx, &row, now)?);
     let turn = tx.edit(turn, |turn: &mut Turn| {
         turn.status = TurnStatus::Running;
         turn.started_at = Some(now);
@@ -103,7 +133,8 @@ pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
     })?;
     tx.edit(turn.thread_id, |thread: &mut Thread| {
         thread.status = ThreadStatus::Running;
-        thread.running_since = Some(now);
+        (thread.running_since, thread.request_since) = (Some(now), Some(asked_at));
+        (thread.waited, thread.waiting_since) = (Some(0), None);
         thread.agent_done_at = None;
         // Making room says nothing of the task.
         if turn.execution.operation != Some(Operation::Compact) {
@@ -114,9 +145,11 @@ pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
         workflows::taken_up(tx, &turn)?;
     }
     resume::begun(tx, &turn)?;
+    letters::begun(tx, turn.id)?;
     agent::moved(tx, turn.thread_id)?;
     tasks::suggest(tx, turn.thread_id, None)?;
     mochis::began(tx, turn.thread_id)?;
+    browser::turn_begins(tx, turn.thread_id);
     tx.emit(&Started(turn.clone()));
     Ok(turn)
 }
@@ -128,7 +161,6 @@ pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     }
     moves::begun(tx, turn)?;
     let (said, attachments) = messages::prompt(tx, turn.id)?;
-    // A command of the agent has to come first.
-    let text = if words::is_command(&said) { said } else { guide::before(tx, turn, &said)? };
+    let text = if messages::is_command(&said) { said } else { guide::before(tx, turn, &said)? };
     Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx.app, tx, attachments)?, added: None }))
 }

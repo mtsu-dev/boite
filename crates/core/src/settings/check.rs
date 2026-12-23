@@ -30,14 +30,18 @@ pub fn read(chosen: &Map<String, Value>) -> Result<Settings, Wrong> {
         if field == "boiteInstructions" {
             return Wrong { message: format!("{field} must be an object of block id to text"), field };
         }
+        if field.starts_with("titleModel") {
+            let message = "titleModel must be null, or a provider and one of its models".into();
+            return Wrong { message, field };
+        }
         Wrong { message: misread(&field, &error.inner().to_string()), field }
     })?;
-    if let Some(rule) = &settings.auto_compact {
+    if let Some(rule) = &mut settings.auto_compact {
         compacts("autoCompact", rule)?;
     }
-    let types = &settings.compaction_by_type;
-    for (name, policy) in [("agent", &types.agent), ("subagent", &types.subagent), ("bot", &types.bot)] {
-        if let Some(rule) = policy.as_ref().and_then(|policy| policy.auto_compact.as_ref()) {
+    let types = &mut settings.compaction_by_type;
+    for (name, policy) in [("agent", &mut types.agent), ("subagent", &mut types.subagent), ("bot", &mut types.bot)] {
+        if let Some(rule) = policy.as_mut().and_then(|policy| policy.auto_compact.as_mut()) {
             compacts(&format!("compactionByType.{name}.autoCompact"), rule)?;
         }
     }
@@ -63,7 +67,8 @@ pub fn folder(settings: &Settings) -> Option<&str> {
     }
 }
 
-fn compacts(field: &str, rule: &AutoCompact) -> Result<(), Wrong> {
+fn compacts(field: &str, rule: &mut AutoCompact) -> Result<(), Wrong> {
+    rule.moments.0.sort_unstable();
     if rule.moments.0.is_empty() && rule.tokens.is_none() {
         return wrong(format!("{field}.moments"), "a list of at least one moment when there is no limit of tokens");
     }
