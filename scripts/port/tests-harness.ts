@@ -1,0 +1,158 @@
+/**
+ * Stands for `packages/core/test/harness.ts` when `tests.ts` runs a file on another core: the same names, but
+ * `startTestCore` starts the program of `BOITE_TEST_CORE`, and `core` is what `tests-answers.ts` makes of it.
+ */
+import { mock } from 'bun:test';
+import { appendFileSync, mkdirSync, mkdtempSync, openSync, readFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { OPEN_AGENT_DEFAULTS } from '../../packages/contracts/src/index.ts';
+import { connect, type CoreClient } from '../../packages/core/src/client.ts';
+import * as real from '../../packages/core/test/harness.ts';
+import type { TestCore, TestCoreOptions } from '../../packages/core/test/harness.ts';
+import { Inside, coreOf, type Far } from './tests-answers.ts';
+import { askNow } from './tests-socket.ts';
+
+const PROGRAM = process.env.BOITE_TEST_CORE as string;
+/** Where the runner reads which processes to end after a file that was stopped. */
+const PIDS = process.env.BOITE_TEST_PIDS as string;
+const READY = /boite-core ready (\S+)/;
+/** What of the options has a meaning outside of the core. `mail` only says where to find a mailbox. */
+const OPTIONS = ['port', 'settings', 'agentDefaults', 'boiteGuide', 'onShutdown', 'dataDir', 'policyFile', 'mail'];
+const loopback = ['127.0.0.1', 'localhost', '[::1]'];
+
+/** The internet of the cores: what the test put in place of `fetch`, else what it serves on this machine. */
+const fetchOf = globalThis.fetch;
+const web = Bun.serve({
+  hostname: '127.0.0.1',
+  port: 0,
+  idleTimeout: 0,
+  async fetch(request) {
+    const url = new URL(request.url);
+    const near = loopback.includes(url.hostname);
+    if (globalThis.fetch !== fetchOf) {
+      url.protocol = near ? 'http:' : 'https:';
+      const body = request.body === null ? {} : { body: await request.arrayBuffer() };
+      return globalThis.fetch(url.href, { method: request.method, headers: request.headers, ...body });
+    }
+    if (!near) return new Response(null, { status: 503 });
+    return fetchOf(new Request(request, { redirect: 'manual' })).catch(() => new Response(null, { status: 502 }));
+  },
+});
+web.unref();
+
+/** The variables the true harness sets, in the test's own process as it does: some tests read them there. */
+function surroundings(dataDir: string): void {
+  Object.assign(process.env, {
+    BOITE_DATA_DIR: dataDir,
+    BOITE_DRAFTS_DIR: join(dataDir, 'Documents', 'Boite'),
+    BOITE_ECHO: '1',
+    BOITE_HOST_AGENTS: '0',
+    BOITE_TAILNET: '0',
+    BOITE_TERMINAL_SHELL: '/bin/sh',
+  });
+}
+
+async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
+  const other = Object.entries(options).find(([name, value]) => value !== undefined && !OPTIONS.includes(name));
+  if (other !== undefined) throw new Inside(`startTestCore({ ${other[0]} })`);
+  const dataDir = options.dataDir ?? mkdtempSync(join(tmpdir(), 'boite-core-'));
+  const isNew = !(await Bun.file(join(dataDir, 'boite.db')).exists());
+  surroundings(dataDir);
+  mkdirSync(homedir(), { recursive: true });
+  const log = join(dataDir, 'core.log');
+  const core = Bun.spawn([PROGRAM, 'core', '--port', String(options.port ?? 0)], {
+    env: { ...process.env, BOITE_WEB: `127.0.0.1:${web.port}`, BOITE_POLICY_FILE: options.policyFile ?? join(dataDir, 'no-policy.json'), BOITE_HOST_ALONE: '10' },
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: openSync(log, 'a'),
+  });
+  appendFileSync(PIDS, `${core.pid}\n`);
+  const url = await ready(core.stdout, log);
+  const { token } = JSON.parse(readFileSync(join(dataDir, 'core.json'), 'utf8')) as { token: string };
+
+  const clients: CoreClient[] = [];
+  const open = async (): Promise<CoreClient> => {
+    const client = await connect(url, token);
+    clients.push(client);
+    return client;
+  };
+  let isStopped = false;
+  const end = async (): Promise<void> => {
+    if (isStopped) return;
+    isStopped = true;
+    // With its agents, which live in a process of their own.
+    await fetchOf(`${url}/shutdown`, { method: 'POST', headers: { authorization: `Bearer ${token}` } }).catch(() => undefined);
+    await Promise.race([core.exited, Bun.sleep(5000)]);
+    core.kill('SIGKILL');
+    await core.exited;
+  };
+  void core.exited.then(() => {
+    if (!isStopped) options.onShutdown?.();
+  });
+
+  const far: Far = {
+    dataDir,
+    now: (method, params) => askNow({ url, token, method, params }) as never,
+    client: open,
+    stop: end,
+  };
+  const defaults = isNew && options.agentDefaults !== 'boot' ? { ...OPEN_AGENT_DEFAULTS, contacts: true } : {};
+  const setup = await connect(url, token);
+  await setup.call('settings.set', { asyncQuestions: false, shortAnswers: false, ...defaults, ...options.settings });
+  if (options.boiteGuide !== true) await setup.call('brain.configure', { path: null, enabled: false, boiteGuide: false });
+  setup.close();
+
+  return {
+    core: coreOf(far) as TestCore['core'],
+    server: { url, port: Number(new URL(url).port), stop: end } as TestCore['server'],
+    url,
+    token,
+    dataDir,
+    connect: open,
+    async stop() {
+      generation += 1;
+      for (const client of clients) client.close();
+      await end();
+      delete process.env.BOITE_DATA_DIR;
+      if (options.dataDir === undefined) await real.removeDir(dataDir);
+    },
+  };
+}
+
+/** The address of a core that has just started. */
+async function ready(said: ReadableStream<Uint8Array>, log: string): Promise<string> {
+  let text = '';
+  const decoder = new TextDecoder();
+  for await (const piece of said) {
+    text += decoder.decode(piece, { stream: true });
+    const url = READY.exec(text)?.[1];
+    if (url !== undefined) return url;
+  }
+  throw new Error(`the core did not start: ${readFileSync(log, 'utf8').trim().split('\n').at(-1)}`);
+}
+
+/** How many cores have stopped: a wait that outlives the one it began with says nothing, as in the true harness. */
+let generation = 0;
+
+function waitFor(predicate: () => boolean, timeoutMs = 5000): Promise<void> {
+  const late = new Error('timed out waiting for a condition');
+  const [started, mine] = [Date.now(), generation];
+  return new Promise((resolve, reject) => {
+    const look = (): void => {
+      if (mine !== generation) return;
+      try {
+        if (predicate()) resolve();
+        else if (Date.now() - started > timeoutMs) reject(late);
+        else setTimeout(look, 10);
+      } catch (error) {
+        reject(error);
+      }
+    };
+    look();
+  });
+}
+
+const path = join(import.meta.dir, '../../packages/core/test/harness.ts');
+const bridged = { ...real, startTestCore, waitFor };
+await mock.module(path, () => bridged);
