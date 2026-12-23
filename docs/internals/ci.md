@@ -245,6 +245,43 @@ and blocks nothing.
   earlier, every other merge group fails `Ruleset check names`, since main still
   reports the job.
 
+### The checks of the Rust core
+
+The [Rust core](rust.md) is what the builds pack, and two workflows look at it:
+
+- `rust.yml` tests the program itself. A pull request that changes `crates/`,
+  `.cargo/`, `Cargo.*` or the workflow runs it, and so does a run by hand. The
+  nightly and the release candidate call it on the commit they publish and
+  publish nothing when it fails. No ruleset requires it and the merge queue does
+  not run it, so read it on a pull request before queueing.
+- `ci.yml` tests what the builds make of it. A change of `crates/` that reaches
+  the program selects the desktop jobs, which pack it and open the installed
+  package, the server images and `Bundle size`.
+
+The Core tests of `ci.yml`, the E2E shards, the stress job and the contract
+scenarios start the TypeScript core of `packages/core`, the way back. Green there
+says nothing of the core that ships. The interface they test is the one that
+ships.
+
+| Work of `rust.yml` | Where | What it holds back |
+| --- | --- | --- |
+| `cargo fmt --all --check`, and `cargo clippy --workspace --all-targets` with no warning allowed, on Linux and for `aarch64-linux-android`, the target of Boite Server on Android | Linux x64 | a release |
+| `cargo test --workspace`: the crates, and the whole program at work with a data folder of its own | Linux x64, Windows x64, macOS arm64 | a release |
+| `scripts/port/wire.ts`: all that these tests heard, against `packages/contracts` | Linux x64 | a release |
+| `scripts/port/update.ts`: a server of the TypeScript core updates itself to this one, and goes back | Linux x64 | a release |
+| The program asks for no Visual C++ runtime, which a clean Windows does not have | Windows x64 | a release |
+| `Rust core (end-to-end)`: the end-to-end suite on this core (`scripts/port/suite.ts`) | Linux x64 | nothing: it prints what fails in the summary of the job |
+| `Rust core (TypeScript tests)`: the TypeScript core's own tests on this core (`scripts/port/tests.ts`) | Linux x64 | nothing, the same way |
+
+The tests that start a real Claude Code, Codex or OpenCode, against a model of
+their own, pass over one that is not installed. The workflow installs the versions
+they know, with bubblewrap and a virtual screen on Linux, so none is passed over
+there. To run one part on a machine, see
+[the tests of the core](development.md#the-tests-of-the-core).
+
+Only `main` saves the Cargo caches, through the nightly or a run by hand; pull
+requests restore them.
+
 ### Run modes and platforms
 
 PRs against any branch use `pr` mode and compare with their base; merge queue
@@ -285,13 +322,14 @@ yet all ran the tests: 3.6 runner minutes on Windows, 3.5 on Apple Silicon and
 job names that `server-provenance.ts` checks stay fixed too.
 
 Intel macOS packages are cross-built on the Apple Silicon runner with
-`BOITE_TARGET=x86_64-apple-darwin`. The core compiles for `bun-darwin-x64`, and
+`BOITE_TARGET=x86_64-apple-darwin`. The core is built for the same target, and
 the Rust tests and installed smoke check run as Intel binaries under Rosetta.
 Only the core suite still runs on an Intel runner. On 2026-10-04 the Intel
 desktop leg took 14.0 minutes and the Apple Silicon one 8.1 (nightly run
 37234148865, the longest job of that run).
 
-Core changes run the full core suite on Windows and Linux x64 in the queue.
+Changes of the TypeScript core run its full suite on Windows and Linux x64 in the
+queue.
 Only [isolated test edits](#merge-queue) narrow the Windows shards. Main and
 full runs also cover Linux ARM64 and both Macs. A pull request runs the suite
 on Linux x64, plus Windows for protection
@@ -1074,13 +1112,13 @@ installer regressions and native shell E2E on Windows, the installed Debian
 package, the extracted AppImage and the macOS bundle. The Rust tests are
 skipped because the commit's CI already ran them.
 
-Each of those jobs then runs `bun scripts/ci/feature-cut.ts` on the UI and core
-bundles it just packaged, the compiled core included: it fails when a bundle
-holds the marker of a feature cut from it (`FEATURE_CUTS`) and tagged above the
-build's kind, so a Release with a Nightly feature's code, or a Nightly with a
-Dev one's, is not published. The Contacts' core side is not in that list: it
-stays in every build and is refused at run time.
-The Linux x64 job also runs it with `--build`, which builds both bundles for
+Each of those jobs then runs `bun scripts/ci/feature-cut.ts` on the UI it just
+packaged: it fails when the bundle holds the marker of a feature cut from it
+(`FEATURE_CUTS`) and tagged above the build's kind, so a Release with a Nightly
+feature's code, or a Nightly with a Dev one's, is not published. The Rust core is
+one program for the three kinds and holds no marker, so only a TypeScript core
+is read too.
+The Linux x64 job also runs it with `--build`, which builds the UI for
 the three kinds aside and reads them all
 ([out of the build](experiments.md#the-proof)). They are steps of the
 existing jobs, not checks of their own.

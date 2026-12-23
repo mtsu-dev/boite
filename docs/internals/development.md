@@ -1441,6 +1441,9 @@ count. Two files above it have an allowance in
 - `apps/shell/src-tauri/src/browser.rs`: the shell's browser surfaces, above
   the ceiling before Rust entered the check.
 
+The check does not read `crates/`: clippy and the
+[house rules](rust.md#house-rules) hold the Rust core.
+
 `--write-size-budget` lowers or removes allowances; it never raises them.
 `--rebaseline-size-budget` can raise them for a reviewed integration of branches
 written before the limits existed. Nothing is exempt.
