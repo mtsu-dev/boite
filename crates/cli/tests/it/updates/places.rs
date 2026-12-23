@@ -154,6 +154,7 @@ async fn an_agent_behind_a_wrapper_is_updated_where_it_is() {
     fs::write(run.with_extension("version"), "1.1.0\n").unwrap();
     assert_eq!(row(&refresh(&core).await, "mine").current.as_deref(), Some("1.1.0"));
 
+    core.heard();
     core.call::<Update>(named("mine")).await;
     let done = seen(&mut core, "mine", |row| row.state != UpdateState::Updating).await;
     assert_eq!((done.state, done.current.as_deref(), done.message), (UpdateState::Idle, Some("2.0.0"), None));

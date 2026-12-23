@@ -70,6 +70,9 @@ async fn a_gateway_lists_models_without_the_agent() {
 
 #[tokio::test]
 async fn deepseek_harness_has_one_model_and_only_behind_a_gateway() {
+    if cfg!(windows) {
+        return; // Nobody makes it for Windows.
+    }
     let (folder, gateway) = (Folder::new(), Stage::open([]).await);
     let core = start(&folder, &gateway).await;
     let own = add(&core, "dsh").await;

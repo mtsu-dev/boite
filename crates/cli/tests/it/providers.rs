@@ -236,8 +236,8 @@ async fn a_list_is_read_again_behind_the_answer_once_something_of_it_changed() {
              export BOITE_ECHO_MODELS=\"$models{own}\"\nexec '{}' \"$@\"",
             env!("CARGO_BIN_EXE_boite")
         );
-        script(&folder.path().join("bin/next"), &text);
-        fs::rename(folder.path().join("bin/next"), folder.path().join("bin/reader")).unwrap();
+        let next = script(&folder.path().join("bin/next"), &text);
+        fs::rename(&next, next.with_file_name(format!("reader{EXE_SUFFIX}"))).unwrap();
     };
     program("", "");
     let more = json!({
