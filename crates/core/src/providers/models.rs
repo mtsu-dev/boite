@@ -36,8 +36,15 @@ use tokio::time::timeout;
 const OLD: Duration = Duration::from_secs(6 * 60 * 60);
 /// How long an agent that failed to list its models is left alone, unless something of it changes.
 const AGAIN: Duration = Duration::from_secs(5 * 60);
-/// How long an agent has to list its models. Some unpack themselves first.
+/// How long an agent has to list its models.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// The same for Antigravity, which unpacks more than a gigabyte before it reads a line. That alone took up to 54 s on a
+/// laptop with little memory left.
+const UNPACKING: Duration = Duration::from_secs(90);
+
+fn patience(quirks: &[String]) -> Duration {
+    if quirks.iter().any(|quirk| quirk == "antigravity") { UNPACKING } else { PATIENCE }
+}
 
 /// Forgets what an account may run, so that the next look asks its agent.
 pub fn forget(tx: &mut Tx, account: AccountId) -> Result<()> {
@@ -214,8 +221,9 @@ async fn list(app: &'static App, provider: &Provider, account: &Account) -> Resu
         gateway.list(app, provider).await?;
     }
     let route = served.as_ref().map(|gateway| gateway.route());
-    let late = || Error::Refused(format!("{} did not list its models within {} s.", provider.name, PATIENCE.as_secs()));
-    match timeout(PATIENCE, ask(app, account, None)).await.map_err(|_| late()).flatten() {
+    let patience = patience(&provider.quirks);
+    let late = || Error::Refused(format!("{} did not list its models within {} s.", provider.name, patience.as_secs()));
+    match timeout(patience, ask(app, account, None)).await.map_err(|_| late()).flatten() {
         // Its own list is a bonus here: that of the gateway is enough to work.
         Err(error) if lists.is_some() => {
             log!("models of {}: {}", provider.name, error.problem().message);
@@ -311,9 +319,9 @@ async fn hold_older(app: &'static App, account: &Account, model: &str) -> Result
 
 /// The list of an agent that is started on a model.
 async fn ask_on(app: &'static App, account: &Account, model: &str) -> Result<Vec<Model>> {
-    let name = app.providers.get(&account.provider_id)?.name.clone();
-    let late = || Error::Refused(format!("{name} did not say what {model} takes."));
-    timeout(PATIENCE, ask(app, account, Some(model.into()))).await.map_err(|_| late())?
+    let provider = app.providers.get(&account.provider_id)?;
+    let late = || Error::Refused(format!("{} did not say what {model} takes.", provider.name));
+    timeout(patience(&provider.quirks), ask(app, account, Some(model.into()))).await.map_err(|_| late())?
 }
 
 async fn ask(app: &'static App, account: &Account, model: Option<String>) -> Result<Vec<Model>> {
@@ -410,4 +418,15 @@ pub fn drop_changed(tx: &mut Tx, before: &[Arc<Provider>], now: &[Arc<Provider>]
         tx.emit(&CatalogsDropped { provider_ids });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_that_unpacks_itself_has_longer() {
+        assert_eq!(patience(&[]), Duration::from_secs(60));
+        assert_eq!(patience(&["antigravity".into()]), Duration::from_secs(90));
+    }
 }
