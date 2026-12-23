@@ -12,7 +12,7 @@ use crate::{
     },
     words,
 };
-use agents::{Codec, Command, Event, Out, TOKEN};
+use agents::{Codec, Command, Event, Out, Protocol, TOKEN};
 use api::turns::ToolCompleted;
 use bytes::Bytes;
 use std::mem::take;
@@ -54,6 +54,10 @@ impl Agent {
                 log!("{}: {who} agent: {said}", self.run.thread);
             }
             self.codec.line(&line, &mut out);
+        }
+        // These tell all that their provider sends.
+        if matches!(self.run.protocol, Protocol::Codex | Protocol::Dsh) {
+            out.event(Event::Heard);
         }
         self.run.read += lines.len() as u64;
         // What it is about to look up is how its prompt ended.

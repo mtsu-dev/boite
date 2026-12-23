@@ -7,6 +7,7 @@ use api::{
     threads::{self, Phase, ProgressChanged, ThreadStatus},
     turns::{self, TurnStatus},
 };
+use std::time::Duration;
 
 #[tokio::test]
 async fn a_prompt_is_answered_and_kept() {
@@ -147,5 +148,23 @@ async fn a_person_sees_what_an_agent_is_at() {
     .await;
     assert_eq!(told[..3], [(Phase::Starting, false), (Phase::Thinking, false), (Phase::Tool, true)]);
     assert_eq!(told.len(), 4, "once each");
+    core.stop().await;
+}
+
+/// The interface counts how long nothing came: one that writes for minutes did not stop at its first word.
+#[tokio::test]
+async fn an_agent_that_goes_on_with_the_same_is_said_to_every_second() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    core.prompt(thread.id, "/slow 200\none two three four five six seven eight nine ten").await;
+    let mut told = vec![];
+    core.hear::<ProgressChanged>(|news| {
+        told.extend((news.progress.phase == Phase::Working).then(|| news.progress.clone()));
+        told.len() == 2
+    })
+    .await;
+    assert_eq!(told[0].since, told[1].since);
+    assert!(told[1].at - told[0].at >= Duration::from_secs(1), "{told:?}");
     core.stop().await;
 }

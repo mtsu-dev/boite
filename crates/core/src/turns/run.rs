@@ -32,7 +32,7 @@ use api::{
     AccountId, ThreadId, Time, TurnId,
     accounts::Account,
     messages::{Part, ToolStatus},
-    threads::{BackgroundRecord, Context, Phase, Thread},
+    threads::{BackgroundRecord, Context, Phase, Progress, Thread},
     turns::{Turn, Usage},
 };
 use host::ChildId;
@@ -105,8 +105,9 @@ pub struct Run {
     /// When its provider last read or wrote its prompt cache in this turn, and for how long that keeps it, if it said so.
     #[serde(default)]
     cached: Option<(Time, Option<Cached>)>,
-    /// What it is busy with, and since when.
-    phase: Option<(Phase, Option<String>, Time)>,
+    /// What it is busy with.
+    #[serde(default)]
+    progress: Option<Progress>,
     resume_at: Option<String>,
     /// What it said of itself before anybody asked it something.
     #[serde(default)]
@@ -178,7 +179,7 @@ impl Run {
             context_shown: context.as_ref().map_or(0, |context| context.tokens),
             context,
             cached: None,
-            phase: None,
+            progress: None,
             resume_at: None,
             early: Early::default(),
         }
@@ -274,17 +275,17 @@ impl Run {
             // Between two turns there is no message to say the rest in.
             (_, None) => Ok(()),
             (Event::Text(text), _) => {
-                self.shows(tx, Phase::Working, None);
+                self.is_at(tx, Phase::Working, None);
                 self.write(tx, false, text)
             }
             (Event::Thinking(text), _) => {
-                self.shows(tx, Phase::Thinking, None);
+                self.is_at(tx, Phase::Thinking, None);
                 self.write(tx, true, text)
             }
             (Event::Tool(tool), _) => {
                 let runs = tool.status == ToolStatus::Running;
                 let phase = if runs { Phase::Tool } else { Phase::Working };
-                self.shows(tx, phase, runs.then(|| tool.name.clone()));
+                self.is_at(tx, phase, runs.then(|| tool.name.clone()));
                 self.call(tx, *tool)
             }
             (Event::Input { tool_id, text }, _) => self.input(tx, &tool_id, text),
@@ -313,6 +314,10 @@ impl Run {
                     self.settle(tx, true)?;
                 }
                 self.is_at(tx, phase, detail);
+                Ok(())
+            }
+            (Event::Heard, _) => {
+                self.is_heard(tx);
                 Ok(())
             }
             (Event::Usage(usage), _) => {
