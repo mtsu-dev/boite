@@ -196,8 +196,18 @@ async fn what_waits_joins_a_turn_whose_next_call_began_at_once() {
     put(&core.client, &input, 0, written("", json!([item("a", "Look here")]))).await;
     core.allow(asked.id).await;
 
-    core.queue(&input, &[]).await;
+    let ended = core.hear::<ToolCompleted>(|event| event.turn_id == running.id).await.boundary;
+    let left = core.queue(&input, &[]).await;
     assert_eq!(core.messages(thread).await[2].head.turn_id, running.id);
+
+    // One that was written before that call ended, and comes after, is not late for it. One written since waits.
+    let late = put(&core.client, &input, left.revision, written("", json!([item("b", "And here")]))).await;
+    assert_eq!(waiting(&late), (vec![], None));
+    assert_eq!(core.said(thread).await.len(), 3);
+    let mut next = item("c", "For later");
+    next["afterBoundary"] = ended.into();
+    let kept = put(&core.client, &input, late.revision, written("", json!([next]))).await;
+    assert_eq!(waiting(&kept).0, ["For later"]);
     core.stop_turn(&running).await;
     core.stop().await;
 }

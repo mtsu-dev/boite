@@ -27,7 +27,7 @@ use crate::{
     messages::Place,
     providers::models,
     router::Routes,
-    store::{Db, Tx},
+    store::{Db, Tx, View},
 };
 use api::{
     DONE, ThreadId, TurnId,
@@ -38,7 +38,8 @@ use api::{
     },
     composer::Named,
     messages::{Attachment, File, Image, Kind, Outline, Part},
-    projects::Project,
+    projects::{Project, ProjectKind},
+    threads::Thread,
     turns::{Execution, Turn},
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
@@ -62,21 +63,39 @@ pub fn routes(routes: &mut Routes) {
     // Another prompt may be about to name the same file: it leaves with those that nobody named.
     routes.read::<Release>(|_, _| Ok(DONE));
     routes.call::<Read, _>(copies::read);
-    routes.read::<Images>(|view, ImagesParams { project_id, provider_id, account_id, model }| {
-        view.get::<Project>(project_id)?;
-        let provider = view.app.providers.get(&provider_id)?;
-        if view.get::<Account>(account_id)?.provider_id != provider.id {
-            let data = json!({ "field": "accountId", "expected": provider.id });
-            return Err(Error::Wrong(format!("accountId: expected an account of {}", provider.name), data));
-        }
-        Ok(Supported { supported: models::blind(view, &provider, account_id, model.as_deref())?.is_none() })
-    });
+    routes.read::<Images>(images);
     routes.read::<Media>(|view, MediaParams { provider_id, account_id, model }| {
         if view.get::<Account>(account_id)?.provider_id != provider_id {
             return Err(Error::Invalid("drafts.media.accountId: expected an account of this provider".into()));
         }
         models::hears(view, &*view.app.providers.get(&provider_id)?, account_id, model.as_deref())
     });
+}
+
+/// Whether a prompt may carry images: the first of a conversation, or the next one on a model that is only picked.
+fn images(view: &View, asked: ImagesParams) -> Result<Supported> {
+    let ImagesParams { project_id, provider_id, account_id, model, thread_id, worktree, incognito } = asked;
+    let project = view.get::<Project>(project_id)?;
+    let provider = view.app.providers.get(&provider_id)?;
+    let wrong = |field: &str, why: String, expected: &str| {
+        Err(Error::Wrong(format!("drafts.images.{field}: {why}"), json!({ "field": field, "expected": expected })))
+    };
+    if view.get::<Account>(account_id)?.provider_id != provider.id {
+        return wrong("accountId", format!("expected an account of {}", provider.name), &provider.id);
+    }
+    if let Some(thread) = thread_id.map(|id| view.get::<Thread>(id)).transpose()? {
+        if thread.project_id != Some(project.id) {
+            let why = format!("{} is not a thread of {}", thread.id, project.id);
+            return wrong("threadId", why, &project.id.to_string());
+        }
+        if let Some((field, _)) = [("worktree", worktree), ("incognito", incognito)].iter().find(|(_, asked)| *asked) {
+            return wrong(field, format!("{} already runs in {}", thread.id, thread.cwd), "absent with threadId");
+        }
+    }
+    if incognito && project.kind != Some(ProjectKind::Drafts) {
+        return wrong("incognito", format!("{} is not the drafts project", project.id), "the drafts project");
+    }
+    Ok(Supported { supported: models::blind(view, &provider, account_id, model.as_deref())?.is_none() })
 }
 
 /// The disk has its own threads.

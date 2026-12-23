@@ -2,7 +2,7 @@
 
 use crate::{
     App,
-    error::{Result, refuse},
+    error::{Result, log, refuse},
     git::Git,
     router::Ctx,
     settings::settings,
@@ -11,6 +11,7 @@ use crate::{
     token, words,
 };
 use api::{projects::Project, settings::WorktreeStorage, threads::Thread, worktrees::Start};
+use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -37,6 +38,7 @@ pub struct New {
     pub start: Option<Start>,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Made {
     pub path: String,
     pub branch: String,
@@ -50,17 +52,19 @@ pub async fn add<T>(
     new: New,
     change: impl FnOnce(&mut Tx, &Made) -> Result<T>,
 ) -> Result<T> {
-    let made = make(ctx.app, project, new).await?;
+    let made = plan(ctx.app, project, new).await?;
+    carry_out(ctx.app, &project.path, &made).await?;
     let changed = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| change(tx, &made));
-    if changed.is_err() {
-        let git = Git::at(&project.path);
-        let _ = git.run(["worktree", "remove", "--force", &made.path]).await;
-        let _ = git.run(["branch", "-D", &made.branch]).await;
+    if changed.is_err()
+        && let Err(error) = undo(ctx.app, &project.path, &made).await
+    {
+        log!("the worktree {} stays: {error:?}", made.path);
     }
     changed
 }
 
-async fn make(app: &'static App, project: &Project, New { branch, title, start }: New) -> Result<Made> {
+/// Chooses all of a new worktree, and makes nothing yet.
+pub async fn plan(app: &'static App, project: &Project, New { branch, title, start }: New) -> Result<Made> {
     let git = Git::at(&project.path);
     if project.kind.is_some() || !git.is_repository().await? {
         refuse!("{} is not a git repository: a worktree needs one.", project.name);
@@ -79,9 +83,28 @@ async fn make(app: &'static App, project: &Project, New { branch, title, start }
         None => newest(&git).await?,
     };
     let path = place(app, project, &folder).await?.to_string_lossy().into_owned();
-    let _alone = app.repositories.lock(PathBuf::from(&project.path)).await;
-    git.within(CHECKOUT).run(["worktree", "add", "--no-track", "-b", &branch, &path, &start.commit]).await?;
     Ok(Made { path, branch, start })
+}
+
+/// Makes one that was planned, in the repository of `project`.
+pub async fn carry_out(app: &'static App, project: &str, Made { path, branch, start }: &Made) -> Result<()> {
+    let _alone = app.repositories.lock(PathBuf::from(project)).await;
+    let add = ["worktree", "add", "--no-track", "-b", branch, path, &start.commit];
+    Git::at(project).within(CHECKOUT).run(add).await.map(drop)
+}
+
+/// Takes one away again that nobody ever worked in, with its branch.
+pub async fn undo(app: &'static App, project: &str, Made { path, branch, .. }: &Made) -> Result<()> {
+    let git = Git::at(project).within(CHECKOUT);
+    let _alone = app.repositories.lock(PathBuf::from(project)).await;
+    if fs::try_exists(path).await? && git.run(["worktree", "remove", "--force", "--force", path]).await.is_err() {
+        // One that git was still making, or does not know.
+        fs::remove_dir_all(path).await?;
+    }
+    // The repository may be gone, and all this with it.
+    let _ = git.run(["worktree", "prune"]).await;
+    let _ = git.run(["branch", "-D", branch]).await;
+    Ok(())
 }
 
 /// Where the worktree of a branch goes.

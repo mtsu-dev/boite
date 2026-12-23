@@ -57,8 +57,8 @@ pub fn of(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Capab
         approvals: capability(can("approvals"), request("permissions")?),
         questions: capability(known, request("questions")?),
         btw: capability(protocol.is_some_and(Protocol::answers_bare), ready),
-        // Nothing in this core does this yet.
-        session_preparation: capability(false, None),
+        // The test agent is there at once.
+        session_preparation: capability(protocol.is_some_and(|protocol| protocol != Protocol::Echo), idle),
         fork: Ways { native: capability(goes_back, fork.or(lost)), seeded: capability(known, fork) },
         rewind: Ways { native: capability(goes_back, rewind.or(lost)), seeded: capability(known, rewind) },
         background_observations: capability(known, None),

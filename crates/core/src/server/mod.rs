@@ -16,6 +16,7 @@ use crate::{
     artifacts::views,
     browser,
     disk::write_private,
+    drafts,
     error::{Error, log},
     group,
     import::Import,
@@ -180,6 +181,7 @@ pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending>
 async fn close(app: &'static App, ending: Ending, here: Listening) {
     // No door lets anybody in from here on.
     app.ending.send_replace(Some(ending));
+    drafts::ready::close(app).await;
     app.hub.lock().close();
     app.secrets.wipe();
     browser::stop(app).await;

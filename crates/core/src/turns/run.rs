@@ -82,6 +82,9 @@ pub struct Run {
     /// its turn. The next call can have begun since.
     #[serde(skip)]
     pub between: Option<String>,
+    /// The last of those of its turn, for what was written before that call ended and comes after.
+    #[serde(default)]
+    pub last: Option<(TurnId, String)>,
     /// What its answer shows, once it is about to end.
     #[serde(skip)]
     pub pictures: Vec<Artifact>,
@@ -126,6 +129,7 @@ impl Run {
             seen: Time::now(),
             turn: None,
             between: None,
+            last: None,
             pictures: vec![],
             interrupted: false,
             starts_over: false,

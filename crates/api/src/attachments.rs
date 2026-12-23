@@ -120,6 +120,13 @@ pub struct ImagesParams {
     pub provider_id: String,
     pub account_id: AccountId,
     pub model: Option<String>,
+    /// The conversation whose next prompt it is, on a model that is picked for it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub thread_id: Option<ThreadId>,
+    #[serde(default)]
+    pub worktree: bool,
+    #[serde(default)]
+    pub incognito: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

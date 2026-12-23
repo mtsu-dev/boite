@@ -71,6 +71,7 @@ async fn open(app: &'static App, key: &Key, sent: &str) -> Result<()> {
         speed: choice.speed.flatten(),
         permission_mode: Some(choice.permission_mode),
         client_request_id: None,
+        preparation_id: None,
         subscribe: false,
         incognito: record.private_mode.is_some(),
         context: None,

@@ -163,6 +163,7 @@ pub async fn start(app: &'static App, from: Member, brief: Brief) -> Result<Spaw
         incognito: false,
         context,
         client_request_id: None,
+        preparation_id: None,
         subscribe: false,
     };
     let link = ThreadLink {

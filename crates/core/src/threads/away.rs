@@ -8,7 +8,9 @@ use crate::{
     artifacts::previews,
     asks, attachments, browser, checkpoints, council, desktop,
     error::{Error, Result, refuse},
-    goals, incognito, letters, messages, moves, secrets,
+    goals, incognito, letters, messages, moves,
+    router::Ctx,
+    secrets,
     settings::settings,
     store::{Tx, View},
     team::far,
@@ -40,6 +42,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
         moves::drop_wish(tx, thread_id)?;
     }
     if archived && before.incognito {
+        incognito::refuse_shared(tx, &before, &all)?;
         delete(tx, thread_id)?;
         return row(tx, &Thread { archived, archived_at: Some(now), ..before });
     }
@@ -131,12 +134,35 @@ fn counted(tx: &mut Tx, thread: &Thread) {
 }
 
 /// Hides a conversation and those it started, whose work ends here.
-pub fn remove(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Done> {
+pub async fn remove(ctx: Ctx, asked: ThreadParams) -> Result<Done> {
+    folder_first(ctx, asked.thread_id, |tx| hide(tx, asked)).await
+}
+
+/// Puts one away. The folder of an incognito one is gone before anybody hears that it is.
+pub async fn put_away(ctx: Ctx, asked: ArchiveParams) -> Result<Json<Thread>> {
+    folder_first(ctx, asked.thread_id, |tx| archive(tx, asked)).await
+}
+
+async fn folder_first<T>(ctx: Ctx, id: ThreadId, change: impl FnOnce(&mut Tx) -> Result<T>) -> Result<T> {
+    let before = ctx.app.read(|view| view.find::<Thread>(id))?;
+    let done = ctx.app.write_for(ctx.caller, Some(ctx.client), change)?;
+    if let Some(before) = before.filter(|before| before.incognito)
+        && ctx.app.read(|view| view.find::<Thread>(id))?.is_none()
+    {
+        incognito::erase_first(ctx.app, &before.cwd).await;
+    }
+    Ok(done)
+}
+
+fn hide(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Done> {
     let thread = tx.get::<Thread>(thread_id)?;
     if thread.parent_thread_id.is_some() {
         refuse!({ "threadId": thread_id }, "This conversation belongs to another one. Delete that one instead.");
     }
     moves::refuse_leaving(&thread)?;
+    if thread.incognito {
+        incognito::refuse_shared(tx, &thread, &family(tx, thread_id)?)?;
+    }
     delete(tx, thread_id)?;
     tidy(tx)?;
     Ok(DONE)

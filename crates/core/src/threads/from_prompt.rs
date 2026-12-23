@@ -111,6 +111,7 @@ fn choose(db: &View, asked: &mut FromPromptParams, project: &Project, base: Opti
         incognito: false,
         context: asked.context.take(),
         client_request_id: None,
+        preparation_id: None,
         subscribe: false,
     })
 }

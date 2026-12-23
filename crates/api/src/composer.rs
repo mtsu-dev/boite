@@ -6,12 +6,12 @@
 use crate::{
     AccountId,
     Audience::Everyone,
-    DEVICE, Empty, Json, OWNER, ProjectId, ThreadId, Time, TurnId,
+    DEVICE, Done, Empty, Json, OWNER, ProjectId, ThreadId, Time, TurnId,
     call::{events, methods},
     messages::{Attachment, Kind},
     none,
     rules::given,
-    threads::PermissionMode,
+    threads::{CreateParams, PermissionMode},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Any};
@@ -27,6 +27,11 @@ methods! {
     /// A file for a record to name.
     AssetPut = "composer.asset.put" (AssetPutParams) -> Asset, DEVICE;
     AssetGet = "composer.asset.get" (Asset) -> Attachment, DEVICE;
+    /// Makes the folder or the worktree of a conversation while its first message is still being written. Nobody sees it
+    /// before [`threads.create`](crate::threads::Create) names the same `preparationId`, and what a connection prepared
+    /// goes with it.
+    Prepare = "drafts.prepare" (CreateParams) -> Prepared, DEVICE;
+    Release = "drafts.release" (ReleaseParams) -> Done, DEVICE;
 }
 
 events! {
@@ -34,6 +39,19 @@ events! {
     /// A long one changed, for a client that [asks](crate::core::Hello::accepts) for no more than that: it reads the
     /// record when a person looks at it.
     Revised = "composer.revision", |_| Everyone, DEVICE;
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Prepared {
+    pub preparation_id: String,
+    pub thread_id: ThreadId,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseParams {
+    pub preparation_id: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

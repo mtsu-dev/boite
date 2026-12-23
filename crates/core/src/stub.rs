@@ -2,9 +2,6 @@
 //!
 //! A line leaves when its domain arrives. A method that is not here either is unknown, which a client takes as it
 //! takes an older core. These stay unknown on purpose:
-//! - `drafts.prepare` and `drafts.release`: a conversation and its worktree of 2,000 files take 100 ms, so nothing is
-//!   made before it is asked for. No client asks without the feature `draftPreparation`.
-//! - `composer.revision`: a size told ahead of a large box. `composer.updated` always carries the whole box.
 //! - `journal.inspect`: a tool for whoever repairs Boite, and `boite journal-check` with it.
 //! - `announcements.translate`: the news stay in the language they were written in.
 //!
@@ -16,7 +13,6 @@ use serde_json::value::RawValue;
 
 const ANSWERS: &[(&str, &str)] = &[
     ("core.desktopUpdateStatus", "null"),
-    ("drafts.media", "{}"),
     ("devices.sessions", r#"{"sessions":[],"control":{}}"#),
     ("plugins.list", "[]"),
     ("plugins.ui", "[]"),

@@ -6,12 +6,14 @@
 mod launch;
 mod private;
 mod queue;
+pub mod ready;
+mod terminal;
 
 pub use launch::{back, start};
-pub use private::forget;
 pub use queue::{join, next, pause, waits};
 
 use crate::{
+    App,
     attachments::{self, by_id, give_back, hold_all, in_background, receive},
     error::{Error, Result},
     hub::{ClientId, To},
@@ -23,8 +25,8 @@ use crate::{
 use api::{
     Event, Json, ThreadId, Time,
     composer::{
-        Asset, AssetGet, AssetPut, Enqueue, Get, Key, List, ListPage, Named, Page, PageParams, Put, PutAnswer,
-        PutParams, Record, Revised, Section, Updated, Value,
+        Asset, AssetGet, AssetPut, Enqueue, Get, Key, List, ListPage, Named, Page, PageParams, Prepare, Put, PutAnswer,
+        PutParams, Record, Release, Revised, Section, Updated, Value,
     },
     messages::Attachment,
     threads::Thread,
@@ -46,7 +48,9 @@ pub fn routes(routes: &mut Routes) {
         find(tx, key)
     });
     routes.write::<Put>(put);
-    routes.write::<Enqueue>(queue::add);
+    routes.write::<Enqueue>(terminal::say);
+    routes.call::<Prepare, _>(ready::prepare);
+    routes.call::<Release, _>(ready::release);
     routes.call::<AssetPut, _>(|ctx, asked| {
         in_background(move || {
             let file = &asked.attachment;
@@ -63,6 +67,12 @@ pub fn routes(routes: &mut Routes) {
             }
         })
     });
+}
+
+/// A connection is over: what only it could send goes with it.
+pub fn forget(app: &'static App, client: ClientId) {
+    private::forget(app, client);
+    ready::forget(app, client);
 }
 
 fn name(key: &Key) -> String {
@@ -144,6 +154,8 @@ fn put(tx: &mut Tx, asked: PutParams) -> Result<PutAnswer> {
             }
             if turns::is_free(tx, thread)? {
                 queue::leave(tx, thread)?;
+            } else if !now {
+                queue::catch_up(tx, thread)?;
             }
         }
         // One that is on its way already has nothing to be told.

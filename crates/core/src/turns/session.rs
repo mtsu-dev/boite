@@ -6,6 +6,7 @@
 
 mod agent;
 mod due;
+pub mod warm;
 
 use super::{
     Turn, active,
@@ -28,11 +29,11 @@ use api::{
     ThreadId,
     accounts::Account,
     threads::{BackgroundEnd, Thread},
-    turns::TurnStatus,
+    turns::{Execution, TurnStatus},
 };
 use futures_util::FutureExt;
 use host::Status;
-use std::{collections::HashMap, panic::AssertUnwindSafe, sync::Arc, time::Duration};
+use std::{collections::HashMap, mem::take, panic::AssertUnwindSafe, sync::Arc, time::Duration};
 use tokio::{sync::Notify, task::AbortHandle, time::sleep_until};
 
 /// What an agent writes within this is one change: a screen shows no more.
@@ -83,6 +84,7 @@ pub fn cut(tx: &mut Tx, thread: ThreadId) -> Result<()> {
         if let Some(followed) = app.sessions.lock().remove(&thread) {
             followed.leave();
         }
+        tokio::spawn(warm::discard(app, thread));
     });
     lost(tx, thread, "This conversation was deleted.", Again::IfAsked)?;
     tx.execute("DELETE FROM commands WHERE thread = ?1", [thread]).map(drop)
@@ -155,6 +157,11 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
     let thread = db.get::<Thread>(thread)?;
     let turn = active(db, thread.id)?.into_iter().next();
     let Some(Turn { execution, .. }) = turn else { return Err(Error::missing("turn in conversation", thread.id)) };
+    outfit(app, db, thread, execution)
+}
+
+/// The same for what was chosen, whether the conversation is there or not.
+fn outfit(app: &App, db: &Db, thread: Thread, execution: Execution) -> Result<(Protocol, Session, Env)> {
     let account = db.get::<Account>(execution.account_id)?;
     let (private, instructions) = (thread.is_private(), guide::instructions(app, db, &thread)?);
     let (servers, mochi) = (mcp::entries(app, db, &thread)?, mochis::works_in(db, &thread)?);
@@ -194,6 +201,13 @@ async fn serve(app: &'static App, thread: ThreadId, bell: &Notify, left: Option<
     };
     let Some(mut agent) = agent else { return Ok(()) };
     agent.hand_over()?;
+    let early = take(&mut agent.early);
+    if !early.is_empty() {
+        for output in early {
+            agent.hear(output).await?;
+        }
+        agent.digest().await?;
+    }
     while agent.exit.is_none() {
         let (at, due) = agent.next_due();
         tokio::select! {

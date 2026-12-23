@@ -1,15 +1,19 @@
 //! An agent process: what it is started with, what it is told, and what is made of its output.
 
-use super::{OPENING, due::PATIENCE, is_waiting, retell, wanted};
+use super::{
+    OPENING,
+    due::PATIENCE,
+    is_waiting, retell, wanted,
+    warm::{self, Begun},
+};
 use crate::{
-    App, agent,
+    App,
     artifacts::answers,
     attachments, background, checkpoints, drafts,
     error::{Error, Result},
-    memory, moves, processes,
+    moves, processes,
     providers::updates,
     secrets::mask::Mask,
-    settings::settings,
     store::Tx,
     token,
     turns::{
@@ -28,7 +32,7 @@ use api::{
     turns::ToolCompleted,
 };
 use bytes::{Buf, Bytes, BytesMut};
-use host::{Child, ChildId, Exit, Host, Output, Spec, Status};
+use host::{Child, ChildId, Exit, Output, Status};
 use std::mem::{replace, take};
 use tokio::time::Instant;
 
@@ -43,6 +47,8 @@ pub struct Agent {
     /// Its process, once there is one, and until then the program and all it is started with.
     process: Result<u32, (String, String)>,
     pub(super) codec: Box<dyn Codec>,
+    /// What it said before anybody listened.
+    pub early: Vec<Output>,
     /// Output that is not a whole line yet.
     line: BytesMut,
     /// How much of `line` is known to have no newline.
@@ -63,9 +69,9 @@ pub struct Agent {
 }
 
 impl Agent {
-    /// Starts a process for the prompt that waits, unless none does.
+    /// Starts a process for the prompt that waits, unless none does or one is ready.
     pub fn start(app: &'static App, thread: ThreadId) -> Result<Option<Self>> {
-        let mut out = Out::default();
+        let mut warm = warm::take_one(app, thread);
         let started = app.write(|tx| {
             // Whatever comes before a prompt was for an agent that is already gone.
             let opening = format!("SELECT min(seq) FROM ready WHERE thread = ?1 AND {OPENING}");
@@ -80,31 +86,27 @@ impl Agent {
             if about.is_private() && about.session_id.is_some() {
                 retell(tx, thread, first)?;
             }
-            let (protocol, session, env) = wanted(app, tx, thread)?;
-            let codec = protocol.open(&session, &mut out);
-            let launch = protocol.launch(&session);
-            let child = Host::new_child()?;
-            let token = token_of(app, child);
-            let spec = Spec {
-                program: launch.program,
-                args: launch.args,
-                env: agent::env(app, thread, &token, [launch.env, env.clone()].concat())?,
-                cwd: session.cwd.clone(),
-                memory: memory::quota(&settings(tx)?),
-                ..Spec::default()
+            let wanted = wanted(app, tx, thread)?;
+            let begun = match warm.take_if(|warm| warm.serves(&wanted)) {
+                Some(warm) => warm.begun,
+                None => Begun::new(app, tx, thread, &wanted)?,
             };
-            let codec_now = codec.save();
-            let run = Run::new(&tx.get(thread)?, child, token::hash(&token), protocol, session, &env, codec_now);
+            let ((protocol, session, env), token) = (wanted, token::hash(token_of(app, begun.id)));
+            let codec = begun.codec.save();
+            let mut run = Run::new(&tx.get(thread)?, begun.id, token, protocol, session, &env, codec);
+            (run.written, run.unsure) = (begun.told.len() as u64, begun.told.clone());
             // The journal knows the process before there is one, so no core can lose sight of it.
             tx.put(&run)?;
-            Ok(Some((run, codec, spec)))
-        })?;
-        let Some((run, codec, spec)) = started else { return Ok(None) };
-        let line = [std::slice::from_ref(&spec.program), &spec.args].concat().join(" ");
-        let process = Err((spec.program.clone(), line));
-        let child = app.host.spawn(run.child, spec);
-        let mut agent = Self::new(app, run, child, process, codec);
-        agent.commit(|_, _, _| Ok(out))?;
+            Ok(Some((run, begun)))
+        });
+        if let Some(warm) = warm {
+            tokio::spawn(warm.discard());
+        }
+        let Some((run, begun)) = started? else { return Ok(None) };
+        let child = begun.child.unwrap_or_else(|spec| app.host.spawn(run.child, spec));
+        let mut agent = Self::new(app, run, child, Err(begun.program), begun.codec);
+        agent.early = begun.said;
+        agent.commit(|_, _, _| Ok(begun.out))?;
         Ok(Some(agent))
     }
 
@@ -137,6 +139,7 @@ impl Agent {
             child,
             process,
             codec,
+            early: vec![],
             line: BytesMut::new(),
             scanned: 0,
             complaint: String::new(),
@@ -288,6 +291,7 @@ impl Agent {
             if let Some(boundary) = run.between.take()
                 && let Some(turn_id) = run.turn
             {
+                run.last = codec.steers().then(|| (turn_id, boundary.clone()));
                 tx.emit(&ToolCompleted { thread_id: run.thread, turn_id, boundary });
                 let goes_on = !run.interrupted;
                 // What it left running would go with its process.
@@ -377,6 +381,6 @@ async fn note_files(app: &'static App, turn: Option<TurnId>) {
 }
 
 /// The token of an agent, which any core of this folder finds again without having kept it.
-fn token_of(app: &App, child: ChildId) -> String {
+pub fn token_of(app: &App, child: ChildId) -> String {
     token::hash(app.keys.sign(&format!("agent {child}")))
 }

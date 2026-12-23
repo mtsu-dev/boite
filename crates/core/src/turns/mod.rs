@@ -25,14 +25,18 @@ pub use compact::due as compact_if_full;
 pub use limited::{forget_limits, freed, moved};
 pub use live::change;
 pub use now::{
-    active, has_running, is_free, is_quiet, last, last_begun, programs, running, schedule, shown_last, working,
+    active, has_running, is_free, is_quiet, last, last_begun, last_call, programs, running, schedule, shown_last,
+    working,
 };
 pub use pause::{Update, paused, unpause};
 pub use requests::{REPEATED, forget_requests, made, remember, request_in};
 pub use restart::{abandon, recover};
 pub use resume::{due, forget_session, lose_session, resume as resume_failed, take_up};
 pub use run::Run;
-pub use session::{Sessions, cut, review};
+pub use session::{
+    Sessions, cut, review,
+    warm::{self, Warm},
+};
 pub use stop::{make_way, stop, stop_all, stop_background, stop_one};
 
 use crate::{
