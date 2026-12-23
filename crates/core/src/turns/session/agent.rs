@@ -49,6 +49,10 @@ pub struct Agent {
     pub show_at: Option<Instant>,
     pub close_at: Option<Instant>,
     pub kill_at: Option<Instant>,
+    /// It left something running.
+    pub is_left: bool,
+    /// Until then it may start a turn by itself, as what it left running is over.
+    pub wakes_by: Option<Instant>,
     /// It was made ready for whoever has its conversation on a screen.
     pub is_ahead: bool,
     /// Its input is closed: it takes no other prompt.
@@ -152,6 +156,8 @@ impl Agent {
             show_at: None,
             close_at: None,
             kill_at: None,
+            is_left: false,
+            wakes_by: None,
             is_ahead: false,
             closed: false,
         }

@@ -29,7 +29,7 @@ pub use ahead::{Ahead, changed, show};
 pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
 pub use begin::{begin_waiting, let_go, pump};
 pub use clock::{rest, stand};
-pub use compact::due as compact_if_full;
+pub use compact::{MARGIN, due as compact_if_full};
 pub use ends::Again;
 pub use left::{can_come_back, moves, session as session_of};
 pub use limited::{forget_limits, freed, moved};
@@ -46,7 +46,7 @@ pub use restart::{ABSENCE, Arrival, UPDATED, abandon, came_in, recover};
 pub use resume::{due, forget_session, lose_session, resume as resume_failed, take_up};
 pub use run::Run;
 pub use session::{Sessions, cut, lost, review};
-pub use stop::{drop_queued, make_way, stop, stop_all, stop_background, stop_one};
+pub use stop::{drop_queued, is_stopping, make_way, stop, stop_all, stop_background, stop_one};
 
 use crate::{
     accounts,
@@ -59,7 +59,7 @@ use crate::{
     secrets::pastes,
     snooze,
     store::{Row, Tx},
-    talk,
+    talk, team,
     threads::{self, UNTITLED},
     titles, worktrees,
 };
@@ -120,6 +120,7 @@ fn start_now(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
     if tx.app.ending.borrow().is_some() {
         refuse!("the core is stopping; reconnect before sending another prompt");
     }
+    team::back(tx, thread_id)?;
     let thread = tx.get::<Thread>(thread_id)?;
     check(tx, &thread, asked.expected_selection_version)?;
     if !is_free(tx, thread_id)? {
@@ -164,6 +165,7 @@ fn say_as(
     if let Some(turn) = made_saying(tx, request.as_deref(), &said)? {
         return tx.get(turn);
     }
+    team::back(tx, asked.thread_id)?;
     let mut thread = tx.get::<Thread>(asked.thread_id)?;
     if let Some(choice) = choice.filter(|choice| choice.account_id == thread.account_id).cloned() {
         (thread.model, thread.effort, thread.speed) = (choice.model, choice.effort, choice.speed.flatten());
@@ -212,7 +214,7 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
         refuse!({ "field": "archived", "expected": false }, "This conversation is archived. Bring it back to write in it.");
     }
     if thread.council_id.is_some() {
-        refuse!("a council's salon runs no agent; post to it through council.post");
+        refuse!({ "threadId": thread.id }, "a council's salon runs no agent; post to it through council.post");
     }
     if seen.is_some_and(|seen| seen != thread.selection_version) {
         refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");

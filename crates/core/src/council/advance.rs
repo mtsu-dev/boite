@@ -13,8 +13,10 @@ pub enum Act {
     Ask(usize),
     /// Ends whatever still goes on in the conversation of a member.
     Stop(ThreadId),
-    /// Gives the answers of the round to whoever asked for them.
-    Tell,
+    /// The same, unless a person asked for it there.
+    Tidy(ThreadId),
+    /// Gives the answers of the round, which began then, to whoever asked for them.
+    Tell(Time),
 }
 
 /// The next round begins: every member is asked, those that missed the last one too.
@@ -51,30 +53,35 @@ pub fn advance(council: &mut Council) -> Vec<Act> {
     if council.status != Status::Running || council.members.iter().any(|member| member.pending) {
         return vec![];
     }
+    let tells = since(council).map(Act::Tell);
     council.status = Status::Waiting;
     council.rounds_done = council.round;
     council.round_deadline = None;
-    stops(council).chain([Act::Tell]).collect()
+    members(council).map(Act::Tidy).chain(tells).collect()
 }
 
 /// Ends the council, and what its members still do.
 pub fn stop(council: &mut Council, note: &str, now: Time) -> Vec<Act> {
-    match council.status {
+    let end = match council.status {
         Status::Running => {
             council.status = Status::Stopped;
             council.note = Some(note.into());
+            Act::Stop
         }
-        Status::Waiting => council.status = Status::Done,
+        Status::Waiting => {
+            council.status = Status::Done;
+            Act::Tidy
+        }
         Status::Done | Status::Stopped | Status::Failed => return vec![],
-    }
+    };
     council.round_deadline = None;
     council.finished_at = Some(now);
     council.members.iter_mut().for_each(|member| member.pending = false);
-    stops(council).collect()
+    members(council).map(end).collect()
 }
 
-fn stops(council: &Council) -> impl Iterator<Item = Act> {
-    council.members.iter().filter_map(|member| member.thread_id).map(Act::Stop)
+fn members(council: &Council) -> impl Iterator<Item = ThreadId> {
+    council.members.iter().filter_map(|member| member.thread_id)
 }
 
 #[cfg(test)]
@@ -130,8 +137,8 @@ mod tests {
         heard(&mut council, 1, true, Some(7.5));
         assert_eq!(advance(&mut council), []);
         heard(&mut council, 0, false, None);
-        let threads: Vec<_> = council.members.iter().map(|member| Act::Stop(member.thread_id.unwrap())).collect();
-        assert_eq!(advance(&mut council), [&threads[..], &[Act::Tell]].concat());
+        let threads: Vec<_> = council.members.iter().map(|member| Act::Tidy(member.thread_id.unwrap())).collect();
+        assert_eq!(advance(&mut council), [&threads[..], &[Act::Tell(Time(1000))]].concat());
         assert_eq!((council.status, council.rounds_done, council.round_deadline), (Status::Waiting, 1, None));
         assert_eq!(advance(&mut council), []);
         // The one that was absent is asked again.
@@ -154,7 +161,9 @@ mod tests {
                 heard(&mut council, 1, true, None);
                 advance(&mut council);
             }
-            assert_eq!(stop(&mut council, "Enough.", Time(5)).len(), 2);
+            let end = if running { Act::Stop } else { Act::Tidy };
+            let ends: Vec<_> = council.members.iter().map(|member| end(member.thread_id.unwrap())).collect();
+            assert_eq!(stop(&mut council, "Enough.", Time(5)), ends);
             assert_eq!((council.status, council.note.as_deref()), (status, note));
             assert_eq!((council.finished_at, council.rounds_done), (Some(Time(5)), u32::from(!running)));
             assert!(council.members.iter().all(|member| !member.pending));

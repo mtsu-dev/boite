@@ -34,7 +34,7 @@ async fn letters(core: &Core, thread: ThreadId) -> Vec<talk::Seen> {
 }
 
 /// A conversation in a project of its own.
-async fn stranger(core: &Core, folder: &Folder) -> ThreadId {
+pub async fn stranger(core: &Core, folder: &Folder) -> ThreadId {
     let near = core.thread(folder).await;
     std::fs::create_dir_all(folder.path().join("other")).unwrap();
     let path = folder.path().join("other");
@@ -344,6 +344,30 @@ async fn an_agent_reaches_whom_the_owner_lets_it() {
     core.ask::<talk::Configure>(allow(near, "brief", false)).await;
     core.hear::<Finished>(|event| event.0.thread_id == near).await;
     assert_eq!(letters(&core, near).await[0].letter.status, LetterStatus::Delivered);
+    core.stop().await;
+
+    // A month later nobody asks for them.
+    let journal = folder.journal();
+    let month = "UPDATE letters SET data = json_set(data, '$.createdAt', data ->> 'createdAt' - 2592000000)";
+    journal.execute(month, []).unwrap();
+    assert_eq!(journal.execute("UPDATE timers SET at = 0 WHERE what = '\"OldLetters\"'", []).unwrap(), 1);
+    let core = Core::start(&folder).await;
+    assert!(letters(&core, near).await.is_empty() && letters(&core, far).await.is_empty());
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_letter_has_a_conversation_go_on_after_an_error() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let [one, other] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
+    core.turn(other, "the long job\n/fail out of credit").await;
+    assert!(core.row(other).await.retry.is_some());
+    said(&mut core, one, &commands([format!("send {other} there is credit again")])).await;
+    let next = core.hear::<Finished>(|event| event.0.thread_id == other).await.0;
+    assert_eq!((next.status, next.execution.operation), (TurnStatus::Done, Some(Operation::Resume)));
+    holds(&core.last_words(other).await, &["Your previous turn ended on an error", "there is credit again"]);
+    assert_eq!(letters(&core, other).await[0].letter.status, LetterStatus::Delivered);
     core.stop().await;
 }
 

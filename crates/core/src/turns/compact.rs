@@ -26,7 +26,7 @@ use std::time::Duration;
 /// A person who goes on at once comes first.
 const PAUSE: Duration = Duration::from_secs(2);
 /// What is left of the life of a cache when a conversation is compacted for it.
-const MARGIN: Duration = Duration::from_secs(60);
+pub const MARGIN: Duration = Duration::from_secs(60);
 /// Below this, there is nothing to gain at a moment that is only convenient.
 const WORTH_IT: u64 = 64_000;
 /// The same just before a cache lapses, unless the settings say otherwise.

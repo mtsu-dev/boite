@@ -3,12 +3,12 @@
 
 use crate::{
     drafts,
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
     moves,
     store::{Db, Document, Tx},
     team,
     threads::{self, archive},
-    turns,
+    turns, workflows,
 };
 use api::{
     ThreadId,
@@ -104,9 +104,9 @@ fn held(db: &Tx, thread: &Thread) -> Result<Option<String>> {
     }
     for id in threads::family(db, thread.id)? {
         let other = db.get::<Thread>(id)?;
-        if let Some(reason) = goes_on(db, &other)? {
-            let place = if id == thread.id { String::new() } else { format!(" in \"{}\"", other.title) };
-            return Ok(Some(format!("threadId: {reason}{place}; expected an idle conversation family")));
+        match threads::refuse_at_work(db, thread.id, &other) {
+            Err(Error::Because(reason, _)) => return Ok(Some(reason)),
+            told => told?,
         }
     }
     Ok(None)
@@ -124,6 +124,8 @@ pub fn works_on(db: &Tx, thread: &Thread) -> Result<Option<&'static str>> {
         Some("a turn is still running")
     } else if thread.background_work.is_some() {
         Some("background work is still running")
+    } else if workflows::is_at_work(db, thread.id)? {
+        Some("a workflow is still running")
     } else if db.app.asides.lock().contains_key(&thread.id) {
         Some("a side question is still open")
     } else {

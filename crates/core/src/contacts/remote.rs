@@ -347,7 +347,7 @@ pub async fn look(app: &'static App, thread: ThreadId, core_id: &str, asked: rea
     if found.contact.thread_id != wanted {
         refuse!("{} did not answer the read", known.name);
     }
-    Ok(Transcript { contact: theirs(&known, found.contact)?, ..found })
+    read::given(theirs(&known, found.contact.clone())?, found, &asked.page)
 }
 
 #[cfg(test)]

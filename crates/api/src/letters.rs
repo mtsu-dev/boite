@@ -18,6 +18,9 @@ pub struct Letter {
     /// The turn it tells of ended on work that will wake its agent: the result is still to come.
     #[serde(default, skip_serializing_if = "none")]
     pub checkpoint: Option<bool>,
+    /// The child still watches a pull request, and this answers its news: it is shown, and wakes nobody.
+    #[serde(default, skip_serializing_if = "none")]
+    pub quiet: Option<bool>,
     pub from: Correspondent,
     pub to: Address,
     pub to_title: String,

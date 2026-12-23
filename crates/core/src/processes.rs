@@ -50,7 +50,7 @@ pub fn routes(routes: &mut Routes) {
 
 /// The processes of a conversation, the last that started first.
 #[derive(Default, Serialize, Deserialize)]
-pub struct Trace(Vec<ProcessRecord>);
+pub struct Trace(pub Vec<ProcessRecord>);
 
 impl Document for Trace {
     const NAME: &'static str = "trace";

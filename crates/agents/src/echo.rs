@@ -17,7 +17,7 @@
 //! It fails with `/fail <message>`, `/busy <message>`, `/limit <ms until the reset>` or `/signout`, and with `/lose`
 //! for want of the conversation, unless it is told what was said in it before. After its answer, `/leave <ms> <text>`
 //! keeps something running for that long, then says the text in a turn of its own. With `/drop <ms> <text>` that fails
-//! and it says nothing, `/quit` ends it, and `/linger <ms>` takes that long to leave once its input is closed. It offers
+//! and it says nothing, with `/forget <ms> <text>` that ends well and it says nothing either, `/quit` ends it, and `/linger <ms>` takes that long to leave once its input is closed. It offers
 //! the models of `BOITE_ECHO_MODELS`, and pauses for `BOITE_ECHO_PACE` between words when nobody says `/slow`.
 //!
 //! A prompt that quotes `"/pass <text>"` as JSON, as those of a pass over the memory of a mochi quote what was said, is
@@ -140,8 +140,6 @@ enum Output {
         id: String,
         state: BackgroundState,
     },
-    /// That failed.
-    Dropped,
     /// It starts a turn by itself.
     Begin(String),
     /// This message came after its turn.
@@ -283,7 +281,6 @@ impl Codec for Echo {
             ),
             Output::Beside(tasks) => Event::Background(tasks),
             Output::Over { id, state } => Event::Over { id, state },
-            Output::Dropped => Event::Over { id: LEFT.into(), state: BackgroundState::Error },
             Output::Begin(text) => Event::Begin { text, label: None },
             Output::Untold(message) => Event::Untold(message),
             Output::Spent(words) => self.usage(words),
