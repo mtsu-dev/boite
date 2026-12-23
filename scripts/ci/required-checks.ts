@@ -85,7 +85,9 @@ export function pullRequestWorkflows(files: string[], load: Load = loadWorkflow)
 // CodeQL reports alerts through code scanning. The Android analysis only runs on Android changes.
 export const ADVISORY = [
   'Build core', 'Bundle size', 'Native Android app', 'Thread transfer',
-  'Rust core (Linux x64)', 'Rust core (Windows x64)', 'Rust core (macOS arm64)',
+  'Rust core (checks)', 'Rust core (Windows x64 checks)', 'Rust core (Linux x64) 1/2', 'Rust core (Linux x64) 2/2',
+  'Rust core (Windows x64) 1/3', 'Rust core (Windows x64) 2/3', 'Rust core (Windows x64) 3/3',
+  'Rust core (macOS arm64) 1/2', 'Rust core (macOS arm64) 2/2',
   'Rust core (end-to-end)', 'Rust core (TypeScript tests)',
   'CodeQL Actions', 'CodeQL C/C++', 'CodeQL Java/Kotlin', 'CodeQL JavaScript/TypeScript', 'CodeQL Rust',
 ];

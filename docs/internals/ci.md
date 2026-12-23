@@ -204,7 +204,9 @@ reports its own name (`Desktop`), never the inner ones. So:
 - `rust.yml` checks the [Rust core](rust.md) on its own on a pull request that
   changes `crates/`, `Cargo.*` or the workflow, or by hand; no ruleset requires
   it. The nightly and the release candidate call it on the commit they publish,
-  and publish nothing when it fails, whichever core they pack. Its two last jobs
+  and publish nothing when it fails, whichever core they pack. The tests of each
+  system run in parts at once: `scripts/ci/rust-part.sh` gives each module of the
+  program tests to the part with the fewest. Its two last jobs
   run the end-to-end suite and the TypeScript core's own tests on the Rust core
   (`scripts/port/suite.ts`, `tests.ts`). They print what fails and never fail.
 - CodeQL reports alerts separately from the required checks. `codeql.yml`

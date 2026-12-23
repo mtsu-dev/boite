@@ -33,26 +33,20 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
-  linux:
-    name: Rust core (Linux x64)
+  checks:
+    name: Rust core (checks)
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-      # Bun and the TypeScript contract, for the wire check.
-      - uses: ./.github/actions/setup
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
           toolchain: stable
           components: clippy, rustfmt
           targets: aarch64-linux-android
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          shared-key: rust-ubuntu-24.04
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install what the window links
         run: bash scripts/ci/ubuntu-apt.sh -qq --no-install-recommends libfontconfig1-dev libwayland-dev
       - name: Format
@@ -68,40 +62,86 @@ jobs:
           bin=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
           export CC_aarch64_linux_android=$bin/aarch64-linux-android24-clang AR_aarch64_linux_android=$bin/llvm-ar
           cargo clippy --locked --quiet --package boite-cli --target aarch64-linux-android -- -D warnings
+
+  # What only a Windows build compiles.
+  checks-windows:
+    name: Rust core (Windows x64 checks)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+          components: clippy
+      - run: cargo clippy --locked --quiet --workspace --all-targets -- -D warnings
+
+  # The tests of each system in parts that run at once (scripts/ci/rust-part.sh).
+  linux-1:
+    name: Rust core (Linux x64) 1/2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      PART: 1/2
+    steps: &tests-on-linux
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      # Bun and the TypeScript contract, for the wire check.
+      - uses: ./.github/actions/setup
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+      # The first part builds what each of the others does.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: rust-ubuntu-24.04
+          save-if: ${{ github.ref == 'refs/heads/main' && startsWith(env.PART, '1/') }}
       # The tests that start a real one, against a model of their own, pass over one that is not there.
       - name: The agents the tests know
-        if: ${{ !cancelled() }}
         run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.355 @openai/codex@0.179.0 @opencode/cli@2.6.6
       # Without these, so do the tests of an agent held in (docs/internals/contacts.md) and of a program with a window.
-      - name: What closes a room, and a screen
-        if: ${{ !cancelled() }}
+      - name: What the window links, what closes a room, and a screen
         run: |
-          bash scripts/ci/ubuntu-apt.sh -qq --no-install-recommends libcap-dev \
+          bash scripts/ci/ubuntu-apt.sh -qq --no-install-recommends libfontconfig1-dev libwayland-dev libcap-dev \
             xvfb dbus-daemon dbus-bin at-spi2-core openbox x11-utils x11-apps
           bun packages/core/bin/install-linux-sandbox.ts "$RUNNER_TEMP/bin/bwrap"
           # Ubuntu keeps namespaces from whoever is not root.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Tests
-        if: ${{ !cancelled() }}
-        timeout-minutes: 30
+        timeout-minutes: 40
         env:
           BOITE_WIRE: ${{ runner.temp }}/wire.tsv
           BOITE_BWRAP_PATH: ${{ runner.temp }}/bin/bwrap
-        run: cargo test --locked --quiet --workspace --no-fail-fast
+        run: bash scripts/ci/rust-part.sh "$PART"
       - name: What the tests heard, against the contract
         if: ${{ !cancelled() }}
         run: bun scripts/port/wire.ts "$RUNNER_TEMP/wire.tsv"
       - name: A server of the TypeScript core becomes this one, and goes back
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && startsWith(env.PART, '1/') }}
         run: |
           bun run build:core:exe
           bun scripts/port/update.ts
 
-  windows:
-    name: Rust core (Windows x64)
+  linux-2:
+    name: Rust core (Linux x64) 2/2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      PART: 2/2
+    steps: *tests-on-linux
+
+  windows-1:
+    name: Rust core (Windows x64) 1/3
     runs-on: windows-2025
-    timeout-minutes: 75
-    steps: &build-and-test
+    timeout-minutes: 60
+    env:
+      PART: 1/3
+    steps: &tests
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.ref }}
@@ -112,8 +152,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: rust-${{ runner.os }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo build --locked --quiet --workspace --all-targets
+          save-if: ${{ github.ref == 'refs/heads/main' && startsWith(env.PART, '1/') }}
       # The tests that start a real one, against a model of their own, pass over one that is not there.
       - name: The agents the tests know
         shell: bash
@@ -126,22 +165,50 @@ jobs:
           Set-NetFirewallProfile -Profile Private -Enabled False
       # One that hangs is named after a minute, then the step ends.
       - name: Tests
-        timeout-minutes: 30
+        timeout-minutes: 50
+        shell: bash
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
-        run: cargo test --locked --quiet --workspace --no-fail-fast
+        run: bash scripts/ci/rust-part.sh "$PART"
       # A clean Windows has no Visual C++ runtime, and the runner does (.cargo/config.toml).
       - name: Asks for no Visual C++ runtime
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         shell: bash
         run: test -f target/debug/boite.exe && ! grep -aiqE '(vcruntime|msvcp)[0-9]+' target/debug/boite.exe
 
-  macos:
-    name: Rust core (macOS arm64)
+  windows-2:
+    name: Rust core (Windows x64) 2/3
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      PART: 2/3
+    steps: *tests
+
+  windows-3:
+    name: Rust core (Windows x64) 3/3
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      PART: 3/3
+    steps: *tests
+
+  # The organization has five Macs at once, and the nightly builds its packages on two.
+  macos-1:
+    name: Rust core (macOS arm64) 1/2
     runs-on: macos-15
-    timeout-minutes: 75
-    steps: *build-and-test
+    timeout-minutes: 60
+    env:
+      PART: 1/2
+    steps: *tests
+
+  macos-2:
+    name: Rust core (macOS arm64) 2/2
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      PART: 2/2
+    steps: *tests
 
   # What the tests of the TypeScript core and of the interface say of this one
   # (docs/internals/rust.md#the-tests-of-the-typescript-core). They print it, and
