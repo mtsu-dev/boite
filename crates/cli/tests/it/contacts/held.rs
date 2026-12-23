@@ -9,6 +9,7 @@ use crate::{
 };
 use api::{
     contacts::{Decide, DecideMail, Update},
+    designs,
     logs::{Query, Read as ReadLog},
     talk,
     threads::{self, TrustContactHistory},
@@ -68,7 +69,10 @@ async fn what_a_contact_wrote_waits_for_the_owner() {
     let work = json!({ "threadId": ada.thread, "prompt": "Paint the door" });
     let refused = ada.core().refused::<turns::Start>(work).await;
     assert!(refused.message.starts_with("shared file policy: "), "{}", refused.message);
+    let refused = ada.core().refused::<designs::List>(json!(ada.at())).await;
+    assert!(refused.message.starts_with("shared file policy: "), "{}", refused.message);
     ada.core().call::<TrustContactHistory>(ada.at()).await;
+    assert_eq!(ada.core().call::<designs::List>(ada.at()).await.len(), 0);
     assert_eq!(held(&at_rest(&mut ada).await), (&Value::Null, &json!(false)));
     ada.person.core.turn(thread, "Paint the door").await;
 

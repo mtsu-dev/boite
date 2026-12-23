@@ -1,29 +1,30 @@
-//! Makes a design of what was drawn elsewhere: a page, a drawing or a picture.
+//! Makes a design of what was drawn elsewhere: a page, a drawing, a picture, what Claude Design exports, and Figma.
 
-use super::{
-    document::{self, GAP},
-    folder,
-};
+mod archive;
+mod boards;
+mod draw;
+mod figma;
+mod kiwi;
+mod tokens;
+
+pub use tokens::{css, tweaks};
+
+use super::document;
 use crate::{
     error::{Result, refuse},
-    files,
-    markup::{self, Tag},
-    words,
+    files, markup, words,
 };
-use api::designs::{Control, Device, Document, Frame, ImportSource, Number, Origin, Tweak};
+use api::designs::{Document, ImportSource, Origin};
+use base64::prelude::*;
+use boards::{Board, SIDES, framed};
+use figma::Fetched;
 use image::ImageReader;
-use std::{fs, path::Path};
+use std::{fs, io::Cursor, path::Path};
 
-const BOARDS: usize = 64;
-const PICTURE: u64 = 25 << 20;
-const TWEAKS: usize = 12;
-/// How wide a row of frames may be.
-const ROW: f64 = 4200.0;
-/// The sides of a page that says none.
-const SIDES: [f64; 2] = [1280.0, 800.0];
-const FIGMA: &str = "Boite reads no Figma file. In Figma, export the frames as SVG or PNG, then import those.";
+/// What is imported at once, packed or not.
+const LARGEST: u64 = 25 << 20;
 
-/// The name of a picture under `assets/`, and what is in it.
+/// The name of a picture or a font under `assets/`, and what is in it.
 type Asset = (String, Vec<u8>);
 
 /// A design that is not written yet, with a page for each of its frames.
@@ -33,252 +34,165 @@ pub struct Made {
     pub pages: Vec<String>,
     pub assets: Vec<Asset>,
     pub tokens_found: usize,
+    pub warnings: Vec<String>,
 }
 
-/// What one frame will show.
-struct Board {
-    title: String,
-    sides: [f64; 2],
-    page: String,
+/// What was read of a source.
+#[derive(Default)]
+pub struct Drawn {
+    /// Where it comes from, for the document.
+    origin: Option<String>,
+    /// The name it has there.
+    name: Option<String>,
+    boards: Vec<Board>,
+    variables: Vec<(String, String)>,
+    /// A style that goes with the variables.
+    style: String,
+    assets: Vec<Asset>,
+    warnings: Vec<String>,
 }
 
-pub fn read(cwd: &Path, source: ImportSource, title: Option<String>) -> Result<Made> {
-    let (path, html, named, sides, kind) = match source {
-        ImportSource::Html { path, html, title, width, height } => (path, html, title, [width, height], Origin::Html),
-        ImportSource::ClaudeDesign { path, html, file_name } => {
-            (path, html, file_name.map(|name| stem(&name).into()), [None; 2], Origin::ClaudeDesign)
-        }
-        ImportSource::FigmaClipboard { html } => match drawing(&html) {
-            Some(svg) => (None, Some(framed("", svg)), None, [None; 2], Origin::FigmaClipboard),
-            None => refuse!("{FIGMA}"),
-        },
-        ImportSource::FigmaFile {} | ImportSource::FigmaApi {} => refuse!("{FIGMA}"),
-    };
-    let (html, asset) = match (html, &path) {
-        (Some(html), _) => (html, None),
-        (None, Some(path)) => page(cwd, path)?,
-        (None, None) => refuse!("Give the page to import, or its path."),
-    };
-    let name = path.as_deref().map(|path| stem(path).to_string());
-    let title = [title, named, name, markup::title(&html)].into_iter().flatten().map(|title| title.trim().to_string());
-    let title = title.into_iter().find(|title| !title.is_empty()).unwrap_or_else(|| "HTML Design".into());
+/// What a source has on another machine.
+pub async fn fetch(source: &ImportSource) -> Result<Option<Fetched>> {
+    let ImportSource::FigmaApi { url, token } = source else { return Ok(None) };
+    figma::fetch(url, token.as_deref()).await.map(Some)
+}
 
-    let mut boards = boards(&html, &title);
-    if boards.is_empty() {
-        boards.push(Board {
-            title: markup::title(&html).unwrap_or(title.clone()),
-            sides: whole(&html),
-            page: html.clone(),
-        });
-    }
-    for board in &mut boards {
-        for (side, asked) in board.sides.iter_mut().zip(sides) {
-            *side = asked.map_or(*side, |asked| asked.0);
+pub fn read(cwd: &Path, source: ImportSource, fetched: Option<Fetched>, title: Option<String>) -> Result<Made> {
+    let (kind, usual, drawn) = match source {
+        ImportSource::Html { path, html, title: named, width, height } => {
+            let mut drawn = page(cwd, path, html, title.as_deref().or(named.as_deref()))?;
+            for board in &mut drawn.boards {
+                let asked = [width, height].map(|side| side.map(|side| side.0));
+                board.sides = [asked[0].unwrap_or(board.sides[0]), asked[1].unwrap_or(board.sides[1])];
+            }
+            (Origin::Html, "HTML Design", drawn)
         }
+        ImportSource::ClaudeDesign { path, html, zip_base64, file_name } => {
+            let named = title.as_deref().or(file_name.as_deref().map(stem));
+            let archive = match (&path, zip_base64) {
+                (Some(path), _) if words::extension(path) == "zip" => Some(file(cwd, path)?),
+                (None, Some(packed)) => Some(unpacked(&packed)?),
+                _ => None,
+            };
+            let mut drawn = match archive {
+                Some(archive) => archive::read(figma::opened(&archive)?)?,
+                None => page(cwd, path.clone(), html, named)?,
+            };
+            drawn.origin = file_name.clone().or(path);
+            (Origin::ClaudeDesign, "Claude Design Import", drawn)
+        }
+        ImportSource::FigmaFile { path, bytes_base64, file_name } => {
+            let bytes = match (&path, bytes_base64) {
+                (Some(path), _) => file(cwd, path)?,
+                (None, Some(packed)) => unpacked(&packed)?,
+                (None, None) => refuse!("Give the file of Figma to import, or its path."),
+            };
+            (Origin::FigmaFile, "Figma Import", figma::file(bytes, path.or(file_name))?)
+        }
+        ImportSource::FigmaApi { .. } => {
+            (Origin::FigmaApi, "Figma Import", fetched.expect("it is fetched before it is read").drawn()?)
+        }
+        ImportSource::FigmaClipboard { html } => (Origin::FigmaClipboard, "Figma Paste", pasted(html)?),
+    };
+    let named =
+        title.into_iter().chain(drawn.name.clone()).chain(drawn.origin.as_deref().map(|path| stem(path).into()));
+    let title = named.map(|title| title.trim().to_string()).find(|title| !title.is_empty());
+    made(kind, title.unwrap_or_else(|| usual.into()), drawn)
+}
+
+fn made(kind: Origin, title: String, mut drawn: Drawn) -> Result<Made> {
+    boards::fit(&mut drawn.boards, &mut drawn.warnings)?;
+    let Drawn { origin, boards, variables, style, assets, warnings, .. } = drawn;
+    let document = document::new(title, kind, origin);
+    let document = Document { tweaks: tweaks(&variables), frames: boards::lay(&boards), ..document };
+    let mut tokens = css(&variables);
+    if !style.is_empty() {
+        tokens = tokens + "\n" + &style;
     }
-    let variables = markup::variables(&styles(&html).concat());
-    let document = Document { tweaks: tweaks(&variables), frames: lay(&boards), ..document::new(title, kind, path) };
     let pages = boards.into_iter().map(|board| board.page).collect();
-    let (tokens, tokens_found) = (css(&variables), variables.len());
-    Ok(Made { document, tokens, pages, assets: asset.into_iter().collect(), tokens_found })
+    Ok(Made { document, tokens, pages, assets, tokens_found: variables.len(), warnings })
 }
 
-/// The page of a file, and the file itself when the page only shows it.
-fn page(cwd: &Path, path: &str) -> Result<(String, Option<Asset>)> {
-    let extension = words::extension(path);
-    match extension.as_str() {
-        "html" | "htm" => return Ok((folder::text(cwd, path)?, None)),
-        "svg" | "png" | "jpg" | "jpeg" | "gif" | "webp" => {}
-        "fig" => refuse!("{FIGMA}"),
-        "zip" => refuse!("Boite does not open archives: unpack it, then import its page."),
-        _ => refuse!("A design is made from an HTML page, an SVG or a picture, and {path} is none of them."),
-    }
-    let (found, metadata) = files::existing(cwd, path)?;
-    if !metadata.is_file() || metadata.len() > PICTURE {
-        refuse!("{path} is not a picture of 25 MB at the most.");
-    }
-    let bytes = fs::read(&found.absolute)?;
-    let [width, height] = if extension == "svg" {
-        let svg = String::from_utf8_lossy(&bytes);
-        let sides = markup::tags(&svg).iter().find(|tag| tag.name == "svg").map(|tag| drawn(&svg, tag));
-        let Some(sides) = sides else { refuse!("{path} is not an SVG.") };
-        sides
-    } else {
-        match ImageReader::open(&found.absolute)?.with_guessed_format()?.into_dimensions() {
-            Ok((width, height)) => [width.into(), height.into()],
-            Err(_) => refuse!("{path} is not a picture that Boite can read."),
-        }
+/// A page and its screens, or a picture as the page that shows it. A `name` that was given goes before those it has.
+fn page(cwd: &Path, path: Option<String>, html: Option<String>, name: Option<&str>) -> Result<Drawn> {
+    let (html, asset) = match (html, &path) {
+        (_, Some(path)) => match &*words::extension(path) {
+            "html" | "htm" => (String::from_utf8_lossy(&file(cwd, path)?).into_owned(), None),
+            kind @ ("svg" | "png" | "jpg" | "jpeg" | "gif" | "webp") => {
+                let (html, asset) = picture(path, kind, file(cwd, path)?)?;
+                (html, Some(asset))
+            }
+            _ => refuse!(
+                "A design is made from an HTML page, an SVG, a picture, a .fig or a .zip, and {path} is none of them."
+            ),
+        },
+        (Some(html), None) if !html.trim().is_empty() => (html, None),
+        _ => refuse!("Give the page to import, or its path."),
     };
-    let name = format!("{}.{extension}", document::slug(stem(path)));
+    let given = name.map(str::trim).filter(|name| !name.is_empty()).map(String::from);
+    let name = given.or_else(|| path.as_deref().map(|path| stem(path).into())).or_else(|| markup::title(&html));
+    let boards = boards::of(&html, name.as_deref().unwrap_or("HTML Design"));
+    let variables = markup::variables(&boards::styles(&html).concat());
+    Ok(Drawn { origin: path, name, boards, variables, assets: asset.into_iter().collect(), ..Drawn::default() })
+}
+
+/// The page that shows a picture, and the picture under a name that no page has to escape.
+fn picture(path: &str, kind: &str, bytes: Vec<u8>) -> Result<(String, Asset)> {
+    let sides = if kind == "svg" {
+        boards::sides(&String::from_utf8_lossy(&bytes))
+    } else {
+        let read = ImageReader::new(Cursor::new(&bytes)).with_guessed_format()?.into_dimensions();
+        read.ok().map(|(width, height)| [width.into(), height.into()])
+    };
+    let Some([width, height]) = sides else { refuse!("{path} is not a picture that Boite can read.") };
+    let name = format!("{}.{kind}", document::slug(stem(path)));
     // The sides are those of the page too, where they are read again for its frame.
-    let picture = format!(
+    let head = format!(
         r#"<meta name="viewport" content="width={width}, height={height}"><style>body {{ margin: 0 }} img {{ display: block; width: 100% }}</style>"#
     );
-    Ok((framed(&picture, &format!(r#"<img src="../assets/{name}" alt="">"#)), Some((name, bytes))))
+    Ok((framed(&head, &format!(r#"<img src="../assets/{name}" alt="">"#)), (name, bytes)))
 }
 
-fn framed(head: &str, body: &str) -> String {
-    format!(
-        "<!doctype html>\n<html><head><meta charset=\"utf-8\"><link rel=\"stylesheet\" href=\"../tokens.css\">{head}\
-         </head><body>{body}</body></html>\n"
-    )
-}
-
-/// The elements that say they are a screen each, without those inside another.
-fn boards(page: &str, title: &str) -> Vec<Board> {
-    let tags = markup::tags(page);
-    let head: String = styles(page).iter().map(|css| format!("<style>{css}</style>")).collect();
-    let (mut boards, mut after) = (vec![], 0);
-    for (index, tag) in tags.iter().enumerate() {
-        if tag.at.start < after || boards.len() == BOARDS || !is_board(page, tag) {
-            continue;
-        }
-        let Some(end) = closing(&tags[index..]) else { continue };
-        after = end.at.end;
-        let named = ["data-title", "data-artboard", "data-name", "aria-label"];
-        let named = named.iter().filter_map(|name| tag.value(page, name)).find(|name| !name.is_empty());
-        boards.push(Board {
-            title: named.map_or_else(|| format!("{title} {}", boards.len() + 1), Into::into),
-            sides: [("width", SIDES[0]), ("height", SIDES[1])]
-                .map(|(name, usual)| side(page, tag, name).unwrap_or(usual)),
-            page: framed(&head, &page[tag.at.end..end.at.start]),
-        });
+/// What was copied in Figma: its frames, or else the drawing or the page beside them.
+fn pasted(html: String) -> Result<Drawn> {
+    if html.trim().is_empty() {
+        refuse!("Nothing was pasted.");
     }
-    boards
-}
-
-fn is_board(page: &str, tag: &Tag) -> bool {
-    let classes = tag.value(page, "class").unwrap_or_default();
-    matches!(tag.name.as_str(), "section" | "article" | "div")
-        && (["data-artboard", "data-frame"].iter().any(|name| tag.value(page, name).is_some())
-            || classes.split_whitespace().any(|class| matches!(class, "artboard" | "slide" | "design-frame")))
-}
-
-/// The tag that closes the first one.
-fn closing(tags: &[Tag]) -> Option<&Tag> {
-    let mut depth = 0;
-    tags.iter().find(|tag| {
-        if tag.name == tags[0].name {
-            depth += 1;
-        } else if tag.name.strip_prefix('/') == Some(&tags[0].name) {
-            depth -= 1;
+    let mut warnings = vec![];
+    match figma::copied(&html) {
+        Some(Ok(drawn)) => return Ok(drawn),
+        Some(Err(error)) => {
+            warnings.push(format!("Figma clipboard binary decode fell back to HTML/SVG: {error}."));
         }
-        depth == 0
-    })
-}
-
-fn side(page: &str, tag: &Tag, name: &str) -> Option<f64> {
-    let styled = || {
-        let mut rules = tag.value(page, "style")?.split(';').filter_map(|rule| rule.split_once(':'));
-        rules.find(|(of, _)| of.trim() == name).and_then(|(_, value)| value.trim().strip_suffix("px"))
-    };
-    pixels(tag.value(page, &format!("data-{name}")).or_else(styled)?)
-}
-
-fn pixels(length: &str) -> Option<f64> {
-    length.trim().trim_end_matches("px").parse().ok().filter(|length: &f64| length.is_finite() && *length > 0.0)
-}
-
-/// The sides a page gives its viewport.
-fn whole(page: &str) -> [f64; 2] {
-    let tags = markup::tags(page);
-    let viewport = tags.iter().filter(|tag| tag.name == "meta" && tag.value(page, "name") == Some("viewport"));
-    let content = viewport.filter_map(|tag| tag.value(page, "content")).next().unwrap_or_default();
-    let said = |name| content.split(',').filter_map(|rule| rule.split_once('=')).find(|(of, _)| of.trim() == name);
-    let [width, height] = ["width", "height"].map(|name| said(name).and_then(|(_, length)| pixels(length)));
-    let svg = || tags.iter().find(|tag| tag.name == "svg" && page[..tag.at.start].trim_end().ends_with("<body>"));
-    match (width, svg()) {
-        (None, Some(tag)) => drawn(page, tag),
-        _ => [width.unwrap_or(SIDES[0]), height.unwrap_or(SIDES[1])],
+        None => {}
     }
+    let html = boards::drawing(&html).map(|svg| framed("", svg)).unwrap_or(html);
+    let boards = boards::of(&html, "Figma Paste");
+    let variables = markup::variables(&boards::styles(&html).concat());
+    let (name, origin) = (Some("Figma Paste".into()), Some("clipboard".into()));
+    Ok(Drawn { name, origin, boards, variables, warnings, ..Drawn::default() })
 }
 
-/// The sides of an SVG: those it says, or those of its box.
-fn drawn(page: &str, svg: &Tag) -> [f64; 2] {
-    let corners = svg.value(page, "viewbox").unwrap_or_default().split([' ', ',']).filter(|corner| !corner.is_empty());
-    let corners: Vec<_> = corners.skip(2).map(pixels).collect();
-    let side = |name, index: usize| svg.value(page, name).and_then(pixels).or_else(|| *corners.get(index)?);
-    [side("width", 0).unwrap_or(SIDES[0]), side("height", 1).unwrap_or(SIDES[1])]
+/// What is in a file of the conversation.
+fn file(cwd: &Path, path: &str) -> Result<Vec<u8>> {
+    let (found, metadata) = files::existing(cwd, path)?;
+    if !metadata.is_file() || metadata.len() > LARGEST {
+        refuse!("{path} is not a file of {} MB at the most.", LARGEST >> 20);
+    }
+    Ok(fs::read(found.absolute)?)
 }
 
-/// The first drawing of what was copied.
-fn drawing(html: &str) -> Option<&str> {
-    let tags = markup::tags(html);
-    let first = tags.iter().position(|tag| tag.name == "svg")?;
-    Some(&html[tags[first].at.start..closing(&tags[first..])?.at.end])
-}
-
-fn styles(page: &str) -> Vec<&str> {
-    markup::tags(page).into_iter().filter(|tag| tag.name == "style").map(|tag| &page[tag.body]).collect()
-}
-
-/// Side by side, a row under the other.
-fn lay(boards: &[Board]) -> Vec<Frame> {
-    let (mut x, mut y, mut tallest) = (0.0, 0.0, 0.0_f64);
-    let place = |(index, board): (usize, &Board)| {
-        let id = words::start(&document::slug(&board.title), 40);
-        let [width, height] = board.sides.map(Number);
-        let frame =
-            document::frame(format!("{id}-{}", index + 1), words::start(&board.title, document::TITLE), width, height);
-        if x > 0.0 && x + frame.width.0 > ROW {
-            (x, y, tallest) = (0.0, y + tallest + GAP, 0.0);
-        }
-        let device = match frame.width.0 {
-            ..=460.0 => Device::Mobile,
-            ..=960.0 => Device::Tablet,
-            _ => Device::Desktop,
-        };
-        let frame = Frame { x: Number(x), y: Number(y), device: Some(device), ..frame };
-        x += frame.width.0 + GAP;
-        tallest = tallest.max(frame.height.0);
-        frame
-    };
-    boards.iter().enumerate().map(place).collect()
-}
-
-/// Variables as a style.
-pub fn css(variables: &[(String, String)]) -> String {
-    let rules: String = variables.iter().map(|(name, value)| format!("  {name}: {value};\n")).collect();
-    format!(":root {{\n{rules}}}\n")
-}
-
-/// A control for each variable that is a color or a length.
-pub fn tweaks(variables: &[(String, String)]) -> Vec<Tweak> {
-    variables.iter().filter_map(|(name, value)| tweak(name, value)).take(TWEAKS).collect()
-}
-
-fn tweak(variable: &str, value: &str) -> Option<Tweak> {
-    let name = variable.trim_start_matches("--");
-    let is_color = value.strip_prefix('#').is_some_and(|hex| hex.bytes().all(|digit| digit.is_ascii_hexdigit()));
-    let is_length = ["radius", "gap", "space", "pad", "font", "size"].iter().any(|word| name.contains(word));
-    let length = || {
-        let unit = ["rem", "px"].into_iter().find(|unit| value.ends_with(unit))?;
-        Some((unit, value.strip_suffix(unit)?.parse::<f64>().ok().filter(|length| length.is_finite())?))
-    };
-    let (kind, range) = match length().filter(|_| is_length) {
-        Some(range) => (Control::Range, Some(range)),
-        None if is_color => (Control::Color, None),
-        None => return None,
-    };
-    let steps = range.map(|(unit, length)| {
-        let (least, step) = if unit == "px" { (32.0, 1.0) } else { (4.0, 0.125) };
-        (Number((length * 2.0).ceil().max(least)), Number(step), unit.to_string())
-    });
-    let short = ["figma-", "color-", "radius-", "space-"].iter().find_map(|start| name.strip_prefix(start));
-    let label = short.unwrap_or(name).replace(['-', '_'], " ");
-    let label = label.chars().take(1).flat_map(char::to_uppercase).chain(label.chars().skip(1)).take(60).collect();
-    Some(Tweak {
-        id: words::start(&format!("tw_{name}"), 48),
-        label,
-        variable: variable.into(),
-        kind,
-        value: value.into(),
-        min: range.map(|_| Number(0.0)),
-        max: steps.as_ref().map(|(most, ..)| *most),
-        step: steps.as_ref().map(|(_, step, _)| *step),
-        unit: steps.map(|(.., unit)| unit),
-        options: None,
-    })
+/// What somebody chose in a window, which sends it as text.
+fn unpacked(text: &str) -> Result<Vec<u8>> {
+    let text = text.strip_prefix("data:").and_then(|url| url.split_once(',')).map_or(text, |(_, text)| text);
+    let text: String = text.split_ascii_whitespace().collect();
+    match BASE64_STANDARD.decode(text) {
+        Ok(bytes) if bytes.is_empty() => refuse!("The file is empty."),
+        Ok(bytes) if bytes.len() as u64 > LARGEST => refuse!("The file is over {} MB.", LARGEST >> 20),
+        Ok(bytes) => Ok(bytes),
+        Err(error) => refuse!("The file did not arrive whole: {error}."),
+    }
 }
 
 /// The name of a file without its folder and its type.

@@ -35,7 +35,7 @@ const TOLD: usize = 1_500;
 const ROOM: usize = 90 << 10;
 
 #[derive(Serialize, Deserialize)]
-struct News {
+pub struct News {
     kind: wire::Kind,
     #[serde(flatten)]
     what: wire::What,
@@ -81,16 +81,19 @@ fn stale(tx: &mut Tx, which: &str, id: &str) -> Result<()> {
     machines.iter().try_for_each(|machine| group::soon(tx, machine, SOON))
 }
 
+/// Until that machine heard it.
+pub fn keep(tx: &mut Tx, machine: &str, mochi: MochiId, key: &str, thread: ThreadId, news: &News) -> Result<()> {
+    let sql = "INSERT OR REPLACE INTO stewards_news (machine, mochi, key, thread, data) VALUES (?1, ?2, ?3, ?4, ?5)";
+    tx.execute(sql, (machine, mochi, key, thread, serde_json::to_string(news)?)).map(drop)
+}
+
 fn tell(tx: &mut Tx, thread: &Thread, key: &str, news: impl Fn(&Follower) -> News) -> Result<()> {
     if thread.archived {
         return Ok(());
     }
     for follower in followers(tx, thread.id)? {
         let Follower { machine, mochi } = &follower;
-        let news = serde_json::to_string(&news(&follower))?;
-        let sql =
-            "INSERT OR REPLACE INTO stewards_news (machine, mochi, key, thread, data) VALUES (?1, ?2, ?3, ?4, ?5)";
-        tx.execute(sql, (machine, mochi, key, thread.id, news))?;
+        keep(tx, machine, *mochi, key, thread.id, &news(&follower))?;
         let oldest = "DELETE FROM stewards_news WHERE seq IN (SELECT seq FROM stewards_news WHERE machine = ?1
             ORDER BY data ->> 'kind' = 'turn', seq DESC LIMIT -1 OFFSET ?2)";
         tx.execute(oldest, (machine, MOST as i64))?;

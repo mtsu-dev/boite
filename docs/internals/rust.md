@@ -442,17 +442,23 @@ as it is here.
   the notes of its nights, what it merged and can undo, what its person said.
   Of contacts (`contacts.rs`): settings, requests, messages, cards, the mentions
   that wait for the Operator, and that who works for a contact has no tools of the
-  owner. What cannot be read stays there alone, with a line in the log that names
-  it, and the last line says how many these were. [What nobody
-  reads](taking-over.md) is a list with reasons.
+  owner. Of the projects that belong together with theirs (`shared.rs`): what is
+  open on both sides, whose agents may be taken, files lent, what a contact did
+  and was found to do, the jobs, and what it is yet to hear. A job that was at
+  work here is not tried twice: whoever asked for it decides. What cannot be read
+  stays there alone, with a line in the log that names it, and the last line says
+  how many these were. [What nobody reads](taking-over.md) is a list with
+  reasons.
 - An agent is told what it lost: the background work it had, as after any end of
   a core, and what was said before when no session of it is left. The sessions
   that a conversation has at other accounts go on too (`agents.rs`, `left.rs`). A
   job of BoiteOS that ended meanwhile wakes it.
 - The other machines of the group hear what they had yet to hear (`group.rs`):
-  stops of subagents, and how those stand that work here. A mochi that waited to
-  go to one goes. A pass that a mochi had going is over, and the mochi gets back
-  what that one was told.
+  stops of subagents, and how those stand that work here. A mochi of another
+  machine still hears of the conversations that it started here, and one of this
+  machine still follows those that it has there (`afar.rs`). A mochi that waited
+  to go to one goes. A pass that a mochi had going is over, and the mochi gets
+  back what that one was told.
 - A key of the old Boite that is there and cannot be read stops the first start,
   which names the file. A new one would make this another machine for its devices
   and for the other machines, for good.
@@ -762,8 +768,19 @@ merges.
 - A conversation that is free never has a queue that could go. Whoever takes
   away what a queue waits for calls `pump`, or holds the queue (`drafts::pause`).
 - A prompt that is refused stays first, says why, and holds the others.
+- While the first message is being written, the client may have the conversation
+  prepared (`drafts/ready.rs`): its folder or worktree is made, and its agent
+  starts (`turns/session/warm.rs`), under an id that no list shows. Sending
+  takes both. A connection has one at a time, for ten minutes at most, and it
+  goes with the connection. Nothing depends on it: a conversation that finds
+  none is made as usual.
 
 ## Folders
+
+- A folder or a worktree that is made for a conversation is noted first
+  (`threads/place.rs`), and the note goes in the change that creates the
+  conversation. What a core that was cut off leaves noted is taken away at the
+  next start, unless a conversation or a project is in it by then.
 
 - Git is run by `git.rs` alone: away from the hooks of the person, in English,
   with `-z`, paths as bytes.

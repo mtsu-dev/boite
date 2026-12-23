@@ -226,6 +226,16 @@ pub fn refuse_tool(app: &'static App, thread: ThreadId, method: &str) -> Result<
     Ok(())
 }
 
+/// Refuses, to whoever asks, what reaches the files of a conversation around its closed room.
+pub fn refuse_around(app: &'static App, thread: ThreadId) -> Result<()> {
+    let Read { from, shared: sides, .. } = app.read(|view| read_in(view, thread))?;
+    if from.is_empty() && sides.is_empty() {
+        return Ok(());
+    }
+    shared::strayed(app, thread)?;
+    refuse!("{SHUT}")
+}
+
 /// Which conversation keeps the tools of the owner from this one, itself or one whose story it continues, and why.
 fn holder(db: &Db, thread: ThreadId) -> Result<Option<(ThreadId, String)>> {
     let last = "SELECT id FROM letters WHERE reader = ?1 AND status IN ('delivered', 'uncertain')

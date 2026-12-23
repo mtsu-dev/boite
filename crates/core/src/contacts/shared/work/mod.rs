@@ -3,11 +3,13 @@
 //! becomes of it, and the one that asked [keeps](there) the last it heard.
 
 mod asked;
+mod former;
 mod here;
 mod repository;
 mod there;
 
 pub use asked::hear;
+pub use former::Former;
 pub use here::{base, checkout, ended, job_of, refuse_turn};
 pub use there::{flush, heard, look_again, take_job};
 

@@ -25,6 +25,8 @@ const EXE = process.env.BOITE_E2E_SHELL_EXE ?? join(ROOT, 'apps', 'shell', 'src-
 const SCREENSHOT = join(import.meta.dir, '.artifacts', 'shell.png');
 
 const CORE_SUFFIX = process.platform === 'win32' ? '.exe' : '';
+/** The core this shell starts, run by hand: one program, or on Windows the runtime of the TypeScript one and its bundle. */
+const PACKAGED_CORE = [join(dirname(EXE), `boite-core${CORE_SUFFIX}`), ...(process.platform === 'win32' && !RUST_CORE ? [join(dirname(EXE), 'core', 'main.js')] : [])];
 const SOURCE_ROOTS = [
   join(ROOT, 'packages', 'core', 'src'),
   join(ROOT, 'packages', 'contracts', 'src'),
@@ -973,7 +975,8 @@ shellTest('a Ctrl wheel zooms the interface only once the zoom-wheel chord is bo
 }, TIMEOUT);
 
 shellTest('the machine picker opens a folder on the selected core and reports a lost connection', async () => {
-  const remote = await startCore();
+  // Not the sources, which nothing else in this job reads: a runner took up to 30 s to load them the first time.
+  const remote = await startCore({ command: PACKAGED_CORE });
   const remoteClient = await connect(remote.url, remote.token);
   try {
     await page?.click(testid('nav-settings'));
@@ -1520,9 +1523,7 @@ shellTest(
     // child and is in no Job Object of the shell's: quitting must not touch it.
     // Adoption requires the installed bundle's identity. A source core has
     // no bundle hash and is intentionally replaced by a split-bundle shell.
-    const command = [join(dirname(EXE), `boite-core${CORE_SUFFIX}`)];
-    if (process.platform === 'win32' && !RUST_CORE) command.push(join(dirname(EXE), 'core', 'main.js'));
-    const adopted = await startCore({ command });
+    const adopted = await startCore({ command: PACKAGED_CORE });
     const debugPort = await freePort();
     let shell = 0;
     let shellPage: BrowserPage | undefined;

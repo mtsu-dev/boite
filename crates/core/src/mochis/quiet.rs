@@ -113,7 +113,7 @@ pub fn waits_for_more(db: &Db, thread: ThreadId, brain: &Path) -> Result<bool> {
 /// When a mochi last sent a find.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
-struct Spotted(Option<Time>);
+pub struct Spotted(Option<Time>);
 
 impl Document for Spotted {
     const NAME: &'static str = "spotted";

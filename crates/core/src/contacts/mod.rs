@@ -71,7 +71,7 @@ pub use ask::hear;
 pub use face::face;
 use face::{Card, card, own_face};
 pub use former::{Former, Heard, take_over};
-pub use held::{hold, read, refuse_letter, refuse_tool, refuse_turn, started};
+pub use held::{hold, read, refuse_around, refuse_letter, refuse_tool, refuse_turn, started};
 pub use hello::greet;
 pub use invite::{due, is_awaited};
 pub use join::{ROUTE as JOIN, welcome};
@@ -87,8 +87,9 @@ pub use relations::left;
 pub use remote::{directory, look, search};
 pub use requests::{late, of_thread as requests};
 pub use shared::{
-    base, bound, caught, check_files, check_offer, drop_job, end_job, ended as work_ended, job, refuse_pieces,
-    refuse_turn as refuse_work, still, take_job, team_changed,
+    Former as FormerShared, FormerWork, base, bound, caught, check_files, check_offer, drop_job, end_job,
+    ended as work_ended, job, refuse_pieces, refuse_turn as refuse_work, still, take_job,
+    take_over as take_over_shared, team_changed,
 };
 pub use shares::KEY;
 use state::{own, port, shown, state};

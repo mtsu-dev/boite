@@ -17,6 +17,10 @@ const MESSAGES: &str = "
 const ANSWERS: &str = "
     SELECT json_array(mailbox, data -> '$.wire') FROM contact_route_letters WHERE direction = 'in'";
 
+/// What a finding of the reviewer closed, whatever another machine of the group still says of it.
+const BARRED: &str = "
+    SELECT substr(key, 24) FROM settings WHERE key LIKE 'contact-policy-revoked:%' AND value = 'true'";
+
 /// The cards that wait for the owner, by the name of their question.
 const CARDS: &str = "SELECT json_array(one.key, json(one.value)) FROM settings, json_each(settings.value) AS one
     WHERE settings.key = 'contacts:cards'";
@@ -28,9 +32,6 @@ const WAITING: &str = "SELECT json_quote(seq) FROM contact_chat_wakes ORDER BY s
 const WORK: &str = "SELECT json_array(seq, outcome, project, brief, threadId) FROM contact_chat_work";
 
 /// The projects that the reviewer closed to a contact, each a list of the two.
-const BARRED: &str =
-    "SELECT substr(key, 24) FROM settings WHERE key GLOB 'contact-policy-revoked:*' AND value = 'true'";
-
 /// Whom a conversation read, where that Boite wrote nothing down of it.
 const READ: &str = "
     SELECT DISTINCT json_quote(data ->> '$.contact.coreId') FROM coordination_letters
@@ -47,6 +48,13 @@ const FOR_CONTACT: &str = "
         WHERE started.key = 'spawns:' || (settings.value -> 'origin' ->> 'threadId')
           AND one.value ->> 'threadId' = ?1 AND one.value ->> 'requestId' LIKE 'contacts-%'))";
 
+/// Whose card of a board the goal of a conversation was, or that of the one it works for.
+const BOARDS: &str = "
+    SELECT json_quote(coalesce(scope ->> '$.actor.project.ownerCoreId', 'unknown')) FROM (
+      SELECT (SELECT value FROM settings WHERE key = 'shared-file-board:' || ?1) AS scope
+        FROM settings WHERE key = 'activity:shared:' || ?1
+      UNION ALL SELECT value -> '$.scope' FROM settings WHERE key = 'shared-file-descendant:' || ?1)";
+
 impl Old {
     pub(super) fn contacts(&self) -> Result<()> {
         let former = contacts::Former {
@@ -58,7 +66,7 @@ impl Old {
             ended: self.setting("contacts:relations-ended")?,
             flags: self.each("contacts:flags")?,
             recent: self.setting("contacts:recent")?,
-            barred: self.beside("contact-policy-revoked", BARRED, [])?.into_iter().collect(),
+            barred: self.beside("what was closed to a contact", BARRED, [])?.into_iter().collect(),
             funnel: self.setting("contacts:funnel")?,
             messages: self.beside("a message of a contact", MESSAGES, [])?,
             copies: self.each("contacts:relayed")?,
@@ -109,6 +117,7 @@ impl Old {
             None => contacts::Heard::unseen(self.beside(name, READ, [id])?),
         };
         heard.is_for_one = !self.beside::<bool>(format!("whom {id} works for"), FOR_CONTACT, [id])?.is_empty();
+        heard.boards = self.beside(format!("the board of {id}"), BOARDS, [id])?;
         Ok(heard)
     }
 }

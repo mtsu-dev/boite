@@ -9,6 +9,7 @@
 mod agents;
 mod closed;
 mod deeds;
+mod former;
 mod hear;
 mod lent;
 mod look;
@@ -22,10 +23,11 @@ pub use agents::{
     ELSEWHERE, address, admit, directory, has_one, is_over, parted, read, refuse_plain, search, sender, still,
 };
 pub use closed::{Side, bound, caught, check_files, may_call, refuse_pieces, strayed};
+pub use former::{Former, take_over};
 pub use hear::hear;
 pub use owner::{forget, settle};
 pub use queue::{again, came_back, flush, hand_over};
-pub use work::{base, check_offer, drop_job, end_job, ended, job, job_of, refuse_turn, take_job};
+pub use work::{Former as FormerWork, base, check_offer, drop_job, end_job, ended, job, job_of, refuse_turn, take_job};
 
 use super::{Known, copies, find, held, tell, tier};
 use crate::{
@@ -164,8 +166,10 @@ impl Kept {
         Ok(())
     }
 
+    /// Its project may have another name here than both sides call it by: it came from the Boite before this one.
     fn grant(&self, db: &Db) -> Result<Option<Grant>> {
-        grant(db, self.local(), &self.contact)
+        let local = Place { project_id: self.project.clone(), ..self.local().clone() };
+        grant(db, &local, &self.contact)
     }
 
     /// Whether both owners still agree to it.

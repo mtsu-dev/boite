@@ -337,7 +337,7 @@ fn told(
         }
         let prompt = format!("> {}\n\n{words}", held.asked.text);
         if let Some(turn) = turns::running(tx, thread_id)? {
-            turns::say_in_as(tx, &turn, prompt, &typed, vec![], None)?;
+            turns::say_in_as(tx, &turn, prompt, &typed, vec![], &[], None)?;
         } else {
             let asked = serde_json::from_value(json!({ "threadId": thread_id, "prompt": prompt }))?;
             turns::start_with(tx, asked, &typed, None)?;

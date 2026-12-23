@@ -73,6 +73,7 @@ mod protected;
 mod providers;
 mod pulls;
 mod push;
+mod references;
 mod requests;
 mod resources;
 mod root;
@@ -218,6 +219,8 @@ pub struct App {
     handing: tokio::sync::Mutex<()>,
     /// Conversations being made, by the name of what asked for them.
     creating: Turnstile<String>,
+    ready: drafts::ready::Ready,
+    prepared: Mutex<HashMap<ThreadId, turns::Prepared>>,
     asides: Mutex<aside::Asides>,
     /// Where what others ask for runs.
     protected: protected::Rooms,
@@ -328,6 +331,8 @@ impl App {
             worktrees: worktrees::State::default(),
             handing: tokio::sync::Mutex::default(),
             creating: Turnstile::default(),
+            ready: drafts::ready::Ready::default(),
+            prepared: Mutex::default(),
             asides: Mutex::default(),
             protected: protected::Rooms::default(),
             brain: brain::Brain::default(),
@@ -388,6 +393,7 @@ impl App {
         providers::tidy(self);
         providers::updates::start(self)?;
         incognito::sweep(self);
+        threads::sweep(self)?;
         titles::recover(self)?;
         resources::start(self);
         awake::start(self);

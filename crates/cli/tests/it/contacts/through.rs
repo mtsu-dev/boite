@@ -9,7 +9,7 @@ use super::{
     relay::{hears_of, open, send, three},
     shared::{agree, associate},
 };
-use crate::group::AsItIs;
+use crate::{core::soon, group::AsItIs};
 use api::{
     contacts::CloseProject,
     shared::{Configure, List, Read, Revoke, Search, Threads},
@@ -162,6 +162,38 @@ async fn it_belongs_to_one_of_a_boite_of_before() {
 #[tokio::test]
 async fn a_boite_of_before_proposes_it() {
     belong_through(&["Bob"], false).await;
+}
+
+/// The Boites of both sides change, one after the other: nobody agrees to it again, and it ends for both.
+#[tokio::test]
+async fn it_goes_on_when_their_boites_change() {
+    let Some(all) = people(&["Barn", "Bob"]).await else { return };
+    let [ada, mut barn, mut bob] = opened(all).await;
+    let place = barn.place_behind(&ada);
+    let id = agree((place.clone(), &mut barn), (bob.place(), &mut bob), "first").await;
+    let [here, there] = [&barn, &bob].map(|desk| json!({ "threadId": desk.thread, "sharedProjectId": id }));
+    let all_there = |found: &Value| who(found).len() == 2 && found["unavailable"] == json!([]);
+
+    barn.person = barn.person.renewed().await;
+    barn.core().subscribe(barn.thread).await;
+    let sees = async || bob.core().attempt::<AsItIs<Threads>>(there.clone()).await.is_ok_and(|found| all_there(&found));
+    soon("Bob sees the barn", sees).await;
+    assert_eq!(barn.one("active").await["local"], place);
+    let to = json!({ "coreId": ada.id, "threadId": format!("{}~{}", barn.thread, &barn.id[..16]) });
+    let sent = send(&bob, &to, "Is it dry?").await;
+    assert_eq!(sent["sharedProjectId"], id);
+    barn.hears("Is it dry?").await;
+
+    bob.person = bob.person.renewed().await;
+    bob.core().subscribe(bob.thread).await;
+    bob.person.linked(&ada.id).await;
+    let sees = async || barn.core().attempt::<AsItIs<Threads>>(here.clone()).await.is_ok_and(|found| all_there(&found));
+    soon("the barn sees Bob", sees).await;
+    let sent = barn.send(&bob, "It is").await;
+    assert_eq!(sent["sharedProjectId"], id);
+    bob.hears("It is").await;
+    bob.core().ask::<AsItIs<Revoke>>(json!({ "sharedProjectId": id, "requestId": "end" })).await;
+    barn.one("revoked").await;
 }
 
 /// Bob goes over from Ada to her machine in the barn. What was said between him and either of them was said with a

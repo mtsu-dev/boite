@@ -2,7 +2,7 @@
 
 use crate::{
     App, contacts,
-    error::{Error, Result, refuse},
+    error::{Result, log, refuse},
     git::Git,
     projects,
     router::Ctx,
@@ -12,6 +12,7 @@ use crate::{
     token, workflows,
 };
 use api::{projects::Project, settings::WorktreeStorage, threads::Thread, worktrees::Start};
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tokio::fs;
 
@@ -19,6 +20,7 @@ use super::{
     CHECKOUT,
     base::{commit, newest},
     gate, listed,
+    undo::{take_back, undo},
 };
 
 /// The longest branch name a person may choose.
@@ -37,6 +39,7 @@ pub struct New {
     pub start: Option<Start>,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Made {
     pub path: String,
     pub branch: String,
@@ -50,26 +53,19 @@ pub async fn add<T>(
     new: New,
     change: impl FnOnce(&mut Tx, &Made) -> Result<T>,
 ) -> Result<T> {
-    let made = make(ctx.app, project, new).await?;
+    let made = plan(ctx.app, project, new).await?;
+    carry_out(ctx.app, &project.path, &made).await?;
     let changed = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| change(tx, &made));
-    if changed.is_err() {
-        undo(ctx.app, project, &made).await;
+    if changed.is_err()
+        && let Err(error) = undo(ctx.app, &project.path, &made).await
+    {
+        log!("the worktree {} stays: {}", made.path, error.problem().message);
     }
     changed
 }
 
-/// Takes back a worktree that nobody got.
-async fn undo(app: &'static App, project: &Project, made: &Made) {
-    let _alone = gate(app, &project.path).await;
-    let git = Git::at(&project.path).of_person().within(CHECKOUT);
-    // A hook of the person can have written something in it.
-    let _ = git.ask(["worktree", "remove", &made.path]).await;
-    if !Path::new(&made.path).exists() {
-        let _ = git.ask(["update-ref", "-d", &format!("refs/heads/{}", made.branch), &made.start.commit]).await;
-    }
-}
-
-async fn make(app: &'static App, project: &Project, New { branch, start }: New) -> Result<Made> {
+/// Chooses all of a new worktree, and makes nothing yet.
+pub async fn plan(app: &'static App, project: &Project, New { branch, start }: New) -> Result<Made> {
     projects::there_is(app, project).await?;
     if !listed::has_git(project).await {
         refuse!(
@@ -89,24 +85,31 @@ async fn make(app: &'static App, project: &Project, New { branch, start }: New) 
     let root = app.read(|view| root(view, project))?;
     let (branch, path) = free(&git, project, &root, branch).await?;
     hide(project, &root).await?;
-    let path = path.to_string_lossy().into_owned();
-    let made = Made { path, branch, start };
+    Ok(Made { path: path.to_string_lossy().into_owned(), branch, start })
+}
+
+/// Makes one that was planned, in the repository of `project`.
+pub async fn carry_out(app: &'static App, project: &str, made: &Made) -> Result<()> {
+    let _alone = gate(app, project).await;
+    let git = Git::at(project).of_person().within(CHECKOUT);
+    // Another may have been made since, and that one stays.
+    refuse_taken(&git, project, &made.branch, Path::new(&made.path)).await?;
     // As many files at once as the machine has cores, unless the person chose.
     let is_chosen = git.ask(["config", "--get", "checkout.workers"]).await?.is_some();
     let workers = if is_chosen { vec![] } else { vec!["-c", "checkout.workers=0"] };
     let add = ["worktree", "add", "--quiet", "--no-track", "-b", &made.branch, "--", &made.path, &made.start.commit];
-    let added = git.clone().of_person().within(CHECKOUT).finish(workers.into_iter().chain(add), &[]).await?;
+    let added = git.finish(workers.into_iter().chain(add), &[]).await?;
     if added.status.success() {
-        return Ok(made);
+        return Ok(());
     }
-    drop(_alone);
-    undo(app, project, &made).await;
+    // A hook of the person can have written something in it.
+    let _ = take_back(&git, project, made).await;
     let said = String::from_utf8_lossy(&added.stderr).trim().to_string();
     let code = added.status.code().unwrap_or(-1);
     let why = if said.is_empty() { format!("exit {code}") } else { said };
     refuse!(
-        { "path": project.path, "branch": made.branch, "worktree": made.path },
-        "git worktree add failed in {}: {why}", project.path
+        { "path": project, "branch": made.branch, "worktree": made.path },
+        "git worktree add failed in {project}: {why}"
     )
 }
 
@@ -114,23 +117,28 @@ async fn from_remote(app: &'static App, git: &Git, project: &Project) -> Result<
     app.worktrees.starts.get(listed::key(&project.path), newest(git, &project.path)).await
 }
 
+async fn has(git: &Git, branch: &str) -> Result<bool> {
+    Ok(commit(git, &format!("refs/heads/{branch}")).await?.is_some())
+}
+
+async fn refuse_taken(git: &Git, project: &str, branch: &str, path: &Path) -> Result<()> {
+    if has(git, branch).await? {
+        refuse!({ "branch": branch, "path": project }, "branch {branch} already exists in {project}");
+    }
+    if path.symlink_metadata().is_ok() {
+        refuse!(
+            { "path": path, "branch": branch },
+            "{} already exists: pick another branch name", path.display()
+        );
+    }
+    Ok(())
+}
+
 /// The branch of a new worktree and its folder, which nobody has yet.
 async fn free(git: &Git, project: &Project, root: &Path, wanted: Option<String>) -> Result<(String, PathBuf)> {
-    let has = async |branch: &str| Ok::<_, Error>(commit(git, &format!("refs/heads/{branch}")).await?.is_some());
     if let Some(branch) = wanted {
         let path = root.join(folder_name(branch.strip_prefix(PREFIX).unwrap_or(&branch)));
-        if has(&branch).await? {
-            refuse!(
-                { "branch": branch, "path": project.path },
-                "branch {branch} already exists in {}", project.path
-            );
-        }
-        if path.symlink_metadata().is_ok() {
-            refuse!(
-                { "path": path, "branch": branch },
-                "{} already exists: pick another branch name", path.display()
-            );
-        }
+        refuse_taken(git, &project.path, &branch, &path).await?;
         return Ok((branch, path));
     }
     // It gets a better name later, and a folder keeps the one it has.
@@ -138,7 +146,7 @@ async fn free(git: &Git, project: &Project, root: &Path, wanted: Option<String>)
     for n in 1..=TRIES {
         let name = if n == 1 { own.clone() } else { format!("{own}-{n}") };
         let (branch, path) = (format!("{PREFIX}{name}"), root.join(&name));
-        if !has(&branch).await? && path.symlink_metadata().is_err() {
+        if !has(git, &branch).await? && path.symlink_metadata().is_err() {
             return Ok((branch, path));
         }
     }

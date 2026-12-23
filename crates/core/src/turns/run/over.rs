@@ -2,6 +2,7 @@
 
 use super::Run;
 use crate::{
+    artifacts::answers,
     background,
     error::Result,
     processes,
@@ -61,6 +62,10 @@ impl Run {
         };
         let yielded = take(&mut self.yields) && !self.interrupted && !is_asked && !starts_over;
         let how = if yielded { self.gives_way(tx, turn, how)? } else { how };
+        let pictures = take(&mut self.pictures);
+        if let End::Said(Outcome::Done) = how {
+            answers::show(tx, self.thread, turn, pictures)?;
+        }
         (self.turn, self.phase, self.interrupted, self.tuned) = (None, None, false, None);
         self.last = Some(turn);
         end(tx, turn, how, self.usage.take())

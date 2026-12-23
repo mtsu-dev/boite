@@ -6,7 +6,9 @@ use super::{
     handing, handover,
     held::Read,
     invite::{self, Open},
-    mailboxes, operator, reach, relations, requests, taken,
+    mailboxes, operator, reach, relations, requests,
+    shared::Side,
+    taken,
 };
 use crate::{
     error::Result,
@@ -17,6 +19,7 @@ use api::{
     ThreadId, Time,
     contacts::{Flag, Relation, Settings},
     letters::{End, Letter, LetterStatus, Origin},
+    shared::{Actor, ThreadRef},
 };
 use ring::digest::{SHA256, digest};
 use serde::Deserialize;
@@ -33,6 +36,7 @@ pub struct Former {
     pub ended: BTreeMap<String, Vec<String>>,
     pub flags: Vec<Flag>,
     pub recent: reach::Recent,
+    /// What the reviewer closed of the projects here.
     pub barred: barred::Barred,
     pub funnel: Option<Opened>,
     pub messages: Vec<Said>,
@@ -96,9 +100,33 @@ pub struct Heard {
     /// The letters that were let in and that nobody read yet, each by a hash of its words.
     trusted: Option<Vec<String>>,
     tools_held: Option<bool>,
+    /// Whose letters it read by an association, and works for since.
+    #[serde(default)]
+    bindings: Vec<Binding>,
     /// A contact asked for what it does, so it has no tools of the owner whatever it read.
     #[serde(skip)]
     pub is_for_one: bool,
+    /// The contacts whose card of a board its goal was. That board is gone, and nothing goes on with the goal before the
+    /// owner says so.
+    #[serde(skip)]
+    pub boards: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Binding {
+    job: Bond,
+    actor: Option<Actor>,
+    #[serde(default)]
+    additional: Vec<Self>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Bond {
+    /// That of a job says whose work it is by itself.
+    id: Option<String>,
+    shared_project_id: String,
+    source: ThreadRef,
 }
 
 impl Heard {
@@ -119,13 +147,21 @@ impl Heard {
             letters.iter().filter(is_read).any(|it| it.contact.is_some() && it.created_at > at)
         };
         let read_some = || self.trusted_at.map_or(!self.peers.is_empty(), read_since);
-        let any = self.tools_held.unwrap_or_else(read_some);
-        let from = if self.legacy { self.holders.unwrap_or(self.peers) } else { vec![] };
+        let any = self.tools_held.unwrap_or_else(read_some) || !self.boards.is_empty();
+        let mut from = if self.legacy { self.holders.unwrap_or(self.peers) } else { vec![] };
+        from.extend(self.boards);
+        let (mut shared, mut bindings) = (vec![], self.bindings);
+        while let Some(Binding { job, actor, additional }) = bindings.pop() {
+            bindings.extend(additional);
+            if job.id.is_none() {
+                shared.push(Side::of_former(job.shared_project_id, job.source, actor));
+            }
+        }
         let is_for_one = self.is_for_one;
-        if !any && !is_for_one && from.is_empty() {
+        if !any && !is_for_one && from.is_empty() && shared.is_empty() {
             return Ok(());
         }
-        Read { any, from, is_for_one, ..Read::default() }.put(tx, thread)
+        Read { any, from, shared, is_for_one }.put(tx, thread)
     }
 }
 

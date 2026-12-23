@@ -365,22 +365,22 @@ pub async fn asked(app: &'static App, from: Member, asked: relay::In) -> Result<
     contact.check("relay.contact")?;
     let is_letter = [Deliver::NAME, Stands::NAME].contains(&&*operation);
     let is_open = !contact.grants.is_empty() || is_letter && !contact.relations.is_empty();
-    let admission = app.write(|tx| {
-        take(tx, &from.card.core_id, vec![contact.clone()], false)?;
-        admission(tx, tx.app, &from.card.core_id)
+    let via = from.card.core_id;
+    // As a contact that is linked elsewhere, even when this machine has a link of its own to it. One that a finding here
+    // closed everything to finds nothing.
+    let known = app.write(|tx| {
+        take(tx, &via, vec![contact.clone()], false)?;
+        at(tx, &via, &contact.core_id)
     })?;
     if let Some(why) = why_off(app) {
         refuse!("{why}");
     }
-    if !is_open {
+    let Some(known) = known.filter(|_| is_open) else {
         refuse!("nothing of this machine is opened to that contact any more");
-    }
+    };
     if !RELAYED.contains(&&*operation) {
         refuse!("{operation}: a contact asks for that where it is linked");
     }
-    // It is asked for a contact that is linked elsewhere, even when this machine has a link of its own to it.
-    let kept = Kept { copied: contact, via: from.card.core_id, admission };
-    let known = app.read(|view| barred::less(view, kept.into()))?;
     operations::run(app, known, &operation, payload.get()).await
 }
 
