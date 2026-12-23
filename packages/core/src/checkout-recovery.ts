@@ -46,11 +46,16 @@ async function committedBlobs(git: CheckoutGit, commit: string): Promise<Map<str
   const blobs = new Map<string, Blob>();
   const tree = await git(['--no-replace-objects', 'ls-tree', '-r', '-z', '--full-tree', commit]).catch(() => null);
   if (tree === null || tree.code !== 0 || tree.stderr) return blobs;
+  // A tree names its blobs whether or not the repository still has them, and a saved file may then be the last copy.
+  // This lists the ones it lacks, and fetches none.
+  const lacking = await git(['--no-replace-objects', 'rev-list', '--quiet', '--objects', '--no-walk', '--missing=print', commit]).catch(() => null);
+  if (lacking === null || lacking.code !== 0 || lacking.stderr) return blobs;
+  const missing = new Set(lacking.stdout.split('\n'));
   for (const row of tree.stdout.split('\0')) {
     const match = /^(100644|100755|120000) blob ([a-f0-9]{40}|[a-f0-9]{64})\t([\s\S]+)$/.exec(row);
     // The process wrapper decodes Git output as UTF-8. An undecodable name
     // could be confused with a different path when passed back to Git.
-    if (match && !match[3]!.includes('\ufffd')) blobs.set(match[3]!, { mode: match[1]!, oid: match[2]! });
+    if (match && !match[3]!.includes('\ufffd') && !missing.has(`?${match[2]!}`)) blobs.set(match[3]!, { mode: match[1]!, oid: match[2]! });
   }
   return blobs;
 }
@@ -221,8 +226,7 @@ async function compactRecovery(saved: string, git: CheckoutGit, commit: string |
     const compare = await (prepared ??= gitComparison(git, commit, comparedAt(root)).catch(() => null));
     return compare !== null && await compare(file, name);
   };
-  await compact(root, mkdtempSync(join(root, CAPTURE_PREFIX)), root, blobs, comparison)
-    .finally(() => removeDir(comparedAt(root)));
+  await compact(root, mkdtempSync(join(root, CAPTURE_PREFIX)), root, blobs, comparison);
 }
 
 /** Publish only after Git has dropped its registration and the pointer is gone. */
@@ -231,10 +235,15 @@ export async function finishCheckoutRecovery(core: Core, recovery: WorktreeRecov
   const temporary = dirname(saved);
   const manifest = join(temporary, 'recovery.json');
   const writing = `${manifest}.tmp`;
+  const compared = comparedAt(saved);
+  const clear = () => removeDir(compared, message => core.log('warn', message, { source: 'worktrees' }));
   // A cleanup that stopped during its comparison left this folder.
-  await removeDir(comparedAt(saved));
+  await clear();
   if (existsSync(saved) && !existsSync(manifest)) {
-    if (git !== undefined) await compactRecovery(saved, git, recovery.commit).catch(() => undefined);
+    if (git !== undefined) {
+      await compactRecovery(saved, git, recovery.commit).catch(() => undefined);
+      await clear();
+    }
     if (existsSync(saved)) {
       if (existsSync(writing)) await unlink(writing);
       const file = await open(writing, 'wx');
@@ -248,6 +257,7 @@ export async function finishCheckoutRecovery(core: Core, recovery: WorktreeRecov
   if (existsSync(saved)) indexRecovery(core, recovery);
   else if (git !== undefined) {
     for (const file of [manifest, writing]) if (existsSync(file)) await unlink(file);
-    if (existsSync(temporary)) await rmdir(temporary);
+    // Another process can still hold the comparison's folder: no saved file is left in there to protect.
+    if (existsSync(temporary) && !existsSync(compared)) await rmdir(temporary);
   }
 }
