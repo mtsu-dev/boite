@@ -1,14 +1,15 @@
 //! What tests do with a conversation.
 
-use super::{Core, Folder};
+use super::{Core, Folder, soon};
 use api::{
     Json, ProjectId, RequestId, ThreadId, TurnId,
     accounts::{self, Account},
-    messages::{self, Decision, Light, Message, Part, Tool},
+    composer,
+    messages::{self, Decision, Light, Message, Part, Role, Tool},
     permissions::{self, Permission},
     projects,
     questions::{self, Question, QuestionAnswer},
-    threads::{self, SubscribeParams, Thread, ThreadParams, Updated},
+    threads::{self, SubscribeParams, Thread, ThreadParams, ThreadStatus, Updated},
     turns::{self, Turn, TurnStatus},
 };
 use serde_json::{Value, json};
@@ -108,6 +109,22 @@ impl Core {
         self.ask::<turns::Start>(params).await
     }
 
+    /// A prompt for a conversation at work, which goes once that is over.
+    pub async fn queue_up(&self, thread: ThreadId, prompt: &str) {
+        let asked = json!({ "threadId": thread, "prompt": prompt, "clientRequestId": TurnId::new() });
+        assert_eq!(self.ask::<composer::Enqueue>(asked).await.status, composer::Standing::Queued);
+    }
+
+    /// The next turn that ends in a conversation.
+    pub async fn next_end(&mut self, thread: ThreadId) -> Turn {
+        self.hear::<turns::Finished>(|event| event.0.thread_id == thread).await.0
+    }
+
+    /// Waits until a conversation has nothing to do, not even what others wrote to it.
+    pub async fn rests(&self, thread: ThreadId) {
+        soon("it rests", async || self.row(thread).await.status == ThreadStatus::Idle).await;
+    }
+
     /// A prompt, and its turn once that is over.
     pub async fn turn(&mut self, thread: ThreadId, prompt: &str) -> Turn {
         let turn = self.prompt(thread, prompt).await;
@@ -145,8 +162,9 @@ impl Core {
 
     /// Something more for a turn that runs, which takes it.
     pub async fn steer(&self, turn: &Turn, prompt: &str) {
+        let request = prompt.replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
         let more =
-            json!({ "threadId": turn.thread_id, "turnId": turn.id, "prompt": prompt, "clientRequestId": prompt });
+            json!({ "threadId": turn.thread_id, "turnId": turn.id, "prompt": prompt, "clientRequestId": request });
         assert!(self.ask::<turns::Steer>(more).await.accepted);
     }
 
@@ -181,6 +199,12 @@ impl Core {
     /// What the last message of a conversation is made of.
     pub async fn parts(&self, thread: ThreadId) -> Vec<Part> {
         self.messages(thread).await.last().unwrap().parts.iter().map(|part| part.read().unwrap()).collect()
+    }
+
+    /// What people said in a conversation.
+    pub async fn said(&self, thread: ThreadId) -> Vec<String> {
+        let messages = self.messages(thread).await;
+        messages.iter().filter(|said| said.head.role == Role::User).map(|said| words(&said.parts)).collect()
     }
 
     /// The text of the last message of a conversation.

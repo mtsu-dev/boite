@@ -91,7 +91,7 @@ pub fn start(app: &'static App, thread: &Thread) -> Result<()> {
         if !runs || updates::is_held(app, &thread.provider_id) {
             return Ok(None);
         }
-        let wanted = outfit(app, view, thread.clone(), execution(thread))?;
+        let wanted = outfit(app, view, thread.clone(), execution(thread), (None, None))?;
         // It would ask this core for its tools at once, which knows no such agent.
         if !wanted.1.servers.is_empty() {
             return Ok(None);

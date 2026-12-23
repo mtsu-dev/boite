@@ -69,7 +69,7 @@ const LIGHT: u64 = 256 << 10;
 /// A file of a conversation, or the copy of a picture whose longest side fits. One that already does and is light, that
 /// moves or that we cannot draw is its own copy.
 pub fn given(
-    app: &App,
+    app: &'static App,
     thread: ThreadId,
     file: &Stored,
     (mime, name): (String, String),

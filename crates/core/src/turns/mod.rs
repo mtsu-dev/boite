@@ -3,14 +3,19 @@
 //! A turn is queued, then [begins](begin) when its conversation is free, then [ends](ends::end). What an agent has to be
 //! told waits in the journal ([`tell`]) until the [`session`] of its conversation hands it over.
 
+mod after;
+mod ahead;
 mod alone;
 mod begin;
+mod clock;
 mod compact;
 mod ends;
+mod left;
 mod limited;
 mod live;
 mod now;
 mod pause;
+mod picked;
 mod requests;
 mod restart;
 mod resume;
@@ -19,17 +24,24 @@ mod session;
 mod stop;
 mod switched;
 
+pub use after::{not_woken, was_accident};
+use after::{review_loss, work_lost};
+pub use ahead::{Ahead, changed, show};
 pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
 pub use begin::{begin_waiting, let_go, pump};
+pub use clock::{rest, stand};
 pub use compact::due as compact_if_full;
+pub use left::{can_come_back, kept, moves, session as session_of};
 pub use limited::{forget_limits, freed, moved};
-pub use live::change;
+pub use live::chosen;
 pub use now::{
-    active, has_running, is_free, is_quiet, last, last_begun, last_call, programs, running, schedule, shown_last,
-    working,
+    active, has_running, is_free, is_quiet, last, last_begun, last_call, last_work, programs, running, schedule,
+    shown_last, working,
 };
 pub use pause::{Update, paused, unpause};
-pub use requests::{REPEATED, forget_requests, made, remember, request_in};
+pub use requests::{
+    REPEATED, content, forget_requests, made, made_saying, remember, remember_saying, request_in, reused,
+};
 pub use restart::{abandon, recover};
 pub use resume::{due, forget_session, lose_session, resume as resume_failed, take_up};
 pub use run::Run;
@@ -40,8 +52,9 @@ pub use session::{
 pub use stop::{make_way, stop, stop_all, stop_background, stop_one};
 
 use crate::{
+    App, accounts,
     attachments::{for_turn, refuse_named, settle},
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
     goals, messages, moves, origin,
     providers::models,
     references,
@@ -66,7 +79,7 @@ use api::{
     },
 };
 use begin::{opening, prepare, started};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 impl Row for Turn {
     const TABLE: &'static str = "turns";
@@ -84,26 +97,46 @@ impl Row for Turn {
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<scheduler::Get>(|view, _| schedule(view));
-    routes.write_after::<Start>(
-        |app, asked| {
-            app.read(|view| refuse_named(view, asked.thread_id, &asked.attachments))?;
-            worktrees::present(app, asked.thread_id)?;
-            settle(app, &mut asked.attachments, &asked.attachment_ids)
-        },
-        start,
-    );
-    routes.write_after::<Steer>(
-        |app, asked| {
-            app.read(|view| refuse_named(view, asked.thread_id, &asked.attachments))?;
-            settle(app, &mut asked.attachments, &[])
-        },
-        steer,
-    );
+    let ready = |app: &'static App, asked: &mut StartParams| {
+        app.read(|view| refuse_named(view, asked.thread_id, &asked.attachments))?;
+        worktrees::present(app, asked.thread_id)?;
+        settle(app, &mut asked.attachments, &asked.attachment_ids)
+    };
+    let added = |app: &'static App, asked: &mut SteerParams| {
+        app.read(|view| refuse_named(view, asked.thread_id, &asked.attachments))?;
+        settle(app, &mut asked.attachments, &[])
+    };
+    routes.write_after::<Start>(ready, start_now);
+    routes.write_after::<Steer>(added, steer);
     routes.write::<Stop>(stop_one);
     routes.write::<Compact>(compact::compact);
     routes.write::<Recover>(resume::recover);
     routes.write::<Resume>(resume::resume);
     routes.write::<CancelRetry>(resume::cancel);
+}
+
+/// The turn a client asks for now. One that runs already is that client's to wait for, or to add to.
+fn start_now(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
+    let thread_id = asked.thread_id;
+    if let Some(request) = &asked.client_request_id {
+        requests::check_request(request)?;
+        let said = content(&asked.prompt, &asked.attachments, &asked.preview_references);
+        if let Some(turn) = made_saying(tx, Some(&request_in(thread_id, request)), &said)? {
+            return tx.get(turn);
+        }
+    }
+    if tx.app.ending.borrow().is_some() {
+        refuse!("the core is stopping; reconnect before sending another prompt");
+    }
+    let thread = tx.get::<Thread>(thread_id)?;
+    check(tx, &thread, asked.expected_selection_version)?;
+    if !is_free(tx, thread_id)? {
+        let row = threads::row(tx, &thread)?;
+        let data = json!({ "threadId": thread_id, "reason": "turn-in-flight", "thread": row });
+        return Err(Error::Because("this thread already has an in-flight turn".into(), data));
+    }
+    accounts::check_login(tx, thread.account_id)?;
+    start(tx, asked)
 }
 
 pub fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
@@ -121,7 +154,7 @@ pub fn start_with(tx: &mut Tx, asked: StartParams, typed: &str, from: Option<Sen
     say_as(tx, asked, typed, None, from)
 }
 
-/// A prompt that waited becomes a turn, which runs on what it was written for while the conversation keeps its account.
+/// A prompt that waited becomes a turn, which runs on [what it was written for](picked).
 pub fn say_on(tx: &mut Tx, asked: StartParams, choice: Option<&Choice>, from: Option<SentFrom>) -> Result<Turn> {
     let typed = asked.prompt.clone();
     say_as(tx, asked, &typed, choice, from)
@@ -136,13 +169,13 @@ fn say_as(
 ) -> Result<Turn> {
     let references = references::read(&asked.preview_references, &asked.prompt)?;
     let request = asked.client_request_id.map(|request| request_in(asked.thread_id, &request));
-    if let Some(turn) = made(tx, request.as_deref())? {
-        references::refuse_other(tx, turn, &asked.prompt, &references)?;
+    let said = content(&asked.prompt, &asked.attachments, &asked.preview_references);
+    if let Some(turn) = made_saying(tx, request.as_deref(), &said)? {
         return tx.get(turn);
     }
     let mut thread = tx.get::<Thread>(asked.thread_id)?;
-    if let Some(choice) = choice.filter(|choice| choice.account_id == thread.account_id).cloned() {
-        (thread.model, thread.effort, thread.speed) = (choice.model, choice.effort, choice.speed.flatten());
+    if let Some(choice) = choice {
+        picked::be_on(tx, &mut thread, choice.clone())?;
     }
     check(tx, &thread, asked.expected_selection_version)?;
     check_images(tx, &thread, &asked.attachments)?;
@@ -157,7 +190,7 @@ fn say_as(
     moves::said(tx, &thread)?;
     say(tx, &turn, Role::User, &parts)?;
     tx.put(&turn)?;
-    remember(tx, request.as_deref(), turn.id)?;
+    remember_saying(tx, request.as_deref(), turn.id, Some(&said))?;
     pump(tx, thread.id)?;
     tx.get(turn.id)
 }
@@ -221,6 +254,7 @@ fn new_turn(thread: &Thread, now: Time, operation: Option<Operation>) -> Turn {
         checkpoint: None,
         quiet: None,
         switched: None,
+        waited: None,
         queue_hold: None,
         execution: Execution { operation, ..execution(thread) },
     }
@@ -241,6 +275,8 @@ pub fn execution(thread: &Thread) -> Execution {
         effective_model: None,
         operation: None,
         automatic: None,
+        opens_request: None,
+        started_on: None,
     }
 }
 
@@ -280,17 +316,24 @@ pub fn add_past(tx: &mut Tx, thread: &Thread, id: TurnId, began: Time, ended: Ti
 }
 
 fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
+    requests::check_request(&asked.client_request_id)?;
     let request = request_in(asked.thread_id, &asked.client_request_id);
-    if made::<TurnId>(tx, Some(&request))?.is_some() {
+    let said = format!("steer {}", content(&asked.prompt, &asked.attachments, &asked.preview_references));
+    if made_saying::<TurnId>(tx, Some(&request), &said)?.is_some() {
         return Ok(Steered { accepted: true });
     }
+    let thread = tx.get::<Thread>(asked.thread_id)?;
+    check(tx, &thread, asked.expected_selection_version)?;
     let turn = tx.get::<Turn>(asked.turn_id)?;
-    if turn.status != TurnStatus::Running {
+    // What a person chose since is for the next one, and so is what they say.
+    let is_for_it = turn.execution.selection_version == thread.selection_version;
+    if turn.status != TurnStatus::Running || !is_for_it {
         return Ok(Steered { accepted: false });
     }
+    moves::said(tx, &thread)?;
     let from = origin::here(tx);
     say_in(tx, &turn, asked.prompt, asked.attachments, &asked.preview_references, from)?;
-    remember(tx, Some(&request), turn.id)?;
+    remember_saying(tx, Some(&request), turn.id, Some(&said))?;
     Ok(Steered { accepted: true })
 }
 

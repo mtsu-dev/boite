@@ -17,7 +17,7 @@ use crate::{
 use api::{
     DONE, Done, ThreadId, Time,
     composer::{Prepared, ReleaseParams},
-    threads::CreateParams,
+    threads::{CreateParams, Thread},
 };
 use futures_util::future::join_all;
 use parking_lot::Mutex;
@@ -132,6 +132,7 @@ pub async fn claim(Ctx { app, client, .. }: Ctx, asked: &CreateParams) -> Result
     let (id, choice) = (named(asked.preparation_id.as_deref())?, choice(asked)?);
     // It may still be being made.
     let turn = app.creating.lock(turn(client)).await;
+    let mut sent = None;
     let found = {
         let mut all = app.ready.0.lock();
         let Some(desk) = all.get_mut(&client) else { return Ok(Claim::Nothing) };
@@ -144,12 +145,16 @@ pub async fn claim(Ctx { app, client, .. }: Ctx, asked: &CreateParams) -> Result
         let found = desk.now.take_if(|one| one.id == id);
         match (&found, &desk.sent) {
             (Some(one), _) => desk.sent = Some((id, choice, one.place.thread)),
-            (None, Some((sent, of, thread))) if (sent, of) == (&id, &choice) => return Ok(Claim::Sent(*thread)),
+            (None, Some((name, of, thread))) if (name, of) == (&id, &choice) => sent = Some(*thread),
             (None, _) => {}
         }
         found
     };
-    let Some(One { place, .. }) = found else { return Ok(Claim::Nothing) };
+    let Some(One { place, .. }) = found else {
+        // One that could not be made after all is asked for anew.
+        let made = sent.map_or(Ok(None), |thread| app.read(|view| view.find::<Thread>(thread)))?;
+        return Ok(made.map_or(Claim::Nothing, |thread| Claim::Sent(thread.id)));
+    };
     if !Path::new(&place.cwd).is_dir() {
         give_up(app, place).await;
         refuse!(

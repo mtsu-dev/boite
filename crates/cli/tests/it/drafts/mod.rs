@@ -5,11 +5,11 @@ mod queue;
 mod ready;
 
 use self::queue::item;
-use crate::core::{Core, Folder, soon, words};
+use crate::core::{Core, Folder, soon};
 use api::{
     Json, ThreadId, code,
     composer::{self, Asset, AssetPutParams, Key, Named, PageParams, PutAnswer, Record, Section, Standing, Updated},
-    messages::{Attachment, Kind, Role},
+    messages::{Attachment, Kind},
     threads::{self, Thread, ThreadParams},
     turns::{self, Turn},
 };
@@ -80,12 +80,6 @@ impl Core {
 
     async fn next_finished(&mut self) -> Turn {
         self.hear::<turns::Finished>(|_| true).await.0
-    }
-
-    /// What people said in a conversation.
-    async fn said(&self, thread: ThreadId) -> Vec<String> {
-        let messages = self.messages(thread).await;
-        messages.iter().filter(|said| said.head.role == Role::User).map(|said| words(&said.parts)).collect()
     }
 }
 

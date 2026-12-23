@@ -41,6 +41,8 @@ pub async fn scene(script: impl IntoIterator<Item = Line>) -> Option<Scene> {
     } });
     fs::create_dir_all(folder.path().join("home/.claude")).unwrap();
     fs::write(folder.path().join("home/.claude/settings.json"), settings.to_string()).unwrap();
+    // The core refuses an account without its login. The agent goes by the token above.
+    fs::write(folder.path().join("home/.claude/.credentials.json"), "{}").unwrap();
     let core = start(&folder, &stage).await;
     let thread = core.thread_with(&folder, "claude").await;
     Some(Scene { folder, stage, core, thread })

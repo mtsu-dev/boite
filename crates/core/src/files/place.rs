@@ -24,9 +24,13 @@ pub async fn folder(app: &'static App, thread: ThreadId) -> Result<PathBuf> {
 }
 
 pub fn gone(thread: ThreadId, cwd: &Path) -> Error {
-    let data = json!({ "reason": "cwd-gone", "field": "cwd", "threadId": thread, "cwd": cwd, "expected": "an existing folder" });
-    let why = "this conversation works in is gone: it was removed, moved or renamed";
-    Error::Because(format!("The folder {} {why}.", cwd.display()), data)
+    let why = format!(
+        "the folder {} this thread works in does not exist any more: its worktree was removed or the folder moved",
+        cwd.display()
+    );
+    let expected = "an existing folder";
+    let data = json!({ "reason": "cwd-gone", "field": "cwd", "threadId": thread, "cwd": cwd, "expected": expected });
+    Error::Because(why, data)
 }
 
 pub struct Found {

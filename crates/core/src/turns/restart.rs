@@ -55,7 +55,7 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
         let run = serde_json::from_str::<Run>(&data).ok();
         let idle = run.as_ref().is_some_and(|run| run.turn.is_none() && run.background.is_empty());
         let recent = run.as_ref().is_some_and(|run| run.seen + ABSENCE > Time::now());
-        let again = if recent && !closed { Again::Alone } else { Again::IfAsked };
+        let again = if recent && !closed { Again::AfterCrash } else { Again::IfAsked };
         match run.and_then(|run| Some((survivors.remove(&run.child)?, run))) {
             Some((status, run)) => {
                 app.sessions.lock().insert(thread, follow(app, thread, Some((run, status))));

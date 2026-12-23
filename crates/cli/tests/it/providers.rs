@@ -131,6 +131,8 @@ async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
     let start = json!({ "threadId": thread.id, "prompt": "again" });
     let refused = core.refused::<api::turns::Start>(start).await;
     assert!(refused.message.contains("turned off"), "{}", refused.message);
+    let can = core.ask::<api::capabilities::Get>(json!({ "threadId": thread.id })).await;
+    assert_eq!(can.images.reason, Some(api::capabilities::Reason::ProviderDisabled));
     core.call::<providers::SetEnabled>(switch(true)).await;
     assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
 

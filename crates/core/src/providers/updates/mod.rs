@@ -192,7 +192,7 @@ async fn look(app: &'static App) -> Result<()> {
         }
         Ok(())
     })?;
-    learnt
+    learnt.map(drop)
 }
 
 /// The last release of an agent, `None` when nothing tells.

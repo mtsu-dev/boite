@@ -1,7 +1,7 @@
 //! Files that go with a prompt.
 //!
-//! Each is stored once, as `files/<id>/<name>` in the data folder, and its id comes from its bytes. It is out of sight
-//! until it is complete. The journal says which part of a message [holds](hold) it: one that nobody holds any more
+//! Each is stored as `files/<id>/<name>` in the data folder, out of sight until it is complete. The id of one that came
+//! whole comes from its bytes, so that the same is there once. The journal says which part of a message [holds](hold) it: one that nobody holds any more
 //! [leaves](let_go).
 
 mod copies;
@@ -15,7 +15,7 @@ pub use copies::given;
 pub use holds::{all_held, forget_thread, hold, hold_all, hold_too, let_go, name, path, review};
 pub use incoming::{Incoming, forget};
 pub use keep::{copy, place_all, write};
-pub use limits::check;
+pub use limits::{check, weight};
 pub use picture::measure;
 
 use holds::{erase, held};
@@ -162,6 +162,9 @@ fn is_named(data: &str) -> bool {
 
 /// Has the core keep the files of a prompt before it is said: from here on, all of them are named.
 pub fn settle(app: &'static App, files: &mut [Attachment], sent: &[Option<String>]) -> Result<()> {
+    if !sent.is_empty() && sent.len() != files.len() {
+        refuse!("attachment upload IDs must align with attachments: expected a string or null for every attachment");
+    }
     for (file, id) in files.iter_mut().zip(sent) {
         let Some(id) = id else { continue };
         let Some(stored) = app.read(|view| Stored::find(view, id))?.filter(|stored| stored.is_whole(app)) else {

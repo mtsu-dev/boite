@@ -207,9 +207,6 @@ pub struct UpdateParams {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub account_id: Option<AccountId>,
-    /// Refused when the agent of that account would not remember the conversation.
-    #[serde(default)]
-    pub require_saved_session: bool,
     /// The choices the person had on screen. The change is refused when they are no longer the current ones.
     #[serde(default, skip_serializing_if = "none")]
     pub expected_selection_version: Option<u64>,
@@ -221,6 +218,9 @@ pub struct UpdateParams {
     pub speed: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "none")]
     pub permission_mode: Option<PermissionMode>,
+    /// Refuses to move to an account that would have to be told the whole conversation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub require_saved_session: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

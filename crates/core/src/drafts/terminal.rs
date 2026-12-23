@@ -2,8 +2,8 @@
 
 use super::{find, key_of, queue::request, save};
 use crate::{
-    error::{Error, Result, refuse},
-    origin,
+    error::{Error, Result},
+    moves, origin,
     store::Tx,
     threads, turns,
 };
@@ -22,7 +22,7 @@ pub fn say(tx: &mut Tx, asked: EnqueueParams) -> Result<Enqueued> {
     let record = find(tx, key_of(thread_id))?;
     let thread = tx.get::<Thread>(thread_id)?;
     let own = turns::request_in(thread_id, &asked.client_request_id);
-    let sent = turns::made::<String>(tx, Some(&own))?;
+    let sent = turns::made_saying::<String>(tx, Some(&own), &turns::content(&asked.prompt, &[], &[]))?;
     // A subagent that was done with goes on when its owner speaks to it.
     if thread.archived && thread.parent_thread_id.is_some() && sent.is_none() {
         threads::archive(tx, ArchiveParams { thread_id, archived: Some(false), only_if_idle: false })?;
@@ -62,7 +62,7 @@ fn begin(tx: &mut Tx, asked: EnqueueParams, sent: Option<String>) -> Result<Enqu
 
 /// Puts a prompt last in the queue, unless it is there already.
 fn wait(tx: &mut Tx, asked: EnqueueParams, id: String, mut record: Record) -> Result<Enqueued> {
-    let EnqueueParams { prompt, client_request_id: request_id, .. } = asked;
+    let EnqueueParams { thread_id, prompt, client_request_id: request_id } = asked;
     let before = record.value.clone();
     let value = record.value.get_or_insert(Value {
         input: Input::default(),
@@ -72,7 +72,9 @@ fn wait(tx: &mut Tx, asked: EnqueueParams, id: String, mut record: Record) -> Re
     });
     let is_it = |item: &&Queued| item.request.as_ref().is_some_and(|request| request.id == request_id);
     match value.input.queued.iter().find(is_it) {
-        Some(item) if item.text != prompt => refuse!("clientRequestId was already used for different content"),
+        Some(item) if item.text != prompt => {
+            return Err(turns::reused("clientRequestId was already used for different content"));
+        }
         Some(_) => {}
         None => {
             value.input.queued.push(Queued {
@@ -85,6 +87,8 @@ fn wait(tx: &mut Tx, asked: EnqueueParams, id: String, mut record: Record) -> Re
                 more: Default::default(),
             });
             origin::mark(tx, before.as_ref(), value);
+            let thread = tx.get::<Thread>(thread_id)?;
+            moves::said(tx, &thread)?;
         }
     }
     let status = if value.input.paused { Standing::Held } else { Standing::Queued };

@@ -157,6 +157,8 @@ async fn an_agent_changes_its_model_and_that_of_its_subagent() {
     // That of a subagent does not wait for its turn, which goes on where it was.
     let child = spawn(&core, id, "/ask now?").await;
     core.hear::<Asked>(|asked| asked.0.thread_id == child).await;
+    // It hears of the question first.
+    core.hear::<Finished>(|event| event.0.thread_id == id).await;
     let turn = core.prompt(id, &commands([&format!("thread model lister/large --thread {child} --now")])).await.id;
     let card = core.hear::<Asked>(|asked| asked.0.thread_id == id).await.0;
     core.finished(turn).await;

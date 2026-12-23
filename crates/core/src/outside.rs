@@ -259,7 +259,13 @@ fn bring_in(tx: &mut Tx, mut thread: Thread, said: &[Elsewhere]) -> Result<Json<
 }
 
 fn already(db: &Db, session: &str) -> Result<Option<ThreadId>> {
-    db.one("SELECT id FROM threads WHERE data ->> 'sessionId' = ?1", [session])
+    if let Some(thread) = db.one("SELECT id FROM threads WHERE data ->> 'sessionId' = ?1", [session])? {
+        return Ok(Some(thread));
+    }
+    // One of an account that its conversation left, and may come back to.
+    let left = "SELECT substr(documents.id, 6) FROM documents, json_each(data, '$.saved') AS saved
+                WHERE documents.id GLOB 'left/*' AND saved.value ->> 'session' = ?1";
+    db.one(left, [session])
 }
 
 fn free(db: &Db, session: &str) -> Result<()> {

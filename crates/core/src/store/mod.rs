@@ -37,6 +37,7 @@ const STEPS: &[&str] = &[
     include_str!("shelved.sql"),
     // One a line, which they also count on.
     include_str!("names.sql"),
+    include_str!("requests.sql"),
 ];
 /// The version of the journal this program reads and writes.
 pub const VERSION: usize = STEPS.len();

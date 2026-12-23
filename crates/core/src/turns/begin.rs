@@ -1,12 +1,12 @@
 //! Beginning a turn once its conversation is free, and what its agent is told first.
 
 use super::{
-    Turn, active,
+    Turn, active, clock,
     ends::{Again, End, end},
     resume, review, run, session, switched,
 };
 use crate::{
-    App, agent,
+    App, accounts, agent,
     attachments::for_turn,
     background, checkpoints, drafts,
     error::{Result, log},
@@ -14,7 +14,7 @@ use crate::{
     providers::updates,
     secrets::pastes,
     store::Tx,
-    tasks, workflows, worktrees,
+    tasks, team, workflows, worktrees,
 };
 use agents::{Command, Prompt};
 use api::{
@@ -60,7 +60,9 @@ fn begin(tx: &mut Tx, turn: TurnId) -> Result<()> {
     run::progress(tx, turn.thread_id, turn.id, Phase::Starting, None, tx.now);
     let mut command = opening(tx, &turn)?;
     if let Command::Prompt(prompt) = &mut command
-        && let Some(lost) = background::take_loss(tx, turn.thread_id)?
+        && hears_of_losses(tx, &turn)?
+        && !messages::is_command(&prompt.text)
+        && let Some(lost) = background::say_loss(tx, &turn)?
     {
         prompt.text = format!("{lost}\n\n{}", prompt.text);
     }
@@ -70,6 +72,16 @@ fn begin(tx: &mut Tx, turn: TurnId) -> Result<()> {
     Ok(())
 }
 
+/// Whether the prompt of a turn says what its agent had left running and lost. Letters and wakes are about something else,
+/// but for the task of a subagent.
+fn hears_of_losses(tx: &Tx, turn: &Turn) -> Result<bool> {
+    Ok(match turn.execution.operation {
+        None | Some(Operation::Resume) => true,
+        Some(Operation::Delegation) => team::is_child(tx, &tx.get(turn.thread_id)?)?,
+        Some(_) => false,
+    })
+}
+
 /// Makes what a prompt is held for: a folder to work in, and a copy of its files as they are. Then it is told.
 pub fn prepare(app: &'static App, thread: ThreadId, turn: TurnId) {
     tokio::spawn(async move {
@@ -77,8 +89,8 @@ pub fn prepare(app: &'static App, thread: ThreadId, turn: TurnId) {
         if let Ok(thread) = &ready {
             checkpoints::before(app, thread, turn).await;
         }
-        let told = app.write(|tx| match ready {
-            Ok(_) => tx.execute("UPDATE commands SET held = NULL WHERE held = ?1", [turn]).map(drop),
+        let told = app.write(|tx| match ready.and_then(|_| can_run(tx, turn)) {
+            Ok(()) => tx.execute("UPDATE commands SET held = NULL WHERE held = ?1", [turn]).map(drop),
             Err(error) if tx.find::<Turn>(turn)?.is_some_and(|turn| turn.status == TurnStatus::Running) => {
                 end(tx, turn, End::Cut { why: error.problem().message, again: Again::IfAsked }, None)
             }
@@ -92,9 +104,16 @@ pub fn prepare(app: &'static App, thread: ThreadId, turn: TurnId) {
     });
 }
 
+/// Refuses to go on with a turn whose account was signed out since it was asked for.
+pub fn can_run(tx: &mut Tx, turn: TurnId) -> Result<()> {
+    let account = tx.find::<Turn>(turn)?.map(|turn| turn.execution.account_id);
+    account.map_or(Ok(()), |account| accounts::check_login(tx, account))
+}
+
 pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
     let now = tx.now;
-    let switched = switched::since(tx, &tx.get(turn)?)?;
+    let row = tx.get(turn)?;
+    let (switched, asked_at) = (switched::since(tx, &row)?, clock::asked_at(tx, &row, now)?);
     let turn = tx.edit(turn, |turn: &mut Turn| {
         turn.status = TurnStatus::Running;
         turn.started_at = Some(now);
@@ -102,7 +121,8 @@ pub fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
     })?;
     tx.edit(turn.thread_id, |thread: &mut Thread| {
         thread.status = ThreadStatus::Running;
-        thread.running_since = Some(now);
+        (thread.running_since, thread.request_since) = (Some(now), Some(asked_at));
+        (thread.waited, thread.waiting_since) = (Some(0), None);
         thread.agent_done_at = None;
         // Making room says nothing of the task.
         if turn.execution.operation != Some(Operation::Compact) {
@@ -127,8 +147,7 @@ pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     }
     moves::begun(tx, turn)?;
     let (said, attachments) = messages::prompt(tx, turn.id)?;
-    // A command of the agent has to come first.
-    let guide = if said.starts_with('/') { String::new() } else { guide::before_prompt(tx, turn)? };
+    let guide = if messages::is_command(&said) { String::new() } else { guide::before_prompt(tx, turn)? };
     let text = guide + &mochis::before_prompt(tx, turn)? + &said;
     Ok(Command::Prompt(Prompt { text, attachments: for_turn(tx, turn.id, attachments)?, added: None }))
 }

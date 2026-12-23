@@ -37,7 +37,7 @@ use parking_lot::Mutex;
 use providers::Listing;
 use serde_json::{Map, Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     env, mem,
     ops::Deref,
     path::PathBuf,
@@ -68,6 +68,8 @@ pub struct Providers {
     now: Mutex<Arc<Loaded>>,
     /// Held while the files are read: of two readings, the last to start is the last to count.
     reading: Mutex<()>,
+    /// The agents as the clients heard of them last.
+    told: Mutex<String>,
     /// Held by whoever asks an account's agent for its models.
     asking: Turnstile<AccountId>,
     attempts: installs::Attempts,
@@ -94,7 +96,7 @@ pub struct Provider {
     release: Option<Release>,
     /// Where the file is, when it is the person's own.
     own: Option<PathBuf>,
-    enabled: bool,
+    pub enabled: bool,
     /// `None` when this build does not speak it.
     pub protocol: Option<Protocol>,
     found: Found,
@@ -138,17 +140,30 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Skip>(updates::skip);
 }
 
-/// Makes a change and reads the files again, which is too slow for a socket.
+/// Makes a change and reads the files again. Whoever asked has the programs that are right only in a certain version too.
 async fn reloaded(ctx: Ctx, change: impl FnOnce(&mut Tx) -> Result<()> + Send + 'static) -> Result<Listing> {
-    spawn_blocking(move || {
-        ctx.app.write(change)?;
-        reload(ctx.app)
+    let app = ctx.app;
+    let (listing, unsure) = spawn_blocking(move || {
+        app.write(change)?;
+        read_again(app)
     })
-    .await?
+    .await??;
+    Ok(learn(app, unsure).await?.unwrap_or(listing))
 }
 
 /// Reads every file and looks for every agent, and gives a login to those that have none yet.
 pub fn reload(app: &'static App) -> Result<Listing> {
+    let (listing, unsure) = read_again(app)?;
+    tokio::spawn(async move {
+        if let Err(error) = learn(app, unsure).await {
+            log!("versions of the agents: {error:?}");
+        }
+    });
+    Ok(listing)
+}
+
+/// The same, with the programs to ask for their versions.
+fn read_again(app: &'static App) -> Result<(Listing, Vec<Unsure>)> {
     let reading = app.providers.reading.lock();
     let (switches, versions) = app.read(|view| Ok((view.document(SWITCHES)?, view.document(VERSIONS)?)))?;
     let now = Arc::new(Loaded::read(app, &switches, &versions));
@@ -156,20 +171,17 @@ pub fn reload(app: &'static App) -> Result<Listing> {
     drop(reading);
     let listing = app.write(|tx| {
         let listing = listing(tx, app)?;
-        tx.emit(&providers::Updated(listing.clone()));
+        let told = json!(listing).to_string();
+        if mem::replace(&mut *app.providers.told.lock(), told.clone()) != told {
+            tx.emit(&providers::Updated(listing.clone()));
+        }
         accounts::seed(tx)?;
         models::drop_changed(tx, &before.all, &now.all)?;
         Ok(listing)
     })?;
     // Nothing of an agent that is turned off is started, not even for its version.
     let on = now.all.iter().filter(|provider| provider.is_on().is_ok());
-    let unsure: Vec<Unsure> = on.filter_map(|provider| provider.found.unsure.clone()).collect();
-    tokio::spawn(async move {
-        if let Err(error) = learn(app, unsure).await {
-            log!("versions of the agents: {error:?}");
-        }
-    });
-    Ok(listing)
+    Ok((listing, on.filter_map(|provider| provider.found.unsure.clone()).collect()))
 }
 
 /// Deletes the releases of agents that a newer one replaced while something still ran from them.
@@ -183,27 +195,34 @@ pub fn tidy(app: &'static App) {
     });
 }
 
-/// Asks programs for their versions, and reads the files again with what they said.
-async fn learn(app: &'static App, unsure: Vec<Unsure>) -> Result<()> {
-    if unsure.is_empty() {
-        return Ok(());
+/// Asks programs for their versions, and reads the files again with what they said. When one is not the right one, that
+/// can name another program to ask.
+async fn learn(app: &'static App, mut unsure: Vec<Unsure>) -> Result<Option<Listing>> {
+    let (mut asked, mut listing) = (BTreeSet::new(), None);
+    loop {
+        // One that did not answer is asked again another time.
+        unsure.retain(|(program, _)| asked.insert(program.shown().to_string()));
+        if unsure.is_empty() {
+            return Ok(listing);
+        }
+        let said = unsure.into_iter().map(find::ask).collect::<JoinSet<_>>().join_all().await;
+        let again = move || {
+            app.write(|tx| {
+                let mut versions: Versions = tx.document(VERSIONS)?;
+                versions.extend(said.into_iter().flatten());
+                tx.put_document(VERSIONS, &versions)
+            })?;
+            read_again(app)
+        };
+        let (read, rest) = spawn_blocking(again).await??;
+        (listing, unsure) = (Some(read), rest);
     }
-    let said = unsure.into_iter().map(find::ask).collect::<JoinSet<_>>().join_all().await;
-    spawn_blocking(move || {
-        app.write(|tx| {
-            let mut versions: Versions = tx.document(VERSIONS)?;
-            versions.extend(said);
-            tx.put_document(VERSIONS, &versions)
-        })?;
-        reload(app).map(drop)
-    })
-    .await?
 }
 
 impl Providers {
     pub fn get(&self, id: &str) -> Result<Arc<Provider>> {
         let known = self.now.lock().all.iter().find(|provider| provider.id == id).cloned();
-        known.ok_or_else(|| Error::missing("agent", id))
+        known.ok_or_else(|| Error::missing("provider", id))
     }
 
     pub fn all(&self) -> Vec<Arc<Provider>> {

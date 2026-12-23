@@ -6,15 +6,16 @@
 
 mod agent;
 mod due;
+mod over;
 pub mod warm;
 
 use super::{
     Turn, active,
     ends::{Again, End, end},
-    opening, pause,
+    execution, left, opening, pause,
     resume::lose_session,
     run::Run,
-    running, stop_all,
+    running, stop_all, work_lost,
 };
 use crate::{
     App, accounts, background,
@@ -65,10 +66,13 @@ pub fn wake(app: &'static App, thread: ThreadId) {
 /// Has the agent of a conversation that changed look at it again, if there is one.
 pub fn review(tx: &mut Tx, thread: ThreadId) {
     tx.then(move |app| {
-        if let Some(followed) = app.sessions.lock().get(&thread) {
-            followed.bell.notify_one();
-        }
+        ring(app, thread);
     });
+}
+
+/// The same, now. Says whether there is one.
+pub fn ring(app: &App, thread: ThreadId) -> bool {
+    app.sessions.lock().get(&thread).inspect(|followed| followed.bell.notify_one()).is_some()
 }
 
 /// Ends at once whatever works in a conversation that goes away.
@@ -104,11 +108,12 @@ pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) 
             if let Error::Internal(error) = error {
                 log!("{thread}: {error:?}");
             }
-            app.write(|tx| lost(tx, thread, &why, Again::IfAsked))
+            app.write(|tx| lost(tx, thread, &why, Again::AfterError))
         });
         // What came as it left rang a bell nobody hears any more. From here on, it starts another agent by itself.
         app.sessions.lock().remove(&thread);
-        match closed.and_then(|()| app.read(|view| is_waiting(view, thread))) {
+        let waits = closed.and_then(|()| app.read(|view| is_waiting(view, thread)));
+        match waits.map(|waits| waits || app.ahead.lock().asks(thread)) {
             Ok(true) => wake(app, thread),
             Ok(false) => {}
             Err(error) => log!("{thread}: could not be closed: {error:?}"),
@@ -127,10 +132,13 @@ pub fn lost(tx: &mut Tx, thread: ThreadId, why: &str, again: Again) -> Result<()
         Ok(Some(mut run)) => {
             let child = run.child;
             tx.then(move |app| app.host.discard(child));
+            let left = background::names(&run.background);
             background::lose(tx, thread, &mut run.background, BackgroundEnd::CoreRestarted)?;
             if let Some(turn) = run.turn {
                 run.recall(tx)?;
                 run.end(tx, turn, cut())?;
+            } else if again == Again::AfterCrash && !left.is_empty() {
+                work_lost(tx, thread, left)?;
             }
         }
         Ok(None) => {}
@@ -152,16 +160,23 @@ fn is_waiting(db: &Db, thread: ThreadId) -> Result<bool> {
     Ok(db.one::<i64>(&sql, [thread])?.is_some())
 }
 
-/// What the running turn of a conversation wants its agent started with.
+/// What the running turn of a conversation wants its agent started with, or the next one.
 fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, Env)> {
     let thread = db.get::<Thread>(thread)?;
     let turn = active(db, thread.id)?.into_iter().next();
-    let Some(Turn { execution, .. }) = turn else { return Err(Error::missing("turn in conversation", thread.id)) };
-    outfit(app, db, thread, execution)
+    let its = left::session(db, &thread, turn.as_ref())?;
+    let execution = turn.map_or_else(|| execution(&thread), |turn| turn.execution);
+    outfit(app, db, thread, execution, (its.session, its.resume_at))
 }
 
-/// The same for what was chosen, whether the conversation is there or not.
-fn outfit(app: &App, db: &Db, thread: Thread, execution: Execution) -> Result<(Protocol, Session, Env)> {
+/// The same for what was chosen, whether the conversation is there or not, in the session it goes on from.
+fn outfit(
+    app: &App,
+    db: &Db,
+    thread: Thread,
+    execution: Execution,
+    (resume, resume_at): (Option<String>, Option<String>),
+) -> Result<(Protocol, Session, Env)> {
     let account = db.get::<Account>(execution.account_id)?;
     let (private, instructions) = (thread.is_private(), guide::instructions(app, db, &thread)?);
     let (servers, mochi) = (mcp::entries(app, db, &thread)?, mochis::works_in(db, &thread)?);
@@ -171,8 +186,8 @@ fn outfit(app: &App, db: &Db, thread: Thread, execution: Execution) -> Result<(P
         effort: execution.effort,
         speed: execution.speed,
         permission_mode: execution.permission_mode,
-        resume: thread.session_id,
-        resume_at: thread.session_resume_at,
+        resume,
+        resume_at,
         instructions,
         private,
         context: thread.context_mode,
@@ -201,9 +216,9 @@ async fn serve(app: &'static App, thread: ThreadId, bell: &Notify, left: Option<
     };
     let Some(mut agent) = agent else { return Ok(()) };
     agent.hand_over()?;
-    let early = take(&mut agent.early);
-    if !early.is_empty() {
-        for output in early {
+    let unread = take(&mut agent.unread);
+    if !unread.is_empty() {
+        for output in unread {
             agent.hear(output).await?;
         }
         agent.digest().await?;

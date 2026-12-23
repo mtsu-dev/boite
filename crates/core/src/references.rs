@@ -3,13 +3,8 @@
 //! What the page says of itself is not the person's: the agent is told so. The rules and the words are those of
 //! `packages/contracts/src/preview.ts`, which the clients check with too.
 
-use crate::{
-    error::{Result, refuse},
-    messages,
-    store::Db,
-};
+use crate::error::{Result, refuse};
 use api::{
-    TurnId,
     messages::{Part, Text},
     references::{Bounds, DesignPlace, Mention, PreviewReference as Reference},
 };
@@ -179,20 +174,6 @@ pub fn attach(parts: &mut [Part], references: &[Reference]) -> Result<()> {
     more.insert(SHOWN.into(), json!(text));
     more.insert(FIELD.into(), serde_json::to_value(references)?);
     *text = told(text, references)?;
-    Ok(())
-}
-
-/// A request that is made again has to be the same. The prompt may have been said with others of a queue.
-pub fn refuse_other(db: &Db, turn: TurnId, prompt: &str, references: &[Reference]) -> Result<()> {
-    let message = messages::opening(db, turn)?;
-    // One that was taken back leaves nothing to compare with.
-    if message == 0 {
-        return Ok(());
-    }
-    let ((text, before), _) = messages::as_written(db, message)?;
-    if !text.contains(prompt) || text == prompt && json!(before) != json!(references) {
-        refuse!("clientRequestId was already used for different content");
-    }
     Ok(())
 }
 

@@ -19,7 +19,7 @@ use api::{
     messages::{Attachment, SentFrom},
     projects::Project,
     threads::{Thread, ThreadStatus},
-    turns::{Execution, RecoveryKind, StartParams, Turn, TurnStatus},
+    turns::{Execution, RecoveryKind, RetryKind, StartParams, Turn, TurnStatus},
 };
 use std::fmt::Display;
 
@@ -97,14 +97,21 @@ pub fn insist(value: &mut Value, seen: Option<&str>) -> bool {
 
 /// A conversation is free: its next prompts leave, unless they could only fail one after the other.
 pub fn next(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    let Some(Thread { account_id, recovery, retry: None, .. }) = tx.find(thread)? else { return Ok(()) };
-    if recovery.is_some_and(|recovery| recovery.kind == RecoveryKind::UsageLimit) {
+    let Some(row) = tx.find::<Thread>(thread)?.filter(|row| !is_held(row)) else { return Ok(()) };
+    if row.recovery.is_some_and(|recovery| recovery.kind == RecoveryKind::UsageLimit) {
         return hold(tx, key_of(thread), "The usage limit of this account was reached. Send it again once it is back.");
     }
-    if tx.find::<Account>(account_id)?.is_some_and(|account| account.status == AccountStatus::Unauthenticated) {
+    let record = find(tx, key_of(thread))?;
+    let account = head(record.value.as_ref()).and_then(choice).map_or(row.account_id, |choice| choice.account_id);
+    if tx.find::<Account>(account)?.is_some_and(|account| account.status == AccountStatus::Unauthenticated) {
         return hold(tx, key_of(thread), "This account is signed out. Sign in again, then send it.");
     }
     leave(tx, thread)
+}
+
+/// Whether another try comes before anything new. A turn that Boite would go on with by itself gives way to a person.
+fn is_held(thread: &Thread) -> bool {
+    thread.retry.as_ref().is_some_and(|retry| retry.kind != RetryKind::AutoContinue)
 }
 
 /// Makes a turn of the first prompts of a conversation with nothing to do.
@@ -112,7 +119,7 @@ pub fn leave(tx: &mut Tx, id: ThreadId) -> Result<()> {
     // One that was deleted may be back.
     let Some(thread) = tx.find::<Thread>(id)? else { return pause(tx, id) };
     let mut record = find(tx, key_of(id))?;
-    if head(record.value.as_ref()).is_none() || thread.retry.is_some() || is_put_away(tx, thread.project_id)? {
+    if head(record.value.as_ref()).is_none() || is_held(&thread) || is_put_away(tx, thread.project_id)? {
         return Ok(());
     }
     let Some(Value { input, .. }) = &mut record.value else { return Ok(()) };
@@ -194,11 +201,17 @@ fn batch(tx: &Tx, first: &Queued, queued: &[Queued]) -> Result<Batch> {
 
 /// A client that lost the answer may send these again: in the queue, be it of the draft they came from, or as a turn.
 fn remember(tx: &mut Tx, thread: ThreadId, sent: &[Queued], made: &str) -> Result<()> {
+    // One that left with others, or with files, was not said as it is.
+    let said = |item: &Queued| {
+        (sent.len() == 1 && item.attachments.is_empty())
+            .then(|| turns::content(&item.text, &[], references::kept(&item.more)))
+    };
     for item in sent {
-        turns::remember(tx, Some(&item.id), made)?;
+        let said = said(item);
+        turns::remember_saying(tx, Some(&item.id), made, said.as_deref())?;
         let request = request_of(item, thread);
         if request != item.id {
-            turns::remember(tx, Some(&request), made)?;
+            turns::remember_saying(tx, Some(&request), made, said.as_deref())?;
         }
     }
     Ok(())
@@ -217,8 +230,10 @@ pub fn join(tx: &mut Tx, turn: TurnId) -> Result<()> {
     let Some(first) = head(record.value.as_ref()) else { return Ok(()) };
     let waits = first.request.is_some() || first.after_compaction.is_some() || Typed::read(&first.text).is_some();
     let thread = tx.get::<Thread>(turn.thread_id)?;
-    let is_held = thread.status != ThreadStatus::Running || is_put_away(tx, thread.project_id)?;
-    if waits || is_held || !first.choice.as_ref().is_none_or(|choice| is_for(choice, &turn.execution)) {
+    // What a person chose since is for the next one, be it the same again.
+    let is_other = turn.execution.selection_version != thread.selection_version;
+    let is_away = thread.status != ThreadStatus::Running || is_put_away(tx, thread.project_id)?;
+    if waits || is_other || is_away || !first.choice.as_ref().is_none_or(|choice| is_for(choice, &turn.execution)) {
         return Ok(());
     }
     let Some(Value { input, .. }) = &mut record.value else { return Ok(()) };
@@ -256,10 +271,10 @@ pub(super) fn choice(item: &Queued) -> Option<&Choice> {
     item.choice.as_ref().or_else(|| item.request.as_ref()?.choice.as_ref())
 }
 
-/// Whether a prompt was written for what a turn runs on.
+/// Whether a prompt was written for what a turn runs on. The permissions follow the person.
 fn is_for(choice: &Choice, turn: &Execution) -> bool {
-    let Choice { provider_id, account_id, permission_mode, model, effort, speed } = choice;
-    (provider_id, account_id, permission_mode) == (&turn.provider_id, &turn.account_id, &turn.permission_mode)
+    let Choice { provider_id, account_id, model, effort, speed, .. } = choice;
+    (provider_id, account_id) == (&turn.provider_id, &turn.account_id)
         && (model, effort) == (&turn.model, &turn.effort)
         && speed.as_ref().and_then(Option::as_ref) == turn.speed.as_ref()
 }
@@ -268,9 +283,11 @@ fn is_for(choice: &Choice, turn: &Execution) -> bool {
 fn is_with(first: &Queued, next: &Queued) -> bool {
     let alone = |item: &Queued| item.request.is_some() || Typed::read(&item.text).is_some();
     let same = |field| first.more.get(field) == next.more.get(field);
+    // A speed that is not said is the ordinary one.
+    let choice = |item: &Queued| item.choice.clone().map(|it| Choice { speed: it.speed.flatten().map(Some), ..it });
     !alone(first)
         && !alone(next)
-        && first.choice == next.choice
+        && choice(first) == choice(next)
         && first.after_compaction == next.after_compaction
         && same("sentFrom")
         && same("afterBoundary")
@@ -316,9 +333,15 @@ mod tests {
             item.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
             serde_json::from_str::<Queued>(&item.to_string()).unwrap()
         };
+        let account = api::AccountId::new();
         let choice = |model: &str| {
-            json!({ "choice": { "providerId": "echo", "accountId": api::AccountId::new(), "permissionMode": "default",
+            json!({ "choice": { "providerId": "echo", "accountId": account, "permissionMode": "default",
                 "model": model, "effort": null } })
+        };
+        let quick = |speed: serde_json::Value| {
+            let mut quick = choice("one");
+            quick["choice"]["speed"] = speed;
+            quick
         };
         let request = json!({ "request": { "id": "r", "choice": null, "queuedAt": 1 } });
         let compaction = json!({ "afterCompaction": TurnId::new() });
@@ -327,6 +350,9 @@ mod tests {
             (compaction.clone(), compaction.clone(), true),
             (json!({}), compaction, false),
             (json!({}), choice("one"), false),
+            (choice("one"), choice("one"), true),
+            (choice("one"), quick(json!(null)), true),
+            (choice("one"), quick(json!("fast")), false),
             (request.clone(), json!({}), false),
             (json!({}), request, false),
             (json!({}), json!({ "text": "/goal ship it" }), false),
