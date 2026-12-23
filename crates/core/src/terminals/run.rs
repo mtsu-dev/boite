@@ -14,6 +14,7 @@ use api::{
     MessageId, Stopped, ThreadId, Time,
     messages::{Completed, Head, MessageState, Part, Role, Tool, ToolStatus, UserRun},
     terminals::{Run, RunAnswer, RunParams, RunStop, RunStopParams, ShellKind},
+    threads::Thread,
 };
 use host::{Child, Host, Output, Spec};
 use parking_lot::Mutex;
@@ -35,6 +36,15 @@ impl Runs {
     pub fn stop_all(&self, thread: ThreadId) {
         self.0.lock().values().filter(|(of, _)| *of == thread).for_each(|(_, stop)| stop.notify_one());
     }
+}
+
+/// A command that is over.
+struct Ran {
+    thread_id: ThreadId,
+    message_id: MessageId,
+    command: String,
+    started: Time,
+    outcome: Outcome,
 }
 
 /// How a command went.
@@ -61,13 +71,16 @@ pub fn routes(routes: &mut Routes) {
 
 fn run(tx: &mut Tx, RunParams { thread_id, command }: RunParams) -> Result<RunAnswer> {
     let command = command.trim().to_string();
-    if command.is_empty() || command.encode_utf16().count() > LONGEST || command.contains('\0') {
-        return Err(Error::Invalid(format!("command: expected 1 to {LONGEST} characters and no NUL")));
+    if command.is_empty() {
+        return Err(Error::Invalid("command: expected a command line".into()));
+    }
+    if command.encode_utf16().count() > LONGEST || command.contains('\0') {
+        return Err(Error::Invalid(format!("command: expected at most {LONGEST} characters and no NUL")));
     }
     let cwd = place(tx, thread_id)?;
-    let Some(turn) = turns::last(tx, thread_id)? else {
-        refuse!("Send a first message before you run a command here.");
-    };
+    if turns::last(tx, thread_id)?.is_none() {
+        refuse!({ "threadId": thread_id }, "A command needs a thread with a turn: send a first message.");
+    }
     let message_id = MessageId::new();
     let run_id = format!("run-{message_id}");
     let stop = Arc::new(Notify::new());
@@ -77,7 +90,7 @@ fn run(tx: &mut Tx, RunParams { thread_id, command }: RunParams) -> Result<RunAn
             let expected = format!("fewer than {MOST}");
             refuse!(
                 { "threadId": thread_id, "field": "running", "expected": expected },
-                "{MOST} commands already run in this conversation. Stop one first."
+                "A conversation runs at most {MOST} commands at once. Stop one first."
             );
         }
         runs.insert(run_id.clone(), (thread_id, stop.clone()));
@@ -89,15 +102,8 @@ fn run(tx: &mut Tx, RunParams { thread_id, command }: RunParams) -> Result<RunAn
             let started = Time::now();
             let outcome = follow(app, spec, &stop).await;
             app.terminals.runs.0.lock().remove(&id);
-            let head = Head {
-                id: message_id,
-                thread_id,
-                turn_id: turn.id,
-                role: Role::System,
-                state: MessageState::Complete,
-                created_at: started,
-            };
-            if let Err(error) = app.write(|tx| tell(tx, head, command, outcome)) {
+            let ran = Ran { thread_id, message_id, command, started, outcome };
+            if let Err(error) = app.write(|tx| tell(tx, ran)) {
                 log!("{thread_id}: what a command printed is lost: {error:?}");
             }
         });
@@ -163,17 +169,20 @@ impl Outcome {
     }
 }
 
-fn tell(tx: &mut Tx, head: Head, command: String, mut outcome: Outcome) -> Result<()> {
+/// Tells what a command printed, below what was said while it ran. One that was put away hears no more.
+fn tell(tx: &mut Tx, Ran { thread_id, message_id, command, started, mut outcome }: Ran) -> Result<()> {
+    let is_there = tx.find::<Thread>(thread_id)?.is_some_and(|thread| !thread.archived);
+    let Some(turn) = turns::last(tx, thread_id)?.filter(|_| is_there) else { return Ok(()) };
     let known = &tx.app.secrets.known;
     outcome.printed += &outcome.mask.rest(known);
     let tool = Tool {
-        tool_id: format!("user-{}", head.id),
+        tool_id: format!("user-{message_id}"),
         name: "Bash".into(),
         input: json!({ "command": known.over(&command) }),
         output: Some(plain(&outcome.printed)),
         status: if outcome.exit_code == Some(0) { ToolStatus::Done } else { ToolStatus::Error },
         exit_code: outcome.exit_code,
-        started_at: Some(head.created_at),
+        started_at: Some(started),
         finished_at: Some(tx.now),
         user_run: Some(UserRun {
             stopped: outcome.stopped.map(String::from),
@@ -181,7 +190,9 @@ fn tell(tx: &mut Tx, head: Head, command: String, mut outcome: Outcome) -> Resul
         }),
         ..Tool::default()
     };
-    let completed = Completed { thread_id: head.thread_id, message_id: head.id, state: head.state };
+    let (turn_id, role, state) = (turn.id, Role::System, MessageState::Complete);
+    let head = Head { id: message_id, thread_id, turn_id, role, state, created_at: tx.now };
+    let completed = Completed { thread_id, message_id, state };
     messages::add(tx, head, &[Part::Tool(tool)])?;
     tx.emit(&completed);
     Ok(())

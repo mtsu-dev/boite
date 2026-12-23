@@ -7,6 +7,7 @@ use api::{
     terminals::{self, OpenParams, Printed, RunParams, RunStopParams, TerminalId, TerminalParams, TerminalState},
     threads::{Archive, ArchiveParams},
 };
+use serde_json::json;
 
 /// What is typed into either: nothing of what it prints is in it, for a terminal shows both.
 struct Typed {
@@ -25,8 +26,9 @@ struct Typed {
 const TYPED: Typed = Typed {
     keep: "kept=still; echo be''fore; stty size\r",
     kept: "echo $kept there; stty size\r",
-    // In the background, so that the wait is for its end and not for its output.
-    deaf: "(trap '' HUP TERM; sleep 1000) & echo pid=$!'.'\r",
+    // In the background, so that the wait is for its end and not for its output. The old bash of macOS takes a `!` with
+    // no space after it for a line of its history.
+    deaf: "(trap '' HUP TERM; sleep 1000) & echo pid=$! '.'\r",
     print_and_fail: "echo one; echo two >&2; exit 4",
     place: "echo $BOITE_THREAD_ID$BOITE_AGENT_TOKEN",
     one: "echo o''ne",
@@ -109,13 +111,27 @@ async fn a_closed_terminal_takes_what_it_started_with_it() {
     let params = OpenParams { thread_id: thread, cols: 80, rows: 24, terminal_id: Some("term-2".into()) };
     let second = core.call::<terminals::Open>(params).await;
     assert_eq!(second.id.to_string(), format!("terminal:{thread}:term-2"));
+    for name in ["term-17", "term-1", "term-02", "foo"] {
+        let asked = json!({ "threadId": thread, "cols": 80, "rows": 24, "terminalId": name });
+        let refused = core.refused::<terminals::Open>(asked).await.message;
+        assert!(refused.starts_with("terminalId must be term-2 to term-16"), "{refused}");
+    }
 
     write(&core, shell.id, TYPED.deaf).await;
     let text = until(&mut core, ".\r\n").await;
-    let pid = text.rsplit("pid=").next().unwrap().split('.').next().unwrap().parse().unwrap();
+    let pid = text.rsplit("pid=").next().unwrap().split('.').next().unwrap().trim().parse().unwrap();
     assert!(runs(pid));
     core.call::<terminals::Close>(TerminalParams { id: shell.id }).await;
     assert!(!runs(pid), "{pid} is still there");
+    // Every window hears of it, for each may show its tab.
+    assert_eq!(core.hear::<terminals::Exited>(|_| true).await.id, shell.id);
+    let left = core.call::<terminals::List>(api::threads::ThreadParams { thread_id: thread }).await;
+    assert_eq!(left.iter().map(|shell| shell.id).collect::<Vec<_>>(), [second.id]);
+    let late = core.refused::<terminals::Write>(json!({ "id": shell.id, "data": "x" })).await;
+    assert_eq!(late.message, format!("no terminal is running as {}", shell.id));
+    open(&core, thread, 80).await;
+    core.call::<terminals::Close>(TerminalParams { id: shell.id }).await;
+    assert_eq!(core.hear::<terminals::Exited>(|_| true).await.id, shell.id);
 
     // One that is put away leaves nothing running either.
     core.call::<Archive>(ArchiveParams { thread_id: thread, archived: None, only_if_idle: false }).await;
@@ -188,4 +204,21 @@ async fn a_shell_marks_its_prompts_and_keeps_its_commands() {
     let history = core.call::<terminals::History>(TerminalParams { id: shell.id }).await;
     assert_eq!(history.commands, [TYPED.one]);
     core.stop().await;
+}
+
+/// A desktop starts what a person clicks on without a language.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_shell_prints_every_letter_where_nothing_names_a_language() {
+    for (named, kept) in [("", "UTF-8."), ("C", "=.")] {
+        let folder = Folder::new();
+        let env = [("SHELL", "/bin/sh"), ("PS1", "$ "), ("LANG", ""), ("LC_ALL", ""), ("LC_CTYPE", named)];
+        let mut core = Core::start_with(&folder, env.map(|(name, value)| (name, value.into()))).await;
+        let thread = core.thread(&folder).await.id;
+        let shell = open(&core, thread, 80).await;
+        write(&core, shell.id, "echo la''ng=$LANG'.'\r").await;
+        let text = until(&mut core, ".\r\n").await;
+        assert!(text.contains("lang=") && text.contains(&format!("{kept}\r\n")), "{text:?}");
+        core.stop().await;
+    }
 }

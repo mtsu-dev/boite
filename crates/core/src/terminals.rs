@@ -29,6 +29,7 @@ use api::{
 use host::{Child, ChildId, Host, Output, Size, Spec, Status};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::{collections::HashMap, mem, path::Path, time::Duration};
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
@@ -117,11 +118,16 @@ impl Row for Saved {
 impl Terminals {
     fn ask(&self, id: TerminalId, ask: Ask) -> Result<()> {
         let shells = self.shells.lock();
-        let shell = shells.get(&id).ok_or_else(|| Error::missing("terminal", id))?;
-        // One that is ending hears nothing more, which its clients are about to be told.
-        let _ = shell.asks.send(ask);
+        match shells.get(&id).filter(|shell| !shell.closing) {
+            Some(shell) => drop(shell.asks.send(ask)),
+            None => return Err(gone(id)),
+        }
         Ok(())
     }
+}
+
+fn gone(id: TerminalId) -> Error {
+    Error::Gone(format!("no terminal is running as {id}"), json!({ "id": id }))
 }
 
 fn list(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Terminal>> {
@@ -134,10 +140,12 @@ fn named(asked: &OpenParams) -> Result<TerminalId> {
 }
 
 fn size(cols: u16, rows: u16) -> Result<Size> {
-    if !(2..=1000).contains(&cols) || !(1..=500).contains(&rows) {
-        return Err(Error::Invalid(format!("a terminal cannot be {cols} by {rows}")));
+    let wrong = |what: &str| Err(Error::Invalid(what.into()));
+    match (cols, rows) {
+        (2..=1000, 1..=500) => Ok(Size { cols, rows }),
+        (2..=1000, _) => wrong("rows must be an integer from 1 to 500"),
+        _ => wrong("cols must be an integer from 2 to 1000"),
     }
-    Ok(Size { cols, rows })
 }
 
 fn open(app: &'static App, client: ClientId, asked: &OpenParams) -> Result<()> {
@@ -205,7 +213,7 @@ pub fn state(view: &View, id: TerminalId) -> Result<TerminalState> {
     // The shell before the view was taken is the same one, or it is gone.
     let Saved { terminal, shell, .. } = view.get(id)?;
     let shells = view.app.terminals.shells.lock();
-    let running = shells.get(&id).ok_or_else(|| Error::missing("terminal", id))?;
+    let running = shells.get(&id).ok_or_else(|| gone(id))?;
     Ok(TerminalState {
         id,
         cwd: terminal.cwd,
@@ -236,9 +244,9 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<Vec<Status>>
 
 /// Starts the task of a shell. Whoever calls this holds the list, which the task needs to say anything.
 fn follow(app: &'static App, id: TerminalId, child: Child) -> Running {
-    let (asks, asked) = unbounded_channel();
+    let (asks, mut asked) = unbounded_channel();
     tokio::spawn(async move {
-        let exit_code = serve(app, id, child, asked).await;
+        let exit_code = serve(app, id, child, &mut asked).await;
         let mut shells = app.terminals.shells.lock();
         if let Err(error) = app.write(|tx| tx.remove::<Saved>(id)) {
             crate::error::log!("{id}: could not be forgotten: {error:?}");
@@ -250,12 +258,14 @@ fn follow(app: &'static App, id: TerminalId, child: Child) -> Running {
             logins::left_terminal(app, account, cancelled);
         }
         app.providers.ended.notify_waiters();
+        // Whoever waits for it to close may open another now.
+        drop(asked);
     });
     Running { asks, screen: String::new(), printed: 0, placed: false, closing: false, cancelled: false }
 }
 
 /// Passes on what a shell prints and what is typed, until it ends.
-async fn serve(app: &'static App, id: TerminalId, mut child: Child, mut asks: UnboundedReceiver<Ask>) -> Option<i32> {
+async fn serve(app: &'static App, id: TerminalId, mut child: Child, asks: &mut UnboundedReceiver<Ask>) -> Option<i32> {
     let (mut fresh, mut end, mut due) = (vec![], 0, None);
     let (mut mask, known) = (Mask::default(), &app.secrets.known);
     let mut passed = Instant::now() - PACE;
@@ -331,7 +341,7 @@ fn print(app: &'static App, id: TerminalId, data: &str, end: u64) {
 }
 
 async fn close(Ctx { app, client, .. }: Ctx, TerminalParams { id }: TerminalParams) -> Result<Done> {
-    // Whoever closes it is not told that it ended.
+    // Whoever closes it has seen enough of what it prints.
     app.hub.lock().unwatch(client, Audience::Terminal(id));
     end(app, id).await
 }
