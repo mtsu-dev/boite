@@ -76,7 +76,7 @@ pub fn pieces(parts: &[Part]) -> Vec<Piece> {
 
 /// A thought nobody wrote down shows once it lasts.
 fn shows(thought: &Thinking) -> bool {
-    let lasts = |from: Time| thought.finished_at.is_none_or(|to| to.0 - from.0 >= SOON);
+    let lasts = |from: Time| thought.finished_at.flatten().is_none_or(|to| to.0 - from.0 >= SOON);
     thought.title.is_some() || !thought.text.trim().is_empty() || thought.started_at.is_some_and(lasts)
 }
 
@@ -106,7 +106,9 @@ fn steps<'a>(words: &Words, message: &'a Message, run: &[usize], goes: bool) -> 
         let part = &parts[*index];
         let live = match part {
             Part::Tool(call) => call.status == ToolStatus::Running,
-            Part::Thinking(thought) => message.streams() && *index + 1 == parts.len() && thought.finished_at.is_none(),
+            Part::Thinking(thought) => {
+                message.streams() && *index + 1 == parts.len() && thought.finished_at.flatten().is_none()
+            }
             _ => verdict.is_some(),
         };
         let shown = !matches!(part, Part::Permission { .. }) || verdict.is_some();
@@ -140,7 +142,7 @@ impl Step<'_> {
     const fn times(&self) -> (Option<Time>, Option<Time>) {
         match self.part {
             Part::Tool(call) => (call.started_at, call.finished_at),
-            Part::Thinking(thought) => (thought.started_at, thought.finished_at),
+            Part::Thinking(thought) => (thought.started_at, thought.finished_at.flatten()),
             _ => (None, None),
         }
     }

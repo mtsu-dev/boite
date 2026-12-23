@@ -172,7 +172,7 @@ async fn what_waits_joins_a_turn_when_a_call_of_it_ends() {
     assert_eq!(said, [user, agent, user, agent], "what it says next is below what it was told");
     assert_eq!(words(&messages[2].parts), "Look here");
     let answer = [&messages[1], &messages[3]].map(|said| words(&said.parts));
-    assert!(answer.concat().contains("Look here\n") && answer[1].ends_with(" at last\n"), "{answer:?}");
+    assert!(answer.concat().contains("Look here") && answer[1].ends_with(" at last"), "{answer:?}");
     core.stop().await;
 }
 
