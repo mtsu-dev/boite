@@ -62,6 +62,55 @@ fn it_tells_what_it_will_start_by_itself() {
 }
 
 #[test]
+fn what_it_schedules_is_known_before_it_lists_it() {
+    let mut talk = begun();
+    let calls = |id: &str, name: &str, input: Value| {
+        let block = json!({ "type": "tool_use", "id": id, "name": name, "input": input });
+        json!({ "type": "assistant", "message": { "id": format!("m-{id}"), "content": [block] } })
+    };
+    let ends = |id: &str, is_error: bool, output: Value| {
+        let block = json!({ "type": "tool_result", "tool_use_id": id, "content": "Said.", "is_error": is_error });
+        json!({ "type": "user", "tool_use_result": output, "message": { "content": [block] } })
+    };
+    let creates = |id: &str, durable: Value| {
+        calls(id, "CronCreate", json!({ "cron": "5 4 * * *", "prompt": format!("do {id}"), "durable": durable }))
+    };
+    let created =
+        |id: &str, durable: Value| ends(id, false, json!({ "id": id, "recurring": true, "durable": durable }));
+    let told = |events: Vec<Event>| {
+        events.into_iter().rev().find_map(|event| if let Event::Jobs(jobs) = event { Some(jobs) } else { None })
+    };
+    assert!(!talk.0.may_wake());
+    assert_eq!(told(talk.reads([creates("one", false.into())])), None);
+    assert!(talk.0.may_wake(), "it may have it by now");
+    let lines = [
+        created("one", false.into()),
+        creates("two", Value::Null),
+        created("two", Value::Null),
+        // These outlive its process: it was asked for that, or it did that by itself.
+        creates("three", true.into()),
+        created("three", Value::Null),
+        creates("four", Value::Null),
+        created("four", true.into()),
+        creates("five", Value::Null),
+        ends("five", true, json!({ "id": "five", "recurring": true })),
+        creates("six", Value::Null),
+    ];
+    assert_eq!(told(talk.reads(lines)), Some(vec!["do one".into(), "do two".into()]));
+    let gone = [calls("seven", "CronDelete", json!({ "id": "one" })), ends("seven", false, json!({ "id": "one" }))];
+    assert_eq!(told(talk.reads(gone.clone())), Some(vec!["do two".into()]));
+
+    // One that it ran and took out by itself, after its answer, does not come back.
+    let stop = |jobs: Value| json!({ "hook_event_name": "Stop", "session_crons": jobs });
+    let job = json!([{ "id": "one", "schedule": "5 4 * * *", "recurring": true, "prompt": "do one" }]);
+    assert_eq!(told(hook(&mut talk, "Stop", stop(job)).0), Some(vec!["do one".into()]));
+    assert!(!talk.0.may_wake(), "it said all that it has");
+    talk.reads([result(json!({}))]);
+    assert_eq!(told(talk.reads(gone)), Some(vec![]));
+    assert_eq!((told(hook(&mut talk, "Stop", stop(json!([]))).0), talk.0.may_wake()), (Some(vec![]), false));
+}
+
+#[test]
 fn its_own_timer_begins_a_turn_that_can_be_dropped() {
     let mut talk = Talk::new(&Session::default());
     talk.reads([init()]);

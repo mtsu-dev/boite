@@ -1,17 +1,20 @@
 //! A conversation that Claude Code compacts a copy of while it goes on.
 
-use super::{Scene, scene, told};
+use super::{Scene, bash, scene, told};
 use crate::{
     core::soon,
     stage::{Line, Say},
     titles,
 };
 use api::{
-    messages::{Part, Role},
-    turns::TurnStatus,
+    messages::{Part, Role, Tool, ToolStatus},
+    turns::{Turn, TurnStatus},
 };
 use serde_json::json;
-use std::fs;
+use std::{fs, time::Duration};
+use tokio::time::sleep;
+
+const SUMMARY: &str = "<summary>They asked for a first thing.</summary>";
 
 async fn begin(script: impl IntoIterator<Item = Line>) -> Option<Scene> {
     let scene = scene(script).await?;
@@ -24,7 +27,7 @@ async fn begin(script: impl IntoIterator<Item = Line>) -> Option<Scene> {
 async fn it_goes_on_in_a_copy_that_has_what_was_said_since() {
     let script = [
         vec![Say::Fills(70_000), Say::Text("The first answer.")],
-        vec![Say::Text("<summary>They asked for a first thing.</summary>")],
+        vec![Say::Text(SUMMARY)],
         vec![Say::Fills(76_000), Say::Text("The second answer.")],
         vec![Say::Text("The third answer.")],
     ];
@@ -60,10 +63,7 @@ async fn it_goes_on_in_a_copy_that_has_what_was_said_since() {
 
 #[tokio::test]
 async fn a_copy_that_nobody_took_goes_with_its_core() {
-    let script = [
-        vec![Say::Fills(70_000), Say::Text("The first answer.")],
-        vec![Say::Text("<summary>They asked for a first thing.</summary>")],
-    ];
+    let script = [vec![Say::Fills(70_000), Say::Text("The first answer.")], vec![Say::Text(SUMMARY)]];
     let Some(mut scene) = begin(script).await else { return };
     scene.said("First").await;
     let own = scene.core.row(scene.thread.id).await.session_id.unwrap();
@@ -73,4 +73,183 @@ async fn a_copy_that_nobody_took_goes_with_its_core() {
     scene.core.stop().await;
     let left = titles::files(&all, "jsonl");
     assert!(matches!(&left[..], [left] if left.ends_with(format!("{own}.jsonl"))), "{left:?}");
+}
+
+/// A turn whose first request comes near the limit and whose second one is that full. What it runs then ends once
+/// [`lets_go`](Scene::lets_go) says so.
+fn work(full: u32, rest: impl IntoIterator<Item = Line>) -> Vec<Line> {
+    let first = vec![Say::Fills(70_000), Say::Text("I begin."), bash("echo one")];
+    let second = vec![Say::Fills(full), Say::Text("I go on."), bash("until [ -e go ]; do sleep 0.1; done; echo two")];
+    [first, second].into_iter().chain(rest).collect()
+}
+
+impl Scene {
+    /// It works, and a copy was asked for.
+    async fn works(&mut self) -> Turn {
+        self.choose(json!({ "permissionMode": "bypassPermissions" })).await;
+        let turn = self.core.prompt(self.thread.id, "Work").await;
+        soon("a copy is asked for", async || self.stage.asked().len() == 3).await;
+        turn
+    }
+
+    /// Whether the copy has its summary.
+    fn has_a_copy(&self) -> bool {
+        let all = self.folder.path().join("home/.claude/projects");
+        let has_summary = |file| fs::read_to_string(file).unwrap().contains("They asked for a first thing.");
+        titles::files(&all, "jsonl").into_iter().any(has_summary)
+    }
+
+    fn lets_go(&self) {
+        fs::write(self.folder.path().join("project/go"), "").unwrap();
+    }
+
+    /// The parts of the whole conversation.
+    async fn all(&self) -> Vec<Part> {
+        self.core
+            .messages(self.thread.id)
+            .await
+            .into_iter()
+            .flat_map(|message| message.parts)
+            .map(|part| part.read().unwrap())
+            .collect()
+    }
+
+    /// It waits with both results, and the model hears nothing.
+    async fn waits(&self) {
+        let is_done = |part: Part| matches!(part, Part::Tool(Tool { status: ToolStatus::Done, .. }));
+        soon("both calls ended", async || {
+            self.all().await.into_iter().filter(|part| is_done(part.clone())).count() == 2
+        })
+        .await;
+        sleep(Duration::from_secs(2)).await;
+        assert_eq!(self.stage.asked().len(), 3);
+    }
+}
+
+/// The summaries of a conversation: whether each was made beside it.
+fn summaries(parts: &[Part]) -> Vec<bool> {
+    let of =
+        |part: &Part| if let Part::Compaction { background, .. } = part { Some(background.is_some()) } else { None };
+    parts.iter().filter_map(of).collect()
+}
+
+#[tokio::test]
+async fn a_turn_that_reaches_the_limit_goes_on_in_its_copy() {
+    let mut script = vec![vec![Say::Text("The answer before.")]];
+    script.extend(work(81_000, [vec![Say::Text(SUMMARY)], vec![Say::Text("All done.")], vec![Say::Text("And more.")]]));
+    let Some(mut scene) = begin(script).await else { return };
+    let thread = scene.thread.id;
+    scene.core.keep_agents().await;
+    scene.said("Before").await;
+    let before = scene.core.row(thread).await;
+    scene.choose(json!({ "permissionMode": "bypassPermissions" })).await;
+    let turn = scene.core.prompt(thread, "Work").await;
+    soon("a copy is compacted", async || scene.stage.asked().len() == 4 && scene.has_a_copy()).await;
+    scene.lets_go();
+    let turn = scene.core.finished(turn.id).await;
+    assert_eq!((turn.status, &turn.error), (TurnStatus::Done, &None));
+
+    let after = scene.core.row(thread).await;
+    assert_eq!(after.session_generation, before.session_generation + 1);
+    assert_ne!(after.session_id, before.session_id);
+    let asked = scene.stage.asked();
+    assert_eq!(asked.len(), 5);
+    let heard = told(&asked[4]);
+    let knows =
+        ["They asked for a first thing.", "I go on.", "two", "what happened after that point follows as it happened"];
+    assert!(knows.iter().all(|known| heard.contains(known)), "{heard}");
+    assert_eq!(heard.matches("I go on.").count(), 1, "{heard}");
+    let not = ["The answer before.", "<recent-history>"];
+    assert!(!not.iter().any(|not| heard.contains(not)), "its file has what was said since: {heard}");
+    let parts = scene.all().await;
+    assert_eq!(summaries(&parts), [true]);
+    let odd = |part: &Part| matches!(part, Part::Hook { .. } | Part::Error { .. });
+    assert!(!parts.iter().any(odd), "{parts:?}");
+    assert_eq!(scene.core.last_words(thread).await, "All done.");
+    // Three requests of its own. The one for the summary is not one of them.
+    let usage = turn.usage.unwrap();
+    assert_eq!((usage.input_tokens, usage.output_tokens), (70_000 + 81_000 + 1000, 150));
+
+    // The next one goes on there too.
+    assert_eq!(scene.said("More").await.status, TurnStatus::Done);
+    assert_eq!(scene.core.row(thread).await.session_id, after.session_id);
+    assert!(told(&scene.stage.asked()[5]).contains("All done."));
+    scene.core.stop().await;
+}
+
+#[tokio::test]
+async fn a_turn_waits_at_the_limit_for_its_copy() {
+    let copy = vec![Say::Hold, Say::Text(SUMMARY)];
+    let after = [copy, vec![Say::Text("All done.")], vec![Say::Text("It is blue.")]];
+    let Some(mut scene) = begin(work(81_000, after)).await else { return };
+    let turn = scene.works().await;
+    scene.lets_go();
+    scene.waits().await;
+    scene.core.steer(&turn, "Paint it blue.").await;
+    scene.stage.go_on();
+    let turn = scene.core.finished(turn.id).await;
+    assert_eq!((turn.status, &turn.error), (TurnStatus::Done, &None));
+    let asked = scene.stage.asked();
+    // What was added while it waited comes after the word to go on, in the same turn.
+    assert_eq!(asked.len(), 5);
+    let heard = told(&asked[4]);
+    assert!(heard.contains("They asked for a first thing.") && heard.contains("two"), "{heard}");
+    assert_eq!(heard.matches("Paint it blue.").count(), 1, "{heard}");
+    assert_eq!(summaries(&scene.all().await), [true]);
+    assert!(scene.core.last_words(scene.thread.id).await.ends_with("It is blue."));
+    scene.core.stop().await;
+}
+
+#[tokio::test]
+async fn a_turn_that_waits_for_its_copy_can_be_stopped() {
+    let copy = vec![Say::Hold, Say::Text(SUMMARY)];
+    let Some(mut scene) = begin(work(81_000, [copy])).await else { return };
+    let turn = scene.works().await;
+    let before = scene.core.row(scene.thread.id).await;
+    scene.lets_go();
+    scene.waits().await;
+    let turn = scene.core.stop_turn(&turn).await;
+    assert_eq!((turn.status, &turn.error), (TurnStatus::Stopped, &None));
+    let after = scene.core.row(scene.thread.id).await;
+    assert_eq!((after.session_id, after.session_generation), (before.session_id, before.session_generation));
+    assert_eq!((summaries(&scene.all().await), scene.stage.asked().len()), (vec![], 3));
+    scene.core.stop().await;
+}
+
+#[tokio::test]
+async fn a_turn_without_a_copy_is_compacted_by_its_agent() {
+    let script = [
+        vec![Say::Fills(30_000), Say::Text("I begin."), bash("echo one")],
+        vec![Say::Fills(81_000), Say::Text("I go on."), bash("echo two")],
+        vec![Say::Text(SUMMARY)],
+        vec![Say::Text("All done.")],
+    ];
+    let Some(mut scene) = begin(script).await else { return };
+    let turn = scene.said("Work").await;
+    assert_eq!((turn.status, &turn.error), (TurnStatus::Done, &None));
+    assert_eq!(scene.core.row(scene.thread.id).await.session_generation, 0);
+    assert_eq!(summaries(&scene.all().await), [false]);
+    assert!(scene.core.last_words(scene.thread.id).await.ends_with("All done."));
+    scene.core.stop().await;
+}
+
+#[tokio::test]
+async fn a_copy_takes_over_when_its_agent_would_compact() {
+    // It counts more for what a call gave back than we do.
+    let first = vec![Say::Fills(70_000), Say::Text("I begin."), bash("echo one")];
+    let long = "until [ -e go ]; do sleep 0.1; done; head -c 12000 /dev/zero | tr '\\0' 'a'";
+    let second = vec![Say::Fills(76_300), Say::Text("I go on."), bash(long)];
+    let script = [first, second, vec![Say::Text(SUMMARY)], vec![Say::Text("All done.")]];
+    let Some(mut scene) = begin(script).await else { return };
+    let turn = scene.works().await;
+    soon("a copy is compacted", async || scene.has_a_copy()).await;
+    sleep(Duration::from_secs(1)).await;
+    scene.lets_go();
+    let turn = scene.core.finished(turn.id).await;
+    assert_eq!((turn.status, &turn.error), (TurnStatus::Done, &None));
+    let heard = told(scene.stage.asked().last().unwrap());
+    assert!(heard.contains("They asked for a first thing.") && heard.contains("aaaa"), "{heard}");
+    let parts = scene.all().await;
+    assert_eq!((summaries(&parts), scene.stage.asked().len()), (vec![true], 4), "{parts:?}");
+    scene.core.stop().await;
 }

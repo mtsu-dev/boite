@@ -18,15 +18,14 @@ const LARGE: &str = "[1m]";
 
 impl Claude {
     pub(super) fn read(&mut self, line: &Value, out: &mut Out) {
+        self.schedules(line, out);
         // What a subagent says is no part of the answer.
         if line["parent_tool_use_id"].is_string() {
             return;
         }
         let kind = words(&line["type"]);
-        // Those that its session keeps, and that another process can go back to.
-        let kept = matches!(kind, "assistant" | "user") || line["subtype"] == "compact_boundary";
-        if let Some(turn) = self.turn.as_mut().filter(|_| kept) {
-            turn.last = string(&line["uuid"]).or(turn.last.take());
+        if let Some(turn) = self.turn.as_mut().filter(|_| kind == "user" || line["subtype"] == "compact_boundary") {
+            turn.keeps(line);
         }
         match kind {
             "system" => self.system(line, out),
@@ -77,7 +76,10 @@ impl Claude {
                 }
             }
             // The conversation was cleared: nothing fills the window.
-            "conversation_reset" => self.fills(0, out),
+            "conversation_reset" => {
+                self.starts_anew(None);
+                self.fills(0, out);
+            }
             _ => {}
         }
     }
@@ -119,12 +121,16 @@ impl Claude {
                 let (pre_tokens, post_tokens) = (about["pre_tokens"].as_u64(), about["post_tokens"].as_u64());
                 let part = Part::Compaction { trigger, pre_tokens, post_tokens, summary: None, background: None };
                 out.event(Event::part(part));
+                self.starts_anew(post_tokens);
                 if let Some(tokens) = post_tokens {
                     self.fills(tokens, out);
                 }
             }
             "hook_response" => out.event(Event::Hook(hooks::ran(line))),
-            "informational" if line["prevent_continuation"] == true => out.event(hooks::end(words(&line["content"]))),
+            // One that ends the turn for a copy has nothing to say to its person.
+            "informational" if line["prevent_continuation"] == true && !self.swaps() => {
+                out.event(hooks::end(words(&line["content"])));
+            }
             "commands_changed" => commands(&line["commands"], out),
             "background_tasks_changed" => self.runs_beside(&line["tasks"], out),
             "task_notification" => {
@@ -199,6 +205,11 @@ impl Claude {
             return;
         }
         turn.waiting.retain(|waiting| waiting != id);
+        let added = turn.added.remove(id);
+        if turn.swaps && !turn.interrupted && state == "cancelled" {
+            // It is told to the one that goes on.
+            added.into_iter().for_each(|message| out.event(Event::Untold(message)));
+        }
         turn.busy |= state == "started";
         // Stopped before it began: no result comes for that.
         if turn.waiting.is_empty() && !turn.busy {
@@ -217,7 +228,10 @@ impl Claude {
         turn.busy = false;
         // It could not go back to where the conversation was cut, and must not go on with what was taken out of it.
         let is_lost = self.is_cut && line["subtype"] == "error_during_execution";
-        if !turn.waiting.is_empty() && !is_lost && line["startup_failure_reason"].is_null() {
+        let swaps = turn.swaps && !turn.interrupted;
+        if swaps {
+            take(&mut turn.added).into_values().for_each(|message| out.event(Event::Untold(message)));
+        } else if !turn.waiting.is_empty() && !is_lost && line["startup_failure_reason"].is_null() {
             // What waits was asked for after what was stopped.
             turn.interrupted = false;
             return;
@@ -225,7 +239,7 @@ impl Claude {
         if let Some((id, last)) = self.session.clone().zip(turn.last.take()) {
             out.event(Event::Session { id, resume_at: Some(last) });
         }
-        let outcome = if turn.interrupted {
+        let outcome = if turn.interrupted || swaps {
             Outcome::Stopped
         } else if is_lost {
             let said = list(&line["errors"]).filter_map(Value::as_str).collect::<Vec<_>>().join("; ");

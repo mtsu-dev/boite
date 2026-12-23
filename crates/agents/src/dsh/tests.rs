@@ -172,6 +172,16 @@ fn a_turn_tells_what_it_does_and_where_to_go_on_from() {
 }
 
 #[test]
+fn what_it_says_of_a_turn_shows_that_it_goes_on() {
+    let (mut talk, id) = Talk::running(&session());
+    assert!(!talk.dsh.is_heard());
+    assert_eq!(talk.event(&id, "nothing/known", json!({})), []);
+    assert_eq!((talk.dsh.is_heard(), talk.dsh.is_heard()), (true, false));
+    talk.event("another", "nothing/known", json!({}));
+    assert!(!talk.dsh.is_heard());
+}
+
+#[test]
 fn a_conversation_goes_on_from_a_copy_or_is_gone() {
     let there = Session { resume: Some("old".into()), resume_at: Some("7".into()), ..session() };
     let mut talk = Talk::open(&there);

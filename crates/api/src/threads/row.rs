@@ -302,6 +302,9 @@ pub struct Progress {
     pub detail: Option<String>,
     pub at: Time,
     pub since: Time,
+    /// When its provider was last heard, though it may not have gone on since.
+    #[serde(default, skip_serializing_if = "none")]
+    pub provider_at: Option<Time>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

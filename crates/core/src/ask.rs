@@ -5,7 +5,7 @@
 
 use crate::{
     App, accounts, attachments,
-    errand::{Errand, Said},
+    errand::{Errand, Said, patience},
     error::{Error, Result, refuse},
     gateway,
     turns::session::look::look,
@@ -83,7 +83,7 @@ fn launch(
     let spec = Spec { program, args, env, cwd: session.cwd.clone(), scratch, ..Spec::default() };
     let mut errand = Errand::with(app, account.id, spec)?;
     // It renews a login as it starts, and may have answered before that is done.
-    errand.may_finish((protocol == Protocol::Claude).then_some(GOODBYE));
+    errand.may_finish((protocol == Protocol::Claude).then(|| patience(GOODBYE)));
     Ok((protocol, session, errand))
 }
 
