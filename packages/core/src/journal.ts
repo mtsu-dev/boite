@@ -249,6 +249,12 @@ export class Journal {
     return threadsWhere(this.db, 'AND cwd = ? AND branch = ?', cwd, branch);
   }
 
+  /** Every folder a thread row names, deleted threads included, read from the index on it alone: far fewer than threads once agents retire by the thousand. */
+  threadFolders(): string[] {
+    return (this.db.query('SELECT DISTINCT cwd FROM threads').all() as { cwd: string }[]).map(row => row.cwd);
+  }
+  listThreadsInFolders(folders: readonly string[]): ThreadSummary[] { return threadsWhere(this.db, 'AND cwd IN (SELECT value FROM json_each(?))', JSON.stringify(folders)); }
+
   hasThreadsWithStatus(statuses: readonly ThreadSummary['status'][]): boolean {
     return this.db.query(`SELECT 1 ${VISIBLE_THREAD_ROWS} AND status IN (SELECT value FROM json_each(?)) LIMIT 1`).get(JSON.stringify(statuses)) !== null;
   }

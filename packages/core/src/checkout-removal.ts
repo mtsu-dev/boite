@@ -25,28 +25,30 @@ export async function realKey(path: string): Promise<string> {
 
 interface Occupant { thread: ThreadSummary; draft: boolean }
 
-/** Resolve folders asynchronously, then re-read every occupant in the final synchronous check. */
+/**
+ * Resolve folders asynchronously, then re-read every occupant in the final
+ * synchronous check. Only the threads whose folder leads here are read: a
+ * core with thousands of retired subagents has almost none.
+ */
 async function occupancy(core: Core, path: string, retiring: ThreadId | readonly ThreadId[] = []): Promise<() => Occupant | null | 'moved'> {
   const retiringIds: readonly ThreadId[] = typeof retiring === 'string' ? [retiring] : retiring;
   const key = await realKey(path);
-  const threads = (): Occupant[] => [
-    ...core.threads.list({ includeArchived: true }).map(thread => ({ thread, draft: false })),
-    ...core.drafts.threads().map(thread => ({ thread, draft: true })),
-  ];
+  const folders = (): string[] => [...core.journal.threadFolders(), ...core.drafts.threads().map(thread => thread.cwd)];
   const keys = new Map<string, string>();
-  await Promise.all([...new Set(threads().map(({ thread }) => thread.cwd))].map(async cwd => { keys.set(cwd, await realKey(cwd)); }));
+  await Promise.all([...new Set(folders())].map(async cwd => { keys.set(cwd, await realKey(cwd)); }));
   return () => {
-    let holder: Occupant | null = null;
-    for (const occupant of threads()) {
-      const { thread, draft } = occupant;
-      const at = keys.get(thread.cwd);
-      if (at === undefined) return 'moved';
+    if (folders().some(cwd => !keys.has(cwd))) return 'moved';
+    const here = new Set([...keys].filter(([, at]) => inside(key, at)).map(([cwd]) => cwd));
+    const occupants: Occupant[] = [
+      ...core.journal.listThreadsInFolders([...here]).map(thread => ({ thread, draft: false })),
+      ...core.drafts.threads().filter(thread => here.has(thread.cwd)).map(thread => ({ thread, draft: true })),
+    ];
+    return occupants.find(({ thread, draft }) => {
       // Only the cleanup's own idle rows may relinquish their checkout without archive.
       // Processes, terminals or a resumed turn still hold it, just like any other occupant.
       const retiring = retiringIds.includes(thread.id) && (thread.status === 'idle' || thread.status === 'error');
-      if (holder === null && inside(key, at) && occupiesCheckout(core, draft || retiring ? { ...thread, deleted: true } : thread)) holder = occupant;
-    }
-    return holder;
+      return occupiesCheckout(core, draft || retiring ? { ...thread, deleted: true } : thread);
+    }) ?? null;
   };
 }
 
