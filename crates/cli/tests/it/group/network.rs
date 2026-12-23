@@ -10,7 +10,6 @@ use api::{
     core::Hello,
     group::{Create, GetTicket, Invite, Join, JoinParams, Leave, MachineParams, NameParams, TicketParams},
     talk::{Check, ListContacts},
-    threads::ThreadParams,
 };
 use client::Client;
 use host::network::{Leads, addresses};
@@ -79,7 +78,7 @@ async fn crowded(mut near: Core, mut far: Core, folders: &[Folder; 2]) {
     near.set(json!({ "coordinationReach": "group" })).await;
     let mut asked = 0;
     let unheard = loop {
-        let found = near.call::<AsItIs<ListContacts>>(ThreadParams { thread_id }).await;
+        let found = near.ask::<AsItIs<ListContacts>>(json!({ "threadId": thread_id })).await;
         asked += 1;
         match found["unavailable"].as_array() {
             Some(names) if !names.is_empty() => break names.len(),

@@ -1,6 +1,6 @@
 //! What the agents of two people do together: letters, questions to an owner, and what waits for one.
 
-use super::{Person, meet};
+use super::{Person, meet, relay::list};
 use crate::{core::Core, group::AsItIs};
 use api::{
     Empty, ThreadId,
@@ -8,7 +8,7 @@ use api::{
         CancelRequest, CloseProject, Configure, Decide, DecideMail, Get, OpenProject, Remove, SendHuman, Updated,
     },
     messages,
-    talk::{self, Ask, Changed, ListContacts, People, Read, Search},
+    talk::{self, Ask, Changed, People, Read, Search},
     threads::ThreadParams,
 };
 use serde_json::{Value, json};
@@ -119,7 +119,7 @@ async fn work_together(host: Person, mut guest: Person) {
     let mut bob = Desk::new(guest, &guest_id, "I buy the paint").await;
 
     // Nothing is open, so nobody is there to write to.
-    let found = bob.core().call::<AsItIs<ListContacts>>(bob.at()).await;
+    let found = list(&bob).await;
     assert_eq!((&found["agents"], &found["unavailable"]), (&json!([]), &json!([])));
     let early = bob.send(&ada, "Too early").await;
     assert_eq!(bob.became(&early).await["status"], "rejected");
@@ -127,7 +127,7 @@ async fn work_together(host: Person, mut guest: Person) {
     // An open project shows who works in it, and what was said there only when it is open to read.
     ada.open(&bob, false).await;
     bob.until(|state| state["contacts"][0]["offers"][0]["name"] == "project").await;
-    let found = bob.core().call::<AsItIs<ListContacts>>(bob.at()).await;
+    let found = list(&bob).await;
     assert_eq!(found["agents"][0]["threadId"], json!(ada.thread));
     assert_eq!((&found["agents"][0]["coreId"], &found["agents"][0]["machine"]), (&json!(host_id), &json!("Ada")));
     let page = json!({ "threadId": bob.thread, "target": { "coreId": host_id, "threadId": ada.thread } });

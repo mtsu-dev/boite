@@ -1,9 +1,10 @@
 //! The Boites of two people. Each exchange also runs with the Boite that this one takes over from at either end: the
 //! machines of two people do not change on the same day.
 
+mod addresses;
 mod chats;
 mod closed;
-mod doors;
+pub mod doors;
 mod former;
 mod held;
 mod holders;

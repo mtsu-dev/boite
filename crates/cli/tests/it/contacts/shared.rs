@@ -1,11 +1,11 @@
 //! Two projects of two people that belong together: their agents see each other's conversations, and nobody else's.
 
-use super::{Person, letters::Desk, meet};
+use super::{Person, letters::Desk, meet, relay::list};
 use crate::{core::words, group::AsItIs};
 use api::{
     contacts::Updated,
     shared::{Changed, Configure, Decide, Get, List, Offer, Read, Revoke, Search, Subscribe, Threads},
-    talk::{self, ListContacts},
+    talk,
 };
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -139,7 +139,7 @@ async fn belong_together(host: Person, mut guest: Person) {
     // The agents find each other as before, through the association now. It has a rule of its own: how far they reach
     // otherwise says nothing of it.
     ada.core().set(json!({ "coordinationReach": "project" })).await;
-    let found = ada.core().call::<AsItIs<ListContacts>>(ada.at()).await;
+    let found = list(&ada).await;
     let bobs = &found["agents"][0];
     assert_eq!((&bobs["threadId"], &bobs["sharedThread"]["project"]), (&json!(bob.thread), &bob.place()));
     let page = json!({ "threadId": ada.thread, "target": { "coreId": guest_id, "threadId": bob.thread } });
