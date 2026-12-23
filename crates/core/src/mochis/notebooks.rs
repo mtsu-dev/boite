@@ -204,9 +204,8 @@ fn in_files(mochi: &Mochi, terms: &[Term]) -> Result<Vec<Hit>> {
     for (source, name, path) in files {
         let mut under = None;
         for line in folder::file(&path)?.lines() {
-            let day = line
-                .split(|letter: char| !letter.is_ascii_digit() && letter != '-')
-                .find_map(super::schedule::start_of);
+            let day =
+                line.split(|letter: char| !letter.is_ascii_digit() && letter != '-').find_map(super::schedule::named);
             if notes::heading(line).is_some() {
                 under = day;
             }

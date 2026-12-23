@@ -15,6 +15,7 @@ mod mochis;
 mod nests;
 mod offer;
 pub mod parcel;
+mod plain;
 mod project;
 mod sent;
 mod state;
@@ -26,6 +27,7 @@ pub use guests::hear;
 pub use mochis::leaving_of as leaving;
 pub use nests::{files, hear as hear_mochi};
 pub use offer::{Agent, Answer, Asked};
+pub use project::to_project;
 
 use crate::{
     App,

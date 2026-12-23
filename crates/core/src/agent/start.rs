@@ -72,7 +72,11 @@ pub async fn start(ctx: Ctx, asked: SpawnThreadParams) -> Result<Spawned> {
     }
     let (from, project) = app.read(|view| {
         let project = threads::project(view, &asked.project)?;
-        Ok((may_start(view, source, Some(project.id))?, project))
+        let from = may_start(view, source, Some(project.id))?;
+        if from.agent_session_id.is_some() && mochis::closed(&project).is_some() {
+            refuse!("agent.spawn.project: expected an open project other than Drafts");
+        }
+        Ok((from, project))
     })?;
     let chosen = team::choose_for(app, &from, asked.model, asked.effort, asked.speed).await?;
     let is_same = (&chosen.provider_id, &chosen.model) == (&from.provider_id, &from.model);

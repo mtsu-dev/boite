@@ -67,7 +67,7 @@ fn line(thread: &Thread, projects: &[Project]) -> String {
 }
 
 /// A project by its id, its name or its folder.
-fn named_project(projects: &[Project], named: &str) -> Result<ProjectId> {
+pub fn named_project(projects: &[Project], named: &str) -> Result<ProjectId> {
     let is_it = |project: &&Project| {
         project.id.as_str() == named || project.path == named || project.name.eq_ignore_ascii_case(named)
     };

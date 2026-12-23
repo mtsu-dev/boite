@@ -10,7 +10,7 @@ use super::{
 use crate::{
     asks,
     error::{Result, refuse},
-    messages, pulls,
+    messages, moves, pulls,
     router::Ctx,
     store::{Db, Tx, View},
     talk, threads, turns, worktrees,
@@ -19,7 +19,8 @@ use api::{
     Done,
     messages::Text,
     mochis::{Origin, Who},
-    projects::Project,
+    moves::MoveParams,
+    projects::{Project, ProjectKind},
     pulls::Badge,
     questions::QuestionAnswer,
     residents::{ActParams, Acted, Action, AnswerParams, Detail, ListParams, ReadParams, Row, Viewed, Ward},
@@ -67,6 +68,17 @@ pub fn projects(db: &Db, mochi: &Mochi) -> Result<Vec<Project>> {
         "WHERE NOT coalesce(data ->> 'archived', 0) AND coalesce(data ->> 'kind', '') <> 'drafts' ORDER BY rowid",
         [],
     )
+}
+
+/// Why a mochi works in no conversation of a project, if so.
+pub fn closed(project: &Project) -> Option<String> {
+    if project.kind == Some(ProjectKind::Drafts) {
+        return Some(format!("{} is the Drafts folder: a mochi starts no thread there", project.path));
+    }
+    let is_archived = project.archived == Some(true);
+    is_archived.then(|| {
+        format!("the project {} is archived: a mochi starts threads there once the owner restores it", project.name)
+    })
 }
 
 /// Whether a mochi does in a conversation what its person would.
@@ -148,12 +160,19 @@ pub fn read(view: &View, asked: ReadParams) -> Result<Detail> {
 
 pub async fn act(ctx: Ctx, asked: ActParams) -> Result<Acted> {
     let (app, caller, client) = (ctx.app, ctx.caller, ctx.client);
-    let recovered = if asked.action == Action::Recover { recover(ctx, &asked).await? } else { None };
+    // These two take a while, and change the journal by themselves.
+    let elsewhere = match asked.action {
+        Action::Recover => Some(recover(ctx, &asked).await?),
+        Action::Move => Some(go(ctx, &asked).await?),
+        _ => None,
+    };
     app.write_for(caller, Some(client), |tx| {
         let (mochi, thread) = led(tx, &asked.on)?;
-        let done = if asked.action == Action::Recover { recovered } else { change(tx, &thread, &asked)? };
+        let done = elsewhere.map_or_else(|| change(tx, &thread, &asked), Ok)?;
         if let Some(done) = done {
-            sign(tx, &mochi, &thread, &done, "")?;
+            let why =
+                if asked.action == Action::Recover && !done.ends_with("again") { ": its folder was gone" } else { "" };
+            sign(tx, &mochi, &thread, &done, why)?;
         }
         Ok(Acted { thread: row(tx, &tx.get(thread.id)?)? })
     })
@@ -178,9 +197,7 @@ fn change(tx: &mut Tx, thread: &Thread, asked: &ActParams) -> Result<Option<Stri
             threads::update(tx, serde_json::from_value(json!({ "threadId": thread_id, "title": title }))?)?;
             return Ok(Some(format!("Renamed {title:?}")));
         }
-        Action::Move => refuse!("resident.act: in this version of Boite a thread stays in its project"),
-        // Its folder is still not there: `recover` answered nothing.
-        Action::Recover => return Ok(None),
+        Action::Move | Action::Recover => return Ok(None),
     };
     Ok(Some(done.into()))
 }
@@ -195,15 +212,26 @@ async fn recover(ctx: Ctx, asked: &ActParams) -> Result<Option<String>> {
         let project = named.map(|named| project(view, &mochi, named)).transpose()?;
         Ok((thread.id, action, project.map(|project| project.id)))
     })?;
-    worktrees::recover(ctx, RecoverParams { thread_id, action, project_id }).await?;
+    let recovered = worktrees::recover(ctx, RecoverParams { thread_id, action, project_id }).await;
     let thread = app.read(|view| view.get::<Thread>(thread_id))?;
-    Ok(match action {
-        _ if thread.folder_gone.is_some() => None,
-        FolderAction::Check => Some("Folder found again".into()),
-        FolderAction::Folder | FolderAction::Worktree => {
-            Some(format!("Moved to {}, as its folder was gone,", thread.cwd))
-        }
-    })
+    if action == FolderAction::Check && thread.folder_gone.is_some() {
+        return Ok(None);
+    }
+    recovered?;
+    Ok(Some(match action {
+        FolderAction::Check => "Folder found again".into(),
+        FolderAction::Folder | FolderAction::Worktree => format!("Moved to {}", thread.cwd),
+    }))
+}
+
+/// Has a conversation go on in another project.
+async fn go(ctx: Ctx, asked: &ActParams) -> Result<Option<String>> {
+    let (thread_id, project) = ctx.app.read(|view| {
+        let (mochi, thread) = led(view, &asked.on)?;
+        Ok((thread.id, project(view, &mochi, asked.project.as_deref().unwrap_or_default())?))
+    })?;
+    moves::to_project(ctx, MoveParams { thread_id, project_id: project.id, stop_background: None }).await?;
+    Ok(Some(format!("Moved to {}", project.name)))
 }
 
 /// Says in a conversation that its mochi did something there, and not its person.

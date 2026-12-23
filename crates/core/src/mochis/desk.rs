@@ -24,9 +24,7 @@ use crate::{
 use api::{
     MochiId, ThreadId, Time, TurnId,
     letters::{Letter, Origin as LetterOrigin},
-    mochis::{
-        Origin, Watch, WatchParams, WatchState, WatchedQuestion,
-    },
+    mochis::{Origin, Watch, WatchParams, WatchState, WatchedQuestion},
     permissions::Permission,
     questions::Question,
     threads::{Thread, ThreadStatus},
@@ -282,7 +280,7 @@ pub fn state(thread: &Thread) -> WatchState {
 struct Follower {
     mochi: MochiId,
     waits: bool,
-    quiet: usize,
+    quiet: u32,
 }
 
 fn followers(db: &Db, thread: ThreadId) -> Result<Vec<Follower>> {
@@ -337,7 +335,12 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
     }
     let (id, title, status) = (thread.id, json!(thread.title), json!(turn.status));
     let pull = pull(tx, &thread)?.map(|pull| {
-        format!("\nPull request #{} {}: {}", pull.number, json!(pull.state).as_str().unwrap_or_default(), json!(pull.url))
+        format!(
+            "\nPull request #{} {}: {}",
+            pull.number,
+            json!(pull.state).as_str().unwrap_or_default(),
+            json!(pull.url)
+        )
     });
     let head = format!(
         "Turn {} in thread {id}, titled {title}.{}\n",
@@ -348,14 +351,12 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let said = |answer: &str| format!("{head}Its final answer: {}", json!(answer));
     let whole = answer.as_deref().map_or_else(|| format!("{head}No text answer."), |answer| said(&cut(answer, TOLD)));
     let brief = answer.map(|answer| line(&answer)).filter(|answer| answer.chars().count() > WAITING);
-    let brief = brief.map(|answer| {
-        said(&format!("{} (the rest: boite threads read {id})", cut(&answer, WAITING - 3)))
-    });
+    let brief = brief.map(|answer| said(&format!("{} (the rest: boite threads read {id})", cut(&answer, WAITING - 3))));
     // A failure takes the place of nothing.
     let key = if needs { format!("failed:{id}") } else { facts::turn_key(id) };
     for Follower { mochi, waits, quiet } in followers {
         let is_paced = !needs && !asked.contains(&mochi);
-        let after = if is_paced { PACE[quiet.min(PACE.len() - 1)] } else { BATCH };
+        let after = if is_paced { PACE[(quiet as usize).min(PACE.len() - 1)] } else { BATCH };
         let text = brief.clone().filter(|_| waits).unwrap_or_else(|| whole.clone());
         facts::tell(tx, mochi, Fact { key: key.clone(), text, thread: Some(id), waits, needs, after })?;
     }

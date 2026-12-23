@@ -9,6 +9,7 @@ use crate::{
     none,
     permissions::Permission,
     questions::Question,
+    trace::MemoryEvent,
     turns::Turn,
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -77,6 +78,9 @@ pub struct Shown {
     pub activity: Activity,
     #[serde(default)]
     pub suggestion: Option<Suggestion>,
+    /// What was stopped here for its memory.
+    #[serde(default)]
+    pub memory_events: Vec<MemoryEvent>,
     /// Only for a client that [opens](GetParams::open) it, which takes this for its subscription.
     #[serde(default, skip_serializing_if = "none")]
     pub opened: Option<Opened>,

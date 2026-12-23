@@ -9,7 +9,7 @@ use super::{
     brain::Packed,
     confirm, history, locked, parcel,
     parcel::{Answer, Files, From, Held, Parcel, Piece, Tree},
-    put, rested, send,
+    plain, put, rested, send,
     state::{Event, State, next, target},
     tell,
 };
@@ -244,12 +244,36 @@ async fn parcel(app: &'static App, now: &Move, id: MochiId, member: &Member) -> 
 
 /// Sends the files of a mochi, which make nothing there yet.
 pub async fn hand_over(app: &'static App, now: &Move, id: MochiId, member: &Member) -> Result<()> {
-    let (_, packed) = parcel(app, now, id, member).await?;
+    let (parcel, packed) = parcel(app, now, id, member).await?;
+    if takes_text(app, member, &parcel, &packed).await? {
+        return Ok(());
+    }
     upload(app, member, &now.request, &packed, packed.blobs.keys().cloned().collect()).await
 }
 
+/// Whether a machine is older than the folders that move whole, for a mochi that has nothing more than such a one
+/// takes.
+async fn takes_text(app: &'static App, member: &Member, parcel: &Parcel, packed: &Packed) -> Result<bool> {
+    let ask = Some(vec![packed.print.clone()]);
+    let asked = Files { v: 1, request_id: parcel.request_id.clone(), ask, pieces: None };
+    match ask::ask_within::<ask::MochiFiles>(app, member, &asked, WORK).await {
+        Ok(_) => Ok(false),
+        Err(Error::Refused(why)) if why.starts_with(TOO_OLD) => {
+            let (machine, name) = (&member.card.name, &parcel.profile.name);
+            if !packed.manifest.is_plain() {
+                refuse!(
+                    "First update Boite on {machine} to move {name} there: its brain holds more than its memory and \
+                     rules, and that one takes nothing else"
+                );
+            }
+            Ok(true)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 async fn files(app: &'static App, member: &Member, asked: Files) -> Result<Held> {
-    ask::ask_within::<ask::MochiFiles>(app, member, &asked, WORK).await.map_err(|error| too_old(error, member))
+    ask::ask_within::<ask::MochiFiles>(app, member, &asked, WORK).await
 }
 
 fn too_old(error: Error, member: &Member) -> Error {
@@ -303,8 +327,15 @@ fn pieces(packed: &Packed, missing: &HashSet<String>, there: &Held) -> Vec<Piece
 
 /// Asks a machine to have a mochi live there, and leaves this one once that one has all of it as it is here.
 pub async fn publish(app: &'static App, now: &Move, id: MochiId, member: &Member) -> Result<Event> {
+    let mut is_old = None;
     for _ in 0..ROUNDS {
-        let (parcel, packed) = parcel(app, now, id, member).await?;
+        let (mut parcel, packed) = parcel(app, now, id, member).await?;
+        if is_old.is_none() {
+            is_old = Some(takes_text(app, member, &parcel, &packed).await?);
+        }
+        if is_old == Some(true) {
+            plain::fold(&mut parcel, &packed)?;
+        }
         let answer = ask::ask_within::<ask::MoveMochi>(app, member, &parcel, WORK).await;
         let receipt = match answer.map_err(|error| too_old(error, member)) {
             Ok(Answer::Here(receipt)) => receipt,
@@ -320,7 +351,9 @@ pub async fn publish(app: &'static App, now: &Move, id: MochiId, member: &Member
         if receipt.agent_id != id {
             return Ok(Event::Silent("it answered for another mochi".into()));
         }
-        if !is_gone && (receipt.refused.is_some() || receipt.brain.as_ref() != Some(&packed.print)) {
+        if !is_gone
+            && (receipt.refused.is_some() || is_old == Some(false) && receipt.brain.as_ref() != Some(&packed.print))
+        {
             let why = receipt.refused.unwrap_or_else(|| "it does not have the whole folder of the mochi".into());
             return Ok(Event::Silent(why));
         }

@@ -5,6 +5,7 @@ use crate::{
     App, asks, background,
     error::{Error, Result},
     hub::{ClientId, Live},
+    memory,
     messages::pages::{self, At, Size},
     store::{Db, Row, Tx, View},
     stub, tasks,
@@ -69,6 +70,7 @@ fn snapshot(db: &Db, live: &Live, asked: GetParams) -> Result<Json<Snapshot>> {
         background_history: [background::ended(db, thread)?, running].concat(),
         activity: tasks::activity(db, thread)?,
         suggestion: tasks::suggestion(db, thread)?,
+        memory_events: memory::of(db, thread)?,
         opened: asked.open.map(|_| waiting(db, thread)).transpose()?,
     };
     let row = shown(&row, live.get(thread));

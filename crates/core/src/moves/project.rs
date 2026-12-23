@@ -30,14 +30,7 @@ use serde_json::json;
 use std::path::Path;
 
 pub fn routes(routes: &mut Routes) {
-    routes.call::<Move, _>(|ctx, asked| async move {
-        let MoveParams { thread_id: id, project_id, stop_background } = asked;
-        let waits = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
-            let target = tx.get::<Project>(project_id)?;
-            wish(tx, id, &target, By::User, stop_background == Some(true))
-        })?;
-        if waits { ctx.app.write(|tx| threads::edit(tx, id, |_| {})) } else { go(ctx, id).await }
-    });
+    routes.call::<Move, _>(to_project);
     routes.write::<MoveCancel>(|tx, ThreadParams { thread_id }| {
         if tx.get::<Thread>(thread_id)?.pending_move.is_none() {
             refuse!("thread {thread_id} has no move waiting for its turn to end");
@@ -48,6 +41,16 @@ pub fn routes(routes: &mut Routes) {
         threads::edit(tx, thread_id, |thread| thread.pending_move = None)
     });
     routes.call::<AgentMove, _>(by_agent);
+}
+
+/// To another project, now or once its turn is over.
+pub async fn to_project(ctx: Ctx, asked: MoveParams) -> Result<Json<Thread>> {
+    let MoveParams { thread_id: id, project_id, stop_background } = asked;
+    let waits = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
+        let target = tx.get::<Project>(project_id)?;
+        wish(tx, id, &target, By::User, stop_background == Some(true))
+    })?;
+    if waits { ctx.app.write(|tx| threads::edit(tx, id, |_| {})) } else { go(ctx, id).await }
 }
 
 async fn by_agent(ctx: Ctx, asked: AgentMoveParams) -> Result<AgentMoved> {

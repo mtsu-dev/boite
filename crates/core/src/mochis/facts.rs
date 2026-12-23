@@ -125,7 +125,9 @@ pub const SETTLED: &str = "NOT (key = 'turn:' || facts.thread AND EXISTS (SELECT
 /// Those that `which` holds for, as they came.
 pub fn of(db: &Db, which: &str, id: impl ToSql) -> Result<Vec<Waiting>> {
     let sql = format!("SELECT key, text, needs, thread FROM facts WHERE {which} ORDER BY at, rowid");
-    db.all(&sql, [id], |row| Ok(Waiting { key: row.get(0)?, text: row.get(1)?, needs: row.get(2)?, thread: row.get(3)? }))
+    db.all(&sql, [id], |row| {
+        Ok(Waiting { key: row.get(0)?, text: row.get(1)?, needs: row.get(2)?, thread: row.get(3)? })
+    })
 }
 
 /// What woke a mochi in one hour of the clock, by its conversation.

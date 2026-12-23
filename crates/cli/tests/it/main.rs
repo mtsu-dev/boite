@@ -24,6 +24,7 @@ mod drafts;
 mod echo;
 mod far;
 mod gateway;
+#[cfg(unix)]
 mod given;
 mod goals;
 mod group;

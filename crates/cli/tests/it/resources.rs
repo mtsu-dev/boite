@@ -160,6 +160,11 @@ async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
     let limit = trace::MemoryNews::Killed { reason: trace::Limit::ThreadQuota, limit_bytes: 100 << 20 };
     assert_eq!((stopped.what, stopped.thread_id), (limit, Some(thread.id)));
     assert!(stopped.bytes > Some(50 << 20) && stopped.exe.is_some(), "{stopped:?}");
+    let noted = core.hear::<trace::Noted>(|_| true).await.0;
+    let shown = core.open(thread.id).await;
+    let (kept, answer) = (&shown["memoryEvents"], shown["messages"].as_array().unwrap().last().unwrap());
+    assert_eq!((kept, &kept[0]["pid"]), (&serde_json::json!([noted]), &serde_json::json!(stopped.pid)));
+    assert_eq!(kept[0]["anchor"]["messageId"], answer["id"], "it has its place in the answer");
     let status = core.call::<resources::Memory>(api::Empty {}).await;
     assert_eq!(status.limits.thread_memory_cap_mb, 100);
     core.finished(turn.id).await;

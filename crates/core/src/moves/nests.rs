@@ -9,7 +9,7 @@ use super::{
     guests::runs_on,
     offer::History,
     parcel::{Answer, Files, Held, Parcel, Piece, Receipt},
-    scratch,
+    plain, scratch,
 };
 use crate::{
     App, disk,
@@ -101,7 +101,9 @@ pub async fn hear(app: &'static App, from: Member, parcel: Parcel) -> Result<Ans
 async fn answer(app: &'static App, from: Member, mut parcel: Parcel) -> Result<Answer> {
     let id = key(&from, &parcel.request_id);
     let _alone = app.repositories.lock(scratch(app, &id)).await;
-    let checked = parcel.check(&from.card.core_id);
+    let folder = scratch(app, &id);
+    let unfolded = if parcel.v == 1 { plain::unfold(&mut parcel, &folder) } else { Ok(()) };
+    let checked = unfolded.and_then(|()| parcel.check(&from.card.core_id));
     if checked.is_ok() {
         wear(app, &mut parcel).await;
     }

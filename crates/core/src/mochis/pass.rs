@@ -121,7 +121,7 @@ pub fn bare(tx: &Tx, mochi: &Mochi) -> Result<team::Ready> {
     let small = models::small(tx, &provider, protocol, parent.account_id)?;
     let to = Selection { model: small.clone(), ..mochi.profile.own.selection.clone() };
     let runs_on = match small {
-        Some(_) if super::profile::allows(tx, mochi, &mochi.config(), &to)? => (small, None),
+        Some(_) if super::allowed::allows(tx, mochi, &mochi.config(), &to)? => (small, None),
         _ => (parent.model.clone(), parent.effort.clone()),
     };
     let bare = ContextMode {

@@ -96,5 +96,9 @@ async fn a_conversation_and_an_account_that_a_mochi_needs_stay() {
     assert!(core.ask::<GetThread>(json!({ "threadId": thread })).await.read().unwrap().thread.archived);
     core.ask::<Archive>(json!({ "threadId": thread, "archived": false })).await;
     let shown = snapshot(&core).await;
-    assert_eq!(shown.profiles.iter().find(|one| one.id == id).unwrap().own.status, Standing::Active, "it comes back with it");
+    assert_eq!(
+        shown.profiles.iter().find(|one| one.id == id).unwrap().own.status,
+        Standing::Active,
+        "it comes back with it"
+    );
 }

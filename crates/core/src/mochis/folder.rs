@@ -67,8 +67,19 @@ pub fn create(folder: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The text of a file, if there is one.
+/// The text of a file, if there is one. A link in the folder of a mochi may lead to what another one knows.
 pub fn held(path: &Path) -> Result<Option<String>> {
+    let is_link = |path: &Path| fs::symlink_metadata(path).is_ok_and(|about| about.is_symlink());
+    if is_link(path) {
+        refuse!("{}: refused, it is a symbolic link; put the file itself in its place", path.display());
+    }
+    if let Some(folder) = path.parent().filter(|folder| is_link(folder)) {
+        let folder = folder.display();
+        refuse!(
+            "{}: refused, its folder {folder} is a symbolic link; put the folder itself in its place",
+            path.display()
+        );
+    }
     match fs::read_to_string(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         read => Ok(Some(read?)),
@@ -100,6 +111,7 @@ pub fn save(tx: &mut Tx, asked: SaveBrainParams) -> Result<Brain> {
 
 /// Replaces one of its files whole. Whoever shows it reads it again.
 pub fn write(tx: &mut Tx, mochi: &Mochi, name: &str, text: &str) -> Result<()> {
+    held(&mochi.brain.join(name))?;
     disk::write_whole(&mochi.brain.join(name), text)?;
     tx.mochis_changed();
     pass::wrote(tx, mochi, name, text)

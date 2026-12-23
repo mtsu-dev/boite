@@ -148,14 +148,16 @@ async fn a_mochi_writes_to_what_it_leads() {
     core.ask::<api::talk::Configure>(json!({ "threadId": other.id, "config": off })).await;
     core.prompt(own, &format!("/run boite send {} 'Then print again.'", other.id)).await;
     core.hear::<Finished>(|ended| ended.0.thread_id == other.id).await;
-    let read = core.messages(other.id).await.iter().map(|message| crate::core::words(&message.parts)).collect::<String>();
+    let read =
+        core.messages(other.id).await.iter().map(|message| crate::core::words(&message.parts)).collect::<String>();
     assert!(read.contains("These come from a mochi of the user's") && read.contains("Then print again."), "{read}");
     let shown = serde_json::from_value::<Thread>(core.open(other.id).await).unwrap();
     assert!(!shown.archived);
 
     core.ask::<PutOnDesk>(json!({ "agentId": id, "watchThreadId": other.id, "watched": false })).await;
     core.turn(own, &format!("/run boite send {} 'And again.'", other.id)).await;
-    let read = core.messages(other.id).await.iter().map(|message| crate::core::words(&message.parts)).collect::<String>();
+    let read =
+        core.messages(other.id).await.iter().map(|message| crate::core::words(&message.parts)).collect::<String>();
     assert!(!read.contains("And again."), "it is no longer its to lead: {read}");
     core.stop().await;
 }

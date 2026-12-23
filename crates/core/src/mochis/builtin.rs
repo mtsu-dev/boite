@@ -60,7 +60,9 @@ pub fn refuse_second(db: &Db, kind: Builtin) -> Result<()> {
     let Some(_) = living(db, kind)? else { return Ok(()) };
     let here = crate::group::own_name();
     let Builtin::Contacts = kind;
-    refuse!("{here} already has its own contacts mochi; reset or pause one of them, a machine runs one of each built-in mochi")
+    refuse!(
+        "{here} already has its own contacts mochi; reset or pause one of them, a machine runs one of each built-in mochi"
+    )
 }
 
 /// The domain and the instructions that this version gives one.
@@ -117,7 +119,9 @@ async fn route(app: &'static App, asked: Option<Selection>, method: &str) -> Res
                 effort: None,
                 permission_mode: PermissionMode::BypassPermissions,
             },
-            None => refuse!("agents.builtin.{method}: no signed-in account on this machine can run the contacts mochi; sign in to a provider in Settings, then turn it on again"),
+            None => refuse!(
+                "agents.builtin.{method}: no signed-in account on this machine can run the contacts mochi; sign in to a provider in Settings, then turn it on again"
+            ),
         },
     };
     let provider = app.providers.get(&selection.provider_id)?;

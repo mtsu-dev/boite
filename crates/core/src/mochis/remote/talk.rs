@@ -142,7 +142,7 @@ impl Talk {
 pub fn leave(tx: &mut Tx, asked: LeaveParams) -> Result<Left> {
     check_open(tx)?;
     let Some(mochi) = of_thread(tx, asked.thread_id)? else {
-        refuse!("Only a mochi leaves a notice, from its own conversation.");
+        refuse!("agents.remote.notice: only a mochi leaves a notice, from its own conversation");
     };
     let text = text("text", &asked.text, LONGEST_NOTE, true)?;
     let mut own = of(tx, mochi.profile.id)?;

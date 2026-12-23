@@ -10,6 +10,7 @@ mod from_prompt;
 mod listed;
 mod new;
 mod opened;
+mod shape;
 mod update;
 
 pub use away::{archive, erase_incognito, forget, tidy};
@@ -34,9 +35,9 @@ use api::{
     capabilities::Get as Capabilities,
     merge,
     threads::{
-        Archive, Command, Create, CreateFromPrompt, Get, List, ListChanges, ListParams, MarkRead, MarkReadParams, Pin,
-        PinParams, PreviewAccountSwitch, Remove, Retitle, Snooze, Stats, StatsAnswer, Subscribe, Thread, ThreadParams,
-        ThreadStatus, Unsubscribe, Update, Updated,
+        Archive, Command, Create, CreateFromPrompt, Get, GetShape, List, ListChanges, ListParams, MarkRead,
+        MarkReadParams, Pin, PinParams, PreviewAccountSwitch, Remove, Retitle, Snooze, Stats, StatsAnswer, Subscribe,
+        Thread, ThreadParams, ThreadStatus, Unsubscribe, Update, Updated,
     },
     trash::{Deleted, Restore},
 };
@@ -90,6 +91,7 @@ pub fn routes(routes: &mut Routes) {
     });
     routes.call::<Retitle, _>(titles::retitle);
     routes.read::<Stats>(stats);
+    routes.call::<GetShape, _>(shape::get);
     routes.write::<CreateFromPrompt>(from_prompt::create);
     routes.write::<Remove>(away::remove);
     routes.read::<Deleted>(away::deleted);

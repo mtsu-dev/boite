@@ -21,7 +21,7 @@ const DEEP: usize = 12;
 const PATH: usize = 240;
 const NAME: usize = 255;
 /// The files every mochi had before the others.
-const PLAIN: [&str; 3] = ["AGENTS.md", "MEMORY.md", "memories-archive.md"];
+pub const PLAIN: [&str; 3] = ["AGENTS.md", "MEMORY.md", "memories-archive.md"];
 
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Manifest {
@@ -96,6 +96,10 @@ fn walk(folder: &Path, under: &str, all: &mut Manifest) -> Result<()> {
 }
 
 impl Manifest {
+    pub fn of(files: Vec<(String, u64, String)>) -> Self {
+        Self { v: 1, files, folders: vec![] }
+    }
+
     pub fn read(bytes: &[u8], os: &str) -> Result<Self> {
         let Ok(manifest) = serde_json::from_slice::<Self>(bytes) else {
             refuse!("bot.move.brain: its list is not one this machine reads; update Boite on both machines")

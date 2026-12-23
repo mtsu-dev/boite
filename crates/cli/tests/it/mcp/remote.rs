@@ -85,6 +85,16 @@ async fn an_outside_agent_wakes_a_mochi_once_and_is_told_of_its_reply() {
     let listed = bot.say(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).await.1;
     assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 3);
 
+    for (wrong, status) in [
+        (json!({ "id": 1, "method": 42 }), 400),
+        (json!({ "id": null, "method": "ping" }), 400),
+        (json!({ "id": 7, "result": {} }), 202),
+    ] {
+        let mut said = json!({ "jsonrpc": "2.0" });
+        said.as_object_mut().unwrap().extend(wrong.as_object().unwrap().clone());
+        assert_eq!(bot.say(said.clone()).await.0, status, "{said}");
+    }
+
     let message = json!({ "message": "Is there ink?", "request_id": "one" });
     let started = json!({ "requestId": "one", "state": "started" });
     assert_eq!(bot.call("send_to_mochi", message.clone()).await, (false, started.clone()));

@@ -8,6 +8,7 @@
 //! [routine](routines) is a timer that tells it one, and a conversation of its [desk](desk) that ends tells it
 //! another. Where a turn of its own is over, [`ended`](wakes::ended) says what comes of it.
 
+mod allowed;
 mod alone;
 mod apart;
 pub mod away;
@@ -20,8 +21,8 @@ mod desk;
 mod domains;
 mod facts;
 mod folder;
-mod given;
 mod followed;
+mod given;
 mod memory;
 mod merge;
 pub mod moved;
@@ -48,6 +49,7 @@ mod told;
 mod view;
 mod wakes;
 
+pub use allowed::{check as check_route, check_pick, may_run};
 pub use alone::said_go;
 pub use cards::declined;
 pub use decisions::{ask as decide, decided};
@@ -55,7 +57,8 @@ pub use desk::{answered, asked, began, pull_moved, silence, wants_permission};
 pub use given::{End, over as goal_over, put_away};
 pub use pass::{GUIDE as PASS, ended as pass_ended, late, refuse_call};
 pub use pictures::put as put_picture;
-pub use profile::{check_pick, may_run, set_limits};
+pub use profile::set_limits;
+pub use resident::closed;
 pub use routines::due;
 pub use settings::outcome;
 pub use tidy::night;
@@ -72,9 +75,9 @@ use crate::{
 use api::{
     AccountId, MochiId, ThreadId, Time, mochi_settings as setting,
     mochis::{
-        Approve, Changed, Config, Configure, Create, Draft, Ensure, Entrust, Get, GetBrain, GetConfig, GetPicture, Grant, Limits,
-        NewSession, Open, Origin, Profile, PutOnDesk, PutPicture, Reset, Root, Save, SaveBrain, Selection, Session, SetAvatar,
-        SetGrants, SetLimits, SetRoot, Standing, Tell, Who,
+        Approve, Changed, Config, Configure, Create, Draft, Ensure, Entrust, Get, GetBrain, GetConfig, GetPicture,
+        Grant, Limits, NewSession, Open, Origin, Profile, PutOnDesk, PutPicture, Reset, Root, Save, SaveBrain,
+        Selection, Session, SetAvatar, SetGrants, SetLimits, SetRoot, Standing, Tell, Who,
     },
     notebooks::{self as notebook, Note},
     residents,

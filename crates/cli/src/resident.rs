@@ -3,10 +3,14 @@
 use crate::{
     ask,
     boite::{Boite, Said, word},
+    threads::named_project,
 };
 use anyhow::{Context, Result, bail};
 use api::{
+    Empty, ThreadId,
     mochis::{Get, GetParams, Watch, WatchState},
+    moves::{Move, MoveParams},
+    projects,
     questions::Question,
     residents::{Act, ActParams, Action, Answer, AnswerParams, List, ListParams, Read, ReadParams, Row, View},
     threads::ThreadParams,
@@ -102,6 +106,22 @@ pub async fn rename(boite: &Boite) -> Result<Said> {
     act(boite, Action::Rename, "renamed", |asked| asked.title = Some(title)).await
 }
 
+/// A conversation goes on in another project: for the owner, or for the mochi that leads it.
+pub async fn go(boite: &Boite, project: &str, target: ThreadId) -> Result<Said> {
+    let Some(thread_id) = boite.agent else {
+        let projects = boite.call::<projects::List>(Empty {}).await?;
+        let project_id = named_project(&projects, project)?;
+        let asked = MoveParams { thread_id: target, project_id, stop_background: None };
+        let moved = boite.call::<Move>(asked).await?.read()?;
+        let lines = [format!("moved: {target}"), format!("project: {project}"), format!("cwd: {}", moved.cwd)];
+        return Said::new(lines, &moved);
+    };
+    let on = ReadParams { thread_id, target, machine: None };
+    let asked = ActParams { on, action: Action::Move, title: None, project: Some(project.into()), recovery: None };
+    let acted = boite.call::<Act>(asked).await?;
+    Said::new([line(&acted.thread)], &acted)
+}
+
 pub async fn archive(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
     act(&boite, Action::Archive, "archived", |_| {}).await
@@ -120,8 +140,13 @@ pub async fn recover(boite: Boite) -> Result<Said> {
         other => bail!("recover takes check, worktree or folder <project>, not {other}"),
     };
     let project = if recovery == FolderAction::Folder { Some(boite.rest(2, "a project")?) } else { None };
-    let more = |asked: &mut ActParams| (asked.recovery, asked.project) = (Some(recovery), project);
-    act(&boite, Action::Recover, "recovered", more).await
+    let asked = ActParams { on: on(&boite)?, action: Action::Recover, title: None, project, recovery: Some(recovery) };
+    let acted = boite.call::<Act>(asked).await?;
+    let said = match &acted.thread.folder_gone {
+        Some(gone) => format!("folder still gone: {gone}"),
+        None => "recovered".into(),
+    };
+    Said::new([said, line(&acted.thread)], &acted)
 }
 
 pub async fn answer(boite: Boite) -> Result<Said> {

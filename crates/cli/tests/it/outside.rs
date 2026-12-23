@@ -112,3 +112,50 @@ async fn a_conversation_is_listed_and_brought_in_once() {
     assert_eq!(wrong.message, format!("transcript cwd: expected {cwd}"));
     core.stop().await;
 }
+
+#[tokio::test]
+async fn what_claude_code_sends_first_is_read_in_its_file() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let cwd = folder.path().join("project").to_string_lossy().into_owned();
+    let project = core.ask::<projects::Add>(json!({ "path": cwd })).await.id;
+    let account = core.ask::<accounts::Add>(json!({ "providerId": "claude", "label": "mine" })).await;
+    let name = cwd.replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
+    let home = std::path::PathBuf::from(account.isolation_dir.unwrap());
+    let file = home.join("projects").join(name).join("c-1.jsonl");
+    let mut lines = claude(&cwd);
+    write(&file, &lines);
+    let asked = json!({ "projectId": project, "accountId": account.id, "sessionId": "c-1" });
+    let thread = core.ask::<Run>(asked).await.read().unwrap().id;
+    let shape = async || core.ask::<threads::GetShape>(json!({ "threadId": thread })).await;
+    assert_eq!(shape().await.status, threads::ShapeStatus::Unrecorded, "an older one says nothing of it");
+
+    let sent = |hash: &str, system: &str, tools: Value| {
+        let shape = json!({ "system": [{ "type": "text", "text": system }], "tools": tools });
+        json!({ "type": "api-request-shape", "shapeHash": hash, "version": "2.1.300", "shape": shape })
+    };
+    let request = |hash: &str, effort: &str| {
+        let thinking = json!({ "type": "enabled", "budget_tokens": 2048 });
+        let params = json!({ "model": "claude-test-1", "max_tokens": 64000, "thinking": thinking, "output_config": { "effort": effort } });
+        json!({ "type": "api-request", "timestamp": "2026-10-15T08:02:00.000Z", "shapeHash": hash, "params": params })
+    };
+    let tools = json!([{ "name": "Small", "description": "a" }, { "name": "Large", "description": "b".repeat(500) }]);
+    let too_long = json!({ "type": "api-request", "params": { "model": "never", "pad": "y".repeat(9 << 20) } });
+    lines.extend([sent("old", "Old prompt", json!([])), request("old", "low"), request("new", "high")]);
+    lines.extend([sent("new", &"z".repeat(40_000), tools), too_long]);
+    write(&file, &lines);
+    let read = shape().await;
+    let about = (read.status, read.model.as_deref(), read.effort.as_deref(), read.thinking.as_deref());
+    let ready = threads::ShapeStatus::Ready;
+    assert_eq!(about, (ready, Some("claude-test-1"), Some("high"), Some("enabled 2048")));
+    let block = &read.system[0];
+    assert_eq!((block.chars, block.text.len(), block.truncated), (40_000, 32_000, true));
+    assert_eq!(read.tools.iter().map(|tool| &*tool.name).collect::<Vec<_>>(), ["Large", "Small"]);
+
+    fs::remove_file(&file).unwrap();
+    assert_eq!(shape().await.status, threads::ShapeStatus::NoTranscript);
+    let echo = core.thread(&folder).await.id;
+    let refused = core.refused::<threads::GetShape>(json!({ "threadId": echo })).await;
+    assert_eq!(refused.data.unwrap()["field"], "providerId");
+    core.stop().await;
+}

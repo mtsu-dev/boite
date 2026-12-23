@@ -94,12 +94,12 @@ fn counted(old: &str, new: &str) -> Option<(u32, u32)> {
 pub fn changes(app: &'static App, thread: ThreadId, cwd: &Path) -> Result<Changed> {
     let mut changes = vec![];
     for (path, edits) in edits(app, thread, cwd)? {
-        let AgentDiff { diff, .. } = compared(cwd, &path, &edits)?;
+        let AgentDiff { diff, partial } = compared(cwd, &path, &edits)?;
         if diff.old_text == diff.new_text && !diff.binary {
             continue;
         }
         let [old, new] = [&diff.old_text, &diff.new_text].map(|text| text.as_deref().unwrap_or_default());
-        let counts = if diff.binary || diff.truncated { None } else { counted(old, new) };
+        let counts = if diff.binary || diff.truncated || partial { None } else { counted(old, new) };
         changes.push(GitChange {
             path,
             status: diff.status,

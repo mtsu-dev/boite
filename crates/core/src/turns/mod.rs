@@ -167,6 +167,7 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
     if thread.council_id.is_some() {
         refuse!("a council's salon runs no agent; post to it through council.post");
     }
+    mochis::check_route(db, thread)?;
     if seen.is_some_and(|seen| seen != thread.selection_version) {
         refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
     }

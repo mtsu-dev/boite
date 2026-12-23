@@ -4,6 +4,7 @@
 mod about;
 mod answers;
 mod assets;
+mod proxies;
 mod reach;
 mod relay;
 mod socket;
@@ -284,7 +285,7 @@ impl Server {
             }
             (&Method::POST, group::ASK | group::JOIN) => self.machine(request, from).await,
             (&Method::GET, mcp::signin::ROUTE) => mcp::signin::come_back(self.app, request.uri()).await,
-            (_, path) if path.starts_with(mochis::remote::ROUTE) => mochis::remote::answer(self.app, request).await,
+            (_, path) if path.starts_with(mochis::remote::ROUTE) => self.outsider(request, from).await,
             (_, path) if mcp::door::is_here(path) => self.mcp(request, from).await,
             (&Method::GET, path) if path.starts_with(tickets::ROUTE) => {
                 let headers = request.headers();
@@ -327,6 +328,21 @@ impl Server {
             knock.refused().await;
         }
         refusal
+    }
+
+    /// An agent outside Boite speaks to a mochi. It may come through a proxy of the owner.
+    async fn outsider(&'static self, request: Request<Incoming>, from: IpAddr) -> Response<Body> {
+        let headers = request.headers();
+        let Some(from) = proxies::behind(self.app, headers, from).or_else(|| self.origin(headers, from)) else {
+            return mochis::remote::answer(self.app, request).await;
+        };
+        let Some(knock) = self.strangers.knock(from) else { return too_many() };
+        let answer = mochis::remote::answer(self.app, request).await;
+        let wrong = [StatusCode::UNAUTHORIZED, StatusCode::NOT_FOUND, StatusCode::METHOD_NOT_ALLOWED];
+        if wrong.contains(&answer.status()) {
+            knock.refused().await;
+        }
+        answer
     }
 
     /// An agent of this machine speaks to its MCP servers.

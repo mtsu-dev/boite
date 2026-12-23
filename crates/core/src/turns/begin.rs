@@ -10,7 +10,7 @@ use crate::{
     attachments::for_agent,
     background, checkpoints, drafts,
     error::{Result, log},
-    guide, messages, mochis, moves,
+    guide, memory, messages, mochis, moves,
     providers::updates,
     secrets::pastes,
     store::Tx,
@@ -129,6 +129,6 @@ pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     let (said, attachments) = messages::prompt(tx, turn.id)?;
     // A command of the agent has to come first.
     let guide = if said.starts_with('/') { String::new() } else { guide::before_prompt(tx, turn)? };
-    let text = guide + &mochis::before_prompt(tx, turn)? + &said;
+    let text = guide + &mochis::before_prompt(tx, turn)? + &memory::before_prompt(tx, turn.thread_id)? + &said;
     Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx.app, tx, attachments)?, added: None }))
 }

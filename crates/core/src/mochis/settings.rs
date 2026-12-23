@@ -5,7 +5,7 @@
 //! mochi before its card is drawn, so that nobody is asked for what cannot be.
 
 use super::{
-    Mochi, all, alone, builtin, meant, profile, route_named, routines, schedule,
+    Mochi, all, allowed, alone, builtin, meant, profile, route_named, routines, schedule,
     words::{start, text},
 };
 use crate::{
@@ -132,7 +132,7 @@ impl State {
     /// On another model. That its person applies the card is that they allow it.
     fn on(mut self, tx: &Tx, route: Selection) -> Result<Self> {
         let name = named(&route);
-        if !profile::is_granted(tx, self.mochi.profile.id, &route)? {
+        if !allowed::is_granted(tx, self.mochi.profile.id, route.account_id)? {
             refuse!("model: {name} runs on an account the owner has not granted {}", self.mochi.name());
         }
         let Some(mut config) = self.mochi.config.clone() else {
@@ -140,7 +140,7 @@ impl State {
             self.mochi.profile.own = profile::checked(tx, own, Some(&self.mochi))?;
             return Ok(self);
         };
-        if !profile::allows(tx, &self.mochi, &config, &route)? {
+        if !allowed::allows(tx, &self.mochi, &config, &route)? {
             let is_free = |id: &String| config.allowed_routes.iter().all(|known| known.id != *id);
             let ids = std::iter::once(name.clone()).chain((2..).map(|n| format!("{name}-{n}")));
             let id = ids.into_iter().find(is_free).unwrap_or_default();

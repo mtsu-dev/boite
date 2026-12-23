@@ -5,7 +5,7 @@
 //! and wait again if it could not.
 
 use super::{
-    Household, Mochi, desk,
+    Household, Mochi, allowed, desk,
     facts::{self, Asked, SETTLED, Waiting},
     household, remote, routines, schedule, session, told,
     words::{fitting, list, start},
@@ -75,6 +75,7 @@ fn hold(tx: &mut Tx, mochi: &Mochi) -> Result<Option<Hold>> {
         || thread.archived
         || threads::is_busy(tx, thread.id)?
         || thread.retry.is_some()
+        || !allowed::may_go_on(tx, &thread)?
     {
         return Ok(Some(Hold::Event));
     }

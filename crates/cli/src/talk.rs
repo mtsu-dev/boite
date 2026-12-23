@@ -131,7 +131,13 @@ pub async fn model(boite: Boite) -> Result<Said> {
 }
 
 pub async fn go(boite: Boite) -> Result<Said> {
-    let Some(own) = boite.agent else { bail!("thread move is for an agent: the owner moves a thread in the app") };
+    let words = &boite.args.words;
+    // The one it names last, for the owner and for a mochi that leads it.
+    let other = words.last().filter(|_| words.len() > 1).and_then(|word| word.parse::<ThreadId>().ok());
+    if let Some(other) = other.filter(|other| boite.agent != Some(*other)) {
+        return resident::go(&boite, &words[..words.len() - 1].join(" "), other).await;
+    }
+    let Some(own) = boite.agent else { bail!("thread move takes a project, then a thread id") };
     let moved =
         boite.call::<AgentMove>(AgentMoveParams { thread_id: own, project: boite.rest(0, "a project")? }).await?;
     let place = format!("{} ({})", moved.project, moved.project_path);

@@ -3,10 +3,12 @@
 mod background;
 mod opened;
 mod row;
+mod shape;
 
 pub use background::*;
 pub use opened::*;
 pub use row::*;
+pub use shape::*;
 
 use crate::{
     AccountId,
@@ -65,6 +67,8 @@ methods! {
     /// Names it again after its first prompt.
     Retitle = "threads.retitle" (ThreadParams) -> Json<Thread>, DEVICE;
     Stats = "threads.stats" (ThreadParams) -> StatsAnswer, DEVICE;
+    /// What its agent sends before the conversation itself.
+    GetShape = "threads.agentShape" (ThreadParams) -> AgentShape, OWNER;
     /// A conversation and its first prompt, for a command line that knows a project and little else.
     CreateFromPrompt = "threads.createFromPrompt" (FromPromptParams) -> FromPrompt, OWNER;
     Subscribe = "threads.subscribe" (ThreadParams) -> Done, DEVICE;

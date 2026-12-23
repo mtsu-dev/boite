@@ -1,7 +1,7 @@
 //! What an agent has running, the memory it is held to, and the sleep it holds back.
 
 use crate::{
-    Audience, Empty, OWNER, ThreadId, Time,
+    Audience, DEVICE, Empty, MessageId, OWNER, ThreadId, Time,
     call::{events, methods},
     none,
     resources::{MemoryState, ProcessRecord},
@@ -21,6 +21,7 @@ events! {
     Started = "process.started", |record| Audience::Watchers(record.0.thread_id), OWNER;
     Exited = "process.exited", |record| Audience::Watchers(record.0.thread_id), OWNER;
     MemoryEvent = "resources.memory", |_| Audience::Everyone, OWNER;
+    Noted = "thread.memory", |event| event.0.thread_id.map_or(Audience::Everyone, Audience::Watchers), DEVICE;
 }
 
 /// How many processes of a conversation are known, the oldest forgotten first.
@@ -70,9 +71,23 @@ pub struct MemoryEvent {
     pub bytes: Option<u64>,
     pub state: MemoryState,
     pub at: Time,
+    #[serde(default, skip_serializing_if = "none")]
+    pub anchor: Option<Anchor>,
     #[serde(flatten)]
     pub what: MemoryNews,
 }
+
+/// Where the answer of a conversation stood when it lost something: after so many parts of this message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Anchor {
+    pub message_id: MessageId,
+    pub part_index: usize,
+}
+
+/// A line that a conversation keeps of it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Noted(pub MemoryEvent);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", rename_all_fields = "camelCase")]

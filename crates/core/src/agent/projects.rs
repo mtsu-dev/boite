@@ -58,12 +58,11 @@ fn caller(db: &Db, id: ThreadId, what: &str) -> Result<(Thread, Option<Mochi>)> 
 /// A mochi works in every project that is there, but for the drafts of its person.
 fn refuse_closed(mochi: Option<&Mochi>, project: &Project) -> Result<()> {
     match mochi {
-        Some(mochi) if project.archived == Some(true) || project.kind == Some(ProjectKind::Drafts) => refuse!(
-            "{} is unavailable to {}, which works in the active projects outside drafts",
-            project.name,
-            mochi.name()
-        ),
-        _ => Ok(()),
+        Some(_) => match mochis::closed(project) {
+            Some(why) => refuse!("{why}"),
+            None => Ok(()),
+        },
+        None => Ok(()),
     }
 }
 
@@ -93,7 +92,13 @@ pub async fn add(ctx: Ctx, asked: AddProjectParams) -> Result<AddedProject> {
         // What is there already is told whatever this agent may do, and stays as it is.
         let found = ctx.app.read(|view| {
             let (thread, mochi) = caller(view, thread_id, "add projects")?;
-            let Some(project) = projects::at(view, &folder)? else { return Ok(None) };
+            let Some(project) = projects::at(view, &folder)? else {
+                // The folder of the drafts is there before it is a project.
+                if mochi.is_some() && projects::kind(&folder) == Some(ProjectKind::Drafts) {
+                    refuse!("{folder} is the Drafts folder: a mochi starts no thread there");
+                }
+                return Ok(None);
+            };
             refuse_closed(mochi.as_ref(), &project)?;
             Ok(Some(AddedProject { project: known(view, &thread, project)?, added: false }))
         })?;

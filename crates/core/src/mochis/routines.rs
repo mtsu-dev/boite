@@ -105,9 +105,14 @@ pub fn save(tx: &mut Tx, asked: SaveParams) -> Result<Routine> {
         "checkSeen",
         "quietRun",
     ];
+    if of_agent && before.is_none() && asked.value.get("builtin").is_some_and(|builtin| !builtin.is_null()) {
+        refuse!(
+            "builtin: only the owner adds the morning brief; ask for it with boite settings mochi request morningBrief <HH:mm> --why <reason>"
+        );
+    }
     for (name, value) in asked.value {
         // An agent sends back what it was shown; how the routine went is not for it to say.
-        if !state.contains(&name.as_str()) || (name == "builtin" && before.is_none() && !of_agent) {
+        if !state.contains(&name.as_str()) || (name == "builtin" && before.is_none()) {
             fields[name] = value;
         }
     }
@@ -150,7 +155,10 @@ fn refuse_agent(tx: &Tx, mochi: &Mochi, before: Option<&Routine>, routine: &Rout
         );
     }
     if before.is_some_and(|before| before.builtin.is_some() && before.enabled != routine.enabled) {
-        refuse!("routine: the morning brief is the user's; ask them to turn it on or off");
+        let (on, to) = if routine.enabled { ("on", "<HH:mm>") } else { ("off", "off") };
+        refuse!(
+            "routine: the user turns the morning brief {on}; ask with boite settings mochi request morningBrief {to} --why <reason>"
+        );
     }
     Ok(())
 }
@@ -246,7 +254,9 @@ pub fn remove(tx: &mut Tx, asked: RoutineParams) -> Result<Removed> {
             refuse!("routine: an agent removes only its own routines");
         }
         if routine.builtin.is_some() {
-            refuse!("routine: the morning brief is the user's; ask them to turn it off");
+            refuse!(
+                "routine: the morning brief is the user's; ask to turn it off with boite settings mochi request morningBrief off --why <reason>"
+            );
         }
     }
     forget(tx, &routine)?;
