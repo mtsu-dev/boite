@@ -128,6 +128,8 @@ impl Core {
             .env("BOITE_KEEP_AWAKE", "0")
             // Nor worth an address that others reach.
             .env("BOITE_TAILNET", "0")
+            // How much of the disk is free here says nothing.
+            .env("BOITE_SPARE_DISK", "0")
             .envs(env)
             .stdout(Stdio::piped())
             .kill_on_drop(true)

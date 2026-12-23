@@ -16,7 +16,7 @@ mod selection;
 mod shelf;
 mod update;
 
-pub use away::{archive, erase_incognito, forget, take_over as take_over_deleted, tidy};
+pub use away::{archive, erase_incognito, forget, take_over, take_over_deleted, tidy};
 pub use branch::{forget as forget_rewound, fork_aside};
 pub use from_prompt::project;
 pub use left::missed_since;

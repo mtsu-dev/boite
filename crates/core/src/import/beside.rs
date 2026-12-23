@@ -152,7 +152,7 @@ impl Old {
             requests: self.beside(format!("a request of {id}"), REQUESTS, (id, Time::now() - turns::REPEATED))?,
             activity: self.kept("activity", id)?,
             config: self.kept("delegation", id)?,
-            given: self.beside(format!("the task of {id}"), GIVEN, [id])?.pop(),
+            given: self.given(id)?,
             away: self.beside(format!("a subagent of {id} on another machine"), AWAY, [id])?,
             parent: self.kept("remote-parent", id)?,
             letters,
@@ -161,6 +161,11 @@ impl Old {
             posts: self.beside(format!("a word of a council of {id}"), POSTS, [id])?,
             apps: self.panel_apps(id)?,
         })
+    }
+
+    /// What a child was asked.
+    pub(super) fn given(&self, id: ThreadId) -> Result<Option<team::Given>> {
+        Ok(self.beside(format!("the task of {id}"), GIVEN, [id])?.pop())
     }
 
     /// What is being written in a conversation, or for one that does not exist yet. It changes without the conversation.

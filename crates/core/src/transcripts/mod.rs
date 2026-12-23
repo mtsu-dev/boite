@@ -194,6 +194,10 @@ fn on_disk(app: &'static App) -> Result<HashMap<Owned, Vec<Seen>>> {
 fn plan(app: &'static App, policy: &TranscriptPolicy) -> Result<Plan> {
     let mut disk = on_disk(app)?;
     let bytes = disk.values().map(weight).sum();
+    // Which files a conversation goes on from is known once all of them are here.
+    if !app.coming.is_empty() {
+        return Ok(Plan { old: vec![], unlinked: HashMap::new(), bytes });
+    }
     let (open, gone, mut own, named) = app.read(|view| {
         let gone =
             view.all("SELECT data, at FROM trash", [], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Time>(1)?)))?;

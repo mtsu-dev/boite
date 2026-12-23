@@ -109,7 +109,7 @@ impl Updates {
 }
 
 /// What only the tests may set.
-fn debug(name: &str) -> Option<String> {
+pub fn debug(name: &str) -> Option<String> {
     cfg!(debug_assertions).then(|| env::var(name).ok()).flatten()
 }
 

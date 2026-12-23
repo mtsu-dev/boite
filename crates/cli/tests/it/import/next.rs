@@ -33,6 +33,9 @@ impl Before {
             .db
             .execute_batch(
                 "CREATE TABLE events (id INTEGER PRIMARY KEY, thread_id, ts, type, version, payload);
+                 ALTER TABLE thread_deletions ADD COLUMN root_id;
+                 ALTER TABLE thread_deletions ADD COLUMN deleted_at;
+                 ALTER TABLE thread_deletions ADD COLUMN archived;
                  CREATE INDEX messages_by_thread ON messages (thread_id);
                  CREATE INDEX messages_user_time ON messages (thread_id, created_at DESC) WHERE role = 'user';",
             )
@@ -67,7 +70,7 @@ impl Before {
 }
 
 /// What a core says that does not start.
-async fn refused(folder: &Folder) -> String {
+pub(super) async fn refused(folder: &Folder) -> String {
     let mut command = Command::new(env!("CARGO_BIN_EXE_boite"));
     command.args(["core", "--port", "0"]).env("BOITE_DATA_DIR", folder.data()).env("BOITE_TAILNET", "0");
     command.env("HOME", folder.path()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
@@ -77,7 +80,7 @@ async fn refused(folder: &Folder) -> String {
 }
 
 /// How many conversations are on the list without their words.
-fn to_come(folder: &Folder) -> i64 {
+pub(super) fn to_come(folder: &Folder) -> i64 {
     let sql = "SELECT count(*) FROM documents WHERE id LIKE 'imported:thr%' AND data = '0'";
     folder.journal().query_row(sql, [], |row| row.get(0)).unwrap()
 }
@@ -88,13 +91,13 @@ pub(super) async fn all_here(folder: &Folder) {
     soon("all of it comes in", async || done()).await;
 }
 
-async fn turns(core: &Core, thread_id: ThreadId) -> Vec<Turn> {
+pub(super) async fn turns(core: &Core, thread_id: ThreadId) -> Vec<Turn> {
     let whole = core.ask::<AsItIs<threads::Get>>(json!({ "threadId": thread_id })).await;
     serde_json::from_value(whole["turns"].clone()).unwrap()
 }
 
 /// The prompts of a conversation, once `is_so` of its turns.
-async fn until(core: &Core, thread: ThreadId, what: &str, is_so: impl Fn(&[Turn]) -> bool) -> Vec<Turn> {
+pub(super) async fn until(core: &Core, thread: ThreadId, what: &str, is_so: impl Fn(&[Turn]) -> bool) -> Vec<Turn> {
     soon(what, async || is_so(&turns(core, thread).await)).await;
     turns(core, thread).await
 }
@@ -230,7 +233,7 @@ async fn the_machine_is_the_one_that_it_was() {
 }
 
 /// Fills a folder with long conversations: the last is the last to come in.
-fn long(before: &Before, count: i64, words: i64) -> Vec<ThreadId> {
+pub(super) fn long(before: &Before, count: i64, words: i64) -> Vec<ThreadId> {
     before.db.execute_batch("BEGIN").unwrap();
     let threads = (0..count).map(|at| {
         let thread = before.thread(at + 1, 1_000_000 - at);
@@ -245,7 +248,7 @@ fn long(before: &Before, count: i64, words: i64) -> Vec<ThreadId> {
 }
 
 /// Whether a conversation has each of its messages once, in their order.
-async fn is_whole(core: &Core, thread: ThreadId, at: usize, words: usize) {
+pub(super) async fn is_whole(core: &Core, thread: ThreadId, at: usize, words: usize) {
     let said = core.messages(thread).await;
     let said = said.iter().map(|message| words_of(&message.parts)).collect::<Vec<_>>();
     let heads = said.iter().map(|said| said.split(" x").next().unwrap().to_string()).collect::<Vec<_>>();
@@ -287,7 +290,7 @@ async fn a_start_that_is_cut_goes_on_with_what_is_left() {
 #[tokio::test]
 async fn a_full_disk_makes_the_words_wait() {
     let folder = Folder::new();
-    let free = || host::room(folder.path()).unwrap();
+    let free = || host::room(folder.path()).unwrap().0;
     if free() > 1 << 30 {
         return;
     }
