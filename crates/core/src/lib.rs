@@ -97,7 +97,7 @@ mod usage;
 mod veil;
 mod waits;
 mod wakes;
-mod web;
+pub mod web;
 mod whips;
 mod windows;
 mod words;
@@ -119,7 +119,7 @@ use prices::Prices;
 use providers::Providers;
 use router::{Caller, Routes};
 use server::Reach;
-use settings::experiments::Desktop;
+use settings::{apps::Apps, experiments::Desktop};
 use shared::{Shared, Turnstile};
 use std::{
     collections::{HashMap, HashSet},
@@ -166,6 +166,7 @@ pub struct App {
     limits: limits::Asking,
     pools: Shared<String, Pools>,
     desktop: Mutex<Desktop>,
+    apps: Mutex<Apps>,
     sessions: Mutex<Sessions>,
     tickets: Mutex<Tickets>,
     designs: designs::Designs,
@@ -251,6 +252,7 @@ impl App {
             wake: Wake::default(),
             logins: Mutex::default(),
             desktop: Mutex::default(),
+            apps: Mutex::default(),
             sessions: Mutex::default(),
             tickets: Mutex::default(),
             hooks: hooks::Ledger::default(),

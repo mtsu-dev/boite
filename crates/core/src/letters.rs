@@ -81,6 +81,7 @@ pub fn new(db: &Tx, id: String, origin: Origin, from: &Thread, to: &Thread, text
         status: LetterStatus::Queued,
         error: None,
         answered: None,
+        contact: None,
     }
 }
 

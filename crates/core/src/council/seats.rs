@@ -235,6 +235,7 @@ mod tests {
             efforts: efforts.split_whitespace().map(String::from).collect(),
             default_effort: None,
             speeds: vec![],
+            media: vec![],
             current: false,
         }
     }

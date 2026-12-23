@@ -144,6 +144,9 @@ pub struct Removed {
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Stopped {
     pub stopped: bool,
+    /// How many stops another machine was not told of yet.
+    #[serde(default, skip_serializing_if = "none")]
+    pub pending: Option<u32>,
 }
 
 /// Whether something was still waiting.

@@ -248,6 +248,10 @@ pub struct FromPromptParams {
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub speed: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub worktree: Option<bool>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub context: Option<Asked>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

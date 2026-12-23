@@ -64,6 +64,7 @@ fn catalog(view: &View, parent: &Thread) -> Result<Models> {
                 efforts: efforts.into_iter().map(|level| level.id).collect(),
                 default_effort,
                 speeds: model.speeds,
+                media: vec![],
                 current,
             });
         }
@@ -313,6 +314,7 @@ mod tests {
             efforts: vec![],
             default_effort: None,
             speeds: vec![],
+            media: vec![],
             current: false,
         };
         let choices = vec![

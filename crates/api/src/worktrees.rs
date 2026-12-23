@@ -43,6 +43,9 @@ pub struct Start {
     /// The branch it was taken from when the remote did not answer.
     #[serde(default, skip_serializing_if = "none")]
     pub fallback: Option<String>,
+    /// That branch had commits which the remote does not.
+    #[serde(default, skip_serializing_if = "none")]
+    pub diverged: Option<bool>,
 }
 
 /// The core removed the worktree of a conversation that is over.

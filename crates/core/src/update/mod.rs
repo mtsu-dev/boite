@@ -30,7 +30,7 @@ use api::{
     Refresh, Time,
     policy::{Rule, UpdateRule},
     update::{
-        Cancel, Changed, Channel, Everything, EverythingParams, Follow, FollowParams, Get, GetApp, Install,
+        AppStatus, Cancel, Changed, Channel, Everything, EverythingParams, Follow, FollowParams, Get, GetApp, Install,
         InstallParams, MoveInstall, Moved, NotStarted, PendingMove, Report, Started, Status,
     },
 };
@@ -100,6 +100,11 @@ impl Updates {
     /// Whether this core is about to end, so that nothing starts any more.
     pub fn is_near(&self) -> bool {
         matches!(*self.state.borrow(), State::Installing(_))
+    }
+
+    /// What the desktop app said last of its own updates.
+    pub fn of_app(&self) -> Option<AppStatus> {
+        self.window.status()
     }
 
     /// Whether there is anything to look for: somebody else looks after the others.
@@ -244,7 +249,7 @@ async fn everything(Ctx { app, .. }: Ctx, params: EverythingParams) -> Result<St
     })
 }
 
-fn status(app: &App) -> Status {
+pub fn status(app: &App) -> Status {
     let updates = &app.update;
     let (state, chosen) = (updates.state.borrow().clone(), updates.chosen.lock().clone());
     let release = state.release();

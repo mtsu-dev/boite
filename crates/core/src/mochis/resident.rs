@@ -31,11 +31,12 @@ use serde_json::json;
 
 pub fn view(view: &View, asked: ThreadParams) -> Result<Viewed> {
     let Some(Mochi { profile, .. }) = of_thread(view, pass::reader(view, asked.thread_id)?)? else {
-        return Ok(Viewed { agent_id: None, name: None, projects: vec![] });
+        return Ok(Viewed { agent_id: None, name: None, projects: vec![], started: None });
     };
-    let ward = |project: Project| Ward { id: project.id, name: project.name, path: project.path };
+    let ward =
+        |project: Project| Ward { id: project.id.to_string(), name: project.name, path: project.path, machine: None };
     let projects = projects(view)?.into_iter().map(ward).collect();
-    Ok(Viewed { agent_id: Some(profile.id), name: Some(profile.own.name), projects })
+    Ok(Viewed { agent_id: Some(profile.id), name: Some(profile.own.name), projects, started: None })
 }
 
 pub fn list(view: &View, asked: ListParams) -> Result<Vec<Row>> {
@@ -102,6 +103,7 @@ fn row(db: &Db, thread: &Thread) -> Result<Row> {
         updated_at: thread.updated_at,
         last_completed_at: talk::last_completed(db, thread.id)?,
         folder_gone: thread.folder_gone.as_ref().map(|gone| gone.path.clone()),
+        machine: None,
     })
 }
 

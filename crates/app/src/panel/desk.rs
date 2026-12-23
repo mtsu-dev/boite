@@ -204,7 +204,11 @@ fn stands(state: WatchState) -> State {
 /// A conversation on its desk, with what it asks: an answer here is one there.
 fn one(rows: &mut Rows, view: &View, here: &Here, watch: &Watch) {
     let words = view.set.words;
-    let project = watch.project_id.and_then(|id| view.store.project(id)).map(|project| project.name.clone());
+    let project = watch
+        .project_id
+        .as_ref()
+        .and_then(|id| view.store.project(id.parse().ok()?))
+        .map(|project| project.name.clone());
     let (mark, origin) = why(watch.origin);
     let state = stands(watch.state);
     let silent = watch.stalled_since.map(|since| words.fill(SILENT, words.ago(since)));

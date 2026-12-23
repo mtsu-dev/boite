@@ -16,7 +16,10 @@ use api::{
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
 use serde::de::{DeserializeOwned, Error as _};
-use serde_json::value::{RawValue, to_raw_value};
+use serde_json::{
+    Value,
+    value::{RawValue, to_raw_value},
+};
 use std::{
     collections::HashMap,
     sync::{
@@ -25,6 +28,7 @@ use std::{
     },
 };
 use tokio::{
+    io::{AsyncRead, AsyncWrite},
     net::TcpStream,
     sync::{mpsc, oneshot},
 };
@@ -93,6 +97,15 @@ impl Client {
             .with_context(|| format!("{url} is not an http address"))?;
         let stream = TcpStream::connect(host).await.with_context(|| format!("no core answers at {url}"))?;
         stream.set_nodelay(true)?;
+        Self::over(stream, url, hello).await
+    }
+
+    /// The same on a way that is already open, such as an encrypted one.
+    pub async fn over<S>(stream: S, url: &str, hello: &Hello) -> Result<(Self, Welcome, Events)>
+    where
+        S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    {
+        let host = url.trim_end_matches('/').split_once("://").map_or(url, |(_, host)| host);
         let options = Options::default().with_limits(LARGEST, LARGEST).without_compression();
         let socket = WebSocket::handshake(format!("ws://{host}/rpc").parse()?, stream, options).await?;
 
@@ -133,6 +146,15 @@ impl Client {
         read::<M>(error.map_or(Ok(result.unwrap_or_default()), Err))
     }
 
+    /// The same by the name of a method, for a caller that reads only a part of the answer.
+    pub async fn raw(&self, method: &str, params: &Value) -> Result<Value, Problem> {
+        let (answer, answered) = oneshot::channel();
+        self.send(method, to_raw_value(params), Asker::Call(answer))?;
+        let Incoming { result, error, .. } = answered.await.map_err(|_| gone())?;
+        let answer = error.map_or(Ok(result.unwrap_or_default()), Err)?;
+        serde_json::from_str(answer.get()).map_err(|error| strange(method, &error))
+    }
+
     /// Asks without waiting: the answer comes among the events, after what it already tells and before what it does
     /// not. A client that keeps a copy of a conversation needs that order.
     pub fn post<M: Method>(&self, params: &M::Params) -> Result<u64, Problem> {
@@ -168,7 +190,7 @@ impl Waiting {
     fn receive(&self, frame: Incoming, tell: &mpsc::UnboundedSender<Told>) {
         if let Some(name) = frame.method {
             let _ = tell.send(Told { name, answers: None, payload: Ok(frame.params.unwrap_or_default()) });
-        } else if let Some(id) = frame.id.as_ref().and_then(serde_json::Value::as_u64)
+        } else if let Some(id) = frame.id.as_ref().and_then(Value::as_u64)
             && let Some(asker) = self.calls.lock().as_mut().and_then(|calls| calls.remove(&id))
         {
             match asker {

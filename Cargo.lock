@@ -577,6 +577,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "image",
+ "jiff",
  "ring",
  "rusqlite",
  "serde",

@@ -33,6 +33,16 @@ pub struct Letter {
     /// The question it answered, instead of being read as a message.
     #[serde(default, skip_serializing_if = "none")]
     pub answered: Option<String>,
+    /// The contact whose core it came from, by the name it has here.
+    #[serde(default, skip_serializing_if = "none")]
+    pub contact: Option<FromContact>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FromContact {
+    pub core_id: String,
+    pub name: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,12 +55,22 @@ pub enum Origin {
     Result,
     /// What a child waits for.
     Question,
+    /// The mochi the project is entrusted to wrote it.
+    Resident,
+    /// What a contact answered to a request of this conversation.
+    Contact,
+    /// A person wrote it, at the core of a contact: never the owner of this one.
+    ContactHuman,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LetterStatus {
     Queued,
+    /// The core of its reader has it.
+    Received,
+    /// It was sent, and nobody said that it arrived.
+    Uncertain,
     /// Its reader has it.
     Delivered,
     /// It no longer means anything.

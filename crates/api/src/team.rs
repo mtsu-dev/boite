@@ -17,6 +17,7 @@ use crate::{
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// The profile of a child that runs on what its parent does.
 pub const CONVERSATION: &str = "conversation";
@@ -76,7 +77,7 @@ pub struct Team {
     pub settlement: Settlement,
     pub config: Config,
     pub agents: Vec<Child>,
-    pub native_agents: Vec<()>,
+    pub native_agents: Vec<Value>,
     /// The latest letters, oldest first.
     pub messages: Vec<Letter>,
     pub turns_used: u32,
@@ -195,6 +196,9 @@ pub struct ModelChoice {
     pub default_effort: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub speeds: Vec<Choice>,
+    /// What it reads beside text and pictures: `audio`, `video`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<String>,
     /// The one of the conversation that asks.
     pub current: bool,
 }
@@ -227,6 +231,9 @@ pub struct MemberParams {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct StoppedTeam {
     pub stopped: u32,
+    /// How many stops another machine was not told of yet.
+    #[serde(default, skip_serializing_if = "none")]
+    pub pending: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

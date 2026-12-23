@@ -28,7 +28,7 @@ pub use notify::{away, forward, subscribed};
 pub use readers::may_read;
 pub use roster::{Member, Roster};
 pub use tickets::enter;
-pub use visits::{call, visit};
+pub use visits::{answered, call, visit};
 
 use crate::{
     App, Caller, devices,

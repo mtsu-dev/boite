@@ -123,7 +123,9 @@ pub struct Talk {
 pub struct Seen {
     #[serde(flatten)]
     pub letter: Letter,
-    pub relation: Relation,
+    /// None where another machine said it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub relation: Option<Relation>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +139,8 @@ pub enum Relation {
     Child,
     Project,
     OtherProject,
+    /// The mochi the project is entrusted to.
+    Resident,
     /// It is at another machine of the group.
     Machine,
 }

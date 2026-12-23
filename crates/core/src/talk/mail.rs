@@ -222,6 +222,8 @@ pub async fn receive(app: &'static App, from: Member, letter: Letter) -> Result<
             status: LetterStatus::Queued,
             error: None,
             answered: None,
+            // Only this core says which contact it comes from.
+            contact: None,
             ..letter
         };
         post(tx, kept.clone())?;
@@ -239,7 +241,8 @@ pub async fn stands(app: &'static App, from: Member, Sent { id, from_thread_id }
 
 fn receipt(app: &App, letter: Letter) -> Receipt {
     let status = match letter.status {
-        LetterStatus::Queued => State::Received,
+        LetterStatus::Queued | LetterStatus::Received => State::Received,
+        LetterStatus::Uncertain => State::Uncertain,
         LetterStatus::Delivered => State::Delivered,
         LetterStatus::Expired => State::Expired,
         LetterStatus::Rejected => State::Rejected,

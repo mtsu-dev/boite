@@ -129,7 +129,7 @@ pub fn stop(tx: &mut Tx, MemberParams { thread_id, agent_id }: MemberParams) -> 
         }
     };
     changed(tx, thread_id);
-    Ok(StoppedTeam { stopped })
+    Ok(StoppedTeam { stopped, pending: None })
 }
 
 pub fn resume(tx: &mut Tx, MemberParams { thread_id: root, agent_id }: MemberParams) -> Result<Resumed> {

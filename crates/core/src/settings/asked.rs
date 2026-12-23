@@ -5,25 +5,26 @@
 //! is not what it was when the agent asked. It may be one of [another machine](there) of the group.
 
 use super::{
-    check, experiments, settings,
+    apps, check, experiments, settings,
     there::{self, Stand},
 };
 use crate::{
     asks::{self, Draw},
-    error::{Error, Result, refuse},
+    error::{Error, Result},
     group::Member,
     mochis,
     router::{Ctx, Routes},
-    store::{Db, Tx},
+    store::Tx,
 };
 use api::{
     ThreadId,
     questions::{QuestionAnswer, QuestionOption},
-    settings::{Read, Readable, Reading, Request, RequestParams, Requested, SettingAsk},
+    settings::{AppSeen, Read, Readable, Reading, Request, RequestParams, Requested, SettingAsk},
     team::Machine,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
+use std::sync::Arc;
 
 /// The settings an agent may read and ask about: the page and the card of each, and whether a person changes it only
 /// there, beside what it says of itself. No credential, no account and no browser profile: those are no agent's to read.
@@ -92,17 +93,43 @@ const PAGES: [&str; 14] = [
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<Read>(|view, _| {
-        let values = values(&settings(view)?)?;
-        let readable = |&(key, page, section, sensitive): &_| Readable {
-            key: String::from(key),
-            value: value(&values, key),
-            page: String::from(page),
-            section: String::from(section),
-            sensitive,
+        let (app, seen) = {
+            let apps = view.app.apps.lock();
+            (apps.last(), apps.seen())
         };
-        Ok(Reading { app: None, settings: askable().map(readable).collect() })
+        read(&settings(view)?, app.as_deref(), seen)
     });
     routes.call::<Request, _>(request);
+}
+
+fn read(settings: &impl Serialize, app: Option<&apps::App>, seen: Option<AppSeen>) -> Result<Reading> {
+    let values = values(settings)?;
+    let label = |key: &str| app.and_then(|app| app.labels.get(key).cloned());
+    let mut settings: Vec<_> = askable()
+        .map(|&(key, page, section, sensitive)| Readable {
+            key: key.into(),
+            value: value(&values, key),
+            page: page.into(),
+            section: section.into(),
+            label: label(key),
+            sensitive,
+        })
+        .collect();
+    // Those that the app switches by itself, once one said how they stand there.
+    settings.extend(app.into_iter().flat_map(|app| experiments::switches().map(move |id| (app, id))).map(
+        |(app, id)| {
+            let key = format!("experiment.{id}");
+            let (value, label) = (json!(app.has(id)), label(&key));
+            Readable { key, value, page: "experiments".into(), section: id.into(), label, sensitive: false }
+        },
+    ));
+    Ok(Reading { app: seen, settings })
+}
+
+/// Whether an app may tell what it calls this: a setting, an experiment or a page.
+pub fn is_named(key: &str) -> bool {
+    let is_experiment = key.strip_prefix("experiment.").is_some_and(experiments::exists);
+    is_experiment || PAGES.contains(&key) || ASKABLE.iter().any(|(name, ..)| *name == key)
 }
 
 /// Those that this build has.
@@ -140,12 +167,16 @@ fn draw(tx: &mut Tx, asked: RequestParams, there: Option<&(Member, Stand)>) -> R
     const LONGEST: usize = 500;
     let reason = asked.reason.trim();
     if reason.is_empty() || reason.chars().count() > LONGEST {
-        refuse!("The reason has 1 to {LONGEST} characters.");
+        return no(format!("reason must hold 1 to {LONGEST} characters"), json!({ "field": "reason" }));
     }
     let setting = match (asked.key, asked.value, asked.page) {
         (Some(key), Some(value), None) => change(tx, asked.thread_id, &key, value, there)?,
         (None, None, Some(page)) => open(page, asked.section)?,
-        _ => return Err(Error::Invalid("settings.request: it takes a key and a value, or a page".into())),
+        (Some(_), None, None) => return no("a change needs a value".into(), json!({ "field": "value" })),
+        _ => {
+            let told = json!({ "field": "key", "expected": "key or page" });
+            return no("settings.request takes a key and a value, or a page".into(), told);
+        }
     };
     // That it was applied is for the core to say.
     let options = match setting {
@@ -163,39 +194,84 @@ fn draw(tx: &mut Tx, asked: RequestParams, there: Option<&(Member, Stand)>) -> R
     Ok(Requested { question_id: asks::draw(tx, asked.thread_id, card)?, setting })
 }
 
+/// The refusal of a request, with what is wrong in it for whoever acts on that.
+fn no<T>(why: String, told: Value) -> Result<T> {
+    Err(Error::Because(why, told))
+}
+
+/// The setting that a request is about, which an app calls by another name when it is an experiment.
+fn named(asked: &str) -> String {
+    asked.strip_prefix("experiment.").map_or_else(|| asked.into(), in_one_word)
+}
+
 fn change(
-    db: &Db,
+    tx: &Tx,
     thread: ThreadId,
     asked: &str,
     wanted: Value,
     there: Option<&(Member, Stand)>,
 ) -> Result<SettingAsk> {
-    // An app calls the switch of an experiment by another name.
-    let name = asked.strip_prefix("experiment.").map_or_else(|| asked.into(), in_one_word);
-    let Some(&(key, page, section, sensitive)) = askable().find(|(key, ..)| *key == name) else {
-        let keys: Vec<_> = askable().map(|(key, ..)| *key).collect();
-        refuse!("{asked} is not a setting an agent may ask about. Those are {}.", keys.join(", "));
-    };
-    let wanted = check::read(&Map::from_iter([(key.into(), wanted)])).map_err(|wrong| Error::Invalid(wrong.message))?;
-    let wanted = value(&values(&wanted)?, key);
-    let previous = match there {
-        Some((_, stand)) => json!(stand.value),
-        None => value(&values(&settings(db)?)?, key),
+    let name = named(asked);
+    let app = tx.app.apps.lock().last();
+    let is_apps = |id: &&str| experiments::exists(id);
+    let experiment = asked.strip_prefix("experiment.").filter(is_apps).map(String::from);
+    let found = ASKABLE.iter().find(|(key, ..)| *key == name);
+    let ([key, page, section], sensitive, wanted, previous, app) = match (found, experiment) {
+        (Some(&(key, page, section, sensitive)), _) => {
+            if let Some(why) = experiments::lacks(key) {
+                return no(why, json!({ "field": "key", "key": key, "reason": "experiment-off" }));
+            }
+            let read = check::read(&Map::from_iter([(key.into(), wanted)]));
+            let wanted =
+                read.or_else(|wrong| no(wrong.message, json!({ "field": "value", "setting": wrong.field })))?;
+            let previous = match there {
+                Some((_, stand)) => json!(stand.value),
+                None => value(&values(&settings(tx)?)?, key),
+            };
+            ([key, page, section].map(String::from), sensitive, value(&values(&wanted)?, key), previous, None)
+        }
+        (None, Some(id)) => {
+            if !wanted.is_boolean() {
+                return no(
+                    "an experiment is true or false".into(),
+                    json!({ "field": "value", "expected": "true or false" }),
+                );
+            }
+            let app = switched(&id, app)?;
+            let previous = json!(app.has(&id));
+            ([asked.into(), "experiments".into(), id], false, wanted, previous, Some(app.id.clone()))
+        }
+        (None, None) => {
+            let own = askable().map(|(key, ..)| String::from(*key));
+            let keys: Vec<_> = own.chain(experiments::switches().map(|id| format!("experiment.{id}"))).collect();
+            let why = format!("{asked} is not a setting an agent may ask about; the keys are {}", keys.join(", "));
+            return no(why, json!({ "field": "key", "expected": keys }));
+        }
     };
     let machine = there.map(|(there, _)| there::machine(there));
     let place = on(machine.as_ref());
     if wanted == previous {
-        refuse!("{key} is already {previous}{place}.");
+        return no(format!("{key} is already {previous}{place}"), json!({ "field": "value", "key": key }));
     }
     let is_same = |setting: &SettingAsk| match setting {
-        SettingAsk::Change { key: open, machine: at, .. } => open == key && *at == machine,
+        SettingAsk::Change { key: open, machine: at, .. } => (*open == key || named(open) == key) && *at == machine,
         _ => false,
     };
-    if asks::questions(db, Some(thread))?.iter().filter_map(|open| open.setting.as_ref()).any(is_same) {
-        refuse!("A card about {key}{place} already waits in this conversation.");
+    if asks::questions(tx, Some(thread))?.iter().filter_map(|open| open.setting.as_ref()).any(is_same) {
+        let why = format!("a card asking about {key}{place} is already open in this thread");
+        return no(why, json!({ "field": "key", "key": key }));
     }
-    let [key, page, section] = [key, page, section].map(String::from);
-    Ok(SettingAsk::Change { key, value: wanted, previous, page, section, sensitive, machine })
+    Ok(SettingAsk::Change { key, value: wanted, previous, page, section, sensitive, app, machine })
+}
+
+/// The app whose switch of an experiment is asked for, if this build has one.
+fn switched(id: &str, app: Option<Arc<apps::App>>) -> Result<Arc<apps::App>> {
+    let told = json!({ "field": "key", "key": format!("experiment.{id}") });
+    match (experiments::has_no_switch(id), app) {
+        (Some(why), _) => no(why, told),
+        (None, Some(app)) => Ok(app),
+        (None, None) => no("no Boite app has reported its experiments yet; ask the user to open the app".into(), told),
+    }
 }
 
 fn on(machine: Option<&Machine>) -> String {
@@ -215,11 +291,12 @@ fn in_one_word(name: &str) -> String {
 
 fn open(page: String, section: Option<String>) -> Result<SettingAsk> {
     if !PAGES.contains(&&*page) {
-        refuse!("{page} is not a page of the settings. Those are {}.", PAGES.join(", "));
+        return no(format!("{page} is not a Settings page"), json!({ "field": "page", "expected": PAGES }));
     }
     let is_letter = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
     if section.as_ref().is_some_and(|name| name.is_empty() || name.len() > 64 || !name.chars().all(is_letter)) {
-        refuse!("The name of a card is made of lowercase words and dashes.");
+        let told = json!({ "field": "section", "expected": "such as limits or provider-claude" });
+        return no("section must be a card anchor of lowercase words joined by dashes".into(), told);
     }
     Ok(SettingAsk::Open { page, section })
 }
@@ -227,19 +304,18 @@ fn open(page: String, section: Option<String>) -> Result<SettingAsk> {
 /// The settings changed. Closes the cards about one that is not what it was.
 pub fn changed(tx: &mut Tx) -> Result<()> {
     let values = values(&settings(tx)?)?;
-    close(tx, None, |key| Some(value(&values, key)))
+    close(tx, |setting| {
+        let SettingAsk::Change { key, machine: None, .. } = setting else { return None };
+        let name = named(key);
+        askable().any(|(key, ..)| *key == name).then(|| value(&values, &name))
+    })
 }
 
-/// Closes the cards about the settings of one machine, which is this one if there is none, that are not what they were.
-pub fn close(tx: &mut Tx, of: Option<&str>, now: impl Fn(&str) -> Option<Value>) -> Result<()> {
+/// Closes the cards about a setting that is not what it was. `now` is what it is, where that is known.
+pub fn close(tx: &mut Tx, now: impl Fn(&SettingAsk) -> Option<Value>) -> Result<()> {
     for question in asks::questions(tx, None)? {
-        let Some(SettingAsk::Change { key, value: wanted, previous, machine, .. }) = &question.setting else {
-            continue;
-        };
-        if machine.as_ref().map(|machine| &*machine.core_id) != of {
-            continue;
-        }
-        if let Some(now) = now(key).filter(|now| now != previous) {
+        let Some(setting @ SettingAsk::Change { value: wanted, previous, .. }) = &question.setting else { continue };
+        if let Some(now) = now(setting).filter(|now| now != previous) {
             let outcome = if now == *wanted { "applied" } else { "changed" };
             let answer = QuestionAnswer { option_ids: vec![outcome.into()], text: None, value: Some(now) };
             asks::answer_alone(tx, question.id, answer)?;

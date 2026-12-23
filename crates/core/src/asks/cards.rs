@@ -2,7 +2,7 @@
 
 use super::{Held, answer, raise, settle};
 use crate::{
-    error::{Result, refuse},
+    error::{Error, Result, refuse},
     messages::{self, Place},
     mochis, panel,
     store::Tx,
@@ -17,7 +17,7 @@ use api::{
     threads::Thread,
     turns::Turn,
 };
-use serde_json::to_value;
+use serde_json::{json, to_value};
 
 /// What a question has, whoever asks it.
 #[derive(Default)]
@@ -115,10 +115,11 @@ fn page(url: String) -> Result<Page> {
 /// Puts a card in a message of its own, in the turn that runs or under the last one.
 pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> {
     if tx.get::<Thread>(thread_id)?.archived {
-        refuse!("This conversation is archived: nobody would see the question.");
+        return Err(Error::Because("cannot ask on an archived thread".into(), json!({ "threadId": thread_id })));
     }
     let Some(Turn { id: turn_id, .. }) = turns::shown_last(tx, thread_id)? else {
-        refuse!("Nothing was said here yet.")
+        let why = "the thread has no turn to ask in yet";
+        return Err(Error::Because(why.into(), json!({ "threadId": thread_id })));
     };
     let created_at = tx.now;
     let asked = Question { r#async: Some(true), ..card.question(thread_id, turn_id, created_at) };

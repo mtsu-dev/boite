@@ -55,7 +55,7 @@ pub fn routes(routes: &mut Routes) {
         let runs = tx.app.terminals.runs.0.lock();
         let run = runs.get(&run_id).filter(|(thread, _)| *thread == thread_id);
         run.inspect(|(_, stop)| stop.notify_one());
-        Ok(Stopped { stopped: run.is_some() })
+        Ok(Stopped { stopped: run.is_some(), pending: None })
     });
 }
 

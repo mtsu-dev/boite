@@ -193,12 +193,12 @@ async fn newest(git: &Git) -> Result<Start> {
     if let Some(remote) = remote
         && let Ok(Some(commit)) = fetched(&git.clone().within(REMOTE), remote).await
     {
-        return Ok(Start { commit, fallback: None });
+        return Ok(Start { commit, fallback: None, diverged: None });
     }
     let Some((name, commit)) = default_branch(git, remote).await? else {
         refuse!("This repository has no commit yet: a worktree starts from one.");
     };
-    Ok(Start { commit, fallback: remote.map(|_| name) })
+    Ok(Start { commit, fallback: remote.map(|_| name), diverged: None })
 }
 
 async fn fetched(git: &Git, remote: &str) -> Result<Option<String>> {
@@ -265,7 +265,7 @@ pub async fn ready(app: &'static App, thread: ThreadId, turn: Option<TurnId>) ->
     app.write(|tx| {
         tx.edit(thread.id, |thread: &mut Thread| {
             if let Some(commit) = start {
-                thread.worktree_start = Some(Start { commit, fallback: None });
+                thread.worktree_start = Some(Start { commit, fallback: None, diverged: None });
             }
             thread.folder_gone = None;
             thread.worktree_removed = None;

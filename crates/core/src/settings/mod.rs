@@ -1,5 +1,6 @@
 //! Settings. The journal keeps only what a person chose: the rest follows [the values](Settings) of the build.
 
+pub mod apps;
 pub mod asked;
 mod check;
 pub mod experiments;

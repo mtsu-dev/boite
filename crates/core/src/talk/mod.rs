@@ -209,7 +209,7 @@ fn seen(db: &Db, own: &Thread, letter: Letter) -> Result<Seen> {
     let (from, to) = (&letter.from, &letter.to);
     let (core, other) =
         if from.thread_id == own.id { (&to.core_id, to.thread_id) } else { (&from.core_id, from.thread_id) };
-    Ok(Seen { relation: relation(db, own, core, other)?, letter })
+    Ok(Seen { relation: Some(relation(db, own, core, other)?), letter })
 }
 
 fn talk(db: &Db, id: ThreadId) -> Result<Talk> {

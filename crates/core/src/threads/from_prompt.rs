@@ -11,7 +11,7 @@ use crate::{
 use api::{
     accounts::Account,
     projects::Project,
-    threads::{CreateParams, FromPrompt, FromPromptParams, Thread},
+    threads::{CreateParams, FromPrompt, FromPromptParams, NewWorktree, Thread},
     turns::StartParams,
 };
 
@@ -38,9 +38,9 @@ pub fn create(tx: &mut Tx, asked: FromPromptParams) -> Result<FromPrompt> {
         effort: asked.effort.or_else(|| base.as_ref().filter(|_| own)?.effort.clone()),
         speed: asked.speed,
         permission_mode: base.map(|base| base.permission_mode),
-        worktree: None,
+        worktree: asked.worktree.filter(|wanted| *wanted).map(|_| NewWorktree::default()),
         incognito: false,
-        context: None,
+        context: asked.context,
         subscribe: false,
     };
     let thread = add(tx, new, projects::folder_of(&project)?, None)?;

@@ -67,7 +67,8 @@ fn change(tx: &mut Tx, ChangeParams { thread_id, change }: ChangeParams) -> Resu
     let number = |id: &str| id.trim_start_matches('t').to_string();
     let find = |tasks: &[Task], id: &str| match tasks.iter().position(|task| number(&task.id) == number(id)) {
         Some(index) => Ok(index),
-        None => refuse!("There is no task {id}."),
+        None if id.bytes().all(|byte| byte.is_ascii_digit()) => refuse!("no task t{id}"),
+        None => refuse!("no task {id}"),
     };
     match change {
         Change::Add { text } if text.trim().is_empty() => refuse!("A task needs a text."),

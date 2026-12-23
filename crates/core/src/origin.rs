@@ -23,9 +23,11 @@ pub fn of(caller: Caller, client: &Named, near: bool) -> Option<SentFrom> {
     is_app.then(|| SentFrom { client: client.name.clone(), device, language: None })
 }
 
-/// Where the change being made was asked from.
+/// Where a prompt is written. Its person uses that app now.
 pub fn here(tx: &Tx) -> Option<SentFrom> {
-    tx.app.hub.lock().origin(tx.client?)?.clone()
+    let client = tx.client?;
+    tx.app.apps.lock().used(client);
+    tx.app.hub.lock().origin(client)?.clone()
 }
 
 /// Says on the prompts that wait where each was first sent from. No client says it for another.
