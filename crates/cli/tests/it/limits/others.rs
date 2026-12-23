@@ -208,7 +208,8 @@ async fn what_went_wrong_goes_with_a_login_that_works_again() {
     // The person signs out and in again with the agent itself.
     let kept = read(&login);
     fs::remove_file(&login).unwrap();
-    assert_eq!(check().await, accounts::AccountStatus::Unauthenticated);
+    // Unknown where Claude Code can keep it somewhere else.
+    assert_ne!(check().await, accounts::AccountStatus::Ok);
     write(&login, &kept);
     assert_eq!(check().await, accounts::AccountStatus::Ok);
     machine.web.give("/api/oauth/usage", 200, super::claude(12.0));
