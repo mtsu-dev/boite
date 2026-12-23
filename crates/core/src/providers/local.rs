@@ -4,15 +4,16 @@
 use super::{file, reload};
 use crate::{
     App,
-    disk::write_whole,
+    disk::write_private,
     error::{Error, Result, refuse},
     router::Ctx,
-    token, words,
+    turns, words,
 };
 use api::{
     installs::ProviderParams,
     providers::{Added, Listing, LocalAgent},
 };
+use parking_lot::Mutex;
 use serde_json::json;
 use std::{
     env, fs,
@@ -36,17 +37,40 @@ pub fn files(app: &App) -> impl Iterator<Item = (PathBuf, String)> + use<> {
     })
 }
 
+/// Held by whoever adds or removes one: the next finds the files as this one leaves them.
+static CHANGING: Mutex<()> = Mutex::new(());
+
 pub async fn add(ctx: Ctx, asked: LocalAgent) -> Result<Added> {
     let agent = checked(asked)?;
     spawn_blocking(move || {
+        let _changing = CHANGING.lock();
         let id = id(&agent.name);
         let path = folder(ctx.app).join(format!("{id}.json"));
         if ctx.app.providers.get(&id).is_ok() || path.exists() {
-            return Err(Error::Invalid(format!("There already is an agent with the id {id}: choose another name.")));
+            let data = json!({ "field": "name", "expected": "a name no other provider uses", "providerId": id });
+            return Err(Error::Wrong(format!("a provider with the id {id} already exists"), data));
         }
-        write_whole(&path, describe(&id, &agent))?;
-        let Listing { loaded, rejected } = reload(ctx.app)?;
-        Ok(Added { provider_id: id, loaded, rejected })
+        startable(&agent.command)?;
+        fs::create_dir_all(folder(ctx.app))?;
+        // It holds the values of its variables as they are.
+        write_private(&path, describe(&id, &agent).as_bytes())?;
+        let took = reload(ctx.app).and_then(|Listing { loaded, rejected }| {
+            if ctx.app.providers.get(&id).is_ok() {
+                return Ok(Added { provider_id: id.clone(), loaded, rejected });
+            }
+            let file = path.to_string_lossy();
+            let why = rejected.into_iter().find(|fault| fault.file == file);
+            Err(match why {
+                Some(why) => wrong(&why.field, &why.expected, why.message),
+                None => wrong("command", "a descriptor that loads", format!("{id} did not load")),
+            })
+        });
+        if took.is_err() {
+            // It would stay on the page as an agent that cannot be used.
+            fs::remove_file(&path)?;
+            reload(ctx.app)?;
+        }
+        took
     })
     .await?
 }
@@ -54,59 +78,106 @@ pub async fn add(ctx: Ctx, asked: LocalAgent) -> Result<Added> {
 /// The file goes, and its agent with it. Its accounts and its conversations stay, for the day it comes back.
 pub async fn remove(ctx: Ctx, asked: ProviderParams) -> Result<Listing> {
     spawn_blocking(move || {
-        let provider = ctx.app.providers.get(&asked.provider_id)?;
+        let _changing = CHANGING.lock();
+        let id = asked.provider_id;
+        let Ok(provider) = ctx.app.providers.get(&id) else {
+            return Err(Error::Gone(format!("unknown provider {id}"), json!({ "providerId": id })));
+        };
         let Some(path) = &provider.own else {
-            refuse!("{} comes with Boite and cannot be removed. Turn it off instead.", provider.name);
+            refuse!(
+                { "providerId": id, "field": "providerId", "expected": "a provider added on this machine" },
+                "{} ships with Boite and cannot be removed; turn it off instead", provider.name
+            );
         };
         let busy = "SELECT 1 FROM turns WHERE (status = 'queued' OR status = 'running')
                     AND provider = ?1 LIMIT 1";
-        if ctx.app.read(|view| view.one::<i64>(busy, [&provider.id]))?.is_some() {
-            refuse!("{} is still at work. Stop it first.", provider.name);
+        if ctx.app.read(|view| view.one::<i64>(busy, [&id]))?.is_some() {
+            refuse!({ "providerId": id }, "a turn of {} is still running: stop it first", provider.name);
         }
+        let text = fs::read(path)?;
         fs::remove_file(path)?;
-        reload(ctx.app)
+        let listing = reload(ctx.app);
+        if listing.is_err() {
+            write_private(path, &text)?;
+            reload(ctx.app)?;
+        }
+        // What it left ready for the next prompt will have none.
+        ctx.app.write(|tx| turns::let_go(tx, &id))?;
+        listing
     })
     .await?
 }
 
+fn wrong(field: &str, expected: &str, message: impl Into<String>) -> Error {
+    Error::Wrong(message.into(), json!({ "field": field, "expected": expected }))
+}
+
 fn checked(asked: LocalAgent) -> Result<LocalAgent> {
-    let invalid = |field: &str, expected: &str| Err(Error::Invalid(format!("{field} must be {expected}.")));
     let is_line = |text: &str| !text.is_empty() && !text.contains(['\0', '\r', '\n']);
     let LocalAgent { name, command, args, env } = asked;
     let (name, command) = (name.trim().to_string(), command.trim().to_string());
-    if !(1..=60).contains(&name.chars().count()) || name.contains(char::is_control) {
-        return invalid("name", "1 to 60 characters that can be read");
+    if !(1..=60).contains(&name.chars().count()) || name.contains(|letter: char| letter.is_ascii_control()) {
+        let message = format!("the name {} cannot name a provider", json!(name));
+        return Err(wrong("name", "1 to 60 printable characters", message));
     }
-    let is_path = command.contains(['/', MAIN_SEPARATOR]);
-    if !is_line(&command) || is_path && !Path::new(&command).is_absolute() {
-        return invalid("command", "the name of a program in PATH, or an absolute path");
+    let place = "a program name on PATH or an absolute path";
+    if !is_line(&command) {
+        return Err(wrong("command", place, "the command is empty or holds a line break"));
     }
-    if !(if is_path { Path::new(&command).is_file() } else { host::locate(&command).is_some() }) {
-        return Err(Error::Invalid(format!("Boite cannot find {command} on this machine.")));
+    if command.contains(['/', MAIN_SEPARATOR]) && !Path::new(&command).is_absolute() {
+        let why = "is a relative path, which would depend on the folder Boite runs in";
+        return Err(wrong("command", place, format!("{command} {why}")));
     }
-    if !args.iter().all(|arg| is_line(arg)) {
-        return invalid("args", "texts of one line, none of them empty");
+    if host::is_launcher(Path::new(&command)) {
+        let message = format!("{command} is a launcher script, which Boite cannot start without a shell");
+        return Err(wrong("command", "the program itself, not a .cmd, .bat or .ps1 launcher", message));
     }
-    let is_name = |name: &str| {
-        !name.starts_with(|first: char| first.is_ascii_digit())
-            && !name.is_empty()
-            && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    };
-    if let Some(name) = env.keys().find(|name| !is_name(name)) {
-        return invalid(&format!("env.{name}"), "a name of letters, digits and _, which does not start with a digit");
+    if let Some(at) = args.iter().position(|arg| !is_line(arg)) {
+        let message = format!("argument {} cannot be passed as one argument", at + 1);
+        return Err(wrong(&format!("args[{at}]"), "a non-empty string with no line break", message));
     }
-    if let Some((name, _)) = env.iter().find(|(_, value)| value.is_empty() || value.contains('\0')) {
-        return invalid(&format!("env.{name}"), "a text that is not empty");
+    for (name, value) in &env {
+        let field = format!("env.{name}");
+        if name.is_empty()
+            || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            || name.starts_with(|first: char| first.is_ascii_digit())
+        {
+            let message = match &**name {
+                "" => "a variable has a value but no name".into(),
+                name => format!("{name} is not an environment variable name"),
+            };
+            return Err(wrong(&field, "a name of letters, digits and _, not starting with a digit", message));
+        }
+        if value.is_empty() || value.contains('\0') {
+            return Err(wrong(&field, "a non-empty string", format!("the value of {name} is empty or not text")));
+        }
     }
     Ok(LocalAgent { name, command, args, env })
 }
 
-/// The letters and digits of a name, or a random id for a name that has none.
+/// Whether this machine has the program.
+fn startable(command: &str) -> Result<()> {
+    let found = if Path::new(command).is_absolute() { Some(command.into()) } else { host::locate(command) };
+    let why = match found.filter(|path| path.is_file()) {
+        Some(path) if host::is_launcher(&path) => {
+            format!("{command} on PATH is the launcher script {}: enter the program it starts", path.display())
+        }
+        Some(_) => return Ok(()),
+        None => format!("Boite cannot find {command} on this machine"),
+    };
+    Err(wrong("command", "a program this machine can start", why))
+}
+
+/// The letters and digits of a name. One in another script has none, and always becomes the same number.
 fn id(name: &str) -> String {
     let words = name.split(|letter: char| !letter.is_ascii_alphanumeric()).filter(|word| !word.is_empty());
     let id = words::start(&words.collect::<Vec<_>>().join("-").to_lowercase(), 40);
     let id = id.trim_end_matches('-');
-    if file::is_slug(id) { id.into() } else { token::id::<12>("local-") }
+    if file::is_slug(id) {
+        return id.into();
+    }
+    let number = name.chars().fold(0x811c_9dc5_u32, |sum, letter| (sum ^ letter as u32).wrapping_mul(0x0100_0193));
+    format!("local-{number:x}")
 }
 
 fn describe(id: &str, agent: &LocalAgent) -> String {

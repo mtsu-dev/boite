@@ -384,6 +384,11 @@ pub fn is_program(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
 }
 
+/// Whether it is a script that only a shell starts. Here the system starts them all.
+pub fn is_launcher(_: &Path) -> bool {
+    false
+}
+
 pub fn exit(status: ExitStatus) -> Exit {
     Exit { code: status.code(), signal: status.signal() }
 }

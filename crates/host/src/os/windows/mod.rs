@@ -288,6 +288,12 @@ pub fn is_program(path: &Path) -> bool {
     path.is_file()
 }
 
+/// Whether it is a script that only a shell starts, and reads what it likes in its arguments.
+pub fn is_launcher(path: &Path) -> bool {
+    let kinds = ["cmd", "bat", "ps1"];
+    path.extension().is_some_and(|kind| kinds.iter().any(|script| kind.eq_ignore_ascii_case(script)))
+}
+
 pub fn exit(status: ExitStatus) -> Exit {
     Exit { code: status.code(), signal: None }
 }

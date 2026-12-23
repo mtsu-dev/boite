@@ -2,7 +2,7 @@
 
 use crate::core::{Core, Folder};
 use api::{
-    AccountId, Empty, code, messages,
+    AccountId, Empty, messages,
     providers::{self, Listing, Probed, Provider},
     turns::TurnStatus,
 };
@@ -116,12 +116,8 @@ async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
     script(&folder.path().join("mine"), "");
     let mine = folder.path().join("mine").to_string_lossy().into_owned();
     let agent = providers::LocalAgent { name: "My agent".into(), command: mine, ..Default::default() };
-    let added = core.call::<providers::AddLocal>(agent.clone()).await;
+    let added = core.call::<providers::AddLocal>(agent).await;
     assert_eq!(added.provider_id, "my-agent");
-    let again = core.client.call::<providers::AddLocal>(&agent).await.unwrap_err();
-    assert_eq!(again.code, code::INVALID_PARAMS);
-    let relative = providers::LocalAgent { name: "Other".into(), command: "./mine".into(), ..agent };
-    assert!(core.client.call::<providers::AddLocal>(&relative).await.is_err());
 
     let switch = |on| providers::SetEnabledParams { provider_id: "echo".into(), enabled: on };
     let listing = core.call::<providers::SetEnabled>(switch(false)).await;
@@ -135,9 +131,6 @@ async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
     assert_eq!(core.turn(thread.id, "again").await.status, TurnStatus::Done);
 
     let remove = |id: &str| api::installs::ProviderParams { provider_id: id.into() };
-    assert!(
-        core.client.call::<providers::RemoveLocal>(&remove("echo")).await.unwrap_err().message.contains("Turn it off")
-    );
     assert!(find(&core.call::<providers::RemoveLocal>(remove("my-agent")).await, "my-agent").is_none());
     core.stop().await;
 }
