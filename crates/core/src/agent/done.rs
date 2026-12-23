@@ -111,7 +111,7 @@ pub fn held(db: &Tx, thread: &Thread) -> Result<Option<String>> {
     if drafts::waits(db, thread.id)? {
         return Ok(Some(QUEUED.into()));
     }
-    if turns::is_written_in(db.app, thread.id) {
+    if turns::is_written_in(db, thread.id)? {
         return Ok(Some("the user has unsent input open on a device".into()));
     }
     for id in threads::family(db, thread.id)? {

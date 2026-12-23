@@ -11,6 +11,7 @@ use crate::{
     moves,
     providers::updates,
     store::{Db, Tx},
+    threads,
 };
 use api::{
     ThreadId,
@@ -109,10 +110,11 @@ pub fn show(app: &'static App, client: ClientId, thread: Option<ThreadId>, unsen
     });
 }
 
-/// Whether a person may be writing in a conversation. It is not put away under their hands.
-pub fn is_written_in(app: &App, thread: ThreadId) -> bool {
-    let thread = thread.to_string();
-    app.ahead.lock().unsent.values().any(|unsent| unsent.is_anywhere || unsent.threads.contains(&thread))
+/// Whether a person may be writing in a conversation, or in one that leaves with it. None is put away under their hands.
+pub fn is_written_in(tx: &Tx, thread: ThreadId) -> Result<bool> {
+    let all: Vec<_> = threads::family(tx, thread)?.iter().map(ToString::to_string).collect();
+    let is_there = |unsent: &Unsent| unsent.is_anywhere || all.iter().any(|id| unsent.threads.contains(id));
+    Ok(tx.app.ahead.lock().unsent.values().any(is_there))
 }
 
 /// A conversation on a screen changed: its agent may have to be another one, or none.

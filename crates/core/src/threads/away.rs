@@ -29,7 +29,6 @@ use api::{
 };
 use std::time::Duration;
 
-const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Off the list, and out of the way of the machine: whatever works in it stops, and in those it started.
@@ -45,6 +44,9 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
         if thread.pinned {
             refuse!("{} is pinned, and a plugin archives only unpinned conversations.", thread.title);
         }
+        if turns::is_written_in(tx, thread_id)? {
+            refuse!({ "threadId": thread_id, "field": "threadId" }, "threadId: unsent input is still open on a device");
+        }
         only_if_idle = true;
     }
     let (now, archived) = (tx.now, asked.archived.unwrap_or(true));
@@ -52,10 +54,6 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     let all = if archived { family(tx, thread_id)? } else { left_with(tx, &before)? };
     if only_if_idle {
         all.iter().try_for_each(|id| refuse_at_work(tx, thread_id, &tx.get(*id)?))?;
-    }
-    // Nobody looks on, as they would when they put it away themselves.
-    if by.is_some() && is_written_in(tx, thread_id)? {
-        refuse!({ "threadId": thread_id, "field": "threadId" }, "threadId: unsent input is still open on a device");
     }
     if archived {
         moves::refuse_leaving(&before)?;
@@ -334,6 +332,7 @@ pub fn restore(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<
 /// Deletes what has been done for long, forgets what has been deleted for long, and says when to look again. The
 /// settings count these in days, and 0 is never. What the turns of an archived one changed is let go of after a week.
 /// Once the person chose how old conversations are [kept](transcripts), a deleted one leaves that way.
+/// One that somebody still writes in stays for now, and that of a mochi as long as the mochi, which can come back.
 pub fn tidy(tx: &mut Tx) -> Result<()> {
     let settings = settings(tx)?;
     // Which files of an agent another conversation goes on from is known once all of them are here.
@@ -343,9 +342,10 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
     let kinds: [(u32, &str, Leave); 3] = [
         (
             settings.thread_done_retention_days.0,
-            // That of a mochi stays as long as the mochi, which can come back.
             "SELECT id, done AS at FROM threads WHERE done > 0 AND parent IS NULL AND data ->> 'agentSessionId' IS NULL",
-            |tx, ids| ids.into_iter().try_for_each(|id| if is_written_in(tx, id)? { Ok(()) } else { delete(tx, id) }),
+            |tx, ids| {
+                ids.into_iter().try_for_each(|id| if turns::is_written_in(tx, id)? { Ok(()) } else { delete(tx, id) })
+            },
         ),
         (forgets, "SELECT id, at FROM trash", |tx, ids| {
             transcripts::gone(tx, &ids)?;
@@ -364,16 +364,9 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
         let old = tx.all(&format!("SELECT id FROM ({kind}) WHERE at <= ?1"), [before], |row| row.get(0))?;
         leave(tx, old)?;
         let oldest = tx.one::<Option<Time>>(&format!("SELECT min(at) FROM ({kind})"), [])?.flatten();
-        next = next.into_iter().chain(oldest.map(|at| at + DAY * days)).min();
+        next = next.into_iter().chain(oldest.map(|at| (at + DAY * days).max(tx.now + DAY / 24))).min();
     }
-    // One that somebody still writes in stays for now, however old it is.
-    let next = next.map(|at| if at > tx.now { at } else { tx.now + HOUR });
     next.map_or(Ok(()), |at| timers::set(tx, &Timer::Tidy, at))
-}
-
-/// Whether a person has something unsent in a conversation, or in one that leaves with it.
-fn is_written_in(tx: &Tx, thread: ThreadId) -> Result<bool> {
-    Ok(family(tx, thread)?.into_iter().any(|id| turns::is_written_in(tx.app, id)))
 }
 
 /// What was said in a conversation, and all else that is known of it.
