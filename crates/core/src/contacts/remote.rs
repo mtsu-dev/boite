@@ -122,21 +122,20 @@ pub fn of_project(db: &Db, app: &App, known: &Known, project: &str) -> Result<Ve
 }
 
 pub async fn listed(app: &'static App, from: Known, asked: Asked) -> Result<Listed<Contact>> {
-    let found = app.read(|view| {
+    let (mut found, silent) = if from.through.is_none() { relay::directory(app, &from).await? } else { (vec![], 0) };
+    // After the others, who take a while: what the owner closed meanwhile is not in it.
+    let own = app.read(|view| {
         shared::refuse_plain(view, &from.core_id)?;
         open(view, app, &copies::again(view, &from)?)
     })?;
-    let mut found: Vec<_> = found.into_iter().map(|(_, contact)| contact).collect();
-    let (there, silent) = if from.through.is_none() { relay::directory(app, &from).await? } else { (vec![], 0) };
-    if !there.is_empty() {
-        found.extend(there);
-        found.sort_by_key(|contact| std::cmp::Reverse(contact.active_at));
-    }
+    found.extend(own.into_iter().map(|(_, contact)| contact));
+    found.sort_by_key(|contact| std::cmp::Reverse(contact.active_at));
     Ok(Listed::new(&asked, found, silent))
 }
 
 pub async fn searched(app: &'static App, from: Known, asked: Asked) -> Result<Listed<Match>> {
     let words = directory::words(&asked.words.as_deref().unwrap_or_default().join(" "))?;
+    let (there, silent) = if from.through.is_none() { relay::search(app, &from, &words).await? } else { (vec![], 0) };
     let mut found = app.read(|view| {
         shared::refuse_plain(view, &from.core_id)?;
         let known = copies::again(view, &from)?;
@@ -147,7 +146,6 @@ pub async fn searched(app: &'static App, from: Known, asked: Asked) -> Result<Li
         found.extend(directory::find(view, contacts(closed), &words, &directory::Chat::Closed)?);
         Ok(directory::best(found))
     })?;
-    let (there, silent) = if from.through.is_none() { relay::search(app, &from, &words).await? } else { (vec![], 0) };
     found.extend(there);
     Ok(Listed::new(&asked, found, silent))
 }

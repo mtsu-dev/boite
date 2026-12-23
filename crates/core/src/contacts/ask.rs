@@ -232,7 +232,12 @@ impl Heard {
             Ok(true) => return refuse(StatusCode::SERVICE_UNAVAILABLE, taken::HELD.into()),
             Err(error) => log!("contacts: what {} says does not wait: {error:?}", self.from.core_id),
         }
-        match operations::run(app, self.from.clone(), operation, self.asked.body()).await {
+        let answered = operations::run(app, self.from.clone(), operation, self.asked.body()).await;
+        // It may have taken a while, and the owner turned contacts off meanwhile.
+        if let Some(why) = why_off(app) {
+            return refuse(StatusCode::BAD_REQUEST, why);
+        }
+        match answered {
             Ok(result) => self.say(app, StatusCode::OK, Reply { result: Some(result), ..Reply::default() }),
             Err(Error::Internal(error)) => {
                 log!("contacts: {operation} of {}: {error:?}", self.from.core_id);
