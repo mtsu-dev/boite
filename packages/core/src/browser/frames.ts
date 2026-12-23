@@ -108,10 +108,11 @@ export class ViewerStream {
   /** Pictures received since the stream began, and their count when the page last had to draw a new one. */
   #received = 0;
   #expected = 0;
+  #drew = false;
   closed = false;
 
-  /** Whether Chrome sent a picture since the stream began: until then nobody knows what the page shows. */
-  get drew(): boolean { return this.#received > 0; }
+  /** Whether Chrome sent a picture since the screencast last started: until then nobody knows what the page shows. */
+  get drew(): boolean { return this.#drew; }
 
   constructor(private cdp: StreamCdp, private targetId: string, private pageInfo: () => Promise<PageInfo | null>) {}
 
@@ -130,7 +131,7 @@ export class ViewerStream {
       }
       if (!force && this.#options && this.#options.maxWidth === options.maxWidth && this.#options.quality === options.quality) return;
       if (this.#options) await this.cdp.send('Page.stopScreencast', {}, this.#session).catch(() => {});
-      this.#stale = this.#screencast; this.#unacked = 0; this.#options = options;
+      this.#stale = this.#screencast; this.#unacked = 0; this.#options = options; this.#drew = false;
       if (!keep) this.#latest = null;
       await this.cdp.send('Page.startScreencast', { format: 'jpeg', quality: options.quality, everyNthFrame: 1, ...(options.maxWidth ? { maxWidth: options.maxWidth } : {}) }, this.#session);
     });
@@ -141,7 +142,7 @@ export class ViewerStream {
   #frame(params: Record<string, unknown>): void {
     const screencast = Number(params.sessionId);
     if (this.closed || screencast <= this.#stale || typeof params.data !== 'string') return;
-    this.#screencast = screencast; this.#unacked++; this.#received++;
+    this.#screencast = screencast; this.#unacked++; this.#received++; this.#drew = true;
     this.#latest = { surface: screencastSurface(params, Buffer.from(params.data, 'base64')), seq: ++streamSeq, data: params.data, info: null };
     for (const wake of [...this.#waiters]) wake();
   }

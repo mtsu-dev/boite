@@ -396,11 +396,10 @@ export class RemoteDrive {
     try {
       await configure();
       const held = after === undefined ? undefined : viewer.frames.find(saved => saved.frame.id === after && saved.frame.tabId === tab.id && saved.seq >= 0);
-      // A stream begun after the frame a viewer holds has not seen the page yet: it waits for the first picture, as for a viewer with none.
-      const known = held !== undefined && stream.drew;
-      let next = await stream.next(held?.seq ?? -1, known ? UNCHANGED_WAIT_MS : FIRST_FRAME_WAIT_MS);
+      // A screencast started after the frame a viewer holds has not seen the page yet: it waits for the first picture, as for a viewer with none.
+      let next = await stream.next(held?.seq ?? -1, held && stream.drew ? UNCHANGED_WAIT_MS : FIRST_FRAME_WAIT_MS);
       if (stream.closed) throw refused('that browser tab is closed');
-      if (!next && known) {
+      if (!next && held && stream.drew) {
         // Input aimed at the frame it still shows stays valid.
         held.frame.at = Date.now();
         return { unchanged: true, id: held.frame.id, tabId: tab.id, at: Date.now(), waitedMs: Date.now() - started };

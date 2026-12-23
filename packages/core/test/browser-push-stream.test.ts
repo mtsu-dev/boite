@@ -276,7 +276,10 @@ test('one picture is on the wire at a time and only the newest waits behind it',
   expect(written).toEqual(['a', 'd']);
 });
 
-test('a viewer that holds a frame is not told the page is unchanged by a screencast that drew nothing yet', async () => {
+test.each([
+  ['the renderer died with its screencast', 'restart'],
+  ['the page changed and its screencast was started again', 'stale'],
+] as const)('a viewer that holds a frame is not told the page is unchanged by a screencast that drew nothing yet: %s', async (_when, change) => {
   const chromium = fakeCdp();
   const tab = { id: 'tab', targetId: 'target', threadId: 'thread', url: 'http://page/', engine: { cdp: chromium.cdp, hosted: false }, viewport: null, sizing: 'free', frame: null, sleep: {} };
   const drive = new RemoteDrive({
@@ -294,8 +297,8 @@ test('a viewer that holds a frame is not told the page is unchanged by a screenc
     return answer;
   };
   const first = await pull(1);
-  // The renderer died with its screencast, and Chromium sends nothing for the next one until it is started again.
-  drive.restart(tab as unknown as Parameters<RemoteDrive['restart']>[0]);
+  // Chromium sends nothing for the next screencast, until it is started once more.
+  drive[change](tab as unknown as Parameters<RemoteDrive['restart']>[0]);
   await Bun.sleep(130);
   try {
     const next = await pull(3, first.id);
